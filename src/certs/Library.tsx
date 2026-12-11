@@ -30,7 +30,7 @@ export function LibraryScreen() {
       const out: Entry[] = []
       for (const m of index) {
         // The open project may hold edits that are not written yet.
-        const raw = open?.id === m.id ? open : await kv.get<Project>(`project:${m.id}`)
+        const raw = open?.id === m.id ? open : await kv.get<Project>(`project:${m.id}`).catch(() => undefined)
         if (!raw) continue
         const p = open?.id === m.id ? open : migrate(raw)
         for (const cert of p.certificates) out.push({ project: p, cert })

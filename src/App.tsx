@@ -9,10 +9,12 @@ import { SettingsScreen } from './features/Settings'
 import { TestTab } from './features/TestTab'
 import { ToolsScreen } from './features/Tools'
 import { useStore, type Tab, type UI } from './model/store'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 import { ConfirmHost } from './ui/kit'
+import { twice } from './ui/lazy'
 
-const CertsTab = lazy(() => import('./certs/CertsTab').then((m) => ({ default: m.CertsTab })))
-const LibraryScreen = lazy(() => import('./certs/Library').then((m) => ({ default: m.LibraryScreen })))
+const CertsTab = lazy(() => twice(() => import('./certs/CertsTab')).then((m) => ({ default: m.CertsTab })))
+const LibraryScreen = lazy(() => twice(() => import('./certs/Library')).then((m) => ({ default: m.LibraryScreen })))
 
 let started = false
 
@@ -100,26 +102,32 @@ export default function App() {
         )}
       </nav>
       <main className="main">
-        <Suspense fallback={fallback}>
-          {inProject ? (
-            <>
-              {tab === 'model' && <ModelTab />}
-              {tab === 'circuits' && <CircuitsTab />}
-              {tab === 'test' && <TestTab />}
-              {tab === 'certs' && <CertsTab />}
-              {tab === 'assets' && <AssetsTab />}
-              {tab === 'more' && <MoreTab />}
-            </>
-          ) : screen === 'settings' ? (
-            <SettingsScreen />
-          ) : screen === 'tools' ? (
-            <ToolsScreen />
-          ) : screen === 'library' ? (
-            <LibraryScreen />
-          ) : (
-            <Home />
-          )}
-        </Suspense>
+        <ErrorBoundary
+          key={`${screen}:${inProject ? tab : ''}`}
+          leaveLabel={inProject ? 'All projects' : 'Home'}
+          onLeave={() => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))}
+        >
+          <Suspense fallback={fallback}>
+            {inProject ? (
+              <>
+                {tab === 'model' && <ModelTab />}
+                {tab === 'circuits' && <CircuitsTab />}
+                {tab === 'test' && <TestTab />}
+                {tab === 'certs' && <CertsTab />}
+                {tab === 'assets' && <AssetsTab />}
+                {tab === 'more' && <MoreTab />}
+              </>
+            ) : screen === 'settings' ? (
+              <SettingsScreen />
+            ) : screen === 'tools' ? (
+              <ToolsScreen />
+            ) : screen === 'library' ? (
+              <LibraryScreen />
+            ) : (
+              <Home />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       </main>
       {toast && (
         <div className="toast" key={toast.id} role="status">

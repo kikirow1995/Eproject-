@@ -10,8 +10,11 @@ import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 export async function exportProject(id: string) {
   const kv = await storage()
   const cur = useStore.getState().project
-  const p = cur?.id === id ? cur : await kv.get<Project>(`project:${id}`)
-  if (!p) return
+  const p = cur?.id === id ? cur : await kv.get<Project>(`project:${id}`).catch(() => undefined)
+  if (!p) {
+    useStore.getState().toast('That project could not be loaded.')
+    return
+  }
   downloadText(JSON.stringify({ app: 'eproject', version: 1, project: p }, null, 1), `${safeName(p.name)}.eproject.json`, 'application/json')
 }
 
@@ -30,6 +33,13 @@ export function importFile(file: File) {
   }
   reader.readAsText(file)
 }
+
+/** Never let a failed action pass silently. */
+const run = (work: Promise<unknown>) =>
+  void work.catch((e: unknown) => {
+    console.error(e)
+    useStore.getState().toast(`That did not work: ${e instanceof Error ? e.message : String(e)}`, 7000)
+  })
 
 export function Home() {
   const index = useStore((s) => s.index)
@@ -56,7 +66,7 @@ export function Home() {
                 <button className="btn primary lg" onClick={() => setCreating(true)}>
                   <Plus size={18} /> New project
                 </button>
-                <button className="btn lg" onClick={() => void createProject('', true)}>
+                <button className="btn lg" onClick={() => run(createProject('', true))}>
                   <Sparkles size={18} /> Open the example house
                 </button>
                 <button className="btn lg ghost" onClick={() => file.current?.click()}>
@@ -114,7 +124,7 @@ export function Home() {
         ) : (
           <div className="grid cards">
             {index.map((m) => (
-              <div key={m.id} className="card click col" onClick={() => void openProject(m.id)} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && void openProject(m.id)}>
+              <div key={m.id} className="card click col" onClick={() => run(openProject(m.id))} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && run(openProject(m.id))}>
                 <div className="row" style={{ alignItems: 'flex-start' }}>
                   <div className="proj-ico">
                     <HouseIcon size={18} />
@@ -158,7 +168,7 @@ export function Home() {
                     title="Duplicate"
                     onClick={(e) => {
                       e.stopPropagation()
-                      void duplicateProject(m.id)
+                      run(duplicateProject(m.id))
                     }}
                   >
                     <Copy size={15} />
@@ -168,7 +178,7 @@ export function Home() {
                     title="Delete"
                     onClick={async (e) => {
                       e.stopPropagation()
-                      if (await confirmDialog(`Delete “${m.name}”?`, 'The model, test results and certificates in this project will be removed from this device. This cannot be undone — download a backup first if you may need it.')) void deleteProject(m.id)
+                      if (await confirmDialog(`Delete “${m.name}”?`, 'The model, test results and certificates in this project will be removed from this device. This cannot be undone — download a backup first if you may need it.')) run(deleteProject(m.id))
                     }}
                   >
                     <Trash2 size={15} />
@@ -220,7 +230,7 @@ export function Home() {
               <button
                 className="btn primary"
                 onClick={() => {
-                  void createProject(name.trim())
+                  run(createProject(name.trim()))
                   setCreating(false)
                   setName('')
                 }}

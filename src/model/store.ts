@@ -1,8 +1,8 @@
 import { produce } from 'immer'
 import { create } from 'zustand'
-import { storage } from '../platform/storage'
+import { onStorageProblem, storage } from '../platform/storage'
 import { buildDemo } from './demo'
-import { newProject, nowIso, uid } from './ops'
+import { addBuilding, addLevel, newProject, nowIso, uid } from './ops'
 import type { ID, Project, ProjectMeta, Selection, Settings, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'more'
@@ -103,7 +103,7 @@ interface State {
   setUi(patch: Partial<UI>): void
   setLayers(patch: Partial<Layers>): void
   setSettings(fn: (s: Settings) => void): void
-  toast(text: string): void
+  toast(text: string, ms?: number): void
   select(sel: Selection): void
   /** Focus a target in the model view; `walk` drops into the 3D walk-through beside it. */
   goTo(target: Target, walk?: boolean): void
@@ -145,6 +145,7 @@ const baseUi = (): UI => ({
 })
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+let lastStorageWarning = 0
 
 /** Bring older saved projects up to the current shape. */
 export function migrate(p: Project): Project {
@@ -154,6 +155,13 @@ export function migrate(p: Project): Project {
     d.certificates ??= []
     d.cables ??= []
     d.slackPct ??= 10
+    d.buildings ??= []
+    // A project always has somewhere to draw.
+    if (!d.buildings.length) addBuilding(d, 'Main building')
+    for (const b of d.buildings) {
+      b.levels ??= []
+      if (!b.levels.length) addLevel(d, b.id)
+    }
     for (const b of d.buildings)
       for (const l of b.levels) {
         l.walls ??= []
@@ -174,6 +182,18 @@ export function migrate(p: Project): Project {
   })
 }
 
+/** Put a project on screen. */
+function show(p: Project) {
+  const b = p.buildings[0]
+  useStore.setState({
+    project: p,
+    past: [],
+    future: [],
+    dirty: false,
+    ui: { ...baseUi(), screen: 'project', buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined },
+  })
+}
+
 export const useStore = create<State>((set, get) => ({
   ready: false,
   storageKind: '',
@@ -187,15 +207,33 @@ export const useStore = create<State>((set, get) => ({
   dirty: false,
 
   async init() {
+    onStorageProblem(() => {
+      const now = Date.now()
+      if (now - lastStorageWarning < 30000) return
+      lastStorageWarning = now
+      get().toast('Could not save to this device. Your work stays while this page is open — download a backup from More › Data.', 7000)
+    })
     const kv = await storage()
-    const index = (await kv.get<ProjectMeta[]>('index')) ?? []
-    const saved = await kv.get<Settings>('settings')
+    let index: ProjectMeta[] = []
+    let saved: Settings | undefined
+    let last: ID | undefined
+    try {
+      index = (await kv.get<ProjectMeta[]>('index')) ?? []
+      saved = await kv.get<Settings>('settings')
+      last = await kv.get<ID>('last')
+    } catch {
+      // What is stored cannot be read. Run from memory and leave it untouched.
+      kv.giveUp?.()
+      index = []
+      saved = undefined
+      last = undefined
+      setTimeout(() => get().toast('Saved projects could not be read on this device, so nothing will be kept after you leave. Reload the page to try again.', 9000), 300)
+    }
     const settings = { ...defaultSettings(), ...(saved ?? {}) }
     settings.company = { ...defaultSettings().company, ...(saved?.company ?? {}) }
     settings.instruments = { ...defaultSettings().instruments, ...(saved?.instruments ?? {}) }
     set({ ready: true, index, settings, storageKind: kv.kind })
     document.documentElement.dataset.theme = settings.theme
-    const last = await kv.get<ID>('last')
     if (last && index.some((m) => m.id === last)) await get().openProject(last)
   },
 
@@ -206,54 +244,58 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async importProject(p) {
-    const kv = await storage()
+    await get().save()
     const proj = migrate({ ...p, id: get().index.some((m) => m.id === p.id) ? uid() : p.id })
-    await kv.set(`project:${proj.id}`, proj)
     const index = [metaOf(proj), ...get().index.filter((m) => m.id !== proj.id)]
-    await kv.set('index', index)
+    // Show it straight away; writing it to the device must never hold the screen up.
     set({ index })
-    await get().openProject(proj.id)
+    show(proj)
+    const kv = await storage()
+    await kv.set(`project:${proj.id}`, proj)
+    await kv.set('index', index)
+    await kv.set('last', proj.id)
   },
 
   async openProject(id) {
     await get().save()
     const kv = await storage()
-    const raw = await kv.get<Project>(`project:${id}`)
+    let raw: Project | undefined
+    try {
+      raw = await kv.get<Project>(`project:${id}`)
+    } catch {
+      raw = undefined
+    }
     if (!raw) {
       get().toast('That project could not be loaded.')
       return
     }
-    const p = migrate(raw)
-    const b = p.buildings[0]
+    show(migrate(raw))
     await kv.set('last', id)
-    set({
-      project: p,
-      past: [],
-      future: [],
-      ui: { ...baseUi(), screen: 'project', buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined },
-    })
   },
 
   async closeProject() {
     await get().save()
+    set({ project: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
     const kv = await storage()
     await kv.del('last')
-    set({ project: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
   },
 
   async deleteProject(id) {
-    const kv = await storage()
-    await kv.del(`project:${id}`)
     const index = get().index.filter((m) => m.id !== id)
-    await kv.set('index', index)
     set({ index })
     if (get().project?.id === id) set({ project: null, ui: { ...baseUi(), screen: 'home' } })
+    const kv = await storage()
+    await kv.del(`project:${id}`)
+    await kv.set('index', index)
   },
 
   async duplicateProject(id) {
     const kv = await storage()
-    const raw = await kv.get<Project>(`project:${id}`)
-    if (!raw) return
+    const raw = await kv.get<Project>(`project:${id}`).catch(() => undefined)
+    if (!raw) {
+      get().toast('That project could not be loaded.')
+      return
+    }
     const copy: Project = { ...raw, id: uid(), name: `${raw.name} (copy)`, created: nowIso(), updated: nowIso() }
     await kv.set(`project:${copy.id}`, copy)
     const index = [metaOf(copy), ...get().index]
@@ -314,12 +356,12 @@ export const useStore = create<State>((set, get) => ({
     void storage().then((kv) => kv.set('settings', next))
   },
 
-  toast(text) {
+  toast(text, ms = 3200) {
     const id = Date.now()
     set((s) => ({ ui: { ...s.ui, toast: { text, id } } }))
     setTimeout(() => {
       if (get().ui.toast?.id === id) set((s) => ({ ui: { ...s.ui, toast: undefined } }))
-    }, 3200)
+    }, ms)
   },
 
   select(sel) {
@@ -403,11 +445,12 @@ export const useStore = create<State>((set, get) => ({
     clearTimeout(saveTimer)
     const { project, dirty } = get()
     if (!project || !dirty) return
+    // Cleared first: an edit made while this is being written marks it dirty again.
+    const index = [metaOf(project), ...get().index.filter((m) => m.id !== project.id)]
+    set({ index, dirty: false })
     const kv = await storage()
     await kv.set(`project:${project.id}`, project)
-    const index = [metaOf(project), ...get().index.filter((m) => m.id !== project.id)]
     await kv.set('index', index)
-    set({ index, dirty: false })
   },
 }))
 

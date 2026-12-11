@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { twice } from '../ui/lazy'
 import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
 import { nodeName } from '../elec/routes'
@@ -46,7 +47,7 @@ import { Inspector } from './Inspector'
 import { LabelSheet } from './LabelSheet'
 import { NewCircuitModal } from './NewCircuit'
 
-const View3D = lazy(() => import('../three/View3D').then((m) => ({ default: m.View3D })))
+const View3D = lazy(() => twice(() => import('../three/View3D')).then((m) => ({ default: m.View3D })))
 
 const StairsIcon = ({ size = 19 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -128,7 +129,28 @@ export function ModelTab() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  if (!building || !level) return null
+  if (!building || !level)
+    return (
+      <div className="page">
+        <div className="page-inner">
+          <div className="card col" style={{ gap: 10 }}>
+            <div className="bold">This project has no building to show</div>
+            <button
+              className="btn primary"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() =>
+                useStore.getState().mutate((d) => {
+                  if (!d.buildings.length) addBuilding(d, 'Main building')
+                  for (const b of d.buildings) if (!b.levels.length) addLevel(d, b.id)
+                })
+              }
+            >
+              Add a building
+            </button>
+          </div>
+        </div>
+      </div>
+    )
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
   const hasBar = is2d && (ui.tool === 'point' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall')
