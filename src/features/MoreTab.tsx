@@ -261,6 +261,7 @@ export function MoreTab() {
                   <button className="btn" onClick={() => void closeProject()}>
                     <FolderOpen size={16} /> All projects
                   </button>
+                  <claude-share />
                 </div>
               </div>
               <p className="tiny faint">

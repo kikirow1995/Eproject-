@@ -62,6 +62,7 @@ export function Home() {
                 <button className="btn lg ghost" onClick={() => file.current?.click()}>
                   <Upload size={18} /> Import
                 </button>
+                <claude-share />
                 <input
                   ref={file}
                   type="file"

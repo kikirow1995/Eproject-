@@ -4,11 +4,14 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 // Relative base so the build runs from any path (GitHub Pages sub-folder, a
 // file server, or an embedded viewer) without rebuilding.
-export default defineConfig({
+//
+// `--mode embed` builds the copy that runs inside a hosted viewer frame: no
+// service worker or web manifest (frames cannot use them), output in dist-embed.
+export default defineConfig((({ mode }: { mode: string }) => ({
   base: './',
   plugins: [
     react(),
-    VitePWA({
+    mode !== 'embed' && VitePWA({
       registerType: 'autoUpdate',
       injectRegister: null,
       includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png'],
@@ -37,9 +40,10 @@ export default defineConfig({
   ],
   build: {
     chunkSizeWarningLimit: 1500,
+    outDir: mode === 'embed' ? 'dist-embed' : 'dist',
   },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
   },
-} as never)
+})) as never)

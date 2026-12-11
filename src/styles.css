@@ -1816,3 +1816,11 @@ button.card {
     padding: 0 4px;
   }
 }
+
+/* Share control drawn by a hosting viewer; it shows and hides itself, and is
+   absent in an ordinary browser tab. Only its look is set here. */
+claude-share {
+  --claude-height: 40px;
+  --claude-radius: 10px;
+  --claude-font-family: inherit;
+}

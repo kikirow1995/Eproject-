@@ -38,6 +38,7 @@ Also: observations pinned to the plan, a materials take-off with cable lengths, 
 npm install
 npm run dev        # development server
 npm run build      # production build in dist/
+npm run build:embed  # copy for a hosted viewer frame (no service worker), in dist-embed/
 npm run preview    # serve the production build
 npm test           # unit tests for the calculation engine
 ```
