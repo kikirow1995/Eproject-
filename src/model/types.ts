@@ -45,6 +45,40 @@ export interface Room {
   poly: Vec2[]
   /** Open zone: no walls are generated (gardens, yards, car parks). */
   open?: boolean
+  /**
+   * How the outline is kept. Undefined: drawn by hand, and the room builds its
+   * own walls. 'walls': traced from the drawn walls that enclose it and traced
+   * again whenever they move. 'zone': a labelled area with no walls of its own.
+   */
+  source?: 'walls' | 'zone'
+  /** Named by the user, so the label is kept even if its walls are taken away. */
+  named?: boolean
+  notes?: string
+}
+
+/** A wall drawn point to point, independent of any room. */
+export interface Wall {
+  id: ID
+  a: Vec2
+  b: Vec2
+  /** Metres. Undefined: worked out from what the wall separates. */
+  thickness?: number
+}
+
+/** A flight of stairs from this level up to the next one. */
+export interface Stair {
+  id: ID
+  name: string
+  /** Centre of the footprint in building-local plan coordinates. */
+  x: number
+  y: number
+  /** Direction of travel going up, radians. */
+  angle: number
+  /** Length along the direction of travel, and overall width, metres. */
+  run: number
+  width: number
+  /** 'dogleg' is two flights side by side with a half landing at the far end. */
+  kind: 'straight' | 'dogleg'
   notes?: string
 }
 
@@ -81,6 +115,8 @@ export interface Level {
   height: number
   rooms: Room[]
   openings: Opening[]
+  walls: Wall[]
+  stairs: Stair[]
   underlay?: Underlay
 }
 
@@ -469,4 +505,6 @@ export type Selection =
   | { t: 'cable'; id: ID }
   | { t: 'obs'; id: ID }
   | { t: 'building'; id: ID }
+  | { t: 'wall'; id: ID }
+  | { t: 'stair'; id: ID }
   | null

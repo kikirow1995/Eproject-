@@ -1,5 +1,6 @@
 import {
   Box,
+  BrickWall,
   Building2,
   ChevronDown,
   CircuitBoard,
@@ -21,6 +22,7 @@ import {
   Ruler,
   Spline,
   Square,
+  Tag,
   Trash2,
   TriangleAlert,
   Undo2,
@@ -28,10 +30,11 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { calcAll } from '../elec/calc'
+import { levelTags } from '../geom/geom'
 import { nodeName } from '../elec/routes'
 import { deleteSelection } from '../model/actions'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPES, pointKind } from '../model/catalog'
-import { addBuilding, addLevel, chainTail, circuitRef, closeRing, isRingClosed, removeLevel, uid } from '../model/ops'
+import { addBuilding, addLevel, addLevelLike, chainTail, circuitRef, closeRing, isRingClosed, removeLevel } from '../model/ops'
 import { useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
 import type { ID } from '../model/types'
 import { PlanView } from '../plan/PlanView'
@@ -40,16 +43,26 @@ import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
 import { Explorer } from './Explorer'
 import { Inspector } from './Inspector'
+import { LabelSheet } from './LabelSheet'
 import { NewCircuitModal } from './NewCircuit'
 
 const View3D = lazy(() => import('../three/View3D').then((m) => ({ default: m.View3D })))
 
+const StairsIcon = ({ size = 19 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 20h5v-5h5v-5h5V5h3" />
+  </svg>
+)
+
 const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boolean }[] = [
   { id: 'select', label: 'Select', icon: <MousePointer2 size={19} />, hint: '' },
-  { id: 'room', label: 'Room', icon: <Square size={19} />, hint: 'Drag out a room — rooms snap to each other and share walls', sep: true },
+  { id: 'wall', label: 'Wall', icon: <BrickWall size={19} />, hint: 'Tap corner to corner to draw walls — closed areas become spaces', sep: true },
+  { id: 'room', label: 'Room', icon: <Square size={19} />, hint: 'Drag out a room — rooms snap to each other and share walls' },
   { id: 'poly', label: 'Shape', icon: <Pentagon size={19} />, hint: 'Tap each corner of the room, then Finish' },
   { id: 'door', label: 'Door', icon: <DoorOpen size={19} />, hint: 'Tap a wall to fit a door' },
   { id: 'window', label: 'Window', icon: <RectangleHorizontal size={19} />, hint: 'Tap a wall to fit a window' },
+  { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Drag from the bottom step to the top — or tap to drop a flight' },
+  { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area' },
   { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: 'Tap a wall to mount a consumer unit or distribution board', sep: true },
   { id: 'point', label: 'Wire', icon: <Plug size={19} />, hint: '' },
   { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap one point, then another, to run a cable between them' },
@@ -107,7 +120,7 @@ export function ModelTab() {
         return
       }
       if (st.ui.mode !== '2d') return
-      const map: Record<string, Tool> = { v: 'select', r: 'room', p: 'poly', d: 'door', n: 'window', b: 'board', e: 'point', c: 'connect', m: 'measure' }
+      const map: Record<string, Tool> = { v: 'select', w: 'wall', r: 'room', p: 'poly', d: 'door', n: 'window', s: 'stairs', l: 'label', b: 'board', e: 'point', c: 'connect', m: 'measure' }
       const t = map[e.key.toLowerCase()]
       if (t) st.setUi({ tool: t })
     }
@@ -118,7 +131,7 @@ export function ModelTab() {
   if (!building || !level) return null
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
-  const hasBar = is2d && (ui.tool === 'point' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset')
+  const hasBar = is2d && (ui.tool === 'point' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall')
   const active = p.circuits.find((c) => c.id === ui.activeCircuitId)
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
 
@@ -131,7 +144,7 @@ export function ModelTab() {
       hint = `Tap to place a ${k.label.toLowerCase()} — wired from ${from ? nodeName(p, from) : 'the board'}`
     }
   }
-  const empty = is2d && level.rooms.length === 0 && ui.tool === 'select'
+  const empty = is2d && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
 
   return (
     <>
@@ -201,17 +214,34 @@ export function ModelTab() {
 
         {is2d && hint && !ui.selection && <div className="float hint">{hint}</div>}
 
+        {is2d && building.levels.length > 1 && ui.tool !== 'site' && (
+          <div className="float levelpills" role="group" aria-label="Level">
+            {[...building.levels]
+              .sort((a, c) => c.elevation - a.elevation)
+              .map((l) => (
+                <button key={l.id} className={l.id === level.id ? 'on' : ''} title={l.name} aria-label={l.name} aria-pressed={l.id === level.id} onClick={() => setUi({ levelId: l.id, selection: null })}>
+                  {levelTags(building).get(l.id)}
+                </button>
+              ))}
+          </div>
+        )}
+
         {empty && (
           <div className="float" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', padding: 18, maxWidth: 320, textAlign: 'center' }}>
             <div className="bold" style={{ fontSize: 15, marginBottom: 6 }}>
               {level.name} is empty
             </div>
             <div className="muted small" style={{ marginBottom: 12 }}>
-              Draw the rooms first. Drag out rectangles and they snap together, or tap corners for any other shape.
+              Start with the walls: tap from corner to corner and every area they close in becomes a space you can label. Or drag out whole rooms and they snap together.
             </div>
-            <button className="btn primary" onClick={() => setUi({ tool: 'room' })}>
-              <Square size={16} /> Draw a room
-            </button>
+            <div className="row center" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn primary" onClick={() => setUi({ tool: 'wall' })}>
+                <BrickWall size={16} /> Draw walls
+              </button>
+              <button className="btn" onClick={() => setUi({ tool: 'room' })}>
+                <Square size={16} /> Drag out a room
+              </button>
+            </div>
           </div>
         )}
 
@@ -285,6 +315,22 @@ export function ModelTab() {
                 </select>
               </>
             )}
+            {ui.tool === 'wall' && (
+              <>
+                <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
+                  Wall
+                </span>
+                <select className="input" style={{ height: 36, width: 210 }} value={ui.wallThickness} onChange={(e) => setUi({ wallThickness: Number(e.target.value) })} aria-label="Wall thickness">
+                  <option value={0}>Automatic thickness</option>
+                  <option value={0.075}>75 mm partition</option>
+                  <option value={0.1}>100 mm stud or block</option>
+                  <option value={0.15}>150 mm</option>
+                  <option value={0.225}>225 mm solid brick</option>
+                  <option value={0.3}>300 mm cavity</option>
+                  <option value={0.45}>450 mm stone</option>
+                </select>
+              </>
+            )}
             {ui.tool === 'asset' && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
@@ -323,6 +369,7 @@ export function ModelTab() {
 
       {ui.panel === 'palette' && <PalettePanel />}
       {ui.panel === 'levels' && <LevelsPanel />}
+      {ui.labelRoom && <LabelSheet key={ui.labelRoom} roomId={ui.labelRoom} />}
       {newCircuit && <NewCircuitModal onClose={() => setNewCircuit(false)} />}
     </>
   )
@@ -483,17 +530,10 @@ function LevelsPanel() {
   const copyUp = (buildingId: ID, levelId: ID) => {
     let nid = ''
     mutate((d) => {
-      const b = d.buildings.find((x) => x.id === buildingId)
-      const src = b?.levels.find((l) => l.id === levelId)
-      const nl = addLevel(d, buildingId)
-      if (!src || !nl) return
-      nl.height = src.height
-      nl.rooms = src.rooms.filter((r) => !r.open).map((r) => ({ ...r, id: uid(), poly: r.poly.map((q) => ({ ...q })) }))
-      nl.openings = src.openings.filter((o) => o.kind === 'window').map((o) => ({ ...o, id: uid() }))
-      nid = nl.id
+      nid = addLevelLike(d, buildingId, levelId)?.id ?? ''
     })
     if (nid) setUi({ buildingId, levelId: nid })
-    toast('Level added with the same room layout')
+    toast('Level added with the same walls — use Label to name its spaces')
   }
   return (
     <Modal title="Buildings and levels" onClose={close}>
@@ -532,16 +572,20 @@ function LevelsPanel() {
               </div>
               {levels.map((l) => {
                 const on = ui.buildingId === b.id && ui.levelId === l.id
+                const tag = levelTags(b).get(l.id)
                 const setL = (fn: (x: (typeof b.levels)[number]) => void, key: string) =>
                   mutate((d) => {
                     const x = d.buildings.find((q) => q.id === b.id)?.levels.find((q) => q.id === l.id)
                     if (x) fn(x)
                   }, key)
                 return (
-                  <div key={l.id} className={`tree-row ${on ? 'on' : ''}`} style={{ paddingLeft: 6, gap: 6 }} onClick={() => setUi({ buildingId: b.id, levelId: l.id, selection: null })}>
+                  <div key={l.id} className={`tree-row ${on ? 'on' : ''}`} style={{ paddingLeft: 6, gap: 6, flexWrap: 'wrap', height: 'auto', minHeight: 40, paddingTop: 4, paddingBottom: 4 }} onClick={() => setUi({ buildingId: b.id, levelId: l.id, selection: null })}>
+                    <button className={`level-tag ${on ? 'on' : ''}`} title={on ? 'Showing this level' : 'Show this level'} aria-label={`Show ${l.name}`} aria-pressed={on}>
+                      {tag}
+                    </button>
                     <input
-                      className="input grow"
-                      style={{ height: 32, minWidth: 0 }}
+                      className="input"
+                      style={{ height: 32, minWidth: 0, flex: '1 1 120px' }}
                       value={l.name}
                       aria-label="Level name"
                       onClick={(e) => e.stopPropagation()}

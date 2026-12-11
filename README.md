@@ -7,8 +7,11 @@ Everything runs in the browser and is saved on the device. There is no server an
 ## What it does
 
 **Build**
-- 2D floor plans: drag out rooms (they snap and share walls), draw any shape corner by corner, fit doors and windows, name and type each room.
-- Buildings with any number of levels; several buildings on one site, each positioned, rotated and named.
+- 2D floor plans, drawn the way that suits the job: draw walls from corner to corner and every area they close in becomes a space, or drag out whole rooms that snap together and share walls. The two mix freely — a wall drawn across a room splits it.
+- Walls stay editable: drag one to move it, drag an end to stretch or swing it. Corners stay joined, and doors, windows and anything mounted on the wall go with it.
+- Label any space with a tap (common names are one tap, anything else can be typed), or drag a box to label an open area that has no walls.
+- Stairs, straight or dog-leg, that link one level to the next: drawn on the plan, built in 3D with the floor above opened up over them, and walkable in the walk-through.
+- Doors and windows, buildings with any number of levels (a new level can start with the walls of the one below), and several buildings on one site, each positioned, rotated and named.
 - 3D orbit view (cut away to the level you are on) and a first-person walk-through with a joystick on touch screens, a minimap and level up/down.
 
 **Wire**
@@ -40,7 +43,7 @@ npm run dev        # development server
 npm run build      # production build in dist/
 npm run build:embed  # copy for a hosted viewer frame (no service worker), in dist-embed/
 npm run preview    # serve the production build
-npm test           # unit tests for the calculation engine
+npm test           # unit tests for the calculation engine and the plan geometry
 ```
 
 The production build uses relative paths, so the contents of `dist/` can be hosted from any folder on any static web host. On a phone or tablet, open it in the browser and choose **Add to Home Screen** to install it as an app.

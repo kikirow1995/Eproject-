@@ -871,6 +871,14 @@ input.cell.ok {
   text-align: center;
   animation: pop 0.16s ease-out;
 }
+@media (max-width: 760px) {
+  /* keep clear of the tools along the bottom of the plan */
+  .toast {
+    bottom: auto;
+    top: calc(62px + var(--safe-t));
+    pointer-events: none;
+  }
+}
 @keyframes fade {
   from {
     opacity: 0;
@@ -1039,6 +1047,47 @@ input.cell.ok {
   text-align: center;
   pointer-events: none;
   border-radius: 10px;
+}
+.levelpills {
+  left: 74px;
+  top: 10px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  gap: 2px;
+}
+.levelpills button,
+.level-tag {
+  width: 34px;
+  height: 30px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 750;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.level-tag {
+  border: 1px solid var(--line);
+}
+.levelpills button:hover,
+.level-tag:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.levelpills button.on,
+.level-tag.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+@media (max-width: 760px) {
+  .levelpills {
+    left: 8px;
+    top: 8px;
+  }
 }
 .zoombar {
   right: 10px;
@@ -1444,6 +1493,32 @@ input.cell.ok {
   line-height: 1.2;
   color: var(--text);
   min-height: 70px;
+}
+.label-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.label-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 19px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.label-pick:hover {
+  border-color: var(--line-2);
+}
+.label-pick.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 .palette-item:hover {
   border-color: var(--line-2);

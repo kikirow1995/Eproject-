@@ -8,23 +8,51 @@ import {
   closestOnSeg,
   dist,
   fromSite,
+  levelPoints,
   levelWalls,
   mul,
   nearestWall,
   norm,
+  pointInPoly,
   polyArea,
   rectPoly,
   round,
   snapV,
+  stairLanding,
+  stairPoly,
+  stairRise,
+  stairSteps,
   sub,
   toSite,
   v,
   type WallSeg,
 } from '../geom/geom'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
-import { addAsset, addBoard, addObservation, addOpening, addPoint, addRoom, chainTail, connect, sameNode } from '../model/ops'
+import {
+  addAsset,
+  addBoard,
+  addObservation,
+  addOpening,
+  addPoint,
+  addRoom,
+  addStair,
+  addWall,
+  chainTail,
+  connect,
+  enclosureAt,
+  getLevel,
+  hostedOn,
+  jointAt,
+  moveHosted,
+  moveJoint,
+  sameNode,
+  syncSpaces,
+  uid,
+  uniqueRoomName,
+  type Hosted,
+} from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
-import type { Building, ID, Level, NodeRef, Placed, RoomType, Vec2 } from '../model/types'
+import type { Building, ID, Level, NodeRef, Placed, Project, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 
@@ -42,8 +70,23 @@ type Gesture =
   | { kind: 'vertex'; roomId: ID; i: number }
   | { kind: 'edge'; roomId: ID; i: number; start: Vec2; poly: Vec2[] }
   | { kind: 'room'; roomId: ID; start: Vec2; poly: Vec2[]; moved: boolean; sx: number; sy: number }
-  | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'opening'; id: ID; sx: number; sy: number; moved: boolean }
+  | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'opening' | 'stair'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2 }
+  | { kind: 'wall'; a: Vec2; fresh: boolean; sx: number; sy: number; moved: boolean }
+  | { kind: 'stairs'; a: Vec2; sx: number; sy: number; moved: boolean }
+  | { kind: 'zone'; a: Vec2; sx: number; sy: number; moved: boolean }
+  | { kind: 'wend'; joint: Joint; hosted: Hosted[]; anchors: Vec2[]; except: Set<ID> }
+  | { kind: 'wallmove'; id: ID; start: Vec2; a: Vec2; b: Vec2; ja: Joint; jb: Joint; hosted: Hosted[]; except: Set<ID>; sx: number; sy: number; moved: boolean }
   | { kind: 'building'; id: ID; start: Vec2; origin: Vec2; sx: number; sy: number; moved: boolean }
+
+type Joint = { wallId: ID; end: 'a' | 'b' }[]
+
+interface SnapOpt {
+  exceptRoom?: ID
+  /** Walls being moved: do not snap to themselves. */
+  exceptWalls?: Set<ID>
+  /** Line up square with these when nothing closer is found. */
+  anchors?: Vec2[]
+}
 
 const deg = (r: number) => (r * 180) / Math.PI
 
@@ -53,7 +96,7 @@ export function PlanView() {
   const { mutate, setUi, select, toast } = useStore.getState()
   const [ref, size] = useSize<HTMLDivElement>()
   const [view, setView] = useState<View>({ cx: 4.5, cy: 3.5, k: 60 })
-  const [draft, setDraft] = useState<{ t: 'rect' | 'measure'; a: Vec2; b: Vec2 } | null>(null)
+  const [draft, setDraft] = useState<{ t: 'rect' | 'measure' | 'wall' | 'stairs' | 'zone'; a: Vec2; b: Vec2 } | null>(null)
   const [poly, setPoly] = useState<Vec2[]>([])
   const [hover, setHover] = useState<Vec2 | null>(null)
   const [connectFrom, setConnectFrom] = useState<NodeRef | null>(null)
@@ -87,7 +130,7 @@ export function PlanView() {
     const use = siteMode ? p.buildings : [building]
     for (const b of use) {
       const lv = b.id === building.id ? level : b.levels[0]
-      for (const r of lv?.rooms ?? []) for (const q of r.poly) pts.push(toSite(b, q))
+      for (const q of levelPoints(lv)) pts.push(toSite(b, q))
     }
     if (pts.length === 0) {
       setView({ cx: building.origin.x + 5, cy: building.origin.y + 4, k: Math.min(size.w, size.h) / 12 })
@@ -119,35 +162,60 @@ export function PlanView() {
 
   // ── Snapping ──
   const snap = useCallback(
-    (pt: Vec2, exceptRoom?: ID, prev?: Vec2): Vec2 => {
+    (pt: Vec2, o: SnapOpt = {}): Vec2 => {
       const tol = 11 / view.k
-      let best: { p: Vec2; d: number } | null = null
       const levels = below ? [level, below] : [level]
-      for (const l of levels)
+      const segs: { a: Vec2; b: Vec2 }[] = []
+      const corners: Vec2[] = []
+      for (const l of levels) {
         for (const r of l.rooms) {
-          if (r.id === exceptRoom) continue
-          for (const q of r.poly) {
-            const d = dist(pt, q)
-            if (d < tol && (!best || d < best.d)) best = { p: q, d }
-          }
-        }
-      if (best) return best.p
-      for (const l of levels)
-        for (const r of l.rooms) {
-          if (r.id === exceptRoom) continue
+          if (r.id === o.exceptRoom) continue
           for (let i = 0; i < r.poly.length; i++) {
-            const c = closestOnSeg(pt, r.poly[i], r.poly[(i + 1) % r.poly.length])
-            if (c.d < tol * 0.8 && (!best || c.d < best.d)) best = { p: c.pt, d: c.d }
+            corners.push(r.poly[i])
+            segs.push({ a: r.poly[i], b: r.poly[(i + 1) % r.poly.length] })
           }
         }
-      if (best) {
-        // keep the free axis on the grid while staying on the edge
-        return best.p
+        for (const w of l.walls ?? []) {
+          if (o.exceptWalls?.has(w.id)) continue
+          corners.push(w.a, w.b)
+          segs.push({ a: w.a, b: w.b })
+        }
+        for (const st of l.stairs ?? []) corners.push(...stairPoly(st))
+      }
+      let best: { p: Vec2; d: number } | null = null
+      for (const q of corners) {
+        const d = dist(pt, q)
+        if (d < tol && (!best || d < best.d)) best = { p: q, d }
+      }
+      if (best) return best.p
+      let edge: { p: Vec2; d: number; a: Vec2; b: Vec2 } | null = null
+      for (const sg of segs) {
+        const c = closestOnSeg(pt, sg.a, sg.b)
+        if (c.d < tol * 0.8 && (!edge || c.d < edge.d)) edge = { p: c.pt, d: c.d, a: sg.a, b: sg.b }
+      }
+      if (edge) {
+        // meeting a wall square-on from where the line started is what is nearly always wanted
+        for (const an of o.anchors ?? []) {
+          const dx = edge.b.x - edge.a.x
+          const dy = edge.b.y - edge.a.y
+          const cands: Vec2[] = []
+          if (Math.abs(dx) > 1e-6) {
+            const t = (an.x - edge.a.x) / dx
+            if (t >= 0 && t <= 1) cands.push(v(an.x, edge.a.y + dy * t))
+          }
+          if (Math.abs(dy) > 1e-6) {
+            const t = (an.y - edge.a.y) / dy
+            if (t >= 0 && t <= 1) cands.push(v(edge.a.x + dx * t, an.y))
+          }
+          const hit = cands.find((c) => dist(c, pt) < tol)
+          if (hit) return hit
+        }
+        return edge.p
       }
       const g = snapV(pt, 0.05)
-      if (prev) {
-        if (Math.abs(g.x - prev.x) < tol) g.x = prev.x
-        if (Math.abs(g.y - prev.y) < tol) g.y = prev.y
+      for (const an of o.anchors ?? []) {
+        if (Math.abs(g.x - an.x) < tol) g.x = an.x
+        if (Math.abs(g.y - an.y) < tol) g.y = an.y
       }
       return g
     },
@@ -174,13 +242,84 @@ export function PlanView() {
     [wallPlace, building.id, level.id, level.height],
   )
 
+  // ── Walls, stairs and labels ──
+  const lvOf = (d: Project) => getLevel(d, building.id, level.id)
+
+  /** Add a wall to the run being drawn and carry on from its far end. */
+  const commitWall = (a: Vec2, b: Vec2, chain: Vec2[]) => {
+    if (dist(a, b) < 0.05) {
+      // tapping the last corner again ends the run
+      setPoly([])
+      return
+    }
+    const before = level.rooms.length
+    mutate((d) => void addWall(d, building.id, level.id, a, b, ui.wallThickness || undefined))
+    const run = chain.length ? chain : [a]
+    const closes = run.length >= 2 && dist(b, run[0]) < 0.012
+    const after = useStore.getState().project?.buildings.find((x) => x.id === building.id)?.levels.find((x) => x.id === level.id)?.rooms.length ?? before
+    // a run that has just closed something in is finished; otherwise carry on from its end
+    setPoly(closes || after > before ? [] : [...run, b])
+    if (after > before) toast('Closed in — tap Label to name the new space')
+  }
+
+  const placeStair = (a: Vec2, b?: Vec2) => {
+    let x = a.x
+    let y = a.y
+    let angle = -Math.PI / 2
+    let run = 2.6
+    const width = 0.9
+    if (b) {
+      run = round(dist(a, b), 0.05)
+      angle = Math.atan2(b.y - a.y, b.x - a.x)
+      x = (a.x + b.x) / 2
+      y = (a.y + b.y) / 2
+      // dragged along a wall: sit the flight against it instead of astride it
+      const nw = nearestWall(walls, v(x, y), width / 2 + 0.1)
+      if (nw && Math.abs(nw.dir.x * Math.sin(angle) - nw.dir.y * Math.cos(angle)) < 0.12) {
+        const off = width / 2 + nw.wall.thickness / 2
+        x = nw.pt.x + nw.normal.x * off
+        y = nw.pt.y + nw.normal.y * off
+      }
+    }
+    const above = building.levels.some((l) => l.elevation > level.elevation + 0.01)
+    mutate((d) => {
+      const id = addStair(d, building.id, level.id, { x: round(x, 0.01), y: round(y, 0.01), angle, run, width })?.id
+      if (id)
+        setTimeout(() => {
+          select({ t: 'stair', id })
+          setUi({ tool: 'select' })
+          if (!above) toast('Stairs placed — add a level above for them to lead to')
+        })
+    })
+  }
+
+  /** Name whatever space is at a position, making it a space first if walls close it in. */
+  const labelAt = (local: Vec2) => {
+    const inside = level.rooms.filter((r) => pointInPoly(local, r.poly)).sort((a, b) => Number(!!a.open) - Number(!!b.open) || Math.abs(polyArea(a.poly)) - Math.abs(polyArea(b.poly)))[0]
+    if (inside) {
+      setUi({ labelRoom: inside.id })
+      return
+    }
+    const poly = enclosureAt(level, local)
+    if (!poly) {
+      toast('Nothing closes this area in. Drag a box to label an open area.')
+      return
+    }
+    const id = uid()
+    mutate((d) => {
+      const l = lvOf(d)
+      if (l) l.rooms.push({ id, name: uniqueRoomName(l, 'Space'), type: 'other', poly, source: 'walls' })
+    })
+    setUi({ labelRoom: id })
+  }
+
   // ── Actions on tap ──
   const tapAt = (sx: number, sy: number, hit: string | null) => {
     const local = toLocal(sx, sy)
     const [ht, hid] = (hit ?? '').split(':')
     switch (ui.tool) {
       case 'poly': {
-        const pt = snap(local, undefined, poly[poly.length - 1])
+        const pt = snap(local, { anchors: poly.slice(-1) })
         if (poly.length >= 3 && dist(pt, poly[0]) < 14 / view.k) finishPoly()
         else setPoly([...poly, pt])
         return
@@ -299,7 +438,15 @@ export function PlanView() {
       }
       default: {
         if (!hit) return select(null)
-        if (ht === 'room' || ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'opening' || ht === 'cable') {
+        if (ht === 'room' || ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'opening' || ht === 'cable' || ht === 'wall' || ht === 'stair') {
+          const now = Date.now()
+          if (ht === 'room' && lastTap.current?.hit === hit && now - lastTap.current.at < 420) {
+            // a second tap on a space opens its name
+            lastTap.current = null
+            setUi({ labelRoom: hid })
+            return
+          }
+          lastTap.current = { hit: hit!, at: now }
           select({ t: ht, id: hid } as never)
         } else if (ht === 'other') {
           const b = p.buildings.find((x) => x.id === hid)
@@ -314,6 +461,8 @@ export function PlanView() {
     const pts = polyArea(poly) < 0 ? [...poly].reverse() : poly
     mutate((d) => {
       const id = addRoom(d, building.id, level.id, pts, ui.roomType as RoomType)?.id
+      const l = lvOf(d)
+      if (l) syncSpaces(l)
       if (id) setTimeout(() => select({ t: 'room', id }))
     })
     setPoly([])
@@ -351,6 +500,19 @@ export function PlanView() {
       setDraft({ t: 'measure', a, b: a })
       return
     }
+    if (ui.tool === 'wall') {
+      const last = poly[poly.length - 1]
+      gesture.current = { kind: 'wall', a: last ?? snap(local), fresh: !last, sx: x, sy: y, moved: false }
+      return
+    }
+    if (ui.tool === 'stairs') {
+      gesture.current = { kind: 'stairs', a: snap(local), sx: x, sy: y, moved: false }
+      return
+    }
+    if (ui.tool === 'label') {
+      gesture.current = { kind: 'zone', a: snap(local), sx: x, sy: y, moved: false }
+      return
+    }
     if (ui.tool === 'site') {
       if (ht === 'building') {
         const b = p.buildings.find((q) => q.id === hid)!
@@ -385,6 +547,39 @@ export function PlanView() {
         if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, poly: r.poly }
         return
       }
+      if (ht === 'wend') {
+        const w = (level.walls ?? []).find((q) => q.id === hid)
+        if (w) {
+          const end = hx === 'b' ? 'b' : 'a'
+          const joint = jointAt(level, w[end])
+          const ids = joint.map((j) => j.wallId)
+          const moving = (level.walls ?? []).filter((q) => ids.includes(q.id))
+          gesture.current = {
+            kind: 'wend',
+            joint,
+            hosted: hostedOn(p, level, ids),
+            anchors: moving.map((q) => (dist(q.a, w[end]) < 0.012 ? q.b : q.a)),
+            except: new Set(ids),
+          }
+        }
+        return
+      }
+      if (ht === 'wall' && ui.selection?.t === 'wall' && ui.selection.id === hid) {
+        const w = (level.walls ?? []).find((q) => q.id === hid)
+        if (w) {
+          const ja = jointAt(level, w.a)
+          const jb = jointAt(level, w.b)
+          const ids = [...new Set([...ja, ...jb].map((j) => j.wallId))]
+          gesture.current = { kind: 'wallmove', id: hid, start: local, a: w.a, b: w.b, ja, jb, hosted: hostedOn(p, level, ids), except: new Set(ids), sx: x, sy: y, moved: false }
+          return
+        }
+      }
+      if (ht === 'stair') {
+        const st = (level.stairs ?? []).find((q) => q.id === hid)
+        select({ t: 'stair', id: hid })
+        gesture.current = { kind: 'item', t: 'stair', id: hid, sx: x, sy: y, moved: false, grab: st ? sub(local, v(st.x, st.y)) : undefined }
+        return
+      }
       if (ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'opening') {
         select({ t: ht, id: hid } as never)
         gesture.current = { kind: 'item', t: ht, id: hid, sx: x, sy: y, moved: false }
@@ -392,7 +587,8 @@ export function PlanView() {
       }
       if (ht === 'room' && ui.selection?.t === 'room' && ui.selection.id === hid) {
         const r = level.rooms.find((q) => q.id === hid)
-        if (r) {
+        // a space traced from its walls is moved by moving the walls
+        if (r && r.source !== 'walls') {
           gesture.current = { kind: 'room', roomId: hid, start: local, poly: r.poly, moved: false, sx: x, sy: y }
           return
         }
@@ -436,11 +632,50 @@ export function PlanView() {
       case 'measure':
         setDraft({ t: 'measure', a: g.a, b: snap(local) })
         return
+      case 'wall':
+      case 'stairs':
+        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
+        g.moved = true
+        setDraft({ t: g.kind, a: g.a, b: snap(local, { anchors: [g.a] }) })
+        return
+      case 'zone':
+        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
+        g.moved = true
+        setDraft({ t: 'zone', a: g.a, b: snap(local) })
+        return
+      case 'wend': {
+        const np = snap(local, { exceptWalls: g.except, anchors: g.anchors })
+        mutate((d) => {
+          const l = lvOf(d)
+          if (!l) return
+          moveJoint(l, g.joint, np)
+          moveHosted(d, l, g.hosted)
+          syncSpaces(l)
+        }, `wend:${g.joint.map((j) => j.wallId + j.end).join()}`)
+        return
+      }
+      case 'wallmove': {
+        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
+        g.moved = true
+        const first = snap(add(g.a, sub(local, g.start)), { exceptWalls: g.except })
+        const delta = sub(first, g.a)
+        mutate((d) => {
+          const l = lvOf(d)
+          if (!l) return
+          moveJoint(l, g.ja, add(g.a, delta))
+          moveJoint(l, g.jb, add(g.b, delta))
+          moveHosted(d, l, g.hosted)
+          syncSpaces(l)
+        }, `wallmove:${g.id}`)
+        return
+      }
       case 'vertex': {
-        const np = snap(local, g.roomId)
+        const np = snap(local, { exceptRoom: g.roomId })
         mutate((d) => {
           const r = d.buildings.find((b) => b.id === building.id)?.levels.find((l) => l.id === level.id)?.rooms.find((q) => q.id === g.roomId)
           if (r) r.poly[g.i] = np
+          const l = lvOf(d)
+          if (l && r && !r.source) syncSpaces(l)
         }, `vx:${g.roomId}:${g.i}`)
         return
       }
@@ -451,13 +686,15 @@ export function PlanView() {
         const n = v(-dir.y, dir.x)
         const raw = (local.x - g.start.x) * n.x + (local.y - g.start.y) * n.y
         // snap the moved edge to nearby parallel geometry via its first vertex
-        const target = snap(add(a, mul(n, raw)), g.roomId)
+        const target = snap(add(a, mul(n, raw)), { exceptRoom: g.roomId })
         const off = round((target.x - a.x) * n.x + (target.y - a.y) * n.y, 0.01)
         mutate((d) => {
           const r = d.buildings.find((bb) => bb.id === building.id)?.levels.find((l) => l.id === level.id)?.rooms.find((q) => q.id === g.roomId)
           if (!r) return
           r.poly[g.i] = add(a, mul(n, off))
           r.poly[(g.i + 1) % r.poly.length] = add(b, mul(n, off))
+          const l = lvOf(d)
+          if (l && !r.source) syncSpaces(l)
         }, `edge:${g.roomId}:${g.i}`)
         return
       }
@@ -466,11 +703,13 @@ export function PlanView() {
         g.moved = true
         const raw = sub(local, g.start)
         // snap by the first vertex
-        const first = snap(add(g.poly[0], raw), g.roomId)
+        const first = snap(add(g.poly[0], raw), { exceptRoom: g.roomId })
         const delta = sub(first, g.poly[0])
         mutate((d) => {
           const r = d.buildings.find((bb) => bb.id === building.id)?.levels.find((l) => l.id === level.id)?.rooms.find((q) => q.id === g.roomId)
           if (r) r.poly = g.poly.map((q) => add(q, delta))
+          const l = lvOf(d)
+          if (l && r && !r.source) syncSpaces(l)
         }, `room:${g.roomId}`)
         return
       }
@@ -506,6 +745,12 @@ export function PlanView() {
             const s = snapV(local, 0.05)
             o.x = s.x
             o.y = s.y
+          } else if (g.t === 'stair') {
+            const st = (lvOf(d)?.stairs ?? []).find((q) => q.id === g.id)
+            if (!st) return
+            const c = snapV(sub(local, g.grab ?? v(0, 0)), 0.05)
+            st.x = c.x
+            st.y = c.y
           } else if (g.t === 'opening') {
             const lv = d.buildings.find((bb) => bb.id === building.id)?.levels.find((l) => l.id === level.id)
             const o = lv?.openings.find((q) => q.id === g.id)
@@ -555,10 +800,45 @@ export function PlanView() {
       }
       mutate((d) => {
         const id = addRoom(d, building.id, level.id, rectPoly(g.a, b), ui.roomType as RoomType)?.id
+        const l = lvOf(d)
+        if (l) syncSpaces(l)
         if (id) setTimeout(() => select({ t: 'room', id }))
       })
       return
     }
+    if (g.kind === 'wall') {
+      setDraft(null)
+      const last = poly[poly.length - 1]
+      const pt = snap(toLocal(x, y), { anchors: last ? [last] : g.moved ? [g.a] : [] })
+      if (!g.moved && g.fresh) {
+        setPoly([pt])
+        return
+      }
+      commitWall(g.a, pt, poly)
+      return
+    }
+    if (g.kind === 'stairs') {
+      setDraft(null)
+      if (!g.moved) return placeStair(snapV(toLocal(x, y), 0.05))
+      const b = snap(toLocal(x, y), { anchors: [g.a] })
+      if (dist(g.a, b) < 1) return toast('Drag a little further — a flight needs at least a metre.')
+      placeStair(g.a, b)
+      return
+    }
+    if (g.kind === 'zone') {
+      setDraft(null)
+      if (!g.moved) return labelAt(toLocal(x, y))
+      const b = snap(toLocal(x, y))
+      if (Math.abs(b.x - g.a.x) < 0.3 || Math.abs(b.y - g.a.y) < 0.3) return
+      const id = uid()
+      mutate((d) => {
+        const l = lvOf(d)
+        if (l) l.rooms.push({ id, name: uniqueRoomName(l, 'Area'), type: 'other', poly: rectPoly(g.a, b), source: 'zone' })
+      })
+      setUi({ labelRoom: id })
+      return
+    }
+    if (g.kind === 'wallmove' && !g.moved) return
     if (g.kind === 'building' && !g.moved) {
       tapAt(x, y, `building:${g.id}`)
       return
@@ -621,7 +901,7 @@ export function PlanView() {
     <g opacity={ghost ? 0.4 : active ? 1 : 0.45}>
       {lv.rooms.map((r) => {
         const pts = r.poly.map((q) => `${q.x},${q.y}`).join(' ')
-        const isSel = active && sel?.t === 'room' && sel.id === r.id
+        const isSel = active && ((sel?.t === 'room' && sel.id === r.id) || ui.labelRoom === r.id)
         const tgt = active && ui.target?.t === 'room' && ui.target.id === r.id
         return (
           <polygon
@@ -629,10 +909,10 @@ export function PlanView() {
             data-hit={active && !ghost ? `room:${r.id}` : undefined}
             points={pts}
             fill={ghost ? 'none' : ROOM_TYPE[r.type]?.color ?? '#bbb'}
-            fillOpacity={ghost ? 0 : isSel ? 0.42 : r.open ? 0.16 : 0.24}
-            stroke={ghost ? 'var(--faint)' : isSel || tgt ? 'var(--accent)' : r.open ? 'var(--faint)' : 'none'}
+            fillOpacity={ghost ? 0 : isSel ? 0.42 : r.open || r.source === 'zone' ? 0.16 : 0.24}
+            stroke={ghost ? 'var(--faint)' : isSel || tgt ? 'var(--accent)' : r.open || r.source === 'zone' ? 'var(--faint)' : 'none'}
             strokeWidth={isSel || tgt ? 2.5 : 1}
-            strokeDasharray={ghost || r.open ? '5 4' : undefined}
+            strokeDasharray={ghost || r.open || r.source === 'zone' ? '5 4' : undefined}
             vectorEffect="non-scaling-stroke"
           />
         )
@@ -645,6 +925,11 @@ export function PlanView() {
       {ws.map((w, i) => (
         <line key={i} x1={w.a.x} y1={w.a.y} x2={w.b.x} y2={w.b.y} stroke="var(--plan-wall)" strokeWidth={Math.max(w.thickness, px(2))} strokeLinecap="square" />
       ))}
+      {lv === level &&
+        ui.tool === 'select' &&
+        (lv.walls ?? []).map((w) => (
+          <line key={w.id} data-hit={`wall:${w.id}`} x1={w.a.x} y1={w.a.y} x2={w.b.x} y2={w.b.y} stroke="transparent" strokeWidth={Math.max(0.3, px(16))} strokeLinecap="butt" style={{ cursor: 'pointer' }} />
+        ))}
       {lv.openings.map((o) => {
         const isSel = sel?.t === 'opening' && sel.id === o.id
         const hw = o.width / 2
@@ -671,6 +956,82 @@ export function PlanView() {
       })}
     </g>
   )
+
+  /** Plan symbol for a flight: treads, a line of travel with its arrow, and UP or DN. */
+  const drawStair = (st: Stair, lv: Level, down = false) => {
+    const isSel = !down && sel?.t === 'stair' && sel.id === st.id
+    const tgt = !down && ui.target?.t === 'stair' && ui.target.id === st.id
+    const hr = st.run / 2
+    const hw = st.width / 2
+    const n = stairSteps(stairRise(building, lv))
+    const dog = st.kind === 'dogleg'
+    const flight = dog ? st.run - stairLanding(st) : st.run
+    const treads = dog ? Math.max(2, Math.ceil(n / 2)) : n
+    const line = isSel || tgt ? 'var(--accent)' : 'var(--muted)'
+    const path: Vec2[] = dog
+      ? [v(-hr + 0.12, hw / 2), v(-hr + flight + (st.run - flight) / 2, hw / 2), v(-hr + flight + (st.run - flight) / 2, -hw / 2), v(-hr + 0.12, -hw / 2)]
+      : [v(-hr + 0.12, 0), v(hr - 0.12, 0)]
+    if (down) path.reverse()
+    const tip = path[path.length - 1]
+    const from = path[path.length - 2]
+    const ad = norm(sub(tip, from))
+    const an = v(-ad.y, ad.x)
+    const ah = Math.min(0.2, st.width * 0.28)
+    const head = [tip, add(sub(tip, mul(ad, ah)), mul(an, ah * 0.5)), sub(sub(tip, mul(ad, ah)), mul(an, ah * 0.5))]
+    const d = v(Math.cos(st.angle), Math.sin(st.angle))
+    const start = path[0]
+    const tag = v(st.x + d.x * start.x - d.y * start.y, st.y + d.y * start.x + d.x * start.y)
+    return (
+      <g key={(down ? 'dn' : 'up') + st.id} opacity={down ? 0.75 : 1}>
+        <g transform={`translate(${st.x} ${st.y}) rotate(${deg(st.angle)})`} data-hit={down ? undefined : `stair:${st.id}`} style={{ cursor: down ? undefined : 'pointer' }}>
+          <rect
+            x={-hr}
+            y={-hw}
+            width={st.run}
+            height={st.width}
+            fill="var(--plan-bg)"
+            fillOpacity={down ? 0.5 : 0.92}
+            stroke={line}
+            strokeWidth={isSel || tgt ? 2.5 : 1.4}
+            strokeDasharray={down ? '5 4' : undefined}
+            vectorEffect="non-scaling-stroke"
+          />
+          {Array.from({ length: treads - 1 }, (_, i) => {
+            const x = -hr + ((i + 1) * flight) / treads
+            return <line key={i} x1={x} y1={-hw} x2={x} y2={hw} stroke="var(--faint)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          })}
+          {dog && (
+            <>
+              <line x1={-hr + flight} y1={-hw} x2={-hr + flight} y2={hw} stroke={line} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+              <line x1={-hr} y1={0} x2={-hr + flight} y2={0} stroke={line} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
+            </>
+          )}
+          <polyline points={path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke={line} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+          <polygon points={head.map((q) => `${q.x},${q.y}`).join(' ')} fill={line} />
+          <circle cx={start.x} cy={start.y} r={Math.min(0.05, st.width * 0.08)} fill={line} />
+        </g>
+        {k > 22 && (
+          <text x={tag.x} y={tag.y} dy={-px(5)} textAnchor="middle" fontSize={px(9.5)} className="plan-dim" pointerEvents="none">
+            {down ? 'DN' : 'UP'}
+          </text>
+        )}
+      </g>
+    )
+  }
+
+  const selWall = sel?.t === 'wall' ? (level.walls ?? []).find((w) => w.id === sel.id) : undefined
+  const chainEnd = ui.tool === 'wall' ? poly[poly.length - 1] : undefined
+  const rubber = chainEnd && !draft && hover ? snap(hover, { anchors: [chainEnd] }) : undefined
+  const lenTag = (a: Vec2, b: Vec2, color = 'var(--accent)') => {
+    const L = dist(a, b)
+    if (L * k < 30) return null
+    const dir = norm(sub(b, a))
+    return (
+      <text x={(a.x + b.x) / 2 - dir.y * px(14)} y={(a.y + b.y) / 2 + dir.x * px(14)} textAnchor="middle" dominantBaseline="middle" fontSize={px(12.5)} className="plan-dim" style={{ fill: color }}>
+        {L.toFixed(2)} m
+      </text>
+    )
+  }
 
   const fontRoom = px(Math.max(10, Math.min(14, k * 0.22)))
 
@@ -702,7 +1063,7 @@ export function PlanView() {
                 {drawRooms(b.levels[0], false)}
                 <g opacity={0.45}>{drawWalls(levelWalls(b.levels[0]), { ...b.levels[0], openings: [] })}</g>
                 {(() => {
-                  const pts = b.levels[0].rooms.filter((r) => !r.open).flatMap((r) => r.poly)
+                  const pts = levelPoints(b.levels[0])
                   if (!pts.length) return null
                   const bb = bbox(pts)
                   return (
@@ -718,7 +1079,9 @@ export function PlanView() {
           <g transform={bT(building)} data-hit={siteMode ? `building:${building.id}` : undefined}>
             {below && !siteMode && drawRooms(below, false, true)}
             {drawRooms(level, true)}
+            {!siteMode && below && (below.stairs ?? []).map((st) => drawStair(st, below, true))}
             {drawWalls(walls, level)}
+            {(level.stairs ?? []).map((st) => drawStair(st, level))}
             {ui.layers.labels &&
               level.rooms.map((r) => {
                 const c0 = centroid(r.poly)
@@ -740,7 +1103,7 @@ export function PlanView() {
                 )
               })}
             {siteMode && sel?.t === 'building' && sel.id === building.id && (() => {
-              const pts = level.rooms.flatMap((r) => r.poly)
+              const pts = levelPoints(level)
               if (!pts.length) return null
               const bb = bbox(pts)
               return <rect x={bb.minX - 0.4} y={bb.minY - 0.4} width={bb.maxX - bb.minX + 0.8} height={bb.maxY - bb.minY + 0.8} fill="none" stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" rx={0.2} />
@@ -865,27 +1228,46 @@ export function PlanView() {
                           {L.toFixed(2)}
                         </text>
                       )}
-                      <rect
-                        data-hit={`edge:${selRoom.id}:${i}`}
-                        x={m.x - px(7)}
-                        y={m.y - px(7)}
-                        width={px(14)}
-                        height={px(14)}
-                        rx={px(3)}
-                        fill="var(--plan-bg)"
-                        stroke="var(--accent)"
-                        strokeWidth={2}
-                        vectorEffect="non-scaling-stroke"
-                        style={{ cursor: 'move' }}
-                      />
-                      <circle data-hit={`edge:${selRoom.id}:${i}`} cx={m.x} cy={m.y} r={px(16)} fill="transparent" style={{ cursor: 'move' }} />
+                      {selRoom.source !== 'walls' && (
+                        <>
+                          <rect
+                            data-hit={`edge:${selRoom.id}:${i}`}
+                            x={m.x - px(7)}
+                            y={m.y - px(7)}
+                            width={px(14)}
+                            height={px(14)}
+                            rx={px(3)}
+                            fill="var(--plan-bg)"
+                            stroke="var(--accent)"
+                            strokeWidth={2}
+                            vectorEffect="non-scaling-stroke"
+                            style={{ cursor: 'move' }}
+                          />
+                          <circle data-hit={`edge:${selRoom.id}:${i}`} cx={m.x} cy={m.y} r={px(16)} fill="transparent" style={{ cursor: 'move' }} />
+                        </>
+                      )}
                     </g>
                   )
                 })}
-                {selRoom.poly.map((q, i) => (
-                  <g key={`v${i}`}>
-                    <circle cx={q.x} cy={q.y} r={px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                    <circle data-hit={`vertex:${selRoom.id}:${i}`} cx={q.x} cy={q.y} r={px(16)} fill="transparent" style={{ cursor: 'grab' }} />
+                {selRoom.source !== 'walls' &&
+                  selRoom.poly.map((q, i) => (
+                    <g key={`v${i}`}>
+                      <circle cx={q.x} cy={q.y} r={px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                      <circle data-hit={`vertex:${selRoom.id}:${i}`} cx={q.x} cy={q.y} r={px(16)} fill="transparent" style={{ cursor: 'grab' }} />
+                    </g>
+                  ))}
+              </g>
+            )}
+
+            {/* Selected wall: its length and a handle on each end */}
+            {selWall && ui.tool === 'select' && (
+              <g>
+                <line x1={selWall.a.x} y1={selWall.a.y} x2={selWall.b.x} y2={selWall.b.y} stroke="var(--accent)" strokeWidth={3} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+                {ui.layers.dims && lenTag(selWall.a, selWall.b)}
+                {(['a', 'b'] as const).map((end) => (
+                  <g key={end}>
+                    <circle cx={selWall[end].x} cy={selWall[end].y} r={px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                    <circle data-hit={`wend:${selWall.id}:${end}`} cx={selWall[end].x} cy={selWall[end].y} r={px(16)} fill="transparent" style={{ cursor: 'grab' }} />
                   </g>
                 ))}
               </g>
@@ -910,9 +1292,52 @@ export function PlanView() {
                 </text>
               </g>
             )}
+            {draft?.t === 'zone' && (
+              <g pointerEvents="none">
+                <rect x={Math.min(draft.a.x, draft.b.x)} y={Math.min(draft.a.y, draft.b.y)} width={Math.abs(draft.b.x - draft.a.x)} height={Math.abs(draft.b.y - draft.a.y)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+                <text x={(draft.a.x + draft.b.x) / 2} y={(draft.a.y + draft.b.y) / 2} textAnchor="middle" dominantBaseline="middle" fontSize={px(13)} className="plan-dim">
+                  {Math.abs(draft.b.x - draft.a.x).toFixed(2)} × {Math.abs(draft.b.y - draft.a.y).toFixed(2)} m
+                </text>
+              </g>
+            )}
+            {draft?.t === 'stairs' && dist(draft.a, draft.b) > 0.05 && (
+              <g pointerEvents="none">
+                <g transform={`translate(${(draft.a.x + draft.b.x) / 2} ${(draft.a.y + draft.b.y) / 2}) rotate(${deg(Math.atan2(draft.b.y - draft.a.y, draft.b.x - draft.a.x))})`}>
+                  <rect x={-dist(draft.a, draft.b) / 2} y={-0.45} width={dist(draft.a, draft.b)} height={0.9} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                </g>
+                <circle cx={draft.a.x} cy={draft.a.y} r={px(4.5)} fill="var(--accent)" />
+                {lenTag(draft.a, draft.b)}
+              </g>
+            )}
+            {ui.tool === 'wall' && (
+              <g pointerEvents="none">
+                {poly.length > 1 && <polyline points={poly.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={3} vectorEffect="non-scaling-stroke" />}
+                {draft?.t === 'wall' && (
+                  <>
+                    <line x1={draft.a.x} y1={draft.a.y} x2={draft.b.x} y2={draft.b.y} stroke="var(--accent)" strokeWidth={3} vectorEffect="non-scaling-stroke" />
+                    {lenTag(draft.a, draft.b)}
+                    <circle cx={draft.a.x} cy={draft.a.y} r={px(5)} fill="var(--accent)" />
+                    <circle cx={draft.b.x} cy={draft.b.y} r={px(5)} fill="var(--plan-bg)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                  </>
+                )}
+                {chainEnd && rubber && (
+                  <>
+                    <line x1={chainEnd.x} y1={chainEnd.y} x2={rubber.x} y2={rubber.y} stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+                    {lenTag(chainEnd, rubber)}
+                  </>
+                )}
+                {poly.map((q, i) => (
+                  <circle key={i} cx={q.x} cy={q.y} r={px(i === poly.length - 1 ? 6 : 4)} fill={i === poly.length - 1 ? 'var(--plan-bg)' : 'var(--accent)'} stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                ))}
+                {!chainEnd && !draft && hover && (() => {
+                  const q = snap(hover)
+                  return <circle cx={q.x} cy={q.y} r={px(5)} fill="none" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                })()}
+              </g>
+            )}
             {ui.tool === 'poly' && poly.length > 0 && (
               <g pointerEvents="none">
-                <polyline points={[...poly, ...(hover ? [snap(hover, undefined, poly[poly.length - 1])] : [])].map((q) => `${q.x},${q.y}`).join(' ')} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                <polyline points={[...poly, ...(hover ? [snap(hover, { anchors: poly.slice(-1) })] : [])].map((q) => `${q.x},${q.y}`).join(' ')} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
                 {poly.map((q, i) => (
                   <circle key={i} cx={q.x} cy={q.y} r={px(i === 0 ? 7 : 4.5)} fill={i === 0 ? 'var(--plan-bg)' : 'var(--accent)'} stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
                 ))}
@@ -938,6 +1363,11 @@ export function PlanView() {
         </g>
       </svg>
 
+      {ui.tool === 'wall' && poly.length > 0 && (
+        <button className="btn primary float" style={{ left: '50%', top: 54, transform: 'translateX(-50%)' }} onClick={() => setPoly([])}>
+          {poly.length > 1 ? 'Finish this run' : 'Cancel start point'}
+        </button>
+      )}
       {ui.tool === 'poly' && poly.length >= 3 && (
         <button className="btn primary float" style={{ left: '50%', top: 54, transform: 'translateX(-50%)' }} onClick={finishPoly}>
           Finish room ({poly.length} corners)

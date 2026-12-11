@@ -12,6 +12,7 @@ import {
   addOpening,
   addPoint,
   addRoom,
+  addStair,
   closeRing,
   connect,
   newProject,
@@ -68,8 +69,11 @@ export function buildDemo(): Project {
     addOpening(p, house.id, lvl, { kind: 'door', x, y, angle, width, height: 2.0, sill: 0 })
   const win = (lvl: ID, x: number, y: number, angle: number, width = 1.2) =>
     addOpening(p, house.id, lvl, { kind: 'window', x, y, angle, width, height: 1.2, sill: 0.9 })
+  // a straight flight up the side of the hall, facing the front door
+  addStair(p, house.id, g.id, { x: 4.975, y: 2.3, angle: Math.PI / 2, run: 2.6, width: 0.85 })
+
   door(g.id, 5.4, 0, 0, 0.9)
-  door(g.id, 4.5, 3.2, N)
+  door(g.id, 4.5, 0.5, N)
   door(g.id, 5.4, 4, 0)
   door(g.id, 6.3, 1.2, N)
   door(g.id, 6.3, 3.2, N)
@@ -116,7 +120,7 @@ export function buildDemo(): Project {
   const util = sock(G(8.4, 4, 0.45, N), 'Utility socket')
   sock(G(9, 1.2, 0.45, W), 'Study socket 1')
   sock(G(6.3, 0.5, 0.45, E), 'Study socket 2')
-  sock(G(4.5, 0.8, 0.45, E), 'Hall socket')
+  sock(G(6.3, 2.1, 0.45, W), 'Hall socket')
   sock(G(3.6, 0, 0.45, N), 'Living socket 1')
   sock(G(0, 0.6, 0.45, E), 'Living socket 2')
   sock(G(0, 3.4, 0.45, E), 'Living socket 3')
@@ -133,7 +137,7 @@ export function buildDemo(): Project {
   sock2(F(9, 5, 0.45, W), 'Bed 4 socket 2')
   sock2(F(9, 1.5, 0.45, W), 'Bed 3 socket 1')
   sock2(F(7.5, 0, 0.45, N), 'Bed 3 socket 2')
-  sock2(F(4.5, 1.0, 0.45, E), 'Landing socket')
+  sock2(F(6.3, 2.9, 0.45, W), 'Landing socket')
   sock2(F(4.5, 2.0, 0.45, W), 'Bed 1 socket 1')
   sock2(F(2.0, 0, 0.45, N), 'Bed 1 socket 2')
   sock2(F(0, 1.6, 0.45, E), 'Bed 1 socket 3')
@@ -151,8 +155,8 @@ export function buildDemo(): Project {
   lt('downlight', G(1.6, 5.5, 2.4, 0), 'Kitchen downlight 3')
   lt('switch2', G(5.95, 4, 1.2, N), 'Kitchen switch')
   lt('light', G(2.25, 2, 2.4, 0), 'Living room light')
-  lt('dimmer', G(4.5, 2.6, 1.2, W), 'Living room dimmer')
-  lt('light', G(5.4, 2, 2.4, 0), 'Hall light')
+  lt('dimmer', G(4.5, 1.1, 1.2, W), 'Living room dimmer')
+  lt('light', G(5.85, 2, 2.4, 0), 'Hall light')
   lt('switch-2way', G(4.8, 0, 1.2, N), 'Hall switch')
   lt('outside-light', G(6.0, 0, 2.2, S), 'Front door light')
   lt('light', G(7.65, 1.2, 2.4, 0), 'Study light')
@@ -187,7 +191,7 @@ export function buildDemo(): Project {
   addPoint(p, 'shower', F(6.3, 6.3, 1.8, W), shower.id, undefined, { label: 'Electric shower 9.0 kW' })
 
   const smoke = addCircuit(p, cu.id, 'smoke', { name: 'Smoke & heat alarms' })
-  addPoint(p, 'smoke', G(5.4, 1.2, 2.4, 0), smoke.id, undefined, { label: 'Hall smoke alarm' })
+  addPoint(p, 'smoke', G(5.4, 0.5, 2.4, 0), smoke.id, undefined, { label: 'Hall smoke alarm' })
   addPoint(p, 'heat', G(3.2, 6.4, 2.4, 0), smoke.id, undefined, { label: 'Kitchen heat alarm' })
   addPoint(p, 'smoke', F(5.4, 1.2, 2.4, 0), smoke.id, undefined, { label: 'Landing smoke alarm' })
 
@@ -220,7 +224,7 @@ export function buildDemo(): Project {
     make: 'Example', model: 'WM-8kg', serial: 'WM8-55102', w: 0.6, d: 0.6, ht: 0.85, lastService: shiftDate(-200), nextDue: shiftDate(165),
     pat: [{ date: shiftDate(-200), cls: 'I', visual: true, earthOhm: 0.08, irMOhm: 199, result: 'pass', by: 'KR', note: '' }],
   })
-  addAsset(p, G(5.4, 1.2, 2.35, 0), 'Smoke & heat alarm system (Grade D1, LD2)', 'fire', { make: 'Example', model: 'Mains interlinked ×3', installed: '2021-03-10', lastService: shiftDate(-30), nextDue: shiftDate(335), w: 0.14, d: 0.14, ht: 0.05, circuitId: smoke.id })
+  addAsset(p, G(5.4, 0.5, 2.35, 0), 'Smoke & heat alarm system (Grade D1, LD2)', 'fire', { make: 'Example', model: 'Mains interlinked ×3', installed: '2021-03-10', lastService: shiftDate(-30), nextDue: shiftDate(335), w: 0.14, d: 0.14, ht: 0.05, circuitId: smoke.id })
   addAsset(p, GA(3.75, 5.4, 1.2, E), 'EV charge point', 'ev', { make: 'Example EV', model: '7.4 kW tethered', serial: 'EV74-009812', installed: '2023-06-01', lastService: shiftDate(-400), nextDue: shiftDate(-35), condition: 'fair', w: 0.25, d: 0.15, ht: 0.4, circuitId: ev.id })
   addAsset(p, GA(1.2, 0.2, 0, 0), 'Air compressor', 'plant', { make: 'Example', model: '50 L 2.2 kW', serial: 'AC50-7731', w: 0.8, d: 0.4, ht: 0.7, lastService: shiftDate(-90), nextDue: shiftDate(275), circuitId: gs.id })
 

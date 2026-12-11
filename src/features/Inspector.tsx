@@ -1,16 +1,16 @@
-import { Cable as CableIcon, ClipboardList, Footprints, Link2, MapPin, Network, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, BrickWall, Cable as CableIcon, ClipboardList, Footprints, Link2, MapPin, Network, Plus, RotateCw, Tag, Trash2, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
 import { cableLength, nodeName } from '../elec/routes'
-import { fmtM, polyArea } from '../geom/geom'
+import { add, fmtM, levelAbove, mul, norm, polyArea, round, stairRise, stairSteps, sub, v } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, pointKind } from '../model/catalog'
-import { assignCircuit, circuitRef, findOpening, findRoom, roomContents, sameNode } from '../model/ops'
+import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, sameNode, seatStair, syncSpaces } from '../model/ops'
 import { useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Cable, ID, ObsCode, Observation, Opening, Point, Project, RoomType, RouteMode } from '../model/types'
+import type { Asset, Board, Cable, ID, ObsCode, Observation, Opening, Point, Project, RoomType, RouteMode, Stair } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
-import { Field, Num, NumInput, Select, Text, Toggle, fmtOhm } from '../ui/kit'
+import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 
 const act = () => useStore.getState()
@@ -62,38 +62,54 @@ function RoomEditor({ id }: { id: ID }) {
   const f = findRoom(p, id)
   if (!f) return null
   const { r, l } = f
-  const set = (fn: (r: NonNullable<ReturnType<typeof findRoom>>['r']) => void, key?: string) =>
+  /** `walls` re-works the level's walls and spaces afterwards, for changes that add or remove walls. */
+  const set = (fn: (r: NonNullable<ReturnType<typeof findRoom>>['r']) => void, key?: string, walls = false) =>
     act().mutate((d) => {
       const x = findRoom(d, id)
-      if (x) fn(x.r)
+      if (!x) return
+      fn(x.r)
+      if (walls) syncSpaces(x.l)
     }, key)
   const per = r.poly.reduce((a, q, i) => a + Math.hypot(q.x - r.poly[(i + 1) % r.poly.length].x, q.y - r.poly[(i + 1) % r.poly.length].y), 0)
   const inside = roomContents(p, l.id, l, r.id)
   return (
     <>
-      <Text label="Room name" value={r.name} onChange={(v) => set((x) => void (x.name = v), `rn${id}`)} />
+      <Text
+        label={r.source === 'zone' ? 'Area name' : r.source ? 'Space name' : 'Room name'}
+        value={r.name}
+        onChange={(v) =>
+          set((x) => {
+            x.name = v
+            x.named = true
+          }, `rn${id}`)
+        }
+      />
       <Select
         label="Type"
         value={r.type}
         onChange={(v) =>
-          set((x) => {
-            x.type = v as RoomType
-            x.open = ROOM_TYPE[v as RoomType].open
-          })
+          set(
+            (x) => {
+              x.type = v as RoomType
+              if (!x.source) x.open = ROOM_TYPE[v as RoomType].open
+            },
+            undefined,
+            !r.source,
+          )
         }
         options={ROOM_TYPES.map((t) => ({ value: t.id, label: t.label }))}
       />
       <dl className="kv">
         <dt>Floor area</dt>
         <dd>{polyArea(r.poly).toFixed(1)} m²</dd>
-        <dt>{r.open ? 'Boundary' : 'Wall length'}</dt>
+        <dt>{r.open || r.source === 'zone' ? 'Boundary' : 'Wall length'}</dt>
         <dd>{fmtM(per, 1)}</dd>
         <dt>In this room</dt>
         <dd>
           {inside.points.length} points · {inside.boards.length} boards · {inside.assets.length} assets
         </dd>
       </dl>
-      <Toggle label="Open area (no walls)" checked={!!r.open} onChange={(v) => set((x) => void (x.open = v))} />
+      {!r.source && <Toggle label="Open area (no walls)" checked={!!r.open} onChange={(v) => set((x) => void (x.open = v), undefined, true)} />}
       {(inside.points.length > 0 || inside.assets.length > 0 || inside.boards.length > 0) && (
         <div className="col gap4">
           <div className="section-title">Contents</div>
@@ -118,8 +134,18 @@ function RoomEditor({ id }: { id: ID }) {
         </div>
       )}
       <Text label="Notes" value={r.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rnotes${id}`)} />
-      <div className="tiny faint">Drag a corner to reshape, drag an edge to push or pull the wall, double-tap an edge handle to add a corner.</div>
-      <Actions target={{ t: 'room', id }} />
+      <div className="tiny faint">
+        {r.source === 'walls'
+          ? 'This space follows the walls around it. To reshape it, tap one of its walls and drag the wall or its ends.'
+          : r.source === 'zone'
+            ? 'A labelled area with no walls of its own. Drag a corner to reshape it or an edge to push or pull it.'
+            : 'Drag a corner to reshape, drag an edge to push or pull the wall, double-tap an edge handle to add a corner.'}
+      </div>
+      <Actions target={{ t: 'room', id }}>
+        <button className="btn sm" onClick={() => act().setUi({ labelRoom: id })} title="Pick a name from the list">
+          <Tag size={15} /> Label
+        </button>
+      </Actions>
     </>
   )
 }
@@ -137,6 +163,171 @@ function ItemRow(props: { icon: ReactNode; name: string; sub?: string; target: T
 }
 
 // ───────── Opening ─────────
+
+// ───────── Wall ─────────
+
+const WALL_THICKNESS = [
+  { value: 0, label: 'Automatic — outside 225, inside 100 mm' },
+  { value: 0.075, label: '75 mm — thin partition' },
+  { value: 0.1, label: '100 mm — stud or single block' },
+  { value: 0.15, label: '150 mm' },
+  { value: 0.225, label: '225 mm — one-brick solid' },
+  { value: 0.3, label: '300 mm — cavity wall' },
+  { value: 0.45, label: '450 mm — thick stone' },
+]
+
+function WallEditor({ id }: { id: ID }) {
+  const p = useProject()
+  const f = findWall(p, id)
+  if (!f) return null
+  const { w, l } = f
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y)
+  const setLength = (len: number) =>
+    act().mutate((d) => {
+      const x = findWall(d, id)
+      if (!x || len < 0.1) return
+      // stretch from the first end; whatever is joined to the far end goes with it
+      const to = add(x.w.a, mul(norm(sub(x.w.b, x.w.a)), len))
+      const joint = jointAt(x.l, x.w.b)
+      const hosted = hostedOn(d, x.l, joint.map((j) => j.wallId))
+      moveJoint(x.l, joint, v(round(to.x, 0.001), round(to.y, 0.001)))
+      moveHosted(d, x.l, hosted)
+      syncSpaces(x.l)
+    }, `wlen${id}`)
+  const beside = l.rooms.filter((r) => r.source === 'walls' && r.poly.some((q, i) => onSeg(q, r.poly[(i + 1) % r.poly.length], w.a, w.b)))
+  return (
+    <>
+      <Num label="Length" unit="m" value={round(L, 0.01)} dp={2} min={0.1} required onChange={(n) => setLength(n!)} />
+      <Select
+        label="Thickness"
+        value={w.thickness ?? 0}
+        onChange={(t) =>
+          act().mutate((d) => {
+            const x = findWall(d, id)
+            if (x) x.w.thickness = t || undefined
+          })
+        }
+        options={WALL_THICKNESS}
+      />
+      <dl className="kv">
+        <dt>Between</dt>
+        <dd>{beside.length ? beside.map((r) => r.name).join(' · ') : 'Not closing anything in yet'}</dd>
+      </dl>
+      <div className="tiny faint">Drag the wall to move it, or drag either end to stretch or swing it. Walls that meet at a corner stay joined, and doors, windows and anything fixed to the wall move with it.</div>
+      <Actions />
+    </>
+  )
+}
+
+/** Does the stretch ab lie along the wall cd? */
+function onSeg(a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }, d: { x: number; y: number }) {
+  const L = Math.hypot(d.x - c.x, d.y - c.y)
+  if (L < 1e-6) return false
+  const off = (q: { x: number; y: number }) => Math.abs(((q.x - c.x) * (d.y - c.y) - (q.y - c.y) * (d.x - c.x)) / L)
+  const t = (q: { x: number; y: number }) => ((q.x - c.x) * (d.x - c.x) + (q.y - c.y) * (d.y - c.y)) / (L * L)
+  if (off(a) > 0.02 || off(b) > 0.02) return false
+  return Math.min(Math.max(t(a), t(b)), 1) - Math.max(Math.min(t(a), t(b)), 0) > 0.02 / L
+}
+
+// ───────── Stairs ─────────
+
+function StairEditor({ id }: { id: ID }) {
+  const p = useProject()
+  const f = findStair(p, id)
+  if (!f) return null
+  const { s, l, b } = f
+  /** `seat` slides the flight back against the wall beside it after a change of width. */
+  const set = (fn: (x: Stair) => void, key?: string, seat = false) =>
+    act().mutate((d) => {
+      const x = findStair(d, id)
+      if (!x) return
+      fn(x.s)
+      if (seat) seatStair(x.l, x.s)
+    }, key)
+  const up = levelAbove(b, l)
+  const rise = stairRise(b, l)
+  const steps = stairSteps(rise)
+  const going = s.kind === 'dogleg' ? (s.run - Math.min(s.width / 2, s.run * 0.4)) / Math.max(1, Math.ceil(steps / 2) - 1) : s.run / Math.max(1, steps - 1)
+  return (
+    <>
+      <Text label="Name" value={s.name} onChange={(n) => set((x) => void (x.name = n), `stn${id}`)} />
+      <Field label="Shape">
+        <Seg<Stair['kind']>
+          value={s.kind}
+          onChange={(k) =>
+            set(
+              (x) => {
+                // a dog-leg is two flights side by side, so it wants about twice the width and less length;
+                // the bottom step stays where it is
+                const d = { x: Math.cos(x.angle), y: Math.sin(x.angle) }
+                const foot = { x: x.x - (d.x * x.run) / 2, y: x.y - (d.y * x.run) / 2 }
+                if (k === 'dogleg' && x.kind !== 'dogleg') {
+                  x.width = round(Math.max(x.width * 2, 1.8), 0.05)
+                  x.run = round(Math.max(2.2, x.run * 0.7), 0.05)
+                } else if (k === 'straight' && x.kind === 'dogleg') {
+                  x.width = round(Math.max(0.8, x.width / 2), 0.05)
+                  x.run = round(x.run / 0.7, 0.05)
+                }
+                x.kind = k
+                x.x = round(foot.x + (d.x * x.run) / 2, 0.01)
+                x.y = round(foot.y + (d.y * x.run) / 2, 0.01)
+              },
+              undefined,
+              true,
+            )
+          }
+          options={[
+            { value: 'straight', label: 'Straight flight' },
+            { value: 'dogleg', label: 'Dog-leg (half landing)' },
+          ]}
+        />
+      </Field>
+      <div className="grid c2">
+        <Num label="Length on plan" unit="m" value={s.run} dp={2} min={0.8} required onChange={(n) => set((x) => void (x.run = Math.max(0.8, n!)), `strun${id}`)} />
+        <Num label={s.kind === 'dogleg' ? 'Overall width' : 'Width'} unit="m" value={s.width} dp={2} min={0.5} required onChange={(n) => set((x) => void (x.width = Math.max(0.5, n!)), `stw${id}`, true)} />
+      </div>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <button className="btn sm" onClick={() => set((x) => void (x.angle = Math.atan2(Math.sin(x.angle + Math.PI / 2), Math.cos(x.angle + Math.PI / 2))))} title="Turn a quarter turn">
+          <RotateCw size={15} /> Turn
+        </button>
+        <button className="btn sm" onClick={() => set((x) => void (x.angle = Math.atan2(Math.sin(x.angle + Math.PI), Math.cos(x.angle + Math.PI))))} title="Swap which end is the bottom">
+          <ArrowLeftRight size={15} /> Swap ends
+        </button>
+      </div>
+      <dl className="kv">
+        <dt>Climbs</dt>
+        <dd>
+          {rise.toFixed(2)} m in {steps} steps
+        </dd>
+        <dt>Each step</dt>
+        <dd>
+          {Math.round((rise / steps) * 1000)} mm rise · {Math.round(going * 1000)} mm going
+        </dd>
+        <dt>From → to</dt>
+        <dd>
+          {l.name} → {up ? up.name : 'no level above yet'}
+        </dd>
+      </dl>
+      {!up && (
+        <button
+          className="btn"
+          onClick={() => {
+            let nid = ''
+            act().mutate((d) => {
+              nid = addLevelLike(d, b.id, l.id)?.id ?? ''
+            })
+            if (nid) act().toast('Level added above with the same walls — the stairs now lead up to it')
+          }}
+        >
+          <Plus size={16} /> Add the level these stairs lead to
+        </button>
+      )}
+      <Text label="Notes" value={s.notes} area rows={2} onChange={(n) => set((x) => void (x.notes = n), `stno${id}`)} />
+      <div className="tiny faint">Drag the stairs on the plan to move them. The arrow points up the flight. In Walk mode you can climb them to the next level; the floor above is opened up over the flight automatically.</div>
+      <Actions target={{ t: 'stair', id }} />
+    </>
+  )
+}
 
 function OpeningEditor({ id }: { id: ID }) {
   const p = useProject()
@@ -651,6 +842,21 @@ export function Inspector() {
       title = f.r.name
       icon = <span className="swatch" style={{ background: ROOM_TYPE[f.r.type]?.color }} />
       body = <RoomEditor id={sel.id} />
+      break
+    }
+    case 'wall': {
+      if (!findWall(p, sel.id)) return null
+      title = 'Wall'
+      icon = <BrickWall size={18} />
+      body = <WallEditor id={sel.id} />
+      break
+    }
+    case 'stair': {
+      const f = findStair(p, sel.id)
+      if (!f) return null
+      title = f.s.name
+      icon = <Footprints size={18} />
+      body = <StairEditor id={sel.id} />
       break
     }
     case 'opening': {

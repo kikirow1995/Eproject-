@@ -1,7 +1,7 @@
 // Pure operations on a (draft) project. Used by the store inside immer
 // producers and by the demo builder.
 
-import { dist, roomForItem, v } from '../geom/geom'
+import { closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, lerp, levelPoints, levelWalls, mul, nearestWall, norm, pointInPoly, polyArea, roomForItem, sub, v } from '../geom/geom'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, POINT_KIND, ROOM_TYPE, pointKind } from './catalog'
 import type {
@@ -21,8 +21,10 @@ import type {
   Project,
   Room,
   RoomType,
+  Stair,
   Supply,
   Vec2,
+  Wall,
 } from './types'
 
 export const uid = (): ID => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
@@ -56,7 +58,7 @@ export function defaultSupply(): Supply {
 }
 
 export function newLevel(name: string, elevation: number, height = 2.4): Level {
-  return { id: uid(), name, elevation, height, rooms: [], openings: [] }
+  return { id: uid(), name, elevation, height, rooms: [], openings: [], walls: [], stairs: [] }
 }
 
 export function newBuilding(name: string, origin: Vec2 = v(0, 0)): Building {
@@ -97,7 +99,7 @@ export function getLevel(p: Project, buildingId: ID, levelId: ID): Level | undef
 export function addBuilding(p: Project, name?: string): Building {
   // Place new buildings to the right of everything already on the site.
   let maxX = 0
-  for (const b of p.buildings) for (const l of b.levels) for (const r of l.rooms) for (const q of r.poly) maxX = Math.max(maxX, b.origin.x + q.x)
+  for (const b of p.buildings) for (const l of b.levels) for (const q of levelPoints(l)) maxX = Math.max(maxX, b.origin.x + q.x)
   const b = newBuilding(name ?? `Building ${p.buildings.length + 1}`, v(Math.ceil(maxX + 4), 0))
   p.buildings.push(b)
   return b
@@ -125,6 +127,253 @@ export function addRoom(p: Project, buildingId: ID, levelId: ID, poly: Vec2[], t
   const room: Room = { id: uid(), name: n, type, poly, open: ROOM_TYPE[type].open }
   l.rooms.push(room)
   return room
+}
+
+// ───────────────────────── Walls and the spaces they enclose ─────────────────────────
+
+export function addWall(p: Project, buildingId: ID, levelId: ID, a: Vec2, b: Vec2, thickness?: number): Wall | undefined {
+  const l = getLevel(p, buildingId, levelId)
+  if (!l || dist(a, b) < 0.05) return undefined
+  l.walls ??= []
+  // drawing over a wall that is already there adds nothing
+  if (l.walls.some((w) => (dist(w.a, a) < 0.012 && dist(w.b, b) < 0.012) || (dist(w.a, b) < 0.012 && dist(w.b, a) < 0.012))) return undefined
+  const w: Wall = { id: uid(), a: { ...a }, b: { ...b }, thickness }
+  l.walls.push(w)
+  syncSpaces(l)
+  return w
+}
+
+export function findWall(p: Project, id: ID): { b: Building; l: Level; w: Wall } | undefined {
+  for (const b of p.buildings) for (const l of b.levels) for (const w of l.walls ?? []) if (w.id === id) return { b, l, w }
+  return undefined
+}
+
+export function findStair(p: Project, id: ID): { b: Building; l: Level; s: Stair } | undefined {
+  for (const b of p.buildings) for (const l of b.levels) for (const s of l.stairs ?? []) if (s.id === id) return { b, l, s }
+  return undefined
+}
+
+export function addStair(p: Project, buildingId: ID, levelId: ID, o: Partial<Stair> & { x: number; y: number }): Stair | undefined {
+  const l = getLevel(p, buildingId, levelId)
+  if (!l) return undefined
+  l.stairs ??= []
+  const n = l.stairs.length
+  const s: Stair = { id: uid(), name: n ? `Stairs ${n + 1}` : 'Stairs', angle: -Math.PI / 2, run: 2.6, width: 0.9, kind: 'straight', ...o }
+  l.stairs.push(s)
+  return s
+}
+
+/** Slide a flight sideways so it sits against a wall it runs alongside, rather than through it. */
+export function seatStair(l: Level, s: Stair) {
+  const nw = nearestWall(levelWalls(l), v(s.x, s.y), s.width / 2 + 0.12)
+  if (!nw) return
+  // only a wall running the same way as the flight
+  if (Math.abs(nw.dir.x * Math.sin(s.angle) - nw.dir.y * Math.cos(s.angle)) > 0.12) return
+  const off = s.width / 2 + nw.wall.thickness / 2
+  s.x = Math.round((nw.pt.x + nw.normal.x * off) * 100) / 100
+  s.y = Math.round((nw.pt.y + nw.normal.y * off) * 100) / 100
+}
+
+/** Add a level on top of the building with the same walls, rooms and windows as an existing one. */
+export function addLevelLike(p: Project, buildingId: ID, levelId: ID): Level | undefined {
+  const src = getLevel(p, buildingId, levelId)
+  const nl = addLevel(p, buildingId)
+  if (!src || !nl) return nl
+  nl.height = src.height
+  nl.walls = (src.walls ?? []).map((w) => ({ ...w, id: uid(), a: { ...w.a }, b: { ...w.b } }))
+  // the same shapes, but left unlabelled: the rooms upstairs are rarely the rooms downstairs
+  nl.rooms = src.rooms
+    .filter((r) => !r.open && r.source !== 'zone')
+    .map((r, i) => ({ id: uid(), name: `Space ${i + 1}`, type: 'other' as const, poly: r.poly.map((q) => ({ ...q })), source: r.source }))
+  nl.openings = src.openings.filter((o) => o.kind === 'window').map((o) => ({ ...o, id: uid() }))
+  syncSpaces(nl)
+  return nl
+}
+
+const nextSpaceName = (l: Level) => {
+  const used = new Set(l.rooms.map((r) => r.name))
+  let n = 1
+  while (used.has(`Space ${n}`)) n++
+  return `Space ${n}`
+}
+
+/** A name that no other room on the level is using: "Bedroom", then "Bedroom 2"… */
+export function uniqueRoomName(l: Level, base: string, exceptId?: ID): string {
+  const used = new Set(l.rooms.filter((r) => r.id !== exceptId).map((r) => r.name))
+  if (!used.has(base)) return base
+  let n = 2
+  while (used.has(`${base} ${n}`)) n++
+  return `${base} ${n}`
+}
+
+/**
+ * Keep the spaces of a level in step with its walls. Every area the walls close
+ * in becomes a space that can be labelled; a hand-drawn room that walls now
+ * divide is turned into walls plus the spaces either side, keeping its name.
+ */
+export function syncSpaces(l: Level) {
+  l.walls ??= []
+  const traced = l.rooms.filter((r) => r.source === 'walls')
+  if (l.walls.length === 0 && traced.length === 0) return
+  const edgesOf = (poly: Vec2[]) => poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }))
+  const solid = l.rooms.filter(hasOwnWalls)
+  const faces = detectFaces([...l.walls.map((w) => ({ a: w.a, b: w.b })), ...solid.flatMap((r) => edgesOf(r.poly))]).map((poly) => ({
+    poly,
+    area: Math.abs(polyArea(poly)),
+    at: interiorPoint(poly),
+    taken: false,
+  }))
+
+  // areas that are simply a hand-drawn room need nothing doing
+  const whole = new Set<ID>()
+  for (const f of faces) {
+    const r = solid.find((x) => !whole.has(x.id) && pointInPoly(f.at, x.poly) && Math.abs(Math.abs(polyArea(x.poly)) - f.area) < Math.max(0.05, f.area * 0.04))
+    if (r) {
+      whole.add(r.id)
+      f.taken = true
+    }
+  }
+
+  // a hand-drawn room cut up by walls becomes walls plus spaces
+  const settled = new Set<ID>()
+  for (const r of solid) {
+    if (whole.has(r.id)) continue
+    const inside = faces.filter((f) => !f.taken && pointInPoly(f.at, r.poly))
+    const area = Math.abs(polyArea(r.poly))
+    if (inside.length < 1 || inside.reduce((a, f) => a + f.area, 0) < area * 0.9) continue
+    for (const e of edgesOf(r.poly)) {
+      if (dist(e.a, e.b) < 0.05) continue
+      if (l.walls.some((w) => (dist(w.a, e.a) < 0.012 && dist(w.b, e.b) < 0.012) || (dist(w.a, e.b) < 0.012 && dist(w.b, e.a) < 0.012))) continue
+      l.walls.push({ id: uid(), a: { ...e.a }, b: { ...e.b } })
+    }
+    const at = interiorPoint(r.poly)
+    const heir = inside.find((f) => pointInPoly(at, f.poly)) ?? inside.reduce((m, f) => (f.area > m.area ? f : m), inside[0])
+    r.poly = heir.poly
+    r.source = 'walls'
+    r.named = true
+    heir.taken = true
+    settled.add(r.id)
+  }
+
+  // spaces already traced follow their walls; named ones first so they keep their area
+  const followers = l.rooms.filter((r) => r.source === 'walls' && !settled.has(r.id))
+  followers.sort((a, b) => Number(!!b.named) - Number(!!a.named))
+  const gone = new Set<ID>()
+  for (const r of followers) {
+    const at = interiorPoint(r.poly)
+    const f = faces.filter((x) => !x.taken && pointInPoly(at, x.poly)).sort((a, b) => a.area - b.area)[0]
+    if (f) {
+      r.poly = f.poly
+      f.taken = true
+    } else if (!r.named) gone.add(r.id)
+  }
+  if (gone.size) l.rooms = l.rooms.filter((r) => !gone.has(r.id))
+
+  // anything newly closed in is a new space
+  for (const f of faces) {
+    if (f.taken) continue
+    l.rooms.push({ id: uid(), name: nextSpaceName(l), type: 'other', poly: f.poly, source: 'walls' })
+  }
+}
+
+export function syncLevelSpaces(p: Project, buildingId: ID, levelId: ID) {
+  const l = getLevel(p, buildingId, levelId)
+  if (l) syncSpaces(l)
+}
+
+/** The smallest closed-in area around a plan position, whether or not it is a room yet. */
+export function enclosureAt(l: Level, at: Vec2): Vec2[] | undefined {
+  const edgesOf = (poly: Vec2[]) => poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }))
+  const faces = detectFaces([...(l.walls ?? []).map((w) => ({ a: w.a, b: w.b })), ...l.rooms.filter(hasOwnWalls).flatMap((r) => edgesOf(r.poly))])
+  return faces.filter((f) => pointInPoly(at, f)).sort((a, b) => Math.abs(polyArea(a)) - Math.abs(polyArea(b)))[0]
+}
+
+/** Things fixed to a wall, remembered by how far along it they sit, so they can follow it. */
+export interface Hosted {
+  t: 'opening' | 'point' | 'board'
+  id: ID
+  wallId: ID
+  along: number
+  side: number
+}
+
+export function hostedOn(p: Project, l: Level, wallIds: ID[]): Hosted[] {
+  const out: Hosted[] = []
+  for (const w of (l.walls ?? []).filter((x) => wallIds.includes(x.id))) {
+    const L = dist(w.a, w.b)
+    if (L < 0.05) continue
+    const dir = norm(sub(w.b, w.a))
+    const n = v(-dir.y, dir.x)
+    for (const o of l.openings) {
+      const c = closestOnSeg(v(o.x, o.y), w.a, w.b)
+      if (c.d < 0.15 && c.t > 0 && c.t < 1) out.push({ t: 'opening', id: o.id, wallId: w.id, along: c.t, side: 1 })
+    }
+    const fixed = (t: 'point' | 'board', list: (Point | Board)[]) => {
+      for (const it of list) {
+        if (it.levelId !== l.id) continue
+        if (t === 'point' && pointKind((it as Point).kind).mount !== 'wall') continue
+        const c = closestOnSeg(v(it.x, it.y), w.a, w.b)
+        if (c.d < 0.06) out.push({ t, id: it.id, wallId: w.id, along: c.t, side: Math.cos(it.angle) * n.x + Math.sin(it.angle) * n.y >= 0 ? 1 : -1 })
+      }
+    }
+    fixed('point', p.points)
+    fixed('board', p.boards)
+  }
+  return out
+}
+
+export function moveHosted(p: Project, l: Level, hosted: Hosted[]) {
+  for (const h of hosted) {
+    const w = (l.walls ?? []).find((x) => x.id === h.wallId)
+    if (!w || dist(w.a, w.b) < 0.05) continue
+    const at = lerp(w.a, w.b, h.along)
+    const dir = norm(sub(w.b, w.a))
+    if (h.t === 'opening') {
+      const o = l.openings.find((x) => x.id === h.id)
+      if (!o) continue
+      o.x = at.x
+      o.y = at.y
+      o.angle = Math.atan2(dir.y, dir.x)
+    } else {
+      const it = h.t === 'point' ? p.points.find((x) => x.id === h.id) : p.boards.find((x) => x.id === h.id)
+      if (!it) continue
+      const n = mul(v(-dir.y, dir.x), h.side)
+      it.x = at.x
+      it.y = at.y
+      it.angle = Math.atan2(n.y, n.x)
+    }
+  }
+}
+
+/** Wall ends that meet at a position: dragging one drags them all, so corners stay joined. */
+export function jointAt(l: Level, at: Vec2): { wallId: ID; end: 'a' | 'b' }[] {
+  const out: { wallId: ID; end: 'a' | 'b' }[] = []
+  for (const w of l.walls ?? []) {
+    if (dist(w.a, at) < 0.012) out.push({ wallId: w.id, end: 'a' })
+    else if (dist(w.b, at) < 0.012) out.push({ wallId: w.id, end: 'b' })
+  }
+  return out
+}
+
+export function moveJoint(l: Level, joint: { wallId: ID; end: 'a' | 'b' }[], to: Vec2) {
+  for (const j of joint) {
+    const w = (l.walls ?? []).find((x) => x.id === j.wallId)
+    if (w) w[j.end] = { ...to }
+  }
+}
+
+export function removeWall(p: Project, id: ID) {
+  const f = findWall(p, id)
+  if (!f) return
+  f.l.walls = f.l.walls.filter((w) => w.id !== id)
+  syncSpaces(f.l)
+}
+
+export function removeRoom(p: Project, id: ID) {
+  const f = findRoom(p, id)
+  if (!f) return
+  f.l.rooms = f.l.rooms.filter((r) => r.id !== id)
+  syncSpaces(f.l)
 }
 
 export function addOpening(p: Project, buildingId: ID, levelId: ID, o: Omit<Opening, 'id'>): Opening | undefined {

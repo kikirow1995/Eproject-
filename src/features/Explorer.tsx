@@ -108,7 +108,9 @@ export function Explorer() {
     const where = (b: Building, l: Level, room?: Room) => [room?.name, l.name, p.buildings.length > 1 ? b.name : ''].filter(Boolean).join(' · ')
     for (const { b, levels } of tree) {
       if (hit(b.name)) out.push(<Row key={b.id} pad={0} icon={<Building2 size={16} />} name={b.name} sub="Building" target={{ t: 'building', id: b.id }} />)
-      for (const { l, rooms } of levels)
+      for (const { l, rooms } of levels) {
+        for (const st of l.stairs ?? [])
+          if (hit(st.name, 'stairs', 'staircase')) out.push(<Row key={st.id} pad={0} icon={<Footprints size={16} />} name={st.name} sub={where(b, l)} target={{ t: 'stair', id: st.id }} />)
         for (const n of rooms) {
           if (n.room && hit(n.room.name, ROOM_TYPE[n.room.type]?.label))
             out.push(<Row key={n.room.id} pad={0} icon={<span className="swatch" style={{ background: ROOM_TYPE[n.room.type]?.color }} />} name={n.room.name} sub={where(b, l)} target={{ t: 'room', id: n.room.id }} />)
@@ -147,6 +149,7 @@ export function Explorer() {
                 />,
               )
         }
+      }
     }
     return out
   }, [q, tree, p])
@@ -225,8 +228,18 @@ export function Explorer() {
                       </button>
                       <Layers size={15} />
                       <div className="grow ellipsis">{l.name}</div>
-                      <span className="tiny faint">{rooms.filter((r) => r.room).length} rooms</span>
+                      <span className="tiny faint">{rooms.filter((r) => r.room).length} spaces</span>
                     </div>
+                    {open[l.id] &&
+                      show === 'all' &&
+                      (l.stairs ?? []).map((st) => (
+                        <div key={st.id} className={`tree-row ${selId === st.id ? 'on' : ''}`} style={{ paddingLeft: 28 }} onClick={() => goTo({ t: 'stair', id: st.id })}>
+                          <span className="tw" />
+                          <Footprints size={15} color="var(--muted)" />
+                          <div className="grow ellipsis">{st.name}</div>
+                          <Go target={{ t: 'stair', id: st.id }} />
+                        </div>
+                      ))}
                     {open[l.id] &&
                       rooms.map((n) => {
                         const id = n.room?.id ?? `loose:${l.id}`
@@ -248,9 +261,9 @@ export function Explorer() {
                           </div>
                         )
                       })}
-                    {open[l.id] && rooms.length === 0 && (
+                    {open[l.id] && rooms.length === 0 && (l.stairs ?? []).length === 0 && (
                       <div className="tiny faint" style={{ padding: '4px 0 6px 52px' }}>
-                        No rooms drawn on this level yet.
+                        Nothing drawn on this level yet.
                       </div>
                     )}
                   </div>

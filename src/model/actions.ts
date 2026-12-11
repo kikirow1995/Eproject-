@@ -1,7 +1,7 @@
 // UI-level actions shared by the inspector, keyboard shortcuts and menus.
 
 import { confirmDialog } from '../ui/kit'
-import { findOpening, findRoom, removeBoard, removeBuilding, removeCable, removePoint } from './ops'
+import { findOpening, findRoom, findStair, removeBoard, removeBuilding, removeCable, removePoint, removeRoom, removeWall } from './ops'
 import { useStore } from './store'
 
 export async function deleteSelection() {
@@ -19,11 +19,19 @@ export async function deleteSelection() {
     }
     if (!(await confirmDialog('Delete this building?', 'All of its levels, rooms, boards, points and assets will be removed. You can undo this.'))) return
   }
+  // a space traced from walls exists for as long as the walls close it in
+  const traced = sel.t === 'room' && findRoom(p, sel.id)?.r.source === 'walls'
   mutate((d) => {
     switch (sel.t) {
-      case 'room': {
-        const f = findRoom(d, sel.id)
-        if (f) f.l.rooms = f.l.rooms.filter((r) => r.id !== sel.id)
+      case 'room':
+        removeRoom(d, sel.id)
+        break
+      case 'wall':
+        removeWall(d, sel.id)
+        break
+      case 'stair': {
+        const f = findStair(d, sel.id)
+        if (f) f.l.stairs = f.l.stairs.filter((x) => x.id !== sel.id)
         break
       }
       case 'opening': {
@@ -58,7 +66,7 @@ export async function deleteSelection() {
     if (b) setUi({ buildingId: b.id, levelId: b.levels[0].id })
   }
   if (ui.target?.id === sel.id) setUi({ target: undefined })
-  toast('Deleted — undo to bring it back')
+  toast(traced ? 'Label cleared. The walls still close this space in — delete a wall to open it up.' : 'Deleted — undo to bring it back')
 }
 
 interface HostDownloads {

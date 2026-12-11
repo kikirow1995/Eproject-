@@ -1,4 +1,4 @@
-import type { Building, Level, Opening, Room, Vec2, Vec3 } from '../model/types'
+import type { Building, Level, Opening, Room, Stair, Vec2, Vec3 } from '../model/types'
 
 export const v = (x: number, y: number): Vec2 => ({ x, y })
 export const add = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x + b.x, y: a.y + b.y })
@@ -103,73 +103,100 @@ export interface WallSeg {
 
 const QA = 1e-3
 
+/** True for rooms that build their own walls from their outline. */
+export const hasOwnWalls = (r: Room) => !r.open && !r.source
+
+const wallCache = new WeakMap<Level, WallSeg[]>()
+
 /**
- * Derive unique wall segments for a level from its room polygons. Collinear,
- * overlapping room edges (party walls) are merged so each stretch of wall is
- * emitted exactly once.
+ * Derive the unique wall segments of a level from its room outlines and its
+ * drawn walls. Collinear, overlapping stretches (party walls, a drawn wall
+ * traced over a room edge) are merged so each stretch is emitted exactly once.
  */
 export function levelWalls(level: Level): WallSeg[] {
+  // only a level that can no longer change is safe to remember
+  if (!Object.isFrozen(level)) return deriveWalls(level)
+  const hit = wallCache.get(level)
+  if (hit) return hit
+  const out = deriveWalls(level)
+  wallCache.set(level, out)
+  return out
+}
+
+function deriveWalls(level: Level): WallSeg[] {
+  interface Iv {
+    s: number
+    e: number
+    /** 'room' builds a wall, 'wall' is a drawn wall, 'side' only says a space lies against it. */
+    kind: 'room' | 'wall' | 'side'
+    thickness?: number
+  }
   interface Line {
     // normalised direction and offset identify the infinite line
     dir: Vec2
     off: number
-    ivs: [number, number][]
+    ivs: Iv[]
   }
   const lines = new Map<string, Line>()
-  for (const room of level.rooms) {
-    if (room.open) continue
-    const n = room.poly.length
-    for (let i = 0; i < n; i++) {
-      const a = room.poly[i]
-      const b = room.poly[(i + 1) % n]
-      if (dist(a, b) < 1e-4) continue
-      let d = norm(sub(b, a))
-      // canonical direction so opposite edges map to the same line
-      if (d.x < -QA || (Math.abs(d.x) <= QA && d.y < 0)) d = mul(d, -1)
-      const nrm = v(-d.y, d.x)
-      const off = dot(a, nrm)
-      const key = `${Math.round(Math.atan2(d.y, d.x) * 2000)}|${Math.round(off * 200)}`
-      let line = lines.get(key)
-      if (!line) {
-        line = { dir: d, off, ivs: [] }
-        lines.set(key, line)
-      }
-      const ta = dot(a, d)
-      const tb = dot(b, d)
-      line.ivs.push([Math.min(ta, tb), Math.max(ta, tb)])
+  const put = (a: Vec2, b: Vec2, kind: Iv['kind'], thickness?: number) => {
+    if (dist(a, b) < 1e-4) return
+    let d = norm(sub(b, a))
+    // canonical direction so opposite edges map to the same line
+    if (d.x < -QA || (Math.abs(d.x) <= QA && d.y < 0)) d = mul(d, -1)
+    const nrm = v(-d.y, d.x)
+    const off = dot(a, nrm)
+    const key = `${Math.round(Math.atan2(d.y, d.x) * 2000)}|${Math.round(off * 200)}`
+    let line = lines.get(key)
+    if (!line) {
+      line = { dir: d, off, ivs: [] }
+      lines.set(key, line)
     }
+    const ta = dot(a, d)
+    const tb = dot(b, d)
+    line.ivs.push({ s: Math.min(ta, tb), e: Math.max(ta, tb), kind, thickness })
   }
+  for (const room of level.rooms) {
+    if (room.open || room.source === 'zone') continue
+    const kind = room.source === 'walls' ? 'side' : 'room'
+    const n = room.poly.length
+    for (let i = 0; i < n; i++) put(room.poly[i], room.poly[(i + 1) % n], kind)
+  }
+  for (const w of level.walls ?? []) put(w.a, w.b, 'wall', w.thickness)
+
   const out: WallSeg[] = []
   for (const line of lines.values()) {
-    const cuts = Array.from(new Set(line.ivs.flat().map((t) => Math.round(t * 1000) / 1000))).sort((p, q) => p - q)
+    if (!line.ivs.some((iv) => iv.kind !== 'side')) continue
+    const cuts = Array.from(new Set(line.ivs.flatMap((iv) => [iv.s, iv.e]).map((t) => Math.round(t * 1000) / 1000))).sort((p, q) => p - q)
     const nrm = v(-line.dir.y, line.dir.x)
     const base = mul(nrm, line.off)
-    let cur: { t0: number; t1: number; shared: number } | null = null
+    const mk = (c: { t0: number; t1: number; shared: number; thickness: number }): WallSeg => ({
+      a: add(base, mul(line.dir, c.t0)),
+      b: add(base, mul(line.dir, c.t1)),
+      shared: c.shared,
+      thickness: c.thickness,
+    })
+    let cur: { t0: number; t1: number; shared: number; thickness: number } | null = null
     for (let i = 0; i < cuts.length - 1; i++) {
       const t0 = cuts[i]
       const t1 = cuts[i + 1]
       const mid = (t0 + t1) / 2
-      const shared = line.ivs.filter(([s, e]) => s - 1e-4 <= mid && mid <= e + 1e-4).length
-      if (shared === 0) {
+      const over = line.ivs.filter((iv) => iv.s - 1e-4 <= mid && mid <= iv.e + 1e-4)
+      if (!over.some((iv) => iv.kind !== 'side')) {
         if (cur) out.push(mk(cur))
         cur = null
         continue
       }
-      if (cur && cur.shared === shared && Math.abs(cur.t1 - t0) < 1e-6) cur.t1 = t1
+      // spaces lying against this stretch: one means an outside wall, two a partition
+      const shared = over.filter((iv) => iv.kind !== 'wall').length
+      const set = over.filter((iv) => iv.kind === 'wall' && iv.thickness).map((iv) => iv.thickness!)
+      const thickness = set.length ? Math.max(...set) : shared === 1 ? 0.22 : 0.1
+      if (cur && cur.shared === shared && cur.thickness === thickness && Math.abs(cur.t1 - t0) < 1e-6) cur.t1 = t1
       else {
         if (cur) out.push(mk(cur))
-        cur = { t0, t1, shared }
+        cur = { t0, t1, shared, thickness }
       }
     }
     if (cur) out.push(mk(cur))
-    function mk(c: { t0: number; t1: number; shared: number }): WallSeg {
-      return {
-        a: add(base, mul(line.dir, c.t0)),
-        b: add(base, mul(line.dir, c.t1)),
-        shared: c.shared,
-        thickness: c.shared > 1 ? 0.1 : 0.22,
-      }
-    }
   }
   return out
 }
@@ -228,10 +255,18 @@ export function fromSite(b: Building, p: Vec2): Vec2 {
   return rot(sub(p, b.origin), (-b.rotation * Math.PI) / 180)
 }
 
-export function buildingBounds(b: Building): { minX: number; minY: number; maxX: number; maxY: number } {
+/** Every outline point of a level: room corners, wall ends and stair corners. */
+export function levelPoints(l: Level | undefined): Vec2[] {
+  if (!l) return []
   const pts: Vec2[] = []
-  for (const l of b.levels) for (const r of l.rooms) pts.push(...r.poly)
-  return bbox(pts)
+  for (const r of l.rooms) pts.push(...r.poly)
+  for (const w of l.walls ?? []) pts.push(w.a, w.b)
+  for (const st of l.stairs ?? []) pts.push(...stairPoly(st))
+  return pts
+}
+
+export function buildingBounds(b: Building): { minX: number; minY: number; maxX: number; maxY: number } {
+  return bbox(b.levels.flatMap((l) => levelPoints(l)))
 }
 
 export function buildingFootprint(b: Building): Vec2[][] {
@@ -276,4 +311,222 @@ export function openingsOnWall(level: Level, w: WallSeg): { o: Opening; t: numbe
 
 export function fmtM(n: number, dp = 2): string {
   return `${n.toFixed(dp)} m`
+}
+
+// ───────────────────────── Stairs ─────────────────────────
+
+/** Footprint corners: foot-left, foot-right, head-right, head-left (facing up the stairs). */
+export function stairPoly(s: Stair): Vec2[] {
+  const d = v(Math.cos(s.angle), Math.sin(s.angle))
+  const n = v(-d.y, d.x)
+  const c = v(s.x, s.y)
+  const hu = mul(d, s.run / 2)
+  const hw = mul(n, s.width / 2)
+  return [sub(sub(c, hu), hw), add(sub(c, hu), hw), add(add(c, hu), hw), sub(add(c, hu), hw)]
+}
+
+/** Position within the footprint: u metres from the foot along the travel direction, w across (positive to the right). */
+export function stairLocal(s: Stair, p: Vec2): { u: number; w: number } {
+  const d = v(Math.cos(s.angle), Math.sin(s.angle))
+  const n = v(-d.y, d.x)
+  const r = sub(p, v(s.x, s.y))
+  return { u: dot(r, d) + s.run / 2, w: dot(r, n) }
+}
+
+/** Depth of the half landing of a dog-leg stair. */
+export const stairLanding = (s: Stair) => Math.min(s.width / 2, s.run * 0.4)
+
+/**
+ * How far up the stair a plan position is, as a fraction of the storey rise
+ * (0 at the foot, 1 at the top). Undefined when the position is off the stair.
+ */
+export function stairFraction(s: Stair, p: Vec2, margin = 0): number | undefined {
+  const { u, w } = stairLocal(s, p)
+  if (u < -margin || u > s.run + margin || Math.abs(w) > s.width / 2 + margin) return undefined
+  const cu = Math.max(0, Math.min(s.run, u))
+  if (s.kind !== 'dogleg') return cu / s.run
+  const flight = s.run - stairLanding(s)
+  if (cu >= flight) return 0.5
+  return w >= 0 ? (0.5 * cu) / flight : 0.5 + 0.5 * (1 - cu / flight)
+}
+
+/** The level a stair on `level` climbs to, if the building has one. */
+export function levelAbove(b: Building, level: Level): Level | undefined {
+  return b.levels.filter((l) => l.elevation > level.elevation + 0.01).sort((p, q) => p.elevation - q.elevation)[0]
+}
+/** Height a stair on this level climbs: to the level above, or one storey when there is none yet. */
+export function stairRise(b: Building, level: Level): number {
+  const up = levelAbove(b, level)
+  return up ? up.elevation - level.elevation : level.height + 0.3
+}
+/** Number of risers for a climb, at a comfortable 190 mm or so each. */
+export const stairSteps = (rise: number) => Math.max(2, Math.round(rise / 0.19))
+
+/** Lift-button names for a building's levels: G for the one at ground, 1, 2… above it and B1, B2… below. */
+export function levelTags(b: Building): Map<string, string> {
+  const sorted = [...b.levels].sort((p, q) => p.elevation - q.elevation)
+  const g = sorted.reduce((best, l, i) => (Math.abs(l.elevation) < Math.abs(sorted[best].elevation) ? i : best), 0)
+  return new Map(sorted.map((l, i) => [l.id, i === g ? 'G' : i > g ? String(i - g) : `B${g - i}`]))
+}
+
+export function levelBelow(b: Building, level: Level): Level | undefined {
+  return b.levels.filter((l) => l.elevation < level.elevation - 0.01).sort((p, q) => q.elevation - p.elevation)[0]
+}
+
+// ───────────────────────── Enclosed spaces ─────────────────────────
+
+/** A point that is certainly inside the polygon (the centroid of an L-shape may not be). */
+export function interiorPoint(poly: Vec2[]): Vec2 {
+  const c = centroid(poly)
+  if (pointInPoly(c, poly)) return c
+  const bb = bbox(poly)
+  let best: { p: Vec2; w: number } | null = null
+  for (const f of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    const y = bb.minY + (bb.maxY - bb.minY) * f
+    const xs: number[] = []
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]
+      const b = poly[(i + 1) % poly.length]
+      if (a.y > y !== b.y > y) xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x))
+    }
+    xs.sort((p, q) => p - q)
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const w = xs[i + 1] - xs[i]
+      if (!best || w > best.w) best = { p: v((xs[i] + xs[i + 1]) / 2, y), w }
+    }
+    if (best && best.w > 0.2) break
+  }
+  return best?.p ?? c
+}
+
+/** Parameter along ab where it properly crosses cd, if it does. */
+function crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number | undefined {
+  const r = sub(b, a)
+  const q = sub(d, c)
+  const den = r.x * q.y - r.y * q.x
+  if (Math.abs(den) < 1e-9) return undefined
+  const ac = sub(c, a)
+  const t = (ac.x * q.y - ac.y * q.x) / den
+  const u = (ac.x * r.y - ac.y * r.x) / den
+  return t > 1e-6 && t < 1 - 1e-6 && u > -1e-6 && u < 1 + 1e-6 ? t : undefined
+}
+
+/**
+ * Find every area that a set of wall lines closes in. Walls may cross, meet
+ * part-way along each other, overlap or stop short; loose ends are ignored.
+ * Each area comes back as a polygon wound the same way as a hand-drawn room.
+ */
+export function detectFaces(input: { a: Vec2; b: Vec2 }[], minArea = 0.25): Vec2[][] {
+  const Q = 0.012 // ends closer than this are the same corner
+  const segs = input.filter((s) => dist(s.a, s.b) > Q)
+
+  // 1. corners, merging any that sit on top of each other
+  const nodes: Vec2[] = []
+  const grid = new Map<string, number[]>()
+  const cell = (n: number) => Math.floor(n / Q)
+  const nodeOf = (p: Vec2): number => {
+    const cx = cell(p.x)
+    const cy = cell(p.y)
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const i of grid.get(`${cx + dx},${cy + dy}`) ?? []) if (dist(nodes[i], p) <= Q) return i
+    const i = nodes.push(p) - 1
+    const k = `${cx},${cy}`
+    if (!grid.has(k)) grid.set(k, [])
+    grid.get(k)!.push(i)
+    return i
+  }
+
+  // 2. cut every line wherever another one touches or crosses it
+  const edges = new Map<string, [number, number]>()
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i]
+    const L = dist(s.a, s.b)
+    const ts = [0, 1]
+    for (let j = 0; j < segs.length; j++) {
+      if (i === j) continue
+      const o = segs[j]
+      for (const q of [o.a, o.b]) {
+        const c = closestOnSeg(q, s.a, s.b)
+        if (c.d < Q * 0.8) ts.push(c.t)
+      }
+      const t = crossing(s.a, s.b, o.a, o.b)
+      if (t !== undefined) ts.push(t)
+    }
+    ts.sort((p, q) => p - q)
+    let prev = nodeOf(s.a)
+    for (let k = 1; k < ts.length; k++) {
+      if ((ts[k] - ts[k - 1]) * L < Q * 0.5 && k < ts.length - 1) continue
+      const n = nodeOf(lerp(s.a, s.b, ts[k]))
+      if (n !== prev) {
+        const key = n < prev ? `${n}-${prev}` : `${prev}-${n}`
+        edges.set(key, [prev, n])
+      }
+      prev = n
+    }
+  }
+
+  // 3. drop loose ends: a wall that stops short encloses nothing
+  const adj = new Map<number, Set<number>>()
+  const link = (a: number, b: number) => {
+    if (!adj.has(a)) adj.set(a, new Set())
+    adj.get(a)!.add(b)
+  }
+  for (const [a, b] of edges.values()) {
+    link(a, b)
+    link(b, a)
+  }
+  let pruned = true
+  while (pruned) {
+    pruned = false
+    for (const [n, set] of adj) {
+      if (set.size !== 1) continue
+      const other = [...set][0]
+      adj.get(other)?.delete(n)
+      adj.delete(n)
+      pruned = true
+    }
+  }
+
+  // 4. walk round each area, always taking the sharpest turn to the same side
+  const ring = new Map<number, number[]>()
+  for (const [n, set] of adj) {
+    if (set.size < 2) continue
+    const p = nodes[n]
+    ring.set(n, [...set].sort((a, b) => Math.atan2(nodes[a].y - p.y, nodes[a].x - p.x) - Math.atan2(nodes[b].y - p.y, nodes[b].x - p.x)))
+  }
+  const seen = new Set<string>()
+  const faces: Vec2[][] = []
+  for (const [start, list] of ring)
+    for (const first of list) {
+      if (seen.has(`${start}>${first}`)) continue
+      const loop: number[] = []
+      let u = start
+      let w = first
+      let guard = 0
+      while (!seen.has(`${u}>${w}`) && guard++ < 20000) {
+        seen.add(`${u}>${w}`)
+        loop.push(u)
+        const around = ring.get(w)
+        if (!around) break
+        const next = around[(around.indexOf(u) + 1) % around.length]
+        u = w
+        w = next
+      }
+      if (loop.length < 3 || u !== start) continue
+      let poly = loop.map((i) => nodes[i])
+      // the walk goes the "wrong" way round real areas and the right way round the outside
+      const area = polyArea(poly)
+      if (area >= 0 || -area < minArea) continue
+      poly = poly.reverse()
+      // drop corners that are only a junction on a straight run
+      const clean = poly.filter((q, i) => {
+        const a = poly[(i + poly.length - 1) % poly.length]
+        const b = poly[(i + 1) % poly.length]
+        const cr = (q.x - a.x) * (b.y - q.y) - (q.y - a.y) * (b.x - q.x)
+        return Math.abs(cr) > 1e-4 * Math.max(1, dist(a, q) * dist(q, b))
+      })
+      if (clean.length >= 3) faces.push(clean.map((q) => v(round(q.x, 0.001), round(q.y, 0.001))))
+    }
+  return faces
 }

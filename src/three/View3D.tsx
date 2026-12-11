@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Ghost, Navigation, Network, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { worldPos } from '../elec/routes'
-import { bbox, toSite } from '../geom/geom'
+import { bbox, levelPoints, stairPoly, toSite, v } from '../geom/geom'
 import { ROOM_TYPE, pointKind } from '../model/catalog'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Project } from '../model/types'
@@ -21,6 +21,10 @@ export function targetName(p: Project, t: Target): string {
   }
   if (t.t === 'building') return p.buildings.find((x) => x.id === t.id)?.name ?? 'Building'
   if (t.t === 'cable') return 'Cable run'
+  if (t.t === 'stair') {
+    for (const b of p.buildings) for (const l of b.levels) for (const st of l.stairs ?? []) if (st.id === t.id) return st.name
+    return 'Stairs'
+  }
   for (const b of p.buildings) for (const l of b.levels) for (const r of l.rooms) if (r.id === t.id) return r.name
   return 'Location'
 }
@@ -117,8 +121,8 @@ export function View3D() {
 
   // minimap
   const mini = useMemo(() => {
-    const pts = curLevel.rooms.flatMap((r) => r.poly).map((q) => toSite(building, q))
-    const bb = bbox(pts)
+    const pts = levelPoints(curLevel).map((q) => toSite(building, q))
+    const bb = bbox(pts.length ? pts : [toSite(building, v(0, 0)), toSite(building, v(8, 6))])
     const pad = 1.2
     return { x: bb.minX - pad, y: bb.minY - pad, w: bb.maxX - bb.minX + pad * 2, h: bb.maxY - bb.minY + pad * 2 }
   }, [curLevel, building])
@@ -201,8 +205,24 @@ export function View3D() {
                   fill={ROOM_TYPE[r.type]?.color ?? '#999'}
                   fillOpacity={0.35}
                   stroke="var(--plan-wall)"
-                  strokeWidth={r.open ? 0.5 : 1.5}
-                  strokeDasharray={r.open ? '3 3' : undefined}
+                  strokeWidth={r.open || r.source === 'zone' ? 0.5 : 1.5}
+                  strokeDasharray={r.open || r.source === 'zone' ? '3 3' : undefined}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+              {(curLevel.walls ?? []).map((w) => {
+                const a = toSite(building, w.a)
+                const b = toSite(building, w.b)
+                return <line key={w.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--plan-wall)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+              })}
+              {(curLevel.stairs ?? []).map((st) => (
+                <polygon
+                  key={st.id}
+                  points={stairPoly(st).map((q) => toSite(building, q)).map((q) => `${q.x},${q.y}`).join(' ')}
+                  fill="var(--plan-bg)"
+                  fillOpacity={0.6}
+                  stroke="var(--muted)"
+                  strokeWidth={1}
                   vectorEffect="non-scaling-stroke"
                 />
               ))}
@@ -245,7 +265,7 @@ export function View3D() {
 
       {walk && !ui.target && !ui.diagram && (
         <div className="float hint desk-only" style={{ top: 'auto', bottom: 14 }}>
-          W A S D to walk · drag to look · double-click the floor to move there
+          W A S D to walk · drag to look · double-click the floor to move there · walk onto stairs to climb
         </div>
       )}
     </div>

@@ -7,7 +7,7 @@ import type { ID, Project, ProjectMeta, Selection, Settings, Vec2 } from './type
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'room' | 'poly' | 'door' | 'window' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site'
 
 export interface Layers {
   cables: boolean
@@ -22,7 +22,7 @@ export interface Layers {
 }
 
 export interface Target {
-  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'cable' | 'building'
+  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'cable' | 'building' | 'stair'
   id: ID
 }
 
@@ -58,6 +58,10 @@ export interface UI {
   focus?: { p: Vec2; nonce: number }
   ghost: boolean
   roomType: string
+  /** Thickness for newly drawn walls, metres; 0 lets the app decide. */
+  wallThickness: number
+  /** Room whose naming sheet is open. */
+  labelRoom?: ID
 }
 
 const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: false, xray: false, dims: true, allLevels: false }
@@ -137,6 +141,7 @@ const baseUi = (): UI => ({
   highlightCables: [],
   ghost: false,
   roomType: 'other',
+  wallThickness: 0,
 })
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -149,6 +154,11 @@ export function migrate(p: Project): Project {
     d.certificates ??= []
     d.cables ??= []
     d.slackPct ??= 10
+    for (const b of d.buildings)
+      for (const l of b.levels) {
+        l.walls ??= []
+        l.stairs ??= []
+      }
     for (const c of d.circuits) {
       c.test ??= {}
       c.route ??= 'auto'
@@ -352,13 +362,23 @@ export const useStore = create<State>((set, get) => ({
             pos = { x: cx, y: cy }
           }
         }
+    } else if (target.t === 'stair') {
+      for (const b of p.buildings)
+        for (const l of b.levels) {
+          const st = (l.stairs ?? []).find((x) => x.id === target.id)
+          if (st) {
+            buildingId = b.id
+            levelId = l.id
+            pos = { x: st.x, y: st.y }
+          }
+        }
     } else if (target.t === 'cable') {
       const c = p.cables.find((x) => x.id === target.id)
       const n = c?.a.t === 'p' ? p.points.find((x) => x.id === c.a.id) : p.boards.find((x) => x.id === c?.a.id)
       place(n)
     }
     const sel: Selection =
-      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'cable'
+      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'cable' || target.t === 'stair'
         ? ({ t: target.t, id: target.id } as Selection)
         : null
     set((s) => ({
