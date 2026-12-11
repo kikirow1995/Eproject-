@@ -731,7 +731,7 @@ table.tbl {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.tbl input.cell {
+input.cell {
   width: 72px;
   height: 30px;
   border-radius: 7px;
@@ -743,14 +743,14 @@ table.tbl {
   font-variant-numeric: tabular-nums;
   outline: none;
 }
-.tbl input.cell:focus {
+input.cell:focus {
   border-color: var(--accent);
 }
-.tbl input.cell.bad {
+input.cell.bad {
   border-color: var(--bad);
   color: var(--bad);
 }
-.tbl input.cell.ok {
+input.cell.ok {
   border-color: color-mix(in srgb, var(--ok) 55%, var(--line-2));
 }
 
@@ -925,7 +925,7 @@ table.tbl {
   user-select: none;
   -webkit-user-select: none;
 }
-.canvas-fill svg,
+.canvas-fill > svg,
 .canvas-fill canvas {
   display: block;
   width: 100%;
@@ -1753,4 +1753,66 @@ button.card {
 }
 .tbl.sched td {
   padding: 3px 3px;
+}
+
+/* Readings typed into cards on a phone fill the column. */
+.field > input.cell {
+  width: 100%;
+  height: 38px;
+  font-size: 16px;
+}
+.field > .btn.sm {
+  height: 38px;
+  align-self: flex-start;
+}
+
+/* ───────── Small-screen refinements ───────── */
+@media (max-width: 760px) {
+  .topbar .title {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .topbar > div.grow {
+    min-width: 96px;
+  }
+  .modal-foot {
+    flex-wrap: wrap;
+    padding: 10px 12px calc(10px + var(--safe-b));
+  }
+  .modal-foot > .btn {
+    flex: 1 1 auto;
+  }
+  .modal-foot > .grow {
+    display: none;
+  }
+  .topbar .seg button {
+    padding: 0 9px;
+  }
+}
+@media (max-width: 560px) {
+  .check-row .outcomes {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(34px, 1fr));
+    gap: 4px;
+  }
+  .check-row .outcomes button {
+    min-width: 0;
+    height: 34px;
+    padding: 0 2px;
+  }
+}
+
+.level-btn {
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 0 8px;
+}
+@media (max-width: 760px) {
+  .level-btn {
+    flex: 1 1 0;
+    min-width: 72px;
+    justify-content: flex-start;
+    padding: 0 4px;
+  }
 }

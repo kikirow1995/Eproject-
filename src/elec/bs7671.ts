@@ -27,6 +27,7 @@ export const REF_METHODS: RefMethodInfo[] = [
   { id: 'D2', label: 'D2 — direct in the ground', detail: 'Cable buried directly in the soil.' },
   { id: 'E', label: 'E — multicore in free air / on perforated tray', detail: 'Multicore cable in free air, on ladder, basket or perforated tray.' },
   { id: 'F', label: 'F — single-core touching in free air', detail: 'Single-core cables touching, in free air or on perforated tray/ladder.' },
+  { id: 'G', label: 'G — single-core spaced in free air', detail: 'Single-core cables spaced at least one cable diameter apart in free air. Ratings are for the vertical arrangement, the lower of the two tabulated columns.' },
   { id: '100', label: '100 — above ceiling, insulation ≤ 100 mm', detail: 'Flat twin & earth above a plasterboard ceiling, covered by thermal insulation not exceeding 100 mm.' },
   { id: '101', label: '101 — above ceiling, insulation > 100 mm', detail: 'Flat twin & earth above a plasterboard ceiling, covered by thermal insulation exceeding 100 mm.' },
   { id: '102', label: '102 — in insulated stud wall, touching inner surface', detail: 'Flat twin & earth in a stud wall with thermal insulation, cable touching the inner wall surface.' },
@@ -73,7 +74,7 @@ export const CABLE_TYPES: CableType[] = [
     table: '4D1A',
     temp: 70,
     k: 115,
-    methods: ['A', 'B', 'C', 'F'],
+    methods: ['A', 'B', 'C', 'F', 'G'],
     sizes: SIZES,
   },
   {
@@ -84,7 +85,7 @@ export const CABLE_TYPES: CableType[] = [
     table: '4E1A',
     temp: 90,
     k: 143,
-    methods: ['A', 'B', 'C', 'F'],
+    methods: ['A', 'B', 'C', 'F', 'G'],
     sizes: SIZES,
   },
   {
@@ -176,6 +177,8 @@ export const CCC: Record<string, Record<string, Record<number, number>>> = {
     C3: row(S, [14, 18, 25, 33, 43, 59, 79, 104, 129, 167, 214, 261, 303, 349, 400, 472, 545]),
     F2: row(S25, [126, 156, 191, 246, 300, 349, 404, 463, 549, 635]),
     F3: row(S25, [110, 137, 167, 216, 264, 308, 356, 409, 485, 561]),
+    G2: row(S25, [130, 162, 197, 254, 311, 362, 419, 480, 569, 659]),
+    G3: row(S25, [130, 162, 197, 254, 311, 362, 419, 480, 569, 659]),
   },
   // Table 4E1A — single-core 90 °C
   singles90: {
@@ -187,6 +190,8 @@ export const CCC: Record<string, Record<string, Record<number, number>>> = {
     C3: row(S, [17.5, 23, 31, 41, 54, 74, 99, 130, 161, 209, 268, 326, 379, 436, 500, 590, 681]),
     F2: row(S25, [161, 200, 242, 310, 377, 437, 504, 575, 679, 783]),
     F3: row(S25, [135, 169, 207, 268, 328, 383, 444, 510, 607, 703]),
+    G2: row(S25, [161, 201, 246, 318, 389, 454, 527, 605, 719, 833]),
+    G3: row(S25, [161, 201, 246, 318, 389, 454, 527, 605, 719, 833]),
   },
   // Table 4D2A — multicore 70 °C
   multi70: {
@@ -330,7 +335,7 @@ const CG_BURIED_DIRECT: [number, number][] = [[1, 1], [2, 0.75], [3, 0.65], [4, 
 export function factorCg(method: RefMethod, n: number): number {
   if (n <= 1) return 1
   const t =
-    method === 'C' ? CG_SINGLE_LAYER : method === 'E' || method === 'F' ? CG_TRAY : method === 'D1' ? CG_BURIED_DUCT : method === 'D2' ? CG_BURIED_DIRECT : CG_BUNCHED
+    method === 'C' ? CG_SINGLE_LAYER : method === 'E' || method === 'F' || method === 'G' ? CG_TRAY : method === 'D1' ? CG_BURIED_DUCT : method === 'D2' ? CG_BURIED_DIRECT : CG_BUNCHED
   return stepUp(t, n)
 }
 

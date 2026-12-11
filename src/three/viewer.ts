@@ -423,6 +423,16 @@ export class Viewer {
     return this.levelGroups.get(levelId)?.visible ?? true
   }
 
+  /** Height above which the orbit view is cut away for a building. */
+  private cutHeight(buildingId: ID): number {
+    const o = this.opts!
+    if (o.mode === 'walk' || o.layers.allLevels) return Infinity
+    const b = this.p!.buildings.find((x) => x.id === buildingId)
+    if (!b) return Infinity
+    const top = (b.id === o.buildingId ? b.levels.find((l) => l.id === o.levelId) : undefined) ?? b.levels[0]
+    return top ? top.elevation + top.height + 0.4 : Infinity
+  }
+
   private circuitHidden(id?: ID): boolean {
     const o = this.opts!
     if (!id) return false
@@ -663,22 +673,30 @@ export class Viewer {
         const b = c.b.t === 'b' ? p.boards.find((x) => x.id === c.b.id) : p.points.find((x) => x.id === c.b.id)
         if (!a || !b) continue
         if (!this.levelVisible(a.levelId) && !this.levelVisible(b.levelId)) continue
-        const path = cablePath(p, c, circuit).map((pt, i, arr) => (i === 0 || i === arr.length - 1 ? pt : { x: pt.x + off, y: pt.y + off * 0.5, z: pt.z + off }))
+        // In the cut-away view a run that climbs into a hidden storey stops at the cut.
+        const cut = Math.max(this.cutHeight(a.buildingId), this.cutHeight(b.buildingId))
+        const path = clipPath(
+          cablePath(p, c, circuit).map((pt, i, arr) => (i === 0 || i === arr.length - 1 ? pt : { x: pt.x + off, y: pt.y + off * 0.5, z: pt.z + off })),
+          cut,
+        )
         const picks: THREE.BufferGeometry[] = []
         for (let i = 1; i < path.length; i++) {
-          const g = tube(path[i - 1], path[i], 0.016)
+          const p0 = path[i - 1]
+          const p1 = path[i]
+          if (!p0 || !p1) continue
+          const g = tube(p0, p1, 0.016)
           if (g) {
             if (!byCircuit.has(circuit.id)) byCircuit.set(circuit.id, [])
             byCircuit.get(circuit.id)!.push(g)
           }
-          const pg = tube(path[i - 1], path[i], 0.07)
+          const pg = tube(p0, p1, 0.07)
           if (pg) picks.push(pg)
           if (hl.has(c.id)) {
-            const hg = tube(path[i - 1], path[i], 0.045)
+            const hg = tube(p0, p1, 0.045)
             if (hg) hot.push(hg)
           }
           if (selId === c.id) {
-            const sg = tube(path[i - 1], path[i], 0.04)
+            const sg = tube(p0, p1, 0.04)
             if (sg) sel.push(sg)
           }
         }
@@ -888,12 +906,20 @@ export class Viewer {
     if (!b) return
     const lv = b.levels.find((l) => l.id === o.levelId) ?? b.levels[0]
     const pts = (lv.rooms.length ? lv : b.levels[0]).rooms.flatMap((r) => r.poly).map((q) => toSite(b, q))
-    const bb = bbox(pts.length ? pts : [toSite(b, v(0, 0)), toSite(b, v(8, 6))])
+    let bb = bbox(pts.length ? pts : [toSite(b, v(0, 0)), toSite(b, v(8, 6))])
+    const own = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 5)
+    // Take in the neighbouring buildings too when the whole site is compact.
+    const site = bbox([...pts, ...p.buildings.filter((x) => x.id !== b.id).flatMap((x) => (x.levels[0]?.rooms ?? []).flatMap((r) => r.poly).map((q) => toSite(x, q)))])
+    if (pts.length && Math.max(site.maxX - site.minX, site.maxY - site.minY) <= own * 2.6) bb = site
     const cx = (bb.minX + bb.maxX) / 2
     const cz = (bb.minY + bb.maxY) / 2
-    const span = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 5)
+    const w = Math.max(bb.maxX - bb.minX, 5)
+    const d = Math.max(bb.maxY - bb.minY, 5)
+    // Pull back far enough for the plan to fit a narrow (phone) or a wide view.
+    const aspect = this.camera.aspect || 1
+    const span = Math.max(d, w / Math.max(0.55, aspect) * 0.95, 5)
     this.orbit.target.set(cx, lv.elevation + 0.5, cz)
-    this.camera.position.set(cx + span * 0.55, lv.elevation + span * 0.95, cz + span * 0.95)
+    this.camera.position.set(cx + span * 0.5, lv.elevation + span * 0.95, cz + span * 0.95)
     this.orbit.update()
   }
 
@@ -1181,3 +1207,24 @@ function bboxArea(poly: Vec2[]): number {
 }
 
 export type { Building, Level }
+
+/** Trim a 3D path where it rises above `cut`; gaps are returned as holes. */
+function clipPath(path: Vec3[], cut: number): (Vec3 | undefined)[] {
+  if (!isFinite(cut)) return path
+  const out: (Vec3 | undefined)[] = []
+  for (let i = 0; i < path.length; i++) {
+    const a = path[i]
+    const prev = path[i - 1]
+    const lerp = (u: Vec3, w: Vec3): Vec3 => {
+      const t = (cut - u.y) / (w.y - u.y)
+      return { x: u.x + (w.x - u.x) * t, y: cut, z: u.z + (w.z - u.z) * t }
+    }
+    if (prev && prev.y <= cut !== a.y <= cut) {
+      // Crossing the cut: end the visible stretch, or start a new one, at the cut.
+      if (a.y > cut) out.push(lerp(prev, a), undefined)
+      else out.push(undefined, lerp(prev, a))
+    }
+    if (a.y <= cut) out.push(a)
+  }
+  return out
+}

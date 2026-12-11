@@ -1,32 +1,69 @@
-# React + TypeScript + Vite
+# EProject — Build it. Wire it. Certify it.
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+An electrical installation app for phones, tablets and laptops. Model a building or a whole site, wire it circuit by circuit with live BS 7671 design checks, walk through it in 3D with the wiring diagram in your hand, find faults from point-to-point readings, keep an asset register, and write up the certificates.
 
-Currently, two official plugins are available:
+Everything runs in the browser and is saved on the device. There is no server and no account, and the app keeps working offline once it has been opened.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## What it does
 
-## React Compiler
+**Build**
+- 2D floor plans: drag out rooms (they snap and share walls), draw any shape corner by corner, fit doors and windows, name and type each room.
+- Buildings with any number of levels; several buildings on one site, each positioned, rotated and named.
+- 3D orbit view (cut away to the level you are on) and a first-person walk-through with a joystick on touch screens, a minimap and level up/down.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+**Wire**
+- Boards and sub-boards, circuits from templates (rings, radials, lighting, cooker, shower, EV, fire, sub-mains…), and accessories placed on the plan and chained automatically as you go.
+- Cable routes are worked out through ceiling voids, floors, walls or underground, with every installation reference method from Appendix 4 (A, B, C, D1/D2, E, F, G and the insulation methods 100–103).
+- Live checks on every circuit: Ib ≤ In ≤ Iz with correction factors, voltage drop, earth fault loop impedance against the device, adiabatic check on the cpc, RCD and AFDD requirements — with the working shown.
+- Show, hide or solo any circuit; cable runs on or off; a wiring diagram for each circuit that you can keep open while you walk round.
 
-## Expanding the Oxlint configuration
+**Test and fault-find**
+- Expected R1+R2 and Zs at every point, ring end-to-end and cross-connected values, and the resistance between any two points on a circuit.
+- Type in what you measure: the fault finder compares your readings along the run with the model and highlights the stretch of cable where they part company — then shows it on the plan or walks you to it.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+**Certify**
+- Electrical Installation Certificate, Electrical Installation Condition Report and Minor Electrical Installation Works Certificate laid out for BS 7671:2018+A4:2026, plus fire alarm (BS 5839-1 and -6), emergency lighting (BS 5266-1), EV charge point, solar PV, danger notice, isolation record, risk assessment, job sheet and in-service equipment (PAT) records.
+- Each certificate starts filled in from the project: client, supply and earthing, boards, circuits and the test results you recorded. Inspection schedules tick through quickly and coded items become observations automatically.
+- Sign on screen, export to PDF, and find any certificate from any project in the library.
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+**Assets and the site menu**
+- Place boilers, fire panels, EV chargers, plant and appliances on the plan with make, serial, service dates and test history.
+- One menu lists every building, level, room and everything in each room. Tap to show it on the plan, or teleport straight to it in 3D.
+
+Also: observations pinned to the plan, a materials take-off with cable lengths, calculators (cable size, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo, project backup and import, light and dark themes.
+
+## Running it
+
+```bash
+npm install
+npm run dev        # development server
+npm run build      # production build in dist/
+npm run preview    # serve the production build
+npm test           # unit tests for the calculation engine
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The production build uses relative paths, so the contents of `dist/` can be hosted from any folder on any static web host. On a phone or tablet, open it in the browser and choose **Add to Home Screen** to install it as an app.
+
+`.github/workflows/pages.yml` builds and publishes to GitHub Pages when changes reach `main`. It does nothing until Pages is switched on for the repository with GitHub Actions as the source.
+
+## Where the data lives
+
+Projects, certificates and settings are stored in the browser's IndexedDB on the device you are using. Use **More → Data → Download backup** to keep a copy or move a project to another device. Clearing the browser's site data removes everything that has not been backed up.
+
+## A note on the standard
+
+The app is an aid to a competent person, not a replacement for one. The tabulated values (current ratings, voltage drop, maximum Zs, correction factors) and the wording and numbering of the inspection schedules are built into the app and should be checked against your own copy of BS 7671:2018+A4:2026 and the current IET model forms before you rely on them. Reference method D2 uses the D1 ratings as a cautious stand-in. Maximum demand figures use simple diversity and are estimates. The person who signs a certificate remains responsible for the design, inspection and testing it records.
+
+## How it is put together
+
+| Folder | What is in it |
+| --- | --- |
+| `src/model` | Data model, project operations, the store (with undo/redo and autosave) and the example house |
+| `src/elec` | BS 7671 tables, cable routing, the resistance network and all circuit calculations |
+| `src/plan` | The 2D plan editor |
+| `src/three` | The 3D viewer and walk-through |
+| `src/features` | Screens: model, circuits, test, assets, site menu, settings, calculators |
+| `src/certs` | Certificate definitions, autofill from the project, editor, library and PDF export |
+| `src/ui`, `src/platform` | Shared interface pieces and device storage |
+
+Built with React, TypeScript, Vite, three.js, Zustand and jsPDF.

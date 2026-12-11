@@ -193,11 +193,10 @@ export function buildDemo(): Project {
 
   const sub = addCircuit(p, cu.id, 'submain', {
     name: 'Garage sub-main',
-    ocpd: { type: 'MCB', curve: 'B', rating: 40, ka: 6 },
+    ocpd: { type: 'MCB', curve: 'B', rating: 63, ka: 6 },
     csa: 10,
     cpc: 10,
     method: 'D2',
-    ib: 36,
     ambient: 20,
   })
   const gcu = addBoard(p, GA(0, 2.6, 1.5, E), { name: 'Garage CU', kind: 'distribution-board', ways: 4, fedBy: sub.id, spd: false, spdType: '', mainRating: 63 })

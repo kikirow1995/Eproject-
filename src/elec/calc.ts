@@ -101,7 +101,19 @@ export function designCurrent(p: Project, c: Circuit): number {
   // Ring finals: 20 A at the far point with the balance evenly distributed
   // (IET On-Site Guide convention), i.e. 26 A equivalent for a 32 A device.
   if (c.kind === 'ring' && c.ocpd.rating > 20) return 20 + (c.ocpd.rating - 20) / 2
+  // A sub-main carries the after-diversity demand of the board it feeds.
+  const fed = p.boards.find((b) => b.fedBy === c.id)
+  if (fed && p.circuits.some((x) => x.boardId === fed.id)) return Math.min(c.ocpd.rating * 2, Math.max(1, Math.round(boardDemand(p, fed.id).diversified)))
   return c.ocpd.rating
+}
+
+/** Rating of whatever protects the supply into a board: the feeder device, or the supply fuse at the origin. */
+export function incomingRating(p: Project, boardId: ID): number | undefined {
+  const b = p.boards.find((x) => x.id === boardId)
+  if (!b) return undefined
+  const feeder = p.circuits.find((c) => c.id === b.fedBy)
+  if (feeder) return Math.min(feeder.ocpd.rating, b.mainRating || Infinity)
+  return Math.min(p.supply.fuseRating || Infinity, b.mainRating || Infinity)
 }
 
 export function connectedLoadW(p: Project, c: Circuit): number {

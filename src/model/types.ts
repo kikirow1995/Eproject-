@@ -187,7 +187,7 @@ export type CircuitKind =
   | 'motor'
   | 'other'
 
-export type RefMethod = 'A' | 'B' | 'C' | 'D1' | 'D2' | 'E' | 'F' | '100' | '101' | '102' | '103'
+export type RefMethod = 'A' | 'B' | 'C' | 'D1' | 'D2' | 'E' | 'F' | 'G' | '100' | '101' | '102' | '103'
 
 export type CableTypeId =
   | 'te'

@@ -139,15 +139,15 @@ export function ModelTab() {
         <button className="icon-btn" onClick={() => setUi({ explorer: true })} aria-label="Site menu" title="Site menu — find and teleport to anything">
           <Menu size={19} />
         </button>
-        <button className="btn ghost" style={{ minWidth: 0, flex: '0 1 auto', padding: '0 8px' }} onClick={() => setUi({ panel: 'levels' })} title="Buildings and levels">
-          <Building2 size={16} style={{ flex: '0 0 auto' }} />
+        <button className="btn ghost level-btn" onClick={() => setUi({ panel: 'levels' })} title="Buildings and levels" aria-label={`Buildings and levels — ${building.name}, ${level.name}`}>
+          <Building2 size={16} className="desk-only" style={{ flex: '0 0 auto' }} />
           <span className="ellipsis">
             <span className="desk-only">{building.name} · </span>
             {level.name}
           </span>
           <ChevronDown size={14} style={{ flex: '0 0 auto' }} />
         </button>
-        <span className="grow" />
+        <span className="grow desk-only" />
         <Seg<Mode>
           value={ui.mode}
           onChange={(m) => setUi({ mode: m, tool: 'select' })}

@@ -1,5 +1,5 @@
-import { Activity, ArrowLeftRight, Eye, Footprints, SearchCheck } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Activity, ArrowLeftRight, ChevronDown, ChevronRight, Eye, Footprints, SearchCheck } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { IR_MIN_MOHM, RCD_MAX_MS } from '../elec/bs7671'
 import { calcAll, checkRing, locateFault, pointExpectations, pointToPoint, type CircuitResult } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
@@ -69,53 +69,119 @@ function findings(p: Project, r: CircuitResult): { level: 'fail' | 'warn' | 'pas
   return out
 }
 
+interface TestCell {
+  label: string
+  short: string
+  title?: string
+  tick?: boolean
+  el: ReactNode | null
+}
+
+/** Every reading recorded against a circuit, in schedule order. `el: null` means not applicable. */
+function testCells(c: Circuit, r: CircuitResult): TestCell[] {
+  const t = c.test
+  const ring = c.kind === 'ring'
+  return [
+    { label: 'Ring r1 (line)', short: 'r1', title: 'Ring end-to-end, line', el: ring ? <Cell value={t.r1} placeholder={fmtOhm(r.ring?.r1)} onChange={(v) => setTest(c.id, (x) => void (x.r1 = v), 'r1')} state={r.ring && high(t.r1, r.ring.r1) ? 'bad' : 'ok'} /> : null },
+    { label: 'Ring rn (neutral)', short: 'rn', title: 'Ring end-to-end, neutral', el: ring ? <Cell value={t.rn} placeholder={fmtOhm(r.ring?.rn)} onChange={(v) => setTest(c.id, (x) => void (x.rn = v), 'rn')} state={t.r1 !== undefined && t.rn !== undefined && Math.abs(t.r1 - t.rn) > 0.05 ? 'bad' : 'ok'} /> : null },
+    { label: 'Ring r2 (cpc)', short: 'r2', title: 'Ring end-to-end, cpc', el: ring ? <Cell value={t.r2} placeholder={fmtOhm(r.ring?.r2)} onChange={(v) => setTest(c.id, (x) => void (x.r2 = v), 'r2')} state={r.ring && high(t.r2, r.ring.r2) ? 'bad' : 'ok'} /> : null },
+    { label: 'R1+R2 Ω', short: 'R1+R2 Ω', el: <Cell value={t.r1r2} placeholder={fmtOhm(r.r1r2)} onChange={(v) => setTest(c.id, (x) => void (x.r1r2 = v), 'rr')} state={high(t.r1r2, r.r1r2) ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.r1r2)} Ω at the furthest point`} /> },
+    { label: 'Insulation L–L MΩ', short: 'IR L–L MΩ', el: <Cell value={t.irLL} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLL = v), 'ill')} state={t.irLL !== undefined && t.irLL < IR_MIN_MOHM ? 'bad' : 'ok'} /> },
+    { label: 'Insulation L–E MΩ', short: 'IR L–E MΩ', el: <Cell value={t.irLE} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLE = v), 'ile')} state={t.irLE !== undefined && t.irLE < IR_MIN_MOHM ? 'bad' : 'ok'} /> },
+    { label: 'Polarity', short: 'Pol.', tick: true, el: <Tick label="Polarity" value={t.polarity} onChange={(v) => setTest(c.id, (x) => void (x.polarity = v), 'pol')} /> },
+    { label: 'Zs Ω', short: 'Zs Ω', el: <Cell value={t.zs} placeholder={`≤ ${fmtOhm(r.zsMaxMeasured)}`} onChange={(v) => setTest(c.id, (x) => void (x.zs = v), 'zs')} state={t.zs !== undefined && r.zsMaxMeasured !== undefined && t.zs > r.zsMaxMeasured ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.zsExpected)} Ω; limit ${fmtOhm(r.zsMaxMeasured)} Ω measured`} /> },
+    { label: 'RCD time ms', short: 'RCD ms', el: c.rcd ? <Cell value={t.rcdMs} dp={0} placeholder={`≤ ${RCD_MAX_MS}`} onChange={(v) => setTest(c.id, (x) => void (x.rcdMs = v), 'rcd')} state={t.rcdMs !== undefined && t.rcdMs > RCD_MAX_MS ? 'bad' : 'ok'} /> : null },
+    { label: 'RCD button', short: 'Btn', title: 'RCD test button', tick: true, el: c.rcd ? <Tick label="RCD test button" value={t.rcdButton} onChange={(v) => setTest(c.id, (x) => void (x.rcdButton = v), 'rb')} /> : null },
+    { label: 'AFDD button', short: 'AFDD', title: 'AFDD test button', tick: true, el: c.afdd ? <Tick label="AFDD test button" value={t.afddButton} onChange={(v) => setTest(c.id, (x) => void (x.afddButton = v), 'ab')} /> : null },
+  ]
+}
+
+/** How many of the readings that apply to a circuit have been recorded. */
+function recorded(c: Circuit): { done: number; total: number } {
+  const t = c.test
+  const vals: unknown[] = [t.r1r2, t.irLL, t.irLE, t.polarity, t.zs]
+  if (c.kind === 'ring') vals.push(t.r1, t.rn, t.r2)
+  if (c.rcd) vals.push(t.rcdMs, t.rcdButton)
+  if (c.afdd) vals.push(t.afddButton)
+  return { done: vals.filter((v) => v !== undefined).length, total: vals.length }
+}
+
 function Schedule() {
   const p = useProject()
   const res = calcAll(p)
+  const phone = useIsPhone()
+  const [open, setOpen] = useState<ID | null>(null)
   const { setUi } = useStore.getState()
+  const na = <span className="faint">n/a</span>
   return (
     <div className="col gap16">
       {p.boards.map((b) => {
         const cs = p.circuits.filter((c) => c.boardId === b.id).sort((a, c) => a.way - c.way)
         if (!cs.length) return null
         const notes = cs.flatMap((c) => findings(p, res.get(c.id)!).map((f) => ({ c, f })))
+        const head = testCells(cs[0], res.get(cs[0].id)!)
         return (
           <div key={b.id} className="col">
             <div className="row">
               <span className="chip accent">DB</span>
               <h2>{b.name}</h2>
             </div>
-            <div className="table-wrap">
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>Circuit</th>
-                    <th className="num" title="Ring end-to-end, line">
-                      r1
-                    </th>
-                    <th className="num" title="Ring end-to-end, neutral">
-                      rn
-                    </th>
-                    <th className="num" title="Ring end-to-end, cpc">
-                      r2
-                    </th>
-                    <th className="num">R1+R2 Ω</th>
-                    <th className="num">IR L–L MΩ</th>
-                    <th className="num">IR L–E MΩ</th>
-                    <th>Pol.</th>
-                    <th className="num">Zs Ω</th>
-                    <th className="num">RCD ms</th>
-                    <th title="RCD test button">Btn</th>
-                    <th title="AFDD test button">AFDD</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {cs.map((c) => {
-                    const r = res.get(c.id)!
-                    const t = c.test
-                    const ring = c.kind === 'ring'
-                    const na = <span className="faint">n/a</span>
-                    return (
+            {phone ? (
+              <div className="col gap4">
+                {cs.map((c) => {
+                  const r = res.get(c.id)!
+                  const isOpen = open === c.id
+                  const rec = recorded(c)
+                  const bad = findings(p, r).some((f) => f.level === 'fail')
+                  return (
+                    <div key={c.id} className="card tight" style={{ borderLeft: `3px solid ${c.color}` }}>
+                      <button className="row" style={{ width: '100%', background: 'none', border: 0, color: 'inherit', padding: 0, textAlign: 'left', minHeight: 36 }} onClick={() => setOpen(isOpen ? null : c.id)} aria-expanded={isOpen}>
+                        {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                        <b className="grow ellipsis">
+                          {circuitRef(p, c)}. {c.name}
+                        </b>
+                        <span className={`chip ${bad ? 'bad' : rec.done === rec.total ? 'ok' : ''}`}>
+                          {rec.done}/{rec.total}
+                        </span>
+                      </button>
+                      {isOpen && (
+                        <>
+                          <div className="grid c3" style={{ marginTop: 8, gap: 8 }}>
+                            {testCells(c, r)
+                              .filter((x) => x.el)
+                              .map((x) => (
+                                <div key={x.short} className="field">
+                                  <label>{x.label}</label>
+                                  {x.el}
+                                </div>
+                              ))}
+                          </div>
+                          <div className="row" style={{ marginTop: 8 }}>
+                            <button className="btn sm" onClick={() => setUi({ activeCircuitId: c.id })}>
+                              Point readings
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="tbl">
+                  <thead>
+                    <tr>
+                      <th>Circuit</th>
+                      {head.map((h) => (
+                        <th key={h.short} className={h.tick ? '' : 'num'} title={h.title}>
+                          {h.short}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cs.map((c) => (
                       <tr key={c.id}>
                         <td>
                           <button className="row btn ghost sm" style={{ padding: '0 4px', maxWidth: 210 }} onClick={() => setUi({ activeCircuitId: c.id })} title="Open point readings for this circuit" onDoubleClick={() => setUi({ circuitDetail: c.id, tab: 'circuits' })}>
@@ -125,33 +191,17 @@ function Schedule() {
                             </span>
                           </button>
                         </td>
-                        <td className="num">{ring ? <Cell value={t.r1} placeholder={fmtOhm(r.ring?.r1)} onChange={(v) => setTest(c.id, (x) => void (x.r1 = v), 'r1')} state={r.ring && high(t.r1, r.ring.r1) ? 'bad' : 'ok'} /> : na}</td>
-                        <td className="num">{ring ? <Cell value={t.rn} placeholder={fmtOhm(r.ring?.rn)} onChange={(v) => setTest(c.id, (x) => void (x.rn = v), 'rn')} state={t.r1 !== undefined && t.rn !== undefined && Math.abs(t.r1 - t.rn) > 0.05 ? 'bad' : 'ok'} /> : na}</td>
-                        <td className="num">{ring ? <Cell value={t.r2} placeholder={fmtOhm(r.ring?.r2)} onChange={(v) => setTest(c.id, (x) => void (x.r2 = v), 'r2')} state={r.ring && high(t.r2, r.ring.r2) ? 'bad' : 'ok'} /> : na}</td>
-                        <td className="num">
-                          <Cell value={t.r1r2} placeholder={fmtOhm(r.r1r2)} onChange={(v) => setTest(c.id, (x) => void (x.r1r2 = v), 'rr')} state={high(t.r1r2, r.r1r2) ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.r1r2)} Ω at the furthest point`} />
-                        </td>
-                        <td className="num">
-                          <Cell value={t.irLL} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLL = v), 'ill')} state={t.irLL !== undefined && t.irLL < IR_MIN_MOHM ? 'bad' : 'ok'} />
-                        </td>
-                        <td className="num">
-                          <Cell value={t.irLE} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLE = v), 'ile')} state={t.irLE !== undefined && t.irLE < IR_MIN_MOHM ? 'bad' : 'ok'} />
-                        </td>
-                        <td>
-                          <Tick label="Polarity" value={t.polarity} onChange={(v) => setTest(c.id, (x) => void (x.polarity = v), 'pol')} />
-                        </td>
-                        <td className="num">
-                          <Cell value={t.zs} placeholder={`≤ ${fmtOhm(r.zsMaxMeasured)}`} onChange={(v) => setTest(c.id, (x) => void (x.zs = v), 'zs')} state={t.zs !== undefined && r.zsMaxMeasured !== undefined && t.zs > r.zsMaxMeasured ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.zsExpected)} Ω; limit ${fmtOhm(r.zsMaxMeasured)} Ω measured`} />
-                        </td>
-                        <td className="num">{c.rcd ? <Cell value={t.rcdMs} dp={0} placeholder={`≤ ${RCD_MAX_MS}`} onChange={(v) => setTest(c.id, (x) => void (x.rcdMs = v), 'rcd')} state={t.rcdMs !== undefined && t.rcdMs > RCD_MAX_MS ? 'bad' : 'ok'} /> : na}</td>
-                        <td>{c.rcd ? <Tick label="RCD test button" value={t.rcdButton} onChange={(v) => setTest(c.id, (x) => void (x.rcdButton = v), 'rb')} /> : na}</td>
-                        <td>{c.afdd ? <Tick label="AFDD test button" value={t.afddButton} onChange={(v) => setTest(c.id, (x) => void (x.afddButton = v), 'ab')} /> : na}</td>
+                        {testCells(c, res.get(c.id)!).map((x) => (
+                          <td key={x.short} className={x.tick ? '' : 'num'}>
+                            {x.el ?? na}
+                          </td>
+                        ))}
                       </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {notes.length > 0 && (
               <div className="col gap4">
                 {notes.map(({ c, f }, i) => (
@@ -227,65 +277,109 @@ function Points({ circuitId }: { circuitId: ID }) {
           </>
         )}
       </div>
-      <div className="table-wrap">
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th>Point (in wiring order)</th>
-              {!phone && <th className="num">From board</th>}
-              <th className="num">Expected R1+R2</th>
-              <th className="num">Measured</th>
-              <th className="num">Expected Zs</th>
-              <th className="num">Measured</th>
-              {ring && <th className="num">Ring L–cpc</th>}
-              <th>Pol.</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(({ o, ref }) => {
-              const pt = p.points.find((x) => x.id === ref.id)
-              const e = data.exp.get(nodeKey(ref))
-              if (!pt || !e) return null
-              return (
-                <tr key={pt.id} style={fault.pointIds.includes(pt.id) ? { background: 'var(--bad-soft)' } : undefined}>
-                  <td>
-                    <span className="row" style={{ paddingLeft: o.depth * 12 }}>
-                      <KindIcon kind={pt.kind} color={c.color} size={20} />
-                      <span>
-                        <span className="bold">{pt.label || pointKind(pt.kind).label}</span>
-                        <span className="tiny muted"> · {roomNameOf(p, pt)}</span>
-                      </span>
-                    </span>
-                  </td>
-                  {!phone && <td className="num">{e.connected ? `${e.routeLength.toFixed(1)} m` : '—'}</td>}
-                  <td className="num">{e.connected ? fmtOhm(e.r1r2) : 'not wired'}</td>
-                  <td className="num">
+      {phone ? (
+        <div className="col gap4">
+          {rows.map(({ o, ref }) => {
+            const pt = p.points.find((x) => x.id === ref.id)
+            const e = data.exp.get(nodeKey(ref))
+            if (!pt || !e) return null
+            return (
+              <div key={pt.id} className="card tight col gap4" style={{ marginLeft: Math.min(o.depth, 2) * 10, borderColor: fault.pointIds.includes(pt.id) ? 'var(--bad)' : undefined }}>
+                <div className="row">
+                  <KindIcon kind={pt.kind} color={c.color} size={20} />
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="bold ellipsis">{pt.label || pointKind(pt.kind).label}</div>
+                    <div className="tiny muted ellipsis">
+                      {roomNameOf(p, pt)}
+                      {e.connected ? ` · ${e.routeLength.toFixed(1)} m from the board` : ' · not wired'}
+                    </div>
+                  </div>
+                  <Tick label="Polarity" value={pt.test.polarity} onChange={(v) => setPointTest(pt.id, (x) => void (x.polarity = v), 'p')} />
+                  <button className="icon-btn sm" title="Walk to this point" aria-label="Walk to this point" onClick={() => useStore.getState().goTo({ t: 'point', id: pt.id }, true)}>
+                    <Footprints size={15} />
+                  </button>
+                </div>
+                <div className={`grid ${ring ? 'c3' : 'c2'}`} style={{ gap: 8 }}>
+                  <div className="field">
+                    <label>R1+R2 · expect {e.connected ? fmtOhm(e.r1r2) : '—'}</label>
                     <Cell value={pt.test.r1r2} onChange={(v) => setPointTest(pt.id, (x) => void (x.r1r2 = v), 'r')} state={e.connected && high(pt.test.r1r2, e.r1r2) ? 'bad' : 'ok'} />
-                  </td>
-                  <td className="num">{e.connected ? fmtOhm(e.zs) : '—'}</td>
-                  <td className="num">
+                  </div>
+                  <div className="field">
+                    <label>Zs · expect {e.connected ? fmtOhm(e.zs) : '—'}</label>
                     <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={pt.test.zs !== undefined && r.zsMaxMeasured !== undefined && pt.test.zs > r.zsMaxMeasured ? 'bad' : 'ok'} />
-                  </td>
+                  </div>
                   {ring && (
-                    <td className="num">
+                    <div className="field">
+                      <label>Ring L–cpc</label>
                       <Cell value={pt.test.ringLE} placeholder={fmtOhm(e.ringLE)} onChange={(v) => setPointTest(pt.id, (x) => void (x.ringLE = v), 'le')} state={e.ringLE !== undefined && high(pt.test.ringLE, e.ringLE) ? 'bad' : 'ok'} />
-                    </td>
+                    </div>
                   )}
-                  <td>
-                    <Tick label="Polarity" value={pt.test.polarity} onChange={(v) => setPointTest(pt.id, (x) => void (x.polarity = v), 'p')} />
-                  </td>
-                  <td>
-                    <button className="icon-btn sm" title="Walk to this point" onClick={() => useStore.getState().goTo({ t: 'point', id: pt.id }, true)}>
-                      <Footprints size={15} />
-                    </button>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Point (in wiring order)</th>
+                <th className="num">From board</th>
+                <th className="num">Expected R1+R2</th>
+                <th className="num">Measured</th>
+                <th className="num">Expected Zs</th>
+                <th className="num">Measured</th>
+                {ring && <th className="num">Ring L–cpc</th>}
+                <th>Pol.</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ o, ref }) => {
+                const pt = p.points.find((x) => x.id === ref.id)
+                const e = data.exp.get(nodeKey(ref))
+                if (!pt || !e) return null
+                return (
+                  <tr key={pt.id} style={fault.pointIds.includes(pt.id) ? { background: 'var(--bad-soft)' } : undefined}>
+                    <td>
+                      <span className="row" style={{ paddingLeft: o.depth * 12 }}>
+                        <KindIcon kind={pt.kind} color={c.color} size={20} />
+                        <span>
+                          <span className="bold">{pt.label || pointKind(pt.kind).label}</span>
+                          <span className="tiny muted"> · {roomNameOf(p, pt)}</span>
+                        </span>
+                      </span>
+                    </td>
+                    <td className="num">{e.connected ? `${e.routeLength.toFixed(1)} m` : '—'}</td>
+                    <td className="num">{e.connected ? fmtOhm(e.r1r2) : 'not wired'}</td>
+                    <td className="num">
+                      <Cell value={pt.test.r1r2} onChange={(v) => setPointTest(pt.id, (x) => void (x.r1r2 = v), 'r')} state={e.connected && high(pt.test.r1r2, e.r1r2) ? 'bad' : 'ok'} />
+                    </td>
+                    <td className="num">{e.connected ? fmtOhm(e.zs) : '—'}</td>
+                    <td className="num">
+                      <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={pt.test.zs !== undefined && r.zsMaxMeasured !== undefined && pt.test.zs > r.zsMaxMeasured ? 'bad' : 'ok'} />
+                    </td>
+                    {ring && (
+                      <td className="num">
+                        <Cell value={pt.test.ringLE} placeholder={fmtOhm(e.ringLE)} onChange={(v) => setPointTest(pt.id, (x) => void (x.ringLE = v), 'le')} state={e.ringLE !== undefined && high(pt.test.ringLE, e.ringLE) ? 'bad' : 'ok'} />
+                      </td>
+                    )}
+                    <td>
+                      <Tick label="Polarity" value={pt.test.polarity} onChange={(v) => setPointTest(pt.id, (x) => void (x.polarity = v), 'p')} />
+                    </td>
+                    <td>
+                      <button className="icon-btn sm" title="Walk to this point" onClick={() => useStore.getState().goTo({ t: 'point', id: pt.id }, true)}>
+                        <Footprints size={15} />
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
       {rows.length === 0 && <div className="muted small">This circuit has no points yet. Place accessories on the plan with the Wire tool.</div>}
       <p className="tiny faint">
         Record R1+R2 at each point as you test. The fault finder compares the readings along the run with the cable lengths in the model and points to the stretch where they first part company. Zs limit for this circuit: {fmtOhm(r.zsMaxMeasured)} Ω measured.

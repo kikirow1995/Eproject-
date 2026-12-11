@@ -535,7 +535,7 @@ export function CertEditor({ id }: { id: ID }) {
         </div>
         <select
           className="input"
-          style={{ width: phone ? 96 : 120, height: 34 }}
+          style={{ width: phone ? 92 : 120, height: 34, padding: phone ? '0 22px 0 8px' : undefined, fontSize: phone ? 13 : undefined, flex: '0 0 auto' }}
           value={cert.status}
           aria-label="Status"
           onChange={(e) =>

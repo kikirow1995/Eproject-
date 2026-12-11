@@ -1,4 +1,4 @@
-import { Calculator, Download, FolderOpen, MapPin, Moon, Plus, Settings as SettingsIcon, Sun, Upload } from 'lucide-react'
+import { Calculator, Download, FolderOpen, Library, MapPin, Moon, Plus, Settings as SettingsIcon, Sun, Upload } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { CABLE_TYPE, STANDARD_LONG } from '../elec/bs7671'
 import { cableLength } from '../elec/routes'
@@ -254,6 +254,9 @@ export function MoreTab() {
                   </button>
                   <button className="btn" onClick={() => setUi({ screen: 'tools' })}>
                     <Calculator size={16} /> Calculators
+                  </button>
+                  <button className="btn" onClick={() => setUi({ screen: 'library' })}>
+                    <Library size={16} /> Certificate library
                   </button>
                   <button className="btn" onClick={() => void closeProject()}>
                     <FolderOpen size={16} /> All projects

@@ -1,7 +1,7 @@
 import { CircuitBoard, Plus, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { CABLE_TYPE, STANDARD } from '../elec/bs7671'
-import { boardDemand, boardZdb, calcAll } from '../elec/calc'
+import { boardDemand, boardZdb, calcAll, incomingRating } from '../elec/calc'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
 import type { Earthing, ID, Supply } from '../model/types'
@@ -143,7 +143,8 @@ export function CircuitsTab() {
             const cs = p.circuits.filter((c) => c.boardId === b.id).sort((a, c) => a.way - c.way)
             const z = boardZdb(p, b)
             const dem = boardDemand(p, b.id)
-            const over = dem.diversified > b.mainRating
+            const limit = incomingRating(p, b.id)
+            const over = limit !== undefined && isFinite(limit) && dem.diversified > limit + 0.5
             return (
               <div key={b.id} className="col gap8">
                 <div className="row wrap">
@@ -156,8 +157,8 @@ export function CircuitsTab() {
                     {b.spd ? ` · SPD ${b.spdType}` : ''}
                   </span>
                   <span className="grow" />
-                  <span className={`chip ${over ? 'bad' : ''}`} title="Estimated maximum demand after diversity">
-                    Demand ≈ {dem.diversified.toFixed(0)} A
+                  <span className={`chip ${over ? 'warn' : ''}`} title="Estimated maximum demand after diversity, against the device that feeds this board">
+                    Demand ≈ {dem.diversified.toFixed(0)} A{limit !== undefined && isFinite(limit) ? ` of ${limit} A` : ''}
                   </span>
                   {b.phases === 3 && (
                     <span className="chip" title="After-diversity load per phase">
@@ -168,6 +169,13 @@ export function CircuitsTab() {
                     <Plus size={14} /> Add
                   </button>
                 </div>
+                {over && (
+                  <div className="issue warn">
+                    <div>
+                      <b>Estimated demand {dem.diversified.toFixed(0)} A is above the {limit} A that feeds this board.</b> The estimate uses simple On-Site Guide style diversity, which is cautious. Assess the real load, or allow for load curtailment (for example an EV charge point with load management).
+                    </div>
+                  </div>
+                )}
                 {cs.length === 0 ? (
                   <div className="card muted small">No circuits on this board yet.</div>
                 ) : phone ? (

@@ -721,8 +721,11 @@ export function PlanView() {
             {drawWalls(walls, level)}
             {ui.layers.labels &&
               level.rooms.map((r) => {
-                const c = centroid(r.poly)
+                const c0 = centroid(r.poly)
                 const area = Math.abs(polyArea(r.poly))
+                // A ceiling light usually sits dead centre: lift the name clear of it.
+                const crowded = [...p.points, ...p.assets].some((it) => it.levelId === level.id && Math.hypot(it.x - c0.x, it.y - c0.y) < Math.max(0.45, fontRoom * 1.6))
+                const c = crowded ? { x: c0.x, y: c0.y - Math.max(0.55, fontRoom * 2.7) } : c0
                 return (
                   <g key={r.id}>
                     <text x={c.x} y={c.y} textAnchor="middle" fontSize={fontRoom} className="plan-room-label">
