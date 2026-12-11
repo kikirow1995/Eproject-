@@ -3,7 +3,7 @@
 // into test-result columns — modelled expectations never are.
 
 import { CABLE_TYPE, OCPD_TYPE } from '../elec/bs7671'
-import { boardDemand, boardZdb, calcAll } from '../elec/calc'
+import { boardDemand, boardZdb, calcAll, incomingRating } from '../elec/calc'
 import { findLevel } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY } from '../model/catalog'
@@ -104,7 +104,10 @@ export function commonValues(p: Project, s: Settings): Record<string, unknown> {
   const main = p.boards.find((b) => b.fedBy === 'origin') ?? p.boards[0]
   const three = sup.phases === 3
   const tt = sup.earthing === 'TT' || sup.earthing === 'IT'
-  const demand = main ? boardDemand(p, main.id).diversified : undefined
+  // Offer the estimate only where it sits within the supply; otherwise leave it for the designer to assess.
+  const est = main ? boardDemand(p, main.id).diversified : undefined
+  const limit = main ? incomingRating(p, main.id) : undefined
+  const demand = est !== undefined && (limit === undefined || est <= limit) ? est : undefined
   const address = [p.siteAddress, p.sitePostcode].filter(Boolean).join('\n')
   const prem = p.premises.charAt(0).toUpperCase() + p.premises.slice(1)
   return {
