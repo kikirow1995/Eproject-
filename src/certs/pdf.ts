@@ -495,5 +495,5 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
 
 export async function exportPdf(cert: Certificate, form: FormDef, p: Project, s: Settings): Promise<void> {
   const doc = await buildPdf(cert, form, p, s)
-  downloadBlob(doc.output('blob'), `${safeName(cert.number)}-${safeName(form.short)}.pdf`)
+  await downloadBlob(doc.output('blob'), `${safeName(cert.number)}-${safeName(form.short)}.pdf`)
 }

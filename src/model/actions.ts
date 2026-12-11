@@ -61,8 +61,35 @@ export async function deleteSelection() {
   toast('Deleted — undo to bring it back')
 }
 
-/** Download a file, falling back to opening it when downloads are blocked. */
-export function downloadBlob(blob: Blob, name: string) {
+interface HostDownloads {
+  save(req: { filename: string; data: Blob }): Promise<unknown>
+}
+
+/** Some hosts (an embedded viewer) only let a page save files through their own bridge. */
+async function hostDownloads(): Promise<HostDownloads | null> {
+  const host = (window as unknown as { claude?: { use?: (name: string) => Promise<unknown> } }).claude
+  if (!host?.use) return null
+  try {
+    const got = await Promise.race([host.use('downloads'), new Promise<null>((res) => setTimeout(() => res(null), 5000))])
+    return (got as HostDownloads | null) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Save a generated file to the device. */
+export async function downloadBlob(blob: Blob, name: string): Promise<void> {
+  const embedded = window.top !== window.self
+  const host = await hostDownloads()
+  if (host) {
+    try {
+      await host.save({ filename: name, data: blob })
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code
+      if (code !== 'declined') useStore.getState().toast(code === 'rate_limited' ? 'A save is already waiting — finish that one first.' : 'This viewer could not save the file. Open the app in a browser to download it.')
+    }
+    return
+  }
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -72,10 +99,11 @@ export function downloadBlob(blob: Blob, name: string) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  if (embedded) useStore.getState().toast('If nothing was saved, this viewer blocks downloads — open the app in a browser.')
 }
 
 export function downloadText(text: string, name: string, type = 'text/plain') {
-  downloadBlob(new Blob([text], { type }), name)
+  void downloadBlob(new Blob([text], { type }), name)
 }
 
 export const safeName = (s: string) => s.replace(/[^\w\d-]+/g, '-').replace(/^-+|-+$/g, '') || 'export'

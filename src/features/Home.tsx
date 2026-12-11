@@ -77,6 +77,21 @@ export function Home() {
             </div>
           </div>
         </div>
+        {storageKind === 'memory' ? (
+          <div className="issue fail">
+            <div>
+              <b>This browser is not letting the app save.</b> Work done here is lost when the page closes. Download a backup of each project (More → Data) before you leave, or open the app in an ordinary browser tab.
+            </div>
+          </div>
+        ) : (
+          window.top !== window.self && (
+            <div className="issue info">
+              <div>
+                <b>Preview.</b> Projects opened here are kept in this browser only and do not follow you to another device. Download a backup (More → Data) of anything you want to keep.
+              </div>
+            </div>
+          )
+        )}
 
         <div className="row between">
           <h2>Projects</h2>
