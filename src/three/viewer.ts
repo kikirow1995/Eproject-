@@ -1,0 +1,1183 @@
+// Three.js viewer: builds a 3D scene from the project model and provides an
+// orbiting "doll's house" view and a first-person walk-through.
+
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { cablePath, findLevel, worldPos } from '../elec/routes'
+import { bbox, centroid, collisionSegs, dist, levelWalls, nearestWall, openingsOnWall, pointInPoly, roomForItem, toSite, v } from '../geom/geom'
+import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
+import type { Layers, Target } from '../model/store'
+import type { Building, ID, Level, Placed, Project, Selection, Vec2, Vec3 } from '../model/types'
+import { OBS_COLOR } from '../plan/symbols'
+
+export interface ViewOpts {
+  mode: '3d' | 'walk'
+  layers: Layers
+  hidden: Record<ID, boolean>
+  solo?: ID
+  selection: Selection
+  target?: Target
+  highlightCables: ID[]
+  buildingId: ID
+  levelId: ID
+  ghost: boolean
+  theme: 'dark' | 'light'
+}
+
+export interface Pose {
+  x: number
+  z: number
+  y: number
+  yaw: number
+  levelId: ID
+  buildingId: ID
+}
+
+export interface ViewerEvents {
+  onPick(sel: Selection): void
+  onPose(p: Pose): void
+  onLevel(buildingId: ID, levelId: ID): void
+}
+
+const EYE = 1.62
+const UP = new THREE.Vector3(0, 1, 0)
+
+function labelSprite(text: string, opts: { color?: string; bg?: string; size?: number; bold?: boolean } = {}): THREE.Sprite {
+  const pad = 14
+  const fs = 44
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')!
+  ctx.font = `${opts.bold === false ? 500 : 700} ${fs}px -apple-system, "Segoe UI", Roboto, Arial, sans-serif`
+  const w = Math.ceil(ctx.measureText(text).width) + pad * 2
+  const h = fs + pad * 1.4
+  canvas.width = w
+  canvas.height = h
+  ctx.font = `${opts.bold === false ? 500 : 700} ${fs}px -apple-system, "Segoe UI", Roboto, Arial, sans-serif`
+  if (opts.bg) {
+    ctx.fillStyle = opts.bg
+    const r = 16
+    ctx.beginPath()
+    ctx.roundRect(0, 0, w, h, r)
+    ctx.fill()
+  }
+  ctx.fillStyle = opts.color ?? '#fff'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(text, pad, h / 2 + 2)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })
+  const s = new THREE.Sprite(mat)
+  const size = opts.size ?? 0.22
+  s.scale.set((w / h) * size, size, 1)
+  s.renderOrder = 20
+  return s
+}
+
+function obsSprite(code: string): THREE.Sprite {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = OBS_COLOR[code] ?? '#4cc2ff'
+  ctx.strokeStyle = 'rgba(0,0,0,.6)'
+  ctx.lineWidth = 6
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  ctx.moveTo(64, 10)
+  ctx.lineTo(120, 112)
+  ctx.lineTo(8, 112)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.fillStyle = '#111'
+  ctx.font = '900 40px Arial'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(code === 'NOTE' ? 'i' : code, 64, 80)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }))
+  s.scale.set(0.34, 0.34, 1)
+  s.renderOrder = 22
+  return s
+}
+
+function disposeTree(o: THREE.Object3D) {
+  o.traverse((n) => {
+    const m = n as THREE.Mesh
+    if (m.geometry) m.geometry.dispose()
+    const mat = (m as { material?: THREE.Material | THREE.Material[] }).material
+    if (Array.isArray(mat)) mat.forEach((x) => x.dispose())
+    else if (mat) {
+      const map = (mat as THREE.SpriteMaterial).map
+      if (map) map.dispose()
+      mat.dispose()
+    }
+  })
+}
+
+export class Viewer {
+  private renderer: THREE.WebGLRenderer
+  private scene = new THREE.Scene()
+  private camera: THREE.PerspectiveCamera
+  private orbit: OrbitControls
+  private fabric = new THREE.Group()
+  private items = new THREE.Group()
+  private cables = new THREE.Group()
+  private marks = new THREE.Group()
+  private ground: THREE.Mesh
+  private grid: THREE.GridHelper
+  private p: Project | null = null
+  private opts: ViewOpts | null = null
+  private pickables: THREE.Object3D[] = []
+  private cablePicks: THREE.Object3D[] = []
+  private occluders: THREE.Object3D[] = []
+  private floors: THREE.Object3D[] = []
+  private wallMats: THREE.Material[] = []
+  private ceilingMeshes: THREE.Object3D[] = []
+  private levelGroups = new Map<ID, THREE.Group>()
+  private segs: { levelId: ID; buildingId: ID; a: Vec2; b: Vec2 }[] = []
+  private raf = 0
+  private dirty = true
+  private last = performance.now()
+  private keys = new Set<string>()
+  private disposed = false
+  // walk state
+  pos = new THREE.Vector3(2, EYE, 2)
+  yaw = 0
+  pitch = 0
+  private walkLevel: ID = ''
+  private walkBuilding: ID = ''
+  joy = { x: 0, y: 0 }
+  private tween: { from: THREE.Vector3; to: THREE.Vector3; yaw0: number; yaw1: number; pitch0: number; pitch1: number; t: number; dur: number } | null = null
+  private drag: { id: number; x: number; y: number; sx: number; sy: number; moved: boolean; t: number } | null = null
+  private lastTap = 0
+  private targetPos: THREE.Vector3 | null = null
+  private beacon: THREE.Group | null = null
+  markerEl: HTMLElement | null = null
+  private lastPose = 0
+  private sig = { fabric: null as unknown, items: '', cables: '' }
+  private ro: ResizeObserver
+
+  constructor(
+    private el: HTMLElement,
+    private ev: ViewerEvents,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    el.appendChild(this.renderer.domElement)
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.05, 600)
+    this.camera.position.set(12, 12, 14)
+    this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
+    this.orbit.enableDamping = true
+    this.orbit.dampingFactor = 0.12
+    this.orbit.maxPolarAngle = Math.PI / 2 - 0.03
+    this.orbit.minDistance = 1.5
+    this.orbit.maxDistance = 220
+    this.orbit.zoomToCursor = true
+    this.orbit.addEventListener('change', () => (this.dirty = true))
+
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.15))
+    const sun = new THREE.DirectionalLight(0xffffff, 1.25)
+    sun.position.set(18, 30, 12)
+    this.scene.add(sun)
+    const fill = new THREE.DirectionalLight(0xffffff, 0.45)
+    fill.position.set(-14, 12, -20)
+    this.scene.add(fill)
+
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshLambertMaterial({ color: 0x1b2430 }))
+    this.ground.rotation.x = -Math.PI / 2
+    this.ground.position.y = -0.03
+    this.ground.userData = { t: 'ground' }
+    this.scene.add(this.ground)
+    this.grid = new THREE.GridHelper(400, 400, 0x3a4a60, 0x263243)
+    this.grid.position.y = -0.02
+    ;(this.grid.material as THREE.Material).transparent = true
+    ;(this.grid.material as THREE.Material).opacity = 0.5
+    this.scene.add(this.grid)
+    this.scene.add(this.fabric, this.cables, this.items, this.marks)
+
+    const dom = this.renderer.domElement
+    dom.addEventListener('pointerdown', this.onDown)
+    dom.addEventListener('pointermove', this.onMove)
+    dom.addEventListener('pointerup', this.onUp)
+    dom.addEventListener('pointercancel', this.onUp)
+    dom.addEventListener('wheel', this.onWheel, { passive: false })
+    dom.addEventListener('contextmenu', (e) => e.preventDefault())
+    window.addEventListener('keydown', this.onKey)
+    window.addEventListener('keyup', this.onKeyUp)
+    window.addEventListener('blur', this.onBlur)
+    this.ro = new ResizeObserver(() => this.resize())
+    this.ro.observe(el)
+    this.resize()
+    this.loop()
+  }
+
+  dispose() {
+    this.disposed = true
+    cancelAnimationFrame(this.raf)
+    this.ro.disconnect()
+    window.removeEventListener('keydown', this.onKey)
+    window.removeEventListener('keyup', this.onKeyUp)
+    window.removeEventListener('blur', this.onBlur)
+    this.orbit.dispose()
+    disposeTree(this.scene)
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+  }
+
+  private resize() {
+    const w = this.el.clientWidth || 1
+    const h = this.el.clientHeight || 1
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    this.dirty = true
+  }
+
+  // ───────────────────────── Scene building ─────────────────────────
+
+  update(p: Project, o: ViewOpts) {
+    const prev = this.opts
+    const modeChanged = !prev || prev.mode !== o.mode
+    this.p = p
+    this.opts = o
+    const bg = o.theme === 'light' ? 0xdfe6ee : 0x0c1118
+    this.scene.background = new THREE.Color(bg)
+    ;(this.ground.material as THREE.MeshLambertMaterial).color.set(o.theme === 'light' ? 0xc9d2dc : 0x18212c)
+
+    if (this.sig.fabric !== p.buildings) {
+      this.sig.fabric = p.buildings
+      this.buildFabric()
+      this.sig.items = ''
+      this.sig.cables = ''
+    }
+    this.applyFabricVisibility()
+
+    const hid = JSON.stringify([o.hidden, o.solo])
+    const itemsSig = [idOf(p.points), idOf(p.boards), idOf(p.assets), idOf(p.observations), idOf(p.circuits), hid, JSON.stringify(o.selection), JSON.stringify(o.layers), o.mode, o.levelId].join('|')
+    if (itemsSig !== this.sig.items) {
+      this.sig.items = itemsSig
+      this.buildItems()
+    }
+    const cablesSig = [idOf(p.cables), idOf(p.points), idOf(p.boards), idOf(p.circuits), hid, o.layers.cables, o.highlightCables.join(','), JSON.stringify(o.selection), p.slackPct].join('|')
+    if (cablesSig !== this.sig.cables) {
+      this.sig.cables = cablesSig
+      this.buildCables()
+    }
+    this.buildBeacon()
+
+    if (modeChanged) {
+      this.orbit.enabled = o.mode === '3d'
+      if (o.mode === 'walk') this.enterWalk()
+      else this.frameBuilding()
+    }
+    this.dirty = true
+  }
+
+  private buildFabric() {
+    const p = this.p!
+    disposeTree(this.fabric)
+    this.fabric.clear()
+    this.occluders = []
+    this.floors = []
+    this.wallMats = []
+    this.ceilingMeshes = []
+    this.levelGroups.clear()
+    this.segs = []
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0xe6eaf0 })
+    const wallTop = new THREE.MeshLambertMaterial({ color: 0x3a4658 })
+    const glassMat = new THREE.MeshLambertMaterial({ color: 0x7cc7ff, transparent: true, opacity: 0.28, depthWrite: false })
+    const doorMat = new THREE.MeshLambertMaterial({ color: 0x9a7a55 })
+    const ceilMat = new THREE.MeshLambertMaterial({ color: 0xf4f6f8, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+    this.wallMats = [wallMat, wallTop]
+
+    for (const b of p.buildings) {
+      const bg = new THREE.Group()
+      bg.position.set(b.origin.x, 0, b.origin.y)
+      bg.rotation.y = (-b.rotation * Math.PI) / 180
+      this.fabric.add(bg)
+      for (const l of b.levels) {
+        const lg = new THREE.Group()
+        lg.position.y = l.elevation
+        lg.userData = { buildingId: b.id, levelId: l.id }
+        bg.add(lg)
+        this.levelGroups.set(l.id, lg)
+
+        // floors and ceilings
+        for (const r of l.rooms) {
+          if (r.poly.length < 3) continue
+          const shape = new THREE.Shape(r.poly.map((q) => new THREE.Vector2(q.x, q.y)))
+          const geo = new THREE.ShapeGeometry(shape)
+          geo.rotateX(Math.PI / 2)
+          const col = new THREE.Color(ROOM_TYPE[r.type]?.color ?? '#bbbbbb')
+          const floor = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide }))
+          floor.position.y = r.open ? 0.005 : 0.01
+          floor.userData = { t: 'floor', buildingId: b.id, levelId: l.id, roomId: r.id }
+          lg.add(floor)
+          this.floors.push(floor)
+          this.occluders.push(floor)
+          if (!r.open) {
+            const ceil = new THREE.Mesh(geo.clone(), ceilMat)
+            ceil.position.y = l.height
+            ceil.userData = { t: 'ceiling' }
+            lg.add(ceil)
+            this.ceilingMeshes.push(ceil)
+            // slab under upper floors so they don't look paper thin
+            if (l.elevation > 0.5) {
+              const slab = new THREE.Mesh(geo.clone(), new THREE.MeshLambertMaterial({ color: 0xcfd5dc, side: THREE.DoubleSide }))
+              slab.position.y = -0.18
+              slab.userData = { t: 'ceiling' }
+              lg.add(slab)
+              this.ceilingMeshes.push(slab)
+            }
+          }
+        }
+
+        // walls
+        const walls = levelWalls(l)
+        const geos: THREE.BufferGeometry[] = []
+        const tops: THREE.BufferGeometry[] = []
+        const glass: THREE.BufferGeometry[] = []
+        const doors: THREE.BufferGeometry[] = []
+        const m = new THREE.Matrix4()
+        const q = new THREE.Quaternion()
+        for (const w of walls) {
+          const L = dist(w.a, w.b)
+          const ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x)
+          q.setFromAxisAngle(UP, -ang)
+          const ext = w.thickness / 2
+          const ops = openingsOnWall(l, w)
+          const put = (list: THREE.BufferGeometry[], s0: number, s1: number, y0: number, y1: number, t: number) => {
+            if (s1 - s0 < 0.005 || y1 - y0 < 0.005) return
+            const g = new THREE.BoxGeometry(s1 - s0, y1 - y0, t)
+            const mid = (s0 + s1) / 2
+            m.compose(new THREE.Vector3(w.a.x + Math.cos(ang) * mid, (y0 + y1) / 2, w.a.y + Math.sin(ang) * mid), q, new THREE.Vector3(1, 1, 1))
+            g.applyMatrix4(m)
+            list.push(g)
+          }
+          let cur = -ext
+          for (const { o, t } of ops) {
+            const s0 = Math.max(cur, t - o.width / 2)
+            const s1 = Math.min(L + ext, t + o.width / 2)
+            put(geos, cur, s0, 0, l.height, w.thickness)
+            put(geos, s0, s1, 0, o.sill, w.thickness)
+            put(geos, s0, s1, Math.min(l.height, o.sill + o.height), l.height, w.thickness)
+            if (o.kind === 'window') put(glass, s0, s1, o.sill, Math.min(l.height, o.sill + o.height), 0.03)
+            if (o.kind === 'door') put(doors, s0, s0 + 0.045, 0, Math.min(l.height, o.height), w.thickness + 0.06), put(doors, s1 - 0.045, s1, 0, Math.min(l.height, o.height), w.thickness + 0.06)
+            cur = s1
+          }
+          put(geos, cur, L + ext, 0, l.height, w.thickness)
+          put(tops, -ext, L + ext, l.height, l.height + 0.012, w.thickness + 0.002)
+        }
+        const addMerged = (list: THREE.BufferGeometry[], mat: THREE.Material, t: string, occlude: boolean) => {
+          if (!list.length) return
+          const g = mergeGeometries(list, false)
+          list.forEach((x) => x.dispose())
+          if (!g) return
+          const mesh = new THREE.Mesh(g, mat)
+          mesh.userData = { t }
+          lg.add(mesh)
+          if (occlude) this.occluders.push(mesh)
+        }
+        addMerged(geos, wallMat, 'wall', true)
+        addMerged(tops, wallTop, 'walltop', false)
+        addMerged(glass, glassMat, 'glass', false)
+        addMerged(doors, doorMat, 'door', false)
+
+        for (const s of collisionSegs(l)) this.segs.push({ levelId: l.id, buildingId: b.id, a: toSite(b, s.a), b: toSite(b, s.b) })
+      }
+    }
+  }
+
+  private applyFabricVisibility() {
+    const p = this.p!
+    const o = this.opts!
+    const xray = o.layers.xray
+    for (const m of this.wallMats) {
+      const mat = m as THREE.MeshLambertMaterial
+      mat.transparent = xray
+      mat.opacity = xray ? 0.16 : 1
+      mat.depthWrite = !xray
+      mat.needsUpdate = true
+    }
+    const showCeil = o.mode === 'walk' ? !xray && o.layers.ceilings : false
+    for (const c of this.ceilingMeshes) c.visible = showCeil
+    // In the orbit view, cut the active building down to the current level.
+    const active = p.buildings.find((b) => b.id === o.buildingId)
+    const cur = active?.levels.find((l) => l.id === o.levelId)
+    for (const b of p.buildings)
+      for (const l of b.levels) {
+        const g = this.levelGroups.get(l.id)
+        if (!g) continue
+        if (o.mode === 'walk' || o.layers.allLevels) g.visible = true
+        else if (b.id === o.buildingId && cur) g.visible = l.elevation <= cur.elevation + 0.01
+        else g.visible = l.id === b.levels[0].id
+      }
+    // In the orbit view with every level shown, upper storeys need their slabs.
+    if (o.mode === '3d' && o.layers.allLevels) for (const c of this.ceilingMeshes) c.visible = c.position.y < 0
+  }
+
+  private levelVisible(levelId: ID): boolean {
+    return this.levelGroups.get(levelId)?.visible ?? true
+  }
+
+  private circuitHidden(id?: ID): boolean {
+    const o = this.opts!
+    if (!id) return false
+    return o.solo ? o.solo !== id : !!o.hidden[id]
+  }
+
+  private facing(it: Placed): { dir: THREE.Vector3; rotY: number; half: number } {
+    const p = this.p!
+    const loc = findLevel(p, it.buildingId, it.levelId)
+    const rot = ((loc?.b.rotation ?? 0) * Math.PI) / 180
+    const a = it.angle + rot
+    let half = 0.11
+    if (loc) {
+      const nw = nearestWall(levelWalls(loc.l), v(it.x, it.y), 0.2)
+      half = nw ? nw.wall.thickness / 2 : 0
+    }
+    return { dir: new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), rotY: Math.PI / 2 - a, half }
+  }
+
+  private buildItems() {
+    const p = this.p!
+    const o = this.opts!
+    disposeTree(this.items)
+    this.items.clear()
+    this.pickables = []
+    const white = new THREE.MeshLambertMaterial({ color: 0xfafafa })
+    const dark = new THREE.MeshLambertMaterial({ color: 0x3b4350 })
+    const pickMat = new THREE.MeshBasicMaterial({ visible: false })
+    const selId = o.selection && 'id' in o.selection ? o.selection.id : ''
+    const colorOf = (id?: ID) => new THREE.Color(p.circuits.find((c) => c.id === id)?.color ?? '#9aa7b8')
+
+    const addPick = (pos: THREE.Vector3, r: number, data: object) => {
+      const pk = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), pickMat)
+      pk.position.copy(pos)
+      pk.userData = data
+      this.items.add(pk)
+      this.pickables.push(pk)
+    }
+    const ring = (pos: THREE.Vector3, r: number, color: number) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.8, depthTest: false }))
+      m.position.copy(pos)
+      m.renderOrder = 15
+      this.items.add(m)
+    }
+
+    if (o.layers.points)
+      for (const pt of p.points) {
+        if (!this.levelVisible(pt.levelId) || this.circuitHidden(pt.circuitId)) continue
+        const k = pointKind(pt.kind)
+        const w = worldPos(p, pt)
+        const col = colorOf(pt.circuitId)
+        const cmat = new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.35 })
+        const g = new THREE.Group()
+        let center = new THREE.Vector3(w.x, w.y, w.z)
+        if (k.mount === 'wall') {
+          const f = this.facing(pt)
+          let pw = 0.086
+          let ph = 0.086
+          let pd = 0.012
+          if (pt.kind === 'socket2' || pt.kind === 'cooker-switch') pw = 0.146
+          if (['shower', 'ev', 'boiler', 'inverter', 'battery', 'heater', 'towel-rail', 'immersion', 'hob'].includes(pt.kind)) {
+            pw = pt.kind === 'heater' ? 0.7 : pt.kind === 'towel-rail' ? 0.5 : 0.24
+            ph = pt.kind === 'battery' ? 0.7 : pt.kind === 'towel-rail' ? 0.8 : 0.36
+            pd = 0.1
+          }
+          if (k.group === 'Lighting') {
+            pw = 0.14
+            ph = 0.14
+            pd = 0.1
+          }
+          g.position.set(w.x + f.dir.x * (f.half + pd / 2 + 0.002), w.y, w.z + f.dir.z * (f.half + pd / 2 + 0.002))
+          g.rotation.y = f.rotY
+          const back = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.03, ph + 0.03, pd * 0.5), cmat)
+          back.position.z = -pd * 0.25
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), k.group === 'Lighting' ? new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.7 }) : white)
+          g.add(back, plate)
+          if (pt.kind.startsWith('socket')) {
+            const n = pt.kind === 'socket2' ? 2 : 1
+            for (let i = 0; i < n; i++) {
+              const s = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.022, 0.004), dark)
+              s.position.set(n === 2 ? (i ? 0.036 : -0.036) : 0, -0.004, pd / 2)
+              g.add(s)
+            }
+          } else if (k.control) {
+            const r = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.04, 0.006), new THREE.MeshLambertMaterial({ color: 0xdcdfe4 }))
+            r.position.z = pd / 2
+            g.add(r)
+          }
+          center = g.position.clone()
+        } else if (k.mount === 'ceiling') {
+          g.position.set(w.x, w.y, w.z)
+          if (pt.kind === 'light') {
+            const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.3, 6), dark)
+            cord.position.y = -0.15
+            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 }))
+            bulb.position.y = -0.34
+            const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 14), cmat)
+            rose.position.y = -0.015
+            g.add(cord, bulb, rose)
+            center = new THREE.Vector3(w.x, w.y - 0.2, w.z)
+          } else if (pt.kind === 'batten') {
+            const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.08), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xfff4d6, emissiveIntensity: 0.8 }))
+            b.position.y = -0.03
+            const base = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.012, 0.11), cmat)
+            base.position.y = -0.006
+            g.add(b, base)
+          } else {
+            const lit = k.group === 'Lighting'
+            const r = lit ? 0.05 : 0.065
+            const body = new THREE.Mesh(
+              new THREE.CylinderGeometry(r, r, lit ? 0.012 : 0.04, 18),
+              lit ? new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 }) : white,
+            )
+            body.position.y = lit ? -0.008 : -0.022
+            const base = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.016, r + 0.016, 0.006, 18), cmat)
+            base.position.y = -0.003
+            g.add(body, base)
+          }
+        } else {
+          g.position.set(w.x, w.y, w.z)
+          const bx = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.3, 0.3), cmat)
+          bx.position.y = 0.15
+          g.add(bx)
+          center = new THREE.Vector3(w.x, w.y + 0.15, w.z)
+        }
+        this.items.add(g)
+        addPick(center, k.mount === 'ceiling' ? 0.2 : 0.17, { t: 'point', id: pt.id })
+        if (selId === pt.id) ring(center, 0.24, 0x4cc2ff)
+      }
+
+    for (const b of p.boards) {
+      if (!this.levelVisible(b.levelId)) continue
+      const w = worldPos(p, b)
+      const f = this.facing(b)
+      const bw = Math.min(0.9, 0.16 + b.ways * 0.019)
+      const g = new THREE.Group()
+      g.position.set(w.x + f.dir.x * (f.half + 0.055), w.y, w.z + f.dir.z * (f.half + 0.055))
+      g.rotation.y = f.rotY
+      const body = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.26, 0.11), new THREE.MeshLambertMaterial({ color: 0xf1f3f5 }))
+      const door = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.05, 0.12, 0.012), new THREE.MeshLambertMaterial({ color: 0x57657a, transparent: true, opacity: 0.85 }))
+      door.position.z = 0.058
+      g.add(body, door)
+      this.items.add(g)
+      if (o.layers.labels) {
+        const lab = labelSprite(b.name, { bg: 'rgba(15,20,28,.85)', size: 0.13 })
+        lab.position.set(g.position.x, w.y + 0.26, g.position.z)
+        this.items.add(lab)
+      }
+      addPick(g.position, 0.26, { t: 'board', id: b.id })
+      if (selId === b.id) ring(g.position, 0.36, 0x4cc2ff)
+    }
+
+    if (o.layers.assets)
+      for (const a of p.assets) {
+        if (!this.levelVisible(a.levelId)) continue
+        const w = worldPos(p, a)
+        const loc = findLevel(p, a.buildingId, a.levelId)
+        const cat = ASSET_CATEGORY[a.category]
+        const col = new THREE.Color(cat.color)
+        const m = new THREE.Mesh(new THREE.BoxGeometry(a.w, a.ht, a.d), new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.12 }))
+        m.position.set(w.x, w.y + a.ht / 2, w.z)
+        m.rotation.y = -(((loc?.b.rotation ?? 0) * Math.PI) / 180) - a.angle
+        this.items.add(m)
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: 0x0b0f14, transparent: true, opacity: 0.5 }))
+        edges.position.copy(m.position)
+        edges.rotation.copy(m.rotation)
+        this.items.add(edges)
+        if (o.layers.labels && (o.mode === '3d' || selId === a.id)) {
+          const lab = labelSprite(a.name, { bg: 'rgba(15,20,28,.85)', size: 0.13 })
+          lab.position.set(w.x, w.y + a.ht + 0.16, w.z)
+          this.items.add(lab)
+        }
+        addPick(m.position, Math.max(0.22, Math.max(a.w, a.ht, a.d) * 0.6), { t: 'asset', id: a.id })
+        if (selId === a.id) ring(m.position, Math.max(0.3, Math.max(a.w, a.ht, a.d) * 0.75), 0x4cc2ff)
+      }
+
+    if (o.layers.obs)
+      for (const ob of p.observations) {
+        if (ob.resolved || !ob.buildingId || !ob.levelId || ob.x === undefined || ob.y === undefined) continue
+        if (!this.levelVisible(ob.levelId)) continue
+        const w = worldPos(p, { buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? 1.2, angle: 0 })
+        const s = obsSprite(ob.code)
+        s.position.set(w.x, w.y + 0.25, w.z)
+        this.items.add(s)
+        addPick(s.position, 0.2, { t: 'obs', id: ob.id })
+      }
+
+    // Room names in the overview
+    if (o.layers.labels && o.mode === '3d')
+      for (const b of p.buildings)
+        for (const l of b.levels) {
+          if (!this.levelVisible(l.id)) continue
+          const active = b.id === o.buildingId && l.id === o.levelId
+          if (!active && !(b.id !== o.buildingId)) continue
+          for (const r of l.rooms) {
+            const c = toSite(b, centroid(r.poly))
+            const lab = labelSprite(r.name, { color: o.theme === 'light' ? '#17202c' : '#ffffff', size: 0.24 })
+            ;(lab.material as THREE.SpriteMaterial).opacity = 0.9
+            lab.position.set(c.x, l.elevation + 0.3, c.y)
+            this.items.add(lab)
+          }
+        }
+  }
+
+  private buildCables() {
+    const p = this.p!
+    const o = this.opts!
+    disposeTree(this.cables)
+    this.cables.clear()
+    this.cablePicks = []
+    if (!o.layers.cables) return
+    const byCircuit = new Map<ID, THREE.BufferGeometry[]>()
+    const hot: THREE.BufferGeometry[] = []
+    const sel: THREE.BufferGeometry[] = []
+    const pickMat = new THREE.MeshBasicMaterial({ visible: false })
+    const q = new THREE.Quaternion()
+    const m = new THREE.Matrix4()
+    const one = new THREE.Vector3(1, 1, 1)
+    const tube = (a: Vec3, b: Vec3, r: number): THREE.BufferGeometry | null => {
+      const A = new THREE.Vector3(a.x, a.y, a.z)
+      const B = new THREE.Vector3(b.x, b.y, b.z)
+      const len = A.distanceTo(B)
+      if (len < 0.004) return null
+      const g = new THREE.CylinderGeometry(r, r, len + r, 6, 1, false)
+      q.setFromUnitVectors(UP, B.clone().sub(A).normalize())
+      m.compose(A.clone().add(B).multiplyScalar(0.5), q, one)
+      g.applyMatrix4(m)
+      return g
+    }
+    const hl = new Set(o.highlightCables)
+    const selId = o.selection?.t === 'cable' ? o.selection.id : ''
+    p.circuits.forEach((circuit, ci) => {
+      if (this.circuitHidden(circuit.id)) return
+      const off = ((ci % 7) - 3) * 0.012
+      for (const c of p.cables) {
+        if (c.circuitId !== circuit.id) continue
+        const a = c.a.t === 'b' ? p.boards.find((x) => x.id === c.a.id) : p.points.find((x) => x.id === c.a.id)
+        const b = c.b.t === 'b' ? p.boards.find((x) => x.id === c.b.id) : p.points.find((x) => x.id === c.b.id)
+        if (!a || !b) continue
+        if (!this.levelVisible(a.levelId) && !this.levelVisible(b.levelId)) continue
+        const path = cablePath(p, c, circuit).map((pt, i, arr) => (i === 0 || i === arr.length - 1 ? pt : { x: pt.x + off, y: pt.y + off * 0.5, z: pt.z + off }))
+        const picks: THREE.BufferGeometry[] = []
+        for (let i = 1; i < path.length; i++) {
+          const g = tube(path[i - 1], path[i], 0.016)
+          if (g) {
+            if (!byCircuit.has(circuit.id)) byCircuit.set(circuit.id, [])
+            byCircuit.get(circuit.id)!.push(g)
+          }
+          const pg = tube(path[i - 1], path[i], 0.07)
+          if (pg) picks.push(pg)
+          if (hl.has(c.id)) {
+            const hg = tube(path[i - 1], path[i], 0.045)
+            if (hg) hot.push(hg)
+          }
+          if (selId === c.id) {
+            const sg = tube(path[i - 1], path[i], 0.04)
+            if (sg) sel.push(sg)
+          }
+        }
+        if (picks.length) {
+          const pg = mergeGeometries(picks, false)
+          picks.forEach((x) => x.dispose())
+          if (pg) {
+            const pm = new THREE.Mesh(pg, pickMat)
+            pm.userData = { t: 'cable', id: c.id }
+            this.cables.add(pm)
+            this.cablePicks.push(pm)
+          }
+        }
+      }
+    })
+    const emit = (list: THREE.BufferGeometry[], color: THREE.ColorRepresentation, ghost: number) => {
+      if (!list.length) return
+      const g = mergeGeometries(list, false)
+      list.forEach((x) => x.dispose())
+      if (!g) return
+      const col = new THREE.Color(color)
+      const solid = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.55 }))
+      this.cables.add(solid)
+      // faint pass drawn through walls and ceilings so runs can be traced
+      const through = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: ghost, depthTest: false, depthWrite: false }))
+      through.renderOrder = 10
+      this.cables.add(through)
+    }
+    for (const [id, list] of byCircuit) emit(list, p.circuits.find((c) => c.id === id)?.color ?? '#ffffff', 0.3)
+    emit(hot, 0xff3b4e, 0.75)
+    emit(sel, 0xffffff, 0.6)
+  }
+
+  // ───────────────────────── Targets and teleporting ─────────────────────────
+
+  private targetWorld(t: Target): { pos: THREE.Vector3; item?: Placed; levelId?: ID; buildingId?: ID; roomPoly?: Vec2[] } | null {
+    const p = this.p!
+    const wp = (it: Placed) => {
+      const w = worldPos(p, it)
+      return new THREE.Vector3(w.x, w.y, w.z)
+    }
+    if (t.t === 'point') {
+      const it = p.points.find((x) => x.id === t.id)
+      return it ? { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId } : null
+    }
+    if (t.t === 'board') {
+      const it = p.boards.find((x) => x.id === t.id)
+      return it ? { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId } : null
+    }
+    if (t.t === 'asset') {
+      const it = p.assets.find((x) => x.id === t.id)
+      if (!it) return null
+      const w = wp(it)
+      w.y += it.ht / 2
+      return { pos: w, item: it, levelId: it.levelId, buildingId: it.buildingId }
+    }
+    if (t.t === 'obs') {
+      const ob = p.observations.find((x) => x.id === t.id)
+      if (!ob || !ob.buildingId || !ob.levelId || ob.x === undefined || ob.y === undefined) return null
+      const it: Placed = { buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? 1.2, angle: 0 }
+      return { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId }
+    }
+    if (t.t === 'cable') {
+      const c = p.cables.find((x) => x.id === t.id)
+      if (!c) return null
+      const path = cablePath(p, c, p.circuits.find((x) => x.id === c.circuitId))
+      if (!path.length) return null
+      const mid = path[Math.floor(path.length / 2)]
+      const a = c.a.t === 'b' ? p.boards.find((x) => x.id === c.a.id) : p.points.find((x) => x.id === c.a.id)
+      return { pos: new THREE.Vector3(mid.x, mid.y, mid.z), levelId: a?.levelId, buildingId: a?.buildingId }
+    }
+    if (t.t === 'room') {
+      for (const b of p.buildings)
+        for (const l of b.levels) {
+          const r = l.rooms.find((x) => x.id === t.id)
+          if (r) {
+            const c = toSite(b, centroid(r.poly))
+            return { pos: new THREE.Vector3(c.x, l.elevation + 1.2, c.y), levelId: l.id, buildingId: b.id, roomPoly: r.poly }
+          }
+        }
+    }
+    if (t.t === 'building') {
+      const b = p.buildings.find((x) => x.id === t.id)
+      if (!b) return null
+      const bb = bbox(b.levels[0].rooms.flatMap((r) => r.poly))
+      const c = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
+      return { pos: new THREE.Vector3(c.x, 1.2, c.y), levelId: b.levels[0].id, buildingId: b.id }
+    }
+    return null
+  }
+
+  private buildBeacon() {
+    if (this.beacon) {
+      disposeTree(this.beacon)
+      this.marks.remove(this.beacon)
+      this.beacon = null
+    }
+    this.targetPos = null
+    const t = this.opts?.target
+    if (!t || t.t === 'room' || t.t === 'building') {
+      if (t) this.targetPos = this.targetWorld(t)?.pos ?? null
+      return
+    }
+    const tw = this.targetWorld(t)
+    if (!tw) return
+    this.targetPos = tw.pos
+    const g = new THREE.Group()
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.035, 0.035, 60, 10, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffb224, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false, side: THREE.DoubleSide }),
+    )
+    beam.position.set(tw.pos.x, tw.pos.y + 30, tw.pos.z)
+    beam.renderOrder = 12
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffb224, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }))
+    halo.position.copy(tw.pos)
+    halo.renderOrder = 13
+    halo.name = 'halo'
+    g.add(beam, halo)
+    this.beacon = g
+    this.marks.add(g)
+  }
+
+  /** Move the camera to look at the current target. */
+  teleport(t: Target) {
+    const p = this.p
+    const o = this.opts
+    if (!p || !o) return
+    const tw = this.targetWorld(t)
+    if (!tw) return
+    if (o.mode === '3d') {
+      const d = this.camera.position.clone().sub(this.orbit.target)
+      const want = t.t === 'building' ? 26 : t.t === 'room' ? 9 : 6
+      d.setLength(Math.min(Math.max(d.length(), 3), want))
+      if (d.y < want * 0.45) d.y = want * 0.6
+      this.orbit.target.copy(tw.pos)
+      this.camera.position.copy(tw.pos.clone().add(d))
+      this.orbit.update()
+      this.dirty = true
+      return
+    }
+    const loc = tw.buildingId && tw.levelId ? findLevel(p, tw.buildingId, tw.levelId) : undefined
+    if (!loc) return
+    const floorY = loc.l.elevation
+    let stand: THREE.Vector3
+    if (tw.roomPoly) {
+      // stand at the room centre and look at the far end
+      stand = new THREE.Vector3(tw.pos.x, floorY + EYE, tw.pos.z)
+      const far = tw.roomPoly.map((q) => toSite(loc.b, q)).reduce((m, q) => (Math.hypot(q.x - tw.pos.x, q.y - tw.pos.z) > Math.hypot(m.x - tw.pos.x, m.y - tw.pos.z) ? q : m))
+      const look = new THREE.Vector3(far.x, floorY + 1.2, far.y)
+      this.flyTo(stand, look)
+    } else {
+      const it = tw.item
+      const room = it ? roomForItem(loc.l, it) : undefined
+      const rot = (loc.b.rotation * Math.PI) / 180
+      const candidates: THREE.Vector3[] = []
+      if (it) {
+        const a = it.angle + rot
+        const wallish = t.t === 'board' || (t.t === 'point' && pointKind((it as { kind?: string }).kind ?? '').mount === 'wall')
+        if (wallish) for (const d of [1.7, 1.1, 0.7]) candidates.push(new THREE.Vector3(tw.pos.x + Math.cos(a) * d, 0, tw.pos.z + Math.sin(a) * d))
+      }
+      if (room) {
+        const c = toSite(loc.b, centroid(room.poly))
+        const dir = new THREE.Vector3(c.x - tw.pos.x, 0, c.y - tw.pos.z)
+        const L = dir.length()
+        if (L > 0.3) {
+          dir.normalize()
+          for (const d of [1.8, 1.2]) candidates.push(new THREE.Vector3(tw.pos.x + dir.x * Math.min(d, L), 0, tw.pos.z + dir.z * Math.min(d, L)))
+        }
+        candidates.push(new THREE.Vector3(c.x, 0, c.y))
+      }
+      candidates.push(new THREE.Vector3(tw.pos.x + 1.4, 0, tw.pos.z + 1.0))
+      const inRoom = (c: THREE.Vector3) => {
+        if (!room) return true
+        const s = v(c.x, c.z)
+        const local = { x: 0, y: 0 }
+        const dx = s.x - loc.b.origin.x
+        const dy = s.y - loc.b.origin.y
+        local.x = dx * Math.cos(-rot) - dy * Math.sin(-rot)
+        local.y = dx * Math.sin(-rot) + dy * Math.cos(-rot)
+        return pointInPoly(local, room.poly)
+      }
+      const pick = candidates.find(inRoom) ?? candidates[candidates.length - 1]
+      stand = new THREE.Vector3(pick.x, floorY + EYE, pick.z)
+      this.flyTo(stand, tw.pos)
+    }
+    this.walkLevel = loc.l.id
+    this.walkBuilding = loc.b.id
+    this.ev.onLevel(loc.b.id, loc.l.id)
+  }
+
+  private flyTo(stand: THREE.Vector3, look: THREE.Vector3) {
+    const d = look.clone().sub(stand)
+    const yaw = Math.atan2(d.x, d.z)
+    const pitch = Math.max(-1.2, Math.min(1.2, Math.atan2(d.y, Math.hypot(d.x, d.z))))
+    let y0 = this.yaw
+    while (yaw - y0 > Math.PI) y0 += Math.PI * 2
+    while (yaw - y0 < -Math.PI) y0 -= Math.PI * 2
+    const far = this.pos.distanceTo(stand)
+    this.tween = { from: this.pos.clone(), to: stand, yaw0: y0, yaw1: yaw, pitch0: this.pitch, pitch1: pitch, t: 0, dur: far > 25 ? 0.01 : Math.min(0.9, 0.25 + far * 0.06) }
+    this.dirty = true
+  }
+
+  private frameBuilding() {
+    const p = this.p!
+    const o = this.opts!
+    const b = p.buildings.find((x) => x.id === o.buildingId) ?? p.buildings[0]
+    if (!b) return
+    const lv = b.levels.find((l) => l.id === o.levelId) ?? b.levels[0]
+    const pts = (lv.rooms.length ? lv : b.levels[0]).rooms.flatMap((r) => r.poly).map((q) => toSite(b, q))
+    const bb = bbox(pts.length ? pts : [toSite(b, v(0, 0)), toSite(b, v(8, 6))])
+    const cx = (bb.minX + bb.maxX) / 2
+    const cz = (bb.minY + bb.maxY) / 2
+    const span = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 5)
+    this.orbit.target.set(cx, lv.elevation + 0.5, cz)
+    this.camera.position.set(cx + span * 0.55, lv.elevation + span * 0.95, cz + span * 0.95)
+    this.orbit.update()
+  }
+
+  private enterWalk() {
+    const p = this.p!
+    const o = this.opts!
+    const b = p.buildings.find((x) => x.id === o.buildingId) ?? p.buildings[0]
+    const l = b?.levels.find((x) => x.id === o.levelId) ?? b?.levels[0]
+    if (!b || !l) return
+    this.walkBuilding = b.id
+    this.walkLevel = l.id
+    // Start in the largest enclosed room of the level, looking along its length.
+    const rooms = l.rooms.filter((r) => !r.open)
+    const r = (rooms.length ? rooms : l.rooms).slice().sort((x, y) => bboxArea(y.poly) - bboxArea(x.poly))[0]
+    if (r) {
+      const c = toSite(b, centroid(r.poly))
+      this.pos.set(c.x, l.elevation + EYE, c.y)
+      const bb = bbox(r.poly)
+      this.yaw = bb.maxX - bb.minX > bb.maxY - bb.minY ? Math.PI / 2 : 0
+    } else this.pos.set(b.origin.x + 2, l.elevation + EYE, b.origin.y + 2)
+    this.pitch = -0.05
+    this.applyWalkCamera()
+  }
+
+  setLevel(buildingId: ID, levelId: ID) {
+    const loc = this.p ? findLevel(this.p, buildingId, levelId) : undefined
+    if (!loc || this.opts?.mode !== 'walk') return
+    this.walkBuilding = buildingId
+    this.walkLevel = levelId
+    this.pos.y = loc.l.elevation + EYE
+    this.applyWalkCamera()
+    this.dirty = true
+  }
+
+  moveTo(x: number, z: number) {
+    const stand = new THREE.Vector3(x, this.pos.y, z)
+    const fwd = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
+    this.flyTo(stand, stand.clone().add(fwd))
+  }
+
+  private applyWalkCamera() {
+    this.camera.position.copy(this.pos)
+    const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
+    this.camera.lookAt(this.pos.clone().add(dir))
+  }
+
+  // ───────────────────────── Input ─────────────────────────
+
+  private onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return
+    this.keys.add(e.key.toLowerCase())
+    this.dirty = true
+  }
+  private onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.key.toLowerCase())
+  private onBlur = () => this.keys.clear()
+
+  private onDown = (e: PointerEvent) => {
+    this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, t: performance.now() }
+    if (this.opts?.mode === 'walk') this.renderer.domElement.setPointerCapture(e.pointerId)
+  }
+  private onMove = (e: PointerEvent) => {
+    const d = this.drag
+    if (!d || d.id !== e.pointerId) return
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) d.moved = true
+    if (this.opts?.mode === 'walk' && d.moved) {
+      const s = e.pointerType === 'touch' ? 0.0052 : 0.0042
+      this.yaw -= (e.clientX - d.x) * s
+      this.pitch = Math.max(-1.35, Math.min(1.35, this.pitch - (e.clientY - d.y) * s))
+      this.tween = null
+      this.dirty = true
+    }
+    d.x = e.clientX
+    d.y = e.clientY
+  }
+  private onUp = (e: PointerEvent) => {
+    const d = this.drag
+    if (!d || d.id !== e.pointerId) return
+    this.drag = null
+    if (d.moved || performance.now() - d.t > 600) return
+    const now = performance.now()
+    const dbl = now - this.lastTap < 340
+    this.lastTap = now
+    this.tap(e.clientX, e.clientY, dbl)
+  }
+  private onWheel = (e: WheelEvent) => {
+    if (this.opts?.mode !== 'walk') return
+    e.preventDefault()
+    this.stepWalk(new THREE.Vector2(0, -Math.sign(e.deltaY) * 0.45))
+    this.dirty = true
+  }
+
+  private tap(cx: number, cy: number, dbl: boolean) {
+    const o = this.opts
+    if (!o) return
+    const r = this.renderer.domElement.getBoundingClientRect()
+    const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1)
+    const rc = new THREE.Raycaster()
+    rc.setFromCamera(ndc, this.camera)
+    const occ = o.layers.xray ? this.floors : this.occluders
+    const visible = (ob: THREE.Object3D) => {
+      for (let n: THREE.Object3D | null = ob; n; n = n.parent) if (!n.visible) return false
+      return true
+    }
+    const hitsP = rc.intersectObjects(this.pickables, false)
+    const hitsO = rc.intersectObjects(occ, false).filter((h) => visible(h.object))
+    const wallD = hitsO.find((h) => h.object.userData.t !== 'floor')?.distance ?? Infinity
+    const firstP = hitsP[0]
+    if (firstP && firstP.distance < wallD + 0.3) {
+      this.ev.onPick(firstP.object.userData as Selection)
+      return
+    }
+    const hitsC = rc.intersectObjects(this.cablePicks, false)
+    if (hitsC[0] && !dbl) {
+      this.ev.onPick(hitsC[0].object.userData as Selection)
+      return
+    }
+    const floor = hitsO.find((h) => h.object.userData.t === 'floor')
+    if (dbl && floor && o.mode === 'walk') {
+      const ud = floor.object.userData as { buildingId: ID; levelId: ID }
+      const loc = findLevel(this.p!, ud.buildingId, ud.levelId)
+      if (loc) {
+        if (ud.levelId !== this.walkLevel) {
+          this.walkLevel = ud.levelId
+          this.walkBuilding = ud.buildingId
+          this.ev.onLevel(ud.buildingId, ud.levelId)
+        }
+        const stand = new THREE.Vector3(floor.point.x, loc.l.elevation + EYE, floor.point.z)
+        const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
+        this.flyTo(stand, stand.clone().add(fwd).setY(stand.y + Math.sin(this.pitch)))
+      }
+      return
+    }
+    if (!dbl) this.ev.onPick(null)
+  }
+
+  private stepWalk(move: THREE.Vector2) {
+    // move.x = strafe right, move.y = forward (metres)
+    const o = this.opts!
+    const fx = Math.sin(this.yaw)
+    const fz = Math.cos(this.yaw)
+    let nx = this.pos.x + fx * move.y - fz * move.x
+    let nz = this.pos.z + fz * move.y + fx * move.x
+    if (!o.ghost) {
+      const R = 0.24
+      for (let pass = 0; pass < 2; pass++)
+        for (const s of this.segs) {
+          if (s.levelId !== this.walkLevel) continue
+          const abx = s.b.x - s.a.x
+          const aby = s.b.y - s.a.y
+          const l2 = abx * abx + aby * aby
+          const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((nx - s.a.x) * abx + (nz - s.a.y) * aby) / l2))
+          const px = s.a.x + abx * t
+          const pz = s.a.y + aby * t
+          const dx = nx - px
+          const dz = nz - pz
+          const d = Math.hypot(dx, dz)
+          if (d < R && d > 1e-6) {
+            nx = px + (dx / d) * R
+            nz = pz + (dz / d) * R
+          }
+        }
+    }
+    this.pos.x = nx
+    this.pos.z = nz
+  }
+
+  private loop = () => {
+    if (this.disposed) return
+    this.raf = requestAnimationFrame(this.loop)
+    const now = performance.now()
+    const dt = Math.min(0.05, (now - this.last) / 1000)
+    this.last = now
+    const o = this.opts
+    if (!o || !this.p) return
+    if (o.mode === 'walk') {
+      if (this.tween) {
+        const tw = this.tween
+        tw.t = Math.min(1, tw.t + dt / tw.dur)
+        const e = tw.t < 0.5 ? 2 * tw.t * tw.t : 1 - Math.pow(-2 * tw.t + 2, 2) / 2
+        this.pos.lerpVectors(tw.from, tw.to, e)
+        this.yaw = tw.yaw0 + (tw.yaw1 - tw.yaw0) * e
+        this.pitch = tw.pitch0 + (tw.pitch1 - tw.pitch0) * e
+        if (tw.t >= 1) this.tween = null
+        this.dirty = true
+      }
+      const k = this.keys
+      let mx = this.joy.x
+      let my = this.joy.y
+      if (k.has('w') || k.has('arrowup')) my += 1
+      if (k.has('s') || k.has('arrowdown')) my -= 1
+      if (k.has('d')) mx += 1
+      if (k.has('a')) mx -= 1
+      let turn = 0
+      if (k.has('arrowleft') || k.has('q')) turn += 1
+      if (k.has('arrowright') || k.has('e')) turn -= 1
+      if (turn) {
+        this.yaw += turn * 1.9 * dt
+        this.dirty = true
+      }
+      if (mx || my) {
+        this.tween = null
+        const sp = (k.has('shift') ? 4.6 : 2.3) * dt
+        const l = Math.max(1, Math.hypot(mx, my))
+        this.stepWalk(new THREE.Vector2((mx / l) * sp, (my / l) * sp))
+        this.dirty = true
+      }
+      if (this.dirty) this.applyWalkCamera()
+    } else {
+      this.orbit.update()
+    }
+    if (this.beacon) {
+      const halo = this.beacon.getObjectByName('halo')
+      if (halo) {
+        const s = 1 + 0.25 * Math.sin(now / 260)
+        halo.scale.setScalar(s)
+      }
+      this.dirty = true
+    }
+    if (this.dirty) {
+      this.renderer.render(this.scene, this.camera)
+      this.dirty = false
+      this.updateMarker()
+    }
+    if (now - this.lastPose > 120) {
+      this.lastPose = now
+      if (o.mode === 'walk') this.ev.onPose({ x: this.pos.x, z: this.pos.z, y: this.pos.y, yaw: this.yaw, levelId: this.walkLevel, buildingId: this.walkBuilding })
+      else this.ev.onPose({ x: this.orbit.target.x, z: this.orbit.target.z, y: this.orbit.target.y, yaw: 0, levelId: o.levelId, buildingId: o.buildingId })
+    }
+  }
+
+  /** Position the DOM marker that points towards the current target. */
+  private updateMarker() {
+    const el = this.markerEl
+    if (!el) return
+    const t = this.targetPos
+    if (!t || !this.opts?.target) {
+      el.style.display = 'none'
+      return
+    }
+    const w = this.el.clientWidth
+    const h = this.el.clientHeight
+    const cam = this.camera
+    const v3 = t.clone().project(cam)
+    const behind = t.clone().sub(cam.position).dot(cam.getWorldDirection(new THREE.Vector3())) < 0
+    let x = (v3.x * 0.5 + 0.5) * w
+    let y = (-v3.y * 0.5 + 0.5) * h
+    if (behind) {
+      x = w - x
+      y = h - 40
+    }
+    const m = 46
+    const off = behind || x < m || x > w - m || y < m + 50 || y > h - m
+    x = Math.max(m, Math.min(w - m, x))
+    y = Math.max(m + 50, Math.min(h - m, y))
+    const d = t.distanceTo(cam.position)
+    el.style.display = 'flex'
+    el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -110%)`
+    el.dataset.off = off ? '1' : ''
+    const span = el.querySelector('[data-dist]')
+    if (span) span.textContent = `${d.toFixed(1)} m`
+  }
+
+  screenshot(): string {
+    this.renderer.render(this.scene, this.camera)
+    return this.renderer.domElement.toDataURL('image/jpeg', 0.85)
+  }
+}
+
+function idOf(o: unknown): string {
+  // Stable identity token for immutable project slices.
+  let id = idMap.get(o as object)
+  if (!id) {
+    id = String(++idSeq)
+    idMap.set(o as object, id)
+  }
+  return id
+}
+const idMap = new WeakMap<object, string>()
+let idSeq = 0
+
+function bboxArea(poly: Vec2[]): number {
+  const b = bbox(poly)
+  return (b.maxX - b.minX) * (b.maxY - b.minY)
+}
+
+export type { Building, Level }

@@ -1,0 +1,444 @@
+// Design data used by the calculation engine.
+//
+// Values follow the tabulated data of BS 7671 (IET Wiring Regulations)
+// Appendix 4 and Chapter 41, and conductor resistances as published in the IET
+// On-Site Guide. They are provided as a design aid: the designer remains
+// responsible for verifying every result against the current edition of the
+// standard and manufacturers' data before relying on it.
+
+import type { CableTypeId, Ocpd, RefMethod } from '../model/types'
+
+export const STANDARD = 'BS 7671:2018+A4:2026'
+export const STANDARD_LONG = 'BS 7671:2018+A4:2026 Requirements for Electrical Installations (IET Wiring Regulations, 18th Edition)'
+
+export const SIZES = [1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240, 300]
+
+export interface RefMethodInfo {
+  id: RefMethod
+  label: string
+  detail: string
+}
+
+export const REF_METHODS: RefMethodInfo[] = [
+  { id: 'A', label: 'A — enclosed in conduit in an insulated wall', detail: 'Conduit or trunking in a thermally insulating wall, or cable directly in an insulated wall.' },
+  { id: 'B', label: 'B — enclosed in conduit or trunking on a wall', detail: 'Surface or embedded conduit/trunking, cable ducting, building voids.' },
+  { id: 'C', label: 'C — clipped direct', detail: 'Clipped direct to a surface, embedded directly in masonry or plaster.' },
+  { id: 'D1', label: 'D1 — in ducts in the ground', detail: 'Cable drawn into a buried duct or conduit.' },
+  { id: 'D2', label: 'D2 — direct in the ground', detail: 'Cable buried directly in the soil.' },
+  { id: 'E', label: 'E — multicore in free air / on perforated tray', detail: 'Multicore cable in free air, on ladder, basket or perforated tray.' },
+  { id: 'F', label: 'F — single-core touching in free air', detail: 'Single-core cables touching, in free air or on perforated tray/ladder.' },
+  { id: '100', label: '100 — above ceiling, insulation ≤ 100 mm', detail: 'Flat twin & earth above a plasterboard ceiling, covered by thermal insulation not exceeding 100 mm.' },
+  { id: '101', label: '101 — above ceiling, insulation > 100 mm', detail: 'Flat twin & earth above a plasterboard ceiling, covered by thermal insulation exceeding 100 mm.' },
+  { id: '102', label: '102 — in insulated stud wall, touching inner surface', detail: 'Flat twin & earth in a stud wall with thermal insulation, cable touching the inner wall surface.' },
+  { id: '103', label: '103 — in insulated stud wall, not touching', detail: 'Flat twin & earth in a stud wall with thermal insulation, cable not touching the inner wall surface.' },
+]
+export const REF_METHOD = Object.fromEntries(REF_METHODS.map((m) => [m.id, m])) as Record<RefMethod, RefMethodInfo>
+
+export interface CableType {
+  id: CableTypeId
+  label: string
+  short: string
+  spec: string
+  table: string
+  temp: 70 | 90
+  /** k for a protective conductor incorporated in the cable (Table 54.3). */
+  k: number
+  methods: RefMethod[]
+  sizes: number[]
+  /** Standard cpc size for a given line conductor size, when fixed by the cable. */
+  cpc?: Record<number, number>
+  note?: string
+}
+
+const TE_CPC: Record<number, number> = { 1: 1, 1.5: 1, 2.5: 1.5, 4: 1.5, 6: 2.5, 10: 4, 16: 6 }
+
+export const CABLE_TYPES: CableType[] = [
+  {
+    id: 'te',
+    label: 'Flat twin & earth, 70 °C thermoplastic (6242Y)',
+    short: 'T&E',
+    spec: 'BS 6004',
+    table: '4D5',
+    temp: 70,
+    k: 115,
+    methods: ['C', '100', '101', '102', '103', 'A'],
+    sizes: [1, 1.5, 2.5, 4, 6, 10, 16],
+    cpc: TE_CPC,
+  },
+  {
+    id: 'singles70',
+    label: 'Single-core 70 °C thermoplastic (6491X) in conduit/trunking',
+    short: 'Singles 70 °C',
+    spec: 'BS EN 50525-2-31',
+    table: '4D1A',
+    temp: 70,
+    k: 115,
+    methods: ['A', 'B', 'C', 'F'],
+    sizes: SIZES,
+  },
+  {
+    id: 'singles90',
+    label: 'Single-core 90 °C thermosetting LSZH (6491B)',
+    short: 'Singles 90 °C',
+    spec: 'BS EN 50525-3-41',
+    table: '4E1A',
+    temp: 90,
+    k: 143,
+    methods: ['A', 'B', 'C', 'F'],
+    sizes: SIZES,
+  },
+  {
+    id: 'multi70',
+    label: 'Multicore 70 °C thermoplastic, non-armoured',
+    short: 'Multicore 70 °C',
+    spec: 'BS 6004 / BS EN 50525',
+    table: '4D2A',
+    temp: 70,
+    k: 115,
+    methods: ['A', 'B', 'C', 'E'],
+    sizes: SIZES,
+  },
+  {
+    id: 'multi90',
+    label: 'Multicore 90 °C thermosetting, non-armoured',
+    short: 'Multicore 90 °C',
+    spec: 'BS 7211 / BS 5467',
+    table: '4E2A',
+    temp: 90,
+    k: 143,
+    methods: ['A', 'B', 'C', 'E'],
+    sizes: SIZES,
+  },
+  {
+    id: 'swa70',
+    label: 'Armoured (SWA) 70 °C thermoplastic',
+    short: 'SWA PVC',
+    spec: 'BS 6346',
+    table: '4D4A',
+    temp: 70,
+    k: 115,
+    methods: ['C', 'E', 'D1', 'D2'],
+    sizes: SIZES.slice(1),
+  },
+  {
+    id: 'swa90',
+    label: 'Armoured (SWA) 90 °C thermosetting XLPE',
+    short: 'SWA XLPE',
+    spec: 'BS 5467 / BS 6724',
+    table: '4E4A',
+    temp: 90,
+    k: 143,
+    methods: ['C', 'E', 'D1', 'D2'],
+    sizes: SIZES.slice(1),
+  },
+  {
+    id: 'fp',
+    label: 'Fire-resistant screened cable (FP200-type)',
+    short: 'FP',
+    spec: 'BS 7629-1',
+    table: '4D2A',
+    temp: 70,
+    k: 115,
+    methods: ['C', 'B', 'E'],
+    sizes: [1, 1.5, 2.5, 4],
+    note: 'Rated as Table 4D2A; confirm against the manufacturer’s data.',
+  },
+]
+export const CABLE_TYPE = Object.fromEntries(CABLE_TYPES.map((c) => [c.id, c])) as Record<CableTypeId, CableType>
+
+type Col = number[]
+const row = (sizes: number[], vals: Col) => Object.fromEntries(sizes.map((s, i) => [s, vals[i]])) as Record<number, number>
+
+// Column keys: method + loaded conductors (2 = single-phase, 3 = three-phase).
+const S = SIZES
+const SA = SIZES.slice(1)
+const S25 = SIZES.slice(7)
+const TE = [1, 1.5, 2.5, 4, 6, 10, 16]
+
+/** Tabulated current-carrying capacity It, amperes. */
+export const CCC: Record<string, Record<string, Record<number, number>>> = {
+  // Table 4D5 — flat twin & earth
+  te: {
+    '1002': row(TE, [13, 16, 21, 27, 34, 45, 57]),
+    '1012': row(TE, [10.5, 13, 17, 22, 27, 36, 46]),
+    '1022': row(TE, [13, 16, 21, 27, 35, 47, 63]),
+    '1032': row(TE, [8, 10, 13.5, 17.5, 23.5, 32, 42.5]),
+    C2: row(TE, [16, 20, 27, 37, 47, 64, 85]),
+    A2: row(TE, [11.5, 14.5, 20, 26, 32, 44, 57]),
+  },
+  // Table 4D1A — single-core 70 °C
+  singles70: {
+    A2: row(S, [11, 14.5, 20, 26, 34, 46, 61, 80, 99, 119, 151, 182, 210, 240, 273, 321, 367]),
+    A3: row(S, [10.5, 13.5, 18, 24, 31, 42, 56, 73, 89, 108, 136, 164, 188, 216, 245, 286, 328]),
+    B2: row(S, [13.5, 17.5, 24, 32, 41, 57, 76, 101, 125, 151, 192, 232, 269, 300, 341, 400, 458]),
+    B3: row(S, [12, 15.5, 21, 28, 36, 50, 68, 89, 110, 134, 171, 207, 239, 262, 296, 346, 394]),
+    C2: row(S, [15.5, 20, 27, 37, 47, 65, 87, 114, 141, 182, 234, 284, 330, 381, 436, 515, 594]),
+    C3: row(S, [14, 18, 25, 33, 43, 59, 79, 104, 129, 167, 214, 261, 303, 349, 400, 472, 545]),
+    F2: row(S25, [126, 156, 191, 246, 300, 349, 404, 463, 549, 635]),
+    F3: row(S25, [110, 137, 167, 216, 264, 308, 356, 409, 485, 561]),
+  },
+  // Table 4E1A — single-core 90 °C
+  singles90: {
+    A2: row(S, [14, 19, 26, 35, 45, 61, 81, 106, 131, 158, 200, 241, 278, 318, 362, 424, 486]),
+    A3: row(S, [13, 17, 23, 31, 40, 54, 73, 95, 117, 141, 179, 216, 249, 285, 324, 380, 435]),
+    B2: row(S, [17, 23, 31, 42, 54, 75, 100, 133, 164, 198, 253, 306, 354, 393, 449, 528, 603]),
+    B3: row(S, [15, 20, 28, 37, 48, 66, 88, 117, 144, 175, 222, 269, 312, 342, 384, 450, 514]),
+    C2: row(S, [19, 25, 34, 46, 59, 81, 109, 143, 176, 228, 293, 355, 413, 476, 545, 644, 743]),
+    C3: row(S, [17.5, 23, 31, 41, 54, 74, 99, 130, 161, 209, 268, 326, 379, 436, 500, 590, 681]),
+    F2: row(S25, [161, 200, 242, 310, 377, 437, 504, 575, 679, 783]),
+    F3: row(S25, [135, 169, 207, 268, 328, 383, 444, 510, 607, 703]),
+  },
+  // Table 4D2A — multicore 70 °C
+  multi70: {
+    A2: row(S, [11, 14, 18.5, 25, 32, 43, 57, 75, 92, 110, 139, 167, 192, 219, 248, 291, 334]),
+    A3: row(S, [10, 13, 17.5, 23, 29, 39, 52, 68, 83, 99, 125, 150, 172, 196, 223, 261, 298]),
+    B2: row(S, [13, 16.5, 23, 30, 38, 52, 69, 90, 111, 133, 168, 201, 232, 258, 294, 344, 394]),
+    B3: row(S, [11.5, 15, 20, 27, 34, 46, 62, 80, 99, 118, 149, 179, 206, 225, 255, 297, 339]),
+    C2: row(S, [15, 19.5, 27, 36, 46, 63, 85, 112, 138, 168, 213, 258, 299, 344, 392, 461, 530]),
+    C3: row(S, [13.5, 17.5, 24, 32, 41, 57, 76, 96, 119, 144, 184, 223, 259, 299, 341, 403, 464]),
+    E2: row(S, [17, 22, 30, 40, 51, 70, 94, 119, 148, 180, 232, 282, 328, 379, 434, 514, 593]),
+    E3: row(S, [14.5, 18.5, 25, 34, 43, 60, 80, 101, 126, 153, 196, 238, 276, 319, 364, 430, 497]),
+  },
+  // Table 4E2A — multicore 90 °C
+  multi90: {
+    A2: row(S, [14.5, 18.5, 25, 33, 42, 57, 76, 99, 121, 145, 183, 220, 253, 290, 329, 386, 442]),
+    A3: row(S, [13, 16.5, 22, 30, 38, 51, 68, 89, 109, 130, 164, 197, 227, 259, 295, 346, 396]),
+    B2: row(S, [17, 22, 30, 40, 51, 69, 91, 119, 146, 175, 221, 265, 305, 334, 384, 459, 532]),
+    B3: row(S, [15, 19.5, 26, 35, 44, 60, 80, 105, 128, 154, 194, 233, 268, 300, 340, 398, 455]),
+    C2: row(S, [19, 24, 33, 45, 58, 80, 107, 138, 171, 209, 269, 328, 382, 441, 506, 599, 693]),
+    C3: row(S, [17, 22, 30, 40, 52, 71, 96, 119, 147, 179, 229, 278, 322, 371, 424, 500, 576]),
+    E2: row(S, [21, 26, 36, 49, 63, 86, 115, 149, 185, 225, 289, 352, 410, 473, 542, 641, 741]),
+    E3: row(S, [18, 23, 32, 42, 54, 75, 100, 127, 158, 192, 246, 298, 346, 399, 456, 538, 621]),
+  },
+  // Table 4D4A — armoured 70 °C
+  swa70: {
+    C2: row(SA, [21, 28, 38, 49, 67, 89, 118, 145, 175, 222, 269, 310, 356, 405, 476, 547]),
+    C3: row(SA, [18, 25, 33, 42, 58, 77, 102, 125, 151, 192, 231, 267, 306, 348, 409, 469]),
+    E2: row(SA, [22, 31, 41, 53, 72, 97, 128, 157, 190, 241, 291, 336, 386, 439, 516, 592]),
+    E3: row(SA, [19, 26, 35, 45, 62, 83, 110, 135, 163, 207, 251, 290, 332, 378, 445, 510]),
+    D12: row(SA, [22, 29, 37, 46, 60, 78, 99, 119, 140, 173, 204, 231, 261, 292, 336, 379]),
+    D13: row(SA, [18, 24, 30, 38, 50, 64, 82, 98, 116, 143, 169, 192, 217, 243, 280, 316]),
+  },
+  // Table 4E4A — armoured 90 °C
+  swa90: {
+    C2: row(SA, [27, 36, 49, 62, 85, 110, 146, 180, 219, 279, 338, 392, 451, 515, 607, 698]),
+    C3: row(SA, [23, 31, 42, 53, 73, 94, 124, 154, 187, 238, 289, 335, 386, 441, 520, 599]),
+    E2: row(SA, [29, 39, 52, 66, 90, 115, 152, 188, 228, 291, 354, 410, 472, 539, 636, 732]),
+    E3: row(SA, [25, 33, 44, 56, 78, 99, 131, 162, 197, 251, 304, 353, 406, 463, 546, 628]),
+    D12: row(SA, [25, 33, 43, 53, 71, 91, 116, 139, 164, 203, 239, 271, 306, 343, 395, 446]),
+    D13: row(SA, [21, 28, 36, 44, 58, 75, 96, 115, 135, 167, 197, 223, 251, 281, 324, 365]),
+  },
+}
+CCC.fp = { C2: CCC.multi70.C2, C3: CCC.multi70.C3, B2: CCC.multi70.B2, B3: CCC.multi70.B3, E2: CCC.multi70.E2, E3: CCC.multi70.E3 }
+// A4:2026 splits Method D into D1 (ducted) and D2 (direct buried). D2 ratings
+// are generally higher than D1; until the published D2 columns are entered the
+// D1 values are applied to both, which errs on the side of a larger cable.
+CCC.swa70.D22 = CCC.swa70.D12
+CCC.swa70.D23 = CCC.swa70.D13
+CCC.swa90.D22 = CCC.swa90.D12
+CCC.swa90.D23 = CCC.swa90.D13
+
+/** Voltage drop, mV per ampere per metre, at conductor operating temperature. */
+export const VDROP: Record<string, { 1: Record<number, number>; 3: Record<number, number> }> = {
+  t70: {
+    1: row(S, [44, 29, 18, 11, 7.3, 4.4, 2.8, 1.75, 1.25, 0.94, 0.65, 0.5, 0.41, 0.34, 0.29, 0.24, 0.21]),
+    3: row(S, [38, 25, 15, 9.5, 6.4, 3.8, 2.4, 1.5, 1.1, 0.81, 0.57, 0.43, 0.35, 0.29, 0.25, 0.21, 0.185]),
+  },
+  t90: {
+    1: row(S, [46, 31, 19, 12, 7.9, 4.7, 2.9, 1.85, 1.35, 1.0, 0.69, 0.52, 0.42, 0.35, 0.29, 0.24, 0.21]),
+    3: row(S, [40, 27, 16, 10, 6.8, 4.0, 2.5, 1.65, 1.15, 0.87, 0.6, 0.45, 0.37, 0.3, 0.26, 0.21, 0.185]),
+  },
+  // Single-core cables enclosed in conduit/trunking (higher reactance)
+  s70: {
+    1: row(S, [44, 29, 18, 11, 7.3, 4.4, 2.8, 1.8, 1.3, 1.0, 0.72, 0.56, 0.47, 0.41, 0.37, 0.33, 0.31]),
+    3: row(S, [38, 25, 15, 9.5, 6.4, 3.8, 2.4, 1.55, 1.1, 0.85, 0.61, 0.48, 0.41, 0.36, 0.32, 0.29, 0.27]),
+  },
+  s90: {
+    1: row(S, [46, 31, 19, 12, 7.9, 4.7, 2.9, 1.9, 1.35, 1.05, 0.75, 0.58, 0.48, 0.43, 0.37, 0.33, 0.31]),
+    3: row(S, [40, 27, 16, 10, 6.8, 4.0, 2.5, 1.65, 1.15, 0.9, 0.65, 0.5, 0.42, 0.37, 0.33, 0.29, 0.28]),
+  },
+}
+const VD_KEY: Record<CableTypeId, string> = {
+  te: 't70',
+  multi70: 't70',
+  swa70: 't70',
+  fp: 't70',
+  multi90: 't90',
+  swa90: 't90',
+  singles70: 's70',
+  singles90: 's90',
+}
+
+/** Conductor resistance at 20 °C, mΩ/m (copper). */
+export const R20: Record<number, number> = {
+  1: 18.1,
+  1.5: 12.1,
+  2.5: 7.41,
+  4: 4.61,
+  6: 3.08,
+  10: 1.83,
+  16: 1.15,
+  25: 0.727,
+  35: 0.524,
+  50: 0.387,
+  70: 0.268,
+  95: 0.193,
+  120: 0.153,
+  150: 0.124,
+  185: 0.0991,
+  240: 0.0754,
+  300: 0.0601,
+}
+
+/** Multiplier from 20 °C to conductor operating temperature. */
+export const tempFactor = (temp: 70 | 90) => (temp === 90 ? 1.28 : 1.2)
+
+/** Correction for measuring at an ambient other than 20 °C. */
+export function ambientResistanceFactor(tempC: number): number {
+  return 1 + 0.004 * (tempC - 20)
+}
+
+// ───────────────────────── Rating factors ─────────────────────────
+
+/** Table 4B1 — ambient air temperature. */
+const CA: Record<70 | 90, [number, number][]> = {
+  70: [[25, 1.03], [30, 1.0], [35, 0.94], [40, 0.87], [45, 0.79], [50, 0.71], [55, 0.61], [60, 0.5]],
+  90: [[25, 1.02], [30, 1.0], [35, 0.96], [40, 0.91], [45, 0.87], [50, 0.82], [55, 0.76], [60, 0.71], [65, 0.65], [70, 0.58], [75, 0.5], [80, 0.41]],
+}
+/** Table 4B2 — ground temperature (buried cables). */
+const CA_GROUND: Record<70 | 90, [number, number][]> = {
+  70: [[10, 1.1], [15, 1.05], [20, 1.0], [25, 0.95], [30, 0.89], [35, 0.84], [40, 0.77], [45, 0.71], [50, 0.63]],
+  90: [[10, 1.07], [15, 1.04], [20, 1.0], [25, 0.96], [30, 0.93], [35, 0.89], [40, 0.85], [45, 0.8], [50, 0.76]],
+}
+
+function stepUp(table: [number, number][], x: number): number {
+  for (const [t, f] of table) if (x <= t) return f
+  return table[table.length - 1][1]
+}
+
+export function factorCa(temp: 70 | 90, ambient: number, buried = false): number {
+  return stepUp(buried ? CA_GROUND[temp] : CA[temp], ambient)
+}
+
+/** Table 4C1 — grouping. */
+const CG_BUNCHED: [number, number][] = [[1, 1], [2, 0.8], [3, 0.7], [4, 0.65], [5, 0.6], [6, 0.57], [7, 0.54], [8, 0.52], [9, 0.5], [12, 0.45], [16, 0.41], [20, 0.38]]
+const CG_SINGLE_LAYER: [number, number][] = [[1, 1], [2, 0.85], [3, 0.79], [4, 0.75], [5, 0.73], [6, 0.72], [7, 0.72], [8, 0.71], [9, 0.7]]
+const CG_TRAY: [number, number][] = [[1, 1], [2, 0.88], [3, 0.82], [4, 0.77], [5, 0.75], [6, 0.73], [7, 0.73], [8, 0.72], [9, 0.72]]
+const CG_BURIED_DUCT: [number, number][] = [[1, 1], [2, 0.85], [3, 0.75], [4, 0.7], [5, 0.65], [6, 0.6]]
+const CG_BURIED_DIRECT: [number, number][] = [[1, 1], [2, 0.75], [3, 0.65], [4, 0.6], [5, 0.55], [6, 0.5]]
+
+export function factorCg(method: RefMethod, n: number): number {
+  if (n <= 1) return 1
+  const t =
+    method === 'C' ? CG_SINGLE_LAYER : method === 'E' || method === 'F' ? CG_TRAY : method === 'D1' ? CG_BURIED_DUCT : method === 'D2' ? CG_BURIED_DIRECT : CG_BUNCHED
+  return stepUp(t, n)
+}
+
+/** Table 52.2 — cable surrounded by thermal insulation over a length. */
+export function factorCi(mm: number): number {
+  if (mm <= 0) return 1
+  if (mm <= 50) return 0.88
+  if (mm <= 100) return 0.78
+  if (mm <= 200) return 0.63
+  if (mm <= 400) return 0.51
+  return 0.5
+}
+
+/** Semi-enclosed (rewireable) fuse factor, Regulation 433.1.202. */
+export const CF_BS3036 = 0.725
+
+export function tabulatedIt(cable: CableTypeId, method: RefMethod, csa: number, phases: 1 | 3): number | undefined {
+  const t = CCC[cable]
+  if (!t) return undefined
+  const key = `${method}${phases === 3 ? 3 : 2}`
+  return t[key]?.[csa] ?? (phases === 3 ? undefined : undefined)
+}
+
+export function mvPerAm(cable: CableTypeId, csa: number, phases: 1 | 3): number | undefined {
+  return VDROP[VD_KEY[cable]]?.[phases]?.[csa]
+}
+
+// ───────────────────────── Protective devices ─────────────────────────
+
+export const OCPD_TYPES: { id: Ocpd['type']; label: string; bs: string; ratings: number[]; curves?: boolean }[] = [
+  { id: 'MCB', label: 'Circuit-breaker (MCB)', bs: 'BS EN 60898', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125], curves: true },
+  { id: 'RCBO', label: 'RCBO', bs: 'BS EN 61009', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63], curves: true },
+  { id: 'MCCB', label: 'Moulded-case circuit-breaker', bs: 'BS EN 60947-2', ratings: [16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400], curves: false },
+  { id: 'BS88-2', label: 'Fuse BS 88-2 (gG)', bs: 'BS 88-2', ratings: [2, 4, 6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200] },
+  { id: 'BS88-3', label: 'Fuse BS 88-3 (cartridge)', bs: 'BS 88-3', ratings: [5, 16, 20, 32, 45, 63, 80, 100] },
+  { id: 'BS3036', label: 'Fuse BS 3036 (rewireable)', bs: 'BS 3036', ratings: [5, 15, 20, 30, 45, 60, 100] },
+  { id: 'BS1362', label: 'Fuse BS 1362 (plug/FCU)', bs: 'BS 1362', ratings: [3, 13] },
+]
+export const OCPD_TYPE = Object.fromEntries(OCPD_TYPES.map((o) => [o.id, o])) as Record<Ocpd['type'], (typeof OCPD_TYPES)[number]>
+
+/** Nominal voltage factor Cmin applied to maximum Zs values. */
+export const CMIN = 0.95
+
+// Maximum earth fault loop impedance, Ω, for fuses (Tables 41.2 and 41.4).
+const ZS_FUSE: Record<string, { 0.4: Record<number, number>; 5: Record<number, number> }> = {
+  'BS88-2': {
+    0.4: { 2: 33.1, 4: 15.6, 6: 7.8, 10: 4.65, 16: 2.43, 20: 1.68, 25: 1.29, 32: 0.99, 40: 0.75, 50: 0.57, 63: 0.44 },
+    5: { 2: 44, 4: 21, 6: 12, 10: 6.8, 16: 4.0, 20: 2.8, 25: 2.2, 32: 1.7, 40: 1.3, 50: 0.99, 63: 0.78, 80: 0.55, 100: 0.42, 125: 0.32, 160: 0.27, 200: 0.18 },
+  },
+  'BS88-3': {
+    0.4: { 5: 9.93, 16: 2.3, 20: 1.93, 32: 0.91 },
+    5: { 5: 14.6, 16: 3.9, 20: 3.2, 32: 1.6, 45: 1.0, 63: 0.68, 80: 0.51, 100: 0.38 },
+  },
+  BS3036: {
+    0.4: { 5: 9.1, 15: 2.43, 20: 1.68, 30: 1.04, 45: 0.56 },
+    5: { 5: 16.8, 15: 5.08, 20: 3.64, 30: 2.51, 45: 1.51, 60: 1.07, 100: 0.51 },
+  },
+  BS1362: {
+    0.4: { 3: 15.6, 13: 2.3 },
+    5: { 3: 22, 13: 3.64 },
+  },
+}
+
+const MCB_MULT = { B: 5, C: 10, D: 20 } as const
+
+/**
+ * Maximum Zs for the device at conductor operating temperature
+ * (Tables 41.2–41.4, Cmin = 0.95). Returns undefined when the value depends on
+ * manufacturer's data (MCCBs).
+ */
+export function maxZs(o: Ocpd, time: 0.4 | 5, u0 = 230): number | undefined {
+  if (o.type === 'MCB' || o.type === 'RCBO') {
+    return Math.round(((u0 * CMIN) / (MCB_MULT[o.curve] * o.rating)) * 100) / 100
+  }
+  const t = ZS_FUSE[o.type]
+  if (!t) return undefined
+  const z = t[time][o.rating] ?? (time === 0.4 ? undefined : undefined)
+  return z === undefined ? undefined : Math.round(z * (u0 / 230) * 100) / 100
+}
+
+/** Table 41.5 — maximum Zs for RCD fault protection (50 V touch voltage). */
+export function maxZsRcd(idnMa: number): number {
+  return Math.round(50 / (idnMa / 1000))
+}
+
+/** Rule-of-thumb limit for a reading taken at ambient temperature. */
+export const MEASURED_ZS_FACTOR = 0.8
+
+/** Fault current that operates the device in the required time, A. */
+export function faultCurrentFor(o: Ocpd, time: 0.4 | 5, u0 = 230): number | undefined {
+  const z = maxZs(o, time, u0)
+  return z ? (u0 * CMIN) / z : undefined
+}
+
+/** Minimum protective conductor size by the adiabatic equation (543.1.3). */
+export function adiabaticCsa(faultA: number, seconds: number, k: number): number {
+  return Math.sqrt(faultA * faultA * seconds) / k
+}
+
+/** Table 54.7 — minimum cpc size relative to the line conductor. */
+export function table547(csa: number): number {
+  if (csa <= 16) return csa
+  if (csa <= 35) return 16
+  return csa / 2
+}
+
+export const RCD_MAX_MS = 300
+export const IR_MIN_MOHM = 1
+
+/** Appendix 4, Section 6.4 — permitted voltage drop for public LV supplies. */
+export const VD_LIMIT = { lighting: 3, other: 5 }

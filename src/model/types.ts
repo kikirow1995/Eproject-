@@ -1,0 +1,472 @@
+// Core data model. All plan dimensions are metres. Plan coordinates are
+// x → right, y → down (screen), which map to 3D x and z. Heights are metres
+// above the finished floor of the item's level.
+
+export type ID = string
+
+export interface Vec2 {
+  x: number
+  y: number
+}
+export interface Vec3 {
+  x: number
+  y: number
+  z: number
+}
+
+// ───────────────────────── Building fabric ─────────────────────────
+
+export type RoomType =
+  | 'living'
+  | 'kitchen'
+  | 'dining'
+  | 'bedroom'
+  | 'bathroom'
+  | 'wc'
+  | 'hall'
+  | 'landing'
+  | 'utility'
+  | 'garage'
+  | 'office'
+  | 'plant'
+  | 'store'
+  | 'corridor'
+  | 'stairs'
+  | 'loft'
+  | 'commercial'
+  | 'outdoor'
+  | 'other'
+
+export interface Room {
+  id: ID
+  name: string
+  type: RoomType
+  /** Polygon in building-local plan coordinates. */
+  poly: Vec2[]
+  /** Open zone: no walls are generated (gardens, yards, car parks). */
+  open?: boolean
+  notes?: string
+}
+
+export interface Opening {
+  id: ID
+  kind: 'door' | 'window' | 'gap'
+  x: number
+  y: number
+  /** Direction of the wall the opening sits in, radians. */
+  angle: number
+  width: number
+  height: number
+  sill: number
+}
+
+export interface Underlay {
+  /** Photo id of the traced image. */
+  photoId: ID
+  x: number
+  y: number
+  /** Metres per image pixel. */
+  scale: number
+  opacity: number
+  w: number
+  h: number
+}
+
+export interface Level {
+  id: ID
+  name: string
+  /** Finished floor level relative to the building datum. */
+  elevation: number
+  /** Floor-to-ceiling height. */
+  height: number
+  rooms: Room[]
+  openings: Opening[]
+  underlay?: Underlay
+}
+
+export interface Building {
+  id: ID
+  name: string
+  /** Position of the building's local origin on the site. */
+  origin: Vec2
+  /** Rotation on the site, degrees clockwise. */
+  rotation: number
+  levels: Level[]
+  notes?: string
+}
+
+/** Where something sits in the model. */
+export interface Placed {
+  buildingId: ID
+  levelId: ID
+  x: number
+  y: number
+  /** Height above floor, metres. */
+  h: number
+  /** Facing direction in plan, radians (wall normal for wall-mounted items). */
+  angle: number
+}
+
+// ───────────────────────── Electrical ─────────────────────────
+
+export type Earthing = 'TN-S' | 'TN-C-S (PME)' | 'TN-C-S (PNB)' | 'TT' | 'TN-C' | 'IT'
+
+export interface Supply {
+  earthing: Earthing
+  phases: 1 | 3
+  u0: number
+  frequency: number
+  /** External earth fault loop impedance, Ω. */
+  ze: number
+  /** Prospective fault current at the origin, kA. */
+  pfc: number
+  fuseBs: string
+  fuseType: string
+  fuseRating: number
+  tailsCsa: number
+  earthCsa: number
+  bondCsa: number
+  bondWater: boolean
+  bondGas: boolean
+  bondOil: boolean
+  bondSteel: boolean
+  bondOther: string
+  electrodeType: string
+  electrodeRa?: number
+  dno: string
+  mpan: string
+  polarityConfirmed: boolean
+}
+
+export type OcpdType = 'MCB' | 'RCBO' | 'MCCB' | 'BS88-2' | 'BS88-3' | 'BS3036' | 'BS1362'
+
+export interface Ocpd {
+  type: OcpdType
+  curve: 'B' | 'C' | 'D'
+  rating: number
+  /** Rated short-circuit capacity, kA. */
+  ka: number
+}
+
+export type RcdType = 'AC' | 'A' | 'F' | 'B'
+
+export interface Board extends Placed {
+  id: ID
+  name: string
+  kind: 'consumer-unit' | 'distribution-board' | 'switch-fuse' | 'isolator' | 'meter'
+  phases: 1 | 3
+  ways: number
+  mainType: 'switch' | 'rcd' | 'mcb' | 'mccb' | 'fuse'
+  mainRating: number
+  mainBs: string
+  mainIdn?: number
+  mainRcdType?: RcdType
+  /** 'origin' or the id of the distribution circuit that feeds this board. */
+  fedBy: 'origin' | ID
+  /** Measured loop impedance at the board, Ω (overrides the calculated value). */
+  zdb?: number
+  /** Measured prospective fault current at the board, kA. */
+  ipf?: number
+  spd: boolean
+  spdType: string
+  make: string
+  notes: string
+}
+
+export type CircuitKind =
+  | 'ring'
+  | 'radial'
+  | 'lighting'
+  | 'cooker'
+  | 'shower'
+  | 'immersion'
+  | 'heating'
+  | 'ev'
+  | 'fire'
+  | 'distribution'
+  | 'motor'
+  | 'other'
+
+export type RefMethod = 'A' | 'B' | 'C' | 'D1' | 'D2' | 'E' | 'F' | '100' | '101' | '102' | '103'
+
+export type CableTypeId =
+  | 'te'
+  | 'singles70'
+  | 'singles90'
+  | 'multi70'
+  | 'multi90'
+  | 'swa70'
+  | 'swa90'
+  | 'fp'
+
+export type RouteMode = 'auto' | 'ceiling' | 'floor' | 'direct' | 'buried'
+
+export interface CircuitTest {
+  /** Ring end-to-end readings, Ω. */
+  r1?: number
+  rn?: number
+  r2?: number
+  /** Highest measured R1+R2 (or R2), Ω. */
+  r1r2?: number
+  r2only?: number
+  /** Insulation resistance, MΩ. */
+  irLL?: number
+  irLE?: number
+  irVolts?: number
+  polarity?: boolean
+  /** Maximum measured earth fault loop impedance, Ω. */
+  zs?: number
+  /** RCD disconnection time at IΔn, ms. */
+  rcdMs?: number
+  rcdButton?: boolean
+  afddButton?: boolean
+  remarks?: string
+  date?: string
+}
+
+export interface Circuit {
+  id: ID
+  boardId: ID
+  way: number
+  phase: 'L1' | 'L2' | 'L3' | '3P'
+  name: string
+  kind: CircuitKind
+  color: string
+  ocpd: Ocpd
+  rcd: boolean
+  rcdType: RcdType
+  rcdIdn: number
+  afdd: boolean
+  cable: CableTypeId
+  csa: number
+  cpc: number
+  method: RefMethod
+  /** Design current Ib, A. When undefined the device rating is used. */
+  ib?: number
+  /** Ambient temperature, °C. */
+  ambient: number
+  /** Number of grouped circuits. */
+  grouped: number
+  /** Length of run enclosed in thermal insulation, mm (0 = none). */
+  insulationMm: number
+  /** Manual circuit length in metres; when undefined the modelled route is used. */
+  lengthOverride?: number
+  route: RouteMode
+  /** Permitted voltage drop %, defaults by circuit kind. */
+  maxVd?: number
+  test: CircuitTest
+  notes: string
+}
+
+export interface PointTest {
+  /** Measured R1+R2 at this point, Ω. */
+  r1r2?: number
+  /** Measured Zs at this point, Ω. */
+  zs?: number
+  /** Ring cross-connected readings, Ω. */
+  ringLN?: number
+  ringLE?: number
+  polarity?: boolean
+  note?: string
+}
+
+export interface Point extends Placed {
+  id: ID
+  kind: string
+  label: string
+  circuitId?: ID
+  notes: string
+  test: PointTest
+  photoIds: ID[]
+}
+
+export interface NodeRef {
+  t: 'b' | 'p'
+  id: ID
+}
+
+export interface Cable {
+  id: ID
+  circuitId: ID
+  a: NodeRef
+  b: NodeRef
+  route: RouteMode
+  /** Manual plan waypoints in the 'a' node's building coordinates. */
+  via: Vec2[]
+  lengthOverride?: number
+  role: 'feed' | 'switch' | 'link'
+  /** Measured end-to-end reading for this leg, Ω (fault finding). */
+  measured?: number
+}
+
+// ───────────────────────── Assets & observations ─────────────────────────
+
+export type AssetCategory =
+  | 'distribution'
+  | 'fire'
+  | 'emergency'
+  | 'hvac'
+  | 'plant'
+  | 'ev'
+  | 'renewables'
+  | 'security'
+  | 'it'
+  | 'appliance'
+  | 'lighting'
+  | 'other'
+
+export interface PatRecord {
+  date: string
+  cls: 'I' | 'II' | 'III'
+  visual: boolean
+  earthOhm?: number
+  irMOhm?: number
+  result: 'pass' | 'fail'
+  by: string
+  note: string
+}
+
+export interface Asset extends Placed {
+  id: ID
+  name: string
+  tag: string
+  category: AssetCategory
+  make: string
+  model: string
+  serial: string
+  installed: string
+  lastService: string
+  nextDue: string
+  condition: 'good' | 'fair' | 'poor' | 'defective'
+  circuitId?: ID
+  notes: string
+  photoIds: ID[]
+  /** Footprint for the 3D box, metres. */
+  w: number
+  d: number
+  ht: number
+  pat: PatRecord[]
+}
+
+export type ObsCode = 'C1' | 'C2' | 'C3' | 'FI' | 'NOTE'
+
+export interface Observation {
+  id: ID
+  code: ObsCode
+  text: string
+  where: string
+  buildingId?: ID
+  levelId?: ID
+  x?: number
+  y?: number
+  h?: number
+  circuitId?: ID
+  photoIds: ID[]
+  created: string
+  resolved: boolean
+}
+
+// ───────────────────────── Certificates ─────────────────────────
+
+export interface Certificate {
+  id: ID
+  formId: string
+  number: string
+  status: 'draft' | 'complete' | 'issued'
+  created: string
+  updated: string
+  issued?: string
+  /** Field values keyed by field id; see certs/schema.ts. */
+  data: Record<string, unknown>
+}
+
+// ───────────────────────── Project ─────────────────────────
+
+export interface Party {
+  name: string
+  address: string
+  postcode: string
+  phone: string
+  email: string
+}
+
+export interface Project {
+  id: ID
+  name: string
+  ref: string
+  client: Party
+  siteAddress: string
+  sitePostcode: string
+  occupier: string
+  premises: 'domestic' | 'commercial' | 'industrial' | 'other'
+  created: string
+  updated: string
+  supply: Supply
+  buildings: Building[]
+  boards: Board[]
+  circuits: Circuit[]
+  points: Point[]
+  cables: Cable[]
+  assets: Asset[]
+  observations: Observation[]
+  certificates: Certificate[]
+  /** Added to modelled cable lengths for terminations and slack, %. */
+  slackPct: number
+  notes: string
+}
+
+export interface ProjectMeta {
+  id: ID
+  name: string
+  ref: string
+  siteAddress: string
+  clientName: string
+  updated: string
+  counts: { buildings: number; circuits: number; points: number; certificates: number }
+}
+
+// ───────────────────────── Settings ─────────────────────────
+
+export interface Engineer {
+  id: ID
+  name: string
+  position: string
+  signature: string
+}
+
+export interface Settings {
+  company: {
+    name: string
+    address: string
+    postcode: string
+    phone: string
+    email: string
+    website: string
+    scheme: string
+    registration: string
+    logo: string
+  }
+  engineers: Engineer[]
+  instruments: {
+    mft: string
+    continuity: string
+    insulation: string
+    loop: string
+    rcd: string
+    electrode: string
+  }
+  theme: 'dark' | 'light'
+  certSeq: number
+  welcomed: boolean
+}
+
+export type Selection =
+  | { t: 'room'; id: ID }
+  | { t: 'opening'; id: ID }
+  | { t: 'point'; id: ID }
+  | { t: 'board'; id: ID }
+  | { t: 'asset'; id: ID }
+  | { t: 'cable'; id: ID }
+  | { t: 'obs'; id: ID }
+  | { t: 'building'; id: ID }
+  | null

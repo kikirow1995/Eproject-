@@ -1,0 +1,120 @@
+// Plan symbols, drawn in a unit box (−1…1) and scaled by the caller. They
+// follow the conventions of UK electrical layout drawings (BS EN 60617 style).
+
+import type { ReactNode } from 'react'
+import { pointKind } from '../model/catalog'
+
+const NS = { vectorEffect: 'non-scaling-stroke' as const }
+
+export function PointSymbol(props: { kind: string; color: string; selected?: boolean; dim?: boolean }): ReactNode {
+  const { kind, color } = props
+  const k = pointKind(kind)
+  const stroke = color
+  const sw = props.selected ? 2.6 : 1.8
+  const common = { stroke, strokeWidth: sw, fill: 'var(--plan-bg)', ...NS }
+  const text = (t: string, size = 0.85) => (
+    <text x={0} y={0.05} textAnchor="middle" dominantBaseline="middle" fontSize={size} fontWeight={800} fill={stroke} style={{ pointerEvents: 'none' }}>
+      {t}
+    </text>
+  )
+  if (kind === 'socket1' || kind === 'socket2' || kind === 'socket-floor' || kind === 'commando') {
+    // Semicircle on the wall with one stem per gang.
+    return (
+      <g opacity={props.dim ? 0.35 : 1}>
+        <path d="M -0.8 -0.5 A 0.8 0.8 0 0 0 0.8 -0.5 Z" {...common} fill={color} fillOpacity={0.9} />
+        {kind === 'socket2' ? (
+          <>
+            <line x1={-0.3} y1={0.3} x2={-0.3} y2={0.95} {...common} />
+            <line x1={0.3} y1={0.3} x2={0.3} y2={0.95} {...common} />
+          </>
+        ) : (
+          <line x1={0} y1={0.3} x2={0} y2={0.95} {...common} />
+        )}
+        {kind === 'socket-floor' && <rect x={-1} y={-0.75} width={2} height={1.85} rx={0.2} {...common} fill="none" />}
+        {kind === 'commando' && <circle cx={0} cy={-0.1} r={0.22} fill="var(--plan-bg)" />}
+      </g>
+    )
+  }
+  if (k.group === 'Lighting') {
+    if (kind === 'batten')
+      return (
+        <g opacity={props.dim ? 0.35 : 1}>
+          <rect x={-1.5} y={-0.32} width={3} height={0.64} rx={0.14} {...common} fill={color} fillOpacity={0.35} />
+          <line x1={-1.5} y1={0} x2={1.5} y2={0} {...common} />
+        </g>
+      )
+    const r = kind === 'downlight' ? 0.55 : 0.8
+    const em = kind === 'emergency-light' || kind === 'exit-sign'
+    return (
+      <g opacity={props.dim ? 0.35 : 1}>
+        {em ? <rect x={-0.8} y={-0.8} width={1.6} height={1.6} rx={0.15} {...common} fill={color} fillOpacity={0.3} /> : <circle r={r} {...common} fill={color} fillOpacity={kind === 'downlight' ? 0.55 : 0.2} />}
+        <line x1={-r * 0.7} y1={-r * 0.7} x2={r * 0.7} y2={r * 0.7} {...common} />
+        <line x1={-r * 0.7} y1={r * 0.7} x2={r * 0.7} y2={-r * 0.7} {...common} />
+        {(kind === 'wall-light' || kind === 'outside-light' || kind === 'floodlight') && <path d="M -0.8 0 A 0.8 0.8 0 0 0 0.8 0 Z" fill={color} fillOpacity={0.7} transform="rotate(180)" />}
+      </g>
+    )
+  }
+  if (k.control && (kind.startsWith('switch') || kind === 'dimmer' || kind === 'pull-cord')) {
+    return (
+      <g opacity={props.dim ? 0.35 : 1}>
+        <circle r={0.42} {...common} fill={color} />
+        <path d="M 0.3 -0.3 L 0.95 -0.95 L 1.3 -0.6" {...common} fill="none" />
+        {(kind === 'switch2' || kind === 'switch-2way') && <path d="M -0.3 -0.3 L -0.95 -0.95 L -1.3 -0.6" {...common} fill="none" />}
+        {kind === 'dimmer' && <path d="M -0.9 0.9 L 0.9 0.9 L 0.9 0.4 Z" fill={color} />}
+        {kind === 'pull-cord' && <line x1={0} y1={0.42} x2={0} y2={1.1} {...common} strokeDasharray="3 2" />}
+      </g>
+    )
+  }
+  const round = k.group === 'Fire & safety' || kind === 'jb' || kind === 'motor' || kind === 'pir'
+  return (
+    <g opacity={props.dim ? 0.35 : 1}>
+      {round ? <circle r={0.9} {...common} /> : <rect x={-0.95} y={-0.75} width={1.9} height={1.5} rx={0.22} {...common} />}
+      {text(k.short, k.short.length > 2 ? 0.62 : 0.8)}
+    </g>
+  )
+}
+
+export function BoardSymbol(props: { color?: string; selected?: boolean }): ReactNode {
+  const c = props.color ?? 'var(--plan-text)'
+  return (
+    <g>
+      <rect x={-1.25} y={-0.8} width={2.5} height={1.6} rx={0.12} stroke={c} strokeWidth={props.selected ? 2.8 : 2} fill="var(--plan-bg)" vectorEffect="non-scaling-stroke" />
+      <path d="M -1.25 0.8 L 1.25 -0.8 L 1.25 0.8 Z" fill={c} />
+    </g>
+  )
+}
+
+export function AssetSymbol(props: { color: string; selected?: boolean; letter: string }): ReactNode {
+  return (
+    <g>
+      <path d="M 0 -1.05 L 0.95 -0.5 L 0.95 0.5 L 0 1.05 L -0.95 0.5 L -0.95 -0.5 Z" fill={props.color} fillOpacity={0.25} stroke={props.color} strokeWidth={props.selected ? 2.8 : 1.8} vectorEffect="non-scaling-stroke" />
+      <text x={0} y={0.06} textAnchor="middle" dominantBaseline="middle" fontSize={0.85} fontWeight={800} fill={props.color} style={{ pointerEvents: 'none' }}>
+        {props.letter}
+      </text>
+    </g>
+  )
+}
+
+export const OBS_COLOR: Record<string, string> = { C1: '#ff3b4e', C2: '#ff7a1a', C3: '#f5c518', FI: '#b48cff', NOTE: '#4cc2ff' }
+
+export function ObsSymbol(props: { code: string; selected?: boolean }): ReactNode {
+  const c = OBS_COLOR[props.code] ?? '#4cc2ff'
+  return (
+    <g>
+      <path d="M 0 -1.15 L 1.1 0.85 L -1.1 0.85 Z" fill={c} stroke={props.selected ? '#fff' : 'rgba(0,0,0,.55)'} strokeWidth={props.selected ? 2.4 : 1} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      <text x={0} y={0.25} textAnchor="middle" dominantBaseline="middle" fontSize={0.72} fontWeight={900} fill="#111" style={{ pointerEvents: 'none' }}>
+        {props.code === 'NOTE' ? 'i' : props.code}
+      </text>
+    </g>
+  )
+}
+
+/** Small inline icon of a point symbol for menus and lists. */
+export function KindIcon(props: { kind: string; color?: string; size?: number }) {
+  const s = props.size ?? 26
+  return (
+    <svg width={s} height={s} viewBox="-1.7 -1.5 3.4 3" style={{ flex: '0 0 auto', ['--plan-bg' as string]: 'var(--panel)' }}>
+      <PointSymbol kind={props.kind} color={props.color ?? 'var(--muted)'} />
+    </svg>
+  )
+}
