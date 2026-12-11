@@ -80,6 +80,12 @@ export default function App() {
           </>
         ) : (
           <>
+            {hasProject && (
+              <button className="nav-item" onClick={() => setUi({ screen: 'project' })} title="Back to the open project">
+                <DraftingCompass size={20} />
+                Project
+              </button>
+            )}
             {SCREENS.map((t) => (
               <button
                 key={t.id}

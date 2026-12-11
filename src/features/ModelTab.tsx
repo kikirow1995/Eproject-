@@ -549,11 +549,11 @@ function LevelsPanel() {
                     />
                     <label className="tiny muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Floor level above ground" onClick={(e) => e.stopPropagation()}>
                       FFL
-                      <NumInput className="input" value={l.elevation} dp={2} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.elevation = v), `le${l.id}`)} />
+                      <NumInput className="input mini" value={l.elevation} dp={2} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.elevation = v), `le${l.id}`)} />
                     </label>
                     <label className="tiny muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Ceiling height" onClick={(e) => e.stopPropagation()}>
                       H
-                      <NumInput className="input" value={l.height} dp={2} min={1.5} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.height = v), `lh${l.id}`)} />
+                      <NumInput className="input mini" value={l.height} dp={2} min={1.5} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.height = v), `lh${l.id}`)} />
                     </label>
                     <button
                       className="icon-btn sm"

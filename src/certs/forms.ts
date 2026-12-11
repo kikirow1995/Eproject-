@@ -1,0 +1,741 @@
+// Certificate and report definitions.
+//
+// The BS 7671 forms follow the structure of the Appendix 6 model forms as
+// amended by A4:2026 (PME/PNB earthing options, SPD and AFDD entries, board
+// RCD row, breaking capacity, two-tier EICR classification). The other forms
+// follow the model certificates in the standards named on each.
+
+import { STANDARD } from '../elec/bs7671'
+import { EICR_ITEMS, EICR_OUTCOMES, EIC_ITEMS, EIC_OUTCOMES, PASS_FAIL } from './schedules'
+import { chkKey, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
+
+type W = FieldDef['w']
+const t = (id: string, label: string, w?: W, x: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'text', w, ...x })
+const a = (id: string, label: string, x: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'area', w: 12, ...x })
+const d = (id: string, label: string, w: W = 3): FieldDef => ({ id, label, type: 'date', w })
+const n = (id: string, label: string, unit: string, w: W = 3): FieldDef => ({ id, label, type: 'number', unit, w })
+const sel = (id: string, label: string, options: string[], w: W = 4): FieldDef => ({ id, label, type: 'select', options, w })
+const yn = (id: string, label: string, w: W = 4, options = ['Yes', 'No', 'N/A']): FieldDef => ({ id, label, type: 'choice', options, w })
+const ck = (id: string, label: string, w: W = 4): FieldDef => ({ id, label, type: 'check', w })
+const items = (prefix: string, list: (string | [string, string])[]): CheckItem[] => list.map((x, i) => (typeof x === 'string' ? { no: `${prefix}${i + 1}`, text: x } : { no: `${prefix}${i + 1}`, text: x[0], ref: x[1] }))
+
+const EARTHING = ['TN-S', 'TN-C-S (PME)', 'TN-C-S (PNB)', 'TT', 'TN-C', 'IT']
+const LIVE = ['1-phase, 2-wire', '2-phase, 3-wire', '3-phase, 3-wire', '3-phase, 4-wire']
+
+const CLIENT: SectionDef = {
+  kind: 'fields',
+  id: 'client',
+  title: 'Details of the client',
+  fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 3), t('clientEmail', 'Email', 3), a('clientAddress', 'Client address')],
+}
+
+const SUPPLY: SectionDef = {
+  kind: 'fields',
+  id: 'supply',
+  title: 'Supply characteristics and earthing arrangements',
+  fields: [
+    sel('earthing', 'Earthing arrangement', EARTHING),
+    sel('liveConductors', 'Number and type of live conductors', LIVE),
+    sel('acdc', 'Nature of supply', ['AC', 'DC'], 4),
+    t('u', 'Nominal voltage U (line to line)', 3, { unit: 'V' }),
+    t('u0', 'Nominal voltage U0 (line to earth)', 3, { unit: 'V' }),
+    t('freq', 'Nominal frequency', 3, { unit: 'Hz' }),
+    t('ipf', 'Prospective fault current Ipf', 3, { unit: 'kA' }),
+    t('ze', 'External earth fault loop impedance Ze', 3, { unit: 'Ω' }),
+    sel('zeHow', 'Ze and Ipf obtained by', ['Measurement', 'Enquiry', 'Calculation'], 3),
+    t('supplyBs', 'Supply protective device BS (EN)', 3),
+    t('supplyType', 'Type', 3),
+    t('supplyRating', 'Rated current', 3, { unit: 'A' }),
+    yn('polaritySupply', 'Confirmation of supply polarity', 4, ['Yes', 'No']),
+    yn('otherSources', 'Other sources of supply (as detailed on attached schedule)', 8, ['Yes', 'No']),
+  ],
+}
+
+const PARTICULARS: SectionDef = {
+  kind: 'fields',
+  id: 'particulars',
+  title: 'Particulars of the installation',
+  fields: [
+    sel('meansEarthing', 'Means of earthing', ["Distributor's facility", 'Installation earth electrode'], 4),
+    t('electrodeType', 'Earth electrode type (rod, tape etc.)', 4),
+    t('electrodeLocation', 'Electrode location', 4),
+    t('electrodeRa', 'Electrode resistance to earth', 3, { unit: 'Ω' }),
+    t('maxDemand', 'Maximum demand (load)', 3, { unit: 'A' }),
+    t('maxDemandBasis', 'Demand given as', 3, { placeholder: 'A per phase or kVA' }),
+    sel('earthMaterial', 'Earthing conductor material', ['Copper', 'Aluminium', 'Steel'], 3),
+    t('earthCsa', 'Earthing conductor csa', 3, { unit: 'mm²' }),
+    yn('earthVerified', 'Earthing conductor connection/continuity verified', 4, ['Yes', 'No']),
+    sel('bondMaterial', 'Main protective bonding material', ['Copper', 'Aluminium', 'Steel'], 3),
+    t('bondCsa', 'Main protective bonding csa', 3, { unit: 'mm²' }),
+    yn('bondVerified', 'Bonding connection/continuity verified', 4, ['Yes', 'No']),
+    ck('bondWater', 'Bonded: water installation pipes', 3),
+    ck('bondGas', 'Bonded: gas installation pipes', 3),
+    ck('bondOil', 'Bonded: oil installation pipes', 3),
+    ck('bondSteel', 'Bonded: structural steel', 3),
+    ck('bondLightning', 'Bonded: lightning protection', 3),
+    t('bondOther', 'Bonded: other (specify)', 8),
+    t('mainLocation', 'Main switch / switch-fuse / circuit-breaker / RCD — location', 6),
+    t('mainBs', 'BS (EN)', 3),
+    sel('mainPoles', 'No. of poles', ['1', '2', '3', '4'], 3),
+    t('mainRating', 'Current rating', 3, { unit: 'A' }),
+    t('mainFuse', 'Fuse / device rating or setting', 3, { unit: 'A' }),
+    t('mainVoltage', 'Voltage rating', 3, { unit: 'V' }),
+    t('mainIdn', 'If RCD main switch: IΔn', 3, { unit: 'mA' }),
+    t('mainDelay', 'Rated time delay', 3, { unit: 'ms' }),
+    t('mainTime', 'Measured operating time', 3, { unit: 'ms' }),
+  ],
+}
+
+const INSTRUMENTS: SectionDef = {
+  kind: 'fields',
+  id: 'instruments',
+  title: 'Test instruments used',
+  note: 'State serial and/or asset numbers.',
+  fields: [t('instMft', 'Multifunction tester', 4), t('instContinuity', 'Continuity', 4), t('instInsulation', 'Insulation resistance', 4), t('instLoop', 'Earth fault loop impedance', 4), t('instRcd', 'RCD', 4), t('instElectrode', 'Earth electrode resistance', 4)],
+}
+
+const BOARDS: SectionDef = {
+  kind: 'boards',
+  id: 'boards',
+  title: 'Schedule of circuit details and test results',
+  note: 'One schedule per consumer unit or distribution board. Pull the circuits and your recorded readings straight from the project, then adjust anything by hand.',
+}
+
+const sign = (id: string, label: string, declaration: string) => ({ id, label, declaration })
+
+// ───────── Electrical Installation Certificate ─────────
+
+const EIC: FormDef = {
+  id: 'eic',
+  title: 'Electrical Installation Certificate',
+  short: 'EIC',
+  prefix: 'EIC',
+  standard: STANDARD,
+  category: 'BS 7671 model forms',
+  description: 'New installations, additions and alterations that include a new circuit. Design, construction, inspection and testing declarations with schedules of inspections and test results.',
+  sections: [
+    CLIENT,
+    {
+      kind: 'fields',
+      id: 'installation',
+      title: 'Details of the installation',
+      fields: [
+        a('siteAddress', 'Installation address'),
+        sel('workType', 'The installation is', ['New installation', 'Addition to an existing installation', 'Alteration to an existing installation'], 6),
+        sel('premises', 'Description of premises', ['Domestic', 'Commercial', 'Industrial', 'Other'], 6),
+        a('extent', 'Description and extent of the installation covered by this certificate'),
+        a('existingComments', 'Comments on the existing installation (for additions and alterations — Regulation 644.1.2)'),
+      ],
+    },
+    {
+      kind: 'fields',
+      id: 'design',
+      title: 'Design, departures and next inspection',
+      fields: [
+        a('departures', 'Details of departures from BS 7671 (Regulations 120.3, 133.1.3 and 133.5), or “None”'),
+        yn('riskAssessment', 'Risk assessment attached where additional protection by RCD has been omitted (411.3.3)', 6),
+        yn('permittedExceptions', 'Details of permitted exceptions (411.3.3) recorded', 6),
+        t('nextInspection', 'I/we recommend that this installation is further inspected and tested after an interval of not more than', 8, { placeholder: 'e.g. 10 years' }),
+        t('schedInspections', 'Schedules of inspections attached (number)', 3),
+        t('schedTests', 'Schedules of test results attached (number)', 3),
+      ],
+    },
+    SUPPLY,
+    PARTICULARS,
+    { kind: 'checklist', id: 'insp', title: 'Schedule of inspections', note: 'Every item inspected to confirm compliance: tick when satisfactory, N/A where the item does not apply.', outcomes: EIC_OUTCOMES, items: EIC_ITEMS },
+    BOARDS,
+    INSTRUMENTS,
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'Declarations',
+      note: 'Where one person is responsible for the design, construction, inspection and testing, sign all three.',
+      roles: [
+        sign('design', 'For the design', `I/we, being the person(s) responsible for the design of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the design, hereby certify that the design work for which I/we have been responsible is to the best of my/our knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`),
+        sign('construction', 'For the construction', `I, being the person responsible for the construction of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the construction, hereby certify that the construction work for which I have been responsible is to the best of my knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`),
+        sign('inspection', 'For the inspection and testing', `I, being the person responsible for the inspection and testing of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the inspection and testing, hereby certify that the work for which I have been responsible is to the best of my knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`),
+      ],
+    },
+    {
+      kind: 'text',
+      id: 'guidance',
+      title: 'Guidance for recipients',
+      body: [
+        'This certificate has been issued to confirm that the electrical installation work to which it relates has been designed, constructed, inspected and tested in accordance with BS 7671 (the IET Wiring Regulations).',
+        'You should have received an original certificate and the contractor should have retained a duplicate. If you were the person ordering the work, but not the owner of the installation, you should pass this certificate, or a full copy of it including the schedules, immediately to the owner.',
+        'The certificate should be retained in a safe place and be shown to any person inspecting or undertaking further work on the electrical installation in the future. If you later vacate the property, this certificate will demonstrate to the new owner that the electrical installation complied with the requirements of BS 7671 at the time the certificate was issued.',
+        'For safety reasons the electrical installation will need to be inspected at appropriate intervals by a skilled person or persons, competent in such work. The maximum time interval recommended before the next inspection is stated above.',
+        'This certificate is intended to be issued only for a new electrical installation or for new work associated with an addition or alteration to an existing installation. It should not have been issued for the inspection of an existing electrical installation — an Electrical Installation Condition Report should be issued for such an inspection.',
+      ],
+    },
+  ],
+}
+
+// ───────── Electrical Installation Condition Report ─────────
+
+function assessEicr(data: Record<string, unknown>): Assessment {
+  const codes = new Map<string, number>()
+  const add = (c: string) => codes.set(c, (codes.get(c) ?? 0) + 1)
+  for (const o of observations(data)) add(o.code)
+  for (const it of EICR_ITEMS) {
+    const v = data[chkKey('insp', it.no)]
+    if (v === 'C1' || v === 'C2' || v === 'C3' || v === 'FI') add(v)
+  }
+  const c1 = codes.get('C1') ?? 0
+  const c2 = codes.get('C2') ?? 0
+  const c3 = codes.get('C3') ?? 0
+  const fi = codes.get('FI') ?? 0
+  const tally = [c1 && `${c1} × C1`, c2 && `${c2} × C2`, fi && `${fi} × FI`, c3 && `${c3} × C3`].filter(Boolean).join(', ')
+  if (c1 + c2 > 0) return { level: 'bad', label: 'UNSATISFACTORY', text: `${tally}. C1 or C2 observations mean the installation is unsatisfactory for continued use until they are remedied.` }
+  if (fi > 0) return { level: 'warn', label: 'Check: FI recorded', text: `${tally}. Under A4:2026 the model report records C3 and FI in the advisory part of the observations. Decide whether what could not be established affects your overall assessment, and say so in the summary.` }
+  return { level: 'ok', label: 'SATISFACTORY', text: tally ? `${tally}. Improvement is recommended but nothing recorded prevents continued use.` : 'No coded observations recorded.' }
+}
+
+const EICR: FormDef = {
+  id: 'eicr',
+  title: 'Electrical Installation Condition Report',
+  short: 'EICR',
+  prefix: 'EICR',
+  standard: STANDARD,
+  category: 'BS 7671 model forms',
+  description: 'Periodic inspection and testing of an existing installation, with classified observations, inspection schedule and schedules of test results.',
+  assess: assessEicr,
+  sections: [
+    { kind: 'fields', id: 'client', title: 'A. Details of the person ordering the report', fields: [t('clientName', 'Name', 6), t('clientPhone', 'Telephone', 3), t('clientEmail', 'Email', 3), a('clientAddress', 'Address')] },
+    {
+      kind: 'fields',
+      id: 'reason',
+      title: 'B. Reason for producing this report',
+      fields: [a('reason', 'Reason for producing this report', { placeholder: 'e.g. Landlord periodic inspection, change of occupancy, mortgage or insurance request' }), d('inspDateFrom', 'Inspection and testing carried out from'), d('inspDateTo', 'to')],
+    },
+    {
+      kind: 'fields',
+      id: 'installation',
+      title: 'C. Details of the installation which is the subject of this report',
+      fields: [
+        t('occupier', 'Occupier', 6),
+        sel('premises', 'Description of premises', ['Domestic', 'Commercial', 'Industrial', 'Other'], 6),
+        a('siteAddress', 'Installation address'),
+        t('wiringAge', 'Estimated age of wiring system', 4, { unit: 'years' }),
+        yn('alterations', 'Evidence of additions/alterations', 4, ['Yes', 'No', 'Not apparent']),
+        t('alterationsAge', 'If yes, estimated age', 4, { unit: 'years' }),
+        yn('recordsAvailable', 'Installation records available (Regulation 651.1)', 6, ['Yes', 'No']),
+        d('lastInspection', 'Date of last inspection', 6),
+      ],
+    },
+    {
+      kind: 'fields',
+      id: 'extent',
+      title: 'D. Extent and limitations of inspection and testing',
+      note: 'The inspection and testing detailed in this report have been carried out in accordance with BS 7671. Cables concealed within trunking and conduits, under floors, in roof spaces and generally within the fabric of the building or underground have not been inspected unless specifically agreed.',
+      fields: [
+        a('extent', 'Extent of the electrical installation covered by this report'),
+        a('agreedLimitations', 'Agreed limitations including the reasons (Regulation 653.2)'),
+        t('agreedWith', 'Agreed with', 6),
+        a('operationalLimitations', 'Operational limitations including the reasons'),
+      ],
+    },
+    { kind: 'observations', id: 'obs', title: 'K. Observations', note: 'C1 and C2 are recorded in the first part and make the report unsatisfactory. C3 and FI are recorded in the advisory part.' },
+    {
+      kind: 'fields',
+      id: 'summary',
+      title: 'E. Summary of the condition of the installation',
+      fields: [a('generalCondition', 'General condition of the installation (in terms of electrical safety)'), sel('overall', 'Overall assessment of the installation in terms of its suitability for continued use', ['SATISFACTORY', 'UNSATISFACTORY'], 12)],
+    },
+    {
+      kind: 'fields',
+      id: 'recommendations',
+      title: 'F. Recommendations',
+      note: 'Where the overall assessment is unsatisfactory, observations classified C1 (danger present) or C2 (potentially dangerous) should be acted upon as a matter of urgency. Observations classified C3 (improvement recommended) and FI (further investigation) should be given due consideration.',
+      fields: [d('nextInspectionDate', 'Subject to the necessary remedial action being taken, further inspection and testing is recommended by', 6), t('nextReason', 'Reason for the recommended interval', 6)],
+    },
+    SUPPLY,
+    PARTICULARS,
+    {
+      kind: 'checklist',
+      id: 'insp',
+      title: 'Inspection schedule',
+      note: '✓ acceptable condition · C1 danger present · C2 potentially dangerous · C3 improvement recommended · FI further investigation · N/V not verified · LIM limitation · N/A not applicable',
+      outcomes: EICR_OUTCOMES,
+      items: EICR_ITEMS,
+    },
+    BOARDS,
+    INSTRUMENTS,
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'G. Declaration',
+      roles: [
+        sign('inspector', 'Inspected and tested by', 'I/we, being the person(s) responsible for the inspection and testing of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the inspection and testing, hereby declare that the information in this report, including the observations and the attached schedules, provides an accurate assessment of the condition of the electrical installation taking into account the stated extent and limitations.'),
+        sign('authoriser', 'Report authorised for issue by', 'Authorised for issue on behalf of the contractor.'),
+      ],
+    },
+    {
+      kind: 'text',
+      id: 'guidance',
+      title: 'Guidance for recipients',
+      body: [
+        'This report is an important and valuable document which should be retained for future reference. Its purpose is to confirm, so far as reasonably practicable, whether or not the electrical installation is in a satisfactory condition for continued service.',
+        'The person ordering the report should have received the original and the inspector should have retained a duplicate. If you were the person ordering the report but not the owner of the installation, pass this report, or a full copy including the schedules, to the owner.',
+        'C1 — Danger present. Risk of injury. The inspector will have made the danger safe or told you immediately; remedial action is required at once.',
+        'C2 — Potentially dangerous. Urgent remedial action is required.',
+        'C3 — Improvement recommended. The installation is not unsafe as found, but an improvement would raise its safety.',
+        'FI — Further investigation. Something could not be fully established within the agreed extent of this inspection; investigating it is advised.',
+        'The recommended date for the next inspection assumes that any remedial work has been carried out and that the installation is used and maintained as at present. Photographs or thermal images supporting the observations may be appended to this report.',
+      ],
+    },
+  ],
+}
+
+// ───────── Minor Electrical Installation Works Certificate ─────────
+
+const MEIWC: FormDef = {
+  id: 'meiwc',
+  title: 'Minor Electrical Installation Works Certificate',
+  short: 'Minor Works',
+  prefix: 'MW',
+  standard: STANDARD,
+  category: 'BS 7671 model forms',
+  description: 'Additions and alterations that do not include a new circuit — an extra socket, a moved light, a like-for-like replacement.',
+  sections: [
+    {
+      kind: 'fields',
+      id: 'client',
+      title: 'A. Details of the client and installation',
+      fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Installation address')],
+    },
+    {
+      kind: 'fields',
+      id: 'works',
+      title: 'B. Description of the minor works',
+      fields: [
+        a('extent', 'Description of the minor works'),
+        d('dateCompleted', 'Date minor works completed', 4),
+        yn('riskAssessment', 'Risk assessment attached (411.3.3)', 4),
+        a('departures', 'Details of departures, if any, from BS 7671 (Regulations 120.3, 133.1.3 and 133.5)'),
+        a('existingComments', 'Comments on the existing installation, including adequacy of earthing and bonding arrangements (Regulation 132.16)'),
+      ],
+    },
+    {
+      kind: 'fields',
+      id: 'earthing',
+      title: 'C. Supply and earthing',
+      fields: [sel('earthing', 'System earthing arrangement', EARTHING, 4), yn('earthingAdequate', 'Earthing and bonding arrangements adequate for the work', 4, ['Yes', 'No']), t('ze', 'Ze (or Zdb at the board)', 4, { unit: 'Ω' })],
+    },
+    {
+      kind: 'fields',
+      id: 'circuit',
+      title: 'D. Circuit details and test results',
+      note: 'Choose the circuit under “Pull from project” to fill this section from the model and your recorded readings.',
+      fields: [
+        t('dbRef', 'Distribution board reference and location', 6),
+        t('circuitRef', 'Circuit number and description', 6),
+        t('devBs', 'Protective device BS (EN)', 3),
+        t('devType', 'Type', 3),
+        t('devRating', 'Rating', 3, { unit: 'A' }),
+        t('devKa', 'Breaking capacity', 3, { unit: 'kA' }),
+        t('rcdBs', 'RCD BS (EN)', 3),
+        sel('rcdType', 'RCD type', ['', 'AC', 'A', 'F', 'B', 'N/A'], 3),
+        t('rcdIdn', 'IΔn', 3, { unit: 'mA' }),
+        t('rcdDelay', 'Time delay', 3, { unit: 'ms' }),
+        yn('afddFitted', 'AFDD fitted', 3),
+        yn('spdFitted', 'SPD protecting the circuit', 3),
+        t('refMethod', 'Installation reference method', 3),
+        t('wiringType', 'Type of wiring', 3),
+        t('liveCsa', 'Live conductors', 3, { unit: 'mm²' }),
+        t('cpcCsa', 'cpc', 3, { unit: 'mm²' }),
+        t('maxZs', 'Maximum permitted Zs', 3, { unit: 'Ω' }),
+        t('r1r2', 'Continuity R1+R2', 3, { unit: 'Ω' }),
+        t('r2', 'or R2', 3, { unit: 'Ω' }),
+        t('ringR1', 'Ring r1', 2, { unit: 'Ω' }),
+        t('ringRn', 'Ring rn', 2, { unit: 'Ω' }),
+        t('ringR2', 'Ring r2', 2, { unit: 'Ω' }),
+        t('irV', 'Insulation test voltage', 3, { unit: 'V' }),
+        t('irLL', 'Insulation resistance live–live', 3, { unit: 'MΩ' }),
+        t('irLE', 'Insulation resistance live–earth', 3, { unit: 'MΩ' }),
+        yn('polarity', 'Polarity satisfactory', 3, ['Yes', 'No']),
+        t('zs', 'Maximum measured Zs', 3, { unit: 'Ω' }),
+        t('rcdMs', 'RCD disconnection time at IΔn', 3, { unit: 'ms' }),
+        yn('rcdBtn', 'RCD test button satisfactory', 3),
+        yn('afddBtn', 'AFDD test button satisfactory', 3),
+        yn('spdOk', 'SPD functionality confirmed', 3),
+        t('instMft', 'Test instrument serial number(s)', 6),
+      ],
+    },
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'E. Declaration',
+      roles: [
+        sign('declarant', 'Inspected, tested and certified by', `I certify that the work covered by this certificate does not impair the safety of the existing installation, has been designed, constructed, inspected and tested in accordance with ${STANDARD} and that the said work, to the best of my knowledge and belief, at the time of my inspection, complied with BS 7671 except as detailed in Section B.`),
+        sign('authoriser', 'Authorised for issue by (where different)', 'Reviewed and authorised for issue on behalf of the contractor.'),
+      ],
+    },
+  ],
+}
+
+// ───────── Fire detection and alarm ─────────
+
+const FIRE_SYSTEM: SectionDef = {
+  kind: 'fields',
+  id: 'system',
+  title: 'System details',
+  fields: [
+    a('siteAddress', 'Address of the protected premises'),
+    t('clientName', 'Client / responsible person', 6),
+    sel('fireCategory', 'System category', ['L1', 'L2', 'L3', 'L4', 'L5', 'M', 'P1', 'P2', 'L1/P1', 'L2/P2'], 3),
+    t('panel', 'Control and indicating equipment (make / model)', 6),
+    t('panelLocation', 'Panel location', 6),
+    t('zones', 'Number of zones / loops', 3),
+    t('devices', 'Number of detectors / call points / sounders', 6, { placeholder: 'e.g. 24 / 6 / 12' }),
+    a('extent', 'Extent of system covered by this certificate'),
+    a('variations', 'Variations from the recommendations of BS 5839-1 (agreed with the client), or “None”'),
+  ],
+}
+
+const FIRE_INSTALL: FormDef = {
+  id: 'fire-install',
+  title: 'Fire Detection and Fire Alarm System — Installation Certificate',
+  short: 'Fire alarm installation',
+  prefix: 'FAI',
+  standard: 'BS 5839-1:2025',
+  category: 'Fire detection and alarm',
+  description: 'Certificate of installation for a fire detection and alarm system in non-domestic premises.',
+  sections: [
+    FIRE_SYSTEM,
+    {
+      kind: 'checklist',
+      id: 'checks',
+      title: 'Installation checks',
+      outcomes: PASS_FAIL,
+      items: items('', [
+        'Installed in accordance with the design specification and drawings',
+        'Cable types fire-resisting as specified (standard or enhanced) and correctly supported with fire-resistant fixings',
+        'Cables segregated from other services and mechanically protected where required',
+        'Mains supply from a dedicated circuit, labelled, with isolation as recommended',
+        'Wiring tested: insulation resistance of all installed cables',
+        'Wiring tested: earth continuity and, where applicable, loop resistance',
+        'Penetrations through fire-resisting construction fire-stopped',
+        'Detector, call point and sounder positions as designed; call points at the recommended height',
+        'Wiring installed in accordance with BS 7671; Electrical Installation Certificate issued for the mains supply',
+        'As-fitted drawings and cable test results handed to the commissioning engineer',
+      ]),
+    },
+    { kind: 'table', id: 'cables', title: 'Cable test results', columns: [{ id: 'circuit', label: 'Circuit / loop', w: 8 }, { id: 'cable', label: 'Cable type', w: 6 }, { id: 'ir', label: 'Insulation resistance (MΩ)', w: 5 }, { id: 'cont', label: 'Continuity (Ω)', w: 4 }, { id: 'notes', label: 'Notes', w: 8 }], addLabel: 'Add circuit' },
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'Declaration',
+      roles: [sign('installer', 'Installer', 'I/we, being the competent person(s) responsible for the installation of the fire detection and fire alarm system described above, certify that the installation work for which I/we have been responsible complies, to the best of my/our knowledge and belief, with the specification and with the recommendations of BS 5839-1 for installation, except for the variations stated.')],
+    },
+  ],
+}
+
+const FIRE_COMMISSION: FormDef = {
+  id: 'fire-commission',
+  title: 'Fire Detection and Fire Alarm System — Commissioning Certificate',
+  short: 'Fire alarm commissioning',
+  prefix: 'FAC',
+  standard: 'BS 5839-1:2025',
+  category: 'Fire detection and alarm',
+  description: 'Commissioning record confirming every device, the panel, power supplies and cause-and-effect have been tested.',
+  sections: [
+    FIRE_SYSTEM,
+    {
+      kind: 'checklist',
+      id: 'checks',
+      title: 'Commissioning checks',
+      outcomes: PASS_FAIL,
+      items: items('', [
+        'Every manual call point tested and correctly identified at the panel',
+        'Every automatic detector tested with the appropriate test medium and correctly identified',
+        'Every alarm device operates; sound pressure levels measured and adequate in all areas',
+        'Visual alarm devices operate and are adequate where provided',
+        'Control and indicating equipment functions, indications and controls checked',
+        'Zone plan displayed adjacent to the control and indicating equipment',
+        'Cause and effect (programming) verified against the specification',
+        'Fault monitoring of circuits verified (open and short circuit, device removal)',
+        'Standby battery capacity adequate; charger and battery tested; mains failure simulated',
+        'Alarm transmission to the alarm receiving centre tested (where provided)',
+        'Interfaces with other systems tested: door release, lifts, plant shutdown, suppression',
+        'No obvious potential for unwanted alarms; measures to limit false alarms considered',
+        'Log book, operating instructions and as-fitted drawings provided to the user',
+        'Responsible person instructed in the operation of the system',
+      ]),
+    },
+    { kind: 'fields', id: 'readings', title: 'Readings', fields: [t('spl', 'Lowest sound pressure level recorded', 4, { unit: 'dB(A)' }), t('battery', 'Standby battery capacity fitted', 4, { unit: 'Ah' }), t('standby', 'Standby duration provided', 4, { unit: 'h' }), a('outstanding', 'Outstanding work or defects')] },
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'Declaration',
+      roles: [sign('commissioner', 'Commissioning engineer', 'I/we, being the competent person(s) responsible for commissioning the fire detection and fire alarm system described above, certify that the commissioning work complies, to the best of my/our knowledge and belief, with the recommendations of BS 5839-1 for commissioning, except for the variations stated.')],
+    },
+  ],
+}
+
+const FIRE_SERVICE: FormDef = {
+  id: 'fire-service',
+  title: 'Fire Detection and Fire Alarm System — Inspection and Servicing Certificate',
+  short: 'Fire alarm service',
+  prefix: 'FAS',
+  standard: 'BS 5839-1:2025',
+  category: 'Fire detection and alarm',
+  description: 'Periodic inspection and servicing visit record with work carried out and defects found.',
+  sections: [
+    FIRE_SYSTEM,
+    { kind: 'fields', id: 'visit', title: 'Visit', fields: [d('visitDate', 'Date of visit', 4), sel('visitType', 'Type of visit', ['Six-monthly', 'Quarterly', 'Annual', 'Special / call-out'], 4), d('nextVisit', 'Next service due', 4)] },
+    {
+      kind: 'checklist',
+      id: 'checks',
+      title: 'Inspection and servicing',
+      outcomes: PASS_FAIL,
+      items: items('', [
+        'Log book examined; faults recorded have received attention',
+        'Visual inspection: no structural or occupancy changes affecting the system',
+        'False alarm record reviewed and any action agreed',
+        'Standby batteries and charger tested; batteries within service life',
+        'Control and indicating equipment functions checked',
+        'Fire alarm devices (sounders, visual alarms) operate',
+        'Alarm transmission to the alarm receiving centre tested (where provided)',
+        'Fault indicators and circuits tested',
+        'Printers and ancillary functions tested',
+        'Manual call points operated (proportion this visit; all within 12 months)',
+        'Automatic detectors functionally tested (proportion this visit; all within 12 months)',
+        'Cable fixings secure and undamaged; visual inspection of readily accessible cabling',
+        'Cause and effect interfaces tested (door release, plant shutdown etc.)',
+        'Zone plan present and correct',
+      ]),
+    },
+    { kind: 'fields', id: 'findings', title: 'Findings', fields: [a('workDone', 'Work carried out'), a('defects', 'Defects found and recommendations'), yn('systemOperational', 'System left fully operational', 6, ['Yes', 'No'])] },
+    { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('engineer', 'Service engineer', 'I/we certify that the system described above has been inspected and serviced in accordance with the recommendations of BS 5839-1 for inspection and servicing, except for the variations stated.'), sign('customer', 'Received by (responsible person)', 'I acknowledge receipt of this certificate and the findings recorded.')] },
+  ],
+}
+
+const FIRE_DOMESTIC: FormDef = {
+  id: 'fire-domestic',
+  title: 'Domestic Fire Detection and Alarm System — Installation and Commissioning Certificate',
+  short: 'Domestic smoke alarms',
+  prefix: 'FAD',
+  standard: 'BS 5839-6',
+  category: 'Fire detection and alarm',
+  description: 'Smoke, heat and carbon monoxide alarms in dwellings: grade, category, locations and tests.',
+  sections: [
+    { kind: 'fields', id: 'system', title: 'Dwelling and system', fields: [a('siteAddress', 'Address of dwelling'), t('clientName', 'Client', 6), sel('fireGrade', 'Grade', ['A', 'C', 'D1', 'D2', 'F1', 'F2'], 3), sel('fireCategoryDom', 'Category', ['LD1', 'LD2', 'LD3', 'PD1', 'PD2'], 3), a('extent', 'Extent of the system and any variations from BS 5839-6')] },
+    { kind: 'table', id: 'alarms', title: 'Alarms installed', columns: [{ id: 'location', label: 'Location', w: 8 }, { id: 'type', label: 'Type', w: 5, type: 'select', options: ['Optical smoke', 'Heat', 'Multi-sensor', 'Carbon monoxide', 'Ionisation smoke'] }, { id: 'make', label: 'Make / model', w: 7 }, { id: 'expiry', label: 'Replace by', w: 4 }, { id: 'tested', label: 'Tested', w: 2, type: 'tick' }, { id: 'linked', label: 'Interlinked', w: 2, type: 'tick' }], addLabel: 'Add alarm' },
+    {
+      kind: 'checklist',
+      id: 'checks',
+      title: 'Checks',
+      outcomes: PASS_FAIL,
+      items: items('', ['Alarms sited in accordance with BS 5839-6 and the manufacturer’s instructions', 'Mains supply from a regularly used lighting circuit or a dedicated circuit, as recommended', 'All alarms interlinked (hard-wired or radio) and each operates all others', 'Standby supply present and functioning', 'Every alarm tested with its test button and with a suitable test medium', 'Audibility adequate in bedrooms with doors closed', 'User instructed and manufacturer’s instructions handed over']),
+    },
+    { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('installer', 'Installed and commissioned by', 'I/we certify that the fire detection and fire alarm system described above has been installed and commissioned in accordance with the recommendations of BS 5839-6, except for the variations stated.')] },
+  ],
+}
+
+// ───────── Emergency lighting ─────────
+
+const EL_SYSTEM: SectionDef = {
+  kind: 'fields',
+  id: 'system',
+  title: 'System details',
+  fields: [a('siteAddress', 'Address of premises'), t('clientName', 'Occupier / responsible person', 6), sel('elType', 'System type', ['Self-contained', 'Central battery', 'Central power supply', 'Mixed'], 3), sel('elMode', 'Mode', ['Non-maintained', 'Maintained', 'Combined', 'Mixed'], 3), t('elDuration', 'Rated duration', 3, { unit: 'h' }), t('elCount', 'Number of luminaires and signs', 3), a('extent', 'Extent of the system covered'), a('deviations', 'Deviations from BS 5266-1, or “None”')],
+}
+
+const EL_LUMINAIRES: SectionDef = {
+  kind: 'table',
+  id: 'luminaires',
+  title: 'Luminaire schedule',
+  columns: [{ id: 'ref', label: 'Ref.', w: 3 }, { id: 'location', label: 'Location', w: 9 }, { id: 'type', label: 'Type', w: 6 }, { id: 'func', label: 'Functional test', w: 3, type: 'tick' }, { id: 'duration', label: 'Full duration', w: 3, type: 'tick' }, { id: 'notes', label: 'Defects / notes', w: 9 }],
+  addLabel: 'Add luminaire',
+}
+
+const EL_COMPLETION: FormDef = {
+  id: 'el-completion',
+  title: 'Emergency Lighting — Completion Certificate',
+  short: 'Emergency lighting completion',
+  prefix: 'ELC',
+  standard: 'BS 5266-1',
+  category: 'Emergency lighting',
+  description: 'Design, installation and verification declarations for a new or altered emergency lighting system.',
+  sections: [
+    EL_SYSTEM,
+    {
+      kind: 'checklist',
+      id: 'checks',
+      title: 'Verification',
+      outcomes: PASS_FAIL,
+      items: items('', ['Escape routes, exits, changes of direction and level, and points of emphasis illuminated as designed', 'Exit and directional signs correct, legible and illuminated', 'Luminaires comply with BS EN 60598-2-22 and are suitable for their location', 'Wiring and cable types as recommended; system wiring complies with BS 7671', 'Test facility provided for each final circuit or luminaire', 'Functional test satisfactory for every luminaire and sign', 'Full rated duration test satisfactory', 'Charging indicators operating after restoration of supply', 'Photometric performance verified or supported by authenticated spacing data', 'Log book, as-installed drawings and instructions handed to the occupier']),
+    },
+    EL_LUMINAIRES,
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'Declarations',
+      roles: [sign('design', 'Design', 'I/we certify that the design of the emergency lighting system described above complies with BS 5266-1 and BS EN 1838, except for the deviations stated.'), sign('install', 'Installation', 'I/we certify that the installation of the emergency lighting system described above complies with BS 5266-1 and BS 7671, except for the deviations stated.'), sign('verify', 'Verification', 'I/we certify that the emergency lighting system described above has been inspected and tested and complies with BS 5266-1 and BS EN 50172, except for the deviations stated.')],
+    },
+  ],
+}
+
+const EL_PERIODIC: FormDef = {
+  id: 'el-periodic',
+  title: 'Emergency Lighting — Periodic Inspection and Test Certificate',
+  short: 'Emergency lighting test',
+  prefix: 'ELP',
+  standard: 'BS 5266-1 / BS EN 50172',
+  category: 'Emergency lighting',
+  description: 'Monthly functional or annual full-duration test record with a luminaire-by-luminaire schedule.',
+  sections: [
+    EL_SYSTEM,
+    { kind: 'fields', id: 'visit', title: 'Test', fields: [d('visitDate', 'Date of test', 4), sel('testType', 'Type of test', ['Monthly functional', 'Annual full duration', 'Other'], 4), d('nextVisit', 'Next test due', 4)] },
+    { kind: 'checklist', id: 'checks', title: 'Inspection', outcomes: PASS_FAIL, items: items('', ['Log book available and up to date', 'All luminaires and signs present, clean and undamaged', 'Each luminaire and sign illuminates on simulated supply failure', 'Luminaires operate for their full rated duration (annual test)', 'Charging indicators operating after restoration of supply', 'Central battery systems: battery condition and charger checked', 'Changes to layout or use since the last test do not leave areas unprotected']) },
+    EL_LUMINAIRES,
+    { kind: 'fields', id: 'findings', title: 'Findings', fields: [a('defects', 'Defects found and remedial action recommended'), yn('systemOperational', 'System satisfactory at completion of test', 6, ['Yes', 'No'])] },
+    { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('engineer', 'Tested by', 'I/we certify that the emergency lighting system described above has been inspected and tested in accordance with BS 5266-1 and BS EN 50172 and the results are as recorded.'), sign('customer', 'Received by', 'I acknowledge receipt of this certificate and the findings recorded.')] },
+  ],
+}
+
+// ───────── EV, solar ─────────
+
+const EV: FormDef = {
+  id: 'ev',
+  title: 'Electric Vehicle Charging Equipment — Installation Checklist and Record',
+  short: 'EV charge point',
+  prefix: 'EV',
+  standard: 'BS 7671 Section 722 · IET Code of Practice',
+  category: 'EV, solar and storage',
+  description: 'Charge point details, earthing and open-PEN arrangements, RCD and load management checks. Issue with the EIC for the circuit.',
+  sections: [
+    { kind: 'fields', id: 'client', title: 'Client and location', fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Installation address'), t('evLocation', 'Location of charge point', 12)] },
+    {
+      kind: 'fields',
+      id: 'charger',
+      title: 'Charging equipment',
+      fields: [
+        t('evMake', 'Make', 4), t('evModel', 'Model', 4), t('evSerial', 'Serial number', 4),
+        sel('evRating', 'Rating', ['3.6 kW (16 A)', '7.4 kW (32 A)', '11 kW (3-phase 16 A)', '22 kW (3-phase 32 A)', 'Other'], 4),
+        sel('evMode', 'Charging mode', ['Mode 3 — tethered', 'Mode 3 — socket-outlet', 'Mode 2', 'Mode 4 (DC)'], 4),
+        sel('earthing', 'Supply earthing arrangement', EARTHING, 4),
+        sel('evPen', 'Protection against an open-circuit PEN conductor', ['Not applicable (TN-S or TT)', 'Device built into the charge point (722.411.4.1 (iv))', 'Separate open-PEN detection device', 'Separate earth electrode (TT island)', 'Three-phase balanced arrangement'], 12),
+        sel('evRcd', 'RCD protection', ['Type A 30 mA with 6 mA DC detection (RDC-DD) in the charge point', 'Type B 30 mA', 'Type F 30 mA with RDC-DD', 'Other'], 8),
+        t('electrodeRa', 'Earth electrode resistance (where installed)', 4, { unit: 'Ω' }),
+        t('circuitRef', 'Supplying circuit', 6), t('devRating', 'Protective device', 3), t('liveCsa', 'Cable', 3),
+        yn('evLoad', 'Load curtailment / load management fitted', 6), t('maxDemand', 'Assessed maximum demand including the charge point', 6, { unit: 'A' }),
+        yn('evDno', 'Distribution network operator notified / approval obtained', 6), yn('evSmart', 'Smart charging functionality set up and explained', 6),
+      ],
+    },
+    {
+      kind: 'checklist',
+      id: 'checks',
+      title: 'Inspection and commissioning',
+      outcomes: PASS_FAIL,
+      items: items('', [['Dedicated final circuit for each charging point', '722.311'], ['Charge point location suitable; protected against impact; IP rating adequate', '722.512.2'], ['Simultaneous contact with other earthing systems assessed for outdoor charging', '722.411.4.1'], ['Adequacy of the existing supply and earthing confirmed', '132.16'], ['RCD type correct for the charge point; DC fault protection provided', '722.531.3'], ['Isolation and switching provided', '722.537'], 'Functional test with a vehicle or test adaptor satisfactory', 'RCD and (where fitted) open-PEN device tested', 'Labels fitted; user instructed; manufacturer’s documents handed over', 'Electrical Installation Certificate issued for the circuit']),
+    },
+    { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('installer', 'Installer', 'I certify that the electric vehicle charging equipment described above has been installed and commissioned in accordance with BS 7671 Section 722, the IET Code of Practice for Electric Vehicle Charging Equipment Installation and the manufacturer’s instructions.')] },
+  ],
+}
+
+const PV: FormDef = {
+  id: 'pv',
+  title: 'Solar PV System — Verification Certificate and Array Test Report',
+  short: 'Solar PV',
+  prefix: 'PV',
+  standard: 'BS EN 62446-1 · BS 7671 Section 712',
+  category: 'EV, solar and storage',
+  description: 'System data, d.c. inspection and string-by-string test results for a grid-connected PV system.',
+  sections: [
+    { kind: 'fields', id: 'client', title: 'Client and site', fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Installation address')] },
+    { kind: 'fields', id: 'system', title: 'System data', fields: [t('pvRated', 'Rated power (d.c.)', 4, { unit: 'kWp' }), t('pvModules', 'Modules (make / model / number)', 8), t('pvInverter', 'Inverter(s) (make / model / number)', 8), t('pvAc', 'Inverter rated a.c. output', 4, { unit: 'kW' }), t('pvStorage', 'Battery storage (make / model / capacity)', 8), d('pvCommissioned', 'Commissioning date', 4), yn('evDno', 'DNO notified (G98) or approval obtained (G99)', 6), a('extent', 'Description of the installation')] },
+    { kind: 'checklist', id: 'checks', title: 'Inspection', outcomes: PASS_FAIL, items: items('', ['D.c. system designed, specified and installed to BS 7671 Section 712', 'D.c. components rated for continuous operation at the maximum system voltage and current', 'Protection by Class II or equivalent insulation on the d.c. side', 'PV string cables, array cables and d.c. main cables selected and erected to minimise earth fault and short-circuit risk', 'Wiring systems withstand expected external influences (wind, ice, temperature, UV)', 'D.c. switch-disconnector fitted on the d.c. side of the inverter', 'Means of isolating the inverter on the a.c. side provided', 'Array frame bonding and lightning/surge protection as designed', 'RCD type appropriate where the inverter can pass d.c. fault current', 'Inverter protection settings to G98/G99; anti-islanding verified', 'All circuits, protective devices, switches and terminals labelled; dual supply warning labels fitted', 'Single-line diagram, shutdown procedure and installer details displayed on site']) },
+    { kind: 'table', id: 'strings', title: 'PV array test report', columns: [{ id: 'string', label: 'String', w: 3 }, { id: 'modules', label: 'Modules', w: 3 }, { id: 'voc', label: 'Voc (V)', w: 3 }, { id: 'isc', label: 'Isc (A)', w: 3 }, { id: 'irr', label: 'Irradiance (W/m²)', w: 4 }, { id: 'pol', label: 'Polarity', w: 2, type: 'tick' }, { id: 'irV', label: 'IR test (V)', w: 3 }, { id: 'irPos', label: 'IR +ve–E (MΩ)', w: 4 }, { id: 'irNeg', label: 'IR −ve–E (MΩ)', w: 4 }, { id: 'notes', label: 'Notes', w: 6 }], addLabel: 'Add string' },
+    { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('installer', 'Verified by', 'I/we certify that the PV system described above has been inspected and tested in accordance with BS EN 62446-1 and BS 7671, and that the results recorded are correct.')] },
+  ],
+}
+
+// ───────── Safety and site records ─────────
+
+const DANGER: FormDef = {
+  id: 'danger',
+  title: 'Electrical Danger Notification',
+  short: 'Danger notice',
+  prefix: 'EDN',
+  standard: 'Electricity at Work Regulations 1989 · BS 7671',
+  category: 'Safety and site records',
+  description: 'Written notice to the person responsible when a dangerous condition is found, recording what was done to make it safe.',
+  sections: [
+    { kind: 'fields', id: 'client', title: 'Notified to', fields: [t('clientName', 'Person responsible for the installation', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Address of the installation')] },
+    { kind: 'fields', id: 'danger', title: 'The dangerous condition', fields: [a('dangerWhat', 'Details of the dangerous condition found'), t('dangerWhere', 'Location', 6), t('circuitRef', 'Circuit or equipment affected', 6), sel('dangerCode', 'Classification', ['C1 — Danger present, risk of injury', 'C2 — Potentially dangerous'], 6), d('dangerDate', 'Date found', 3), t('dangerTime', 'Time', 3), a('dangerAction', 'Immediate action taken to remove the danger', { placeholder: 'e.g. Circuit isolated and locked off at the consumer unit; warning label fitted' }), yn('dangerLive', 'Has the affected part been left isolated?', 6, ['Yes', 'No']), a('dangerNext', 'Further action recommended')] },
+    { kind: 'signatures', id: 'sign', title: 'Signatures', roles: [sign('engineer', 'Issued by', 'I have brought the dangerous condition described above to the attention of the person named, and taken the action recorded.'), sign('customer', 'Received by', 'I confirm that I have been told about the danger described above and understand the action recommended. If I have declined to allow the danger to be removed, I accept responsibility for that decision.')] },
+  ],
+}
+
+const ISOLATION: FormDef = {
+  id: 'isolation',
+  title: 'Safe Isolation Record',
+  short: 'Safe isolation',
+  prefix: 'ISO',
+  standard: 'Electricity at Work Regulations 1989 · HSE GS38',
+  category: 'Safety and site records',
+  description: 'Step-by-step record that a circuit or item of equipment was isolated, locked off and proved dead before work began.',
+  sections: [
+    { kind: 'fields', id: 'what', title: 'Isolation', fields: [a('siteAddress', 'Site'), t('circuitRef', 'Circuit / equipment isolated', 6), t('dbRef', 'Point of isolation (board and device)', 6), a('extent', 'Work to be carried out'), d('isoDate', 'Date', 3), t('isoTime', 'Time isolated', 3), t('isoLock', 'Lock / tag number', 3), t('isoKey', 'Key held by', 3)] },
+    { kind: 'checklist', id: 'steps', title: 'Procedure', outcomes: PASS_FAIL, items: items('', ['Permission obtained and those affected told', 'Circuit or equipment correctly identified', 'Isolated at the point of isolation', 'Isolating device secured in the OFF position with a unique lock', 'Caution notice fitted at the point of isolation', 'Approved voltage indicator (GS38) checked on a proving unit or known live source', 'Proved dead: line to neutral, line to earth, neutral to earth (and between all lines on three-phase)', 'Voltage indicator re-checked on the proving unit', 'Adjacent live parts screened or isolated']) },
+    { kind: 'fields', id: 'restore', title: 'Restoration', fields: [t('isoRestoredTime', 'Time re-energised', 4), yn('isoTested', 'Work complete, tested and safe to energise', 4, ['Yes', 'No']), a('isoNotes', 'Notes')] },
+    { kind: 'signatures', id: 'sign', title: 'Signatures', roles: [sign('engineer', 'Isolated and proved dead by', 'I confirm the circuit or equipment described was isolated, secured and proved dead by me as recorded.'), sign('restored', 'Re-energised by', 'I confirm that work is complete, all persons are clear and the supply has been restored.')] },
+  ],
+}
+
+const RISK: FormDef = {
+  id: 'risk',
+  title: 'Point-of-Work Risk Assessment',
+  short: 'Risk assessment',
+  prefix: 'RA',
+  standard: 'Management of Health and Safety at Work Regulations 1999',
+  category: 'Safety and site records',
+  description: 'Quick dynamic risk assessment before starting electrical work on site.',
+  sections: [
+    { kind: 'fields', id: 'job', title: 'Job', fields: [a('siteAddress', 'Site'), a('extent', 'Work to be carried out'), d('raDate', 'Date', 4), t('raBy', 'Assessed by', 8)] },
+    { kind: 'checklist', id: 'hazards', title: 'Hazards considered and controlled', outcomes: ['✓', '✗', 'N/A'], items: items('', ['Safe isolation possible and planned; no live working', 'Asbestos: survey or register checked before disturbing the fabric', 'Work at height: suitable access equipment, inspected', 'Hidden services: cables and pipes located before drilling or cutting', 'Dust, noise and manual handling controlled', 'Occupants, children, pets and the public kept clear of the work area', 'Lone working arrangements and emergency contact in place', 'First aid kit and fire extinguisher available', 'Tools and test equipment inspected, in calibration and suitable', 'Loft, floor void or confined space hazards assessed', 'Weather and outdoor conditions suitable']) },
+    { kind: 'fields', id: 'controls', title: 'Additional controls', fields: [a('raControls', 'Other hazards and the control measures in place'), sel('raResidual', 'Residual risk', ['Low — proceed', 'Medium — proceed with care', 'High — do not proceed'], 6)] },
+    { kind: 'signatures', id: 'sign', title: 'Sign-off', roles: [sign('engineer', 'Assessed by', 'I have assessed the risks of this work and the controls recorded are in place.')] },
+  ],
+}
+
+const HANDOVER: FormDef = {
+  id: 'handover',
+  title: 'Job Completion and Handover Record',
+  short: 'Job sheet',
+  prefix: 'JOB',
+  standard: 'Site record',
+  category: 'Safety and site records',
+  description: 'Work done, materials used, time on site and customer sign-off.',
+  sections: [
+    { kind: 'fields', id: 'client', title: 'Customer', fields: [t('clientName', 'Customer', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Site address')] },
+    { kind: 'fields', id: 'work', title: 'Work', fields: [d('jobDate', 'Date', 3), t('jobArrive', 'Arrived', 3), t('jobLeave', 'Left', 3), t('jobRef', 'Job reference', 3), a('extent', 'Work carried out'), a('jobFurther', 'Further work recommended')] },
+    { kind: 'table', id: 'materials', title: 'Materials', columns: [{ id: 'item', label: 'Item', w: 14 }, { id: 'qty', label: 'Qty', w: 3 }, { id: 'notes', label: 'Notes', w: 8 }], addLabel: 'Add item' },
+    { kind: 'checklist', id: 'handover', title: 'Handover', outcomes: ['✓', 'N/A'], items: items('', ['Work area left clean and tidy', 'Operation of new equipment demonstrated', 'Certificates and manufacturer’s instructions provided', 'Circuit chart at the consumer unit updated', 'Customer advised of any limitations or further work']) },
+    { kind: 'signatures', id: 'sign', title: 'Sign-off', roles: [sign('engineer', 'Engineer', 'Work completed as described.'), sign('customer', 'Customer', 'I confirm the work described has been completed to my satisfaction.')] },
+  ],
+}
+
+// ───────── Appliances ─────────
+
+const PAT: FormDef = {
+  id: 'pat',
+  title: 'In-Service Inspection and Testing of Electrical Equipment — Register',
+  short: 'PAT register',
+  prefix: 'PAT',
+  standard: 'IET Code of Practice for In-Service Inspection and Testing of Electrical Equipment',
+  category: 'Appliances',
+  description: 'Equipment register with visual inspection, earth continuity and insulation results. Pulls appliances from the asset register.',
+  sections: [
+    { kind: 'fields', id: 'client', title: 'Client and site', fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Site address'), d('visitDate', 'Date of testing', 4), t('instMft', 'Test instrument serial number', 4), d('nextVisit', 'Suggested re-test date', 4)] },
+    { kind: 'table', id: 'items', title: 'Equipment register', columns: [{ id: 'tag', label: 'ID', w: 4 }, { id: 'desc', label: 'Description', w: 9 }, { id: 'location', label: 'Location', w: 7 }, { id: 'cls', label: 'Class', w: 3, type: 'select', options: ['I', 'II', 'III'] }, { id: 'visual', label: 'Visual', w: 2, type: 'tick' }, { id: 'earth', label: 'Earth (Ω)', w: 3 }, { id: 'ir', label: 'IR (MΩ)', w: 3 }, { id: 'fuse', label: 'Fuse (A)', w: 3 }, { id: 'result', label: 'Result', w: 3, type: 'select', options: ['Pass', 'Fail'] }, { id: 'notes', label: 'Notes', w: 7 }], addLabel: 'Add item' },
+    { kind: 'fields', id: 'summary', title: 'Summary', fields: [t('patTested', 'Items tested', 3), t('patPassed', 'Passed', 3), t('patFailed', 'Failed', 3), a('defects', 'Failed items and action taken')] },
+    { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('engineer', 'Inspected and tested by', 'I certify that the equipment listed has been inspected and tested in accordance with the IET Code of Practice and the results are as recorded.')] },
+  ],
+}
+
+export const FORMS: FormDef[] = [EIC, EICR, MEIWC, FIRE_INSTALL, FIRE_COMMISSION, FIRE_SERVICE, FIRE_DOMESTIC, EL_COMPLETION, EL_PERIODIC, EV, PV, DANGER, ISOLATION, RISK, HANDOVER, PAT]
+export const FORM: Record<string, FormDef> = Object.fromEntries(FORMS.map((f) => [f.id, f]))
+export const FORM_CATEGORIES = [...new Set(FORMS.map((f) => f.category))]

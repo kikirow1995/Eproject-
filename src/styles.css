@@ -1606,6 +1606,7 @@ table.tbl {
   display: block;
 }
 .sig-preview {
+  position: relative;
   height: 64px;
   border: 1px solid var(--line-2);
   border-radius: 9px;
@@ -1666,4 +1667,90 @@ button.card {
   .plan2d .diagram-hud {
     left: 76px;
   }
+}
+
+/* Circuit editor */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.span2 {
+  grid-column: 1 / -1;
+}
+.work {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 11px 12px;
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.work .eq {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.work .eq sub,
+.work sub {
+  font-size: 0.7em;
+}
+.input.mini {
+  width: 62px;
+  height: 30px;
+  padding: 0 6px;
+  text-align: right;
+}
+.card.sel {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.tbl td .btn.ghost.sm {
+  font-weight: 600;
+}
+.logo-drop {
+  width: 120px;
+  height: 84px;
+  border-radius: 12px;
+  border: 1px dashed var(--line-2);
+  background: #fff;
+  color: #64748b;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+.logo-drop img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+/* Progress bar (certificate completeness) */
+.progress {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.progress > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+}
+.tbl.sched th {
+  white-space: nowrap;
+  font-size: 11px;
+}
+.tbl.sched td {
+  padding: 3px 3px;
 }

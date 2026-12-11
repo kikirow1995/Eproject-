@@ -568,7 +568,7 @@ const CODES: { id: ObsCode; label: string }[] = [
   { id: 'NOTE', label: 'Note (not coded)' },
 ]
 
-function ObsEditor({ id }: { id: ID }) {
+export function ObsEditor({ id }: { id: ID }) {
   const p = useProject()
   const o = p.observations.find((x) => x.id === id)
   if (!o) return null
