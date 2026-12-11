@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { detectFaces, levelWalls, polyArea, rectPoly, stairFraction, v } from '../geom/geom'
-import { addBuilding, addRoom, addStair, addWall, enclosureAt, newProject, removeWall } from './ops'
+import { detectFaces, insetPoly, levelWalls, polyArea, rectPoly, reverseStair, shapeTurns, stairAt, stairLayout, stairShape, v } from '../geom/geom'
+import { addBuilding, addRoom, addStair, addWall, enclosureAt, newProject, removeWall, rotateStair, upgradeStair } from './ops'
 import type { Stair, Vec2 } from './types'
 
 const seg = (x0: number, y0: number, x1: number, y1: number) => ({ a: v(x0, y0), b: v(x1, y1) })
@@ -117,28 +117,122 @@ describe('walls and spaces on a level', () => {
 })
 
 describe('stairs', () => {
-  const straight: Stair = { id: 's', name: 'Stairs', x: 0, y: 0, angle: 0, run: 3, width: 1, kind: 'straight' }
+  // bottom step at the origin, climbing towards +x; the right-hand side is +y on a plan with y down
+  const straight: Stair = { id: 's', name: 'Stairs', x: 0, y: 0, angle: 0, width: 1, going: 0.25, turns: [] }
+  const stepAt = (s: Stair, n: number, x: number, y: number) => stairAt(stairLayout(s, n), v(x, y))?.i
 
-  it('climbs evenly from the bottom step to the top', () => {
-    expect(stairFraction(straight, v(-1.5, 0))).toBeCloseTo(0)
-    expect(stairFraction(straight, v(0, 0.3))).toBeCloseTo(0.5)
-    expect(stairFraction(straight, v(1.5, 0))).toBeCloseTo(1)
-    expect(stairFraction(straight, v(0, 0.6))).toBeUndefined()
-    expect(stairFraction(straight, v(1.6, 0))).toBeUndefined()
+  it('has one tread fewer than rises, each one step higher than the last', () => {
+    const lay = stairLayout(straight, 13)
+    expect(lay.treads).toHaveLength(12)
+    expect(lay.treads.map((t) => t.i)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    expect(lay.head.x).toBeCloseTo(3)
+    expect(areas([lay.outline])).toEqual([3])
   })
 
-  it('follows the direction the flight was drawn in', () => {
+  it('knows which step is underfoot, and when a position is off the stairs', () => {
+    expect(stepAt(straight, 13, 0.1, 0)).toBe(1)
+    expect(stepAt(straight, 13, 1.6, 0.3)).toBe(7)
+    expect(stepAt(straight, 13, 2.9, -0.4)).toBe(12)
+    expect(stepAt(straight, 13, 1.6, 0.6)).toBeUndefined()
+    expect(stepAt(straight, 13, 3.1, 0)).toBeUndefined()
+    expect(stepAt(straight, 13, -0.1, 0)).toBeUndefined()
+  })
+
+  it('follows the direction it was drawn in', () => {
     const down: Stair = { ...straight, angle: Math.PI / 2 }
-    expect(stairFraction(down, v(0, -1.4))).toBeLessThan(0.1)
-    expect(stairFraction(down, v(0, 1.4))).toBeGreaterThan(0.9)
+    expect(stepAt(down, 13, 0, 0.1)).toBe(1)
+    expect(stepAt(down, 13, 0, 2.9)).toBe(12)
   })
 
-  it('goes up one side of a dog-leg, across the half landing and back down the other', () => {
-    const dog: Stair = { ...straight, kind: 'dogleg', run: 2.5, width: 2 }
-    expect(stairFraction(dog, v(-1.25, 0.5))).toBeCloseTo(0)
-    expect(stairFraction(dog, v(1.2, 0.5))).toBeCloseTo(0.5)
-    expect(stairFraction(dog, v(1.2, -0.5))).toBeCloseTo(0.5)
-    expect(stairFraction(dog, v(-1.25, -0.5))).toBeCloseTo(1)
+  it('makes one step, a landing to turn on, then carries straight on from the third step', () => {
+    const s: Stair = { ...straight, turns: [{ after: 1, dir: 'left', steps: 1 }] }
+    const lay = stairLayout(s, 13)
+    expect(lay.treads.map((t) => t.kind).slice(0, 4)).toEqual(['step', 'landing', 'step', 'step'])
+    expect(lay.runs).toEqual([1, 10])
+    expect(lay.treads).toHaveLength(12)
+    // step 1 ahead of the start, the landing beyond it, then off to the left (-y)
+    expect(stepAt(s, 13, 0.1, 0)).toBe(1)
+    expect(stepAt(s, 13, 0.75, 0)).toBe(2)
+    expect(stepAt(s, 13, 0.75, -0.6)).toBe(3)
+    expect(stepAt(s, 13, 0.75, -2.9)).toBe(12)
+    expect(lay.headDir.x).toBeCloseTo(0)
+    expect(lay.headDir.y).toBeCloseTo(-1)
+    // 1 step + landing + 10 steps
+    expect(areas([lay.outline])).toEqual([0.25 + 1 + 2.5])
+  })
+
+  it('turns the other way when told to', () => {
+    const s: Stair = { ...straight, turns: [{ after: 1, dir: 'right', steps: 1 }] }
+    expect(stepAt(s, 13, 0.75, 0.6)).toBe(3)
+    expect(stepAt(s, 13, 0.75, -0.6)).toBeUndefined()
+  })
+
+  it('fans winders round the inside corner, one step up each', () => {
+    const s: Stair = { ...straight, turns: [{ after: 2, dir: 'left', steps: 3 }] }
+    const lay = stairLayout(s, 13)
+    const winders = lay.treads.filter((t) => t.kind === 'winder')
+    expect(winders.map((t) => t.i)).toEqual([3, 4, 5])
+    // together they fill the square at the corner exactly
+    expect(winders.reduce((m, t) => m + Math.abs(polyArea(t.poly)), 0)).toBeCloseTo(1)
+    // every winder touches the inside corner
+    for (const t of winders) expect(t.poly.some((q) => Math.abs(q.x - 0.5) < 1e-9 && Math.abs(q.y + 0.5) < 1e-9)).toBe(true)
+    expect(lay.runs).toEqual([2, 7])
+  })
+
+  it('makes a half landing for a U-turn and comes back alongside', () => {
+    const s: Stair = { ...straight, turns: shapeTurns('u-left', 14) }
+    const lay = stairLayout(s, 14)
+    expect(stairShape(s)).toBe('u-left')
+    expect(lay.treads).toHaveLength(14) // 13 treads, the landing drawn as two squares
+    expect(lay.runs).toEqual([6, 0, 6])
+    const squares = lay.treads.filter((t) => t.kind === 'landing')
+    expect(squares.map((t) => t.i)).toEqual([7, 7])
+    expect(lay.headDir.x).toBeCloseTo(-1)
+    // the top is level with the bottom step, one width to the left
+    expect(lay.head.x).toBeCloseTo(0)
+    expect(lay.head.y).toBeCloseTo(-1)
+  })
+
+  it('drops a turn there are no steps left for rather than breaking', () => {
+    const s: Stair = { ...straight, turns: [{ after: 9, dir: 'left', steps: 1 }, { after: 5, dir: 'right', steps: 1 }] }
+    const lay = stairLayout(s, 8)
+    expect(lay.treads).toHaveLength(7)
+    expect(lay.turns).toHaveLength(0)
+    expect(lay.treads[lay.treads.length - 1].i).toBe(7)
+  })
+
+  it('can be climbed from the other end without moving', () => {
+    const s: Stair = { ...straight, turns: [{ after: 1, dir: 'left', steps: 1 }] }
+    const there = stairLayout(s, 13)
+    const back = stairLayout({ ...s, ...reverseStair(s, 13) }, 13)
+    expect(back.runs).toEqual([10, 1])
+    expect(back.turns[0].dir).toBe('right')
+    expect(back.head.x).toBeCloseTo(0)
+    expect(back.head.y).toBeCloseTo(0)
+    expect(areas([back.outline])).toEqual(areas([there.outline]))
+    // the same spot is now near the top instead of the bottom
+    expect(stairAt(back, v(0.1, 0))?.i).toBe(12)
+  })
+
+  it('rotates about its middle', () => {
+    const s: Stair = { ...straight }
+    const mid = (x: Stair) => {
+      const o = stairLayout(x, 13).outline
+      return v(o.reduce((m, q) => m + q.x, 0) / o.length, o.reduce((m, q) => m + q.y, 0) / o.length)
+    }
+    const before = mid(s)
+    rotateStair(s, 13)
+    expect(s.angle).toBeCloseTo(Math.PI / 2)
+    expect(mid(s).x).toBeCloseTo(before.x, 1)
+    expect(mid(s).y).toBeCloseTo(before.y, 1)
+  })
+
+  it('shrinks an outline evenly for the opening in the floor above', () => {
+    const lay = stairLayout({ ...straight, turns: [{ after: 1, dir: 'left', steps: 1 }] }, 13)
+    const inner = insetPoly(lay.outline, 0.02)
+    expect(inner).toHaveLength(lay.outline.length)
+    expect(Math.abs(polyArea(inner))).toBeLessThan(Math.abs(polyArea(lay.outline)))
+    expect(Math.abs(polyArea(inner))).toBeGreaterThan(Math.abs(polyArea(lay.outline)) - 0.25)
   })
 
   it('is added to a level with sensible defaults', () => {
@@ -146,7 +240,29 @@ describe('stairs', () => {
     const b = p.buildings[0] ?? addBuilding(p)
     const st = addStair(p, b.id, b.levels[0].id, { x: 2, y: 2 })!
     expect(b.levels[0].stairs).toHaveLength(1)
-    expect(st.run).toBeGreaterThan(2)
-    expect(st.kind).toBe('straight')
+    expect(st.turns).toEqual([])
+    expect(st.going).toBeGreaterThan(0.15)
+  })
+
+  it('brings stairs saved by the earlier version up to date in the same place', () => {
+    // a 3 m straight flight centred on the origin, and a dog-leg 2.5 m long and 2 m wide
+    const s = upgradeStair({ id: 'a', name: 'Old', x: 0, y: 0, angle: 0, run: 3, width: 1, kind: 'straight' }, 2.7)
+    const n = 14
+    expect(s.x).toBeCloseTo(-1.5)
+    expect(s.turns).toEqual([])
+    const lay = stairLayout(s, n)
+    expect(lay.head.x).toBeCloseTo(1.5)
+    const dog = upgradeStair({ id: 'b', name: 'Old', x: 0, y: 0, angle: 0, run: 2.5, width: 2, kind: 'dogleg' }, 2.7)
+    const dl = stairLayout(dog, n)
+    expect(stairShape(dog)).toBe('u-left')
+    const xs = dl.outline.map((q) => q.x)
+    const ys = dl.outline.map((q) => q.y)
+    expect(Math.min(...xs)).toBeCloseTo(-1.25)
+    expect(Math.max(...xs)).toBeCloseTo(1.25, 1)
+    expect(Math.min(...ys)).toBeCloseTo(-1)
+    expect(Math.max(...ys)).toBeCloseTo(1)
+    // up the right-hand side first
+    expect(stairAt(dl, v(-1.2, 0.5))?.i).toBe(1)
+    expect(stairAt(dl, v(-1.2, -0.5))?.i).toBe(n - 1)
   })
 })

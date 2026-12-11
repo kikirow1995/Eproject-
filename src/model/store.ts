@@ -2,7 +2,8 @@ import { produce } from 'immer'
 import { create } from 'zustand'
 import { onStorageProblem, storage } from '../platform/storage'
 import { buildDemo } from './demo'
-import { addBuilding, addLevel, newProject, nowIso, uid } from './ops'
+import { stairLayout, stairCount, stairRise } from '../geom/geom'
+import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
 import type { ID, Project, ProjectMeta, Selection, Settings, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'more'
@@ -60,6 +61,8 @@ export interface UI {
   roomType: string
   /** Thickness for newly drawn walls, metres; 0 lets the app decide. */
   wallThickness: number
+  /** Shape the stairs tool puts down. */
+  stairShape?: 'straight' | 'l-left' | 'l-right' | 'u-left' | 'u-right'
   /** Room whose naming sheet is open. */
   labelRoom?: ID
 }
@@ -166,6 +169,8 @@ export function migrate(p: Project): Project {
       for (const l of b.levels) {
         l.walls ??= []
         l.stairs ??= []
+        // stairs from before they could turn
+        l.stairs = l.stairs.map((st) => (Array.isArray(st.turns) ? st : upgradeStair(st as unknown as Record<string, unknown>, stairRise(b, l))))
       }
     for (const c of d.circuits) {
       c.test ??= {}
@@ -411,7 +416,8 @@ export const useStore = create<State>((set, get) => ({
           if (st) {
             buildingId = b.id
             levelId = l.id
-            pos = { x: st.x, y: st.y }
+            const bb = stairLayout(st, stairCount(st, stairRise(b, l))).outline
+            pos = { x: bb.reduce((m, q) => m + q.x, 0) / bb.length, y: bb.reduce((m, q) => m + q.y, 0) / bb.length }
           }
         }
     } else if (target.t === 'cable') {

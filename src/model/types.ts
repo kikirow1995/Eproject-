@@ -65,20 +65,36 @@ export interface Wall {
   thickness?: number
 }
 
-/** A flight of stairs from this level up to the next one. */
+/** A change of direction part-way up a staircase. */
+export interface StairTurn {
+  /** Ordinary steps climbed before this turn — from the bottom, or from the turn before. */
+  after: number
+  dir: 'left' | 'right'
+  /**
+   * Steps taken going round the corner: 1 is a flat quarter landing, 2 or 3
+   * are winders (wedge-shaped steps). 0 carries on level from the turn before,
+   * which is how the second half of a half landing is made.
+   */
+  steps: 0 | 1 | 2 | 3
+}
+
+/** A staircase from this level up to the next one: straight runs of steps with turns between them. */
 export interface Stair {
   id: ID
   name: string
-  /** Centre of the footprint in building-local plan coordinates. */
+  /** Middle of the front edge of the bottom step, in building-local plan coordinates. */
   x: number
   y: number
-  /** Direction of travel going up, radians. */
+  /** Direction of travel on the bottom steps, radians. */
   angle: number
-  /** Length along the direction of travel, and overall width, metres. */
-  run: number
+  /** Width of the stair, metres. */
   width: number
-  /** 'dogleg' is two flights side by side with a half landing at the far end. */
-  kind: 'straight' | 'dogleg'
+  /** Depth of each ordinary step (the going), metres. */
+  going: number
+  /** Turns in the order they are met going up. None is a straight flight. */
+  turns: StairTurn[]
+  /** Number of rises from floor to floor. Undefined: worked out from the storey height. */
+  steps?: number
   notes?: string
 }
 

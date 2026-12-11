@@ -1899,3 +1899,93 @@ claude-share {
   --claude-radius: 10px;
   --claude-font-family: inherit;
 }
+
+/* ── Staircase editor ── */
+.stair-shapes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+}
+.stair-shapes.compact {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.stair-shape {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  min-height: 44px;
+}
+.stair-shapes.compact .stair-shape {
+  padding: 4px 7px;
+  min-height: 36px;
+  justify-content: center;
+}
+.stair-shape:hover {
+  color: var(--text);
+}
+.stair-shape.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.turn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+}
+.turn-card .seg {
+  display: flex;
+}
+.turn-card .seg button {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 0 6px;
+  height: 34px;
+}
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stepper-label {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+}
+.stepper .icon-btn {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.stepper-value {
+  min-width: 30px;
+  text-align: center;
+  font-weight: 750;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.stair-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text);
+}

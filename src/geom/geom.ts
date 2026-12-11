@@ -1,4 +1,4 @@
-import type { Building, Level, Opening, Room, Stair, Vec2, Vec3 } from '../model/types'
+import type { Building, Level, Opening, Room, Stair, StairTurn, Vec2, Vec3 } from '../model/types'
 
 export const v = (x: number, y: number): Vec2 => ({ x, y })
 export const add = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x + b.x, y: a.y + b.y })
@@ -256,17 +256,17 @@ export function fromSite(b: Building, p: Vec2): Vec2 {
 }
 
 /** Every outline point of a level: room corners, wall ends and stair corners. */
-export function levelPoints(l: Level | undefined): Vec2[] {
+export function levelPoints(l: Level | undefined, b?: Building): Vec2[] {
   if (!l) return []
   const pts: Vec2[] = []
   for (const r of l.rooms) pts.push(...r.poly)
   for (const w of l.walls ?? []) pts.push(w.a, w.b)
-  for (const st of l.stairs ?? []) pts.push(...stairPoly(st))
+  for (const st of l.stairs ?? []) pts.push(...stairLayout(st, stairCount(st, b ? stairRise(b, l) : l.height + 0.3)).outline)
   return pts
 }
 
 export function buildingBounds(b: Building): { minX: number; minY: number; maxX: number; maxY: number } {
-  return bbox(b.levels.flatMap((l) => levelPoints(l)))
+  return bbox(b.levels.flatMap((l) => levelPoints(l, b)))
 }
 
 export function buildingFootprint(b: Building): Vec2[][] {
@@ -315,39 +315,204 @@ export function fmtM(n: number, dp = 2): string {
 
 // ───────────────────────── Stairs ─────────────────────────
 
-/** Footprint corners: foot-left, foot-right, head-right, head-left (facing up the stairs). */
-export function stairPoly(s: Stair): Vec2[] {
-  const d = v(Math.cos(s.angle), Math.sin(s.angle))
-  const n = v(-d.y, d.x)
-  const c = v(s.x, s.y)
-  const hu = mul(d, s.run / 2)
-  const hw = mul(n, s.width / 2)
-  return [sub(sub(c, hu), hw), add(sub(c, hu), hw), add(add(c, hu), hw), sub(add(c, hu), hw)]
+export interface StairTread {
+  /** Outline on plan, building-local. */
+  poly: Vec2[]
+  /** Which step this is, counting from 1 at the bottom: its top is `i` rises above the floor. */
+  i: number
+  kind: 'step' | 'landing' | 'winder'
 }
 
-/** Position within the footprint: u metres from the foot along the travel direction, w across (positive to the right). */
-export function stairLocal(s: Stair, p: Vec2): { u: number; w: number } {
-  const d = v(Math.cos(s.angle), Math.sin(s.angle))
-  const n = v(-d.y, d.x)
-  const r = sub(p, v(s.x, s.y))
-  return { u: dot(r, d) + s.run / 2, w: dot(r, n) }
+export interface StairLayout {
+  /** Rises from floor to floor. The top one lands on the floor above, so there are n - 1 treads. */
+  n: number
+  treads: StairTread[]
+  /** The whole footprint as one outline. */
+  outline: Vec2[]
+  /** Line of travel from the bottom step to the top. */
+  path: Vec2[]
+  /** Ordinary steps in each straight run, bottom to top; one more entry than there are turns made. */
+  runs: number[]
+  /** The turns that fitted, with the steps each really takes. */
+  turns: StairTurn[]
+  /** Where the stair arrives, and the direction of travel there. */
+  head: Vec2
+  headDir: Vec2
 }
 
-/** Depth of the half landing of a dog-leg stair. */
-export const stairLanding = (s: Stair) => Math.min(s.width / 2, s.run * 0.4)
+const layouts = new WeakMap<Stair, Map<number, StairLayout>>()
 
 /**
- * How far up the stair a plan position is, as a fraction of the storey rise
- * (0 at the foot, 1 at the top). Undefined when the position is off the stair.
+ * Work a staircase out step by step: straight runs of ordinary steps, with a
+ * square at each turn that is either one flat landing or two or three winders
+ * fanning round the inside corner.
  */
-export function stairFraction(s: Stair, p: Vec2, margin = 0): number | undefined {
-  const { u, w } = stairLocal(s, p)
-  if (u < -margin || u > s.run + margin || Math.abs(w) > s.width / 2 + margin) return undefined
-  const cu = Math.max(0, Math.min(s.run, u))
-  if (s.kind !== 'dogleg') return cu / s.run
-  const flight = s.run - stairLanding(s)
-  if (cu >= flight) return 0.5
-  return w >= 0 ? (0.5 * cu) / flight : 0.5 + 0.5 * (1 - cu / flight)
+export function stairLayout(s: Stair, n: number): StairLayout {
+  const frozen = Object.isFrozen(s)
+  const hit = frozen ? layouts.get(s)?.get(n) : undefined
+  if (hit) return hit
+  const out = buildStair(s, n)
+  if (frozen) {
+    const m = layouts.get(s) ?? new Map<number, StairLayout>()
+    m.set(n, out)
+    layouts.set(s, m)
+  }
+  return out
+}
+
+function buildStair(s: Stair, n: number): StairLayout {
+  const w = Math.max(0.3, s.width)
+  const hw = w / 2
+  const g = Math.max(0.1, s.going)
+  let c = v(s.x, s.y)
+  let d = v(Math.cos(s.angle), Math.sin(s.angle))
+  let r = v(-d.y, d.x)
+  let i = 0
+  let left = Math.max(1, Math.round(n) - 1)
+  const L: Vec2[] = [sub(c, mul(r, hw))]
+  const R: Vec2[] = [add(c, mul(r, hw))]
+  const path: Vec2[] = [c]
+  const treads: StairTread[] = []
+  const runs: number[] = []
+  const turns: StairTurn[] = []
+
+  const straight = (k: number) => {
+    for (let j = 0; j < k; j++) {
+      const a = add(c, mul(d, g * j))
+      const b = add(c, mul(d, g * (j + 1)))
+      treads.push({ poly: [sub(a, mul(r, hw)), add(a, mul(r, hw)), add(b, mul(r, hw)), sub(b, mul(r, hw))], i: ++i, kind: 'step' })
+    }
+    if (k > 0) {
+      c = add(c, mul(d, g * k))
+      L.push(sub(c, mul(r, hw)))
+      R.push(add(c, mul(r, hw)))
+    }
+    runs.push(k)
+    left -= k
+  }
+
+  for (const t of s.turns ?? []) {
+    if (left <= 0 || turns.length >= 3) break
+    const k = Math.min(Math.max(0, Math.round(t.after)), left)
+    // a turn that takes steps needs at least one left to take
+    if (t.steps > 0 && left - k <= 0) break
+    straight(k)
+    const ts = Math.min(t.steps, left) as StairTurn['steps']
+    const A = sub(c, mul(r, hw))
+    const B = add(c, mul(r, hw))
+    const C = add(B, mul(d, w))
+    const D = add(A, mul(d, w))
+    const isLeft = t.dir === 'left'
+    // the inside corner the turn swings round, then the three outer corners in the order they are passed
+    const [pivot, near, far, exit] = isLeft ? [A, B, C, D] : [B, A, D, C]
+    if (ts <= 1) {
+      if (ts === 1) i++
+      treads.push({ poly: [A, B, C, D], i, kind: 'landing' })
+    } else {
+      const at = (deg: number): Vec2 => (deg <= 45 ? lerp(near, far, Math.tan((deg * Math.PI) / 180)) : lerp(exit, far, Math.tan(((90 - deg) * Math.PI) / 180)))
+      for (let j = 0; j < ts; j++) {
+        const a0 = (j * 90) / ts
+        const a1 = ((j + 1) * 90) / ts
+        const poly = [pivot, at(a0)]
+        if (a0 < 45 - 1e-6 && a1 > 45 + 1e-6) poly.push(far)
+        poly.push(at(a1))
+        treads.push({ poly, i: ++i, kind: 'winder' })
+      }
+    }
+    left -= ts
+    turns.push({ after: k, dir: t.dir, steps: ts })
+    path.push(add(c, mul(d, hw)))
+    if (isLeft) {
+      R.push(C, D)
+      c = add(A, mul(d, hw))
+      d = mul(r, -1)
+    } else {
+      L.push(D, C)
+      c = add(B, mul(d, hw))
+      d = r
+    }
+    r = v(-d.y, d.x)
+    path.push(c)
+  }
+  straight(Math.max(0, left))
+  if (dist(path[path.length - 1], c) > 1e-6) path.push(c)
+
+  const outline: Vec2[] = []
+  for (const q of [...L, ...R.reverse()]) {
+    const last = outline[outline.length - 1]
+    if (!last || dist(last, q) > 1e-6) outline.push(q)
+  }
+  if (outline.length > 1 && dist(outline[0], outline[outline.length - 1]) < 1e-6) outline.pop()
+  return { n, treads, outline, path, runs, turns, head: c, headDir: d }
+}
+
+/** The step, landing or winder under a plan position, if the position is on the staircase. */
+export function stairAt(lay: StairLayout, p: Vec2): StairTread | undefined {
+  // the highest wins where two overlap, e.g. a flight that passes back over its own start
+  let best: StairTread | undefined
+  for (const t of lay.treads) if ((!best || t.i > best.i) && pointInPoly(p, t.poly)) best = t
+  return best
+}
+
+/** Move every edge of an outline inwards by `d` (outwards when negative). Corners stay sharp. */
+export function insetPoly(poly: Vec2[], d: number): Vec2[] {
+  const make = (sgn: number) =>
+    poly.map((p1, k) => {
+      const p0 = poly[(k + poly.length - 1) % poly.length]
+      const p2 = poly[(k + 1) % poly.length]
+      const e1 = norm(sub(p1, p0))
+      const e2 = norm(sub(p2, p1))
+      const n1 = v(-e1.y * sgn, e1.x * sgn)
+      const n2 = v(-e2.y * sgn, e2.x * sgn)
+      const den = 1 + dot(n1, n2)
+      return den < 1e-6 ? add(p1, mul(n1, d)) : add(p1, mul(add(n1, n2), d / den))
+    })
+  const a = make(1)
+  const b = make(-1)
+  const smaller = Math.abs(polyArea(a)) < Math.abs(polyArea(b))
+  return (d >= 0) === smaller ? a : b
+}
+
+/** Number of rises for a climb, at a comfortable 190 mm or so each. */
+export const stairSteps = (rise: number) => Math.max(2, Math.round(rise / 0.19))
+/** Rises on this staircase: what was set for it, or else worked out from the height it climbs. */
+export const stairCount = (s: Stair, rise: number) => Math.max(2, Math.min(40, Math.round(s.steps ?? stairSteps(rise))))
+
+/** Whether the shape is one of the everyday ones. */
+export type StairShape = 'straight' | 'l-left' | 'l-right' | 'u-left' | 'u-right' | 'custom'
+export function stairShape(s: Stair): StairShape {
+  const t = s.turns ?? []
+  if (t.length === 0) return 'straight'
+  if (t.length === 1) return t[0].dir === 'left' ? 'l-left' : 'l-right'
+  if (t.length === 2 && t[0].dir === t[1].dir && t[1].after === 0) return t[0].dir === 'left' ? 'u-left' : 'u-right'
+  return 'custom'
+}
+/** Turns for an everyday shape on a stair of `n` rises. */
+export function shapeTurns(shape: Exclude<StairShape, 'custom'>, n: number): StairTurn[] {
+  const treads = Math.max(1, n - 1)
+  const dir = shape.endsWith('left') ? 'left' : 'right'
+  if (shape === 'straight') return []
+  if (shape.startsWith('l')) return [{ after: Math.min(3, Math.max(0, treads - 2)), dir, steps: 1 }]
+  // half turn: up half way, a half landing, and back alongside
+  return [
+    { after: Math.max(1, Math.ceil((treads - 1) / 2)), dir, steps: 1 },
+    { after: 0, dir, steps: 0 },
+  ]
+}
+
+/** The same staircase climbed from its other end: what was the top becomes the bottom. */
+export function reverseStair(s: Stair, n: number): Pick<Stair, 'x' | 'y' | 'angle' | 'turns'> {
+  const lay = stairLayout(s, n)
+  const runs = [...lay.runs].reverse()
+  const made = [...lay.turns].reverse()
+  // a flat second half of a landing has to follow the half that takes the step
+  const turns: StairTurn[] = made.map((t, k) => ({ after: runs[k] ?? 0, dir: t.dir === 'left' ? 'right' : 'left', steps: t.steps }))
+  for (let k = 0; k + 1 < turns.length; k++)
+    if (turns[k].steps === 0 && turns[k + 1].after === 0 && turns[k + 1].steps === 1) {
+      turns[k].steps = 1
+      turns[k + 1].steps = 0
+    }
+  return { x: lay.head.x, y: lay.head.y, angle: Math.atan2(-lay.headDir.y, -lay.headDir.x), turns }
 }
 
 /** The level a stair on `level` climbs to, if the building has one. */
@@ -359,8 +524,6 @@ export function stairRise(b: Building, level: Level): number {
   const up = levelAbove(b, level)
   return up ? up.elevation - level.elevation : level.height + 0.3
 }
-/** Number of risers for a climb, at a comfortable 190 mm or so each. */
-export const stairSteps = (rise: number) => Math.max(2, Math.round(rise / 0.19))
 
 /** Lift-button names for a building's levels: G for the one at ground, 1, 2… above it and B1, B2… below. */
 export function levelTags(b: Building): Map<string, string> {

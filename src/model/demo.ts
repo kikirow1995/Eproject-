@@ -70,7 +70,7 @@ export function buildDemo(): Project {
   const win = (lvl: ID, x: number, y: number, angle: number, width = 1.2) =>
     addOpening(p, house.id, lvl, { kind: 'window', x, y, angle, width, height: 1.2, sill: 0.9 })
   // a straight flight up the side of the hall, facing the front door
-  addStair(p, house.id, g.id, { x: 4.975, y: 2.3, angle: Math.PI / 2, run: 2.6, width: 0.85 })
+  addStair(p, house.id, g.id, { x: 4.975, y: 1.0, angle: Math.PI / 2, going: 0.2, width: 0.85 })
 
   door(g.id, 5.4, 0, 0, 0.9)
   door(g.id, 4.5, 0.5, N)

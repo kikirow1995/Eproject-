@@ -18,8 +18,9 @@ import {
   rectPoly,
   round,
   snapV,
-  stairLanding,
-  stairPoly,
+  shapeTurns,
+  stairCount,
+  stairLayout,
   stairRise,
   stairSteps,
   sub,
@@ -46,6 +47,7 @@ import {
   moveHosted,
   moveJoint,
   sameNode,
+  seatStair,
   syncSpaces,
   uid,
   uniqueRoomName,
@@ -130,7 +132,7 @@ export function PlanView() {
     const use = siteMode ? p.buildings : [building]
     for (const b of use) {
       const lv = b.id === building.id ? level : b.levels[0]
-      for (const q of levelPoints(lv)) pts.push(toSite(b, q))
+      for (const q of levelPoints(lv, b)) pts.push(toSite(b, q))
     }
     if (pts.length === 0) {
       setView({ cx: building.origin.x + 5, cy: building.origin.y + 4, k: Math.min(size.w, size.h) / 12 })
@@ -180,7 +182,7 @@ export function PlanView() {
           corners.push(w.a, w.b)
           segs.push({ a: w.a, b: w.b })
         }
-        for (const st of l.stairs ?? []) corners.push(...stairPoly(st))
+        for (const st of l.stairs ?? []) corners.push(...stairLayout(st, stairCount(st, stairRise(building, l))).outline)
       }
       let best: { p: Vec2; d: number } | null = null
       for (const q of corners) {
@@ -262,34 +264,30 @@ export function PlanView() {
     if (after > before) toast('Closed in — tap Label to name the new space')
   }
 
+  /** The staircase the stairs tool would put down: bottom step at `a`, climbing towards `b` (or up the screen). */
+  const stairAtDrag = (a: Vec2, b?: Vec2): Omit<Stair, 'id' | 'name'> => {
+    const n = stairSteps(stairRise(building, level))
+    const shape = ui.stairShape ?? 'straight'
+    let going = 0.22
+    // a straight flight takes its length from the drag; a turning one only its direction
+    if (b && shape === 'straight') going = Math.max(0.15, Math.min(0.4, round(dist(a, b) / Math.max(1, n - 1), 0.005)))
+    return { x: round(a.x, 0.01), y: round(a.y, 0.01), angle: b ? Math.atan2(b.y - a.y, b.x - a.x) : -Math.PI / 2, width: 0.9, going, turns: shapeTurns(shape, n) }
+  }
+
   const placeStair = (a: Vec2, b?: Vec2) => {
-    let x = a.x
-    let y = a.y
-    let angle = -Math.PI / 2
-    let run = 2.6
-    const width = 0.9
-    if (b) {
-      run = round(dist(a, b), 0.05)
-      angle = Math.atan2(b.y - a.y, b.x - a.x)
-      x = (a.x + b.x) / 2
-      y = (a.y + b.y) / 2
-      // dragged along a wall: sit the flight against it instead of astride it
-      const nw = nearestWall(walls, v(x, y), width / 2 + 0.1)
-      if (nw && Math.abs(nw.dir.x * Math.sin(angle) - nw.dir.y * Math.cos(angle)) < 0.12) {
-        const off = width / 2 + nw.wall.thickness / 2
-        x = nw.pt.x + nw.normal.x * off
-        y = nw.pt.y + nw.normal.y * off
-      }
-    }
     const above = building.levels.some((l) => l.elevation > level.elevation + 0.01)
     mutate((d) => {
-      const id = addStair(d, building.id, level.id, { x: round(x, 0.01), y: round(y, 0.01), angle, run, width })?.id
-      if (id)
-        setTimeout(() => {
-          select({ t: 'stair', id })
-          setUi({ tool: 'select' })
-          if (!above) toast('Stairs placed — add a level above for them to lead to')
-        })
+      const st = addStair(d, building.id, level.id, stairAtDrag(a, b))
+      const lv = lvOf(d)
+      if (!st) return
+      // put down beside a wall: sit against it instead of astride it
+      if (lv) seatStair(lv, st, stairCount(st, stairRise(building, level)))
+      const id = st.id
+      setTimeout(() => {
+        select({ t: 'stair', id })
+        setUi({ tool: 'select' })
+        toast(above ? 'Stairs placed — set the steps and turns in the panel' : 'Stairs placed — add a level above for them to lead to')
+      })
     })
   }
 
@@ -821,7 +819,7 @@ export function PlanView() {
       setDraft(null)
       if (!g.moved) return placeStair(snapV(toLocal(x, y), 0.05))
       const b = snap(toLocal(x, y), { anchors: [g.a] })
-      if (dist(g.a, b) < 1) return toast('Drag a little further — a flight needs at least a metre.')
+      if (dist(g.a, b) < 0.4) return placeStair(g.a)
       placeStair(g.a, b)
       return
     }
@@ -957,61 +955,66 @@ export function PlanView() {
     </g>
   )
 
-  /** Plan symbol for a flight: treads, a line of travel with its arrow, and UP or DN. */
+  /** Plan symbol for a staircase: every step, landing and winder, a line of travel with its arrow, and UP or DN. */
   const drawStair = (st: Stair, lv: Level, down = false) => {
     const isSel = !down && sel?.t === 'stair' && sel.id === st.id
     const tgt = !down && ui.target?.t === 'stair' && ui.target.id === st.id
-    const hr = st.run / 2
-    const hw = st.width / 2
-    const n = stairSteps(stairRise(building, lv))
-    const dog = st.kind === 'dogleg'
-    const flight = dog ? st.run - stairLanding(st) : st.run
-    const treads = dog ? Math.max(2, Math.ceil(n / 2)) : n
+    const lay = stairLayout(st, stairCount(st, stairRise(building, lv)))
     const line = isSel || tgt ? 'var(--accent)' : 'var(--muted)'
-    const path: Vec2[] = dog
-      ? [v(-hr + 0.12, hw / 2), v(-hr + flight + (st.run - flight) / 2, hw / 2), v(-hr + flight + (st.run - flight) / 2, -hw / 2), v(-hr + 0.12, -hw / 2)]
-      : [v(-hr + 0.12, 0), v(hr - 0.12, 0)]
+    const pts = (poly: Vec2[]) => poly.map((q) => `${q.x},${q.y}`).join(' ')
+    // start the line of travel a little way onto the bottom step
+    const path = [...lay.path]
+    if (path.length > 1) path[0] = add(path[0], mul(norm(sub(path[1], path[0])), Math.min(0.12, dist(path[0], path[1]) / 3)))
     if (down) path.reverse()
     const tip = path[path.length - 1]
-    const from = path[path.length - 2]
+    const from = path[path.length - 2] ?? tip
     const ad = norm(sub(tip, from))
     const an = v(-ad.y, ad.x)
     const ah = Math.min(0.2, st.width * 0.28)
     const head = [tip, add(sub(tip, mul(ad, ah)), mul(an, ah * 0.5)), sub(sub(tip, mul(ad, ah)), mul(an, ah * 0.5))]
-    const d = v(Math.cos(st.angle), Math.sin(st.angle))
     const start = path[0]
-    const tag = v(st.x + d.x * start.x - d.y * start.y, st.y + d.y * start.x + d.x * start.y)
     return (
       <g key={(down ? 'dn' : 'up') + st.id} opacity={down ? 0.75 : 1}>
-        <g transform={`translate(${st.x} ${st.y}) rotate(${deg(st.angle)})`} data-hit={down ? undefined : `stair:${st.id}`} style={{ cursor: down ? undefined : 'pointer' }}>
-          <rect
-            x={-hr}
-            y={-hw}
-            width={st.run}
-            height={st.width}
-            fill="var(--plan-bg)"
-            fillOpacity={down ? 0.5 : 0.92}
+        <g data-hit={down ? undefined : `stair:${st.id}`} style={{ cursor: down ? undefined : 'pointer' }}>
+          <polygon points={pts(lay.outline)} fill="var(--plan-bg)" fillOpacity={down ? 0.5 : 0.92} stroke="none" />
+          {lay.treads.map((t, i) => (
+            <polygon
+              key={i}
+              points={pts(t.poly)}
+              fill={t.kind === 'landing' && !down ? 'var(--accent-soft)' : 'none'}
+              fillOpacity={0.5}
+              stroke="var(--faint)"
+              strokeWidth={1}
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+          <polygon
+            points={pts(lay.outline)}
+            fill="none"
             stroke={line}
             strokeWidth={isSel || tgt ? 2.5 : 1.4}
             strokeDasharray={down ? '5 4' : undefined}
+            strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
           />
-          {Array.from({ length: treads - 1 }, (_, i) => {
-            const x = -hr + ((i + 1) * flight) / treads
-            return <line key={i} x1={x} y1={-hw} x2={x} y2={hw} stroke="var(--faint)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-          })}
-          {dog && (
-            <>
-              <line x1={-hr + flight} y1={-hw} x2={-hr + flight} y2={hw} stroke={line} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
-              <line x1={-hr} y1={0} x2={-hr + flight} y2={0} stroke={line} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
-            </>
-          )}
-          <polyline points={path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke={line} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
-          <polygon points={head.map((q) => `${q.x},${q.y}`).join(' ')} fill={line} />
+          <polyline points={pts(path)} fill="none" stroke={line} strokeWidth={1.4} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+          <polygon points={pts(head)} fill={line} />
           <circle cx={start.x} cy={start.y} r={Math.min(0.05, st.width * 0.08)} fill={line} />
         </g>
+        {/* step numbers while it is being edited, so "one step, then the turn" can be checked at a glance */}
+        {isSel &&
+          st.going * k > 9 &&
+          lay.treads.map((t, i) => {
+            const c = centroid(t.poly)
+            return (
+              <text key={i} x={c.x} y={c.y} textAnchor="middle" dominantBaseline="central" fontSize={px(9)} className="plan-dim" pointerEvents="none" style={{ fill: 'var(--muted)' }}>
+                {t.kind === 'landing' && t.i === lay.treads[i - 1]?.i ? '' : t.i}
+              </text>
+            )
+          })}
         {k > 22 && (
-          <text x={tag.x} y={tag.y} dy={-px(5)} textAnchor="middle" fontSize={px(9.5)} className="plan-dim" pointerEvents="none">
+          <text x={start.x} y={start.y} dy={-px(6)} textAnchor="middle" fontSize={px(9.5)} className="plan-dim" pointerEvents="none">
             {down ? 'DN' : 'UP'}
           </text>
         )}
@@ -1063,7 +1066,7 @@ export function PlanView() {
                 {drawRooms(b.levels[0], false)}
                 <g opacity={0.45}>{drawWalls(levelWalls(b.levels[0]), { ...b.levels[0], openings: [] })}</g>
                 {(() => {
-                  const pts = levelPoints(b.levels[0])
+                  const pts = levelPoints(b.levels[0], b)
                   if (!pts.length) return null
                   const bb = bbox(pts)
                   return (
@@ -1103,7 +1106,7 @@ export function PlanView() {
                 )
               })}
             {siteMode && sel?.t === 'building' && sel.id === building.id && (() => {
-              const pts = levelPoints(level)
+              const pts = levelPoints(level, building)
               if (!pts.length) return null
               const bb = bbox(pts)
               return <rect x={bb.minX - 0.4} y={bb.minY - 0.4} width={bb.maxX - bb.minX + 0.8} height={bb.maxY - bb.minY + 0.8} fill="none" stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" rx={0.2} />
@@ -1302,11 +1305,16 @@ export function PlanView() {
             )}
             {draft?.t === 'stairs' && dist(draft.a, draft.b) > 0.05 && (
               <g pointerEvents="none">
-                <g transform={`translate(${(draft.a.x + draft.b.x) / 2} ${(draft.a.y + draft.b.y) / 2}) rotate(${deg(Math.atan2(draft.b.y - draft.a.y, draft.b.x - draft.a.x))})`}>
-                  <rect x={-dist(draft.a, draft.b) / 2} y={-0.45} width={dist(draft.a, draft.b)} height={0.9} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                </g>
+                {(() => {
+                  const ghost = stairLayout({ id: '', name: '', ...stairAtDrag(draft.a, dist(draft.a, draft.b) < 0.4 ? undefined : draft.b) }, stairSteps(stairRise(building, level)))
+                  return (
+                    <>
+                      <polygon points={ghost.outline.map((q) => `${q.x},${q.y}`).join(' ')} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                      <polyline points={ghost.path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+                    </>
+                  )
+                })()}
                 <circle cx={draft.a.x} cy={draft.a.y} r={px(4.5)} fill="var(--accent)" />
-                {lenTag(draft.a, draft.b)}
               </g>
             )}
             {ui.tool === 'wall' && (

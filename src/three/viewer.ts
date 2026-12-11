@@ -19,11 +19,12 @@ import {
   openingsOnWall,
   pointInPoly,
   roomForItem,
-  stairFraction,
-  stairLanding,
-  stairPoly,
+  sub,
+  insetPoly,
+  stairAt,
+  stairCount,
+  stairLayout,
   stairRise,
-  stairSteps,
   toSite,
   v,
 } from '../geom/geom'
@@ -67,6 +68,41 @@ const UP = new THREE.Vector3(0, 1, 0)
 const STEP = 0.55
 
 type Standing = { y: number; levelId: ID }
+
+/** A solid block with a plan outline (building-local x, y) standing from height y0 up to y1. */
+function prism(poly: Vec2[], y0: number, y1: number): THREE.BufferGeometry | null {
+  if (poly.length < 3 || y1 - y0 < 0.005) return null
+  const pos: number[] = []
+  const nor: number[] = []
+  const P = (q: Vec2, y: number) => new THREE.Vector3(q.x, y, q.y)
+  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, out: THREE.Vector3) => {
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a))
+    if (n.lengthSq() < 1e-12) return
+    // wind every face so that it is seen from outside
+    const [p, q, r] = n.dot(out) >= 0 ? [a, b, c] : [a, c, b]
+    n.copy(out).normalize()
+    pos.push(p.x, p.y, p.z, q.x, q.y, q.z, r.x, r.y, r.z)
+    for (let k = 0; k < 3; k++) nor.push(n.x, n.y, n.z)
+  }
+  const mid = centroid(poly)
+  for (let k = 1; k + 1 < poly.length; k++) {
+    tri(P(poly[0], y1), P(poly[k], y1), P(poly[k + 1], y1), new THREE.Vector3(0, 1, 0))
+    tri(P(poly[0], y0), P(poly[k], y0), P(poly[k + 1], y0), new THREE.Vector3(0, -1, 0))
+  }
+  for (let k = 0; k < poly.length; k++) {
+    const a = poly[k]
+    const b = poly[(k + 1) % poly.length]
+    const e = sub(b, a)
+    let out = new THREE.Vector3(e.y, 0, -e.x)
+    if (out.x * ((a.x + b.x) / 2 - mid.x) + out.z * ((a.y + b.y) / 2 - mid.y) < 0) out = out.negate()
+    tri(P(a, y0), P(b, y0), P(b, y1), out)
+    tri(P(a, y0), P(b, y1), P(a, y1), out)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
+  return g
+}
 
 /** Can a stairwell be cut cleanly out of this floor outline? Only when it lies wholly inside it. */
 function holeFits(poly: Vec2[], hole: Vec2[]): boolean {
@@ -337,7 +373,7 @@ export class Viewer {
     this.wallMats = [wallMat, wallTop]
     const one = new THREE.Vector3(1, 1, 1)
     // a stairwell is cut a touch smaller than the flight so the floor meets the top step
-    const well = (st: Stair) => stairPoly({ ...st, run: st.run - 0.04, width: st.width - 0.04 })
+    const well = (st: Stair, rise: number) => insetPoly(stairLayout(st, stairCount(st, rise)).outline, 0.02)
 
     for (const b of p.buildings) {
       const bg = new THREE.Group()
@@ -353,8 +389,9 @@ export class Viewer {
 
         // floors and ceilings, opened up where a flight of stairs passes through
         const up = levelAbove(b, l)
-        const floorWells = (levelBelow(b, l)?.stairs ?? []).map(well)
-        const ceilWells = up ? (l.stairs ?? []).map(well) : []
+        const under = levelBelow(b, l)
+        const floorWells = under ? (under.stairs ?? []).map((st) => well(st, stairRise(b, under))) : []
+        const ceilWells = up ? (l.stairs ?? []).map((st) => well(st, stairRise(b, l))) : []
         for (const r of l.rooms) {
           if (r.poly.length < 3) continue
           const cut = (wells: Vec2[][]) => {
@@ -440,46 +477,19 @@ export class Viewer {
         addMerged(glass, glassMat, 'glass', false)
         addMerged(doors, doorMat, 'door', false)
 
-        // stairs: solid steps, a half landing for a dog-leg
+        // stairs: a solid block under every step, landing and winder
         for (const st of l.stairs ?? []) {
           const rise = stairRise(b, l)
-          const n = stairSteps(rise)
-          const d = v(Math.cos(st.angle), Math.sin(st.angle))
-          const sq = new THREE.Quaternion().setFromAxisAngle(UP, -st.angle)
-          const sm = new THREE.Matrix4()
+          const lay = stairLayout(st, stairCount(st, rise))
           const parts: THREE.BufferGeometry[] = []
-          // a block from u0 to u1 up the flight, w0 to w1 across it, y0 to y1 high
-          const block = (u0: number, u1: number, w0: number, w1: number, y0: number, y1: number) => {
-            if (u1 - u0 < 0.005 || w1 - w0 < 0.005 || y1 - y0 < 0.005) return
-            const g = new THREE.BoxGeometry(u1 - u0, y1 - y0, w1 - w0)
-            const uc = (u0 + u1) / 2 - st.run / 2
-            const wc = (w0 + w1) / 2
-            sm.compose(new THREE.Vector3(st.x + d.x * uc - d.y * wc, (y0 + y1) / 2, st.y + d.y * uc + d.x * wc), sq, one)
-            g.applyMatrix4(sm)
-            parts.push(g)
+          // each step reaches down past the one below, so the staircase reads as one solid piece
+          const body = 0.18 + rise / lay.n
+          for (const t of lay.treads) {
+            const top = (rise * t.i) / lay.n
+            const g = prism(t.poly, Math.max(0, top - body), top)
+            if (g) parts.push(g)
           }
-          // each step reaches down past the one below, so the flight reads as one solid piece
-          const body = 0.18 + rise / n
-          const hw = st.width / 2
-          if (st.kind === 'dogleg') {
-            const flight = st.run - stairLanding(st)
-            const half = Math.max(1, Math.ceil(n / 2))
-            const mid = rise / 2
-            for (let i = 0; i < half; i++) {
-              const top = (mid * (i + 1)) / half
-              block((i * flight) / half, ((i + 1) * flight) / half, 0.02, hw, Math.max(0, top - body), top)
-            }
-            block(flight, st.run, -hw, hw, mid - body, mid)
-            for (let i = 0; i < half; i++) {
-              const top = mid + (mid * (i + 1)) / half
-              block(flight - ((i + 1) * flight) / half, flight - (i * flight) / half, -hw, -0.02, top - body, top)
-            }
-          } else {
-            for (let i = 0; i < n; i++) {
-              const top = (rise * (i + 1)) / n
-              block((i * st.run) / n, ((i + 1) * st.run) / n, -hw, hw, Math.max(0, top - body), top)
-            }
-          }
+          if (!parts.length) continue
           const g = mergeGeometries(parts, false)
           parts.forEach((x) => x.dispose())
           if (!g) continue
@@ -887,7 +897,7 @@ export class Viewer {
         for (const l of b.levels) {
           const st = (l.stairs ?? []).find((x) => x.id === t.id)
           if (st) {
-            const c = toSite(b, v(st.x, st.y))
+            const c = toSite(b, centroid(stairLayout(st, stairCount(st, stairRise(b, l))).outline))
             return { pos: new THREE.Vector3(c.x, l.elevation + stairRise(b, l) / 2, c.y), levelId: l.id, buildingId: b.id, stair: st }
           }
         }
@@ -960,13 +970,14 @@ export class Viewer {
       // stand a pace or two back from the bottom step, looking up the flight
       const st = tw.stair
       const d = v(Math.cos(st.angle), Math.sin(st.angle))
-      const side = st.kind === 'dogleg' ? st.width / 4 : 0
       const back = [1.4, 0.9, 0.5]
-        .map((k) => v(st.x - d.x * (st.run / 2 + k) - d.y * side, st.y - d.y * (st.run / 2 + k) + d.x * side))
+        .map((k) => v(st.x - d.x * k, st.y - d.y * k))
         .filter((q, i, all) => i === all.length - 1 || loc.l.rooms.some((r) => pointInPoly(q, r.poly)))[0]
       const s = toSite(loc.b, back)
+      // look up the bottom steps, which may be all that can be seen before a turn
+      const ahead = toSite(loc.b, v(st.x + d.x * 1.2, st.y + d.y * 1.2))
       stand = new THREE.Vector3(s.x, floorY + EYE, s.y)
-      this.flyTo(stand, new THREE.Vector3(tw.pos.x, floorY + 1.1, tw.pos.z))
+      this.flyTo(stand, new THREE.Vector3(ahead.x, floorY + 1.1, ahead.y))
     } else if (tw.roomPoly) {
       // stand at the room centre and look at the far end
       stand = new THREE.Vector3(tw.pos.x, floorY + EYE, tw.pos.z)
@@ -1293,10 +1304,14 @@ export class Viewer {
     levels.forEach((l, i) => {
       const up = levels[i + 1]
       const rise = up ? up.elevation - l.elevation : l.height
-      let plain = !(levels[i - 1]?.stairs ?? []).some((st) => stairFraction(st, local) !== undefined)
+      const under = levels[i - 1]
+      const underRise = under ? l.elevation - under.elevation : 0
+      let plain = !(under?.stairs ?? []).some((st) => stairAt(stairLayout(st, stairCount(st, underRise)), local))
       for (const st of l.stairs ?? []) {
-        const f = stairFraction(st, local)
-        if (f === undefined) continue
+        const lay = stairLayout(st, stairCount(st, rise))
+        const t = stairAt(lay, local)
+        if (!t) continue
+        const f = t.i / lay.n
         out.push({ y: l.elevation + f * rise, levelId: f > 0.5 && up ? up.id : l.id })
         if (f * rise < 1.9) plain = false
       }

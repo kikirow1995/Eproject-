@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
+import { StairShapePicker } from './StairShapes'
 import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
 import { nodeName } from '../elec/routes'
@@ -62,7 +63,7 @@ const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boo
   { id: 'poly', label: 'Shape', icon: <Pentagon size={19} />, hint: 'Tap each corner of the room, then Finish' },
   { id: 'door', label: 'Door', icon: <DoorOpen size={19} />, hint: 'Tap a wall to fit a door' },
   { id: 'window', label: 'Window', icon: <RectangleHorizontal size={19} />, hint: 'Tap a wall to fit a window' },
-  { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Drag from the bottom step to the top — or tap to drop a flight' },
+  { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb' },
   { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area' },
   { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: 'Tap a wall to mount a consumer unit or distribution board', sep: true },
   { id: 'point', label: 'Wire', icon: <Plug size={19} />, hint: '' },
@@ -153,7 +154,7 @@ export function ModelTab() {
     )
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
-  const hasBar = is2d && (ui.tool === 'point' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall')
+  const hasBar = is2d && (ui.tool === 'point' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs')
   const active = p.circuits.find((c) => c.id === ui.activeCircuitId)
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
 
@@ -351,6 +352,14 @@ export function ModelTab() {
                   <option value={0.3}>300 mm cavity</option>
                   <option value={0.45}>450 mm stone</option>
                 </select>
+              </>
+            )}
+            {ui.tool === 'stairs' && (
+              <>
+                <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
+                  Shape
+                </span>
+                <StairShapePicker compact value={ui.stairShape ?? 'straight'} onChange={(sh) => setUi({ stairShape: sh })} />
               </>
             )}
             {ui.tool === 'asset' && (

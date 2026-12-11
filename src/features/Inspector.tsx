@@ -1,17 +1,18 @@
-import { ArrowLeftRight, BrickWall, Cable as CableIcon, ClipboardList, Footprints, Link2, MapPin, Network, Plus, RotateCw, Tag, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, BrickWall, Cable as CableIcon, ClipboardList, FlipHorizontal2, Footprints, Link2, MapPin, Network, Plus, RotateCw, Tag, Trash2, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
 import { cableLength, nodeName } from '../elec/routes'
-import { add, fmtM, levelAbove, mul, norm, polyArea, round, stairRise, stairSteps, sub, v } from '../geom/geom'
+import { add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, pointKind } from '../model/catalog'
-import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, sameNode, seatStair, syncSpaces } from '../model/ops'
+import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, syncSpaces } from '../model/ops'
 import { useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Cable, ID, ObsCode, Observation, Opening, Point, Project, RoomType, RouteMode, Stair } from '../model/types'
+import type { Asset, Board, Cable, ID, ObsCode, Observation, Opening, Point, Project, RoomType, RouteMode, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm } from '../ui/kit'
 import { roomNameOf } from './Diagram'
+import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
 
 const act = () => useStore.getState()
 
@@ -236,72 +237,171 @@ function StairEditor({ id }: { id: ID }) {
   const f = findStair(p, id)
   if (!f) return null
   const { s, l, b } = f
-  /** `seat` slides the flight back against the wall beside it after a change of width. */
+  const up = levelAbove(b, l)
+  const rise = stairRise(b, l)
+  const n = stairCount(s, rise)
+  const lay = stairLayout(s, n)
+  /** `seat` slides the staircase back against the wall beside its bottom steps after a change of shape or width. */
   const set = (fn: (x: Stair) => void, key?: string, seat = false) =>
     act().mutate((d) => {
       const x = findStair(d, id)
       if (!x) return
       fn(x.s)
-      if (seat) seatStair(x.l, x.s)
+      if (seat) seatStair(x.l, x.s, stairCount(x.s, stairRise(x.b, x.l)))
     }, key)
-  const up = levelAbove(b, l)
-  const rise = stairRise(b, l)
-  const steps = stairSteps(rise)
-  const going = s.kind === 'dogleg' ? (s.run - Math.min(s.width / 2, s.run * 0.4)) / Math.max(1, Math.ceil(steps / 2) - 1) : s.run / Math.max(1, steps - 1)
+  const shape = stairShape(s)
+  const setShape = (sh: Exclude<StairShape, 'custom'>) =>
+    set(
+      (x) => {
+        const dir = sh.endsWith('left') ? 'left' : 'right'
+        const first = x.turns[0]
+        if (sh === 'straight') x.turns = []
+        else if (sh.startsWith('l')) x.turns = first ? [{ after: first.after, dir, steps: first.steps || 1 }] : shapeTurns(sh, n)
+        else {
+          const fresh = shapeTurns(sh, n)
+          // keep "so many steps, then the turn" if it was already set, as long as steps are left for the way back
+          x.turns = first && first.after + 2 <= n - 1 ? [{ after: first.after, dir, steps: first.steps || 1 }, fresh[1]] : fresh
+        }
+      },
+      undefined,
+      true,
+    )
+  const setTurn = (k: number, fn: (t: StairTurn) => void) =>
+    set((x) => {
+      if (x.turns[k]) fn(x.turns[k])
+    }, `sttn${id}${k}`)
+  // what each part of the climb is, in the order it is met
+  const parts: string[] = []
+  const steps = (k: number) => `${k} step${k === 1 ? '' : 's'}`
+  lay.runs.forEach((k, i) => {
+    if (k > 0) parts.push(steps(k))
+    const t = lay.turns[i]
+    if (t) parts.push(t.steps === 0 ? `landing carries on ${t.dir}` : t.steps === 1 ? `landing, turn ${t.dir}` : `${t.steps} winders ${t.dir}`)
+  })
+  const dropped = s.turns.length - lay.turns.length
+  const bb = bbox(lay.outline.map((q) => ({ x: (q.x - s.x) * Math.cos(-s.angle) - (q.y - s.y) * Math.sin(-s.angle), y: (q.x - s.x) * Math.sin(-s.angle) + (q.y - s.y) * Math.cos(-s.angle) })))
   return (
     <>
-      <Text label="Name" value={s.name} onChange={(n) => set((x) => void (x.name = n), `stn${id}`)} />
+      <Text label="Name" value={s.name} onChange={(v) => set((x) => void (x.name = v), `stn${id}`)} />
       <Field label="Shape">
-        <Seg<Stair['kind']>
-          value={s.kind}
-          onChange={(k) =>
-            set(
-              (x) => {
-                // a dog-leg is two flights side by side, so it wants about twice the width and less length;
-                // the bottom step stays where it is
-                const d = { x: Math.cos(x.angle), y: Math.sin(x.angle) }
-                const foot = { x: x.x - (d.x * x.run) / 2, y: x.y - (d.y * x.run) / 2 }
-                if (k === 'dogleg' && x.kind !== 'dogleg') {
-                  x.width = round(Math.max(x.width * 2, 1.8), 0.05)
-                  x.run = round(Math.max(2.2, x.run * 0.7), 0.05)
-                } else if (k === 'straight' && x.kind === 'dogleg') {
-                  x.width = round(Math.max(0.8, x.width / 2), 0.05)
-                  x.run = round(x.run / 0.7, 0.05)
-                }
-                x.kind = k
-                x.x = round(foot.x + (d.x * x.run) / 2, 0.01)
-                x.y = round(foot.y + (d.y * x.run) / 2, 0.01)
-              },
-              undefined,
-              true,
-            )
-          }
-          options={[
-            { value: 'straight', label: 'Straight flight' },
-            { value: 'dogleg', label: 'Dog-leg (half landing)' },
-          ]}
-        />
+        <StairShapePicker value={shape} onChange={setShape} />
       </Field>
+
+      {s.turns.map((t, k) => {
+        const made = lay.turns[k]
+        const follows = k > 0 && t.after === 0
+        return (
+          <div className="turn-card" key={k}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span className="bold small">{s.turns.length > 1 ? `Turn ${k + 1}` : 'The turn'}</span>
+              <button className="icon-btn sm" onClick={() => set((x) => void x.turns.splice(k, 1), undefined, true)} aria-label="Remove this turn" title="Remove this turn">
+                <X size={15} />
+              </button>
+            </div>
+            <Stepper
+              label={k === 0 ? 'Steps before the turn' : 'Steps since the last turn'}
+              value={t.after}
+              min={0}
+              max={Math.max(0, n - 2)}
+              onChange={(v) =>
+                setTurn(k, (x) => {
+                  x.after = v
+                  // a landing can only carry on level straight after another turn
+                  if (v > 0 && x.steps === 0) x.steps = 1
+                })
+              }
+            />
+            <Seg<StairTurn['dir']>
+              value={t.dir}
+              onChange={(v) => setTurn(k, (x) => void (x.dir = v))}
+              options={[
+                { value: 'left', label: 'Turns left' },
+                { value: 'right', label: 'Turns right' },
+              ]}
+            />
+            <Seg<string>
+              value={String(t.steps)}
+              onChange={(v) => setTurn(k, (x) => void (x.steps = Number(v) as StairTurn['steps']))}
+              options={[
+                ...(follows ? [{ value: '0', label: 'Same landing' }] : []),
+                { value: '1', label: 'Landing' },
+                { value: '2', label: '2 winders' },
+                { value: '3', label: '3 winders' },
+              ]}
+            />
+            {!made && <div className="tiny" style={{ color: 'var(--warn)' }}>There are not enough steps left for this turn.</div>}
+          </div>
+        )
+      })}
+      {s.turns.length < 3 && (
+        <button
+          className="btn sm"
+          style={{ alignSelf: 'flex-start' }}
+          onClick={() =>
+            set((x) => {
+              const last = x.turns[x.turns.length - 1]
+              x.turns.push({ after: last ? Math.max(1, Math.min(3, lay.runs[lay.runs.length - 1] - 2)) : Math.min(3, Math.max(0, n - 3)), dir: last?.dir ?? 'left', steps: 1 })
+            })
+          }
+        >
+          <Plus size={15} /> {s.turns.length ? 'Add another turn' : 'Add a turn'}
+        </button>
+      )}
+      <div className="stair-summary">
+        <StairGlyph stair={s} n={n} size={84} />
+        <div className="small">
+          <div className="bold">Going up: {parts.join(' · ') || 'no steps'}</div>
+          <div className="muted">then one last step up onto {up ? up.name.toLowerCase() : 'the floor above'}.</div>
+          {dropped > 0 && <div style={{ color: 'var(--warn)' }}>Not every turn fits — use fewer steps before a turn, or add steps.</div>}
+        </div>
+      </div>
+
       <div className="grid c2">
-        <Num label="Length on plan" unit="m" value={s.run} dp={2} min={0.8} required onChange={(n) => set((x) => void (x.run = Math.max(0.8, n!)), `strun${id}`)} />
-        <Num label={s.kind === 'dogleg' ? 'Overall width' : 'Width'} unit="m" value={s.width} dp={2} min={0.5} required onChange={(n) => set((x) => void (x.width = Math.max(0.5, n!)), `stw${id}`, true)} />
+        <Num
+          label="Number of steps"
+          value={s.steps}
+          dp={0}
+          min={2}
+          placeholder={`${stairSteps(rise)} auto`}
+          hint="Every step up, counting the last one onto the floor above. Empty: worked out from the storey height."
+          onChange={(v) => set((x) => void (x.steps = v === undefined ? undefined : Math.max(2, Math.min(40, Math.round(v)))), `stc${id}`)}
+        />
+        <Num label="Width" unit="m" value={s.width} dp={2} min={0.5} required onChange={(v) => set((x) => void (x.width = Math.max(0.5, Math.min(3, v!))), `stw${id}`, true)} />
+        <Num
+          label="Depth of each step"
+          unit="mm"
+          value={Math.round(s.going * 1000)}
+          dp={0}
+          min={100}
+          required
+          onChange={(v) => set((x) => void (x.going = Math.max(0.1, Math.min(0.6, v! / 1000))), `stg${id}`)}
+        />
       </div>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <button className="btn sm" onClick={() => set((x) => void (x.angle = Math.atan2(Math.sin(x.angle + Math.PI / 2), Math.cos(x.angle + Math.PI / 2))))} title="Turn a quarter turn">
-          <RotateCw size={15} /> Turn
+        <button className="btn sm" onClick={() => set((x) => rotateStair(x, n))} title="Turn the whole staircase a quarter turn">
+          <RotateCw size={15} /> Rotate
         </button>
-        <button className="btn sm" onClick={() => set((x) => void (x.angle = Math.atan2(Math.sin(x.angle + Math.PI), Math.cos(x.angle + Math.PI))))} title="Swap which end is the bottom">
+        {s.turns.length > 0 && (
+          <button className="btn sm" onClick={() => set((x) => x.turns.forEach((t) => void (t.dir = t.dir === 'left' ? 'right' : 'left')), undefined, true)} title="Swap left turns for right turns">
+            <FlipHorizontal2 size={15} /> Mirror
+          </button>
+        )}
+        <button className="btn sm" onClick={() => set((x) => void Object.assign(x, reverseStair(x, n)))} title="Make the top the bottom">
           <ArrowLeftRight size={15} /> Swap ends
         </button>
       </div>
       <dl className="kv">
         <dt>Climbs</dt>
         <dd>
-          {rise.toFixed(2)} m in {steps} steps
+          {rise.toFixed(2)} m in {n} steps
         </dd>
         <dt>Each step</dt>
         <dd>
-          {Math.round((rise / steps) * 1000)} mm rise · {Math.round(going * 1000)} mm going
+          {Math.round((rise / n) * 1000)} mm rise · {Math.round(s.going * 1000)} mm deep
+        </dd>
+        <dt>Size on plan</dt>
+        <dd>
+          {(bb.maxX - bb.minX).toFixed(2)} × {(bb.maxY - bb.minY).toFixed(2)} m
         </dd>
         <dt>From → to</dt>
         <dd>
@@ -322,8 +422,8 @@ function StairEditor({ id }: { id: ID }) {
           <Plus size={16} /> Add the level these stairs lead to
         </button>
       )}
-      <Text label="Notes" value={s.notes} area rows={2} onChange={(n) => set((x) => void (x.notes = n), `stno${id}`)} />
-      <div className="tiny faint">Drag the stairs on the plan to move them. The arrow points up the flight. In Walk mode you can climb them to the next level; the floor above is opened up over the flight automatically.</div>
+      <Text label="Notes" value={s.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `stno${id}`)} />
+      <div className="tiny faint">Drag the stairs on the plan to move them; the dot is the bottom step and the arrow points up. Steps are numbered on the plan while the stairs are selected. In Walk mode you can climb them to the next level.</div>
       <Actions target={{ t: 'stair', id }} />
     </>
   )

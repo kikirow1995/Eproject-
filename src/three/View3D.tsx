@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Ghost, Navigation, Network, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { worldPos } from '../elec/routes'
-import { bbox, levelPoints, stairPoly, toSite, v } from '../geom/geom'
+import { bbox, levelPoints, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
 import { ROOM_TYPE, pointKind } from '../model/catalog'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Project } from '../model/types'
@@ -121,7 +121,7 @@ export function View3D() {
 
   // minimap
   const mini = useMemo(() => {
-    const pts = levelPoints(curLevel).map((q) => toSite(building, q))
+    const pts = levelPoints(curLevel, building).map((q) => toSite(building, q))
     const bb = bbox(pts.length ? pts : [toSite(building, v(0, 0)), toSite(building, v(8, 6))])
     const pad = 1.2
     return { x: bb.minX - pad, y: bb.minY - pad, w: bb.maxX - bb.minX + pad * 2, h: bb.maxY - bb.minY + pad * 2 }
@@ -218,7 +218,7 @@ export function View3D() {
               {(curLevel.stairs ?? []).map((st) => (
                 <polygon
                   key={st.id}
-                  points={stairPoly(st).map((q) => toSite(building, q)).map((q) => `${q.x},${q.y}`).join(' ')}
+                  points={stairLayout(st, stairCount(st, stairRise(building, curLevel))).outline.map((q) => toSite(building, q)).map((q) => `${q.x},${q.y}`).join(' ')}
                   fill="var(--plan-bg)"
                   fillOpacity={0.6}
                   stroke="var(--muted)"

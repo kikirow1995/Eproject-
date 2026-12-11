@@ -1,7 +1,7 @@
 // Pure operations on a (draft) project. Used by the store inside immer
 // producers and by the demo builder.
 
-import { closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, lerp, levelPoints, levelWalls, mul, nearestWall, norm, pointInPoly, polyArea, roomForItem, sub, v } from '../geom/geom'
+import { bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, lerp, levelPoints, levelWalls, mul, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, sub, v } from '../geom/geom'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, POINT_KIND, ROOM_TYPE, pointKind } from './catalog'
 import type {
@@ -99,7 +99,7 @@ export function getLevel(p: Project, buildingId: ID, levelId: ID): Level | undef
 export function addBuilding(p: Project, name?: string): Building {
   // Place new buildings to the right of everything already on the site.
   let maxX = 0
-  for (const b of p.buildings) for (const l of b.levels) for (const q of levelPoints(l)) maxX = Math.max(maxX, b.origin.x + q.x)
+  for (const b of p.buildings) for (const l of b.levels) for (const q of levelPoints(l, b)) maxX = Math.max(maxX, b.origin.x + q.x)
   const b = newBuilding(name ?? `Building ${p.buildings.length + 1}`, v(Math.ceil(maxX + 4), 0))
   p.buildings.push(b)
   return b
@@ -158,20 +158,95 @@ export function addStair(p: Project, buildingId: ID, levelId: ID, o: Partial<Sta
   if (!l) return undefined
   l.stairs ??= []
   const n = l.stairs.length
-  const s: Stair = { id: uid(), name: n ? `Stairs ${n + 1}` : 'Stairs', angle: -Math.PI / 2, run: 2.6, width: 0.9, kind: 'straight', ...o }
+  const s: Stair = { id: uid(), name: n ? `Stairs ${n + 1}` : 'Stairs', angle: -Math.PI / 2, width: 0.9, going: 0.22, turns: [], ...o }
   l.stairs.push(s)
   return s
 }
 
-/** Slide a flight sideways so it sits against a wall it runs alongside, rather than through it. */
-export function seatStair(l: Level, s: Stair) {
-  const nw = nearestWall(levelWalls(l), v(s.x, s.y), s.width / 2 + 0.12)
-  if (!nw) return
-  // only a wall running the same way as the flight
-  if (Math.abs(nw.dir.x * Math.sin(s.angle) - nw.dir.y * Math.cos(s.angle)) > 0.12) return
+/**
+ * Slide a staircase sideways so its bottom steps sit against a wall they run
+ * alongside, rather than through it. A staircase that doubles back towards
+ * that wall is moved clear of it by the width of the returning flight.
+ */
+export function seatStair(l: Level, s: Stair, n?: number) {
+  const d = v(Math.cos(s.angle), Math.sin(s.angle))
+  // only a wall running the same way as the steps, and close enough to be the one they are fixed to
+  const alongside = levelWalls(l).filter((w) => {
+    const wd = norm(sub(w.b, w.a))
+    return Math.abs(wd.x * d.y - wd.y * d.x) < 0.12
+  })
+  const nw = nearestWall(alongside, v(s.x + d.x * 0.15, s.y + d.y * 0.15), s.width / 2 + 0.4)
+  if (!nw || nw.d > s.width / 2 + nw.wall.thickness / 2 + 0.12) return
   const off = s.width / 2 + nw.wall.thickness / 2
-  s.x = Math.round((nw.pt.x + nw.normal.x * off) * 100) / 100
-  s.y = Math.round((nw.pt.y + nw.normal.y * off) * 100) / 100
+  const at = v(nw.pt.x + nw.normal.x * off, nw.pt.y + nw.normal.y * off)
+  // keep the bottom step where it is along the wall; only move across
+  const across = (at.x - s.x) * -d.y + (at.y - s.y) * d.x
+  s.x = Math.round((s.x - d.y * across) * 100) / 100
+  s.y = Math.round((s.y + d.x * across) * 100) / 100
+  if (!n || !s.turns.length) return
+  let over = 0
+  for (const q of stairLayout(s, n).outline) over = Math.min(over, (q.x - nw.pt.x) * nw.normal.x + (q.y - nw.pt.y) * nw.normal.y - nw.wall.thickness / 2)
+  if (over < -0.01 && -over <= s.width + 0.05) {
+    s.x = Math.round((s.x - nw.normal.x * over) * 100) / 100
+    s.y = Math.round((s.y - nw.normal.y * over) * 100) / 100
+  }
+}
+
+/** Turn a staircase a quarter turn on the spot: the middle of its footprint stays where it is. */
+export function rotateStair(s: Stair, n: number, by = Math.PI / 2) {
+  const mid = (x: Stair) => {
+    const bb = bbox(stairLayout(x, n).outline)
+    return v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2)
+  }
+  const before = mid(s)
+  s.angle = Math.atan2(Math.sin(s.angle + by), Math.cos(s.angle + by))
+  const after = mid(s)
+  s.x = Math.round((s.x + before.x - after.x) * 100) / 100
+  s.y = Math.round((s.y + before.y - after.y) * 100) / 100
+}
+
+/**
+ * Bring a staircase saved by an earlier version (a centre point, a length and
+ * 'straight' or 'dogleg') up to the current shape, keeping its footprint.
+ */
+export function upgradeStair(old: Record<string, unknown>, rise: number): Stair {
+  const num = (k: string, fallback: number) => (typeof old[k] === 'number' && Number.isFinite(old[k]) ? (old[k] as number) : fallback)
+  const angle = num('angle', -Math.PI / 2)
+  const run = Math.max(0.6, num('run', 2.6))
+  const width = Math.max(0.5, num('width', 0.9))
+  const d = v(Math.cos(angle), Math.sin(angle))
+  const r = v(-d.y, d.x)
+  const cx = num('x', 0)
+  const cy = num('y', 0)
+  const n = stairSteps(rise)
+  const base = { id: String(old.id ?? uid()), name: String(old.name ?? 'Stairs'), angle, notes: typeof old.notes === 'string' ? old.notes : undefined }
+  if (old.kind === 'dogleg') {
+    // two flights side by side: up the right-hand half, round a half landing, back down the left
+    const fw = width / 2
+    const treads = Math.max(2, n - 1)
+    const up = Math.max(1, Math.ceil((treads - 1) / 2))
+    const back = Math.max(0, treads - 1 - up)
+    const going = Math.max(0.12, (run - fw) / Math.max(up, back, 1))
+    return {
+      ...base,
+      x: Math.round((cx - (d.x * run) / 2 + (r.x * fw) / 2) * 1000) / 1000,
+      y: Math.round((cy - (d.y * run) / 2 + (r.y * fw) / 2) * 1000) / 1000,
+      width: fw,
+      going,
+      turns: [
+        { after: up, dir: 'left', steps: 1 },
+        { after: 0, dir: 'left', steps: 0 },
+      ],
+    }
+  }
+  return {
+    ...base,
+    x: Math.round((cx - (d.x * run) / 2) * 1000) / 1000,
+    y: Math.round((cy - (d.y * run) / 2) * 1000) / 1000,
+    width,
+    going: Math.max(0.12, run / Math.max(1, n - 1)),
+    turns: [],
+  }
 }
 
 /** Add a level on top of the building with the same walls, rooms and windows as an existing one. */
