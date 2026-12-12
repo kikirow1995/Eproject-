@@ -44,10 +44,11 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D): Placed | { err
 }
 
 /** What to tell someone holding an item, in a line. */
-export function placeHint(kind: string, in3d: boolean): string {
-  if (kind === 'board') return 'Tap a wall to mount the board there'
+export function placeHint(kind: string, in3d: boolean, outdoors = false): string {
+  if (kind === 'board') return outdoors ? 'Tap the ground where the feeder pillar stands' : 'Tap a wall to mount the board there'
   const k = pointKind(kind)
   const name = kindName(kind)
+  if (outdoors) return `${name}: tap the ground where it ${k.mount === 'floor' ? 'stands' : 'goes'}`
   if (k.mount === 'wall') return `${name}: tap a wall to fit it${in3d ? '' : ` — it goes on ${Math.round(k.h * 1000)} mm up`}`
   if (k.mount === 'ceiling') return in3d ? `${name}: tap the floor under where it goes, or the ceiling` : `${name}: tap where it goes on the ceiling`
   return `${name}: tap the floor where it goes`

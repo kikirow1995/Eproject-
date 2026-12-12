@@ -4,7 +4,7 @@ import { calcAll, checkRing, connectedLoadW, designCurrent, suggestCsa, type Cir
 import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
 import { circuitRef, normaliseCable, nextWay, removeCircuit, uid } from '../model/ops'
 import { useProject, useStore } from '../model/store'
-import { LightingMethod } from './Wiring'
+import { LightingMethod, RingOpen } from './Wiring'
 import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, RefMethod, RouteMode } from '../model/types'
 import { confirmDialog, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle } from '../ui/kit'
 
@@ -346,6 +346,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
 
         <div className="col gap12">
           <div className="section-title">Checks</div>
+          <RingOpen circuitId={id} />
           <Issues r={r} />
           <div className="section-title">Working</div>
           <Working r={r} />

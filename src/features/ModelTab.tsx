@@ -19,6 +19,7 @@ import {
   Plus,
   RectangleHorizontal,
   Redo2,
+  Route,
   Ruler,
   Spline,
   Square,
@@ -36,7 +37,8 @@ import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
 import { ceilingJoists, floorJoists, floorType } from '../geom/voids'
 import { deleteSelection } from '../model/actions'
-import { ASSET_CATEGORIES, ROOM_TYPES } from '../model/catalog'
+import { ROOM_TYPES } from '../model/catalog'
+import { ASSET_TYPES, ROAD_KINDS, buildingCode, setBuildingCode } from '../model/site'
 import { addBuilding, addLevel, addLevelLike, circuitRef, removeLevel } from '../model/ops'
 import { placeHint } from '../model/place'
 import { useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
@@ -46,7 +48,7 @@ import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
 import { Explorer } from './Explorer'
 import { Inspector } from './Inspector'
-import { OutsidePrompt, ROUTES } from './Wiring'
+import { OutsidePrompt } from './Wiring'
 import { LabelSheet } from './LabelSheet'
 import { ItemTray, PalettePanel } from './ItemTray'
 import { NewCircuitModal } from './NewCircuit'
@@ -61,6 +63,7 @@ const StairsIcon = ({ size = 19 }: { size?: number }) => (
 
 const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boolean }[] = [
   { id: 'select', label: 'Select', icon: <MousePointer2 size={19} />, hint: '' },
+  { id: 'road', label: 'Road', icon: <Route size={19} />, hint: 'Tap along the line of the road, then Finish. Choose below between a road, a footpath and a car park or yard', sep: true },
   { id: 'wall', label: 'Wall', icon: <BrickWall size={19} />, hint: 'Tap corner to corner to draw walls — closed areas become spaces', sep: true },
   { id: 'room', label: 'Room', icon: <Square size={19} />, hint: 'Drag out a room — rooms snap to each other and share walls' },
   { id: 'poly', label: 'Shape', icon: <Pentagon size={19} />, hint: 'Tap each corner of the room, then Finish' },
@@ -70,11 +73,22 @@ const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boo
   { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area' },
   { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', sep: true },
   { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: '' },
-  { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap where the cable starts, tap any corners you want on the way, then tap where it ends' },
+  { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap the item the cable starts at, then where it ends. For your own route, tap each corner on the way or drag to draw it — and choose below where each stretch runs' },
   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', sep: true },
   { id: 'obs', label: 'Note', icon: <TriangleAlert size={19} />, hint: 'Tap where the defect or note applies' },
   { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure' },
   { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Drag a building to position it on the site · tap one to rename or rotate it' },
+]
+
+/** Tools for the fabric of a building: no use out on the grounds. */
+const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'stairs', 'label']
+
+const LEG_CHIPS: { value: RouteMode; label: string; title: string }[] = [
+  { value: 'auto', label: 'Usual place', title: 'Wherever a cable to these would normally go — worked out for you' },
+  { value: 'ceiling', label: 'Ceiling', title: 'In the void above this storey’s ceiling' },
+  { value: 'floor', label: 'Under floor', title: 'In the void under this storey’s floor' },
+  { value: 'wall', label: 'In wall', title: 'Buried in the wall, level, at the height chosen' },
+  { value: 'direct', label: 'Surface', title: 'Clipped to the surface or in trunking, at the height chosen' },
 ]
 
 export function ModelTab() {
@@ -86,6 +100,9 @@ export function ModelTab() {
   const [newCircuit, setNewCircuit] = useState(false)
   const building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
   const level = building?.levels.find((l) => l.id === ui.levelId) ?? building?.levels[0]
+  const onGrounds = !!building?.grounds
+  const grounds = p.buildings.find((b) => b.grounds)
+  const isSite = p.kind === 'site'
 
   // keep the selected building/level valid after deletes and undo
   useEffect(() => {
@@ -134,6 +151,17 @@ export function ModelTab() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // out on the grounds there are no walls to draw; indoors there are no roads
+  useEffect(() => {
+    if (onGrounds ? STRUCTURE.includes(ui.tool) : ui.tool === 'road') setUi({ tool: 'select' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onGrounds, ui.tool])
+  // Choosing lights is done on the plan with the Select tool: any other tool, or leaving the plan, ends it.
+  useEffect(() => {
+    if (ui.pickGroup && (ui.tool !== 'select' || ui.mode !== '2d')) setUi({ pickGroup: undefined })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.tool, ui.mode, ui.pickGroup])
+
   if (!building || !level)
     return (
       <div className="page">
@@ -158,19 +186,16 @@ export function ModelTab() {
     )
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
-  // Choosing lights is done on the plan with the Select tool: any other tool, or leaving the plan, ends it.
-  useEffect(() => {
-    if (ui.pickGroup && (ui.tool !== 'select' || ui.mode !== '2d')) setUi({ pickGroup: undefined })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ui.tool, ui.mode, ui.pickGroup])
-  const hasBar = is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || ui.tool === 'connect')
+  const tools = TOOLS.filter((t) => (onGrounds ? !STRUCTURE.includes(t.id) : t.id !== 'road'))
+  const hasBar = is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || ui.tool === 'connect' || ui.tool === 'road' || (ui.tool === 'site' && isSite))
   /** Adding electrical items, on the plan or in 3D. */
   const tray = ui.tool === 'point' || ui.tool === 'board'
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
 
   let hint = tool.hint
-  if (is2d && tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, false)
-  const empty = is2d && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
+  if (is2d && tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, false, onGrounds)
+  const empty = is2d && !onGrounds && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
+  const bareGrounds = is2d && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
 
   return (
     <>
@@ -181,8 +206,17 @@ export function ModelTab() {
         <button className="btn ghost level-btn" onClick={() => setUi({ panel: 'levels' })} title="Buildings and levels" aria-label={`Buildings and levels — ${building.name}, ${level.name}`}>
           <Building2 size={16} className="desk-only" style={{ flex: '0 0 auto' }} />
           <span className="ellipsis">
-            <span className="desk-only">{building.name} · </span>
-            {level.name}
+            {onGrounds ? (
+              building.name
+            ) : (
+              <>
+                <span className="desk-only">
+                  {isSite && <b style={{ color: 'var(--accent)', marginRight: 6 }}>{buildingCode(p, building)}</b>}
+                  {building.name} ·{' '}
+                </span>
+                {level.name}
+              </>
+            )}
           </span>
           <ChevronDown size={14} style={{ flex: '0 0 auto' }} />
         </button>
@@ -226,12 +260,12 @@ export function ModelTab() {
               <Undo2 size={19} />
               Undo
             </button>
-            {TOOLS.map((t) => (
+            {tools.map((t) => (
               <span key={t.id} style={{ display: 'contents' }}>
                 {t.sep && <div className="tool-sep" />}
-                <button className={`tool ${ui.tool === t.id ? 'on' : ''}`} onClick={() => setUi({ tool: t.id, chainFrom: undefined })} title={t.label}>
+                <button className={`tool ${ui.tool === t.id ? 'on' : ''}`} onClick={() => setUi({ tool: t.id, chainFrom: undefined })} title={onGrounds && t.id === 'board' ? 'Feeder pillar' : t.label}>
                   {t.icon}
-                  {t.label}
+                  {onGrounds && t.id === 'board' ? 'Pillar' : t.label}
                 </button>
                 {t.id === 'stairs' && (
                   <button className={`tool ${ui.panel === 'roof' ? 'on' : ''}`} onClick={() => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined })} title="Roof">
@@ -244,7 +278,7 @@ export function ModelTab() {
           </div>
         )}
 
-        {is2d && hint && !ui.selection && <div className="float hint">{hint}</div>}
+        {is2d && hint && !ui.selection && !ui.cableDraft && <div className="float hint">{hint}</div>}
 
         {is2d && building.levels.length > 1 && ui.tool !== 'site' && (
           <div className="float levelpills" role="group" aria-label="Level">
@@ -255,6 +289,25 @@ export function ModelTab() {
                   {levelTags(building).get(l.id)}
                 </button>
               ))}
+          </div>
+        )}
+
+        {bareGrounds && (
+          <div className="float" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', padding: 18, maxWidth: 340, textAlign: 'center' }}>
+            <div className="bold" style={{ fontSize: 15, marginBottom: 6 }}>
+              The grounds of the site
+            </div>
+            <div className="muted small" style={{ marginBottom: 12 }}>
+              Everything out of doors goes here: roads, paths and car parks, lighting columns and bollards, feeder pillars, charge posts and gates — and the cables in the ground between them and the buildings.
+            </div>
+            <div className="row center" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn primary" onClick={() => setUi({ tool: 'road' })}>
+                <Route size={16} /> Draw a road
+              </button>
+              <button className="btn" onClick={() => setUi({ tool: 'point', placeKind: 'lamp-post' })}>
+                <Plug size={16} /> Stand a lighting column
+              </button>
+            </div>
           </div>
         )}
 
@@ -312,15 +365,30 @@ export function ModelTab() {
             {ui.tool === 'connect' && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
-                  Run it
+                  {ui.cableDraft ? 'Next stretch' : 'Run it'}
                 </span>
-                <select className="input" style={{ height: 36, width: 250 }} value={ui.cableRoute} onChange={(e) => setUi({ cableRoute: e.target.value as RouteMode })} aria-label="Where the cable is run">
-                  {ROUTES.map((r) => (
-                    <option key={r.value} value={r.value}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
+                {LEG_CHIPS.map((r) => (
+                  <button key={r.value} className={`chip leg-chip ${ui.cableRoute === r.value ? 'on' : ''}`} onClick={() => setUi({ cableRoute: r.value })} title={r.title} aria-pressed={ui.cableRoute === r.value}>
+                    <i style={{ background: r.value === 'auto' ? 'var(--accent)' : `var(--leg-${r.value})` }} />
+                    {r.label}
+                  </button>
+                ))}
+                {(ui.cableRoute === 'wall' || ui.cableRoute === 'direct') && (
+                  <select
+                    className="input"
+                    style={{ height: 36, width: 178, flex: '0 0 auto' }}
+                    value={ui.cableH === undefined ? '' : String(ui.cableH)}
+                    onChange={(e) => setUi({ cableH: e.target.value === '' ? undefined : Number(e.target.value) })}
+                    aria-label="How high the stretch is run"
+                  >
+                    <option value="">Level with the item</option>
+                    <option value="0.15">Skirting — 0.15 m</option>
+                    <option value="0.45">Socket height — 0.45 m</option>
+                    <option value="1.2">Switch height — 1.2 m</option>
+                    <option value="1.8">High level — 1.8 m</option>
+                    <option value={String(Math.round((level.height - 0.1) * 100) / 100)}>Top of the wall</option>
+                  </select>
+                )}
               </>
             )}
             {ui.tool === 'stairs' && (
@@ -334,15 +402,68 @@ export function ModelTab() {
             {ui.tool === 'asset' && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
-                  Asset type
+                  Asset
                 </span>
-                <select className="input" style={{ height: 36, width: 190 }} value={ui.placeAsset} onChange={(e) => setUi({ placeAsset: e.target.value })} aria-label="Asset category">
-                  {ASSET_CATEGORIES.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
+                <select className="input" style={{ height: 36, width: 230 }} value={ui.placeAsset} onChange={(e) => setUi({ placeAsset: e.target.value })} aria-label="What the asset is">
+                  <optgroup label={onGrounds ? 'Out of doors' : 'In a building'}>
+                    {ASSET_TYPES.filter((t) => !!t.outdoor === onGrounds).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label} — {t.code}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={onGrounds ? 'In a building' : 'Out of doors'}>
+                    {ASSET_TYPES.filter((t) => !!t.outdoor !== onGrounds).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label} — {t.code}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
+              </>
+            )}
+            {ui.tool === 'road' && (
+              <>
+                <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
+                  Draw a
+                </span>
+                {ROAD_KINDS.map((r) => (
+                  <button key={r.id} className={`chip ${(ui.roadKind ?? 'road') === r.id ? 'on' : ''}`} onClick={() => setUi({ roadKind: r.id })} aria-pressed={(ui.roadKind ?? 'road') === r.id}>
+                    {r.label}
+                  </button>
+                ))}
+              </>
+            )}
+            {ui.tool === 'site' && isSite && (
+              <>
+                {ui.selection?.t === 'building' && !p.buildings.find((b) => b.id === (ui.selection as { id: ID }).id)?.grounds && (
+                  <button className="btn primary sm" onClick={() => setUi({ tool: 'select', selection: null })}>
+                    <Building2 size={15} /> Open {building.name}
+                  </button>
+                )}
+                <button
+                  className="btn sm"
+                  onClick={() => {
+                    let bid = ''
+                    useStore.getState().mutate((d) => {
+                      bid = addBuilding(d).id
+                    })
+                    const nb = useStore.getState().project?.buildings.find((b) => b.id === bid)
+                    if (nb) setUi({ buildingId: nb.id, levelId: nb.levels[0].id, selection: { t: 'building', id: nb.id } })
+                  }}
+                >
+                  <Plus size={15} /> Building
+                </button>
+                {grounds && (
+                  <>
+                    <button className="btn sm" onClick={() => setUi({ buildingId: grounds.id, levelId: grounds.levels[0].id, tool: 'road', selection: null })}>
+                      <Route size={15} /> Roads
+                    </button>
+                    <button className="btn sm" onClick={() => setUi({ buildingId: grounds.id, levelId: grounds.levels[0].id, tool: 'point', placeKind: 'lamp-post', selection: null })}>
+                      <Plug size={15} /> Outdoor items
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -522,6 +643,26 @@ function LevelsPanel() {
       <div className="col gap16">
         {p.buildings.map((b) => {
           const levels = [...b.levels].sort((a, c) => c.elevation - a.elevation)
+          if (b.grounds) {
+            const on = ui.buildingId === b.id
+            const n = p.points.filter((x) => x.buildingId === b.id).length + p.boards.filter((x) => x.buildingId === b.id).length
+            return (
+              <div key={b.id} className="card tight">
+                <div className={`tree-row ${on ? 'on' : ''}`} style={{ paddingLeft: 6, gap: 8, height: 'auto', minHeight: 44 }} onClick={() => setUi({ buildingId: b.id, levelId: b.levels[0].id, selection: null, tool: 'select', panel: 'none' })}>
+                  <LandPlot size={17} color="var(--accent)" style={{ flex: '0 0 auto' }} />
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="bold">{b.name}</div>
+                    <div className="tiny muted">
+                      Out of doors: {(p.roads ?? []).length} road{(p.roads ?? []).length === 1 ? '' : 's'} and path{(p.roads ?? []).length === 1 ? '' : 's'}, {n} item{n === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                  <span className="code-chip" title="The code its assets are numbered under">
+                    {buildingCode(p, b)}
+                  </span>
+                </div>
+              </div>
+            )
+          }
           return (
             <div key={b.id} className="card tight">
               <div className="row" style={{ marginBottom: 8 }}>
@@ -538,7 +679,19 @@ function LevelsPanel() {
                     }, `bname${b.id}`)
                   }
                 />
-                {p.buildings.length > 1 && (
+                {p.kind === 'site' && (
+                  <input
+                    className="input"
+                    style={{ height: 34, width: 76, fontWeight: 700, textAlign: 'center', flex: '0 0 auto' }}
+                    value={b.code ?? ''}
+                    placeholder={buildingCode(p, b)}
+                    maxLength={6}
+                    aria-label={`Code for ${b.name}`}
+                    title="Building code — its assets are numbered under it"
+                    onChange={(e) => mutate((d) => setBuildingCode(d, b.id, e.target.value), `bcode${b.id}`)}
+                  />
+                )}
+                {p.buildings.filter((x) => !x.grounds).length > 1 && (
                   <button
                     className="icon-btn sm"
                     title="Delete building"

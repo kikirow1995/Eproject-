@@ -1,7 +1,7 @@
 import type { AssetCategory, CableTypeId, CircuitKind, Ocpd, RefMethod, RoomType, WallFinish } from './types'
 
 export type Mount = 'wall' | 'ceiling' | 'floor'
-export type PointGroup = 'Power' | 'Lighting' | 'Control' | 'Fire & safety' | 'Data & ELV' | 'Equipment'
+export type PointGroup = 'Power' | 'Lighting' | 'Control' | 'Fire & safety' | 'Data & ELV' | 'Equipment' | 'Site & outdoors'
 
 export interface PointKind {
   id: string
@@ -15,6 +15,8 @@ export interface PointKind {
   watts: number
   /** A switch/control device connected by a switch drop rather than a feed. */
   control?: boolean
+  /** How tall it stands, for things that are a column or post in their own right, metres. */
+  tall?: number
 }
 
 export const POINT_KINDS: PointKind[] = [
@@ -79,10 +81,33 @@ export const POINT_KINDS: PointKind[] = [
   { id: 'inverter', label: 'PV inverter', short: 'INV', group: 'Equipment', mount: 'wall', h: 1.4, watts: 3680 },
   { id: 'battery', label: 'Battery storage', short: 'BAT', group: 'Equipment', mount: 'wall', h: 0.8, watts: 3680 },
   { id: 'heat-pump', label: 'Heat pump', short: 'HP', group: 'Equipment', mount: 'floor', h: 0.3, watts: 3500 },
+  // Site & outdoors: things that stand on their own, wired at the base
+  { id: 'lamp-post', label: 'Lighting column (lamp post)', short: 'LC', group: 'Site & outdoors', mount: 'floor', h: 0.6, watts: 60, tall: 6 },
+  { id: 'bollard-light', label: 'Bollard light', short: 'BL', group: 'Site & outdoors', mount: 'floor', h: 0.3, watts: 15, tall: 1 },
+  { id: 'flood-mast', label: 'Floodlight mast', short: 'FM', group: 'Site & outdoors', mount: 'floor', h: 0.6, watts: 400, tall: 8 },
+  { id: 'sign-light', label: 'Illuminated sign', short: 'SGN', group: 'Site & outdoors', mount: 'floor', h: 0.5, watts: 60, tall: 2.5 },
+  { id: 'cctv-column', label: 'CCTV column', short: 'CAM', group: 'Site & outdoors', mount: 'floor', h: 0.6, watts: 20, tall: 5 },
+  { id: 'ev-post', label: 'EV charge post', short: 'EV', group: 'Site & outdoors', mount: 'floor', h: 1, watts: 7400, tall: 1.4 },
+  { id: 'hook-up', label: 'Hook-up / socket pedestal', short: 'HU', group: 'Site & outdoors', mount: 'floor', h: 0.7, watts: 3000, tall: 0.9 },
+  { id: 'gate-motor', label: 'Gate or barrier operator', short: 'GT', group: 'Site & outdoors', mount: 'floor', h: 0.4, watts: 500, tall: 1.1 },
+  { id: 'pump', label: 'Pump / pumping station', short: 'PS', group: 'Site & outdoors', mount: 'floor', h: 0.5, watts: 2200, tall: 0.9 },
+]
+
+/** The outdoor items offered first when working on the site grounds. */
+export const SITE_KINDS: { id: string; name: string }[] = [
+  { id: 'lamp-post', name: 'Lamp post' },
+  { id: 'bollard-light', name: 'Bollard light' },
+  { id: 'flood-mast', name: 'Floodlight mast' },
+  { id: 'sign-light', name: 'Lit sign' },
+  { id: 'ev-post', name: 'EV charge post' },
+  { id: 'hook-up', name: 'Socket pedestal' },
+  { id: 'gate-motor', name: 'Gate or barrier' },
+  { id: 'cctv-column', name: 'CCTV column' },
+  { id: 'pump', name: 'Pump' },
 ]
 
 export const POINT_KIND: Record<string, PointKind> = Object.fromEntries(POINT_KINDS.map((k) => [k.id, k]))
-export const POINT_GROUPS: PointGroup[] = ['Power', 'Lighting', 'Control', 'Fire & safety', 'Data & ELV', 'Equipment']
+export const POINT_GROUPS: PointGroup[] = ['Power', 'Lighting', 'Control', 'Fire & safety', 'Data & ELV', 'Equipment', 'Site & outdoors']
 
 export function pointKind(id: string): PointKind {
   return POINT_KIND[id] ?? { id, label: id, short: '?', group: 'Power', mount: 'wall', h: 1, watts: 0 }
@@ -104,7 +129,7 @@ export const QUICK_KINDS: { id: string; name: string }[] = [
   { id: 'shower', name: 'Electric shower' },
   { id: 'ev', name: 'EV charger' },
 ]
-const QUICK_NAME: Record<string, string> = Object.fromEntries(QUICK_KINDS.map((k) => [k.id, k.name]))
+const QUICK_NAME: Record<string, string> = Object.fromEntries([...QUICK_KINDS, ...SITE_KINDS].map((k) => [k.id, k.name]))
 
 /** A short everyday name for an item. */
 export const kindName = (id: string): string => QUICK_NAME[id] ?? pointKind(id).label
@@ -214,6 +239,8 @@ export const CIRCUIT_TEMPLATES: CircuitTemplate[] = [
   { id: 'motor', label: 'Motor / plant, 16 A type C', kind: 'motor', ocpd: { type: 'MCB', curve: 'C', rating: 16, ka: 10 }, rcd: false, cable: 'swa90', csa: 2.5, cpc: 2.5, method: 'C', ib: 10, point: 'isolator' },
   { id: 'emergency', label: 'Emergency lighting, 6 A', kind: 'lighting', ocpd: mcb(6), rcd: true, cable: 'fp', csa: 1.5, cpc: 1.5, method: 'C', point: 'emergency-light' },
   { id: 'outside', label: 'Outside lighting, 6 A', kind: 'lighting', ocpd: mcb(6), rcd: true, cable: 'te', csa: 1.5, cpc: 1, method: 'C', point: 'outside-light' },
+  { id: 'street', label: 'Street and site lighting, 16 A', kind: 'radial', ocpd: { type: 'RCBO', curve: 'C', rating: 16, ka: 10 }, rcd: true, cable: 'swa90', csa: 6, cpc: 6, method: 'D2', ib: 6, point: 'lamp-post' },
+  { id: 'site-power', label: 'Site power — buried SWA, 32 A', kind: 'radial', ocpd: { type: 'RCBO', curve: 'C', rating: 32, ka: 10 }, rcd: true, cable: 'swa90', csa: 6, cpc: 6, method: 'D2', ib: 16, point: 'hook-up' },
 ]
 
 export const CIRCUIT_KIND_LABEL: Record<CircuitKind, string> = {

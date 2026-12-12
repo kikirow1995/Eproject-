@@ -1,6 +1,6 @@
-import { AlertTriangle, CircleHelp, Hand, Lightbulb, MousePointerClick, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, X } from 'lucide-react'
+import { AlertTriangle, CircleHelp, Hand, Lightbulb, MousePointerClick, Pencil, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, Undo2, X } from 'lucide-react'
 import { CABLE_TYPE } from '../elec/bs7671'
-import { OUTSIDE_RUN, OUTSIDE_RUNS, nodeName, routeCorners, routeOf, type Route, type Where } from '../elec/routes'
+import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeOf, type Route, type Where } from '../elec/routes'
 import {
   LIGHT_WIRING,
   ROLE_LABEL,
@@ -29,10 +29,12 @@ import {
   type Makeup,
 } from '../model/lighting'
 import { pointKind } from '../model/catalog'
-import { normaliseCable } from '../model/ops'
+import { clearRoute, legsOf, setLeg } from '../model/legs'
+import { normaliseCable, ringTail } from '../model/ops'
+import { ringToBoard, startCable } from '../model/placing'
 import { useProject, useStore } from '../model/store'
-import type { Cable, CableRole, Circuit, ID, OutsideRun, Project, RouteMode, SwitchGroup } from '../model/types'
-import { Field, Modal, Num, Seg, Select } from '../ui/kit'
+import type { Cable, CableRole, Circuit, ID, Leg, OutsideRun, Project, RouteMode } from '../model/types'
+import { Field, Modal, Num, NumInput, Seg, Select } from '../ui/kit'
 
 const act = () => useStore.getState()
 
@@ -247,10 +249,7 @@ export function CableWiring({ id }: { id: ID }) {
                   // start from where it runs now, so nothing jumps
                   x.via = routeCorners(d, x, d.circuits.find((q) => q.id === x.circuitId))
                   x.manual = true
-                } else {
-                  x.manual = false
-                  x.via = []
-                }
+                } else clearRoute(x)
               })
             }
             options={[
@@ -273,12 +272,13 @@ export function CableWiring({ id }: { id: ID }) {
             ]}
           />
         </div>
-        <Select label={cb.manual ? 'Run in' : 'Run it'} value={cb.route} onChange={(v) => set((x) => void (x.route = v))} options={ROUTES} />
+        <Select label={cb.manual ? 'Run in (where a stretch below does not say)' : 'Run it'} value={cb.route} onChange={(v) => set((x) => void (x.route = v))} options={ROUTES} />
         <div className="tiny muted">
           {cb.manual
             ? `${cb.via.length} corner${cb.via.length === 1 ? '' : 's'} set by hand. On the plan, drag a square handle to move a corner, a round one to add another, and tap a corner twice to take it out.`
             : 'On the plan, drag the round handle on any stretch to bend the cable where you want it — it then stays where you put it.'}
         </div>
+        {cb.manual && <Stretches cb={cb} />}
         <dl className="kv">
           {stretches(r).map((s) => (
             <div key={s.where} style={{ display: 'contents' }}>
@@ -314,6 +314,88 @@ export function CableWiring({ id }: { id: ID }) {
         </div>
       )}
     </>
+  )
+}
+
+const LEG_IN: { value: Leg['in'] | 'same'; label: string }[] = [
+  { value: 'same', label: 'As the cable' },
+  { value: 'ceiling', label: 'Ceiling void' },
+  { value: 'floor', label: 'Under the floor' },
+  { value: 'wall', label: 'In the wall' },
+  { value: 'direct', label: 'On the surface' },
+]
+
+/** A hand-drawn route, stretch by stretch: where each one is run, how high, and on which storey. */
+function Stretches({ cb }: { cb: Cable }) {
+  const p = useProject()
+  const a = nodeItem(p, cb.a)
+  const b = nodeItem(p, cb.b)
+  const legs = legsOf(cb)
+  const levels = p.buildings.filter((x) => x.id === a?.buildingId || x.id === b?.buildingId).flatMap((bd) => bd.levels.map((l) => ({ value: l.id, label: a?.buildingId === b?.buildingId ? l.name : `${bd.name} · ${l.name}` })))
+  const put = (i: number, leg: Leg | null) =>
+    act().mutate((d) => {
+      const x = d.cables.find((q) => q.id === cb.id)
+      if (x) setLeg(x, i, leg)
+    }, `leg:${cb.id}:${i}`)
+  return (
+    <div className="col gap6">
+      <div className="tiny bold muted" style={{ textTransform: 'uppercase', letterSpacing: '.04em' }}>
+        Stretch by stretch
+      </div>
+      {legs.map((leg, i) => {
+        const from = i === 0 ? nodeName(p, cb.a) : `corner ${i}`
+        const to = i === legs.length - 1 ? nodeName(p, cb.b) : `corner ${i + 1}`
+        const onWall = leg?.in === 'wall' || leg?.in === 'direct'
+        return (
+          <div key={i} className="leg-row">
+            <span className="leg-no" style={{ background: leg ? `var(--leg-${leg.in})` : 'var(--faint)' }}>
+              {i + 1}
+            </span>
+            <div className="col gap6 grow" style={{ minWidth: 0 }}>
+              <div className="tiny muted ellipsis">
+                {from} → {to}
+              </div>
+              <div className="row gap6 wrap">
+                <select
+                  className="input sm"
+                  style={{ flex: '1 1 130px', minWidth: 0 }}
+                  value={leg?.in ?? 'same'}
+                  aria-label={`Where stretch ${i + 1} is run`}
+                  onChange={(e) => {
+                    const v = e.target.value as Leg['in'] | 'same'
+                    if (v === 'same') return put(i, null)
+                    const levelId = leg?.levelId ?? a?.levelId
+                    put(i, v === 'wall' || v === 'direct' ? { in: v, levelId, h: leg?.h ?? (i === legs.length - 1 ? b?.h : a?.h) ?? WALL_H } : { in: v, levelId })
+                  }}
+                >
+                  {LEG_IN.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                {leg && levels.length > 1 && (
+                  <select className="input sm" style={{ flex: '1 1 110px', minWidth: 0 }} value={leg.levelId ?? a?.levelId ?? ''} aria-label={`Storey of stretch ${i + 1}`} onChange={(e) => put(i, { ...leg, levelId: e.target.value })}>
+                    {levels.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {leg && onWall && (
+                  <span className="with-unit" style={{ flex: '0 0 104px' }}>
+                    <NumInput className="input sm" value={leg.h ?? WALL_H} onChange={(h) => put(i, { ...leg, h: Math.max(0, h ?? WALL_H) })} step={0.05} min={0} dp={2} title={`Height of stretch ${i + 1} above the floor`} />
+                    <span className="unit">m up</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )
+      })}
+      <div className="tiny muted">The cable goes up or down in the wall at each corner where the height changes. The numbers match those on the plan.</div>
+    </div>
   )
 }
 
@@ -559,6 +641,40 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
           <RefreshCw size={15} /> Rewire to match the switching
         </button>
       )}
+    </div>
+  )
+}
+
+// ───────── Ring finals ─────────
+
+/** Shown wherever a ring final has not yet been brought back to its board, with the two ways of doing it. */
+export function RingOpen({ circuitId }: { circuitId: ID | undefined }) {
+  const p = useProject()
+  const c = p.circuits.find((x) => x.id === circuitId)
+  const tail = c ? ringTail(p, c.id) : undefined
+  const pt = tail ? p.points.find((x) => x.id === tail.id) : undefined
+  if (!c || !tail || !pt) return null
+  return (
+    <div className="tie-card col gap6">
+      <div className="small">
+        <b>This ring is not back at the board yet.</b> Its last socket is {nodeName(p, tail)}: the second leg has to run from there to {p.boards.find((b) => b.id === c.boardId)?.name ?? 'the board'}.
+      </div>
+      <div className="row gap6 wrap">
+        <button className="btn sm primary" onClick={() => ringToBoard(c.id)}>
+          <Undo2 size={15} /> Take it back to the board
+        </button>
+        <button
+          className="btn sm"
+          title="Draw the run back to the board yourself, corner by corner"
+          onClick={() => {
+            act().setUi({ tab: 'model', mode: '2d', tool: 'connect', buildingId: pt.buildingId, levelId: pt.levelId, selection: null, circuitDetail: undefined, activeCircuitId: c.id })
+            // once the Cable tool is up
+            setTimeout(() => startCable(tail))
+          }}
+        >
+          <Pencil size={15} /> Draw the run myself
+        </button>
+      </div>
     </div>
   )
 }

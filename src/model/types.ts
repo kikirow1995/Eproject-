@@ -162,6 +162,28 @@ export interface Building {
   roof?: Roof
   /** What the outside walls are faced with. */
   finish?: WallFinish
+  /** Short code used at the front of this building's asset codes, such as B01 or GATE. */
+  code?: string
+  /**
+   * The open ground of a site rather than a building: roads, lighting columns,
+   * feeder pillars and anything else out of doors is placed on it. It has one
+   * level, at ground, and nothing on it is ever indoors.
+   */
+  grounds?: boolean
+  notes?: string
+}
+
+/** A road, path or hard-standing on a site, drawn along its middle (or round its edge, for an area). */
+export interface Road {
+  id: ID
+  name: string
+  /** Short code for drawings and schedules, such as R1. */
+  code?: string
+  kind: 'road' | 'path' | 'parking'
+  /** Site plan coordinates. A road or path runs along these; an area is the shape they enclose. */
+  pts: Vec2[]
+  /** Width of a road or path, metres. */
+  width: number
   notes?: string
 }
 
@@ -235,7 +257,7 @@ export type RcdType = 'AC' | 'A' | 'F' | 'B'
 export interface Board extends Placed {
   id: ID
   name: string
-  kind: 'consumer-unit' | 'distribution-board' | 'switch-fuse' | 'isolator' | 'meter'
+  kind: 'consumer-unit' | 'distribution-board' | 'switch-fuse' | 'isolator' | 'meter' | 'feeder-pillar'
   phases: 1 | 3
   ways: number
   mainType: 'switch' | 'rcd' | 'mcb' | 'mccb' | 'fuse'
@@ -291,6 +313,15 @@ export type RouteMode = 'auto' | 'ceiling' | 'floor' | 'wall' | 'direct'
 
 /** How the part of a cable that is out of doors is installed. */
 export type OutsideRun = 'buried' | 'duct' | 'catenary' | 'surface'
+
+/** Where one stretch of a route drawn by hand is run. */
+export interface Leg {
+  in: Exclude<RouteMode, 'auto'>
+  /** The storey whose ceiling void, floor void or walls the stretch is in. Undefined: that of the end the cable starts from. */
+  levelId?: ID
+  /** Height above that storey's floor of a run in or on a wall, metres. Undefined: the height of the accessory. */
+  h?: number
+}
 
 export interface CircuitTest {
   /** Ring end-to-end readings, Ω. */
@@ -403,6 +434,12 @@ export interface Cable {
   via: Vec2[]
   /** Routed by hand: the run goes straight from corner to corner through `via`. */
   manual?: boolean
+  /**
+   * Where each stretch of a hand-drawn route is run: `legs[i]` is the stretch
+   * arriving at `via[i]`, and the last one arrives at the 'b' end. A missing
+   * entry is run wherever the cable as a whole is (`route`).
+   */
+  legs?: (Leg | null)[]
   /** How the part of the run that is out of doors is installed. Undefined: not decided yet. */
   outside?: OutsideRun
   /** Depth of a buried run, or height above ground of an overhead or surface one, metres. */
@@ -461,6 +498,12 @@ export interface Asset extends Placed {
   nextDue: string
   condition: 'good' | 'fair' | 'poor' | 'defective'
   circuitId?: ID
+  /** What it is, from the list of asset types (a lighting column, a feeder pillar…). */
+  kind?: string
+  /** The wired point this record belongs to: the two are one thing, and the record follows the point about. */
+  pointId?: ID
+  /** The board this record belongs to, in the same way (on a site, every board and pillar is on the register). */
+  boardId?: ID
   notes: string
   photoIds: ID[]
   /** Footprint for the 3D box, metres. */
@@ -502,6 +545,52 @@ export interface Certificate {
   data: Record<string, unknown>
 }
 
+// ───────────────────────── Progress on the job ─────────────────────────
+
+/** One stage of the work, and how far on it is. */
+export interface JobStage {
+  id: ID
+  name: string
+  /** How much of the whole job this stage is, against the others (any unit: hours, days, a share). */
+  weight: number
+  /** Per cent complete, 0 to 100. */
+  done: number
+  /** On a site, the building this stage is for. Undefined: the job as a whole, or the site works. */
+  buildingId?: ID
+}
+
+/** What was done on one working day, filled in by the engineer at the end of it. */
+export interface DayLog {
+  id: ID
+  /** yyyy-mm-dd */
+  date: string
+  engineer: string
+  /** Hours worked that day, by everyone together. */
+  hours: number
+  /** How many were on the job. */
+  people: number
+  /** What was done. */
+  notes: string
+  /** Anything holding the job up, or needed for tomorrow. */
+  holdUps: string
+  /** Where each stage stood at the end of the day: stage id → per cent complete. */
+  stages: Record<ID, number>
+  /** The whole job's per cent complete at the end of the day. */
+  overall: number
+  /** How much of the whole job the day added, in per cent. */
+  gain?: number
+  photoIds: ID[]
+}
+
+export interface JobProgress {
+  /** yyyy-mm-dd */
+  start?: string
+  /** The date the job is to be finished by, yyyy-mm-dd. */
+  due?: string
+  stages: JobStage[]
+  days: DayLog[]
+}
+
 // ───────────────────────── Project ─────────────────────────
 
 export interface Party {
@@ -521,6 +610,8 @@ export interface Project {
   sitePostcode: string
   occupier: string
   premises: 'domestic' | 'commercial' | 'industrial' | 'other'
+  /** A single building, or a site of several with roads and equipment out of doors between them. */
+  kind?: 'house' | 'site'
   created: string
   updated: string
   supply: Supply
@@ -531,6 +622,10 @@ export interface Project {
   cables: Cable[]
   /** Which switches work which lights. */
   switching: SwitchGroup[]
+  /** Roads, paths and hard-standings on the site. */
+  roads?: Road[]
+  /** Stages of the work and the daily log of how far on it is. */
+  progress?: JobProgress
   assets: Asset[]
   observations: Observation[]
   certificates: Certificate[]
@@ -547,6 +642,9 @@ export interface ProjectMeta {
   clientName: string
   updated: string
   counts: { buildings: number; circuits: number; points: number; certificates: number }
+  kind?: 'house' | 'site'
+  /** Per cent of the job done, where progress is being kept. */
+  progress?: number
 }
 
 // ───────────────────────── Settings ─────────────────────────
@@ -595,4 +693,5 @@ export type Selection =
   | { t: 'building'; id: ID }
   | { t: 'wall'; id: ID }
   | { t: 'stair'; id: ID }
+  | { t: 'road'; id: ID }
   | null

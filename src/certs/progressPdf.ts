@@ -1,0 +1,168 @@
+// The progress report: one or two pages to send to the client or the office,
+// showing how much of the job is done, building by building, and the daily log.
+
+import { jsPDF } from 'jspdf'
+import autoTable from 'jspdf-autotable'
+import { downloadBlob, safeName } from '../model/actions'
+import { fmtDate, forecast, groups, history, localToday } from '../model/progress'
+import { buildingCode } from '../model/site'
+import type { Project, Settings } from '../model/types'
+import { appFont } from './pdf'
+
+type RGB = [number, number, number]
+const INK: RGB = [22, 27, 34]
+const MUTED: RGB = [95, 105, 118]
+const LINE: RGB = [196, 202, 210]
+const BAR: RGB = [233, 236, 241]
+const ACCENT: RGB = [217, 138, 0]
+const GREEN: RGB = [18, 120, 62]
+const RED: RGB = [190, 30, 30]
+const M = 14
+
+export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
+  const { font: FONT, T } = await appFont(doc)
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  const pr = p.progress
+  const f = forecast(pr, localToday())
+  let y = M
+
+  const font = (size: number, bold = false, colour: RGB = INK) => {
+    doc.setFont(FONT, bold ? 'bold' : 'normal')
+    doc.setFontSize(size)
+    doc.setTextColor(...colour)
+  }
+  const ensure = (h: number) => {
+    if (y + h > H - 16) {
+      doc.addPage()
+      y = M
+    }
+  }
+  const bar = (x: number, yy: number, w: number, h: number, pct: number, colour: RGB = GREEN) => {
+    doc.setFillColor(...BAR)
+    doc.roundedRect(x, yy, w, h, h / 2, h / 2, 'F')
+    const v = Math.max(0, Math.min(100, pct))
+    if (v > 0.5) {
+      doc.setFillColor(...colour)
+      doc.roundedRect(x, yy, Math.max(h, (w * v) / 100), h, h / 2, h / 2, 'F')
+    }
+  }
+  const title = (text: string) => {
+    ensure(14)
+    doc.setFillColor(...BAR)
+    doc.rect(M, y, W - 2 * M, 6.4, 'F')
+    doc.setFillColor(...ACCENT)
+    doc.rect(M, y, 1.2, 6.4, 'F')
+    font(9.5, true)
+    doc.text(T(text.toUpperCase()), M + 3.2, y + 4.4)
+    y += 9
+  }
+
+  // heading
+  font(17, true)
+  doc.text(T('Progress report'), M, y + 6)
+  font(9, false, MUTED)
+  doc.text(T(`As of ${fmtDate(localToday())}`), W - M, y + 6, { align: 'right' })
+  y += 10
+  font(11, true)
+  doc.text(T(p.name), M, y + 4)
+  y += 6
+  font(8.6, false, MUTED)
+  const where = [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', ')
+  const lines = [where, [p.ref && `Job ${p.ref}`, p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   '), s.company.name].filter(Boolean)
+  for (const ln of lines) {
+    doc.text(doc.splitTextToSize(T(ln), W - 2 * M) as string[], M, y + 3.4)
+    y += 4.4
+  }
+  y += 3
+  doc.setDrawColor(...LINE)
+  doc.setLineWidth(0.2)
+  doc.line(M, y, W - M, y)
+  y += 6
+
+  // the whole job
+  font(30, true)
+  const big = `${Math.round(f.done)}%`
+  doc.text(big, M, y + 10)
+  const bw = doc.getTextWidth(big)
+  font(11, true)
+  doc.text(T('done'), M + bw + 3, y + 5)
+  font(9, false, MUTED)
+  doc.text(T(f.done >= 99.5 ? 'The job is finished.' : `${Math.round(f.left)}% left to do`), M + bw + 3, y + 10)
+  if (f.slip !== undefined && f.done < 99.5) {
+    font(9.5, true, f.slip > 0 ? RED : GREEN)
+    doc.text(T(f.slip > 0 ? `${f.slip} day${f.slip === 1 ? '' : 's'} late at this rate` : f.slip < 0 ? `${-f.slip} day${f.slip === -1 ? '' : 's'} ahead at this rate` : 'On time at this rate'), W - M, y + 8, { align: 'right' })
+  }
+  y += 14
+  bar(M, y, W - 2 * M, 5, f.done)
+  y += 10
+
+  const facts: [string, string][] = [
+    ['Started', fmtDate(pr?.start)],
+    ['Due to finish', fmtDate(pr?.due)],
+    ['Days worked', String(f.daysWorked)],
+    ['Hours logged', String(Math.round(f.hours))],
+    ['Rate so far', f.rate > 0 ? `${f.rate.toFixed(1)}% a day` : '—'],
+    ['Working days left', f.daysLeft === undefined ? '—' : String(f.daysLeft)],
+    ['Finish at this rate', f.done >= 99.5 ? 'Done' : fmtDate(f.finish)],
+  ]
+  const cw = (W - 2 * M) / 4
+  facts.forEach(([k, v], i) => {
+    const x = M + (i % 4) * cw
+    const yy = y + Math.floor(i / 4) * 10
+    font(6.8, false, MUTED)
+    doc.text(T(k.toUpperCase()), x, yy + 2.6)
+    font(9.6, true)
+    doc.text(T(v), x, yy + 7)
+  })
+  y += Math.ceil(facts.length / 4) * 10 + 4
+
+  // building by building, stage by stage
+  const gs = groups(p)
+  for (const g of gs) {
+    title(`${g.building && p.kind === 'site' ? `${buildingCode(p, g.building)}  ` : ''}${g.label} — ${Math.round(g.percent)}%`)
+    for (const st of g.stages) {
+      ensure(7)
+      font(8.6)
+      const name = doc.splitTextToSize(T(st.name), W - 2 * M - 70) as string[]
+      doc.text(name[0], M, y + 3.2)
+      bar(W - M - 64, y + 0.8, 50, 3, st.done, st.done >= 100 ? GREEN : ACCENT)
+      font(8.6, true)
+      doc.text(`${Math.round(st.done)}%`, W - M, y + 3.2, { align: 'right' })
+      y += 6
+    }
+    y += 3
+  }
+
+  // the daily log
+  const hist = pr ? history(pr).reverse() : []
+  if (hist.length) {
+    title('Daily log')
+    autoTable(doc, {
+      startY: y,
+      margin: { left: M, right: M, top: M, bottom: 16 },
+      theme: 'grid',
+      styles: { font: FONT, fontSize: 7.8, cellPadding: 1.3, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'top' },
+      headStyles: { font: FONT, fontStyle: 'bold', fillColor: BAR, textColor: INK, lineColor: LINE, lineWidth: 0.2 },
+      columnStyles: { 0: { cellWidth: 25 }, 1: { cellWidth: 24 }, 2: { cellWidth: 12, halign: 'right' }, 3: { cellWidth: 12, halign: 'right' }, 4: { cellWidth: 15, halign: 'right' } },
+      head: [['Date', 'Engineer', 'Hours', 'People', 'Job at', 'What was done', 'Hold-ups / next']].map((r) => r.map(T)),
+      body: hist.map((d) => [fmtDate(d.date).replace(/ \d{4}$/, ''), d.engineer, String(d.hours), String(d.people), `${Math.round(d.overall)}%`, d.notes, d.holdUps].map(T)),
+    })
+  }
+
+  const pages = doc.getNumberOfPages()
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i)
+    font(7, false, MUTED)
+    doc.text(T('Progress is the engineer’s assessment of each stage, weighted by the size of the stage.'), M, H - 8)
+    doc.text(`Page ${i} of ${pages}`, W - M, H - 8, { align: 'right' })
+  }
+  doc.setProperties({ title: `Progress report — ${p.name}`, creator: 'EProject' })
+  return doc
+}
+
+export async function exportProgressPdf(p: Project, s: Settings): Promise<void> {
+  const doc = await buildProgressPdf(p, s)
+  await downloadBlob(doc.output('blob'), `${safeName(p.name)}-progress-${localToday()}.pdf`)
+}

@@ -1,15 +1,17 @@
 import { produce } from 'immer'
 import { create } from 'zustand'
 import { onStorageProblem, storage } from '../platform/storage'
-import { buildDemo } from './demo'
+import { buildDemo, buildSiteDemo } from './demo'
 import { stairLayout, stairCount, stairRise } from '../geom/geom'
 import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
-import type { ID, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
+import { overall } from './progress'
+import { ensureGrounds, keepRegister } from './site'
+import type { ID, Leg, NodeRef, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
 
-export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'more'
+export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site' | 'road'
 
 export interface Layers {
   cables: boolean
@@ -29,6 +31,13 @@ export interface Layers {
   structure: boolean
   /** Letters on the plan tying each switch to the lights it works. */
   switching: boolean
+}
+
+/** A cable part-way through being drawn with the Cable tool. */
+export interface CableDraft {
+  from: NodeRef
+  /** The corners put down so far, in site plan coordinates, each with where the stretch arriving at it is run. */
+  pts: { at: Vec2; leg: Leg | null }[]
 }
 
 export interface Target {
@@ -84,8 +93,17 @@ export interface UI {
   askOutside?: ID
   /** Which joists the plan shows: under this floor, or over this ceiling. */
   joistSide: 'floor' | 'ceiling'
-  /** Where cables drawn with the Cable tool are run. */
+  /** Where the next stretch drawn with the Cable tool is run. */
   cableRoute: RouteMode
+  /** How high the next stretch is, when it is run in or on a wall, metres. Undefined: level with the item the cable starts at. */
+  cableH?: number
+  /** The cable being drawn with the Cable tool. It is kept when the storey shown is changed, so a run can go from floor to floor. */
+  cableDraft?: CableDraft
+  /** Site tool: what a tap on open ground does. */
+  /** What the Road tool draws next. */
+  roadKind?: 'road' | 'path' | 'parking'
+  /** Assets tab: show only this building's. */
+  assetBuilding?: ID
 }
 
 const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true }
@@ -114,7 +132,8 @@ interface State {
   ui: UI
   dirty: boolean
   init(): Promise<void>
-  createProject(name: string, demo?: boolean): Promise<void>
+  /** `demo` opens an example instead of an empty job; `kind` says whether a new job is one building or a site. */
+  createProject(name: string, demo?: boolean | 'site', kind?: 'house' | 'site'): Promise<void>
   importProject(p: Project): Promise<void>
   openProject(id: ID): Promise<void>
   closeProject(): Promise<void>
@@ -142,7 +161,9 @@ function metaOf(p: Project): ProjectMeta {
     siteAddress: p.siteAddress,
     clientName: p.client.name,
     updated: p.updated,
-    counts: { buildings: p.buildings.length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
+    counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
+    kind: p.kind,
+    progress: p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined,
   }
 }
 
@@ -222,6 +243,13 @@ export function migrate(p: Project): Project {
       a.pat ??= []
       a.photoIds ??= []
     }
+    // a site always has its open ground to put roads and columns on
+    if (d.kind === 'site') ensureGrounds(d)
+    if (d.progress) {
+      d.progress.stages ??= []
+      d.progress.days ??= []
+    }
+    keepRegister(d)
   })
 }
 
@@ -233,7 +261,8 @@ function show(p: Project) {
     past: [],
     future: [],
     dirty: false,
-    ui: { ...baseUi(), screen: 'project', buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined },
+    // a site opens on the whole site, a house on its ground floor
+    ui: { ...baseUi(), screen: 'project', buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' ? 'site' : 'select' },
   })
 }
 
@@ -280,9 +309,15 @@ export const useStore = create<State>((set, get) => ({
     if (last && index.some((m) => m.id === last)) await get().openProject(last)
   },
 
-  async createProject(name, demo) {
-    const p = demo ? buildDemo() : newProject(name || 'Untitled project')
+  async createProject(name, demo, kind) {
+    const p = demo === 'site' ? buildSiteDemo() : demo ? buildDemo() : newProject(name || 'Untitled project')
     if (demo && name) p.name = name
+    if (!demo && kind === 'site') {
+      p.kind = 'site'
+      p.premises = 'commercial'
+      p.buildings[0].name = 'Building 1'
+      ensureGrounds(p)
+    }
     await get().importProject(p)
   },
 
@@ -351,6 +386,8 @@ export const useStore = create<State>((set, get) => ({
     if (!cur) return
     const next = produce(cur, (d) => {
       fn(d)
+      // every wired column, post and pillar keeps its record on the asset register
+      keepRegister(d)
       d.updated = nowIso()
     })
     if (next === cur) return

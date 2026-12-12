@@ -3,7 +3,7 @@
 
 import { bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, lerp, levelPoints, levelWalls, mul, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, sub, v } from '../geom/geom'
 import { CABLE_TYPE } from '../elec/bs7671'
-import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, POINT_KIND, ROOM_TYPE, pointKind } from './catalog'
+import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catalog'
 import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
 import type {
   Asset,
@@ -102,8 +102,12 @@ export function addBuilding(p: Project, name?: string): Building {
   // Place new buildings to the right of everything already on the site.
   let maxX = 0
   for (const b of p.buildings) for (const l of b.levels) for (const q of levelPoints(l, b)) maxX = Math.max(maxX, b.origin.x + q.x)
-  const b = newBuilding(name ?? `Building ${p.buildings.length + 1}`, v(Math.ceil(maxX + 4), 0))
-  p.buildings.push(b)
+  const real = p.buildings.filter((x) => !x.grounds).length
+  const b = newBuilding(name ?? `Building ${real + 1}`, v(Math.ceil(maxX + 4), 0))
+  // the grounds of a site stay last in the list
+  const at = p.buildings.findIndex((x) => x.grounds)
+  if (at < 0) p.buildings.push(b)
+  else p.buildings.splice(at, 0, b)
   return b
 }
 
@@ -538,9 +542,15 @@ export function chainTail(p: Project, circuitId: ID): NodeRef | undefined {
   return feeds[feeds.length - 1].b
 }
 
-export function connect(p: Project, circuitId: ID, a: NodeRef, b: NodeRef, role: Cable['role'] = 'feed'): Cable | undefined {
+/**
+ * Join two things with a cable. The same two are not joined twice on one
+ * circuit — except `twin`, for the one case where that is right: a ring with a
+ * single socket on it, whose two legs both run between the socket and the board.
+ */
+export function connect(p: Project, circuitId: ID, a: NodeRef, b: NodeRef, role: Cable['role'] = 'feed', twin = false): Cable | undefined {
   if (sameNode(a, b)) return undefined
-  if (p.cables.some((c) => c.circuitId === circuitId && ((sameNode(c.a, a) && sameNode(c.b, b)) || (sameNode(c.a, b) && sameNode(c.b, a))))) return undefined
+  const already = p.cables.filter((c) => c.circuitId === circuitId && ((sameNode(c.a, a) && sameNode(c.b, b)) || (sameNode(c.a, b) && sameNode(c.b, a)))).length
+  if (already > (twin ? 1 : 0)) return undefined
   const cable: Cable = { id: uid(), circuitId, a, b, route: 'auto', via: [], role }
   p.cables.push(cable)
   return cable
@@ -552,11 +562,49 @@ export function isRingClosed(p: Project, circuitId: ID): boolean {
   return p.cables.filter((x) => x.circuitId === circuitId && (sameNode(x.a, { t: 'b', id: c.boardId }) || sameNode(x.b, { t: 'b', id: c.boardId }))).length >= 2
 }
 
-export function closeRing(p: Project, circuitId: ID): Cable | undefined {
+/**
+ * The far end of a ring that has not yet been brought back to its board: the
+ * socket the second leg has to leave from. Undefined for a ring that is closed,
+ * one with nothing on it, or a circuit that is not a ring.
+ */
+export function ringTail(p: Project, circuitId: ID): NodeRef | undefined {
   const c = p.circuits.find((x) => x.id === circuitId)
-  const tail = chainTail(p, circuitId)
+  if (!c || c.kind !== 'ring' || isRingClosed(p, circuitId)) return undefined
+  const feeds = p.cables.filter((x) => x.circuitId === circuitId && x.role === 'feed')
+  if (!feeds.length) return undefined
+  const key = (n: NodeRef) => `${n.t}:${n.id}`
+  const next = new Map<string, NodeRef[]>()
+  for (const f of feeds) {
+    next.set(key(f.a), [...(next.get(key(f.a)) ?? []), f.b])
+    next.set(key(f.b), [...(next.get(key(f.b)) ?? []), f.a])
+  }
+  const ends = (n: NodeRef) => n.t === 'p' && (next.get(key(n))?.length ?? 0) === 1
+  // normally the last socket wired
+  const last = chainTail(p, circuitId)
+  if (last && ends(last)) return last
+  // otherwise the dead end furthest round from the board
+  const board: NodeRef = { t: 'b', id: c.boardId }
+  const hops = new Map<string, number>([[key(board), 0]])
+  const queue: NodeRef[] = [board]
+  let best: NodeRef | undefined
+  while (queue.length) {
+    const n = queue.shift()!
+    for (const m of next.get(key(n)) ?? []) {
+      if (hops.has(key(m))) continue
+      hops.set(key(m), hops.get(key(n))! + 1)
+      queue.push(m)
+      if (ends(m) && (!best || hops.get(key(m))! >= hops.get(key(best))!)) best = m
+    }
+  }
+  return best
+}
+
+/** Bring a ring back to its board from its last socket, or from `from` where that is given. */
+export function closeRing(p: Project, circuitId: ID, from?: NodeRef): Cable | undefined {
+  const c = p.circuits.find((x) => x.id === circuitId)
+  const tail = from ?? ringTail(p, circuitId) ?? chainTail(p, circuitId)
   if (!c || !tail || tail.t === 'b') return undefined
-  return connect(p, circuitId, tail, { t: 'b', id: c.boardId })
+  return connect(p, circuitId, tail, { t: 'b', id: c.boardId }, 'feed', c.kind === 'ring')
 }
 
 export function addPoint(
@@ -645,11 +693,14 @@ export function removeLevel(p: Project, buildingId: ID, levelId: ID) {
 }
 
 export function removeBuilding(p: Project, buildingId: ID) {
-  if (p.buildings.length <= 1) return
   const b = p.buildings.find((x) => x.id === buildingId)
   if (!b) return
+  // a project keeps at least one building, and a site keeps its grounds
+  if (b.grounds ? p.kind === 'site' : p.buildings.filter((x) => !x.grounds).length <= 1) return
   for (const l of b.levels) removeLevelItems(p, l.id)
   p.buildings = p.buildings.filter((x) => x.id !== buildingId)
+  if (b.grounds) p.roads = []
+  if (p.progress) p.progress.stages = p.progress.stages.filter((s) => s.buildingId !== buildingId)
 }
 
 export function addAsset(p: Project, at: Placed, name: string, category: AssetCategory, opts: Partial<Asset> = {}): Asset {

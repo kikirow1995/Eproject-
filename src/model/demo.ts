@@ -19,8 +19,11 @@ import {
   newProject,
   today,
 } from './ops'
+import { placeAuto } from './auto'
 import { addGang, setLightGroup } from './lighting'
-import type { ID, Placed, Project } from './types'
+import { logDay, startProgress } from './progress'
+import { addAssetOfType, addRoad, ensureGrounds, keepRegister } from './site'
+import type { Asset, ID, Placed, Project } from './types'
 
 const N = Math.PI / 2 // faces +y (item on a wall along the top of a room)
 const S = -Math.PI / 2
@@ -30,6 +33,17 @@ const W = Math.PI
 function shiftDate(days: number): string {
   const d = new Date()
   d.setDate(d.getDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+/** The date so many working days before today (Saturdays and Sundays are not counted). */
+function workdaysAgo(n: number): string {
+  const d = new Date()
+  d.setHours(12)
+  while (n > 0) {
+    d.setDate(d.getDate() - 1)
+    if (d.getDay() !== 0 && d.getDay() !== 6) n--
+  }
   return d.toISOString().slice(0, 10)
 }
 
@@ -291,5 +305,175 @@ export function buildDemo(): Project {
   }
   void gs1
   void gs2
+  return p
+}
+
+/**
+ * An example site: three buildings with their own boards and codes, a road
+ * and a car park between them, and lighting columns, bollards, a gate and an
+ * EV post out of doors, fed from a feeder pillar. Progress is being kept.
+ */
+export function buildSiteDemo(): Project {
+  const p = newProject('Example site — Mill Lane Business Park')
+  p.kind = 'site'
+  p.premises = 'commercial'
+  p.ref = 'J-2210'
+  p.client = { name: 'Mill Lane Estates Ltd', address: 'Mill Lane, Westbury', postcode: 'BA13 4YY', phone: '', email: '' }
+  p.siteAddress = 'Mill Lane Business Park, Westbury'
+  p.sitePostcode = 'BA13 4YY'
+  p.occupier = 'Various tenants'
+  p.supply.phases = 3
+  p.supply.fuseRating = 200
+  p.supply.dno = 'Local DNO'
+  p.notes = 'Example site. Each building has its own code, boards and assets; the roads, columns and pillar are on the site grounds.'
+
+  const at = (b: ID, l: ID, x: number, y: number, h: number, angle: number): Placed => ({ buildingId: b, levelId: l, x, y, h, angle })
+
+  // ── Unit A: workshop with an office, and the main intake ──
+  const ua = p.buildings[0]
+  ua.name = 'Unit A'
+  ua.code = 'UA'
+  ua.origin = v(0, 0)
+  ua.roof = defaultRoof('gable')
+  ua.finish = 'metal'
+  const ua0 = ua.levels[0]
+  ua0.height = 3.2
+  addRoom(p, ua.id, ua0.id, rectPoly(v(0, 0), v(9, 8)), 'commercial', 'Workshop')
+  addRoom(p, ua.id, ua0.id, rectPoly(v(9, 0), v(13, 4)), 'office', 'Office')
+  addRoom(p, ua.id, ua0.id, rectPoly(v(9, 4), v(13, 8)), 'plant', 'Intake room')
+  addOpening(p, ua.id, ua0.id, { kind: 'door', x: 4.5, y: 8, angle: 0, width: 3, height: 2.8, sill: 0 })
+  addOpening(p, ua.id, ua0.id, { kind: 'door', x: 11, y: 8, angle: 0, width: 0.9, height: 2.0, sill: 0 })
+  addOpening(p, ua.id, ua0.id, { kind: 'door', x: 9, y: 2, angle: N, width: 0.84, height: 2.0, sill: 0 })
+  addOpening(p, ua.id, ua0.id, { kind: 'window', x: 11, y: 0, angle: 0, width: 1.5, height: 1.2, sill: 0.9 })
+  const msb = addBoard(p, at(ua.id, ua0.id, 13, 6, 1.5, W), { name: 'Main switchboard', kind: 'distribution-board', phases: 3, ways: 18, mainType: 'mccb', mainRating: 200 })
+
+  // ── Unit B ──
+  const ub = addBuilding(p, 'Unit B')
+  ub.code = 'UB'
+  ub.origin = v(19, 0)
+  ub.roof = defaultRoof('gable')
+  ub.finish = 'metal'
+  const ub0 = ub.levels[0]
+  ub0.height = 3.2
+  addRoom(p, ub.id, ub0.id, rectPoly(v(0, 0), v(10, 8)), 'commercial', 'Unit B')
+  addOpening(p, ub.id, ub0.id, { kind: 'door', x: 5, y: 8, angle: 0, width: 3, height: 2.8, sill: 0 })
+
+  // ── Gatehouse ──
+  const gh = addBuilding(p, 'Gatehouse')
+  gh.code = 'GH'
+  gh.origin = v(-9, 13)
+  gh.roof = defaultRoof('flat')
+  gh.finish = 'brick'
+  const gh0 = gh.levels[0]
+  addRoom(p, gh.id, gh0.id, rectPoly(v(0, 0), v(3, 3)), 'office', 'Gatehouse')
+  addOpening(p, gh.id, gh0.id, { kind: 'door', x: 3, y: 1.5, angle: N, width: 0.84, height: 2.0, sill: 0 })
+  addOpening(p, gh.id, gh0.id, { kind: 'window', x: 1.5, y: 3, angle: 0, width: 1.2, height: 1.1, sill: 0.9 })
+
+  // ── Site grounds: road, car park, pillar and what stands out of doors ──
+  const gr = ensureGrounds(p)
+  const gr0 = gr.levels[0]
+  const road = addRoad(p, 'road', [v(-14, 18.5), v(34, 18.5)])
+  road.name = 'Mill Lane access road'
+  const spur = addRoad(p, 'road', [v(15.5, 18.5), v(15.5, 9.5)])
+  spur.name = 'Service yard road'
+  spur.width = 4.5
+  const park = addRoad(p, 'parking', [v(0, 10), v(13, 10), v(13, 15.2), v(0, 15.2)])
+  park.name = 'Car park'
+  const path = addRoad(p, 'path', [v(-5.5, 14.5), v(-1, 14.5), v(-1, 9), v(11, 9)])
+  path.name = 'Footpath to Unit A'
+
+  // distribution: a sub-main to each of the other boards
+  const sub = (name: string, rating: number) => addCircuit(p, msb.id, 'submain', { name, ocpd: { type: 'BS88-2', curve: 'B', rating, ka: 80 }, csa: 16, cpc: 16, ib: Math.round(rating * 0.6) })
+  const sFp = sub('Feeder pillar FP1', 63)
+  const fp = addBoard(p, at(gr.id, gr0.id, 14, 9.2, 1, 0), { name: 'Feeder pillar FP1', kind: 'feeder-pillar', ways: 8, fedBy: sFp.id, mainRating: 63, spd: true })
+  const k1 = connect(p, sFp.id, { t: 'b', id: msb.id }, { t: 'b', id: fp.id }, 'feed')
+  if (k1) Object.assign(k1, { outside: 'duct', outsideAt: 0.6 })
+  const sUb = sub('Unit B', 100)
+  const dbB = addBoard(p, at(ub.id, ub0.id, 0, 6, 1.5, E), { name: 'DB-B', kind: 'distribution-board', phases: 3, ways: 12, fedBy: sUb.id, mainRating: 100 })
+  const k2 = connect(p, sUb.id, { t: 'b', id: msb.id }, { t: 'b', id: dbB.id }, 'feed')
+  if (k2) Object.assign(k2, { outside: 'duct', outsideAt: 0.75 })
+  const sGh = sub('Gatehouse', 32)
+  sGh.csa = 6
+  sGh.cpc = 6
+  const dbG = addBoard(p, at(gh.id, gh0.id, 0, 1.5, 1.5, E), { name: 'DB-GH', kind: 'consumer-unit', ways: 6, fedBy: sGh.id, mainRating: 63 })
+  const k3 = connect(p, sGh.id, { t: 'b', id: fp.id }, { t: 'b', id: dbG.id }, 'feed')
+  if (k3) Object.assign(k3, { outside: 'buried', outsideAt: 0.6 })
+  // the gatehouse sub-main comes off the pillar
+  sGh.boardId = fp.id
+  sGh.way = 1
+
+  // lighting columns along the road, looped one to the next from the pillar
+  const G = (x: number, y: number, h = 0.6) => at(gr.id, gr0.id, x, y, h, 0)
+  for (const x of [12, 4, -4, -11, 20, 28]) placeAuto(p, 'lamp-post', G(x, 15.4))
+  placeAuto(p, 'bollard-light', G(-4.8, 13.6, 0.3))
+  placeAuto(p, 'bollard-light', G(-4.8, 15.6, 0.3))
+  placeAuto(p, 'gate-motor', G(-7, 16.6, 0.4))
+  placeAuto(p, 'ev-post', G(2, 10.4, 1))
+  placeAuto(p, 'ev-post', G(5, 10.4, 1))
+  placeAuto(p, 'sign-light', G(-12.5, 16.2, 0.5))
+  // everything out of doors is in armoured cable in the ground
+  const outdoors = new Set(p.points.filter((pt) => pt.buildingId === gr.id).map((pt) => pt.id))
+  for (const k of p.cables) if ((k.a.t === 'p' && outdoors.has(k.a.id)) || (k.b.t === 'p' && outdoors.has(k.b.id))) Object.assign(k, { outside: 'duct', outsideAt: 0.6 })
+  for (const c of p.circuits) {
+    if (!p.points.some((pt) => pt.circuitId === c.id && outdoors.has(pt.id))) continue
+    c.cable = 'swa90'
+    c.method = 'D1'
+    c.csa = Math.max(c.csa, c.kind === 'ev' ? 10 : 6)
+    c.cpc = c.csa
+  }
+
+  // a little inside each building
+  const A = (x: number, y: number, h: number, a: number) => at(ua.id, ua0.id, x, y, h, a)
+  for (const [x, y] of [[2.2, 2], [6.8, 2], [2.2, 6], [6.8, 6]] as const) placeAuto(p, 'batten', A(x, y, 3.2, 0))
+  placeAuto(p, 'switch1', A(4.9, 8, 1.2, S))
+  for (const [x, y, a] of [[0, 2, E], [0, 6, E], [4, 0, N], [8, 0, N]] as const) placeAuto(p, 'socket2', A(x, y, 0.45, a))
+  placeAuto(p, 'commando', A(9, 6.5, 1.2, W))
+  placeAuto(p, 'light', A(11, 2, 3.2, 0))
+  placeAuto(p, 'switch1', A(9, 2.8, 1.2, E))
+  placeAuto(p, 'socket2', A(13, 1.5, 0.45, W))
+  const B = (x: number, y: number, h: number, a: number) => at(ub.id, ub0.id, x, y, h, a)
+  for (const [x, y] of [[2.5, 2.5], [7.5, 2.5], [2.5, 5.5], [7.5, 5.5]] as const) placeAuto(p, 'batten', B(x, y, 3.2, 0))
+  placeAuto(p, 'switch1', B(6.8, 8, 1.2, S))
+  for (const [x, y, a] of [[10, 2, W], [10, 6, W], [4, 0, N]] as const) placeAuto(p, 'socket2', B(x, y, 0.45, a))
+  const H = (x: number, y: number, h: number, a: number) => at(gh.id, gh0.id, x, y, h, a)
+  placeAuto(p, 'light', H(1.5, 1.5, 2.4, 0))
+  placeAuto(p, 'switch1', H(3, 0.8, 1.2, W))
+  placeAuto(p, 'socket2', H(1.5, 0, 0.45, N))
+  placeAuto(p, 'heater', H(0, 2.6, 0.3, E))
+
+  // ── Assets: each building has its own, coded for it ──
+  addAssetOfType(p, A(9.2, 0.4, 1.4, 0), 'fire-panel', { name: 'Fire alarm panel', make: 'Kentec', installed: '2021-04-02', lastService: shiftDate(-120), nextDue: shiftDate(60) })
+  addAssetOfType(p, A(1.5, 4, 0, 0), 'machine', { name: 'Compressor', make: 'Atlas Copco', serial: 'AC-44871', installed: '2019-08-20', nextDue: shiftDate(-12), condition: 'fair' })
+  addAssetOfType(p, A(5, 4, 0, 0), 'machine', { name: 'Pillar drill' })
+  addAssetOfType(p, B(8.6, 0.6, 0, 0), 'ahu', { name: 'Extract fan unit', nextDue: shiftDate(30) })
+  addAssetOfType(p, H(2.6, 2.6, 1.2, 0), 'access-panel', { name: 'Gate and barrier controller' })
+  addAssetOfType(p, G(16.5, 16.2, 0), 'draw-pit', { name: 'Draw pit, yard road crossing' })
+  addAssetOfType(p, G(-9.5, 17, 0), 'draw-pit', { name: 'Draw pit, main gate' })
+  keepRegister(p)
+  // every board and pillar is on the register of its own accord: fill in what is known about them
+  const record = (boardId: ID, patch: Partial<Asset>) => Object.assign(p.assets.find((a) => a.boardId === boardId) ?? {}, patch)
+  record(msb.id, { make: 'Schneider', model: 'Prisma', installed: '2021-03-12', nextDue: shiftDate(150) })
+  record(fp.id, { make: 'Lucy Zodion', installed: '2021-03-18', nextDue: shiftDate(200) })
+  record(dbB.id, { installed: '2021-03-12' })
+
+  // ── Progress: a job part-way through, with the last few days logged ──
+  const pr = startProgress(p, 'install')
+  pr.start = workdaysAgo(7)
+  pr.due = shiftDate(16)
+  const set = (buildingId: ID | undefined, done: number[]) => {
+    const st = pr.stages.filter((s) => s.buildingId === buildingId)
+    const out: Record<ID, number> = {}
+    st.forEach((s, i) => (out[s.id] = done[i] ?? 0))
+    return out
+  }
+  const day = (ago: number, engineer: string, hours: number, people: number, notes: string, holdUps: string, stages: Record<ID, number>) =>
+    logDay(p, { date: workdaysAgo(ago), engineer, hours, people, notes, holdUps, stages })
+  day(7, 'J. Carter', 16, 2, 'Site set-up. Isolations agreed with the client. Trench for the pillar feed marked out.', '', { ...set(ua.id, [100, 5]), ...set(undefined, [15]) })
+  day(6, 'J. Carter', 16, 2, 'Unit A first fix: tray along the workshop walls, drops for sockets.', '', { ...set(ua.id, [100, 30]), ...set(undefined, [35]) })
+  day(5, 'J. Carter', 24, 3, 'Ducts in across the yard road and to the gatehouse. Unit A first fix carried on.', 'Waiting on the draw pit covers — due Thursday.', { ...set(ua.id, [100, 55]), ...set(undefined, [70, 10]) })
+  day(4, 'S. Okafor', 16, 2, 'Unit B set-up and first fix started. SWA pulled to the pillar.', '', { ...set(ub.id, [100, 20]), ...set(undefined, [80, 40]) })
+  day(3, 'J. Carter', 24, 3, 'Unit A first fix finished, second fix started. Pillar mounted and glanded.', '', { ...set(ua.id, [100, 100, 25]), ...set(ub.id, [100, 45]), ...set(undefined, [90, 60, 10]) })
+  day(2, 'S. Okafor', 16, 2, 'Four columns stood and wired. Gatehouse first fix.', 'Two columns short on delivery.', { ...set(gh.id, [100, 60]), ...set(undefined, [100, 70, 45]) })
+  day(1, 'J. Carter', 16, 2, 'Unit A second fix. Unit B first fix nearly done.', '', { ...set(ua.id, [100, 100, 60]), ...set(ub.id, [100, 80]), ...set(undefined, [100, 75, 45]) })
   return p
 }

@@ -2,10 +2,10 @@ import { LayoutGrid, Search, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { nodeName } from '../elec/routes'
 import { loosePoints, planFor } from '../model/auto'
-import { POINT_GROUPS, POINT_KINDS, QUICK_KINDS, kindName, pointKind } from '../model/catalog'
-import { chainTail, circuitRef, closeRing, isRingClosed } from '../model/ops'
+import { POINT_GROUPS, POINT_KINDS, QUICK_KINDS, SITE_KINDS, kindName, pointKind } from '../model/catalog'
+import { chainTail, circuitRef, ringTail } from '../model/ops'
 import { placeHint } from '../model/place'
-import { wireLooseNow } from '../model/placing'
+import { ringToBoard, wireLooseNow } from '../model/placing'
 import { useProject, useStore, useUi } from '../model/store'
 import { BoardSymbol, KindIcon } from '../plan/symbols'
 import { Modal } from '../ui/kit'
@@ -18,9 +18,9 @@ export function pickKind(kind: string) {
   st.setUi({ placeKind: kind, tool: 'point', chainFrom: undefined, recentKinds: recent, panel: 'none', selection: null })
 }
 
-const BoardIcon = ({ size = 30 }: { size?: number }) => (
+const BoardIcon = ({ size = 30, pillar }: { size?: number; pillar?: boolean }) => (
   <svg width={size} height={size} viewBox="-1.7 -1.5 3.4 3" style={{ flex: '0 0 auto', ['--plan-bg' as string]: 'var(--panel)', ['--plan-text' as string]: 'currentColor' }}>
-    <BoardSymbol />
+    <BoardSymbol pillar={pillar} />
   </svg>
 )
 
@@ -31,7 +31,7 @@ const BoardIcon = ({ size = 30 }: { size?: number }) => (
 export function ItemTray(props: { onNewCircuit: () => void }) {
   const p = useProject()
   const ui = useUi()
-  const { setUi, mutate, toast } = useStore.getState()
+  const { setUi } = useStore.getState()
   const building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
   const level = building?.levels.find((l) => l.id === ui.levelId) ?? building?.levels[0]
   const boardTool = ui.tool === 'board'
@@ -45,7 +45,10 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
   const joins = plan?.circuitId ? p.circuits.find((c) => c.id === plan.circuitId) : undefined
   const tint = boardTool ? 'var(--text)' : (manual?.color ?? joins?.color ?? 'var(--accent)')
   const loose = useMemo(() => loosePoints(p).length, [p])
-  const kinds = [...ui.recentKinds.filter((k) => !QUICK_KINDS.some((q) => q.id === k)).map((id) => ({ id, name: kindName(id) })), ...QUICK_KINDS]
+  // out on the grounds the everyday items are columns, bollards and posts; indoors, sockets and lights
+  const onGrounds = !!building?.grounds
+  const usual = onGrounds ? [...SITE_KINDS, ...QUICK_KINDS.filter((q) => ['outside-light', 'floodlight', 'socket-out', 'isolator', 'jb'].includes(q.id))] : QUICK_KINDS
+  const kinds = [...ui.recentKinds.filter((k) => !usual.some((q) => q.id === k)).map((id) => ({ id, name: kindName(id) })), ...usual]
   const noBoard = p.boards.length === 0
 
   // keep the held item in sight in the strip, and let the app know the tray is up
@@ -64,7 +67,7 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
   }, [])
 
   let status: ReactNode
-  if (boardTool) status = noBoard ? 'Tap a wall where the consumer unit is' : 'Tap a wall where the board is'
+  if (boardTool) status = onGrounds ? 'Tap where the feeder pillar stands' : noBoard ? 'Tap a wall where the consumer unit is' : 'Tap a wall where the board is'
   else if (manual) {
     const from = ui.chainFrom ?? chainTail(p, manual.id)
     status = (
@@ -103,9 +106,9 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
         }}
       >
-        <button className={`tray-item ${boardTool ? 'on' : ''} ${noBoard && !boardTool ? 'nudge' : ''}`} onClick={() => setUi({ tool: 'board', chainFrom: undefined, selection: null })} title="Consumer unit or distribution board">
-          <BoardIcon />
-          {noBoard ? 'Consumer unit' : 'Board'}
+        <button className={`tray-item ${boardTool ? 'on' : ''} ${noBoard && !boardTool ? 'nudge' : ''}`} onClick={() => setUi({ tool: 'board', chainFrom: undefined, selection: null })} title={onGrounds ? 'Feeder pillar' : 'Consumer unit or distribution board'}>
+          <BoardIcon pillar={onGrounds} />
+          {onGrounds ? 'Feeder pillar' : noBoard ? 'Consumer unit' : 'Board'}
         </button>
         <span className="tray-sep" />
         {kinds.map((k) => {
@@ -167,16 +170,9 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
             End spur <X size={13} />
           </button>
         )}
-        {manual?.kind === 'ring' && !isRingClosed(p, manual.id) && chainTail(p, manual.id)?.t === 'p' && (
-          <button
-            className="btn sm primary"
-            style={{ flex: '0 0 auto' }}
-            onClick={() => {
-              mutate((d) => void closeRing(d, manual.id))
-              toast('Ring closed back to the board')
-            }}
-          >
-            Close ring
+        {manual?.kind === 'ring' && ringTail(p, manual.id) && (
+          <button className="btn sm primary" style={{ flex: '0 0 auto' }} onClick={() => ringToBoard(manual.id)} title="Run the second leg of the ring from its last socket back to the board">
+            Ring back to board
           </button>
         )}
         <button className="btn sm" style={{ flex: '0 0 auto' }} onClick={() => setUi({ tool: 'select', chainFrom: undefined })} title="Finish adding items (Esc)">

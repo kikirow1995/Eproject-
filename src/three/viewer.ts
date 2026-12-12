@@ -38,7 +38,8 @@ import { ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/cata
 import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
 import { cableMakeup, groupOfLight, groupsOfSwitch } from '../model/lighting'
-import type { Building, ID, JoistDir, Level, Placed, Project, Selection, Stair, Vec2, Vec3 } from '../model/types'
+import { isLinked } from '../model/site'
+import type { Building, ID, JoistDir, Level, Placed, Project, Road, Selection, Stair, Vec2, Vec3 } from '../model/types'
 import { OBS_COLOR } from '../plan/symbols'
 
 export interface ViewOpts {
@@ -253,6 +254,93 @@ const SKY_HORIZON = 0xd4e6f6
 /** Size of one tile of the ground's pattern, metres. */
 const TILE = 6
 
+/** A column, post or pedestal that stands out of doors, built at the origin with its foot on the ground. */
+function outdoorShape(g: THREE.Group, kind: string, tall: number, cmat: THREE.Material) {
+  const steel = new THREE.MeshLambertMaterial({ color: 0x7d8792 })
+  const dark = new THREE.MeshLambertMaterial({ color: 0x2f3742 })
+  const lamp = new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 })
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    g.add(m)
+    return m
+  }
+  const pole = (r0: number, r1: number, h: number, mat: THREE.Material = steel, x = 0, z = 0) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, h, 14), mat)
+    m.position.set(x, h / 2, z)
+    g.add(m)
+    return m
+  }
+  switch (kind) {
+    case 'lamp-post': {
+      pole(0.09, 0.05, tall)
+      // the door in the base is where it is wired: the circuit's colour
+      box(0.2, 0.5, 0.2, cmat, 0, 0.55, 0)
+      box(1.0, 0.06, 0.08, steel, 0.5, tall, 0)
+      box(0.55, 0.1, 0.24, dark, 0.95, tall - 0.02, 0)
+      box(0.45, 0.03, 0.18, lamp, 0.95, tall - 0.085, 0)
+      break
+    }
+    case 'flood-mast': {
+      pole(0.13, 0.08, tall)
+      box(0.26, 0.6, 0.26, cmat, 0, 0.6, 0)
+      box(1.6, 0.08, 0.08, steel, 0, tall, 0)
+      for (const x of [-0.6, 0, 0.6]) {
+        box(0.42, 0.3, 0.12, dark, x, tall - 0.22, 0.1)
+        box(0.36, 0.24, 0.02, lamp, x, tall - 0.22, 0.17)
+      }
+      break
+    }
+    case 'bollard-light': {
+      pole(0.09, 0.09, tall * 0.78, dark)
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, tall * 0.16, 14), lamp)
+      band.position.y = tall * 0.86
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, tall * 0.06, 14), cmat)
+      cap.position.y = tall * 0.97
+      g.add(band, cap)
+      break
+    }
+    case 'cctv-column': {
+      pole(0.08, 0.05, tall)
+      box(0.18, 0.4, 0.18, cmat, 0, 0.5, 0)
+      box(0.32, 0.12, 0.12, dark, 0.2, tall - 0.05, 0)
+      break
+    }
+    case 'sign-light': {
+      pole(0.04, 0.04, tall, steel, -0.4)
+      pole(0.04, 0.04, tall, steel, 0.4)
+      box(1.0, 0.75, 0.08, lamp, 0, tall - 0.45, 0)
+      box(1.06, 0.06, 0.1, cmat, 0, tall - 0.04, 0)
+      break
+    }
+    case 'ev-post': {
+      box(0.3, tall, 0.2, dark, 0, tall / 2, 0)
+      box(0.2, 0.3, 0.01, lamp, 0, tall * 0.72, 0.105)
+      box(0.3, 0.06, 0.2, cmat, 0, tall + 0.03, 0)
+      break
+    }
+    case 'gate-motor': {
+      box(0.35, tall, 0.35, cmat, 0, tall / 2, 0)
+      // the arm of a barrier, lying across the way
+      box(3.2, 0.09, 0.07, new THREE.MeshLambertMaterial({ color: 0xf1f3f5 }), 1.75, tall - 0.12, 0)
+      box(0.5, 0.1, 0.08, new THREE.MeshLambertMaterial({ color: 0xd43c3c }), 3.1, tall - 0.12, 0)
+      break
+    }
+    case 'pump': {
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.08, 20), steel)
+      lid.position.y = 0.04
+      g.add(lid)
+      box(0.5, tall, 0.3, cmat, 0.9, tall / 2, 0)
+      break
+    }
+    default: {
+      // a pedestal: hook-up points and the like
+      box(0.26, tall, 0.26, steel, 0, tall / 2, 0)
+      box(0.2, 0.2, 0.012, cmat, 0, tall * 0.7, 0.135)
+    }
+  }
+}
+
 function labelSprite(text: string, opts: { color?: string; bg?: string; size?: number; bold?: boolean } = {}): THREE.Sprite {
   const pad = 14
   const fs = 44
@@ -336,6 +424,8 @@ export class Viewer {
   private items = new THREE.Group()
   private cables = new THREE.Group()
   private marks = new THREE.Group()
+  /** Roads, paths and yards, laid on the ground. */
+  private roads = new THREE.Group()
   private ground: THREE.Mesh
   private grass: THREE.Mesh
   private sky: THREE.Mesh
@@ -377,7 +467,7 @@ export class Viewer {
   private beacon: THREE.Group | null = null
   markerEl: HTMLElement | null = null
   private lastPose = 0
-  private sig = { fabric: null as unknown, items: '', cables: '' }
+  private sig = { fabric: null as unknown, items: '', cables: '', roads: null as unknown }
   private ro: ResizeObserver
 
   constructor(
@@ -439,7 +529,7 @@ export class Viewer {
     this.sky = new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }))
     this.sky.renderOrder = -1
     this.scene.add(this.sky)
-    this.scene.add(this.fabric, this.cables, this.items, this.marks)
+    this.scene.add(this.roads, this.fabric, this.cables, this.items, this.marks)
 
     const dom = this.renderer.domElement
     dom.addEventListener('pointerdown', this.onDown)
@@ -494,6 +584,10 @@ export class Viewer {
     this.sky.visible = this.grass.visible = out
     this.ground.visible = this.grid.visible = !out
 
+    if (this.sig.roads !== p.roads) {
+      this.sig.roads = p.roads
+      this.buildRoads()
+    }
     if (this.sig.fabric !== p.buildings) {
       this.sig.fabric = p.buildings
       this.buildFabric()
@@ -521,6 +615,69 @@ export class Viewer {
       else this.frameBuilding()
     } else if (o.mode === '3d' && o.layers.allLevels && !prev.layers.allLevels) this.frameBuilding()
     this.dirty = true
+  }
+
+  /** Roads and paths as strips on the ground, yards as the shape drawn. */
+  private buildRoads() {
+    disposeTree(this.roads)
+    this.roads.clear()
+    const list: Road[] = this.p?.roads ?? []
+    if (!list.length) return
+    const mats: Record<Road['kind'], THREE.MeshLambertMaterial> = {
+      road: new THREE.MeshLambertMaterial({ color: 0x3d434c }),
+      path: new THREE.MeshLambertMaterial({ color: 0xa9adb3 }),
+      parking: new THREE.MeshLambertMaterial({ color: 0x4a5059 }),
+    }
+    const line = new THREE.MeshBasicMaterial({ color: 0xe9edf2 })
+    const flat = (g: THREE.BufferGeometry, mat: THREE.Material, y: number) => {
+      const m = new THREE.Mesh(g, mat)
+      m.rotation.x = -Math.PI / 2
+      m.position.y = y
+      m.userData = { t: 'ground' }
+      this.roads.add(m)
+      return m
+    }
+    for (const r of list) {
+      // a shape in the plan's own axes: laid flat, its y becomes the scene's z
+      if (r.kind === 'parking') {
+        if (r.pts.length < 3) continue
+        const sh = new THREE.Shape(r.pts.map((q) => new THREE.Vector2(q.x, -q.y)))
+        flat(new THREE.ShapeGeometry(sh), mats.parking, 0.012)
+        continue
+      }
+      const y = r.kind === 'road' ? 0.016 : 0.02
+      const parts: THREE.BufferGeometry[] = []
+      for (let i = 1; i < r.pts.length; i++) {
+        const a = r.pts[i - 1]
+        const b = r.pts[i]
+        const L = Math.hypot(b.x - a.x, b.y - a.y)
+        if (L < 0.01) continue
+        const g = new THREE.PlaneGeometry(L, r.width)
+        g.rotateZ(Math.atan2(-(b.y - a.y), b.x - a.x))
+        g.translate((a.x + b.x) / 2, -(a.y + b.y) / 2, 0)
+        parts.push(g)
+        if (r.kind === 'road' && r.width >= 4) {
+          // a broken white line down the middle
+          const n = Math.floor(L / 6)
+          for (let k = 0; k < n; k++) {
+            const t = (k + 0.5) / n
+            const d = new THREE.PlaneGeometry(2, 0.12)
+            d.rotateZ(Math.atan2(-(b.y - a.y), b.x - a.x))
+            d.translate(a.x + (b.x - a.x) * t, -(a.y + (b.y - a.y) * t), 0)
+            flat(d, line, y + 0.006)
+          }
+        }
+      }
+      // round the corners off
+      for (let i = 1; i < r.pts.length - 1; i++) {
+        const c = new THREE.CircleGeometry(r.width / 2, 20)
+        c.translate(r.pts[i].x, -r.pts[i].y, 0)
+        parts.push(c)
+      }
+      const merged = parts.length ? mergeGeometries(parts, false) : null
+      parts.forEach((g) => g.dispose())
+      if (merged) flat(merged, mats[r.kind], y)
+    }
   }
 
   private buildFabric() {
@@ -1005,6 +1162,12 @@ export class Viewer {
             base.position.y = -0.003
             g.add(body, base)
           }
+        } else if (k.tall) {
+          // a column, post or pedestal standing on the ground in its own right
+          const base = w.y - pt.h
+          g.position.set(w.x, base, w.z)
+          outdoorShape(g, pt.kind, k.tall, cmat)
+          center = new THREE.Vector3(w.x, base + Math.min(1.2, k.tall * 0.6), w.z)
         } else {
           g.position.set(w.x, w.y, w.z)
           const bx = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.3, 0.3), cmat)
@@ -1013,14 +1176,47 @@ export class Viewer {
           center = new THREE.Vector3(w.x, w.y + 0.15, w.z)
         }
         this.items.add(g)
-        addPick(center, k.mount === 'ceiling' ? 0.2 : 0.17, { t: 'point', id: pt.id })
-        if (selId === pt.id) ring(center, 0.24, 0x4cc2ff)
+        addPick(center, k.tall ? Math.max(0.35, Math.min(0.7, k.tall * 0.25)) : k.mount === 'ceiling' ? 0.2 : 0.17, { t: 'point', id: pt.id })
+        if (k.tall && o.layers.labels && o.mode === '3d' && pt.label) {
+          const lab = labelSprite(pt.label, { bg: 'rgba(15,20,28,.85)', size: 0.2 })
+          lab.position.set(w.x, w.y - pt.h + k.tall + 0.5, w.z)
+          this.items.add(lab)
+        }
+        if (selId === pt.id) ring(center, k.tall ? 0.6 : 0.24, 0x4cc2ff)
         else if (linked.has(pt.id)) ring(center, 0.2, 0xffc83d)
       }
 
     for (const b of p.boards) {
       if (!this.levelVisible(b.levelId)) continue
       const w = worldPos(p, b)
+      if (b.kind === 'feeder-pillar') {
+        // a cabinet standing on a plinth out of doors
+        const base = w.y - b.h
+        const g = new THREE.Group()
+        g.position.set(w.x, base, w.z)
+        const loc = findLevel(p, b.buildingId, b.levelId)
+        g.rotation.y = -(((loc?.b.rotation ?? 0) * Math.PI) / 180) - b.angle
+        const shell = new THREE.MeshLambertMaterial({ color: 0x5d6b5f })
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.45), new THREE.MeshLambertMaterial({ color: 0x8b8f94 }))
+        plinth.position.y = 0.06
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.05, 0.35), shell)
+        body.position.y = 0.12 + 0.525
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.95, 0.01), new THREE.MeshLambertMaterial({ color: 0x2a322c }))
+        seam.position.set(0, 0.12 + 0.525, 0.178)
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.008), new THREE.MeshLambertMaterial({ color: 0xf2c300, emissive: 0x6b5600 }))
+        sign.position.set(-0.2, 0.9, 0.18)
+        g.add(plinth, body, seam, sign)
+        this.items.add(g)
+        const mid = new THREE.Vector3(w.x, base + 0.65, w.z)
+        if (o.layers.labels) {
+          const lab = labelSprite(b.name, { bg: 'rgba(15,20,28,.85)', size: o.mode === '3d' ? 0.2 : 0.13 })
+          lab.position.set(w.x, base + 1.45, w.z)
+          this.items.add(lab)
+        }
+        addPick(mid, 0.6, { t: 'board', id: b.id })
+        if (selId === b.id) ring(mid, 0.8, 0x4cc2ff)
+        continue
+      }
       const f = this.facing(b)
       const bw = Math.min(0.9, 0.16 + b.ways * 0.019)
       const g = new THREE.Group()
@@ -1042,7 +1238,8 @@ export class Viewer {
 
     if (o.layers.assets)
       for (const a of p.assets) {
-        if (!this.levelVisible(a.levelId)) continue
+        // the record of a column or a board is drawn as that column or board
+        if (isLinked(a) || !this.levelVisible(a.levelId)) continue
         const w = worldPos(p, a)
         const loc = findLevel(p, a.buildingId, a.levelId)
         const cat = ASSET_CATEGORY[a.category]
@@ -1389,7 +1586,15 @@ export class Viewer {
     if (!b) return
     const lv = b.levels.find((l) => l.id === o.levelId) ?? b.levels[0]
     const whole = o.layers.allLevels
-    const pts = (whole ? b.levels.flatMap((l) => levelPoints(l, b)) : levelPoints(levelPoints(lv).length ? lv : b.levels[0])).map((q) => toSite(b, q))
+    // the grounds are the whole site: every building, the roads, and whatever stands out of doors
+    const sitePts = b.grounds
+      ? [
+          ...p.buildings.flatMap((x) => levelPoints(x.levels[0]).map((q) => toSite(x, q))),
+          ...(p.roads ?? []).flatMap((r) => r.pts),
+          ...[...p.points, ...p.boards].filter((it) => it.buildingId === b.id).map((it) => toSite(b, v(it.x, it.y))),
+        ]
+      : undefined
+    const pts = sitePts ?? (whole ? b.levels.flatMap((l) => levelPoints(l, b)) : levelPoints(levelPoints(lv).length ? lv : b.levels[0])).map((q) => toSite(b, q))
     let bb = bbox(pts.length ? pts : [toSite(b, v(0, 0)), toSite(b, v(8, 6))])
     const own = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 5)
     // Take in the neighbouring buildings too when the whole site is compact.
@@ -1438,6 +1643,11 @@ export class Viewer {
       const bb = bbox(all)
       const c = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
       this.pos.set(c.x, l.elevation + EYE, c.y)
+    } else if (b.grounds && p.roads?.[0]?.pts.length) {
+      // out on the grounds: stand on the first road, looking along it
+      const [a, c] = p.roads[0].pts
+      this.pos.set(a.x, EYE, a.y)
+      if (c) this.yaw = Math.atan2(c.x - a.x, c.y - a.y)
     } else this.pos.set(b.origin.x + 2, l.elevation + EYE, b.origin.y + 2)
     this.pitch = -0.05
     this.applyWalkCamera()

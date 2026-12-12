@@ -83,6 +83,23 @@ function loadImage(src: string | undefined): Promise<Img | null> {
   })
 }
 
+/** Put the app's own typeface into a document; falls back to the built-in one, with symbols spelled out. */
+export async function appFont(doc: jsPDF): Promise<{ font: string; T: (v: unknown) => string }> {
+  const f = await loadFonts()
+  if (f) {
+    try {
+      doc.addFileToVFS('EpSans.ttf', f.regular)
+      doc.addFont('EpSans.ttf', 'EpSans', 'normal')
+      doc.addFileToVFS('EpSans-Bold.ttf', f.bold)
+      doc.addFont('EpSans-Bold.ttf', 'EpSans', 'bold')
+      return { font: 'EpSans', T: (v) => str(v) }
+    } catch {
+      /* fall through */
+    }
+  }
+  return { font: 'helvetica', T: (v) => ascii(str(v)) }
+}
+
 const outcomeColour = (o: string): RGB | undefined => (o === 'C1' || o === 'C2' || o === '✗' || o === 'Fail' || o === 'No' ? RED : o === 'C3' || o === 'FI' ? AMBER : o === '✓' || o === 'Pass' ? GREEN : undefined)
 
 const dateText = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v)

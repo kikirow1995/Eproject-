@@ -138,11 +138,19 @@ export function View3D() {
 
   // minimap
   const mini = useMemo(() => {
-    const pts = levelPoints(curLevel, building).map((q) => toSite(building, q))
+    let pts = levelPoints(curLevel, building).map((q) => toSite(building, q))
+    // out on the grounds the map is of the whole site: its roads and every building
+    if (building.grounds)
+      pts = [
+        ...pts,
+        ...p.points.filter((x) => x.buildingId === building.id).map((x) => toSite(building, x)),
+        ...(p.roads ?? []).flatMap((r) => r.pts),
+        ...p.buildings.filter((b) => !b.grounds).flatMap((b) => levelPoints(b.levels[0], b).map((q) => toSite(b, q))),
+      ]
     const bb = bbox(pts.length ? pts : [toSite(building, v(0, 0)), toSite(building, v(8, 6))])
-    const pad = 1.2
+    const pad = building.grounds ? 4 : 1.2
     return { x: bb.minX - pad, y: bb.minY - pad, w: bb.maxX - bb.minX + pad * 2, h: bb.maxY - bb.minY + pad * 2 }
-  }, [curLevel, building])
+  }, [curLevel, building, p.roads, p.buildings, p.points])
   const tw = ui.target ? targetWorld(p, ui.target) : null
 
   if (failed)
@@ -215,6 +223,37 @@ export function View3D() {
                 viewer.current?.moveTo(q.x, q.y)
               }}
             >
+              {(p.roads ?? []).map((r) =>
+                r.kind === 'parking' ? (
+                  <polygon key={r.id} points={r.pts.map((q) => `${q.x},${q.y}`).join(' ')} fill="var(--plan-yard)" />
+                ) : (
+                  <polyline
+                    key={r.id}
+                    points={r.pts.map((q) => `${q.x},${q.y}`).join(' ')}
+                    fill="none"
+                    stroke={r.kind === 'road' ? 'var(--plan-road)' : 'var(--plan-path)'}
+                    strokeWidth={r.width}
+                    strokeLinejoin="round"
+                  />
+                ),
+              )}
+              {p.buildings
+                .filter((b) => b.id !== building.id && !b.grounds)
+                .flatMap((b) =>
+                  b.levels[0].rooms
+                    .filter((r) => !r.open && r.source !== 'zone')
+                    .map((r) => (
+                      <polygon
+                        key={r.id}
+                        points={r.poly.map((q) => toSite(b, q)).map((q) => `${q.x},${q.y}`).join(' ')}
+                        fill="var(--muted)"
+                        fillOpacity={0.22}
+                        stroke="var(--plan-wall)"
+                        strokeWidth={1}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )),
+                )}
               {curLevel.rooms.map((r) => (
                 <polygon
                   key={r.id}

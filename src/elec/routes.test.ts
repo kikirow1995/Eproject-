@@ -223,3 +223,72 @@ describe('cables that go outside', () => {
     expect(r.path[r.path.length - 1].y).toBeCloseTo(1.4)
   })
 })
+
+describe('a route drawn stretch by stretch', () => {
+  it('runs each stretch where it was put, dropping in the wall at the corners between', () => {
+    const { p, g, at, board } = house()
+    // a socket on the top wall and a switch further along it
+    const s1 = addPoint(p, 'socket2', at(2, 0, 0.45, g.id, Math.PI / 2))
+    const sw = addPoint(p, 'switch1', at(6, 0, 1.2, g.id, Math.PI / 2))
+    void board
+    const k = connect(p, 'x', { t: 'p', id: s1.id }, { t: 'p', id: sw.id })!
+    k.manual = true
+    // up into the ceiling at the socket, along to above the switch... then the last half metre in the wall at switch height
+    k.via = [v(2, 0.6), v(5.5, 0.6), v(5.5, 0)]
+    k.legs = [{ in: 'ceiling', levelId: g.id }, { in: 'ceiling', levelId: g.id }, { in: 'ceiling', levelId: g.id }, { in: 'wall', levelId: g.id, h: 1.2 }]
+    const r = routeOf(p, k)
+    const ceilingY = g.elevation + g.height + 0.08
+    // the ceiling stretches are at void height
+    expect(r.path.filter((q) => Math.abs(q.y - ceilingY) < 1e-6).length).toBeGreaterThanOrEqual(4)
+    // and the last stretch is level, at switch height, along the wall
+    const wallRun = r.where.map((w, i) => ({ w, a: r.path[i], b: r.path[i + 1] })).filter((x) => x.w === 'wall')
+    expect(wallRun.length).toBe(1)
+    expect(wallRun[0].a.y).toBeCloseTo(1.2, 6)
+    expect(wallRun[0].b.y).toBeCloseTo(1.2, 6)
+    expect(Math.abs(wallRun[0].a.x - wallRun[0].b.x)).toBeCloseTo(0.5, 2)
+    // going from the ceiling to the wall run is a drop at that corner
+    const drops = r.where.filter((w) => w === 'drop').length
+    expect(drops).toBeGreaterThanOrEqual(2)
+    expect(r.issues).toEqual([])
+    // longer than the plan distance by the rise at each end
+    expect(cableLength(p, k)).toBeGreaterThan(0.6 + 3.5 + 0.6 + 0.5 + (ceilingY - 0.45) + (ceilingY - 1.2) - 0.01)
+  })
+
+  it('warns when a run in the wall is not in a zone where a cable is expected, or not along a wall', () => {
+    const { p, g, at } = house()
+    const s1 = addPoint(p, 'socket2', at(2, 0, 0.45, g.id, Math.PI / 2))
+    const s2 = addPoint(p, 'socket2', at(6, 0, 0.45, g.id, Math.PI / 2))
+    const k = connect(p, 'x', { t: 'p', id: s1.id }, { t: 'p', id: s2.id })!
+    k.manual = true
+    k.via = []
+    // level with the two sockets: a zone a cable is expected in
+    k.legs = [{ in: 'wall', levelId: g.id, h: 0.45 }]
+    expect(routeOf(p, k).issues).toEqual([])
+    // 0.8 m up is level with neither, and nowhere near the ceiling
+    k.legs = [{ in: 'wall', levelId: g.id, h: 0.8 }]
+    expect(routeOf(p, k).issues.map((i) => i.code)).toEqual(['zone'])
+    // just under the ceiling is allowed
+    k.legs = [{ in: 'wall', levelId: g.id, h: g.height - 0.1 }]
+    expect(routeOf(p, k).issues).toEqual([])
+    // out across the middle of the room is not "in the wall"
+    k.via = [v(2, 3), v(6, 3)]
+    k.legs = [{ in: 'wall', levelId: g.id, h: 0.45 }, { in: 'wall', levelId: g.id, h: 0.45 }, { in: 'wall', levelId: g.id, h: 0.45 }]
+    expect(routeOf(p, k).issues.some((i) => i.code === 'zone' && /not drawn along one/.test(i.text))).toBe(true)
+  })
+
+  it('takes a stretch through the void of another storey when told to', () => {
+    const { p, g, up, at } = house()
+    const s1 = addPoint(p, 'socket2', at(1, 0, 0.45, g.id, Math.PI / 2))
+    const s2 = addPoint(p, 'socket2', at(7, 0, 0.45, up.id, Math.PI / 2))
+    const k = connect(p, 'x', { t: 'p', id: s1.id }, { t: 'p', id: s2.id })!
+    k.manual = true
+    k.via = [v(1, 0.5), v(7, 0.5)]
+    // up from the ground-floor socket, along under the first-floor boards, up again to the socket upstairs
+    k.legs = [{ in: 'floor', levelId: up.id }, { in: 'floor', levelId: up.id }, { in: 'floor', levelId: up.id }]
+    const r = routeOf(p, k)
+    const y = up.elevation - 0.08
+    expect(r.path.filter((q) => Math.abs(q.y - y) < 1e-6).length).toBeGreaterThanOrEqual(3)
+    expect(r.where).toContain('floor')
+    expect(r.issues).toEqual([])
+  })
+})

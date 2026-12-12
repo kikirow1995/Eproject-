@@ -1,13 +1,15 @@
-import { Activity, CircuitBoard, DraftingCompass, Ellipsis, FileText, FolderOpen, Home as HomeIcon, Library, Package, Settings as SettingsIcon, Wrench, Zap } from 'lucide-react'
+import { Activity, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, FileText, FolderOpen, Home as HomeIcon, Library, Package, Settings as SettingsIcon, Wrench, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { AssetsTab } from './features/AssetsTab'
 import { CircuitsTab } from './features/CircuitsTab'
 import { Home } from './features/Home'
 import { ModelTab } from './features/ModelTab'
 import { MoreTab } from './features/MoreTab'
+import { ProgressTab } from './features/ProgressTab'
 import { SettingsScreen } from './features/Settings'
 import { TestTab } from './features/TestTab'
 import { ToolsScreen } from './features/Tools'
+import { overall } from './model/progress'
 import { useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { ConfirmHost } from './ui/kit'
@@ -24,6 +26,7 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'test', label: 'Test', icon: <Activity size={20} /> },
   { id: 'certs', label: 'Certs', icon: <FileText size={20} /> },
   { id: 'assets', label: 'Assets', icon: <Package size={20} /> },
+  { id: 'progress', label: 'Progress', icon: <ClipboardList size={20} /> },
   { id: 'more', label: 'More', icon: <Ellipsis size={20} /> },
 ]
 
@@ -40,6 +43,7 @@ export default function App() {
   const tab = useStore((s) => s.ui.tab)
   const hasProject = useStore((s) => !!s.project)
   const toast = useStore((s) => s.ui.toast)
+  const done = useStore((s) => (s.project?.progress?.stages.length ? Math.round(overall(s.project.progress)) : undefined))
   const { setUi } = useStore.getState()
 
   useEffect(() => {
@@ -72,6 +76,11 @@ export default function App() {
               <button key={t.id} className={`nav-item ${tab === t.id ? 'on' : ''}`} onClick={() => setUi({ tab: t.id })}>
                 {t.icon}
                 {t.label}
+                {t.id === 'progress' && done !== undefined && (
+                  <span className="nav-bar" title={`${done}% of the job done`}>
+                    <i style={{ width: `${done}%` }} />
+                  </span>
+                )}
               </button>
             ))}
             <span className="spacer" />
@@ -115,6 +124,7 @@ export default function App() {
                 {tab === 'test' && <TestTab />}
                 {tab === 'certs' && <CertsTab />}
                 {tab === 'assets' && <AssetsTab />}
+                {tab === 'progress' && <ProgressTab />}
                 {tab === 'more' && <MoreTab />}
               </>
             ) : screen === 'settings' ? (

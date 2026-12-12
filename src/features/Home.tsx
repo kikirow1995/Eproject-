@@ -1,4 +1,4 @@
-import { Copy, Download, FileText, FolderOpen, Home as HouseIcon, Plus, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
+import { Building2, Copy, Download, FileText, FolderOpen, Home as HouseIcon, Plus, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { STANDARD } from '../elec/bs7671'
 import { downloadText, safeName } from '../model/actions'
@@ -6,6 +6,7 @@ import { migrate, useStore } from '../model/store'
 import type { Project } from '../model/types'
 import { storage } from '../platform/storage'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
+import { ProgressBar } from './ProgressTab'
 
 export async function exportProject(id: string) {
   const kv = await storage()
@@ -47,6 +48,7 @@ export function Home() {
   const { createProject, openProject, deleteProject, duplicateProject, setUi } = useStore.getState()
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
+  const [kind, setKind] = useState<'house' | 'site'>('house')
   const file = useRef<HTMLInputElement>(null)
 
   return (
@@ -67,7 +69,10 @@ export function Home() {
                   <Plus size={18} /> New project
                 </button>
                 <button className="btn lg" onClick={() => run(createProject('', true))}>
-                  <Sparkles size={18} /> Open the example house
+                  <Sparkles size={18} /> Example house
+                </button>
+                <button className="btn lg" onClick={() => run(createProject('', 'site'))}>
+                  <Building2 size={18} /> Example site
                 </button>
                 <button className="btn lg ghost" onClick={() => file.current?.click()}>
                   <Upload size={18} /> Import
@@ -118,7 +123,7 @@ export function Home() {
               <div className="bold" style={{ color: 'var(--text)', fontSize: 15 }}>
                 No projects yet
               </div>
-              <div style={{ maxWidth: 440 }}>Start a new project, or open the example house to see a wired, tested two-storey home with a garage sub-main and a fault to find.</div>
+              <div style={{ maxWidth: 460 }}>Start a new project, or open an example: the house is a wired, tested two-storey home with a garage sub-main and a fault to find; the site has three buildings, roads, street lighting and a job in progress.</div>
             </div>
           </div>
         ) : (
@@ -126,8 +131,8 @@ export function Home() {
             {index.map((m) => (
               <div key={m.id} className="card click col" onClick={() => run(openProject(m.id))} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && run(openProject(m.id))}>
                 <div className="row" style={{ alignItems: 'flex-start' }}>
-                  <div className="proj-ico">
-                    <HouseIcon size={18} />
+                  <div className="proj-ico" title={m.kind === 'site' ? 'A site of several buildings' : undefined}>
+                    {m.kind === 'site' ? <Building2 size={18} /> : <HouseIcon size={18} />}
                   </div>
                   <div className="grow">
                     <div className="bold ellipsis" style={{ fontSize: 15 }}>
@@ -137,6 +142,12 @@ export function Home() {
                   </div>
                 </div>
                 <div className="row" style={{ gap: 14, marginTop: 4 }}>
+                  {m.kind === 'site' && (
+                    <div className="stat">
+                      <b>{m.counts.buildings}</b>
+                      <span className="tiny muted">buildings</span>
+                    </div>
+                  )}
                   <div className="stat">
                     <b>{m.counts.circuits}</b>
                     <span className="tiny muted">circuits</span>
@@ -151,6 +162,14 @@ export function Home() {
                   </div>
                   <span className="grow" />
                 </div>
+                {m.progress !== undefined && (
+                  <div className="proj-bar" title="Progress on the job">
+                    <ProgressBar value={m.progress} label={`${m.name}: progress on the job`} />
+                    <span className="tiny muted nowrap">
+                      <b style={{ color: 'var(--text)' }}>{m.progress}%</b> done
+                    </span>
+                  </div>
+                )}
                 <div className="row" style={{ marginTop: 2 }}>
                   <span className="tiny faint grow">Updated {fmtDate(m.updated)}</span>
                   <button
@@ -230,7 +249,7 @@ export function Home() {
               <button
                 className="btn primary"
                 onClick={() => {
-                  run(createProject(name.trim()))
+                  run(createProject(name.trim(), false, kind))
                   setCreating(false)
                   setName('')
                 }}
@@ -240,9 +259,23 @@ export function Home() {
             </>
           }
         >
-          <Text label="Project name" value={name} placeholder="e.g. 22 High Street rewire" onChange={setName} />
+          <Text label="Project name" value={name} placeholder={kind === 'site' ? 'e.g. Riverside Business Park' : 'e.g. 22 High Street rewire'} onChange={setName} />
+          <div className="grid c2" style={{ marginTop: 12 }}>
+            <button className={`card click kind-card ${kind === 'house' ? 'sel' : ''}`} aria-pressed={kind === 'house'} onClick={() => setKind('house')}>
+              <HouseIcon size={22} />
+              <div className="bold">A house or single building</div>
+              <div className="small muted">One building, storey by storey. Outbuildings can be added later.</div>
+            </button>
+            <button className={`card click kind-card ${kind === 'site' ? 'sel' : ''}`} aria-pressed={kind === 'site'} onClick={() => setKind('site')}>
+              <Building2 size={22} />
+              <div className="bold">A site</div>
+              <div className="small muted">Several buildings, each with its own code and assets, and grounds between them for roads, lighting columns and feeder pillars.</div>
+            </button>
+          </div>
           <p className="small muted" style={{ marginTop: 10 }}>
-            You will start on an empty ground floor. Draw the rooms, place the consumer unit, then wire circuits point by point.
+            {kind === 'site'
+              ? 'You will start on the site plan with one building. Add the others, draw the roads, then open each building to draw and wire it.'
+              : 'You will start on an empty ground floor. Draw the rooms, place the consumer unit, then wire circuits point by point.'}
           </p>
         </Modal>
       )}

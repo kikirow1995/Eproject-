@@ -1,10 +1,11 @@
-import { Building2, ChevronDown, ChevronRight, Footprints, Layers, Search, X } from 'lucide-react'
+import { Building2, ChevronDown, ChevronRight, Footprints, LandPlot, Layers, Route, Search, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
 import { circuitRef } from '../model/ops'
+import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
 import { useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Building, Level, Observation, Point, Project, Room } from '../model/types'
+import type { Asset, Board, Building, Level, Observation, Point, Project, Road, Room } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { Drawer, Seg } from '../ui/kit'
 
@@ -54,17 +55,20 @@ export function Explorer() {
       {(show === 'all' || show === 'elec') &&
         n.boards.map((b) => <Row key={b.id} pad={pad} on={selId === b.id} icon={<span className="chip accent">DB</span>} name={b.name} sub={`${p.circuits.filter((c) => c.boardId === b.id).length} circuits`} target={{ t: 'board', id: b.id }} />)}
       {(show === 'all' || show === 'assets') &&
-        n.assets.map((a) => (
-          <Row
-            key={a.id}
-            pad={pad}
-            on={selId === a.id}
-            icon={<span className="dot" style={{ background: ASSET_CATEGORY[a.category]?.color, width: 12, height: 12, borderRadius: 3 }} />}
-            name={a.name}
-            sub={[a.tag, ASSET_CATEGORY[a.category]?.label].filter(Boolean).join(' · ')}
-            target={{ t: 'asset', id: a.id }}
-          />
-        ))}
+        n.assets
+          // the record kept for a board or a lamp post is that item: under “everything” it is listed once, as the item
+          .filter((a) => show === 'assets' || !isLinked(a))
+          .map((a) => (
+            <Row
+              key={a.id}
+              pad={pad}
+              on={selId === a.id || selId === a.pointId || selId === a.boardId}
+              icon={<span className="dot" style={{ background: ASSET_CATEGORY[a.category]?.color, width: 12, height: 12, borderRadius: 3 }} />}
+              name={a.name}
+              sub={[a.tag, ASSET_CATEGORY[a.category]?.label].filter(Boolean).join(' · ')}
+              target={a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id: a.id }}
+            />
+          ))}
       {(show === 'all' || show === 'elec') &&
         n.points.map((pt) => {
           const c = p.circuits.find((x) => x.id === pt.circuitId)
@@ -106,8 +110,9 @@ export function Explorer() {
     const out: ReactNode[] = []
     const hit = (...parts: (string | undefined)[]) => parts.some((x) => x && x.toLowerCase().includes(s))
     const where = (b: Building, l: Level, room?: Room) => [room?.name, l.name, p.buildings.length > 1 ? b.name : ''].filter(Boolean).join(' · ')
+    for (const r of p.roads ?? []) if (hit(r.name, r.code, ROAD_KIND[r.kind].label)) out.push(<RoadRow key={r.id} r={r} pad={0} />)
     for (const { b, levels } of tree) {
-      if (hit(b.name)) out.push(<Row key={b.id} pad={0} icon={<Building2 size={16} />} name={b.name} sub="Building" target={{ t: 'building', id: b.id }} />)
+      if (hit(b.name, p.kind === 'site' ? buildingCode(p, b) : undefined)) out.push(<Row key={b.id} pad={0} icon={<Building2 size={16} />} name={b.name} sub="Building" target={{ t: 'building', id: b.id }} />)
       for (const { l, rooms } of levels) {
         for (const st of l.stairs ?? [])
           if (hit(st.name, 'stairs', 'staircase')) out.push(<Row key={st.id} pad={0} icon={<Footprints size={16} />} name={st.name} sub={where(b, l)} target={{ t: 'stair', id: st.id }} />)
@@ -208,11 +213,27 @@ export function Explorer() {
                 <button className="tw" aria-label="Expand">
                   {open[b.id] ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                 </button>
-                <Building2 size={16} color="var(--accent)" />
+                {b.grounds ? <LandPlot size={16} color="var(--accent)" /> : <Building2 size={16} color="var(--accent)" />}
+                {p.kind === 'site' && <span className="code-chip">{buildingCode(p, b)}</span>}
                 <div className="grow ellipsis bold">{b.name}</div>
                 <Go target={{ t: 'building', id: b.id }} />
               </div>
+              {/* out of doors there are no storeys or rooms: the roads, then everything standing on the site */}
+              {open[b.id] && b.grounds && (
+                <>
+                  {show === 'all' && (p.roads ?? []).map((r) => <RoadRow key={r.id} r={r} pad={22} on={selId === r.id} />)}
+                  {levels.flatMap(({ rooms }) => rooms).map((n, i) => (
+                    <div key={i}>{itemRows(n, 22)}</div>
+                  ))}
+                  {!(p.roads ?? []).length && levels.every(({ rooms }) => rooms.every((n) => count(n, 'all') === 0)) && (
+                    <div className="tiny faint" style={{ padding: '4px 0 6px 28px' }}>
+                      Nothing out of doors yet — roads, lamp posts and feeder pillars go here.
+                    </div>
+                  )}
+                </>
+              )}
               {open[b.id] &&
+                !b.grounds &&
                 levels.map(({ l, rooms }) => (
                   <div key={l.id}>
                     <div
@@ -289,6 +310,26 @@ function Go({ target }: { target: Target }) {
     >
       <Footprints size={15} />
     </button>
+  )
+}
+
+/** A road, path or yard: tapping it shows it on the plan of the grounds. */
+function RoadRow({ r, pad, on }: { r: Road; pad: number; on?: boolean }) {
+  const show = () => {
+    const s = useStore.getState()
+    const g = s.project?.buildings.find((b) => b.grounds)
+    if (!g || !r.pts.length) return
+    const mid = { x: r.pts.reduce((a, q) => a + q.x, 0) / r.pts.length - g.origin.x, y: r.pts.reduce((a, q) => a + q.y, 0) / r.pts.length - g.origin.y }
+    s.setUi({ tab: 'model', mode: '2d', tool: 'select', buildingId: g.id, levelId: g.levels[0].id, selection: { t: 'road', id: r.id }, focus: { p: mid, nonce: Date.now() }, explorer: false })
+  }
+  return (
+    <div className={`tree-row ${on ? 'on' : ''}`} style={{ paddingLeft: pad + 6 }} onClick={show}>
+      <Route size={16} color="var(--muted)" />
+      <div className="grow" style={{ minWidth: 0 }}>
+        <div className="ellipsis small">{r.name}</div>
+        <div className="ellipsis tiny muted">{[r.code, ROAD_KIND[r.kind].label].filter(Boolean).join(' · ')}</div>
+      </div>
+    </div>
   )
 }
 

@@ -66,7 +66,22 @@ export function PointSymbol(props: { kind: string; color: string; selected?: boo
       </g>
     )
   }
-  const round = k.group === 'Fire & safety' || kind === 'jb' || kind === 'motor' || kind === 'pir'
+  if (kind === 'lamp-post' || kind === 'flood-mast' || kind === 'bollard-light') {
+    // a column seen from above: the lantern's cross in a ring, with the arm it hangs from
+    const r = kind === 'bollard-light' ? 0.55 : 0.85
+    return (
+      <g opacity={props.dim ? 0.35 : 1}>
+        {kind === 'lamp-post' && <line x1={0} y1={0} x2={1.5} y2={0} {...common} strokeWidth={sw + 1} />}
+        {kind === 'flood-mast' && <path d="M -1.35 -1.0 L 0 0 L 1.35 -1.0" {...common} fill="none" />}
+        <circle r={r} {...common} fill={color} fillOpacity={0.25} />
+        <line x1={-r * 0.7} y1={-r * 0.7} x2={r * 0.7} y2={r * 0.7} {...common} />
+        <line x1={-r * 0.7} y1={r * 0.7} x2={r * 0.7} y2={-r * 0.7} {...common} />
+        {kind !== 'bollard-light' && <circle r={r + 0.35} stroke={stroke} strokeWidth={1.1} fill="none" {...NS} />}
+        {kind === 'bollard-light' && <rect x={-0.8} y={-0.8} width={1.6} height={1.6} rx={0.2} stroke={stroke} strokeWidth={1.1} fill="none" {...NS} />}
+      </g>
+    )
+  }
+  const round = k.group === 'Fire & safety' || kind === 'jb' || kind === 'motor' || kind === 'pir' || kind === 'cctv-column' || kind === 'pump'
   return (
     <g opacity={props.dim ? 0.35 : 1}>
       {round ? <circle r={0.9} {...common} /> : <rect x={-0.95} y={-0.75} width={1.9} height={1.5} rx={0.22} {...common} />}
@@ -75,8 +90,17 @@ export function PointSymbol(props: { kind: string; color: string; selected?: boo
   )
 }
 
-export function BoardSymbol(props: { color?: string; selected?: boolean }): ReactNode {
+export function BoardSymbol(props: { color?: string; selected?: boolean; pillar?: boolean }): ReactNode {
   const c = props.color ?? 'var(--plan-text)'
+  // a feeder pillar stands on its own out of doors: a cabinet seen from above, with its doors
+  if (props.pillar)
+    return (
+      <g>
+        <rect x={-1.25} y={-0.8} width={2.5} height={1.6} rx={0.2} stroke={c} strokeWidth={props.selected ? 2.8 : 2} fill="var(--plan-bg)" vectorEffect="non-scaling-stroke" />
+        <path d="M -1.25 0.8 L 1.25 -0.8 L 1.25 0.8 Z" fill={c} />
+        <rect x={-1.6} y={-1.15} width={3.2} height={2.3} rx={0.3} stroke={c} strokeWidth={1.2} strokeDasharray="3 2" fill="none" vectorEffect="non-scaling-stroke" />
+      </g>
+    )
   return (
     <g>
       <rect x={-1.25} y={-0.8} width={2.5} height={1.6} rx={0.12} stroke={c} strokeWidth={props.selected ? 2.8 : 2} fill="var(--plan-bg)" vectorEffect="non-scaling-stroke" />

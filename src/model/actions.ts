@@ -6,14 +6,25 @@ import { useStore } from './store'
 
 export async function deleteSelection() {
   const { ui, project: p, mutate, select, toast, setUi } = useStore.getState()
-  const sel = ui.selection
+  let sel = ui.selection
   if (!sel || !p) return
+  if (sel.t === 'asset') {
+    // the record of a column or a board is that thing: deleting one deletes the other
+    const a = p.assets.find((x) => x.id === (sel as { id: string }).id)
+    if (a?.pointId) sel = { t: 'point', id: a.pointId }
+    else if (a?.boardId) sel = { t: 'board', id: a.boardId }
+  }
   if (sel.t === 'board') {
     const n = p.circuits.filter((c) => c.boardId === sel.id).length
     if (n > 0 && !(await confirmDialog('Delete this board?', `Its ${n} circuit${n === 1 ? '' : 's'} and their points will be removed too. You can undo this.`))) return
   }
   if (sel.t === 'building') {
-    if (p.buildings.length <= 1) {
+    const b = p.buildings.find((x) => x.id === sel.id)
+    if (b?.grounds && p.kind === 'site') {
+      toast('The grounds stay with the site. Roads and items on them can be deleted one by one.')
+      return
+    }
+    if (!b?.grounds && p.buildings.filter((x) => !x.grounds).length <= 1) {
       toast('A project needs at least one building.')
       return
     }
@@ -57,12 +68,15 @@ export async function deleteSelection() {
       case 'building':
         removeBuilding(d, sel.id)
         break
+      case 'road':
+        d.roads = (d.roads ?? []).filter((r) => r.id !== sel.id)
+        break
     }
   })
   select(null)
   if (sel.t === 'building') {
     const np = useStore.getState().project
-    const b = np?.buildings[0]
+    const b = np?.buildings.find((x) => !x.grounds) ?? np?.buildings[0]
     if (b) setUi({ buildingId: b.id, levelId: b.levels[0].id })
   }
   if (ui.target?.id === sel.id) setUi({ target: undefined })

@@ -42,8 +42,11 @@ export const FAMILIES: Family[] = [
   { id: 'cooker', template: 'cooker', kinds: ['cooker'], name: 'Cooker', share: 'each', items: ['cooker-switch', 'cooker-outlet', 'hob'] },
   { id: 'shower', template: 'shower', kinds: ['shower'], name: 'Shower', share: 'each', items: ['shower'] },
   { id: 'immersion', template: 'immersion', kinds: ['immersion'], name: 'Immersion heater', share: 'each', items: ['dp-switch', 'immersion'] },
-  { id: 'ev', template: 'ev', kinds: ['ev'], name: 'EV charger', share: 'each', items: ['ev'] },
-  { id: 'motor', template: 'motor', kinds: ['motor'], name: 'Motor', names: { 'heat-pump': 'Heat pump' }, share: 'each', items: ['isolator', 'contactor', 'motor', 'heat-pump'], one: ['motor', 'heat-pump'] },
+  { id: 'ev', template: 'ev', kinds: ['ev'], name: 'EV charger', share: 'each', items: ['ev', 'ev-post'], one: ['ev', 'ev-post'] },
+  { id: 'motor', template: 'motor', kinds: ['motor'], name: 'Motor', names: { 'heat-pump': 'Heat pump', 'gate-motor': 'Gate', pump: 'Pump' }, share: 'each', items: ['isolator', 'contactor', 'motor', 'heat-pump', 'gate-motor', 'pump'], one: ['motor', 'heat-pump', 'gate-motor', 'pump'] },
+  // columns and bollards are looped one to the next on a buried armoured radial
+  { id: 'street', template: 'street', kinds: ['radial'], name: 'Site lighting', share: 'building', items: ['lamp-post', 'bollard-light', 'flood-mast', 'sign-light', 'cctv-column'] },
+  { id: 'site-power', template: 'site-power', kinds: ['radial'], name: 'Site power', share: 'building', items: ['hook-up'] },
   { id: 'industrial', template: 'radial20', kinds: ['radial'], name: 'Industrial socket', share: 'each', items: ['commando'] },
   { id: 'pv', template: 'radial20', kinds: ['radial'], name: 'Solar PV', names: { battery: 'Battery storage' }, share: 'each', items: ['inverter', 'battery'], one: ['inverter', 'battery'] },
 ]
