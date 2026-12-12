@@ -48,7 +48,15 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
   // out on the grounds the everyday items are columns, bollards and posts; indoors, sockets and lights
   const onGrounds = !!building?.grounds
   const usual = onGrounds ? [...SITE_KINDS, ...QUICK_KINDS.filter((q) => ['outside-light', 'floodlight', 'socket-out', 'isolator', 'jb'].includes(q.id))] : QUICK_KINDS
-  const kinds = [...ui.recentKinds.filter((k) => !usual.some((q) => q.id === k)).map((id) => ({ id, name: kindName(id) })), ...usual]
+  const every = [...ui.recentKinds.filter((k) => !usual.some((q) => q.id === k)).map((id) => ({ id, name: kindName(id) })), ...usual]
+  // looking at a wall, only what goes on a wall; looking at a ceiling, what goes on it comes first
+  const face = !in3d && !onGrounds ? ui.face : 'plan'
+  const kinds =
+    face === 'wall'
+      ? every.filter((k) => pointKind(k.id).mount === 'wall')
+      : face === 'ceiling'
+        ? [...every.filter((k) => pointKind(k.id).mount === 'ceiling'), ...every.filter((k) => pointKind(k.id).mount !== 'ceiling')]
+        : every
   const noBoard = p.boards.length === 0
 
   // keep the held item in sight in the strip, and let the app know the tray is up

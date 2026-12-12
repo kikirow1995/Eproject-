@@ -4,7 +4,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { cablePath, findLevel, worldPos } from '../elec/routes'
+import { cablePath, findLevel, tailPath, worldPos } from '../elec/routes'
 import {
   bbox,
   buildingBounds,
@@ -602,7 +602,7 @@ export class Viewer {
       this.sig.items = itemsSig
       this.buildItems()
     }
-    const cablesSig = [idOf(p.cables), idOf(p.points), idOf(p.boards), idOf(p.circuits), hid, o.layers.cables, o.highlightCables.join(','), JSON.stringify(o.selection), p.slackPct].join('|')
+    const cablesSig = [idOf(p.cables), p.tails ? idOf(p.tails) : '', idOf(p.points), idOf(p.boards), idOf(p.circuits), hid, o.layers.cables, o.highlightCables.join(','), JSON.stringify(o.selection), p.slackPct].join('|')
     if (cablesSig !== this.sig.cables) {
       this.sig.cables = cablesSig
       this.buildCables()
@@ -1381,7 +1381,34 @@ export class Viewer {
       through.renderOrder = 10
       this.cables.add(through)
     }
+    // Cables left as loose ends: drawn as far as they go, with a bead on the end still to be picked up.
+    const loose: THREE.BufferGeometry[] = []
+    const selTail = o.selection?.t === 'tail' ? o.selection.id : ''
+    for (const t of p.tails ?? []) {
+      const from = t.from.t === 'b' ? p.boards.find((x) => x.id === t.from.id) : p.points.find((x) => x.id === t.from.id)
+      if (!from || !this.levelVisible(from.levelId)) continue
+      const path = clipPath(tailPath(p, t), this.cutHeight(from.buildingId))
+      let last: Vec3 | undefined
+      for (let i = 1; i < path.length; i++) {
+        const p0 = path[i - 1]
+        const p1 = path[i]
+        if (!p0 || !p1) continue
+        const g = tube(p0, p1, 0.016)
+        if (g) loose.push(g)
+        if (selTail === t.id) {
+          const sg = tube(p0, p1, 0.04)
+          if (sg) sel.push(sg)
+        }
+        last = p1
+      }
+      if (last) {
+        const bead = new THREE.SphereGeometry(0.05, 10, 8)
+        bead.translate(last.x, last.y, last.z)
+        loose.push(bead)
+      }
+    }
     for (const [id, list] of byCircuit) emit(list, p.circuits.find((c) => c.id === id)?.color ?? '#ffffff', 0.3)
+    emit(loose, 0xf5a524, 0.45)
     emit(hot, 0xff3b4e, 0.75)
     emit(sel, 0xffffff, 0.6)
   }

@@ -1,15 +1,15 @@
 // Putting electrical items down, from the plan or from the 3D view: the item
 // lands, wires itself where it can, and the user is told what happened.
 
-import { OUTSIDE_RUN, nodeItem, routeOf } from '../elec/routes'
+import { OUTSIDE_RUN, nodeItem, nodeName, routeOf } from '../elec/routes'
 import { fromSite, toSite, v } from '../geom/geom'
 import { loosePoints, placeAuto, wireLoose, type AutoResult } from './auto'
 import { kindName } from './catalog'
 import { legFor } from './legs'
 import { roleFor } from './lighting'
-import { addBoard, addPoint, closeRing, connect, ringTail, sameNode } from './ops'
+import { addBoard, addPoint, closeRing, connect, ringTail, sameNode, uid } from './ops'
 import { useStore } from './store'
-import type { Board, ID, Leg, NodeRef, Placed, Project, Vec2 } from './types'
+import type { Board, CableTail, ID, Leg, NodeRef, Placed, Project, Vec2 } from './types'
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
@@ -127,26 +127,126 @@ export function startCable(from: NodeRef) {
   useStore.getState().setUi({ cableDraft: { from, pts: [] } })
 }
 
+/** Where the loose end of a run lies, in site plan coordinates. */
+export function tailEnd(p: Project, t: CableTail): Vec2 | undefined {
+  const it = nodeItem(p, t.from)
+  const b = p.buildings.find((x) => x.id === it?.buildingId)
+  if (!it || !b) return undefined
+  const last = t.pts[t.pts.length - 1]
+  return toSite(b, last ? last.at : v(it.x, it.y))
+}
+
+/**
+ * Leave the cable being drawn where it has got to, as a loose end. It stays
+ * on the drawing — in the wall, at the ceiling, under the floor — until it is
+ * carried on or joined to another.
+ */
+export function leaveCable(): ID | undefined {
+  const st = useStore.getState()
+  const p = st.project
+  const draft = st.ui.cableDraft
+  if (!p || !draft) return undefined
+  const it = nodeItem(p, draft.from)
+  const home = p.buildings.find((x) => x.id === it?.buildingId)
+  if (!it || !home) return undefined
+  const end = nextLeg()
+  let id = draft.tailId
+  st.mutate((d) => {
+    d.tails ??= []
+    let t = d.tails.find((x) => x.id === id)
+    if (!t) {
+      t = { id: uid(), from: draft.from, pts: [], end: null }
+      d.tails.push(t)
+      id = t.id
+    }
+    t.pts = draft.pts.map((q) => ({ at: fromSite(home, q.at), leg: q.leg }))
+    t.end = end
+  })
+  st.setUi({ cableDraft: undefined })
+  st.toast('Left as a loose end. With the Cable tool, tap it to carry on — or tap one loose end and then another to join them.', 5200)
+  return id
+}
+
+/** Pick a loose end up again: the Cable tool carries on from where it was left, run the way it was being run. */
+export function resumeTail(id: ID): boolean {
+  const st = useStore.getState()
+  const p = st.project
+  const t = p?.tails?.find((x) => x.id === id)
+  const it = p && t ? nodeItem(p, t.from) : undefined
+  const home = p?.buildings.find((x) => x.id === it?.buildingId)
+  if (!p || !t || !home) return false
+  st.setUi({
+    tool: 'connect',
+    selection: null,
+    cableDraft: { from: t.from, pts: t.pts.map((q) => ({ at: toSite(home, q.at), leg: q.leg })), tailId: t.id },
+    cableRoute: t.end?.in ?? 'auto',
+    cableH: t.end?.h,
+  })
+  return true
+}
+
+export function removeTail(id: ID) {
+  const st = useStore.getState()
+  st.mutate((d) => {
+    d.tails = (d.tails ?? []).filter((x) => x.id !== id)
+  })
+  if (st.ui.selection?.t === 'tail' && st.ui.selection.id === id) st.select(null)
+}
+
+/**
+ * The cable being drawn meets another loose end: the two runs become one
+ * cable, from the item this one started at to the item that one started at,
+ * by every corner of both.
+ */
+export function joinTail(id: ID): ID | undefined {
+  const st = useStore.getState()
+  const p = st.project
+  const draft = st.ui.cableDraft
+  const t = p?.tails?.find((x) => x.id === id)
+  if (!p || !draft || !t || draft.tailId === id) return undefined
+  if (sameNode(draft.from, t.from)) {
+    st.toast('Both of these runs start at the same item. Join it to a run from somewhere else, or carry this one on.')
+    return undefined
+  }
+  const it = nodeItem(p, t.from)
+  const home = p.buildings.find((x) => x.id === it?.buildingId)
+  if (!home) return undefined
+  // the other run walked backwards, from its loose end to the item it came from
+  const back = [...t.pts].reverse()
+  const pen = nextLeg()
+  const extra = back.map((q, i) => ({ at: toSite(home, q.at), leg: i === 0 ? pen : back[i - 1].leg }))
+  st.toast(`Joined: one cable now runs from ${nodeName(p, draft.from)} to ${nodeName(p, t.from)}.`, 3600)
+  return finishCable(t.from, false, { extra, last: back.length ? back[back.length - 1].leg : pen, drop: [id] })
+}
+
 export function cancelCable() {
   useStore.getState().setUi({ cableDraft: undefined })
 }
 
-/** Put corners on the end of the cable being drawn (site plan coordinates), run as the bar says. */
-export function addCableCorners(at: Vec2[]) {
+/**
+ * Put corners on the end of the cable being drawn (site plan coordinates).
+ * The stretch to each is run as the bar says, unless `leg` says otherwise —
+ * the wall view gives each stretch the height it was drawn at.
+ */
+export function addCableCorners(at: Vec2[], leg?: Leg | null) {
   const st = useStore.getState()
   const d = st.ui.cableDraft
   if (!d || !at.length) return
-  const leg = nextLeg()
-  st.setUi({ cableDraft: { from: d.from, pts: [...d.pts, ...at.map((q) => ({ at: q, leg }))] } })
+  const how = leg === undefined ? nextLeg() : leg
+  st.setUi({ cableDraft: { ...d, pts: [...d.pts, ...at.map((q) => ({ at: q, leg: how }))] } })
 }
 
-/** Take the last corner back off the cable being drawn. */
+/** Take the last corner back off the cable being drawn, and go back to running it the way it was being run. */
 export function undoCableCorner() {
   const st = useStore.getState()
   const d = st.ui.cableDraft
   if (!d) return
   if (!d.pts.length) return cancelCable()
-  st.setUi({ cableDraft: { from: d.from, pts: d.pts.slice(0, -1) } })
+  const gone = d.pts[d.pts.length - 1].leg
+  const before = d.pts[d.pts.length - 2]?.leg
+  // a stretch drawn on a wall goes back to the height the one before it was at
+  const pen = gone?.in === 'wall' ? (before?.in === 'wall' ? before : { ...gone, h: undefined }) : gone
+  st.setUi({ cableDraft: { ...d, pts: d.pts.slice(0, -1) }, cableRoute: pen?.in ?? 'auto', cableH: pen?.h })
 }
 
 /** The ring final that `n` is on, if it has not yet been brought back to its board. */
@@ -162,13 +262,15 @@ export function openRingAt(p: Project, n: NodeRef | undefined): ID | undefined {
  * route; with none, the app works the route out. Drawing carries on from
  * `to`, so a run of cables can be put in one after the other.
  */
-export function finishCable(to: NodeRef, carryOn = true): ID | undefined {
+export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: Vec2; leg: Leg | null }[]; last: Leg | null; drop: ID[] }): ID | undefined {
   const st = useStore.getState()
   const p = st.project
   const ui = st.ui
   const draft = ui.cableDraft
   if (!p || !draft) return undefined
   const from = draft.from
+  const pts = join ? [...draft.pts, ...join.extra] : draft.pts
+  const gone = [...(draft.tailId ? [draft.tailId] : []), ...(join?.drop ?? [])]
   if (sameNode(from, to)) {
     cancelCable()
     return undefined
@@ -181,10 +283,11 @@ export function finishCable(to: NodeRef, carryOn = true): ID | undefined {
     return undefined
   }
   const circuit = p.circuits.find((c) => c.id === circuitId)!
-  const last = nextLeg()
+  const last = join ? join.last : nextLeg()
   let drawn: ID | undefined
   let note = ''
   st.mutate((d) => {
+    if (gone.length && d.tails) d.tails = d.tails.filter((x) => !gone.includes(x.id))
     for (const id of [pa?.id, pb?.id]) {
       const pt = d.points.find((x) => x.id === id)
       if (pt && !pt.circuitId) pt.circuitId = circuitId
@@ -198,17 +301,17 @@ export function finishCable(to: NodeRef, carryOn = true): ID | undefined {
       const job = roleFor(d, circuitId, from, to)
       c = connect(d, circuitId, from, to, job.role, twin)
       if (c && job.group) c.group = job.group
-      if (c && !draft.pts.length && ui.cableRoute !== 'auto') c.route = ui.cableRoute
-    } else note = draft.pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
+      if (c && !pts.length && ui.cableRoute !== 'auto') c.route = ui.cableRoute
+    } else note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
     if (!c) return
-    if (draft.pts.length) {
+    if (pts.length) {
       // corners are kept in the plan of the building the cable's own first end is in
       const a = nodeItem(d, c.a)
       const home = d.buildings.find((x) => x.id === a?.buildingId)
       if (!home) return
       const fwd = sameNode(c.a, from)
-      const via = draft.pts.map((q) => fromSite(home, q.at))
-      const legs = [...draft.pts.map((q) => q.leg), last]
+      const via = pts.map((q) => fromSite(home, q.at))
+      const legs = [...pts.map((q) => q.leg), last]
       c.manual = true
       c.via = fwd ? via : via.reverse()
       if (legs.some(Boolean)) c.legs = fwd ? legs : legs.reverse()

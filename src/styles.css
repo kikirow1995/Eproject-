@@ -2879,3 +2879,320 @@ button.chip.on {
     padding-bottom: 8px;
   }
 }
+
+/* ───────── Looking at a storey another way: its ceiling, under its floor, or one wall ───────── */
+.facebar {
+  left: 10px;
+  right: 10px;
+  top: 10px;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  margin-inline: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 21;
+}
+.facebar .seg {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  align-self: center;
+}
+.facebar .seg button {
+  padding: 0 11px;
+}
+.workspace.has-faces {
+  --under-faces: 58px;
+}
+.workspace.has-faces.face-wall {
+  --under-faces: 104px;
+}
+.has-faces .hint,
+.has-faces .pick-bar {
+  top: var(--under-faces);
+}
+.under-hint {
+  left: 50%;
+  top: 54px;
+  transform: translateX(-50%);
+}
+.has-faces .under-hint {
+  top: calc(var(--under-faces) + 44px);
+}
+.draw-bar {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  max-width: min(900px, calc(100% - 20px));
+}
+@media (max-width: 760px) {
+  .draw-bar {
+    max-width: none;
+    font-size: 12.5px;
+    gap: 6px;
+    padding: 6px 6px 6px 10px;
+  }
+}
+.void-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+.void-note i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+/* a tablet with the details panel open: the switch makes room for it */
+@media (min-width: 761px) and (max-width: 1180px) {
+  .workspace:has(> .inspector) .facebar {
+    left: 130px;
+    right: 320px;
+  }
+}
+@media (min-width: 761px) and (max-width: 999px) {
+  .workspace:has(> .inspector) .facebar .seg span {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .facebar {
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    max-width: calc(100% - 16px);
+  }
+  .facebar .seg button {
+    padding: 0 9px;
+    gap: 5px;
+  }
+  .has-faces .levelpills {
+    top: 58px;
+  }
+  .has-faces .pick-bar {
+    left: 8px;
+  }
+  .has-faces:not(.face-wall):has(> .levelpills) .pick-bar {
+    left: 56px;
+  }
+  .void-note {
+    white-space: normal;
+  }
+}
+.elev-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 2px 2px;
+}
+.elev-title {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.25;
+  padding: 0 4px;
+  font-size: 13px;
+}
+.elev-thumb {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.elev-thumb:hover {
+  border-color: var(--accent);
+}
+.elev-mini-room {
+  fill: color-mix(in srgb, var(--muted) 14%, transparent);
+  stroke: none;
+}
+.elev-mini-wall {
+  stroke: var(--muted);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+}
+.elev-mini-wall.on {
+  stroke: var(--accent);
+  stroke-width: 3.6;
+}
+.elev-mini-dot {
+  fill: var(--accent);
+}
+
+/* the wall itself */
+.elev svg text {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.elev-void {
+  fill: color-mix(in srgb, var(--plan-wall) 6%, var(--plan-bg));
+  stroke: var(--plan-wall);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+}
+.elev-wall {
+  fill: color-mix(in srgb, var(--panel) 62%, var(--plan-bg));
+  stroke: var(--plan-wall);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+.elev-return {
+  fill: var(--plan-wall);
+  opacity: 0.5;
+}
+.elev-zone rect {
+  fill: var(--ok);
+  opacity: 0.075;
+}
+.elev-guide {
+  stroke: var(--plan-text);
+  stroke-width: 1;
+  stroke-dasharray: 2 6;
+  opacity: 0.35;
+}
+.elev-guide.live {
+  stroke: var(--accent);
+  stroke-dasharray: 4 4;
+  opacity: 0.85;
+}
+.elev-note {
+  fill: var(--plan-text);
+  opacity: 0.72;
+  font-weight: 600;
+  pointer-events: none;
+}
+.elev-read {
+  fill: var(--text);
+  font-weight: 800;
+  paint-order: stroke;
+  stroke: var(--plan-bg);
+  stroke-width: calc(var(--px, 1) * 3px);
+  stroke-linejoin: round;
+}
+.elev-opening {
+  fill: var(--plan-bg);
+  stroke: var(--plan-wall);
+  stroke-width: 1.6;
+}
+.elev-opening.window {
+  fill: color-mix(in srgb, var(--blue) 13%, var(--plan-bg));
+}
+.elev-opening.gap {
+  stroke-dasharray: 5 4;
+}
+.elev-opening.sel {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.elev-glazing {
+  fill: none;
+  stroke: var(--plan-wall);
+  stroke-width: 1;
+  opacity: 0.6;
+}
+.elev-knob {
+  fill: var(--plan-wall);
+}
+.elev-plate {
+  fill: var(--plan-bg);
+  stroke: var(--plan-text);
+  stroke-width: 1;
+  opacity: 0.9;
+}
+.elev-board {
+  fill: color-mix(in srgb, var(--plan-text) 10%, var(--plan-bg));
+  stroke: var(--plan-text);
+  stroke-width: 1.5;
+}
+.elev-dim line {
+  stroke: var(--blue);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.elev-dim text {
+  fill: var(--blue);
+  font-weight: 800;
+  paint-order: stroke;
+  stroke: var(--plan-bg);
+  stroke-width: calc(var(--px, 1) * 3px);
+  stroke-linejoin: round;
+}
+
+/* runs left part-way, on the plan and on a wall */
+.plan-tail {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.4;
+  stroke-dasharray: 7 5;
+}
+.plan-tail-end {
+  fill: var(--plan-bg);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.plan-tail-end.sel {
+  fill: var(--accent-soft);
+  stroke-width: 3.5;
+}
+.plan-tail-dot {
+  fill: var(--accent);
+}
+.plan-drop-tag {
+  opacity: 0.8;
+  font-style: italic;
+}
+/* the ceiling and the space under the floor are tinted, so it is plain which is being looked at */
+.canvas-fill.plan-void.ceiling {
+  background: color-mix(in srgb, var(--leg-ceiling) 5%, var(--plan-bg));
+}
+.canvas-fill.plan-void.floor {
+  background: color-mix(in srgb, var(--leg-floor) 6%, var(--plan-bg));
+}
+/* the cable being drawn on a wall: its bar sits at the foot of the screen, clear of the ceiling strip */
+.elev-bar {
+  left: 80px;
+  right: 70px;
+  bottom: 12px;
+  width: fit-content;
+  max-width: min(920px, calc(100% - 150px));
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  row-gap: 6px;
+  padding: 8px 8px 8px 14px;
+  font-size: 13px;
+  line-height: 1.3;
+  border-color: var(--tie);
+}
+.elev-bar > span {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .elev-bar {
+    left: 8px;
+    right: 62px;
+    bottom: calc(70px + var(--sheet, 0px));
+    max-width: none;
+    font-size: 12.5px;
+    gap: 6px;
+    padding: 6px 6px 6px 10px;
+  }
+  .elev-bar > span {
+    flex-basis: 100%;
+  }
+}

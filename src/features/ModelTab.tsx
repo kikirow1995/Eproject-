@@ -8,6 +8,9 @@ import {
   DoorOpen,
   Eye,
   EyeOff,
+  Grid2x2,
+  PanelBottom,
+  PanelTop,
   LandPlot,
   Layers as LayersIcon,
   ListFilter,
@@ -28,7 +31,7 @@ import {
   TriangleAlert,
   Undo2,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
 import { RoofIcon, RoofSheet } from './Roof'
@@ -37,12 +40,14 @@ import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
 import { ceilingJoists, floorJoists, floorType } from '../geom/voids'
 import { deleteSelection } from '../model/actions'
-import { ROOM_TYPES } from '../model/catalog'
+import { ROOM_TYPES, pointKind } from '../model/catalog'
+import { faceFor, faceOf, roomSides, type Face } from '../model/faces'
 import { ASSET_TYPES, ROAD_KINDS, buildingCode, setBuildingCode } from '../model/site'
 import { addBuilding, addLevel, addLevelLike, circuitRef, removeLevel } from '../model/ops'
 import { placeHint } from '../model/place'
 import { useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
 import type { ID, JoistDir, RouteMode } from '../model/types'
+import { ElevationView, WallHead } from '../plan/ElevationView'
 import { PlanView } from '../plan/PlanView'
 import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
@@ -79,6 +84,25 @@ const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boo
   { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure' },
   { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Drag a building to position it on the site · tap one to rename or rotate it' },
 ]
+
+/** Tools that work on a wall looked at square-on. */
+const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset']
+
+/** What a storey can be looked at as: its plan, its ceiling, what is under its floor, or any one wall. */
+const FACES: { id: Face; label: string; short: string; icon: ReactNode; title: string }[] = [
+  { id: 'plan', label: 'Floor plan', short: 'Plan', icon: <Grid2x2 size={15} />, title: 'The storey from above' },
+  { id: 'ceiling', label: 'Ceiling', short: 'Ceiling', icon: <PanelTop size={15} />, title: 'What runs above the ceiling — and where each cable comes up into it' },
+  { id: 'floor', label: 'Under floor', short: 'Underfloor', icon: <PanelBottom size={15} />, title: 'What runs under the floor — and where each cable comes down into it' },
+  { id: 'wall', label: 'Wall', short: 'Wall', icon: <BrickWall size={15} />, title: 'One wall, square-on: put things at the height you want and draw cables up, down and along it' },
+]
+
+const WALL_HINT: Partial<Record<Tool, string>> = {
+  select: 'Drag anything to move it along the wall, or up and down it',
+  point: 'Tap the wall where it goes — at the height you want',
+  board: 'Tap the wall where the board goes',
+  connect: 'Tap the item the cable starts at — or a loose end to carry it on',
+  asset: 'Tap the wall where the asset is: its middle goes at the height you tap',
+}
 
 /** Tools for the fabric of a building: no use out on the grounds. */
 const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'stairs', 'label']
@@ -131,6 +155,7 @@ export function ModelTab() {
       if (mod || e.altKey) return
       if (e.key === 'Escape') {
         if (st.ui.panel !== 'none') st.setUi({ panel: 'none' })
+        else if (st.ui.pickWall) st.setUi({ pickWall: false })
         else if (st.ui.pickGroup) st.setUi({ pickGroup: undefined })
         else if (st.ui.tool !== 'select') st.setUi({ tool: 'select', chainFrom: undefined })
         else if (st.ui.selection) st.select(null)
@@ -145,7 +170,8 @@ export function ModelTab() {
       if (st.ui.mode !== '2d') return
       const map: Record<string, Tool> = { v: 'select', w: 'wall', r: 'room', p: 'poly', d: 'door', n: 'window', s: 'stairs', l: 'label', b: 'board', e: 'point', c: 'connect', m: 'measure' }
       const t = map[e.key.toLowerCase()]
-      if (t) st.setUi({ tool: t })
+      // looking at a wall, only the tools that work on one
+      if (t && (st.ui.face !== 'wall' || WALL_TOOLS.includes(t))) st.setUi({ tool: t })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -161,6 +187,29 @@ export function ModelTab() {
     if (ui.pickGroup && (ui.tool !== 'select' || ui.mode !== '2d')) setUi({ pickGroup: undefined })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.tool, ui.mode, ui.pickGroup])
+
+  // The wall being looked at, if there is one to look at.
+  const face: Face = !onGrounds && ui.tool !== 'site' ? ui.face : 'plan'
+  const wallFace = face === 'wall' && level ? faceOf(level, ui.elev) : undefined
+  const onWall = ui.mode === '2d' && !!wallFace
+  useEffect(() => {
+    // the wall has gone — another storey, out on the grounds, the wall taken down: back to the plan
+    if (ui.face === 'wall' && !wallFace) setUi({ face: 'plan' })
+    else if (onWall && !WALL_TOOLS.includes(ui.tool)) setUi({ tool: 'select' })
+    if (ui.pickWall && (ui.mode !== '2d' || onGrounds || ui.tool === 'site')) setUi({ pickWall: false })
+    // drawn on a ceiling or under a floor, a cable runs there
+    if (ui.mode === '2d' && (face === 'ceiling' || face === 'floor') && ui.tool === 'connect' && ui.cableRoute !== face) setUi({ cableRoute: face, cableH: undefined })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.face, !!wallFace, onWall, ui.tool, ui.mode, onGrounds, ui.pickWall, ui.cableRoute, face])
+
+  // A wall belongs to its storey: going to another one (from the menu, or to something found there) goes back to the plan.
+  const seen = useRef({ level: level?.id, elev: ui.elev })
+  useEffect(() => {
+    const was = seen.current
+    seen.current = { level: level?.id, elev: ui.elev }
+    if (level && was.level !== level.id && was.elev === ui.elev && ui.face === 'wall') setUi({ face: 'plan' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [level?.id, ui.elev, ui.face])
 
   if (!building || !level)
     return (
@@ -186,14 +235,51 @@ export function ModelTab() {
     )
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
-  const tools = TOOLS.filter((t) => (onGrounds ? !STRUCTURE.includes(t.id) : t.id !== 'road'))
-  const hasBar = is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || ui.tool === 'connect' || ui.tool === 'road' || (ui.tool === 'site' && isSite))
+  const tools = TOOLS.filter((t) => (onWall ? WALL_TOOLS.includes(t.id) : onGrounds ? !STRUCTURE.includes(t.id) : t.id !== 'road'))
+  const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
+  const hasBar =
+    is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || (ui.tool === 'site' && isSite))
+  /** The storey has walls to look at, and a ceiling and a floor. */
+  const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
+
+  /** Look at the storey another way. A wall is the one whatever is selected is on, or the one last looked at — or it is asked for. */
+  const lookAt = (next: Face) => {
+    if (next !== 'wall') {
+      setUi({ face: next, pickWall: false, ...(next !== 'plan' && ui.tool === 'connect' ? { cableRoute: next, cableH: undefined } : {}) })
+      return
+    }
+    // already at a wall, or already choosing: choose another
+    if (onWall || ui.pickWall) return setUi({ face: 'plan', pickWall: !ui.pickWall || onWall, selection: null })
+    const sel = ui.selection
+    const it = sel?.t === 'point' ? p.points.find((x) => x.id === sel.id) : sel?.t === 'board' ? p.boards.find((x) => x.id === sel.id) : undefined
+    let w = it && it.levelId === level.id ? faceFor(level, it) : undefined
+    if (!w && sel?.t === 'room') {
+      const r = level.rooms.find((x) => x.id === sel.id)
+      const sides = r ? roomSides(r) : []
+      if (r && sides.length) w = { ...sides[0], roomId: r.id, side: 0 }
+    }
+    w ??= faceOf(level, ui.elev)
+    if (!w) return setUi({ face: 'plan', pickWall: true, selection: null })
+    setUi({
+      face: 'wall',
+      elev: w,
+      pickWall: false,
+      tool: WALL_TOOLS.includes(ui.tool) ? ui.tool : 'select',
+      // a ceiling light cannot go on a wall: hold a socket instead
+      ...(pointKind(ui.placeKind).mount !== 'wall' ? { placeKind: 'socket2' } : {}),
+    })
+  }
   /** Adding electrical items, on the plan or in 3D. */
   const tray = ui.tool === 'point' || ui.tool === 'board'
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
 
   let hint = tool.hint
   if (is2d && tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, false, onGrounds)
+  if (onWall) hint = WALL_HINT[ui.tool] ?? ''
+  else if (voidFace && ui.tool === 'select')
+    hint = voidFace === 'ceiling' ? 'Above the ceiling. Runs up here are drawn in full, the rest dotted — a dot marks where each comes up a wall' : 'Under the floor. Runs down here are drawn in full, the rest dotted — a dot marks where each comes down'
+  else if (voidFace && ui.tool === 'connect')
+    hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
   const empty = is2d && !onGrounds && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
   const bareGrounds = is2d && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
 
@@ -245,9 +331,13 @@ export function ModelTab() {
         </button>
       </div>
 
-      <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''}`}>
+      <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''}`}>
         {is2d ? (
-          <PlanView />
+          onWall ? (
+            <ElevationView />
+          ) : (
+            <PlanView />
+          )
         ) : (
           <Suspense fallback={<div className="canvas-fill row center muted">Loading 3D…</div>}>
             <View3D />
@@ -278,9 +368,27 @@ export function ModelTab() {
           </div>
         )}
 
-        {is2d && hint && !ui.selection && !ui.cableDraft && <div className="float hint">{hint}</div>}
+        {showFaces && (
+          <div className="float facebar" role="group" aria-label="What to look at">
+            <div className="seg faces">
+              {FACES.map((fc) => {
+                const on = ui.pickWall ? fc.id === 'wall' : onWall ? fc.id === 'wall' : face === fc.id || (face === 'wall' && fc.id === 'plan')
+                return (
+                  <button key={fc.id} className={on ? 'on' : ''} aria-pressed={on} onClick={() => lookAt(fc.id)} title={fc.title}>
+                    {fc.icon}
+                    <span className="desk-only">{fc.label}</span>
+                    <span className="phone-only">{fc.short}</span>
+                  </button>
+                )
+              })}
+            </div>
+            {onWall && <WallHead />}
+          </div>
+        )}
 
-        {is2d && building.levels.length > 1 && ui.tool !== 'site' && (
+        {is2d && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && <div className="float hint">{hint}</div>}
+
+        {is2d && building.levels.length > 1 && ui.tool !== 'site' && !onWall && (
           <div className="float levelpills" role="group" aria-label="Level">
             {[...building.levels]
               .sort((a, c) => c.elevation - a.elevation)
@@ -362,7 +470,13 @@ export function ModelTab() {
                 </select>
               </>
             )}
-            {ui.tool === 'connect' && (
+            {ui.tool === 'connect' && voidFace && (
+              <span className="small void-note">
+                <i style={{ background: `var(--leg-${voidFace})` }} />
+                What you draw here runs {voidFace === 'ceiling' ? 'above this ceiling' : 'under this floor'}. For a stretch on a wall, look at the wall.
+              </span>
+            )}
+            {ui.tool === 'connect' && !voidFace && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
                   {ui.cableDraft ? 'Next stretch' : 'Run it'}

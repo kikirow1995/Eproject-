@@ -323,6 +323,20 @@ export interface Leg {
   h?: number
 }
 
+/**
+ * A cable run started from an item and left part-way — taken up to the ceiling,
+ * say, to be picked up again from there. Its loose end is shown in every view
+ * and can be carried on, or joined to another by tapping one and then the other.
+ */
+export interface CableTail {
+  id: ID
+  from: NodeRef
+  /** Corners so far, in the plan of the building `from` is in, each with where the stretch arriving at it is run. */
+  pts: { at: Vec2; leg: Leg | null }[]
+  /** Where the loose end has been taken to: the ceiling void, under the floor, or a height in the wall. */
+  end: Leg | null
+}
+
 export interface CircuitTest {
   /** Ring end-to-end readings, Ω. */
   r1?: number
@@ -624,6 +638,8 @@ export interface Project {
   switching: SwitchGroup[]
   /** Roads, paths and hard-standings on the site. */
   roads?: Road[]
+  /** Cable runs left part-way, waiting to be carried on or joined. */
+  tails?: CableTail[]
   /** Stages of the work and the daily log of how far on it is. */
   progress?: JobProgress
   assets: Asset[]
@@ -694,4 +710,5 @@ export type Selection =
   | { t: 'wall'; id: ID }
   | { t: 'stair'; id: ID }
   | { t: 'road'; id: ID }
+  | { t: 'tail'; id: ID }
   | null

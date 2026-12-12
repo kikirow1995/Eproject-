@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { onStorageProblem, storage } from '../platform/storage'
 import { buildDemo, buildSiteDemo } from './demo'
 import { stairLayout, stairCount, stairRise } from '../geom/geom'
+import type { Face, WallFace } from './faces'
 import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
 import { overall } from './progress'
@@ -38,6 +39,8 @@ export interface CableDraft {
   from: NodeRef
   /** The corners put down so far, in site plan coordinates, each with where the stretch arriving at it is run. */
   pts: { at: Vec2; leg: Leg | null }[]
+  /** The loose end this was picked up from: it goes once the cable is finished, and stays if the drawing is given up. */
+  tailId?: ID
 }
 
 export interface Target {
@@ -104,6 +107,12 @@ export interface UI {
   roadKind?: 'road' | 'path' | 'parking'
   /** Assets tab: show only this building's. */
   assetBuilding?: ID
+  /** What the 2D view looks at: the plan, the ceiling, under the floor, or one wall square-on. */
+  face: Face
+  /** The wall being looked at. */
+  elev?: WallFace
+  /** Waiting for a tap on the plan to say which wall to look at. */
+  pickWall?: boolean
 }
 
 const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true }
@@ -183,6 +192,7 @@ const baseUi = (): UI => ({
   layers: { ...defaultLayers },
   joistSide: 'floor',
   cableRoute: 'auto',
+  face: 'plan',
   explorer: false,
   panel: 'none',
   diagram: false,
@@ -388,6 +398,8 @@ export const useStore = create<State>((set, get) => ({
       fn(d)
       // every wired column, post and pillar keeps its record on the asset register
       keepRegister(d)
+      // a loose end goes with the item it was run from
+      if (d.tails?.length) d.tails = d.tails.filter((t) => (t.from.t === 'b' ? d.boards : d.points).some((x) => x.id === t.from.id))
       d.updated = nowIso()
     })
     if (next === cur) return

@@ -1,4 +1,4 @@
-import { ArrowLeftRight, BrickWall, Cable as CableIcon, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, X, Zap } from 'lucide-react'
+import { ArrowLeftRight, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, X, Zap } from 'lucide-react'
 import { RoofControls } from './Roof'
 import { CableWiring, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
@@ -10,7 +10,10 @@ import { deleteSelection } from '../model/actions'
 import { addGrid, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
+import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
+import { legLabel } from '../model/legs'
 import { ROLE_LABEL, cableMakeup, relay } from '../model/lighting'
+import { removeTail, resumeTail } from '../model/placing'
 import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, syncSpaces } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
 import { useProject, useStore, useUi, type Target } from '../model/store'
@@ -37,6 +40,61 @@ function Actions(props: { target?: Target; children?: ReactNode }) {
         <Trash2 size={15} /> Delete
       </button>
     </div>
+  )
+}
+
+/** Turn to the wall something is on, square-on: there it can be put at any height, and cables drawn up, down and along the wall. */
+function SeeOnWall({ at, wall, label }: { at: { buildingId: ID; levelId: ID }; wall: (l: Project['buildings'][number]['levels'][number]) => WallFace | undefined; label?: string }) {
+  const p = useProject()
+  const ui = useUi()
+  const b = p.buildings.find((x) => x.id === at.buildingId)
+  const l = b?.levels.find((x) => x.id === at.levelId)
+  if (!b || !l || b.grounds) return null
+  if (ui.mode === '2d' && ui.face === 'wall')
+    return (
+      <button className="btn sm" onClick={() => act().setUi({ face: 'plan' })} title="Back to the floor plan">
+        <Grid2x2 size={15} /> See it on the plan
+      </button>
+    )
+  const w = wall(l)
+  if (!w) return null
+  return (
+    <button
+      className="btn sm"
+      onClick={() => act().setUi({ mode: '2d', buildingId: b.id, levelId: l.id, face: 'wall', elev: w, tool: 'select', pickWall: false })}
+      title="Look at this wall square-on: set heights exactly, and draw cables up, down and along it"
+    >
+      <BrickWall size={15} /> {label ?? 'See it on the wall'}
+    </button>
+  )
+}
+
+/** A run left part-way: where it has got to, and what can be done with it. */
+function TailEditor({ id }: { id: ID }) {
+  const p = useProject()
+  const t = (p.tails ?? []).find((x) => x.id === id)
+  if (!t) return null
+  return (
+    <>
+      <dl className="kv">
+        <dt>From</dt>
+        <dd>{nodeName(p, t.from)}</dd>
+        <dt>Corners</dt>
+        <dd>{t.pts.length}</dd>
+        <dt>Left</dt>
+        <dd>{t.end ? legLabel(p, t.end) : 'In the ceiling void'}</dd>
+      </dl>
+      <div className="tiny faint">A loose end stays on every drawing — plan, ceiling, under the floor and the wall it is at — until it is carried on to an item or joined to another loose end. With the Cable tool, tap one and then the other to join them.</div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+        <button className="btn sm primary" onClick={() => resumeTail(id)}>
+          <Spline size={15} /> Carry it on
+        </button>
+        <span className="grow" />
+        <button className="btn sm danger" onClick={() => removeTail(id)}>
+          <Trash2 size={15} /> Remove
+        </button>
+      </div>
+    </>
   )
 }
 
@@ -167,6 +225,16 @@ function RoomEditor({ id }: { id: ID }) {
         <button className="btn sm" onClick={() => act().setUi({ labelRoom: id })} title="Pick a name from the list">
           <Tag size={15} /> Label
         </button>
+        {!r.open && r.source !== 'zone' && (
+          <SeeOnWall
+            at={{ buildingId: f.b.id, levelId: f.l.id }}
+            label="Look at its walls"
+            wall={() => {
+              const sides = roomSides(r)
+              return sides.length ? { ...sides[0], roomId: r.id, side: 0 } : undefined
+            }}
+          />
+        )}
       </Actions>
     </>
   )
@@ -716,6 +784,7 @@ function PointEditor({ id }: { id: ID }) {
         <button className="btn sm" title="Place more of the same" onClick={() => pickKind(pt.kind)}>
           <Plus size={15} /> Another
         </button>
+        {pointKind(pt.kind).mount === 'wall' && <SeeOnWall at={pt} wall={(l) => faceFor(l, pt)} />}
         {c && (
           <>
             <button
@@ -847,6 +916,7 @@ function BoardEditor({ id }: { id: ID }) {
         <button className="btn sm" onClick={() => act().setUi({ tab: 'circuits' })}>
           <ClipboardList size={15} /> Schedule
         </button>
+        {b.kind !== 'feeder-pillar' && <SeeOnWall at={b} wall={(l) => faceFor(l, b)} />}
       </Actions>
     </>
   )
@@ -933,6 +1003,7 @@ function AssetEditor({ id }: { id: ID }) {
             <Num label="Depth" unit="m" value={a.d} dp={2} min={0.05} required onChange={(v) => set((x) => void (x.d = v!), `ad${id}`)} />
             <Num label="Height" unit="m" value={a.ht} dp={2} min={0.05} required onChange={(v) => set((x) => void (x.ht = v!), `aht${id}`)} />
           </div>
+          <Num label="Off the floor (to its underside)" unit="m" value={a.h} dp={2} min={0} required onChange={(v) => set((x) => void (x.h = v!), `ah${id}`)} />
         </>
       )}
       <div className="tiny muted">
@@ -942,6 +1013,7 @@ function AssetEditor({ id }: { id: ID }) {
         <button className="btn sm" onClick={() => act().setUi({ tab: 'assets', assetId: id })}>
           <ClipboardList size={15} /> Full record
         </button>
+        {!linked && <SeeOnWall at={a} wall={(l) => faceAt(l, v(a.x, a.y), Math.max(0.7, a.d))} />}
       </Actions>
     </>
   )
@@ -1269,6 +1341,13 @@ export function Inspector() {
       title = r.name
       icon = <Route size={18} />
       body = <RoadEditor id={sel.id} />
+      break
+    }
+    case 'tail': {
+      if (!(p.tails ?? []).some((x) => x.id === sel.id)) return null
+      title = 'Loose end'
+      icon = <Spline size={18} />
+      body = <TailEditor id={sel.id} />
       break
     }
   }

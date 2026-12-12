@@ -8,13 +8,13 @@
 // drawn into a duct, slung from a catenary wire or clipped to a surface. A
 // route can also be drawn by hand, corner to corner.
 
-import { dist, dist3, fromSite, levelWalls, nearestWall, toSite, v } from '../geom/geom'
+import { dist, dist3, fromSite, levelAbove, levelBelow, levelWalls, nearestWall, toSite, v } from '../geom/geom'
 import { merge, type Region } from '../geom/regions'
 import { canRun, floorType, gapTo, inWell, joistsCrossed, nearestEdge, pieceAt, roomsOut, routeInVoid, voidAbove, voidUnder, wallRoute, type VoidSpace } from '../geom/voids'
 import { CABLE_TYPE } from './bs7671'
 import { pointKind } from '../model/catalog'
 import { roadsCrossed } from '../model/site'
-import type { Board, Building, Cable, Circuit, ID, Leg, Level, NodeRef, OutsideRun, Placed, Point, Project, RouteMode, Road, Vec2, Vec3 } from '../model/types'
+import type { Board, Building, Cable, CableTail, Circuit, ID, Leg, Level, NodeRef, OutsideRun, Placed, Point, Project, RouteMode, Road, Vec2, Vec3 } from '../model/types'
 
 export function findLevel(p: Project, buildingId: ID, levelId: ID): { b: Building; l: Level } | undefined {
   const b = p.buildings.find((x) => x.id === buildingId)
@@ -287,6 +287,61 @@ interface Stretch {
 
 /** How high a run in or on a wall is when a stretch does not say. */
 export const WALL_H = 0.45
+
+/** The storey a stretch is in: the one it names, or else the one the cable sets off from. */
+function legHome(p: Project, leg: Leg | null | undefined, home: { b: Building; l: Level }): { b: Building; l: Level } {
+  if (leg?.levelId) for (const b of p.buildings) for (const l of b.levels) if (l.id === leg.levelId) return { b, l }
+  return home
+}
+
+/** The height a stretch drawn by hand is run at. One with nothing said is shown in the ceiling. */
+export function legY(p: Project, leg: Leg | null | undefined, home: { b: Building; l: Level }, itemH = WALL_H): number {
+  const { l } = legHome(p, leg, home)
+  if (!leg || leg.in === 'ceiling') return l.elevation + l.height + CEILING_UP
+  if (leg.in === 'floor') return l.elevation - FLOOR_DOWN
+  return l.elevation + Math.max(0, Math.min(l.height, leg.h ?? itemH))
+}
+
+/**
+ * The heights between which the joist space over a storey's ceiling (or under
+ * its floor) lies. The floor void of one storey and the ceiling void of the
+ * one below are the same space, so either way of saying it falls in the band.
+ */
+export function voidBand(b: Building, l: Level, which: 'ceiling' | 'floor'): [number, number] {
+  if (which === 'ceiling') {
+    const up = levelAbove(b, l)
+    const lo = l.elevation + l.height - 0.01
+    return [lo, up ? up.elevation + 0.01 : lo + 0.6]
+  }
+  const dn = levelBelow(b, l)
+  const hi = l.elevation + 0.01
+  return [dn ? dn.elevation + dn.height - 0.01 : hi - 0.6, hi]
+}
+
+/**
+ * The run of a loose end, lifted into 3D the way a cable's is: from its item,
+ * each stretch at its own height with a rise or drop at the corners, to where
+ * it has been left.
+ */
+export function tailPath(p: Project, t: CableTail): Vec3[] {
+  const it = nodeItem(p, t.from)
+  const loc = it ? findLevel(p, it.buildingId, it.levelId) : undefined
+  if (!it || !loc) return []
+  const path: Vec3[] = [worldPos(p, it)]
+  const push = (q: Vec3) => {
+    if (dist3(path[path.length - 1], q) > 0.004) path.push(q)
+  }
+  let cur = toSite(loc.b, v(it.x, it.y))
+  for (const c of t.pts) {
+    const y = legY(p, c.leg, loc, it.h)
+    const q = toSite(loc.b, c.at)
+    push({ x: cur.x, y, z: cur.y })
+    push({ x: q.x, y, z: q.y })
+    cur = q
+  }
+  push({ x: cur.x, y: legY(p, t.end, loc, it.h), z: cur.y })
+  return path
+}
 
 /** The zone a stretch drawn by hand is run in. The same stretch asked for twice gives the one zone, so that runs join up. */
 function legZones(p: Project, cable: Cable, a: End): (i: number) => Zone | undefined {

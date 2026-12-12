@@ -71,6 +71,9 @@ export async function deleteSelection() {
       case 'road':
         d.roads = (d.roads ?? []).filter((r) => r.id !== sel.id)
         break
+      case 'tail':
+        d.tails = (d.tails ?? []).filter((t) => t.id !== sel.id)
+        break
     }
   })
   select(null)

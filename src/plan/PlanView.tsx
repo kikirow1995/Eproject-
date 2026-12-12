@@ -1,6 +1,6 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { routeCorners, routeOf } from '../elec/routes'
+import { routeCorners, routeOf, tailPath, voidBand } from '../elec/routes'
 import {
   add,
   bbox,
@@ -32,6 +32,7 @@ import {
 import { enclosedRooms } from '../geom/regions'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
+import { faceAt, frame } from '../model/faces'
 import { insertCorner, legsOf, removeCorner } from '../model/legs'
 import { addSwitchTo, cableMakeup, canTakeGang, groupLetter, groupOfLight, groupsOfSwitch, isLamp, isSwitch, removeSwitchFrom, toggleLight } from '../model/lighting'
 import {
@@ -58,7 +59,7 @@ import {
 import { useProject, useStore, useUi } from '../model/store'
 import type { Board, Building, Cable, ID, Leg, Level, NodeRef, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
-import { addCableCorners, cancelCable, finishCable, nextLeg, openRingAt, placeBoard, placeItem, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
+import { addCableCorners, cancelCable, finishCable, joinTail, leaveCable, nextLeg, openRingAt, placeBoard, placeItem, resumeTail, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
 import { ROAD_KIND, addAssetOfType, addRoad, isLinked } from '../model/site'
 import { PointerSet, isMouseWheel } from './pointers'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
@@ -167,6 +168,8 @@ export function PlanView() {
   const grounds = useMemo(() => p.buildings.find((b) => b.grounds), [p.buildings])
   const onGrounds = !!building.grounds
   const roads = p.roads ?? []
+  /** Looking at what is over the ceiling, or under the floor, rather than at the room itself. */
+  const voidView: 'ceiling' | 'floor' | null = !siteMode && !onGrounds && (ui.face === 'ceiling' || ui.face === 'floor') ? ui.face : null
 
   // ── View helpers ──
   const toSiteXY = useCallback(
@@ -215,7 +218,13 @@ export function PlanView() {
   const cornerAt = (site: Vec2): Vec2 => {
     const tip = tipOf()
     const from = tip ? [fromSite(building, tip)] : []
-    return toSite(building, square(snapV(fromSite(building, site), 0.05), from))
+    let q = square(snapV(fromSite(building, site), 0.05), from)
+    if (voidView) {
+      // over a wall, the corner goes on the line of the wall: from there the run can be taken down (or up) it
+      const nw = nearestWall(walls, q, Math.max(0.12, 9 / view.k))
+      if (nw) q = square(nw.pt, from)
+    }
+    return toSite(building, q)
   }
   /** Turn a line drawn freehand into corners: the wobble taken out, and runs that are nearly square made square. */
   const tidyTrace = (pts: Vec2[], from: Vec2): Vec2[] => {
@@ -279,8 +288,10 @@ export function PlanView() {
     }
     const bb = bbox(pts)
     const pad = size.w < 700 ? 60 : 110
-    const k = Math.min((size.w - pad * 2) / Math.max(1, bb.maxX - bb.minX), (size.h - pad * 2) / Math.max(1, bb.maxY - bb.minY))
-    setView({ cx: (bb.minX + bb.maxX) / 2, cy: (bb.minY + bb.maxY) / 2, k: Math.max(8, Math.min(140, k)) })
+    // indoors the top of the screen holds the switch between plan, ceiling, floor and wall, with a line of help under it
+    const top = wide ? 0 : size.w < 700 ? 56 : 30
+    const k = Math.max(8, Math.min(140, Math.min((size.w - pad * 2) / Math.max(1, bb.maxX - bb.minX), (size.h - pad * 2 - top) / Math.max(1, bb.maxY - bb.minY))))
+    setView({ cx: (bb.minX + bb.maxX) / 2, cy: (bb.minY + bb.maxY) / 2 - top / 2 / k, k })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size.w, size.h, building.id, level.id, siteMode])
 
@@ -474,6 +485,13 @@ export function PlanView() {
   const tapAt = (sx: number, sy: number, hit: string | null) => {
     const local = toLocal(sx, sy)
     const [ht, hid] = (hit ?? '').split(':')
+    if (ui.pickWall) {
+      // choosing a wall to look at: the one tapped, seen from the side it was tapped on
+      const w = faceAt(level, local)
+      if (!w) return toast('Tap a wall — on the side you want to see it from.')
+      setUi({ face: 'wall', elev: w, pickWall: false, tool: 'select', selection: null })
+      return
+    }
     switch (ui.tool) {
       case 'poly': {
         const pt = snap(local, { anchors: poly.slice(-1) })
@@ -562,8 +580,14 @@ export function PlanView() {
       }
       case 'connect': {
         const cd = ui.cableDraft
+        if (ht === 'tail') {
+          // a loose end: pick it up — or, with a cable in hand, join the two
+          if (!cd) resumeTail(hid)
+          else if (cd.tailId !== hid) joinTail(hid)
+          return
+        }
         if (ht !== 'point' && ht !== 'board') {
-          if (!cd) return toast('Tap the item the cable starts at.')
+          if (!cd) return toast('Tap the item the cable starts at — or a loose end to carry it on.')
           // a corner on the way
           addCableCorners([cornerAt(toSiteXY(sx, sy))])
           return
@@ -599,6 +623,7 @@ export function PlanView() {
           return
         }
         if (!hit) return select(null)
+        if (ht === 'tail') return select({ t: 'tail', id: hid })
         if (ht === 'room' || ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'opening' || ht === 'cable' || ht === 'wall' || ht === 'stair') {
           const now = Date.now()
           if (ht === 'room' && lastTap.current?.hit === hit && now - lastTap.current.at < 420) {
@@ -703,6 +728,11 @@ export function PlanView() {
     const local = toLocal(x, y)
     if (e.button === 1 || e.button === 2) {
       gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: true }
+      return
+    }
+    if (ui.pickWall) {
+      // choosing a wall to look at: a tap picks it, a drag moves the plan, whatever tool is in hand
+      gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
       return
     }
     if (ui.tool === 'room') {
@@ -1350,7 +1380,8 @@ export function PlanView() {
   const spread = k > 160 ? 0.06 : k > 110 ? 0.09 : k > 75 ? 0.13 : k > 50 ? 0.19 : 0.27
   const cables = useMemo(() => {
     if (!ui.layers.cables) return []
-    const out: { id: ID; d: string; color: string; role: Cable['role']; cores: number; circuitId: ID; issue?: 'fail' | 'warn'; mid: Vec2; pts: Vec2[] }[] = []
+    const out: { id: ID; d: string; dIn: string; risers: { at: Vec2; up: boolean }[]; color: string; role: Cable['role']; cores: number; circuitId: ID; issue?: 'fail' | 'warn'; mid: Vec2; pts: Vec2[] }[] = []
+    const band = voidView ? voidBand(building, level, voidView) : undefined
     for (const c of p.cables) {
       const circuit = p.circuits.find((q) => q.id === c.circuitId)
       const a = c.a.t === 'b' ? p.boards.find((q) => q.id === c.a.id) : p.points.find((q) => q.id === c.a.id)
@@ -1379,11 +1410,49 @@ export function PlanView() {
         run -= L
       }
       const issue = r.issues.some((i) => i.level === 'fail') ? 'fail' : r.issues.some((i) => i.level === 'warn') ? 'warn' : undefined
-      out.push({ id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), color: circuit.color, role: c.role, cores: cableMakeup(p, c).cores, circuitId: circuit.id, issue, mid, pts })
+      // looking at a ceiling or under a floor: the parts of the run that are in that space, and where it comes into it
+      let dIn = ''
+      const risers: { at: Vec2; up: boolean }[] = []
+      if (band) {
+        const inBand = (y: number) => y >= band[0] && y <= band[1]
+        let open = false
+        for (let i = 1; i < r.path.length; i++) {
+          const a = r.path[i - 1]
+          const b = r.path[i]
+          const within = inBand(a.y) && inBand(b.y)
+          if (within && Math.hypot(b.x - a.x, b.z - a.z) > 0.004) {
+            dIn += `${open ? 'L' : `M${a.x.toFixed(3)} ${a.z.toFixed(3)} L`}${b.x.toFixed(3)} ${b.z.toFixed(3)} `
+            open = true
+          } else open = false
+          // one end in the space and the other out of it: this is where the run comes up into it, or drops out
+          if (inBand(a.y) !== inBand(b.y)) {
+            const inn = inBand(a.y) ? a : b
+            const far = inBand(a.y) ? b : a
+            risers.push({ at: v(inn.x, inn.z), up: far.y > band[1] })
+          }
+        }
+      }
+      out.push({ id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), dIn, risers, color: circuit.color, role: c.role, cores: cableMakeup(p, c).cores, circuitId: circuit.id, issue, mid, pts })
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread])
+  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread, voidView])
+
+  // Runs left part-way: each drawn to where it was left, with its loose end marked.
+  const tails = useMemo(() => {
+    const band = voidView ? voidBand(building, level, voidView) : undefined
+    return (p.tails ?? []).flatMap((t) => {
+      const it = t.from.t === 'b' ? p.boards.find((q) => q.id === t.from.id) : p.points.find((q) => q.id === t.from.id)
+      const path = tailPath(p, t)
+      if (!it || path.length < 1) return []
+      // shown on the storey it starts on, and on any it has been taken to
+      const here = siteMode || it.levelId === level.id || t.end?.levelId === level.id || t.pts.some((q) => q.leg?.levelId === level.id)
+      if (!here) return []
+      const last = path[path.length - 1]
+      return [{ t, d: 'M' + path.map((q) => `${q.x.toFixed(3)} ${q.z.toFixed(3)}`).join(' L'), end: v(last.x, last.z), inView: !band || (last.y >= band[0] && last.y <= band[1]), where: t.end?.in ?? 'ceiling' }]
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.tails, p.points, p.boards, p.buildings, level.id, siteMode, voidView])
 
   // The letter each light and switch goes by, and what is tied to whatever is selected.
   const letters = useMemo(() => {
@@ -1421,7 +1490,9 @@ export function PlanView() {
   }, [p.switching, p.points, sel, ui.pickGroup, level.id, building.id])
 
   const selCable = sel?.t === 'cable' && ui.tool === 'select' ? p.cables.find((c) => c.id === sel.id) : undefined
-  const joistLevel = ui.joistSide === 'ceiling' ? building.levels.filter((l) => l.elevation > level.elevation + 0.01).sort((a, b) => a.elevation - b.elevation)[0] : level
+  // looking at a ceiling or under a floor always shows the joists of that space
+  const joistSide = voidView ?? ui.joistSide
+  const joistLevel = joistSide === 'ceiling' ? building.levels.filter((l) => l.elevation > level.elevation + 0.01).sort((a, b) => a.elevation - b.elevation)[0] : level
 
   const selRoom = sel?.t === 'room' ? level.rooms.find((r) => r.id === sel.id) : undefined
   const bT = (b: Building) => `translate(${b.origin.x} ${b.origin.y}) rotate(${b.rotation})`
@@ -1577,8 +1648,8 @@ export function PlanView() {
   return (
     <div
       ref={ref}
-      className="canvas-fill"
-      style={{ cursor: ui.tool === 'select' || ui.tool === 'site' ? 'default' : 'crosshair' }}
+      className={`canvas-fill ${voidView ? `plan-void ${voidView}` : ''}`}
+      style={{ cursor: ui.pickWall ? 'pointer' : ui.tool === 'select' || ui.tool === 'site' ? 'default' : 'crosshair' }}
       onContextMenu={(e) => e.preventDefault()}
     >
       <svg
@@ -1671,7 +1742,7 @@ export function PlanView() {
           <g transform={bT(building)} data-hit={siteMode ? `building:${building.id}` : undefined}>
             {below && !siteMode && drawRooms(below, false, true)}
             {drawRooms(level, true)}
-            {ui.layers.structure &&
+            {(ui.layers.structure || voidView) &&
               !siteMode &&
               (() => {
                 // under this floor: its own joists. Over this ceiling: those of the floor above, or the ceiling joists under a roof.
@@ -1729,8 +1800,16 @@ export function PlanView() {
               return (
                 <g key={c.id} data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }}>
                   {(isSel || isHl) && <path d={c.d} stroke={isHl ? 'var(--bad)' : '#fff'} strokeWidth={w + 5} opacity={0.55} vectorEffect="non-scaling-stroke" />}
-                  <path d={c.d} stroke={c.color} strokeWidth={w} strokeDasharray={dash} vectorEffect="non-scaling-stroke" opacity={0.92} />
-                  {c.cores === 3 && <path d={c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+                  {voidView ? (
+                    <>
+                      {/* what is not in this space is only hinted at; what is in it is drawn in full */}
+                      <path d={c.d} stroke={c.color} strokeWidth={1.2} strokeDasharray="2 5" vectorEffect="non-scaling-stroke" opacity={0.4} />
+                      {c.dIn && <path d={c.dIn} stroke={c.color} strokeWidth={w + 0.6} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />}
+                    </>
+                  ) : (
+                    <path d={c.d} stroke={c.color} strokeWidth={w} strokeDasharray={dash} vectorEffect="non-scaling-stroke" opacity={0.92} />
+                  )}
+                  {c.cores === 3 && <path d={voidView ? c.dIn || 'M0 0' : c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
                   <path d={c.d} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
                   {c.cores === 3 && k > 55 && (
                     <text x={c.mid.x} y={c.mid.y - px(6)} textAnchor="middle" fontSize={px(9)} className="plan-cable-tag" fill={c.color}>
@@ -1745,6 +1824,39 @@ export function PlanView() {
                       </text>
                     </g>
                   )}
+                </g>
+              )
+            })}
+            {/* where each run comes into the space being looked at: up a wall from the room, or down from the storey above */}
+            {voidView &&
+              cables.map((c) =>
+                hiddenCircuit(c.circuitId)
+                  ? null
+                  : c.risers.map((r, i) => (
+                      <g key={`${c.id}:${i}`} transform={`translate(${r.at.x} ${r.at.y})`} pointerEvents="none">
+                        <circle r={px(5.5)} fill={r.up ? 'var(--plan-bg)' : c.color} stroke={r.up ? c.color : 'var(--plan-bg)'} strokeWidth={r.up ? 2.2 : 1.5} vectorEffect="non-scaling-stroke" />
+                        {!r.up && <circle r={px(1.8)} fill="var(--plan-bg)" />}
+                      </g>
+                    )),
+              )}
+            {/* runs left part-way, each with its loose end to pick up again */}
+            {tails.map(({ t, d, end, inView, where }) => {
+              const isSel = sel?.t === 'tail' && sel.id === t.id
+              const mine = cd?.tailId === t.id
+              if (mine) return null
+              return (
+                <g key={t.id}>
+                  <path d={d} className="plan-tail" vectorEffect="non-scaling-stroke" opacity={inView ? 1 : 0.55} pointerEvents="none" />
+                  <g data-hit={`tail:${t.id}`} transform={`translate(${end.x} ${end.y})`} style={{ cursor: 'pointer' }} opacity={inView ? 1 : 0.6}>
+                    <circle r={px(isSel ? 10 : 8)} className={`plan-tail-end ${isSel ? 'sel' : ''}`} vectorEffect="non-scaling-stroke" />
+                    <circle r={px(2.6)} className="plan-tail-dot" />
+                    <circle r={px(17)} fill="transparent" />
+                    {k > 34 && (
+                      <text x={px(13)} y={px(4)} fontSize={px(10.5)} className="plan-pt-label" style={{ textAnchor: 'start' }}>
+                        Loose end · {where === 'ceiling' ? 'in the ceiling' : where === 'floor' ? 'under the floor' : `${Math.round((t.end?.h ?? 0.45) * 1000)} mm up the wall`}
+                      </text>
+                    )}
+                  </g>
                 </g>
               )
             })}
@@ -1838,6 +1950,25 @@ export function PlanView() {
             </g>
           )}
 
+          {/* Choosing a wall to look at: the one a tap would pick, and the side it would be seen from */}
+          {ui.pickWall &&
+            hover &&
+            (() => {
+              const w = faceAt(level, hover)
+              if (!w) return null
+              const f = frame(w)
+              const m = v((f.a.x + f.b.x) / 2, (f.a.y + f.b.y) / 2)
+              const eye = v(m.x + f.n.x * px(34), m.y + f.n.y * px(34))
+              const tip = v(m.x + f.n.x * px(9), m.y + f.n.y * px(9))
+              return (
+                <g transform={bT(building)} pointerEvents="none">
+                  <line x1={f.a.x} y1={f.a.y} x2={f.b.x} y2={f.b.y} stroke="var(--accent)" strokeWidth={6} strokeLinecap="round" vectorEffect="non-scaling-stroke" opacity={0.85} />
+                  <line x1={eye.x} y1={eye.y} x2={tip.x} y2={tip.y} stroke="var(--accent)" strokeWidth={2.5} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                  <circle cx={eye.x} cy={eye.y} r={px(6)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                </g>
+              )
+            })()}
+
           {/* Items of the active level */}
           <g transform={bT(building)}>
             {ui.layers.assets &&
@@ -1880,7 +2011,8 @@ export function PlanView() {
                         <circle r={sym * 1.9} fill={isChain(node) || isConn(node) ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={isChain(node) || isConn(node) ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray={isSel ? undefined : '4 3'} />
                       )}
                       {!isSel && tied.ids.has(pt.id) && <circle r={sym * 1.7} fill="var(--tie-soft)" stroke="var(--tie)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
-                      <g transform={`rotate(${wallM && rotates ? deg(pt.angle) - 90 : 0}) scale(${sym})`}>
+                      {/* from the ceiling, or from under the floor, what is on the walls is further off: drawn fainter */}
+                      <g transform={`rotate(${wallM && rotates ? deg(pt.angle) - 90 : 0}) scale(${sym})`} opacity={voidView && wallM ? 0.62 : 1}>
                         <PointSymbol kind={pt.kind} color={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'} selected={isSel} dim={dim} />
                       </g>
                       <circle r={px(15)} fill="transparent" />
@@ -1889,9 +2021,15 @@ export function PlanView() {
                           {letters.get(pt.id)}
                         </text>
                       )}
-                      {ui.layers.labels && k > 78 && pt.label && !dim && (
+                      {ui.layers.labels && k > 78 && pt.label && !dim && !voidView && (
                         <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label">
                           {pt.label}
+                        </text>
+                      )}
+                      {/* seen from the ceiling or from under the floor, something on a wall is a drop: how far up the wall it is */}
+                      {voidView && wallM && k > 38 && !dim && (
+                        <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label plan-drop-tag">
+                          {Math.round(pt.h * 1000)} up
                         </text>
                       )}
                     </g>
@@ -2110,6 +2248,17 @@ export function PlanView() {
               const tip = pts[pts.length - 1]
               const next = nextLeg()
               const ahead = trace ?? (hover ? [cornerAt(toSite(building, hover))] : [])
+              // looking at a ceiling or under a floor: the place the run came into that space from the wall below (or above)
+              const inHere = (l: Leg | null | undefined) => (l ? l.in === voidView : voidView === 'ceiling')
+              let rise = -1
+              if (voidView && inHere(next)) {
+                rise = cd.pts.length
+                while (rise > 0 && inHere(cd.pts[rise - 1].leg)) rise--
+                const from = cd.from.t === 'p' ? p.points.find((q) => q.id === cd.from.id) : undefined
+                // a light on the ceiling is in the ceiling already
+                if (rise === 0 && from && pointKind(from.kind).mount === voidView) rise = -1
+              }
+              const riseAt = rise >= 0 ? pts[rise] : undefined
               return (
                 <g fill="none" strokeLinejoin="round" strokeLinecap="round">
                   {cd.pts.map((q, i) => (
@@ -2124,6 +2273,15 @@ export function PlanView() {
                     <g style={{ cursor: 'crosshair' }}>
                       <circle cx={tip.x} cy={tip.y} r={px(11)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
                       <circle cx={tip.x} cy={tip.y} r={px(3.5)} fill="var(--accent)" />
+                    </g>
+                  )}
+                  {riseAt && (
+                    <g pointerEvents="none">
+                      <circle cx={riseAt.x} cy={riseAt.y} r={px(7)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                      <circle cx={riseAt.x} cy={riseAt.y} r={px(2.4)} fill="var(--plan-bg)" />
+                      <text x={riseAt.x + px(13)} y={riseAt.y - px(10)} fontSize={px(11.5)} className="plan-pt-label" style={{ textAnchor: 'start', fontWeight: 800 }}>
+                        {voidView === 'ceiling' ? 'Comes up here' : 'Comes down here'}
+                      </text>
                     </g>
                   )}
                 </g>
@@ -2199,10 +2357,10 @@ export function PlanView() {
         </g>
       </svg>
 
-      {ui.tool === 'connect' && cd && (
+      {ui.tool === 'connect' && cd && !ui.pickWall && (
         <div className="float pick-bar draw-bar" role="group" aria-label="The cable being drawn">
           <span>
-            {cd.pts.length ? `${cd.pts.length} corner${cd.pts.length === 1 ? '' : 's'} — tap where it ends` : 'Tap each corner, or drag from the dot to draw the run. Tap where it ends.'}
+            {cd.pts.length ? `${cd.pts.length} corner${cd.pts.length === 1 ? '' : 's'} — tap where it ends` : 'Tap each corner, or drag from the dot. Tap where it ends.'}
           </span>
           {(() => {
             const ring = openRingAt(p, cd.from)
@@ -2212,12 +2370,35 @@ export function PlanView() {
               </button>
             ) : null
           })()}
+          {!siteMode &&
+            !onGrounds &&
+            (() => {
+              // the run has reached a wall: it can be looked at square-on, and the cable taken down or up it
+              const tip = tipOf()
+              const w = tip && cd.pts.length ? faceAt(level, fromSite(building, tip), 0.2) : undefined
+              return w ? (
+                <button className="btn primary sm" onClick={() => setUi({ face: 'wall', elev: w, selection: null })}>
+                  Look at this wall
+                </button>
+              ) : null
+            })()}
+          <button className="btn sm" onClick={() => leaveCable()} title="Leave the run where it has got to. It stays on the drawing as a loose end, to carry on or to join to another.">
+            Leave it here
+          </button>
           {cd.pts.length > 0 && (
             <button className="btn sm" onClick={undoCableCorner}>
               Undo corner
             </button>
           )}
           <button className="btn sm" onClick={cancelCable}>
+            Cancel
+          </button>
+        </div>
+      )}
+      {ui.pickWall && (
+        <div className="float pick-bar" role="status">
+          <span>Tap the wall you want to look at — on the side you want to see it from.</span>
+          <button className="btn sm" onClick={() => setUi({ pickWall: false })}>
             Cancel
           </button>
         </div>
@@ -2232,7 +2413,7 @@ export function PlanView() {
           </button>
         </div>
       )}
-      {ui.layers.structure && !siteMode && !ui.pickGroup && ui.tool === 'select' && (
+      {ui.layers.structure && !siteMode && !voidView && !ui.pickGroup && !ui.pickWall && ui.tool === 'select' && (
         <div className="float joist-bar" role="group" aria-label="Which joists to show">
           <span className="tiny muted">Joists</span>
           <button className={`chip ${ui.joistSide === 'floor' ? 'on' : ''}`} onClick={() => setUi({ joistSide: 'floor' })}>
@@ -2268,12 +2449,12 @@ export function PlanView() {
         </div>
       )}
       {ui.tool === 'wall' && poly.length > 0 && (
-        <button className="btn primary float" style={{ left: '50%', top: 54, transform: 'translateX(-50%)' }} onClick={() => setPoly([])}>
+        <button className="btn primary float under-hint" onClick={() => setPoly([])}>
           {poly.length > 1 ? 'Finish this run' : 'Cancel start point'}
         </button>
       )}
       {ui.tool === 'poly' && poly.length >= 3 && (
-        <button className="btn primary float" style={{ left: '50%', top: 54, transform: 'translateX(-50%)' }} onClick={finishPoly}>
+        <button className="btn primary float under-hint" onClick={finishPoly}>
           Finish room ({poly.length} corners)
         </button>
       )}
