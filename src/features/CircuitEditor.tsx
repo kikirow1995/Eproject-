@@ -4,6 +4,7 @@ import { calcAll, checkRing, connectedLoadW, designCurrent, suggestCsa, type Cir
 import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
 import { circuitRef, normaliseCable, nextWay, removeCircuit, uid } from '../model/ops'
 import { useProject, useStore } from '../model/store'
+import { LightingMethod } from './Wiring'
 import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, RefMethod, RouteMode } from '../model/types'
 import { confirmDialog, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle } from '../ui/kit'
 
@@ -121,11 +122,11 @@ export function Issues({ r }: { r: CircuitResult }) {
 
 const KINDS = Object.entries(CIRCUIT_KIND_LABEL).map(([value, label]) => ({ value: value as CircuitKind, label }))
 const ROUTES: { value: RouteMode; label: string }[] = [
-  { value: 'auto', label: 'Automatic' },
+  { value: 'auto', label: 'Automatic — the usual void' },
   { value: 'ceiling', label: 'Ceiling void' },
-  { value: 'floor', label: 'Under floor' },
-  { value: 'direct', label: 'Surface / direct' },
-  { value: 'buried', label: 'Buried' },
+  { value: 'floor', label: 'Under the floor' },
+  { value: 'wall', label: 'In the wall' },
+  { value: 'direct', label: 'On the surface' },
 ]
 
 export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) {
@@ -231,6 +232,13 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               />
             ))}
           </div>
+
+          {c.kind === 'lighting' && (
+            <>
+              <div className="section-title">Lighting</div>
+              <LightingMethod circuitId={id} />
+            </>
+          )}
 
           <div className="section-title">Protective device</div>
           <div className="grid c2">

@@ -13,17 +13,22 @@ Everything runs in the browser and is saved on the device. There is no server an
 - Stairs of any everyday shape that link one level to the next: straight, a quarter turn or a U-turn, to the left or right, with a landing or winders at each turn. Pick the shape, tap where the bottom step is, then set how many steps come before each turn. Every step is drawn and numbered on the plan, built in 3D and can be climbed in the walk-through. The floor above is opened up over the whole flight whichever rooms it comes up under, with a guard rail round the opening; put stairs on the top storey and the next one is added for them to lead to.
 - A roof for each building from the Roof button: gable, hip, lean-to or flat, with the pitch and overhang set by plus and minus buttons and the ridge turned either way. Lower parts with nothing built over them get a flat roof of their own. Outside walls can be faced in brick, render, stone, timber or metal.
 - Doors and windows, buildings with any number of levels (a new level can start with the walls of the one below), and several buildings on one site, each positioned, rotated and named.
+- Floors and ceilings with something in them: each storey has a timber floor on joists or a solid one, and you choose which way the joists run — for the whole floor, or room by room. In 3D there are boards on joists with the ceiling below, and solid ceilings you cannot see through. Switch ceilings off to look up into the joists, or turn on the Joists layer to lift the boards and see the cables among them.
 - 3D orbit view (cut away to the level you are on) and a first-person walk-through with a joystick on touch screens, a minimap and level up/down.
 - An outside: sky above and grass underfoot. Walk out of a door, round the building and into the next one, or use Step outside to stand back and look at it. The Whole building button shows every storey with the roof on; Layers has switches for roofs and for the sky and grass.
 
 **Wire**
 - **Electrics** opens a tray of the everyday items — double socket, ceiling light, downlight, switch, fused spur, cooker switch, smoke alarm and more — with every other item one tap away behind a search. Pick one and tap where it goes: it snaps to the wall at its usual height, or onto the ceiling.
-- Items wire themselves. Sockets join a ring for their storey (and the ring stays closed), lights loop on from the nearest light, a switch drops from the light in its room, and a cooker, shower or car charger gets a circuit of its own. The tray says which circuit the next item will join before you tap.
+- Items wire themselves. Sockets join a ring for their storey (and the ring stays closed), lights loop on from the nearest light, a switch picks up the lights in its room, and a cooker, shower or car charger gets a circuit of its own. The tray says which circuit the next item will join before you tap.
+- Lighting that shows what works what. Every switch and the lights it works carry the same letter on the plan, and selecting one draws a line to the others. A switch's panel lists each gang and whether it is one-way, two-way or intermediate; press Choose and tap lights on the plan to put them on or take them off, tap a second switch to make the set two-way, and a plate gains gangs as it needs them. The cables follow: supply, switch drop, switched feed and two-way strappers are drawn differently, each cable says whether it is twin & earth or 3-core & earth and what every core does (with its sleeving), and each light and switch lists what lands on each terminal. Choose loop-in at the lights or at the switches for each circuit. If the cables do not suit the switching the app says which one is wrong, and one press re-lays them.
 - No consumer unit yet? Place items anyway — they wait, and the moment the consumer unit goes on the wall everything is wired to it.
 - The same tray works in 3D and while walking: press Add, then tap a wall, the floor or the ceiling.
 - From a room's panel, lay out a whole grid of downlights or lights in one press.
 - Prefer to do it by hand? Choose a circuit in the tray instead of "Wire automatically" to chain items in the order you tap, spur off any point, and close rings yourself. Boards and sub-boards, and circuits from templates (rings, radials, lighting, cooker, shower, EV, fire, sub-mains…), are all still there.
-- Cable routes are worked out through ceiling voids, floors, walls or underground, with every installation reference method from Appendix 4 (A, B, C, D1/D2, E, F, G and the insulation methods 100–103).
+- Cable routes are worked out the way the job would be run: above the ceiling or under a timber floor, square to the walls, dropping to each accessory — and round a stairwell opening, never across it. Every cable at an accessory gets its own drop, so the in and the out at a socket show as two runs. Nothing is routed under a solid floor, and the joists each run crosses are counted.
+- Route any cable yourself. Select it and drag a handle to bend it where you want it, or use the Cable tool: tap where it starts, tap each corner, tap where it ends — in the ceiling, under the floor, in the wall or on the surface. Back to automatic is one tap. A hand-drawn run that crosses a stairwell or a solid floor is flagged.
+- Take a cable out of doors and the app asks how it is run — buried, in a duct, overhead on a catenary wire or clipped to an outside wall — with a depth or height, and it warns about twin & earth in the ground, shallow trenches and low spans.
+- Every installation reference method from Appendix 4 (A, B, C, D1/D2, E, F, G and the insulation methods 100–103).
 - Live checks on every circuit: Ib ≤ In ≤ Iz with correction factors, voltage drop, earth fault loop impedance against the device, adiabatic check on the cpc, RCD and AFDD requirements — with the working shown.
 - Show, hide or solo any circuit; cable runs on or off; a wiring diagram for each circuit that you can keep open while you walk round.
 
@@ -63,14 +68,15 @@ Projects, certificates and settings are stored in the browser's IndexedDB on the
 
 ## A note on the standard
 
-The app is an aid to a competent person, not a replacement for one. The tabulated values (current ratings, voltage drop, maximum Zs, correction factors) and the wording and numbering of the inspection schedules are built into the app and should be checked against your own copy of BS 7671:2018+A4:2026 and the current IET model forms before you rely on them. Reference method D2 uses the D1 ratings as a cautious stand-in. Maximum demand figures use simple diversity and are estimates. The person who signs a certificate remains responsible for the design, inspection and testing it records.
+The app is an aid to a competent person, not a replacement for one. The tabulated values (current ratings, voltage drop, maximum Zs, correction factors) and the wording and numbering of the inspection schedules are built into the app and should be checked against your own copy of BS 7671:2018+A4:2026 and the current IET model forms before you rely on them. Reference method D2 uses the D1 ratings as a cautious stand-in. Lighting connections follow the usual loop-in arrangements and conductor colours; burial depths, overhead clearances and the advice on drilling joists are the commonly used figures, not quotations from the standard or the Building Regulations — check them for the job in hand. Maximum demand figures use simple diversity and are estimates. The person who signs a certificate remains responsible for the design, inspection and testing it records.
 
 ## How it is put together
 
 | Folder | What is in it |
 | --- | --- |
-| `src/model` | Data model, project operations, the store (with undo/redo and autosave) and the example house |
+| `src/model` | Data model, project operations, automatic wiring, lighting control, the store (with undo/redo and autosave) and the example house |
 | `src/elec` | BS 7671 tables, cable routing, the resistance network and all circuit calculations |
+| `src/geom` | Plan geometry: walls and spaces, stairs, roofs, and the floor and ceiling voids cables run in |
 | `src/plan` | The 2D plan editor |
 | `src/three` | The 3D viewer and walk-through |
 | `src/features` | Screens: model, circuits, test, assets, site menu, settings, calculators |

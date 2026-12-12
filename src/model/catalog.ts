@@ -44,6 +44,7 @@ export const POINT_KINDS: PointKind[] = [
   // Control
   { id: 'switch1', label: 'Light switch, 1 gang', short: 'SW', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
   { id: 'switch2', label: 'Light switch, 2 gang', short: 'SW2', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
+  { id: 'switch3', label: 'Light switch, 3 gang', short: 'SW3', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
   { id: 'switch-2way', label: 'Two-way switch', short: '2W', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
   { id: 'dimmer', label: 'Dimmer switch', short: 'DIM', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
   { id: 'pull-cord', label: 'Pull-cord switch', short: 'PC', group: 'Control', mount: 'ceiling', h: 2.4, watts: 0, control: true },

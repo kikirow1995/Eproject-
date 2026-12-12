@@ -5,6 +5,7 @@ import { orderedNodes } from '../elec/network'
 import { findLevel, worldPos } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
 import { pointKind } from '../model/catalog'
+import { ROLE_LABEL } from '../model/lighting'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
 import type { ID, Project } from '../model/types'
@@ -72,7 +73,7 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
           <div key={g.keys[o.node]} style={{ marginLeft: o.depth * 14 }}>
             {edge && (
               <div className="dg-seg mono">
-                {edge.cable.role === 'switch' ? 'switch drop · ' : ''}
+                {edge.cable.role !== 'feed' ? `${ROLE_LABEL[edge.cable.role].toLowerCase()} · ` : ''}
                 {edge.length.toFixed(1)} m
               </div>
             )}

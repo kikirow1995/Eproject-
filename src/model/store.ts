@@ -3,8 +3,9 @@ import { create } from 'zustand'
 import { onStorageProblem, storage } from '../platform/storage'
 import { buildDemo } from './demo'
 import { stairLayout, stairCount, stairRise } from '../geom/geom'
+import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
-import type { ID, Project, ProjectMeta, Selection, Settings, Vec2 } from './types'
+import type { ID, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
@@ -24,6 +25,10 @@ export interface Layers {
   roof: boolean
   /** Sky and grass round the site in 3D, rather than a plain backdrop. */
   outside: boolean
+  /** Joists: floor finishes and ceilings lifted in 3D, and joist lines on the plan. */
+  structure: boolean
+  /** Letters on the plan tying each switch to the lights it works. */
+  switching: boolean
 }
 
 export interface Target {
@@ -73,9 +78,17 @@ export interface UI {
   stairShape?: 'straight' | 'l-left' | 'l-right' | 'u-left' | 'u-right'
   /** Room whose naming sheet is open. */
   labelRoom?: ID
+  /** The set of lights being chosen for a switch: taps on the plan add and remove lights. */
+  pickGroup?: ID
+  /** A cable that has just been taken out of doors, to ask how it is run. */
+  askOutside?: ID
+  /** Which joists the plan shows: under this floor, or over this ceiling. */
+  joistSide: 'floor' | 'ceiling'
+  /** Where cables drawn with the Cable tool are run. */
+  cableRoute: RouteMode
 }
 
-const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: false, xray: false, dims: true, allLevels: false, roof: true, outside: true }
+const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true }
 
 export const defaultSettings = (): Settings => ({
   company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },
@@ -147,6 +160,8 @@ const baseUi = (): UI => ({
   selection: null,
   hidden: {},
   layers: { ...defaultLayers },
+  joistSide: 'floor',
+  cableRoute: 'auto',
   explorer: false,
   panel: 'none',
   diagram: false,
@@ -185,7 +200,20 @@ export function migrate(p: Project): Project {
     for (const c of d.circuits) {
       c.test ??= {}
       c.route ??= 'auto'
+      // burying is now a choice for the part of a run that is out of doors
+      if ((c.route as string) === 'buried') c.route = 'auto'
     }
+    for (const k of d.cables) {
+      k.via ??= []
+      if ((k.route as string) === 'buried') {
+        k.route = 'auto'
+        k.outside ??= 'buried'
+      }
+      // waypoints from before routes could be drawn by hand were stops on a hand-made route
+      if (k.via.length && k.manual === undefined) k.manual = true
+    }
+    // which switch works which light, for projects from before that was recorded
+    if (!Array.isArray(d.switching)) deriveSwitching(d)
     for (const pt of d.points) {
       pt.test ??= {}
       pt.photoIds ??= []

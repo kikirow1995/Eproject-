@@ -53,8 +53,13 @@ export interface Room {
   source?: 'walls' | 'zone'
   /** Named by the user, so the label is kept even if its walls are taken away. */
   named?: boolean
+  /** Which way the joists under this room run, where that differs from the rest of the storey. */
+  joists?: JoistDir
   notes?: string
 }
+
+/** Which way joists run on plan: 'x' is left to right, 'y' is up and down the drawing. */
+export type JoistDir = 'x' | 'y'
 
 /** A wall drawn point to point, independent of any room. */
 export interface Wall {
@@ -134,6 +139,15 @@ export interface Level {
   walls: Wall[]
   stairs: Stair[]
   underlay?: Underlay
+  /**
+   * What the floor of this storey is made of. Undefined: solid (concrete) at
+   * the bottom of a building, timber joists and boards on the storeys above.
+   */
+  floor?: 'timber' | 'solid'
+  /** Which way this storey's floor joists run. Undefined: across the shorter span. */
+  joists?: JoistDir
+  /** Which way the ceiling joists run where nothing is built above. Undefined: as the floor joists. */
+  ceilingJoists?: JoistDir
 }
 
 export interface Building {
@@ -267,7 +281,16 @@ export type CableTypeId =
   | 'swa90'
   | 'fp'
 
-export type RouteMode = 'auto' | 'ceiling' | 'floor' | 'direct' | 'buried'
+/**
+ * Where the indoor part of a cable runs: 'auto' picks the void an electrician
+ * would normally use, 'ceiling' is the void above, 'floor' the void under the
+ * floor, 'wall' is chased in the wall at accessory height and 'direct' is
+ * clipped to the surface straight between the two ends.
+ */
+export type RouteMode = 'auto' | 'ceiling' | 'floor' | 'wall' | 'direct'
+
+/** How the part of a cable that is out of doors is installed. */
+export type OutsideRun = 'buried' | 'duct' | 'catenary' | 'surface'
 
 export interface CircuitTest {
   /** Ring end-to-end readings, Ω. */
@@ -320,6 +343,12 @@ export interface Circuit {
   /** Manual circuit length in metres; when undefined the modelled route is used. */
   lengthOverride?: number
   route: RouteMode
+  /**
+   * Lighting circuits: where the supply loops in. 'light' is loop-in at each
+   * ceiling rose with a switch drop (no neutral at the switch); 'switch' loops
+   * the supply through the switches and takes a switched feed up to the lights.
+   */
+  lightWiring?: 'light' | 'switch'
   /** Permitted voltage drop %, defaults by circuit kind. */
   maxVd?: number
   test: CircuitTest
@@ -348,6 +377,17 @@ export interface Point extends Placed {
   photoIds: ID[]
 }
 
+export type CableRole = 'feed' | 'switch' | 'switched' | 'strap' | 'link'
+
+/** Lights that come on together, and the switch positions that work them. */
+export interface SwitchGroup {
+  id: ID
+  /** Lights, and fans, switched together. The first is where the supply and the switch cable land. */
+  lights: ID[]
+  /** One switch is one-way, two is two-way, each one more adds an intermediate. The first is where the supply lands. */
+  switches: ID[]
+}
+
 export interface NodeRef {
   t: 'b' | 'p'
   id: ID
@@ -359,10 +399,24 @@ export interface Cable {
   a: NodeRef
   b: NodeRef
   route: RouteMode
-  /** Manual plan waypoints in the 'a' node's building coordinates. */
+  /** Corners of a route drawn by hand, in the 'a' node's building plan coordinates. */
   via: Vec2[]
+  /** Routed by hand: the run goes straight from corner to corner through `via`. */
+  manual?: boolean
+  /** How the part of the run that is out of doors is installed. Undefined: not decided yet. */
+  outside?: OutsideRun
+  /** Depth of a buried run, or height above ground of an overhead or surface one, metres. */
+  outsideAt?: number
   lengthOverride?: number
-  role: 'feed' | 'switch' | 'link'
+  /**
+   * What the cable does. 'feed' carries the supply on (line, neutral, earth).
+   * On lighting: 'switch' is a switch drop (permanent live down, switched live
+   * back), 'switched' takes the switched live and neutral on to a light, and
+   * 'strap' is the 3-core & earth between two-way and intermediate switches.
+   */
+  role: CableRole
+  /** The set of lights this cable switches, for switch drops, switched feeds and strappers. */
+  group?: ID
   /** Measured end-to-end reading for this leg, Ω (fault finding). */
   measured?: number
 }
@@ -475,6 +529,8 @@ export interface Project {
   circuits: Circuit[]
   points: Point[]
   cables: Cable[]
+  /** Which switches work which lights. */
+  switching: SwitchGroup[]
   assets: Asset[]
   observations: Observation[]
   certificates: Certificate[]

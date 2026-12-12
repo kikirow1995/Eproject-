@@ -31,12 +31,14 @@ import {
   toSite,
   v,
 } from '../geom/geom'
-import { cutOut, enclosedRooms, inRegions, levelFootprint, onFloor, stairWells, type Region } from '../geom/regions'
+import { cutOut, enclosedRooms, inRegions, onFloor, stairWells, type Region } from '../geom/regions'
+import { JOIST_CENTRES, ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { FLAT_THICK, ROOF_THICK, roofForm } from '../geom/roof'
 import { ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/catalog'
 import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
-import type { Building, ID, Level, Placed, Project, Selection, Stair, Vec2, Vec3 } from '../model/types'
+import { cableMakeup, groupOfLight, groupsOfSwitch } from '../model/lighting'
+import type { Building, ID, JoistDir, Level, Placed, Project, Selection, Stair, Vec2, Vec3 } from '../model/types'
 import { OBS_COLOR } from '../plan/symbols'
 
 export interface ViewOpts {
@@ -154,6 +156,70 @@ function plate(pts: THREE.Vector3[], thick: number): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   g.computeVertexNormals()
   return g
+}
+
+/** Thickness of floorboards, and of the plasterboard under a ceiling. */
+const BOARD = 0.022
+const PLASTER = 0.0125
+
+/** Joists over an area on plan: a box for each, between two heights, wherever its line crosses the area. */
+function joistBoxes(regions: Region[], dir: JoistDir, y0: number, y1: number): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = []
+  if (y1 - y0 < 0.02) return out
+  const W = 0.047
+  for (const reg of regions) {
+    const bb = bbox(reg[0])
+    const lo = dir === 'y' ? bb.minX : bb.minY
+    const hi = dir === 'y' ? bb.maxX : bb.maxY
+    // set out from a common origin, so joists in neighbouring rooms line up
+    for (let c = Math.ceil((lo + 0.05) / JOIST_CENTRES) * JOIST_CENTRES; c < hi - 0.05; c += JOIST_CENTRES) {
+      const cuts: number[] = []
+      for (const ring of reg)
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i]
+          const b = ring[(i + 1) % ring.length]
+          const ac = dir === 'y' ? a.x : a.y
+          const bc = dir === 'y' ? b.x : b.y
+          if (ac > c === bc > c) continue
+          const t = (c - ac) / (bc - ac)
+          cuts.push(dir === 'y' ? a.y + (b.y - a.y) * t : a.x + (b.x - a.x) * t)
+        }
+      cuts.sort((p, q) => p - q)
+      for (let i = 0; i + 1 < cuts.length; i += 2) {
+        const len = cuts[i + 1] - cuts[i]
+        if (len < 0.1) continue
+        const mid = (cuts[i] + cuts[i + 1]) / 2
+        const g = dir === 'y' ? new THREE.BoxGeometry(W, y1 - y0, len) : new THREE.BoxGeometry(len, y1 - y0, W)
+        g.translate(dir === 'y' ? c : mid, (y0 + y1) / 2, dir === 'y' ? mid : c)
+        out.push(g)
+      }
+    }
+  }
+  return out
+}
+
+/** Floorboards: planks about 150 mm wide, drawn a metre at a time and repeated. */
+function plankTexture(turned: boolean): THREE.CanvasTexture {
+  const size = 128
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  const g = c.getContext('2d')!
+  g.fillStyle = '#c4a57a'
+  g.fillRect(0, 0, size, size)
+  const n = 6
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = i % 2 ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)'
+    g.fillRect(0, (i * size) / n, size, size / n)
+    g.fillStyle = 'rgba(60,40,20,.55)'
+    g.fillRect(0, (i * size) / n, size, 1.5)
+    // board ends, staggered
+    g.fillRect(((i * 53) % size), (i * size) / n, 1.5, size / n)
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.colorSpace = THREE.SRGBColorSpace
+  if (turned) t.rotation = Math.PI / 2
+  return t
 }
 
 /** Speckled grass for the ground outside, so that walking over it can be felt. */
@@ -285,6 +351,9 @@ export class Viewer {
   private floors: THREE.Object3D[] = []
   private wallMats: THREE.Material[] = []
   private ceilingMeshes: THREE.Object3D[] = []
+  private joistMeshes: THREE.Object3D[] = []
+  private ceilMat: THREE.MeshLambertMaterial | null = null
+  private boardMats: THREE.MeshLambertMaterial[] = []
   private levelGroups = new Map<ID, THREE.Group>()
   private segs: { levelId: ID; buildingId: ID; elev: number; a: Vec2; b: Vec2 }[] = []
   private raf = 0
@@ -463,6 +532,7 @@ export class Viewer {
     this.floors = []
     this.wallMats = []
     this.ceilingMeshes = []
+    this.joistMeshes = []
     this.levelGroups.clear()
     this.roofs.clear()
     this.segs = []
@@ -470,7 +540,14 @@ export class Viewer {
     const wallTop = new THREE.MeshLambertMaterial({ color: 0x3a4658 })
     const glassMat = new THREE.MeshLambertMaterial({ color: 0x7cc7ff, transparent: true, opacity: 0.28, depthWrite: false })
     const doorMat = new THREE.MeshLambertMaterial({ color: 0x9a7a55 })
-    const ceilMat = new THREE.MeshLambertMaterial({ color: 0xf4f6f8, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+    // lit from above, the underside of a ceiling would be in shadow: it carries some light of its own so that it reads as white
+    const ceilMat = new THREE.MeshLambertMaterial({ color: 0xf4f6f8, emissive: 0x8d9299, side: THREE.DoubleSide })
+    // boards run across the joists: one material for each way
+    const boardsAlongX = new THREE.MeshLambertMaterial({ map: plankTexture(false), side: THREE.DoubleSide })
+    const boardsAlongY = new THREE.MeshLambertMaterial({ map: plankTexture(true), side: THREE.DoubleSide })
+    const joistMat = new THREE.MeshLambertMaterial({ color: 0xb08a55 })
+    this.ceilMat = ceilMat
+    this.boardMats = [boardsAlongX, boardsAlongY]
     const slabMat = new THREE.MeshLambertMaterial({ color: 0xcfd5dc, side: THREE.DoubleSide })
     const stairMat = new THREE.MeshLambertMaterial({ color: 0xb9a688 })
     const railMat = new THREE.MeshLambertMaterial({ color: 0x8c7758 })
@@ -499,34 +576,60 @@ export class Viewer {
         // a stairwell is cut a touch smaller than the flight so the floor meets the top step
         const floorWells = under ? stairWells(b, under) : []
         const ceilWells = up ? stairWells(b, l) : []
+        // the depth of the floor: from the ceiling of the storey below up to this floor
+        const zone = under ? Math.max(0.06, l.elevation - (under.elevation + under.height)) : 0.25
+        const timber = floorType(b, l) === 'timber'
+        const joists: THREE.BufferGeometry[] = []
         for (const r of l.rooms) {
           if (r.poly.length < 3) continue
-          const geo = sheet(cutOut(r.poly, floorWells))
+          const cut = cutOut(r.poly, floorWells)
+          const geo = sheet(cut)
           if (!geo) continue
           const col = new THREE.Color(ROOM_TYPE[r.type]?.color ?? '#bbbbbb')
+          const indoor = !r.open && r.source !== 'zone'
           const floor = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: col, side: THREE.DoubleSide }))
           floor.position.y = r.source === 'zone' ? 0.016 : r.source === 'walls' ? 0.013 : r.open ? 0.005 : 0.01
-          floor.userData = { t: 'floor', buildingId: b.id, levelId: l.id, roomId: r.id }
+          // the finish of a timber floor is lifted to show the boards and joists under it
+          floor.userData = { t: 'floor', buildingId: b.id, levelId: l.id, roomId: r.id, lifts: indoor && timber }
           lg.add(floor)
           this.floors.push(floor)
           this.occluders.push(floor)
-          if (!r.open && r.source !== 'zone') {
-            const cg = ceilWells.length ? sheet(cutOut(r.poly, ceilWells)) : geo.clone()
-            if (cg) {
-              const ceil = new THREE.Mesh(cg, ceilMat)
-              ceil.position.y = l.height
-              ceil.userData = { t: 'ceiling' }
-              lg.add(ceil)
-              this.ceilingMeshes.push(ceil)
-            }
-            // slab under upper floors so they don't look paper thin
-            if (l.elevation > 0.5) {
-              const slab = new THREE.Mesh(geo.clone(), slabMat)
-              slab.position.y = -0.18
-              slab.userData = { t: 'ceiling' }
+          if (!indoor) continue
+          const cg = ceilWells.length ? sheet(cutOut(r.poly, ceilWells)) : geo.clone()
+          if (cg) {
+            const ceil = new THREE.Mesh(cg, ceilMat)
+            ceil.position.y = l.height
+            ceil.userData = { t: 'ceiling', levelId: l.id, buildingId: b.id }
+            lg.add(ceil)
+            this.ceilingMeshes.push(ceil)
+          }
+          if (timber) {
+            const dir = roomJoists(l, r)
+            const boards = new THREE.Mesh(geo.clone(), dir === 'y' ? boardsAlongX : boardsAlongY)
+            boards.position.y = -BOARD
+            boards.userData = { t: 'boards' }
+            lg.add(boards)
+            joists.push(...joistBoxes(cut, dir, -zone + PLASTER, -BOARD))
+          } else if (under) {
+            // a concrete floor over the storey below
+            for (const reg of cut) {
+              const slab = new THREE.Mesh(deck(reg, zone - PLASTER), slabMat)
+              slab.position.y = -0.002
+              slab.userData = { t: 'slab' }
               lg.add(slab)
-              this.ceilingMeshes.push(slab)
             }
+          }
+          // ceiling joists where there is only the roof above
+          if (!up) joists.push(...joistBoxes(cutOut(r.poly, []), ceilingJoists(l), l.height + PLASTER, l.height + 0.11))
+        }
+        if (joists.length) {
+          const jg = mergeGeometries(joists, false)
+          joists.forEach((x) => x.dispose())
+          if (jg) {
+            const jm = new THREE.Mesh(jg, joistMat)
+            jm.userData = { t: 'joists' }
+            lg.add(jm)
+            this.joistMeshes.push(jm)
           }
         }
 
@@ -727,8 +830,25 @@ export class Viewer {
       mat.depthWrite = !xray
       mat.needsUpdate = true
     }
-    const showCeil = o.mode === 'walk' ? !xray && o.layers.ceilings : false
-    for (const c of this.ceilingMeshes) c.visible = showCeil
+    // With the structure on show a ceiling is looked down on from the floor above and seen
+    // through from the room below, and the boards the other way about.
+    const structure = o.layers.structure
+    const showCeil = o.mode === 'walk' && !xray && o.layers.ceilings && !structure
+    if (this.ceilMat) {
+      this.ceilMat.side = structure ? THREE.BackSide : THREE.DoubleSide
+      this.ceilMat.needsUpdate = true
+    }
+    for (const m of this.boardMats) {
+      m.side = structure ? THREE.FrontSide : THREE.DoubleSide
+      m.needsUpdate = true
+    }
+    for (const c of this.ceilingMeshes) {
+      // in the cut-away view the ceiling of the storey being looked into stays off
+      const own = o.mode === '3d' && !o.layers.allLevels && c.userData.levelId === o.levelId
+      c.visible = structure ? !own && !xray : showCeil
+    }
+    for (const j of this.joistMeshes) j.visible = structure || (o.mode === 'walk' && !showCeil)
+    for (const f of this.floors) f.visible = !(structure && f.userData.lifts)
     // In the orbit view, cut the active building down to the current level.
     const active = p.buildings.find((b) => b.id === o.buildingId)
     const cur = active?.levels.find((l) => l.id === o.levelId)
@@ -745,8 +865,6 @@ export class Viewer {
       const roof = this.roofs.get(b.id)
       if (roof) roof.visible = whole && o.layers.roof
     }
-    // In the orbit view with every level shown, upper storeys need their slabs.
-    if (o.mode === '3d' && o.layers.allLevels) for (const c of this.ceilingMeshes) c.visible = c.position.y < 0
   }
 
   private levelVisible(levelId: ID): boolean {
@@ -792,6 +910,12 @@ export class Viewer {
     const dark = new THREE.MeshLambertMaterial({ color: 0x3b4350 })
     const pickMat = new THREE.MeshBasicMaterial({ visible: false })
     const selId = o.selection && 'id' in o.selection ? o.selection.id : ''
+    // the lights a selected switch works, and the switches that work a selected light
+    const linked = new Set<ID>()
+    if (o.selection?.t === 'point') {
+      const own = groupOfLight(p, selId)
+      for (const g of [...groupsOfSwitch(p, selId), ...(own ? [own] : [])]) for (const id of [...g.lights, ...g.switches]) if (id !== selId) linked.add(id)
+    }
     const colorOf = (id?: ID) => new THREE.Color(p.circuits.find((c) => c.id === id)?.color ?? '#9aa7b8')
 
     const addPick = (pos: THREE.Vector3, r: number, data: object) => {
@@ -891,6 +1015,7 @@ export class Viewer {
         this.items.add(g)
         addPick(center, k.mount === 'ceiling' ? 0.2 : 0.17, { t: 'point', id: pt.id })
         if (selId === pt.id) ring(center, 0.24, 0x4cc2ff)
+        else if (linked.has(pt.id)) ring(center, 0.2, 0xffc83d)
       }
 
     for (const b of p.boards) {
@@ -1008,15 +1133,17 @@ export class Viewer {
         // In the cut-away view a run that climbs into a hidden storey stops at the cut.
         const cut = Math.max(this.cutHeight(a.buildingId), this.cutHeight(b.buildingId))
         const path = clipPath(
-          cablePath(p, c, circuit).map((pt, i, arr) => (i === 0 || i === arr.length - 1 ? pt : { x: pt.x + off, y: pt.y + off * 0.5, z: pt.z + off })),
+          cablePath(p, c, circuit, 0.07).map((pt, i, arr) => (i === 0 || i === arr.length - 1 ? pt : { x: pt.x + off, y: pt.y + off * 0.5, z: pt.z + off })),
           cut,
         )
         const picks: THREE.BufferGeometry[] = []
+        // a 3-core & earth is drawn stouter than a twin & earth
+        const fat = cableMakeup(p, c).cores === 3
         for (let i = 1; i < path.length; i++) {
           const p0 = path[i - 1]
           const p1 = path[i]
           if (!p0 || !p1) continue
-          const g = tube(p0, p1, 0.016)
+          const g = tube(p0, p1, fat ? 0.024 : 0.016)
           if (g) {
             if (!byCircuit.has(circuit.id)) byCircuit.set(circuit.id, [])
             byCircuit.get(circuit.id)!.push(g)

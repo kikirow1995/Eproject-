@@ -59,7 +59,8 @@ export function PointSymbol(props: { kind: string; color: string; selected?: boo
       <g opacity={props.dim ? 0.35 : 1}>
         <circle r={0.42} {...common} fill={color} />
         <path d="M 0.3 -0.3 L 0.95 -0.95 L 1.3 -0.6" {...common} fill="none" />
-        {(kind === 'switch2' || kind === 'switch-2way') && <path d="M -0.3 -0.3 L -0.95 -0.95 L -1.3 -0.6" {...common} fill="none" />}
+        {(kind === 'switch2' || kind === 'switch3' || kind === 'switch-2way') && <path d="M -0.3 -0.3 L -0.95 -0.95 L -1.3 -0.6" {...common} fill="none" />}
+        {kind === 'switch3' && <path d="M 0 -0.42 L 0 -1.34 L 0.5 -1.34" {...common} fill="none" />}
         {kind === 'dimmer' && <path d="M -0.9 0.9 L 0.9 0.9 L 0.9 0.4 Z" fill={color} />}
         {kind === 'pull-cord' && <line x1={0} y1={0.42} x2={0} y2={1.1} {...common} strokeDasharray="3 2" />}
       </g>

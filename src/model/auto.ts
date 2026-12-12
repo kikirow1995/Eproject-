@@ -6,6 +6,7 @@
 import { findLevel, nodeKey, worldPos } from '../elec/routes'
 import { bbox, dist3, pointInPoly, roomForItem, round } from '../geom/geom'
 import { POINT_KIND, pointKind } from './catalog'
+import { autoSwitch, isLighting, rewireLighting } from './lighting'
 import { addCircuit, addPoint, chainTail, connect, sameNode, uid } from './ops'
 import type { Board, Cable, Circuit, CircuitKind, ID, NodeRef, Placed, Point, Project, Vec2 } from './types'
 
@@ -34,7 +35,7 @@ export const FAMILIES: Family[] = [
     kinds: ['lighting'],
     name: 'Lighting',
     share: 'level',
-    items: ['light', 'downlight', 'batten', 'wall-light', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch-2way', 'dimmer', 'pull-cord', 'pir', 'fan-isolator', 'extractor', 'shaver', 'jb'],
+    items: ['light', 'downlight', 'batten', 'wall-light', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch3', 'switch-2way', 'dimmer', 'pull-cord', 'pir', 'fan-isolator', 'extractor', 'shaver', 'jb'],
   },
   { id: 'fire', template: 'smoke', kinds: ['fire'], name: 'Smoke alarms', share: 'building', items: ['smoke', 'heat', 'co', 'call-point', 'sounder'] },
   { id: 'heating', template: 'heating', kinds: ['heating'], name: 'Heating', share: 'building', items: ['boiler', 'thermostat', 'timer', 'heater', 'towel-rail'] },
@@ -179,11 +180,17 @@ function joinRing(p: Project, c: Circuit, pt: Point) {
 }
 
 /** Connect a point into a circuit the way an electrician would run it. */
-export function joinCircuit(p: Project, pt: Point, c: Circuit) {
+export function joinCircuit(p: Project, pt: Point, c: Circuit): string | undefined {
   pt.circuitId = c.id
   const me: NodeRef = { t: 'p', id: pt.id }
   const k = pointKind(pt.kind)
-  if (c.kind === 'ring' && !k.control) return joinRing(p, c, pt)
+  if (c.kind === 'ring' && !k.control) return void joinRing(p, c, pt)
+  if (isLighting(c)) {
+    // lights and switches: decide what works what, then lay the cables out to suit
+    const note = autoSwitch(p, pt)
+    rewireLighting(p, c.id)
+    return note
+  }
 
   const at = worldPos(p, pt)
   const near = (pool: Point[]) => pool.reduce((m, o) => (dist3(worldPos(p, o), at) < dist3(worldPos(p, m), at) ? o : m), pool[0])
@@ -200,16 +207,17 @@ export function joinCircuit(p: Project, pt: Point, c: Circuit) {
     const pool = inRoom.length ? inRoom : here.length ? here : loads
     if (pool.length) {
       connect(p, c.id, { t: 'p', id: near(pool).id }, me, 'switch')
-      return
+      return undefined
     }
   } else if (familyOf(pt.kind)?.share !== 'each' && mates.length) {
-    // lights and the like loop on from the nearest one already there
+    // alarms and the like loop on from the nearest one already there
     const here = mates.filter((o) => o.levelId === pt.levelId)
     connect(p, c.id, { t: 'p', id: near(here.length ? here : mates).id }, me, 'feed')
-    return
+    return undefined
   }
   const tail = chainTail(p, c.id)
   if (tail) connect(p, c.id, tail, me, 'feed')
+  return undefined
 }
 
 export interface AutoResult {
@@ -218,6 +226,8 @@ export interface AutoResult {
   circuitName?: string
   /** A new circuit was started for it. */
   created: boolean
+  /** What it was set to switch, or be switched by, in words. */
+  note?: string
 }
 
 /** Wire an unwired point to wherever it belongs, starting a circuit for it if there is none. */
@@ -226,8 +236,13 @@ export function wireAuto(p: Project, pt: Point): AutoResult {
   if (plan.none) return { plan, created: false }
   const c = plan.circuitId ? p.circuits.find((x) => x.id === plan.circuitId) : addCircuit(p, plan.create!.boardId, plan.create!.template, { name: plan.create!.name })
   if (!c) return { plan, created: false }
-  joinCircuit(p, pt, c)
-  return { plan, circuitId: c.id, circuitName: c.name, created: !plan.circuitId }
+  // a new lighting circuit is wired the way the last one was
+  if (!plan.circuitId && isLighting(c)) {
+    const last = [...p.circuits].reverse().find((x) => x.id !== c.id && isLighting(x) && x.lightWiring)
+    if (last) c.lightWiring = last.lightWiring
+  }
+  const note = joinCircuit(p, pt, c)
+  return { plan, circuitId: c.id, circuitName: c.name, created: !plan.circuitId, note }
 }
 
 /** Place an item and wire it automatically. */

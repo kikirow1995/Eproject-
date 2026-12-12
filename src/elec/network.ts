@@ -46,11 +46,24 @@ export function buildGraph(p: Project, circuitId: ID): CircuitGraph {
   if (circuit) board = node({ t: 'b', id: circuit.boardId })
   const edges: GEdge[] = []
   let total = 0
-  for (const cable of p.cables) {
-    if (cable.circuitId !== circuitId) continue
+  // Strappers between two-way switches carry no fault current of their own
+  // when the switch at the far end is fed another way, so they only count
+  // where they are the one connection to it — never as a loop.
+  const set: number[] = []
+  const root = (i: number): number => {
+    while (set[i] !== undefined && set[i] !== i) i = set[i]
+    return i
+  }
+  const mine = p.cables.filter((c) => c.circuitId === circuitId)
+  for (const cable of [...mine.filter((c) => c.role !== 'strap'), ...mine.filter((c) => c.role === 'strap')]) {
     const a = node(cable.a)
     const b = node(cable.b)
     if (a === b) continue
+    const ra = root(a)
+    const rb = root(b)
+    if (cable.role === 'strap' && ra === rb) continue
+    set[ra] = rb
+    set[rb] = rb
     const length = Math.max(0.01, cableLength(p, cable, circuit))
     edges.push({ cable, a, b, length })
     total += length

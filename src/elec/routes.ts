@@ -1,14 +1,19 @@
 // World positions and modelled cable routes.
 //
 // World coordinates: x/z are site plan coordinates (metres), y is height above
-// site datum. A cable route rises (or drops) vertically from each accessory to
-// a horizontal running plane — ceiling void, floor void or trench — and runs
-// square to the building, which is how cables are normally installed and gives
-// a realistic length for design and for expected test readings.
+// site datum. Indoors a cable rises (or drops) in the wall from each accessory
+// to the void it is run in — over the ceiling or under the floor — and runs
+// square to the building there, keeping to where there is a floor or ceiling
+// to carry it and going round stairwell openings. Out of doors it is buried,
+// drawn into a duct, slung from a catenary wire or clipped to a surface. A
+// route can also be drawn by hand, corner to corner.
 
-import { dist3, fromSite, toSite, v } from '../geom/geom'
+import { dist, dist3, fromSite, toSite, v } from '../geom/geom'
+import { merge, type Region } from '../geom/regions'
+import { canRun, floorType, gapTo, inWell, joistsCrossed, nearestEdge, pieceAt, roomsOut, routeInVoid, voidAbove, voidUnder, wallRoute, type VoidSpace } from '../geom/voids'
+import { CABLE_TYPE } from './bs7671'
 import { pointKind } from '../model/catalog'
-import type { Board, Building, Cable, Circuit, ID, Level, NodeRef, Placed, Point, Project, RouteMode, Vec3 } from '../model/types'
+import type { Board, Building, Cable, Circuit, ID, Level, NodeRef, OutsideRun, Placed, Point, Project, RouteMode, Vec2, Vec3 } from '../model/types'
 
 export function findLevel(p: Project, buildingId: ID, levelId: ID): { b: Building; l: Level } | undefined {
   const b = p.buildings.find((x) => x.id === buildingId)
@@ -37,78 +42,465 @@ export function nodeName(p: Project, n: NodeRef): string {
   return pt.label || pointKind(pt.kind).label
 }
 
-function isCeiling(it: Board | Point): boolean {
-  return 'kind' in it && typeof it.kind === 'string' && pointKind(it.kind).mount === 'ceiling' && !('ways' in it)
+type Item = Board | Point
+type Indoor = Exclude<RouteMode, 'auto'>
+
+const isBoard = (it: Item): it is Board => 'ways' in it
+const mountOf = (it: Item) => (isBoard(it) ? 'wall' : pointKind(it.kind).mount)
+const isCeiling = (it: Item) => mountOf(it) === 'ceiling'
+
+// ───────────────────────── Where a cable is run ─────────────────────────
+
+/** What a stretch of a route is. */
+export type Where = 'drop' | 'ceiling' | 'floor' | 'wall' | 'direct' | OutsideRun
+
+export interface RouteIssue {
+  level: 'fail' | 'warn' | 'info'
+  code: 'well' | 'solid' | 'blocked' | 'ask-outside' | 'armour' | 'shallow' | 'low' | 'sunlight'
+  text: string
 }
 
-export function resolveRoute(p: Project, cable: Cable, circuit: Circuit | undefined, a: Board | Point, b: Board | Point): Exclude<RouteMode, 'auto'> {
-  if (cable.route !== 'auto') return cable.route
-  if (circuit && circuit.route !== 'auto') return circuit.route
-  if (a.buildingId !== b.buildingId) return 'buried'
-  if (isCeiling(a) || isCeiling(b)) return 'ceiling'
-  const bld = p.buildings.find((x) => x.id === a.buildingId)
-  const la = bld?.levels.find((l) => l.id === a.levelId)
-  const lb = bld?.levels.find((l) => l.id === b.levelId)
-  if (!bld || !la || !lb) return 'ceiling'
-  const upper = la.elevation >= lb.elevation ? la : lb
-  const lowest = bld.levels.reduce((m, l) => (l.elevation < m.elevation ? l : m), bld.levels[0])
-  // Upper storeys are normally wired in the floor void below them.
-  return upper.id === lowest.id ? 'ceiling' : 'floor'
+export interface Route {
+  path: Vec3[]
+  /** What each stretch is: `where[i]` runs from `path[i]` to `path[i + 1]`. */
+  where: Where[]
+  /** Where the indoor part is run. */
+  mode: Indoor
+  /** Metres run out of doors. */
+  outdoor: number
+  /** How the outdoor part is installed (buried until it has been decided). */
+  outside: OutsideRun
+  /** Joists the run crosses in timber floors and ceilings. */
+  joists: number
+  issues: RouteIssue[]
+}
+
+export const OUTSIDE_RUNS: { id: OutsideRun; label: string; short: string; at: number; atLabel: string; min: number; max: number; advice: string }[] = [
+  {
+    id: 'buried',
+    label: 'Buried straight in the ground',
+    short: 'Buried',
+    at: 0.5,
+    atLabel: 'Depth',
+    min: 0.2,
+    max: 1.5,
+    advice: 'Armoured cable (SWA) or one with an earthed metal sheath, deep enough not to be disturbed — commonly 450–500 mm under a garden or path and 600 mm or more under a drive or where the ground is dug — on a bed of sand with warning tape about 150 mm above it. Reference method D2.',
+  },
+  {
+    id: 'duct',
+    label: 'In a buried duct or conduit',
+    short: 'In a duct',
+    at: 0.5,
+    atLabel: 'Depth',
+    min: 0.2,
+    max: 1.5,
+    advice: 'Drawn into a duct or heavy-gauge conduit at the same depths as a buried cable, with warning tape above. The duct has to give the same protection as armour would, or the cable is armoured as well. Reference method D1.',
+  },
+  {
+    id: 'catenary',
+    label: 'Overhead on a catenary wire',
+    short: 'Overhead',
+    at: 3.5,
+    atLabel: 'Height',
+    min: 2,
+    max: 8,
+    advice: 'Hung from a tensioned catenary wire fixed at both ends, in a cable that stands sunlight and weather. At least 3.5 m above ground where no vehicles can go and 5.2 m where they can (5.8 m over a road). Leave a drip loop at each end.',
+  },
+  {
+    id: 'surface',
+    label: 'Clipped to an outside wall or fence',
+    short: 'On the surface',
+    at: 0.5,
+    atLabel: 'Height',
+    min: 0,
+    max: 4,
+    advice: 'Clipped direct or in conduit where it will not get knocked, in a cable that stands sunlight and weather (armoured, or in conduit). Not along a fence that may be replaced or blown down. Reference method C, or B in conduit.',
+  },
+]
+export const OUTSIDE_RUN = Object.fromEntries(OUTSIDE_RUNS.map((o) => [o.id, o])) as Record<OutsideRun, (typeof OUTSIDE_RUNS)[number]>
+
+const indoors = new WeakMap<Level, Region[]>()
+/** The indoor area of a storey, taken out to the outside face of its walls. */
+export function indoorArea(l: Level): Region[] {
+  const hit = indoors.get(l)
+  if (hit) return hit
+  const out = merge(roomsOut(l))
+  if (Object.isFrozen(l)) indoors.set(l, out)
+  return out
+}
+
+/** Whether a place on a storey is indoors (or on an outside wall), rather than out in the open. */
+export function isIndoors(l: Level, at: Vec2): boolean {
+  const area = indoorArea(l)
+  // nothing drawn yet: there is no outdoors to be in
+  return !area.length || pieceAt(area, at) >= 0
+}
+
+interface End {
+  it: Item
+  b: Building
+  l: Level
+  at: Vec2
+  W: Vec3
+  indoor: boolean
+  piece: number
+}
+
+function endOf(p: Project, it: Item): End | undefined {
+  const loc = findLevel(p, it.buildingId, it.levelId)
+  if (!loc) return undefined
+  const at = v(it.x, it.y)
+  const area = indoorArea(loc.l)
+  const piece = area.length ? pieceAt(area, at) : 0
+  return { it, b: loc.b, l: loc.l, at, W: worldPos(p, it), indoor: piece >= 0, piece }
+}
+
+interface Zone {
+  mode: Indoor
+  /** The void the run is in, for the two void modes. */
+  space?: VoidSpace
+  y: number
+  /** Under a solid floor: nothing can be run there. */
+  solid?: boolean
+}
+
+const CEILING_UP = 0.08
+const FLOOR_DOWN = 0.08
+
+const above = (b: Building, l: Level): Zone => ({ mode: 'ceiling', space: voidAbove(b, l), y: l.elevation + l.height + CEILING_UP })
+const under = (b: Building, l: Level): Zone => ({ mode: 'floor', space: voidUnder(b, l), y: l.elevation - FLOOR_DOWN, solid: floorType(b, l) === 'solid' })
+
+/** Where the wiring to one accessory is normally run. */
+function zoneForEnd(e: End, forced: RouteMode): Zone {
+  if (forced === 'ceiling') return above(e.b, e.l)
+  if (forced === 'floor') return under(e.b, e.l)
+  if (forced === 'wall' || forced === 'direct') return { mode: forced, y: e.W.y }
+  if (isCeiling(e.it)) return above(e.b, e.l)
+  // sockets and switches are wired from under a timber floor, and from the ceiling over a solid one
+  return floorType(e.b, e.l) === 'solid' ? above(e.b, e.l) : under(e.b, e.l)
+}
+
+/** Where a cable between two accessories in the same building is normally run. */
+function zoneForPair(a: End, b: End, forced: RouteMode): Zone {
+  const hi = a.l.elevation >= b.l.elevation ? a : b
+  const lo = hi === a ? b : a
+  const same = a.l.id === b.l.id
+  if (forced === 'ceiling') return above(hi.b, hi.l)
+  if (forced === 'floor') return under(hi.b, hi.l)
+  if (forced === 'direct') return { mode: 'direct', y: a.W.y }
+  if (forced === 'wall' && same) return { mode: 'wall', y: a.W.y }
+  if (same) {
+    if (isCeiling(a.it) || isCeiling(b.it)) return above(a.b, a.l)
+    return zoneForEnd(a, 'auto')
+  }
+  if (isCeiling(hi.it)) return above(hi.b, hi.l)
+  if (isCeiling(lo.it)) return above(lo.b, lo.l)
+  return floorType(hi.b, hi.l) === 'solid' ? above(hi.b, hi.l) : under(hi.b, hi.l)
+}
+
+const forcedMode = (cable: Cable, circuit: Circuit | undefined): RouteMode => {
+  const legacy = (m: RouteMode | 'buried') => (m === 'buried' ? 'auto' : m)
+  const own = legacy(cable.route)
+  return own !== 'auto' ? own : legacy(circuit?.route ?? 'auto')
+}
+
+/** Where the indoor part of a cable is run, once 'automatic' has been worked out. */
+export function resolveRoute(p: Project, cable: Cable, circuit: Circuit | undefined, a: Item, b: Item): Indoor {
+  const ea = endOf(p, a)
+  const eb = endOf(p, b)
+  if (!ea || !eb) return 'ceiling'
+  const forced = forcedMode(cable, circuit)
+  return a.buildingId === b.buildingId ? zoneForPair(ea, eb, forced).mode : zoneForEnd(ea, forced).mode
+}
+
+// ───────────────────────── Two runs at every accessory ─────────────────────────
+
+interface Slot {
+  /** Where in the row this cable lands, and how many there are. */
+  i: number
+  n: number
+}
+
+let slotCache: { cables: Cable[]; points: Point[]; boards: Board[]; map: Map<string, Slot> } | null = null
+
+/** Each cable at an accessory gets its own place side by side, so an in and an out show as two runs. */
+function slots(p: Project): Map<string, Slot> {
+  if (slotCache && slotCache.cables === p.cables && slotCache.points === p.points && slotCache.boards === p.boards) return slotCache.map
+  const at = new Map<string, { cable: Cable; end: 'a' | 'b'; key: number }[]>()
+  p.cables.forEach((c, idx) => {
+    const A = nodeItem(p, c.a)
+    const B = nodeItem(p, c.b)
+    if (!A || !B) return
+    const add = (me: Item, other: Item, n: NodeRef, end: 'a' | 'b') => {
+      // order along the wall by where each cable is heading, so the runs do not cross
+      const tx = -Math.sin(me.angle)
+      const ty = Math.cos(me.angle)
+      const same = me.buildingId === other.buildingId
+      const along = same ? (other.x - me.x) * tx + (other.y - me.y) * ty : 0
+      const k = nodeKey(n)
+      if (!at.has(k)) at.set(k, [])
+      at.get(k)!.push({ cable: c, end, key: along + idx * 1e-6 })
+    }
+    add(A, B, c.a, 'a')
+    add(B, A, c.b, 'b')
+  })
+  const map = new Map<string, Slot>()
+  for (const list of at.values()) {
+    list.sort((x, y) => x.key - y.key)
+    list.forEach((e, i) => map.set(`${e.cable.id}:${e.end}`, { i, n: list.length }))
+  }
+  if (Object.isFrozen(p.cables)) slotCache = { cables: p.cables, points: p.points, boards: p.boards, map }
+  return map
+}
+
+/** Where a cable meets the wall at an accessory, and where it sets off from in the void. */
+function landing(e: End, slot: Slot | undefined, spread: number): { foot: Vec2; lane: Vec2 } {
+  if (!slot || spread <= 0 || slot.n < 2) return { foot: e.at, lane: e.at }
+  const board = isBoard(e.it)
+  const gap = Math.min(spread, (board ? 0.4 : 0.5) / slot.n)
+  const s = (slot.i - (slot.n - 1) / 2) * gap
+  if (mountOf(e.it) !== 'wall') {
+    const q = v(e.at.x + s, e.at.y + s)
+    return { foot: q, lane: q }
+  }
+  const nx = Math.cos(e.it.angle)
+  const ny = Math.sin(e.it.angle)
+  const foot = v(e.at.x - ny * s, e.at.y + nx * s)
+  const out = 0.06 + slot.i * Math.min(spread * 0.75, 0.5 / slot.n)
+  return { foot, lane: v(foot.x + nx * out, foot.y + ny * out) }
+}
+
+// ───────────────────────── Building a route ─────────────────────────
+
+interface Stretch {
+  zone: Zone | 'out'
+  /** Site plan coordinates. */
+  pts: Vec2[]
+}
+
+const near = (z: Zone, b: Building, site: Vec2): boolean => {
+  const q = fromSite(b, site)
+  if (z.space) return !z.space.region.length || gapTo(z.space.region, q) <= 0.2
+  return false
+}
+
+function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: number): Route {
+  const none: Route = { path: [], where: [], mode: 'ceiling', outdoor: 0, outside: 'buried', joists: 0, issues: [] }
+  const ia = nodeItem(p, cable.a)
+  const ib = nodeItem(p, cable.b)
+  if (!ia || !ib) return none
+  const a = endOf(p, ia)
+  const b = endOf(p, ib)
+  if (!a || !b) return { ...none, path: [worldPos(p, ia), worldPos(p, ib)], where: ['direct'] }
+
+  const issues: RouteIssue[] = []
+  const forced = forcedMode(cable, circuit)
+  const sameBuilding = a.b.id === b.b.id
+  const together = sameBuilding && a.indoor && b.indoor && (a.l.id !== b.l.id || a.piece === b.piece)
+  const zoneA = sameBuilding && a.indoor && b.indoor ? zoneForPair(a, b, forced) : zoneForEnd(a, forced)
+  const zoneB = sameBuilding && a.indoor && b.indoor ? zoneA : zoneForEnd(b, forced)
+  const sl = spread > 0 ? slots(p) : undefined
+  const la = landing(a, sl?.get(`${cable.id}:a`), spread)
+  const lb = landing(b, sl?.get(`${cable.id}:b`), spread)
+  // a run in or on the wall stays on the wall: it does not step out into the room
+  if (!zoneA.space) la.lane = la.foot
+  if (!zoneB.space) lb.lane = lb.foot
+  const siteA = (q: Vec2) => toSite(a.b, q)
+  const siteB = (q: Vec2) => toSite(b.b, q)
+  let blocked = false
+
+  /** A run inside one building from one place to another, in that end's zone. */
+  const inside = (e: End, z: Zone, from: Vec2, to: Vec2): Vec2[] => {
+    if (z.space && !z.solid) {
+      const r = routeInVoid(z.space, from, to)
+      if (r.blocked) blocked = true
+      return r.pts
+    }
+    if (z.mode === 'wall') return wallRoute(e.l, from, to) ?? [from, to]
+    if (z.space) {
+      // a solid floor: shown where it was asked for, and flagged
+      const dx = Math.abs(to.x - from.x)
+      const dy = Math.abs(to.y - from.y)
+      return dx < 0.05 || dy < 0.05 ? [from, to] : [from, dx >= dy ? v(to.x, from.y) : v(from.x, to.y), to]
+    }
+    return [from, to]
+  }
+
+  const stretches: Stretch[] = []
+  if (cable.manual) {
+    // drawn by hand: straight from corner to corner, indoors wherever there is a building under it
+    const corners = [siteA(la.foot), ...(la.lane !== la.foot ? [siteA(la.lane)] : []), ...cable.via.map(siteA), ...(lb.lane !== lb.foot ? [siteB(lb.lane)] : []), siteB(lb.foot)]
+    const tagAt = (q: Vec2): Zone | 'out' => {
+      if (zoneA.space ? near(zoneA, a.b, q) : a.indoor && isIndoors(a.l, fromSite(a.b, q))) return zoneA
+      if (zoneB !== zoneA && (zoneB.space ? near(zoneB, b.b, q) : b.indoor && isIndoors(b.l, fromSite(b.b, q)))) return zoneB
+      return 'out'
+    }
+    let cur: Stretch | null = null
+    const put = (tag: Zone | 'out', q: Vec2) => {
+      if (!cur || cur.zone !== tag) {
+        const last = cur ? cur.pts[cur.pts.length - 1] : undefined
+        cur = { zone: tag, pts: last ? [last] : [] }
+        stretches.push(cur)
+      }
+      const end = cur.pts[cur.pts.length - 1]
+      if (!end || dist(end, q) > 0.005) cur.pts.push(q)
+    }
+    let tag = a.indoor ? zoneA : tagAt(corners[0])
+    put(tag, corners[0])
+    for (let i = 1; i < corners.length; i++) {
+      const s = corners[i - 1]
+      const e = corners[i]
+      const L = dist(s, e)
+      const n = Math.max(1, Math.ceil(L / 0.2))
+      let prevT = 0
+      for (let k = 1; k <= n; k++) {
+        const t = k / n
+        const q = v(s.x + (e.x - s.x) * t, s.y + (e.y - s.y) * t)
+        const last = i === corners.length - 1 && k === n
+        const here = last && b.indoor ? zoneB : tagAt(q)
+        if (here !== tag) {
+          // find where along this step the run goes in or out
+          let lo = prevT
+          let hi = t
+          for (let it = 0; it < 12; it++) {
+            const m = (lo + hi) / 2
+            if (tagAt(v(s.x + (e.x - s.x) * m, s.y + (e.y - s.y) * m)) === tag) lo = m
+            else hi = m
+          }
+          const edge = v(s.x + (e.x - s.x) * hi, s.y + (e.y - s.y) * hi)
+          put(tag, edge)
+          tag = here
+          put(tag, edge)
+        }
+        prevT = t
+      }
+      put(tag, e)
+    }
+  } else if (together) {
+    const mid = inside(a, zoneA, la.lane, lb.lane)
+    stretches.push({ zone: zoneA, pts: [...(la.lane !== la.foot ? [la.foot] : []), ...mid, ...(lb.lane !== lb.foot ? [lb.foot] : [])].map(siteA) })
+  } else {
+    // out of one building (or piece of one) and into another
+    const areaA = indoorArea(a.l)
+    const areaB = indoorArea(b.l)
+    const exitA = a.indoor && areaA.length ? siteA(nearestEdge(areaA[a.piece], fromSite(a.b, siteB(b.at)))) : undefined
+    const exitB = b.indoor && areaB.length ? siteB(nearestEdge(areaB[b.piece], fromSite(b.b, exitA ?? siteA(a.at)))) : undefined
+    if (exitA) stretches.push({ zone: zoneA, pts: [...(la.lane !== la.foot ? [la.foot] : []), ...inside(a, zoneA, la.lane, fromSite(a.b, exitA))].map(siteA) })
+    stretches.push({ zone: 'out', pts: [exitA ?? siteA(a.at), exitB ?? siteB(b.at)] })
+    if (exitB) stretches.push({ zone: zoneB, pts: [...inside(b, zoneB, fromSite(b.b, exitB), lb.lane), ...(lb.lane !== lb.foot ? [lb.foot] : [])].map(siteB) })
+  }
+
+  // lift the plan route into 3D
+  const outside: OutsideRun = cable.outside ?? 'buried'
+  const info = OUTSIDE_RUN[outside]
+  const at = Math.max(info.min, Math.min(info.max, cable.outsideAt ?? info.at))
+  const outY = outside === 'buried' || outside === 'duct' ? -at : at
+  let planTotal = 0
+  for (const s of stretches) for (let i = 1; i < s.pts.length; i++) planTotal += dist(s.pts[i - 1], s.pts[i])
+  const path: Vec3[] = [a.W]
+  const where: Where[] = []
+  const push = (q: Vec3, w: Where) => {
+    const last = path[path.length - 1]
+    if (dist3(last, q) < 0.004) return
+    const flat = Math.hypot(q.x - last.x, q.z - last.z) < 0.004
+    where.push(flat ? 'drop' : w)
+    path.push(q)
+  }
+  let run = 0
+  let outdoor = 0
+  let joists = 0
+  let well = false
+  let solid = false
+  // a run set to one side of an accessory steps across to it at the accessory's own height
+  const first = stretches[0]?.pts[0]
+  if (first) push({ x: first.x, y: a.W.y, z: first.y }, 'drop')
+  for (const s of stretches) {
+    const z = s.zone
+    const w: Where = z === 'out' ? outside : z.mode
+    if (z !== 'out' && z.space) {
+      const bld = z === zoneA ? a.b : b.b
+      const local = s.pts.map((q) => fromSite(bld, q))
+      if (z.solid) solid = true
+      else joists += joistsCrossed(z.space, local)
+      // only the run itself is checked, not the last step to an accessory on the edge of an opening
+      for (let i = 1; i < local.length && !well; i++) {
+        const L = dist(local[i - 1], local[i])
+        const n = Math.max(1, Math.ceil(L / 0.15))
+        for (let k = 0; k <= n; k++) {
+          const q = v(local[i - 1].x + ((local[i].x - local[i - 1].x) * k) / n, local[i - 1].y + ((local[i].y - local[i - 1].y) * k) / n)
+          if (dist(q, local[0]) < 0.3 || dist(q, local[local.length - 1]) < 0.3) continue
+          if (inWell(z.space, q)) well = true
+        }
+      }
+    }
+    s.pts.forEach((q, i) => {
+      if (i > 0) {
+        const d = dist(s.pts[i - 1], q)
+        run += d
+        if (z === 'out') outdoor += d
+      }
+      let y: number
+      if (z === 'out') y = outY
+      else if (z.mode === 'direct') y = a.W.y + (b.W.y - a.W.y) * (planTotal > 0 ? run / planTotal : 0)
+      else if (z.mode === 'wall') y = z === zoneA ? a.W.y : b.W.y
+      else y = z.y
+      push({ x: q.x, y, z: q.y }, w)
+    })
+  }
+  const lastStretch = stretches[stretches.length - 1]
+  const last = lastStretch?.pts[lastStretch.pts.length - 1]
+  if (last) push({ x: last.x, y: b.W.y, z: last.y }, 'drop')
+  push(b.W, 'drop')
+
+  const mode = zoneA.mode
+  if (solid) issues.push({ level: 'fail', code: 'solid', text: 'This is set to run under a solid floor. Nothing can be run through concrete — use the ceiling void or the wall, or change the floor to timber if it is a suspended one.' })
+  if (well) issues.push({ level: 'fail', code: 'well', text: 'This crosses a stairwell opening, where there is no floor or ceiling to carry a cable. Take it round the opening.' })
+  else if (blocked) issues.push({ level: 'warn', code: 'blocked', text: 'No way round was found within the floor or ceiling, so this is shown going straight across. Route it by hand.' })
+  if (outdoor > 0.3) {
+    if (!cable.outside) issues.push({ level: 'warn', code: 'ask-outside', text: `${outdoor.toFixed(1)} m of this cable is out of doors. Choose how it is run — until then it is taken as buried.` })
+    const type = circuit ? CABLE_TYPE[circuit.cable] : undefined
+    const armoured = circuit ? circuit.cable === 'swa70' || circuit.cable === 'swa90' : true
+    if (outside === 'buried' && !armoured) issues.push({ level: 'fail', code: 'armour', text: `${type?.short ?? 'This cable'} must not be buried straight in the ground. Use armoured cable (SWA), or run it in a duct.` })
+    if ((outside === 'buried' || outside === 'duct') && at < 0.45) issues.push({ level: 'warn', code: 'shallow', text: `${Math.round(at * 1000)} mm is shallow. A buried cable has to be deep enough not to be disturbed — commonly at least 450 mm, and 600 mm or more under a drive or dug ground.` })
+    if (outside === 'catenary' && at < 3.5) issues.push({ level: 'warn', code: 'low', text: `${at.toFixed(1)} m is low for an overhead span. Allow at least 3.5 m where there are no vehicles and 5.2 m where there are.` })
+    if ((outside === 'catenary' || outside === 'surface' || outside === 'duct') && circuit?.cable === 'te') issues.push({ level: 'warn', code: 'sunlight', text: outside === 'duct' ? 'Twin & earth in a buried duct is only acceptable if the duct gives the protection armour would. Armoured cable is the usual choice.' : 'Twin & earth does not stand sunlight and weather. Use a cable made for outdoors (armoured, or a rubber-sheathed flex), or run it in conduit.' })
+  }
+  return { path, where, mode, outdoor, outside, joists, issues }
+}
+
+// ───────────────────────── Remembered routes ─────────────────────────
+
+interface Memo {
+  a: Item | undefined
+  b: Item | undefined
+  circuit: Circuit | undefined
+  buildings: Building[]
+  routes: Map<string, Route>
+}
+const memo = new WeakMap<Cable, Memo>()
+
+/** The modelled route of a cable. `spread` sets the runs at each accessory side by side for drawing. */
+export function routeOf(p: Project, cable: Cable, circuit?: Circuit, spread = 0): Route {
+  if (!Object.isFrozen(cable)) return build(p, cable, circuit, spread)
+  const a = nodeItem(p, cable.a)
+  const b = nodeItem(p, cable.b)
+  let m = memo.get(cable)
+  if (!m || m.a !== a || m.b !== b || m.circuit !== circuit || m.buildings !== p.buildings) memo.set(cable, (m = { a, b, circuit, buildings: p.buildings, routes: new Map() }))
+  let key = '0'
+  if (spread > 0) {
+    const s = slots(p)
+    const sa = s.get(`${cable.id}:a`)
+    const sb = s.get(`${cable.id}:b`)
+    key = `${spread}|${sa?.i}/${sa?.n}|${sb?.i}/${sb?.n}`
+  }
+  let r = m.routes.get(key)
+  if (!r) m.routes.set(key, (r = build(p, cable, circuit, spread)))
+  return r
 }
 
 /** Polyline of a cable in world coordinates. */
-export function cablePath(p: Project, cable: Cable, circuit?: Circuit): Vec3[] {
-  const a = nodeItem(p, cable.a)
-  const b = nodeItem(p, cable.b)
-  if (!a || !b) return []
-  const A = worldPos(p, a)
-  const B = worldPos(p, b)
-  const mode = resolveRoute(p, cable, circuit, a, b)
-  const la = findLevel(p, a.buildingId, a.levelId)
-  const lb = findLevel(p, b.buildingId, b.levelId)
-  if (!la || !lb) return [A, B]
-
-  if (mode === 'direct') {
-    const pts: Vec3[] = [A]
-    for (const w of cable.via) {
-      const s = toSite(la.b, w)
-      pts.push({ x: s.x, y: (A.y + B.y) / 2, z: s.y })
-    }
-    pts.push(B)
-    return pts
-  }
-
-  const upper = la.l.elevation >= lb.l.elevation ? la.l : lb.l
-  let planeY: number
-  if (mode === 'ceiling') planeY = upper.elevation + upper.height + 0.08
-  else if (mode === 'floor') planeY = upper.elevation - 0.08
-  else planeY = Math.min(la.l.elevation, lb.l.elevation, 0) - 0.5
-
-  const pts: Vec3[] = [A]
-  const push = (q: Vec3) => {
-    const last = pts[pts.length - 1]
-    if (dist3(last, q) > 0.01) pts.push(q)
-  }
-  push({ x: A.x, y: planeY, z: A.z })
-
-  // Horizontal run: square to building A where both ends share a building.
-  const sameBuilding = a.buildingId === b.buildingId
-  const stops = [v(a.x, a.y), ...cable.via, sameBuilding ? v(b.x, b.y) : fromSite(la.b, v(B.x, B.z))]
-  for (let i = 0; i < stops.length - 1; i++) {
-    const s = stops[i]
-    const e = stops[i + 1]
-    const dx = Math.abs(e.x - s.x)
-    const dy = Math.abs(e.y - s.y)
-    if (sameBuilding && dx > 0.05 && dy > 0.05) {
-      const corner = dx >= dy ? v(e.x, s.y) : v(s.x, e.y)
-      const cw = toSite(la.b, corner)
-      push({ x: cw.x, y: planeY, z: cw.y })
-    }
-    const ew = toSite(la.b, e)
-    push({ x: ew.x, y: planeY, z: ew.y })
-  }
-  push(B)
-  return pts
+export function cablePath(p: Project, cable: Cable, circuit?: Circuit, spread = 0): Vec3[] {
+  return routeOf(p, cable, circuit, spread).path
 }
 
 export function pathLength(pts: Vec3[]): number {
@@ -122,3 +514,20 @@ export function cableLength(p: Project, cable: Cable, circuit?: Circuit): number
   if (cable.lengthOverride !== undefined && cable.lengthOverride > 0) return cable.lengthOverride
   return pathLength(cablePath(p, cable, circuit)) * (1 + (p.slackPct ?? 0) / 100)
 }
+
+/** The corners of a cable's present route on plan, in the 'a' end's building coordinates: what a hand-drawn route starts from. */
+export function routeCorners(p: Project, cable: Cable, circuit?: Circuit): Vec2[] {
+  const a = nodeItem(p, cable.a)
+  const loc = a && findLevel(p, a.buildingId, a.levelId)
+  if (!loc) return []
+  const path = routeOf(p, cable, circuit).path
+  const flat: Vec2[] = []
+  for (const q of path) {
+    const s = v(q.x, q.z)
+    if (!flat.length || dist(flat[flat.length - 1], s) > 0.02) flat.push(s)
+  }
+  return flat.slice(1, -1).map((q) => fromSite(loc.b, q))
+}
+
+/** Whether a place in a void can carry a cable — used while a route is being drawn. */
+export { canRun }

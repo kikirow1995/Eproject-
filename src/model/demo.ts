@@ -19,6 +19,7 @@ import {
   newProject,
   today,
 } from './ops'
+import { addGang, setLightGroup } from './lighting'
 import type { ID, Placed, Project } from './types'
 
 const N = Math.PI / 2 // faces +y (item on a wall along the top of a room)
@@ -161,8 +162,11 @@ export function buildDemo(): Project {
   lt('light', G(2.25, 2, 2.4, 0), 'Living room light')
   lt('dimmer', G(4.5, 1.1, 1.2, W), 'Living room dimmer')
   lt('light', G(5.85, 2, 2.4, 0), 'Hall light')
-  lt('switch-2way', G(4.8, 0, 1.2, N), 'Hall switch')
-  lt('outside-light', G(6.0, 0, 2.2, S), 'Front door light')
+  const hallSwitch = lt('switch2', G(4.8, 0, 1.2, N), 'Hall switch')
+  const frontLight = lt('outside-light', G(6.0, 0, 2.2, S), 'Front door light')
+  // the second gang of the hall switch works the light over the front door
+  const porch = addGang(p, hallSwitch.id)
+  if (porch) setLightGroup(p, frontLight.id, porch.id)
   lt('light', G(7.65, 1.2, 2.4, 0), 'Study light')
   lt('switch1', G(6.3, 1.8, 1.2, E), 'Study switch')
   lt('light', G(7.65, 3.2, 2.4, 0), 'Cloakroom light')
@@ -183,6 +187,10 @@ export function buildDemo(): Project {
   lt2('downlight', F(4.7, 5.2, 2.4, 0), 'Bathroom downlight 1')
   lt2('downlight', F(5.6, 6.2, 2.4, 0), 'Bathroom downlight 2')
   lt2('pull-cord', F(4.4, 4.6, 2.4, 0), 'Bathroom pull-cord')
+  lt2('fan-isolator', F(5.0, 4.2, 2.1, N), 'Fan isolator')
+  lt2('extractor', F(6.3, 6.5, 2.1, W), 'Bathroom fan')
+  // at the foot of the stairs: the landing light is two-way from here and from the landing
+  lt2('switch-2way', G(4.5, 0.6, 1.2, E), 'Stairs switch')
 
   const cooker = addCircuit(p, cu.id, 'cooker', { name: 'Cooker' })
   addPoint(p, 'cooker-switch', G(3.5, 4, 1.2, N), cooker.id, undefined, { label: 'Cooker control unit' })
@@ -208,7 +216,12 @@ export function buildDemo(): Project {
     ambient: 20,
   })
   const gcu = addBoard(p, GA(0, 2.6, 1.5, E), { name: 'Garage CU', kind: 'distribution-board', ways: 4, fedBy: sub.id, spd: false, spdType: '', mainRating: 63 })
-  connect(p, sub.id, { t: 'b', id: cu.id }, { t: 'b', id: gcu.id }, 'feed')
+  const feeder = connect(p, sub.id, { t: 'b', id: cu.id }, { t: 'b', id: gcu.id }, 'feed')
+  // across to the garage in the ground
+  if (feeder) {
+    feeder.outside = 'buried'
+    feeder.outsideAt = 0.6
+  }
 
   const gs = addCircuit(p, gcu.id, 'radial20', { name: 'Garage sockets' })
   const gs1 = addPoint(p, 'socket2', GA(0, 4.2, 1.1, E), gs.id, undefined, { label: 'Garage socket 1' })

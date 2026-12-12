@@ -4,6 +4,7 @@
 import { bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, lerp, levelPoints, levelWalls, mul, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, sub, v } from '../geom/geom'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, POINT_KIND, ROOM_TYPE, pointKind } from './catalog'
+import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
 import type {
   Asset,
   AssetCategory,
@@ -84,6 +85,7 @@ export function newProject(name: string): Project {
     circuits: [],
     points: [],
     cables: [],
+    switching: [],
     assets: [],
     observations: [],
     certificates: [],
@@ -572,24 +574,17 @@ export function addPoint(
   const circuit = p.circuits.find((c) => c.id === circuitId)
   if (!circuit) return pt
   const me: NodeRef = { t: 'p', id: pt.id }
+  if (isLighting(circuit)) {
+    // lighting is laid out to suit what switches what; a supply run asked for by hand is kept where it can be
+    const live = p.points.find((x) => x.id === pt.id) ?? pt
+    autoSwitch(p, live)
+    if (from && !k.control) connect(p, circuitId, from, me, 'feed')
+    rewireLighting(p, circuitId)
+    return pt
+  }
   if (from) {
     connect(p, circuitId, from, me, k.control ? 'switch' : 'feed')
     return pt
-  }
-  if (k.control && circuit.kind === 'lighting') {
-    // Switch drop from the nearest luminaire of this circuit on the same level.
-    const level = getLevel(p, at.buildingId, at.levelId)
-    const room = roomForItem(level, at)
-    const lights = p.points.filter(
-      (o) => o.id !== pt.id && o.circuitId === circuitId && o.levelId === at.levelId && !pointKind(o.kind).control && POINT_KIND[o.kind]?.group === 'Lighting',
-    )
-    const inRoom = lights.filter((o) => roomForItem(level, o)?.id === room?.id)
-    const pool = inRoom.length ? inRoom : lights
-    if (pool.length) {
-      const near = pool.reduce((m, o) => (dist(v(o.x, o.y), v(at.x, at.y)) < dist(v(m.x, m.y), v(at.x, at.y)) ? o : m), pool[0])
-      connect(p, circuitId, { t: 'p', id: near.id }, me, 'switch')
-      return pt
-    }
   }
   const tail = chainTail(p, circuitId)
   if (tail) connect(p, circuitId, tail, me, 'feed')
@@ -602,16 +597,21 @@ export function removeCable(p: Project, id: ID) {
 
 export function removePoint(p: Project, id: ID) {
   const me: NodeRef = { t: 'p', id }
+  const was = p.points.find((x) => x.id === id)
+  const lighting = isLighting(p.circuits.find((c) => c.id === was?.circuitId))
   const mine = p.cables.filter((c) => sameNode(c.a, me) || sameNode(c.b, me))
   const feeds = mine.filter((c) => c.role === 'feed')
   p.cables = p.cables.filter((c) => !mine.includes(c))
   // Heal a chain: join the two neighbours where the point sat mid-run.
-  if (feeds.length === 2) {
+  if (!lighting && feeds.length === 2) {
     const o1 = sameNode(feeds[0].a, me) ? feeds[0].b : feeds[0].a
     const o2 = sameNode(feeds[1].a, me) ? feeds[1].b : feeds[1].a
     connect(p, feeds[0].circuitId, o1, o2, 'feed')
   }
   p.points = p.points.filter((x) => x.id !== id)
+  // a lighting circuit is laid out again round the gap
+  if (lighting && was?.circuitId) rewireLighting(p, was.circuitId)
+  else tidySwitching(p)
 }
 
 export function removeCircuit(p: Project, id: ID, withPoints = true) {
@@ -621,6 +621,7 @@ export function removeCircuit(p: Project, id: ID, withPoints = true) {
   for (const b of p.boards) if (b.fedBy === id) b.fedBy = 'origin'
   for (const a of p.assets) if (a.circuitId === id) a.circuitId = undefined
   p.circuits = p.circuits.filter((c) => c.id !== id)
+  tidySwitching(p)
 }
 
 export function removeBoard(p: Project, id: ID) {
@@ -708,14 +709,23 @@ export function assignCircuit(p: Project, pointId: ID, circuitId: ID | undefined
   const me: NodeRef = { t: 'p', id: pointId }
   const mine = p.cables.filter((c) => sameNode(c.a, me) || sameNode(c.b, me))
   const feeds = mine.filter((c) => c.role === 'feed')
+  const old = p.circuits.find((c) => c.id === pt.circuitId)
   p.cables = p.cables.filter((c) => !mine.includes(c))
-  if (feeds.length === 2) {
+  if (!isLighting(old) && feeds.length === 2) {
     const o1 = sameNode(feeds[0].a, me) ? feeds[0].b : feeds[0].a
     const o2 = sameNode(feeds[1].a, me) ? feeds[1].b : feeds[1].a
     connect(p, feeds[0].circuitId, o1, o2, 'feed')
   }
   pt.circuitId = circuitId
+  tidySwitching(p)
+  if (old && isLighting(old)) rewireLighting(p, old.id)
   if (!circuitId) return
+  const next = p.circuits.find((c) => c.id === circuitId)
+  if (isLighting(next)) {
+    autoSwitch(p, pt)
+    rewireLighting(p, circuitId)
+    return
+  }
   const tail = chainTail(p, circuitId)
   if (tail) connect(p, circuitId, tail, me, pointKind(pt.kind).control ? 'switch' : 'feed')
 }

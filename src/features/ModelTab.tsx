@@ -34,17 +34,19 @@ import { RoofIcon, RoofSheet } from './Roof'
 import { roofSummary } from '../geom/roof'
 import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
+import { ceilingJoists, floorJoists, floorType } from '../geom/voids'
 import { deleteSelection } from '../model/actions'
 import { ASSET_CATEGORIES, ROOM_TYPES } from '../model/catalog'
 import { addBuilding, addLevel, addLevelLike, circuitRef, removeLevel } from '../model/ops'
 import { placeHint } from '../model/place'
 import { useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
-import type { ID } from '../model/types'
+import type { ID, JoistDir, RouteMode } from '../model/types'
 import { PlanView } from '../plan/PlanView'
 import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
 import { Explorer } from './Explorer'
 import { Inspector } from './Inspector'
+import { OutsidePrompt, ROUTES } from './Wiring'
 import { LabelSheet } from './LabelSheet'
 import { ItemTray, PalettePanel } from './ItemTray'
 import { NewCircuitModal } from './NewCircuit'
@@ -68,7 +70,7 @@ const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boo
   { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area' },
   { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', sep: true },
   { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: '' },
-  { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap one point, then another, to run a cable between them' },
+  { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap where the cable starts, tap any corners you want on the way, then tap where it ends' },
   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', sep: true },
   { id: 'obs', label: 'Note', icon: <TriangleAlert size={19} />, hint: 'Tap where the defect or note applies' },
   { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure' },
@@ -112,6 +114,7 @@ export function ModelTab() {
       if (mod || e.altKey) return
       if (e.key === 'Escape') {
         if (st.ui.panel !== 'none') st.setUi({ panel: 'none' })
+        else if (st.ui.pickGroup) st.setUi({ pickGroup: undefined })
         else if (st.ui.tool !== 'select') st.setUi({ tool: 'select', chainFrom: undefined })
         else if (st.ui.selection) st.select(null)
         else if (st.ui.target) st.setUi({ target: undefined, highlightCables: [] })
@@ -155,7 +158,12 @@ export function ModelTab() {
     )
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
-  const hasBar = is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs')
+  // Choosing lights is done on the plan with the Select tool: any other tool, or leaving the plan, ends it.
+  useEffect(() => {
+    if (ui.pickGroup && (ui.tool !== 'select' || ui.mode !== '2d')) setUi({ pickGroup: undefined })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.tool, ui.mode, ui.pickGroup])
+  const hasBar = is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || ui.tool === 'connect')
   /** Adding electrical items, on the plan or in 3D. */
   const tray = ui.tool === 'point' || ui.tool === 'board'
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
@@ -301,6 +309,20 @@ export function ModelTab() {
                 </select>
               </>
             )}
+            {ui.tool === 'connect' && (
+              <>
+                <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
+                  Run it
+                </span>
+                <select className="input" style={{ height: 36, width: 250 }} value={ui.cableRoute} onChange={(e) => setUi({ cableRoute: e.target.value as RouteMode })} aria-label="Where the cable is run">
+                  {ROUTES.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             {ui.tool === 'stairs' && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
@@ -351,6 +373,7 @@ export function ModelTab() {
       {ui.panel === 'levels' && <LevelsPanel />}
       {ui.panel === 'roof' && <RoofSheet buildingId={building.id} />}
       {ui.labelRoom && <LabelSheet key={ui.labelRoom} roomId={ui.labelRoom} />}
+      <OutsidePrompt />
       {newCircuit && <NewCircuitModal onClose={() => setNewCircuit(false)} onCreated={() => setUi({ autoWire: false })} />}
     </>
   )
@@ -444,6 +467,8 @@ function CircuitsPanel() {
 
 const LAYERS: { id: keyof Layers; label: string; sub?: string }[] = [
   { id: 'cables', label: 'Cable runs' },
+  { id: 'switching', label: 'Switch letters', sub: 'Plan — the same letter on a switch and the lights it works' },
+  { id: 'structure', label: 'Joists', sub: 'Plan — which way the joists run. 3D — the floor boards and ceilings lifted to show the joists and the cables among them' },
   { id: 'points', label: 'Accessories and boards' },
   { id: 'labels', label: 'Room and point labels' },
   { id: 'assets', label: 'Assets' },
@@ -452,7 +477,7 @@ const LAYERS: { id: keyof Layers; label: string; sub?: string }[] = [
   { id: 'allLevels', label: 'Whole building', sub: '3D view — every storey and the roof, rather than a cut-away of the current level' },
   { id: 'roof', label: 'Roofs', sub: '3D — on when walking, and with Whole building' },
   { id: 'outside', label: 'Sky and grass', sub: '3D — off for a plain backdrop and a metre grid' },
-  { id: 'ceilings', label: 'Ceilings', sub: '3D walk-through' },
+  { id: 'ceilings', label: 'Ceilings', sub: '3D walk-through — off to look up into the joists' },
   { id: 'xray', label: 'See-through walls', sub: '3D — follow cables through the fabric' },
 ]
 
@@ -556,6 +581,33 @@ function LevelsPanel() {
                       H
                       <NumInput className="input mini" value={l.height} dp={2} min={1.5} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.height = v), `lh${l.id}`)} />
                     </label>
+                    <div className="level-fabric" onClick={(e) => e.stopPropagation()}>
+                      <label className="tiny muted">
+                        Floor
+                        <select className="input mini" style={{ width: 'auto' }} value={floorType(b, l)} aria-label={`${l.name} floor`} onChange={(e) => setL((x) => void (x.floor = e.target.value as 'timber' | 'solid'), `lf${l.id}`)}>
+                          <option value="timber">Timber on joists</option>
+                          <option value="solid">Solid (concrete)</option>
+                        </select>
+                      </label>
+                      {floorType(b, l) === 'timber' && (
+                        <label className="tiny muted">
+                          Joists
+                          <select className="input mini" style={{ width: 'auto' }} value={floorJoists(l)} aria-label={`${l.name} floor joists run`} onChange={(e) => setL((x) => void (x.joists = e.target.value as JoistDir), `lj${l.id}`)}>
+                            <option value="x">Left to right</option>
+                            <option value="y">Front to back</option>
+                          </select>
+                        </label>
+                      )}
+                      {levels[0].id === l.id && (
+                        <label className="tiny muted">
+                          Ceiling joists
+                          <select className="input mini" style={{ width: 'auto' }} value={ceilingJoists(l)} aria-label={`${l.name} ceiling joists run`} onChange={(e) => setL((x) => void (x.ceilingJoists = e.target.value as JoistDir), `lc${l.id}`)}>
+                            <option value="x">Left to right</option>
+                            <option value="y">Front to back</option>
+                          </select>
+                        </label>
+                      )}
+                    </div>
                     <button
                       className="icon-btn sm"
                       title="Add a level above with the same rooms"

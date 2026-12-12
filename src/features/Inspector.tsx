@@ -1,5 +1,6 @@
 import { ArrowLeftRight, BrickWall, Cable as CableIcon, ClipboardList, FlipHorizontal2, Footprints, Link2, MapPin, Network, Plus, RotateCw, Tag, Trash2, X, Zap } from 'lucide-react'
 import { RoofControls } from './Roof'
+import { CableWiring, LightCard, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
 import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
@@ -7,10 +8,12 @@ import { cableLength, nodeName } from '../elec/routes'
 import { add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
 import { addGrid, familyOf, wireAuto } from '../model/auto'
+import { floorType, roomJoists } from '../geom/voids'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
+import { ROLE_LABEL, cableMakeup, relay } from '../model/lighting'
 import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, syncSpaces } from '../model/ops'
 import { useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Cable, ID, ObsCode, Observation, Opening, Point, Project, RoomType, RouteMode, Stair, StairTurn } from '../model/types'
+import type { Asset, Board, Cable, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, RoomType, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm } from '../ui/kit'
 import { roomNameOf } from './Diagram'
@@ -66,6 +69,7 @@ function RoomEditor({ id }: { id: ID }) {
   const f = findRoom(p, id)
   if (!f) return null
   const { r, l } = f
+  const b = p.buildings.find((x) => x.levels.some((q) => q.id === l.id))
   /** `walls` re-works the level's walls and spaces afterwards, for changes that add or remove walls. */
   const set = (fn: (r: NonNullable<ReturnType<typeof findRoom>>['r']) => void, key?: string, walls = false) =>
     act().mutate((d) => {
@@ -114,6 +118,18 @@ function RoomEditor({ id }: { id: ID }) {
         </dd>
       </dl>
       {!r.source && <Toggle label="Open area (no walls)" checked={!!r.open} onChange={(v) => set((x) => void (x.open = v), undefined, true)} />}
+      {b && floorType(b, l) === 'timber' && !r.open && r.source !== 'zone' && (
+        <Field label="Floor joists run" hint={r.joists ? 'Set for this room only.' : 'Following the rest of the floor. Change it here if this room differs.'}>
+          <Seg
+            value={roomJoists(l, r)}
+            onChange={(v) => set((x) => void (x.joists = v as JoistDir))}
+            options={[
+              { value: 'x', label: 'Left to right' },
+              { value: 'y', label: 'Front to back' },
+            ]}
+          />
+        </Field>
+      )}
       {(inside.points.length > 0 || inside.assets.length > 0 || inside.boards.length > 0) && (
         <div className="col gap4">
           <div className="section-title">Contents</div>
@@ -562,7 +578,18 @@ function PointEditor({ id }: { id: ID }) {
       <Text label="Label" value={pt.label} placeholder={k.label} onChange={(v) => set((x) => void (x.label = v), `pl${id}`)} />
       <div className="grid c2">
         <Field label="Accessory">
-          <select value={pt.kind} onChange={(e) => set((x) => void (x.kind = e.target.value))}>
+          <select
+            value={pt.kind}
+            onChange={(e) =>
+              act().mutate((d) => {
+                const x = d.points.find((q) => q.id === id)
+                if (!x) return
+                x.kind = e.target.value
+                // a switch changed for a light, or a plate with fewer gangs, changes what the circuit needs
+                relay(d)
+              })
+            }
+          >
             {POINT_GROUPS.map((g) => (
               <optgroup key={g} label={g}>
                 {POINT_KINDS.filter((q) => q.group === g).map((q) => (
@@ -597,6 +624,8 @@ function PointEditor({ id }: { id: ID }) {
       <div className="tiny muted">
         <MapPin size={11} style={{ verticalAlign: -1 }} /> {roomNameOf(p, pt)}
       </div>
+      <SwitchCard id={id} />
+      <LightCard id={id} />
 
       {c && res && exp && (
         <div className="card tight col gap4" style={{ borderLeft: `3px solid ${c.color}` }}>
@@ -668,15 +697,17 @@ function PointEditor({ id }: { id: ID }) {
               <div key={cb.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().select({ t: 'cable', id: cb.id })}>
                 <CableIcon size={14} color={cc?.color} />
                 <div className="grow ellipsis small">
-                  {cb.role === 'switch' ? 'Switch drop · ' : ''}
+                  {cb.role !== 'feed' ? `${ROLE_LABEL[cb.role]} · ` : ''}
                   {nodeName(p, other)}
                 </div>
+                {cableMakeup(p, cb).cores === 3 && <span className="chip accent">3C+E</span>}
                 <span className="mono tiny muted">{cableLength(p, cb, cc).toFixed(1)} m</span>
               </div>
             )
           })}
         </div>
       )}
+      <Terminals id={id} />
       <Text label="Notes" value={pt.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `pn${id}`)} />
       <Actions target={{ t: 'point', id }}>
         <button className="btn sm" title="Place more of the same" onClick={() => pickKind(pt.kind)}>
@@ -855,14 +886,6 @@ function AssetEditor({ id }: { id: ID }) {
 
 // ───────── Cable ─────────
 
-const ROUTES: { value: RouteMode; label: string }[] = [
-  { value: 'auto', label: 'Automatic (by circuit)' },
-  { value: 'ceiling', label: 'Through the ceiling void' },
-  { value: 'floor', label: 'Under the floor' },
-  { value: 'direct', label: 'Surface — straight between points' },
-  { value: 'buried', label: 'Buried underground' },
-]
-
 function CableEditor({ id }: { id: ID }) {
   const p = useProject()
   const cb = p.cables.find((x) => x.id === id)
@@ -910,22 +933,12 @@ function CableEditor({ id }: { id: ID }) {
           </>
         )}
       </dl>
-      <Select label="Route" value={cb.route} onChange={(v) => set((x) => void (x.route = v))} options={ROUTES} />
+      <CableWiring id={id} />
       <div className="grid c2">
         <Num label="Measured length" unit="m" value={cb.lengthOverride} dp={1} min={0} placeholder="from model" onChange={(v) => set((x) => void (x.lengthOverride = v), `cl${id}`)} />
         <Num label="Measured L–cpc leg" unit="Ω" value={cb.measured} dp={2} min={0} onChange={(v) => set((x) => void (x.measured = v), `cm${id}`)} />
       </div>
       {bad && <div className="issue fail">This leg reads {(cb.measured! - expLeg!).toFixed(2)} Ω above its expected value — suspect a joint or damage along this run.</div>}
-      <Select
-        label="Role"
-        value={cb.role}
-        onChange={(v) => set((x) => void (x.role = v))}
-        options={[
-          { value: 'feed', label: 'Circuit feed' },
-          { value: 'switch', label: 'Switch drop' },
-          { value: 'link', label: 'Link / interconnect' },
-        ]}
-      />
       <Actions target={{ t: 'cable', id }} />
     </>
   )
@@ -1015,6 +1028,7 @@ export function Inspector() {
   const p = useProject()
   const ui = useUi()
   const sel = ui.selection
+  const picking = !!ui.pickGroup && ui.mode === '2d'
   if (!sel) return null
   let title = ''
   let icon: ReactNode = null
@@ -1098,6 +1112,8 @@ export function Inspector() {
       break
     }
   }
+  // out of the way while lights are being chosen on the plan
+  if (picking) return null
   return (
     <div className="float inspector" key={`${sel.t}:${sel.id}`}>
       <div className="head">

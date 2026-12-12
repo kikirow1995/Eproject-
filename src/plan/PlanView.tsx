@@ -1,6 +1,6 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { cablePath } from '../elec/routes'
+import { routeCorners, routeOf } from '../elec/routes'
 import {
   add,
   bbox,
@@ -28,7 +28,10 @@ import {
   v,
   type WallSeg,
 } from '../geom/geom'
+import { enclosedRooms } from '../geom/regions'
+import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
+import { addSwitchTo, cableMakeup, canTakeGang, groupLetter, groupOfLight, groupsOfSwitch, isLamp, isSwitch, removeSwitchFrom, roleFor, toggleLight } from '../model/lighting'
 import {
   addAsset,
   addObservation,
@@ -53,9 +56,9 @@ import {
   type Hosted,
 } from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
-import type { Building, ID, Level, NodeRef, Placed, Project, RoomType, Stair, Vec2 } from '../model/types'
+import type { Building, Cable, ID, Level, NodeRef, Placed, Project, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
-import { placeBoard, placeItem } from '../model/placing'
+import { placeBoard, placeItem, settleOutside } from '../model/placing'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 
 interface View {
@@ -79,6 +82,7 @@ type Gesture =
   | { kind: 'wend'; joint: Joint; hosted: Hosted[]; anchors: Vec2[]; except: Set<ID> }
   | { kind: 'wallmove'; id: ID; start: Vec2; a: Vec2; b: Vec2; ja: Joint; jb: Joint; hosted: Hosted[]; except: Set<ID>; sx: number; sy: number; moved: boolean }
   | { kind: 'building'; id: ID; start: Vec2; origin: Vec2; sx: number; sy: number; moved: boolean }
+  | { kind: 'via'; cableId: ID; i: number; insert: boolean; sx: number; sy: number; moved: boolean }
 
 type Joint = { wallId: ID; end: 'a' | 'b' }[]
 
@@ -102,6 +106,8 @@ export function PlanView() {
   const [poly, setPoly] = useState<Vec2[]>([])
   const [hover, setHover] = useState<Vec2 | null>(null)
   const [connectFrom, setConnectFrom] = useState<NodeRef | null>(null)
+  /** Corners tapped so far for the cable being drawn, in this building's plan coordinates. */
+  const [corners, setCorners] = useState<Vec2[]>([])
   const ptrs = useRef(new Map<number, { x: number; y: number }>())
   const gesture = useRef<Gesture | null>(null)
   const lastTap = useRef<{ hit: string; at: number } | null>(null)
@@ -125,6 +131,29 @@ export function PlanView() {
     const r = ref.current!.getBoundingClientRect()
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
+
+  const itemOf = (proj: Project, n: NodeRef) => (n.t === 'b' ? proj.boards.find((x) => x.id === n.id) : proj.points.find((x) => x.id === n.id))
+  /** A cable's two ends and the corners between, in the plan coordinates of its 'a' end's building. */
+  const cableEnds = (proj: Project, cb: Cable): { home: Building; a: Vec2; b: Vec2 } | undefined => {
+    const a = itemOf(proj, cb.a)
+    const b = itemOf(proj, cb.b)
+    const home = proj.buildings.find((x) => x.id === a?.buildingId)
+    const far = proj.buildings.find((x) => x.id === b?.buildingId)
+    if (!a || !b || !home || !far) return undefined
+    return { home, a: v(a.x, a.y), b: fromSite(home, toSite(far, v(b.x, b.y))) }
+  }
+  /** Pull a point square with others nearby, so that runs stay parallel to the walls. */
+  const square = (q: Vec2, to: Vec2[]): Vec2 => {
+    const tol = 9 / view.k
+    let out = q
+    for (const n of to) {
+      if (Math.abs(out.x - n.x) < tol) out = v(n.x, out.y)
+      if (Math.abs(out.y - n.y) < tol) out = v(out.x, n.y)
+    }
+    return out
+  }
+  /** Ask how a cable is to be run if it has been taken out of doors and that is not settled. */
+  const askIfOutside = (cableId: ID) => void settleOutside(cableId)
 
   const fit = useCallback(() => {
     if (!size.w || !size.h) return
@@ -160,7 +189,9 @@ export function PlanView() {
     setPoly([])
     setDraft(null)
     setConnectFrom(null)
+    setCorners([])
   }, [ui.tool, ui.levelId])
+
 
   // ── Snapping ──
   const snap = useCallback(
@@ -388,16 +419,22 @@ export function PlanView() {
       }
       case 'connect': {
         if (ht !== 'point' && ht !== 'board') {
-          setConnectFrom(null)
+          if (!connectFrom) return toast('Tap the item the cable starts at.')
+          // a corner on the way
+          const start = itemOf(p, connectFrom)
+          const from = corners.length ? corners[corners.length - 1] : start ? v(start.x, start.y) : undefined
+          setCorners([...corners, square(snapV(local, 0.05), from ? [from] : [])])
           return
         }
         const node: NodeRef = { t: ht === 'board' ? 'b' : 'p', id: hid }
         if (!connectFrom) {
           setConnectFrom(node)
+          setCorners([])
           return
         }
         if (sameNode(connectFrom, node)) {
           setConnectFrom(null)
+          setCorners([])
           return
         }
         const pa = connectFrom.t === 'p' ? p.points.find((x) => x.id === connectFrom.id) : undefined
@@ -407,16 +444,42 @@ export function PlanView() {
           toast('Choose a circuit first.')
           return
         }
-        const control = (pa && pointKind(pa.kind).control) || (pb && pointKind(pb.kind).control)
+        let drawn: ID | undefined
+        let note = ''
         mutate((d) => {
-          const c = connect(d, circuitId, connectFrom, node, control ? 'switch' : 'feed')
           for (const id of [pa?.id, pb?.id]) {
             const pt = d.points.find((x) => x.id === id)
             if (pt && !pt.circuitId) pt.circuitId = circuitId
           }
-          if (!c) setTimeout(() => toast('Those two are already connected.'))
+          const there = d.cables.find((k) => k.circuitId === circuitId && ((sameNode(k.a, connectFrom) && sameNode(k.b, node)) || (sameNode(k.a, node) && sameNode(k.b, connectFrom))))
+          let c = there
+          if (!c) {
+            const job = roleFor(d, circuitId, connectFrom, node)
+            c = connect(d, circuitId, connectFrom, node, job.role)
+            if (c && job.group) c.group = job.group
+            if (c && ui.cableRoute !== 'auto') c.route = ui.cableRoute
+          } else note = corners.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
+          if (c && corners.length) {
+            // corners are kept in the building of the cable's own first end
+            const a = itemOf(d, c.a)
+            const home = d.buildings.find((x) => x.id === a?.buildingId) ?? building
+            const list = corners.map((q) => fromSite(home, toSite(building, q)))
+            c.manual = true
+            c.via = sameNode(c.a, connectFrom) ? list : list.reverse()
+            drawn = c.id
+          } else if (c && !there) drawn = c.id
         })
+        if (drawn) {
+          // say at once if it cannot be run where it was put
+          const cur = useStore.getState().project
+          const cb = cur?.cables.find((q) => q.id === drawn)
+          const bad = cur && cb ? routeOf(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)).issues.find((i) => i.level === 'fail') : undefined
+          if (bad) note = bad.text
+        }
+        if (note) toast(note)
+        if (drawn) askIfOutside(drawn)
         setConnectFrom(node)
+        setCorners([])
         return
       }
       case 'site': {
@@ -427,6 +490,22 @@ export function PlanView() {
         return
       }
       default: {
+        if (ui.pickGroup) {
+          // choosing what a switch works: taps add and take away lights, and other switches
+          const g = p.switching.find((x) => x.id === ui.pickGroup)
+          const pt = ht === 'point' ? p.points.find((x) => x.id === hid) : undefined
+          if (!g) return setUi({ pickGroup: undefined })
+          if (!pt || !(isLamp(pt.kind) || isSwitch(pt.kind))) return toast('Tap a light, a fan or another switch — then Done.')
+          const cid = p.points.find((x) => x.id === g.switches[0])?.circuitId
+          if (pt.circuitId !== cid) return toast('That one is on a different circuit. Put it on this circuit first.')
+          if (isLamp(pt.kind)) mutate((d) => toggleLight(d, g.id, pt.id))
+          else if (g.switches.includes(pt.id)) {
+            if (g.switches.length < 2) return toast('A set needs at least one switch.')
+            mutate((d) => removeSwitchFrom(d, g.id, pt.id))
+          } else if (!canTakeGang(p, pt)) toast('That switch has no gang free for another set.')
+          else mutate((d) => addSwitchTo(d, g.id, pt.id))
+          return
+        }
         if (!hit) return select(null)
         if (ht === 'room' || ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'opening' || ht === 'cable' || ht === 'wall' || ht === 'stair') {
           const now = Date.now()
@@ -512,7 +591,15 @@ export function PlanView() {
       gesture.current = { kind: 'pan', sx: x, sy: y, view, moved: false, tapHit: hit }
       return
     }
+    if (ui.tool === 'select' && ui.pickGroup) {
+      gesture.current = { kind: 'pan', sx: x, sy: y, view, moved: false, tapHit: hit }
+      return
+    }
     if (ui.tool === 'select') {
+      if (ht === 'via' || ht === 'mid') {
+        gesture.current = { kind: 'via', cableId: hid, i: Number(hx), insert: ht === 'mid', sx: x, sy: y, moved: false }
+        return
+      }
       if (ht === 'vertex') {
         gesture.current = { kind: 'vertex', roomId: hid, i: Number(hx) }
         return
@@ -753,6 +840,32 @@ export function PlanView() {
         }, `move:${g.id}`)
         return
       }
+      case 'via': {
+        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
+        g.moved = true
+        // the store, not this render: several moves can arrive before the next one
+        const cur = useStore.getState().project
+        const cb = cur?.cables.find((q) => q.id === g.cableId)
+        const ends = cur && cb ? cableEnds(cur, cb) : undefined
+        if (!cur || !cb || !ends) return
+        // a cable still on its automatic route starts from that route's corners
+        const via = cb.manual ? [...cb.via] : routeCorners(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId))
+        const at = snapV(fromSite(ends.home, toSiteXY(x, y)), 0.05)
+        if (g.insert) {
+          via.splice(g.i, 0, at)
+          g.insert = false
+        }
+        if (g.i >= via.length) return
+        const all = [ends.a, ...via, ends.b]
+        via[g.i] = square(at, [all[g.i], all[g.i + 2]])
+        mutate((d) => {
+          const x2 = d.cables.find((q) => q.id === g.cableId)
+          if (!x2) return
+          x2.manual = true
+          x2.via = via
+        }, `via:${g.cableId}`)
+        return
+      }
       case 'building': {
         if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
         g.moved = true
@@ -779,6 +892,39 @@ export function PlanView() {
     gesture.current = null
     if (g.kind === 'pan') {
       if (!g.moved) tapAt(x, y, g.tapHit ?? null)
+      return
+    }
+    if (g.kind === 'via') {
+      const cur = useStore.getState().project
+      const cb = cur?.cables.find((q) => q.id === g.cableId)
+      const ends = cur && cb ? cableEnds(cur, cb) : undefined
+      if (!cur || !cb || !ends) return
+      if (!g.moved) {
+        // a second tap on a corner takes it out
+        const hit = `via:${g.cableId}:${g.i}`
+        const now = Date.now()
+        if (!g.insert && cb.manual && lastTap.current?.hit === hit && now - lastTap.current.at < 450) {
+          lastTap.current = null
+          mutate((d) => {
+            const x2 = d.cables.find((q) => q.id === g.cableId)
+            if (x2) x2.via = x2.via.filter((_, i) => i !== g.i)
+          })
+          toast('Corner removed')
+        } else {
+          lastTap.current = { hit, at: now }
+          toast(g.insert || !cb.manual ? 'Drag a handle to bend the cable where you want it.' : 'Drag to move this corner. Tap it twice to remove it.')
+        }
+        return
+      }
+      // a corner pulled back into line with its neighbours is no longer a corner
+      const all = [ends.a, ...cb.via, ends.b]
+      const q = cb.via[g.i]
+      if (q && closestOnSeg(q, all[g.i], all[g.i + 2]).d < 0.08)
+        mutate((d) => {
+          const x2 = d.cables.find((k2) => k2.id === g.cableId)
+          if (x2) x2.via = x2.via.filter((_, i) => i !== g.i)
+        }, `via:${g.cableId}`)
+      askIfOutside(g.cableId)
       return
     }
     if (g.kind === 'rect') {
@@ -856,28 +1002,82 @@ export function PlanView() {
   const circuitColor = (id?: ID) => p.circuits.find((c) => c.id === id)?.color ?? '#9aa7b8'
   const levelIds = new Set([level.id])
 
+  // The runs at an accessory are set side by side — wide enough apart to tell them from one another at this zoom.
+  const spread = k > 160 ? 0.06 : k > 110 ? 0.09 : k > 75 ? 0.13 : k > 50 ? 0.19 : 0.27
   const cables = useMemo(() => {
     if (!ui.layers.cables) return []
-    const out: { id: ID; d: string; color: string; dashed: boolean; circuitId: ID }[] = []
+    const out: { id: ID; d: string; color: string; role: Cable['role']; cores: number; circuitId: ID; issue?: 'fail' | 'warn'; mid: Vec2; pts: Vec2[] }[] = []
     for (const c of p.cables) {
       const circuit = p.circuits.find((q) => q.id === c.circuitId)
       const a = c.a.t === 'b' ? p.boards.find((q) => q.id === c.a.id) : p.points.find((q) => q.id === c.a.id)
       const b = c.b.t === 'b' ? p.boards.find((q) => q.id === c.b.id) : p.points.find((q) => q.id === c.b.id)
       if (!a || !b || !circuit) continue
       if (!siteMode && a.levelId !== level.id && b.levelId !== level.id) continue
-      const path = cablePath(p, c, circuit)
+      const r = routeOf(p, c, circuit, spread)
       // collapse vertical runs (identical plan position)
       const pts: Vec2[] = []
-      for (const q of path) {
+      for (const q of r.path) {
         const s = v(q.x, q.z)
         if (!pts.length || dist(pts[pts.length - 1], s) > 0.005) pts.push(s)
       }
       if (pts.length < 2) continue
-      out.push({ id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), color: circuit.color, dashed: c.role === 'switch', circuitId: circuit.id })
+      // half way along, for a tag
+      let total = 0
+      for (let i = 1; i < pts.length; i++) total += dist(pts[i - 1], pts[i])
+      let run = total / 2
+      let mid = pts[0]
+      for (let i = 1; i < pts.length; i++) {
+        const L = dist(pts[i - 1], pts[i])
+        if (run <= L) {
+          mid = L > 0 ? v(pts[i - 1].x + ((pts[i].x - pts[i - 1].x) * run) / L, pts[i - 1].y + ((pts[i].y - pts[i - 1].y) * run) / L) : pts[i]
+          break
+        }
+        run -= L
+      }
+      const issue = r.issues.some((i) => i.level === 'fail') ? 'fail' : r.issues.some((i) => i.level === 'warn') ? 'warn' : undefined
+      out.push({ id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), color: circuit.color, role: c.role, cores: cableMakeup(p, c).cores, circuitId: circuit.id, issue, mid, pts })
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode])
+  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread])
+
+  // The letter each light and switch goes by, and what is tied to whatever is selected.
+  const letters = useMemo(() => {
+    const m = new Map<ID, string>()
+    for (const g of p.switching ?? []) {
+      if (!g.switches.length) continue
+      const l = groupLetter(p, g)
+      for (const id of g.lights) m.set(id, l)
+      for (const id of g.switches) m.set(id, m.has(id) ? `${m.get(id)} ${l}` : l)
+    }
+    return m
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.switching, p.points])
+  const tied = useMemo(() => {
+    const groups = ui.pickGroup ? (p.switching ?? []).filter((g) => g.id === ui.pickGroup) : sel?.t === 'point' ? [...groupsOfSwitch(p, sel.id), ...(groupOfLight(p, sel.id) ? [groupOfLight(p, sel.id)!] : [])] : []
+    const ids = new Set<ID>()
+    const arcs: { a: Vec2; b: Vec2; key: string }[] = []
+    const at = (id: ID) => {
+      const pt = p.points.find((x) => x.id === id)
+      return pt && pt.levelId === level.id && pt.buildingId === building.id ? v(pt.x, pt.y) : undefined
+    }
+    for (const g of new Set(groups)) {
+      for (const id of [...g.lights, ...g.switches]) ids.add(id)
+      for (const s of g.switches) {
+        const a = at(s)
+        if (!a) continue
+        for (const l of g.lights) {
+          const b = at(l)
+          if (b) arcs.push({ a, b, key: `${g.id}:${s}:${l}` })
+        }
+      }
+    }
+    return { ids, arcs }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.switching, p.points, sel, ui.pickGroup, level.id, building.id])
+
+  const selCable = sel?.t === 'cable' && ui.tool === 'select' ? p.cables.find((c) => c.id === sel.id) : undefined
+  const joistLevel = ui.joistSide === 'ceiling' ? building.levels.filter((l) => l.elevation > level.elevation + 0.01).sort((a, b) => a.elevation - b.elevation)[0] : level
 
   const selRoom = sel?.t === 'room' ? level.rooms.find((r) => r.id === sel.id) : undefined
   const bT = (b: Building) => `translate(${b.origin.x} ${b.origin.y}) rotate(${b.rotation})`
@@ -1046,6 +1246,17 @@ export function PlanView() {
             <rect width={gridStep * 5} height={gridStep * 5} fill="url(#grid-minor)" />
             <path d={`M ${gridStep * 5} 0 L 0 0 0 ${gridStep * 5}`} fill="none" stroke="var(--plan-grid-major)" strokeWidth={px(1)} />
           </pattern>
+          {/* joists at 400 mm centres, either way, and a stipple for a solid floor */}
+          <pattern id="joists-x" width={0.4} height={0.4} patternUnits="userSpaceOnUse">
+            <line x1={0} y1={0.2} x2={0.4} y2={0.2} stroke="var(--plan-joist)" strokeWidth={Math.max(0.047, px(1.2))} />
+          </pattern>
+          <pattern id="joists-y" width={0.4} height={0.4} patternUnits="userSpaceOnUse">
+            <line x1={0.2} y1={0} x2={0.2} y2={0.4} stroke="var(--plan-joist)" strokeWidth={Math.max(0.047, px(1.2))} />
+          </pattern>
+          <pattern id="floor-solid" width={0.5} height={0.5} patternUnits="userSpaceOnUse">
+            <circle cx={0.12} cy={0.12} r={Math.max(0.02, px(0.9))} fill="var(--plan-joist)" />
+            <circle cx={0.37} cy={0.37} r={Math.max(0.02, px(0.9))} fill="var(--plan-joist)" />
+          </pattern>
         </defs>
         <g transform={`translate(${size.w / 2 - view.cx * k} ${size.h / 2 - view.cy * k}) scale(${k})`} style={{ ['--px' as string]: 1 / k }}>
           <rect x={view.cx - size.w / k} y={view.cy - size.h / k} width={(size.w / k) * 2} height={(size.h / k) * 2} fill="url(#grid-major)" />
@@ -1074,6 +1285,21 @@ export function PlanView() {
           <g transform={bT(building)} data-hit={siteMode ? `building:${building.id}` : undefined}>
             {below && !siteMode && drawRooms(below, false, true)}
             {drawRooms(level, true)}
+            {ui.layers.structure &&
+              !siteMode &&
+              (() => {
+                // under this floor: its own joists. Over this ceiling: those of the floor above, or the ceiling joists under a roof.
+                const lv = joistLevel ?? level
+                const solid = joistLevel ? floorType(building, lv) === 'solid' : false
+                return (
+                  <g pointerEvents="none" opacity={0.75}>
+                    {enclosedRooms(lv).map((r) => {
+                      const dir = joistLevel ? roomJoists(lv, r) : ceilingJoists(level)
+                      return <polygon key={r.id} points={r.poly.map((q) => `${q.x},${q.y}`).join(' ')} fill={`url(#${solid ? 'floor-solid' : `joists-${dir}`})`} />
+                    })}
+                  </g>
+                )
+              })()}
             {!siteMode && below && (below.stairs ?? []).map((st) => drawStair(st, below, true))}
             {drawWalls(walls, level)}
             {(level.stairs ?? []).map((st) => drawStair(st, level))}
@@ -1111,11 +1337,28 @@ export function PlanView() {
               if (hiddenCircuit(c.circuitId)) return null
               const isSel = sel?.t === 'cable' && sel.id === c.id
               const isHl = hl.has(c.id)
+              // a switch drop is dashed, a switched feed dash-dotted, and anything with three cores is a double line
+              const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
+              const w = (isSel ? 3 : 2) + (c.cores === 3 ? 2.6 : 0)
               return (
                 <g key={c.id} data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }}>
-                  {(isSel || isHl) && <path d={c.d} stroke={isHl ? 'var(--bad)' : '#fff'} strokeWidth={7} opacity={0.55} vectorEffect="non-scaling-stroke" />}
-                  <path d={c.d} stroke={c.color} strokeWidth={isSel ? 3 : 2} strokeDasharray={c.dashed ? '5 4' : undefined} vectorEffect="non-scaling-stroke" opacity={0.92} />
+                  {(isSel || isHl) && <path d={c.d} stroke={isHl ? 'var(--bad)' : '#fff'} strokeWidth={w + 5} opacity={0.55} vectorEffect="non-scaling-stroke" />}
+                  <path d={c.d} stroke={c.color} strokeWidth={w} strokeDasharray={dash} vectorEffect="non-scaling-stroke" opacity={0.92} />
+                  {c.cores === 3 && <path d={c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
                   <path d={c.d} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
+                  {c.cores === 3 && k > 55 && (
+                    <text x={c.mid.x} y={c.mid.y - px(6)} textAnchor="middle" fontSize={px(9)} className="plan-cable-tag" fill={c.color}>
+                      3C+E
+                    </text>
+                  )}
+                  {c.issue && (
+                    <g transform={`translate(${c.mid.x} ${c.mid.y}) scale(${px(1)})`}>
+                      <path d="M 0 -9 L 9 7 L -9 7 Z" fill={c.issue === 'fail' ? 'var(--bad)' : 'var(--warn)'} stroke="var(--plan-bg)" strokeWidth={1.5} strokeLinejoin="round" />
+                      <text x={0} y={5} textAnchor="middle" fontSize={11} fontWeight={900} fill="#111">
+                        !
+                      </text>
+                    </g>
+                  )}
                 </g>
               )
             })}
@@ -1162,10 +1405,16 @@ export function PlanView() {
                       {(isSel || isChain(node) || isConn(node) || tgt) && (
                         <circle r={sym * 1.9} fill={isChain(node) || isConn(node) ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={isChain(node) || isConn(node) ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray={isSel ? undefined : '4 3'} />
                       )}
+                      {!isSel && tied.ids.has(pt.id) && <circle r={sym * 1.7} fill="var(--tie-soft)" stroke="var(--tie)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
                       <g transform={`rotate(${wallM && rotates ? deg(pt.angle) - 90 : 0}) scale(${sym})`}>
                         <PointSymbol kind={pt.kind} color={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'} selected={isSel} dim={dim} />
                       </g>
                       <circle r={px(15)} fill="transparent" />
+                      {ui.layers.switching && k > 24 && !dim && letters.has(pt.id) && (
+                        <text x={sym * 1.25} y={sym * 1.5} fontSize={px(11.5)} className="plan-sw-letter">
+                          {letters.get(pt.id)}
+                        </text>
+                      )}
                       {ui.layers.labels && k > 78 && pt.label && !dim && (
                         <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label">
                           {pt.label}
@@ -1270,6 +1519,39 @@ export function PlanView() {
               </g>
             )}
 
+            {/* What works what: a line from each switch to each light it switches */}
+            {tied.arcs.length > 0 && (
+              <g pointerEvents="none" fill="none">
+                {tied.arcs.map((arc) => {
+                  const mx = (arc.a.x + arc.b.x) / 2
+                  const my = (arc.a.y + arc.b.y) / 2
+                  // bowed to one side, as on a lighting layout
+                  const cx = mx - (arc.b.y - arc.a.y) * 0.16
+                  const cy = my + (arc.b.x - arc.a.x) * 0.16
+                  return <path key={arc.key} d={`M ${arc.a.x} ${arc.a.y} Q ${cx} ${cy} ${arc.b.x} ${arc.b.y}`} stroke="var(--tie)" strokeWidth={2} strokeDasharray="2 5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                })}
+              </g>
+            )}
+
+            {/* A cable being drawn: from where it starts, round the corners tapped so far */}
+            {ui.tool === 'connect' &&
+              connectFrom &&
+              (() => {
+                const start = itemOf(p, connectFrom)
+                if (!start || start.buildingId !== building.id) return null
+                const from = corners.length ? corners[corners.length - 1] : v(start.x, start.y)
+                const tip = hover ? square(snapV(hover, 0.05), [from]) : undefined
+                const line = [v(start.x, start.y), ...corners, ...(tip ? [tip] : [])]
+                return (
+                  <g pointerEvents="none">
+                    <polyline points={line.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={2.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+                    {corners.map((q, i) => (
+                      <circle key={i} cx={q.x} cy={q.y} r={px(5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                    ))}
+                  </g>
+                )
+              })()}
+
             {/* Selected wall: its length and a handle on each end */}
             {selWall && ui.tool === 'select' && (
               <g>
@@ -1360,6 +1642,39 @@ export function PlanView() {
               </g>
             )}
           </g>
+
+          {/* The selected cable: a handle on every corner, and one between to pull a new corner out of */}
+          {selCable &&
+            !siteMode &&
+            (() => {
+              const drawn = cables.find((c) => c.id === selCable.id)
+              const ends = cableEnds(p, selCable)
+              if (!drawn || !ends) return null
+              const circuit = p.circuits.find((q) => q.id === selCable.circuitId)
+              const mids = (selCable.manual ? selCable.via : routeCorners(p, selCable, circuit)).map((q) => toSite(ends.home, q))
+              const all = [toSite(ends.home, ends.a), ...mids, toSite(ends.home, ends.b)]
+              return (
+                <g>
+                  {all.slice(0, -1).map((a, i) => {
+                    const b = all[i + 1]
+                    if (dist(a, b) < 44 / k) return null
+                    const m = v((a.x + b.x) / 2, (a.y + b.y) / 2)
+                    return (
+                      <g key={`m${i}`}>
+                        <circle cx={m.x} cy={m.y} r={px(5)} fill="var(--plan-bg)" stroke={drawn.color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                        <circle data-hit={`mid:${selCable.id}:${i}`} cx={m.x} cy={m.y} r={px(15)} fill="transparent" style={{ cursor: 'grab' }} />
+                      </g>
+                    )
+                  })}
+                  {mids.map((q, i) => (
+                    <g key={`c${i}`}>
+                      <rect x={q.x - px(6)} y={q.y - px(6)} width={px(12)} height={px(12)} rx={px(2.5)} fill={selCable.manual ? 'var(--accent)' : drawn.color} stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                      <circle data-hit={`via:${selCable.id}:${i}`} cx={q.x} cy={q.y} r={px(16)} fill="transparent" style={{ cursor: 'grab' }} />
+                    </g>
+                  ))}
+                </g>
+              )
+            })()}
         </g>
         {/* Scale bar */}
         <g transform={`translate(${size.w - 150} ${size.h - 22})`} pointerEvents="none" className="desk-only">
@@ -1379,6 +1694,39 @@ export function PlanView() {
         </g>
       </svg>
 
+      {ui.tool === 'connect' && connectFrom && (
+        <button
+          className="btn primary float"
+          style={{ left: '50%', top: 54, transform: 'translateX(-50%)' }}
+          onClick={() => {
+            setConnectFrom(null)
+            setCorners([])
+          }}
+        >
+          {corners.length ? `Cancel this cable (${corners.length} corner${corners.length === 1 ? '' : 's'})` : 'Cancel this cable'}
+        </button>
+      )}
+      {ui.pickGroup && (
+        <div className="float pick-bar" role="status">
+          <span>
+            Tap the lights that switch <b>{groupLetter(p, ui.pickGroup)}</b> works. Tap another switch to make it two-way.
+          </span>
+          <button className="btn primary sm" onClick={() => setUi({ pickGroup: undefined })}>
+            Done
+          </button>
+        </div>
+      )}
+      {ui.layers.structure && !siteMode && !ui.pickGroup && ui.tool === 'select' && (
+        <div className="float joist-bar" role="group" aria-label="Which joists to show">
+          <span className="tiny muted">Joists</span>
+          <button className={`chip ${ui.joistSide === 'floor' ? 'on' : ''}`} onClick={() => setUi({ joistSide: 'floor' })}>
+            Under this floor
+          </button>
+          <button className={`chip ${ui.joistSide === 'ceiling' ? 'on' : ''}`} onClick={() => setUi({ joistSide: 'ceiling' })}>
+            Over this ceiling
+          </button>
+        </div>
+      )}
       {ui.tool === 'wall' && poly.length > 0 && (
         <button className="btn primary float" style={{ left: '50%', top: 54, transform: 'translateX(-50%)' }} onClick={() => setPoly([])}>
           {poly.length > 1 ? 'Finish this run' : 'Cancel start point'}
