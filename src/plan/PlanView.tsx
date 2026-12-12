@@ -31,10 +31,8 @@ import {
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
 import {
   addAsset,
-  addBoard,
   addObservation,
   addOpening,
-  addPoint,
   addRoom,
   addLevelLike,
   addStair,
@@ -57,6 +55,7 @@ import {
 import { useProject, useStore, useUi } from '../model/store'
 import type { Building, ID, Level, NodeRef, Placed, Project, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
+import { placeBoard, placeItem } from '../model/placing'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 
 interface View {
@@ -348,30 +347,20 @@ export function PlanView() {
         return
       }
       case 'board': {
-        const at = wallPlace(local, 1.6, 1.2)
-        mutate((d) => {
-          const id = addBoard(d, at).id
-          setTimeout(() => {
-            select({ t: 'board', id })
-            setUi({ tool: 'select' })
-          })
-        })
+        if (ht === 'point' || ht === 'board') return select({ t: ht, id: hid })
+        placeBoard(wallPlace(local, 1.6, 1.2))
         return
       }
       case 'point': {
         if (ht === 'point' || ht === 'board') {
-          const node: NodeRef = { t: ht === 'board' ? 'b' : 'p', id: hid }
-          setUi({ chainFrom: node })
-          toast('Next point will connect from here.')
+          // wiring by hand onto a chosen circuit: the next item spurs off whatever is tapped
+          if (!ui.autoWire && ui.activeCircuitId && p.circuits.some((c) => c.id === ui.activeCircuitId)) {
+            setUi({ chainFrom: { t: ht === 'board' ? 'b' : 'p', id: hid } })
+            toast('Next item will connect from here.')
+          } else select({ t: ht, id: hid })
           return
         }
-        const kind = ui.placeKind
-        const at = placeFor(kind, local)
-        const circuitId = ui.activeCircuitId && p.circuits.some((c) => c.id === ui.activeCircuitId) ? ui.activeCircuitId : undefined
-        mutate((d) => {
-          addPoint(d, kind, at, circuitId, ui.chainFrom)
-        })
-        if (ui.chainFrom) setUi({ chainFrom: undefined })
+        placeItem(ui.placeKind, placeFor(ui.placeKind, local))
         return
       }
       case 'asset': {
@@ -861,7 +850,7 @@ export function PlanView() {
   // ── Derived drawing data ──
   const k = view.k
   const px = (n: number) => n / k
-  const sym = Math.max(0.13, 9 / k)
+  const sym = Math.max(0.14, 10 / k)
   const sel = ui.selection
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
   const circuitColor = (id?: ID) => p.circuits.find((c) => c.id === id)?.color ?? '#9aa7b8'
@@ -893,7 +882,7 @@ export function PlanView() {
   const selRoom = sel?.t === 'room' ? level.rooms.find((r) => r.id === sel.id) : undefined
   const bT = (b: Building) => `translate(${b.origin.x} ${b.origin.y}) rotate(${b.rotation})`
   const gridStep = k > 45 ? 0.5 : k > 14 ? 1 : 5
-  const chainNode = ui.tool === 'point' && ui.activeCircuitId ? ui.chainFrom ?? chainTail(p, ui.activeCircuitId) : undefined
+  const chainNode = ui.tool === 'point' && !ui.autoWire && ui.activeCircuitId ? ui.chainFrom ?? chainTail(p, ui.activeCircuitId) : undefined
   const isChain = (n: NodeRef) => !!chainNode && sameNode(chainNode, n)
   const isConn = (n: NodeRef) => !!connectFrom && sameNode(connectFrom, n)
   const hl = new Set(ui.highlightCables)
@@ -1207,6 +1196,22 @@ export function PlanView() {
                   </g>
                 )
               })}
+            {(ui.tool === 'point' || ui.tool === 'board') &&
+              hover &&
+              (() => {
+                // where the held item would land if the mouse were clicked now
+                const board = ui.tool === 'board'
+                const at = board ? wallPlace(hover, 1.6, 1.2) : placeFor(ui.placeKind, hover)
+                const wallM = board || pointKind(ui.placeKind).mount === 'wall'
+                const kd = ui.placeKind
+                const rotates = board || kd.startsWith('socket') || kd === 'commando' || kd.includes('light') || kd === 'floodlight'
+                return (
+                  <g pointerEvents="none" opacity={0.6} transform={`translate(${at.x + (wallM ? Math.cos(at.angle) * sym * 1.05 : 0)} ${at.y + (wallM ? Math.sin(at.angle) * sym * 1.05 : 0)})`}>
+                    <circle r={sym * 1.9} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+                    <g transform={`rotate(${wallM && rotates ? deg(at.angle) - 90 : 0}) scale(${sym})`}>{board ? <BoardSymbol /> : <PointSymbol kind={kd} color="var(--accent)" />}</g>
+                  </g>
+                )
+              })()}
             {ui.layers.obs &&
               p.observations
                 .filter((o) => o.levelId && levelIds.has(o.levelId) && o.x !== undefined && !o.resolved)

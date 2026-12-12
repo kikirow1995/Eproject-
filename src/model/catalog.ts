@@ -87,6 +87,27 @@ export function pointKind(id: string): PointKind {
   return POINT_KIND[id] ?? { id, label: id, short: '?', group: 'Power', mount: 'wall', h: 1, watts: 0 }
 }
 
+/** The items most often fitted, in plain words, for the quick-pick tray. */
+export const QUICK_KINDS: { id: string; name: string }[] = [
+  { id: 'socket2', name: 'Double socket' },
+  { id: 'socket1', name: 'Single socket' },
+  { id: 'light', name: 'Ceiling light' },
+  { id: 'downlight', name: 'Downlight' },
+  { id: 'switch1', name: 'Light switch' },
+  { id: 'switch-2way', name: 'Two-way switch' },
+  { id: 'fcu', name: 'Fused spur' },
+  { id: 'cooker-switch', name: 'Cooker switch' },
+  { id: 'smoke', name: 'Smoke alarm' },
+  { id: 'outside-light', name: 'Outside light' },
+  { id: 'extractor', name: 'Extractor fan' },
+  { id: 'shower', name: 'Electric shower' },
+  { id: 'ev', name: 'EV charger' },
+]
+const QUICK_NAME: Record<string, string> = Object.fromEntries(QUICK_KINDS.map((k) => [k.id, k.name]))
+
+/** A short everyday name for an item. */
+export const kindName = (id: string): string => QUICK_NAME[id] ?? pointKind(id).label
+
 export const ROOM_TYPES: { id: RoomType; label: string; color: string; open?: boolean }[] = [
   { id: 'living', label: 'Living room', color: '#c9b79a' },
   { id: 'kitchen', label: 'Kitchen', color: '#b8c4c9' },

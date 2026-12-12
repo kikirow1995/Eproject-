@@ -26,7 +26,6 @@ import {
   Trash2,
   TriangleAlert,
   Undo2,
-  X,
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
@@ -35,19 +34,19 @@ import { RoofIcon, RoofSheet } from './Roof'
 import { roofSummary } from '../geom/roof'
 import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
-import { nodeName } from '../elec/routes'
 import { deleteSelection } from '../model/actions'
-import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPES, pointKind } from '../model/catalog'
-import { addBuilding, addLevel, addLevelLike, chainTail, circuitRef, closeRing, isRingClosed, removeLevel } from '../model/ops'
+import { ASSET_CATEGORIES, ROOM_TYPES } from '../model/catalog'
+import { addBuilding, addLevel, addLevelLike, circuitRef, removeLevel } from '../model/ops'
+import { placeHint } from '../model/place'
 import { useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
 import type { ID } from '../model/types'
 import { PlanView } from '../plan/PlanView'
-import { KindIcon } from '../plan/symbols'
 import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
 import { Explorer } from './Explorer'
 import { Inspector } from './Inspector'
 import { LabelSheet } from './LabelSheet'
+import { ItemTray, PalettePanel } from './ItemTray'
 import { NewCircuitModal } from './NewCircuit'
 
 const View3D = lazy(() => twice(() => import('../three/View3D')).then((m) => ({ default: m.View3D })))
@@ -67,8 +66,8 @@ const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boo
   { id: 'window', label: 'Window', icon: <RectangleHorizontal size={19} />, hint: 'Tap a wall to fit a window' },
   { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb' },
   { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area' },
-  { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: 'Tap a wall to mount a consumer unit or distribution board', sep: true },
-  { id: 'point', label: 'Wire', icon: <Plug size={19} />, hint: '' },
+  { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', sep: true },
+  { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: '' },
   { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap one point, then another, to run a cable between them' },
   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', sep: true },
   { id: 'obs', label: 'Note', icon: <TriangleAlert size={19} />, hint: 'Tap where the defect or note applies' },
@@ -156,19 +155,13 @@ export function ModelTab() {
     )
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
-  const hasBar = is2d && (ui.tool === 'point' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs')
-  const active = p.circuits.find((c) => c.id === ui.activeCircuitId)
+  const hasBar = is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs')
+  /** Adding electrical items, on the plan or in 3D. */
+  const tray = ui.tool === 'point' || ui.tool === 'board'
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
 
   let hint = tool.hint
-  if (is2d && ui.tool === 'point') {
-    const k = pointKind(ui.placeKind)
-    if (!active) hint = p.boards.length ? `Tap to place a ${k.label.toLowerCase()} — pick a circuit below to wire as you go` : 'Place a board first, then pick a circuit to wire as you go'
-    else {
-      const from = ui.chainFrom ?? chainTail(p, active.id)
-      hint = `Tap to place a ${k.label.toLowerCase()} — wired from ${from ? nodeName(p, from) : 'the board'}`
-    }
-  }
+  if (is2d && tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, false)
   const empty = is2d && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
 
   return (
@@ -210,7 +203,7 @@ export function ModelTab() {
         </button>
       </div>
 
-      <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${is2d ? 'plan2d' : ''}`}>
+      <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''}`}>
         {is2d ? (
           <PlanView />
         ) : (
@@ -278,60 +271,6 @@ export function ModelTab() {
 
         {hasBar && (
           <div className="float wirebar">
-            {ui.tool === 'point' && (
-              <>
-                <span className="swatch" style={{ background: active?.color ?? 'var(--line-2)', marginLeft: 6 }} />
-                <select
-                  className="input"
-                  style={{ height: 36, maxWidth: 190, minWidth: 110 }}
-                  value={ui.activeCircuitId ?? ''}
-                  aria-label="Circuit to wire"
-                  onChange={(e) => {
-                    if (e.target.value === '__new') setNewCircuit(true)
-                    else setUi({ activeCircuitId: e.target.value || undefined, chainFrom: undefined })
-                  }}
-                >
-                  <option value="">No circuit</option>
-                  {p.boards.map((b) => (
-                    <optgroup key={b.id} label={b.name}>
-                      {p.circuits
-                        .filter((c) => c.boardId === b.id)
-                        .sort((a, c) => a.way - c.way)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {circuitRef(p, c)}. {c.name}
-                          </option>
-                        ))}
-                    </optgroup>
-                  ))}
-                  <option value="__new">＋ New circuit…</option>
-                </select>
-                <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => setUi({ panel: 'palette' })} title="Choose accessory">
-                  <KindIcon kind={ui.placeKind} color={active?.color ?? 'var(--text)'} size={22} />
-                  <span className="ellipsis" style={{ maxWidth: 120 }}>
-                    {pointKind(ui.placeKind).label}
-                  </span>
-                  <ChevronDown size={14} />
-                </button>
-                {ui.chainFrom && (
-                  <button className="btn sm" style={{ flex: '0 0 auto' }} onClick={() => setUi({ chainFrom: undefined })} title="Go back to wiring from the end of the circuit">
-                    from {nodeName(p, ui.chainFrom)} <X size={13} />
-                  </button>
-                )}
-                {active?.kind === 'ring' && !isRingClosed(p, active.id) && chainTail(p, active.id)?.t === 'p' && (
-                  <button
-                    className="btn primary"
-                    style={{ flex: '0 0 auto' }}
-                    onClick={() => {
-                      useStore.getState().mutate((d) => void closeRing(d, active.id))
-                      useStore.getState().toast('Ring closed back to the board')
-                    }}
-                  >
-                    Close ring
-                  </button>
-                )}
-              </>
-            )}
             {(ui.tool === 'room' || ui.tool === 'poly') && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
@@ -387,10 +326,12 @@ export function ModelTab() {
           </div>
         )}
 
+        {tray && <ItemTray onNewCircuit={() => setNewCircuit(true)} />}
+
         {is2d && ui.diagram && <DiagramHud />}
         {is2d && !ui.diagram && p.circuits.length > 0 && (
           <button
-            className="float icon-btn"
+            className="float icon-btn diagram-fab"
             style={{ right: 10, bottom: 'calc(var(--zoombar-h, 126px) + 22px)' }}
             onClick={() => setUi({ diagram: true, activeCircuitId: ui.activeCircuitId ?? p.circuits[0].id })}
             title="Wiring diagram"
@@ -410,7 +351,7 @@ export function ModelTab() {
       {ui.panel === 'levels' && <LevelsPanel />}
       {ui.panel === 'roof' && <RoofSheet buildingId={building.id} />}
       {ui.labelRoom && <LabelSheet key={ui.labelRoom} roomId={ui.labelRoom} />}
-      {newCircuit && <NewCircuitModal onClose={() => setNewCircuit(false)} />}
+      {newCircuit && <NewCircuitModal onClose={() => setNewCircuit(false)} onCreated={() => setUi({ autoWire: false })} />}
     </>
   )
 }
@@ -533,32 +474,6 @@ function LayersPanel() {
         ))}
       </div>
     </Drawer>
-  )
-}
-
-// ───────── Accessory palette ─────────
-
-function PalettePanel() {
-  const p = useProject()
-  const ui = useUi()
-  const { setUi } = useStore.getState()
-  const active = p.circuits.find((c) => c.id === ui.activeCircuitId)
-  return (
-    <Modal title="Choose an accessory" wide onClose={() => setUi({ panel: 'none' })}>
-      {POINT_GROUPS.map((g) => (
-        <div key={g} style={{ marginBottom: 14 }}>
-          <div className="section-title">{g}</div>
-          <div className="palette-grid">
-            {POINT_KINDS.filter((k) => k.group === g).map((k) => (
-              <button key={k.id} className={`palette-item ${ui.placeKind === k.id ? 'on' : ''}`} onClick={() => setUi({ placeKind: k.id, panel: 'none', tool: 'point' })}>
-                <KindIcon kind={k.id} color={active?.color ?? 'var(--text)'} size={30} />
-                {k.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </Modal>
   )
 }
 

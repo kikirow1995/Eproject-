@@ -17,7 +17,12 @@ Everything runs in the browser and is saved on the device. There is no server an
 - An outside: sky above and grass underfoot. Walk out of a door, round the building and into the next one, or use Step outside to stand back and look at it. The Whole building button shows every storey with the roof on; Layers has switches for roofs and for the sky and grass.
 
 **Wire**
-- Boards and sub-boards, circuits from templates (rings, radials, lighting, cooker, shower, EV, fire, sub-mains…), and accessories placed on the plan and chained automatically as you go.
+- **Electrics** opens a tray of the everyday items — double socket, ceiling light, downlight, switch, fused spur, cooker switch, smoke alarm and more — with every other item one tap away behind a search. Pick one and tap where it goes: it snaps to the wall at its usual height, or onto the ceiling.
+- Items wire themselves. Sockets join a ring for their storey (and the ring stays closed), lights loop on from the nearest light, a switch drops from the light in its room, and a cooker, shower or car charger gets a circuit of its own. The tray says which circuit the next item will join before you tap.
+- No consumer unit yet? Place items anyway — they wait, and the moment the consumer unit goes on the wall everything is wired to it.
+- The same tray works in 3D and while walking: press Add, then tap a wall, the floor or the ceiling.
+- From a room's panel, lay out a whole grid of downlights or lights in one press.
+- Prefer to do it by hand? Choose a circuit in the tray instead of "Wire automatically" to chain items in the order you tap, spur off any point, and close rings yourself. Boards and sub-boards, and circuits from templates (rings, radials, lighting, cooker, shower, EV, fire, sub-mains…), are all still there.
 - Cable routes are worked out through ceiling voids, floors, walls or underground, with every installation reference method from Appendix 4 (A, B, C, D1/D2, E, F, G and the insulation methods 100–103).
 - Live checks on every circuit: Ib ≤ In ≤ Iz with correction factors, voltage drop, earth fault loop impedance against the device, adiabatic check on the cpc, RCD and AFDD requirements — with the working shown.
 - Show, hide or solo any circuit; cable runs on or off; a wiring diagram for each circuit that you can keep open while you walk round.

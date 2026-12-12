@@ -1,8 +1,10 @@
-import { ArrowDown, ArrowUp, Ghost, Navigation, Network, Trees, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Ghost, Navigation, Network, Plug, Trees, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { worldPos } from '../elec/routes'
 import { bbox, levelPoints, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
 import { ROOM_TYPE, pointKind } from '../model/catalog'
+import { placedIn3D } from '../model/place'
+import { placeBoard, placeItem } from '../model/placing'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Project } from '../model/types'
 import { DiagramHud } from '../features/Diagram'
@@ -41,6 +43,8 @@ export function View3D() {
   const [pose, setPose] = useState<Pose | null>(null)
   const [failed, setFailed] = useState(false)
   const walk = ui.mode === 'walk'
+  /** The item tray is open: taps in the view put things down. */
+  const placing = ui.tool === 'point' || ui.tool === 'board'
 
   useEffect(() => {
     try {
@@ -55,6 +59,17 @@ export function View3D() {
         },
         onPose: setPose,
         onLevel: (buildingId, levelId) => useStore.getState().setUi({ buildingId, levelId }),
+        onPlace: (hit) => {
+          const st = useStore.getState()
+          if (!st.project) return
+          if (!hit) return st.toast('Tap a wall, the floor or the ceiling inside a building.')
+          const board = st.ui.tool === 'board'
+          const at = placedIn3D(st.project, board ? 'board' : st.ui.placeKind, hit)
+          if ('error' in at) return st.toast(at.error)
+          if (hit.levelId !== st.ui.levelId || hit.buildingId !== st.ui.buildingId) st.setUi({ buildingId: hit.buildingId, levelId: hit.levelId })
+          if (board) placeBoard(at)
+          else placeItem(st.ui.placeKind, at)
+        },
       })
       vw.markerEl = marker.current
       viewer.current = vw
@@ -81,8 +96,9 @@ export function View3D() {
       levelId: ui.levelId,
       ghost: ui.ghost,
       theme,
+      placing,
     })
-  }, [p, walk, ui.layers, ui.hidden, ui.solo, ui.selection, ui.target, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme])
+  }, [p, walk, ui.layers, ui.hidden, ui.solo, ui.selection, ui.target, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, placing])
 
   useEffect(() => {
     if (ui.target && ui.teleportNonce > 0) viewer.current?.teleport(ui.target)
@@ -242,6 +258,16 @@ export function View3D() {
       )}
 
       <div className="float hud-actions">
+        <button
+          className={`tool ${placing ? 'on' : ''}`}
+          onClick={() => setUi(placing ? { tool: 'select' } : { tool: 'point', selection: null, diagram: false })}
+          title="Add sockets, lights, switches and other items by tapping where they go"
+          aria-label="Add electrical items"
+          aria-pressed={placing}
+        >
+          <Plug size={19} />
+          Add
+        </button>
         {walk && levels.length > 1 && (
           <>
             <button className="icon-btn" disabled={li >= levels.length - 1} onClick={() => goLevel(1)} title="Go up a level">
@@ -280,7 +306,7 @@ export function View3D() {
 
       {ui.diagram && <DiagramHud pose={walk ? pose : null} />}
 
-      {walk && !ui.target && !ui.diagram && (
+      {walk && !ui.target && !ui.diagram && !placing && (
         <div className="float hint desk-only" style={{ top: 'auto', bottom: 14 }}>
           W A S D to walk · drag to look · double-click the floor to move there · walk onto stairs to climb, or out of a door to go outside
         </div>

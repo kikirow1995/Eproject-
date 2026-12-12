@@ -39,6 +39,10 @@ export interface UI {
   levelId: ID
   tool: Tool
   placeKind: string
+  /** Items wire themselves onto the right circuit as they are placed. */
+  autoWire: boolean
+  /** Items picked from the full list lately, kept to hand in the tray. */
+  recentKinds: string[]
   placeAsset: string
   selection: Selection
   activeCircuitId?: ID
@@ -137,6 +141,8 @@ const baseUi = (): UI => ({
   levelId: '',
   tool: 'select',
   placeKind: 'socket2',
+  autoWire: true,
+  recentKinds: [],
   placeAsset: 'other',
   selection: null,
   hidden: {},
@@ -473,3 +479,6 @@ if (typeof window !== 'undefined') {
 
 export const useProject = () => useStore((s) => s.project)!
 export const useUi = () => useStore((s) => s.ui)
+
+// handy when driving the app from a test or the console
+if (import.meta.env.DEV) (globalThis as unknown as { __store?: typeof useStore }).__store = useStore

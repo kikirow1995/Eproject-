@@ -380,7 +380,7 @@ function Points({ circuitId }: { circuitId: ID }) {
           </table>
         </div>
       )}
-      {rows.length === 0 && <div className="muted small">This circuit has no points yet. Place accessories on the plan with the Wire tool.</div>}
+      {rows.length === 0 && <div className="muted small">This circuit has no points yet. Add them on the plan with the Electrics tool.</div>}
       <p className="tiny faint">
         Record R1+R2 at each point as you test. The fault finder compares the readings along the run with the cable lengths in the model and points to the stretch where they first part company. Zs limit for this circuit: {fmtOhm(r.zsMaxMeasured)} Ω measured.
       </p>

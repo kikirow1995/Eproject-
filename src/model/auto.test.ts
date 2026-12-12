@@ -1,0 +1,271 @@
+import { describe, expect, it } from 'vitest'
+import { calcAll } from '../elec/calc'
+import { rectPoly, v } from '../geom/geom'
+import { addGrid, familyOf, loosePoints, placeAuto, planFor, wireLoose } from './auto'
+import { POINT_KINDS } from './catalog'
+import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, isRingClosed, newProject } from './ops'
+import { placedIn3D } from './place'
+import type { ID, Placed, Project } from './types'
+
+/** A 6 × 4 m room on the ground floor, with or without a consumer unit on its left wall. */
+function house(board = true) {
+  const p = newProject('t')
+  const b = p.buildings[0]
+  const g = b.levels[0]
+  addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(6, 4)), 'living', 'Lounge')
+  if (board) addBoard(p, { buildingId: b.id, levelId: g.id, x: 0, y: 1, h: 1.6, angle: 0 })
+  const at = (x: number, y: number, h = 0.45, levelId: ID = g.id): Placed => ({ buildingId: b.id, levelId, x, y, h, angle: 0 })
+  return { p, b, g, at }
+}
+
+const onCircuit = (p: Project, id?: ID) => p.points.filter((o) => o.circuitId === id)
+const cablesOf = (p: Project, id?: ID) => p.cables.filter((c) => c.circuitId === id)
+const boardLegs = (p: Project, id?: ID) => cablesOf(p, id).filter((c) => c.a.t === 'b' || c.b.t === 'b').length
+
+describe('which circuit an item goes on', () => {
+  it('knows a circuit for every mains item, and none for data and TV', () => {
+    const elv = POINT_KINDS.filter((k) => !familyOf(k.id)).map((k) => k.id)
+    expect(elv.sort()).toEqual(['cctv', 'data', 'doorbell', 'keypad', 'tv', 'wap'])
+  })
+
+  it('leaves an item unwired while there is no board, and says why', () => {
+    const { p, at } = house(false)
+    const r = placeAuto(p, 'socket2', at(2, 0))
+    expect(r.plan.none).toBe('no-board')
+    expect(p.points).toHaveLength(1)
+    expect(p.points[0].circuitId).toBeUndefined()
+    expect(p.circuits).toHaveLength(0)
+  })
+
+  it('does not put a data point on any circuit', () => {
+    const { p, at } = house()
+    expect(placeAuto(p, 'data', at(2, 0)).plan.none).toBe('elv')
+    expect(p.circuits).toHaveLength(0)
+    expect(loosePoints(p)).toHaveLength(0)
+  })
+
+  it('starts a ring for the first socket and reuses it for the rest', () => {
+    const { p, at } = house()
+    const a = placeAuto(p, 'socket2', at(2, 0))
+    expect(a.created).toBe(true)
+    expect(a.circuitName).toBe('Sockets')
+    const b = placeAuto(p, 'socket1', at(6, 2))
+    expect(b.created).toBe(false)
+    expect(b.circuitId).toBe(a.circuitId)
+    expect(p.circuits).toHaveLength(1)
+    expect(p.circuits[0].kind).toBe('ring')
+  })
+
+  it('says beforehand what will happen, without changing anything', () => {
+    const { p, b, g, at } = house()
+    const before = planFor(p, 'socket2', { buildingId: b.id, levelId: g.id })
+    expect(before.create?.name).toBe('Sockets')
+    expect(p.circuits).toHaveLength(0)
+    const made = placeAuto(p, 'socket2', at(2, 0))
+    expect(planFor(p, 'socket2', { buildingId: b.id, levelId: g.id }).circuitId).toBe(made.circuitId)
+  })
+
+  it('gives each storey its own sockets and lighting, named after the storey', () => {
+    const { p, b, at } = house()
+    const up = addLevel(p, b.id, 'First floor')!
+    addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(6, 4)), 'bedroom', 'Bedroom')
+    const down = placeAuto(p, 'socket2', at(2, 0))
+    const upstairs = placeAuto(p, 'socket2', at(2, 0, 0.45, up.id))
+    expect(upstairs.circuitId).not.toBe(down.circuitId)
+    expect(down.circuitName).toBe('Sockets, ground floor')
+    expect(upstairs.circuitName).toBe('Sockets, first floor')
+    expect(placeAuto(p, 'light', at(3, 2, 2.4, up.id)).circuitName).toBe('Lighting, first floor')
+    // and another socket upstairs joins the upstairs ring
+    expect(placeAuto(p, 'socket1', at(5, 4, 0.45, up.id)).circuitId).toBe(upstairs.circuitId)
+  })
+
+  it('keeps the smoke alarms of a building on one circuit', () => {
+    const { p, b, at } = house()
+    const up = addLevel(p, b.id, 'First floor')!
+    const a = placeAuto(p, 'smoke', at(3, 2, 2.4))
+    const c = placeAuto(p, 'heat', at(3, 2, 2.4, up.id))
+    expect(c.circuitId).toBe(a.circuitId)
+    expect(a.circuitName).toBe('Smoke alarms')
+  })
+
+  it('puts a cooker on a circuit of its own, switch and outlet together', () => {
+    const { p, at } = house()
+    const sw = placeAuto(p, 'cooker-switch', at(6, 1, 1.2))
+    const out = placeAuto(p, 'cooker-outlet', at(6, 1.4, 0.5))
+    expect(out.circuitId).toBe(sw.circuitId)
+    expect(p.circuits.find((c) => c.id === sw.circuitId)?.kind).toBe('cooker')
+    // a second cooker switch is a second cooker
+    const sw2 = placeAuto(p, 'cooker-switch', at(3, 4, 1.2))
+    expect(sw2.created).toBe(true)
+    expect(sw2.circuitName).toBe('Cooker 2')
+    expect(placeAuto(p, 'cooker-outlet', at(3.4, 4, 0.5)).circuitId).toBe(sw2.circuitId)
+  })
+
+  it('gives each shower and each car charger its own circuit', () => {
+    const { p, at } = house()
+    const a = placeAuto(p, 'shower', at(1, 4, 1.8))
+    const b = placeAuto(p, 'shower', at(5, 4, 1.8))
+    expect(a.circuitId).not.toBe(b.circuitId)
+    expect(placeAuto(p, 'ev', at(6, 3, 1.2)).circuitName).toBe('EV charger')
+  })
+
+  it('uses a circuit that was set up by hand and is still empty', () => {
+    const { p, at } = house()
+    const mine = addCircuit(p, p.boards[0].id, 'lights', { name: 'Downstairs lights' })
+    const r = placeAuto(p, 'downlight', at(3, 2, 2.4))
+    expect(r.created).toBe(false)
+    expect(r.circuitId).toBe(mine.id)
+  })
+
+  it('leaves a radial that feeds something else alone', () => {
+    const { p, at } = house()
+    const radial = addCircuit(p, p.boards[0].id, 'radial20', { name: 'Compressor' })
+    addPoint(p, 'commando', at(6, 3, 1.2), radial.id)
+    const r = placeAuto(p, 'socket2', at(2, 0))
+    expect(r.circuitId).not.toBe(radial.id)
+    expect(r.created).toBe(true)
+  })
+
+  it('takes a new circuit from the board in the same building', () => {
+    const { p, at } = house()
+    const garage = addBuilding(p, 'Garage')
+    addRoom(p, garage.id, garage.levels[0].id, rectPoly(v(0, 0), v(3, 5)), 'garage', 'Garage')
+    const inGarage = { buildingId: garage.id, levelId: garage.levels[0].id, x: 0, y: 2, h: 0.45, angle: 0 }
+    placeAuto(p, 'socket2', at(2, 0))
+    // no board out there yet: it comes off the house, and says where it serves
+    const far = placeAuto(p, 'socket2', inGarage)
+    expect(far.circuitName).toBe('Sockets, garage')
+    expect(p.circuits.find((c) => c.id === far.circuitId)?.boardId).toBe(p.boards[0].id)
+  })
+})
+
+describe('how an item is wired in', () => {
+  it('closes the ring as soon as there are two sockets, and keeps it closed', () => {
+    const { p, at } = house()
+    const id = placeAuto(p, 'socket2', at(2, 0)).circuitId!
+    expect(cablesOf(p, id)).toHaveLength(1)
+    expect(isRingClosed(p, id)).toBe(false)
+    placeAuto(p, 'socket2', at(6, 2))
+    expect(cablesOf(p, id)).toHaveLength(3)
+    expect(isRingClosed(p, id)).toBe(true)
+    placeAuto(p, 'socket2', at(3, 4))
+    placeAuto(p, 'socket2', at(0, 3))
+    expect(cablesOf(p, id)).toHaveLength(5)
+    expect(boardLegs(p, id)).toBe(2)
+    // every socket has exactly two legs: it is one loop, with no spurs
+    for (const pt of onCircuit(p, id)) expect(cablesOf(p, id).filter((c) => c.a.id === pt.id || c.b.id === pt.id)).toHaveLength(2)
+    expect(calcAll(p).get(id)?.ring).toBeDefined()
+  })
+
+  it('slots a socket into the nearest leg of the ring, whatever order they were placed in', () => {
+    const { p, at } = house()
+    const id = placeAuto(p, 'socket2', at(1, 0)).circuitId!
+    const far = placeAuto(p, 'socket2', at(6, 3)).pointId
+    // between the two along the top wall: it should sit between them, not after the far one
+    const mid = placeAuto(p, 'socket2', at(4, 0)).pointId
+    const first = p.points[0].id
+    const linked = (a: ID, b: ID) => cablesOf(p, id).some((c) => (c.a.id === a && c.b.id === b) || (c.a.id === b && c.b.id === a))
+    expect(linked(first, mid)).toBe(true)
+    expect(linked(mid, far)).toBe(true)
+    expect(linked(first, far)).toBe(false)
+  })
+
+  it('loops lights on from the nearest one and drops a switch from the light in its room', () => {
+    const { p, at } = house()
+    const id = placeAuto(p, 'light', at(1.5, 2, 2.4)).circuitId!
+    const l1 = p.points[0].id
+    const l2 = placeAuto(p, 'light', at(4.5, 2, 2.4)).pointId
+    const sw = placeAuto(p, 'switch1', at(6, 3, 1.2)).pointId
+    const cs = cablesOf(p, id)
+    expect(cs).toHaveLength(3)
+    expect(cs.find((c) => c.b.id === l2)?.a.id).toBe(l1)
+    const drop = cs.find((c) => c.b.id === sw)!
+    expect(drop.role).toBe('switch')
+    expect(drop.a.id).toBe(l2)
+    // a third light near the first one branches from the first, not from the far end
+    const l3 = placeAuto(p, 'light', at(1.5, 3.5, 2.4)).pointId
+    expect(cablesOf(p, id).find((c) => c.b.id === l3)?.a.id).toBe(l1)
+  })
+
+  it('wires everything that was waiting when the board arrives', () => {
+    const { p, b, g, at } = house(false)
+    placeAuto(p, 'socket2', at(2, 0))
+    placeAuto(p, 'socket2', at(6, 2))
+    placeAuto(p, 'socket2', at(3, 4))
+    placeAuto(p, 'light', at(3, 2, 2.4))
+    placeAuto(p, 'switch1', at(0, 3, 1.2))
+    placeAuto(p, 'tv', at(4, 0))
+    expect(loosePoints(p)).toHaveLength(5)
+    addBoard(p, { buildingId: b.id, levelId: g.id, x: 0, y: 1, h: 1.6, angle: 0 })
+    expect(wireLoose(p)).toEqual({ wired: 5, circuits: 2 })
+    expect(loosePoints(p)).toHaveLength(0)
+    const ring = p.circuits.find((c) => c.kind === 'ring')!
+    expect(onCircuit(p, ring.id)).toHaveLength(3)
+    expect(isRingClosed(p, ring.id)).toBe(true)
+    expect(p.points.find((o) => o.kind === 'tv')?.circuitId).toBeUndefined()
+    // nothing fails for want of a connection
+    for (const r of calcAll(p).values()) expect(r.issues.filter((i) => /not connected|open/i.test(i.text))).toEqual([])
+  })
+
+  it('lays lights out in a grid over a room, all on one circuit', () => {
+    const { p, b, g } = house()
+    const res = addGrid(p, b.id, g.id, g.rooms[0].poly, 'downlight', 2, 3)
+    expect(res.placed).toBe(6)
+    expect(res.circuitName).toBe('Lighting')
+    const id = p.circuits[0].id
+    expect(onCircuit(p, id)).toHaveLength(6)
+    expect(cablesOf(p, id)).toHaveLength(6)
+    const xs = [...new Set(p.points.map((o) => o.x))].sort((m, n) => m - n)
+    const ys = [...new Set(p.points.map((o) => o.y))].sort((m, n) => m - n)
+    expect(xs).toEqual([1, 3, 5])
+    expect(ys).toEqual([1, 3])
+    expect(p.points.every((o) => o.h === g.height)).toBe(true)
+  })
+
+  it('leaves out grid spots that fall outside an L-shaped room', () => {
+    const { p, b, g } = house()
+    const ell = [v(0, 0), v(6, 0), v(6, 2), v(3, 2), v(3, 4), v(0, 4)]
+    expect(addGrid(p, b.id, g.id, ell, 'downlight', 2, 2).placed).toBe(3)
+  })
+})
+
+describe('tapping an item into the 3D view', () => {
+  const hit = (surface: 'wall' | 'floor' | 'ceiling', x: number, y: number, up: number) => {
+    const { p, b, g } = house()
+    return { p, h: { buildingId: b.id, levelId: g.id, x, y, up, surface } }
+  }
+
+  it('snaps a socket tapped low on a wall onto the wall at its usual height', () => {
+    const { p, h } = hit('wall', 0.05, 2, 0.62)
+    const at = placedIn3D(p, 'socket2', h) as Placed
+    expect(at.x).toBeCloseTo(0, 2)
+    expect(at.y).toBeCloseTo(2, 2)
+    expect(at.h).toBe(0.45)
+  })
+
+  it('keeps a socket at worktop height when that is where it was tapped', () => {
+    const { p, h } = hit('wall', 3, 0.05, 1.13)
+    expect((placedIn3D(p, 'socket2', h) as Placed).h).toBeCloseTo(1.15, 5)
+  })
+
+  it('puts a light on the ceiling above the spot of floor that was tapped', () => {
+    const { p, h } = hit('floor', 3.02, 2.01, 0)
+    const at = placedIn3D(p, 'light', h) as Placed
+    expect([at.x, at.y]).toEqual([3, 2])
+    expect(at.h).toBe(p.buildings[0].levels[0].height)
+  })
+
+  it('takes a wall item to the nearest wall when the floor beside it is tapped', () => {
+    const { p, h } = hit('floor', 0.6, 2, 0)
+    const at = placedIn3D(p, 'switch1', h) as Placed
+    expect(at.x).toBeCloseTo(0, 2)
+    expect(at.h).toBe(1.2)
+  })
+
+  it('says so when the tap cannot be used', () => {
+    const wall = hit('wall', 0.05, 2, 2)
+    expect(placedIn3D(wall.p, 'downlight', wall.h)).toHaveProperty('error')
+    const middle = hit('floor', 3, 2, 0)
+    expect(placedIn3D(middle.p, 'socket2', middle.h)).toHaveProperty('error')
+  })
+})

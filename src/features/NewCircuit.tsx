@@ -12,7 +12,7 @@ export function NewCircuitModal(props: { boardId?: ID; onClose: () => void; onCr
   if (p.boards.length === 0)
     return (
       <Modal title="Add a board first" onClose={props.onClose}>
-        <p className="muted">Circuits start at a consumer unit or distribution board. Use the Board tool on the plan to place one, then add circuits to it.</p>
+        <p className="muted">Circuits start at a consumer unit or distribution board. Put one on the plan first — Electrics, then Consumer unit — and circuits can be added to it.</p>
       </Modal>
     )
   const create = (templateId: string) => {

@@ -1,18 +1,20 @@
-import { ArrowLeftRight, BrickWall, Cable as CableIcon, ClipboardList, FlipHorizontal2, Footprints, Link2, MapPin, Network, Plus, RotateCw, Tag, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, BrickWall, Cable as CableIcon, ClipboardList, FlipHorizontal2, Footprints, Link2, MapPin, Network, Plus, RotateCw, Tag, Trash2, X, Zap } from 'lucide-react'
 import { RoofControls } from './Roof'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
 import { cableLength, nodeName } from '../elec/routes'
 import { add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
-import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, pointKind } from '../model/catalog'
+import { addGrid, familyOf, wireAuto } from '../model/auto'
+import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
 import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, syncSpaces } from '../model/ops'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Board, Cable, ID, ObsCode, Observation, Opening, Point, Project, RoomType, RouteMode, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm } from '../ui/kit'
 import { roomNameOf } from './Diagram'
+import { pickKind } from './ItemTray'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
 
 const act = () => useStore.getState()
@@ -135,6 +137,7 @@ function RoomEditor({ id }: { id: ID }) {
           })}
         </div>
       )}
+      <RoomAdd id={id} />
       <Text label="Notes" value={r.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rnotes${id}`)} />
       <div className="tiny faint">
         {r.source === 'walls'
@@ -149,6 +152,64 @@ function RoomEditor({ id }: { id: ID }) {
         </button>
       </Actions>
     </>
+  )
+}
+
+const GRID_KINDS = ['downlight', 'light', 'batten', 'smoke']
+
+/** Quick ways to put electrics in a room: pick an item to tap in, or lay lights out in a grid. */
+function RoomAdd({ id }: { id: ID }) {
+  const [kind, setKind] = useState('downlight')
+  const [rows, setRows] = useState(2)
+  const [per, setPer] = useState(3)
+  const n = rows * per
+  const name = kindName(kind).toLowerCase()
+  return (
+    <div className="col gap4">
+      <div className="section-title">Add to this room</div>
+      <div className="label-picks">
+        {['socket2', 'light', 'switch1', 'smoke'].map((k) => (
+          <button key={k} className="label-pick" onClick={() => pickKind(k)} title={`Tap where each ${kindName(k).toLowerCase()} goes`}>
+            <KindIcon kind={k} color="var(--text)" size={20} /> {kindName(k)}
+          </button>
+        ))}
+      </div>
+      <div className="card tight col gap4">
+        <div className="row" style={{ gap: 8 }}>
+          <span className="small bold" style={{ flex: '0 0 auto' }}>
+            Lay out a grid of
+          </span>
+          <select className="input grow" style={{ height: 34, minWidth: 0 }} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Item to lay out">
+            {GRID_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {kindName(k)}s
+              </option>
+            ))}
+          </select>
+        </div>
+        <Stepper label="Rows" value={rows} min={1} max={8} onChange={setRows} />
+        <Stepper label="In each row" value={per} min={1} max={12} onChange={setPer} />
+        <button
+          className="btn primary"
+          onClick={() => {
+            const st = act()
+            let res: { placed: number; circuitName?: string } = { placed: 0 }
+            st.mutate((d) => {
+              const f = findRoom(d, id)
+              if (f) res = addGrid(d, f.b.id, f.l.id, f.r.poly.map((q) => ({ x: q.x, y: q.y })), kind, rows, per, st.ui.autoWire)
+            })
+            st.toast(
+              res.placed
+                ? `${res.placed} ${name}${res.placed === 1 ? '' : 's'} added${res.circuitName ? ` on ${res.circuitName}` : st.ui.autoWire && !st.project?.boards.length ? ' — wired when the consumer unit goes in' : ''}`
+                : 'Nothing fitted in this room',
+            )
+          }}
+        >
+          <Plus size={16} /> Add {n} {name}
+          {n === 1 ? '' : 's'}
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -516,6 +577,23 @@ function PointEditor({ id }: { id: ID }) {
         <Num label="Height" unit="m" value={pt.h} dp={2} min={0} required onChange={(v) => set((x) => void (x.h = v!), `ph${id}`)} />
       </div>
       <CircuitSelect p={p} value={pt.circuitId} onChange={(cid) => act().mutate((d) => assignCircuit(d, id, cid))} />
+      {!pt.circuitId && familyOf(pt.kind) && p.boards.length > 0 && (
+        <button
+          className="btn sm primary"
+          style={{ alignSelf: 'flex-start' }}
+          onClick={() => {
+            let name = ''
+            act().mutate((d) => {
+              const x = d.points.find((q) => q.id === id)
+              if (x) name = wireAuto(d, x).circuitName ?? ''
+            })
+            if (name) act().toast(`Wired onto ${name}`)
+          }}
+        >
+          <Zap size={15} /> Wire it automatically
+        </button>
+      )}
+      {!pt.circuitId && familyOf(pt.kind) && p.boards.length === 0 && <div className="tiny muted">Not wired yet — it connects itself as soon as there is a consumer unit.</div>}
       <div className="tiny muted">
         <MapPin size={11} style={{ verticalAlign: -1 }} /> {roomNameOf(p, pt)}
       </div>
@@ -601,12 +679,15 @@ function PointEditor({ id }: { id: ID }) {
       )}
       <Text label="Notes" value={pt.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `pn${id}`)} />
       <Actions target={{ t: 'point', id }}>
+        <button className="btn sm" title="Place more of the same" onClick={() => pickKind(pt.kind)}>
+          <Plus size={15} /> Another
+        </button>
         {c && (
           <>
             <button
               className="btn sm"
-              title="Carry on wiring this circuit from here"
-              onClick={() => act().setUi({ tool: 'point', activeCircuitId: c.id, chainFrom: me, mode: '2d', selection: null })}
+              title="Carry on wiring this circuit from here, by hand"
+              onClick={() => act().setUi({ tool: 'point', autoWire: false, activeCircuitId: c.id, chainFrom: me, mode: '2d', selection: null })}
             >
               <Link2 size={15} /> Wire on
             </button>

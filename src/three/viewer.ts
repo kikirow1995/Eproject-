@@ -34,6 +34,7 @@ import {
 import { cutOut, enclosedRooms, inRegions, levelFootprint, onFloor, stairWells, type Region } from '../geom/regions'
 import { FLAT_THICK, ROOF_THICK, roofForm } from '../geom/roof'
 import { ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/catalog'
+import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
 import type { Building, ID, Level, Placed, Project, Selection, Stair, Vec2, Vec3 } from '../model/types'
 import { OBS_COLOR } from '../plan/symbols'
@@ -50,6 +51,8 @@ export interface ViewOpts {
   levelId: ID
   ghost: boolean
   theme: 'dark' | 'light'
+  /** Taps put an item down on whatever surface they land on, rather than selecting. */
+  placing?: boolean
 }
 
 export interface Pose {
@@ -65,6 +68,8 @@ export interface ViewerEvents {
   onPick(sel: Selection): void
   onPose(p: Pose): void
   onLevel(buildingId: ID, levelId: ID): void
+  /** A tap while placing: where it landed, or null when it missed the building. */
+  onPlace?(hit: Hit3D | null): void
 }
 
 const EYE = 1.62
@@ -1442,6 +1447,26 @@ export class Viewer {
     const hitsO = rc.intersectObjects(occ, false).filter((h) => visible(h.object))
     const wallD = hitsO.find((h) => h.object.userData.t !== 'floor')?.distance ?? Infinity
     const firstP = hitsP[0]
+    if (o.placing) {
+      // an item already there is picked, so that it can be changed; anything else is somewhere to put the new one
+      if (firstP && firstP.object.userData.t !== 'stair' && firstP.distance < wallD + 0.3) {
+        this.ev.onPick(firstP.object.userData as Selection)
+        return
+      }
+      const h = hitsO[0]
+      let home: THREE.Object3D | null = h?.object ?? null
+      while (home && !home.userData.levelId) home = home.parent
+      const b = home ? this.p?.buildings.find((x) => x.id === home!.userData.buildingId) : undefined
+      const l = b?.levels.find((x) => x.id === home!.userData.levelId)
+      if (!h || !b || !l || h.object.userData.t === 'roof') {
+        this.ev.onPlace?.(null)
+        return
+      }
+      const local = fromSite(b, v(h.point.x, h.point.z))
+      const t = h.object.userData.t as string
+      this.ev.onPlace?.({ buildingId: b.id, levelId: l.id, x: local.x, y: local.y, up: h.point.y - l.elevation, surface: t === 'floor' ? 'floor' : t === 'ceiling' ? 'ceiling' : 'wall' })
+      return
+    }
     if (firstP && firstP.distance < wallD + 0.3) {
       const ud = firstP.object.userData as { t: string; id: ID; buildingId?: ID }
       if (ud.t === 'stair') {

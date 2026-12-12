@@ -131,7 +131,7 @@ export function CircuitsTab() {
 
           {p.boards.length === 0 && (
             <div className="card">
-              <Empty icon={<CircuitBoard size={26} />} title="No boards yet" text="Place a consumer unit or distribution board on the plan with the Board tool. Circuits are added to a board and wired point by point.">
+              <Empty icon={<CircuitBoard size={26} />} title="No boards yet" text="Place the consumer unit on the plan. Then tap sockets, lights and the rest into place with Electrics: each one goes onto the right circuit by itself, and the circuits appear here.">
                 <button className="btn primary" onClick={() => setUi({ tab: 'model', mode: '2d', tool: 'board' })}>
                   Place a board
                 </button>
