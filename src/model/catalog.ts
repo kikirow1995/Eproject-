@@ -1,4 +1,4 @@
-import type { AssetCategory, CableTypeId, CircuitKind, Ocpd, RefMethod, RoomType } from './types'
+import type { AssetCategory, CableTypeId, CircuitKind, Ocpd, RefMethod, RoomType, WallFinish } from './types'
 
 export type Mount = 'wall' | 'ceiling' | 'floor'
 export type PointGroup = 'Power' | 'Lighting' | 'Control' | 'Fire & safety' | 'Data & ELV' | 'Equipment'
@@ -108,6 +108,16 @@ export const ROOM_TYPES: { id: RoomType; label: string; color: string; open?: bo
   { id: 'outdoor', label: 'Outdoor area', color: '#8fb58a', open: true },
   { id: 'other', label: 'Other', color: '#bfbfbf' },
 ]
+/** What the outside walls of a building can be faced with. */
+export const WALL_FINISHES: { id: WallFinish; label: string; color: string }[] = [
+  { id: 'brick', label: 'Brick', color: '#b06a4f' },
+  { id: 'render', label: 'Render', color: '#e8e2d4' },
+  { id: 'stone', label: 'Stone', color: '#b3ab9b' },
+  { id: 'timber', label: 'Timber cladding', color: '#8c6b4a' },
+  { id: 'metal', label: 'Metal cladding', color: '#75818f' },
+]
+export const WALL_FINISH = Object.fromEntries(WALL_FINISHES.map((f) => [f.id, f])) as Record<WallFinish, (typeof WALL_FINISHES)[number]>
+
 export const ROOM_TYPE = Object.fromEntries(ROOM_TYPES.map((r) => [r.id, r])) as Record<RoomType, (typeof ROOM_TYPES)[number]>
 
 export const ASSET_CATEGORIES: { id: AssetCategory; label: string; color: string }[] = [

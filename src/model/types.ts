@@ -144,8 +144,24 @@ export interface Building {
   /** Rotation on the site, degrees clockwise. */
   rotation: number
   levels: Level[]
+  /** The roof over the top storey; none until one is chosen. */
+  roof?: Roof
+  /** What the outside walls are faced with. */
+  finish?: WallFinish
   notes?: string
 }
+
+export type RoofKind = 'flat' | 'gable' | 'hip' | 'mono'
+export interface Roof {
+  kind: RoofKind
+  /** Slope in degrees (not used by a flat roof). */
+  pitch: number
+  /** How far the roof carries past the walls, metres. */
+  overhang: number
+  /** Quarter turns: which way the ridge runs, or which side a lean-to falls to. */
+  turn?: number
+}
+export type WallFinish = 'brick' | 'render' | 'stone' | 'timber' | 'metal'
 
 /** Where something sits in the model. */
 export interface Placed {

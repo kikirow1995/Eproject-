@@ -20,6 +20,10 @@ export interface Layers {
   xray: boolean
   dims: boolean
   allLevels: boolean
+  /** Roofs, shown whenever the whole building is on show. */
+  roof: boolean
+  /** Sky and grass round the site in 3D, rather than a plain backdrop. */
+  outside: boolean
 }
 
 export interface Target {
@@ -44,7 +48,7 @@ export interface UI {
   solo?: ID
   layers: Layers
   explorer: boolean
-  panel: 'none' | 'circuits' | 'layers' | 'palette' | 'levels'
+  panel: 'none' | 'circuits' | 'layers' | 'palette' | 'levels' | 'roof'
   diagram: boolean
   target?: Target
   /** Bumped to ask the 3D view to move the camera to `target`. */
@@ -67,7 +71,7 @@ export interface UI {
   labelRoom?: ID
 }
 
-const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: false, xray: false, dims: true, allLevels: false }
+const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: false, xray: false, dims: true, allLevels: false, roof: true, outside: true }
 
 export const defaultSettings = (): Settings => ({
   company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },

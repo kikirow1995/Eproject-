@@ -1,0 +1,153 @@
+// Choosing a roof for a building: a shape, how steep, how far it overhangs —
+// and what the outside walls are faced with.
+
+import { Box, Minus, Plus, RotateCw } from 'lucide-react'
+import { ROOF_KINDS, defaultRoof, roofForm, roofLevel } from '../geom/roof'
+import { WALL_FINISHES } from '../model/catalog'
+import { useProject, useStore } from '../model/store'
+import type { Building, ID, RoofKind, WallFinish } from '../model/types'
+import { Modal } from '../ui/kit'
+
+export const RoofIcon = ({ size = 19 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2.5 11.5 12 4l9.5 7.5" />
+    <path d="M5.5 9.5V20h13V9.5" />
+  </svg>
+)
+
+/** A little end-on picture of each kind of roof. */
+export function RoofGlyph({ kind, size = 44 }: { kind: RoofKind | 'none'; size?: number }) {
+  const walls = <path d="M9 22v14h30V22" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" opacity={0.55} />
+  const fill = 'currentColor'
+  return (
+    <svg width={size} height={size * 0.82} viewBox="0 0 48 40" aria-hidden="true">
+      {walls}
+      {kind === 'none' && <path d="M6 22h36" stroke="currentColor" strokeWidth={2} strokeDasharray="3 3" fill="none" />}
+      {kind === 'gable' && <path d="M5 23 24 6l19 17z" fill={fill} />}
+      {kind === 'hip' && <path d="M5 23 15 8h18l10 15z" fill={fill} />}
+      {kind === 'mono' && <path d="M5 23 43 9v14z" fill={fill} />}
+      {kind === 'flat' && <path d="M5 18h38v5H5z" fill={fill} />}
+    </svg>
+  )
+}
+
+function StepBy({ label, text, less, more, onLess, onMore }: { label: string; text: string; less: boolean; more: boolean; onLess: () => void; onMore: () => void }) {
+  return (
+    <div className="stepper">
+      <span className="stepper-label">{label}</span>
+      <button className="icon-btn" disabled={!less} onClick={onLess} aria-label={`${label}: less`}>
+        <Minus size={18} />
+      </button>
+      <span className="stepper-value" style={{ minWidth: 64 }} aria-live="polite">
+        {text}
+      </span>
+      <button className="icon-btn" disabled={!more} onClick={onMore} aria-label={`${label}: more`}>
+        <Plus size={18} />
+      </button>
+    </div>
+  )
+}
+
+export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: () => void }) {
+  const p = useProject()
+  const b = p.buildings.find((x) => x.id === buildingId)
+  if (!b) return null
+  const { mutate, setUi, setLayers, toast } = useStore.getState()
+  const set = (fn: (x: Building) => void, key?: string) =>
+    mutate((d) => {
+      const x = d.buildings.find((q) => q.id === buildingId)
+      if (x) fn(x)
+    }, key)
+  const roof = b.roof
+  const kind: RoofKind | 'none' = roof?.kind ?? 'none'
+  const on = roofLevel(b)
+  const form = roofForm(b)
+  const pick = (k: RoofKind | 'none') => {
+    if (k === kind) return
+    set((x) => {
+      if (k === 'none') delete x.roof
+      else x.roof = { ...defaultRoof(k), turn: x.roof?.turn }
+    })
+    if (k !== 'none') {
+      setLayers({ roof: true })
+      if (!roof) toast(on ? `Roof added over ${on.name} — look at it in 3D or Walk` : 'Roof chosen — it will appear once walls are drawn')
+    }
+  }
+  const see = () => {
+    setLayers({ roof: true, allLevels: true })
+    setUi({ mode: '3d', tool: 'select', panel: 'none', selection: null, buildingId })
+    onSee?.()
+  }
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      <div className="stair-shapes" role="group" aria-label="Roof shape">
+        {(['none', ...ROOF_KINDS.map((k) => k.id)] as (RoofKind | 'none')[]).map((k) => (
+          <button key={k} className={`stair-shape ${kind === k ? 'on' : ''}`} aria-pressed={kind === k} onClick={() => pick(k)} title={k === 'none' ? 'No roof' : ROOF_KINDS.find((q) => q.id === k)?.sub}>
+            <RoofGlyph kind={k} />
+            {k === 'none' ? 'No roof' : ROOF_KINDS.find((q) => q.id === k)?.label}
+          </button>
+        ))}
+      </div>
+      {roof && roof.kind !== 'flat' && (
+        <StepBy
+          label="Pitch"
+          text={`${Math.round(roof.pitch)}°`}
+          less={roof.pitch > 5}
+          more={roof.pitch < 60}
+          onLess={() => set((x) => void (x.roof && (x.roof.pitch = Math.max(5, Math.round(x.roof.pitch / 5) * 5 - 5))), `rfp${buildingId}`)}
+          onMore={() => set((x) => void (x.roof && (x.roof.pitch = Math.min(60, Math.round(x.roof.pitch / 5) * 5 + 5))), `rfp${buildingId}`)}
+        />
+      )}
+      {roof && (
+        <StepBy
+          label="Overhang"
+          text={`${Math.round(roof.overhang * 1000)} mm`}
+          less={roof.overhang > 0.001}
+          more={roof.overhang < 1.5}
+          onLess={() => set((x) => void (x.roof && (x.roof.overhang = Math.max(0, Math.round((x.roof.overhang - 0.05) * 100) / 100))), `rfo${buildingId}`)}
+          onMore={() => set((x) => void (x.roof && (x.roof.overhang = Math.min(1.5, Math.round((x.roof.overhang + 0.05) * 100) / 100))), `rfo${buildingId}`)}
+        />
+      )}
+      {roof && (roof.kind === 'gable' || roof.kind === 'mono') && (
+        <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => set((x) => void (x.roof && (x.roof.turn = ((x.roof.turn ?? 0) + 1) % 4)))}>
+          <RotateCw size={16} /> {roof.kind === 'gable' ? 'Turn the ridge the other way' : 'Turn the slope to face another side'}
+        </button>
+      )}
+      <label className="field">
+        <span className="label">Outside walls</span>
+        <select className="input" value={b.finish ?? 'brick'} onChange={(e) => set((x) => void (x.finish = e.target.value as WallFinish))} aria-label="Outside walls">
+          {WALL_FINISHES.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {roof && (
+        <div className="tiny faint">
+          {form && on
+            ? `Sits on ${on.name}, ${form.top.toFixed(1)} m above the ground at its highest. ${
+                form.flats.some((f) => !f.main) ? 'Lower parts with nothing built over them get a flat roof of their own. ' : ''
+              }${roof.kind === 'flat' ? 'A flat roof follows the outline of the walls.' : 'A pitched roof spans the whole storey, corner to corner.'}`
+            : 'Draw the walls of the building and the roof goes on over the top storey.'}
+        </div>
+      )}
+      <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={see}>
+        <Box size={16} /> See the whole building in 3D
+      </button>
+    </div>
+  )
+}
+
+/** The roof of the building being worked on, as a sheet over the plan. */
+export function RoofSheet({ buildingId }: { buildingId: ID }) {
+  const p = useProject()
+  const b = p.buildings.find((x) => x.id === buildingId)
+  const close = () => useStore.getState().setUi({ panel: 'none' })
+  if (!b) return null
+  return (
+    <Modal title={p.buildings.length > 1 ? `Roof — ${b.name}` : 'Roof'} onClose={close}>
+      <RoofControls buildingId={buildingId} />
+    </Modal>
+  )
+}

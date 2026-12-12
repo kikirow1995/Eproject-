@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Ghost, Navigation, Network, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Ghost, Navigation, Network, Trees, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { worldPos } from '../elec/routes'
 import { bbox, levelPoints, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
@@ -6,6 +6,7 @@ import { ROOM_TYPE, pointKind } from '../model/catalog'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Project } from '../model/types'
 import { DiagramHud } from '../features/Diagram'
+import { RoofIcon } from '../features/Roof'
 import { Viewer, type Pose } from './viewer'
 
 export function targetName(p: Project, t: Target): string {
@@ -33,7 +34,7 @@ export function View3D() {
   const p = useProject()
   const ui = useUi()
   const theme = useStore((s) => s.settings.theme)
-  const { setUi, select } = useStore.getState()
+  const { setUi, select, setLayers } = useStore.getState()
   const host = useRef<HTMLDivElement>(null)
   const marker = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
@@ -252,6 +253,22 @@ export function View3D() {
           </>
         )}
         {walk && (
+          <button className="icon-btn" onClick={() => viewer.current?.goOutside()} title="Step outside and look back at the building" aria-label="Step outside">
+            <Trees size={18} />
+          </button>
+        )}
+        {!walk && (
+          <button
+            className={`icon-btn ${ui.layers.allLevels ? 'on' : ''}`}
+            onClick={() => setLayers({ allLevels: !ui.layers.allLevels })}
+            title={ui.layers.allLevels ? 'Cut away to the level being worked on' : 'Show the whole building, roof and all'}
+            aria-label="Whole building"
+            aria-pressed={ui.layers.allLevels}
+          >
+            <RoofIcon size={18} />
+          </button>
+        )}
+        {walk && (
           <button className={`icon-btn ${ui.ghost ? 'on' : ''}`} onClick={() => setUi({ ghost: !ui.ghost })} title="Walk through walls">
             <Ghost size={18} />
           </button>
@@ -265,7 +282,7 @@ export function View3D() {
 
       {walk && !ui.target && !ui.diagram && (
         <div className="float hint desk-only" style={{ top: 'auto', bottom: 14 }}>
-          W A S D to walk · drag to look · double-click the floor to move there · walk onto stairs to climb
+          W A S D to walk · drag to look · double-click the floor to move there · walk onto stairs to climb, or out of a door to go outside
         </div>
       )}
     </div>

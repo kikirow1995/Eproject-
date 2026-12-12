@@ -36,6 +36,7 @@ import {
   addOpening,
   addPoint,
   addRoom,
+  addLevelLike,
   addStair,
   addWall,
   chainTail,
@@ -277,6 +278,8 @@ export function PlanView() {
   const placeStair = (a: Vec2, b?: Vec2) => {
     const above = building.levels.some((l) => l.elevation > level.elevation + 0.01)
     mutate((d) => {
+      // stairs have to lead somewhere: with nothing above yet, the next storey goes on with them
+      const added = above ? undefined : addLevelLike(d, building.id, level.id)
       const st = addStair(d, building.id, level.id, stairAtDrag(a, b))
       const lv = lvOf(d)
       if (!st) return
@@ -286,7 +289,7 @@ export function PlanView() {
       setTimeout(() => {
         select({ t: 'stair', id })
         setUi({ tool: 'select' })
-        toast(above ? 'Stairs placed — set the steps and turns in the panel' : 'Stairs placed — add a level above for them to lead to')
+        toast(added ? `Stairs placed, and ${added.name} added above for them to lead to` : 'Stairs placed — set the steps and turns in the panel', added ? 5000 : undefined)
       })
     })
   }

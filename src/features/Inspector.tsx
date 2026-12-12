@@ -1,4 +1,5 @@
 import { ArrowLeftRight, BrickWall, Cable as CableIcon, ClipboardList, FlipHorizontal2, Footprints, Link2, MapPin, Network, Plus, RotateCw, Tag, Trash2, X } from 'lucide-react'
+import { RoofControls } from './Roof'
 import type { ReactNode } from 'react'
 import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
@@ -918,6 +919,8 @@ function BuildingEditor({ id }: { id: ID }) {
         <dt>Rooms</dt>
         <dd>{b.levels.reduce((a, l) => a + l.rooms.length, 0)}</dd>
       </dl>
+      <div className="section-title">Roof and outside walls</div>
+      <RoofControls buildingId={id} />
       <Text label="Notes" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
       <div className="tiny faint">In Site mode, drag a building to position it on the site.</div>
       <Actions target={{ t: 'building', id }} />

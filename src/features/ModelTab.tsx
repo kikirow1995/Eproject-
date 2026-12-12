@@ -31,6 +31,8 @@ import {
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
+import { RoofIcon, RoofSheet } from './Roof'
+import { roofSummary } from '../geom/roof'
 import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
 import { nodeName } from '../elec/routes'
@@ -230,6 +232,12 @@ export function ModelTab() {
                   {t.icon}
                   {t.label}
                 </button>
+                {t.id === 'stairs' && (
+                  <button className={`tool ${ui.panel === 'roof' ? 'on' : ''}`} onClick={() => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined })} title="Roof">
+                    <RoofIcon />
+                    Roof
+                  </button>
+                )}
               </span>
             ))}
           </div>
@@ -400,6 +408,7 @@ export function ModelTab() {
 
       {ui.panel === 'palette' && <PalettePanel />}
       {ui.panel === 'levels' && <LevelsPanel />}
+      {ui.panel === 'roof' && <RoofSheet buildingId={building.id} />}
       {ui.labelRoom && <LabelSheet key={ui.labelRoom} roomId={ui.labelRoom} />}
       {newCircuit && <NewCircuitModal onClose={() => setNewCircuit(false)} />}
     </>
@@ -499,7 +508,9 @@ const LAYERS: { id: keyof Layers; label: string; sub?: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'obs', label: 'Observations and notes' },
   { id: 'dims', label: 'Dimensions', sub: 'Plan view' },
-  { id: 'allLevels', label: 'All levels', sub: '3D view — otherwise the current level and those below' },
+  { id: 'allLevels', label: 'Whole building', sub: '3D view — every storey and the roof, rather than a cut-away of the current level' },
+  { id: 'roof', label: 'Roofs', sub: '3D — on when walking, and with Whole building' },
+  { id: 'outside', label: 'Sky and grass', sub: '3D — off for a plain backdrop and a metre grid' },
   { id: 'ceilings', label: 'Ceilings', sub: '3D walk-through' },
   { id: 'xray', label: 'See-through walls', sub: '3D — follow cables through the fabric' },
 ]
@@ -670,6 +681,9 @@ function LevelsPanel() {
                 }}
               >
                 <Plus size={15} /> Add level
+              </button>
+              <button className="btn sm ghost" style={{ marginTop: 6, marginLeft: 6 }} onClick={() => setUi({ buildingId: b.id, levelId: ui.buildingId === b.id ? ui.levelId : b.levels[0].id, panel: 'roof' })}>
+                <RoofIcon size={15} /> {b.roof ? roofSummary(b) : 'Add a roof'}
               </button>
             </div>
           )

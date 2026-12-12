@@ -1,5 +1,6 @@
 // A fully wired example project so every part of the app has something to show.
 
+import { defaultRoof } from '../geom/roof'
 import { calcCircuit, pointExpectations } from '../elec/calc'
 import { rectPoly, v } from '../geom/geom'
 import {
@@ -99,8 +100,11 @@ export function buildDemo(): Project {
   win(f.id, 5.4, 0, 0, 0.8)
 
   // ── Garage ──
+  house.roof = defaultRoof('gable')
   const garage = addBuilding(p, 'Garage')
   garage.origin = v(12.5, 0.5)
+  garage.roof = defaultRoof('mono')
+  garage.finish = 'render'
   const gg = garage.levels[0]
   addRoom(p, garage.id, gg.id, rectPoly(v(0, 0), v(3.6, 6)), 'garage', 'Garage')
   addRoom(p, garage.id, gg.id, rectPoly(v(0, 6), v(3.6, 10)), 'outdoor', 'Driveway')
