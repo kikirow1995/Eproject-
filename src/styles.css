@@ -90,6 +90,24 @@ body,
   height: 100%;
   margin: 0;
 }
+/* Nothing here scrolls as a whole — not the page, not the shell — so the menus cannot slide off the screen.
+   What scrolls is inside: a list, a panel, a page of a tab. */
+html,
+body {
+  overflow: hidden;
+  overflow: clip;
+}
+body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
+#root,
+.app,
+.main {
+  overflow: hidden;
+  overflow: clip;
+}
 body {
   background: var(--bg);
   color: var(--text);
@@ -98,6 +116,7 @@ body {
   overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
 }
 button,
 input,
@@ -944,6 +963,8 @@ input.cell.ok {
   min-height: 0;
   background: var(--plan-bg);
   overflow: hidden;
+  /* clipped, not scrollable: bringing a field of a panel into view must never slide the drawing and its tools away */
+  overflow: clip;
 }
 .canvas-fill {
   position: absolute;
@@ -970,18 +991,45 @@ input.cell.ok {
   -webkit-backdrop-filter: blur(10px);
 }
 .toolbar {
-  left: 10px;
+  left: calc(10px + var(--safe-l, 0px));
   top: 10px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: flex-start;
   padding: 5px;
-  gap: 2px;
+  gap: 4px;
   max-height: calc(100% - 20px);
-  overflow: auto;
-  scrollbar-width: none;
+  max-width: calc(100% - 20px);
 }
-.toolbar::-webkit-scrollbar {
-  display: none;
+/* down the side: one column, and a second when there is not the height for one */
+.dock-col {
+  display: grid;
+  grid-auto-flow: column;
+  gap: 2px;
+}
+.dock-col.one {
+  display: flex;
+  flex-direction: column;
+}
+.dock-div {
+  align-self: stretch;
+  width: 1px;
+  background: var(--line);
+  margin: 4px 1px;
+}
+.tool span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.toolbar.dk-shut {
+  flex-direction: column;
+  gap: 2px;
 }
 .tool {
   width: 50px;
@@ -1013,6 +1061,10 @@ input.cell.ok {
   background: var(--line);
   margin: 3px 6px;
   flex: 0 0 auto;
+}
+.tool.tab.on {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .inspector {
   right: 10px;
@@ -1058,12 +1110,12 @@ input.cell.ok {
 }
 /* The tray of electrical items, on the plan and in 3D */
 .tray {
-  left: 80px;
+  left: var(--dock-l, 80px);
   right: 76px;
   bottom: 12px;
   margin: 0 auto;
   width: fit-content;
-  max-width: calc(100% - 156px);
+  max-width: calc(100% - 76px - var(--dock-l, 80px));
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1177,7 +1229,7 @@ input.cell.ok {
   border-radius: 10px;
 }
 .levelpills {
-  left: 80px;
+  left: var(--dock-l, 80px);
   top: 10px;
   display: flex;
   flex-direction: column;
@@ -1226,19 +1278,46 @@ input.cell.ok {
   gap: 2px;
 }
 @media (max-width: 760px) {
+  /* along the bottom on a phone: a row of tabs, and over it the tools of the one that is open. Nothing runs off the edge */
   .toolbar {
     top: auto;
-    left: 8px;
-    right: 8px;
+    left: calc(6px + var(--safe-l, 0px));
+    right: calc(6px + var(--safe-r, 0px));
     bottom: calc(8px + var(--sheet, 0px));
-    flex-direction: row;
+    flex-direction: column;
+    align-items: stretch;
     max-height: none;
-    overflow-x: auto;
+    max-width: none;
+    padding: 4px;
+    gap: 3px;
   }
-  .tool-sep {
-    width: 1px;
-    height: auto;
-    margin: 6px 3px;
+  .dock-tabs,
+  .dock-row {
+    display: flex;
+    gap: 2px;
+    min-width: 0;
+  }
+  .dock-row {
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--line);
+  }
+  .toolbar.dk-bar .tool {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    height: 46px;
+  }
+  .toolbar.dk-bar .dock-row .tool {
+    max-width: 76px;
+  }
+  .toolbar.dk-bar.dk-shut {
+    flex-direction: row;
+    right: auto;
+    width: fit-content;
+  }
+  .toolbar.dk-bar.dk-shut .tool {
+    flex: 0 0 auto;
+    width: 54px;
   }
   .inspector {
     left: 0;
@@ -1254,13 +1333,13 @@ input.cell.ok {
     z-index: 30;
   }
   .wirebar {
-    bottom: calc(70px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
   }
   .zoombar {
-    bottom: calc(70px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
   }
   .has-wirebar .zoombar {
-    bottom: calc(128px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + 58px + var(--sheet, 0px));
   }
   .tray,
   .walking .tray {
@@ -1280,7 +1359,7 @@ input.cell.ok {
   }
   .plan2d .tray {
     right: 8px;
-    bottom: calc(70px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
   }
   /* pinch to zoom on a phone: the buttons would sit on top of the drawing */
   .plan2d.has-tray .zoombar,
@@ -1447,12 +1526,12 @@ input.cell.ok {
     left: 8px;
     right: 8px;
     width: auto;
-    bottom: calc(150px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + 80px + var(--sheet, 0px));
     max-height: 42%;
   }
   .info-card {
     top: auto;
-    bottom: calc(150px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + 80px + var(--sheet, 0px));
     left: 8px;
     right: 8px;
     width: auto;
@@ -2058,6 +2137,18 @@ button.card {
     justify-content: flex-start;
     padding: 0 4px;
   }
+  /* the level button does the stretching here */
+  .topbar > .tb-gap {
+    display: none;
+  }
+}
+@media (max-width: 350px) {
+  .level-btn {
+    min-width: 44px;
+  }
+  .topbar .seg button {
+    padding: 0 6px;
+  }
 }
 
 /* Share control drawn by a hosting viewer; it shows and hides itself, and is
@@ -2338,7 +2429,7 @@ button.chip.on {
 }
 @media (max-width: 760px) {
   .joist-bar {
-    bottom: calc(70px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
     right: 62px;
   }
   .pick-bar {
@@ -2347,10 +2438,10 @@ button.chip.on {
   }
   /* clear of the zoom buttons, which sit above the tool strip on a phone */
   .diagram-fab {
-    bottom: calc(70px + var(--zoombar-h, 126px) + 10px + var(--sheet, 0px)) !important;
+    bottom: calc(var(--dock-b, 70px) + var(--zoombar-h, 126px) + 10px + var(--sheet, 0px)) !important;
   }
   .has-wirebar .diagram-fab {
-    bottom: calc(128px + var(--zoombar-h, 126px) + 10px + var(--sheet, 0px)) !important;
+    bottom: calc(var(--dock-b, 70px) + 58px + var(--zoombar-h, 126px) + 10px + var(--sheet, 0px)) !important;
   }
   .out-choices {
     grid-template-columns: 1fr;
@@ -2950,7 +3041,7 @@ button.chip.on {
 /* a tablet with the details panel open: the switch makes room for it */
 @media (min-width: 761px) and (max-width: 1180px) {
   .workspace:has(> .inspector) .facebar {
-    left: 130px;
+    left: calc(var(--dock-l, 80px) + 50px);
     right: 320px;
   }
 }
@@ -3162,7 +3253,7 @@ button.chip.on {
 }
 /* the cable being drawn on a wall: its bar sits at the foot of the screen, clear of the ceiling strip */
 .elev-bar {
-  left: 80px;
+  left: var(--dock-l, 80px);
   right: 70px;
   bottom: 12px;
   width: fit-content;
@@ -3186,7 +3277,7 @@ button.chip.on {
   .elev-bar {
     left: 8px;
     right: 62px;
-    bottom: calc(70px + var(--sheet, 0px));
+    bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
     max-width: none;
     font-size: 12.5px;
     gap: 6px;
@@ -3224,5 +3315,335 @@ button.chip.on {
 @media (max-width: 760px) {
   .has-faces .under-hint {
     top: calc(var(--under-faces) + 80px);
+  }
+}
+
+
+/* ───────── A phone on its side: little height, so everything that stacks is made shorter ───────── */
+@media (max-height: 520px) and (min-width: 761px) {
+  .nav {
+    padding-top: calc(4px + var(--safe-t));
+    padding-bottom: 4px;
+    gap: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+    min-height: 0;
+  }
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+  .nav .brand {
+    width: 30px;
+    height: 30px;
+    margin-bottom: 2px;
+    flex: 0 0 auto;
+  }
+  .nav .brand svg {
+    width: 17px;
+    height: 17px;
+  }
+  .nav-item {
+    padding: 4px 0 3px;
+    gap: 1px;
+    font-size: 9.5px;
+    flex: 0 0 auto;
+  }
+  .nav-item svg {
+    width: 17px;
+    height: 17px;
+  }
+  .nav .spacer {
+    display: none;
+  }
+  .topbar {
+    height: calc(42px + var(--safe-t));
+  }
+  .tool {
+    height: 42px;
+  }
+  .inspector {
+    width: 280px;
+  }
+  .workspace.has-faces {
+    --under-faces: 52px;
+  }
+  /* the line of help sits between the storey buttons and the zoom buttons, not over them */
+  .plan2d .hint {
+    left: calc(var(--dock-l, 80px) + 52px);
+    right: 66px;
+    transform: none;
+    width: fit-content;
+    max-width: none;
+    margin-inline: auto;
+  }
+}
+
+/* ───────── The garden on plan ───────── */
+.plan-ground {
+  stroke: rgba(40, 50, 40, 0.55);
+  stroke-linejoin: round;
+}
+.plan-ground.sel {
+  stroke: var(--accent);
+}
+.plan-ground.pond {
+  stroke: #3f7fa6;
+}
+.plan-garden.dim {
+  opacity: 0.55;
+}
+.plan-ground-label {
+  fill: #10160f;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.75);
+  stroke-width: calc(2.5px * var(--px, 1));
+  stroke-linejoin: round;
+}
+.plan-ground-label .lvl {
+  font-weight: 800;
+  fill: #7a2e00;
+}
+.garden-climb path {
+  stroke: #10160f;
+  opacity: 0.75;
+}
+
+/* while something is being drawn corner by corner, its own bar says what to do next: the tool's hint steps aside */
+.workspace:has(.draw-bar) > .hint {
+  display: none;
+}
+
+/* ───────── Guided demo ─────────
+   The bar takes a strip of its own along the top; the app is moved down to make room, so nothing is ever under it. */
+html.touring #root {
+  padding-top: var(--tour-h, 0px);
+}
+html.touring .scrim {
+  padding-top: calc(var(--tour-h, 0px) + 12px);
+}
+.tourbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: calc(8px + var(--safe-t)) calc(12px + var(--safe-r)) 12px calc(14px + var(--safe-l));
+  background: var(--panel);
+  border-bottom: 1px solid var(--line-2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+.tour-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tour-where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.tour-count {
+  color: var(--faint);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.tour-say {
+  font-size: 14px;
+  line-height: 1.4;
+  margin-top: 2px;
+  min-height: 2.8em;
+  color: var(--text);
+}
+.tour-ctl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.tour-play {
+  min-width: 92px;
+  justify-content: center;
+}
+.tour-speed {
+  font-size: 12px;
+  font-weight: 700;
+}
+.tour-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--line);
+}
+.tour-progress > i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+  opacity: 0.4;
+  transition: width 0.3s;
+}
+/* how long is left to read this step */
+.tour-progress > b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: tour-count linear forwards;
+}
+@keyframes tour-count {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.tour-shield {
+  position: fixed;
+  inset: var(--tour-h, 0px) 0 0 0;
+  z-index: 250;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+.tour-ring {
+  position: fixed;
+  z-index: 260;
+  pointer-events: none;
+  border: 2.5px solid var(--accent);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 4px var(--accent-soft),
+    0 0 22px rgba(255, 178, 36, 0.5);
+  animation: tour-pulse 1.3s ease-in-out infinite;
+  transition:
+    left 0.22s,
+    top 0.22s,
+    width 0.22s,
+    height 0.22s;
+}
+@keyframes tour-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+.tour-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+}
+.tour-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  min-width: 0;
+}
+.tour-item:hover {
+  border-color: var(--line-2);
+}
+.tour-item.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.tour-item > .col {
+  flex: 1 1 auto;
+}
+.tour-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+@media (max-width: 760px) {
+  /* on a phone every line of height is the drawing's: the bar is kept as short as four lines of words allow */
+  .tourbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding-top: calc(6px + var(--safe-t));
+    padding-bottom: 9px;
+  }
+  .tour-say {
+    font-size: 12.5px;
+    line-height: 1.34;
+    min-height: calc(4 * 1.34em);
+    margin-top: 1px;
+  }
+  .tour-ctl {
+    justify-content: space-between;
+  }
+  .tour-ctl .icon-btn,
+  .tour-ctl .btn {
+    height: 36px;
+  }
+  .tour-ctl .icon-btn {
+    width: 40px;
+  }
+  .tour-sections span {
+    display: none;
+  }
+  /* the bar says what is being done: the plan's own line of help would only lie over the drawing */
+  html.touring .workspace > .float.hint {
+    display: none;
+  }
+  /* while it plays the tabs are put away: the drawing has their room */
+  html.tour-nonav .app {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  html.tour-nonav .nav {
+    display: none;
+  }
+  html.tour-nonav .main {
+    padding-bottom: var(--safe-b);
+  }
+}
+/* a phone on its side: every line of height counts */
+@media (max-height: 520px) {
+  .tourbar {
+    padding-top: calc(5px + var(--safe-t));
+    padding-bottom: 8px;
+  }
+  .tour-say {
+    font-size: 12.5px;
+    line-height: 1.32;
+    min-height: 2.6em;
+  }
+  .tour-sections span {
+    display: none;
+  }
+  .tour-play {
+    min-width: 0;
   }
 }

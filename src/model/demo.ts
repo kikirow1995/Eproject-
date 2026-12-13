@@ -47,6 +47,52 @@ function workdaysAgo(n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+/**
+ * Fill in a set of test results as if the job had been tested: every reading
+ * close to what the model expects, and — to have something to find — one item
+ * reading high, as a loose termination would.
+ */
+export function fillReadings(p: Project, faultId?: ID) {
+  const wobble = [0.0, 0.01, -0.01, 0.02, 0.0, -0.02, 0.01]
+  let wi = 0
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  for (const c of p.circuits) {
+    const res = calcCircuit(p, c)
+    const exp = pointExpectations(p, res)
+    let maxR = 0
+    for (const pt of p.points) {
+      if (pt.circuitId !== c.id) continue
+      const e = exp.get(`p:${pt.id}`)
+      if (!e || !e.connected) continue
+      let m = e.r1r2 + wobble[wi++ % wobble.length]
+      if (pt.id === faultId) m += 0.62
+      m = Math.max(0.01, r2(m))
+      pt.test = { r1r2: m, zs: r2(res.zdb + m + 0.02), polarity: true }
+      if (res.ring && e.ringLN !== undefined) {
+        pt.test.ringLN = r2(e.ringLN + 0.01)
+        pt.test.ringLE = r2((e.ringLE ?? 0) + 0.01)
+      }
+      maxR = Math.max(maxR, m)
+    }
+    c.test = {
+      r1r2: maxR || undefined,
+      irLL: 199,
+      irLE: 199,
+      irVolts: 500,
+      polarity: true,
+      zs: maxR ? r2(res.zdb + maxR + 0.02) : undefined,
+      rcdMs: c.rcd ? 24 + (wi % 9) : undefined,
+      rcdButton: c.rcd ? true : undefined,
+      date: today(),
+    }
+    if (res.ring) {
+      c.test.r1 = r2(res.ring.r1 + 0.01)
+      c.test.rn = r2(res.ring.rn + 0.02)
+      c.test.r2 = r2(res.ring.r2 + 0.02)
+    }
+  }
+}
+
 export function buildDemo(): Project {
   const p = newProject('Example — 14 Orchard Close')
   p.ref = 'J-1042'
@@ -265,44 +311,8 @@ export function buildDemo(): Project {
   addObservation(p, { code: 'FI', text: 'Readings at workbench socket higher than expected — further investigation of terminations advised.', where: 'Garage, workbench socket', buildingId: garage.id, levelId: gg.id, x: 2.6, y: 0.1, h: 1.1, circuitId: gs.id })
 
   // ── Test results: values close to the model, with one deliberate fault ──
-  const wobble = [0.0, 0.01, -0.01, 0.02, 0.0, -0.02, 0.01]
-  let wi = 0
-  const r2 = (n: number) => Math.round(n * 100) / 100
-  for (const c of p.circuits) {
-    const res = calcCircuit(p, c)
-    const exp = pointExpectations(p, res)
-    let maxR = 0
-    for (const pt of p.points) {
-      if (pt.circuitId !== c.id) continue
-      const e = exp.get(`p:${pt.id}`)
-      if (!e || !e.connected) continue
-      let m = e.r1r2 + wobble[wi++ % wobble.length]
-      if (pt.id === gs3.id) m += 0.62 // loose termination between socket 2 and the workbench socket
-      m = Math.max(0.01, r2(m))
-      pt.test = { r1r2: m, zs: r2(res.zdb + m + 0.02), polarity: true }
-      if (res.ring && e.ringLN !== undefined) {
-        pt.test.ringLN = r2(e.ringLN + 0.01)
-        pt.test.ringLE = r2((e.ringLE ?? 0) + 0.01)
-      }
-      maxR = Math.max(maxR, m)
-    }
-    c.test = {
-      r1r2: maxR || undefined,
-      irLL: 199,
-      irLE: 199,
-      irVolts: 500,
-      polarity: true,
-      zs: maxR ? r2(res.zdb + maxR + 0.02) : undefined,
-      rcdMs: c.rcd ? 24 + (wi % 9) : undefined,
-      rcdButton: c.rcd ? true : undefined,
-      date: today(),
-    }
-    if (res.ring) {
-      c.test.r1 = r2(res.ring.r1 + 0.01)
-      c.test.rn = r2(res.ring.rn + 0.02)
-      c.test.r2 = r2(res.ring.r2 + 0.02)
-    }
-  }
+  // a loose termination between socket 2 and the workbench socket
+  fillReadings(p, gs3.id)
   void gs1
   void gs2
   return p

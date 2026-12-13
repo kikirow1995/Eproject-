@@ -1,5 +1,5 @@
-import { Building2, Copy, Download, FileText, FolderOpen, Home as HouseIcon, Plus, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Building2, CirclePlay, Copy, Download, FileText, FolderOpen, Home as HouseIcon, Plus, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { STANDARD } from '../elec/bs7671'
 import { downloadText, safeName } from '../model/actions'
 import { migrate, useStore } from '../model/store'
@@ -7,6 +7,7 @@ import type { Project } from '../model/types'
 import { storage } from '../platform/storage'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 import { ProgressBar } from './ProgressTab'
+import { openTourMenu } from '../tour/tour'
 
 export async function exportProject(id: string) {
   const kv = await storage()
@@ -51,6 +52,11 @@ export function Home() {
   const [kind, setKind] = useState<'house' | 'site'>('house')
   const file = useRef<HTMLInputElement>(null)
 
+  // the first time the app is opened, offer the demo: watch it, pick a part, or skip it
+  useEffect(() => {
+    if (!useStore.getState().settings.welcomed) openTourMenu()
+  }, [])
+
   return (
     <div className="page">
       <div className="page-inner col gap16">
@@ -67,6 +73,9 @@ export function Home() {
               <div className="row wrap" style={{ marginTop: 16, gap: 8 }}>
                 <button className="btn primary lg" onClick={() => setCreating(true)}>
                   <Plus size={18} /> New project
+                </button>
+                <button className="btn lg" onClick={openTourMenu} data-tour="demo">
+                  <CirclePlay size={18} /> Guided demo
                 </button>
                 <button className="btn lg" onClick={() => run(createProject('', true))}>
                   <Sparkles size={18} /> Example house

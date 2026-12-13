@@ -14,7 +14,8 @@ export const groundsOf = (p: Project): Building | undefined => p.buildings.find(
 export function ensureGrounds(p: Project): Building {
   const have = groundsOf(p)
   if (have) return have
-  const b = newBuilding('Site grounds')
+  // a house has a garden; a site has grounds
+  const b = newBuilding(p.kind === 'site' ? 'Site grounds' : 'Garden')
   b.grounds = true
   b.code = uniqueCode(p, 'EXT')
   b.levels[0].name = 'Ground'

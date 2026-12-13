@@ -1,11 +1,8 @@
 import {
-  Box,
   BrickWall,
   Building2,
   ChevronDown,
-  CircuitBoard,
   Copy,
-  DoorOpen,
   Eye,
   EyeOff,
   Grid2x2,
@@ -15,38 +12,35 @@ import {
   Layers as LayersIcon,
   ListFilter,
   Menu,
-  MousePointer2,
   Network,
-  Pentagon,
   Plug,
   Plus,
-  RectangleHorizontal,
   Redo2,
   Route,
-  Ruler,
-  Spline,
   Square,
-  Tag,
   Trash2,
-  TriangleAlert,
+  Trees,
   Undo2,
 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
 import { RoofIcon, RoofSheet } from './Roof'
+import { TourButton } from '../tour/Tour'
+import { Dock, OUTDOORS, STRUCTURE, TOOLS, WALL_TOOLS } from './Dock'
+import { GROUND_KIND, GROUND_KINDS } from '../model/ground'
 import { roofSummary } from '../geom/roof'
 import { calcAll } from '../elec/calc'
 import { levelTags } from '../geom/geom'
 import { ceilingJoists, floorJoists, floorType } from '../geom/voids'
 import { deleteSelection } from '../model/actions'
 import { ROOM_TYPES, pointKind } from '../model/catalog'
-import { faceFor, faceOf, roomSides, type Face } from '../model/faces'
+import { faceAt, faceFor, faceOf, type Face } from '../model/faces'
 import { ASSET_TYPES, ROAD_KINDS, buildingCode, setBuildingCode } from '../model/site'
 import { addBuilding, addLevel, addLevelLike, circuitRef, removeLevel } from '../model/ops'
 import { placeHint } from '../model/place'
 import { useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
-import type { ID, JoistDir, RouteMode } from '../model/types'
+import type { GroundKind, ID, JoistDir, RouteMode } from '../model/types'
 import { ElevationView, WallHead } from '../plan/ElevationView'
 import { PlanView } from '../plan/PlanView'
 import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
@@ -59,34 +53,6 @@ import { ItemTray, PalettePanel } from './ItemTray'
 import { NewCircuitModal } from './NewCircuit'
 
 const View3D = lazy(() => twice(() => import('../three/View3D')).then((m) => ({ default: m.View3D })))
-
-const StairsIcon = ({ size = 19 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 20h5v-5h5v-5h5V5h3" />
-  </svg>
-)
-
-const TOOLS: { id: Tool; label: string; icon: ReactNode; hint: string; sep?: boolean }[] = [
-  { id: 'select', label: 'Select', icon: <MousePointer2 size={19} />, hint: '' },
-  { id: 'road', label: 'Road', icon: <Route size={19} />, hint: 'Tap along the line of the road, then Finish. Choose below between a road, a footpath and a car park or yard', sep: true },
-  { id: 'wall', label: 'Wall', icon: <BrickWall size={19} />, hint: 'Tap corner to corner to draw walls — closed areas become spaces', sep: true },
-  { id: 'room', label: 'Room', icon: <Square size={19} />, hint: 'Drag out a room — rooms snap to each other and share walls' },
-  { id: 'poly', label: 'Shape', icon: <Pentagon size={19} />, hint: 'Tap each corner of the room, then Finish' },
-  { id: 'door', label: 'Door', icon: <DoorOpen size={19} />, hint: 'Tap a wall to fit a door' },
-  { id: 'window', label: 'Window', icon: <RectangleHorizontal size={19} />, hint: 'Tap a wall to fit a window' },
-  { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb' },
-  { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area' },
-  { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', sep: true },
-  { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: '' },
-  { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap the item the cable starts at, then where it ends. For your own route, tap each corner on the way or drag to draw it — and choose below where each stretch runs' },
-  { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', sep: true },
-  { id: 'obs', label: 'Note', icon: <TriangleAlert size={19} />, hint: 'Tap where the defect or note applies' },
-  { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure' },
-  { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Drag a building to position it on the site · tap one to rename or rotate it' },
-]
-
-/** Tools that work on a wall looked at square-on. */
-const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset']
 
 /** What a storey can be looked at as: its plan, its ceiling, what is under its floor, or any one wall. */
 const FACES: { id: Face; label: string; short: string; icon: ReactNode; title: string }[] = [
@@ -103,9 +69,6 @@ const WALL_HINT: Partial<Record<Tool, string>> = {
   connect: 'Tap the item the cable starts at — or a loose end to carry it on',
   asset: 'Tap the wall where the asset is: its middle goes at the height you tap',
 }
-
-/** Tools for the fabric of a building: no use out on the grounds. */
-const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'stairs', 'label']
 
 const LEG_CHIPS: { value: RouteMode; label: string; title: string }[] = [
   { value: 'auto', label: 'Usual place', title: 'Wherever a cable to these would normally go — worked out for you' },
@@ -179,7 +142,7 @@ export function ModelTab() {
 
   // out on the grounds there are no walls to draw; indoors there are no roads
   useEffect(() => {
-    if (onGrounds ? STRUCTURE.includes(ui.tool) : ui.tool === 'road') setUi({ tool: 'select' })
+    if (onGrounds ? STRUCTURE.includes(ui.tool) : OUTDOORS.includes(ui.tool)) setUi({ tool: 'select' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onGrounds, ui.tool])
   // Choosing lights is done on the plan with the Select tool: any other tool, or leaving the plan, ends it.
@@ -235,30 +198,46 @@ export function ModelTab() {
     )
   const is2d = ui.mode === '2d'
   const tool = TOOLS.find((t) => t.id === ui.tool)!
-  const tools = TOOLS.filter((t) => (onWall ? WALL_TOOLS.includes(t.id) : onGrounds ? !STRUCTURE.includes(t.id) : t.id !== 'road'))
   const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
   const hasBar =
-    is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || (ui.tool === 'site' && isSite))
+    is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
   /** The storey has walls to look at, and a ceiling and a floor. */
   const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
 
-  /** Look at the storey another way. A wall is the one whatever is selected is on, or the one last looked at — or it is asked for. */
+  /**
+   * Look at the storey another way. A wall is asked for each time — tap the one wanted — unless what is
+   * selected is itself on a wall (an item fixed to one, a door or window in one, or the wall itself).
+   */
   const lookAt = (next: Face) => {
     if (next !== 'wall') {
       setUi({ face: next, pickWall: false, ...(next !== 'plan' && ui.tool === 'connect' ? { cableRoute: next, cableH: undefined } : {}) })
       return
     }
-    // already at a wall, or already choosing: choose another
-    if (onWall || ui.pickWall) return setUi({ face: 'plan', pickWall: !ui.pickWall || onWall, selection: null })
+    // already choosing: give it up. Already at a wall: choose another
+    if (ui.pickWall) return setUi({ pickWall: false })
+    if (onWall) return setUi({ face: 'plan', pickWall: true, selection: null })
     const sel = ui.selection
     const it = sel?.t === 'point' ? p.points.find((x) => x.id === sel.id) : sel?.t === 'board' ? p.boards.find((x) => x.id === sel.id) : undefined
-    let w = it && it.levelId === level.id ? faceFor(level, it) : undefined
-    if (!w && sel?.t === 'room') {
-      const r = level.rooms.find((x) => x.id === sel.id)
-      const sides = r ? roomSides(r) : []
-      if (r && sides.length) w = { ...sides[0], roomId: r.id, side: 0 }
+    let w = it && it.levelId === level.id && (sel?.t === 'board' || pointKind((it as { kind: string }).kind).mount === 'wall') ? faceFor(level, it) : undefined
+    if (!w && sel?.t === 'wall') {
+      const wl = (level.walls ?? []).find((x) => x.id === sel.id)
+      // from the side a room is on, if there is one
+      if (wl) {
+        const mid = { x: (wl.a.x + wl.b.x) / 2, y: (wl.a.y + wl.b.y) / 2 }
+        const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) || 1
+        const n = { x: (-(wl.b.y - wl.a.y) / L) * 0.2, y: ((wl.b.x - wl.a.x) / L) * 0.2 }
+        const sides = [faceAt(level, { x: mid.x + n.x, y: mid.y + n.y }, 0.3), faceAt(level, { x: mid.x - n.x, y: mid.y - n.y }, 0.3)]
+        w = sides.find((f) => f && !f.out) ?? sides.find((f) => !!f)
+      }
     }
-    w ??= faceOf(level, ui.elev)
+    if (!w && sel?.t === 'opening') {
+      const o = level.openings.find((x) => x.id === sel.id)
+      if (o) {
+        const n = { x: -Math.sin(o.angle) * 0.2, y: Math.cos(o.angle) * 0.2 }
+        const sides = [faceAt(level, { x: o.x + n.x, y: o.y + n.y }, 0.3), faceAt(level, { x: o.x - n.x, y: o.y - n.y }, 0.3)]
+        w = sides.find((f) => f && !f.out) ?? sides.find((f) => !!f)
+      }
+    }
     if (!w) return setUi({ face: 'plan', pickWall: true, selection: null })
     setUi({
       face: 'wall',
@@ -281,7 +260,7 @@ export function ModelTab() {
   else if (voidFace && ui.tool === 'connect')
     hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
   const empty = is2d && !onGrounds && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
-  const bareGrounds = is2d && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
+  const bareGrounds = is2d && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !(p.ground ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
 
   return (
     <>
@@ -316,13 +295,14 @@ export function ModelTab() {
             { value: 'walk', label: 'Walk' },
           ]}
         />
-        <span className="grow" />
+        <span className="grow tb-gap" />
         <button className="icon-btn desk-only" onClick={undo} disabled={!past} aria-label="Undo" title="Undo (Ctrl+Z)">
           <Undo2 size={18} />
         </button>
         <button className="icon-btn desk-only" onClick={redo} disabled={!future} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
           <Redo2 size={18} />
         </button>
+        <TourButton />
         <button className={`icon-btn ${hiddenCount ? 'on' : ''}`} onClick={() => setUi({ panel: 'circuits' })} aria-label="Filter circuits" title="Show or hide circuits">
           <ListFilter size={18} />
         </button>
@@ -344,29 +324,7 @@ export function ModelTab() {
           </Suspense>
         )}
 
-        {is2d && (
-          <div className="float toolbar">
-            <button className="tool phone-only" onClick={undo} disabled={!past} style={{ opacity: past ? 1 : 0.35 }} aria-label="Undo">
-              <Undo2 size={19} />
-              Undo
-            </button>
-            {tools.map((t) => (
-              <span key={t.id} style={{ display: 'contents' }}>
-                {t.sep && <div className="tool-sep" />}
-                <button className={`tool ${ui.tool === t.id ? 'on' : ''}`} onClick={() => setUi({ tool: t.id, chainFrom: undefined })} title={onGrounds && t.id === 'board' ? 'Feeder pillar' : t.label}>
-                  {t.icon}
-                  {onGrounds && t.id === 'board' ? 'Pillar' : t.label}
-                </button>
-                {t.id === 'stairs' && (
-                  <button className={`tool ${ui.panel === 'roof' ? 'on' : ''}`} onClick={() => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined })} title="Roof">
-                    <RoofIcon />
-                    Roof
-                  </button>
-                )}
-              </span>
-            ))}
-          </div>
-        )}
+        {is2d && <Dock onWall={onWall} onGrounds={onGrounds} />}
 
         {showFaces && (
           <div className="float facebar" role="group" aria-label="What to look at">
@@ -403,18 +361,33 @@ export function ModelTab() {
         {bareGrounds && (
           <div className="float" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', padding: 18, maxWidth: 340, textAlign: 'center' }}>
             <div className="bold" style={{ fontSize: 15, marginBottom: 6 }}>
-              The grounds of the site
+              {isSite ? 'The grounds of the site' : 'The garden'}
             </div>
             <div className="muted small" style={{ marginBottom: 12 }}>
-              Everything out of doors goes here: roads, paths and car parks, lighting columns and bollards, feeder pillars, charge posts and gates — and the cables in the ground between them and the buildings.
+              {isSite
+                ? 'Everything out of doors goes here: roads, paths and car parks, lighting columns and bollards, feeder pillars, charge posts and gates — and the cables in the ground between them and the buildings.'
+                : 'Everything out of doors goes here: the lawn, a patio, decking, beds, a pond, steps and banks at different heights, fences and hedges — and the garden lights, outdoor sockets and the cables buried between them and the house.'}
             </div>
             <div className="row center" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn primary" onClick={() => setUi({ tool: 'road' })}>
-                <Route size={16} /> Draw a road
-              </button>
-              <button className="btn" onClick={() => setUi({ tool: 'point', placeKind: 'lamp-post' })}>
-                <Plug size={16} /> Stand a lighting column
-              </button>
+              {isSite ? (
+                <>
+                  <button className="btn primary" onClick={() => setUi({ tool: 'road' })}>
+                    <Route size={16} /> Draw a road
+                  </button>
+                  <button className="btn" onClick={() => setUi({ tool: 'point', placeKind: 'lamp-post' })}>
+                    <Plug size={16} /> Stand a lighting column
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="btn primary" onClick={() => setUi({ tool: 'ground', groundKind: 'lawn', groundLevel: undefined })}>
+                    <Trees size={16} /> Lay the lawn
+                  </button>
+                  <button className="btn" onClick={() => setUi({ tool: 'point', placeKind: 'spike-light' })}>
+                    <Plug size={16} /> Garden lights
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -536,6 +509,30 @@ export function ModelTab() {
                 </select>
               </>
             )}
+            {ui.tool === 'ground' && (() => {
+              const gk = GROUND_KIND[ui.groundKind ?? 'lawn']
+              return (
+                <>
+                  <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
+                    Lay
+                  </span>
+                  <select className="input" style={{ height: 36, width: 150 }} value={gk.id} onChange={(e) => setUi({ groundKind: e.target.value as GroundKind, groundLevel: undefined })} aria-label="What to lay" data-tour="garden-kind">
+                    {GROUND_KINDS.map((k) => (
+                      <option key={k.id} value={k.id}>
+                        {k.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="small muted" style={{ flex: '0 0 auto' }}>
+                    {gk.line ? 'Tall' : 'Height'}
+                  </span>
+                  <span className="with-unit" style={{ width: 96, flex: '0 0 auto' }} data-tour="garden-height">
+                    <NumInput value={Math.round((ui.groundLevel ?? gk.level) * 1000)} dp={0} allowEmpty={false} onChange={(v) => v !== undefined && setUi({ groundLevel: v / 1000 })} title={gk.line ? 'How tall it stands' : 'How far above the ground it is — a minus for below'} />
+                    <span className="unit">mm</span>
+                  </span>
+                </>
+              )
+            })()}
             {ui.tool === 'road' && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
@@ -846,7 +843,7 @@ function LevelsPanel() {
                     </label>
                     <label className="tiny muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Ceiling height" onClick={(e) => e.stopPropagation()}>
                       H
-                      <NumInput className="input mini" value={l.height} dp={2} min={1.5} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.height = v), `lh${l.id}`)} />
+                      <NumInput className="input mini" value={l.height} dp={2} min={0.5} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.height = v), `lh${l.id}`)} />
                     </label>
                     <div className="level-fabric" onClick={(e) => e.stopPropagation()}>
                       <label className="tiny muted">

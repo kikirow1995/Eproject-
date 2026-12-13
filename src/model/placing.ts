@@ -73,6 +73,19 @@ export function settleOutside(cableId: ID): boolean {
     st.toast(`Run outside the same way as the rest of this circuit: ${OUTSIDE_RUN[like.outside!].short.toLowerCase()}. Select the cable to change it.`, 4200)
     return false
   }
+  const circuit = p.circuits.find((c) => c.id === cb.circuitId)
+  if (circuit?.cable.startsWith('swa')) {
+    // armoured cable out of doors goes in the ground unless something else is said: no need to stop and ask
+    const run = OUTSIDE_RUN.buried
+    st.mutate((d) => {
+      const x = d.cables.find((q) => q.id === cableId)
+      if (!x) return
+      x.outside = 'buried'
+      x.outsideAt = run.at
+    })
+    st.toast(`Armoured cable out of doors: taken as buried, ${Math.round(run.at * 1000)} mm down. Select the cable to change it.`, 4200)
+    return false
+  }
   st.setUi({ askOutside: cableId })
   return true
 }
@@ -91,8 +104,9 @@ export function placeBoard(at: Placed, opts: Partial<Board> = {}): ID {
     st.setUi({ tool: 'point', chainFrom: undefined })
     st.toast(res.wired ? `Consumer unit placed — ${plural(res.wired, 'item')} wired to it on ${plural(res.circuits, 'circuit')}` : 'Consumer unit placed — now tap to add sockets, lights and anything else', 4200)
   } else {
-    st.select({ t: 'board', id })
-    st.setUi({ tool: 'select' })
+    // its panel opens when it is tapped: nothing covers the drawing just for having put it there
+    st.setUi({ tool: 'select', selection: null })
+    st.toast('Board placed — tap it to name it and set it up')
   }
   return id
 }

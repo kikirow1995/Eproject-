@@ -39,6 +39,8 @@ import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
 import { cableMakeup, groupOfLight, groupsOfSwitch } from '../model/lighting'
 import { isLinked } from '../model/site'
+import { groundHeight } from '../model/ground'
+import { buildGarden } from './garden'
 import type { Building, ID, JoistDir, Level, Placed, Project, Road, Selection, Stair, Vec2, Vec3 } from '../model/types'
 import { guardTap } from '../plan/hit'
 import { OBS_COLOR } from '../plan/symbols'
@@ -329,6 +331,49 @@ function outdoorShape(g: THREE.Group, kind: string, tall: number, cmat: THREE.Ma
       box(0.5, 0.1, 0.08, new THREE.MeshLambertMaterial({ color: 0xd43c3c }), 3.1, tall - 0.12, 0)
       break
     }
+    case 'spike-light': {
+      // a spike in the ground with a small lamp on it, tipped up a little
+      pole(0.012, 0.012, tall * 0.7, dark)
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.035, 0.11, 12), dark)
+      head.position.set(0, tall * 0.78, 0.02)
+      head.rotation.x = 0.7
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.012, 12), lamp)
+      lens.position.set(0, tall * 0.78 + 0.045, 0.058)
+      lens.rotation.x = 0.7
+      const tag = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 10), cmat)
+      tag.position.y = 0.05
+      g.add(head, lens, tag)
+      break
+    }
+    case 'post-lantern': {
+      pole(0.045, 0.035, tall - 0.35, dark)
+      box(0.12, 0.3, 0.12, cmat, 0, 0.35, 0)
+      // the lantern: a lit glass box under a cap
+      box(0.2, 0.26, 0.2, lamp, 0, tall - 0.2, 0)
+      box(0.26, 0.03, 0.26, dark, 0, tall - 0.34, 0)
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.14, 4), dark)
+      cap.position.y = tall
+      cap.rotation.y = Math.PI / 4
+      g.add(cap)
+      break
+    }
+    case 'deck-light': {
+      // let in flush: a steel ring with the lamp in the middle of it
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.012, 16), steel)
+      ring.position.y = 0.006
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.016, 16), lamp)
+      lens.position.y = 0.009
+      const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.004, 16), cmat)
+      dot.position.y = 0.002
+      g.add(dot, ring, lens)
+      break
+    }
+    case 'pond-pump': {
+      box(0.22, tall * 0.7, 0.16, dark, 0, tall * 0.35, 0)
+      pole(0.02, 0.02, tall, steel, 0.06)
+      box(0.1, 0.05, 0.1, cmat, 0, tall * 0.72, 0)
+      break
+    }
     case 'pump': {
       const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.08, 20), steel)
       lid.position.y = 0.04
@@ -429,6 +474,11 @@ export class Viewer {
   private marks = new THREE.Group()
   /** Roads, paths and yards, laid on the ground. */
   private roads = new THREE.Group()
+  /** The garden: lawns, patios, decking, beds and the rest, each at its own height. */
+  private garden = new THREE.Group()
+  /** Garden surfaces that can be tapped to walk to. */
+  private gardenTops: THREE.Object3D[] = []
+  private turf!: THREE.Texture
   private ground: THREE.Mesh
   private grass: THREE.Mesh
   private sky: THREE.Mesh
@@ -470,7 +520,7 @@ export class Viewer {
   private beacon: THREE.Group | null = null
   markerEl: HTMLElement | null = null
   private lastPose = 0
-  private sig = { fabric: null as unknown, items: '', cables: '', roads: null as unknown }
+  private sig = { fabric: null as unknown, items: '', cables: '', roads: null as unknown, garden: null as unknown, gardenOn: null as unknown, gardenRev: 0 }
   private ro: ResizeObserver
 
   constructor(
@@ -512,6 +562,7 @@ export class Viewer {
 
     // the outside: grass underfoot and a sky that pales towards the horizon
     const turf = grassTexture()
+    this.turf = turf
     turf.repeat.set(1200 / TILE, 1200 / TILE)
     turf.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
     this.grass = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.MeshLambertMaterial({ map: turf }))
@@ -532,7 +583,7 @@ export class Viewer {
     this.sky = new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }))
     this.sky.renderOrder = -1
     this.scene.add(this.sky)
-    this.scene.add(this.roads, this.fabric, this.cables, this.items, this.marks)
+    this.scene.add(this.garden, this.roads, this.fabric, this.cables, this.items, this.marks)
 
     const dom = this.renderer.domElement
     dom.addEventListener('pointerdown', this.onDown)
@@ -584,7 +635,25 @@ export class Viewer {
     this.scene.background = new THREE.Color(bg)
     ;(this.ground.material as THREE.MeshLambertMaterial).color.set(o.theme === 'light' ? 0xc9d2dc : 0x18212c)
     this.scene.fog = out ? this.fog : null
-    this.sky.visible = this.grass.visible = out
+    if (this.sig.garden !== p.ground || this.sig.gardenOn !== p.buildings) {
+      // laid again when a building changes too: buildings stand on the garden and are cut out of it
+      const had = this.sig.garden
+      this.sig.garden = p.ground
+      this.sig.gardenOn = p.buildings
+      if (p.ground?.length || this.garden.children.length) {
+        disposeTree(this.garden)
+        this.garden.clear()
+        const built = buildGarden(p, this.openTurf())
+        this.garden.add(built.group)
+        this.gardenTops = built.tops
+        if (had !== p.ground) this.sig.gardenRev++
+      }
+    }
+    const laid = this.gardenTops.length > 0
+    this.sky.visible = out
+    // where a garden has been laid, the ground around it is part of the garden: cut away for whatever is sunk into it
+    this.grass.visible = out && !laid
+    this.garden.visible = out
     this.ground.visible = this.grid.visible = !out
 
     if (this.sig.roads !== p.roads) {
@@ -600,12 +669,12 @@ export class Viewer {
     this.applyFabricVisibility()
 
     const hid = JSON.stringify([o.hidden, o.solo])
-    const itemsSig = [idOf(p.points), idOf(p.boards), idOf(p.assets), idOf(p.observations), idOf(p.circuits), hid, JSON.stringify(o.selection), JSON.stringify(o.layers), o.mode, o.levelId].join('|')
+    const itemsSig = [idOf(p.points), idOf(p.boards), idOf(p.assets), idOf(p.observations), idOf(p.circuits), hid, JSON.stringify(o.selection), JSON.stringify(o.layers), o.mode, o.levelId, this.sig.gardenRev].join('|')
     if (itemsSig !== this.sig.items) {
       this.sig.items = itemsSig
       this.buildItems()
     }
-    const cablesSig = [idOf(p.cables), p.tails ? idOf(p.tails) : '', idOf(p.points), idOf(p.boards), idOf(p.circuits), hid, o.layers.cables, o.highlightCables.join(','), JSON.stringify(o.selection), p.slackPct].join('|')
+    const cablesSig = [idOf(p.cables), p.tails ? idOf(p.tails) : '', idOf(p.points), idOf(p.boards), idOf(p.circuits), hid, o.layers.cables, o.highlightCables.join(','), JSON.stringify(o.selection), p.slackPct, this.sig.gardenRev].join('|')
     if (cablesSig !== this.sig.cables) {
       this.sig.cables = cablesSig
       this.buildCables()
@@ -618,6 +687,15 @@ export class Viewer {
       else this.frameBuilding()
     } else if (o.mode === '3d' && o.layers.allLevels && !prev.layers.allLevels) this.frameBuilding()
     this.dirty = true
+  }
+
+  /** The rough grass, as a texture of its own for the fixed ground a garden is cut into. */
+  private openTurf(): THREE.Texture {
+    const t = this.turf.clone()
+    t.needsUpdate = true
+    // the garden's shapes are drawn in metres: one tile of the pattern every TILE metres
+    t.repeat.set(1 / TILE, 1 / TILE)
+    return t
   }
 
   /** Roads and paths as strips on the ground, yards as the shape drawn. */
@@ -1739,6 +1817,21 @@ export class Viewer {
     this.flyTo(new THREE.Vector3(stand.x, EYE, stand.y), new THREE.Vector3(look.x, Math.max(EYE, top * 0.45), look.y))
   }
 
+  /** Put the camera at one place looking at another: from outside in the 3D view, or stood on the floor there when walking. */
+  shot(from: [number, number, number], to: [number, number, number]) {
+    if (!this.p || !this.opts) return
+    if (this.opts.mode === '3d') {
+      this.orbit.target.set(to[0], to[1], to[2])
+      this.camera.position.set(from[0], from[1], from[2])
+      this.orbit.update()
+      this.dirty = true
+      return
+    }
+    const at = this.nearest(this.standing(from[0], from[2]), from[1])
+    if (at) this.setWalkLevel(at.buildingId, at.levelId)
+    this.flyTo(new THREE.Vector3(from[0], (at ? at.y : from[1]) + EYE, from[2]), new THREE.Vector3(to[0], to[1], to[2]))
+  }
+
   moveTo(x: number, z: number) {
     const at = this.p ? this.nearest(this.standing(x, z), this.floorY) : undefined
     const stand = new THREE.Vector3(x, at ? at.y + EYE : this.pos.y, z)
@@ -1886,7 +1979,7 @@ export class Viewer {
     }
     if (dbl && o.mode === 'walk' && !first) {
       // out on the grass: walk over to wherever was tapped
-      const g = rc.intersectObjects([this.grass, this.ground], false).filter((h) => visible(h.object))[0]
+      const g = rc.intersectObjects([this.grass, this.ground, ...this.gardenTops], false).filter((h) => visible(h.object))[0]
       if (g && g.distance < 60) this.moveTo(g.point.x, g.point.z)
       return
     }
@@ -1971,6 +2064,8 @@ export class Viewer {
     // indoors at ground height the building's own floor stands in for the ground
     let indoors = false
     for (const b of this.p!.buildings) {
+      // the garden — the grounds of a site — is no building: what is underfoot there is the ground itself
+      if (b.grounds) continue
       const local = fromSite(b, v(x, z))
       const levels = [...b.levels].sort((p, q) => p.elevation - q.elevation)
       let bounds: ReturnType<typeof buildingBounds> | undefined
@@ -2006,7 +2101,8 @@ export class Viewer {
     }
     if (!indoors) {
       const b = this.p!.buildings.find((q) => q.id === this.walkBuilding) ?? this.p!.buildings[0]
-      if (b) out.push({ y: 0, levelId: groundLevel(b).id, buildingId: b.id })
+      // out of doors: the ground as it has been laid there — up on a deck, down in a sunken garden, part-way up a flight of steps
+      if (b) out.push({ y: this.p!.ground?.length ? groundHeight(this.p!, v(x, z)) : 0, levelId: groundLevel(b).id, buildingId: b.id })
     }
     return out
   }

@@ -2,7 +2,7 @@ import { LayoutGrid, Search, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { nodeName } from '../elec/routes'
 import { loosePoints, planFor } from '../model/auto'
-import { POINT_GROUPS, POINT_KINDS, QUICK_KINDS, SITE_KINDS, kindName, pointKind } from '../model/catalog'
+import { POINT_GROUPS, POINT_KINDS, GARDEN_KINDS, QUICK_KINDS, SITE_KINDS, kindName, pointKind } from '../model/catalog'
 import { chainTail, circuitRef, ringTail } from '../model/ops'
 import { placeHint } from '../model/place'
 import { ringToBoard, wireLooseNow } from '../model/placing'
@@ -47,7 +47,7 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
   const loose = useMemo(() => loosePoints(p).length, [p])
   // out on the grounds the everyday items are columns, bollards and posts; indoors, sockets and lights
   const onGrounds = !!building?.grounds
-  const usual = onGrounds ? [...SITE_KINDS, ...QUICK_KINDS.filter((q) => ['outside-light', 'floodlight', 'socket-out', 'isolator', 'jb'].includes(q.id))] : QUICK_KINDS
+  const usual = onGrounds ? (p.kind === 'site' ? [...SITE_KINDS, ...QUICK_KINDS.filter((q) => ['outside-light', 'floodlight', 'isolator', 'jb'].includes(q.id))] : GARDEN_KINDS) : QUICK_KINDS
   const every = [...ui.recentKinds.filter((k) => !usual.some((q) => q.id === k)).map((id) => ({ id, name: kindName(id) })), ...usual]
   // looking at a wall, only what goes on a wall; looking at a ceiling, what goes on it comes first
   const face = !in3d && !onGrounds ? ui.face : 'plan'

@@ -32,6 +32,9 @@ export function targetName(p: Project, t: Target): string {
   return 'Location'
 }
 
+/** The last camera position taken from the store. */
+let lastShot = 0
+
 export function View3D() {
   const p = useProject()
   const ui = useUi()
@@ -104,6 +107,14 @@ export function View3D() {
     if (ui.target && ui.teleportNonce > 0) viewer.current?.teleport(ui.target)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.teleportNonce])
+
+  // a camera position asked for from outside (the guided demo): taken once, not again each time the view is opened
+  useEffect(() => {
+    if (!ui.shot || ui.shot.nonce === lastShot) return
+    lastShot = ui.shot.nonce
+    viewer.current?.shot(ui.shot.from, ui.shot.to)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.shot?.nonce, walk])
 
   const building = p.buildings.find((b) => b.id === (pose?.buildingId ?? ui.buildingId)) ?? p.buildings[0]
   const levels = useMemo(() => [...building.levels].sort((a, b) => a.elevation - b.elevation), [building])

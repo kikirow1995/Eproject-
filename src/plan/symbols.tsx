@@ -66,6 +66,20 @@ export function PointSymbol(props: { kind: string; color: string; selected?: boo
       </g>
     )
   }
+  if (kind === 'spike-light' || kind === 'post-lantern' || kind === 'deck-light') {
+    // garden lights, seen from above: a small lamp — on a spike, on a post, or let into the deck
+    const r = kind === 'post-lantern' ? 0.7 : 0.5
+    return (
+      <g opacity={props.dim ? 0.35 : 1}>
+        {kind === 'spike-light' && <path d="M 0 0.5 L 0 1.25 M -0.3 0.95 L 0 1.25 L 0.3 0.95" {...common} fill="none" />}
+        {kind === 'post-lantern' && <rect x={-1.0} y={-1.0} width={2} height={2} transform="rotate(45)" stroke={stroke} strokeWidth={1.1} fill="none" {...NS} />}
+        {kind === 'deck-light' && <circle r={0.85} stroke={stroke} strokeWidth={1.1} strokeDasharray="2 2" fill="none" {...NS} />}
+        <circle r={r} {...common} fill={color} fillOpacity={0.45} />
+        <line x1={-r * 0.7} y1={-r * 0.7} x2={r * 0.7} y2={r * 0.7} {...common} />
+        <line x1={-r * 0.7} y1={r * 0.7} x2={r * 0.7} y2={-r * 0.7} {...common} />
+      </g>
+    )
+  }
   if (kind === 'lamp-post' || kind === 'flood-mast' || kind === 'bollard-light') {
     // a column seen from above: the lantern's cross in a ring, with the arm it hangs from
     const r = kind === 'bollard-light' ? 0.55 : 0.85

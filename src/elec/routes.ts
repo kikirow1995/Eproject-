@@ -13,6 +13,7 @@ import { merge, type Region } from '../geom/regions'
 import { canRun, floorType, gapTo, inWell, joistsCrossed, nearestEdge, pieceAt, roomsOut, routeInVoid, voidAbove, voidUnder, wallRoute, type VoidSpace } from '../geom/voids'
 import { CABLE_TYPE } from './bs7671'
 import { pointKind } from '../model/catalog'
+import { groundHeight } from '../model/ground'
 import { roadsCrossed } from '../model/site'
 import type { Board, Building, Cable, CableTail, Circuit, ID, Leg, Level, NodeRef, OutsideRun, Placed, Point, Project, RouteMode, Road, Vec2, Vec3 } from '../model/types'
 
@@ -26,7 +27,9 @@ export function worldPos(p: Project, it: Placed): Vec3 {
   const loc = findLevel(p, it.buildingId, it.levelId)
   if (!loc) return { x: it.x, y: it.h, z: it.y }
   const s = toSite(loc.b, v(it.x, it.y))
-  return { x: s.x, y: loc.l.elevation + it.h, z: s.y }
+  // out of doors things stand on the ground as it is there: up on a deck, down in a sunken garden
+  const lift = loc.b.grounds && p.ground?.length ? groundHeight(p, s) : 0
+  return { x: s.x, y: loc.l.elevation + it.h + lift, z: s.y }
 }
 
 export const nodeKey = (n: NodeRef) => `${n.t}:${n.id}`

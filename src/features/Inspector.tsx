@@ -1,12 +1,13 @@
-import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, X, Zap } from 'lucide-react'
+import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
 import { PartRoof, RoofControls, seeRoof } from './Roof'
+import { GardenEditor } from './GardenEditor'
 import { roofOver } from '../geom/roof'
 import { CableWiring, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
 import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
 import { cableLength, nodeName } from '../elec/routes'
-import { add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
+import { STAIR_MAX_STEPS, add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
 import { addGrid, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
@@ -20,6 +21,7 @@ import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCod
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Board, Cable, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoomType, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
+import { useTourFolds } from '../tour/tour'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 import { pickKind } from './ItemTray'
@@ -284,8 +286,8 @@ function RoomAdd({ id }: { id: ID }) {
             ))}
           </select>
         </div>
-        <Stepper label="Rows" value={rows} min={1} max={8} onChange={setRows} />
-        <Stepper label="In each row" value={per} min={1} max={12} onChange={setPer} />
+        <Stepper label="Rows" value={rows} min={1} max={40} onChange={setRows} />
+        <Stepper label="In each row" value={per} min={1} max={40} onChange={setPer} />
         <button
           className="btn primary"
           onClick={() => {
@@ -523,17 +525,18 @@ function StairEditor({ id }: { id: ID }) {
           min={2}
           placeholder={`${stairSteps(rise)} auto`}
           hint="Every step up, counting the last one onto the floor above. Empty: worked out from the storey height."
-          onChange={(v) => set((x) => void (x.steps = v === undefined ? undefined : Math.max(2, Math.min(40, Math.round(v)))), `stc${id}`)}
+          onChange={(v) => set((x) => void (x.steps = v === undefined ? undefined : Math.max(2, Math.min(STAIR_MAX_STEPS, Math.round(v)))), `stc${id}`)}
         />
-        <Num label="Width" unit="m" value={s.width} dp={2} min={0.5} required onChange={(v) => set((x) => void (x.width = Math.max(0.5, Math.min(3, v!))), `stw${id}`, true)} />
+        <Num label="Width" unit="m" value={s.width} dp={2} min={0.3} required onChange={(v) => set((x) => void (x.width = Math.max(0.3, Math.min(50, v!))), `stw${id}`, true)} />
         <Num
           label="Depth of each step"
           unit="mm"
           value={Math.round(s.going * 1000)}
           dp={0}
-          min={100}
+          min={50}
           required
-          onChange={(v) => set((x) => void (x.going = Math.max(0.1, Math.min(0.6, v! / 1000))), `stg${id}`)}
+          hint="As deep as you like — a deep step makes a long, easy flight."
+          onChange={(v) => set((x) => void (x.going = Math.max(0.05, Math.min(10, v! / 1000))), `stg${id}`)}
         />
       </div>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -1264,6 +1267,7 @@ export function Inspector() {
   const ui = useUi()
   const sel = ui.selection
   const picking = !!ui.pickGroup && ui.mode === '2d'
+  const tourFolds = useTourFolds()
   if (!sel) return null
   let title = ''
   let icon: ReactNode = null
@@ -1355,6 +1359,14 @@ export function Inspector() {
       body = <RoadEditor id={sel.id} />
       break
     }
+    case 'ground': {
+      const g = (p.ground ?? []).find((x) => x.id === sel.id)
+      if (!g) return null
+      title = g.name
+      icon = <Trees size={18} />
+      body = <GardenEditor id={sel.id} />
+      break
+    }
     case 'tail': {
       if (!(p.tails ?? []).some((x) => x.id === sel.id)) return null
       title = 'Loose end'
@@ -1366,7 +1378,7 @@ export function Inspector() {
   // out of the way while lights are being chosen on the plan
   if (picking) return null
   return (
-    <Sheet key={`${sel.t}:${sel.id}`} title={title} icon={icon} startShut={(ui.tool === 'site' || ui.tool === 'road') && ui.mode === '2d'}>
+    <Sheet key={`${sel.t}:${sel.id}:${tourFolds}`} title={title} icon={icon} startShut={tourFolds || ((ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground') && ui.mode === '2d')}>
       {body}
     </Sheet>
   )

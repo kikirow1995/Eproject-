@@ -91,6 +91,12 @@ export const POINT_KINDS: PointKind[] = [
   { id: 'hook-up', label: 'Hook-up / socket pedestal', short: 'HU', group: 'Site & outdoors', mount: 'floor', h: 0.7, watts: 3000, tall: 0.9 },
   { id: 'gate-motor', label: 'Gate or barrier operator', short: 'GT', group: 'Site & outdoors', mount: 'floor', h: 0.4, watts: 500, tall: 1.1 },
   { id: 'pump', label: 'Pump / pumping station', short: 'PS', group: 'Site & outdoors', mount: 'floor', h: 0.5, watts: 2200, tall: 0.9 },
+  // the garden
+  { id: 'spike-light', label: 'Garden spike light', short: 'SP', group: 'Site & outdoors', mount: 'floor', h: 0.2, watts: 5, tall: 0.45 },
+  { id: 'post-lantern', label: 'Garden lamp post', short: 'GL', group: 'Site & outdoors', mount: 'floor', h: 0.4, watts: 15, tall: 2.1 },
+  { id: 'deck-light', label: 'Deck or ground light', short: 'DK', group: 'Site & outdoors', mount: 'floor', h: 0, watts: 2, tall: 0.03 },
+  { id: 'socket-out', label: 'Outdoor socket (weatherproof)', short: 'OS', group: 'Power', mount: 'wall', h: 0.5, watts: 1000 },
+  { id: 'pond-pump', label: 'Pond pump or water feature', short: 'PP', group: 'Site & outdoors', mount: 'floor', h: 0.1, watts: 60, tall: 0.25 },
 ]
 
 /** The outdoor items offered first when working on the site grounds. */
@@ -104,6 +110,21 @@ export const SITE_KINDS: { id: string; name: string }[] = [
   { id: 'gate-motor', name: 'Gate or barrier' },
   { id: 'cctv-column', name: 'CCTV column' },
   { id: 'pump', name: 'Pump' },
+]
+
+/** What is fitted most often in a garden. */
+export const GARDEN_KINDS: { id: string; name: string }[] = [
+  { id: 'spike-light', name: 'Spike light' },
+  { id: 'post-lantern', name: 'Garden lamp post' },
+  { id: 'bollard-light', name: 'Bollard light' },
+  { id: 'deck-light', name: 'Deck light' },
+  { id: 'outside-light', name: 'Wall light' },
+  { id: 'floodlight', name: 'Floodlight' },
+  { id: 'hook-up', name: 'Socket pedestal' },
+  { id: 'socket-out', name: 'Outdoor socket' },
+  { id: 'pond-pump', name: 'Pond pump' },
+  { id: 'ev-post', name: 'EV charge post' },
+  { id: 'gate-motor', name: 'Gate' },
 ]
 
 export const POINT_KIND: Record<string, PointKind> = Object.fromEntries(POINT_KINDS.map((k) => [k.id, k]))
@@ -129,7 +150,7 @@ export const QUICK_KINDS: { id: string; name: string }[] = [
   { id: 'shower', name: 'Electric shower' },
   { id: 'ev', name: 'EV charger' },
 ]
-const QUICK_NAME: Record<string, string> = Object.fromEntries([...QUICK_KINDS, ...SITE_KINDS].map((k) => [k.id, k.name]))
+const QUICK_NAME: Record<string, string> = Object.fromEntries([...GARDEN_KINDS, ...QUICK_KINDS, ...SITE_KINDS].map((k) => [k.id, k.name]))
 
 /** A short everyday name for an item. */
 export const kindName = (id: string): string => QUICK_NAME[id] ?? pointKind(id).label
@@ -239,6 +260,8 @@ export const CIRCUIT_TEMPLATES: CircuitTemplate[] = [
   { id: 'motor', label: 'Motor / plant, 16 A type C', kind: 'motor', ocpd: { type: 'MCB', curve: 'C', rating: 16, ka: 10 }, rcd: false, cable: 'swa90', csa: 2.5, cpc: 2.5, method: 'C', ib: 10, point: 'isolator' },
   { id: 'emergency', label: 'Emergency lighting, 6 A', kind: 'lighting', ocpd: mcb(6), rcd: true, cable: 'fp', csa: 1.5, cpc: 1.5, method: 'C', point: 'emergency-light' },
   { id: 'outside', label: 'Outside lighting, 6 A', kind: 'lighting', ocpd: mcb(6), rcd: true, cable: 'te', csa: 1.5, cpc: 1, method: 'C', point: 'outside-light' },
+  { id: 'garden', label: 'Garden lighting — buried SWA, 6 A', kind: 'lighting', ocpd: mcb(6), rcd: true, cable: 'swa90', csa: 1.5, cpc: 1.5, method: 'D2', point: 'spike-light' },
+  { id: 'garden-power', label: 'Garden power — buried SWA, 16 A', kind: 'radial', ocpd: mcb(16), rcd: true, cable: 'swa90', csa: 2.5, cpc: 2.5, method: 'D2', ib: 10, point: 'hook-up' },
   { id: 'street', label: 'Street and site lighting, 16 A', kind: 'radial', ocpd: { type: 'RCBO', curve: 'C', rating: 16, ka: 10 }, rcd: true, cable: 'swa90', csa: 6, cpc: 6, method: 'D2', ib: 6, point: 'lamp-post' },
   { id: 'site-power', label: 'Site power — buried SWA, 32 A', kind: 'radial', ocpd: { type: 'RCBO', curve: 'C', rating: 32, ka: 10 }, rcd: true, cable: 'swa90', csa: 6, cpc: 6, method: 'D2', ib: 16, point: 'hook-up' },
 ]

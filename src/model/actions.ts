@@ -74,6 +74,9 @@ export async function deleteSelection() {
       case 'tail':
         d.tails = (d.tails ?? []).filter((t) => t.id !== sel.id)
         break
+      case 'ground':
+        d.ground = (d.ground ?? []).filter((g) => g.id !== sel.id)
+        break
     }
   })
   select(null)

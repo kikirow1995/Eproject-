@@ -6,7 +6,14 @@ Everything runs in the browser and is saved on the device. There is no server an
 
 ## What it does
 
+**A guided demo**
+- The app shows itself off. The demo builds a three-bedroom house with a garage and a garden in front of you — rooms, stairs, roof, lawns, patio and decking — then wires it, checks the design, tests it, certifies it and logs the job, one action at a time with a line saying what is being done and a ring round what is being used.
+- Sit through all of it (about twelve minutes), pick one of its seventeen sections from a menu, or skip it. Pause, go back a step, change the speed, or tap the app to stop and try something yourself — pressing Play puts the demo's house back as it was and carries on.
+- It is offered the first time the app is opened and is always there afterwards: on the home screen, in the side bar, at the top of the Model and More tabs, and on a phone under More in the tools. When you leave it you can keep the house as a job of your own or put it away.
+
 **Build**
+- The tools are always on the screen: down the side on a laptop or tablet, along the bottom on a phone, gathered there under a few tabs so none is ever off the edge. Fold them down to one button when you want the whole screen for the drawing. Nothing on the plan screen scrolls away, whichever way the phone is held, and building something does not open its panel over the drawing — a panel opens when you select the thing.
+- Sizes are yours to choose. Stair treads, widths and heights, room and wall sizes, roof pitches and overhangs are limited only by what can physically be drawn, so a building can be made bigger than life to give more room to walk about in.
 - 2D floor plans, drawn the way that suits the job: draw walls from corner to corner and every area they close in becomes a space, or drag out whole rooms that snap together and share walls. The two mix freely — a wall drawn across a room splits it.
 - Walls stay editable: drag one to move it, drag an end to stretch or swing it. Corners stay joined, and doors, windows and anything mounted on the wall go with it.
 - Label any space with a tap (common names are one tap, anything else can be typed), or drag a box to label an open area that has no walls.
@@ -18,6 +25,8 @@ Everything runs in the browser and is saved on the device. There is no server an
 - A drawing of every surface, not just the floor. The **Look at** switch over the plan turns from the floor plan to the ceiling, to the space under the floor, or to any wall seen square-on — tap the wall on the plan, or press *See it on the wall* on a socket or a board, or *Look at its walls* on a room. On a wall, step round the room wall by wall with the arrows, or flip to see the same wall from the room next door or from outside. Doors and windows are drawn where they are, with lines at socket and switch height.
 - Put things at the height you want. In the wall view, tap where a socket, switch, board or asset goes and it is fitted at exactly that height; drag it afterwards and its height off the floor is shown as it moves. An asset's height off the floor can also be typed in.
 - 3D orbit view (cut away to the level you are on) and a first-person walk-through with a joystick on touch screens, a minimap and level up/down.
+- A garden. Step out to the garden from the tools and lay lawns, patios, decking, block paving, gravel, planting beds and ponds by tapping their corners, and run fences, hedges and garden walls along the boundary. Every piece has a height: raise a deck or a bed, sink a pond, or give a lawn a second height to make it a bank that slopes from one to the other. Garden steps climb between two heights with a riser about every 170 mm. What is drawn later lies over what was drawn before, so a patio can be laid straight onto the lawn. In 3D each surface has its own look, raised ground has sides, and you walk up the steps and banks and across the deck at the height it is.
+- Garden lights and power: spike lights, deck lights, lamp posts, bollards, wall lights and floodlights, outdoor sockets, pond pumps and gates. In a house garden they wire themselves onto a garden lighting or garden power circuit on buried armoured cable, and stand at the height of whatever they are put on.
 - An outside: sky above and grass underfoot. Walk out of a door, round the building and into the next one, or use Step outside to stand back and look at it. The Whole building button shows every storey with the roof on; Layers has switches for roofs and for the sky and grass.
 
 **Wire**
@@ -86,12 +95,13 @@ The app is an aid to a competent person, not a replacement for one. The tabulate
 
 | Folder | What is in it |
 | --- | --- |
-| `src/model` | Data model, project operations, automatic wiring, lighting control, wall faces, sites and asset codes, job progress, the store (with undo/redo and autosave) and the example house and site |
+| `src/model` | Data model, project operations, automatic wiring, lighting control, wall faces, gardens and ground levels, sites and asset codes, job progress, the store (with undo/redo and autosave) and the example house and site |
 | `src/elec` | BS 7671 tables, cable routing, the resistance network and all circuit calculations |
 | `src/geom` | Plan geometry: walls and spaces, stairs, roofs, and the floor and ceiling voids cables run in |
 | `src/plan` | The 2D drawings: the floor plan, the ceiling and under-floor views, and the wall view |
 | `src/three` | The 3D viewer and walk-through |
 | `src/features` | Screens: model, circuits, test, assets, progress, site menu, settings, calculators |
+| `src/tour` | The guided demo: its steps as plain data, the player, and the bar, ring and section menu it puts on screen |
 | `src/certs` | Certificate definitions, autofill from the project, editor, library and PDF export |
 | `src/ui`, `src/platform` | Shared interface pieces and device storage |
 

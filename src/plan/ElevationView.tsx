@@ -246,12 +246,10 @@ export function ElevationView() {
         const q = fromFace(f, at.s)
         mutate((d) => {
           // stood against the wall, its middle at the height tapped
-          const id = addAssetOfType(d, { buildingId: building.id, levelId: level.id, x: q.x + f.n.x * (t.d / 2), y: q.y + f.n.y * (t.d / 2), h: Math.max(0, snap(at.z - t.ht / 2)), angle: Math.atan2(f.d.y, f.d.x) }, ui.placeAsset).id
-          setTimeout(() => {
-            select({ t: 'asset', id })
-            setUi({ tool: 'select' })
-          })
+          addAssetOfType(d, { buildingId: building.id, levelId: level.id, x: q.x + f.n.x * (t.d / 2), y: q.y + f.n.y * (t.d / 2), h: Math.max(0, snap(at.z - t.ht / 2)), angle: Math.atan2(f.d.y, f.d.x) }, ui.placeAsset)
         })
+        if (ui.selection) select(null)
+        toast('Asset placed — tap it with Select to fill in its details')
         return
       }
       case 'connect': {

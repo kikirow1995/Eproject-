@@ -338,7 +338,7 @@ export function roofForm(b: Building): RoofForm | null {
       return
     }
 
-    let t = Math.tan((Math.max(5, Math.min(60, r.pitch ?? 35)) * Math.PI) / 180)
+    let t = Math.tan((Math.max(5, Math.min(75, r.pitch ?? 35)) * Math.PI) / 180)
     const turn = (((r.turn ?? 0) % 4) + 4) % 4
     const W = edge.x1 - edge.x0
     const D = edge.y1 - edge.y0
@@ -465,7 +465,7 @@ export function roofForm(b: Building): RoofForm | null {
         built.push({ levelId: level.id, rect, kind: r.kind, t, alongX, hs: -1, run: half })
       }
     }
-    const asked = Math.tan((Math.max(5, Math.min(60, r.pitch ?? 35)) * Math.PI) / 180)
+    const asked = Math.tan((Math.max(5, Math.min(75, r.pitch ?? 35)) * Math.PI) / 180)
     if (t < asked - 1e-6) part.held = Math.round((Math.atan(t) * 180) / Math.PI)
     form.top = Math.max(form.top, part.top)
   })

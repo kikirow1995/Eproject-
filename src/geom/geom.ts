@@ -476,7 +476,9 @@ export function insetPoly(poly: Vec2[], d: number): Vec2[] {
 /** Number of rises for a climb, at a comfortable 190 mm or so each. */
 export const stairSteps = (rise: number) => Math.max(2, Math.round(rise / 0.19))
 /** Rises on this staircase: what was set for it, or else worked out from the height it climbs. */
-export const stairCount = (s: Stair, rise: number) => Math.max(2, Math.min(40, Math.round(s.steps ?? stairSteps(rise))))
+/** The most steps one staircase can have: generous, so that a build need not be to scale. */
+export const STAIR_MAX_STEPS = 200
+export const stairCount = (s: Stair, rise: number) => Math.max(2, Math.min(STAIR_MAX_STEPS, Math.round(s.steps ?? stairSteps(rise))))
 
 /** Whether the shape is one of the everyday ones. */
 export type StairShape = 'straight' | 'l-left' | 'l-right' | 'u-left' | 'u-right' | 'custom'

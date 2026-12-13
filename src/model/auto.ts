@@ -28,14 +28,14 @@ export interface Family {
 }
 
 export const FAMILIES: Family[] = [
-  { id: 'sockets', template: 'ring', kinds: ['ring', 'radial'], name: 'Sockets', share: 'level', items: ['socket1', 'socket2', 'socket-floor', 'fcu', 'fcu-unsw', 'flex-outlet'] },
+  { id: 'sockets', template: 'ring', kinds: ['ring', 'radial'], name: 'Sockets', share: 'level', items: ['socket1', 'socket2', 'socket-floor', 'fcu', 'fcu-unsw', 'flex-outlet', 'socket-out'] },
   {
     id: 'lighting',
     template: 'lights',
     kinds: ['lighting'],
     name: 'Lighting',
     share: 'level',
-    items: ['light', 'downlight', 'batten', 'wall-light', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch3', 'switch-2way', 'dimmer', 'pull-cord', 'pir', 'fan-isolator', 'extractor', 'shaver', 'jb'],
+    items: ['light', 'downlight', 'batten', 'wall-light', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch3', 'switch-2way', 'dimmer', 'pull-cord', 'pir', 'fan-isolator', 'extractor', 'shaver', 'jb', 'spike-light', 'post-lantern', 'deck-light'],
   },
   { id: 'fire', template: 'smoke', kinds: ['fire'], name: 'Smoke alarms', share: 'building', items: ['smoke', 'heat', 'co', 'call-point', 'sounder'] },
   { id: 'heating', template: 'heating', kinds: ['heating'], name: 'Heating', share: 'building', items: ['boiler', 'thermostat', 'timer', 'heater', 'towel-rail'] },
@@ -46,7 +46,7 @@ export const FAMILIES: Family[] = [
   { id: 'motor', template: 'motor', kinds: ['motor'], name: 'Motor', names: { 'heat-pump': 'Heat pump', 'gate-motor': 'Gate', pump: 'Pump' }, share: 'each', items: ['isolator', 'contactor', 'motor', 'heat-pump', 'gate-motor', 'pump'], one: ['motor', 'heat-pump', 'gate-motor', 'pump'] },
   // columns and bollards are looped one to the next on a buried armoured radial
   { id: 'street', template: 'street', kinds: ['radial'], name: 'Site lighting', share: 'building', items: ['lamp-post', 'bollard-light', 'flood-mast', 'sign-light', 'cctv-column'] },
-  { id: 'site-power', template: 'site-power', kinds: ['radial'], name: 'Site power', share: 'building', items: ['hook-up'] },
+  { id: 'site-power', template: 'site-power', kinds: ['radial'], name: 'Site power', share: 'building', items: ['hook-up', 'pond-pump'] },
   { id: 'industrial', template: 'radial20', kinds: ['radial'], name: 'Industrial socket', share: 'each', items: ['commando'] },
   { id: 'pv', template: 'radial20', kinds: ['radial'], name: 'Solar PV', names: { battery: 'Battery storage' }, share: 'each', items: ['inverter', 'battery'], one: ['inverter', 'battery'] },
 ]
@@ -91,6 +91,12 @@ function nameFor(p: Project, fam: Family, kind: string, at: Where, board: Board)
   for (let n = 2; ; n++) if (!taken.has(`${name} ${n}`.toLowerCase())) return `${name} ${n}`
 }
 
+function uniqueName(p: Project, name: string): string {
+  const taken = new Set(p.circuits.map((c) => c.name.trim().toLowerCase()))
+  if (!taken.has(name.toLowerCase())) return name
+  for (let n = 2; ; n++) if (!taken.has(`${name} ${n}`.toLowerCase())) return `${name} ${n}`
+}
+
 /** Decide, without changing anything, which circuit an item placed at `at` goes on. */
 export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): AutoPlan {
   const family = familyOf(kind)
@@ -130,7 +136,13 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
     pick = cands.filter((x) => x.pts.length > 0 && x.pts.some((o) => o.buildingId === at.buildingId) && !full(x.pts)).sort(byWay)[0] ?? empty()
   }
   if (pick) return { family, circuitId: pick.c.id }
-  return { family, create: { boardId: board.id, template: family.template, name: nameFor(p, family, kind, at, board) } }
+  // out in a garden a new circuit is a small buried armoured one, not the house's twin and earth or a site's street lighting
+  const out = findLevel(p, at.buildingId, at.levelId)?.b
+  const garden = !!out?.grounds && p.kind !== 'site'
+  const template = garden && family.id === 'lighting' ? 'garden' : garden && (family.id === 'site-power' || family.id === 'street') ? (family.id === 'street' ? 'garden' : 'garden-power') : family.template
+  const made = { boardId: board.id, template, name: nameFor(p, family, kind, at, board) }
+  if (garden && (family.id === 'site-power' || family.id === 'street' || family.id === 'lighting')) made.name = uniqueName(p, family.id === 'site-power' ? 'Garden power' : 'Garden lighting')
+  return { family, create: made }
 }
 
 /** The cables that make up the ring itself, with spurs left out. */

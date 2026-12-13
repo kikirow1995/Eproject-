@@ -1,5 +1,6 @@
-import { Calculator, Download, FolderOpen, Library, MapPin, Moon, Plus, Settings as SettingsIcon, Sun, Upload } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { Calculator, CirclePlay, Download, FolderOpen, Library, MapPin, Moon, Plus, Settings as SettingsIcon, Sun, Upload } from 'lucide-react'
+import { openTourMenu } from '../tour/tour'
+import { useMemo, useRef } from 'react'
 import { CABLE_TYPE, STANDARD_LONG } from '../elec/bs7671'
 import { cableLength } from '../elec/routes'
 import { downloadText, safeName } from '../model/actions'
@@ -54,7 +55,8 @@ export function MoreTab() {
   const ui = useUi()
   const theme = useStore((s) => s.settings.theme)
   const { mutate, setUi, select, goTo, setSettings, closeProject } = useStore.getState()
-  const [view, setView] = useState<View>('project')
+  const view: View = ui.moreView ?? 'project'
+  const setView = (v: View) => setUi({ moreView: v })
   const file = useRef<HTMLInputElement>(null)
   const mat = useMemo(() => materials(p), [p])
   const obsSel = ui.selection?.t === 'obs' ? ui.selection.id : null
@@ -85,6 +87,9 @@ export function MoreTab() {
           ]}
         />
         <span className="grow" />
+        <button className="icon-btn" onClick={openTourMenu} aria-label="Guided demo" title="Guided demo — watch how everything is done">
+          <CirclePlay size={19} />
+        </button>
       </div>
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
@@ -248,6 +253,9 @@ export function MoreTab() {
                 <div className="row wrap">
                   <button className="btn" onClick={() => setSettings((s) => void (s.theme = theme === 'dark' ? 'light' : 'dark'))}>
                     {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />} {theme === 'dark' ? 'Light' : 'Dark'} theme
+                  </button>
+                  <button className="btn" onClick={openTourMenu}>
+                    <CirclePlay size={16} /> Guided demo
                   </button>
                   <button className="btn" onClick={() => setUi({ screen: 'settings' })}>
                     <SettingsIcon size={16} /> Company and engineers

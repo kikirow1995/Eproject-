@@ -488,7 +488,8 @@ export function TestTab() {
   const p = useProject()
   const ui = useUi()
   const { setUi } = useStore.getState()
-  const [view, setView] = useState<View>('schedule')
+  const view: View = ui.testView ?? 'schedule'
+  const setView = (v: View) => setUi({ testView: v })
   const cid = p.circuits.some((c) => c.id === ui.activeCircuitId) ? ui.activeCircuitId! : p.circuits[0]?.id
   return (
     <>

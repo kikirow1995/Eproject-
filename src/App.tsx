@@ -1,4 +1,4 @@
-import { Activity, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, FileText, FolderOpen, Home as HomeIcon, Library, Package, Settings as SettingsIcon, Wrench, Zap } from 'lucide-react'
+import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, FileText, FolderOpen, Home as HomeIcon, Library, Package, Settings as SettingsIcon, Wrench, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { AssetsTab } from './features/AssetsTab'
 import { CircuitsTab } from './features/CircuitsTab'
@@ -13,6 +13,8 @@ import { overall } from './model/progress'
 import { useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { ConfirmHost } from './ui/kit'
+import { Tour } from './tour/Tour'
+import { openTourMenu } from './tour/tour'
 import { twice } from './ui/lazy'
 
 const CertsTab = lazy(() => twice(() => import('./certs/CertsTab')).then((m) => ({ default: m.CertsTab })))
@@ -73,7 +75,7 @@ export default function App() {
         {inProject ? (
           <>
             {TABS.map((t) => (
-              <button key={t.id} className={`nav-item ${tab === t.id ? 'on' : ''}`} onClick={() => setUi({ tab: t.id })}>
+              <button key={t.id} className={`nav-item ${tab === t.id ? 'on' : ''}`} onClick={() => setUi({ tab: t.id })} data-tour={`nav-${t.id}`}>
                 {t.icon}
                 {t.label}
                 {t.id === 'progress' && done !== undefined && (
@@ -84,6 +86,10 @@ export default function App() {
               </button>
             ))}
             <span className="spacer" />
+            <button className="nav-item desk-only" onClick={openTourMenu} title="Guided demo — watch how everything is done" data-tour="demo">
+              <CirclePlay size={20} />
+              Demo
+            </button>
             <button className="nav-item desk-only" onClick={() => void useStore.getState().closeProject()}>
               <HomeIcon size={20} />
               Projects
@@ -145,6 +151,7 @@ export default function App() {
         </div>
       )}
       <ConfirmHost />
+      <Tour />
     </div>
   )
 }

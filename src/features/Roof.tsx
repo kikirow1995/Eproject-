@@ -79,8 +79,8 @@ export function PartRoof({ buildingId, part, named = true }: { buildingId: ID; p
     put({ kind: k, pitch: k === 'mono' ? 15 : main && main.kind !== 'flat' ? main.pitch : 35, overhang: r.overhang })
     setLayers({ roof: true })
   }
-  const step = (by: number) => put({ ...r, pitch: Math.max(5, Math.min(60, Math.round(r.pitch / 5) * 5 + by)) }, `prp${part.key}`)
-  const hang = (by: number) => put({ ...r, overhang: Math.max(0, Math.min(1.5, Math.round((r.overhang + by) * 100) / 100)) }, `pro${part.key}`)
+  const step = (by: number) => put({ ...r, pitch: Math.max(5, Math.min(75, Math.round(r.pitch / 5) * 5 + by)) }, `prp${part.key}`)
+  const hang = (by: number) => put({ ...r, overhang: Math.max(0, Math.min(5, Math.round((r.overhang + by) * 100) / 100)) }, `pro${part.key}`)
   return (
     <div className="part-roof">
       {named && (
@@ -97,8 +97,8 @@ export function PartRoof({ buildingId, part, named = true }: { buildingId: ID; p
           </button>
         ))}
       </div>
-      {r.kind !== 'flat' && <StepBy label="Pitch" text={`${Math.round(r.pitch)}°`} less={r.pitch > 5} more={r.pitch < 60} onLess={() => step(-5)} onMore={() => step(5)} />}
-      <StepBy label="Overhang" text={`${Math.round(r.overhang * 1000)} mm`} less={r.overhang > 0.001} more={r.overhang < 1.5} onLess={() => hang(-0.05)} onMore={() => hang(0.05)} />
+      {r.kind !== 'flat' && <StepBy label="Pitch" text={`${Math.round(r.pitch)}°`} less={r.pitch > 5} more={r.pitch < 75} onLess={() => step(-5)} onMore={() => step(5)} />}
+      <StepBy label="Overhang" text={`${Math.round(r.overhang * 1000)} mm`} less={r.overhang > 0.001} more={r.overhang < 5} onLess={() => hang(-0.05)} onMore={() => hang(0.05)} />
       {part.held !== undefined && r.kind !== 'flat' && <div className="tiny faint">Built at {part.held}° — any steeper and it would rise over the windows of the storey above.</div>}
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         {(r.kind === 'gable' || r.kind === 'mono') && (
@@ -161,9 +161,9 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
           label="Pitch"
           text={`${Math.round(roof.pitch)}°`}
           less={roof.pitch > 5}
-          more={roof.pitch < 60}
+          more={roof.pitch < 75}
           onLess={() => set((x) => void (x.roof && (x.roof.pitch = Math.max(5, Math.round(x.roof.pitch / 5) * 5 - 5))), `rfp${buildingId}`)}
-          onMore={() => set((x) => void (x.roof && (x.roof.pitch = Math.min(60, Math.round(x.roof.pitch / 5) * 5 + 5))), `rfp${buildingId}`)}
+          onMore={() => set((x) => void (x.roof && (x.roof.pitch = Math.min(75, Math.round(x.roof.pitch / 5) * 5 + 5))), `rfp${buildingId}`)}
         />
       )}
       {roof && (
@@ -171,9 +171,9 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
           label="Overhang"
           text={`${Math.round(roof.overhang * 1000)} mm`}
           less={roof.overhang > 0.001}
-          more={roof.overhang < 1.5}
+          more={roof.overhang < 5}
           onLess={() => set((x) => void (x.roof && (x.roof.overhang = Math.max(0, Math.round((x.roof.overhang - 0.05) * 100) / 100))), `rfo${buildingId}`)}
-          onMore={() => set((x) => void (x.roof && (x.roof.overhang = Math.min(1.5, Math.round((x.roof.overhang + 0.05) * 100) / 100))), `rfo${buildingId}`)}
+          onMore={() => set((x) => void (x.roof && (x.roof.overhang = Math.min(5, Math.round((x.roof.overhang + 0.05) * 100) / 100))), `rfo${buildingId}`)}
         />
       )}
       {roof && (roof.kind === 'gable' || roof.kind === 'mono') && (

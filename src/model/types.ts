@@ -193,6 +193,29 @@ export interface Road {
   notes?: string
 }
 
+/** What a piece of ground out of doors is: a surface that is walked on, or something that stands along a line. */
+export type GroundKind = 'lawn' | 'patio' | 'decking' | 'gravel' | 'paving' | 'bed' | 'pond' | 'steps' | 'fence' | 'hedge' | 'gwall'
+
+/**
+ * A piece of the garden or the grounds: a lawn, a patio, a deck, a bed, a pond,
+ * a flight of garden steps — or a fence, hedge or wall along a line. Surfaces
+ * can stand higher or lower than the ground round about, and can slope.
+ */
+export interface Ground {
+  id: ID
+  name: string
+  kind: GroundKind
+  /** Site plan coordinates. A surface is the shape these enclose; a fence, hedge or wall runs along them. */
+  pts: Vec2[]
+  /** A surface: how high it is above the ground round about (below it, if negative). A fence, hedge or wall: how tall it stands. Metres. */
+  level: number
+  /** A surface that slopes, or steps: the height it has climbed to at its far side. Undefined: level all over. */
+  to?: number
+  /** Which way a slope or a flight of steps climbs, in quarter turns: 0 up the drawing, 1 to the right, 2 down it, 3 to the left. */
+  dir?: number
+  notes?: string
+}
+
 export type RoofKind = 'flat' | 'gable' | 'hip' | 'mono'
 export interface Roof {
   kind: RoofKind
@@ -644,6 +667,8 @@ export interface Project {
   switching: SwitchGroup[]
   /** Roads, paths and hard-standings on the site. */
   roads?: Road[]
+  /** The garden and the grounds: lawns, patios, decking, beds, ponds, steps, fences and hedges. Later ones lie over earlier ones. */
+  ground?: Ground[]
   /** Cable runs left part-way, waiting to be carried on or joined. */
   tails?: CableTail[]
   /** Stages of the work and the daily log of how far on it is. */
@@ -717,4 +742,5 @@ export type Selection =
   | { t: 'stair'; id: ID }
   | { t: 'road'; id: ID }
   | { t: 'tail'; id: ID }
+  | { t: 'ground'; id: ID }
   | null

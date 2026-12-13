@@ -58,10 +58,12 @@ import {
   type Hosted,
 } from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
-import type { Board, Building, Cable, ID, Leg, Level, NodeRef, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
+import type { Board, Building, Cable, Ground, ID, Leg, Level, NodeRef, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
 import { addCableCorners, cancelCable, finishCable, joinTail, leaveCable, nextLeg, openRingAt, placeBoard, placeItem, resumeTail, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
 import { ROAD_KIND, addAssetOfType, addRoad, isLinked } from '../model/site'
+import { GROUND_KIND, addGround, groundSize } from '../model/ground'
+import { GardenDefs, GardenDraft, GardenHandles, GardenLayer } from './GardenLayer'
 import { PointerSet, isMouseWheel } from './pointers'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 
@@ -86,7 +88,8 @@ type Gesture =
   | { kind: 'wend'; joint: Joint; hosted: Hosted[]; anchors: Vec2[]; except: Set<ID> }
   | { kind: 'wallmove'; id: ID; start: Vec2; a: Vec2; b: Vec2; ja: Joint; jb: Joint; hosted: Hosted[]; except: Set<ID>; sx: number; sy: number; moved: boolean }
   | { kind: 'building'; id: ID; start: Vec2; origin: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'rvertex'; roadId: ID; i: number }
+  | { kind: 'rvertex'; roadId: ID; i: number; garden?: boolean }
+  | { kind: 'gmove'; id: ID; start: Vec2; pts: Vec2[]; sx: number; sy: number; moved: boolean }
   | { kind: 'via'; cableId: ID; i: number; insert: boolean; sx: number; sy: number; moved: boolean }
   /** Drawing a cable's run freehand: `start` is the item it sets off from when no cable was under way. */
   | { kind: 'draw'; start?: NodeRef; pts: Vec2[]; sx: number; sy: number; moved: boolean; tapHit: string | null }
@@ -169,6 +172,7 @@ export function PlanView() {
   const grounds = useMemo(() => p.buildings.find((b) => b.grounds), [p.buildings])
   const onGrounds = !!building.grounds
   const roads = p.roads ?? []
+  const gardens = p.ground ?? []
   /** Looking at what is over the ceiling, or under the floor, rather than at the room itself. */
   const voidView: 'ceiling' | 'floor' | null = !siteMode && !onGrounds && (ui.face === 'ceiling' || ui.face === 'floor') ? ui.face : null
 
@@ -274,25 +278,62 @@ export function PlanView() {
     const pts: Vec2[] = []
     // the grounds are the whole site: every building, the roads and whatever stands out of doors
     const wide = siteMode || onGrounds
-    const use = wide ? p.buildings : [building]
+    // the project as it is this instant: Fit is also pressed long after this was last worked out
+    const now = useStore.getState().project ?? p
+    const use = wide ? now.buildings : [now.buildings.find((b) => b.id === building.id) ?? building]
     for (const b of use) {
-      const lv = b.id === building.id ? level : b.levels[0]
+      const lv = b.id === building.id ? (b.levels.find((l) => l.id === level.id) ?? level) : b.levels[0]
       for (const q of levelPoints(lv, b)) pts.push(toSite(b, q))
     }
     if (wide) {
-      for (const r of roads) pts.push(...r.pts)
-      if (grounds) for (const it of [...p.points, ...p.boards]) if (it.buildingId === grounds.id) pts.push(toSite(grounds, v(it.x, it.y)))
+      for (const r of now.roads ?? []) pts.push(...r.pts)
+      for (const g of now.ground ?? []) pts.push(...g.pts)
+      if (grounds) for (const it of [...now.points, ...now.boards]) if (it.buildingId === grounds.id) pts.push(toSite(grounds, v(it.x, it.y)))
     }
     if (pts.length === 0) {
       setView({ cx: building.origin.x + 5, cy: building.origin.y + 4, k: Math.min(size.w, size.h) / 12 })
       return
     }
     const bb = bbox(pts)
-    const pad = size.w < 700 ? 60 : 110
+    if (onGrounds && p.kind !== 'site' && !(now.ground ?? []).length) {
+      // a garden is drawn round the house: before there is one, leave room on every side to draw it in
+      bb.minX -= 5
+      bb.maxX += 5
+      bb.minY -= 5
+      bb.maxY += 5
+    }
+    let pad = size.w < 700 ? 60 : 110
+    let padY = pad
     // indoors the top of the screen holds the switch between plan, ceiling, floor and wall, with a line of help under it
-    const top = wide ? 0 : size.w < 700 ? 56 : 30
-    const k = Math.max(8, Math.min(140, Math.min((size.w - pad * 2) / Math.max(1, bb.maxX - bb.minX), (size.h - pad * 2 - top) / Math.max(1, bb.maxY - bb.minY))))
-    setView({ cx: (bb.minX + bb.maxX) / 2, cy: (bb.minY + bb.maxY) / 2 - top / 2 / k, k })
+    let top = wide ? 0 : size.w < 700 ? 56 : 30
+    // The tools, the tray of items and the panel of what is selected lie over the drawing — on a phone, upright
+    // or on its side, over a good part of it. The drawing is fitted into what they leave clear.
+    let below = 0
+    let left = 0
+    let right = 0
+    const host = svgRef.current?.closest('.workspace')
+    if (host) {
+      const tight = size.w < 760 || size.h < 480
+      const box = host.getBoundingClientRect()
+      for (const el of host.querySelectorAll(tight ? '.dock, .tray, .wirebar, .inspector, .facebar, .float.hint' : '.dock, .tray, .wirebar, .inspector')) {
+        const r = el.getBoundingClientRect()
+        if (r.width < 2 || r.height < 2) continue
+        if (r.width > box.width * 0.5) {
+          // right across: at the top or along the bottom
+          if (r.top - box.top < box.height * 0.3) top = Math.max(top, r.bottom - box.top)
+          else below = Math.max(below, box.bottom - r.top)
+        } else if (r.left - box.left < box.width * 0.2) left = Math.max(left, r.right - box.left)
+        else if (box.right - r.right < box.width * 0.2) right = Math.max(right, box.right - r.left)
+      }
+      top = Math.min(top, size.h * 0.3)
+      below = Math.max(0, Math.min(below, size.h * 0.62))
+      left = Math.min(left, size.w * 0.35)
+      right = Math.min(right, size.w * 0.45)
+      pad = tight ? (size.w < 760 ? 44 : 30) : 60
+      padY = tight ? 24 : below ? 44 : 80
+    }
+    const k = Math.max(8, Math.min(140, Math.min((size.w - pad * 2 - left - right) / Math.max(1, bb.maxX - bb.minX), (size.h - padY * 2 - top - below) / Math.max(1, bb.maxY - bb.minY))))
+    setView({ cx: (bb.minX + bb.maxX) / 2 + (right - left) / 2 / k, cy: (bb.minY + bb.maxY) / 2 + (below - top) / 2 / k, k })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size.w, size.h, building.id, level.id, siteMode])
 
@@ -311,6 +352,11 @@ export function PlanView() {
     fit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size.w > 0 && size.h > 0, p.id, building.id, siteMode])
+
+  useEffect(() => {
+    if (ui.fitNonce) fit()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.fitNonce])
 
   useEffect(() => {
     if (!ui.focus || !size.w) return
@@ -439,7 +485,7 @@ export function PlanView() {
     const shape = ui.stairShape ?? 'straight'
     let going = 0.22
     // a straight flight takes its length from the drag; a turning one only its direction
-    if (b && shape === 'straight') going = Math.max(0.15, Math.min(0.4, round(dist(a, b) / Math.max(1, n - 1), 0.005)))
+    if (b && shape === 'straight') going = Math.max(0.1, Math.min(10, round(dist(a, b) / Math.max(1, n - 1), 0.005)))
     return { x: round(a.x, 0.01), y: round(a.y, 0.01), angle: b ? Math.atan2(b.y - a.y, b.x - a.x) : -Math.PI / 2, width: 0.9, going, turns: shapeTurns(shape, n) }
   }
 
@@ -453,11 +499,10 @@ export function PlanView() {
       if (!st) return
       // put down beside a wall: sit against it instead of astride it
       if (lv) seatStair(lv, st, stairCount(st, stairRise(building, level)))
-      const id = st.id
       setTimeout(() => {
-        select({ t: 'stair', id })
-        setUi({ tool: 'select' })
-        toast(added ? `Stairs placed, and ${added.name} added above for them to lead to` : 'Stairs placed — set the steps and turns in the panel', added ? 5000 : undefined)
+        // the panel is not opened for it: a tap on the stairs does that
+        setUi({ tool: 'select', selection: null })
+        toast(added ? `Stairs placed, and ${added.name} added above for them to lead to. Tap the stairs to change them` : 'Stairs placed — tap them to set the steps and turns', added ? 5000 : undefined)
       })
     })
   }
@@ -515,11 +560,10 @@ export function PlanView() {
             height: kind === 'door' ? 2.0 : 1.2,
             sill: kind === 'door' ? 0 : 0.9,
           })
-          if (o) {
-            const id = o.id
-            setTimeout(() => select({ t: 'opening', id }))
-          }
+          void o
         })
+        // more can be fitted straight away: its panel opens when it is tapped with Select
+        if (ui.selection) select(null)
         return
       }
       case 'board': {
@@ -530,6 +574,19 @@ export function PlanView() {
           const n = p.boards.filter((b) => b.kind === 'feeder-pillar').length + 1
           placeBoard({ buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: 0.6, angle: 0 }, { kind: 'feeder-pillar', name: `Feeder pillar FP${n}`, ways: 6, phases: 3 })
         } else placeBoard(wallPlace(local, 1.6, 1.2))
+        return
+      }
+      case 'ground': {
+        const at = snapV(toSiteXY(sx, sy), 0.1)
+        const kind = ui.groundKind ?? 'lawn'
+        const line = !!GROUND_KIND[kind].line
+        const last = roadPts[roadPts.length - 1]
+        const first = roadPts[0]
+        const need = line ? 2 : 3
+        // tapping the last corner again — or, for a surface, the first — finishes it
+        if (roadPts.length >= need && ((last && dist(at, last) < 14 / view.k) || (!line && first && dist(at, first) < 14 / view.k))) return finishGround()
+        if (last && dist(at, last) < 0.08) return
+        setRoadPts([...roadPts, last ? square(at, [last]) : at])
         return
       }
       case 'road': {
@@ -560,12 +617,10 @@ export function PlanView() {
         const g = snapV(local, 0.05)
         mutate((d) => {
           // coded for the building it is put in: UA-FAP-001
-          const id = addAssetOfType(d, { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: 0, angle: 0 }, ui.placeAsset).id
-          setTimeout(() => {
-            select({ t: 'asset', id })
-            setUi({ tool: 'select' })
-          })
+          addAssetOfType(d, { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: 0, angle: 0 }, ui.placeAsset)
         })
+        if (ui.selection) select(null)
+        toast('Asset placed — tap it with Select to fill in its details')
         return
       }
       case 'obs': {
@@ -603,6 +658,7 @@ export function PlanView() {
           select({ t: 'building', id: hid })
           setUi({ buildingId: hid, levelId: p.buildings.find((b) => b.id === hid)?.levels[0]?.id ?? ui.levelId })
         } else if (ht === 'road') select({ t: 'road', id: hid })
+        else if (ht === 'ground') select({ t: 'ground', id: hid })
         else select(null)
         return
       }
@@ -642,6 +698,8 @@ export function PlanView() {
           } else select({ t: ht, id: hid } as never)
         } else if (ht === 'road') {
           select({ t: 'road', id: hid })
+        } else if (ht === 'ground') {
+          select({ t: 'ground', id: hid })
         } else if (ht === 'other') {
           const b = p.buildings.find((x) => x.id === hid)
           if (b) setUi({ buildingId: b.id, levelId: b.levels[0].id, selection: null })
@@ -654,22 +712,32 @@ export function PlanView() {
     const kind = ui.roadKind ?? 'road'
     if (roadPts.length < (kind === 'parking' ? 3 : 2)) return
     const pts = roadPts
-    mutate((d) => {
-      const id = addRoad(d, kind, pts).id
-      setTimeout(() => select({ t: 'road', id }))
-    })
+    mutate((d) => void addRoad(d, kind, pts))
+    if (ui.selection) select(null)
     setRoadPts([])
+  }
+
+  const finishGround = () => {
+    const kind = ui.groundKind ?? 'lawn'
+    const line = !!GROUND_KIND[kind].line
+    if (roadPts.length < (line ? 2 : 3)) return
+    const pts = roadPts
+    const level = ui.groundLevel
+    mutate((d) => void addGround(d, kind, pts, level === undefined ? {} : { level, ...(kind === 'steps' ? { to: level + 0.5 } : {}) }))
+    if (ui.selection) select(null)
+    setRoadPts([])
+    toast(`${GROUND_KIND[kind].label} laid — tap it with Select to set its height`)
   }
 
   const finishPoly = () => {
     if (poly.length < 3) return
     const pts = polyArea(poly) < 0 ? [...poly].reverse() : poly
     mutate((d) => {
-      const id = addRoom(d, building.id, level.id, pts, ui.roomType as RoomType)?.id
+      addRoom(d, building.id, level.id, pts, ui.roomType as RoomType)
       const l = lvOf(d)
       if (l) syncSpaces(l)
-      if (id) setTimeout(() => select({ t: 'room', id }))
     })
+    if (ui.selection) select(null)
     setPoly([])
   }
 
@@ -797,6 +865,23 @@ export function PlanView() {
       if (ht === 'vertex') {
         gesture.current = { kind: 'vertex', roomId: hid, i: Number(hx) }
         return
+      }
+      if (ht === 'gv' || ht === 'gm') {
+        let i = Number(hx)
+        if (ht === 'gm') {
+          const at = snapV(toSiteXY(x, y), 0.1)
+          mutate((d) => void d.ground?.find((r) => r.id === hid)?.pts.splice(i + 1, 0, at))
+          i += 1
+        }
+        gesture.current = { kind: 'rvertex', roadId: hid, i, garden: true }
+        return
+      }
+      if (ht === 'ground' && ui.selection?.t === 'ground' && ui.selection.id === hid) {
+        const g0 = gardens.find((q) => q.id === hid)
+        if (g0) {
+          gesture.current = { kind: 'gmove', id: hid, start: toSiteXY(x, y), pts: g0.pts, sx: x, sy: y, moved: false }
+          return
+        }
       }
       if (ht === 'rv' || ht === 'rm') {
         let i = Number(hx)
@@ -1111,11 +1196,23 @@ export function PlanView() {
         return
       }
       case 'rvertex': {
-        const at = snapV(toSiteXY(x, y), 0.25)
+        const at = snapV(toSiteXY(x, y), g.garden ? 0.1 : 0.25)
         mutate((d) => {
-          const r = d.roads?.find((q) => q.id === g.roadId)
+          const r = (g.garden ? d.ground : d.roads)?.find((q) => q.id === g.roadId)
           if (r && r.pts[g.i]) r.pts[g.i] = at
         }, `rv:${g.roadId}:${g.i}`)
+        return
+      }
+      case 'gmove': {
+        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
+        g.moved = true
+        const s = toSiteXY(x, y)
+        const dx = Math.round((s.x - g.start.x) / 0.1) * 0.1
+        const dy = Math.round((s.y - g.start.y) / 0.1) * 0.1
+        mutate((d) => {
+          const r = d.ground?.find((q) => q.id === g.id)
+          if (r) r.pts = g.pts.map((q) => v(q.x + dx, q.y + dy))
+        }, `gmove:${g.id}`)
         return
       }
       case 'building': {
@@ -1216,11 +1313,11 @@ export function PlanView() {
         return
       }
       mutate((d) => {
-        const id = addRoom(d, building.id, level.id, rectPoly(g.a, b), ui.roomType as RoomType)?.id
+        addRoom(d, building.id, level.id, rectPoly(g.a, b), ui.roomType as RoomType)
         const l = lvOf(d)
         if (l) syncSpaces(l)
-        if (id) setTimeout(() => select({ t: 'room', id }))
       })
+      if (ui.selection) select(null)
       return
     }
     if (g.kind === 'wall') {
@@ -1258,6 +1355,10 @@ export function PlanView() {
     if (g.kind === 'wallmove' && !g.moved) return
     if (g.kind === 'building' && !g.moved) {
       tapAt(x, y, `building:${g.id}`)
+      return
+    }
+    if (g.kind === 'gmove' && !g.moved) {
+      tapAt(x, y, `ground:${g.id}`)
       return
     }
     if (g.kind === 'item' && !g.moved && ui.tool === 'select') return
@@ -1361,6 +1462,9 @@ export function PlanView() {
   const circuitColor = (id?: ID) => p.circuits.find((c) => c.id === id)?.color ?? '#9aa7b8'
   const levelIds = new Set([level.id])
   const selRoad: Road | undefined = sel?.t === 'road' ? roads.find((r) => r.id === sel.id) : undefined
+  const selGround: Ground | undefined = sel?.t === 'ground' ? gardens.find((r) => r.id === sel.id) : undefined
+  /** Out of doors the garden can be tapped; indoors it is only there to be seen. */
+  const gardenLive = (onGrounds || siteMode) && !voidView
   const extra = useMemo(() => {
     const out: { b: Building; points: Point[]; boards: Board[] }[] = []
     if (building.grounds) {
@@ -1681,6 +1785,7 @@ export function PlanView() {
           <pattern id="joists-y" width={0.4} height={0.4} patternUnits="userSpaceOnUse">
             <line x1={0.2} y1={0} x2={0.2} y2={0.4} stroke="var(--plan-joist)" strokeWidth={Math.max(0.047, px(1.2))} />
           </pattern>
+          <GardenDefs />
           <pattern id="floor-solid" width={0.5} height={0.5} patternUnits="userSpaceOnUse">
             <circle cx={0.12} cy={0.12} r={Math.max(0.02, px(0.9))} fill="var(--plan-joist)" />
             <circle cx={0.37} cy={0.37} r={Math.max(0.02, px(0.9))} fill="var(--plan-joist)" />
@@ -1689,7 +1794,10 @@ export function PlanView() {
         <g ref={sceneRef} transform={`translate(${size.w / 2 - view.cx * k} ${size.h / 2 - view.cy * k}) scale(${k})`} style={{ ['--px' as string]: 1 / k }}>
           <rect ref={gridRef} x={view.cx - size.w / k} y={view.cy - size.h / k} width={(size.w / k) * 2} height={(size.h / k) * 2} fill="url(#grid-major)" />
 
-          {/* Roads, paths and yards, under everything else */}
+          {/* The garden, under everything else */}
+          {!voidView && <GardenLayer list={gardens} selId={selGround?.id} hit={gardenLive && ui.tool !== 'ground' && ui.tool !== 'road'} px={px} k={k} labels={ui.layers.labels} dim={!gardenLive} />}
+
+          {/* Roads, paths and yards */}
           {roads.length > 0 && (
             <g className="plan-roads">
               {roads.map((r) => {
@@ -1929,6 +2037,8 @@ export function PlanView() {
               </g>
             )
           })()}
+          {ui.tool === 'ground' && roadPts.length > 0 && <GardenDraft kind={ui.groundKind ?? 'lawn'} pts={roadPts} tip={hover ? snapV(toSite(building, hover), 0.1) : undefined} px={px} />}
+          {selGround && ui.tool === 'select' && gardenLive && <GardenHandles g={selGround} px={px} />}
           {selRoad && (ui.tool === 'select' || siteMode) && (
             <g>
               {selRoad.pts.map((q, i) => {
@@ -2426,6 +2536,34 @@ export function PlanView() {
           </button>
         </div>
       )}
+      {ui.tool === 'ground' && roadPts.length > 0 && (() => {
+        const gk = GROUND_KIND[ui.groundKind ?? 'lawn']
+        const need = gk.line ? 2 : 3
+        return (
+          <div className="float pick-bar draw-bar" role="status">
+            <span>
+              {roadPts.length < need
+                ? gk.line
+                  ? 'Tap where it runs to next.'
+                  : `Tap each corner of the ${gk.label.toLowerCase()}.`
+                : gk.line
+                  ? `${groundSize({ kind: gk.id, pts: roadPts } as Ground).toFixed(1)} m so far — tap on, or Finish.`
+                  : `${roadPts.length} corners — tap the first one again, or Finish.`}
+            </span>
+            {roadPts.length >= need && (
+              <button className="btn primary sm" data-tour="garden-finish" onClick={finishGround}>
+                Finish
+              </button>
+            )}
+            <button className="btn sm" onClick={() => setRoadPts(roadPts.slice(0, -1))}>
+              Undo corner
+            </button>
+            <button className="btn sm ghost" onClick={() => setRoadPts([])}>
+              Cancel
+            </button>
+          </div>
+        )
+      })()}
       {ui.tool === 'road' && roadPts.length > 0 && (
         <div className="float pick-bar draw-bar" role="status">
           <span>

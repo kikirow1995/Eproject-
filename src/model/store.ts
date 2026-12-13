@@ -8,11 +8,11 @@ import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
 import { overall } from './progress'
 import { ensureGrounds, keepRegister } from './site'
-import type { ID, Leg, NodeRef, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
+import type { GroundKind, ID, Leg, NodeRef, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site' | 'road'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site' | 'road' | 'ground'
 
 export interface Layers {
   cables: boolean
@@ -105,6 +105,13 @@ export interface UI {
   /** Site tool: what a tap on open ground does. */
   /** What the Road tool draws next. */
   roadKind?: 'road' | 'path' | 'parking'
+  /** What the Garden tool lays next, and the height it is laid at (unset: the usual height for that kind). */
+  groundKind?: GroundKind
+  groundLevel?: number
+  /** The tool dock folded away to a single button. */
+  dockShut?: boolean
+  /** Which group of tools the dock is showing (phones). */
+  dockGroup?: string
   /** Assets tab: show only this building's. */
   assetBuilding?: ID
   /** What the 2D view looks at: the plan, the ceiling, under the floor, or one wall square-on. */
@@ -113,9 +120,16 @@ export interface UI {
   elev?: WallFace
   /** Waiting for a tap on the plan to say which wall to look at. */
   pickWall?: boolean
+  /** Bumped to ask the plan to fit everything on the screen again. */
+  fitNonce?: number
+  /** Asks the 3D view to put the camera somewhere: from outside looking at a place, or — walking — stood at one. Scene metres: x across, y up, z down the plan. */
+  shot?: { from: [number, number, number]; to: [number, number, number]; nonce: number }
+  /** Which page of the Test tab, and of the More tab, is showing. */
+  testView?: 'schedule' | 'points' | 'p2p'
+  moreView?: 'project' | 'obs' | 'materials' | 'data'
 }
 
-const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true }
+export const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true }
 
 export const defaultSettings = (): Settings => ({
   company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },
