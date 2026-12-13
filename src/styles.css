@@ -3196,3 +3196,33 @@ button.chip.on {
     flex-basis: 100%;
   }
 }
+
+/* the roof of a porch, an extension or a wing */
+.part-roof {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-2, var(--panel));
+}
+.part-roof-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.stair-shapes.part-kinds {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.stair-shapes.part-kinds .stair-shape {
+  padding: 6px 2px 5px;
+}
+
+/* on a phone the hint runs to two lines, so a button that sits under it goes lower */
+@media (max-width: 760px) {
+  .has-faces .under-hint {
+    top: calc(var(--under-faces) + 80px);
+  }
+}

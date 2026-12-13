@@ -2,10 +2,10 @@
 // and what the outside walls are faced with.
 
 import { Box, Minus, Plus, RotateCw } from 'lucide-react'
-import { ROOF_KINDS, defaultRoof, roofForm, roofLevel } from '../geom/roof'
+import { ROOF_KINDS, defaultRoof, partSummary, roofForm, roofLevel, setPartRoof, type RoofPart } from '../geom/roof'
 import { WALL_FINISHES } from '../model/catalog'
 import { useProject, useStore } from '../model/store'
-import type { Building, ID, RoofKind, WallFinish } from '../model/types'
+import type { Building, ID, Roof, RoofKind, WallFinish } from '../model/types'
 import { Modal } from '../ui/kit'
 
 export const RoofIcon = ({ size = 19 }: { size?: number }) => (
@@ -48,11 +48,79 @@ function StepBy({ label, text, less, more, onLess, onMore }: { label: string; te
   )
 }
 
+/** Show a building whole, roof on, in 3D. */
+export function seeRoof(buildingId: ID) {
+  const { setUi, setLayers } = useStore.getState()
+  setLayers({ roof: true, allLevels: true })
+  setUi({ mode: '3d', tool: 'select', panel: 'none', selection: null, buildingId })
+}
+
+const PART_KINDS: { id: RoofKind; label: string }[] = [
+  { id: 'mono', label: 'Lean-to' },
+  { id: 'gable', label: 'Gable' },
+  { id: 'hip', label: 'Hip' },
+  { id: 'flat', label: 'Flat' },
+]
+
+/** The roof over one part of a building other than its main roof: a porch, an extension, a wing. */
+export function PartRoof({ buildingId, part, named = true }: { buildingId: ID; part: RoofPart; named?: boolean }) {
+  const p = useProject()
+  const main = p.buildings.find((x) => x.id === buildingId)?.roof
+  const { mutate, setLayers } = useStore.getState()
+  const r = part.roof
+  const put = (next: Roof | null, key?: string) =>
+    mutate((d) => {
+      const x = d.buildings.find((q) => q.id === buildingId)
+      if (x) setPartRoof(x, part, next)
+    }, key)
+  const pick = (k: RoofKind) => {
+    if (k === r.kind) return
+    // a lean-to is laid shallow; a ridged roof takes the pitch of the main one
+    put({ kind: k, pitch: k === 'mono' ? 15 : main && main.kind !== 'flat' ? main.pitch : 35, overhang: r.overhang })
+    setLayers({ roof: true })
+  }
+  const step = (by: number) => put({ ...r, pitch: Math.max(5, Math.min(60, Math.round(r.pitch / 5) * 5 + by)) }, `prp${part.key}`)
+  const hang = (by: number) => put({ ...r, overhang: Math.max(0, Math.min(1.5, Math.round((r.overhang + by) * 100) / 100)) }, `pro${part.key}`)
+  return (
+    <div className="part-roof">
+      {named && (
+        <div className="part-roof-head">
+          <b>{part.name}</b>
+          <span className="tiny faint">{partSummary(part)}</span>
+        </div>
+      )}
+      <div className="stair-shapes part-kinds" role="group" aria-label={`Roof over ${part.name}`}>
+        {PART_KINDS.map((k) => (
+          <button key={k.id} className={`stair-shape ${r.kind === k.id ? 'on' : ''}`} aria-pressed={r.kind === k.id} onClick={() => pick(k.id)}>
+            <RoofGlyph kind={k.id} size={34} />
+            {k.label}
+          </button>
+        ))}
+      </div>
+      {r.kind !== 'flat' && <StepBy label="Pitch" text={`${Math.round(r.pitch)}°`} less={r.pitch > 5} more={r.pitch < 60} onLess={() => step(-5)} onMore={() => step(5)} />}
+      <StepBy label="Overhang" text={`${Math.round(r.overhang * 1000)} mm`} less={r.overhang > 0.001} more={r.overhang < 1.5} onLess={() => hang(-0.05)} onMore={() => hang(0.05)} />
+      {part.held !== undefined && r.kind !== 'flat' && <div className="tiny faint">Built at {part.held}° — any steeper and it would rise over the windows of the storey above.</div>}
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {(r.kind === 'gable' || r.kind === 'mono') && (
+          <button className="btn sm" onClick={() => put({ ...r, turn: ((r.turn ?? 0) + 1) % 4 })}>
+            <RotateCw size={15} /> {r.kind === 'gable' ? 'Turn the ridge' : part.leans ? 'Fall to another side' : 'Turn the slope'}
+          </button>
+        )}
+        {part.own && (
+          <button className="btn sm ghost" onClick={() => put(null)} title="Go back to the roof worked out for this part">
+            Back to automatic
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: () => void }) {
   const p = useProject()
   const b = p.buildings.find((x) => x.id === buildingId)
   if (!b) return null
-  const { mutate, setUi, setLayers, toast } = useStore.getState()
+  const { mutate, setLayers, toast } = useStore.getState()
   const set = (fn: (x: Building) => void, key?: string) =>
     mutate((d) => {
       const x = d.buildings.find((q) => q.id === buildingId)
@@ -74,10 +142,10 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
     }
   }
   const see = () => {
-    setLayers({ roof: true, allLevels: true })
-    setUi({ mode: '3d', tool: 'select', panel: 'none', selection: null, buildingId })
+    seeRoof(buildingId)
     onSee?.()
   }
+  const others = form?.parts.filter((x) => !x.main && !x.fixed) ?? []
   return (
     <div className="col" style={{ gap: 12 }}>
       <div className="stair-shapes" role="group" aria-label="Roof shape">
@@ -113,6 +181,15 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
           <RotateCw size={16} /> {roof.kind === 'gable' ? 'Turn the ridge the other way' : 'Turn the slope to face another side'}
         </button>
       )}
+      {roof && others.length > 0 && (
+        <div className="col" style={{ gap: 8 }}>
+          <div className="section-title">Porch, extensions and other parts</div>
+          <div className="tiny faint">Each part that sticks out from the main building, or stops short of its top storey, has a roof of its own. Pick the one you want.</div>
+          {others.map((part) => (
+            <PartRoof key={part.key} buildingId={buildingId} part={part} />
+          ))}
+        </div>
+      )}
       <label className="field">
         <span className="label">Outside walls</span>
         <select className="input" value={b.finish ?? 'brick'} onChange={(e) => set((x) => void (x.finish = e.target.value as WallFinish))} aria-label="Outside walls">
@@ -127,8 +204,8 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
         <div className="tiny faint">
           {form && on
             ? `Sits on ${on.name}, ${form.top.toFixed(1)} m above the ground at its highest. ${
-                form.flats.some((f) => !f.main) ? 'Lower parts with nothing built over them get a flat roof of their own. ' : ''
-              }${roof.kind === 'flat' ? 'A flat roof follows the outline of the walls.' : 'A pitched roof spans the whole storey, corner to corner.'}`
+                roof.kind === 'flat' ? 'A flat roof follows the outline of the walls.' : others.length ? 'The main roof spans the main walls, corner to corner.' : 'A pitched roof spans the whole storey, corner to corner.'
+              }`
             : 'Draw the walls of the building and the roof goes on over the top storey.'}
         </div>
       )}

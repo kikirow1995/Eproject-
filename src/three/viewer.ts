@@ -40,6 +40,7 @@ import type { Layers, Target } from '../model/store'
 import { cableMakeup, groupOfLight, groupsOfSwitch } from '../model/lighting'
 import { isLinked } from '../model/site'
 import type { Building, ID, JoistDir, Level, Placed, Project, Road, Selection, Stair, Vec2, Vec3 } from '../model/types'
+import { guardTap } from '../plan/hit'
 import { OBS_COLOR } from '../plan/symbols'
 
 export interface ViewOpts {
@@ -162,6 +163,8 @@ function plate(pts: THREE.Vector3[], thick: number): THREE.BufferGeometry {
 /** Thickness of floorboards, and of the plasterboard under a ceiling. */
 const BOARD = 0.022
 const PLASTER = 0.0125
+/** How far a ceiling is drawn below the top of its walls. */
+const CEIL_DROP = 0.006
 
 /** Joists over an area on plan: a box for each, between two heights, wherever its line crosses the area. */
 function joistBoxes(regions: Region[], dir: JoistDir, y0: number, y1: number): THREE.BufferGeometry[] {
@@ -755,7 +758,8 @@ export class Viewer {
           const cg = ceilWells.length ? sheet(cutOut(r.poly, ceilWells)) : geo.clone()
           if (cg) {
             const ceil = new THREE.Mesh(cg, ceilMat)
-            ceil.position.y = l.height
+            // a hair under the top of the walls: level with it, the ceiling and the underside of whatever sits on the walls — a flat roof, the wall above — flicker through each other
+            ceil.position.y = l.height - CEIL_DROP
             ceil.userData = { t: 'ceiling', levelId: l.id, buildingId: b.id }
             lg.add(ceil)
             this.ceilingMeshes.push(ceil)
@@ -1782,6 +1786,7 @@ export class Viewer {
     const d = this.drag
     if (!d || d.id !== e.pointerId) return
     this.drag = null
+    guardTap(e, this.renderer.domElement)
     if (d.moved || performance.now() - d.t > 600) return
     const now = performance.now()
     const dbl = now - this.lastTap < 340

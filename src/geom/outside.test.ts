@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { rectPoly, v } from './geom'
+import { bbox, rectPoly, v } from './geom'
 import { cutOut, inRegions, levelFootprint, merge, onFloor, regionArea, stairWells, uncovered } from './regions'
-import { defaultRoof, roofForm, roofLevel } from './roof'
+import { defaultRoof, roofForm, roofLevel, roofRects, setPartRoof } from './roof'
 import { addBuilding, addLevel, addRoom, addStair, newProject } from '../model/ops'
 
 const house = () => {
@@ -154,9 +154,134 @@ describe('roofs', () => {
     addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(4, 5)), 'bedroom')
     b.roof = defaultRoof('gable')
     const f = roofForm(b)!
-    const lower = f.flats.filter((x) => !x.main)
+    expect(f.rect.x1).toBeLessThan(4.5)
+    // under a flat main roof the lower part is flat as well
+    b.roof = defaultRoof('flat')
+    const lower = roofForm(b)!.flats.filter((x) => !x.main)
     expect(lower).toHaveLength(1)
     expect(lower[0].h).toBeCloseTo(2.4, 5)
-    expect(f.rect.x1).toBeLessThan(4.5)
+  })
+})
+
+describe('roofs over porches, extensions and wings', () => {
+  // an 8 m by 6 m house with a 2 m by 1.6 m porch on the front (the high-y side)
+  const withPorch = (storeys: 1 | 2) => {
+    const p = newProject('t')
+    const b = addBuilding(p, 'House')
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(8, 6)), 'living')
+    addRoom(p, b.id, g.id, rectPoly(v(3, 6), v(5, 7.6)), 'hall', 'Porch')
+    const up = storeys === 2 ? addLevel(p, b.id)! : undefined
+    if (up) addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(8, 6)), 'bedroom')
+    b.roof = defaultRoof('gable')
+    return { p, b, g, up }
+  }
+  const heights = (pts: { h: number }[]) => [Math.min(...pts.map((q) => q.h)), Math.max(...pts.map((q) => q.h))]
+
+  it('splits an outline into the rectangles a roof goes over', () => {
+    const L = roofRects([[v(0, 0), v(8, 0), v(8, 6), v(5, 6), v(5, 7.6), v(3, 7.6), v(3, 6), v(0, 6)]])
+    expect(L).toHaveLength(2)
+    expect(L[0].rect).toEqual({ x0: 0, y0: 0, x1: 8, y1: 6 })
+    expect(L[1].rect).toEqual({ x0: 3, y0: 6, x1: 5, y1: 7.6 })
+    // a plain rectangle, a bay too small to bother with, and walls at an angle are each left whole
+    expect(roofRects([rectPoly(v(0, 0), v(4, 3))])).toEqual([{ rect: { x0: 0, y0: 0, x1: 4, y1: 3 }, whole: true }])
+    expect(roofRects([[v(0, 0), v(8, 0), v(8, 6), v(5, 6), v(5, 6.3), v(4, 6.3), v(4, 6), v(0, 6)]])).toHaveLength(1)
+    expect(roofRects([[v(0, 0), v(6, 0), v(8, 3), v(6, 6), v(0, 6)]])).toEqual([{ rect: { x0: 0, y0: 0, x1: 8, y1: 6 }, whole: true }])
+  })
+
+  it('gives a porch under a higher wall a lean-to that falls away from the house', () => {
+    const { b, g, up } = withPorch(2)
+    const f = roofForm(b)!
+    expect(f.parts.map((x) => x.name)).toEqual(['Main roof', 'Porch'])
+    const porch = f.parts[1]
+    expect(porch).toMatchObject({ levelId: g.id, lower: true, main: false, own: false, leans: true })
+    expect(porch.roof.kind).toBe('mono')
+    expect(f.flats).toHaveLength(0)
+    // the main roof is as it was: two slopes and two gable ends; then the lean-to and its two cheeks
+    const slopes = f.faces.filter((x) => x.kind === 'slope')
+    expect(slopes).toHaveLength(3)
+    expect(f.faces.filter((x) => x.kind === 'wall')).toHaveLength(4)
+    const lean = slopes[2]
+    const [lo, hi] = heights(lean.pts)
+    const H = g.elevation + g.height
+    // high against the house, low at the front, and clear of the bedroom window sills
+    expect(lean.pts.filter((q) => q.h === hi).every((q) => q.y < 6.2)).toBe(true)
+    expect(lean.pts.filter((q) => q.h === lo).every((q) => q.y > 7.6)).toBe(true)
+    expect(lo).toBeLessThan(H)
+    expect(hi).toBeGreaterThan(H + 0.3)
+    expect(hi).toBeLessThanOrEqual(up!.elevation + 0.8 + 1e-6)
+    expect(porch.top).toBeLessThan(f.top)
+  })
+
+  it('lets the porch have any roof, and goes back to the worked-out one', () => {
+    const { b, g } = withPorch(2)
+    const porch = () => roofForm(b)!.parts[1]
+    setPartRoof(b, porch(), { kind: 'gable', pitch: 30, overhang: 0.15 })
+    expect(b.roofParts).toHaveLength(1)
+    let f = roofForm(b)!
+    expect(f.parts[1]).toMatchObject({ own: true })
+    expect(f.parts[1].roof.kind).toBe('gable')
+    // a gable porch: two slopes, the ridge running out from the house, and one gable wall at the front
+    const mine = f.faces.slice(4)
+    expect(mine.filter((x) => x.kind === 'slope')).toHaveLength(2)
+    const walls = mine.filter((x) => x.kind === 'wall')
+    expect(walls).toHaveLength(1)
+    expect(walls[0].pts.every((q) => q.y > 7.6)).toBe(true)
+    const ridge = heights(mine[0].pts)[1]
+    const top = mine[0].pts.filter((q) => q.h === ridge)
+    expect(top[0].x).toBeCloseTo(4, 5)
+    expect(Math.abs(top[0].y - top[1].y)).toBeGreaterThan(1.5)
+    // changing it again replaces the choice rather than adding another
+    setPartRoof(b, porch(), { kind: 'flat', pitch: 15, overhang: 0.1 })
+    expect(b.roofParts).toHaveLength(1)
+    f = roofForm(b)!
+    expect(f.flats).toHaveLength(1)
+    expect(f.flats[0]).toMatchObject({ main: false, h: g.elevation + g.height })
+    // the flat roof stops at the house wall and oversails the other three sides
+    const fb = bbox(f.flats[0].region[0])
+    expect(fb.minY).toBeGreaterThan(5.9)
+    expect(fb.maxY).toBeGreaterThan(7.7)
+    setPartRoof(b, porch(), { kind: 'hip', pitch: 30, overhang: 0.15 })
+    expect(roofForm(b)!.faces.slice(4).filter((x) => x.kind === 'slope')).toHaveLength(3)
+    setPartRoof(b, porch(), null)
+    expect(b.roofParts).toBeUndefined()
+    expect(porch().roof.kind).toBe('mono')
+  })
+
+  it('roofs a porch on a bungalow by itself, and keeps the main roof to the main walls', () => {
+    const { b, g } = withPorch(1)
+    const f = roofForm(b)!
+    expect(f.parts.map((x) => x.name)).toEqual(['Main roof', 'Porch'])
+    expect(f.parts[1]).toMatchObject({ lower: false, leans: true })
+    expect(f.parts[1].roof.kind).toBe('gable')
+    // the main roof no longer reaches out over the porch
+    expect(f.rect.y1).toBeLessThan(6.2)
+    const H = g.elevation + g.height
+    const slopes = f.faces.filter((x) => x.kind === 'slope')
+    // nothing of any roof hangs below the wall top where the porch joins the house: it would show in the porch
+    for (const s of slopes) for (const q of s.pts) if (q.h < H - 1e-6) expect(q.x < 3 - 0.05 || q.x > 5 + 0.05 || q.y > 7.6 || q.y < 0).toBe(true)
+    // the porch ridge runs back into the main slope, and stops where it meets it
+    const porchSlopes = slopes.filter((s) => s.pts.every((q) => q.x > 2.5 && q.x < 5.5 && q.y > 4))
+    expect(porchSlopes.length).toBeGreaterThanOrEqual(2)
+    const ridge = Math.max(...porchSlopes.flatMap((s) => s.pts.map((q) => q.h)))
+    const back = Math.min(...porchSlopes.flatMap((s) => s.pts.filter((q) => q.h === ridge).map((q) => q.y)))
+    expect(back).toBeLessThan(6)
+    const mainT = Math.tan((35 * Math.PI) / 180)
+    const mainThere = H + (f.rect.y1 - back) * mainT
+    expect(mainThere).toBeGreaterThanOrEqual(ridge)
+    expect(mainThere - ridge).toBeLessThan(0.15)
+    // with a hipped main roof the porch is hipped too
+    b.roof = defaultRoof('hip')
+    expect(roofForm(b)!.parts[1].roof.kind).toBe('hip')
+  })
+
+  it('leaves a plain building exactly as it was, and forgets choices for storeys that have gone', () => {
+    const { b } = house()
+    b.roof = defaultRoof('gable')
+    expect(roofForm(b)!.parts).toHaveLength(1)
+    b.roofParts = [{ levelId: 'gone', at: v(1, 1), roof: defaultRoof('flat') }]
+    expect(roofForm(b)!.parts[0].roof.kind).toBe('gable')
+    setPartRoof(b, { levelId: b.levels[0].id, rect: { x0: 50, y0: 50, x1: 51, y1: 51 }, at: v(50.5, 50.5) }, null)
+    expect(b.roofParts).toBeUndefined()
   })
 })

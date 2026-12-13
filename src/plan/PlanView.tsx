@@ -1,4 +1,5 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
+import { guardTap, hitUnder } from './hit'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { routeCorners, routeOf, tailPath, voidBand } from '../elec/routes'
 import {
@@ -673,7 +674,7 @@ export function PlanView() {
   }
 
   // ── Pointer handling ──
-  const hitOf = (e: React.PointerEvent) => (e.target as Element).closest?.('[data-hit]')?.getAttribute('data-hit') ?? null
+  const hitOf = (e: React.PointerEvent): string | null => hitUnder(e)
 
   /** Drop whatever is half done: the pointer has gone without finishing it. Nothing is placed or changed. */
   const abandon = () => {
@@ -1140,6 +1141,7 @@ export function PlanView() {
   const onUp = (e: React.PointerEvent) => {
     const { x, y } = evXY(e)
     ptrs.current.up(e.pointerId)
+    guardTap(e, e.currentTarget)
     const g = gesture.current
     if (!g) return
     if (g.kind === 'pinch') return settle(e.pointerId)

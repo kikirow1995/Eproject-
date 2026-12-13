@@ -1,5 +1,6 @@
-import { ArrowLeftRight, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, X, Zap } from 'lucide-react'
-import { RoofControls } from './Roof'
+import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, X, Zap } from 'lucide-react'
+import { PartRoof, RoofControls, seeRoof } from './Roof'
+import { roofOver } from '../geom/roof'
 import { CableWiring, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
 import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
@@ -139,6 +140,8 @@ function RoomEditor({ id }: { id: ID }) {
     }, key)
   const per = r.poly.reduce((a, q, i) => a + Math.hypot(q.x - r.poly[(i + 1) % r.poly.length].x, q.y - r.poly[(i + 1) % r.poly.length].y), 0)
   const inside = roomContents(p, l.id, l, r.id)
+  // a porch, an extension or a wing has a roof of its own to choose
+  const over = b && !r.open && r.source !== 'zone' ? roofOver(b, l.id, r.poly) : undefined
   return (
     <>
       <Text
@@ -188,6 +191,15 @@ function RoomEditor({ id }: { id: ID }) {
             ]}
           />
         </Field>
+      )}
+      {b && over && (
+        <div className="col gap4">
+          <div className="section-title">Roof over this {over.lower ? 'part' : 'wing'}</div>
+          <PartRoof buildingId={b.id} part={over} named={false} />
+          <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => seeRoof(b.id)}>
+            <Box size={15} /> See it in 3D
+          </button>
+        </div>
       )}
       {(inside.points.length > 0 || inside.assets.length > 0 || inside.boards.length > 0) && (
         <div className="col gap4">

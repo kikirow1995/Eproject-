@@ -160,6 +160,12 @@ export interface Building {
   levels: Level[]
   /** The roof over the top storey; none until one is chosen. */
   roof?: Roof
+  /**
+   * Roofs chosen for other parts of the building — a porch, an extension, a wing —
+   * where they are to differ from the one worked out for them. Each belongs to
+   * the part of its storey that `at` falls in.
+   */
+  roofParts?: { levelId: ID; at: Vec2; roof: Roof }[]
   /** What the outside walls are faced with. */
   finish?: WallFinish
   /** Short code used at the front of this building's asset codes, such as B01 or GATE. */

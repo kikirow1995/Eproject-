@@ -7,6 +7,7 @@
 // ceiling line and one below the floor stand for the joist spaces: a cable
 // taken into one of them is picked up again in the ceiling or under-floor view.
 
+import { guardTap, hitUnder } from './hit'
 import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, FlipHorizontal2, Maximize, Minus, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { nodeItem, routeOf, tailPath } from '../elec/routes'
@@ -311,7 +312,7 @@ export function ElevationView() {
     }, `elev:${hit}`)
   }
 
-  const hitOf = (e: React.PointerEvent): string | null => (e.target as Element).closest?.('[data-hit]')?.getAttribute('data-hit') ?? null
+  const hitOf = (e: React.PointerEvent): string | null => hitUnder(e)
 
   const onDown = (e: React.PointerEvent) => {
     try {
@@ -377,6 +378,7 @@ export function ElevationView() {
   const end = (e: React.PointerEvent, tap: boolean) => {
     const { x, y } = evXY(e)
     ptrs.current.up(e.pointerId)
+    guardTap(e, e.currentTarget)
     const g = gesture.current
     if (!g) return
     if (g.kind === 'pinch') {
