@@ -11,12 +11,12 @@ import {
   LandPlot,
   Layers as LayersIcon,
   ListFilter,
-  Menu,
   Network,
   Plug,
   Plus,
   Redo2,
   Route,
+  Search,
   Square,
   Trash2,
   Trees,
@@ -45,7 +45,6 @@ import { ElevationView, WallHead } from '../plan/ElevationView'
 import { PlanView } from '../plan/PlanView'
 import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
-import { Explorer } from './Explorer'
 import { Inspector } from './Inspector'
 import { OutsidePrompt } from './Wiring'
 import { LabelSheet } from './LabelSheet'
@@ -265,8 +264,8 @@ export function ModelTab() {
   return (
     <>
       <div className="topbar">
-        <button className="icon-btn" onClick={() => setUi({ explorer: true })} aria-label="Site menu" title="Site menu — find and teleport to anything">
-          <Menu size={19} />
+        <button className="icon-btn" onClick={() => setUi({ explorer: true })} aria-label="Find" title="Find anything and go to it  ( / )" data-tour="find">
+          <Search size={19} />
         </button>
         <button className="btn ghost level-btn" onClick={() => setUi({ panel: 'levels' })} title="Buildings and levels" aria-label={`Buildings and levels — ${building.name}, ${level.name}`}>
           <Building2 size={16} className="desk-only" style={{ flex: '0 0 auto' }} />
@@ -596,7 +595,6 @@ export function ModelTab() {
         )}
 
         <Inspector />
-        {ui.explorer && <Explorer />}
         {ui.panel === 'circuits' && <CircuitsPanel />}
         {ui.panel === 'layers' && <LayersPanel />}
       </div>

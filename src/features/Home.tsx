@@ -1,9 +1,10 @@
-import { Building2, CirclePlay, Copy, Download, FileText, FolderOpen, Home as HouseIcon, Plus, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
+import { Building2, CirclePlay, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, Search, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { STANDARD } from '../elec/bs7671'
 import { downloadText, safeName } from '../model/actions'
 import { migrate, useStore } from '../model/store'
-import type { Project } from '../model/types'
+import { readPack } from '../model/share'
+import type { Project, ProjectMeta } from '../model/types'
 import { storage } from '../platform/storage'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 import { ProgressBar } from './ProgressTab'
@@ -21,16 +22,17 @@ export async function exportProject(id: string) {
 }
 
 export function importFile(file: File) {
-  const { importProject, toast } = useStore.getState()
+  const { importProject, importShared, toast } = useStore.getState()
   const reader = new FileReader()
   reader.onload = () => {
     try {
-      const raw = JSON.parse(String(reader.result))
-      const p = (raw?.project ?? raw) as Project
-      if (!p || !Array.isArray(p.buildings) || !Array.isArray(p.circuits)) throw new Error('not a project')
-      void importProject(migrate(p)).then(() => toast('Project imported'))
+      const got = readPack(JSON.parse(String(reader.result)))
+      if (!got) throw new Error('not a project')
+      // a client's copy comes in as it is, read-only; a backup comes in as a job to carry on with
+      if (got.shared) void importShared(got.projects).then(() => toast(got.projects.length > 1 ? `${got.projects.length} builds have been shared with you` : 'This is a read-only copy: look round it, search it, read the results'))
+      else void importProject(migrate(got.projects[0])).then(() => toast('Project imported'))
     } catch {
-      toast('That file is not an EProject backup.')
+      toast('That file is not an EProject backup or a client’s copy.')
     }
   }
   reader.readAsText(file)
@@ -56,6 +58,99 @@ export function Home() {
   useEffect(() => {
     if (!useStore.getState().settings.welcomed) openTourMenu()
   }, [])
+
+  const mine = index.filter((m) => !m.sharedBy)
+  const shared = index.filter((m) => m.sharedBy)
+  const card = (m: ProjectMeta) => (
+              <div key={m.id} className="card click col" onClick={() => run(openProject(m.id))} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && run(openProject(m.id))}>
+                <div className="row" style={{ alignItems: 'flex-start' }}>
+                  <div className="proj-ico" title={m.kind === 'site' ? 'A site of several buildings' : undefined}>
+                    {m.kind === 'site' ? <Building2 size={18} /> : <HouseIcon size={18} />}
+                  </div>
+                  <div className="grow">
+                    <div className="bold ellipsis" style={{ fontSize: 15 }}>
+                      {m.name}
+                    </div>
+                    <div className="small muted ellipsis">{m.siteAddress || m.clientName || 'No address yet'}</div>
+                  </div>
+                  {m.sharedBy ? (
+                    <span className="chip blue" title="A read-only copy that was shared with you">
+                      <Eye size={12} /> {m.sharedBy}
+                    </span>
+                  ) : (
+                    !!m.open && (
+                      <span className="chip warn" title={`${m.open} note${m.open === 1 ? '' : 's'} still to deal with`}>
+                        <NotebookText size={12} /> {m.open}
+                      </span>
+                    )
+                  )}
+                </div>
+                <div className="row" style={{ gap: 14, marginTop: 4 }}>
+                  {m.kind === 'site' && (
+                    <div className="stat">
+                      <b>{m.counts.buildings}</b>
+                      <span className="tiny muted">buildings</span>
+                    </div>
+                  )}
+                  <div className="stat">
+                    <b>{m.counts.circuits}</b>
+                    <span className="tiny muted">circuits</span>
+                  </div>
+                  <div className="stat">
+                    <b>{m.counts.points}</b>
+                    <span className="tiny muted">points</span>
+                  </div>
+                  <div className="stat">
+                    <b>{m.counts.certificates}</b>
+                    <span className="tiny muted">certificates</span>
+                  </div>
+                  <span className="grow" />
+                </div>
+                {m.progress !== undefined && (
+                  <div className="proj-bar" title="Progress on the job">
+                    <ProgressBar value={m.progress} label={`${m.name}: progress on the job`} />
+                    <span className="tiny muted nowrap">
+                      <b style={{ color: 'var(--text)' }}>{m.progress}%</b> done
+                    </span>
+                  </div>
+                )}
+                <div className="row" style={{ marginTop: 2 }}>
+                  <span className="tiny faint grow">Updated {fmtDate(m.updated)}</span>
+                  <button
+                    className="icon-btn sm"
+                    title="Download a backup"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void exportProject(m.id)
+                    }}
+                  >
+                    <Download size={15} />
+                  </button>
+                  {!m.sharedBy && (
+                    <button
+                      className="icon-btn sm"
+                      title="Duplicate"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        run(duplicateProject(m.id))
+                      }}
+                    >
+                      <Copy size={15} />
+                    </button>
+                  )}
+                  <button
+                    className="icon-btn sm"
+                    title="Delete"
+                    onClick={async (e) => {
+                      e.stopPropagation()
+                      if (await confirmDialog(`Delete “${m.name}”?`, m.sharedBy ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.' : 'The model, test results and certificates in this project will be removed from this device. This cannot be undone — download a backup first if you may need it.')) run(deleteProject(m.id))
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+  )
 
   return (
     <div className="page">
@@ -118,12 +213,30 @@ export function Home() {
           )
         )}
 
+        {index.length > 0 && (
+          <button className="find-open" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find">
+            <Search size={17} />
+            <span className="grow">Search every build — a room, a circuit, an asset tag, a note…</span>
+            <kbd className="desk-only">/</kbd>
+          </button>
+        )}
+
+        {shared.length > 0 && (
+          <>
+            <div className="row between">
+              <h2>Shared with you</h2>
+              <span className="tiny faint">Read-only</span>
+            </div>
+            <div className="grid cards">{shared.map((m) => card(m))}</div>
+          </>
+        )}
+
         <div className="row between">
-          <h2>Projects</h2>
-          <span className="tiny faint">{index.length ? `${index.length} saved on this device` : ''}</span>
+          <h2>{shared.length ? 'Your projects' : 'Projects'}</h2>
+          <span className="tiny faint">{mine.length ? `${mine.length} saved on this device` : ''}</span>
         </div>
 
-        {index.length === 0 ? (
+        {mine.length === 0 ? (
           <div className="card">
             <div className="empty">
               <div className="ico">
@@ -136,85 +249,7 @@ export function Home() {
             </div>
           </div>
         ) : (
-          <div className="grid cards">
-            {index.map((m) => (
-              <div key={m.id} className="card click col" onClick={() => run(openProject(m.id))} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && run(openProject(m.id))}>
-                <div className="row" style={{ alignItems: 'flex-start' }}>
-                  <div className="proj-ico" title={m.kind === 'site' ? 'A site of several buildings' : undefined}>
-                    {m.kind === 'site' ? <Building2 size={18} /> : <HouseIcon size={18} />}
-                  </div>
-                  <div className="grow">
-                    <div className="bold ellipsis" style={{ fontSize: 15 }}>
-                      {m.name}
-                    </div>
-                    <div className="small muted ellipsis">{m.siteAddress || m.clientName || 'No address yet'}</div>
-                  </div>
-                </div>
-                <div className="row" style={{ gap: 14, marginTop: 4 }}>
-                  {m.kind === 'site' && (
-                    <div className="stat">
-                      <b>{m.counts.buildings}</b>
-                      <span className="tiny muted">buildings</span>
-                    </div>
-                  )}
-                  <div className="stat">
-                    <b>{m.counts.circuits}</b>
-                    <span className="tiny muted">circuits</span>
-                  </div>
-                  <div className="stat">
-                    <b>{m.counts.points}</b>
-                    <span className="tiny muted">points</span>
-                  </div>
-                  <div className="stat">
-                    <b>{m.counts.certificates}</b>
-                    <span className="tiny muted">certificates</span>
-                  </div>
-                  <span className="grow" />
-                </div>
-                {m.progress !== undefined && (
-                  <div className="proj-bar" title="Progress on the job">
-                    <ProgressBar value={m.progress} label={`${m.name}: progress on the job`} />
-                    <span className="tiny muted nowrap">
-                      <b style={{ color: 'var(--text)' }}>{m.progress}%</b> done
-                    </span>
-                  </div>
-                )}
-                <div className="row" style={{ marginTop: 2 }}>
-                  <span className="tiny faint grow">Updated {fmtDate(m.updated)}</span>
-                  <button
-                    className="icon-btn sm"
-                    title="Download a backup"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void exportProject(m.id)
-                    }}
-                  >
-                    <Download size={15} />
-                  </button>
-                  <button
-                    className="icon-btn sm"
-                    title="Duplicate"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      run(duplicateProject(m.id))
-                    }}
-                  >
-                    <Copy size={15} />
-                  </button>
-                  <button
-                    className="icon-btn sm"
-                    title="Delete"
-                    onClick={async (e) => {
-                      e.stopPropagation()
-                      if (await confirmDialog(`Delete “${m.name}”?`, 'The model, test results and certificates in this project will be removed from this device. This cannot be undone — download a backup first if you may need it.')) run(deleteProject(m.id))
-                    }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          <div className="grid cards">{mine.map((m) => card(m))}</div>
         )}
 
         <div className="grid c3">

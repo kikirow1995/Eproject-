@@ -1,18 +1,21 @@
-import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, FileText, FolderOpen, Home as HomeIcon, Library, Package, Settings as SettingsIcon, Wrench, Zap } from 'lucide-react'
+import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, FolderOpen, Home as HomeIcon, Library, NotebookText, Package, Search, Settings as SettingsIcon, Wrench, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { AssetsTab } from './features/AssetsTab'
 import { CircuitsTab } from './features/CircuitsTab'
+import { Find } from './features/Find'
 import { Home } from './features/Home'
 import { ModelTab } from './features/ModelTab'
 import { MoreTab } from './features/MoreTab'
+import { NotesTab } from './features/NotesTab'
 import { ProgressTab } from './features/ProgressTab'
 import { SettingsScreen } from './features/Settings'
 import { TestTab } from './features/TestTab'
 import { ToolsScreen } from './features/Tools'
+import { openCount } from './model/notes'
 import { overall } from './model/progress'
-import { useStore, type Tab, type UI } from './model/store'
+import { readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary } from './ui/ErrorBoundary'
-import { ConfirmHost } from './ui/kit'
+import { ConfirmHost, fmtDate } from './ui/kit'
 import { Tour } from './tour/Tour'
 import { openTourMenu } from './tour/tour'
 import { twice } from './ui/lazy'
@@ -22,14 +25,16 @@ const LibraryScreen = lazy(() => twice(() => import('./certs/Library')).then((m)
 
 let started = false
 
-const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
-  { id: 'model', label: 'Model', icon: <DraftingCompass size={20} /> },
-  { id: 'circuits', label: 'Circuits', icon: <CircuitBoard size={20} /> },
-  { id: 'test', label: 'Test', icon: <Activity size={20} /> },
-  { id: 'certs', label: 'Certs', icon: <FileText size={20} /> },
+/** The tabs of a job. On a phone the first four and More are along the bottom; the rest are reached from More. */
+const TABS: { id: Tab; label: string; client?: string; icon: ReactNode; phone?: boolean }[] = [
+  { id: 'model', label: 'Model', client: 'Look round', icon: <DraftingCompass size={20} />, phone: true },
+  { id: 'circuits', label: 'Circuits', icon: <CircuitBoard size={20} />, phone: true },
+  { id: 'test', label: 'Test', client: 'Readings', icon: <Activity size={20} />, phone: true },
+  { id: 'certs', label: 'Certs', icon: <FileText size={20} />, phone: true },
   { id: 'assets', label: 'Assets', icon: <Package size={20} /> },
   { id: 'progress', label: 'Progress', icon: <ClipboardList size={20} /> },
-  { id: 'more', label: 'More', icon: <Ellipsis size={20} /> },
+  { id: 'notes', label: 'Notes', icon: <NotebookText size={20} /> },
+  { id: 'more', label: 'More', icon: <Ellipsis size={20} />, phone: true },
 ]
 
 const SCREENS: { id: UI['screen']; label: string; icon: ReactNode }[] = [
@@ -39,6 +44,8 @@ const SCREENS: { id: UI['screen']; label: string; icon: ReactNode }[] = [
   { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} /> },
 ]
 
+const openFind = (focus = true) => useStore.getState().setUi({ explorer: true, findFocus: focus })
+
 export default function App() {
   const ready = useStore((s) => s.ready)
   const screen = useStore((s) => s.ui.screen)
@@ -46,12 +53,35 @@ export default function App() {
   const hasProject = useStore((s) => !!s.project)
   const toast = useStore((s) => s.ui.toast)
   const done = useStore((s) => (s.project?.progress?.stages.length ? Math.round(overall(s.project.progress)) : undefined))
+  const todo = useStore((s) => (s.project ? openCount(s.project) : 0))
+  const ro = useStore(readOnly)
+  const shared = useStore((s) => s.project?.shared)
+  const viewAs = useStore((s) => !!s.own)
+  const logo = useStore((s) => s.project?.shared?.by.logo || s.settings.company.logo)
   const { setUi } = useStore.getState()
 
   useEffect(() => {
     if (started) return
     started = true
     void useStore.getState().init()
+  }, [])
+
+  // Find is one key away, wherever you are
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
+      const mod = e.ctrlKey || e.metaKey
+      if ((mod && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !mod && !e.altKey)) {
+        if (!useStore.getState().ready) return
+        e.preventDefault()
+        const s = useStore.getState()
+        if (s.ui.explorer && mod) s.setUi({ explorer: false })
+        else openFind()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   if (!ready)
@@ -66,30 +96,54 @@ export default function App() {
 
   const inProject = screen === 'project' && hasProject
   const fallback = <div className="page muted">Loading…</div>
+  const leave = () => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))
+  // on a phone, what is reached through More lights More up
+  const underMore = tab === 'assets' || tab === 'progress' || tab === 'notes'
   return (
-    <div className="app">
+    <div className={`app ${ro && inProject ? 'ro' : ''}`}>
       <nav className="nav" aria-label="Main">
-        <button className="brand" onClick={() => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))} title="All projects" aria-label="All projects">
-          <Zap size={22} />
+        <button className={`brand ${logo ? 'has-logo' : ''}`} onClick={leave} title="All projects" aria-label="All projects">
+          {logo ? <img src={logo} alt="" /> : <Zap size={22} />}
+        </button>
+        <button className="nav-item desk-only" onClick={() => openFind()} title="Find anything and go to it  ( / )" data-tour="nav-find">
+          <Search size={20} />
+          Find
         </button>
         {inProject ? (
           <>
             {TABS.map((t) => (
-              <button key={t.id} className={`nav-item ${tab === t.id ? 'on' : ''}`} onClick={() => setUi({ tab: t.id })} data-tour={`nav-${t.id}`}>
+              <button
+                key={t.id}
+                className={`nav-item ${tab === t.id ? 'on' : ''} ${t.phone ? '' : 'desk-only'} ${t.id === 'more' && underMore ? 'on-phone' : ''}`}
+                onClick={() => setUi(t.id === 'more' ? { tab: 'more', moreView: tab === 'more' ? 'menu' : useStore.getState().ui.moreView } : { tab: t.id })}
+                data-tour={`nav-${t.id}`}
+              >
                 {t.icon}
-                {t.label}
+                {(ro && t.client) || t.label}
                 {t.id === 'progress' && done !== undefined && (
                   <span className="nav-bar" title={`${done}% of the job done`}>
                     <i style={{ width: `${done}%` }} />
                   </span>
                 )}
+                {t.id === 'notes' && todo > 0 && (
+                  <span className="badge" title={`${todo} still to be dealt with`}>
+                    {todo}
+                  </span>
+                )}
+                {t.id === 'more' && todo > 0 && <span className="badge phone-only">{todo}</span>}
               </button>
             ))}
-            <span className="spacer" />
-            <button className="nav-item desk-only" onClick={openTourMenu} title="Guided demo — watch how everything is done" data-tour="demo">
-              <CirclePlay size={20} />
-              Demo
+            <button className="nav-item phone-only nav-find" onClick={() => openFind()} data-tour="nav-find-phone">
+              <Search size={20} />
+              Find
             </button>
+            <span className="spacer" />
+            {!ro && (
+              <button className="nav-item desk-only" onClick={openTourMenu} title="Guided demo — watch how everything is done" data-tour="demo">
+                <CirclePlay size={20} />
+                Demo
+              </button>
+            )}
             <button className="nav-item desk-only" onClick={() => void useStore.getState().closeProject()}>
               <HomeIcon size={20} />
               Projects
@@ -104,24 +158,37 @@ export default function App() {
               </button>
             )}
             {SCREENS.map((t) => (
-              <button
-                key={t.id}
-                className={`nav-item ${(screen === 'project' ? 'home' : screen) === t.id ? 'on' : ''}`}
-                onClick={() => setUi({ screen: t.id })}
-              >
+              <button key={t.id} className={`nav-item ${(screen === 'project' ? 'home' : screen) === t.id ? 'on' : ''}`} onClick={() => setUi({ screen: t.id })}>
                 {t.icon}
                 {t.label}
               </button>
             ))}
+            <button className="nav-item phone-only" onClick={() => openFind()}>
+              <Search size={20} />
+              Find
+            </button>
           </>
         )}
       </nav>
       <main className="main">
-        <ErrorBoundary
-          key={`${screen}:${inProject ? tab : ''}`}
-          leaveLabel={inProject ? 'All projects' : 'Home'}
-          onLeave={() => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))}
-        >
+        {ro && inProject && (
+          <div className="ro-bar" role="status">
+            <Eye size={15} />
+            {!viewAs ? (
+              <span className="grow ellipsis">
+                Read-only copy{shared?.by.name ? ` from ${shared.by.name}` : ''} · {fmtDate(shared?.at)}
+              </span>
+            ) : (
+              <>
+                <span className="grow ellipsis">This is what your client sees — nothing can be changed here</span>
+                <button className="btn sm" onClick={() => useStore.getState().viewAsClient(false)}>
+                  Back to editing
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        <ErrorBoundary key={`${screen}:${inProject ? tab : ''}`} leaveLabel={inProject ? 'All projects' : 'Home'} onLeave={leave}>
           <Suspense fallback={fallback}>
             {inProject ? (
               <>
@@ -131,6 +198,7 @@ export default function App() {
                 {tab === 'certs' && <CertsTab />}
                 {tab === 'assets' && <AssetsTab />}
                 {tab === 'progress' && <ProgressTab />}
+                {tab === 'notes' && <NotesTab />}
                 {tab === 'more' && <MoreTab />}
               </>
             ) : screen === 'settings' ? (
@@ -145,6 +213,7 @@ export default function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
+      <Find />
       {toast && (
         <div className="toast" key={toast.id} role="status">
           {toast.text}

@@ -2,6 +2,8 @@
 // x → right, y → down (screen), which map to 3D x and z. Heights are metres
 // above the finished floor of the item's level.
 
+import type { Schematic } from '../sim/types'
+
 export type ID = string
 
 export interface Vec2 {
@@ -499,6 +501,19 @@ export interface Cable {
   group?: ID
   /** Measured end-to-end reading for this leg, Ω (fault finding). */
   measured?: number
+  /** Readings taken on this one leg, conductor by conductor. */
+  test?: LegTest
+}
+
+/** What was measured on one leg of a circuit, end to end. */
+export interface LegTest {
+  /** Line, neutral and cpc on their own, Ω. */
+  r1?: number
+  rn?: number
+  r2?: number
+  /** Insulation resistance of the leg with both ends disconnected, MΩ. */
+  ir?: number
+  note?: string
 }
 
 // ───────────────────────── Assets & observations ─────────────────────────
@@ -679,6 +694,46 @@ export interface Project {
   /** Added to modelled cable lengths for terminations and slack, %. */
   slackPct: number
   notes: string
+  /** Notes, things to do and hold-ups, each pinned to what it is about. */
+  notebook?: Note[]
+  /** Control and wiring diagrams that can be switched on and watched working. */
+  schematics?: Schematic[]
+  /** Set on a copy handed to a client: it can be looked at and searched, never changed. */
+  shared?: SharedCopy
+}
+
+// ───────────────────────── Notes ─────────────────────────
+
+/** What a note can be pinned to. `job` is the build as a whole. */
+export type NoteOn = 'job' | 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'road' | 'ground' | 'cert'
+/** A plain note, something to do, something held up waiting for someone, or a snag to put right. */
+export type NoteKind = 'note' | 'todo' | 'waiting' | 'snag'
+
+export interface Note {
+  id: ID
+  text: string
+  kind: NoteKind
+  /** Who is being waited for: the plumber, the builder, a delivery. */
+  who?: string
+  /** Dealt with. A plain note is kept for reference and is never outstanding. */
+  done?: boolean
+  doneAt?: string
+  on: { t: NoteOn; id?: ID }
+  /** Shown in the copy shared with the client. */
+  client?: boolean
+  due?: string
+  /** Who wrote it. */
+  by?: string
+  created: string
+  updated?: string
+}
+
+/** Who a read-only copy came from, and when it was made. */
+export interface SharedCopy {
+  by: { name: string; phone: string; email: string; website: string; logo: string }
+  at: string
+  /** Copies handed over together (a client with several buildings) carry the same pack id. */
+  pack?: ID
 }
 
 export interface ProjectMeta {
@@ -692,6 +747,10 @@ export interface ProjectMeta {
   kind?: 'house' | 'site'
   /** Per cent of the job done, where progress is being kept. */
   progress?: number
+  /** Notes still asking for something to be done. */
+  open?: number
+  /** A read-only copy handed over by someone else: who it came from. */
+  sharedBy?: string
 }
 
 // ───────────────────────── Settings ─────────────────────────
@@ -727,6 +786,10 @@ export interface Settings {
   theme: 'dark' | 'light'
   certSeq: number
   welcomed: boolean
+  /** Wording used before, offered again as it is typed: observation text, limitations, descriptions of work. Field id → what was typed, newest first. */
+  phrases?: Record<string, string[]>
+  /** The trades and people notes have been left waiting on, to pick from again. */
+  trades?: string[]
 }
 
 export type Selection =

@@ -22,6 +22,7 @@ import {
   nearestWall,
   openingsOnWall,
   pointInPoly,
+  polyArea,
   roomForItem,
   sub,
   stairAt,
@@ -1560,6 +1561,31 @@ export class Viewer {
       const bb = bbox(pts.length ? pts : [v(0, 0), v(8, 6)])
       const c = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
       return { pos: new THREE.Vector3(c.x, 1.2, c.y), levelId: b.levels[0].id, buildingId: b.id }
+    }
+    if (t.t === 'level') {
+      for (const b of p.buildings) {
+        const l = b.levels.find((x) => x.id === t.id)
+        if (!l) continue
+        // the middle of its biggest room, so that walking there lands indoors
+        const big = [...l.rooms].filter((r) => !r.open).sort((a, c) => Math.abs(polyArea(c.poly)) - Math.abs(polyArea(a.poly)))[0]
+        const pts = big ? big.poly : levelPoints(l, b)
+        const c = toSite(b, pts.length ? centroid(pts) : v(4, 3))
+        return { pos: new THREE.Vector3(c.x, l.elevation + 1.2, c.y), levelId: l.id, buildingId: b.id, roomPoly: big?.poly }
+      }
+    }
+    if (t.t === 'circuit') {
+      // where the circuit starts: its board
+      const c = p.circuits.find((x) => x.id === t.id)
+      const first = p.points.find((x) => x.circuitId === t.id)
+      const it = p.boards.find((x) => x.id === c?.boardId) ?? first
+      return it ? { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId } : null
+    }
+    if (t.t === 'ground' || t.t === 'road') {
+      const g = p.buildings.find((x) => x.grounds)
+      const pts = (t.t === 'ground' ? (p.ground ?? []).find((x) => x.id === t.id)?.pts : (p.roads ?? []).find((x) => x.id === t.id)?.pts) ?? []
+      if (!g || !pts.length) return null
+      const c = centroid(pts)
+      return { pos: new THREE.Vector3(c.x, groundHeight(p, c) + 0.2, c.y), levelId: g.levels[0].id, buildingId: g.id }
     }
     return null
   }

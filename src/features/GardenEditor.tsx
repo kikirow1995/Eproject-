@@ -7,6 +7,7 @@ import { GROUND_KIND, GROUND_KINDS, groundSize, heightWords, isLine, slopes, ste
 import { useProject, useStore } from '../model/store'
 import type { Ground, GroundKind, ID } from '../model/types'
 import { Num, Select, Text, Toggle } from '../ui/kit'
+import { NotesOn } from './NoteBits'
 
 const act = () => useStore.getState()
 
@@ -134,7 +135,8 @@ export function GardenEditor({ id }: { id: ID }) {
           </>
         )}
       </dl>
-      <Text label="Notes" value={g.notes ?? ''} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `gno${id}`)} />
+      <Text label="Remarks" value={g.notes ?? ''} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `gno${id}`)} />
+      <NotesOn on={{ t: 'ground', id }} />
       <div className="tiny faint">
         Drag a corner to move it, a hollow handle to make a new corner, or the middle to move the whole thing.
         {!line && ' Where two surfaces overlap, the one on top is the one that shows — and the one walked on in 3D. A step up of more than about half a metre needs steps or a slope to climb.'}

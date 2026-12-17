@@ -1,0 +1,25 @@
+// The name each form goes by, kept apart from the forms themselves so that a
+// list of certificates can be shown without loading every form.
+// (A test checks these against the forms.)
+
+export const FORM_NAME: Record<string, { short: string; title: string }> = {
+  eic: { short: 'EIC', title: 'Electrical Installation Certificate' },
+  eicr: { short: 'EICR', title: 'Electrical Installation Condition Report' },
+  meiwc: { short: 'Minor Works', title: 'Minor Electrical Installation Works Certificate' },
+  'fire-install': { short: 'Fire alarm installation', title: 'Fire Detection and Fire Alarm System — Installation Certificate' },
+  'fire-commission': { short: 'Fire alarm commissioning', title: 'Fire Detection and Fire Alarm System — Commissioning Certificate' },
+  'fire-service': { short: 'Fire alarm service', title: 'Fire Detection and Fire Alarm System — Inspection and Servicing Certificate' },
+  'fire-domestic': { short: 'Domestic smoke alarms', title: 'Domestic Fire Detection and Alarm System — Installation and Commissioning Certificate' },
+  'el-completion': { short: 'Emergency lighting completion', title: 'Emergency Lighting — Completion Certificate' },
+  'el-periodic': { short: 'Emergency lighting test', title: 'Emergency Lighting — Periodic Inspection and Test Certificate' },
+  ev: { short: 'EV charge point', title: 'Electric Vehicle Charging Equipment — Installation Checklist and Record' },
+  pv: { short: 'Solar PV', title: 'Solar PV System — Verification Certificate and Array Test Report' },
+  danger: { short: 'Danger notice', title: 'Electrical Danger Notification' },
+  isolation: { short: 'Safe isolation', title: 'Safe Isolation Record' },
+  risk: { short: 'Risk assessment', title: 'Point-of-Work Risk Assessment' },
+  handover: { short: 'Job sheet', title: 'Job Completion and Handover Record' },
+  pat: { short: 'PAT register', title: 'In-Service Inspection and Testing of Electrical Equipment — Register' },
+}
+
+export const formShort = (id: string): string => FORM_NAME[id]?.short ?? 'Certificate'
+export const formTitle = (id: string): string => FORM_NAME[id]?.title ?? 'Certificate'

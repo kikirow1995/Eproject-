@@ -1,19 +1,24 @@
-import { Calculator, CirclePlay, Download, FolderOpen, Library, MapPin, Moon, Plus, Settings as SettingsIcon, Sun, Upload } from 'lucide-react'
+import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Download, FolderOpen, Library, ListChecks, MapPin, Moon, NotebookText, Package, Plus, Search, Send, Settings as SettingsIcon, ShoppingCart, SlidersHorizontal, Sun, TriangleAlert, Upload, DatabaseBackup } from 'lucide-react'
 import { openTourMenu } from '../tour/tour'
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, type ReactNode } from 'react'
 import { CABLE_TYPE, STANDARD_LONG } from '../elec/bs7671'
 import { cableLength } from '../elec/routes'
 import { downloadText, safeName } from '../model/actions'
 import { pointKind } from '../model/catalog'
+import { openCount } from '../model/notes'
 import { addObservation } from '../model/ops'
-import { useProject, useStore, useUi } from '../model/store'
+import { overall } from '../model/progress'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Party, Project } from '../model/types'
 import { OBS_COLOR } from '../plan/symbols'
-import { Modal, Num, Select, Seg, Text } from '../ui/kit'
+import { Modal, Num, Select, Text } from '../ui/kit'
 import { exportProject, importFile } from './Home'
 import { ObsEditor } from './Inspector'
+import { ShareView } from './Share'
 
-type View = 'project' | 'obs' | 'materials' | 'data'
+type View = NonNullable<ReturnType<typeof useUi>['moreView']>
+
+const VIEW_TITLE: Record<View, string> = { menu: 'More', project: 'Project details', obs: 'Issues', materials: 'Materials', data: 'Backup and settings', share: 'Share with the client' }
 
 export function materials(p: Project) {
   const cables = new Map<string, number>()
@@ -50,17 +55,35 @@ function PartyFields({ v, onChange, k }: { v: Party; onChange: (fn: (x: Party) =
   )
 }
 
+function Tile(props: { icon: ReactNode; title: string; text: string; onClick: () => void; badge?: ReactNode; tone?: string; tour?: string }) {
+  return (
+    <button className="tile" onClick={props.onClick} data-tour={props.tour}>
+      <span className="tile-ico" style={props.tone ? { color: props.tone, background: `color-mix(in srgb, ${props.tone} 14%, transparent)` } : undefined}>
+        {props.icon}
+      </span>
+      <span className="tile-text">
+        <b>{props.title}</b>
+        <span>{props.text}</span>
+      </span>
+      {props.badge !== undefined && props.badge !== 0 && props.badge !== '' && <span className="tile-badge">{props.badge}</span>}
+    </button>
+  )
+}
+
 export function MoreTab() {
   const p = useProject()
   const ui = useUi()
+  const ro = useStore(readOnly)
   const theme = useStore((s) => s.settings.theme)
   const { mutate, setUi, select, goTo, setSettings, closeProject } = useStore.getState()
-  const view: View = ui.moreView ?? 'project'
+  const view: View = ui.moreView ?? 'menu'
   const setView = (v: View) => setUi({ moreView: v })
   const file = useRef<HTMLInputElement>(null)
   const mat = useMemo(() => materials(p), [p])
   const obsSel = ui.selection?.t === 'obs' ? ui.selection.id : null
   const open = p.observations.filter((o) => !o.resolved)
+  const todo = openCount(p)
+  const pct = p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined
 
   const csv = () => {
     const esc = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`
@@ -74,26 +97,44 @@ export function MoreTab() {
   return (
     <>
       <div className="topbar">
-        <div className="title ellipsis desk-only">{p.name}</div>
-        <span className="grow desk-only" />
-        <Seg<View>
-          value={view}
-          onChange={setView}
-          options={[
-            { value: 'project', label: 'Project' },
-            { value: 'obs', label: `Issues${open.length ? ` ${open.length}` : ''}` },
-            { value: 'materials', label: 'Materials' },
-            { value: 'data', label: 'Data' },
-          ]}
-        />
+        {view !== 'menu' && (
+          <button className="btn ghost" onClick={() => setView('menu')} aria-label="Back to More" style={{ paddingLeft: 6 }}>
+            <ChevronLeft size={18} /> More
+          </button>
+        )}
+        <div className="title ellipsis">{view === 'menu' ? p.name : VIEW_TITLE[view]}</div>
         <span className="grow" />
-        <button className="icon-btn" onClick={openTourMenu} aria-label="Guided demo" title="Guided demo — watch how everything is done">
-          <CirclePlay size={19} />
-        </button>
+        {!ro && (
+          <button className="icon-btn" onClick={openTourMenu} aria-label="Guided demo" title="Guided demo — watch how everything is done">
+            <CirclePlay size={19} />
+          </button>
+        )}
       </div>
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
-          {view === 'project' && (
+          {view === 'menu' && (
+            <>
+              <div className="tiles">
+                <Tile icon={<Search size={20} />} title="Find anything" text="Rooms, circuits, items, assets, notes — and go straight to them" onClick={() => setUi({ explorer: true, findFocus: true })} tone="var(--accent)" />
+                <Tile icon={<NotebookText size={20} />} title="Notes" text={ro ? 'What your electrician has noted for you' : 'To do, waiting on, snags — pinned to where they belong'} onClick={() => setUi({ tab: 'notes' })} badge={todo || undefined} tone="#a78bfa" tour="tile-notes" />
+                <Tile icon={<ClipboardList size={20} />} title="Progress" text={pct === undefined ? 'Stages of the job and the daily log' : `${pct}% of the job done`} onClick={() => setUi({ tab: 'progress' })} tone="var(--ok)" tour="tile-progress" />
+                <Tile icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => setUi({ tab: 'assets' })} badge={p.assets.length || undefined} tone="var(--blue)" tour="tile-assets" />
+                <Tile icon={<TriangleAlert size={20} />} title="Issues" text="Observations and defects, coded for the report" onClick={() => setView('obs')} badge={open.length || undefined} tone="var(--bad)" />
+                {!ro && <Tile icon={<ShoppingCart size={20} />} title="Materials" text="Cable, accessories and devices counted from the drawing" onClick={() => setView('materials')} />}
+                <Tile icon={<ListChecks size={20} />} title="Project details" text={ro ? 'The address and who the work is for' : 'Name, address, client and premises'} onClick={() => setView('project')} />
+                {!ro && <Tile icon={<Send size={20} />} title="Share with the client" text="A read-only copy they can walk round and search" onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
+                <Tile icon={<DatabaseBackup size={20} />} title={ro ? 'Settings' : 'Backup and settings'} text={ro ? 'Light or dark, and where this copy came from' : 'Download a backup, import a job, light or dark'} onClick={() => setView('data')} />
+                <Tile icon={<Calculator size={20} />} title="Calculators" text="Volt drop, Zs, cable size, conduit fill and more" onClick={() => setUi({ screen: 'tools' })} />
+                {!ro && <Tile icon={<Library size={20} />} title="Certificate library" text="Every certificate on this device" onClick={() => setUi({ screen: 'library' })} />}
+                {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Company and engineers" text="Your details, logo and test instruments" onClick={() => setUi({ screen: 'settings' })} />}
+                {!ro && <Tile icon={<CirclePlay size={20} />} title="Guided demo" text="Watch how everything is done, a part at a time" onClick={openTourMenu} />}
+                <Tile icon={<FolderOpen size={20} />} title="All projects" text="Close this one and choose another" onClick={() => void closeProject()} />
+              </div>
+            </>
+          )}
+
+          {view === 'project' && ro && <ReadOnlyDetails p={p} />}
+          {view === 'project' && !ro && (
             <>
               <div className="card col gap12">
                 <div className="section-title">Project</div>
@@ -136,24 +177,26 @@ export function MoreTab() {
             <>
               <div className="row">
                 <h2 className="grow">Observations and notes</h2>
-                <button
-                  className="btn primary"
-                  onClick={() => {
-                    let id = ''
-                    mutate((d) => {
-                      id = addObservation(d, { code: 'C3' }).id
-                    })
-                    select({ t: 'obs', id })
-                  }}
-                >
-                  <Plus size={16} /> Add
-                </button>
+                {!ro && (
+                  <button
+                    className="btn primary"
+                    onClick={() => {
+                      let id = ''
+                      mutate((d) => {
+                        id = addObservation(d, { code: 'C3' }).id
+                      })
+                      select({ t: 'obs', id })
+                    }}
+                  >
+                    <Plus size={16} /> Add
+                  </button>
+                )}
               </div>
               {p.observations.length === 0 && <div className="card muted">Nothing recorded. Add observations here, or drop a pin on the plan with the Note tool so the location is saved with it. Coded observations flow straight onto an EICR.</div>}
               {p.observations.map((o) => {
                 const c = p.circuits.find((x) => x.id === o.circuitId)
                 return (
-                  <div key={o.id} className="card tight click row" style={{ alignItems: 'flex-start', opacity: o.resolved ? 0.6 : 1 }} onClick={() => select({ t: 'obs', id: o.id })}>
+                  <div key={o.id} className="card tight click row" style={{ alignItems: 'flex-start', opacity: o.resolved ? 0.6 : 1 }} onClick={() => (ro ? o.x !== undefined && goTo({ t: 'obs', id: o.id }) : select({ t: 'obs', id: o.id }))}>
                     <span className="chip" style={{ background: OBS_COLOR[o.code], color: '#111', minWidth: 36, justifyContent: 'center' }}>
                       {o.code === 'NOTE' ? 'Note' : o.code}
                     </span>
@@ -223,48 +266,67 @@ export function MoreTab() {
             </>
           )}
 
+          {view === 'share' && !ro && <ShareView />}
+
           {view === 'data' && (
             <>
-              <div className="card col gap12">
-                <div className="section-title">Backup and transfer</div>
-                <p className="small muted">This project is saved on this device as you work. Download a backup to keep a copy, send it to a colleague or move it to another phone, tablet or laptop.</p>
-                <div className="row wrap">
-                  <button className="btn primary" onClick={() => void exportProject(p.id)}>
-                    <Download size={16} /> Download backup
-                  </button>
-                  <button className="btn" onClick={() => file.current?.click()}>
-                    <Upload size={16} /> Import a project
-                  </button>
-                  <input
-                    ref={file}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hide"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0]
-                      if (f) importFile(f)
-                      e.target.value = ''
-                    }}
-                  />
+              {!ro && (
+                <div className="card col gap12">
+                  <div className="section-title">Backup and transfer</div>
+                  <p className="small muted">This project is saved on this device as you work. Download a backup to keep a copy, send it to a colleague or move it to another phone, tablet or laptop.</p>
+                  <div className="row wrap">
+                    <button className="btn primary" onClick={() => void exportProject(p.id)}>
+                      <Download size={16} /> Download backup
+                    </button>
+                    <button className="btn" onClick={() => file.current?.click()}>
+                      <Upload size={16} /> Import a project
+                    </button>
+                    <button className="btn" onClick={() => setView('share')}>
+                      <Send size={16} /> Share with the client
+                    </button>
+                    <input
+                      ref={file}
+                      type="file"
+                      accept=".json,application/json"
+                      className="hide"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) importFile(f)
+                        e.target.value = ''
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
+              {ro && p.shared && (
+                <div className="card col gap8">
+                  <div className="section-title">This copy</div>
+                  <p className="small muted">
+                    A read-only copy{p.shared.by.name ? ` from ${p.shared.by.name}` : ''}. It shows the job as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.
+                  </p>
+                </div>
+              )}
               <div className="card col gap12">
                 <div className="section-title">App</div>
                 <div className="row wrap">
                   <button className="btn" onClick={() => setSettings((s) => void (s.theme = theme === 'dark' ? 'light' : 'dark'))}>
                     {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />} {theme === 'dark' ? 'Light' : 'Dark'} theme
                   </button>
-                  <button className="btn" onClick={openTourMenu}>
-                    <CirclePlay size={16} /> Guided demo
-                  </button>
-                  <button className="btn" onClick={() => setUi({ screen: 'settings' })}>
-                    <SettingsIcon size={16} /> Company and engineers
-                  </button>
+                  {!ro && (
+                    <>
+                      <button className="btn" onClick={openTourMenu}>
+                        <CirclePlay size={16} /> Guided demo
+                      </button>
+                      <button className="btn" onClick={() => setUi({ screen: 'settings' })}>
+                        <SettingsIcon size={16} /> Company and engineers
+                      </button>
+                      <button className="btn" onClick={() => setUi({ screen: 'library' })}>
+                        <Library size={16} /> Certificate library
+                      </button>
+                    </>
+                  )}
                   <button className="btn" onClick={() => setUi({ screen: 'tools' })}>
                     <Calculator size={16} /> Calculators
-                  </button>
-                  <button className="btn" onClick={() => setUi({ screen: 'library' })}>
-                    <Library size={16} /> Certificate library
                   </button>
                   <button className="btn" onClick={() => void closeProject()}>
                     <FolderOpen size={16} /> All projects
@@ -279,12 +341,76 @@ export function MoreTab() {
           )}
         </div>
       </div>
-      {obsSel && (
+      {obsSel && !ro && (
         <Modal title="Observation" onClose={() => select(null)}>
           <div className="col gap12">
             <ObsEditor id={obsSel} />
           </div>
         </Modal>
+      )}
+    </>
+  )
+}
+
+/** What a client's copy says about the job and who it came from. */
+function ReadOnlyDetails({ p }: { p: Project }) {
+  const by = p.shared?.by
+  return (
+    <>
+      <div className="card col gap8">
+        <div className="section-title">The job</div>
+        <dl className="kv">
+          <dt>Name</dt>
+          <dd>{p.name}</dd>
+          {p.ref && (
+            <>
+              <dt>Reference</dt>
+              <dd>{p.ref}</dd>
+            </>
+          )}
+          <dt>Address</dt>
+          <dd>{[p.siteAddress, p.sitePostcode].filter(Boolean).join(', ') || '—'}</dd>
+          <dt>Client</dt>
+          <dd>{p.client.name || '—'}</dd>
+        </dl>
+      </div>
+      {by && (by.name || by.phone || by.email) && (
+        <div className="card col gap8">
+          <div className="section-title">Your electrician</div>
+          <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
+            {by.logo && <img src={by.logo} alt="" style={{ width: 72, height: 72, objectFit: 'contain', borderRadius: 10, background: '#fff', padding: 4 }} />}
+            <dl className="kv grow">
+              {by.name && (
+                <>
+                  <dt>Company</dt>
+                  <dd>{by.name}</dd>
+                </>
+              )}
+              {by.phone && (
+                <>
+                  <dt>Phone</dt>
+                  <dd>
+                    <a href={`tel:${by.phone.replace(/\s+/g, '')}`}>{by.phone}</a>
+                  </dd>
+                </>
+              )}
+              {by.email && (
+                <>
+                  <dt>Email</dt>
+                  <dd>
+                    <a href={`mailto:${by.email}`}>{by.email}</a>
+                  </dd>
+                </>
+              )}
+              {by.website && (
+                <>
+                  <dt>Website</dt>
+                  <dd>{by.website}</dd>
+                </>
+              )}
+            </dl>
+          </div>
+        </div>
       )}
     </>
   )

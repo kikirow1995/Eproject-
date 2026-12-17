@@ -24,6 +24,13 @@ export function targetName(p: Project, t: Target): string {
   }
   if (t.t === 'building') return p.buildings.find((x) => x.id === t.id)?.name ?? 'Building'
   if (t.t === 'cable') return 'Cable run'
+  if (t.t === 'circuit') return p.circuits.find((x) => x.id === t.id)?.name ?? 'Circuit'
+  if (t.t === 'ground') return (p.ground ?? []).find((x) => x.id === t.id)?.name ?? 'Garden'
+  if (t.t === 'road') return (p.roads ?? []).find((x) => x.id === t.id)?.name ?? 'Road'
+  if (t.t === 'level') {
+    for (const b of p.buildings) for (const l of b.levels) if (l.id === t.id) return l.name
+    return 'Level'
+  }
   if (t.t === 'stair') {
     for (const b of p.buildings) for (const l of b.levels) for (const st of l.stairs ?? []) if (st.id === t.id) return st.name
     return 'Stairs'

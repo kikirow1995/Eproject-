@@ -1174,7 +1174,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Find anything',
         say: 'The site menu lists every room, board, circuit, item and asset. Tap one to go to it on the plan — or walk straight to it in 3D.',
-        at: 'button[aria-label="Site menu"]',
+        at: T('find'),
         ui: scene('g', { explorer: true }),
       },
       {

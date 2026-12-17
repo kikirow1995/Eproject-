@@ -1,0 +1,389 @@
+// Find anything on a job: every building, storey, room, board, circuit, item,
+// cable, asset, garden piece, road, note, observation, certificate and diagram
+// goes into one list that can be searched in plain words and gone to.
+
+import { formShort, formTitle } from '../certs/names'
+import { polyArea, roomForItem } from '../geom/geom'
+import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
+import { GROUND_KIND } from './ground'
+import { ROLE_LABEL } from './lighting'
+import { NOTE_KIND, allNotes, placeWords } from './notes'
+import { circuitRef } from './ops'
+import { ASSET_TYPE, ROAD_KIND, buildingCode, isLinked } from './site'
+import type { Target } from './store'
+import type { Circuit, ID, NodeRef, Project } from './types'
+
+export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram'
+export type FindGroup = 'places' | 'circuits' | 'items' | 'assets' | 'outside' | 'notes' | 'issues' | 'certs'
+
+export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
+  { id: 'places', label: 'Rooms' },
+  { id: 'circuits', label: 'Circuits' },
+  { id: 'items', label: 'Electrical' },
+  { id: 'assets', label: 'Assets' },
+  { id: 'outside', label: 'Outside' },
+  { id: 'notes', label: 'Notes' },
+  { id: 'issues', label: 'Issues' },
+  { id: 'certs', label: 'Certificates' },
+]
+
+export interface Found {
+  key: string
+  type: FoundType
+  group: FindGroup
+  id: ID
+  title: string
+  /** What it is. */
+  sub: string
+  /** Where it is. */
+  where: string
+  /** A tag, code or reference that is searched for exactly: an asset tag, C2, circuit 4. */
+  code?: string
+  /** Where to go to see it. */
+  target?: Target
+  circuitId?: ID
+  /** The kind of item, for its symbol. */
+  kind?: string
+  color?: string
+  /** Everything searched, in lower case. */
+  hay: string
+  /** How early it comes among equals: places before items, items before cables. */
+  rank: number
+  /** Set when searching every build: the one it is in. */
+  projectId?: ID
+  projectName?: string
+}
+
+const BOARD_WORDS: Record<string, string> = { 'consumer-unit': 'Consumer unit', 'distribution-board': 'Distribution board', 'switch-fuse': 'Switch-fuse', isolator: 'Isolator', meter: 'Meter', 'feeder-pillar': 'Feeder pillar' }
+
+const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, stair: 8, cert: 9, diagram: 9, note: 10, issue: 10, cable: 12 }
+
+const lower = (...parts: (string | number | undefined | false)[]) =>
+  parts
+    .filter((x) => x !== undefined && x !== false && x !== '')
+    .join(' ')
+    .toLowerCase()
+
+const ocpdWords = (c: Circuit) => `${c.ocpd.type} ${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} ${c.ocpd.rating}A`
+
+const cache = new WeakMap<Project, Found[]>()
+
+/** Everything on a job that can be looked up. Worked out once for each state of the job. */
+export function buildIndex(p: Project): Found[] {
+  const hit = cache.get(p)
+  if (hit) return hit
+  const out: Found[] = []
+  const push = (f: Omit<Found, 'key' | 'rank' | 'hay'> & { words?: string }) => {
+    const { words, ...rest } = f
+    out.push({ ...rest, key: `${f.type}:${f.id}`, rank: RANK[f.type], hay: lower(f.title, f.sub, f.where, f.code, words) })
+  }
+  const nodeName = (n: NodeRef) => (n.t === 'b' ? p.boards.find((x) => x.id === n.id)?.name : p.points.find((x) => x.id === n.id)?.label || kindName(p.points.find((x) => x.id === n.id)?.kind ?? '')) ?? '—'
+  const circuitOf = new Map(p.circuits.map((c) => [c.id, c]))
+  const site = p.kind === 'site'
+
+  // which room every item is in, and what each room holds
+  const roomOf = new Map<ID, { name?: string; id?: ID }>()
+  const holds = new Map<ID, Map<string, number>>()
+  const levelOf = new Map<ID, { b: Project['buildings'][number]; l: Project['buildings'][number]['levels'][number] }>()
+  for (const b of p.buildings) for (const l of b.levels) levelOf.set(l.id, { b, l })
+  const place = (it: { id: ID; levelId: ID; x: number; y: number; angle?: number }, tally?: string) => {
+    const loc = levelOf.get(it.levelId)
+    const r = loc ? roomForItem(loc.l, { x: it.x, y: it.y, angle: it.angle ?? 0 }) : undefined
+    roomOf.set(it.id, { name: r?.name, id: r?.id })
+    if (r && tally) {
+      const m = holds.get(r.id) ?? new Map<string, number>()
+      m.set(tally, (m.get(tally) ?? 0) + 1)
+      holds.set(r.id, m)
+    }
+    return placeWords(p, loc?.b, loc?.l, r?.name)
+  }
+  const TALLY: Record<string, string> = { Power: 'socket or outlet', Lighting: 'light', Control: 'switch or control', 'Fire & safety': 'alarm', 'Data & ELV': 'data point', Equipment: 'appliance', 'Site & outdoors': 'outdoor item' }
+  const wherePt = new Map<ID, string>()
+  for (const pt of p.points) wherePt.set(pt.id, place(pt, TALLY[pointKind(pt.kind).group]))
+  const whereBd = new Map<ID, string>()
+  for (const b of p.boards) whereBd.set(b.id, place(b, 'board'))
+
+  for (const b of p.buildings) {
+    const code = site ? buildingCode(p, b) : undefined
+    push({
+      type: 'building',
+      group: b.grounds ? 'outside' : 'places',
+      id: b.id,
+      title: b.name,
+      sub: b.grounds ? (site ? 'The grounds of the site' : 'The garden') : `Building · ${b.levels.length} storey${b.levels.length === 1 ? '' : 's'}`,
+      where: '',
+      code,
+      target: { t: 'building', id: b.id },
+      words: lower(b.notes, b.grounds ? 'garden grounds outside outdoors site' : 'building house'),
+    })
+    if (b.grounds) continue
+    for (const l of b.levels) {
+      push({ type: 'level', group: 'places', id: l.id, title: l.name, sub: `Storey · ${l.rooms.length} space${l.rooms.length === 1 ? '' : 's'}`, where: placeWords(p, b, undefined), target: { t: 'level', id: l.id }, words: 'level floor storey' })
+      for (const r of l.rooms) {
+        const m = holds.get(r.id)
+        const inside = m ? [...m.entries()].map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`.replace('socket or outlets', 'sockets and outlets').replace('switch or controls', 'switches and controls')).join(', ') : ''
+        push({
+          type: 'room',
+          group: r.type === 'outdoor' ? 'outside' : 'places',
+          id: r.id,
+          title: r.name,
+          sub: [ROOM_TYPE[r.type]?.label, `${Math.abs(polyArea(r.poly)).toFixed(1)} m²`, inside].filter(Boolean).join(' · '),
+          where: placeWords(p, b, l),
+          target: { t: 'room', id: r.id },
+          color: ROOM_TYPE[r.type]?.color,
+          words: lower(r.notes, 'room space'),
+        })
+      }
+      for (const st of l.stairs ?? []) push({ type: 'stair', group: 'places', id: st.id, title: st.name, sub: 'Stairs', where: placeWords(p, b, l), target: { t: 'stair', id: st.id }, words: 'staircase stairwell steps' })
+    }
+  }
+
+  for (const b of p.boards) {
+    const n = p.circuits.filter((c) => c.boardId === b.id).length
+    push({
+      type: 'board',
+      group: 'items',
+      id: b.id,
+      title: b.name,
+      sub: [BOARD_WORDS[b.kind] ?? 'Board', `${n} circuit${n === 1 ? '' : 's'}`, b.mainRating ? `${b.mainRating} A main switch` : '', b.make].filter(Boolean).join(' · '),
+      where: whereBd.get(b.id) ?? '',
+      target: { t: 'board', id: b.id },
+      code: p.assets.find((a) => a.boardId === b.id)?.tag,
+      words: lower(b.notes, 'board db cu consumer unit fuse box fuseboard distribution', b.spd && 'spd surge'),
+    })
+  }
+
+  for (const c of p.circuits) {
+    const pts = p.points.filter((x) => x.circuitId === c.id)
+    const board = p.boards.find((b) => b.id === c.boardId)
+    const rooms = [...new Set(pts.map((x) => roomOf.get(x.id)?.name).filter(Boolean))]
+    push({
+      type: 'circuit',
+      group: 'circuits',
+      id: c.id,
+      title: `${circuitRef(p, c)}. ${c.name}`,
+      sub: [CIRCUIT_KIND_LABEL[c.kind], `${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} A ${c.ocpd.type}`, `${c.csa}/${c.cpc} mm²`, `${pts.length} point${pts.length === 1 ? '' : 's'}`].join(' · '),
+      where: [board?.name, rooms.slice(0, 4).join(', ') + (rooms.length > 4 ? '…' : '')].filter(Boolean).join(' · '),
+      code: circuitRef(p, c),
+      target: { t: 'circuit', id: c.id },
+      circuitId: c.id,
+      color: c.color,
+      words: lower(c.notes, 'circuit breaker way', ocpdWords(c), c.rcd && `rcd ${c.rcdIdn}ma type ${c.rcdType}`, c.afdd && 'afdd', c.cable, `${c.csa}mm ${c.csa} mm`, `method ${c.method}`, rooms.join(' ')),
+    })
+  }
+
+  for (const pt of p.points) {
+    const k = pointKind(pt.kind)
+    const c = pt.circuitId ? circuitOf.get(pt.circuitId) : undefined
+    push({
+      type: 'point',
+      group: p.buildings.find((b) => b.id === pt.buildingId)?.grounds ? 'outside' : 'items',
+      id: pt.id,
+      title: pt.label || kindName(pt.kind),
+      sub: [pt.label ? k.label : '', c ? `${circuitRef(p, c)}. ${c.name}` : 'not wired'].filter(Boolean).join(' · '),
+      where: wherePt.get(pt.id) ?? '',
+      target: { t: 'point', id: pt.id },
+      circuitId: pt.circuitId,
+      kind: pt.kind,
+      color: c?.color,
+      code: p.assets.find((a) => a.pointId === pt.id)?.tag,
+      words: lower(pt.notes, k.label, k.short, k.group, kindName(pt.kind), pt.test.note),
+    })
+  }
+
+  for (const k of p.cables) {
+    const c = circuitOf.get(k.circuitId)
+    const a = nodeName(k.a)
+    const b = nodeName(k.b)
+    push({
+      type: 'cable',
+      group: 'items',
+      id: k.id,
+      title: `${a} to ${b}`,
+      sub: [k.role === 'feed' ? 'Cable leg' : ROLE_LABEL[k.role], c ? `${circuitRef(p, c)}. ${c.name}` : ''].filter(Boolean).join(' · '),
+      where: (k.a.t === 'b' ? whereBd.get(k.a.id) : wherePt.get(k.a.id)) ?? '',
+      target: { t: 'cable', id: k.id },
+      circuitId: k.circuitId,
+      color: c?.color,
+      words: lower('cable leg run wire', k.test?.note, k.outside),
+    })
+  }
+
+  for (const a of p.assets) {
+    // the record kept for a wired item goes to that item
+    const target: Target = a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id: a.id }
+    push({
+      type: 'asset',
+      group: 'assets',
+      id: a.id,
+      title: a.name,
+      sub: [(a.kind && ASSET_TYPE[a.kind]?.label) || ASSET_CATEGORY[a.category]?.label, [a.make, a.model].filter(Boolean).join(' '), a.serial && `s/n ${a.serial}`, a.nextDue && `due ${a.nextDue}`].filter(Boolean).join(' · '),
+      where: isLinked(a) ? (a.pointId ? wherePt.get(a.pointId) : whereBd.get(a.boardId!)) ?? '' : place({ ...a, id: `asset:${a.id}` }),
+      code: a.tag,
+      target,
+      color: ASSET_CATEGORY[a.category]?.color,
+      words: lower(a.notes, a.condition, 'asset equipment register', a.installed, a.lastService),
+    })
+  }
+
+  for (const g of p.ground ?? [])
+    push({ type: 'ground', group: 'outside', id: g.id, title: g.name, sub: GROUND_KIND[g.kind]?.label ?? 'Garden', where: 'Out of doors', target: { t: 'ground', id: g.id }, words: lower(g.notes, 'garden outside ground') })
+  for (const r of p.roads ?? [])
+    push({ type: 'road', group: 'outside', id: r.id, title: r.name, sub: ROAD_KIND[r.kind].label, where: 'Out of doors', code: r.code, target: { t: 'road', id: r.id }, words: lower(r.notes, 'outside site road path yard parking') })
+
+  for (const n of allNotes(p)) {
+    const issue = n.source === 'issue' && n.code !== 'NOTE'
+    const kind = n.kind === 'issue' ? undefined : NOTE_KIND[n.kind]
+    push({
+      type: issue ? 'issue' : 'note',
+      group: issue ? 'issues' : 'notes',
+      id: n.key,
+      title: n.text || (issue ? 'Observation' : 'Note'),
+      sub: [issue ? `Observation ${n.code}` : n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : kind?.label, n.done ? 'done' : n.open ? 'outstanding' : '', n.client && !issue ? 'client can see' : ''].filter(Boolean).join(' · '),
+      where: [n.about, n.where].filter(Boolean).join(' · '),
+      code: issue ? n.code : undefined,
+      target: n.target,
+      color: issue ? undefined : kind?.color,
+      words: lower(issue ? 'observation issue defect fault' : 'note', n.who, n.by, n.source === 'day' && 'hold-up daily log', n.source === 'remark' && 'remark'),
+    })
+  }
+
+  for (const c of p.certificates)
+    push({
+      type: 'cert',
+      group: 'certs',
+      id: c.id,
+      title: `${formShort(c.formId)} ${c.number}`.trim(),
+      sub: [formTitle(c.formId), c.status === 'issued' ? 'issued' : c.status === 'complete' ? 'complete' : 'draft'].join(' · '),
+      where: (c.issued ?? c.updated ?? c.created ?? '').slice(0, 10),
+      code: c.number,
+      words: 'certificate cert report form',
+    })
+
+  for (const s of p.schematics ?? []) {
+    const c = s.circuitId ? circuitOf.get(s.circuitId) : undefined
+    push({ type: 'diagram', group: 'circuits', id: s.id, title: s.name, sub: 'Working diagram', where: c ? `${circuitRef(p, c)}. ${c.name}` : '', circuitId: s.circuitId, color: c?.color, words: lower('diagram schematic control circuit wiring how it works', s.notes, s.parts.map((x) => x.label).join(' ')) })
+  }
+
+  cache.set(p, out)
+  return out
+}
+
+/** Split what was typed into words; quoted words stay together. */
+export function terms(q: string): string[] {
+  const out: string[] = []
+  const re = /"([^"]+)"|(\S+)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(q.toLowerCase()))) out.push((m[1] ?? m[2]).trim())
+  return out.filter(Boolean)
+}
+
+/** Words people type for things the app calls something else. */
+const ALIAS: Record<string, string> = {
+  plug: 'socket',
+  plugs: 'socket',
+  lamp: 'light',
+  lamps: 'light',
+  luminaire: 'light',
+  luminaires: 'light',
+  fusebox: 'fuse box',
+  fuseboard: 'fuse box',
+  breaker: 'circuit',
+  breakers: 'circuit',
+  bedroom: 'bed',
+  loo: 'wc',
+  toilet: 'wc',
+  oven: 'cooker',
+  hob: 'cooker',
+  charger: 'ev',
+  todo: 'to do',
+  snags: 'snag',
+}
+
+/** The ways one typed word may be found: as typed, without its plural ending, or by another name. */
+function forms(w: string): string[] {
+  const out = [w]
+  if (w.length > 3 && w.endsWith('ies')) out.push(`${w.slice(0, -3)}y`)
+  if (w.length > 3 && w.endsWith('es')) out.push(w.slice(0, -2))
+  if (w.length > 2 && w.endsWith('s') && !w.endsWith('ss')) out.push(w.slice(0, -1))
+  const a = ALIAS[w]
+  if (a && a !== w) out.push(a)
+  return out
+}
+
+const startsWord = (text: string, w: string) => {
+  let i = text.indexOf(w)
+  while (i >= 0) {
+    if (i === 0 || !/[a-z0-9]/.test(text[i - 1])) return true
+    i = text.indexOf(w, i + 1)
+  }
+  return false
+}
+
+function scoreWord(f: Found, title: string, code: string | undefined, w: string): number {
+  if (!f.hay.includes(w)) return 0
+  if (code && code === w) return 140
+  if (title === w) return 130
+  if (title.startsWith(w)) return 100
+  if (startsWord(title, w)) return 70
+  if (title.includes(w)) return 45
+  if (code && code.includes(w)) return 40
+  if (f.sub.toLowerCase().includes(w)) return 18
+  if (f.where.toLowerCase().includes(w)) return 12
+  return 1
+}
+
+/** How well one thing answers what was typed: 0 is not at all. Every word has to be found somewhere. */
+export function score(f: Found, words: string[]): number {
+  let total = 0
+  const title = f.title.toLowerCase()
+  const code = f.code?.toLowerCase()
+  for (const w of words) {
+    let best = 0
+    const fs = forms(w)
+    for (let i = 0; i < fs.length; i++) {
+      // the word as it was typed counts for a little more than a guess at what was meant
+      const s = scoreWord(f, title, code, fs[i]) - (i ? 0.5 : 0)
+      if (s > best) best = s
+    }
+    if (best <= 0) return 0
+    total += best
+  }
+  return total * (WEIGHT[f.type] ?? 1)
+}
+
+/** What is looked for less often gives way to what is looked for more: a socket before the cable that feeds it. */
+const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, note: 0.9, issue: 0.9, level: 0.95 }
+
+export interface FindOpts {
+  group?: FindGroup
+  limit?: number
+}
+
+/** The things that answer what was typed, best first. With nothing typed: everything in the group asked for. */
+export function find(index: Found[], q: string, opts: FindOpts = {}): Found[] {
+  const words = terms(q)
+  const pool = opts.group ? index.filter((f) => f.group === opts.group) : index
+  const limit = opts.limit ?? 200
+  if (!words.length) {
+    if (!opts.group) return []
+    return [...pool].sort((a, b) => a.rank - b.rank || a.where.localeCompare(b.where) || natural(a.title, b.title)).slice(0, limit)
+  }
+  const scored: { f: Found; s: number }[] = []
+  for (const f of pool) {
+    const s = score(f, words)
+    if (s > 0) scored.push({ f, s })
+  }
+  scored.sort((a, b) => b.s - a.s || a.f.rank - b.f.rank || natural(a.f.title, b.f.title))
+  return scored.slice(0, limit).map((x) => x.f)
+}
+
+/** How many things in each group answer what was typed. */
+export function tally(index: Found[], q: string): Record<FindGroup, number> {
+  const words = terms(q)
+  const n = { places: 0, circuits: 0, items: 0, assets: 0, outside: 0, notes: 0, issues: 0, certs: 0 } as Record<FindGroup, number>
+  for (const f of index) if (!words.length || score(f, words) > 0) n[f.group]++
+  return n
+}
+
+const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })

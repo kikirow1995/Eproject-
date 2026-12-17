@@ -6,11 +6,13 @@ import { stairLayout, stairCount, stairRise } from '../geom/geom'
 import type { Face, WallFace } from './faces'
 import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
+import { isOpen, keepNotes } from './notes'
 import { overall } from './progress'
-import { ensureGrounds, keepRegister } from './site'
-import type { GroundKind, ID, Leg, NodeRef, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
+import { clientCopy, sharedBy, type ShareOpts } from './share'
+import { ensureGrounds, groundsOf, keepRegister } from './site'
+import type { GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
 
-export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'more'
+export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
 export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site' | 'road' | 'ground'
 
@@ -44,7 +46,7 @@ export interface CableDraft {
 }
 
 export interface Target {
-  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'cable' | 'building' | 'stair'
+  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'cable' | 'building' | 'stair' | 'level' | 'circuit' | 'ground' | 'road'
   id: ID
 }
 
@@ -125,8 +127,23 @@ export interface UI {
   /** Asks the 3D view to put the camera somewhere: from outside looking at a place, or — walking — stood at one. Scene metres: x across, y up, z down the plan. */
   shot?: { from: [number, number, number]; to: [number, number, number]; nonce: number }
   /** Which page of the Test tab, and of the More tab, is showing. */
-  testView?: 'schedule' | 'points' | 'p2p'
-  moreView?: 'project' | 'obs' | 'materials' | 'data'
+  testView?: 'schedule' | 'points' | 'legs' | 'p2p' | 'faults'
+  moreView?: 'menu' | 'project' | 'obs' | 'materials' | 'data' | 'share'
+  /** What Find opens with: words already typed, and whether the keyboard comes up straight away. */
+  findQuery?: string
+  findFocus?: boolean
+  /** The note being looked at on the Notes screen, and a new one being written about something. */
+  noteId?: ID
+  noteDraft?: { on: { t: NoteOn; id?: ID }; kind?: NoteKind }
+  /** Looking at the job as the client will: nothing can be changed. */
+  viewAs?: boolean
+  /** Switches are worked rather than selected: tap one and see what comes on. */
+  operate?: boolean
+  /** Switch positions while operating, keyed by set and switch; and circuits switched off at the board. */
+  sw?: Record<string, boolean>
+  off?: Record<ID, boolean>
+  /** The working diagram open in the circuit builder. */
+  labId?: ID
 }
 
 export const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true }
@@ -147,6 +164,8 @@ interface State {
   storageKind: string
   index: ProjectMeta[]
   project: Project | null
+  /** The job itself, put by while it is looked at as the client will see it. */
+  own: Project | null
   past: Project[]
   future: Project[]
   coalesceKey?: string
@@ -158,6 +177,10 @@ interface State {
   /** `demo` opens an example instead of an empty job; `kind` says whether a new job is one building or a site. */
   createProject(name: string, demo?: boolean | 'site', kind?: 'house' | 'site'): Promise<void>
   importProject(p: Project): Promise<void>
+  /** Take in the read-only copies from a client's file: one build, or several. */
+  importShared(list: Project[]): Promise<void>
+  /** Look at the open job the way the client will: the copy they would be sent, which cannot be changed. */
+  viewAsClient(on: boolean, opts?: ShareOpts): Promise<void>
   openProject(id: ID): Promise<void>
   closeProject(): Promise<void>
   deleteProject(id: ID): Promise<void>
@@ -187,8 +210,13 @@ function metaOf(p: Project): ProjectMeta {
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
     progress: p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined,
+    open: (p.notebook ?? []).filter(isOpen).length || undefined,
+    sharedBy: p.shared ? p.shared.by.name || 'Your electrician' : undefined,
   }
 }
+
+/** A copy handed to a client, or the job looked at the way the client will see it: nothing in it can be changed. */
+export const readOnly = (s: { project: Project | null; ui: { viewAs?: boolean } }): boolean => !!s.project?.shared || !!s.ui.viewAs
 
 const baseUi = (): UI => ({
   screen: 'home',
@@ -219,6 +247,7 @@ const baseUi = (): UI => ({
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let lastStorageWarning = 0
+let lastLockNote = 0
 
 /** Bring older saved projects up to the current shape. */
 export function migrate(p: Project): Project {
@@ -273,6 +302,9 @@ export function migrate(p: Project): Project {
       d.progress.stages ??= []
       d.progress.days ??= []
     }
+    d.notebook ??= []
+    d.schematics ??= []
+    for (const n of d.notebook) n.on ??= { t: 'job' }
     keepRegister(d)
   })
 }
@@ -290,11 +322,18 @@ function show(p: Project) {
   })
 }
 
+/** Back from the client's view to the job itself. */
+function leaveClientView() {
+  const own = useStore.getState().own
+  if (own) useStore.setState((s) => ({ project: own, own: null, ui: { ...s.ui, viewAs: false } }))
+}
+
 export const useStore = create<State>((set, get) => ({
   ready: false,
   storageKind: '',
   index: [],
   project: null,
+  own: null,
   past: [],
   future: [],
   coalesceAt: 0,
@@ -347,6 +386,7 @@ export const useStore = create<State>((set, get) => ({
 
   async importProject(p) {
     await get().save()
+    leaveClientView()
     const proj = migrate({ ...p, id: get().index.some((m) => m.id === p.id) ? uid() : p.id })
     const index = [metaOf(proj), ...get().index.filter((m) => m.id !== proj.id)]
     // Show it straight away; writing it to the device must never hold the screen up.
@@ -358,8 +398,47 @@ export const useStore = create<State>((set, get) => ({
     await kv.set('last', proj.id)
   },
 
+  async importShared(list) {
+    await get().save()
+    leaveClientView()
+    const kv = await storage()
+    let index = get().index
+    const done: Project[] = []
+    for (const raw of list) {
+      // a newer copy of something already handed over takes its place; it never takes the place of a job of one's own
+      const clash = index.find((m) => m.id === raw.id)
+      const proj = migrate({ ...raw, id: clash && !clash.sharedBy ? uid() : raw.id })
+      index = [metaOf(proj), ...index.filter((m) => m.id !== proj.id)]
+      await kv.set(`project:${proj.id}`, proj)
+      done.push(proj)
+    }
+    set({ index })
+    await kv.set('index', index)
+    if (done.length === 1) {
+      show(done[0])
+      await kv.set('last', done[0].id)
+    } else set({ project: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
+  },
+
+  async viewAsClient(on, opts) {
+    if (!on) {
+      leaveClientView()
+      return
+    }
+    if (!get().project || get().own || get().project?.shared) return
+    await get().save()
+    const cur = get().project
+    if (!cur) return
+    set((s) => ({
+      own: cur,
+      project: clientCopy(cur, sharedBy(s.settings), opts),
+      ui: { ...s.ui, viewAs: true, tool: 'select', selection: null, panel: 'none', pickGroup: undefined, pickWall: false, cableDraft: undefined, chainFrom: undefined, tab: s.ui.tab === 'more' ? 'model' : s.ui.tab },
+    }))
+  },
+
   async openProject(id) {
     await get().save()
+    leaveClientView()
     const kv = await storage()
     let raw: Project | undefined
     try {
@@ -377,6 +456,7 @@ export const useStore = create<State>((set, get) => ({
 
   async closeProject() {
     await get().save()
+    leaveClientView()
     set({ project: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
     const kv = await storage()
     await kv.del('last')
@@ -385,7 +465,7 @@ export const useStore = create<State>((set, get) => ({
   async deleteProject(id) {
     const index = get().index.filter((m) => m.id !== id)
     set({ index })
-    if (get().project?.id === id) set({ project: null, ui: { ...baseUi(), screen: 'home' } })
+    if (get().project?.id === id) set({ project: null, own: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
     const kv = await storage()
     await kv.del(`project:${id}`)
     await kv.set('index', index)
@@ -408,10 +488,21 @@ export const useStore = create<State>((set, get) => ({
   mutate(fn, coalesce) {
     const cur = get().project
     if (!cur) return
+    if (readOnly(get())) {
+      // a client's copy, or the job seen as the client sees it: looked at, never changed
+      const now = Date.now()
+      if (now - lastLockNote > 4000) {
+        lastLockNote = now
+        get().toast(cur.shared ? 'This is a read-only copy — nothing in it can be changed.' : 'You are looking at this as the client sees it. Leave the client view to make changes.')
+      }
+      return
+    }
     const next = produce(cur, (d) => {
       fn(d)
       // every wired column, post and pillar keeps its record on the asset register
       keepRegister(d)
+      // a note outlives what it was pinned to
+      keepNotes(d)
       // a loose end goes with the item it was run from
       if (d.tails?.length) d.tails = d.tails.filter((t) => (t.from.t === 'b' ? d.boards : d.points).some((x) => x.id === t.from.id))
       d.updated = nowIso()
@@ -433,7 +524,7 @@ export const useStore = create<State>((set, get) => ({
 
   undo() {
     const { past, project, future } = get()
-    if (!project || past.length === 0) return
+    if (!project || past.length === 0 || readOnly(get())) return
     set({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], coalesceKey: undefined, dirty: true })
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
@@ -441,7 +532,7 @@ export const useStore = create<State>((set, get) => ({
 
   redo() {
     const { past, project, future } = get()
-    if (!project || future.length === 0) return
+    if (!project || future.length === 0 || readOnly(get())) return
     set({ project: future[0], past: [...past, project], future: future.slice(1), coalesceKey: undefined, dirty: true })
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
@@ -525,11 +616,33 @@ export const useStore = create<State>((set, get) => ({
       const c = p.cables.find((x) => x.id === target.id)
       const n = c?.a.t === 'p' ? p.points.find((x) => x.id === c.a.id) : p.boards.find((x) => x.id === c?.a.id)
       place(n)
+    } else if (target.t === 'level') {
+      for (const b of p.buildings)
+        if (b.levels.some((l) => l.id === target.id)) {
+          buildingId = b.id
+          levelId = target.id
+        }
+    } else if (target.t === 'ground' || target.t === 'road') {
+      // out of doors everything is on the grounds, in site coordinates
+      const g = groundsOf(p)
+      const pts = (target.t === 'ground' ? (p.ground ?? []).find((x) => x.id === target.id)?.pts : (p.roads ?? []).find((x) => x.id === target.id)?.pts) ?? []
+      if (g && pts.length) {
+        buildingId = g.id
+        levelId = g.levels[0].id
+        pos = { x: pts.reduce((a, q) => a + q.x, 0) / pts.length - g.origin.x, y: pts.reduce((a, q) => a + q.y, 0) / pts.length - g.origin.y }
+      }
+    } else if (target.t === 'circuit') {
+      // a circuit is everywhere it runs: go to its first point where one is on show already, else to wherever it starts
+      const mine = p.points.filter((x) => x.circuitId === target.id)
+      const c = p.circuits.find((x) => x.id === target.id)
+      place(mine.find((x) => x.levelId === levelId) ?? mine[0] ?? p.boards.find((x) => x.id === c?.boardId))
     }
     const sel: Selection =
-      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'cable' || target.t === 'stair'
+      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road'
         ? ({ t: target.t, id: target.id } as Selection)
         : null
+    // a circuit is shown on its own, lit up, with its diagram to hand
+    const circuit = target.t === 'circuit' ? { solo: target.id, activeCircuitId: target.id, highlightCables: p.cables.filter((k) => k.circuitId === target.id).map((k) => k.id), layers: { ...get().ui.layers, cables: true, points: true } } : {}
     set((s) => ({
       ui: {
         ...s.ui,
@@ -543,15 +656,21 @@ export const useStore = create<State>((set, get) => ({
         teleportNonce: s.ui.teleportNonce + 1,
         focus: pos ? { p: pos, nonce: s.ui.teleportNonce + 1 } : s.ui.focus,
         explorer: false,
-        tool: 'select',
+        tool: target.t === 'ground' && !readOnly(s) && s.ui.tool === 'ground' ? 'ground' : 'select',
+        // back from looking at one wall: what was asked for is found on the plan
+        face: s.ui.face === 'wall' ? 'plan' : s.ui.face,
+        pickWall: false,
+        pickGroup: undefined,
+        ...circuit,
       },
     }))
   },
 
   async save() {
     clearTimeout(saveTimer)
-    const { project, dirty } = get()
-    if (!project || !dirty) return
+    const { project, dirty, own } = get()
+    // the client's view is a copy made for looking at: it is never what gets saved
+    if (!project || !dirty || own) return
     // Cleared first: an edit made while this is being written marks it dirty again.
     const index = [metaOf(project), ...get().index.filter((m) => m.id !== project.id)]
     set({ index, dirty: false })

@@ -25,6 +25,7 @@ import { useTourFolds } from '../tour/tour'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 import { pickKind } from './ItemTray'
+import { NotesOn } from './NoteBits'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
 
 const act = () => useStore.getState()
@@ -227,7 +228,7 @@ function RoomEditor({ id }: { id: ID }) {
         </div>
       )}
       <RoomAdd id={id} />
-      <Text label="Notes" value={r.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rnotes${id}`)} />
+      <Text label="Remarks" value={r.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rnotes${id}`)} />
       <div className="tiny faint">
         {r.source === 'walls'
           ? 'This space follows the walls around it. To reshape it, tap one of its walls and drag the wall or its ends.'
@@ -235,6 +236,7 @@ function RoomEditor({ id }: { id: ID }) {
             ? 'A labelled area with no walls of its own. Drag a corner to reshape it or an edge to push or pull it.'
             : 'Drag a corner to reshape, drag an edge to push or pull the wall, double-tap an edge handle to add a corner.'}
       </div>
+      <NotesOn on={{ t: 'room', id }} />
       <Actions target={{ t: 'room', id }}>
         <button className="btn sm" onClick={() => act().setUi({ labelRoom: id })} title="Pick a name from the list">
           <Tag size={15} /> Label
@@ -584,8 +586,9 @@ function StairEditor({ id }: { id: ID }) {
           <Plus size={16} /> Add the level these stairs lead to
         </button>
       )}
-      <Text label="Notes" value={s.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `stno${id}`)} />
+      <Text label="Remarks" value={s.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `stno${id}`)} />
       <div className="tiny faint">Drag the stairs on the plan to move them; the dot is the bottom step and the arrow points up. Steps are numbered on the plan while the stairs are selected. In Walk mode you can climb them to the next level.</div>
+      <NotesOn on={{ t: 'stair', id }} />
       <Actions target={{ t: 'stair', id }} />
     </>
   )
@@ -794,7 +797,8 @@ function PointEditor({ id }: { id: ID }) {
         </div>
       )}
       <Terminals id={id} />
-      <Text label="Notes" value={pt.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `pn${id}`)} />
+      <Text label="Remarks" value={pt.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `pn${id}`)} />
+      <NotesOn on={{ t: 'point', id }} />
       <Actions target={{ t: 'point', id }}>
         <button className="btn sm" title="Place more of the same" onClick={() => pickKind(pt.kind)}>
           <Plus size={15} /> Another
@@ -927,6 +931,7 @@ function BoardEditor({ id }: { id: ID }) {
         <dd>{roomNameOf(p, b)}</dd>
       </dl>
       <Text label="Make / notes" value={b.make} onChange={(v) => set((x) => void (x.make = v), `bm${id}`)} />
+      <NotesOn on={{ t: 'board', id }} />
       <Actions target={{ t: 'board', id }}>
         <button className="btn sm" onClick={() => act().setUi({ tab: 'circuits' })}>
           <ClipboardList size={15} /> Schedule
@@ -1024,6 +1029,7 @@ function AssetEditor({ id }: { id: ID }) {
       <div className="tiny muted">
         <MapPin size={11} style={{ verticalAlign: -1 }} /> {bld?.grounds ? bld.name : `${p.kind === 'site' && bld ? `${bld.name} · ` : ''}${roomNameOf(p, a)}`}
       </div>
+      <NotesOn on={{ t: 'asset', id }} />
       <Actions target={a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id }}>
         <button className="btn sm" onClick={() => act().setUi({ tab: 'assets', assetId: id })}>
           <ClipboardList size={15} /> Full record
@@ -1089,6 +1095,7 @@ function CableEditor({ id }: { id: ID }) {
         <Num label="Measured L–cpc leg" unit="Ω" value={cb.measured} dp={2} min={0} onChange={(v) => set((x) => void (x.measured = v), `cm${id}`)} />
       </div>
       {bad && <div className="issue fail">This leg reads {(cb.measured! - expLeg!).toFixed(2)} Ω above its expected value — suspect a joint or damage along this run.</div>}
+      <NotesOn on={{ t: 'cable', id }} />
       <Actions target={{ t: 'cable', id }} />
     </>
   )
@@ -1166,7 +1173,7 @@ function BuildingEditor({ id }: { id: ID }) {
           <dt>Items out of doors</dt>
           <dd>{p.points.filter((x) => x.buildingId === id).length + p.boards.filter((x) => x.buildingId === id).length}</dd>
         </dl>
-        <Text label="Notes" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
+        <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
       </>
     )
   return (
@@ -1192,8 +1199,9 @@ function BuildingEditor({ id }: { id: ID }) {
       </dl>
       <div className="section-title">Roof and outside walls</div>
       <RoofControls buildingId={id} />
-      <Text label="Notes" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
+      <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
       <div className="tiny faint">In Site mode, drag a building to position it on the site.</div>
+      <NotesOn on={{ t: 'building', id }} />
       <Actions target={{ t: 'building', id }}>
         {site && (
           <button className="btn sm" onClick={() => act().setUi({ tab: 'assets', assetBuilding: id })}>
@@ -1243,7 +1251,8 @@ function RoadEditor({ id }: { id: ID }) {
         <dt>Corners</dt>
         <dd>{r.pts.length}</dd>
       </dl>
-      <Text label="Notes" value={r.notes ?? ''} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rno${id}`)} />
+      <Text label="Remarks" value={r.notes ?? ''} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rno${id}`)} />
+      <NotesOn on={{ t: 'road', id }} />
       <div className="tiny faint">Drag a corner to move it. Drag a hollow handle half-way along to make a new corner.{area ? '' : ' A cable under a road needs to be at least 600 mm down, in a duct.'}</div>
       <div className="row" style={{ marginTop: 4 }}>
         {r.pts.length > (area ? 3 : 2) && (

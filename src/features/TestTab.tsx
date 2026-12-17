@@ -1,18 +1,20 @@
-import { Activity, ArrowLeftRight, ChevronDown, ChevronRight, Eye, Footprints, SearchCheck } from 'lucide-react'
+import { Activity, ArrowLeftRight, ChevronDown, ChevronRight, Eye, Footprints, SearchCheck, Unplug } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { IR_MIN_MOHM, RCD_MAX_MS } from '../elec/bs7671'
-import { calcAll, checkRing, locateFault, pointExpectations, pointToPoint, type CircuitResult } from '../elec/calc'
+import { calcAll, locateFault, pointToPoint, type CircuitResult } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
+import { FAULT_GROUP, expectations, faultCounts, findings, high, ifBroken, legRows, siteFaults, type Fault, type FaultGroup } from '../elec/readings'
 import { nodeKey, nodeName } from '../elec/routes'
 import { pointKind } from '../model/catalog'
+import { ROLE_LABEL } from '../model/lighting'
 import { circuitRef } from '../model/ops'
-import { useProject, useStore, useUi } from '../model/store'
-import type { Circuit, CircuitTest, ID, NodeRef, PointTest, Project } from '../model/types'
-import { KindIcon } from '../plan/symbols'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
+import type { Cable, Circuit, CircuitTest, ID, LegTest, NodeRef, PointTest } from '../model/types'
+import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { Empty, fmtOhm, NumInput, Seg, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 
-type View = 'schedule' | 'points' | 'p2p'
+type View = NonNullable<ReturnType<typeof useUi>['testView']>
 
 const setTest = (id: ID, fn: (t: CircuitTest) => void, key: string) =>
   useStore.getState().mutate((d) => {
@@ -26,47 +28,43 @@ const setPointTest = (id: ID, fn: (t: PointTest) => void, key: string) =>
     if (pt) fn(pt.test)
   }, `pt${key}${id}`)
 
-const high = (meas: number | undefined, exp: number) => meas !== undefined && (!isFinite(meas) || meas - exp > Math.max(0.05, exp * 0.25))
+const setLegTest = (id: ID, fn: (t: LegTest) => void, key: string) =>
+  useStore.getState().mutate((d) => {
+    const k = d.cables.find((x) => x.id === id)
+    if (!k) return
+    k.test ??= {}
+    fn(k.test)
+    // nothing left in it: nothing kept
+    if (Object.values(k.test).every((v) => v === undefined || v === '')) delete k.test
+  }, `lt${key}${id}`)
 
+/** A reading: a box to type it in — or, where nothing can be changed, the reading itself. */
 function Cell(props: { value: number | undefined; onChange: (v: number | undefined) => void; placeholder?: string; state?: 'ok' | 'bad' | ''; dp?: number; title?: string }) {
+  const ro = useStore(readOnly)
+  if (ro)
+    return (
+      <span className={`cell-ro ${props.value === undefined ? 'none' : props.state ?? ''}`} title={props.title}>
+        {props.value === undefined ? '—' : fmtOhm(props.value, props.dp ?? 2)}
+      </span>
+    )
   return <NumInput className={`cell ${props.value === undefined ? '' : props.state ?? ''}`} value={props.value} dp={props.dp ?? 2} min={0} placeholder={props.placeholder} onChange={props.onChange} title={props.title} />
 }
 
 function Tick(props: { value: boolean | undefined; onChange: (v: boolean | undefined) => void; label: string }) {
+  const ro = useStore(readOnly)
   const v = props.value
   return (
     <button
       className="btn sm"
       aria-label={props.label}
+      disabled={ro}
       title={`${props.label}: ${v === undefined ? 'not recorded' : v ? 'satisfactory' : 'unsatisfactory'}`}
-      style={{ width: 34, padding: 0, color: v === undefined ? 'var(--faint)' : v ? 'var(--ok)' : 'var(--bad)', borderColor: v === false ? 'var(--bad)' : undefined }}
+      style={{ width: 34, padding: 0, color: v === undefined ? 'var(--faint)' : v ? 'var(--ok)' : 'var(--bad)', borderColor: v === false ? 'var(--bad)' : undefined, opacity: 1 }}
       onClick={() => props.onChange(v === undefined ? true : v ? false : undefined)}
     >
       {v === undefined ? '–' : v ? '✓' : '✗'}
     </button>
   )
-}
-
-/** Plain-language findings for one circuit from everything recorded so far. */
-function findings(p: Project, r: CircuitResult): { level: 'fail' | 'warn' | 'pass'; text: string }[] {
-  const out: { level: 'fail' | 'warn' | 'pass'; text: string }[] = []
-  const t = r.circuit.test
-  for (const x of checkRing(r)) if (x.level !== 'pass') out.push(x)
-  if (t.r1r2 !== undefined && high(t.r1r2, r.r1r2)) out.push({ level: 'warn', text: `R1+R2 ${fmtOhm(t.r1r2)} Ω is above the ${fmtOhm(r.r1r2)} Ω expected from the cable lengths.` })
-  if (t.zs !== undefined && r.zsMaxMeasured !== undefined && t.zs > r.zsMaxMeasured) out.push({ level: 'fail', text: `Zs ${fmtOhm(t.zs)} Ω exceeds the ${fmtOhm(r.zsMaxMeasured)} Ω limit for a measured value.` })
-  for (const [k, lbl] of [
-    ['irLL', 'live–live'],
-    ['irLE', 'live–earth'],
-  ] as const) {
-    const v = t[k]
-    if (v !== undefined && v < IR_MIN_MOHM) out.push({ level: 'fail', text: `Insulation resistance ${lbl} ${v} MΩ is below the ${IR_MIN_MOHM} MΩ minimum.` })
-    else if (v !== undefined && v < 2) out.push({ level: 'warn', text: `Insulation resistance ${lbl} ${v} MΩ is low — investigate.` })
-  }
-  if (t.rcdMs !== undefined && t.rcdMs > RCD_MAX_MS) out.push({ level: 'fail', text: `RCD took ${t.rcdMs} ms — the limit is ${RCD_MAX_MS} ms at IΔn.` })
-  if (t.polarity === false) out.push({ level: 'fail', text: 'Polarity is recorded as incorrect.' })
-  const f = locateFault(p, r)
-  if (f.kind === 'open' || f.kind === 'high') out.push({ level: 'fail', text: f.text })
-  return out
 }
 
 interface TestCell {
@@ -225,7 +223,7 @@ function Schedule() {
 function CircuitPicker({ value, onChange }: { value: ID | undefined; onChange: (id: ID) => void }) {
   const p = useProject()
   return (
-    <select className="input" style={{ maxWidth: 340 }} value={value ?? ''} onChange={(e) => onChange(e.target.value)} aria-label="Circuit">
+    <select className="input" style={{ maxWidth: 340 }} value={value ?? ''} onChange={(e) => onChange(e.target.value)} aria-label="Circuit" data-free>
       {p.boards.map((b) => (
         <optgroup key={b.id} label={b.name}>
           {p.circuits
@@ -252,7 +250,7 @@ function Points({ circuitId }: { circuitId: ID }) {
   const p = useProject()
   const phone = useIsPhone()
   const r = calcAll(p).get(circuitId)
-  const data = useMemo(() => (r ? { ...orderedNodes(r.graph), exp: pointExpectations(p, r) } : null), [p, r])
+  const data = useMemo(() => (r ? { ...orderedNodes(r.graph), exp: expectations(p, r) } : null), [p, r])
   if (!r || !data) return null
   const c = r.circuit
   const fault = locateFault(p, r)
@@ -484,32 +482,315 @@ function P2P({ circuitId }: { circuitId: ID }) {
   )
 }
 
+const ROUTE_WORDS: Record<string, string> = { ceiling: 'above the ceiling', floor: 'under the floor', wall: 'in the wall', direct: 'straight across' }
+
+/** What a leg is, in a few words: its part in the circuit, or where it is run. */
+const legWords = (k: Cable): string => (k.role && k.role !== 'feed' ? ROLE_LABEL[k.role] : k.outside ? 'out of doors' : k.route !== 'auto' ? ROUTE_WORDS[k.route] ?? '' : k.manual ? 'drawn by hand' : '')
+
+/** Every cable of the circuit, one by one: what each should read on its own, and what it does. */
+function Legs({ circuitId }: { circuitId: ID }) {
+  const p = useProject()
+  const phone = useIsPhone()
+  const ro = useStore(readOnly)
+  const r = calcAll(p).get(circuitId)
+  const rows = useMemo(() => (r ? legRows(p, r) : []), [p, r])
+  const [what, setWhat] = useState<ID>()
+  if (!r) return null
+  const c = r.circuit
+  if (!rows.length) return <div className="muted small">This circuit has no cables yet. Wire its points on the plan and every leg is listed here.</div>
+  const broken = what ? ifBroken(p, r, what) : []
+  const STATUS = { none: null, ok: <span className="chip ok">agrees</span>, high: <span className="chip bad">high</span>, open: <span className="chip bad">open</span>, 'low-ir': <span className="chip bad">low IR</span> }
+  const cells = (row: (typeof rows)[number]) => {
+    const k = row.cable
+    const t = k.test ?? {}
+    return {
+      loop: (
+        <Cell
+          value={k.measured}
+          placeholder={fmtOhm(row.r1r2)}
+          title={`Line and cpc together, end to end — expect about ${fmtOhm(row.r1r2)} Ω`}
+          state={high(k.measured, row.r1r2) ? 'bad' : 'ok'}
+          onChange={(v) =>
+            useStore.getState().mutate((d) => {
+              const x = d.cables.find((q) => q.id === k.id)
+              if (x) x.measured = v
+            }, `lm${k.id}`)
+          }
+        />
+      ),
+      r1: <Cell value={t.r1} placeholder={fmtOhm(row.r1)} title={`Line, end to end — expect about ${fmtOhm(row.r1)} Ω`} state={high(t.r1, row.r1) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r1 = v), 'a')} />,
+      rn: <Cell value={t.rn} placeholder={fmtOhm(row.rn)} title={`Neutral, end to end — expect about ${fmtOhm(row.rn)} Ω`} state={high(t.rn, row.rn) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.rn = v), 'n')} />,
+      r2: <Cell value={t.r2} placeholder={fmtOhm(row.r2)} title={`cpc, end to end — expect about ${fmtOhm(row.r2)} Ω`} state={high(t.r2, row.r2) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r2 = v), 'c')} />,
+      ir: <Cell value={t.ir} dp={1} placeholder="≥ 1" title="Insulation resistance of this leg, MΩ" state={t.ir !== undefined && t.ir < IR_MIN_MOHM ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.ir = v), 'i')} />,
+    }
+  }
+  const acts = (row: (typeof rows)[number]) => (
+    <>
+      <button className={`icon-btn sm ${what === row.cable.id ? 'on' : ''}`} title="What would be read if this leg were broken?" aria-label="What if this leg were broken" onClick={() => setWhat(what === row.cable.id ? undefined : row.cable.id)}>
+        <Unplug size={15} />
+      </button>
+      <button className="icon-btn sm" title="Show this leg on the plan" aria-label="Show this leg on the plan" onClick={() => showInModel(c, [row.cable.id], row.to.t === 'p' ? row.to.id : row.from.t === 'p' ? row.from.id : undefined)}>
+        <Eye size={15} />
+      </button>
+      <button className="icon-btn sm" title="Walk to this leg" aria-label="Walk to this leg" onClick={() => showInModel(c, [row.cable.id], row.to.t === 'p' ? row.to.id : row.from.t === 'p' ? row.from.id : undefined, true)}>
+        <Footprints size={15} />
+      </button>
+    </>
+  )
+  const whatIf = (row: (typeof rows)[number]) =>
+    what === row.cable.id && (
+      <div className="issue info" style={{ alignItems: 'flex-start' }}>
+        <Unplug size={16} style={{ flex: '0 0 auto', marginTop: 2 }} />
+        <div className="grow">
+          <b>If this leg were broken: </b>
+          {broken.length === 0 ? (
+            'nothing on the circuit would read any differently — it is not the only way to anything.'
+          ) : (
+            <>
+              {broken.filter((x) => !isFinite(x.after)).length > 0 && (
+                <span>
+                  {broken
+                    .filter((x) => !isFinite(x.after))
+                    .map((x) => x.name)
+                    .join(', ')}{' '}
+                  would be dead.{' '}
+                </span>
+              )}
+              {broken
+                .filter((x) => isFinite(x.after))
+                .map((x) => (
+                  <span key={nodeKey(x.ref)}>
+                    {x.name} would read {fmtOhm(x.after)} Ω instead of {fmtOhm(x.before)} Ω.{' '}
+                  </span>
+                ))}
+            </>
+          )}
+        </div>
+      </div>
+    )
+  return (
+    <div className="col gap12">
+      {phone ? (
+        <div className="col gap4">
+          {rows.map((row) => {
+            const x = cells(row)
+            return (
+              <div key={row.cable.id} className="card tight col gap4" style={{ marginLeft: Math.min(row.depth, 2) * 10, borderColor: row.status === 'high' || row.status === 'open' || row.status === 'low-ir' ? 'var(--bad)' : undefined }}>
+                <div className="row">
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="bold ellipsis">
+                      {nodeName(p, row.from)} → {nodeName(p, row.to)}
+                    </div>
+                    <div className="tiny muted ellipsis">{[`${row.length.toFixed(1)} m`, legWords(row.cable), row.closing ? 'closes the loop' : ''].filter(Boolean).join(' · ')}</div>
+                  </div>
+                  {STATUS[row.status]}
+                  {acts(row)}
+                </div>
+                <div className="grid c3" style={{ gap: 8 }}>
+                  <div className="field">
+                    <label>L–cpc Ω</label>
+                    {x.loop}
+                  </div>
+                  <div className="field">
+                    <label>Line Ω</label>
+                    {x.r1}
+                  </div>
+                  <div className="field">
+                    <label>Neutral Ω</label>
+                    {x.rn}
+                  </div>
+                  <div className="field">
+                    <label>cpc Ω</label>
+                    {x.r2}
+                  </div>
+                  <div className="field">
+                    <label>IR MΩ</label>
+                    {x.ir}
+                  </div>
+                </div>
+                {whatIf(row)}
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Leg (in wiring order)</th>
+                <th className="num">Length</th>
+                <th className="num" title="Line and cpc together, end to end">
+                  L–cpc Ω
+                </th>
+                <th className="num">Line Ω</th>
+                <th className="num">Neutral Ω</th>
+                <th className="num">cpc Ω</th>
+                <th className="num" title="Insulation resistance">
+                  IR MΩ
+                </th>
+                <th />
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const x = cells(row)
+                return [
+                  <tr key={row.cable.id} style={row.status === 'high' || row.status === 'open' || row.status === 'low-ir' ? { background: 'var(--bad-soft)' } : undefined}>
+                    <td>
+                      <span className="row" style={{ paddingLeft: row.depth * 12 }}>
+                        <span className="swatch" style={{ background: c.color }} />
+                        <span>
+                          <span className="bold">
+                            {nodeName(p, row.from)} → {nodeName(p, row.to)}
+                          </span>
+                          <span className="tiny muted">{[' ', legWords(row.cable), row.closing ? 'closes the loop' : ''].filter(Boolean).join(' · ')}</span>
+                        </span>
+                      </span>
+                    </td>
+                    <td className="num">{row.length.toFixed(1)} m</td>
+                    <td className="num">{x.loop}</td>
+                    <td className="num">{x.r1}</td>
+                    <td className="num">{x.rn}</td>
+                    <td className="num">{x.r2}</td>
+                    <td className="num">{x.ir}</td>
+                    <td>{STATUS[row.status]}</td>
+                    <td>
+                      <span className="row" style={{ gap: 2 }}>
+                        {acts(row)}
+                      </span>
+                    </td>
+                  </tr>,
+                  what === row.cable.id && (
+                    <tr key={`${row.cable.id}:w`}>
+                      <td colSpan={9} style={{ whiteSpace: 'normal' }}>
+                        {whatIf(row)}
+                      </td>
+                    </tr>
+                  ),
+                ]
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="tiny faint">
+        {ro ? 'Grey figures are what each leg should read for its length' : 'Grey figures in empty boxes are what each leg should read for its length'} in {c.csa}/{c.cpc} mm² ({r.r1m.toFixed(2)} and {r.r2m.toFixed(2)} mΩ/m at 20 °C). Disconnect a leg at both ends to read it on its own. The plug button shows what the rest of the circuit would read if that leg were broken — compare it with what you are getting.
+      </p>
+    </div>
+  )
+}
+
+function showFault(f: Fault, walk?: boolean) {
+  const st = useStore.getState()
+  if (f.target) st.goTo(f.target, walk)
+  else st.setUi({ tab: 'model' })
+  const now = useStore.getState()
+  if (f.circuitId) now.setUi({ solo: f.circuitId, activeCircuitId: f.circuitId, highlightCables: f.cableIds ?? now.ui.highlightCables, layers: { ...now.ui.layers, cables: true, obs: true } })
+}
+
+/** Everything on the job that is wrong or wants looking at, with the place to go to. */
+function Faults() {
+  const p = useProject()
+  const all = useMemo(() => siteFaults(p), [p])
+  const [group, setGroup] = useState<FaultGroup | 'all'>('all')
+  const n = faultCounts(all)
+  const groups = (Object.keys(FAULT_GROUP) as FaultGroup[]).filter((g) => all.some((x) => x.group === g))
+  const list = group === 'all' ? all : all.filter((x) => x.group === group)
+  if (!all.length)
+    return (
+      <div className="card">
+        <Empty icon={<SearchCheck size={26} />} title="Nothing wrong that the app can see" text="Design checks pass, the readings recorded agree with the cable lengths, and there are no open observations. Faults found by testing appear here as you record readings, each with the place to go to." />
+      </div>
+    )
+  return (
+    <div className="col gap12">
+      <div className="row wrap" style={{ gap: 6 }}>
+        {n.fail > 0 && <span className="chip bad">{n.fail} to put right</span>}
+        {n.warn > 0 && <span className="chip warn">{n.warn} to check</span>}
+        {n.info > 0 && <span className="chip">{n.info} to finish</span>}
+        <span className="grow" />
+      </div>
+      <div className="find-chips" style={{ padding: 0 }}>
+        <button className={`find-chip ${group === 'all' ? 'on' : ''}`} onClick={() => setGroup('all')}>
+          Everything<b>{all.length}</b>
+        </button>
+        {groups.map((g) => (
+          <button key={g} className={`find-chip ${group === g ? 'on' : ''}`} onClick={() => setGroup(g)}>
+            {FAULT_GROUP[g]}
+            <b>{all.filter((x) => x.group === g).length}</b>
+          </button>
+        ))}
+      </div>
+      <div className="col" style={{ gap: 6 }}>
+        {list.map((f) => (
+          <div key={f.key} className={`fault ${f.level}`}>
+            {f.code ? (
+              <span className="chip" style={{ background: OBS_COLOR[f.code], color: '#111' }}>
+                {f.code}
+              </span>
+            ) : (
+              <span className="swatch" style={{ background: f.color ?? 'var(--line-2)', marginTop: 3 }} />
+            )}
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="bold">{f.title}</div>
+              <div>{f.text}</div>
+              <div className="tiny muted">
+                {[FAULT_GROUP[f.group], f.where, f.reg && `Reg. ${f.reg}`].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+            {(f.target || f.circuitId) && (
+              <>
+                <button className="icon-btn sm" title="Show it on the plan" aria-label="Show it on the plan" onClick={() => showFault(f)}>
+                  <Eye size={16} />
+                </button>
+                <button className="icon-btn sm" title="Teleport there in 3D" aria-label="Teleport there in 3D" onClick={() => showFault(f, true)}>
+                  <Footprints size={16} />
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function TestTab() {
   const p = useProject()
   const ui = useUi()
+  const phone = useIsPhone()
+  const ro = useStore(readOnly)
   const { setUi } = useStore.getState()
   const view: View = ui.testView ?? 'schedule'
   const setView = (v: View) => setUi({ testView: v })
   const cid = p.circuits.some((c) => c.id === ui.activeCircuitId) ? ui.activeCircuitId! : p.circuits[0]?.id
+  const nFaults = useMemo(() => siteFaults(p).filter((f) => f.level !== 'info').length, [p])
+  const none = p.circuits.length === 0
   return (
     <>
       <div className="topbar">
-        <div className="title ellipsis desk-only">Test and fault-find</div>
+        <div className="title ellipsis desk-only">{ro ? 'Readings and faults' : 'Test and fault-find'}</div>
         <span className="grow desk-only" />
         <Seg<View>
           value={view}
           onChange={setView}
           options={[
             { value: 'schedule', label: 'Schedule' },
-            { value: 'points', label: 'Point readings' },
-            { value: 'p2p', label: 'Point to point' },
+            { value: 'points', label: phone ? 'Points' : 'Every point' },
+            { value: 'legs', label: phone ? 'Legs' : 'Every leg' },
+            { value: 'p2p', label: phone ? 'A to B' : 'Point to point' },
+            { value: 'faults', label: `Faults${nFaults ? ` ${nFaults}` : ''}` },
           ]}
         />
         <span className="grow" />
       </div>
       <div className="page">
         <div className="page-inner col gap16">
-          {p.circuits.length === 0 ? (
+          {view === 'faults' ? (
+            <Faults />
+          ) : none ? (
             <div className="card">
               <Empty icon={<Activity size={26} />} title="Nothing to test yet" text="Add circuits and wire some points. Expected R1+R2 and Zs then appear for every point, ready to compare with your readings." />
             </div>
@@ -521,7 +802,7 @@ export function TestTab() {
                 <span className="swatch" style={{ background: p.circuits.find((c) => c.id === cid)?.color }} />
                 <CircuitPicker value={cid} onChange={(id) => setUi({ activeCircuitId: id })} />
               </div>
-              {cid && (view === 'points' ? <Points circuitId={cid} /> : <P2P key={cid} circuitId={cid} />)}
+              {cid && (view === 'points' ? <Points circuitId={cid} /> : view === 'legs' ? <Legs key={cid} circuitId={cid} /> : <P2P key={cid} circuitId={cid} />)}
             </>
           )}
         </div>
