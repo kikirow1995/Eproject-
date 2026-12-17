@@ -283,10 +283,8 @@ export function collisionSegs(level: Level): { a: Vec2; b: Vec2 }[] {
     const gaps: [number, number][] = []
     for (const o of level.openings) {
       if (o.kind === 'window') continue
-      const c = closestOnSeg(v(o.x, o.y), w.a, w.b)
-      if (c.d > 0.15) continue
-      const t = c.t * L
-      gaps.push([t - o.width / 2, t + o.width / 2])
+      const span = spanOnWall(o, w, dir, L)
+      if (span) gaps.push(span)
     }
     gaps.sort((p, q) => p[0] - q[0])
     let cur = 0
@@ -299,12 +297,33 @@ export function collisionSegs(level: Level): { a: Vec2; b: Vec2 }[] {
   return out
 }
 
+/**
+ * The stretch of a wall that an opening takes out, as distances along it from its first end — or nothing
+ * if the opening is not in this wall. One line of wall comes as several stretches wherever its thickness
+ * or what it separates changes, so a door beside such a change is part in one stretch and part in the
+ * next: it is found by how much of it lies over the stretch, not by where its middle falls, and the
+ * distances returned can run off either end.
+ */
+function spanOnWall(o: Opening, w: WallSeg, dir: Vec2, L: number): [number, number] | undefined {
+  const rel = v(o.x - w.a.x, o.y - w.a.y)
+  if (Math.abs(rel.x * dir.y - rel.y * dir.x) > 0.15) return undefined
+  const t = dot(rel, dir)
+  const s0 = t - o.width / 2
+  const s1 = t + o.width / 2
+  return s1 > 0.005 && s0 < L - 0.005 ? [s0, s1] : undefined
+}
+
+/**
+ * The openings in a stretch of wall, in order along it. `t` is the middle of each, measured from the
+ * wall's first end: for an opening that only reaches into this stretch from the next one, it lies off the end.
+ */
 export function openingsOnWall(level: Level, w: WallSeg): { o: Opening; t: number }[] {
   const L = dist(w.a, w.b)
+  const dir = norm(sub(w.b, w.a))
   const res: { o: Opening; t: number }[] = []
   for (const o of level.openings) {
-    const c = closestOnSeg(v(o.x, o.y), w.a, w.b)
-    if (c.d <= 0.15 && c.t > 0 && c.t < 1) res.push({ o, t: c.t * L })
+    const span = spanOnWall(o, w, dir, L)
+    if (span) res.push({ o, t: (span[0] + span[1]) / 2 })
   }
   return res.sort((p, q) => p.t - q.t)
 }
@@ -562,6 +581,26 @@ export function interiorPoint(poly: Vec2[]): Vec2 {
     if (best && best.w > 0.2) break
   }
   return best?.p ?? c
+}
+
+/**
+ * Places inside an outline to try in turn, the most central first: its middle, then others set out on a
+ * grid across it, nearest the middle first. For choosing somewhere in a room that will do — to stand, say —
+ * when the middle itself will not.
+ */
+export function spotsIn(poly: Vec2[], across = 8): Vec2[] {
+  if (poly.length < 3) return poly.length ? [poly[0]] : []
+  const mid = interiorPoint(poly)
+  const bb = bbox(poly)
+  const n = Math.max(2, Math.round(across))
+  const grid: Vec2[] = []
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < n; j++) {
+      const q = v(bb.minX + ((bb.maxX - bb.minX) * (i + 0.5)) / n, bb.minY + ((bb.maxY - bb.minY) * (j + 0.5)) / n)
+      if (pointInPoly(q, poly)) grid.push(q)
+    }
+  grid.sort((p, q) => dist(p, mid) - dist(q, mid))
+  return [mid, ...grid]
 }
 
 /** Parameter along ab where it properly crosses cd, if it does. */

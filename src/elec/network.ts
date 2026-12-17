@@ -28,6 +28,22 @@ export interface CircuitGraph {
 
 export function buildGraph(p: Project, circuitId: ID): CircuitGraph {
   const circuit = p.circuits.find((c) => c.id === circuitId)
+  return graphOf(
+    circuitId,
+    circuit?.boardId,
+    p.cables.filter((c) => c.circuitId === circuitId),
+    (cable) => cableLength(p, cable, circuit),
+    p.points.filter((pt) => pt.circuitId === circuitId).map((pt) => pt.id),
+  )
+}
+
+/**
+ * The network of one circuit from its own cables and points, already picked
+ * out: `boardId` is the board it leaves from (none for a circuit that is not
+ * there), `lengthOf` the installed length of a cable, `pointIds` every point on
+ * the circuit, wired or not.
+ */
+export function graphOf(circuitId: ID, boardId: ID | undefined, mine: readonly Cable[], lengthOf: (cable: Cable) => number, pointIds: readonly ID[]): CircuitGraph {
   const keys: string[] = []
   const refs: NodeRef[] = []
   const index = new Map<string, number>()
@@ -43,7 +59,7 @@ export function buildGraph(p: Project, circuitId: ID): CircuitGraph {
     return i
   }
   let board = -1
-  if (circuit) board = node({ t: 'b', id: circuit.boardId })
+  if (boardId !== undefined) board = node({ t: 'b', id: boardId })
   const edges: GEdge[] = []
   let total = 0
   // Strappers between two-way switches carry no fault current of their own
@@ -54,7 +70,6 @@ export function buildGraph(p: Project, circuitId: ID): CircuitGraph {
     while (set[i] !== undefined && set[i] !== i) i = set[i]
     return i
   }
-  const mine = p.cables.filter((c) => c.circuitId === circuitId)
   for (const cable of [...mine.filter((c) => c.role !== 'strap'), ...mine.filter((c) => c.role === 'strap')]) {
     const a = node(cable.a)
     const b = node(cable.b)
@@ -64,11 +79,11 @@ export function buildGraph(p: Project, circuitId: ID): CircuitGraph {
     if (cable.role === 'strap' && ra === rb) continue
     set[ra] = rb
     set[rb] = rb
-    const length = Math.max(0.01, cableLength(p, cable, circuit))
+    const length = Math.max(0.01, lengthOf(cable))
     edges.push({ cable, a, b, length })
     total += length
   }
-  for (const pt of p.points) if (pt.circuitId === circuitId) node({ t: 'p', id: pt.id })
+  for (const id of pointIds) node({ t: 'p', id })
   const adj: number[][] = keys.map(() => [])
   edges.forEach((e, i) => {
     adj[e.a].push(i)
@@ -172,6 +187,204 @@ export function effectiveLength(g: CircuitGraph, from: number, to: number, skipE
     }
   }
   return A[src][m]
+}
+
+export interface PathTree {
+  /** Shortest route length to each node, metres. Infinity where no cable reaches it. */
+  dist: number[]
+  /** The edge each node is reached by on that route. -1 at the start, and where nothing reaches. */
+  via: number[]
+}
+
+/** The shortest route from one node to every other, worked out in one pass: the routes `shortestPath` finds one at a time. */
+export function pathsFrom(g: CircuitGraph, from: number): PathTree {
+  const n = g.keys.length
+  const d = new Array<number>(n).fill(Infinity)
+  const via = new Array<number>(n).fill(-1)
+  if (from < 0 || from >= n) return { dist: d, via }
+  const done = new Array<boolean>(n).fill(false)
+  d[from] = 0
+  for (;;) {
+    let u = -1
+    for (let i = 0; i < n; i++) if (!done[i] && d[i] < Infinity && (u < 0 || d[i] < d[u])) u = i
+    if (u < 0) break
+    done[u] = true
+    for (const ei of g.adj[u]) {
+      const e = g.edges[ei]
+      const w = e.a === u ? e.b : e.a
+      if (d[u] + e.length < d[w]) {
+        d[w] = d[u] + e.length
+        via[w] = ei
+      }
+    }
+  }
+  return { dist: d, via }
+}
+
+/** The edges of the shortest route to a node, nearest the start first. Empty where nothing reaches it. */
+export function pathEdges(g: CircuitGraph, t: PathTree, to: number): number[] {
+  const edges: number[] = []
+  if (to < 0 || !isFinite(t.dist[to] ?? Infinity)) return edges
+  let cur = to
+  for (let guard = g.keys.length; guard > 0 && t.via[cur] >= 0; guard--) {
+    const ei = t.via[cur]
+    edges.push(ei)
+    const e = g.edges[ei]
+    cur = e.a === cur ? e.b : e.a
+  }
+  return edges.reverse()
+}
+
+/**
+ * Effective length from one node to every other at once — what `effectiveLength`
+ * gives for each, without solving the whole network again for every point.
+ *
+ * A spur is simply that much further on from where it leaves, so the spurs are
+ * stripped first. What is left is loops: a run of cable between two junctions
+ * behaves as one resistor, so only the junctions where three or more cables
+ * meet have to be solved together, and a point part-way along a run follows
+ * from the two ends of it. A radial has no loops and a ring has one, with no
+ * junctions to solve at all.
+ */
+export function lengthsFrom(g: CircuitGraph, from: number, skipEdges?: ReadonlySet<number>): number[] {
+  const n = g.keys.length
+  const out = new Array<number>(n).fill(Infinity)
+  if (from < 0 || from >= n) return out
+  const live = (ei: number) => !skipEdges?.has(ei)
+  const other = (ei: number, u: number) => (g.edges[ei].a === u ? g.edges[ei].b : g.edges[ei].a)
+
+  // everything a cable reaches from the start
+  const alive = new Array<boolean>(n).fill(false)
+  const deg = new Array<number>(n).fill(0)
+  const nodes = [from]
+  alive[from] = true
+  for (let k = 0; k < nodes.length; k++) {
+    const u = nodes[k]
+    for (const ei of g.adj[u]) {
+      if (!live(ei)) continue
+      deg[u]++
+      const w = other(ei, u)
+      if (!alive[w]) {
+        alive[w] = true
+        nodes.push(w)
+      }
+    }
+  }
+
+  // strip the spurs, outermost first
+  const hung: { node: number; on: number; len: number }[] = []
+  const ends = nodes.filter((i) => i !== from && deg[i] === 1)
+  while (ends.length) {
+    const u = ends.pop()!
+    if (!alive[u]) continue
+    alive[u] = false
+    for (const ei of g.adj[u]) {
+      if (!live(ei)) continue
+      const w = other(ei, u)
+      if (!alive[w]) continue
+      hung.push({ node: u, on: w, len: g.edges[ei].length })
+      deg[w]--
+      if (w !== from && deg[w] === 1) ends.push(w)
+      break
+    }
+  }
+
+  // the junctions of what is left, and the runs between them
+  const junction = new Array<number>(n).fill(-2)
+  junction[from] = -1
+  let k = 0
+  for (const i of nodes) if (alive[i] && i !== from && deg[i] >= 3) junction[i] = k++
+  interface Run {
+    u: number
+    v: number
+    length: number
+    /** Points along the run, with how far each is from `u`. */
+    mid: { node: number; at: number }[]
+  }
+  const runs: Run[] = []
+  const walked = new Set<number>()
+  for (const start of nodes) {
+    if (!alive[start] || junction[start] === -2) continue
+    for (const first of g.adj[start]) {
+      if (!live(first) || walked.has(first) || !alive[other(first, start)]) continue
+      const run: Run = { u: start, v: start, length: 0, mid: [] }
+      let ei = first
+      let cur = start
+      for (;;) {
+        walked.add(ei)
+        run.length += g.edges[ei].length
+        cur = other(ei, cur)
+        if (junction[cur] !== -2) break
+        run.mid.push({ node: cur, at: run.length })
+        // a point along a run has just the one other cable to carry on by
+        const next = g.adj[cur].find((x) => x !== ei && live(x) && !walked.has(x) && alive[other(x, cur)])
+        if (next === undefined) break
+        ei = next
+      }
+      run.v = cur
+      runs.push(run)
+    }
+  }
+
+  // solve the junctions together: the inverse of the network's matrix with the start held at zero
+  const G: number[][] = Array.from({ length: k }, () => new Array<number>(k).fill(0))
+  if (k > 0) {
+    const A: number[][] = Array.from({ length: k }, (_, r) => {
+      const row = new Array<number>(2 * k).fill(0)
+      row[k + r] = 1
+      return row
+    })
+    for (const r of runs) {
+      const ju = junction[r.u]
+      const jv = junction[r.v]
+      if (ju === jv) continue
+      const c = 1 / r.length
+      if (ju >= 0) A[ju][ju] += c
+      if (jv >= 0) A[jv][jv] += c
+      if (ju >= 0 && jv >= 0) {
+        A[ju][jv] -= c
+        A[jv][ju] -= c
+      }
+    }
+    for (let col = 0; col < k; col++) {
+      let piv = col
+      for (let r = col + 1; r < k; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r
+      if (Math.abs(A[piv][col]) < 1e-12) continue
+      ;[A[col], A[piv]] = [A[piv], A[col]]
+      const d = A[col][col]
+      for (let c = col; c < 2 * k; c++) A[col][c] /= d
+      for (let r = 0; r < k; r++) {
+        if (r === col) continue
+        const f = A[r][col]
+        if (f === 0) continue
+        for (let c = col; c < 2 * k; c++) A[r][c] -= f * A[col][c]
+      }
+    }
+    for (let r = 0; r < k; r++) for (let c = 0; c < k; c++) G[r][c] = A[r][k + c]
+  }
+  /** Effective length from the start to a junction, and between two junctions. */
+  const fromStart = (j: number) => (j < 0 ? 0 : G[j][j])
+  const between = (a: number, b: number) => (a === b ? 0 : a < 0 ? G[b][b] : b < 0 ? G[a][a] : G[a][a] + G[b][b] - 2 * G[a][b])
+
+  out[from] = 0
+  for (const i of nodes) if (junction[i] >= 0) out[i] = fromStart(junction[i])
+  for (const r of runs) {
+    if (!r.mid.length) continue
+    const ju = junction[r.u]
+    const jv = junction[r.v]
+    const L = r.length
+    const ru = fromStart(ju)
+    const rv = fromStart(jv)
+    const ruv = between(ju, jv)
+    for (const m of r.mid) {
+      const a = m.at
+      const b = L - a
+      out[m.node] = (b * ru + a * rv) / L + (a * b) / L - ((a * b) / (L * L)) * ruv
+    }
+  }
+  // and each spur back on, from where it leaves outwards
+  for (let i = hung.length - 1; i >= 0; i--) out[hung[i].node] = out[hung[i].on] + hung[i].len
+  return out
 }
 
 /** Edges that lie on a closed loop (i.e. are not bridges). */

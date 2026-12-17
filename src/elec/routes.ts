@@ -34,8 +34,23 @@ export function worldPos(p: Project, it: Placed): Vec3 {
 
 export const nodeKey = (n: NodeRef) => `${n.t}:${n.id}`
 
+// Boards and points are looked up by id for every cable, every time anything is
+// drawn or worked out. A list that can no longer change (every saved state of a
+// job is frozen) is indexed once and the index kept for as long as the list is.
+const idIndex = new WeakMap<object, Map<ID, unknown>>()
+function byId<T extends { id: ID }>(list: T[], id: ID): T | undefined {
+  if (!Object.isFrozen(list)) return list.find((x) => x.id === id)
+  let m = idIndex.get(list) as Map<ID, T> | undefined
+  if (!m) {
+    m = new Map<ID, T>()
+    for (const x of list) if (!m.has(x.id)) m.set(x.id, x)
+    idIndex.set(list, m)
+  }
+  return m.get(id)
+}
+
 export function nodeItem(p: Project, n: NodeRef): Board | Point | undefined {
-  return n.t === 'b' ? p.boards.find((b) => b.id === n.id) : p.points.find((x) => x.id === n.id)
+  return n.t === 'b' ? byId(p.boards, n.id) : byId(p.points, n.id)
 }
 
 export function nodeName(p: Project, n: NodeRef): string {
@@ -633,19 +648,63 @@ interface Memo {
   a: Item | undefined
   b: Item | undefined
   circuit: Circuit | undefined
-  buildings: Building[]
+  /** The buildings the two ends are in — all a modelled run depends on. */
+  ba: Building | undefined
+  bb: Building | undefined
+  /** Every building, for a run drawn by hand: its stretches can be put in any of them. */
+  buildings: Building[] | undefined
   roads: Road[] | undefined
+  /** The lie of the ground, where an end stands out on it. */
+  ground: Project['ground']
+  onGround: boolean
   routes: Map<string, Route>
 }
 const memo = new WeakMap<Cable, Memo>()
+
+/** Whether two states of a board or point are the same as far as a route goes: where it is and what it is, not its name, notes or readings. */
+const samePlace = (x: Item | undefined, y: Item | undefined): boolean => {
+  if (x === y) return true
+  if (!x || !y) return false
+  if (x.buildingId !== y.buildingId || x.levelId !== y.levelId || x.x !== y.x || x.y !== y.y || x.h !== y.h || x.angle !== y.angle) return false
+  const bx = isBoard(x)
+  return bx === isBoard(y) && (bx || (x as Point).kind === (y as Point).kind)
+}
+/** A route asks only two things of its circuit: where it is to be run, and what the cable is. */
+const sameRun = (x: Circuit | undefined, y: Circuit | undefined): boolean => x === y || (!!x && !!y && x.route === y.route && x.cable === y.cable)
 
 /** The modelled route of a cable. `spread` sets the runs at each accessory side by side for drawing. */
 export function routeOf(p: Project, cable: Cable, circuit?: Circuit, spread = 0): Route {
   if (!Object.isFrozen(cable)) return build(p, cable, circuit, spread)
   const a = nodeItem(p, cable.a)
   const b = nodeItem(p, cable.b)
+  const ba = a && p.buildings.find((x) => x.id === a.buildingId)
+  const bb = b && p.buildings.find((x) => x.id === b.buildingId)
   let m = memo.get(cable)
-  if (!m || m.a !== a || m.b !== b || m.circuit !== circuit || m.buildings !== p.buildings || m.roads !== p.roads) memo.set(cable, (m = { a, b, circuit, buildings: p.buildings, roads: p.roads, routes: new Map() }))
+  // A route is kept until something it was worked out from changes: the two
+  // ends being somewhere else, the buildings they are in, the roads, the ground
+  // an outdoor end stands on. Naming a point, noting something against it or
+  // putting a reading in changes none of those.
+  const kept =
+    !!m &&
+    samePlace(m.a, a) &&
+    samePlace(m.b, b) &&
+    sameRun(m.circuit, circuit) &&
+    m.roads === p.roads &&
+    (cable.manual ? m.buildings === p.buildings : m.ba === ba && m.bb === bb) &&
+    (!m.onGround || m.ground === p.ground)
+  if (!m || !kept) {
+    m = { a, b, circuit, ba, bb, buildings: p.buildings, roads: p.roads, ground: p.ground, onGround: !!ba?.grounds || !!bb?.grounds, routes: new Map() }
+    memo.set(cable, m)
+  } else if (m.a !== a || m.b !== b || m.circuit !== circuit || m.buildings !== p.buildings || m.ground !== p.ground) {
+    // the same as far as the route goes: remember these so the next look is a quick one
+    m.a = a
+    m.b = b
+    m.circuit = circuit
+    m.ba = ba
+    m.bb = bb
+    m.buildings = p.buildings
+    m.ground = p.ground
+  }
   let key = '0'
   if (spread > 0) {
     const s = slots(p)
@@ -672,8 +731,13 @@ export function pathLength(pts: Vec3[]): number {
 /** Installed length of a cable in metres, including the project slack allowance. */
 export function cableLength(p: Project, cable: Cable, circuit?: Circuit): number {
   if (cable.lengthOverride !== undefined && cable.lengthOverride > 0) return cable.lengthOverride
-  return pathLength(cablePath(p, cable, circuit)) * (1 + (p.slackPct ?? 0) / 100)
+  const r = routeOf(p, cable, circuit)
+  // measured once for each route that is kept
+  let L = runLength.get(r)
+  if (L === undefined) runLength.set(r, (L = pathLength(r.path)))
+  return L * (1 + (p.slackPct ?? 0) / 100)
 }
+const runLength = new WeakMap<Route, number>()
 
 /** The corners of a cable's present route on plan, in the 'a' end's building coordinates: what a hand-drawn route starts from. */
 export function routeCorners(p: Project, cable: Cable, circuit?: Circuit): Vec2[] {

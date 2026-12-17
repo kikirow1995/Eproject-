@@ -30,8 +30,17 @@ import type {
 
 export const uid = (): ID => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
 export const nowIso = () => new Date().toISOString()
-export const today = () => new Date().toISOString().slice(0, 10)
+/** Today's date where the engineer is (not in UTC, which is yesterday or tomorrow for part of the day), yyyy-mm-dd. */
+export const today = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
+/**
+ * The supply a new job starts with. The figures are assumptions for the
+ * calculations to run on, not findings: nothing is confirmed, and certificates
+ * leave them out until they have been entered or confirmed.
+ */
 export function defaultSupply(): Supply {
   return {
     earthing: 'TN-C-S (PME)',
@@ -46,15 +55,15 @@ export function defaultSupply(): Supply {
     tailsCsa: 25,
     earthCsa: 16,
     bondCsa: 10,
-    bondWater: true,
-    bondGas: true,
+    bondWater: false,
+    bondGas: false,
     bondOil: false,
     bondSteel: false,
     bondOther: '',
     electrodeType: '',
     dno: '',
     mpan: '',
-    polarityConfirmed: true,
+    polarityConfirmed: false,
   }
 }
 

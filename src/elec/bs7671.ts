@@ -250,7 +250,8 @@ export const VDROP: Record<string, { 1: Record<number, number>; 3: Record<number
     3: row(S, [38, 25, 15, 9.5, 6.4, 3.8, 2.4, 1.5, 1.1, 0.81, 0.57, 0.43, 0.35, 0.29, 0.25, 0.21, 0.185]),
   },
   t90: {
-    1: row(S, [46, 31, 19, 12, 7.9, 4.7, 2.9, 1.85, 1.35, 1.0, 0.69, 0.52, 0.42, 0.35, 0.29, 0.24, 0.21]),
+    // from 25 mm² up these are the z column (r and x together): 25 mm² two-core is r 1.85, x 0.16, z 1.90
+    1: row(S, [46, 31, 19, 12, 7.9, 4.7, 2.9, 1.9, 1.35, 1.0, 0.69, 0.52, 0.42, 0.35, 0.29, 0.24, 0.21]),
     3: row(S, [40, 27, 16, 10, 6.8, 4.0, 2.5, 1.65, 1.15, 0.87, 0.6, 0.45, 0.37, 0.3, 0.26, 0.21, 0.185]),
   },
   // Single-core cables enclosed in conduit/trunking (higher reactance)
@@ -400,6 +401,8 @@ const ZS_FUSE: Record<string, { 0.4: Record<number, number>; 5: Record<number, n
 }
 
 const MCB_MULT = { B: 5, C: 10, D: 20 } as const
+/** A type D breaker is only held to its instantaneous trip (20 × In) for 0.4 s: within 5 s it opens at 10 × In (Table 41.3). */
+const MCB_MULT_D_5S = 10
 
 /**
  * Maximum Zs for the device at conductor operating temperature
@@ -408,7 +411,8 @@ const MCB_MULT = { B: 5, C: 10, D: 20 } as const
  */
 export function maxZs(o: Ocpd, time: 0.4 | 5, u0 = 230): number | undefined {
   if (o.type === 'MCB' || o.type === 'RCBO') {
-    return Math.round(((u0 * CMIN) / (MCB_MULT[o.curve] * o.rating)) * 100) / 100
+    const mult = o.curve === 'D' && time === 5 ? MCB_MULT_D_5S : MCB_MULT[o.curve]
+    return Math.round(((u0 * CMIN) / (mult * o.rating)) * 100) / 100
   }
   const t = ZS_FUSE[o.type]
   if (!t) return undefined

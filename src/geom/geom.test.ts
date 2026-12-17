@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest'
+import { centroid, collisionSegs, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, spotsIn, v } from './geom'
+import { addBuilding, addOpening, addRoom, newProject } from '../model/ops'
+
+describe('somewhere inside a room', () => {
+  // a thin L: the middle of its outline falls in the corner it wraps round, outside the room
+  const L = [v(0, 0), v(4, 0), v(4, 1), v(1, 1), v(1, 4), v(0, 4)]
+
+  it('is not the centroid of an L-shaped room, which lies outside it', () => {
+    expect(pointInPoly(centroid(L), L)).toBe(false)
+    expect(pointInPoly(interiorPoint(L), L)).toBe(true)
+  })
+
+  it('offers places that are all inside, the most central first', () => {
+    const spots = spotsIn(L)
+    expect(spots.length).toBeGreaterThan(4)
+    expect(spots[0]).toEqual(interiorPoint(L))
+    for (const q of spots) expect(pointInPoly(q, L)).toBe(true)
+    // both arms of the L are offered, so one of them will do if the other will not
+    expect(spots.some((q) => q.x > 2 && q.y < 1)).toBe(true)
+    expect(spots.some((q) => q.x < 1 && q.y > 2)).toBe(true)
+  })
+
+  it('starts from the middle of a plain room', () => {
+    const box = rectPoly(v(0, 0), v(4, 3))
+    expect(spotsIn(box)[0]).toEqual(v(2, 1.5))
+    expect(spotsIn([])).toEqual([])
+  })
+})
+
+describe('a door beside a change in the wall', () => {
+  // two rooms meeting along y = 3: the wall there is an outside wall from x = 0 to 2 and a partition from 2 to 5
+  const plan = (doorX: number, width = 0.76) => {
+    const p = newProject('t')
+    const b = addBuilding(p, 'House')
+    const l = b.levels[0]
+    addRoom(p, b.id, l.id, rectPoly(v(0, 0), v(5, 3)), 'living')
+    addRoom(p, b.id, l.id, rectPoly(v(2, 3), v(5, 6)), 'kitchen')
+    addOpening(p, b.id, l.id, { kind: 'door', x: doorX, y: 3, angle: 0, width, height: 2, sill: 0 })
+    return l
+  }
+  /** What is still solid along y = 3, as stretches of x. */
+  const solid = (l: ReturnType<typeof plan>) =>
+    collisionSegs(l)
+      .filter((s) => Math.abs(s.a.y - 3) < 1e-6 && Math.abs(s.b.y - 3) < 1e-6)
+      .map((s) => [Math.min(s.a.x, s.b.x), Math.max(s.a.x, s.b.x)])
+      .sort((p, q) => p[0] - q[0])
+
+  it('has the wall in two stretches there', () => {
+    const along = levelWalls(plan(3.5)).filter((w) => Math.abs(w.a.y - 3) < 1e-6 && Math.abs(w.b.y - 3) < 1e-6)
+    expect(along).toHaveLength(2)
+  })
+
+  it('is clear right across when it straddles the change', () => {
+    // 0.76 m wide at x = 2.25: from 1.87 to 2.63, the first 130 mm of it in the other stretch of wall
+    const l = plan(2.25)
+    const s = solid(l)
+    expect(s).toHaveLength(2)
+    expect(s[0][0]).toBeCloseTo(0, 6)
+    expect(s[0][1]).toBeCloseTo(1.87, 6)
+    expect(s[1][0]).toBeCloseTo(2.63, 6)
+    expect(s[1][1]).toBeCloseTo(5, 6)
+  })
+
+  it('is cut out of both stretches of the wall when the wall is built', () => {
+    const l = plan(2.25)
+    const walls = levelWalls(l).filter((w) => Math.abs(w.a.y - 3) < 1e-6 && Math.abs(w.b.y - 3) < 1e-6)
+    for (const w of walls) {
+      const ops = openingsOnWall(l, w)
+      expect(ops).toHaveLength(1)
+      // measured from that stretch's own first end, the door covers the same 1.87 to 2.63 of the building
+      const x0 = Math.min(w.a.x, w.b.x)
+      const dirX = Math.sign(w.b.x - w.a.x)
+      const mid = w.a.x + dirX * ops[0].t
+      expect(mid).toBeCloseTo(2.25, 6)
+      expect(x0).toBeLessThan(2.63)
+    }
+  })
+
+  it('is left alone by a stretch of wall it does not reach', () => {
+    const l = plan(3.5)
+    const walls = levelWalls(l).filter((w) => Math.abs(w.a.y - 3) < 1e-6 && Math.abs(w.b.y - 3) < 1e-6)
+    const counts = walls.map((w) => openingsOnWall(l, w).length).sort()
+    expect(counts).toEqual([0, 1])
+    expect(solid(l)).toHaveLength(3)
+  })
+
+  it('still opens the wall when it is set right on the change', () => {
+    const s = solid(plan(2, 0.8))
+    expect(s[0][1]).toBeCloseTo(1.6, 6)
+    expect(s[1][0]).toBeCloseTo(2.4, 6)
+  })
+
+  it('does not open a wall that only runs past its end', () => {
+    // the door is in the wall along y = 3; the wall up the side at x = 5 passes its line but is not cut
+    const l = plan(4.5)
+    const side = collisionSegs(l).filter((s) => Math.abs(s.a.x - 5) < 1e-6 && Math.abs(s.b.x - 5) < 1e-6)
+    const total = side.reduce((n, s) => n + Math.abs(s.b.y - s.a.y), 0)
+    expect(total).toBeCloseTo(6, 6)
+  })
+})
