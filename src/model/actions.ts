@@ -131,7 +131,9 @@ export async function downloadBlob(blob: Blob, name: string): Promise<void> {
 }
 
 export function downloadText(text: string, name: string, type = 'text/plain') {
-  void downloadBlob(new Blob([text], { type }), name)
+  // a spreadsheet reads Ω, ² and accented names properly only when the file opens with a byte-order mark
+  const csv = type.startsWith('text/csv') && !text.startsWith('\uFEFF')
+  void downloadBlob(new Blob([csv ? '\uFEFF' + text : text], { type }), name)
 }
 
 export const safeName = (s: string) => s.replace(/[^\w\d-]+/g, '-').replace(/^-+|-+$/g, '') || 'export'

@@ -165,10 +165,22 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
   const gs = useMemo(() => groups(p), [p])
   const [date, setDate] = useState(day?.date ?? localToday())
   const [engineer, setEngineer] = useState(day?.engineer ?? latest?.engineer ?? engineers[0]?.name ?? '')
-  const [hours, setHours] = useState<number | undefined>(day?.hours ?? 8)
-  const [people, setPeople] = useState<number | undefined>(day?.people ?? latest?.people ?? 1)
-  const [notes, setNotes] = useState(day?.notes ?? '')
-  const [holdUps, setHoldUps] = useState(day?.holdUps ?? '')
+  /** An entry already made for this day by this engineer: saving brings it up to date, so the sheet starts from it. */
+  const entryFor = (d: string, e: string) => (day ? undefined : pr.days.find((x) => x.date === d && x.engineer.trim().toLowerCase() === e.trim().toLowerCase()))
+  const [first] = useState(() => entryFor(date, engineer))
+  const [hours, setHours] = useState<number | undefined>(day?.hours ?? first?.hours ?? 8)
+  const [people, setPeople] = useState<number | undefined>(day?.people ?? first?.people ?? latest?.people ?? 1)
+  const [notes, setNotes] = useState(day?.notes ?? first?.notes ?? '')
+  const [holdUps, setHoldUps] = useState(day?.holdUps ?? first?.holdUps ?? '')
+  /** The date or the engineer has been changed to one that already has an entry: bring in what it says, without wiping what has been typed. */
+  const adopt = (d: string, e: string) => {
+    const hit = entryFor(d, e)
+    if (!hit) return
+    if (!notes.trim()) setNotes(hit.notes)
+    if (!holdUps.trim()) setHoldUps(hit.holdUps)
+    setHours(hit.hours)
+    setPeople(hit.people)
+  }
   const [vals, setVals] = useState<Record<ID, number>>(() => Object.fromEntries(pr.stages.map((s) => [s.id, s.done])))
   const [open, setOpen] = useState<Set<string>>(() => new Set(gs.length <= 2 ? gs.map((g) => g.label) : []))
 
@@ -219,11 +231,11 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
         <div className="grid c4 day-top">
           <div className="field">
             <label htmlFor="day-date">Date</label>
-            <input id="day-date" type="date" value={date} max={localToday()} onChange={(e) => setDate(e.target.value)} />
+            <input id="day-date" type="date" value={date} max={localToday()} onChange={(e) => (setDate(e.target.value), adopt(e.target.value, engineer))} />
           </div>
           <div className="field">
             <label htmlFor="day-eng">Engineer</label>
-            <input id="day-eng" list="day-engineers" value={engineer} placeholder="Who is filling this in" onChange={(e) => setEngineer(e.target.value)} />
+            <input id="day-eng" list="day-engineers" value={engineer} placeholder="Who is filling this in" onChange={(e) => (setEngineer(e.target.value), adopt(date, e.target.value))} />
             <datalist id="day-engineers">
               {[...new Set([...engineers.map((e) => e.name), ...pr.days.map((d) => d.engineer)].filter(Boolean))].map((n) => (
                 <option key={n} value={n} />
@@ -248,7 +260,7 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
         </div>
         {same && !day && (
           <div className="issue info">
-            <div>There is already an entry for this day by {same.engineer || 'this engineer'}. Saving will bring that entry up to date rather than add another.</div>
+            <div>There is already an entry for this day by {same.engineer || 'this engineer'}, and what it says is shown here. Saving brings that entry up to date rather than adding another.</div>
           </div>
         )}
 

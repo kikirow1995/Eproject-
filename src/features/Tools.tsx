@@ -226,7 +226,7 @@ function Power() {
   const [v, setV] = useState(230)
   const [pf, setPf] = useState(1)
   const [three, setThree] = useState(false)
-  const i = (kw * 1000) / ((three ? Math.sqrt(3) * (v === 230 ? 400 : v) : v) * (pf || 1))
+  const i = (kw * 1000) / ((three ? 3 * v : v) * (pf || 1))
   return (
     <div className="col gap12" style={{ maxWidth: 640 }}>
       <div className="grid c2">
