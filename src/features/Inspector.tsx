@@ -18,13 +18,14 @@ import { ROLE_LABEL, cableMakeup, relay } from '../model/lighting'
 import { removeTail, resumeTail } from '../model/placing'
 import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, syncSpaces } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
-import { useProject, useStore, useUi, type Target } from '../model/store'
+import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Board, Cable, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoomType, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { useTourFolds } from '../tour/tour'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 import { pickKind } from './ItemTray'
+import { InfoBody } from './InfoCard'
 import { NotesOn } from './NoteBits'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
 
@@ -1277,6 +1278,7 @@ export function Inspector() {
   const sel = ui.selection
   const picking = !!ui.pickGroup && ui.mode === '2d'
   const tourFolds = useTourFolds()
+  const ro = useStore(readOnly)
   if (!sel) return null
   let title = ''
   let icon: ReactNode = null
@@ -1388,7 +1390,7 @@ export function Inspector() {
   if (picking) return null
   return (
     <Sheet key={`${sel.t}:${sel.id}:${tourFolds}`} title={title} icon={icon} startShut={tourFolds || ((ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground') && ui.mode === '2d')}>
-      {body}
+      {ro ? <InfoBody sel={sel} /> : body}
     </Sheet>
   )
 }

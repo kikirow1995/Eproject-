@@ -39,7 +39,7 @@ import { faceAt, faceFor, faceOf, type Face } from '../model/faces'
 import { ASSET_TYPES, ROAD_KINDS, buildingCode, setBuildingCode } from '../model/site'
 import { addBuilding, addLevel, addLevelLike, circuitRef, removeLevel } from '../model/ops'
 import { placeHint } from '../model/place'
-import { useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
+import { readOnly, useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
 import type { GroundKind, ID, JoistDir, RouteMode } from '../model/types'
 import { ElevationView, WallHead } from '../plan/ElevationView'
 import { PlanView } from '../plan/PlanView'
@@ -82,6 +82,7 @@ export function ModelTab() {
   const ui = useUi()
   const past = useStore((s) => s.past.length)
   const future = useStore((s) => s.future.length)
+  const ro = useStore(readOnly)
   const { setUi, undo, redo } = useStore.getState()
   const [newCircuit, setNewCircuit] = useState(false)
   const building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
@@ -124,6 +125,7 @@ export function ModelTab() {
         else if (st.ui.target) st.setUi({ target: undefined, highlightCables: [] })
         return
       }
+      if (readOnly(st)) return
       if ((e.key === 'Delete' || e.key === 'Backspace') && st.ui.selection) {
         e.preventDefault()
         void deleteSelection()
@@ -251,7 +253,7 @@ export function ModelTab() {
   const tray = ui.tool === 'point' || ui.tool === 'board'
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
 
-  let hint = tool.hint
+  let hint = ro ? 'Tap anything to see what it is and what was measured there — or use Find to look something up' : tool.hint
   if (is2d && tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, false, onGrounds)
   if (onWall) hint = WALL_HINT[ui.tool] ?? ''
   else if (voidFace && ui.tool === 'select')
@@ -295,13 +297,17 @@ export function ModelTab() {
           ]}
         />
         <span className="grow tb-gap" />
-        <button className="icon-btn desk-only" onClick={undo} disabled={!past} aria-label="Undo" title="Undo (Ctrl+Z)">
-          <Undo2 size={18} />
-        </button>
-        <button className="icon-btn desk-only" onClick={redo} disabled={!future} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
-          <Redo2 size={18} />
-        </button>
-        <TourButton />
+        {!ro && (
+          <>
+            <button className="icon-btn desk-only" onClick={undo} disabled={!past} aria-label="Undo" title="Undo (Ctrl+Z)">
+              <Undo2 size={18} />
+            </button>
+            <button className="icon-btn desk-only" onClick={redo} disabled={!future} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
+              <Redo2 size={18} />
+            </button>
+            <TourButton />
+          </>
+        )}
         <button className={`icon-btn ${hiddenCount ? 'on' : ''}`} onClick={() => setUi({ panel: 'circuits' })} aria-label="Filter circuits" title="Show or hide circuits">
           <ListFilter size={18} />
         </button>
@@ -323,7 +329,7 @@ export function ModelTab() {
           </Suspense>
         )}
 
-        {is2d && <Dock onWall={onWall} onGrounds={onGrounds} />}
+        {is2d && !ro && <Dock onWall={onWall} onGrounds={onGrounds} />}
 
         {showFaces && (
           <div className="float facebar" role="group" aria-label="What to look at">
@@ -357,7 +363,7 @@ export function ModelTab() {
           </div>
         )}
 
-        {bareGrounds && (
+        {bareGrounds && !ro && (
           <div className="float" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', padding: 18, maxWidth: 340, textAlign: 'center' }}>
             <div className="bold" style={{ fontSize: 15, marginBottom: 6 }}>
               {isSite ? 'The grounds of the site' : 'The garden'}
@@ -391,7 +397,7 @@ export function ModelTab() {
           </div>
         )}
 
-        {empty && (
+        {empty && !ro && (
           <div className="float" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', padding: 18, maxWidth: 320, textAlign: 'center' }}>
             <div className="bold" style={{ fontSize: 15, marginBottom: 6 }}>
               {level.name} is empty
@@ -737,6 +743,7 @@ function LayersPanel() {
 function LevelsPanel() {
   const p = useProject()
   const ui = useUi()
+  const ro = useStore(readOnly)
   const { setUi, mutate, toast } = useStore.getState()
   const close = () => setUi({ panel: 'none' })
   const copyUp = (buildingId: ID, levelId: ID) => {
@@ -747,6 +754,47 @@ function LevelsPanel() {
     if (nid) setUi({ buildingId, levelId: nid })
     toast('Level added with the same walls — use Label to name its spaces')
   }
+  // a copy that cannot be changed: just the places to go
+  if (ro)
+    return (
+      <Modal title="Buildings and levels" onClose={close}>
+        <div className="col gap8">
+          {p.buildings.map((b) => {
+            const tags = levelTags(b)
+            return (
+              <div key={b.id} className="card tight">
+                <div
+                  className={`tree-row ${b.grounds && ui.buildingId === b.id ? 'on' : ''}`}
+                  style={{ paddingLeft: 6, gap: 8, height: 'auto', minHeight: 40 }}
+                  onClick={() => setUi({ buildingId: b.id, levelId: ui.buildingId === b.id ? ui.levelId : b.levels[0].id, selection: null, tool: 'select', panel: 'none' })}
+                >
+                  {b.grounds ? <LandPlot size={17} color="var(--accent)" style={{ flex: '0 0 auto' }} /> : <Building2 size={17} color="var(--accent)" style={{ flex: '0 0 auto' }} />}
+                  <div className="bold grow ellipsis">{b.name}</div>
+                  {p.kind === 'site' && <span className="code-chip">{buildingCode(p, b)}</span>}
+                </div>
+                {!b.grounds &&
+                  [...b.levels]
+                    .sort((a, c) => c.elevation - a.elevation)
+                    .map((l) => {
+                      const on = ui.buildingId === b.id && ui.levelId === l.id
+                      const n = p.points.filter((x) => x.levelId === l.id).length
+                      return (
+                        <div key={l.id} className={`tree-row ${on ? 'on' : ''}`} style={{ paddingLeft: 6, gap: 8, minHeight: 40 }} onClick={() => setUi({ buildingId: b.id, levelId: l.id, selection: null, panel: 'none' })}>
+                          <span className={`level-tag ${on ? 'on' : ''}`}>{tags.get(l.id)}</span>
+                          <div className="grow ellipsis">{l.name}</div>
+                          <span className="tiny muted">
+                            {l.rooms.length} room{l.rooms.length === 1 ? '' : 's'}
+                            {n ? ` · ${n} item${n === 1 ? '' : 's'}` : ''}
+                          </span>
+                        </div>
+                      )
+                    })}
+              </div>
+            )
+          })}
+        </div>
+      </Modal>
+    )
   return (
     <Modal title="Buildings and levels" onClose={close}>
       <div className="col gap16">

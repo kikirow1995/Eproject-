@@ -57,7 +57,7 @@ import {
   uniqueRoomName,
   type Hosted,
 } from '../model/ops'
-import { useProject, useStore, useUi } from '../model/store'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Board, Building, Cable, Ground, ID, Leg, Level, NodeRef, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
 import { addCableCorners, cancelCable, finishCable, joinTail, leaveCable, nextLeg, openRingAt, placeBoard, placeItem, resumeTail, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
@@ -799,8 +799,8 @@ export function PlanView() {
       gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: true }
       return
     }
-    if (ui.pickWall) {
-      // choosing a wall to look at: a tap picks it, a drag moves the plan, whatever tool is in hand
+    if (ui.pickWall || readOnly(useStore.getState())) {
+      // choosing a wall to look at — or a copy that cannot be changed: a tap picks, a drag moves the plan, whatever tool is in hand
       gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
       return
     }

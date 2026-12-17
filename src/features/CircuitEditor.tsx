@@ -164,6 +164,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
         <>
           <button
             className="btn danger"
+            data-edit
             onClick={async () => {
               if (!(await confirmDialog('Delete this circuit?', `${points ? `Its ${points} point${points === 1 ? '' : 's'} and their cables` : 'Its cables'} will be removed too. You can undo this.`))) return
               onClose()
@@ -174,6 +175,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           </button>
           <button
             className="btn"
+            data-edit
             onClick={() => {
               mutate((d) => {
                 const src = d.circuits.find((q) => q.id === id)
@@ -313,6 +315,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           <div className="row">
             <button
               className="btn sm"
+              data-edit
               onClick={() => {
                 const s = suggestCsa(p, c)
                 if (s === undefined) toast('No standard size of this cable satisfies every check — change the method, device or cable type.')

@@ -66,6 +66,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
         <>
           <button
             className="btn danger"
+            data-edit
             onClick={async () => {
               if (linked) {
                 // the record of something wired: it goes when that goes
@@ -163,7 +164,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
             <div className="section-title" style={{ margin: 0 }}>
               Inspection and test history
             </div>
-            <button className="btn sm" onClick={() => setRec({ date: today(), cls: 'I', visual: true, result: 'pass', by: '', note: '' })}>
+            <button className="btn sm" data-edit onClick={() => setRec({ date: today(), cls: 'I', visual: true, result: 'pass', by: '', note: '' })}>
               <Plus size={14} /> Add test
             </button>
           </div>
@@ -231,7 +232,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                   {r.note ? ` · ${r.note}` : ''}
                 </div>
               </div>
-              <button className="icon-btn sm" aria-label="Remove test" onClick={() => set((x) => void x.pat.splice(i, 1))}>
+              <button className="icon-btn sm" data-edit aria-label="Remove test" onClick={() => set((x) => void x.pat.splice(i, 1))}>
                 <Trash2 size={14} />
               </button>
             </div>
@@ -339,7 +340,7 @@ export function AssetsTab() {
             <Download size={18} />
           </button>
         )}
-        <button className="btn primary" onClick={place}>
+        <button className="btn primary" data-edit onClick={place}>
           <Plus size={16} /> <span className="desk-only">Asset</span>
         </button>
       </div>
@@ -380,7 +381,7 @@ export function AssetsTab() {
                     : 'Boilers, fire panels, EV chargers, plant, appliances — place each one on the plan so anyone can find it, see what supplies it and when it is next due.'
                 }
               >
-                <button className="btn primary" onClick={place}>
+                <button className="btn primary" data-edit onClick={place}>
                   Place an asset
                 </button>
               </Empty>
@@ -403,6 +404,7 @@ export function AssetsTab() {
                 {uncoded > 0 ? (
                   <button
                     className="btn sm primary"
+                    data-edit
                     title="Give each asset a code made of its building, what it is and a number: B01-DB-001"
                     onClick={() => {
                       mutate((d) => void codeAssets(d))
@@ -414,6 +416,7 @@ export function AssetsTab() {
                 ) : (
                   <button
                     className="btn sm ghost"
+                    data-edit
                     title="Number every asset again from 001 within its building and type. Codes typed in by hand are left alone."
                     onClick={async () => {
                       if (!(await confirmDialog('Renumber the assets?', 'Every code the app made is made again, counting from 001 within each building and type — useful after a building’s code has changed. Codes you typed in yourself are left alone. You can undo this.', 'Renumber', false))) return

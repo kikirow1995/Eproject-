@@ -1,0 +1,630 @@
+import { BrickWall, Cable as CableIcon, Check, ClipboardList, Footprints, Grid2x2, MapPin, Network, TriangleAlert } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { CABLE_TYPE, OCPD_TYPE, REF_METHOD } from '../elec/bs7671'
+import { boardZdb, calcAll } from '../elec/calc'
+import { expectations, high, legRows } from '../elec/readings'
+import { cableLength, findLevel, nodeName } from '../elec/routes'
+import { bbox, fmtM, polyArea, roomForItem, stairCount, stairRise, stairShape } from '../geom/geom'
+import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
+import { faceFor } from '../model/faces'
+import { GROUND_KIND } from '../model/ground'
+import { ROLE_LABEL, groupOfLight, groupsOfSwitch, isLamp, isSwitch, switchSummary } from '../model/lighting'
+import { placeWords } from '../model/notes'
+import { circuitRef, findOpening, findRoom, findStair, findWall, itemName, roomContents, sameNode } from '../model/ops'
+import { ASSET_TYPE, ROAD_KIND, buildingCode } from '../model/site'
+import { useProject, useStore, useUi, type Target } from '../model/store'
+import type { Asset, Circuit, ID, Placed, Point, Project, Selection } from '../model/types'
+import { KindIcon, OBS_COLOR } from '../plan/symbols'
+import { fmtDate, fmtOhm } from '../ui/kit'
+import { NotesOn } from './NoteBits'
+
+const act = () => useStore.getState()
+
+const BOARD_KIND: Record<string, string> = {
+  'consumer-unit': 'Consumer unit',
+  'distribution-board': 'Distribution board',
+  'switch-fuse': 'Switch-fuse',
+  isolator: 'Isolator',
+  meter: 'Meter',
+  'feeder-pillar': 'Feeder pillar',
+}
+const MAIN_WORDS: Record<string, string> = { switch: 'main switch', rcd: 'RCD main switch', mcb: 'main circuit-breaker', mccb: 'main MCCB', fuse: 'main fuse' }
+const CONDITION: Record<Asset['condition'], { label: string; cls: string }> = {
+  good: { label: 'Good', cls: 'ok' },
+  fair: { label: 'Fair', cls: '' },
+  poor: { label: 'Poor', cls: 'warn' },
+  defective: { label: 'Defective', cls: 'bad' },
+}
+const SHAPE_WORDS: Record<string, string> = {
+  straight: 'Straight flight',
+  'l-left': 'Quarter turn to the left',
+  'l-right': 'Quarter turn to the right',
+  'u-left': 'Half turn to the left',
+  'u-right': 'Half turn to the right',
+  custom: 'Flights and turns',
+}
+
+/** A protective device in a few words: "32 A type B RCBO, 30 mA". */
+export function deviceWords(c: Circuit): string {
+  const t = OCPD_TYPE[c.ocpd.type]
+  const name = c.ocpd.type === 'MCB' ? 'circuit-breaker' : c.ocpd.type === 'RCBO' ? 'RCBO' : c.ocpd.type === 'MCCB' ? 'MCCB' : `fuse (${t?.bs ?? c.ocpd.type})`
+  const curve = t?.curves ? ` type ${c.ocpd.curve}` : ''
+  const rcd = c.rcd ? `, ${c.rcdIdn} mA RCD` : ''
+  return `${c.ocpd.rating} A${curve} ${name}${rcd}`
+}
+
+/** The cable a circuit is wired in: "2.5/1.5 mm² twin and earth". */
+export function cableWords(c: Circuit): string {
+  const t = CABLE_TYPE[c.cable]
+  return `${c.csa}${c.cpc ? `/${c.cpc}` : ''} mm² ${t?.short ?? t?.label ?? ''}`.trim()
+}
+
+function Facts({ rows }: { rows: [string, ReactNode][] }) {
+  const shown = rows.filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== false)
+  if (!shown.length) return null
+  return (
+    <dl className="kv facts">
+      {shown.map(([k, v]) => (
+        <div key={k} style={{ display: 'contents' }}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function Where({ p, at, room }: { p: Project; at: Pick<Placed, 'buildingId' | 'levelId'>; room?: string }) {
+  const loc = findLevel(p, at.buildingId, at.levelId)
+  const words = placeWords(p, loc?.b, loc?.l, room)
+  if (!words) return null
+  return (
+    <div className="small muted">
+      <MapPin size={12} style={{ verticalAlign: -1 }} /> {words}
+    </div>
+  )
+}
+
+/** The circuit something is on: tap to see the whole of it lit up, with its diagram. */
+function CircuitRow({ p, c }: { p: Project; c: Circuit }) {
+  const board = p.boards.find((b) => b.id === c.boardId)
+  return (
+    <button className="info-circuit" onClick={() => act().goTo({ t: 'circuit', id: c.id })} title="Show the whole circuit, with its wiring diagram">
+      <span className="swatch" style={{ background: c.color }} />
+      <span className="grow" style={{ minWidth: 0 }}>
+        <span className="bold ellipsis" style={{ display: 'block' }}>
+          {circuitRef(p, c)} · {c.name}
+        </span>
+        <span className="tiny muted ellipsis" style={{ display: 'block' }}>
+          {deviceWords(c)}
+          {board ? ` · ${board.name}` : ''}
+        </span>
+      </span>
+      <Network size={16} className="muted" />
+    </button>
+  )
+}
+
+function Remark({ text }: { text?: string }) {
+  if (!text?.trim()) return null
+  return (
+    <div className="info-remark">
+      <div className="section-title" style={{ margin: 0 }}>
+        Remarks
+      </div>
+      <div className="small" style={{ whiteSpace: 'pre-wrap' }}>
+        {text}
+      </div>
+    </div>
+  )
+}
+
+function Go({ target, circuit, children }: { target?: Target; circuit?: ID; children?: ReactNode }) {
+  return (
+    <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+      {target && (
+        <button className="btn sm primary" onClick={() => act().goTo(target, true)} title="Stand in front of this in 3D">
+          <Footprints size={15} /> Walk to it
+        </button>
+      )}
+      {circuit && (
+        <button className="btn sm" onClick={() => act().goTo({ t: 'circuit', id: circuit })} title="Show the whole circuit, with its wiring diagram">
+          <Network size={15} /> Wiring diagram
+        </button>
+      )}
+      {children}
+    </div>
+  )
+}
+
+/** Turn to the wall something is fixed to, or back to the plan. */
+function WallButton({ at }: { at: Placed }) {
+  const p = useProject()
+  const ui = useUi()
+  const loc = findLevel(p, at.buildingId, at.levelId)
+  if (!loc || loc.b.grounds) return null
+  if (ui.mode === '2d' && ui.face === 'wall')
+    return (
+      <button className="btn sm" onClick={() => act().setUi({ face: 'plan' })}>
+        <Grid2x2 size={15} /> See it on the plan
+      </button>
+    )
+  const w = faceFor(loc.l, at)
+  if (!w) return null
+  return (
+    <button className="btn sm" onClick={() => act().setUi({ mode: '2d', buildingId: loc.b.id, levelId: loc.l.id, face: 'wall', elev: w, tool: 'select', pickWall: false })}>
+      <BrickWall size={15} /> See it on the wall
+    </button>
+  )
+}
+
+/** One reading: what was measured beside what it should be. */
+function Reading({ label, value, unit, expect, limit, bad }: { label: string; value?: number; unit: string; expect?: number; limit?: string; bad?: boolean }) {
+  return (
+    <div className={`info-reading ${value === undefined ? 'none' : bad ? 'bad' : 'ok'}`}>
+      <div className="tiny muted">{label}</div>
+      <div className="mono bold">
+        {value === undefined ? '—' : fmtOhm(value)} <span className="tiny muted">{unit}</span>
+        {value !== undefined && (bad ? <TriangleAlert size={13} style={{ verticalAlign: -2, marginLeft: 4 }} /> : <Check size={13} style={{ verticalAlign: -2, marginLeft: 4 }} />)}
+      </div>
+      {(expect !== undefined || limit) && <div className="tiny muted">{limit ?? `expected ${fmtOhm(expect)}`}</div>}
+    </div>
+  )
+}
+
+function AssetFacts({ a }: { a: Asset }) {
+  const p = useProject()
+  const overdue = !!a.nextDue && a.nextDue < new Date().toISOString().slice(0, 10)
+  const cond = CONDITION[a.condition]
+  const type = (a.kind && ASSET_TYPE[a.kind]?.label) || ASSET_CATEGORY[a.category]?.label
+  const c = p.circuits.find((x) => x.id === a.circuitId)
+  const pat = [...(a.pat ?? [])].sort((x, y) => y.date.localeCompare(x.date))
+  return (
+    <>
+      <Facts
+        rows={[
+          ['Asset code', a.tag ? <span className="mono bold">{a.tag}</span> : ''],
+          ['What it is', type],
+          ['Make and model', [a.make, a.model].filter(Boolean).join(' ')],
+          ['Serial number', a.serial],
+          ['Installed', a.installed ? fmtDate(a.installed) : ''],
+          ['Last serviced', a.lastService ? fmtDate(a.lastService) : ''],
+          ['Next due', a.nextDue ? <span className={overdue ? 'bad-text bold' : ''}>{fmtDate(a.nextDue)}{overdue ? ' — overdue' : ''}</span> : ''],
+          ['Condition', <span className={`chip ${cond.cls}`}>{cond.label}</span>],
+        ]}
+      />
+      {c && <CircuitRow p={p} c={c} />}
+      {pat.length > 0 && (
+        <div className="col gap4">
+          <div className="section-title" style={{ margin: 0 }}>
+            Appliance tests
+          </div>
+          {pat.slice(0, 4).map((r, i) => (
+            <div key={i} className="row small" style={{ gap: 8 }}>
+              <span className={`chip ${r.result === 'pass' ? 'ok' : 'bad'}`}>{r.result === 'pass' ? 'Pass' : 'Fail'}</span>
+              <span className="grow">{fmtDate(r.date)}</span>
+              <span className="muted tiny">{[`Class ${r.cls}`, r.by].filter(Boolean).join(' · ')}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+function PointInfo({ pt }: { pt: Point }) {
+  const p = useProject()
+  const k = pointKind(pt.kind)
+  const c = p.circuits.find((x) => x.id === pt.circuitId)
+  const res = c ? calcAll(p).get(c.id) : undefined
+  const exp = res ? expectations(p, res).get(`p:${pt.id}`) : undefined
+  const loc = findLevel(p, pt.buildingId, pt.levelId)
+  const room = loc ? roomForItem(loc.l, pt)?.name : undefined
+  const asset = p.assets.find((a) => a.pointId === pt.id)
+  const me = { t: 'p' as const, id: pt.id }
+  const cables = p.cables.filter((x) => sameNode(x.a, me) || sameNode(x.b, me))
+  const lamp = isLamp(pt.kind) ? groupOfLight(p, pt.id) : undefined
+  const works = isSwitch(pt.kind) ? groupsOfSwitch(p, pt.id) : []
+  const name = (id: ID) => {
+    const x = p.points.find((q) => q.id === id)
+    return x ? itemName(p, x) : ''
+  }
+  const mR = pt.test.r1r2
+  const mZ = pt.test.zs
+  const limit = res?.zsMaxMeasured
+  const any = mR !== undefined || mZ !== undefined || pt.test.polarity !== undefined
+  return (
+    <>
+      <Where p={p} at={pt} room={room} />
+      <Facts
+        rows={[
+          ['What it is', pt.label && pt.label !== k.label ? k.label : kindName(pt.kind) !== k.label ? k.label : ''],
+          ['Height', k.mount === 'ceiling' ? 'On the ceiling' : k.mount === 'floor' && pt.h < 0.05 ? 'At ground level' : `${fmtM(pt.h)} above the floor`],
+          ['Switching', isSwitch(pt.kind) ? switchSummary(p, pt) : ''],
+          ['Works', works.length ? works.map((g) => g.lights.map(name).filter(Boolean).join(', ')).filter(Boolean).join(' · ') : ''],
+          ['Switched from', lamp ? lamp.switches.map(name).filter(Boolean).join(', ') : ''],
+          ['Cable from the board', exp?.connected ? `${exp.routeLength.toFixed(1)} m` : ''],
+          ['Asset code', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
+        ]}
+      />
+      {c ? <CircuitRow p={p} c={c} /> : <div className="small muted">Not on a circuit.</div>}
+      {c && exp?.connected && (
+        <div className="card tight col gap4" style={{ borderLeft: `3px solid ${c.color}` }}>
+          <div className="row between">
+            <div className="section-title" style={{ margin: 0 }}>
+              Readings here
+            </div>
+            {exp.onSpur && <span className="chip">spur</span>}
+          </div>
+          <div className="info-readings">
+            <Reading label="R1+R2" value={mR} unit="Ω" expect={exp.r1r2} bad={high(mR, exp.r1r2)} />
+            <Reading label="Earth loop, Zs" value={mZ} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={mZ !== undefined && limit !== undefined && mZ > limit} />
+          </div>
+          {pt.test.polarity !== undefined && (
+            <div className={`small ${pt.test.polarity ? '' : 'bad-text'}`}>
+              {pt.test.polarity ? <Check size={13} style={{ verticalAlign: -2 }} /> : <TriangleAlert size={13} style={{ verticalAlign: -2 }} />} Polarity {pt.test.polarity ? 'correct' : 'wrong'}
+            </div>
+          )}
+          {!any && <div className="tiny muted">Nothing measured at this point. By design it should read R1+R2 {fmtOhm(exp.r1r2)} Ω and Zs {fmtOhm(exp.zs)} Ω.</div>}
+          {pt.test.note && <div className="small">{pt.test.note}</div>}
+        </div>
+      )}
+      {cables.length > 0 && (
+        <div className="col gap4">
+          <div className="section-title" style={{ margin: 0 }}>
+            Cables here
+          </div>
+          {cables.map((cb) => {
+            const other = sameNode(cb.a, me) ? cb.b : cb.a
+            const cc = p.circuits.find((x) => x.id === cb.circuitId)
+            return (
+              <div key={cb.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().select({ t: 'cable', id: cb.id })}>
+                <CableIcon size={14} color={cc?.color} />
+                <div className="grow ellipsis small">
+                  {cb.role !== 'feed' ? `${ROLE_LABEL[cb.role]} · ` : ''}
+                  {nodeName(p, other)}
+                </div>
+                <span className="mono tiny muted">{cableLength(p, cb, cc).toFixed(1)} m</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {asset && (
+        <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => act().select({ t: 'asset', id: asset.id })}>
+          <ClipboardList size={15} /> Asset record{asset.tag ? ` ${asset.tag}` : ''}
+        </button>
+      )}
+      <Remark text={pt.notes} />
+      <NotesOn on={{ t: 'point', id: pt.id }} />
+      <Go target={{ t: 'point', id: pt.id }} circuit={c?.id}>
+        {k.mount === 'wall' && <WallButton at={pt} />}
+      </Go>
+    </>
+  )
+}
+
+/**
+ * What a client sees of the thing they have tapped: what it is, where it is, the circuit it is on,
+ * what was measured there, and the ways to go and look at it. Nothing here can be changed.
+ */
+export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
+  const p = useProject()
+  switch (sel.t) {
+    case 'point': {
+      const pt = p.points.find((x) => x.id === sel.id)
+      return pt ? <PointInfo pt={pt} /> : null
+    }
+    case 'board': {
+      const b = p.boards.find((x) => x.id === sel.id)
+      if (!b) return null
+      const z = boardZdb(p, b)
+      const circuits = p.circuits.filter((c) => c.boardId === b.id).sort((x, y) => x.way - y.way)
+      const feed = b.fedBy === 'origin' ? undefined : p.circuits.find((c) => c.id === b.fedBy)
+      const asset = p.assets.find((a) => a.boardId === b.id)
+      const loc = findLevel(p, b.buildingId, b.levelId)
+      return (
+        <>
+          <Where p={p} at={b} room={loc ? roomForItem(loc.l, b)?.name : undefined} />
+          <Facts
+            rows={[
+              ['What it is', [BOARD_KIND[b.kind] ?? 'Board', b.make].filter(Boolean).join(' · ')],
+              ['Main switch', b.mainRating ? `${b.mainRating} A ${MAIN_WORDS[b.mainType] ?? 'main switch'}${b.mainType === 'rcd' && b.mainIdn ? `, ${b.mainIdn} mA` : ''}` : ''],
+              ['Supply', `${b.phases === 3 ? 'Three-phase' : 'Single-phase'}${b.fedBy === 'origin' ? ` · ${p.supply.earthing}` : ''}`],
+              ['Fed from', feed ? `${feed.name} (${p.boards.find((x) => x.id === feed.boardId)?.name ?? 'board'})` : 'The incoming supply'],
+              ['Earth loop here', `${fmtOhm(z.z)} Ω${z.source === 'measured' ? ' measured' : z.source === 'origin' ? ' at the origin' : ' by calculation'}`],
+              ['Fault current', b.ipf !== undefined ? `${b.ipf} kA measured` : ''],
+              ['Surge protection', b.spd ? `Fitted${b.spdType ? ` · ${b.spdType}` : ''}` : ''],
+              ['Height', `${fmtM(b.h)} above the floor`],
+              ['Asset code', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
+            ]}
+          />
+          {circuits.length > 0 && (
+            <div className="col gap4">
+              <div className="section-title" style={{ margin: 0 }}>
+                Circuits · {circuits.length}
+              </div>
+              {circuits.map((c) => (
+                <CircuitRow key={c.id} p={p} c={c} />
+              ))}
+            </div>
+          )}
+          <Remark text={b.notes} />
+          <NotesOn on={{ t: 'board', id: b.id }} />
+          <Go target={{ t: 'board', id: b.id }}>
+            <WallButton at={b} />
+          </Go>
+        </>
+      )
+    }
+    case 'room': {
+      const f = findRoom(p, sel.id)
+      if (!f) return null
+      const bb = bbox(f.r.poly)
+      const inside = roomContents(p, f.l.id, f.l, f.r.id)
+      const kinds = new Map<string, number>()
+      for (const pt of inside.points) kinds.set(pt.kind, (kinds.get(pt.kind) ?? 0) + 1)
+      const circuits = [...new Set(inside.points.map((x) => x.circuitId).filter(Boolean))].map((id) => p.circuits.find((c) => c.id === id)).filter((c): c is Circuit => !!c)
+      return (
+        <>
+          <div className="small muted">
+            <MapPin size={12} style={{ verticalAlign: -1 }} /> {placeWords(p, f.b, f.l)}
+          </div>
+          <Facts
+            rows={[
+              ['Kind of room', ROOM_TYPE[f.r.type]?.label],
+              ['Floor area', `${polyArea(f.r.poly).toFixed(1)} m²`],
+              ['Size', `${fmtM(bb.maxX - bb.minX)} × ${fmtM(bb.maxY - bb.minY)}`],
+              ['Ceiling height', fmtM(f.l.height)],
+            ]}
+          />
+          {(inside.boards.length > 0 || kinds.size > 0 || inside.assets.length > 0) && (
+            <div className="col gap4">
+              <div className="section-title" style={{ margin: 0 }}>
+                In this room
+              </div>
+              {inside.boards.map((b) => (
+                <div key={b.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().goTo({ t: 'board', id: b.id })}>
+                  <span className="chip accent">DB</span>
+                  <div className="grow ellipsis small">{b.name}</div>
+                </div>
+              ))}
+              {inside.points.map((pt) => {
+                const c = p.circuits.find((x) => x.id === pt.circuitId)
+                return (
+                  <div key={pt.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().goTo({ t: 'point', id: pt.id })}>
+                    <KindIcon kind={pt.kind} color={c?.color ?? 'var(--muted)'} size={18} />
+                    <div className="grow ellipsis small">{itemName(p, pt)}</div>
+                    {c && <span className="tiny muted ellipsis">{c.name}</span>}
+                  </div>
+                )
+              })}
+              {inside.assets
+                .filter((a) => !a.pointId && !a.boardId)
+                .map((a) => (
+                  <div key={a.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().goTo({ t: 'asset', id: a.id })}>
+                    <span className="chip blue">{a.tag || 'Asset'}</span>
+                    <div className="grow ellipsis small">{a.name}</div>
+                  </div>
+                ))}
+            </div>
+          )}
+          {circuits.length > 0 && (
+            <div className="col gap4">
+              <div className="section-title" style={{ margin: 0 }}>
+                Circuits in this room
+              </div>
+              {circuits.map((c) => (
+                <CircuitRow key={c.id} p={p} c={c} />
+              ))}
+            </div>
+          )}
+          <Remark text={f.r.notes} />
+          <NotesOn on={{ t: 'room', id: f.r.id }} />
+          <Go target={{ t: 'room', id: f.r.id }} />
+        </>
+      )
+    }
+    case 'cable': {
+      const cb = p.cables.find((x) => x.id === sel.id)
+      if (!cb) return null
+      const c = p.circuits.find((x) => x.id === cb.circuitId)
+      const res = c ? calcAll(p).get(c.id) : undefined
+      const row = res ? legRows(p, res).find((r) => r.cable.id === cb.id) : undefined
+      const t = cb.test ?? {}
+      const measured = cb.measured !== undefined || t.r1 !== undefined || t.rn !== undefined || t.r2 !== undefined || t.ir !== undefined
+      return (
+        <>
+          {c && <CircuitRow p={p} c={c} />}
+          <Facts
+            rows={[
+              ['From', nodeName(p, cb.a)],
+              ['To', nodeName(p, cb.b)],
+              ['What it does', cb.role !== 'feed' ? ROLE_LABEL[cb.role] : ''],
+              ['Cable', c ? cableWords(c) : ''],
+              ['Length', `${cableLength(p, cb, c).toFixed(1)} m`],
+              ['How it is run', c ? REF_METHOD[c.method]?.label.split(' — ')[1] : ''],
+            ]}
+          />
+          {row && (
+            <div className="card tight col gap4" style={{ borderLeft: `3px solid ${c?.color ?? 'var(--line)'}` }}>
+              <div className="row between">
+                <div className="section-title" style={{ margin: 0 }}>
+                  Readings on this leg
+                </div>
+                {row.status === 'ok' && <span className="chip ok">as expected</span>}
+                {row.status === 'high' && <span className="chip bad">reads high</span>}
+                {row.status === 'open' && <span className="chip bad">open circuit</span>}
+                {row.status === 'low-ir' && <span className="chip bad">low insulation</span>}
+              </div>
+              {measured ? (
+                <div className="info-readings">
+                  {cb.measured !== undefined && <Reading label="Line and earth" value={cb.measured} unit="Ω" expect={row.r1r2} bad={high(cb.measured, row.r1r2)} />}
+                  {t.r1 !== undefined && <Reading label="Line" value={t.r1} unit="Ω" expect={row.r1} bad={high(t.r1, row.r1)} />}
+                  {t.rn !== undefined && <Reading label="Neutral" value={t.rn} unit="Ω" expect={row.rn} bad={high(t.rn, row.rn)} />}
+                  {t.r2 !== undefined && <Reading label="Earth" value={t.r2} unit="Ω" expect={row.r2} bad={high(t.r2, row.r2)} />}
+                  {t.ir !== undefined && <Reading label="Insulation" value={t.ir} unit="MΩ" limit="at least 1" bad={t.ir < 1} />}
+                </div>
+              ) : (
+                <div className="tiny muted">Nothing measured on this leg. End to end it should read about {fmtOhm(row.r1r2)} Ω, line and earth together.</div>
+              )}
+              {t.note && <div className="small">{t.note}</div>}
+            </div>
+          )}
+          <NotesOn on={{ t: 'cable', id: cb.id }} />
+          <Go target={{ t: 'cable', id: cb.id }} circuit={c?.id} />
+        </>
+      )
+    }
+    case 'asset': {
+      const a = p.assets.find((x) => x.id === sel.id)
+      if (!a) return null
+      const loc = findLevel(p, a.buildingId, a.levelId)
+      return (
+        <>
+          <Where p={p} at={a} room={loc ? roomForItem(loc.l, a)?.name : undefined} />
+          <AssetFacts a={a} />
+          <Remark text={a.notes} />
+          <NotesOn on={{ t: 'asset', id: a.id }} />
+          <Go target={{ t: 'asset', id: a.id }} />
+        </>
+      )
+    }
+    case 'stair': {
+      const f = findStair(p, sel.id)
+      if (!f) return null
+      return (
+        <>
+          <div className="small muted">
+            <MapPin size={12} style={{ verticalAlign: -1 }} /> {placeWords(p, f.b, f.l)}
+          </div>
+          <Facts
+            rows={[
+              ['Shape', SHAPE_WORDS[stairShape(f.s)] ?? 'Staircase'],
+              ['Steps', String(stairCount(f.s, stairRise(f.b, f.l)))],
+              ['Width', fmtM(f.s.width)],
+            ]}
+          />
+          <Remark text={f.s.notes} />
+          <NotesOn on={{ t: 'stair', id: f.s.id }} />
+          <Go target={{ t: 'stair', id: f.s.id }} />
+        </>
+      )
+    }
+    case 'wall': {
+      const f = findWall(p, sel.id)
+      if (!f) return null
+      return <Facts rows={[['Length', fmtM(Math.hypot(f.w.b.x - f.w.a.x, f.w.b.y - f.w.a.y))], ['Thickness', f.w.thickness ? `${Math.round(f.w.thickness * 1000)} mm` : '']]} />
+    }
+    case 'opening': {
+      const f = findOpening(p, sel.id)
+      if (!f) return null
+      return (
+        <Facts
+          rows={[
+            ['Width', fmtM(f.o.width)],
+            ['Height', fmtM(f.o.height)],
+            ['Sill', f.o.kind === 'window' ? `${fmtM(f.o.sill)} above the floor` : ''],
+          ]}
+        />
+      )
+    }
+    case 'obs': {
+      const o = p.observations.find((x) => x.id === sel.id)
+      if (!o) return null
+      const c = p.circuits.find((x) => x.id === o.circuitId)
+      return (
+        <>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="dot" style={{ background: OBS_COLOR[o.code], width: 12, height: 12 }} />
+            <span className="bold">{o.code === 'NOTE' ? 'Note' : `Code ${o.code}`}</span>
+            {o.resolved && <span className="chip ok">put right</span>}
+          </div>
+          <div className="small" style={{ whiteSpace: 'pre-wrap' }}>
+            {o.text}
+          </div>
+          <Facts rows={[['Where', o.where]]} />
+          {c && <CircuitRow p={p} c={c} />}
+        </>
+      )
+    }
+    case 'building': {
+      const b = p.buildings.find((x) => x.id === sel.id)
+      if (!b) return null
+      const rooms = b.levels.flatMap((l) => l.rooms)
+      const boards = p.boards.filter((x) => x.buildingId === b.id)
+      const circuits = p.circuits.filter((c) => boards.some((x) => x.id === c.boardId))
+      return (
+        <>
+          <Facts
+            rows={[
+              ['Code', p.kind === 'site' && !b.grounds ? <span className="mono bold">{buildingCode(p, b)}</span> : ''],
+              ['Storeys', b.grounds ? '' : String(b.levels.length)],
+              ['Rooms', rooms.length ? String(rooms.length) : ''],
+              ['Floor area', rooms.length ? `${rooms.reduce((s, r) => s + polyArea(r.poly), 0).toFixed(0)} m²` : ''],
+              ['Outside walls', b.finish ? WALL_FINISH[b.finish]?.label : ''],
+              ['Boards', boards.length ? boards.map((x) => x.name).join(', ') : ''],
+              ['Circuits', circuits.length ? String(circuits.length) : ''],
+              ['Electrical items', String(p.points.filter((x) => x.buildingId === b.id).length || '')],
+            ]}
+          />
+          <Remark text={b.notes} />
+          <NotesOn on={{ t: 'building', id: b.id }} />
+          <Go target={{ t: 'building', id: b.id }} />
+        </>
+      )
+    }
+    case 'road': {
+      const r = (p.roads ?? []).find((x) => x.id === sel.id)
+      if (!r) return null
+      const k = ROAD_KIND[r.kind]
+      let len = 0
+      for (let i = 1; i < r.pts.length; i++) len += Math.hypot(r.pts[i].x - r.pts[i - 1].x, r.pts[i].y - r.pts[i - 1].y)
+      return (
+        <>
+          <Facts
+            rows={[
+              ['What it is', k?.label],
+              ['Code', r.code ? <span className="mono bold">{r.code}</span> : ''],
+              k?.area ? ['Area', `${polyArea(r.pts).toFixed(0)} m²`] : ['Length', fmtM(len)],
+              ['Width', k?.area ? '' : fmtM(r.width)],
+            ]}
+          />
+          <Remark text={r.notes} />
+          <NotesOn on={{ t: 'road', id: r.id }} />
+          <Go target={{ t: 'road', id: r.id }} />
+        </>
+      )
+    }
+    case 'ground': {
+      const g = (p.ground ?? []).find((x) => x.id === sel.id)
+      if (!g) return null
+      const k = GROUND_KIND[g.kind]
+      let len = 0
+      for (let i = 1; i < g.pts.length; i++) len += Math.hypot(g.pts[i].x - g.pts[i - 1].x, g.pts[i].y - g.pts[i - 1].y)
+      return (
+        <>
+          <Facts
+            rows={[
+              ['What it is', k?.label],
+              k?.line ? ['Length', fmtM(len)] : ['Area', `${polyArea(g.pts).toFixed(0)} m²`],
+              k?.line ? ['Height', fmtM(g.level)] : ['Level', g.level ? `${g.level > 0 ? 'Raised' : 'Sunk'} ${fmtM(Math.abs(g.level))}` : ''],
+            ]}
+          />
+          <Remark text={g.notes} />
+          <NotesOn on={{ t: 'ground', id: g.id }} />
+          <Go target={{ t: 'ground', id: g.id }} />
+        </>
+      )
+    }
+    case 'tail':
+      return <div className="small muted">A cable run that has not been finished yet.</div>
+  }
+  return null
+}
+
+/** The circuit as a whole, in a few lines: used at the top of the diagram for a client. */
+export function circuitSummary(p: Project, c: Circuit): string {
+  const n = p.points.filter((x) => x.circuitId === c.id).length
+  return [CIRCUIT_KIND_LABEL[c.kind], deviceWords(c), cableWords(c), `${n} point${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
+}

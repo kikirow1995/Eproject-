@@ -318,7 +318,7 @@ function show(p: Project) {
     future: [],
     dirty: false,
     // a site opens on the whole site, a house on its ground floor
-    ui: { ...baseUi(), screen: 'project', buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' ? 'site' : 'select' },
+    ui: { ...baseUi(), screen: 'project', buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
   })
 }
 
@@ -539,7 +539,8 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setUi(patch) {
-    set((s) => ({ ui: { ...s.ui, ...patch } }))
+    // in a copy that cannot be changed there is one tool: the one that picks things out
+    set((s) => ({ ui: { ...s.ui, ...patch, ...(patch.tool && patch.tool !== 'select' && readOnly(s) ? { tool: 'select' as const } : {}) } }))
   },
 
   setLayers(patch) {

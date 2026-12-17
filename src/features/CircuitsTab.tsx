@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { CABLE_TYPE, STANDARD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, incomingRating } from '../elec/calc'
 import { circuitRef } from '../model/ops'
-import { useProject, useStore, useUi } from '../model/store'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Earthing, ID, Supply } from '../model/types'
 import { Empty, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle, useIsPhone } from '../ui/kit'
 import { CircuitEditor } from './CircuitEditor'
@@ -75,6 +75,7 @@ export function CircuitsTab() {
   const ui = useUi()
   const { setUi } = useStore.getState()
   const phone = useIsPhone()
+  const ro = useStore(readOnly)
   const res = calcAll(p)
   const [adding, setAdding] = useState<ID | 'any' | null>(null)
   const [supply, setSupply] = useState(false)
@@ -95,7 +96,7 @@ export function CircuitsTab() {
         <button className="btn" onClick={() => setSupply(true)}>
           <Zap size={16} /> Supply
         </button>
-        <button className="btn primary" onClick={() => setAdding('any')}>
+        <button className="btn primary" data-edit onClick={() => setAdding('any')}>
           <Plus size={16} /> Circuit
         </button>
       </div>
@@ -132,7 +133,7 @@ export function CircuitsTab() {
           {p.boards.length === 0 && (
             <div className="card">
               <Empty icon={<CircuitBoard size={26} />} title="No boards yet" text="Place the consumer unit on the plan. Then tap sockets, lights and the rest into place with Electrics: each one goes onto the right circuit by itself, and the circuits appear here.">
-                <button className="btn primary" onClick={() => setUi({ tab: 'model', mode: '2d', tool: 'board' })}>
+                <button className="btn primary" data-edit onClick={() => setUi({ tab: 'model', mode: '2d', tool: 'board' })}>
                   Place a board
                 </button>
               </Empty>
@@ -165,7 +166,7 @@ export function CircuitsTab() {
                       L1 {dem.perPhase.L1.toFixed(0)} · L2 {dem.perPhase.L2.toFixed(0)} · L3 {dem.perPhase.L3.toFixed(0)} A
                     </span>
                   )}
-                  <button className="btn sm" onClick={() => setAdding(b.id)}>
+                  <button className="btn sm" data-edit onClick={() => setAdding(b.id)}>
                     <Plus size={14} /> Add
                   </button>
                 </div>
@@ -264,7 +265,7 @@ export function CircuitsTab() {
               </div>
             )
           })}
-          {p.boards.length > 0 && <p className="tiny faint">Tap a circuit to edit it and see the working. Checks follow {STANDARD}; demand figures are estimates for guidance.</p>}
+          {p.boards.length > 0 && <p className="tiny faint">Tap a circuit to {ro ? 'see its details' : 'edit it'} and see the working. Checks follow {STANDARD}; demand figures are estimates for guidance.</p>}
         </div>
       </div>
       {ui.circuitDetail && <CircuitEditor id={ui.circuitDetail} onClose={() => setUi({ circuitDetail: undefined })} />}

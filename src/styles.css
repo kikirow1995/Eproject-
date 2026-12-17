@@ -4308,3 +4308,71 @@ kbd {
 .switch > span:last-child {
   min-width: 0;
 }
+
+/* ───────── What a client sees of the thing they tapped ───────── */
+.facts {
+  gap: 6px 14px;
+  align-items: baseline;
+}
+.facts dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.info-circuit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.info-circuit:hover {
+  border-color: var(--accent);
+}
+.info-circuit .swatch {
+  flex: 0 0 auto;
+}
+.info-remark {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+.info-readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px;
+}
+.info-reading {
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  line-height: 1.3;
+}
+.info-reading .mono {
+  font-size: 15px;
+}
+.info-reading.ok svg {
+  color: var(--ok);
+}
+.info-reading.bad {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  background: color-mix(in srgb, var(--bad) 9%, var(--bg));
+}
+.info-reading.bad svg {
+  color: var(--bad);
+}
+.info-reading.none .mono {
+  color: var(--muted);
+}

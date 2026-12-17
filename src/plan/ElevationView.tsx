@@ -17,7 +17,7 @@ import { ASSET_CATEGORY, kindName, pointKind } from '../model/catalog'
 import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace, type FaceRun, type Frame } from '../model/faces'
 import { addCableCorners, finishCable, joinTail, leaveCable, nextLeg, placeBoard, placeItem, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
 import { ASSET_TYPE, addAssetOfType, isLinked } from '../model/site'
-import { useProject, useStore, useUi } from '../model/store'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Board, ID, NodeRef, Point, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
 import { PointerSet, isMouseWheel } from './pointers'
@@ -328,7 +328,8 @@ export function ElevationView() {
     }
     const hit = hitOf(e)
     const ht = hit?.split(':')[0]
-    if (ui.tool === 'select' && hit && (ht === 'point' || ht === 'board' || ht === 'asset')) {
+    // in a copy that cannot be changed, a tap picks something out and a drag only moves the drawing
+    if (ui.tool === 'select' && hit && (ht === 'point' || ht === 'board' || ht === 'asset') && !readOnly(useStore.getState())) {
       const w = toWall(x, y)
       const id = hit.split(':')[1]
       const it = ht === 'asset' ? p.assets.find((q) => q.id === id) : ht === 'board' ? p.boards.find((q) => q.id === id) : p.points.find((q) => q.id === id)

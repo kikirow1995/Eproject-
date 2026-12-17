@@ -27,9 +27,9 @@ import {
   type Group,
 } from '../model/progress'
 import { buildingCode, realBuildings } from '../model/site'
-import { useProject, useStore } from '../model/store'
+import { readOnly, useProject, useStore } from '../model/store'
 import type { DayLog, ID, JobProgress, JobStage, Project } from '../model/types'
-import { confirmDialog, Modal, NumInput, Text } from '../ui/kit'
+import { confirmDialog, Empty, Modal, NumInput, Text } from '../ui/kit'
 
 const pct = (n: number) => `${Math.round(n)}%`
 const tone = (n: number) => (n >= 99.5 ? 'done' : n > 0 ? 'on' : 'none')
@@ -72,7 +72,7 @@ function StageRow({ s, value, was, shareOf, onChange }: { s: JobStage; value: nu
           {was !== undefined && was !== value && <span className="faint">{pct(was)} → </span>}
           {pct(value)}
         </span>
-        <button className={`icon-btn sm ${value >= 100 ? 'on' : ''}`} title={value >= 100 ? 'Finished' : 'Mark as finished'} aria-label={`Mark ${s.name} as finished`} onClick={() => onChange(value >= 100 ? (was !== undefined && was < 100 ? was : 0) : 100)}>
+        <button data-edit className={`icon-btn sm ${value >= 100 ? 'on' : ''}`} title={value >= 100 ? 'Finished' : 'Mark as finished'} aria-label={`Mark ${s.name} as finished`} onClick={() => onChange(value >= 100 ? (was !== undefined && was < 100 ? was : 0) : 100)}>
           <Check size={15} />
         </button>
       </div>
@@ -397,6 +397,7 @@ function Start() {
 
 export function ProgressTab() {
   const p = useProject()
+  const ro = useStore(readOnly)
   const settings = useStore((s) => s.settings)
   const { mutate, toast } = useStore.getState()
   const pr = p.progress
@@ -445,7 +446,7 @@ export function ProgressTab() {
             <button className="btn sm" onClick={() => void report()} disabled={busy} title="A report to send to the client or the office">
               <FileText size={15} /> {busy ? 'Making…' : 'Report'}
             </button>
-            <button className="btn primary sm" onClick={() => setSheet('new')}>
+            <button className="btn primary sm" data-edit onClick={() => setSheet('new')}>
               <CalendarCheck size={15} /> End of day
             </button>
           </>
@@ -454,7 +455,13 @@ export function ProgressTab() {
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
           {!has || !pr ? (
-            <Start />
+            ro ? (
+              <div className="card">
+                <Empty icon={<ClipboardList size={26} />} title="No progress to show" text="Progress on the job has not been shared in this copy." />
+              </div>
+            ) : (
+              <Start />
+            )
           ) : (
             <>
               <div className="card col gap12 progress-hero">
@@ -503,7 +510,7 @@ export function ProgressTab() {
                   </div>
                   <span className="grow" />
                   {!todayDone && f.done < 99.5 && (
-                    <button className="btn primary lg" style={{ alignSelf: 'flex-end' }} onClick={() => setSheet('new')}>
+                    <button className="btn primary lg" data-edit style={{ alignSelf: 'flex-end' }} onClick={() => setSheet('new')}>
                       <CalendarCheck size={18} /> Fill in today
                     </button>
                   )}
@@ -517,7 +524,7 @@ export function ProgressTab() {
                   <div className="grow">
                     {missing.map((b) => b.name).join(', ')} {missing.length === 1 ? 'has' : 'have'} no stages yet.
                   </div>
-                  <button className="btn sm" onClick={() => mutate((d) => missing.forEach((b) => addBuildingStages(d, b.id)))}>
+                  <button className="btn sm" data-edit onClick={() => mutate((d) => missing.forEach((b) => addBuildingStages(d, b.id)))}>
                     <Plus size={15} /> Add {missing.length === 1 ? 'them for it' : 'them'}
                   </button>
                 </div>
@@ -526,7 +533,9 @@ export function ProgressTab() {
               <div className="col gap8">
                 <div className="row">
                   <h2 className="grow">{gs.length > 1 ? 'By building' : 'Stages'}</h2>
-                  <span className="tiny faint">Slide a stage to correct it at any time</span>
+                  <span className="tiny faint" data-edit>
+                    Slide a stage to correct it at any time
+                  </span>
                 </div>
                 {gs.map((g) => {
                   const open = !shut.has(g.label)
@@ -552,7 +561,7 @@ export function ProgressTab() {
                           {g.stages.map((s) => (
                             <StageRow key={s.id} s={s} value={s.done} shareOf={share(pr, s)} onChange={(v) => mutate((d) => void (d.progress!.stages.find((x) => x.id === s.id)!.done = v), `sd${s.id}`)} />
                           ))}
-                          <div className="row" style={{ padding: '8px 12px 10px' }}>
+                          <div className="row" data-edit style={{ padding: '8px 12px 10px' }}>
                             <button className="btn sm ghost" onClick={() => setEditing(g.label)}>
                               <Pencil size={14} /> Edit stages
                             </button>
@@ -600,11 +609,12 @@ export function ProgressTab() {
                           </b>
                           <span className="tiny muted">to {pct(d.overall)}</span>
                         </div>
-                        <button className="icon-btn sm" title="Correct this entry" aria-label={`Correct the entry for ${fmtDate(d.date)}`} onClick={() => setSheet(d.id)}>
+                        <button className="icon-btn sm" data-edit title="Correct this entry" aria-label={`Correct the entry for ${fmtDate(d.date)}`} onClick={() => setSheet(d.id)}>
                           <Pencil size={15} />
                         </button>
                         <button
                           className="icon-btn sm"
+                          data-edit
                           title="Delete this entry"
                           aria-label={`Delete the entry for ${fmtDate(d.date)}`}
                           onClick={async () => {
@@ -630,6 +640,7 @@ export function ProgressTab() {
                 <span className="grow tiny faint">Progress is a judgement by the engineer on site, weighted by the size of each stage.</span>
                 <button
                   className="btn sm ghost"
+                  data-edit
                   onClick={async () => {
                     if (await confirmDialog('Start the stages again?', 'The stages go back to a fresh set at 0%. The daily log is kept. You can undo this.', 'Start again')) mutate((d) => void (d.progress!.stages = []))
                   }}

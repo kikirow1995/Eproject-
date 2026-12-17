@@ -321,6 +321,7 @@ export function View3D() {
           title="Add sockets, lights, switches and other items by tapping where they go"
           aria-label="Add electrical items"
           aria-pressed={placing}
+          data-edit
         >
           <Plug size={19} />
           Add
