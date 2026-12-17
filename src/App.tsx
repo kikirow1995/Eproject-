@@ -22,6 +22,7 @@ import { twice } from './ui/lazy'
 
 const CertsTab = lazy(() => twice(() => import('./certs/CertsTab')).then((m) => ({ default: m.CertsTab })))
 const LibraryScreen = lazy(() => twice(() => import('./certs/Library')).then((m) => ({ default: m.LibraryScreen })))
+const Lab = lazy(() => twice(() => import('./features/Lab')))
 
 let started = false
 
@@ -58,6 +59,7 @@ export default function App() {
   const shared = useStore((s) => s.project?.shared)
   const viewAs = useStore((s) => !!s.own)
   const logo = useStore((s) => s.project?.shared?.by.logo || s.settings.company.logo)
+  const lab = useStore((s) => !!s.ui.labId)
   const { setUi } = useStore.getState()
 
   useEffect(() => {
@@ -193,7 +195,7 @@ export default function App() {
             {inProject ? (
               <>
                 {tab === 'model' && <ModelTab />}
-                {tab === 'circuits' && <CircuitsTab />}
+                {tab === 'circuits' && (lab ? <Lab /> : <CircuitsTab />)}
                 {tab === 'test' && <TestTab />}
                 {tab === 'certs' && <CertsTab />}
                 {tab === 'assets' && <AssetsTab />}

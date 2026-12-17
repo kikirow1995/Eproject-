@@ -1,0 +1,546 @@
+/* Working diagrams: the screen they are run and drawn on, and how each part is drawn.
+   Everything inside the drawing is sized in grid squares, so widths here are fractions of one. */
+
+.lab {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  background: var(--plan-bg);
+}
+.lab-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.lab-canvas:active {
+  cursor: grabbing;
+}
+.lab-canvas > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.lab-dot {
+  fill: var(--plan-grid-major);
+}
+
+/* ---- wires ---- */
+.sim-wire path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sim-wire .gap {
+  stroke: var(--plan-bg);
+  stroke-width: 0.34;
+}
+.sim-wire .core {
+  stroke-width: 0.11;
+  opacity: 0.55;
+}
+.sim-wire.live .core {
+  opacity: 1;
+  stroke-width: 0.13;
+}
+.sim-wire .glow {
+  stroke: #ffcf4a;
+  stroke-width: 0.36;
+  opacity: 0.28;
+}
+.sim-wire .flow {
+  stroke: #fff6d6;
+  stroke-width: 0.05;
+  stroke-dasharray: 0.22 0.5;
+  opacity: 0.85;
+  animation: sim-flow 0.9s linear infinite;
+}
+@keyframes sim-flow {
+  to {
+    stroke-dashoffset: -0.72;
+  }
+}
+.sim-wire .grab {
+  stroke: transparent;
+  stroke-width: 0.6;
+}
+.editing .sim-wire .grab {
+  cursor: pointer;
+}
+.editing .sim-wire .core {
+  opacity: 0.95;
+}
+.sim-wire.sel .gap {
+  stroke: var(--accent);
+  stroke-width: 0.3;
+  opacity: 0.55;
+}
+
+/* ---- parts ---- */
+.sim-hit {
+  fill: transparent;
+  stroke: none;
+}
+.sim-part.hand .sim-hit {
+  cursor: pointer;
+}
+.editing .sim-part .sim-hit {
+  cursor: move;
+}
+.sim-part.hand .sim-hit {
+  fill: color-mix(in srgb, var(--accent) 7%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 38%, transparent);
+  stroke-width: 0.03;
+  stroke-dasharray: 0.12 0.1;
+}
+.sim-part.hand:hover .sim-hit {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.sim-part.sel .sim-hit {
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  stroke: var(--accent);
+  stroke-width: 0.05;
+}
+.sim-part.tripped .sim-hit {
+  fill: color-mix(in srgb, var(--bad) 14%, transparent);
+  stroke: var(--bad);
+  stroke-dasharray: none;
+  stroke-width: 0.05;
+}
+.sim-lead,
+.sim-stem {
+  stroke: var(--plan-wall);
+  stroke-width: 0.09;
+  stroke-linecap: round;
+}
+.sim-contact {
+  fill: var(--plan-bg);
+  stroke: var(--plan-wall);
+  stroke-width: 0.07;
+}
+.sim-blade {
+  stroke: var(--plan-wall);
+  stroke-width: 0.12;
+  stroke-linecap: round;
+  transition: all 0.12s ease-out;
+}
+.sim-part.on .sim-blade {
+  stroke: var(--accent);
+}
+.sim-blade.open {
+  stroke: var(--muted);
+}
+.sim-blade.bad,
+.sim-mark.bad {
+  stroke: var(--bad);
+}
+.sim-mark {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 0.06;
+  stroke-linecap: round;
+}
+.sim-frame {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 0.05;
+  stroke-dasharray: 0.1 0.08;
+}
+.sim-frame.bad {
+  stroke: var(--bad);
+}
+.sim-cap {
+  stroke-width: 0.16;
+  stroke-linecap: round;
+  stroke: var(--muted);
+  fill: none;
+}
+.sim-cap.green {
+  stroke: var(--ok);
+}
+.sim-cap.red {
+  stroke: var(--bad);
+}
+.sim-cap.stop {
+  fill: var(--bad);
+  stroke: color-mix(in srgb, var(--bad) 60%, #000);
+  stroke-width: 0.05;
+}
+.sim-cap.stop.in {
+  fill: color-mix(in srgb, var(--bad) 55%, #000);
+}
+.sim-box {
+  fill: var(--panel);
+  stroke: var(--plan-wall);
+  stroke-width: 0.08;
+}
+.sim-box.on {
+  fill: color-mix(in srgb, var(--accent) 24%, var(--panel));
+  stroke: var(--accent);
+}
+.sim-tag {
+  font-size: 0.34px;
+  fill: var(--muted);
+  font-weight: 600;
+  pointer-events: none;
+}
+.sim-tag.strong {
+  font-size: 0.4px;
+  fill: var(--plan-text);
+  font-weight: 750;
+}
+.sim-tag.warn {
+  fill: var(--warn);
+  font-size: 0.3px;
+}
+.sim-lamp {
+  fill: var(--bg-2);
+  stroke: var(--plan-wall);
+  stroke-width: 0.08;
+  transition: fill 0.15s;
+}
+.sim-glow {
+  fill: #ffd54a;
+  filter: blur(0.18px);
+  pointer-events: none;
+}
+.sim-cross {
+  fill: none;
+  stroke: var(--plan-wall);
+  stroke-width: 0.06;
+  opacity: 0.75;
+}
+.sim-spin {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 0.07;
+  stroke-linecap: round;
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  animation: sim-spin 0.7s linear infinite;
+  opacity: 0.55;
+}
+:root:not([data-theme='light']) .sim-spin {
+  stroke: #fff;
+}
+@keyframes sim-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.sim-plate {
+  stroke: var(--plan-wall);
+  stroke-width: 0.11;
+  stroke-linecap: round;
+}
+.sim-plate.thin {
+  stroke-width: 0.07;
+}
+.sim-plate.on {
+  stroke: var(--accent);
+}
+.sim-glyph {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 0.07;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sim-box.on ~ .sim-glyph {
+  stroke: var(--plan-text);
+}
+.sim-glyph.hot {
+  stroke: var(--accent);
+}
+.sim-node {
+  fill: var(--plan-wall);
+}
+.sim-label {
+  font-size: 0.42px;
+  font-weight: 600;
+  fill: var(--plan-text);
+  paint-order: stroke;
+  stroke: var(--plan-bg);
+  stroke-width: 0.14px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.sim-label.bad {
+  fill: var(--bad);
+  font-weight: 800;
+  font-size: 0.36px;
+  letter-spacing: 0.02px;
+}
+.sim-term-hit {
+  fill: transparent;
+  cursor: crosshair;
+}
+.sim-term {
+  fill: var(--plan-bg);
+  stroke: var(--muted);
+  stroke-width: 0.05;
+}
+.sim-term.live {
+  fill: #ffcf4a;
+  stroke: #ffcf4a;
+}
+.running .sim-term {
+  cursor: crosshair;
+}
+.editing .sim-term {
+  fill: var(--panel);
+  stroke: var(--blue);
+  stroke-width: 0.07;
+  cursor: crosshair;
+}
+.editing .sim-term:hover,
+.sim-term.from {
+  fill: var(--blue);
+}
+.sim-term.from {
+  stroke: #fff;
+  animation: sim-pulse 0.9s ease-in-out infinite;
+}
+@keyframes sim-pulse {
+  50% {
+    stroke-width: 0.16;
+  }
+}
+.sim-probe circle {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 0.07;
+}
+.sim-probe path {
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 0.05;
+}
+.sim-probe rect {
+  fill: var(--panel);
+  stroke: var(--blue);
+  stroke-width: 0.04;
+}
+.sim-probe text {
+  font-size: 0.36px;
+  font-weight: 700;
+  fill: var(--text);
+}
+
+/* ---- what floats over the drawing ---- */
+.lab-status {
+  left: 10px;
+  top: 10px;
+  max-width: min(560px, calc(100% - 20px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.lab-status svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.lab-status.bad {
+  border-color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, var(--panel));
+}
+.lab-status.bad svg {
+  color: var(--bad);
+}
+.lab-notes {
+  left: 10px;
+  bottom: 12px;
+  max-width: min(520px, calc(100% - 80px));
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.lab-zoom {
+  right: 10px;
+  bottom: 12px;
+}
+.lab-palette {
+  left: 10px;
+  top: 58px;
+  bottom: 12px;
+  width: 172px;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lab-pal-title {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 700;
+  padding: 0 2px 3px;
+}
+.lab-pal-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.lab-pal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 2px 5px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.15;
+  cursor: pointer;
+  min-width: 0;
+}
+.lab-pal span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lab-pal:hover {
+  border-color: var(--line-2);
+}
+.lab-pal.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.lab-props {
+  right: 10px;
+  top: 10px;
+  width: min(260px, calc(100% - 20px));
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.lab-field {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.lab-field .input {
+  height: 34px;
+  min-width: 0;
+}
+.lab-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--line-2);
+  cursor: pointer;
+}
+.lab-swatch.on {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.lab-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  min-width: 0;
+}
+.lab-card > svg,
+.lab-card > .proj-ico,
+.lab-card > .swatch,
+.lab-card-go {
+  flex: 0 0 auto;
+}
+.lab-card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+@media (max-width: 760px) {
+  .lab-status {
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    max-width: none;
+    font-size: 13px;
+  }
+  .lab-notes {
+    left: 8px;
+    right: 62px;
+    bottom: 10px;
+    max-width: none;
+    font-size: 12.5px;
+    max-height: 30%;
+    overflow-y: auto;
+  }
+  .lab-zoom {
+    right: 8px;
+    bottom: 10px;
+  }
+  /* the parts to draw with run along the bottom, one row that scrolls sideways */
+  .lab-palette {
+    left: 8px;
+    right: 62px;
+    top: auto;
+    bottom: 10px;
+    width: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px;
+    gap: 10px;
+    scrollbar-width: none;
+  }
+  .lab-palette::-webkit-scrollbar {
+    display: none;
+  }
+  .lab-pal-group {
+    flex: 0 0 auto;
+  }
+  .lab-pal-row {
+    display: flex;
+    gap: 4px;
+  }
+  .lab-pal {
+    width: 62px;
+    flex: 0 0 auto;
+  }
+  .lab-props {
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    width: auto;
+  }
+  /* what is chosen takes the place of the hint */
+  .lab.has-props .lab-status {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sim-wire .flow,
+  .sim-spin,
+  .sim-term.from {
+    animation: none;
+  }
+}

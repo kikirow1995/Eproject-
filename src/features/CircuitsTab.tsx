@@ -1,4 +1,4 @@
-import { CircuitBoard, Plus, Zap } from 'lucide-react'
+import { CircuitBoard, Play, Plus, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { CABLE_TYPE, STANDARD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, incomingRating } from '../elec/calc'
@@ -93,6 +93,10 @@ export function CircuitsTab() {
             {fails + warns === 0 && <span className="chip ok">All checks pass</span>}
           </span>
         )}
+        <button className="btn" onClick={() => setUi({ labId: 'home' })} title="Diagrams you can switch on and watch working" data-tour="lab-open">
+          <Play size={16} /> <span className="desk-only">Working diagrams</span>
+          <span className="phone-only">Diagrams</span>
+        </button>
         <button className="btn" onClick={() => setSupply(true)}>
           <Zap size={16} /> Supply
         </button>

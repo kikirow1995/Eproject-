@@ -1,4 +1,4 @@
-import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Download, FolderOpen, Library, ListChecks, MapPin, Moon, NotebookText, Package, Plus, Search, Send, Settings as SettingsIcon, ShoppingCart, SlidersHorizontal, Sun, TriangleAlert, Upload, DatabaseBackup } from 'lucide-react'
+import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Download, FolderOpen, Library, ListChecks, MapPin, Moon, NotebookText, Package, Plus, Search, Send, Settings as SettingsIcon, ShoppingCart, SlidersHorizontal, Sun, TriangleAlert, Upload, DatabaseBackup, Workflow } from 'lucide-react'
 import { openTourMenu } from '../tour/tour'
 import { useMemo, useRef, type ReactNode } from 'react'
 import { CABLE_TYPE, STANDARD_LONG } from '../elec/bs7671'
@@ -119,6 +119,7 @@ export function MoreTab() {
                 <Tile icon={<NotebookText size={20} />} title="Notes" text={ro ? 'What your electrician has noted for you' : 'To do, waiting on, snags — pinned to where they belong'} onClick={() => setUi({ tab: 'notes' })} badge={todo || undefined} tone="#a78bfa" tour="tile-notes" />
                 <Tile icon={<ClipboardList size={20} />} title="Progress" text={pct === undefined ? 'Stages of the job and the daily log' : `${pct}% of the job done`} onClick={() => setUi({ tab: 'progress' })} tone="var(--ok)" tour="tile-progress" />
                 <Tile icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => setUi({ tab: 'assets' })} badge={p.assets.length || undefined} tone="var(--blue)" tour="tile-assets" />
+                <Tile icon={<Workflow size={20} />} title="Working diagrams" text="Lighting and control circuits you can switch on and watch" onClick={() => setUi({ tab: 'circuits', labId: 'home' })} tone="#f472b6" tour="tile-lab" />
                 <Tile icon={<TriangleAlert size={20} />} title="Issues" text="Observations and defects, coded for the report" onClick={() => setView('obs')} badge={open.length || undefined} tone="var(--bad)" />
                 {!ro && <Tile icon={<ShoppingCart size={20} />} title="Materials" text="Cable, accessories and devices counted from the drawing" onClick={() => setView('materials')} />}
                 <Tile icon={<ListChecks size={20} />} title="Project details" text={ro ? 'The address and who the work is for' : 'Name, address, client and premises'} onClick={() => setView('project')} />

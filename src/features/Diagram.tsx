@@ -1,4 +1,4 @@
-import { CornerDownLeft, LocateFixed, Navigation, X } from 'lucide-react'
+import { CornerDownLeft, LocateFixed, Navigation, Play, X } from 'lucide-react'
 import { useMemo } from 'react'
 import { calcAll, pointExpectations } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
@@ -177,6 +177,11 @@ export function DiagramHud(props: { pose?: Pose | null }) {
         {active && (
           <button className={`btn sm ${ui.solo === active.id ? 'on' : ''}`} title="Show only this circuit" onClick={() => setUi({ solo: ui.solo === active.id ? undefined : active.id })}>
             Solo
+          </button>
+        )}
+        {active?.kind === 'lighting' && p.switching.some((g) => g.lights.some((id) => p.points.find((x) => x.id === id)?.circuitId === active.id)) && (
+          <button className="btn sm" title="See this circuit drawn out and work its switches" onClick={() => setUi({ tab: 'circuits', labId: `live:${active.id}` })}>
+            <Play size={13} /> Switch
           </button>
         )}
         <button className="icon-btn sm" onClick={() => setUi({ diagram: false })} aria-label="Close diagram">
