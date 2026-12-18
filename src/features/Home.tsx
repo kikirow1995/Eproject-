@@ -4,10 +4,12 @@ import { STANDARD } from '../elec/bs7671'
 import { downloadText, safeName } from '../model/actions'
 import { migrate, useStore } from '../model/store'
 import { readPack } from '../model/share'
+import { isBackup } from '../model/backup'
 import type { Project, ProjectMeta } from '../model/types'
 import { storage } from '../platform/storage'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 import { ProgressBar } from './ProgressTab'
+import { OnThisDevice } from './OnThisDevice'
 import { openTourMenu } from '../tour/tour'
 
 export async function exportProject(id: string) {
@@ -26,7 +28,18 @@ export function importFile(file: File) {
   const reader = new FileReader()
   reader.onload = () => {
     try {
-      const got = readPack(JSON.parse(String(reader.result)))
+      const raw = JSON.parse(String(reader.result))
+      if (isBackup(raw)) {
+        void useStore
+          .getState()
+          .restoreBackup(raw.projects, raw.settings)
+          .then(({ added, replaced, kept }) => {
+            const said = [added && `${added} build${added === 1 ? '' : 's'} added`, replaced && `${replaced} brought up to date`, kept && `${kept} already here as up to date as the backup, so left as ${kept === 1 ? 'it is' : 'they are'}`].filter(Boolean).join(', ')
+            toast(`Backup restored: ${said || 'nothing to change'}`, 6000)
+          })
+        return
+      }
+      const got = readPack(raw)
       if (!got) throw new Error('not a project')
       // a client's copy comes in as it is, read-only; a backup comes in as a job to carry on with
       if (got.shared) void importShared(got.projects).then(() => toast(got.projects.length > 1 ? `${got.projects.length} builds have been shared with you` : 'This is a read-only copy: look round it, search it, read the results'))
@@ -197,21 +210,7 @@ export function Home() {
             </div>
           </div>
         </div>
-        {storageKind === 'memory' ? (
-          <div className="issue fail">
-            <div>
-              <b>This browser is not letting the app save.</b> Work done here is lost when the page closes. Download a backup of each project (More → Data) before you leave, or open the app in an ordinary browser tab.
-            </div>
-          </div>
-        ) : (
-          window.top !== window.self && (
-            <div className="issue info">
-              <div>
-                <b>Preview.</b> Projects opened here are kept in this browser only and do not follow you to another device. Download a backup (More → Data) of anything you want to keep.
-              </div>
-            </div>
-          )
-        )}
+        <OnThisDevice onRestore={() => file.current?.click()} />
 
         {index.length > 0 && (
           <button className="find-open" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find">
@@ -277,7 +276,7 @@ export function Home() {
         </div>
 
         <p className="tiny faint" style={{ textAlign: 'center' }}>
-          Design checks and forms follow {STANDARD}. Projects are saved on this device ({storageKind === 'indexeddb' ? 'offline storage' : storageKind || 'local'}) — download a backup to move them between devices.
+          Design checks and forms follow {STANDARD}. Projects are saved on this device ({storageKind === 'indexeddb' ? 'offline storage' : storageKind || 'local'}) — back them up to move them to another device.
         </p>
       </div>
 

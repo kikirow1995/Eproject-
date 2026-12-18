@@ -1,6 +1,6 @@
 import { produce } from 'immer'
 import { create } from 'zustand'
-import { onStorageProblem, storage } from '../platform/storage'
+import { onStorageProblem, requestPersistence, storage } from '../platform/storage'
 import { buildDemo, buildSiteDemo } from './demo'
 import { stairLayout, stairCount, stairRise } from '../geom/geom'
 import type { Face, WallFace } from './faces'
@@ -179,6 +179,8 @@ interface State {
   importProject(p: Project): Promise<void>
   /** Take in the read-only copies from a client's file: one build, or several. */
   importShared(list: Project[]): Promise<void>
+  /** Bring back builds from a backup file. A build already here is replaced only by a newer copy. Company details fill only what is blank. */
+  restoreBackup(list: Project[], settings?: Settings): Promise<{ added: number; replaced: number; kept: number }>
   /** Look at the open job the way the client will: the copy they would be sent, which cannot be changed. */
   viewAsClient(on: boolean, opts?: ShareOpts): Promise<void>
   openProject(id: ID): Promise<void>
@@ -246,6 +248,10 @@ const baseUi = (): UI => ({
 })
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+/** Asked once a visit for the browser to keep what is saved, even when the phone runs short of space. */
+let persistAsked = false
+/** A save that failed has been told about: say it once, not at every retry. */
+let saveFailing = false
 let lastStorageWarning = 0
 let lastLockNote = 0
 
@@ -396,6 +402,43 @@ export const useStore = create<State>((set, get) => ({
     await kv.set(`project:${proj.id}`, proj)
     await kv.set('index', index)
     await kv.set('last', proj.id)
+  },
+
+  async restoreBackup(list, settings) {
+    await get().save()
+    leaveClientView()
+    const kv = await storage()
+    let index = get().index
+    let added = 0
+    let replaced = 0
+    let kept = 0
+    for (const raw of list) {
+      const have = index.find((m) => m.id === raw.id)
+      // the copy here has been worked on since the backup was made: it is left alone
+      if (have && (raw.updated ?? '') <= (have.updated ?? '')) {
+        kept++
+        continue
+      }
+      const proj = migrate(raw)
+      await kv.set(`project:${proj.id}`, proj)
+      index = [metaOf(proj), ...index.filter((m) => m.id !== proj.id)]
+      if (have) replaced++
+      else added++
+    }
+    index.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''))
+    await kv.set('index', index)
+    set({ index, project: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
+    // a new phone takes the company details and engineers from the backup; nothing already filled in is changed
+    if (settings) {
+      get().setSettings((s) => {
+        const c = s.company as Record<string, string>
+        for (const [k, v] of Object.entries(settings.company ?? {})) if (!c[k] && typeof v === 'string' && v) c[k] = v
+        if (!s.engineers.length && settings.engineers?.length) s.engineers = settings.engineers
+        const ins = s.instruments as Record<string, string>
+        for (const [k, v] of Object.entries(settings.instruments ?? {})) if (!ins[k] && typeof v === 'string' && v) ins[k] = v
+      })
+    }
+    return { added, replaced, kept }
   },
 
   async importShared(list) {
@@ -675,9 +718,28 @@ export const useStore = create<State>((set, get) => ({
     // Cleared first: an edit made while this is being written marks it dirty again.
     const index = [metaOf(project), ...get().index.filter((m) => m.id !== project.id)]
     set({ index, dirty: false })
-    const kv = await storage()
-    await kv.set(`project:${project.id}`, project)
-    await kv.set('index', index)
+    try {
+      const kv = await storage()
+      await kv.set(`project:${project.id}`, project)
+      await kv.set('index', index)
+    } catch (e) {
+      // not saved: keep it marked as changed and try again shortly, so nothing is lost while the problem lasts
+      console.error(e)
+      if (!get().dirty) set({ dirty: true })
+      if (!saveFailing) get().toast('This build could not be saved just now — trying again. Make a backup if this keeps happening.', 7000)
+      saveFailing = true
+      saveTimer = setTimeout(() => void get().save(), 4000)
+      return
+    }
+    if (saveFailing) {
+      saveFailing = false
+      get().toast('Saved')
+    }
+    // once something is saved, ask the browser not to clear it when the phone runs short of space
+    if (!persistAsked) {
+      persistAsked = true
+      void requestPersistence()
+    }
   },
 }))
 

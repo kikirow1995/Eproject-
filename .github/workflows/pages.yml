@@ -1,11 +1,12 @@
 name: Deploy to GitHub Pages
 
-# Builds the app and publishes dist/ to GitHub Pages.
-# Has no effect until Pages is enabled for the repository
-# (Settings → Pages → Source: GitHub Actions).
+# Builds the installable app and puts dist/ up on GitHub Pages, at
+# https://kikirow1995.github.io/Eproject-/ — open that on a phone and add it to the home screen.
+# Has no effect until Pages is turned on for the repository
+# (Settings → Pages → Build and deployment → Source: GitHub Actions).
 on:
   push:
-    branches: [main]
+    branches: [main, claude/electrical-building-wiring-app-d75tfk]
   workflow_dispatch:
 
 permissions:

@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import App from './App'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+// listens for the browser's offer to install from the very start, before any screen asks
+import './platform/install'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

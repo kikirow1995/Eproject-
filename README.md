@@ -79,13 +79,27 @@ npm run preview    # serve the production build
 npm test           # unit tests for the calculation engine and the plan geometry
 ```
 
-The production build uses relative paths, so the contents of `dist/` can be hosted from any folder on any static web host. On a phone or tablet, open it in the browser and choose **Add to Home Screen** to install it as an app.
+The production build uses relative paths, so the contents of `dist/` can be hosted from any folder on any static web host.
 
-`.github/workflows/pages.yml` builds and publishes to GitHub Pages when changes reach `main`. It does nothing until Pages is switched on for the repository with GitHub Actions as the source.
+## Installing it on a phone or tablet
+
+`.github/workflows/pages.yml` tests, builds and publishes the app to GitHub Pages on every push to `main` or the working branch. It does nothing until Pages is switched on once: **repository Settings → Pages → Build and deployment → Source: GitHub Actions**, then re-run the workflow (or push). The app is then at **https://kikirow1995.github.io/Eproject-/**.
+
+- **iPhone / iPad (Safari):** open that address, tap **Share → Add to Home Screen**.
+- **Android (Chrome):** open it and tap **Install app** (or menu → **Install app / Add to Home screen**). The home screen card in the app also offers an **Install** button when the browser allows it.
+- **Laptop (Chrome or Edge):** the install icon in the address bar.
+
+Once installed it opens full-screen and works with no signal.
 
 ## Where the data lives
 
-Projects, certificates and settings are stored in the browser's IndexedDB on the device you are using. Use **More → Data → Download backup** to keep a copy or move a project to another device. Clearing the browser's site data removes everything that has not been backed up.
+Builds, certificates and settings save automatically, as you work, in the browser's storage on the device you are using (IndexedDB); the app asks the browser to keep that storage so it is not cleared to free space. Each website address has its own storage, so builds made in one place (for example the preview inside Claude) are not seen by the installed app.
+
+- **Home → Keep it on this phone → Back up all builds** saves one file with every build and your company details. On a phone it opens the Share sheet, so you can save it to Files, iCloud Drive or Google Drive. The card turns amber when the last backup is more than a week old.
+- **Restore or import** reads that file back: builds that aren't on the device are added, and one that is already here is replaced only if the backup copy is newer. Use it to move everything onto a new phone or into the installed app.
+- **More → Data → Back up this build** saves a single build.
+
+Clearing the browser's site data, or deleting the home-screen app on an iPhone, removes everything that has not been backed up.
 
 ## A note on the standard
 

@@ -786,6 +786,8 @@ export interface Settings {
   theme: 'dark' | 'light'
   certSeq: number
   welcomed: boolean
+  /** When every build was last backed up to a file. */
+  lastBackup?: string
   /** Wording used before, offered again as it is typed: observation text, limitations, descriptions of work. Field id → what was typed, newest first. */
   phrases?: Record<string, string[]>
   /** The trades and people notes have been left waiting on, to pick from again. */

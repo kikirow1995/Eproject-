@@ -4376,3 +4376,25 @@ kbd {
 .info-reading.none .mono {
   color: var(--muted);
 }
+
+/* Keeping the app and the builds on this phone */
+.on-device.stale {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--line));
+}
+.install-steps {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  line-height: 1.45;
+}
+.install-url {
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  user-select: all;
+  -webkit-user-select: all;
+  min-width: 0;
+}

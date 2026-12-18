@@ -15,6 +15,7 @@ import { Modal, Num, Select, Text } from '../ui/kit'
 import { exportProject, importFile } from './Home'
 import { ObsEditor } from './Inspector'
 import { ShareView } from './Share'
+import { OnThisDevice } from './OnThisDevice'
 
 type View = NonNullable<ReturnType<typeof useUi>['moreView']>
 
@@ -274,10 +275,10 @@ export function MoreTab() {
               {!ro && (
                 <div className="card col gap12">
                   <div className="section-title">Backup and transfer</div>
-                  <p className="small muted">This project is saved on this device as you work. Download a backup to keep a copy, send it to a colleague or move it to another phone, tablet or laptop.</p>
+                  <p className="small muted">This project is saved on this device as you work. Download a backup of this one to send it to a colleague, or back up every build below to keep them safe or move them to another phone, tablet or laptop.</p>
                   <div className="row wrap">
                     <button className="btn primary" onClick={() => void exportProject(p.id)}>
-                      <Download size={16} /> Download backup
+                      <Download size={16} /> Back up this build
                     </button>
                     <button className="btn" onClick={() => file.current?.click()}>
                       <Upload size={16} /> Import a project
@@ -299,6 +300,7 @@ export function MoreTab() {
                   </div>
                 </div>
               )}
+              {!ro && <OnThisDevice compact onRestore={() => file.current?.click()} />}
               {ro && p.shared && (
                 <div className="card col gap8">
                   <div className="section-title">This copy</div>
