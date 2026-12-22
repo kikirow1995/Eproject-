@@ -11,14 +11,16 @@ import { GROUND_KIND } from './ground'
 import { coreLetters } from './lighting'
 import { NOTE_KIND, allNotes, placeWords } from './notes'
 import { circuitRef } from './ops'
+import { JOB_STATUS } from './progress'
 import { ASSET_TYPE, ROAD_KIND, buildingCode, isLinked } from './site'
 import type { Target } from './store'
 import type { Circuit, ID, NodeRef, Project } from './types'
 
-export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram'
-export type FindGroup = 'places' | 'circuits' | 'items' | 'assets' | 'outside' | 'notes' | 'issues' | 'certs'
+export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'job'
+export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'outside' | 'notes' | 'issues' | 'certs'
 
 export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
+  { id: 'jobs', label: 'Jobs' },
   { id: 'places', label: 'Rooms' },
   { id: 'circuits', label: 'Circuits' },
   { id: 'items', label: 'Electrical' },
@@ -58,7 +60,7 @@ export interface Found {
 
 const BOARD_WORDS: Record<string, string> = { 'consumer-unit': 'Consumer unit', 'distribution-board': 'Distribution board', 'switch-fuse': 'Switch-fuse', isolator: 'Isolator', meter: 'Meter', 'feeder-pillar': 'Feeder pillar' }
 
-const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, stair: 8, cert: 9, diagram: 9, note: 10, issue: 10, cable: 12 }
+const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, stair: 8, cert: 9, diagram: 9, note: 10, issue: 10, cable: 12, job: 13 }
 
 const lower = (...parts: (string | number | undefined | false)[]) =>
   parts
@@ -104,6 +106,18 @@ export function buildIndex(p: Project): Found[] {
   for (const pt of p.points) wherePt.set(pt.id, place(pt, TALLY[pointKind(pt.kind).group]))
   const whereBd = new Map<ID, string>()
   for (const b of p.boards) whereBd.set(b.id, place(b, 'board'))
+
+  push({
+    type: 'job',
+    group: 'jobs',
+    id: p.id,
+    title: p.name,
+    sub: ['Job', p.ref, p.client.name && p.client.name !== p.name && `for ${p.client.name}`, p.status && JOB_STATUS[p.status].label].filter(Boolean).join(' · '),
+    where: [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', '),
+    code: p.ref || undefined,
+    // a postcode or a phone number is found however it was spaced
+    words: lower(p.client.address, p.client.postcode, p.client.email, p.client.phone, p.occupier, [p.sitePostcode, p.client.postcode, p.client.phone].map((x) => x.replace(/\s+/g, '')).join(' '), 'client customer address project'),
+  })
 
   for (const b of p.buildings) {
     const code = site ? buildingCode(p, b) : undefined
@@ -240,8 +254,8 @@ export function buildIndex(p: Project): Found[] {
       type: issue ? 'issue' : 'note',
       group: issue ? 'issues' : 'notes',
       id: n.key,
-      title: n.text || (issue ? 'Observation' : 'Note'),
-      sub: [issue ? `Observation ${n.code}` : n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : kind?.label, n.done ? 'done' : n.open ? 'outstanding' : '', n.client && !issue ? 'client can see' : ''].filter(Boolean).join(' · '),
+      title: n.text || (issue ? 'Issue' : 'Note'),
+      sub: [issue ? `Issue ${n.code}` : n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : kind?.label, n.done ? 'done' : n.open ? 'outstanding' : '', n.client && !issue ? 'client can see' : ''].filter(Boolean).join(' · '),
       where: [n.about, n.where].filter(Boolean).join(' · '),
       code: issue ? n.code : undefined,
       target: n.target,
@@ -276,7 +290,8 @@ export function terms(q: string): string[] {
   const out: string[] = []
   const re = /"([^"]+)"|(\S+)/g
   let m: RegExpExecArray | null
-  while ((m = re.exec(q.toLowerCase()))) out.push((m[1] ?? m[2]).trim())
+  // "2 way" is one thing, however it is typed
+  while ((m = re.exec(q.toLowerCase().replace(/\b(?:2|two)[ -]way\b/g, 'two-way')))) out.push((m[1] ?? m[2]).trim())
   return out.filter(Boolean)
 }
 
@@ -304,28 +319,30 @@ const ALIAS: Record<string, string> = {
   attic: 'loft',
 }
 
-/** The ways one typed word may be found: as typed, without its plural ending, or by another name. */
-function forms(w: string): string[] {
+/** The ways one typed word may be found: as typed, without its plural ending, or by another name for either. */
+function forms(w: string): { w: string; other?: boolean }[] {
   const out = [w]
   if (w.length > 3 && w.endsWith('ies')) out.push(`${w.slice(0, -3)}y`)
   if (w.length > 3 && w.endsWith('es')) out.push(w.slice(0, -2))
   if (w.length > 2 && w.endsWith('s') && !w.endsWith('ss')) out.push(w.slice(0, -1))
-  const a = ALIAS[w]
-  if (a && a !== w) out.push(a)
-  return out
+  const others = [...new Set(out.map((x) => ALIAS[x]).filter((x) => x && !out.includes(x)))]
+  return [...out.map((x) => ({ w: x })), ...others.map((x) => ({ w: x, other: true }))]
 }
 
 const startsWord = (text: string, w: string) => {
   let i = text.indexOf(w)
   while (i >= 0) {
-    if (i === 0 || !/[a-z0-9]/.test(text[i - 1])) return true
+    // two letters such as EV or WC have to stand on their own, or they are found in the middle of half the language
+    if ((i === 0 || !/[a-z0-9]/.test(text[i - 1])) && (w.length > 2 || !/[a-z0-9]/.test(text[i + w.length] ?? ''))) return true
     i = text.indexOf(w, i + 1)
   }
   return false
 }
 
-function scoreWord(f: Found, title: string, code: string | undefined, w: string): number {
+function scoreWord(f: Found, title: string, code: string | undefined, w: string, other?: boolean): number {
   if (!f.hay.includes(w)) return 0
+  // another name for what was typed has to be a word of its own
+  if (other && !startsWord(f.hay, w)) return 0
   if (code && code === w) return 140
   if (title === w) return 130
   if (title.startsWith(w)) return 100
@@ -347,7 +364,7 @@ export function score(f: Found, words: string[]): number {
     const fs = forms(w)
     for (let i = 0; i < fs.length; i++) {
       // the word as it was typed counts for a little more than a guess at what was meant
-      const s = scoreWord(f, title, code, fs[i]) - (i ? 0.5 : 0)
+      const s = scoreWord(f, title, code, fs[i].w, fs[i].other) - (i ? 0.5 : 0)
       if (s > best) best = s
     }
     if (best <= 0) return 0
@@ -357,7 +374,7 @@ export function score(f: Found, words: string[]): number {
 }
 
 /** What is looked for less often gives way to what is looked for more: a socket before the cable that feeds it. */
-const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, note: 0.9, issue: 0.9, level: 0.95 }
+const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, job: 0.9, note: 0.9, issue: 0.9, level: 0.95 }
 
 export interface FindOpts {
   group?: FindGroup
@@ -385,7 +402,7 @@ export function find(index: Found[], q: string, opts: FindOpts = {}): Found[] {
 /** How many things in each group answer what was typed. */
 export function tally(index: Found[], q: string): Record<FindGroup, number> {
   const words = terms(q)
-  const n = { places: 0, circuits: 0, items: 0, assets: 0, outside: 0, notes: 0, issues: 0, certs: 0 } as Record<FindGroup, number>
+  const n = { jobs: 0, places: 0, circuits: 0, items: 0, assets: 0, outside: 0, notes: 0, issues: 0, certs: 0 } as Record<FindGroup, number>
   for (const f of index) if (!words.length || score(f, words) > 0) n[f.group]++
   return n
 }

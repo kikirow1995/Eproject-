@@ -1,0 +1,55 @@
+// Changes to a whole storey or a whole building: how high it is, one dug out
+// underneath, and which way the building is turned.
+
+import { bbox, levelPoints, storeyName, toSite, v } from '../geom/geom'
+import { pointKind } from './catalog'
+import { newLevel } from './ops'
+import type { Building, ID, Level, Project } from './types'
+
+const mm = (n: number) => Math.round(n * 1000) / 1000
+
+/** What there is between the ceiling of one storey and the floor of the next. */
+const FLOOR_DEPTH = 0.3
+
+/** Give a storey a new height. The storeys over it go up or down with its ceiling, and so does what is fixed to it. */
+export function setStoreyHeight(p: Project, b: Building, l: Level, height: number) {
+  const by = height - l.height
+  if (!by || l.attic) return
+  const was = l.height
+  l.height = height
+  for (const x of b.levels) if (!x.attic && x.elevation > l.elevation + 0.01) x.elevation = mm(x.elevation + by)
+  for (const pt of p.points) if (pt.levelId === l.id && pointKind(pt.kind).mount === 'ceiling') pt.h = Math.max(0, mm(pt.h + by))
+  // an archway that went right up still does
+  for (const o of l.openings) if (o.kind === 'gap' && Math.abs(o.sill + o.height - was) < 0.01) o.height = Math.max(0.3, mm(height - o.sill))
+}
+
+/** Add a storey under all the others, with its ceiling under the lowest floor. */
+export function addBasement(b: Building): Level {
+  const own = b.levels.filter((l) => !l.attic)
+  const low = own.reduce((m, l) => (l.elevation < m.elevation ? l : m), own[0])
+  const height = low?.height ?? 2.4
+  const elevation = mm((low?.elevation ?? 0) - height - FLOOR_DEPTH)
+  const l = newLevel(storeyName(b, elevation), elevation, height)
+  b.levels.push(l)
+  return l
+}
+
+/** Turn a building about its own middle, so that it stays where it stands. */
+export function turnBuilding(b: Building, degrees: number) {
+  const pts = b.levels.flatMap((l) => levelPoints(l, b))
+  const turned = ((degrees % 360) + 360) % 360
+  if (pts.length) {
+    const bb = bbox(pts)
+    const mid = v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2)
+    const stood = toSite(b, mid)
+    b.rotation = turned
+    const now = toSite(b, mid)
+    b.origin = v(mm(b.origin.x + stood.x - now.x), mm(b.origin.y + stood.y - now.y))
+  } else b.rotation = turned
+}
+
+export const levelOf = (p: Project, buildingId: ID, levelId: ID): { b: Building; l: Level } | undefined => {
+  const b = p.buildings.find((x) => x.id === buildingId)
+  const l = b?.levels.find((x) => x.id === levelId)
+  return b && l && { b, l }
+}

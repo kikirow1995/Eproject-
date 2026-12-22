@@ -3,7 +3,24 @@
 
 import { today, uid } from './ops'
 import { realBuildings } from './site'
-import type { Building, DayLog, ID, JobProgress, JobStage, Project } from './types'
+import type { Building, DayLog, ID, JobProgress, JobStage, JobStatus, Project } from './types'
+
+/** Where a job can have got to, in the order it goes through them. `tone` is the colour of its label. */
+export const JOB_STATUSES: { id: JobStatus; label: string; tone: string }[] = [
+  { id: 'quoted', label: 'Quoted', tone: '' },
+  { id: 'booked', label: 'Booked in', tone: 'blue' },
+  { id: 'on', label: 'On the go', tone: 'accent' },
+  { id: 'finished', label: 'Finished', tone: 'ok' },
+  { id: 'invoiced', label: 'Invoiced', tone: 'warn' },
+  { id: 'paid', label: 'Paid', tone: 'ok' },
+]
+export const JOB_STATUS = Object.fromEntries(JOB_STATUSES.map((s) => [s.id, s])) as Record<JobStatus, (typeof JOB_STATUSES)[number]>
+
+/** Move a job on to where it has now got to. One already further on is left there. */
+export function moveOn(p: Project, to: JobStatus) {
+  const at = (s?: JobStatus) => JOB_STATUSES.findIndex((x) => x.id === s)
+  if (at(to) > at(p.status)) p.status = to
+}
 
 export interface StageTemplate {
   name: string
@@ -89,6 +106,8 @@ export const overall = (pr: JobProgress | undefined): number => (pr ? percent(pr
 export interface Group {
   /** Undefined for the job as a whole, or the site works on a site job. */
   building?: Building
+  /** Two buildings may go by one name. */
+  key: ID
   label: string
   stages: JobStage[]
   percent: number
@@ -101,11 +120,11 @@ export function groups(p: Project): Group[] {
   const out: Group[] = []
   for (const b of p.buildings) {
     const st = pr.stages.filter((s) => s.buildingId === b.id)
-    if (st.length) out.push({ building: b, label: b.name, stages: st, percent: percent(st) })
+    if (st.length) out.push({ building: b, key: b.id, label: b.name, stages: st, percent: percent(st) })
   }
   const known = new Set(p.buildings.map((b) => b.id))
   const rest = pr.stages.filter((s) => !s.buildingId || !known.has(s.buildingId))
-  if (rest.length) out.push({ label: out.length ? 'Site works' : 'The job', stages: rest, percent: percent(rest) })
+  if (rest.length) out.push({ key: 'site', label: out.length ? 'Site works' : 'The job', stages: rest, percent: percent(rest) })
   return out
 }
 
@@ -172,7 +191,6 @@ export interface DayEntry {
   holdUps: string
   /** Where each stage stands now: stage id → per cent. */
   stages: Record<ID, number>
-  photoIds?: ID[]
 }
 
 /**
@@ -200,7 +218,6 @@ export function logDay(p: Project, e: DayEntry, id?: ID): DayLog {
     stages: snap,
     overall: now,
     gain: old ? (old.gain ?? 0) + (now - was) : now - was,
-    photoIds: e.photoIds ?? old?.photoIds ?? [],
   }
   if (old) pr.days.splice(pr.days.indexOf(old), 1, day)
   else pr.days.push(day)
@@ -253,11 +270,7 @@ export function share(pr: JobProgress, s: JobStage): number {
   return total > 0 ? (Math.max(0, s.weight) / total) * 100 : 0
 }
 
-/** Today's date where the engineer is, yyyy-mm-dd. */
-export const localToday = (): string => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+export { today as localToday } from './ops'
 
 /** How much each logged day added, newest first, for the history list. */
 export function history(pr: JobProgress): (DayLog & { gained: number })[] {
@@ -266,8 +279,53 @@ export function history(pr: JobProgress): (DayLog & { gained: number })[] {
     .reverse()
 }
 
+/** A date with its day of the week, for the log and the plan of work. */
 export const fmtDate = (iso: string | undefined): string => {
   if (!iso) return '—'
   const d = new Date(`${iso.slice(0, 10)}T12:00:00`)
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+// ───────────────────────── Timesheet ─────────────────────────
+
+export interface SheetRow {
+  engineer: string
+  /** Hours on each day of the week, Monday first. */
+  days: number[]
+  total: number
+  /** Some of the hours were worked by more than the one person. */
+  shared: boolean
+}
+
+/** The Monday of the week a day falls in. */
+export function weekOf(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+  return d.toISOString().slice(0, 10)
+}
+
+/** The weeks that have anything in the log, newest first, each by its Monday. */
+export const weeksLogged = (pr: JobProgress | undefined): string[] => [...new Set((pr?.days ?? []).map((d) => weekOf(d.date)))].sort().reverse()
+
+/** Who worked what in one week, going by the daily log. A name typed two ways in capitals and small letters is one person. */
+export function timesheet(pr: JobProgress | undefined, monday: string): SheetRow[] {
+  const rows = new Map<string, SheetRow>()
+  for (const d of daysSorted(pr ?? { stages: [], days: [] })) {
+    if (weekOf(d.date) !== monday) continue
+    const name = d.engineer.trim()
+    const key = name.toLowerCase()
+    const r = rows.get(key) ?? { engineer: name || 'No name given', days: [0, 0, 0, 0, 0, 0, 0], total: 0, shared: false }
+    r.days[(new Date(`${d.date}T12:00:00Z`).getUTCDay() + 6) % 7] += d.hours
+    r.total += d.hours
+    if (d.people > 1) r.shared = true
+    rows.set(key, r)
+  }
+  return [...rows.values()].sort((a, b) => a.engineer.localeCompare(b.engineer))
+}
+
+/** Every week of the job as rows for a spreadsheet. */
+export function timesheetRows(pr: JobProgress | undefined): (string | number)[][] {
+  const out: (string | number)[][] = [['Week starting', 'Engineer', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Total hours', 'Note']]
+  for (const w of weeksLogged(pr).reverse()) for (const r of timesheet(pr, w)) out.push([w, r.engineer, ...r.days, r.total, r.shared ? 'Includes hours of others on the job' : ''])
+  return out
 }

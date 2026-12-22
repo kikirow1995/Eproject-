@@ -1,29 +1,26 @@
-import { ImagePlus, Moon, Plus, Sun, Trash2, X } from 'lucide-react'
+import { ImagePlus, Moon, Plus, Send, Sun, Trash2, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { formShort } from '../certs/names'
 import { forget, keyLabel } from '../certs/phrases'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
+import type { Engineer } from '../model/types'
 import { requestPersistence } from '../platform/storage'
-import { Seg, Text } from '../ui/kit'
+import { confirmDialog, Seg, Text } from '../ui/kit'
+import { safeName } from '../model/actions'
+import { companyFile, type Company } from '../model/company'
+import { readLogo } from '../platform/logo'
+import { sendFile } from '../platform/send'
 import { SignaturePad } from '../ui/Signature'
+import { DeviceSettings } from './OnThisDevice'
 
-/** Scale an uploaded image down so it stores and prints sensibly. */
-function readImage(file: File, max: number, cb: (dataUrl: string) => void) {
-  const r = new FileReader()
-  r.onload = () => {
-    const img = new Image()
-    img.onload = () => {
-      const k = Math.min(1, max / Math.max(img.width, img.height))
-      const c = document.createElement('canvas')
-      c.width = Math.round(img.width * k)
-      c.height = Math.round(img.height * k)
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
-      cb(c.toDataURL('image/png'))
-    }
-    img.src = String(r.result)
+/** The company's details in a file, for someone else's copy of the app. */
+async function giveCompany(co: Company) {
+  try {
+    await sendFile(new Blob([JSON.stringify(companyFile(co))], { type: 'application/json' }), `${safeName(co.name || 'company')}-details.eproject.json`, `${co.name || 'Company'} details for EProject`)
+  } catch {
+    useStore.getState().toast('The file could not be made. Please try again.')
   }
-  r.readAsDataURL(file)
 }
 
 export function SettingsScreen() {
@@ -33,6 +30,11 @@ export function SettingsScreen() {
   const logo = useRef<HTMLInputElement>(null)
   const co = s.company
   const setCo = (k: keyof typeof co, v: string) => setSettings((d) => void (d.company[k] = v))
+  const removeEngineer = async (e: Engineer) => {
+    // one added by mistake has nothing to lose
+    if ((e.name.trim() || e.signature) && !(await confirmDialog(`Remove ${e.name.trim() || 'this engineer'}?`, `${e.signature ? 'Their name and signature go' : 'Their name goes'} from this list and cannot be brought back. Certificates they have already signed keep them.`, 'Remove'))) return
+    setSettings((d) => void (d.engineers = d.engineers.filter((x) => x.id !== e.id)))
+  }
   const setIn = (k: keyof typeof s.instruments, v: string) => setSettings((d) => void (d.instruments[k] = v))
   return (
     <>
@@ -50,7 +52,7 @@ export function SettingsScreen() {
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
           <div className="card col gap12">
-            <div className="section-title">Your company — printed on every certificate</div>
+            <div className="section-title">Your company — on every page, certificate and printout</div>
             <div className="row" style={{ alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
               <button className="logo-drop" onClick={() => logo.current?.click()} title="Upload a logo">
                 {co.logo ? <img src={co.logo} alt="Company logo" /> : <ImagePlus size={22} />}
@@ -62,7 +64,10 @@ export function SettingsScreen() {
                 className="hide"
                 onChange={(e) => {
                   const f = e.target.files?.[0]
-                  if (f) readImage(f, 480, (d) => setCo('logo', d))
+                  if (f)
+                    void readLogo(f)
+                      .then((d) => setCo('logo', d))
+                      .catch(() => toast('That picture could not be read. Save the logo as a PNG or a JPEG and try again.', 7000))
                   e.target.value = ''
                 }}
               />
@@ -72,15 +77,24 @@ export function SettingsScreen() {
                 <Text label="Address" className="span2" area rows={2} value={co.address} onChange={(v) => setCo('address', v)} />
                 <Text label="Postcode" value={co.postcode} onChange={(v) => setCo('postcode', v)} />
                 <Text label="Email" type="email" value={co.email} onChange={(v) => setCo('email', v)} />
+                <Text label="Website" type="url" className="span2" placeholder="e.g. www.example.co.uk" value={co.website} onChange={(v) => setCo('website', v)} />
                 <Text label="Registration body" placeholder="e.g. NICEIC, NAPIT" value={co.scheme} onChange={(v) => setCo('scheme', v)} />
                 <Text label="Registration / enrolment number" value={co.registration} onChange={(v) => setCo('registration', v)} />
               </div>
             </div>
-            {co.logo && (
-              <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setCo('logo', '')}>
-                Remove logo
-              </button>
-            )}
+            <div className="row wrap gap8">
+              {co.logo && (
+                <button className="btn sm ghost" onClick={() => setCo('logo', '')}>
+                  Remove logo
+                </button>
+              )}
+              {(co.logo || co.name.trim()) && (
+                <button className="btn sm" onClick={() => void giveCompany(co)}>
+                  <Send size={15} /> Give these to someone in the firm
+                </button>
+              )}
+            </div>
+            {(co.logo || co.name.trim()) && <div className="tiny muted">That makes a small file with only what is in this box. They open the app, press Import, and choose it.</div>}
           </div>
 
           <div className="card col gap12">
@@ -100,7 +114,7 @@ export function SettingsScreen() {
                   <Text label="Position" value={e.position} onChange={(v) => setSettings((d) => void (d.engineers[i].position = v))} />
                 </div>
                 <SignaturePad value={e.signature} onChange={(v) => setSettings((d) => void (d.engineers[i].signature = v))} />
-                <button className="btn sm ghost danger" style={{ alignSelf: 'flex-start' }} onClick={() => setSettings((d) => void d.engineers.splice(i, 1))}>
+                <button className="btn sm ghost danger" style={{ alignSelf: 'flex-start' }} onClick={() => void removeEngineer(e)}>
                   <Trash2 size={14} /> Remove
                 </button>
               </div>
@@ -121,11 +135,12 @@ export function SettingsScreen() {
 
           <Wording />
 
+          <DeviceSettings />
+
           <div className="card col gap12">
             <div className="section-title">Storage</div>
             <p className="small muted">
-              Everything is stored on this device ({storageKind === 'indexeddb' ? 'browser database' : storageKind === 'localstorage' ? 'browser local storage' : 'this session only — downloads are the only way to keep work here'}). Nothing is uploaded. Install the app to your home screen to use it
-              offline, and download project backups regularly.
+              Everything is stored on this device ({storageKind === 'indexeddb' ? 'browser database' : storageKind === 'localstorage' ? 'browser local storage' : 'this session only — downloads are the only way to keep work here'}). Nothing is uploaded.
             </p>
             <div className="row wrap">
               <button className="btn" onClick={() => void requestPersistence().then((ok) => toast(ok ? 'This device will keep the data unless you clear it yourself' : 'The browser did not grant protected storage — keep backups'))}>

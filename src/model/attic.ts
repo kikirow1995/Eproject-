@@ -9,9 +9,9 @@ import { roofForm, roofLevel } from '../geom/roof'
 import { fitRoofWindow, newRoofWindow } from '../geom/roofwindows'
 import { ceilingJoists } from '../geom/voids'
 import { pointKind } from './catalog'
+import { uid } from './ops'
 import type { Building, ID, Level, Project, RoofWindow, Room, Vec2 } from './types'
 
-const uid = (): ID => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
 const same = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((q, i) => dist(q, b[i]) < 0.002)
 const copy = (poly: Vec2[]) => poly.map((q) => ({ x: q.x, y: q.y }))
 const bySize = (list: Vec2[][]) => [...list].sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))

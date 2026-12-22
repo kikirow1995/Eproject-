@@ -1,0 +1,241 @@
+/* The 3D view and the walk: what lies over them. */
+.look-at {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 14px);
+  transform: translateX(-50%);
+  z-index: 6;
+  width: max-content;
+  max-width: min(100% - 170px, 460px);
+  text-align: center;
+  text-wrap: balance;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: rgba(15, 20, 28, 0.78);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* what is used less often, behind the last button of the column */
+.hud-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+}
+/* over the stick, which it reaches on a phone */
+.hud-actions:has(.hud-more) {
+  z-index: 23;
+}
+.hud-more {
+  position: absolute;
+  right: calc(100% + 8px);
+  bottom: 0;
+  width: 232px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.hud-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.hud-row:hover {
+  background: var(--panel-2);
+}
+.hud-row.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.walk .hud-top {
+  min-width: 230px;
+}
+.hud-top.tape {
+  width: max-content;
+  font-size: 13.5px;
+}
+.hud-top.tape > svg {
+  flex: none;
+}
+
+/* the map */
+.minimap svg {
+  cursor: pointer;
+}
+.minimap .mini-title {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+  text-shadow:
+    0 0 3px var(--panel),
+    0 0 3px var(--panel),
+    0 0 3px var(--panel);
+}
+.minimap .mini-corner {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  color: var(--muted);
+}
+.minimap span.mini-corner {
+  pointer-events: none;
+}
+.minimap .mini-name {
+  fill: var(--text);
+  font-weight: 700;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 0.12px;
+}
+.minimap.big {
+  z-index: 30;
+  right: 10px;
+  top: 10px;
+  width: min(560px, calc(100% - 20px));
+  height: min(560px, calc(100% - 20px));
+  padding: 6px 6px 26px;
+}
+.minimap.big .mini-title {
+  font-size: 12.5px;
+}
+.minimap.big .mini-corner {
+  background: var(--panel);
+}
+
+/* a wall that has been tapped */
+.wall-chip {
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.back-walk {
+  left: 50%;
+  bottom: calc(var(--dock-b, 8px) + 10px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  z-index: 21;
+}
+
+/* showing somebody round */
+.show-round {
+  left: calc(152px + var(--safe-l));
+  right: 74px;
+  bottom: 14px;
+  max-width: 520px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+}
+.show-round > .grow {
+  min-width: 0;
+}
+.round-what {
+  max-height: 5.4em;
+  overflow: auto;
+}
+
+.walk-hint {
+  top: auto;
+  bottom: 14px;
+}
+.shot-pic {
+  width: 100%;
+  max-height: 46vh;
+  object-fit: contain;
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+@media (max-width: 760px) {
+  .minimap.big {
+    width: calc(100% - 20px);
+    height: min(70%, calc(100vw - 20px));
+  }
+  .wall-chip {
+    bottom: calc(158px + var(--sheet, 0px));
+  }
+  .show-round {
+    left: 8px;
+    right: 74px;
+    bottom: 152px;
+  }
+  .round-what {
+    max-height: 9em;
+  }
+  /* clear of the buttons beside it */
+  .view3d .diagram-hud {
+    right: 74px;
+  }
+  .canvas-fill:has(.tape) .minimap {
+    display: none;
+  }
+  /* beside the map, clear of the stick and of the buttons */
+  .walk-hint {
+    left: 8px;
+    right: 138px;
+    top: 10px;
+    bottom: auto;
+    transform: none;
+    max-width: none;
+    text-align: left;
+  }
+  .walk .hud-top {
+    min-width: 0;
+    width: calc(100% - 20px);
+  }
+}
+@media (max-height: 520px) {
+  .walk-hint {
+    left: 10px;
+    right: 220px;
+    top: 10px;
+    bottom: auto;
+    transform: none;
+    width: fit-content;
+    max-width: none;
+    text-align: left;
+  }
+  .walk .hud-top {
+    max-width: calc(100% - 240px);
+    left: 10px;
+    transform: none;
+  }
+  .minimap.big {
+    width: min(560px, calc(100% - 20px));
+    height: calc(100% - 20px);
+  }
+}
+.minimap .mini-corner svg {
+  width: 14px;
+  height: 14px;
+  cursor: inherit;
+}
+.minimap > svg:focus:not(:focus-visible),
+.minimap.big > svg {
+  outline: none;
+}

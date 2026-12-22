@@ -1,0 +1,31 @@
+// Handing a finished file to someone: through the phone's own Share sheet (email, messages, Files)
+// where there is one, and as an ordinary download everywhere else.
+
+import { downloadBlob } from '../model/actions'
+
+/** `saved`: downloaded instead. `cancelled`: the sheet was put away without choosing anywhere. */
+export type Sent = 'sent' | 'saved' | 'cancelled'
+
+const asFile = (blob: Blob, name: string) => (typeof File === 'undefined' ? undefined : new File([blob], name, { type: blob.type || 'application/octet-stream' }))
+
+/** Would sending open the Share sheet here? Not on a desktop, where it is little use, and not in a frame, where it is not allowed. */
+export function canSend(type = 'application/pdf', name = 'file.pdf'): boolean {
+  if (typeof window === 'undefined' || window.top !== window.self || !matchMedia('(pointer: coarse)').matches) return false
+  const file = asFile(new Blob(['x'], { type }), name)
+  return !!file && !!navigator.canShare?.({ files: [file] })
+}
+
+export async function sendFile(blob: Blob, name: string, title: string, text = ''): Promise<Sent> {
+  const file = asFile(blob, name)
+  if (file && canSend(file.type, name)) {
+    try {
+      await navigator.share({ files: [file], title, ...(text ? { text } : {}) })
+      return 'sent'
+    } catch (e) {
+      if ((e as { name?: string } | null)?.name === 'AbortError') return 'cancelled'
+      // anything else, such as a phone that took too long making the file: it is still saved
+    }
+  }
+  await downloadBlob(blob, name)
+  return 'saved'
+}

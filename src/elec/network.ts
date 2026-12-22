@@ -126,42 +126,6 @@ export function graphOf(circuitId: ID, boardId: ID | undefined, mine: readonly C
   return { circuitId, keys, refs, index, edges, adj, board, total }
 }
 
-/** Shortest route length between two nodes (Dijkstra), with the edges used. */
-export function shortestPath(g: CircuitGraph, from: number, to: number): { length: number; edges: number[]; nodes: number[] } | null {
-  const n = g.keys.length
-  const d = new Array<number>(n).fill(Infinity)
-  const prevE = new Array<number>(n).fill(-1)
-  const done = new Array<boolean>(n).fill(false)
-  d[from] = 0
-  for (;;) {
-    let u = -1
-    for (let i = 0; i < n; i++) if (!done[i] && d[i] < Infinity && (u < 0 || d[i] < d[u])) u = i
-    if (u < 0 || u === to) break
-    done[u] = true
-    for (const ei of g.adj[u]) {
-      const e = g.edges[ei]
-      const w = e.a === u ? e.b : e.a
-      if (d[u] + e.length < d[w]) {
-        d[w] = d[u] + e.length
-        prevE[w] = ei
-      }
-    }
-  }
-  if (!isFinite(d[to])) return null
-  const edges: number[] = []
-  const nodes: number[] = [to]
-  let cur = to
-  while (cur !== from) {
-    const ei = prevE[cur]
-    if (ei < 0) return null
-    edges.unshift(ei)
-    const e = g.edges[ei]
-    cur = e.a === cur ? e.b : e.a
-    nodes.unshift(cur)
-  }
-  return { length: d[to], edges, nodes }
-}
-
 /**
  * Effective length between two nodes with every edge treated as a resistor of
  * value = length. Solves the grounded Laplacian by Gaussian elimination.
@@ -230,7 +194,7 @@ export interface PathTree {
   via: number[]
 }
 
-/** The shortest route from one node to every other, worked out in one pass: the routes `shortestPath` finds one at a time. */
+/** The shortest route from one node to every other, worked out in one pass. */
 export function pathsFrom(g: CircuitGraph, from: number): PathTree {
   const n = g.keys.length
   const d = new Array<number>(n).fill(Infinity)

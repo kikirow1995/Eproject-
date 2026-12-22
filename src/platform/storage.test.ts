@@ -42,7 +42,7 @@ describe('saving to the device', () => {
     d.full = true
     await kv.setMany([
       ['project:a', 1],
-      ['index', ['a']],
+      ['meta:a', ['a']],
     ])
     expect(said).toEqual(['problem'])
     expect(d.kept.size).toBe(0)
@@ -54,7 +54,7 @@ describe('saving to the device', () => {
     d.full = false
     await vi.advanceTimersByTimeAsync(8100)
     expect(d.kept.get('project:a')).toBe(1)
-    expect(d.kept.get('index')).toEqual(['a'])
+    expect(d.kept.get('meta:a')).toEqual(['a'])
     expect(said).toEqual(['problem', 'problem', 'back'])
     // and then leaves it alone
     const n = d.tries
@@ -83,6 +83,54 @@ describe('saving to the device', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(d.kept.has('project:a')).toBe(false)
     expect(await kv.get('project:a')).toBeUndefined()
+  })
+
+  it('makes room by deleting before it writes, and keeps what will fit when one thing will not', async () => {
+    const kept = new Map<string, unknown>([['project:old', 'x'.repeat(80)]])
+    const size = () => [...kept.values()].join('').length
+    const kv = guarded({
+      kind: 'test',
+      get: async (k) => kept.get(k) as never,
+      set: async () => {},
+      setMany: async (es) => {
+        const was = new Map(kept)
+        for (const [k, v] of es) kept.set(k, v)
+        if (size() <= 100) return
+        kept.clear()
+        for (const [k, v] of was) kept.set(k, v)
+        throw new Error('full')
+      },
+      del: async (k) => void kept.delete(k),
+      keys: async () => [...kept.keys()],
+    })
+    await kv.set('project:new', 'y'.repeat(60))
+    expect(said).toEqual(['problem'])
+    await kv.del('project:old')
+    await vi.advanceTimersByTimeAsync(4100)
+    expect([...kept.keys()]).toEqual(['project:new'])
+    expect(kv.held!()).toBe(false)
+
+    await kv.setMany([
+      ['project:huge', 'z'.repeat(200)],
+      ['meta:huge', 'h'],
+    ])
+    await kv.set('settings', 's')
+    await vi.advanceTimersByTimeAsync(8100)
+    // a build never goes in without its line in the list, or the other way about
+    expect([...kept.keys()]).toEqual(['project:new', 'settings'])
+    expect(kv.held!()).toBe(true)
+  })
+
+  it('says straight away when there is no room for a picture, and does not hold on to it', async () => {
+    const d = device()
+    const kv = guarded(d.kv)
+    d.full = true
+    await expect(kv.put!('photo:a', 'big')).rejects.toThrow()
+    d.full = false
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(d.kept.size).toBe(0)
+    await kv.put!('photo:a', 'big')
+    expect(d.kept.get('photo:a')).toBe('big')
   })
 
   it('touches nothing once told the device cannot be read', async () => {

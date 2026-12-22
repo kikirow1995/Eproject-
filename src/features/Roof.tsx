@@ -19,7 +19,7 @@ export const RoofIcon = ({ size = 19 }: { size?: number }) => (
 )
 
 /** A little end-on picture of each kind of roof. */
-export function RoofGlyph({ kind, size = 44 }: { kind: RoofKind | 'none'; size?: number }) {
+function RoofGlyph({ kind, size = 44 }: { kind: RoofKind | 'none'; size?: number }) {
   const walls = <path d="M9 22v14h30V22" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" opacity={0.55} />
   const fill = 'currentColor'
   return (

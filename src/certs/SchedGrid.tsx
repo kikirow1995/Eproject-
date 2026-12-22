@@ -58,7 +58,7 @@ function Cell({ col, value, onChange, onFocus, onLeave, mark, pos, locked }: { l
         ))}
       </select>
     )
-  return <input className="cx-cell" disabled={locked} data-f={mark} data-pos={pos} value={value} onFocus={onFocus} onBlur={onLeave} onChange={(e) => onChange(e.target.value)} aria-label={col.label} autoComplete="off" />
+  return <input className={`cx-cell ${col.type === 'date' ? 'cx-date' : ''}`} type={col.type === 'date' ? 'date' : 'text'} disabled={locked} data-f={mark} data-pos={pos} value={value} onFocus={onFocus} onBlur={onLeave} onChange={(e) => onChange(e.target.value)} aria-label={col.label} autoComplete="off" />
 }
 
 const TableRow = memo(function TableRow(props: { r: Row; i: number; columns: ColumnDef[]; mark: string; on: boolean; split: number; locked?: boolean; put: (r: number, c: number, v: string) => void; focus: (r: number, c: number) => void; leave: (r: number, c: number) => void; del: (i: number) => void }) {
@@ -66,7 +66,7 @@ const TableRow = memo(function TableRow(props: { r: Row; i: number; columns: Col
   return (
     <tr className={props.on ? 'cx-at' : ''}>
       {columns.map((c, ci) => (
-        <td key={c.id} className={ci === props.split ? 'cx-split' : ''} style={{ minWidth: c.type === 'tick' ? 46 : c.id === 'bs' || c.id === 'rcdBs' ? 112 : c.id === 'irLL' || c.id === 'irLE' ? 58 : Math.max(46, (c.w ?? 4) * 15) }}>
+        <td key={c.id} className={ci === props.split ? 'cx-split' : ''} style={{ minWidth: c.type === 'tick' ? 46 : c.type === 'date' ? 136 : c.id === 'bs' || c.id === 'rcdBs' ? 112 : c.id === 'irLL' || c.id === 'irLE' ? 58 : Math.max(46, (c.w ?? 4) * 15) }}>
           <Cell locked={props.locked} col={c} value={r[c.id] ?? ''} mark={`${props.mark}:r${i}:${c.id}`} pos={`${i}:${ci}`} onChange={(v) => props.put(i, ci, v)} onFocus={() => props.focus(i, ci)} onLeave={() => props.leave(i, ci)} />
         </td>
       ))}

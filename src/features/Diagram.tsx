@@ -1,5 +1,6 @@
 import { CornerDownLeft, LocateFixed, Navigation, Play, X } from 'lucide-react'
 import { useMemo } from 'react'
+import { high, isOpen, readingText } from '../elec/bs7671'
 import { calcAll, pointExpectations } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
 import { findLevel, worldPos } from '../elec/routes'
@@ -16,6 +17,23 @@ import { fmtOhm } from '../ui/kit'
 export function roomNameOf(p: Project, it: { buildingId: ID; levelId: ID; x: number; y: number; angle: number }): string {
   const loc = findLevel(p, it.buildingId, it.levelId)
   return roomForItem(loc?.l, it)?.name ?? loc?.l.name ?? ''
+}
+
+/** The circuits of every board, in the order of their ways, to choose from in a list. */
+export function CircuitOptions() {
+  const p = useProject()
+  return p.boards.map((b) => (
+    <optgroup key={b.id} label={b.name}>
+      {p.circuits
+        .filter((c) => c.boardId === b.id)
+        .sort((a, c) => a.way - c.way)
+        .map((c) => (
+          <option key={c.id} value={c.id}>
+            {circuitRef(p, c)}. {c.name}
+          </option>
+        ))}
+    </optgroup>
+  ))
 }
 
 /**
@@ -67,14 +85,14 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
         const edge = o.viaEdge >= 0 ? g.edges[o.viaEdge] : undefined
         const on = (ui.target?.id === ref.id) || (ui.selection && 'id' in ui.selection && ui.selection.id === ref.id)
         const meas = pt?.test.r1r2
-        const bad = meas !== undefined && e && (!isFinite(meas) || meas - e.r1r2 > Math.max(0.05, e.r1r2 * 0.25))
+        const bad = isOpen(meas) || (!!e && high(meas, e.r1r2))
         const target = { t: isBoard ? ('board' as const) : ('point' as const), id: ref.id }
         return (
           <div key={g.keys[o.node]} style={{ marginLeft: o.depth * 14 }}>
             {edge && (
               <div className="dg-seg mono">
                 {edge.cable.role !== 'feed' || edge.cable.uses ? `${coreLetters(p, edge.cable)} · ` : ''}
-                {edge.length.toFixed(1)} m
+                {(edge.length * res.stretch).toFixed(1)} m
               </div>
             )}
             <div
@@ -94,8 +112,8 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
                 </div>
                 <div className="tiny muted ellipsis">
                   {roomNameOf(p, it)}
-                  {!isBoard && isFinite(o.dist) ? ` · ${o.dist.toFixed(1)} m from board` : ''}
-                  {isBoard && o.node === g.board ? ` · Zdb ${res.zdb.toFixed(2)} Ω` : ''}
+                  {!isBoard && isFinite(o.dist) ? ` · ${(o.dist * res.stretch).toFixed(1)} m from board` : ''}
+                  {isBoard && o.node === g.board ? (res.upMissing?.z ? ' · Zdb — (sub-main not wired)' : ` · Zdb ${res.zdb.toFixed(2)} Ω`) : ''}
                 </div>
               </div>
               {!isBoard && e && (
@@ -106,7 +124,7 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
                         R1+R2 <b>{fmtOhm(e.r1r2)}</b>
                       </div>
                       <div className="muted">Zs {fmtOhm(e.zs)}</div>
-                      {meas !== undefined && <div style={{ color: bad ? 'var(--bad)' : 'var(--ok)' }}>meas {fmtOhm(meas)}</div>}
+                      {meas !== undefined && <div style={{ color: bad ? 'var(--bad)' : 'var(--ok)' }}>meas {readingText('ohm', meas)}</div>}
                     </>
                   ) : (
                     <span className="chip warn">not wired</span>
@@ -131,7 +149,7 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
         const e = g.edges[ei]
         return (
           <div key={ei} className="dg-seg mono row" style={{ paddingLeft: 10, gap: 6, minHeight: 26 }}>
-            <CornerDownLeft size={13} /> {c.kind === 'ring' ? 'ring returns to board' : 'loop closes'} · {e.length.toFixed(1)} m
+            <CornerDownLeft size={13} /> {c.kind === 'ring' ? 'ring returns to board' : 'loop closes'} · {(e.length * res.stretch).toFixed(1)} m
           </div>
         )
       })}
@@ -142,7 +160,7 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
       )}
       {!props.dense && board && (
         <div className="tiny faint row" style={{ padding: '6px 4px' }}>
-          <LocateFixed size={12} /> Circuit {circuitRef(p, c)} from {board.name}. Values at 20 °C from modelled cable lengths.
+          <LocateFixed size={12} /> Circuit {circuitRef(p, c)} from {board.name}. Values at 20 °C from {Math.abs(res.stretch - 1) > 0.005 ? 'the length typed in for the circuit' : 'the cable lengths drawn'}.
         </div>
       )}
     </div>
@@ -161,18 +179,7 @@ export function DiagramHud(props: { pose?: Pose | null }) {
         <span className="swatch" style={{ background: active?.color ?? 'var(--line-2)' }} />
         <select className="input grow" style={{ height: 32, minWidth: 0 }} value={ui.activeCircuitId ?? ''} onChange={(e) => setUi({ activeCircuitId: e.target.value || undefined })} aria-label="Circuit">
           <option value="">Choose circuit…</option>
-          {p.boards.map((b) => (
-            <optgroup key={b.id} label={b.name}>
-              {p.circuits
-                .filter((c) => c.boardId === b.id)
-                .sort((a, c) => a.way - c.way)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {circuitRef(p, c)}. {c.name}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
+          <CircuitOptions />
         </select>
         {active && (
           <button className={`btn sm ${ui.solo === active.id ? 'on' : ''}`} title="Show only this circuit" onClick={() => setUi({ solo: ui.solo === active.id ? undefined : active.id })}>

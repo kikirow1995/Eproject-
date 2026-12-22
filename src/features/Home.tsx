@@ -1,55 +1,16 @@
-import { Building2, CirclePlay, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, Search, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Building2, CirclePlay, Clock, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, Search, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { STANDARD } from '../elec/bs7671'
-import { downloadText, safeName } from '../model/actions'
-import { migrate, useStore } from '../model/store'
-import { readPack } from '../model/share'
-import { isBackup } from '../model/backup'
-import type { Project, ProjectMeta } from '../model/types'
-import { storage } from '../platform/storage'
+import { exportProject } from '../model/backup'
+import { today } from '../model/ops'
+import { JOB_STATUS, JOB_STATUSES } from '../model/progress'
+import { useStore } from '../model/store'
+import type { JobStatus, ProjectMeta } from '../model/types'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 import { ProgressBar } from './ProgressTab'
-import { OnThisDevice } from './OnThisDevice'
+import { OnThisDevice, useImport } from './OnThisDevice'
 import { openTourMenu } from '../tour/state'
-
-export async function exportProject(id: string) {
-  const kv = await storage()
-  const cur = useStore.getState().project
-  const p = cur?.id === id ? cur : await kv.get<Project>(`project:${id}`).catch(() => undefined)
-  if (!p) {
-    useStore.getState().toast('That project could not be loaded.')
-    return
-  }
-  downloadText(JSON.stringify({ app: 'eproject', version: 1, project: p }, null, 1), `${safeName(p.name)}.eproject.json`, 'application/json')
-}
-
-export function importFile(file: File) {
-  const { importProject, importShared, toast } = useStore.getState()
-  const reader = new FileReader()
-  reader.onload = () => {
-    try {
-      const raw = JSON.parse(String(reader.result))
-      if (isBackup(raw)) {
-        void useStore
-          .getState()
-          .restoreBackup(raw.projects, raw.settings)
-          .then(({ added, replaced, kept }) => {
-            const said = [added && `${added} build${added === 1 ? '' : 's'} added`, replaced && `${replaced} brought up to date`, kept && `${kept} already here as up to date as the backup, so left as ${kept === 1 ? 'it is' : 'they are'}`].filter(Boolean).join(', ')
-            toast(`Backup restored: ${said || 'nothing to change'}`, 6000)
-          })
-        return
-      }
-      const got = readPack(raw)
-      if (!got) throw new Error('not a project')
-      // a client's copy comes in as it is, read-only; a backup comes in as a job to carry on with
-      if (got.shared) void importShared(got.projects).then(() => toast(got.projects.length > 1 ? `${got.projects.length} builds have been shared with you` : 'This is a read-only copy: look round it, search it, read the results'))
-      else void importProject(migrate(got.projects[0])).then(() => toast('Project imported'))
-    } catch {
-      toast('That file is not an EProject backup or a client’s copy.')
-    }
-  }
-  reader.readAsText(file)
-}
+import { Logo } from '../ui/Company'
 
 /** Never let a failed action pass silently. */
 const run = (work: Promise<unknown>) =>
@@ -60,12 +21,14 @@ const run = (work: Promise<unknown>) =>
 
 export function Home() {
   const index = useStore((s) => s.index)
+  const company = useStore((s) => s.settings.company)
   const storageKind = useStore((s) => s.storageKind)
   const { createProject, openProject, deleteProject, duplicateProject, setUi } = useStore.getState()
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'house' | 'site'>('house')
-  const file = useRef<HTMLInputElement>(null)
+  const { pick, box } = useImport()
+  const [only, setOnly] = useState<JobStatus | 'late'>()
 
   // the first time the app is opened, offer the demo: watch it, pick a part, or skip it
   useEffect(() => {
@@ -74,8 +37,17 @@ export function Home() {
 
   const mine = index.filter((m) => !m.sharedBy)
   const shared = index.filter((m) => m.sharedBy)
+  const now = today()
+  const late = (m: ProjectMeta) => (m.dues ?? []).filter((d) => d < now).length
+  // only what some job here is at: with none set, there is nothing to choose between
+  const chips: { id: JobStatus | 'late'; label: string; n: number }[] = [
+    ...JOB_STATUSES.map((s) => ({ id: s.id, label: s.label, n: mine.filter((m) => m.status === s.id).length })),
+    { id: 'late' as const, label: 'Overdue', n: mine.filter(late).length },
+  ].filter((c) => c.n)
+  const on = chips.some((c) => c.id === only) ? only : undefined
+  const listed = on ? mine.filter((m) => (on === 'late' ? late(m) : m.status === on)) : mine
   const card = (m: ProjectMeta) => (
-              <div key={m.id} className="card click col" onClick={() => run(openProject(m.id))} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && run(openProject(m.id))}>
+              <div key={m.id} className="card click col" onClick={() => run(openProject(m.id))} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && run(openProject(m.id))}>
                 <div className="row" style={{ alignItems: 'flex-start' }}>
                   <div className="proj-ico" title={m.kind === 'site' ? 'A site of several buildings' : undefined}>
                     {m.kind === 'site' ? <Building2 size={18} /> : <HouseIcon size={18} />}
@@ -119,6 +91,16 @@ export function Home() {
                   </div>
                   <span className="grow" />
                 </div>
+                {!m.sharedBy && (!!m.status || late(m) > 0) && (
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    {m.status && <span className={`chip ${JOB_STATUS[m.status]?.tone ?? ''}`}>{JOB_STATUS[m.status]?.label ?? m.status}</span>}
+                    {late(m) > 0 && (
+                      <span className="chip bad">
+                        <Clock size={12} /> {late(m)} overdue
+                      </span>
+                    )}
+                  </div>
+                )}
                 {m.progress !== undefined && (
                   <div className="proj-bar" title="Progress on the job">
                     <ProgressBar value={m.progress} label={`${m.name}: progress on the job`} />
@@ -131,10 +113,11 @@ export function Home() {
                   <span className="tiny faint grow">Updated {fmtDate(m.updated)}</span>
                   <button
                     className="icon-btn sm"
-                    title="Download a backup"
+                    title="Back up this build"
+                    aria-label={`Back up ${m.name}`}
                     onClick={(e) => {
                       e.stopPropagation()
-                      void exportProject(m.id)
+                      run(exportProject(m.id))
                     }}
                   >
                     <Download size={15} />
@@ -143,6 +126,7 @@ export function Home() {
                     <button
                       className="icon-btn sm"
                       title="Duplicate"
+                      aria-label={`Duplicate ${m.name}`}
                       onClick={(e) => {
                         e.stopPropagation()
                         run(duplicateProject(m.id))
@@ -154,6 +138,7 @@ export function Home() {
                   <button
                     className="icon-btn sm"
                     title="Delete"
+                    aria-label={`Delete ${m.name}`}
                     onClick={async (e) => {
                       e.stopPropagation()
                       if (await confirmDialog(`Delete “${m.name}”?`, m.sharedBy ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.' : 'The model, test results and certificates in this project will be removed from this device. This cannot be undone — download a backup first if you may need it.')) run(deleteProject(m.id))
@@ -170,10 +155,15 @@ export function Home() {
       <div className="page-inner col gap16">
         <div className="hero">
           <div className="row" style={{ gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            <div className="brand-mark">
-              <Zap size={28} />
-            </div>
+            {company.logo ? (
+              <Logo src={company.logo} name={company.name} className="big" />
+            ) : (
+              <div className="brand-mark">
+                <Zap size={28} />
+              </div>
+            )}
             <div className="grow" style={{ minWidth: 240 }}>
+              {company.name.trim() && <div className="co-name">{company.name}</div>}
               <h1>Build it. Wire it. Certify it.</h1>
               <p className="muted" style={{ marginTop: 6, maxWidth: 640 }}>
                 Draw the building, walk through it in 3D, wire every circuit with live design checks, find faults from point-to-point readings and issue the certificates — on your phone, tablet or laptop.
@@ -191,26 +181,16 @@ export function Home() {
                 <button className="btn lg" onClick={() => run(createProject('', 'site'))}>
                   <Building2 size={18} /> Example site
                 </button>
-                <button className="btn lg ghost" onClick={() => file.current?.click()}>
+                <button className="btn lg ghost" onClick={pick}>
                   <Upload size={18} /> Import
                 </button>
+                {box}
                 <claude-share />
-                <input
-                  ref={file}
-                  type="file"
-                  accept=".json,application/json"
-                  className="hide"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    if (f) importFile(f)
-                    e.target.value = ''
-                  }}
-                />
               </div>
             </div>
           </div>
         </div>
-        <OnThisDevice onRestore={() => file.current?.click()} />
+        <OnThisDevice />
 
         {index.length > 0 && (
           <button className="find-open" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find">
@@ -248,26 +228,40 @@ export function Home() {
             </div>
           </div>
         ) : (
-          <div className="grid cards">{mine.map((m) => card(m))}</div>
+          <>
+            {chips.length > 0 && mine.length > 1 && (
+              <div className="row wrap" style={{ gap: 6 }} role="group" aria-label="Which jobs to show">
+                <button className={`find-chip ${!on ? 'on' : ''}`} aria-pressed={!on} onClick={() => setOnly(undefined)}>
+                  All <b>{mine.length}</b>
+                </button>
+                {chips.map((c) => (
+                  <button key={c.id} className={`find-chip ${on === c.id ? 'on' : ''}`} aria-pressed={on === c.id} onClick={() => setOnly(on === c.id ? undefined : c.id)}>
+                    {c.label} <b>{c.n}</b>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="grid cards">{listed.map((m) => card(m))}</div>
+          </>
         )}
 
         <div className="grid c3">
           <button className="card click row" style={{ textAlign: 'left' }} onClick={() => setUi({ screen: 'library' })}>
-            <FileText size={22} color="var(--accent)" />
+            <FileText size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
             <div>
               <div className="bold">Certificate library</div>
               <div className="small muted">Every certificate from every project, searchable.</div>
             </div>
           </button>
           <button className="card click row" style={{ textAlign: 'left' }} onClick={() => setUi({ screen: 'tools' })}>
-            <Zap size={22} color="var(--accent)" />
+            <Zap size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
             <div>
               <div className="bold">Calculators</div>
               <div className="small muted">Cable size, voltage drop, Zs, adiabatic and more.</div>
             </div>
           </button>
           <button className="card click row" style={{ textAlign: 'left' }} onClick={() => setUi({ screen: 'settings' })}>
-            <HouseIcon size={22} color="var(--accent)" />
+            <HouseIcon size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
             <div>
               <div className="bold">Company and engineers</div>
               <div className="small muted">Details, signatures and instruments for your certificates.</div>
@@ -276,7 +270,7 @@ export function Home() {
         </div>
 
         <p className="tiny faint" style={{ textAlign: 'center' }}>
-          Design checks and forms follow {STANDARD}. Projects are saved on this device ({storageKind === 'indexeddb' ? 'offline storage' : storageKind || 'local'}) — back them up to move them to another device.
+          Design checks and forms follow {STANDARD}. Projects are saved on this device ({storageKind === 'indexeddb' ? 'offline storage' : storageKind || 'local'}) — back them up to keep them safe, or to move them to another device.
         </p>
       </div>
 

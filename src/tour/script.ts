@@ -18,13 +18,17 @@ import { addNote } from '../model/notes'
 import { allTo, gangKey } from '../model/operate'
 import { addAsset, addBoard, addCircuit, addLevel, addObservation, addOpening, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
 import { logDay, startProgress } from '../model/progress'
+import { newQuote, tradeOf } from '../model/quote'
 import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, registerBoard } from '../model/site'
 import { defaultLayers, type UI } from '../model/store'
 import type { GroundKind, ID, Placed, Project, RoomType, Settings, Vec2 } from '../model/types'
 import { newCertificate } from '../certs/autofill'
+import { DEMO_ID, DEMO_NAME } from './house'
 
-export const DEMO_ID = 'guided-demo'
-export const DEMO_NAME = 'Guided demo — three-bed house'
+/** Comes between things to point at, any of which will do, the best of them first. */
+export const OR = ' || '
+
+export { DEMO_ID, DEMO_NAME }
 
 /** What the steps remember from one to the next: the ids of what they have made. */
 export interface Ctx {
@@ -71,11 +75,15 @@ const E = 0
 const W = Math.PI
 
 const T = (id: string) => `[data-tour="${id}"]`
+/** The first of these that can be seen: on a phone some things are inside others. */
+const first = (...s: string[]) => s.join(OR)
+/** A section of the job. The ones a phone has no room for are under More. */
+const nav = (id: string) => first(T(`nav-${id}`), T('nav-more'))
 const hit = (kind: string, key: string): Sel => (c) => `[data-hit="${kind}:${c.id[key]}"]`
 
 // ───────────────────────── Setting the screen ─────────────────────────
 
-const CLEAR: Partial<UI> = {
+export const CLEAR: Partial<UI> = {
   screen: 'project',
   tab: 'model',
   mode: '2d',
@@ -105,6 +113,7 @@ const CLEAR: Partial<UI> = {
   dockGroup: undefined,
   ghost: false,
   testView: 'schedule',
+  guideBoard: undefined,
   moreView: 'project',
   joistSide: 'floor',
   operate: false,
@@ -291,6 +300,12 @@ export const SECTIONS: Section[] = [
         },
         then: hit('room', 'garage'),
       },
+      {
+        title: 'Trace over a drawing',
+        say: 'Got the architect’s drawing? Trace puts a photo or a PDF of it under the plan. Tap both ends of something you know the length of, type the length, and it is to scale: then draw the walls over the top.',
+        at: T('tool-trace'),
+        ui: { tool: 'select', dockGroup: 'build' },
+      },
     ],
   },
   {
@@ -441,7 +456,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Put the roof on',
         say: 'Roof: choose gable, hipped, lean-to or flat, then set the pitch and how far it overhangs the walls. The house gets a gable roof.',
-        at: T('tool-roof'),
+        at: first(T('tool-roof'), '.modal .stair-shapes'),
         ui: scene('g', { panel: 'roof' }),
         run: (p, c) => {
           house(p, c).roof = defaultRoof('gable')
@@ -535,7 +550,6 @@ export const SECTIONS: Section[] = [
           lay(p, c, 'deck', 'decking', box(6, 7.6, 9.6, 10.6), undefined, { level: 0.3 })
           lay(p, c, 'deckSteps', 'steps', box(7, 10.6, 8.6, 11.2), 'Deck steps', { level: 0, to: 0.3, dir: 0 })
         },
-        then: hit('ground', 'deck'),
       },
       {
         title: 'Change it afterwards',
@@ -624,7 +638,7 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Walk in',
-        say: 'Walk puts you inside at eye height. Push the joystick or use the arrow keys to move, drag to look round, or tap the floor to walk there.',
+        say: 'Walk puts you inside at eye height. Push the joystick or use the arrow keys to move, and drag to look round. Or tap the floor and then the ring that shows there.',
         at: '.joystick',
         ui: { mode: 'walk', layers: { ...defaultLayers } },
         go: (c) => ({ t: 'room', id: c.id.kitchen }),
@@ -636,9 +650,14 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Upstairs',
-        say: 'Bedroom 1, on the first floor. The small map in the corner shows where you are; tap it to go straight to another spot.',
+        say: 'Bedroom 1, on the first floor. The small map in the corner shows where you are. Tap it to make it bigger, then tap where you want to go.',
         at: '.minimap',
         go: (c) => ({ t: 'room', id: c.id.bed1 }),
+      },
+      {
+        title: 'More to do in here',
+        say: 'The three dots hold the rest: take a picture for the job, see what is behind the wall in front of you, measure with a tape, or show someone round room by room.',
+        at: T('more-3d'),
       },
       {
         title: 'Out in the garden',
@@ -1030,6 +1049,7 @@ export const SECTIONS: Section[] = [
           k.legs = [{ in: 'ceiling' }, { in: 'ceiling' }, { in: 'ceiling' }, { in: 'ceiling' }, { in: 'ceiling' }]
         },
         after: pick('cable', 'cookCable'),
+        then: hit('cable', 'cookCable'),
       },
       {
         title: 'One circuit at a time',
@@ -1094,9 +1114,14 @@ export const SECTIONS: Section[] = [
     blurb: 'Record readings against what the model expects',
     steps: [
       {
-        title: 'Schedule of test results',
-        say: 'Test holds the schedule of test results. Readings are typed in as you test — filled in here as if the house had just been tested.',
+        title: 'One test at a time',
+        say: 'Test, then Start testing: it goes through the board in order, dead tests first and then live, with one big box for each reading, how to take it, and what it should come to.',
         at: T('nav-test'),
+        ui: scene('g', (c) => ({ tab: 'test', testView: 'schedule', guideBoard: c.id.cu })),
+      },
+      {
+        title: 'Schedule of test results',
+        say: 'Every reading goes into the schedule of test results, and can be typed straight in there too — filled in here as if the house had just been tested.',
         ui: scene('g', { tab: 'test', testView: 'schedule' }),
         run: (p, c) => fillReadings(p, c.id.sGar3),
       },
@@ -1182,7 +1207,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'The asset register',
         say: 'Assets lists everything to look after, with what is due or overdue: here the boiler, the washing machine, the car charger and the consumer unit.',
-        at: T('nav-assets'),
+        at: nav('assets'),
         ui: { tab: 'assets', tool: 'select' },
       },
       {
@@ -1222,7 +1247,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Keep progress',
         say: 'Progress splits the job into stages. Log each day — who, how long, what was done, what held you up — and it works out how far along you are and when you will finish.',
-        at: T('nav-progress'),
+        at: nav('progress'),
         ui: scene('g', { tab: 'progress' }),
         run: (p) => {
           const pr = startProgress(p, 'install')
@@ -1237,20 +1262,42 @@ export const SECTIONS: Section[] = [
         },
       },
       {
-        title: 'Materials',
-        say: 'More has the materials list: every length of cable and every accessory and protective device counted from the drawing, ready to download as a spreadsheet.',
+        title: 'Photos',
+        say: 'Any room, item, board, cable or note can have photos. Take one on the spot, say what it shows, and draw an arrow on it. More has them all together, and photos of defects are printed with the report.',
+        ui: scene('g', (c) => ({ selection: { t: 'point', id: c.id.sGar3 } })),
+        at: '.inspector .photo-add',
+      },
+      {
+        title: 'Materials and prices',
+        say: 'More counts everything the drawing takes: cable, accessories, devices and boards. Put in what you pay for each, once, and it is remembered for every job. Send the list to the wholesaler from here.',
         at: T('nav-more'),
-        ui: { tab: 'more', moreView: 'materials' },
+        ui: scene('g', { tab: 'more', moreView: 'prices', pricePage: 'materials' }),
+      },
+      {
+        title: 'A quote and an invoice',
+        say: 'From those prices and the time to fit it all, it makes a quote with your logo. You choose how much the customer sees. When the job is done, the invoice is made from it.',
+        ui: { pricePage: 'quote' },
+        run: (p, c) => {
+          const q = newQuote(tradeOf(c.settings))
+          q.intro = 'Wire the new house, garage and garden. Test and certify.'
+          q.lines = [{ id: 'demo-skip', text: 'Skip for waste', qty: 1, price: 240 }]
+          p.quote = q
+        },
+      },
+      {
+        title: 'Drawings to print',
+        say: 'Print a plan of each floor to scale, with the key and the circuits beside it, and the circuit chart for the door of the board. Each comes out as a PDF.',
+        ui: { moreView: 'drawings' },
       },
       {
         title: 'Issues, backups and settings',
-        say: 'Also under More: the list of open defects, a backup of the job to download, and settings for your company details, engineers and test instruments.',
+        say: 'Also under More: the list of open defects, a backup of the job to download, and settings for your engineers, test instruments and company. Put your name and logo in once and they go on every page, certificate and printout.',
         ui: { moreView: 'obs' },
       },
       {
         title: 'Notes on anything',
         say: 'Any room, item, circuit or cable can have a note: to do, waiting on someone, or a snag. Notes gathers them all. Type “waiting for the plasterer” and it knows what kind it is.',
-        at: T('nav-notes'),
+        at: nav('notes'),
         ui: scene('g', { tab: 'notes' }),
         run: (p, c) => {
           addNote(p, { kind: 'todo', on: { t: 'point', id: c.id.sGar3 }, text: 'Re-make the terminations at the workbench socket, then re-test.' })

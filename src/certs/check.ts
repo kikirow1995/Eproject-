@@ -2,12 +2,15 @@
 // does not agree with itself. Errors have to be put right before it can be
 // issued; warnings are for the person issuing it to look at and accept.
 
+import { IR_MIN_MOHM, maxZsRcd, MEASURED_ZS_FACTOR, OPEN_OHMS, RCD_MAX_MS, RCD_S_MAX_MS } from '../elec/bs7671'
+import { rcdOf } from '../elec/calc'
 import { today as localToday } from '../model/ops'
-import type { Certificate, Project } from '../model/types'
-import { fieldIds, supplyOffer, supplyState } from './autofill'
-import { readingsMark, takesCircuits } from './covers'
+import type { Certificate, Project, ReadingKey } from '../model/types'
+import { fieldIds, supplyOffer, supplyState, TO_PUT_RIGHT } from './autofill'
+import { movedOn, takesCircuits } from './covers'
+import { REMEDIAL_DONE } from './forms'
 import { duplicateNumbers, isDuplicate } from './numbering'
-import { allItems, blank, boards, chkKey, isAdded, isCode, itemLabel, observations, reading, rows, sigKey, str, type FieldDef, type FormDef, type ObsRow } from './schema'
+import { allItems, blank, boards, chkKey, codeFor, isAdded, isCode, isSpare, itemLabel, observations, OPTIONAL_ROLES, reading, rows, sigKey, str, type FieldDef, type FormDef, type ObsRow } from './schema'
 
 export interface CheckRow {
   level: 'error' | 'warn'
@@ -15,8 +18,8 @@ export interface CheckRow {
   /** Where to go to put it right: the section, and the box in it (the editor marks boxes with the same names). */
   section: string
   field?: string
-  /** A remedy in one tap: boxes to fill, and what with. */
-  fix?: { label: string; values: Record<string, unknown> }
+  /** A remedy in one tap: boxes to fill, and what with. `alone`: it is a finding, so it is never done along with the others. */
+  fix?: { label: string; values: Record<string, unknown>; alone?: boolean; /** What it fills and with what, for a list of several. */ says?: string }
   /** Opens the pull from the project rather than a box. */
   pull?: boolean
 }
@@ -26,13 +29,38 @@ const NEED: Record<string, { must: string[]; should: string[] }> = {
   eic: { must: ['siteAddress', 'workType', 'extent'], should: ['clientName', 'departures', 'nextInspection', 'zeHow', 'mainLocation', 'mainBs', 'mainRating'] },
   eicr: { must: ['siteAddress', 'extent'], should: ['clientName', 'reason', 'inspDateFrom', 'inspDateTo', 'agreedLimitations', 'generalCondition', 'nextInspectionDate', 'zeHow', 'mainLocation', 'mainBs', 'mainRating'] },
   meiwc: { must: ['siteAddress', 'extent'], should: ['clientName', 'dateCompleted', 'earthingAdequate', 'dbRef', 'circuitRef', 'devBs', 'devRating', 'liveCsa', 'cpcCsa'] },
+  remedial: { must: ['siteAddress', 'reportNo', 'remedialResult'], should: ['clientName', 'reportDate'] },
 }
 const GENERAL = { must: ['siteAddress'], should: ['clientName', 'extent', 'circuitRef', 'dangerWhat', 'dangerAction', 'visitDate', 'isoDate', 'raDate', 'jobDate', 'dangerDate'] }
 
-const OPTIONAL_ROLES = new Set(['customer', 'authoriser', 'restored'])
-
 const short = (label: string) => (label.length > 64 ? `${label.slice(0, 61).trimEnd()}…` : label)
 const list = (words: string[]) => (words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`)
+const n2 = (v: number) => String(Number(v.toFixed(2)))
+
+/**
+ * What to make of a measured Zs against the most the device allows. The figure
+ * on the schedule is for a circuit at its working temperature; a reading taken
+ * on a cold one should come to no more than four fifths of it, as on the Test
+ * tab. Over the full figure, an RCD may still be what disconnects.
+ */
+function zsVerdict(zs: unknown, max: unknown, idn: unknown): { bad: boolean; text: string } | undefined {
+  const v = reading(zs)
+  const m = reading(max)
+  if (v === undefined || m === undefined) return undefined
+  const i = reading(idn)
+  if (v > m) {
+    if (i && v <= maxZsRcd(i)) return { bad: false, text: `Zs ${str(zs)} Ω is above the ${str(max)} Ω this device allows, so the circuit relies on its ${i} mA RCD to disconnect. Say so in the remarks.` }
+    return { bad: true, text: `Zs ${str(zs)} Ω is above the maximum of ${str(max)} Ω.` }
+  }
+  if (v > Math.round(m * MEASURED_ZS_FACTOR * 100) / 100 && !(i && m >= maxZsRcd(i))) return { bad: false, text: `Zs ${str(zs)} Ω is within the maximum of ${str(max)} Ω, but above the ${n2(m * MEASURED_ZS_FACTOR)} Ω a reading on a cold circuit should come to. Check it.` }
+  return undefined
+}
+
+/** Off the end of the tester's scale: an open circuit, or an RCD that never tripped. */
+const offScale = (v: unknown) => (reading(v) ?? 0) >= OPEN_OHMS
+const slow = (v: unknown, most: number) => (offScale(v) ? 'the RCD did not trip' : `RCD time of ${str(v)} ms is above ${most} ms`)
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 
 export function checkCertificate(form: FormDef, cert: Certificate, p: Project, today = localToday()): CheckRow[] {
@@ -56,7 +84,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   // ── boxes that have to be filled in ──
   const need = NEED[form.id] ?? GENERAL
   for (const id of need.must) if (empty(id)) add('error', `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id)
-  for (const id of need.should) if (empty(id)) add('warn', `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id, id === 'departures' ? { fix: { label: 'None', values: { departures: 'None' } } } : {})
+  for (const id of need.should) if (empty(id)) add('warn', `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id, id === 'departures' ? { fix: { label: 'None', values: { departures: 'None' }, says: 'Departures: None' } } : {})
 
   // ── the supply: nothing is carried across unless it was entered, so say what is still to be confirmed ──
   const st = supplyState(p)
@@ -66,28 +94,29 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   const reading2 = (id: 'ze' | 'ipf', name: string, unit: string, known: boolean) => {
     if (!ids.has(id)) return
     const startOnly = `The project only holds the figure a new job starts with (${offer[id]} ${unit}); use it only if it is what you measured or were told.`
-    if (blank(data[id])) add('warn', `${name} is empty. ${known ? `The project has ${offer[id]} ${unit}.` : startOnly}`, sec(id), id, { fix: { label: `Use ${offer[id]} ${unit}`, values: { [id]: offer[id] } } })
+    if (blank(data[id])) add('warn', `${name} is empty. ${known ? `The project has ${offer[id]} ${unit}.` : startOnly}`, sec(id), id, { fix: { label: `Use ${offer[id]} ${unit}`, values: { [id]: offer[id] }, alone: true } })
     // a certificate from before unconfirmed figures were held back may be carrying one
     else if (!known && !cert.pulled && takesCircuits(form.id) && str(data[id]) === offer[id]) add('warn', `${name} ${offer[id]} ${unit} is the figure a new job starts with. Check it is what you measured or were told.`, sec(id), id)
   }
+  if (cert.rev && blank(cert.reason)) add('warn', 'This is an amendment. Say why it was made: the reason is printed under the revision.', first, 'rev-reason')
   reading2('ze', form.id === 'meiwc' ? 'Ze (or Zdb)' : 'Ze', 'Ω', st.ze)
   reading2('ipf', 'Ipf', 'kA', st.pfc)
-  if (empty('earthing')) add('warn', `No earthing arrangement is given.${unconfirmed}`, sec('earthing'), 'earthing', { fix: { label: `Use ${offer.earthing}`, values: { earthing: offer.earthing, ...(empty('meansEarthing') ? { meansEarthing: offer.meansEarthing } : {}) } } })
-  if (empty('polaritySupply')) add('warn', 'Supply polarity is not confirmed.', sec('polaritySupply'), 'polaritySupply', { fix: { label: 'Confirmed', values: { polaritySupply: 'Yes' } } })
+  if (empty('earthing')) add('warn', `No earthing arrangement is given.${unconfirmed}`, sec('earthing'), 'earthing', { fix: { label: `Use ${offer.earthing}`, values: { earthing: offer.earthing, ...(empty('meansEarthing') ? { meansEarthing: offer.meansEarthing } : {}) }, alone: !st.known, says: `Earthing: ${offer.earthing}` } })
+  if (empty('polaritySupply')) add('warn', 'Supply polarity is not confirmed.', sec('polaritySupply'), 'polaritySupply', { fix: { label: 'Confirmed', values: { polaritySupply: 'Yes' }, alone: true } })
   if (empty('supplyBs') || empty('supplyRating'))
     add('warn', `The supply protective device is not filled in.${unconfirmed}`, sec('supplyBs'), empty('supplyBs') ? 'supplyBs' : 'supplyRating', {
-      fix: { label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating } },
+      fix: { label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating }, alone: !st.known, says: 'The supply protective device, as in the project' },
     })
   if (empty('earthCsa') || empty('bondCsa'))
     add('warn', `The earthing and main bonding conductor sizes are not filled in.${unconfirmed}`, sec('earthCsa'), empty('earthCsa') ? 'earthCsa' : 'bondCsa', {
-      fix: { label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) } },
+      fix: { label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) }, alone: !st.known, says: 'Earthing and bonding conductor sizes, as in the project' },
     })
   if (ids.has('bondWater')) {
     const ticks = ['bondWater', 'bondGas', 'bondOil', 'bondSteel', 'bondLightning'].filter((k) => ids.has(k))
     if (!ticks.some((k) => data[k] === true || data[k] === 'Yes') && blank(data.bondOther)) {
       const mine = ticks.filter((k) => offer[k] === true)
       const names: Record<string, string> = { bondWater: 'water', bondGas: 'gas', bondOil: 'oil', bondSteel: 'structural steel' }
-      add('warn', 'No main protective bonding is ticked. Tick what is bonded, or write under “other” that there is nothing to bond.', sec('bondWater'), 'bondWater', mine.length ? { fix: { label: `Tick ${list(mine.map((k) => names[k]))}, as in the project`, values: Object.fromEntries(mine.map((k) => [k, true])) } } : {})
+      add('warn', 'No main protective bonding is ticked. Tick what is bonded, or write under “other” that there is nothing to bond.', sec('bondWater'), 'bondWater', mine.length ? { fix: { label: `Tick ${list(mine.map((k) => names[k]))}, as in the project`, values: Object.fromEntries(mine.map((k) => [k, true])), says: `Bonded: ${list(mine.map((k) => names[k]))}, as in the project` } } : {})
     }
   }
 
@@ -101,12 +130,22 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
     const rcd = !blank(data.rcdIdn) && str(data.rcdIdn) !== 'N/A'
     if (rcd && blank(data.rcdMs)) gaps.push('RCD disconnection time')
     if (gaps.length) add('warn', `No ${list(gaps)} recorded for the circuit.`, 'circuit', blank(data.r1r2) && blank(data.r2) ? 'r1r2' : blank(data.irLL) && blank(data.irLE) ? 'irLL' : blank(data.polarity) ? 'polarity' : blank(data.zs) ? 'zs' : 'rcdMs')
-    const zs = reading(data.zs)
-    const max = reading(data.maxZs)
-    if (zs !== undefined && max !== undefined && zs > max) add('error', `Zs ${str(data.zs)} Ω is above the maximum of ${str(data.maxZs)} Ω.`, 'circuit', 'zs')
+    const zs = zsVerdict(data.zs, data.maxZs, data.rcdIdn)
+    if (zs) add(zs.bad ? 'error' : 'warn', zs.text, 'circuit', 'zs')
+    const ms = reading(data.rcdMs)
+    const most = (reading(data.rcdDelay) ?? 0) > 0 ? RCD_S_MAX_MS : RCD_MAX_MS
+    if (ms !== undefined && ms > most) add('error', `${upper(slow(data.rcdMs, most))}.`, 'circuit', 'rcdMs')
+    for (const [id, name] of [['r1r2', 'R1+R2'], ['r2', 'R2'], ['ringR1', 'r1'], ['ringRn', 'rn'], ['ringR2', 'r2']]) if (offScale(data[id])) add('error', `${name} reads as an open circuit.`, 'circuit', id)
+    const on = p.circuits.find((x) => x.id === cert.covers?.[0])
+    const has: [boolean, string, string][] = [
+      [rcd, 'rcdMs', 'The RCD time is marked N/A, but the circuit has an RCD.'],
+      [on?.kind === 'ring', 'ringR1', 'The ring readings are marked N/A, but the circuit is a ring.'],
+      [!!on?.afdd || data.afddFitted === 'Yes', 'afddBtn', 'The AFDD test is marked N/A, but one is fitted.'],
+    ]
+    for (const [here, id, text] of has) if (here && str(data[id]).trim() === 'N/A') add('warn', text, 'circuit', id)
     for (const k of ['irLL', 'irLE'] as const) {
       const v = reading(data[k])
-      if (v !== undefined && v < 1 && !str(data[k]).trim().startsWith('>')) add('error', `Insulation resistance of ${str(data[k])} MΩ is below the 1 MΩ minimum.`, 'circuit', k)
+      if (v !== undefined && v < IR_MIN_MOHM && !str(data[k]).trim().startsWith('>')) add('error', `Insulation resistance of ${str(data[k])} MΩ is below the ${IR_MIN_MOHM} MΩ minimum.`, 'circuit', k)
     }
     if (data.polarity === 'No') add('error', 'Polarity is recorded as not satisfactory.', 'circuit', 'polarity')
     if (data.earthingAdequate === 'No') add('error', 'The earthing and bonding are recorded as not adequate for the work.', 'earthing', 'earthingAdequate')
@@ -126,20 +165,33 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
           const v = data[chkKey(s.id, i.no)]
           if (isCode(v) && !obs.some((o) => o.item === i.no)) {
             const row: ObsRow = { code: v, text: i.text, where: '', item: i.no }
-            add('warn', `Item ${itemLabel(i.no)} is coded ${v} on the inspection schedule, but there is no observation for it.`, s.id, chkKey(s.id, i.no), { fix: { label: 'Add the observation', values: { obs: [...obs, row] } } })
+            add('warn', `Item ${itemLabel(i.no)} is coded ${v} on the inspection schedule, but there is no observation for it.`, s.id, chkKey(s.id, i.no), { fix: { label: 'Add the observation', values: { obs: [...obs, row] }, says: `An observation for item ${itemLabel(i.no)}, coded ${v}` } })
           }
         }
     }
     if (s.kind === 'table' && !rows(data, s.id).length) add('warn', `${s.title}: nothing entered.`, s.id)
+    if (s.kind === 'table' && form.id === 'remedial') {
+      const lines = rows(data, s.id)
+      const at = (i: number, col: string) => `t-${s.id}:r${i}:${col}`
+      const open = lines.flatMap((x, i) => (TO_PUT_RIGHT.has(x.code) && x.done !== '✓' ? [i] : []))
+      if (open.length && data.remedialResult === REMEDIAL_DONE) add('error', `${open.length} line${open.length === 1 ? ' is' : 's are'} not ticked as done, so it cannot say that everything has been put right.`, s.id, at(open[0], 'done'))
+      const bare = lines.flatMap((x, i) => (x.done === '✓' && (blank(x.how) || blank(x.date)) ? [i] : []))
+      if (bare.length) add('warn', `${bare.length} line${bare.length === 1 ? '' : 's'} ticked as done, with nothing about what was done or no date.`, s.id, at(bare[0], blank(lines[bare[0]].how) ? 'how' : 'date'))
+    }
     if (s.kind === 'observations') {
       obs.forEach((o, i) => {
         if (blank(o.text)) add('error', `An observation coded ${o.code} has no description.`, s.id, `obs:${i}`)
         if (!o.item) return
         const sched = form.sections.find((x) => x.kind === 'checklist' && x.outcomes.includes('C1'))
         if (!sched) return
+        // where an item has several observations it carries the most serious, and is spoken of once
+        const code = codeFor(obs, o.item)
         const v = str(data[chkKey(sched.id, o.item)])
-        if (v !== o.code) add('warn', `The observation for item ${itemLabel(o.item)} is ${o.code}, but the inspection schedule shows ${v || 'no outcome'} for that item.`, sched.id, chkKey(sched.id, o.item), { fix: { label: `Mark the item ${o.code}`, values: { [chkKey(sched.id, o.item)]: o.code } } })
+        if (v !== code && obs.findIndex((x) => x.item === o.item) === i) add('warn', `The observation for item ${itemLabel(o.item)} is ${code}, but the inspection schedule shows ${v || 'no outcome'} for that item.`, sched.id, chkKey(sched.id, o.item), { fix: { label: `Mark the item ${code}`, values: { [chkKey(sched.id, o.item)]: code }, says: `Item ${itemLabel(o.item)}: ${code}` } })
       })
+      const loose = obs.flatMap((o, i) => (o.item ? [] : [{ o, i }]))
+      if (loose.length && form.sections.some((x) => x.kind === 'checklist' && x.outcomes.includes('C1')))
+        add('warn', `${loose.length === 1 ? `The ${loose[0].o.code} observation “${short(loose[0].o.text)}” does` : `${loose.length} observations do`} not say which item on the inspection schedule ${loose.length === 1 ? 'it is' : 'they are'} against, so the schedule may show that item as satisfactory. Choose the item.`, s.id, `obs:${loose[0].i}`)
     }
     if (s.kind === 'boards') {
       const scheds = boards(data)
@@ -160,8 +212,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
           const c = r.cid ? p.circuits.find((x) => x.id === r.cid) : undefined
           const label = `${name}, circuit ${r.no || ri + 1}${r.desc ? ` ${r.desc}` : ''}`
           const at = (col: string) => `b${bi}:r${ri}:${col}`
-          // a spare way has nothing to test
-          if (/^spare\b/i.test((r.desc ?? '').trim()) && blank(r.zs) && blank(r.r1r2)) return
+          if (isSpare(r)) return
           const gaps: string[] = []
           let firstGap = ''
           const miss = (cols: string[], word: string) => {
@@ -192,19 +243,38 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
             miss(['rcdBtn'], 'RCD test button')
           }
           if (gaps.length) add('warn', `${label}: no ${list(gaps)}.`, s.id, at(firstGap))
-          const zs = reading(r.zs)
-          const max = reading(r.maxZs)
-          if (zs !== undefined && max !== undefined && zs > max) add(fail, `${label}: Zs ${r.zs} Ω is above the maximum of ${r.maxZs} Ω.${coded}`, s.id, at('zs'))
+          // "N/A" against something the circuit has, left from before it had it
+          // one put down as not applicable in the project was meant
+          const na = (cols: string[]) => cols.find((k) => (r[k] ?? '').trim() === 'N/A' && c?.test?.marks?.[k as ReadingKey] !== 'N/A')
+          const board = c && p.boards.find((x) => x.id === c.boardId)
+          const rcd = c && rcdOf(c, board)
+          const hasRcd = c ? !!rcd : reading(r.rcdIdn) !== undefined
+          const wrong: [boolean, string[], string][] = [
+            [hasRcd, ['rcdIdn', 'rcdMs', 'rcdBtn'], 'the RCD test is marked N/A, but the circuit has an RCD'],
+            [c?.kind === 'ring', ['r1', 'rn', 'r2'], 'the ring readings are marked N/A, but the circuit is a ring'],
+            [!!c?.afdd, ['afdd'], 'the AFDD test is marked N/A, but one is fitted'],
+          ]
+          for (const [here, cols, text] of wrong) if (here && na(cols)) add('warn', `${label}: ${text}.`, s.id, at(na(cols)!))
+          const zs = zsVerdict(r.zs, r.maxZs, r.rcdIdn)
+          if (zs) add(zs.bad ? fail : 'warn', `${label}: ${zs.text}${zs.bad ? coded : ''}`, s.id, at('zs'))
           for (const k of ['irLL', 'irLE']) {
             const v = reading(r[k])
-            if (v !== undefined && v < 1 && !r[k].trim().startsWith('>')) add(fail, `${label}: insulation resistance of ${r[k]} MΩ is below the 1 MΩ minimum.${coded}`, s.id, at(k))
+            if (v !== undefined && v < IR_MIN_MOHM && !r[k].trim().startsWith('>')) add(fail, `${label}: insulation resistance of ${r[k]} MΩ is below the ${IR_MIN_MOHM} MΩ minimum.${coded}`, s.id, at(k))
           }
           if (r.pol === '✗') add(fail, `${label}: polarity is recorded as wrong.${coded}`, s.id, at('pol'))
           const ms = reading(r.rcdMs)
-          if (ms !== undefined && ms > 300) add(fail, `${label}: RCD time of ${r.rcdMs} ms is above 300 ms.${coded}`, s.id, at('rcdMs'))
+          // the board's own RCD may be a time-delayed one; an RCD of the circuit's own is not
+          const delayed = c ? !!rcd?.delayed : !blank(r.rcdIdn) && r.rcdIdn === str(data.mainIdn) && (reading(data.mainDelay) ?? 0) > 0
+          const most = delayed ? RCD_S_MAX_MS : RCD_MAX_MS
+          if (ms !== undefined && ms > most) add(fail, `${label}: ${slow(r.rcdMs, most)}.${coded}`, s.id, at('rcdMs'))
+          for (const [k, name] of [['r1r2', 'R1+R2'], ['r2only', 'R2'], ['r1', 'r1'], ['rn', 'rn'], ['r2', 'r2']]) if (offScale(r[k])) add(fail, `${label}: ${name} reads as an open circuit.${coded}`, s.id, at(k))
           if (r.rcdBtn === '✗') add(fail, `${label}: the RCD test button is recorded as not working.${coded}`, s.id, at('rcdBtn'))
         })
       })
+      // readings left in the project from an earlier visit are not this inspection's
+      const began = data.inspDateFrom
+      const old = isDate(began) ? scheds.flatMap((b, bi) => b.circuits.flatMap((r, ri) => (isDate(r.tested) && r.tested < began ? [`b${bi}:r${ri}:r1r2`] : []))) : []
+      if (old.length) add('warn', `${old.length} circuit${old.length === 1 ? ' has' : 's have'} readings taken before this inspection began. Test ${old.length === 1 ? 'it' : 'them'} again, or use “Start readings afresh” on the schedules.`, s.id, old[0])
     }
     if (s.kind === 'signatures') {
       for (const r of s.roles) {
@@ -215,18 +285,23 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
         const f = `sig:${r.id}`
         if (!name) add('error', `${r.label}: no name.`, s.id, f)
         if (!sig) add('warn', `${r.label}: not signed on screen. Sign here, or accept this and sign the printed copy.`, s.id, f)
-        if (!isDate(date)) add('warn', `${r.label}: no date beside the signature.`, s.id, f, { fix: { label: 'Today', values: { [sigKey(r.id, 'date')]: today } } })
+        if (!isDate(date)) add('warn', `${r.label}: no date beside the signature.`, s.id, f, { fix: { label: 'Today', values: { [sigKey(r.id, 'date')]: today }, says: `${r.label}: dated today` } })
         else if (date > today) add('warn', `${r.label}: the signature is dated in the future.`, s.id, f)
       }
     }
   }
+
+  // ── a main switch that is an RCD ──
+  const mainMs = ids.has('mainTime') ? reading(data.mainTime) : undefined
+  const mainMost = (reading(data.mainDelay) ?? 0) > 0 ? RCD_S_MAX_MS : RCD_MAX_MS
+  if (mainMs !== undefined && mainMs > mainMost) add(fail, `The main switch RCD took ${str(data.mainTime)} ms, which is above ${mainMost} ms.${coded}`, sec('mainTime'), 'mainTime')
 
   // ── the verdict against the codes ──
   if (form.assess && ids.has('overall')) {
     const a = form.assess(data)
     const overall = str(data.overall)
     const at = sec('overall')
-    const use = a.level === 'ok' || a.level === 'bad' ? { fix: { label: `Use ${a.label}`, values: { overall: a.label } } } : {}
+    const use = a.level === 'ok' || a.level === 'bad' ? { fix: { label: `Use ${a.label}`, values: { overall: a.label }, alone: true } } : {}
     if (!overall) add('error', 'No overall assessment has been chosen.', at, 'overall', use)
     else if (a.level === 'bad' && overall !== 'UNSATISFACTORY') add('error', `C1 or C2 is recorded, so the overall assessment cannot be ${overall}.`, at, 'overall', use)
     else if (a.level === 'ok' && overall === 'UNSATISFACTORY') add('warn', 'Nothing is coded C1 or C2, yet the overall assessment is UNSATISFACTORY. Say why in the summary.', at, 'overall')
@@ -242,10 +317,30 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   if (ids.has('nextInspectionDate') && isDate(next) && next <= (isDate(to) ? to : today)) add('warn', 'The next inspection is recommended for a date that has already passed, or is not after this one.', sec('nextInspectionDate'), 'nextInspectionDate')
 
   // ── the project has moved on since the certificate was filled from it ──
-  if (cert.pulled && takesCircuits(form.id) && cert.pulled.mark !== readingsMark(p, cert.covers))
-    add('warn', 'The project’s circuits or readings have changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true })
+  if (movedOn(p, cert))
+    add('warn', 'Something in the project has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true })
 
   return [...out.filter((r) => r.level === 'error'), ...out.filter((r) => r.level === 'warn')]
 }
 
 export const checkCounts = (list: readonly CheckRow[]) => ({ errors: list.filter((r) => r.level === 'error').length, warnings: list.filter((r) => r.level === 'warn').length })
+
+/**
+ * Every quick fix but the ones that are findings: a figure for Ze or Ipf, the
+ * supply's polarity and the verdict on a report are each for the person to say.
+ * Gives the boxes as they would be, and what was done, for the button to say.
+ */
+export function quickFixes(form: FormDef, cert: Certificate, p: Project, today = localToday()): { data: Record<string, unknown>; done: string[] } {
+  const c = { ...cert, data: { ...cert.data } }
+  const done: string[] = []
+  const tried = new Set<string>()
+  // one at a time: putting one thing right can settle another, or change what it needs
+  for (;;) {
+    const r = checkCertificate(form, c, p, today).find((x) => x.fix && !x.fix.alone && !tried.has(x.text))
+    if (!r) break
+    tried.add(r.text)
+    Object.assign(c.data, r.fix!.values)
+    done.push(r.fix!.says ?? r.fix!.label)
+  }
+  return { data: c.data, done }
+}

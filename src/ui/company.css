@@ -1,0 +1,104 @@
+/* The company's logo and name at the head of a page, in the side bar and on the home screen. */
+.co-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.co-strip > .grow {
+  min-width: 0;
+}
+.co-logo {
+  flex: 0 0 auto;
+  height: 52px;
+  min-width: 44px;
+  max-width: 132px;
+  padding: 4px 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.co-logo img {
+  display: block;
+  height: 42px;
+  max-width: 118px;
+  object-fit: contain;
+}
+.co-name {
+  font-weight: 700;
+  font-size: 15.5px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.co-ask {
+  align-self: flex-start;
+}
+.co-logo.big {
+  height: 92px;
+  max-width: 220px;
+  padding: 7px 10px;
+  border-radius: 14px;
+}
+.co-logo.big img {
+  height: 76px;
+  max-width: 198px;
+}
+.hero .co-name {
+  font-size: 19px;
+  margin-bottom: 4px;
+}
+.ro-bar .co-logo {
+  height: 28px;
+  min-width: 26px;
+  padding: 2px 3px;
+  border-radius: 5px;
+}
+.ro-bar .co-logo img {
+  height: 22px;
+  max-width: 70px;
+}
+/* the side bar, on anything wider than a phone */
+.nav .brand.has-logo {
+  width: 56px;
+  height: auto;
+  min-height: 40px;
+  padding: 4px;
+  margin-bottom: 2px;
+  overflow: hidden;
+  background: #fff;
+}
+.nav .brand.has-logo img {
+  width: 100%;
+  height: auto;
+  max-height: 56px;
+  object-fit: contain;
+  border-radius: 5px;
+}
+.nav .brand-name {
+  width: 62px;
+  margin: 2px 0 6px;
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+@media (max-height: 520px) {
+  .nav .brand.has-logo {
+    width: 40px;
+    min-height: 30px;
+    padding: 2px;
+  }
+  .nav .brand.has-logo img {
+    max-height: 34px;
+  }
+  .nav .brand-name {
+    display: none;
+  }
+}

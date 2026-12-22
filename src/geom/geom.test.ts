@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { centroid, collisionSegs, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, spotsIn, v } from './geom'
+import { centroid, collisionSegs, crossesItself, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, soundOutline, spotsIn, v } from './geom'
 import { addBuilding, addOpening, addRoom, newProject } from '../model/ops'
 
 describe('somewhere inside a room', () => {
@@ -97,5 +97,24 @@ describe('a door beside a change in the wall', () => {
     const side = collisionSegs(l).filter((s) => Math.abs(s.a.x - 5) < 1e-6 && Math.abs(s.b.x - 5) < 1e-6)
     const total = side.reduce((n, s) => n + Math.abs(s.b.y - s.a.y), 0)
     expect(total).toBeCloseTo(6, 6)
+  })
+})
+
+describe('an outline that can be a room', () => {
+  const was = rectPoly(v(0, 0), v(4, 3))
+
+  it('may be any shape that does not cross itself', () => {
+    expect(soundOutline(was, was)).toBe(true)
+    expect(soundOutline([v(0, 0), v(4, 0), v(4, 1), v(1, 1), v(1, 4), v(0, 4)], was)).toBe(true)
+    expect(crossesItself(was)).toBe(false)
+  })
+
+  it('is not a bow tie, not flat, and not inside out', () => {
+    const tie = [v(0, 0), v(4, 3), v(4, 0), v(0, 3)]
+    expect(crossesItself(tie)).toBe(true)
+    expect(soundOutline(tie, was)).toBe(false)
+    expect(soundOutline([v(0, 0), v(4, 0), v(4, 0.01), v(0, 0.01)], was)).toBe(false)
+    // the left-hand wall dragged past the right-hand one
+    expect(soundOutline([v(6, 0), v(4, 0), v(4, 3), v(6, 3)], was)).toBe(false)
   })
 })

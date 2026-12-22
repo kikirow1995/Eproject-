@@ -7,8 +7,10 @@
   --line-2: #334258;
   --text: #e8eef6;
   --muted: #93a1b5;
-  --faint: #64748b;
+  --faint: #7f8ea4;
   --accent: #ffb224;
+  /* the same colour where it is words: on a light page it has to be darker to be read */
+  --accent-text: var(--accent);
   --accent-ink: #1a1203;
   --accent-soft: rgba(255, 178, 36, 0.14);
   --blue: #4cc2ff;
@@ -28,8 +30,6 @@
   --tie: #ffcf4a;
   --leg-ceiling: #ffb020;
   --leg-floor: #4aa8ff;
-  --leg-wall: #3ddc97;
-  --leg-direct: #d78bff;
   --tie-soft: rgba(255, 207, 74, 0.16);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   --radius: 12px;
@@ -51,18 +51,19 @@
   --line: #d9dfe8;
   --line-2: #c4ccd8;
   --text: #17202c;
-  --muted: #566376;
-  --faint: #8090a4;
+  --muted: #4c586a;
+  --faint: #5f6d80;
   --accent: #d97a00;
-  --accent-ink: #ffffff;
+  --accent-text: #8f4c00;
+  --accent-ink: #1a1203;
   --accent-soft: rgba(217, 122, 0, 0.12);
-  --blue: #0a7fd1;
+  --blue: #0868ad;
   --blue-soft: rgba(10, 127, 209, 0.1);
-  --ok: #10915e;
+  --ok: #096a43;
   --ok-soft: rgba(16, 145, 94, 0.12);
-  --warn: #b86a00;
+  --warn: #955400;
   --warn-soft: rgba(184, 106, 0, 0.12);
-  --bad: #d4283c;
+  --bad: #c02035;
   --bad-soft: rgba(212, 40, 60, 0.1);
   --plan-bg: #f7f9fb;
   --plan-grid: rgba(20, 40, 70, 0.06);
@@ -73,8 +74,6 @@
   --tie: #b77900;
   --leg-ceiling: #c97800;
   --leg-floor: #1769c4;
-  --leg-wall: #0c8f58;
-  --leg-direct: #8b3fc0;
   --tie-soft: rgba(183, 121, 0, 0.14);
   --shadow: 0 10px 30px rgba(30, 50, 80, 0.16);
   color-scheme: light;
@@ -265,7 +264,7 @@ a {
 }
 .nav-item.on {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .nav-item .badge {
   position: absolute;
@@ -372,6 +371,9 @@ a {
   user-select: none;
   flex: 0 0 auto;
 }
+a.btn {
+  text-decoration: none;
+}
 .btn:hover {
   border-color: var(--faint);
 }
@@ -411,7 +413,7 @@ a {
 .btn.on {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .btn.block {
   width: 100%;
@@ -434,7 +436,7 @@ a {
 }
 .icon-btn.on {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .icon-btn:disabled {
   opacity: 0.35;
@@ -651,7 +653,7 @@ a {
 }
 .chip.accent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .dot {
   width: 10px;
@@ -952,15 +954,6 @@ input.cell.ok {
     opacity: 0;
   }
 }
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
 
 /* ───────── Model workspace ───────── */
 .workspace {
@@ -1070,7 +1063,7 @@ input.cell.ok {
 }
 .tool.tab.on {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .inspector {
   right: 10px;
@@ -1503,15 +1496,6 @@ input.cell.ok {
   left: calc(150px + var(--safe-l));
   width: min(380px, calc(100% - 220px));
 }
-.info-card {
-  left: 10px;
-  top: 10px;
-  width: min(300px, calc(100% - 20px));
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 .crosshair {
   position: absolute;
   left: 50%;
@@ -1537,13 +1521,6 @@ input.cell.ok {
     width: auto;
     bottom: calc(var(--dock-b, 70px) + 80px + var(--sheet, 0px));
     max-height: 42%;
-  }
-  .info-card {
-    top: auto;
-    bottom: calc(var(--dock-b, 70px) + 80px + var(--sheet, 0px));
-    left: 8px;
-    right: 8px;
-    width: auto;
   }
   .hud-actions {
     bottom: calc(22px + var(--sheet, 0px));
@@ -1640,16 +1617,6 @@ input.cell.ok {
   line-height: 1.1;
 }
 
-/* Status */
-.status-pass {
-  color: var(--ok);
-}
-.status-warn {
-  color: var(--warn);
-}
-.status-fail {
-  color: var(--bad);
-}
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1984,7 +1951,7 @@ input.cell.ok {
   height: 36px;
   border-radius: 10px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
   flex: 0 0 auto;
@@ -2067,8 +2034,9 @@ button.card {
   flex: 0 0 auto;
 }
 .logo-drop img {
-  max-width: 100%;
-  max-height: 100%;
+  width: 106px;
+  height: 72px;
+  object-fit: contain;
 }
 
 /* Progress bar (certificate completeness) */
@@ -2211,7 +2179,7 @@ claude-share {
 .stair-shape.on {
   border-color: var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .turn-card {
   display: flex;
@@ -2324,7 +2292,7 @@ button.chip {
 }
 button.chip.on {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .cores {
@@ -2691,7 +2659,7 @@ button.chip.on {
   padding: 2px 7px;
   border-radius: 6px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -2855,7 +2823,7 @@ button.chip.on {
   font: inherit;
 }
 .card.kind-card svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ───────── Sites: roads, paths and yards on the plan ───────── */
@@ -3541,7 +3509,7 @@ html.touring .scrim {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .tour-count {
   color: var(--faint);
@@ -3672,7 +3640,7 @@ html.touring .scrim {
   height: 26px;
   border-radius: 50%;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -3933,7 +3901,7 @@ html.touring .find-scrim {
 .find-row mark,
 .find-title mark {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   border-radius: 3px;
   padding: 0 1px;
 }
@@ -3997,7 +3965,7 @@ kbd {
   background: none;
   border: 0;
   padding: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   font-weight: 650;
   cursor: pointer;
@@ -4037,17 +4005,6 @@ kbd {
 }
 
 /* ───────── The shell: more in the nav, a logo, a read-only strip ───────── */
-.nav .brand.has-logo {
-  background: #fff;
-  padding: 3px;
-  overflow: hidden;
-}
-.nav .brand.has-logo img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  border-radius: 7px;
-}
 .nav {
   overflow-y: auto;
   scrollbar-width: none;
@@ -4075,7 +4032,7 @@ kbd {
 @media (max-width: 760px) {
   .nav-item.on-phone {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
   }
   .nav-item .badge {
     right: calc(50% - 22px);
@@ -4198,7 +4155,7 @@ kbd {
   padding: 0 7px;
   border-radius: 12px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 800;
   display: grid;
@@ -4337,6 +4294,9 @@ kbd {
 .note-tag {
   color: var(--k, var(--muted));
   font-weight: 700;
+}
+:root[data-theme='light'] .note-tag {
+  color: color-mix(in srgb, var(--k, var(--muted)) 55%, black);
 }
 .bad-text {
   color: var(--bad);
@@ -4529,7 +4489,7 @@ kbd {
 .pick.on {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .pick.on small {
   color: inherit;
@@ -4646,7 +4606,7 @@ kbd {
   color: var(--muted);
 }
 .joint-pick.on {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 .terminal .input.sm {
@@ -4816,7 +4776,7 @@ kbd {
   flex: 0 0 auto;
 }
 .op-press.on .op-state {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .op-room {
   fill: #0a1220;
@@ -4881,5 +4841,452 @@ kbd {
   .op-hud {
     width: min(320px, calc(100% - 20px));
     max-height: calc(100% - 70px);
+  }
+}
+
+/* ───────── Test readings: boxes, their quick buttons, and testing one step at a time ───────── */
+input.cell.odd,
+.guide-box input.odd {
+  color: var(--warn);
+}
+select.cell {
+  width: 78px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  padding: 0 4px;
+  outline: none;
+}
+select.cell:focus {
+  border-color: var(--accent);
+}
+input.cell.words {
+  width: 130px;
+  text-align: left;
+}
+.field > select.cell,
+.field > input.cell.words {
+  width: 100%;
+  height: 40px;
+  font-size: 16px;
+}
+.field > input.cell {
+  height: 40px;
+}
+.calc-mark {
+  display: block;
+  color: var(--muted);
+  line-height: 1.1;
+}
+.btn.tick {
+  width: 34px;
+  padding: 0;
+  color: var(--faint);
+  opacity: 1;
+}
+.btn.tick.ok {
+  color: var(--ok);
+}
+.btn.tick.bad {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.field > .btn.tick {
+  width: 100%;
+  height: 40px;
+  align-self: stretch;
+}
+.tbl.tests td,
+.tbl.tests th {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+.tbl.tests input.cell:not(.words) {
+  width: 62px;
+  padding: 0 5px;
+}
+/* r2 of a ring and R2 of a circuit are not the same thing */
+.tbl.tests th {
+  text-transform: none;
+}
+.test-board .cell {
+  width: 88px;
+}
+.quick-bar {
+  position: fixed;
+  z-index: 200;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow);
+}
+.quick-bar button {
+  height: 40px;
+  min-width: 48px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 650;
+  font-size: 13px;
+  cursor: pointer;
+}
+.quick-bar button:hover {
+  background: var(--accent-soft);
+}
+.test-board {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.test-board label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.guide .modal {
+  width: min(480px, 100%);
+}
+.guide h3 {
+  font-size: 18px;
+  margin: 0;
+}
+.guide p {
+  margin: 0;
+}
+.guide-box {
+  position: relative;
+}
+.guide-box input {
+  width: 100%;
+  height: 64px;
+  border-radius: 14px;
+  border: 2px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 32px;
+  font-weight: 700;
+  text-align: center;
+  padding: 0 56px;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+.guide-box input:focus {
+  border-color: var(--accent);
+}
+.guide-box.ok input {
+  border-color: var(--ok);
+}
+.guide-box.warn input {
+  border-color: var(--warn);
+}
+.guide-box.bad input {
+  border-color: var(--bad);
+}
+.guide-box .unit {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-size: 18px;
+  pointer-events: none;
+}
+.guide-quick,
+.guide-ticks,
+.guide-foot {
+  display: flex;
+  gap: 8px;
+}
+.guide-quick .btn,
+.guide-ticks .btn {
+  flex: 1 1 0;
+  height: 42px;
+  justify-content: center;
+}
+.guide-ticks .btn {
+  height: 64px;
+  font-size: 16px;
+}
+.guide-ticks .btn.ok {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.guide-ticks .btn.bad {
+  background: var(--bad-soft);
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.guide-say {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 40px;
+  font-size: 13.5px;
+}
+.guide-foot .btn {
+  height: 48px;
+  justify-content: center;
+}
+.guide-foot .btn.grow {
+  flex: 1 1 0;
+}
+.phase-load {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12.5px;
+  max-width: 460px;
+}
+.phase-load .bar {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  input.cell:not(.words),
+  select.cell {
+    height: 40px;
+  }
+  .test-board .cell {
+    width: 92px;
+    font-size: 16px;
+  }
+  .test-board .btn.sm {
+    height: 40px;
+  }
+  /* the whole screen, from the top, so that the box and the buttons stay clear of the keyboard */
+  .guide .scrim {
+    align-items: flex-start;
+    padding: 0;
+  }
+  .guide .modal {
+    width: 100%;
+    max-width: none;
+    height: var(--room, 100%);
+    max-height: none;
+    border-radius: 0;
+  }
+}
+
+/* When a note is wanted by, a tap each */
+.due-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* A week of the timesheet: seven days across, on a phone too */
+.week-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+.week-row > div {
+  padding: 5px 2px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  text-align: center;
+  color: var(--muted);
+}
+.week-row > .on {
+  background: var(--ok-soft);
+  color: var(--text);
+  font-weight: 700;
+}
+.week-row dt {
+  font-size: 11px;
+}
+.week-row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The words that go with a client's copy */
+.share-words {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The small buttons and chips on a page are big enough for a thumb */
+@media (max-width: 760px) {
+  .page .btn.sm,
+  .page .find-chip,
+  .notes-on .find-chip,
+  .note-kind {
+    height: 38px;
+  }
+  .page .find-chip,
+  .notes-on .find-chip,
+  .note-kind {
+    border-radius: 19px;
+  }
+  .page .icon-btn.sm {
+    width: 38px;
+    height: 38px;
+  }
+  .note-tick {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+/* ───────── Sizes typed on the plan and the wall ───────── */
+.size-in {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+.size-read {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 3;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.turn-in {
+  width: 78px;
+  flex: 0 0 auto;
+}
+.turn-in input {
+  padding-right: 20px;
+}
+.next-len {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.next-len .with-unit,
+.trace-len {
+  width: 96px;
+}
+.next-len .input,
+.trace-len .input,
+.trace-turn .input,
+.trace-floors {
+  height: 38px;
+}
+.next-len .input,
+.trace-len .input {
+  padding-right: 32px;
+}
+.next-ways,
+.trace-turn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.next-ways .icon-btn,
+.trace-turn .icon-btn {
+  border-color: var(--line);
+}
+
+/* ───────── Where something is on a wall ───────── */
+.wall-place {
+  left: 0;
+  right: 0;
+  top: 112px;
+  width: fit-content;
+  margin-inline: auto;
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px 8px;
+}
+.has-faces .wall-place {
+  top: var(--under-faces);
+}
+.wall-place-box {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.wall-place-box .input {
+  width: 92px;
+  height: 36px;
+}
+
+/* ───────── Tracing over a drawing ───────── */
+.trace-bar {
+  max-width: min(720px, calc(100% - 20px));
+}
+.trace-bar > span:first-child {
+  flex: 1 1 100%;
+}
+.trace-fade {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.trace-fade input {
+  width: 110px;
+  height: 38px;
+  accent-color: var(--accent);
+}
+.trace-floors {
+  width: auto;
+  max-width: 200px;
+}
+.trace-busy {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 14px 18px;
+  font-weight: 650;
+  z-index: 40;
+}
+.pdf-page {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+.pdf-page img {
+  display: block;
+  max-width: 100%;
+  max-height: 52vh;
+  background: #fff;
+}
+/* fingers: the buttons of the bars that are worked while drawing are a fingertip high */
+@media (pointer: coarse), (max-width: 760px) {
+  .draw-bar .btn.sm {
+    height: 38px;
+  }
+  .next-ways .icon-btn,
+  .trace-turn .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .wall-place-box .input {
+    height: 40px;
   }
 }

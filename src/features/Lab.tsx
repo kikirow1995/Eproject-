@@ -41,7 +41,7 @@ function useSchematic(p: Project, labId: string, tall: boolean): { s: Schematic 
     return { s: (p.schematics ?? []).find((x) => x.id === labId), saved: true }
     // a ready-made one is built once; one from the building follows the building
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [labId, tall, tpl ? null : live ? p.switching : p.schematics, live ? p.points : null, live ? p.circuits : null])
+  }, [labId, tall, tpl ? null : live ? p.switching : p.schematics, live ? p.points : null, live ? p.circuits : null, live ? p.cables : null])
 }
 
 function bounds(s: Schematic) {

@@ -1,9 +1,10 @@
 // Playing the guided demo: one step at a time on a job of its own, with the
 // job rebuilt from scratch whenever a section is jumped to or a step gone back to.
 
-import { migrate, useStore, type UI } from '../model/store'
+import { defaultLayers, migrate, useStore, type UI } from '../model/store'
 import type { ID, Project } from '../model/types'
-import { DEMO_ID, SECTION_START, STEPS, dwell, patchOf, replay, type Ctx, type Step } from './script'
+import { DEMO_ID, DEMO_NAME, demoJob, isDemos, makeTheirs, readMark, writeMark, type Mark } from './house'
+import { CLEAR, SECTION_START, STEPS, dwell, patchOf, replay, type Ctx, type Step } from './script'
 import { useTour } from './state'
 
 /** Whether a step points at the tabs of the app. */
@@ -16,8 +17,9 @@ const set = useTour.setState
 const get = useTour.getState
 
 let ctx: Ctx | undefined
-/** The project that was open when the demo was started, to go back to. */
+/** The project that was open when the demo was started, to go back to, and what was on the screen. */
 let origin: ID | undefined
+let view: Partial<UI> | undefined
 /** Any wait in progress belongs to this run of a step; a newer one cancels it. */
 let token = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -47,6 +49,19 @@ const mark = () => {
   const st = useStore.getState()
   left = { p: st.project, view: viewOf(st.ui) }
 }
+/** Write down where the demo has got to, and that its house is still its own. */
+function note() {
+  const p = useStore.getState().project
+  const step = get().step
+  if (p?.id !== DEMO_ID) return
+  // seen to the end: nothing left to carry on with
+  void writeMark({ step: step >= STEPS.length - 1 ? 0 : step, updated: p.updated, origin, view })
+}
+/** What of the screen is worth going back to in the user's own job. */
+function screenOf(ui: UI): Partial<UI> {
+  const { tab, mode, buildingId, levelId, face, elev, testView, moreView, pricePage, certId, circuitDetail, assetId, activeCircuitId, layers, hidden, solo } = ui
+  return { tab, mode, buildingId, levelId, face, elev, testView, moreView, pricePage, certId, circuitDetail, assetId, activeCircuitId, layers, hidden, solo }
+}
 const touched = () => {
   const st = useStore.getState()
   return !left || st.project !== left.p || viewOf(st.ui) !== left.view
@@ -74,16 +89,28 @@ function schedule() {
 /** Put the job on screen as it stands at the start of a step, every earlier step made. */
 async function rebuild(i: number) {
   const st = useStore.getState()
+  // given a name of its own while the demo was stopped: somebody wants to keep it
+  if (demoJob() && demoJob()!.name !== DEMO_NAME) await setAside()
   const r = replay(i, st.settings)
   ctx = r.c
-  if (st.project?.id === DEMO_ID) {
+  if (useStore.getState().project?.id === DEMO_ID) {
     useStore.setState((s) => ({ project: migrate(r.p), past: [], future: [], dirty: true, ui: { ...s.ui, ...r.ui, screen: 'project' } }))
+    note()
     void useStore.getState().save()
   } else {
-    if (st.index.some((m) => m.id === DEMO_ID)) await st.deleteProject(DEMO_ID)
+    if (demoJob()) await st.deleteProject(DEMO_ID)
     await useStore.getState().importProject(r.p)
     useStore.getState().setUi(r.ui)
+    note()
   }
+}
+
+/** Put a house somebody has kept out of the demo's way, as a job of its own, and say where it is. */
+async function setAside() {
+  const name = await makeTheirs()
+  // no room for a second copy just now: better no demo than to build over theirs
+  if (demoJob()) throw new Error('The house that is there could not be moved out of the way')
+  if (name) useStore.getState().toast(`Your own demo house is safe: it is in Projects as “${name}”.`, 6000)
 }
 
 async function enter(i: number, how: 'forward' | 'jump') {
@@ -91,6 +118,20 @@ async function enter(i: number, how: 'forward' | 'jump') {
   stopTimer()
   const step = STEPS[i]
   set({ step: i, busy: true, ring: undefined, folds: !aboutPanel(step) })
+  try {
+    await take(step, i, how, my)
+  } catch (e) {
+    console.error(e)
+    if (my !== token) return
+    // never left with buttons that do nothing: the next step, or this one again, builds the house afresh
+    left = undefined
+    ctx = undefined
+    set({ busy: false, playing: false })
+    useStore.getState().toast('That step could not be shown. Try the next one, or pick a section.')
+  }
+}
+
+async function take(step: Step, i: number, how: 'forward' | 'jump', my: number) {
   if (how === 'jump' || !ctx) {
     await rebuild(i)
     if (my !== token) return
@@ -107,6 +148,7 @@ async function enter(i: number, how: 'forward' | 'jump') {
     if (my !== token) return
     st().mutate((d) => step.run!(d, c))
   }
+  note()
   const p1 = st().project
   if (!p1) return
   const after: Partial<UI> = { ...patchOf(step.after, c, p1) }
@@ -126,9 +168,11 @@ async function enter(i: number, how: 'forward' | 'jump') {
 }
 
 /** Open the list of sections, whether or not the demo is running. */
-export function showMenu() {
+export async function showMenu() {
   stopTimer()
-  set({ menu: true })
+  // somewhere to carry on from, left off another time
+  const had = get().on ? undefined : await readMark()
+  set({ menu: true, back: false, last: had?.step && had.step < STEPS.length ? had.step : undefined })
 }
 
 export function closeTourMenu() {
@@ -140,12 +184,39 @@ export function closeTourMenu() {
 }
 
 /** Start the demo at a section (the first, for the whole thing). */
-export async function startTour(section = 0) {
+export const startTour = (section = 0) => startAt(SECTION_START[Math.max(0, Math.min(SECTION_START.length - 1, section))] ?? 0)
+
+/** Start the demo, or carry it on, at any step. */
+export async function startAt(step: number) {
   const st = useStore.getState()
   if (!st.settings.welcomed) st.setSettings((s) => void (s.welcomed = true))
-  if (!get().on) origin = st.project && st.project.id !== DEMO_ID ? st.project.id : undefined
-  set({ on: true, menu: false, leaving: false, playing: true })
-  await enter(SECTION_START[Math.max(0, Math.min(SECTION_START.length - 1, section))] ?? 0, 'jump')
+  const fresh = !get().on
+  // the bar goes up before anything else, so that a second tap cannot start a second demo
+  token++
+  set({ on: true, menu: false, back: false, leaving: false, playing: true, busy: true, step })
+  if (fresh) {
+    try {
+      const had = await readMark()
+      const job = demoJob()
+      const own = job && isDemos(job, had)
+      if (job && !own) await setAside()
+      const open = useStore.getState().own ?? useStore.getState().project
+      if (open && open.id !== DEMO_ID) {
+        origin = open.id
+        view = screenOf(useStore.getState().ui)
+      } else {
+        // carrying on after the app was closed: back to where that demo was started from
+        origin = own ? had?.origin : undefined
+        view = own ? had?.view : undefined
+      }
+    } catch (e) {
+      console.error(e)
+      set({ on: false, playing: false, busy: false })
+      useStore.getState().toast('The demo could not start: there is no room to keep the demo house you already have. Make some room on this device and try again.', 7000)
+      return
+    }
+  }
+  await enter(step, 'jump')
 }
 
 export async function next() {
@@ -205,19 +276,65 @@ export const hasOrigin = () => !!origin && useStore.getState().index.some((m) =>
 export async function leaveTour(keep: boolean) {
   token++
   stopTimer()
-  set({ on: false, menu: false, leaving: false, playing: false, busy: false, ring: undefined })
+  // still on while the house is seen to, so that nothing takes it for one left behind
+  set({ on: true, menu: false, leaving: false, back: false, playing: false, busy: true, ring: undefined })
   ctx = undefined
   left = undefined
-  const st = useStore.getState()
-  if (keep) {
-    // tidy the screen: no half-open tool, the plan of the ground floor
-    if (st.project?.id === DEMO_ID) st.setUi({ tool: 'select', selection: null, panel: 'none', explorer: false, diagram: false, solo: undefined, target: undefined, certId: undefined, circuitDetail: undefined, operate: false, opAt: undefined, sw: {}, off: {}, labId: undefined, findQuery: undefined })
-    return
+  const step = get().step
+  try {
+    // one with a new name is somebody's, whatever was pressed
+    const theirs = keep || (demoJob()?.name ?? DEMO_NAME) !== DEMO_NAME
+    const st = useStore.getState()
+    const open = st.project?.id === DEMO_ID
+    if (theirs) {
+      const name = await makeTheirs()
+      const p = useStore.getState().project
+      if (keep && open && p) {
+        // tidy the screen: no half-open tool, everything on show, the plan of the ground floor
+        const b = p.buildings.find((x) => !x.grounds) ?? p.buildings[0]
+        const l = b?.levels.reduce((m, x) => (Math.abs(x.elevation) < Math.abs(m.elevation) ? x : m), b.levels[0])
+        useStore.getState().setUi({ ...CLEAR, layers: { ...defaultLayers }, buildingId: b?.id ?? '', levelId: l?.id ?? '', fitNonce: Date.now() })
+      }
+      if (name) useStore.getState().toast(`Kept in Projects as “${name}”. It is yours: the demo will not touch it.`, 5000)
+    } else if (demoJob()) await st.deleteProject(DEMO_ID)
+    // the demo can still be picked up from here another day; it builds a new house to do it
+    await writeMark(step > 0 && step < STEPS.length - 1 ? { step } : undefined)
+    const back = !keep && hasOrigin() ? origin : undefined
+    if (back) {
+      await useStore.getState().openProject(back)
+      if (view && useStore.getState().project?.id === back) useStore.getState().setUi(view)
+    }
+  } catch (e) {
+    console.error(e)
+    useStore.getState().toast('The demo house could not be moved, so it has been left as it is in Projects.')
   }
-  const back = hasOrigin() ? origin : undefined
   origin = undefined
-  if (st.index.some((m) => m.id === DEMO_ID) || st.project?.id === DEMO_ID) await st.deleteProject(DEMO_ID)
-  if (back) await useStore.getState().openProject(back)
+  view = undefined
+  set({ on: false, busy: false })
 }
 
-if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __tour?: unknown }).__tour = { useTour, startTour, next, prev, pauseTour, playTour, leaveTour }
+/**
+ * The demo's house is on the screen with no demo running: the app was closed part-way. One the demo
+ * left as it was is asked about; one that has been kept is simply made a job like any other.
+ */
+export async function cameBack() {
+  if (looking) return
+  looking = true
+  try {
+    const had: Mark | undefined = await readMark()
+    const job = demoJob()
+    if (!job || get().on || get().menu || get().back) return
+    if (!isDemos(job, had)) {
+      await makeTheirs(false)
+      return
+    }
+    origin = had?.origin
+    view = had?.view
+    set({ back: true, step: Math.max(0, Math.min(STEPS.length - 1, had?.step ?? 0)), last: had?.step || undefined })
+  } finally {
+    looking = false
+  }
+}
+let looking = false
+
+if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __tour?: unknown }).__tour = { useTour, startTour, startAt, next, prev, pauseTour, playTour, leaveTour, showMenu }

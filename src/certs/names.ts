@@ -6,6 +6,7 @@ export const FORM_NAME: Record<string, { short: string; title: string }> = {
   eic: { short: 'EIC', title: 'Electrical Installation Certificate' },
   eicr: { short: 'EICR', title: 'Electrical Installation Condition Report' },
   meiwc: { short: 'Minor Works', title: 'Minor Electrical Installation Works Certificate' },
+  remedial: { short: 'Remedial work', title: 'Confirmation of Remedial Work' },
   'fire-install': { short: 'Fire alarm installation', title: 'Fire Detection and Fire Alarm System — Installation Certificate' },
   'fire-commission': { short: 'Fire alarm commissioning', title: 'Fire Detection and Fire Alarm System — Commissioning Certificate' },
   'fire-service': { short: 'Fire alarm service', title: 'Fire Detection and Fire Alarm System — Inspection and Servicing Certificate' },

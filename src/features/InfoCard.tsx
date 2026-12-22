@@ -1,7 +1,7 @@
 import { Lightbulb, BrickWall, Cable as CableIcon, Check, ClipboardList, Footprints, Grid2x2, MapPin, Network, TriangleAlert } from 'lucide-react'
 import { workFrom } from '../model/operate'
 import type { ReactNode } from 'react'
-import { CABLE_TYPE, OCPD_TYPE, REF_METHOD } from '../elec/bs7671'
+import { OCPD_TYPE, REF_METHOD, readingText } from '../elec/bs7671'
 import { cableSize, sizeText } from '../elec/cables'
 import { boardZdb, calcAll, judgeZs } from '../elec/calc'
 import { expectations, high, legRows } from '../elec/readings'
@@ -9,7 +9,7 @@ import { cableLength, findLevel, nodeName } from '../elec/routes'
 import { andAttics, headAt, storeys } from '../geom/attic'
 import { findRoofWindow } from '../model/attic'
 import { bbox, fmtM, polyArea, roomForItem, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
-import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
+import { ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
 import { JOINT, cableMakeup, coreLetters, canSwitch, groupOfLight, groupsOfSwitch, isSwitch, switchSummary, worked } from '../model/lighting'
@@ -55,12 +55,6 @@ export function deviceWords(c: Circuit): string {
   const curve = t?.curves ? ` type ${c.ocpd.curve}` : ''
   const rcd = c.rcd ? `, ${c.rcdIdn} mA RCD` : ''
   return `${c.ocpd.rating} A${curve} ${name}${rcd}`
-}
-
-/** The cable a circuit is wired in: "2.5/1.5 mm² twin and earth". */
-export function cableWords(c: Circuit): string {
-  const t = CABLE_TYPE[c.cable]
-  return `${c.csa}${c.cpc ? `/${c.cpc}` : ''} mm² ${t?.short ?? t?.label ?? ''}`.trim()
 }
 
 function Facts({ rows }: { rows: [string, ReactNode][] }) {
@@ -168,7 +162,7 @@ function Reading({ label, value, unit, expect, limit, bad }: { label: string; va
     <div className={`info-reading ${value === undefined ? 'none' : bad ? 'bad' : 'ok'}`}>
       <div className="tiny muted">{label}</div>
       <div className="mono bold">
-        {value === undefined ? '—' : fmtOhm(value)} <span className="tiny muted">{unit}</span>
+        {value === undefined ? '—' : readingText(unit === 'MΩ' ? 'ir' : 'ohm', value)} <span className="tiny muted">{unit}</span>
         {value !== undefined && (bad ? <TriangleAlert size={13} style={{ verticalAlign: -2, marginLeft: 4 }} /> : <Check size={13} style={{ verticalAlign: -2, marginLeft: 4 }} />)}
       </div>
       {(expect !== undefined || limit) && <div className="tiny muted">{limit ?? `expected ${fmtOhm(expect)}`}</div>}
@@ -645,10 +639,4 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       return <div className="small muted">A cable run that has not been finished yet.</div>
   }
   return null
-}
-
-/** The circuit as a whole, in a few lines: used at the top of the diagram for a client. */
-export function circuitSummary(p: Project, c: Circuit): string {
-  const n = p.points.filter((x) => x.circuitId === c.id).length
-  return [CIRCUIT_KIND_LABEL[c.kind], deviceWords(c), cableWords(c), `${n} point${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
 }

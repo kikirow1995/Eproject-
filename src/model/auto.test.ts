@@ -3,7 +3,7 @@ import { calcAll } from '../elec/calc'
 import { rectPoly, v } from '../geom/geom'
 import { addGrid, familyOf, loosePoints, placeAuto, planFor, wireLoose } from './auto'
 import { POINT_KINDS } from './catalog'
-import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, isRingClosed, newProject } from './ops'
+import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, assignCircuit, closeRing, connect, isRingClosed, joinRingGap, newProject, removePoint, ringGap, ringTail } from './ops'
 import { placedIn3D } from './place'
 import type { ID, Placed, Project } from './types'
 
@@ -267,5 +267,107 @@ describe('tapping an item into the 3D view', () => {
     expect(placedIn3D(wall.p, 'downlight', wall.h)).toHaveProperty('error')
     const middle = hit('floor', 3, 2, 0)
     expect(placedIn3D(middle.p, 'socket2', middle.h)).toHaveProperty('error')
+  })
+})
+
+describe('a ring that something is taken out of', () => {
+  /** Five sockets round the room and back, the third with a spur off it. */
+  function ring() {
+    const { p, at } = house()
+    const c = addCircuit(p, p.boards[0].id, 'ring', { route: 'direct' })
+    const s = [[1, 0], [3, 0], [6, 2], [4, 4], [1, 4]].map(([x, y]) => addPoint(p, 'socket2', at(x, y), c.id))
+    closeRing(p, c.id)
+    const spur = addPoint(p, 'socket2', at(5.5, 3), c.id, { t: 'p', id: s[2].id })
+    return { p, at, c, s, spur }
+  }
+  const joined = (p: Project, a: ID, b: ID) => p.cables.filter((k) => [k.a.id, k.b.id].includes(a) && [k.a.id, k.b.id].includes(b))
+
+  it('stays a ring, with the spur still fed', () => {
+    const { p, c, s, spur } = ring()
+    p.cables.find((k) => k.b.id === spur.id)!.spec = { type: 'swa90', csa: 4, cpc: 4 } as never
+    removePoint(p, s[2].id)
+    expect(isRingClosed(p, c.id)).toBe(true)
+    expect(joined(p, s[1].id, s[3].id)).toHaveLength(1)
+    const r = calcAll(p).get(c.id)!
+    expect(r.issues.filter((i) => /no cable back|broken|not closed/.test(i.text))).toEqual([])
+    // the spur keeps the cable it was run in
+    expect(p.cables.find((k) => k.a.id === spur.id || k.b.id === spur.id)!.spec).toMatchObject({ csa: 4 })
+  })
+
+  it('stays one when the socket goes onto another circuit instead', () => {
+    const { p, c, s, spur } = ring()
+    const other = addCircuit(p, p.boards[0].id, 'radial20')
+    assignCircuit(p, s[2].id, other.id)
+    expect(isRingClosed(p, c.id)).toBe(true)
+    expect(p.cables.some((k) => k.circuitId === c.id && (k.a.id === spur.id || k.b.id === spur.id))).toBe(true)
+  })
+
+  it('leaves the last socket with both its legs', () => {
+    const { p, at } = house()
+    const c = addCircuit(p, p.boards[0].id, 'ring', { route: 'direct' })
+    const a = addPoint(p, 'socket2', at(2, 0), c.id)
+    const b = addPoint(p, 'socket2', at(4, 0), c.id)
+    closeRing(p, c.id)
+    removePoint(p, b.id)
+    expect(joined(p, a.id, p.boards[0].id)).toHaveLength(2)
+    expect(isRingClosed(p, c.id)).toBe(true)
+  })
+
+  it('and a radial keeps everything that branched off', () => {
+    const { p, at } = house()
+    const c = addCircuit(p, p.boards[0].id, 'radial20', { route: 'direct' })
+    const mid = addPoint(p, 'socket2', at(2, 0), c.id)
+    const ends = [[4, 0], [2, 3], [1, 3]].map(([x, y]) => addPoint(p, 'socket2', at(x, y), c.id, { t: 'p', id: mid.id }))
+    removePoint(p, mid.id)
+    const r = calcAll(p).get(c.id)!
+    expect(r.issues.filter((i) => /no cable back/.test(i.text))).toEqual([])
+    // one of them is on the board, and the others on it
+    expect(boardLegs(p, c.id)).toBe(1)
+    expect(ends.every((x) => p.cables.some((k) => k.a.id === x.id || k.b.id === x.id))).toBe(true)
+  })
+})
+
+describe('a ring with a gap part-way round', () => {
+  function broken() {
+    const { p, at } = house()
+    const c = addCircuit(p, p.boards[0].id, 'ring', { route: 'direct' })
+    const s = [[1, 0], [3, 0], [6, 2], [4, 4]].map(([x, y]) => addPoint(p, 'socket2', at(x, y), c.id))
+    closeRing(p, c.id)
+    p.cables = p.cables.filter((k) => !(k.a.id === s[1].id && k.b.id === s[2].id))
+    return { p, at, c, s }
+  }
+
+  it('is not called closed for having two cables at the board', () => {
+    const { p, c, s } = broken()
+    expect(boardLegs(p, c.id)).toBe(2)
+    expect(isRingClosed(p, c.id)).toBe(false)
+    expect(calcAll(p).get(c.id)!.issues.some((i) => /broken part-way round/.test(i.text))).toBe(true)
+    // a third leg to the board is not what it wants
+    expect(ringTail(p, c.id)).toBeUndefined()
+    expect(new Set([ringGap(p, c.id)!.a.id, ringGap(p, c.id)!.b.id])).toEqual(new Set([s[1].id, s[2].id]))
+    joinRingGap(p, c.id)
+    expect(isRingClosed(p, c.id)).toBe(true)
+    expect(ringGap(p, c.id)).toBeUndefined()
+  })
+
+  it('takes a new socket into the gap', () => {
+    const { p, at, c } = broken()
+    placeAuto(p, 'socket2', at(5, 0))
+    expect(p.points[p.points.length - 1].circuitId).toBe(c.id)
+    expect(isRingClosed(p, c.id)).toBe(true)
+    expect(boardLegs(p, c.id)).toBe(2)
+  })
+
+  it('is not there on a radial, or on a ring with just the one leg', () => {
+    const { p, at } = house()
+    const c = addCircuit(p, p.boards[0].id, 'ring', { route: 'direct' })
+    const a = addPoint(p, 'socket2', at(2, 0), c.id)
+    addPoint(p, 'socket2', at(4, 0), c.id)
+    expect(ringGap(p, c.id)).toBeUndefined()
+    expect(ringTail(p, c.id)?.id).not.toBe(a.id)
+    // two legs from the board to two sockets with nothing between them
+    connect(p, c.id, { t: 'b', id: p.boards[0].id }, { t: 'p', id: p.points[1].id })
+    p.cables = p.cables.filter((k) => k.a.t === 'b' || k.b.t === 'b')
+    expect(ringGap(p, c.id)).toBeDefined()
   })
 })

@@ -23,22 +23,6 @@ export const NOTE_KIND = Object.fromEntries(NOTE_KINDS.map((k) => [k.id, k])) as
 /** The trades and people a job most often waits on. */
 export const WAITING_ON = ['Plumber', 'Builder', 'Plasterer', 'Joiner', 'Tiler', 'Decorator', 'Kitchen fitter', 'Roofer', 'Client', 'Supplier', 'DNO', 'Building control']
 
-export const ON_LABEL: Record<NoteOn, string> = {
-  job: 'The job',
-  building: 'Building',
-  level: 'Level',
-  room: 'Room',
-  stair: 'Stairs',
-  board: 'Board',
-  circuit: 'Circuit',
-  point: 'Item',
-  cable: 'Cable',
-  asset: 'Asset',
-  road: 'Road or path',
-  ground: 'Garden',
-  cert: 'Certificate',
-}
-
 const several = (p: Project) => p.buildings.filter((b) => !b.grounds).length > 1
 
 /** "Kitchen · Ground floor · House": the building only where there is more than one. */
@@ -198,7 +182,15 @@ export interface NoteView {
   by?: string
 }
 
-/** Every note on the job, newest first within what is still outstanding and what is not. */
+/**
+ * What to look at first: anything still to deal with that has a date, soonest first,
+ * so that what is overdue heads the list; then the rest of what is still to deal
+ * with; then everything else. Within each, the newest first.
+ */
+const byUrgency = (a: NoteView, b: NoteView): number =>
+  Number(b.open) - Number(a.open) || (a.open ? (a.due ?? '9').localeCompare(b.due ?? '9') : 0) || (b.when ?? '').localeCompare(a.when ?? '')
+
+/** Every note on the job, most pressing first. */
 export function allNotes(p: Project): NoteView[] {
   const out: NoteView[] = []
   for (const n of p.notebook ?? []) {
@@ -271,10 +263,14 @@ export function allNotes(p: Project): NoteView[] {
     // only what was holding the job up on the last day logged is taken as still holding it up
     out.push({ key: `d:${d.id}`, source: 'day', id: d.id, text: d.holdUps.trim(), kind: 'waiting', open: i === 0, done: i > 0, client: false, on: { t: 'job' }, about: 'Daily log', where: '', when: d.date, by: d.engineer })
   })
-  return out
+  return out.sort(byUrgency)
 }
 
-export const openCount = (p: Project): number => (p.notebook ?? []).filter(isOpen).length
+/** How many things are still to deal with: the same ones the Notes screen lists as such, counted without working out where each of them is. */
+export function openCount(p: Project): number {
+  const last = p.progress?.days.reduce<{ date: string; holdUps: string } | undefined>((a, d) => (!a || d.date > a.date ? d : a), undefined)
+  return (p.notebook ?? []).filter(isOpen).length + p.observations.filter((o) => o.code !== 'NOTE' && !o.resolved).length + (last?.holdUps?.trim() ? 1 : 0)
+}
 
 /** Change the remarks typed against an item — the same text as in its own panel. */
 export function setRemark(p: Project, on: { t: NoteOn; id?: ID }, text: string) {

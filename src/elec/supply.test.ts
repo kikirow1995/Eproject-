@@ -4,7 +4,7 @@ import { rewireLighting } from '../model/lighting'
 import { addBoard, addCircuit, addPoint, closeRing, connect, feedBoard, newProject, removeCircuit, setBoardPhases } from '../model/ops'
 import type { Placed, Project } from '../model/types'
 import { mvPerAm, R20, tempFactor } from './bs7671'
-import { boardDemand, boardZdb, calcAll, calcCircuit, designCurrent, judgeZs, locateFault, pointExpectations } from './calc'
+import { boardDemand, boardZdb, calcAll, calcCircuit, designCurrent, incomingRating, judgeZs, locateFault, measuredZdb, pointExpectations, pointToPoint, suggestSize, turnedDown } from './calc'
 import { ifBroken } from './readings'
 
 function mk() {
@@ -98,6 +98,144 @@ describe('demand', () => {
   })
 })
 
+describe('a car charger with load management', () => {
+  /** A house on a 100 A supply, with 60 A of its own and a garage board that has 10 A and a 32 A charger. */
+  function garage() {
+    const { p, cu, db, sub } = twoBoards()
+    sub.ib = undefined
+    addCircuit(p, cu.id, 'motor', { ib: 60 })
+    addCircuit(p, db.id, 'motor', { ib: 10 })
+    const ev = addCircuit(p, db.id, 'ev', { ib: 32 })
+    return { p, cu, db, sub, ev, own: p.circuits.find((c) => c.ib === 60)! }
+  }
+
+  it('changes nothing until it is switched on', () => {
+    const { p, cu, db } = garage()
+    expect(boardDemand(p, db.id).diversified).toBe(42)
+    expect(boardDemand(p, cu.id).diversified).toBe(102)
+    expect(boardDemand(p, cu.id).plainEv).toBe(true)
+    expect(turnedDown(boardDemand(p, cu.id))).toBeUndefined()
+  })
+
+  it('takes the demand up to the supply and no further, on the board it is on and on the one that feeds that', () => {
+    const { p, cu, db, sub, ev } = garage()
+    ev.loadManaged = true
+    expect(incomingRating(p, cu.id)).toBe(100)
+    const d = boardDemand(p, cu.id)
+    expect(d.diversified).toBe(100)
+    expect(d.plainEv).toBe(false)
+    expect(turnedDown(d)).toEqual({ to: 30, of: 32, count: 1 })
+    // its own circuit, and the sub-main when the house is quiet, still carry it in full
+    expect(designCurrent(p, ev)).toBe(32)
+    expect(designCurrent(p, sub)).toBe(42)
+    // the garage has a 63 A feed: there is room for all of it there
+    expect(boardDemand(p, db.id).diversified).toBe(42)
+    sub.ocpd.rating = 32
+    expect(boardDemand(p, db.id).diversified).toBe(32)
+    expect(designCurrent(p, sub)).toBe(32)
+    expect(boardDemand(p, cu.id).diversified).toBe(92)
+  })
+
+  it('adds nothing where the rest is over already', () => {
+    const { p, cu, ev, own } = garage()
+    ev.loadManaged = true
+    own.ib = 120
+    const d = boardDemand(p, cu.id)
+    expect(d.diversified).toBe(130)
+    expect(turnedDown(d)).toEqual({ to: 0, of: 32, count: 1 })
+  })
+
+  it('goes by the busiest of its phases', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0), { phases: 3 })
+    addCircuit(p, cu.id, 'motor', { phase: 'L2', ib: 85 })
+    addCircuit(p, cu.id, 'motor', { phase: 'L1', ib: 40 })
+    addCircuit(p, cu.id, 'ev', { phase: '3P', ib: 32, loadManaged: true })
+    const d = boardDemand(p, cu.id)
+    expect(d.perPhase).toEqual({ L1: 55, L2: 100, L3: 15 })
+    expect(turnedDown(d)?.to).toBe(15)
+  })
+})
+
+describe('a sub-main that is not wired yet', () => {
+  it('says that Zs and volt drop leave it out, until it has a cable, a length or a reading', () => {
+    const { p, at, db, sub } = twoBoards()
+    const c = addCircuit(p, db.id, 'radial20', { route: 'direct' })
+    addPoint(p, 'socket2', at(50, 0), c.id)
+    const said = () => calcCircuit(p, c).issues.filter((i) => /has no cable or length yet/.test(i.text))
+    expect(said()).toEqual([])
+    p.cables = p.cables.filter((k) => k.circuitId !== sub.id)
+    expect(said()).toHaveLength(1)
+    expect(boardZdb(p, db).missing).toBe(true)
+    expect(calcCircuit(p, c).checks).toMatchObject({ vd: 'warn', zs: 'warn' })
+    // a measured Zdb settles Zs, not the volt drop
+    db.zdb = 0.4
+    expect(boardZdb(p, db).missing).toBe(false)
+    expect(calcCircuit(p, c).upMissing).toEqual({ z: false, drop: true })
+    db.zdb = undefined
+    sub.lengthOverride = 40
+    expect(said()).toEqual([])
+  })
+})
+
+describe('fault current at a board', () => {
+  it('falls along the sub-main, and is held against the device', () => {
+    const { p, cu, db, sub } = twoBoards()
+    p.supply.pfc = 9
+    const near = addCircuit(p, cu.id, 'radial20')
+    const far = addCircuit(p, db.id, 'radial20')
+    const a = calcCircuit(p, near)
+    expect(a.ipf).toBe(9)
+    // in a consumer unit that may well be covered by the rating of the whole unit
+    expect(a.issues.filter((i) => i.reg === '434.5.1').map((i) => i.level)).toEqual(['info'])
+    cu.kind = 'distribution-board'
+    expect(calcCircuit(p, near).issues.find((i) => i.reg === '434.5.1')!.level).toBe('warn')
+    near.ocpd.ka = 10
+    expect(calcCircuit(p, near).issues.some((i) => i.reg === '434.5.1')).toBe(false)
+    const want = 230 / (230 / 9000 + (2 * 40 * R20[sub.csa]) / 1000) / 1000
+    expect(calcCircuit(p, far).ipf).toBeCloseTo(want, 6)
+    db.ipf = 2
+    expect(calcCircuit(p, far).ipf).toBe(2)
+  })
+})
+
+describe('a TT supply', () => {
+  it('goes by the electrode until a Ze is entered, and says when there is neither', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'radial20', { rcd: true, rcdIdn: 30, lengthOverride: 10 })
+    p.supply.earthing = 'TT'
+    const none = calcCircuit(p, c)
+    expect(none.issues.some((i) => i.level === 'warn' && /no electrode resistance/.test(i.text))).toBe(true)
+    expect(none.checks.zs).toBe('warn')
+    p.supply.electrodeRa = 80
+    const r = calcCircuit(p, c)
+    expect(r.zdb).toBe(80)
+    expect(r.issues.some((i) => i.level !== 'info' && i.reg?.startsWith('411.5'))).toBe(false)
+    p.supply.electrodeRa = 400
+    expect(calcCircuit(p, c).issues.some((i) => /may not stay steady/.test(i.text))).toBe(true)
+    p.supply.ze = 21
+    expect(calcCircuit(p, c).zdb).toBe(21)
+  })
+})
+
+describe('the RCD that covers a circuit', () => {
+  it('may be the main switch of its board', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0), { mainType: 'rcd', mainIdn: 30, mainRcdType: 'A' })
+    const c = addCircuit(p, cu.id, 'radial20', { rcd: false, route: 'direct' })
+    addPoint(p, 'socket2', at(5, 0), c.id)
+    expect(calcCircuit(p, c).rcd).toEqual({ idn: 30, type: 'A', board: true, delayed: false })
+    expect(calcCircuit(p, c).issues.some((i) => i.reg === '411.3.3')).toBe(false)
+    // a reading over the breaker's limit is one for that RCD
+    expect(judgeZs(calcCircuit(p, c), 5)?.level).toBe('warn')
+    // with no rating set it cannot be counted on
+    cu.mainIdn = undefined
+    expect(calcCircuit(p, c).rcd).toMatchObject({ board: true })
+    expect(calcCircuit(p, c).issues.some((i) => i.reg === '411.3.3')).toBe(true)
+  })
+})
+
 describe('cable and device', () => {
   it('goes by the ground for a buried cable: 20 °C unless told otherwise', () => {
     const { p, at } = mk()
@@ -117,6 +255,68 @@ describe('cable and device', () => {
     // on a radial the factor stands
     const r = addCircuit(p, cu.id, 'radial20', { ocpd: { type: 'BS3036', curve: 'B', rating: 20, ka: 2 } })
     expect(calcCircuit(p, r).Iz).toBeCloseTo(27 * 0.725, 9)
+  })
+
+  it('takes 0.9 of the rating of a cable in the ground', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'garden-power')
+    const r = calcCircuit(p, c)
+    expect(r.Cc).toBe(0.9)
+    expect(r.Iz).toBeCloseTo(r.It! * r.Ca * r.Cg * r.Ci * 0.9, 9)
+    c.method = 'C'
+    expect(calcCircuit(p, c).Cc).toBe(1)
+  })
+
+  it('fails a ring under 2.5 mm² and a power circuit under 1.5 mm², but not lighting in 1 mm²', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const small = (c: ReturnType<typeof addCircuit>) => calcCircuit(p, c).issues.filter((i) => i.level === 'fail').map((i) => i.reg)
+    // clipped direct, 1.5 mm² carries the 20 A: it is the size itself that will not do
+    expect(small(addCircuit(p, cu.id, 'ring', { csa: 1.5, cpc: 1, method: 'C' }))).toEqual(['433.1.204'])
+    expect(small(addCircuit(p, cu.id, 'motor', { cable: 'te', csa: 1, cpc: 1, ocpd: { type: 'MCB', curve: 'B', rating: 6, ka: 6 }, ib: 3 }))).toEqual(['Table 52.3'])
+    expect(small(addCircuit(p, cu.id, 'lights', { csa: 1, cpc: 1 }))).toEqual([])
+    // and it is not offered
+    const ring = addCircuit(p, cu.id, 'ring', { csa: 4, cpc: 1.5, method: 'C' })
+    expect(suggestSize(p, ring)).toEqual({ csa: 2.5, cpc: 1.5 })
+  })
+
+  it('offers a size with the earth it was checked with', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'motor', { cable: 'singles70', csa: 10, cpc: 1, method: 'B', lengthOverride: 10 })
+    const s = suggestSize(p, c)!
+    expect(s.csa).toBeLessThan(10)
+    expect(s.cpc).toBe(s.csa)
+    expect(calcCircuit(p, { ...c, ...s }).issues.filter((i) => i.level === 'fail')).toEqual([])
+  })
+
+  it('does not pass a device it has no maximum Zs for, until the maker’s is given', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'motor', { csa: 16, cpc: 16, cable: 'swa90', lengthOverride: 20, ocpd: { type: 'MCCB', curve: 'B', rating: 63, ka: 25 }, ib: 40 })
+    const r = calcCircuit(p, c)
+    expect(r.zsMax).toBeUndefined()
+    expect(r.checks.zs).toBe('warn')
+    expect(r.status).toBe('warn')
+    c.ocpd.maxZs = 0.45
+    expect(calcCircuit(p, c).checks.zs).toBe('pass')
+    c.ocpd.maxZs = 0.1
+    expect(calcCircuit(p, c).status).toBe('fail')
+    // or an RCD does it
+    c.ocpd.maxZs = undefined
+    c.rcd = true
+    c.rcdIdn = 300
+    expect(calcCircuit(p, c)).toMatchObject({ zsMax: 167, zsByRcd: true, checks: { zs: 'pass' } })
+  })
+
+  it('leaves the earth of ordinary twin and earth alone, and speaks up for one that is too small', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const about = (c: ReturnType<typeof addCircuit>) => calcCircuit(p, c).issues.filter((i) => i.reg === '543.1.3')
+    for (const id of ['ring', 'radial20', 'radial32', 'lights', 'cooker', 'shower']) expect(about(addCircuit(p, cu.id, id)), id).toEqual([])
+    const c = addCircuit(p, cu.id, 'motor', { cable: 'singles70', method: 'B', csa: 25, cpc: 1.5, ocpd: { type: 'MCB', curve: 'C', rating: 63, ka: 10 }, ib: 20 })
+    expect(about(c).map((i) => i.level)).toEqual(['warn'])
   })
 
   it('gives the limit of the RCD where it is the RCD that disconnects', () => {
@@ -225,6 +425,106 @@ describe('the way to a lamp', () => {
   })
 })
 
+describe('a length typed in', () => {
+  it('stretches what is expected all along the circuit to match', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'radial20', { route: 'direct' })
+    const a = addPoint(p, 'socket2', at(5, 0), c.id)
+    const b = addPoint(p, 'socket2', at(10, 0), c.id)
+    c.lengthOverride = 30
+    const r = calcCircuit(p, c)
+    expect(r.stretch).toBeCloseTo(3, 9)
+    const e = pointExpectations(p, r)
+    expect(e.get(`p:${b.id}`)!.r1r2).toBeCloseTo(r.r1r2, 9)
+    expect(e.get(`p:${a.id}`)!.r1r2).toBeCloseTo(r.r1r2 / 2, 9)
+    expect(pointToPoint(r, { t: 'p', id: a.id }, { t: 'p', id: b.id }).routeLength).toBeCloseTo(15, 9)
+    // so that good readings are not called faults
+    b.test.r1r2 = Math.round(r.r1r2 * 100) / 100
+    expect(locateFault(p, calcCircuit(p, c)).kind).toBe('ok')
+  })
+
+  it('of a ring is once round it', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'ring', { route: 'direct' })
+    for (const [x, y] of [[10, 0], [10, 10], [0, 10]]) addPoint(p, 'socket2', at(x, y), c.id)
+    closeRing(p, c.id)
+    c.lengthOverride = 60
+    const r = calcCircuit(p, c)
+    expect(r.ring!.loop).toBeCloseTo(60, 9)
+    expect(r.ring!.r1).toBeCloseTo((60 * R20[2.5]) / 1000, 9)
+    // half way round, in the drawing and in what was typed
+    const mid = p.points[1]
+    expect(pointExpectations(p, r).get(`p:${mid.id}`)!.r1r2).toBeCloseTo(r.r1r2, 9)
+  })
+})
+
+describe('a ring with a break in it', () => {
+  function square() {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'ring', { route: 'direct' })
+    const pts = [[10, 0], [20, 0], [20, 18], [8, 18], [0, 10]].map(([x, y], i) => addPoint(p, 'socket2', at(x, y), c.id, undefined, { label: `S${i + 1}` }))
+    closeRing(p, c.id)
+    return { p, at, cu, c, pts }
+  }
+  const cableOf = (p: Project, a: string, b: string) => p.cables.find((k) => [k.a.id, k.b.id].sort().join() === [a, b].sort().join())!
+  /** What every socket reads with one cable left out, for each conductor. */
+  function readBroken(p: Project, c: ReturnType<typeof addCircuit>, id: string, what: 'both' | 'earth') {
+    const whole = pointExpectations(p, calcCircuit(p, c))
+    const q = { ...p, cables: p.cables.filter((k) => k.id !== id) }
+    const cut = pointExpectations(q, calcCircuit(q, c))
+    for (const pt of p.points) {
+      const [w, x] = [whole.get(`p:${pt.id}`)!, cut.get(`p:${pt.id}`)!]
+      pt.test.r1r2 = Math.round(((what === 'both' ? x.r1 : w.r1) + x.r2) * 100) / 100
+    }
+  }
+
+  it.each(['both', 'earth'] as const)('is found on the leg it is on: %s', (what) => {
+    const { p, c, pts } = square()
+    const bad = cableOf(p, pts[1].id, pts[2].id)
+    readBroken(p, c, bad.id, what)
+    const f = locateFault(p, calcCircuit(p, c))
+    expect(f.kind).toBe('open')
+    expect(f.cableIds).toEqual([bad.id])
+    expect(f.text).toMatch(what === 'both' ? /ring looks open between S2 and S3|ring looks open between S3 and S2/ : /earth \(cpc\) of the ring looks open/)
+  })
+
+  it('narrows it down as far as the readings taken allow', () => {
+    const { p, c, pts } = square()
+    const bad = cableOf(p, pts[2].id, pts[3].id)
+    readBroken(p, c, bad.id, 'both')
+    for (const i of [2, 3]) delete pts[i].test.r1r2
+    const f = locateFault(p, calcCircuit(p, c))
+    expect(f.cableIds).toContain(bad.id)
+    expect(f.text).toMatch(/any of 3 cables/)
+  })
+
+  it('leaves a spur that reads high to the spur', () => {
+    const { p, at, c, pts } = square()
+    const spur = addPoint(p, 'socket2', at(25, 0), c.id)
+    p.cables = p.cables.filter((k) => k.a.id !== spur.id && k.b.id !== spur.id)
+    const k = connect(p, c.id, { t: 'p', id: pts[1].id }, { t: 'p', id: spur.id })!
+    const e = pointExpectations(p, calcCircuit(p, c))
+    for (const pt of p.points) pt.test.r1r2 = e.get(`p:${pt.id}`)!.r1r2
+    spur.test.r1r2! += 0.7
+    expect(locateFault(p, calcCircuit(p, c)).cableIds).toEqual([k.id])
+  })
+})
+
+describe('Zdb to work from', () => {
+  it('is one that was measured or entered, never one worked out or left as it started', () => {
+    const { p, cu, db } = twoBoards()
+    expect(measuredZdb(p, cu)).toBeUndefined()
+    p.supply.ze = 0.21
+    expect(measuredZdb(p, cu)).toBe(0.21)
+    expect(measuredZdb(p, db)).toBeUndefined()
+    db.zdb = 0.3
+    expect(measuredZdb(p, db)).toBe(0.3)
+  })
+})
+
 describe('taking a circuit out', () => {
   it('leaves nothing pointing at it', () => {
     const { p, at, cu, db, sub } = twoBoards()
@@ -233,7 +533,7 @@ describe('taking a circuit out', () => {
     const s = addPoint(p, 'socket2', at(3, 0), c.id)
     const t = addPoint(p, 'socket2', at(6, 0), other.id)
     connect(p, other.id, { t: 'p', id: t.id }, { t: 'p', id: s.id })
-    p.observations.push({ id: 'o', code: 'C3', text: '', where: '', photoIds: [], created: '', resolved: false, circuitId: c.id })
+    p.observations.push({ id: 'o', code: 'C3', text: '', where: '', created: '', resolved: false, circuitId: c.id })
     removeCircuit(p, c.id)
     expect(p.points.map((x) => x.id)).toEqual([t.id])
     expect(p.cables.some((k) => k.a.id === s.id || k.b.id === s.id)).toBe(false)

@@ -1,13 +1,15 @@
 import { CircuitBoard, Play, Plus, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { CABLE_TYPE, STANDARD } from '../elec/bs7671'
-import { boardDemand, boardZdb, calcAll, incomingRating } from '../elec/calc'
-import { circuitRef, sameWay } from '../model/ops'
+import { boardDemand, boardZdb, calcAll, incomingRating, turnedDown, zeOf, type Demand } from '../elec/calc'
+import { circuitRef, sameWay, waysUsed } from '../model/ops'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Earthing, ID, Supply } from '../model/types'
 import { Empty, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle, useIsPhone } from '../ui/kit'
 import { CircuitEditor } from './CircuitEditor'
 import { NewCircuitModal } from './NewCircuit'
+import { limitOhm } from './Reading'
+import { CompanyStrip } from '../ui/Company'
 
 const EARTHING: Earthing[] = ['TN-S', 'TN-C-S (PME)', 'TN-C-S (PNB)', 'TT', 'TN-C', 'IT']
 
@@ -59,6 +61,18 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
             <Num label="Electrode resistance RA" unit="Ω" value={s.electrodeRa} dp={1} min={0} onChange={(v) => set((x) => void (x.electrodeRa = v), 'sra')} />
           </div>
         )}
+        {s.earthing === 'TT' && (
+          <div className={`issue ${zeOf(p).from === 'none' || (s.electrodeRa ?? 0) > 200 ? 'warn' : 'info'}`}>
+            <div>
+              {zeOf(p).from === 'none'
+                ? 'On a TT supply the earth is your own electrode. Enter RA, or a measured Ze: until then the Zs figures are not to be relied on.'
+                : zeOf(p).from === 'electrode'
+                  ? 'RA is used as the loop impedance at the origin, until a measured Ze is entered.'
+                  : 'The Ze entered is used for every Zs.'}
+              {(s.electrodeRa ?? 0) > 200 ? ' Over 200 Ω an electrode may not stay steady as the ground dries out: test it again, or add to it (411.5.3).' : ''}
+            </div>
+          </div>
+        )}
         <div className="grid c2">
           <Text label="Distributor" value={s.dno} onChange={(v) => set((x) => void (x.dno = v), 'sdno')} />
           <Text label="MPAN" value={s.mpan} onChange={(v) => set((x) => void (x.mpan = v), 'smpan')} />
@@ -67,6 +81,34 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
         <p className="tiny faint">Ze and Ipf feed every Zs and fault-current check in the project, and are carried onto certificates.</p>
       </div>
     </Modal>
+  )
+}
+
+/** What the chargers with load management come down to, in a line. */
+function managedLine(d: Demand): string | undefined {
+  const t = turnedDown(d)
+  if (!t) return undefined
+  const what = t.count > 1 ? 'Car chargers' : 'Car charger'
+  // below 6 A a charger cannot run at all: it waits
+  return t.to < 6 ? `${what} paused when everything else is on, to stay within the supply.` : `${what} turned down to ${Math.floor(t.to)} A${t.count > 1 ? ' between them' : ''} when everything else is on.`
+}
+
+/** The load on each phase of a three-phase board, to see how evenly it is shared. */
+function PhaseLoad({ d, limit }: { d: Demand; limit?: number }) {
+  const phases = ['L1', 'L2', 'L3'] as const
+  const top = Math.max(limit ?? 0, ...phases.map((k) => d.perPhase[k]), 1)
+  return (
+    <div className="phase-load" title="After-diversity load on each phase">
+      {phases.map((k) => [
+        <b key={k}>{k}</b>,
+        <div key={`${k}b`} className={`bar ${limit && d.perPhase[k] > limit + 0.5 ? 'warn' : ''}`}>
+          <i style={{ width: `${(d.perPhase[k] / top) * 100}%` }} />
+        </div>,
+        <span key={`${k}a`} className="mono">
+          {d.perPhase[k].toFixed(0)} A
+        </span>,
+      ])}
+    </div>
   )
 }
 
@@ -99,16 +141,13 @@ export function CircuitsTab() {
           <Play size={16} /> <span className="desk-only">Working diagrams</span>
           <span className="phone-only">Diagrams</span>
         </button>
-        {/* on a phone the card just below does the same, and there is not the width for both */}
-        <button className="btn desk-only" onClick={() => setSupply(true)}>
-          <Zap size={16} /> Supply
-        </button>
         <button className="btn primary" data-edit onClick={() => setAdding('any')}>
           <Plus size={16} /> Circuit
         </button>
       </div>
       <div className="page">
         <div className="page-inner col gap16">
+          <CompanyStrip phone />
           <button className="card click row wrap" style={{ textAlign: 'left', gap: 18 }} onClick={() => setSupply(true)}>
             <div className="proj-ico">
               <Zap size={18} />
@@ -124,8 +163,8 @@ export function CircuitsTab() {
               </b>
             </div>
             <div className="stat">
-              <span className="tiny muted">Ze</span>
-              <b style={{ fontSize: 15 }}>{fmtOhm(p.supply.ze)} Ω</b>
+              <span className="tiny muted">{zeOf(p).from === 'electrode' ? 'RA (electrode)' : 'Ze'}</span>
+              <b style={{ fontSize: 15 }}>{zeOf(p).from === 'none' ? 'not entered' : `${fmtOhm(zeOf(p).z)} Ω`}</b>
             </div>
             <div className="stat">
               <span className="tiny muted">Ipf</span>
@@ -152,8 +191,11 @@ export function CircuitsTab() {
             const twice = [...new Set(cs.filter((c) => sameWay(p, c).length).map((c) => circuitRef(p, c)))]
             const z = boardZdb(p, b)
             const dem = boardDemand(p, b.id)
-            const limit = incomingRating(p, b.id)
-            const over = limit !== undefined && isFinite(limit) && dem.diversified > limit + 0.5
+            const most = incomingRating(p, b.id)
+            const limit = most !== undefined && isFinite(most) ? most : undefined
+            const over = limit !== undefined && dem.diversified > limit + 0.5
+            const ways = waysUsed(p, b)
+            const managed = managedLine(dem)
             return (
               <div key={b.id} className="col gap8">
                 <div className="row wrap">
@@ -162,27 +204,43 @@ export function CircuitsTab() {
                     {b.name}
                   </h2>
                   <span className="small muted">
-                    {cs.length}/{b.ways} ways · Zdb {fmtOhm(z.z)} Ω ({z.source}) · {b.mainRating} A {b.mainType}
+                    {ways.used}/{ways.of} ways · Zdb {z.missing ? '— (sub-main not wired)' : `${fmtOhm(z.z)} Ω (${z.source})`} · {b.mainRating} A {b.mainType}
                     {b.spd ? ` · SPD ${b.spdType}` : ''}
                   </span>
                   <span className="grow" />
                   <span className={`chip ${over ? 'warn' : ''}`} title={`Estimated maximum demand after diversity${b.phases === 3 ? ' on the busiest phase' : ''}, against the device that feeds this board`}>
-                    Demand ≈ {dem.diversified.toFixed(0)} A{b.phases === 3 ? ' a phase' : ''}{limit !== undefined && isFinite(limit) ? ` of ${limit} A` : ''}
+                    Demand ≈ {dem.diversified.toFixed(0)} A{b.phases === 3 ? ' a phase' : ''}{limit !== undefined ? ` of ${limit} A` : ''}
                   </span>
-                  {b.phases === 3 && (
-                    <span className="chip" title="After-diversity load per phase">
-                      L1 {dem.perPhase.L1.toFixed(0)} · L2 {dem.perPhase.L2.toFixed(0)} · L3 {dem.perPhase.L3.toFixed(0)} A
-                    </span>
-                  )}
                   <button className="btn sm" data-edit onClick={() => setAdding(b.id)}>
                     <Plus size={14} /> Add
                   </button>
                 </div>
+                {b.phases === 3 && cs.length > 0 && <PhaseLoad d={dem} limit={limit} />}
                 {over && (
                   <div className="issue warn">
                     <div>
-                      <b>Estimated demand {dem.diversified.toFixed(0)} A is above the {limit} A that feeds this board.</b> The estimate uses simple On-Site Guide style diversity, which is cautious. Assess the real load, or allow for load curtailment (for example an EV charge point with load management).
+                      <b>Estimated demand {dem.diversified.toFixed(0)} A is above the {limit} A that feeds this board.</b> The estimate uses simple On-Site Guide style diversity, which is cautious. Assess the real load.
+                      {dem.plainEv ? ' The car charger is counted in full: load management would bring this down. If it has it, switch it on in the charger’s circuit.' : ''}
+                      {managed ? ` ${managed}` : ''}
                     </div>
+                  </div>
+                )}
+                {!over && managed && (
+                  <div className="issue info">
+                    <div>{managed}</div>
+                  </div>
+                )}
+                {ways.used > ways.of && (
+                  <div className="issue warn">
+                    <div>
+                      <b>{ways.used} ways are used, and this board has {ways.of}.</b> {b.phases === 3 ? `That is ${b.ways} ways on each of three phases. ` : ''}Fit a bigger board, or put the number of ways right on it.
+                    </div>
+                  </div>
+                )}
+                {!b.spd && b.fedBy === 'origin' && cs.length > 0 && (
+                  <div className="issue info">
+                    <div className="grow">No surge protection (SPD) on this board. New work needs it unless the customer accepts the risk of damage: note down what was decided.</div>
+                    <span className="reg">443.4.1</span>
                   </div>
                 )}
                 {twice.length > 0 && (
@@ -208,10 +266,10 @@ export function CircuitsTab() {
                           </div>
                           <div className="small muted">
                             {c.ocpd.type} {c.ocpd.curve}
-                            {c.ocpd.rating} · {CABLE_TYPE[c.cable].short} {c.csa}/{c.cpc} mm² · {c.method} · {r.totalLength.toFixed(0)} m
+                            {c.ocpd.rating} · {CABLE_TYPE[c.cable].short} {c.csa}/{c.cpc} mm² · {c.method} · {r.lengthSource === 'none' ? 'no length' : `${r.totalLength.toFixed(0)} m`}
                           </div>
                           <div className="small mono">
-                            VD {r.vdPct !== undefined ? `${r.vdPct.toFixed(1)} %` : '—'} · Zs {fmtOhm(r.zsDesign)} / {fmtOhm(r.zsMax)} Ω · Iz {r.Iz?.toFixed(0) ?? '—'} A
+                            VD {r.vdPct !== undefined ? `${r.vdPct.toFixed(1)} %` : '—'} · Zs {r.lengthSource === 'none' ? '—' : fmtOhm(r.zsDesign)} / {limitOhm(r.zsMax)} Ω · Iz {r.Iz?.toFixed(0) ?? '—'} A
                           </div>
                         </button>
                       )
@@ -257,15 +315,15 @@ export function CircuitsTab() {
                               </td>
                               <td>{c.method}</td>
                               <td className="num">{p.points.filter((x) => x.circuitId === c.id).length}</td>
-                              <td className="num">{r.totalLength.toFixed(1)} m</td>
+                              <td className="num">{r.lengthSource === 'none' ? '—' : `${r.totalLength.toFixed(1)} m`}</td>
                               <td className="num">
                                 {r.Ib.toFixed(0)} / {r.In} / {r.Iz?.toFixed(0) ?? '—'}
                               </td>
                               <td className="num" title={r.vdUpPct > 0.005 ? `${r.vdUpPct.toFixed(2)} % of this is lost before the board` : undefined} style={{ color: r.vdPct !== undefined && r.vdPct > r.vdLimit ? 'var(--bad)' : undefined }}>
                                 {r.vdPct !== undefined ? `${r.vdPct.toFixed(2)} %` : '—'}
                               </td>
-                              <td className="num" style={{ color: r.zsMax !== undefined && r.zsDesign > r.zsMax ? 'var(--bad)' : undefined }}>
-                                {fmtOhm(r.zsDesign)} / {fmtOhm(r.zsMax)}
+                              <td className="num" title={r.zsMax === undefined ? 'Not checked: the maximum comes from the maker' : undefined} style={{ color: r.checks.zs === 'fail' ? 'var(--bad)' : undefined }}>
+                                {r.lengthSource === 'none' ? '—' : fmtOhm(r.zsDesign)} / {limitOhm(r.zsMax)}
                               </td>
                               <td>
                                 <StatusChip status={r.status} />

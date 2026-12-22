@@ -6,6 +6,7 @@ import { isLamp, worked } from '../model/lighting'
 import type { Project } from '../model/types'
 import { uid } from '../model/ops'
 import { roomForItem } from '../geom/geom'
+import { pointExpectations, resultFor } from '../elec/calc'
 import { findLevel } from '../elec/routes'
 import type { Part, PartKind, Schematic, Wire, WireColour } from './types'
 
@@ -397,7 +398,8 @@ export function blank(name = 'New diagram'): Schematic {
 
 /**
  * A lighting circuit of the building, drawn so that it can be switched: each set of lights with the
- * switches that work it — one-way, two-way or with intermediates — fed from the circuit's own breaker.
+ * switches that work it — one-way, two-way, with intermediates, or a detector — fed from the circuit's own
+ * breaker. It follows the cables there are: lights that nothing reaches yet are drawn with no feed, and stay dark.
  * Sets are stacked `perColumn` high and then start a new column, so a big circuit still fits a wide screen.
  */
 export function fromLighting(p: Project, circuitId: string, perColumn = 4): Schematic | undefined {
@@ -426,14 +428,27 @@ export function fromLighting(p: Project, circuitId: string, perColumn = 4): Sche
   const groups = p.switching.filter((g) => worked(g).some((id) => pts.get(id)?.circuitId === c.id))
   const grouped = new Set(groups.flatMap(worked))
   const loose = p.points.filter((x) => x.circuitId === c.id && isLamp(x.kind) && !grouped.has(x.id))
-  const rows: { switches: string[]; lights: string[]; fanOnly?: boolean }[] = [...groups.map((g) => ({ switches: g.switches.filter((id) => pts.has(id)), lights: worked(g).filter((id) => pts.has(id)), fanOnly: !g.lights.length })), ...loose.map((x) => ({ switches: [], lights: [x.id] }))].filter((r) => r.lights.length)
-  if (!rows.length) return undefined
+  const exp = pointExpectations(p, resultFor(p, c))
+  // with no cables at all there is nothing to follow, and it is drawn as it is meant to be
+  const cabled = [...exp.values()].some((e) => e.connected)
+  const reached = (id: string) => !cabled || !!exp.get(`p:${id}`)?.connected
+  const wired = (r: { switches: string[] }, id: string) => reached(id) && (!r.switches.length || r.switches.some(reached))
+  const all: { switches: string[]; lights: string[]; fanOnly?: boolean; dead?: boolean }[] = [...groups.map((g) => ({ switches: g.switches.filter((id) => pts.has(id)), lights: worked(g).filter((id) => pts.has(id)), fanOnly: !g.lights.length })), ...loose.map((x) => ({ switches: [], lights: [x.id] }))].filter((r) => r.lights.length)
+  if (!all.length) return undefined
+  const dark: string[] = []
+  const rows = all.map((r) => {
+    const live = r.lights.filter((id) => wired(r, id))
+    dark.push(...r.lights.filter((id) => !live.includes(id)).map(name))
+    return live.length ? { ...r, lights: live } : { ...r, dead: true }
+  })
 
+  /** A movement detector on its own: it wants a neutral, and lets go by itself. */
+  const detector = (r: (typeof rows)[number]) => r.switches.length === 1 && pts.get(r.switches[0])?.kind === 'pir'
   const per = Math.max(1, Math.min(perColumn, rows.length))
   const columns: (typeof rows)[] = []
   for (let i = 0; i < rows.length; i += per) columns.push(rows.slice(i, i + per))
   // a row with two-way switching stands taller than a plain one
-  const pitch = (r: (typeof rows)[number]) => (r.switches.length > 1 ? 5 : 4)
+  const pitch = (r: (typeof rows)[number]) => (r.switches.length > 1 || detector(r) ? 5 : 4)
   const bottom = 2 + Math.max(...columns.map((col) => col.reduce((sum, r) => sum + pitch(r), 0)))
   let bus = `${m}.out`
   let x0 = 7
@@ -451,21 +466,28 @@ export function fromLighting(p: Project, circuitId: string, perColumn = 4): Sche
     col.forEach((r) => {
       const y = band + 2
       band += pitch(r)
-      const tap = b.J(x0, y)
-      b.W(line, tap, 'brown')
-      line = tap
-      let feed = tap
+      let feed = r.dead ? '' : b.J(x0, y)
+      if (feed) {
+        b.W(line, feed, 'brown')
+        line = feed
+      }
+      let needs = ''
       const n = r.switches.length
       r.switches.forEach((id, k) => {
         const x = x0 + 3 + k * 4
         const label = name(id)
-        if (n === 1) {
+        if (n === 1 && detector(r)) {
+          const sw = b.P('pir', x, y, { label, hold: 10 })
+          if (feed) b.W(feed, `${sw}.l`, 'brown')
+          feed = `${sw}.out`
+          needs = `${sw}.n`
+        } else if (n === 1) {
           const sw = b.P('sw1', x, y, { label })
-          b.W(feed, `${sw}.c`, 'brown')
+          if (feed) b.W(feed, `${sw}.c`, 'brown')
           feed = `${sw}.l1`
         } else if (k === 0) {
           const sw = b.P('sw2', x, y, { label })
-          b.W(feed, `${sw}.c`, 'brown')
+          if (feed) b.W(feed, `${sw}.c`, 'brown')
           feed = sw
         } else if (k === n - 1) {
           const sw = b.P('sw2', x, y, { rot: 2, label })
@@ -486,14 +508,20 @@ export function fromLighting(p: Project, circuitId: string, perColumn = 4): Sche
       const room = roomOf(r.lights[0])
       const count = [lamps.length > 1 ? `${lamps.length} lights` : '', fans.length && lamps.length ? (fans.length === 1 ? 'fan' : `${fans.length} fans`) : fans.length > 1 ? `${fans.length} fans` : ''].filter(Boolean).join(' and ')
       // one of them is called by its own name; several by the room and how many there are
-      const label = r.lights.length === 1 ? name(r.lights[0]) : `${room || 'Lights'} · ${count}`
+      const label = `${r.lights.length === 1 ? name(r.lights[0]) : `${room || 'Lights'} · ${count}`}${r.dead ? ' (not wired yet)' : ''}`
       const watts = Math.max(5, lamps.reduce((sum, id) => sum + (pointKind(pts.get(id)!.kind).watts ?? 10), 0) + fans.length * 20)
       const l = lamps.length ? b.P('lamp', lampX, y, { label, watts }) : b.P('load', lampX, y, { label, watts, icon: 'fan' })
-      b.W(feed, `${l}.l`, 'brown')
+      if (feed) b.W(feed, `${l}.l`, 'brown')
       const ret = b.J(railX, y)
       b.W(`${l}.n`, ret, 'blue')
       if (neutral) b.W(neutral, ret, 'blue')
       neutral = ret
+      if (needs) {
+        const own = b.J(railX, y + 2)
+        b.W(ret, own, 'blue')
+        b.W(needs, own, 'blue', [[x0 + 3, y + 2]])
+        neutral = own
+      }
     })
     // down to the neutral that runs back along the bottom
     const end = b.J(railX, bottom)
@@ -503,5 +531,5 @@ export function fromLighting(p: Project, circuitId: string, perColumn = 4): Sche
     foot = end
     x0 = railX + 3
   })
-  return b.done(`${c.name} — how it switches`, 'Made from the lighting circuit in the building: every set of lights with the switches that work it. Tap a switch to work it.', c.id)
+  return b.done(`${c.name} — how it switches`, 'Made from the lighting circuit in the building: every set of lights with the switches that work it. Tap a switch to work it.' + (dark.length ? ` Not wired yet, so dark: ${dark.slice(0, 6).join(', ')}${dark.length > 6 ? ` and ${dark.length - 6} more` : ''}.` : ''), c.id)
 }

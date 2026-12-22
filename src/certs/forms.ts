@@ -9,11 +9,14 @@ import { STANDARD } from '../elec/bs7671'
 import { EICR_ITEMS, EICR_OUTCOMES, EIC_ITEMS, EIC_OUTCOMES, PASS_FAIL } from './schedules'
 import { chkKey, extraItems, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
 
+/** What a confirmation of remedial work can come to. */
+export const REMEDIAL_DONE = 'Everything coded C1, C2 or FI has been put right or settled'
+export const REMEDIAL_PART = 'Some of it is still to be done'
+
 type W = FieldDef['w']
 const t = (id: string, label: string, w?: W, x: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'text', w, ...x })
 const a = (id: string, label: string, x: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'area', w: 12, ...x })
 const d = (id: string, label: string, w: W = 3): FieldDef => ({ id, label, type: 'date', w })
-const n = (id: string, label: string, unit: string, w: W = 3): FieldDef => ({ id, label, type: 'number', unit, w })
 const sel = (id: string, label: string, options: string[], w: W = 4): FieldDef => ({ id, label, type: 'select', options, w })
 const yn = (id: string, label: string, w: W = 4, options = ['Yes', 'No', 'N/A']): FieldDef => ({ id, label, type: 'choice', options, w })
 const ck = (id: string, label: string, w: W = 4): FieldDef => ({ id, label, type: 'check', w })
@@ -94,11 +97,13 @@ const INSTRUMENTS: SectionDef = {
   fields: [t('instMft', 'Multifunction tester', 4), t('instContinuity', 'Continuity', 4), t('instInsulation', 'Insulation resistance', 4), t('instLoop', 'Earth fault loop impedance', 4), t('instRcd', 'RCD', 4), t('instElectrode', 'Earth electrode resistance', 4)],
 }
 
+const SCHED_TESTS = t('schedTests', 'Schedules of test results attached (number)', 3, { auto: true })
+
 const BOARDS: SectionDef = {
   kind: 'boards',
   id: 'boards',
   title: 'Schedule of circuit details and test results',
-  note: 'One schedule per consumer unit or distribution board. Pull the circuits and your recorded readings straight from the project, then adjust anything by hand.',
+  screenNote: 'One schedule for each consumer unit or distribution board. Pull the circuits and your recorded readings straight from the project, or add the usual circuits, then adjust anything by hand.',
 }
 
 const sign = (id: string, label: string, declaration: string) => ({ id, label, declaration })
@@ -137,7 +142,7 @@ const EIC: FormDef = {
         yn('permittedExceptions', 'Details of permitted exceptions (411.3.3) recorded', 6),
         t('nextInspection', 'I/we recommend that this installation is further inspected and tested after an interval of not more than', 8, { placeholder: 'e.g. 10 years' }),
         t('schedInspections', 'Schedules of inspections attached (number)', 3),
-        t('schedTests', 'Schedules of test results attached (number)', 3),
+        SCHED_TESTS,
       ],
     },
     SUPPLY,
@@ -149,7 +154,6 @@ const EIC: FormDef = {
       kind: 'signatures',
       id: 'sign',
       title: 'Declarations',
-      note: 'Where one person is responsible for the design, construction, inspection and testing, sign all three.',
       roles: [
         sign('design', 'For the design', `I/we, being the person(s) responsible for the design of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the design, hereby certify that the design work for which I/we have been responsible is to the best of my/our knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`),
         sign('construction', 'For the construction', `I, being the person responsible for the construction of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the construction, hereby certify that the construction work for which I have been responsible is to the best of my knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`),
@@ -219,7 +223,7 @@ const EICR: FormDef = {
       kind: 'fields',
       id: 'reason',
       title: 'B. Reason for producing this report',
-      fields: [a('reason', 'Reason for producing this report', { placeholder: 'e.g. Landlord periodic inspection, change of occupancy, mortgage or insurance request' }), d('inspDateFrom', 'Inspection and testing carried out from'), d('inspDateTo', 'to')],
+      fields: [a('reason', 'Reason for producing this report', { placeholder: 'e.g. Landlord periodic inspection, change of occupancy, mortgage or insurance request' }), d('inspDateFrom', 'Inspection and testing carried out from'), d('inspDateTo', 'Inspection and testing carried out to')],
     },
     {
       kind: 'fields',
@@ -248,7 +252,6 @@ const EICR: FormDef = {
         a('operationalLimitations', 'Operational limitations including the reasons'),
       ],
     },
-    { kind: 'observations', id: 'obs', title: 'K. Observations', note: 'C1 and C2 are recorded in the first part and make the report unsatisfactory. C3 and FI are recorded in the advisory part.' },
     {
       kind: 'fields',
       id: 'summary',
@@ -262,8 +265,25 @@ const EICR: FormDef = {
       note: 'Where the overall assessment is unsatisfactory, observations classified C1 (danger present) or C2 (potentially dangerous) should be acted upon as a matter of urgency. Observations classified C3 (improvement recommended) and FI (further investigation) should be given due consideration.',
       fields: [d('nextInspectionDate', 'Subject to the necessary remedial action being taken, further inspection and testing is recommended by', 6), t('nextReason', 'Reason for the recommended interval', 6)],
     },
-    SUPPLY,
-    PARTICULARS,
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'G. Declaration',
+      roles: [
+        sign('inspector', 'Inspected and tested by', 'I/we, being the person(s) responsible for the inspection and testing of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the inspection and testing, hereby declare that the information in this report, including the observations and the attached schedules, provides an accurate assessment of the condition of the electrical installation taking into account the stated extent and limitations.'),
+        sign('authoriser', 'Report authorised for issue by', 'Authorised for issue on behalf of the contractor.'),
+      ],
+    },
+    {
+      kind: 'fields',
+      id: 'schedules',
+      title: 'H. Schedules',
+      note: 'The attached schedules are part of this document, and this report is valid only when they are attached to it.',
+      fields: [t('schedInspections', 'Inspection schedules attached (number)', 6, { auto: true }), { ...SCHED_TESTS, w: 6 }],
+    },
+    { ...SUPPLY, title: `I. ${SUPPLY.title}` },
+    { ...PARTICULARS, title: 'J. Particulars of the installation referred to in this report' },
+    { kind: 'observations', id: 'obs', title: 'K. Observations', note: 'C1 and C2 are recorded in the first part and make the report unsatisfactory. C3 and FI are recorded in the advisory part.' },
     {
       kind: 'checklist',
       id: 'insp',
@@ -274,15 +294,6 @@ const EICR: FormDef = {
     },
     BOARDS,
     INSTRUMENTS,
-    {
-      kind: 'signatures',
-      id: 'sign',
-      title: 'G. Declaration',
-      roles: [
-        sign('inspector', 'Inspected and tested by', 'I/we, being the person(s) responsible for the inspection and testing of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the inspection and testing, hereby declare that the information in this report, including the observations and the attached schedules, provides an accurate assessment of the condition of the electrical installation taking into account the stated extent and limitations.'),
-        sign('authoriser', 'Report authorised for issue by', 'Authorised for issue on behalf of the contractor.'),
-      ],
-    },
     {
       kind: 'text',
       id: 'guidance',
@@ -351,7 +362,7 @@ const MEIWC: FormDef = {
       kind: 'fields',
       id: 'circuit',
       title: 'D. Circuit details and test results',
-      note: 'Choose the circuit under “Pull from project” to fill this section from the model and your recorded readings.',
+      screenNote: 'Choose the circuit under “Pull from project” to fill this section from the model and your recorded readings.',
       fields: [
         t('dbRef', 'Distribution board reference and location', 6),
         t('circuitRef', 'Circuit number and description', 6),
@@ -384,6 +395,7 @@ const MEIWC: FormDef = {
         yn('rcdBtn', 'RCD test button satisfactory', 3),
         yn('afddBtn', 'AFDD test button satisfactory', 3),
         yn('spdOk', 'SPD functionality confirmed', 3),
+        a('circuitRemarks', 'Remarks on the circuit and its readings', { quiet: true }),
         t('instMft', 'Test instrument serial number(s)', 6),
       ],
     },
@@ -755,12 +767,54 @@ const PAT: FormDef = {
   description: 'Equipment register with visual inspection, earth continuity and insulation results. Pulls appliances from the asset register.',
   sections: [
     { kind: 'fields', id: 'client', title: 'Client and site', fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Site address'), d('visitDate', 'Date of testing', 4), t('instMft', 'Test instrument serial number', 4), d('nextVisit', 'Suggested re-test date', 4)] },
-    { kind: 'table', id: 'items', title: 'Equipment register', columns: [{ id: 'tag', label: 'ID', w: 4 }, { id: 'desc', label: 'Description', w: 9 }, { id: 'location', label: 'Location', w: 7 }, { id: 'cls', label: 'Class', w: 3, type: 'select', options: ['I', 'II', 'III'] }, { id: 'visual', label: 'Visual', w: 3, type: 'tick' }, { id: 'earth', label: 'Earth (Ω)', w: 3 }, { id: 'ir', label: 'IR (MΩ)', w: 3 }, { id: 'fuse', label: 'Fuse (A)', w: 3 }, { id: 'result', label: 'Result', w: 3, type: 'select', options: ['Pass', 'Fail'] }, { id: 'notes', label: 'Notes', w: 7 }], addLabel: 'Add item' },
-    { kind: 'fields', id: 'summary', title: 'Summary', fields: [t('patTested', 'Items tested', 3), t('patPassed', 'Passed', 3), t('patFailed', 'Failed', 3), a('defects', 'Failed items and action taken')] },
+    { kind: 'table', id: 'items', title: 'Equipment register', columns: [{ id: 'tag', label: 'ID', w: 4 }, { id: 'desc', label: 'Description', w: 9 }, { id: 'location', label: 'Location', w: 7 }, { id: 'cls', label: 'Class', w: 3, type: 'select', options: ['I', 'II', 'III'] }, { id: 'date', label: 'Tested', w: 4, type: 'date' }, { id: 'visual', label: 'Visual', w: 3, type: 'tick' }, { id: 'earth', label: 'Earth (Ω)', w: 3 }, { id: 'ir', label: 'IR (MΩ)', w: 3 }, { id: 'fuse', label: 'Fuse (A)', w: 3 }, { id: 'result', label: 'Result', w: 3, type: 'select', options: ['Pass', 'Fail'] }, { id: 'notes', label: 'Notes', w: 7 }], addLabel: 'Add item' },
+    { kind: 'fields', id: 'summary', title: 'Summary', fields: [t('patTested', 'Items tested', 3, { auto: true }), t('patPassed', 'Passed', 3, { auto: true }), t('patFailed', 'Failed', 3, { auto: true }), a('defects', 'Failed items and action taken')] },
     { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('engineer', 'Inspected and tested by', 'I certify that the equipment listed has been inspected and tested in accordance with the IET Code of Practice and the results are as recorded.')] },
   ],
 }
 
-export const FORMS: FormDef[] = [EIC, EICR, MEIWC, FIRE_INSTALL, FIRE_COMMISSION, FIRE_SERVICE, FIRE_DOMESTIC, EL_COMPLETION, EL_PERIODIC, EV, PV, DANGER, ISOLATION, RISK, HANDOVER, PAT]
+// ───────── Putting right what a report found ─────────
+
+const REMEDIAL: FormDef = {
+  id: 'remedial',
+  title: 'Confirmation of Remedial Work',
+  short: 'Remedial work',
+  prefix: 'RW',
+  standard: STANDARD,
+  category: 'BS 7671 follow-up',
+  description: 'Goes with an unsatisfactory EICR: each C1, C2 and FI with what was done about it, when, and the certificate for the work.',
+  sections: [
+    { kind: 'fields', id: 'client', title: 'Client and installation', fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Installation address')] },
+    { kind: 'fields', id: 'report', title: 'The report this follows', fields: [t('reportNo', 'Report number', 4), d('reportDate', 'Date of the report', 4), t('reportBy', 'Inspected by', 4)] },
+    {
+      kind: 'table',
+      id: 'works',
+      title: 'Work done',
+      screenNote: 'Tick each one when it is done, or has been looked into and settled. In England a landlord usually has 28 days from the inspection to have this done, and then has to give this confirmation to the tenants and the council.',
+      columns: [
+        { id: 'code', label: 'Code', w: 3, type: 'select', options: ['C1', 'C2', 'FI', 'C3'] },
+        { id: 'item', label: 'Item', w: 3 },
+        { id: 'fault', label: 'What was found', w: 12 },
+        { id: 'done', label: 'Done', w: 3, type: 'tick' },
+        { id: 'how', label: 'What was done', w: 12 },
+        { id: 'date', label: 'Date', w: 5, type: 'date' },
+        { id: 'cert', label: 'Certificate no.', w: 6 },
+      ],
+      addLabel: 'Add a line',
+    },
+    { kind: 'fields', id: 'result', title: 'Result', fields: [sel('remedialResult', 'Where this leaves the report', [REMEDIAL_DONE, REMEDIAL_PART], 12), a('outstanding', 'Still to be done, and anything else to say')] },
+    {
+      kind: 'signatures',
+      id: 'sign',
+      title: 'Declaration',
+      roles: [
+        sign('engineer', 'Work carried out and confirmed by', `I confirm that the work recorded above as done has been carried out, inspected and tested, and that the installation as altered complies with ${STANDARD} so far as that work goes. Where the work needs a certificate of its own, its number is given.`),
+        sign('customer', 'Received by', 'I have received this confirmation. It is to be kept with the report it follows.'),
+      ],
+    },
+  ],
+}
+
+export const FORMS: FormDef[] = [EIC, EICR, MEIWC, REMEDIAL, FIRE_INSTALL, FIRE_COMMISSION, FIRE_SERVICE, FIRE_DOMESTIC, EL_COMPLETION, EL_PERIODIC, EV, PV, DANGER, ISOLATION, RISK, HANDOVER, PAT]
 export const FORM: Record<string, FormDef> = Object.fromEntries(FORMS.map((f) => [f.id, f]))
 export const FORM_CATEGORIES = [...new Set(FORMS.map((f) => f.category))]

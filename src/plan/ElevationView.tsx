@@ -19,9 +19,12 @@ import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame
 import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeBoard, placeItem, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
 import { ASSET_TYPE, addAssetOfType, isLinked } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
-import type { Asset, Board, ID, NodeRef, Point, Vec2 } from '../model/types'
+import type { Asset, Board, ID, NodeRef, Opening, Point, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
+import { clearOfOpenings, fitOpening } from '../model/openings'
 import { PointerSet, isMouseWheel } from './pointers'
+import { useStepBack } from './stepBack'
+import { WallPlace, type Along } from './WallPlace'
 import { AssetSymbol, BoardSymbol, PointSymbol } from './symbols'
 
 interface View {
@@ -44,6 +47,9 @@ type Gesture =
   | { kind: 'pan'; sx: number; sy: number; view: View; moved: boolean; hit: string | null }
   | { kind: 'item'; sx: number; sy: number; moved: boolean; hit: string; ds: number; dz: number }
   | { kind: 'pinch'; d0: number; mx: number; my: number; view: View }
+
+/** Every drag is one change to the job, told apart from the one before it by its number. */
+let drags = 0
 
 export function ElevationView() {
   const p = useProject()
@@ -186,6 +192,10 @@ export function ElevationView() {
   const risen = !!cd && !cd.pts.length && leavesItem()
   /** The last cable has just been taken to an item, and nothing has been drawn since. */
   const landed = !!cd?.joined && !cd.pts.length && !risen
+  useStepBack(cd && ui.tool === 'connect' ? cd.pts.length || (landed ? 0 : 1) : 0, () => {
+    undoCableCorner()
+    return true
+  })
 
   /** Where a tap on the wall lands: on the 50 mm grid, and onto the height or line of what is already there if it is close. */
   const place = (s: number, z: number) => {
@@ -311,27 +321,50 @@ export function ElevationView() {
   }
 
   // ── Moving things about the wall ──
-  const moveItem = (hit: string, s: number, z: number) => {
+  /** Put something at a place on the wall — on the 50 mm grid while it is dragged, exactly there when it was typed. */
+  const moveItem = (hit: string, s: number, z: number, key: string, exact = false) => {
     const [ht, hid] = hit.split(':')
-    const q = fromFace(f, Math.max(0, Math.min(L, snap(s))))
+    const snapped = (n: number) => (exact ? Math.round(n * 1000) / 1000 : snap(n))
+    const q = fromFace(f, Math.max(0, Math.min(L, snapped(s))))
     mutate((d) => {
+      if (ht === 'opening') {
+        const o = d.buildings.find((x) => x.id === building.id)?.levels.find((x) => x.id === level.id)?.openings.find((x) => x.id === hid)
+        if (!o) return
+        // a door stands on the floor: only a window goes up and down
+        const sill = o.kind === 'window' ? Math.max(0, Math.min(H - o.height, snapped(z - o.height / 2))) : o.sill
+        const at = openings.find((x) => x.o.id === hid)
+        // it is put by its edge, so that the gap to the corner is a round number
+        const mid = exact ? q : fromFace(f, snap(s - o.width / 2) + o.width / 2)
+        o.sill = sill
+        if (at) Object.assign(o, fitOpening(level, { ...o, x: mid.x, y: mid.y }))
+        return
+      }
       if (ht === 'asset') {
         const a = d.assets.find((x) => x.id === hid)
         if (!a) return
         a.x = q.x + f.n.x * (a.d / 2)
         a.y = q.y + f.n.y * (a.d / 2)
-        a.h = Math.max(0, Math.min(headOn(s) - a.ht, snap(z - a.ht / 2)))
+        a.h = Math.max(0, Math.min(headOn(s) - a.ht, snapped(z - a.ht / 2)))
         return
       }
       const it: Point | Board | undefined = ht === 'board' ? d.boards.find((x) => x.id === hid) : d.points.find((x) => x.id === hid)
       if (!it) return
-      it.x = q.x
-      it.y = q.y
-      it.h = Math.max(0, Math.min(headOn(s), snap(z)))
-    }, `elev:${hit}`)
+      it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
+      // beside a door or a window, not in it
+      const to = clearOfOpenings(level, q, it.h, 'kind' in it ? it.kind : undefined)
+      it.x = to.x
+      it.y = to.y
+    }, key, true)
   }
 
   const hitOf = (e: React.PointerEvent): string | null => hitUnder(e)
+
+  const dragKey = useRef('')
+  /** A drag given up part-way puts things back where they were. */
+  const giveUp = () => {
+    if (gesture.current?.kind === 'item' && gesture.current.moved) useStore.getState().takeBack(dragKey.current)
+    gesture.current = null
+  }
 
   const onDown = (e: React.PointerEvent) => {
     if (ptrs.current.palm(e.pointerType, performance.now())) return
@@ -345,16 +378,24 @@ export function ElevationView() {
     const fingers = ptrs.current.all()
     if (fingers.length >= 2) {
       const [a, b] = fingers
+      giveUp()
       gesture.current = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, view: viewRef.current }
       return
     }
     const hit = hitOf(e)
-    const ht = hit?.split(':')[0]
+    const [ht, id] = (hit ?? '').split(':')
+    dragKey.current = `wall:${++drags}`
+    // with a finger, a drag moves the drawing unless it begins on what has been chosen first with a tap
+    const chosen = !!ui.selection && ui.selection.t === ht && 'id' in ui.selection && ui.selection.id === id
     // in a copy that cannot be changed, a tap picks something out and a drag only moves the drawing
-    if (ui.tool === 'select' && hit && (ht === 'point' || ht === 'board' || ht === 'asset') && !readOnly(useStore.getState())) {
+    if (ui.tool === 'select' && hit && (e.pointerType !== 'touch' || chosen) && !readOnly(useStore.getState())) {
       const w = toWall(x, y)
-      const id = hit.split(':')[1]
-      const it = ht === 'asset' ? p.assets.find((q) => q.id === id) : ht === 'board' ? p.boards.find((q) => q.id === id) : p.points.find((q) => q.id === id)
+      const op = ht === 'opening' ? openings.find((q) => q.o.id === id) : undefined
+      if (op) {
+        gesture.current = { kind: 'item', sx: x, sy: y, moved: false, hit, ds: op.s - w.s, dz: op.o.sill + op.o.height / 2 - w.z }
+        return
+      }
+      const it = ht === 'asset' ? p.assets.find((q) => q.id === id) : ht === 'board' ? p.boards.find((q) => q.id === id) : ht === 'point' ? p.points.find((q) => q.id === id) : undefined
       if (it) {
         const s0 = toFace(f, v(it.x, it.y)).s
         const z0 = ht === 'asset' ? it.h + (it as Asset).ht / 2 : it.h
@@ -391,7 +432,7 @@ export function ElevationView() {
     if (g.kind === 'pan') setView({ ...g.view, cx: g.view.cx - (x - g.sx) / g.view.k, cy: g.view.cy - (y - g.sy) / g.view.k })
     else {
       const w = toWall(x, y)
-      moveItem(g.hit, w.s + g.ds, w.z + g.dz)
+      moveItem(g.hit, w.s + g.ds, w.z + g.dz, dragKey.current)
       const [ht, hid] = g.hit.split(':')
       const cur = useStore.getState().ui.selection
       if (!cur || cur.t !== ht || cur.id !== hid) select({ t: ht, id: hid } as never)
@@ -412,8 +453,9 @@ export function ElevationView() {
       gesture.current = rest ? { kind: 'pan', sx: rest.x, sy: rest.y, view: viewRef.current, moved: true, hit: null } : null
       return
     }
+    if (!tap) return giveUp()
     gesture.current = null
-    if (tap && !g.moved) tapAt(x, y, g.hit)
+    if (!g.moved) tapAt(x, y, g.hit)
   }
 
   // The wheel and the trackpad, listened for directly so the page itself does not scroll or zoom.
@@ -440,6 +482,7 @@ export function ElevationView() {
     }
     const lost = () => {
       ptrs.current.clear()
+      if (gesture.current?.kind === 'item' && gesture.current.moved) useStore.getState().takeBack(dragKey.current)
       gesture.current = null
     }
     el.addEventListener('wheel', wheel, { passive: false })
@@ -481,6 +524,15 @@ export function ElevationView() {
     )
   }
   const selItem = sel?.t === 'point' ? points.find((q) => q.it.id === sel.id) : sel?.t === 'board' ? boards.find((q) => q.it.id === sel.id) : undefined
+  const selOpening = sel?.t === 'opening' ? openings.find((q) => q.o.id === sel.id) : undefined
+  /** Which side of a door its handle is, seen from here: the other one from its hinges. */
+  const handleRight = (o: Opening) => Math.cos(o.angle) * f.d.x + Math.sin(o.angle) * f.d.y >= 0 !== !!o.hinge
+  const placeTyped = (what: Along, n: number, visit: number) => {
+    if (selOpening) {
+      const { o, s } = selOpening
+      moveItem(`opening:${o.id}`, what === 'left' ? n + o.width / 2 : what === 'right' ? L - n - o.width / 2 : s, (what === 'up' ? n : o.sill) + o.height / 2, `at${what}${o.id}:${visit}`, true)
+    } else if (selItem && sel) moveItem(`${sel.t}:${selItem.it.id}`, what === 'left' ? n : what === 'right' ? L - n : selItem.s, what === 'up' ? n : selItem.it.h, `at${what}${selItem.it.id}:${visit}`, true)
+  }
   const ghost = ui.tool === 'point' || ui.tool === 'board' || ui.tool === 'asset' ? hover && hover.s > -0.05 && hover.s < L + 0.05 && hover.z > -0.05 && hover.z < H + 0.05 ? place(hover.s, hover.z) : null : null
   // what the next tap of the Cable tool would draw
   const ahead = (() => {
@@ -612,7 +664,7 @@ export function ElevationView() {
                 {o.kind === 'window' && (
                   <path d={`M ${s} ${Y(top)} L ${s} ${Y(o.sill)} M ${x} ${Y((top + o.sill) / 2)} L ${x + o.width} ${Y((top + o.sill) / 2)}`} className="elev-glazing" vectorEffect="non-scaling-stroke" />
                 )}
-                {o.kind === 'door' && <circle cx={x + o.width - 0.08} cy={Y(1)} r={0.025} className="elev-knob" />}
+                {o.kind === 'door' && <circle cx={handleRight(o) ? x + o.width - 0.08 : x + 0.08} cy={Y(1)} r={0.025} className="elev-knob" />}
                 {k > 40 && (
                   <text x={s} y={Y(top) + px(14)} textAnchor="middle" fontSize={px(10)} className="elev-note">
                     {o.kind === 'door' ? 'Door' : o.kind === 'window' ? 'Window' : 'Opening'}
@@ -782,6 +834,18 @@ export function ElevationView() {
           )}
         </g>
       </svg>
+
+      {ui.tool === 'select' && !readOnly(useStore.getState()) && (selOpening || (selItem && selItem.side === 'front')) && (
+        <WallPlace
+          key={selOpening?.o.id ?? selItem?.it.id}
+          edges={!!selOpening}
+          L={L}
+          left={selOpening ? selOpening.s - selOpening.o.width / 2 : selItem!.s}
+          right={selOpening ? L - selOpening.s - selOpening.o.width / 2 : L - selItem!.s}
+          up={selOpening ? (selOpening.o.kind === 'window' ? selOpening.o.sill : undefined) : selItem!.it.h}
+          onSet={placeTyped}
+        />
+      )}
 
       {/* the Cable tool: what has been drawn, and where to take it next */}
       {ui.tool === 'connect' && cd && (

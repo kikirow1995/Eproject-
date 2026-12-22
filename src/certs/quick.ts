@@ -1,7 +1,7 @@
 // Quick scheduling: what is offered for a column, and filling a run of boxes in
 // one go. No screen code, so it can be tested.
 
-import { blank, FIRST_RESULT, CIRCUIT_COLS, type ColumnDef, type Row } from './schema'
+import { blank, FIRST_RESULT, CIRCUIT_COLS, isSpare, type ColumnDef, type Row } from './schema'
 
 const OHMS = ['LIM', 'N/A']
 
@@ -35,7 +35,6 @@ const OFFER: Record<string, string[]> = {
   ir: ['>999', 'LIM', 'N/A'],
   earth: OHMS,
   fuse: ['3', '5', '13', 'N/A'],
-  duration: ['3 h', '1 h'],
 }
 
 const TICKS = ['✓', '✗', 'LIM', 'N/A']
@@ -46,6 +45,7 @@ export const KEPT_COLS = new Set(['wiring', 'method', 'maxT', 'bs', 'ka', 'rcdBs
 /** What can be tapped into a column: its marks, then what the certificate and the last jobs used there. */
 export function offered(col: ColumnDef, rows: readonly Row[], remembered: readonly string[] = [], max = 9): string[] {
   if (col.type === 'tick') return TICKS
+  if (col.type === 'date') return []
   if (col.type === 'select') return (col.options ?? []).filter(Boolean)
   const base = OFFER[col.id] ?? []
   const out = [...base]
@@ -99,7 +99,7 @@ export const blanksIn = (rows: readonly Row[], col: string): number => rows.redu
 const RESULTS = CIRCUIT_COLS.slice(FIRST_RESULT).filter((c) => c.id !== 'remarks' && c.id !== 'r2only')
 /** Result boxes still empty on a circuit's row. R1+R2 or R2 will do, not both; a spare way has nothing to test. */
 export function gapsIn(r: Row): number {
-  if (/^spare\b/i.test((r.desc ?? '').trim()) && blank(r.zs) && blank(r.r1r2)) return 0
+  if (isSpare(r)) return 0
   return RESULTS.filter((c) => blank(r[c.id]) && !(c.id === 'r1r2' && !blank(r.r2only))).length
 }
 

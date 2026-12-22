@@ -3,16 +3,11 @@
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { cablePath, findLevel, tailPath, worldPos } from '../elec/routes'
 import {
   bbox,
-  buildingBounds,
   centroid,
   closestOnSeg,
-  interiorPoint,
-  norm,
-  collisionSegs,
   dist,
   fromSite,
   levelAbove,
@@ -21,12 +16,11 @@ import {
   levelWalls,
   nearestWall,
   openingsOnWall,
+  insetPoly,
   pointInPoly,
-  polyArea,
   roomForItem,
   spotsIn,
   sub,
-  stairAt,
   stairCount,
   stairLayout,
   stairRise,
@@ -35,7 +29,7 @@ import {
   toSite,
   v,
 } from '../geom/geom'
-import { cutOut, enclosedRooms, inRegions, onFloor, stairWells, type Region } from '../geom/regions'
+import { cutOut, enclosedRooms, inRegions, levelFootprint, merge, onFloor, overlap, stairWells, type Region } from '../geom/regions'
 import { JOIST_CENTRES, ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { FLAT_THICK, ROOF_THICK, roofForm, type RoofFace, type RoofForm, type RoofPt } from '../geom/roof'
 import { planeOf, type RoofHole } from '../geom/roofwindows'
@@ -48,10 +42,13 @@ import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, wo
 import { isLinked } from '../model/site'
 import { groundHeight, groundPieces, isLine, slopes } from '../model/ground'
 import { buildGarden, drape, drapedShape, roadArea } from './garden'
-import type { Building, Cable, CableTail, Circuit, ID, JoistDir, Level, Placed, Project, Road, Selection, Stair, Vec2, Vec3 } from '../model/types'
+import { mergedMesh } from './mesh'
+import type { Building, Cable, CableTail, Circuit, ID, JoistDir, Level, Placed, Project, Road, Selection, Vec2, Vec3 } from '../model/types'
 import { guardTap } from '../plan/hit'
 import { PointerSet, isMouseWheel } from '../plan/pointers'
 import { OBS_COLOR } from '../plan/symbols'
+import { EYE, fencesOf, inTheWay, nearest, outsideOf, recall, remember, roomsBySize, solidsOf, standingAt, startOnGrounds, stepTo, wallsOf, type Barrier, type Spot, type Standing } from './walk'
+import { facingWall, placeOf, roomAt } from './where'
 
 export interface ViewOpts {
   mode: '3d' | 'walk'
@@ -69,6 +66,23 @@ export interface ViewOpts {
   placing?: boolean
   /** The job's own switches are being worked: what is lit and turning, which switches are on, and whether it is by daylight. */
   work?: { lit: ReadonlySet<ID>; spin: ReadonlySet<ID>; pressed: ReadonlySet<ID>; day: boolean }
+  /** The tape measure is out: taps mark where to measure from and to. */
+  measuring?: boolean
+  /** Whoever asked for this is about to say where to look: the view does not go anywhere of its own accord. */
+  hold?: boolean
+}
+
+/** What the tape measure says: straight from one mark to the other, along the level, up or down, and each mark's height off the floor under it. */
+export interface Measured {
+  from: number
+  to?: { straight: number; along: number; up: number; high: number }
+}
+
+/** A stretch of wall in front of the camera: the storey it is on, and a place on it in the building's own plan. */
+export interface WallSpot {
+  buildingId: ID
+  levelId: ID
+  at: Vec2
 }
 
 export interface Pose {
@@ -82,20 +96,22 @@ export interface Pose {
 
 export interface ViewerEvents {
   onPick(sel: Selection): void
-  onPose(p: Pose): void
+  onPose(p: Pose | null): void
   onLevel(buildingId: ID, levelId: ID): void
   /** A tap while placing: where it landed, or null when it missed the building. */
   onPlace?(hit: Hit3D | null): void
+  /** Close enough to what was being looked for to call it found. */
+  onArrive?(t: Target): void
+  /** What is under the cross in the middle of the view, whenever that changes. */
+  onLook?(sel: Selection): void
+  /** A place on the floor has been marked to walk to, or is no longer. */
+  onAim?(on: boolean): void
+  onMeasure?(m: Measured | null): void
+  /** A wall was tapped. */
+  onWall?(w: WallSpot): void
 }
 
-const EYE = 1.62
-/** The least headroom in an attic that anyone would go into, on hands and knees. */
-const CRAWL = 0.75
 const UP = new THREE.Vector3(0, 1, 0)
-/** The biggest change of floor height that can be walked over in one go. */
-const STEP = 0.55
-
-type Standing = { y: number; levelId: ID; buildingId: ID }
 
 /** A solid block with a plan outline (building-local x, y) standing from height y0 up to y1. */
 function prism(poly: Vec2[], y0: number, y1: number): THREE.BufferGeometry | null {
@@ -136,6 +152,38 @@ const toShape = (reg: Region) => {
   const shape = new THREE.Shape(reg[0].map((q) => new THREE.Vector2(q.x, q.y)))
   for (const h of reg.slice(1)) shape.holes.push(new THREE.Path(h.map((q) => new THREE.Vector2(q.x, q.y))))
   return shape
+}
+
+/** A stretch of wall square-on, or an opening in it: from and to along it, and up it. */
+interface Panel {
+  s0: number
+  s1: number
+  y0: number
+  y1: number
+}
+/** The face of a wall with its openings cut out. They come in order along it, and none laps over the next. */
+function wallFace(w: Panel, gaps: Panel[]): THREE.Shape[] {
+  const e = 0.001
+  const rect = (g: Panel) => [v(g.s0, g.y0), v(g.s1, g.y0), v(g.s1, g.y1), v(g.s0, g.y1)]
+  let last = w.s0
+  const plain = gaps.every((g) => {
+    const ok = g.s0 > last + e && g.s1 < w.s1 - e && g.y1 < w.y1 - e
+    last = g.s1
+    return ok
+  })
+  // two side by side, or one that goes on round the corner or up through the top, takes more working out
+  if (!plain) return cutOut(rect(w), gaps.map(rect)).map(toShape)
+  const sh = new THREE.Shape()
+  sh.moveTo(w.s0, w.y0)
+  for (const g of gaps) {
+    if (g.y0 > w.y0 + e) sh.holes.push(new THREE.Path(rect(g).map((q) => new THREE.Vector2(q.x, q.y))))
+    else for (const [x, y] of [[g.s0, w.y0], [g.s0, g.y1], [g.s1, g.y1], [g.s1, w.y0]]) sh.lineTo(x, y)
+  }
+  sh.lineTo(w.s1, w.y0)
+  sh.lineTo(w.s1, w.y1)
+  sh.lineTo(w.s0, w.y1)
+  sh.closePath()
+  return [sh]
 }
 
 /** Flat sheet for areas on plan (building-local x, y), lying at height 0. */
@@ -442,9 +490,6 @@ function grassTexture(): THREE.CanvasTexture {
   return t
 }
 
-/** The storey of a building that is at ground level. */
-const groundLevel = (b: Building): Level => b.levels.reduce((m, l) => (Math.abs(l.elevation) < Math.abs(m.elevation) ? l : m), b.levels[0])
-
 const SKY_TOP = 0x4b8fdc
 const SKY_HORIZON = 0xd4e6f6
 const NIGHT = 0x0a0f18
@@ -640,6 +685,20 @@ function obsSprite(code: string): THREE.Sprite {
   return s
 }
 
+/** A name or a marker in the view, its size in metres, and how much it matters: the least number wins where two would overlap. */
+interface Label {
+  s: THREE.Sprite
+  w: number
+  h: number
+  rank: number
+}
+/** The least height a name is drawn at, on the screen. The words are about two thirds of it. */
+const LABEL_PX = 19
+/** And the most, however close by. */
+const LABEL_MOST = 34
+/** What takes up a whole room or more: there is no one spot in it to mark. */
+const WIDE = new Set<Target['t']>(['room', 'level', 'building'])
+
 function disposeTree(o: THREE.Object3D) {
   o.traverse((n) => {
     const m = n as THREE.Mesh
@@ -673,12 +732,17 @@ export class Viewer {
   private garden = new THREE.Group()
   /** Garden surfaces that can be tapped to walk to. */
   private gardenTops: THREE.Object3D[] = []
+  /** Lays the rough grass round about a garden, with holes in it for any cellars. */
+  private roughGrass?: (holes: Vec2[][]) => THREE.Group
+  private gardenRough: THREE.Object3D[] = []
   private turf!: THREE.Texture
   private ground: THREE.Mesh
   private grass: THREE.Mesh
   private sky: THREE.Mesh
   private fog = new THREE.Fog(SKY_HORIZON, 90, 520)
   private grid: THREE.GridHelper
+  /** The sides of the hole a cellar is dug in, and the rough grass round a garden, which has to be cut away for it. */
+  private lid = new THREE.Group()
   private roofs = new Map<ID, THREE.Group>()
   private p: Project | null = null
   private opts: ViewOpts | null = null
@@ -693,9 +757,15 @@ export class Viewer {
   private ceilMat: THREE.MeshLambertMaterial | null = null
   private boardMats: THREE.MeshLambertMaterial[] = []
   private levelGroups = new Map<ID, THREE.Group>()
-  private segs: { levelId: ID; buildingId: ID; elev: number; a: Vec2; b: Vec2 }[] = []
+  /** The walls, and then the fences and the things that stand on the floor as well: what is walked round. */
+  private segs: Barrier[] = []
+  private barriers: Barrier[] = []
   private raf = 0
   private dirty = true
+  /** Names and markers, which are kept readable from wherever they are seen. */
+  private labels: Label[] = []
+  private labelsAt = 0
+  private labelsOwed = false
   private last = performance.now()
   private keys = new Set<string>()
   private disposed = false
@@ -708,7 +778,8 @@ export class Viewer {
   /** Height of whatever is underfoot: a floor, a step or a landing. The eye follows it smoothly. */
   private floorY = 0
   joy = { x: 0, y: 0 }
-  private tween: { from: THREE.Vector3; to: THREE.Vector3; yaw0: number; yaw1: number; pitch0: number; pitch1: number; t: number; dur: number } | null = null
+  /** On the way to somewhere. `look` goes once the person has turned to look somewhere else on the way. */
+  private tween: { from: THREE.Vector3; to: THREE.Vector3; yaw0: number; yaw1: number; pitch0: number; pitch1: number; t: number; dur: number; look: boolean } | null = null
   private drag: { id: number; x: number; y: number; sx: number; sy: number; moved: boolean; t: number } | null = null
   /** Every finger (or mouse, or pen) down on the view. */
   private ptrs = new PointerSet()
@@ -717,6 +788,17 @@ export class Viewer {
   private lastTap = 0
   private targetPos: THREE.Vector3 | null = null
   private beacon: THREE.Group | null = null
+  private beaconSig = ''
+  /** The marks throb for a while and are then still: nothing is drawn that has not changed. */
+  private throbTill = 0
+  /** What has just been arrived at, lit up for a moment. */
+  private found: { mesh: THREE.Mesh; till: number } | null = null
+  /** Somewhere on the floor that has been tapped: tapped again, that is where to go. */
+  private aim: { mesh: THREE.Mesh; at: THREE.Vector3; till: number; go: () => void } | null = null
+  private tape: { a: THREE.Vector3; b?: THREE.Vector3; aHigh: number; group: THREE.Group } | null = null
+  private lookAt = 0
+  private lookFrom = ''
+  private lookSent = ''
   markerEl: HTMLElement | null = null
   private lastPose = 0
   private poseSent = ''
@@ -738,6 +820,9 @@ export class Viewer {
     garden: null as unknown,
     gardenOn: -1,
     gardenRev: 0,
+    solids: '',
+    holes: '',
+    see: '',
   }
   private ro: ResizeObserver
   /** The lights that are always there, each with how bright it is by day. */
@@ -759,7 +844,7 @@ export class Viewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     el.appendChild(this.renderer.domElement)
-    this.camera = new THREE.PerspectiveCamera(62, 1, 0.05, 600)
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 600)
     this.camera.position.set(12, 12, 14)
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
     this.orbit.enableDamping = true
@@ -781,8 +866,7 @@ export class Viewer {
       this.scene.add(l)
     })
 
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshLambertMaterial({ color: 0x1b2430 }))
-    this.ground.rotation.x = -Math.PI / 2
+    this.ground = new THREE.Mesh(plain(800), new THREE.MeshLambertMaterial({ color: 0x1b2430 }))
     this.ground.position.y = -0.03
     this.ground.userData = { t: 'ground' }
     this.scene.add(this.ground)
@@ -795,10 +879,9 @@ export class Viewer {
     // the outside: grass underfoot and a sky that pales towards the horizon
     const turf = grassTexture()
     this.turf = turf
-    turf.repeat.set(1200 / TILE, 1200 / TILE)
+    turf.repeat.set(1 / TILE, 1 / TILE)
     turf.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
-    this.grass = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.MeshLambertMaterial({ map: turf }))
-    this.grass.rotation.x = -Math.PI / 2
+    this.grass = new THREE.Mesh(plain(1200), new THREE.MeshLambertMaterial({ map: turf }))
     this.grass.position.y = -0.03
     this.grass.userData = { t: 'ground' }
     this.scene.add(this.grass)
@@ -815,7 +898,7 @@ export class Viewer {
     this.sky = new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }))
     this.sky.renderOrder = -1
     this.scene.add(this.sky)
-    this.scene.add(this.garden, this.roads, this.fabric, this.cables, this.items, this.picked, this.marks)
+    this.scene.add(this.garden, this.roads, this.fabric, this.cables, this.items, this.picked, this.marks, this.lid)
 
     const dom = this.renderer.domElement
     dom.addEventListener('pointerdown', this.onDown)
@@ -835,7 +918,15 @@ export class Viewer {
     this.loop()
   }
 
+  /** Make a note of where the walk has got to, to go back to. */
+  private keepPlace() {
+    if (this.opts?.mode !== 'walk' || !this.p) return
+    const to = this.tween?.to ?? this.pos
+    remember(this.p.id, { x: to.x, z: to.z, y: this.floorY, yaw: this.tween?.look ? this.tween.yaw1 : this.yaw, pitch: this.tween?.look ? this.tween.pitch1 : this.pitch, buildingId: this.walkBuilding, levelId: this.walkLevel })
+  }
+
   dispose() {
+    this.keepPlace()
     this.disposed = true
     cancelAnimationFrame(this.raf)
     this.ro.disconnect()
@@ -867,7 +958,8 @@ export class Viewer {
 
   update(p: Project, o: ViewOpts) {
     const prev = this.opts
-    const modeChanged = !prev || prev.mode !== o.mode
+    const modeChanged = !prev || prev.mode !== o.mode || this.p?.id !== p.id
+    if (modeChanged) this.keepPlace()
     this.p = p
     this.opts = o
     const out = o.layers.outside
@@ -900,9 +992,10 @@ export class Viewer {
       if (p.ground?.length || this.garden.children.length) {
         disposeTree(this.garden)
         this.garden.clear()
-        const built = buildGarden(p, this.openTurf())
+        const built = buildGarden(p, () => this.openTurf())
         this.garden.add(built.group)
         this.gardenTops = built.tops
+        this.roughGrass = built.rough
         if (had !== p.ground) this.sig.gardenRev++
       }
     }
@@ -911,7 +1004,7 @@ export class Viewer {
     // where a garden has been laid, the ground around it is part of the garden: cut away for whatever is sunk into it
     this.grass.visible = out && !laid
     this.garden.visible = out
-    this.ground.visible = this.grid.visible = !out
+    this.ground.visible = !out
 
     if (this.sig.roads !== p.roads || this.sig.roadsOn !== this.sig.gardenRev) {
       this.sig.roads = p.roads
@@ -919,24 +1012,37 @@ export class Viewer {
       this.buildRoads()
     }
     if (reshaped) this.buildFabric()
-    this.applyFabricVisibility()
+    // what the buildings are drawn in is set again only when it changes: setting it makes the graphics card start afresh with each of them
+    const see = [this.sig.fabricRev, o.layers.xray, o.layers.structure, o.layers.ceilings, o.layers.roof, o.layers.allLevels, o.mode, o.buildingId, o.levelId].join('|')
+    if (see !== this.sig.see) {
+      this.sig.see = see
+      this.applyFabricVisibility()
+    }
+    this.openGround()
 
     const hid = JSON.stringify([o.hidden, o.solo])
+    // only what is drawn of each: a reading written down, a note or a serial number builds nothing again
+    const points = tokenOf('points', p.points)
+    const boards = tokenOf('boards', p.boards)
+    const assets = tokenOf('assets', p.assets)
+    const circuits = tokenOf('circuits', p.circuits)
+    const shown = o.layers
     // how much of the buildings is on show: all of it, or the active one cut down to the storey being worked on
     const cut = o.mode === 'walk' || o.layers.allLevels ? 'whole' : `${o.buildingId}/${o.levelId}`
     // the overview names the rooms of the storey being worked on; walking round, which storey that is makes no difference to what is drawn
     const over = o.mode === '3d' ? `${o.buildingId}/${o.levelId}/${o.theme}/${o.layers.labels ? this.sig.names : ''}` : 'walk'
-    const itemsSig = [idOf(p.points), idOf(p.boards), idOf(p.assets), idOf(p.observations), idOf(p.circuits), hid, JSON.stringify(o.layers), o.mode, over, this.sig.fabricRev, this.sig.gardenRev].join('|')
+    const itemsSig = [points, boards, assets, tokenOf('observations', p.observations), circuits, hid, shown.points, shown.labels, shown.assets, shown.obs, shown.allLevels, o.mode, over, this.sig.fabricRev, this.sig.gardenRev].join('|')
     if (itemsSig !== this.sig.items) {
       this.sig.items = itemsSig
       this.buildItems()
     }
     const cablesSig = [
-      idOf(p.cables),
+      tokenOf('cables', p.cables),
       p.tails ? idOf(p.tails) : '',
-      idOf(p.points),
-      idOf(p.boards),
-      idOf(p.circuits),
+      p.switching ? idOf(p.switching) : '',
+      points,
+      boards,
+      circuits,
       p.roads ? idOf(p.roads) : '',
       hid,
       o.layers.cables,
@@ -956,18 +1062,98 @@ export class Viewer {
       this.sig.picked = pickedSig
       this.buildSelection()
     }
+    const solidSig = [points, boards, assets, hid, shown.points, shown.assets, this.sig.fabricRev, this.sig.gardenRev].join('|')
+    if (solidSig !== this.sig.solids) {
+      this.sig.solids = solidSig
+      this.barriers = [...this.segs, ...fencesOf(p), ...solidsOf(p, shown, (_level, circuit) => !this.circuitHidden(circuit))]
+    }
     this.buildBeacon()
     this.applyWork()
+    this.grid.visible = !out && !this.grid.userData.off
+    for (const m of this.lid.children) if (m instanceof THREE.Group) m.visible = out
     for (const m of this.pale) m.emissiveIntensity = night ? 0.1 : 1
 
     if (modeChanged) {
       // a thumb left on the joystick when the walk ended must not carry on walking the next time
       this.joy = { x: 0, y: 0 }
       this.orbit.enabled = o.mode === '3d'
+      this.dropAim()
+      this.dropTape()
       if (o.mode === 'walk') this.enterWalk()
       else this.frameBuilding()
-    } else if (o.mode === '3d' && o.layers.allLevels && !prev.layers.allLevels) this.frameBuilding()
+    } else if (!o.hold) this.follow(prev, o)
+    if (!o.measuring) this.dropTape()
     this.dirty = true
+  }
+
+  private quiet = ''
+  /** The next change to this storey comes of something done in the view itself: the view is to stay as it is. */
+  stay(levelId: ID) {
+    this.quiet = levelId
+  }
+
+  /** Another building or storey has been picked while the view was open: go to it. */
+  private follow(prev: ViewOpts, o: ViewOpts) {
+    const quiet = this.quiet === o.levelId
+    this.quiet = ''
+    if (quiet && prev.levelId !== o.levelId) return
+    const other = prev.buildingId !== o.buildingId
+    const storey = prev.levelId !== o.levelId
+    if (o.mode === 'walk') {
+      if ((other || storey) && (o.buildingId !== this.walkBuilding || o.levelId !== this.walkLevel)) this.setLevel(o.buildingId, o.levelId)
+      return
+    }
+    if (other) return this.frameBuilding(true)
+    if (o.layers.allLevels && !prev.layers.allLevels) return this.frameBuilding()
+    if (!storey || o.layers.allLevels) return
+    // the same view, of the floor above or below
+    const b = this.p!.buildings.find((x) => x.id === o.buildingId)
+    const at = (id: ID) => b?.levels.find((l) => l.id === id)?.elevation ?? 0
+    const up = at(o.levelId) - at(prev.levelId)
+    this.orbit.target.y += up
+    this.camera.position.y += up
+    this.orbit.update()
+  }
+
+  /** The ground is opened up over a cellar: under the building, for the stairs down to it, and all of it while the cellar is the storey being looked into. */
+  private openGround() {
+    const p = this.p!
+    const o = this.opts!
+    const whole = o.mode === 'walk' || o.layers.allLevels
+    const laid = this.gardenTops.length > 0
+    const sig = [this.sig.fabricRev, this.sig.gardenRev, laid, whole ? 'whole' : `${o.buildingId}/${o.levelId}`].join('|')
+    if (sig === this.sig.holes) return
+    this.sig.holes = sig
+    const holes: Vec2[][] = []
+    for (const b of p.buildings) {
+      if (b.grounds) continue
+      const down = b.levels.filter((l) => l.elevation < -0.3)
+      if (!down.length) continue
+      const into = !whole && b.id === o.buildingId && down.some((l) => l.id === o.levelId)
+      const site = (r: Region) => r[0].map((q) => toSite(b, q))
+      const below = merge(down.flatMap((l) => enclosedRooms(l).map((r) => (into ? insetPoly(r.poly, -0.15) : r.poly))))
+      const house = merge(b.levels.filter((l) => l.elevation >= -0.3).flatMap((l) => levelFootprint(l).map((r) => r[0])))
+      holes.push(...(into ? below : overlap(below, house)).map(site))
+    }
+    for (const [m, size] of [[this.ground, 800], [this.grass, 1200]] as const) {
+      m.geometry.dispose()
+      // with a hole in it the ground stays put, so it has to reach as far as anyone might go
+      m.geometry = plain(holes.length ? 2400 : size, holes)
+      m.userData.fixed = holes.length > 0
+    }
+    this.grid.userData.off = holes.length > 0
+    disposeTree(this.lid)
+    this.lid.clear()
+    // the earth the hole is dug in, seen between the turf and the top of the cellar walls
+    const earth = holes.flatMap((poly) => poly.map((a, i) => (([c, y0, y1]) => plate([new THREE.Vector3(a.x, y0, a.y), new THREE.Vector3(c.x, y0, c.y), new THREE.Vector3(c.x, y1, c.y), new THREE.Vector3(a.x, y1, a.y)], 0))([poly[(i + 1) % poly.length], -1, -0.03] as const)))
+    const sides = mergedMesh(earth, new THREE.MeshLambertMaterial({ color: 0x7a6046, side: THREE.DoubleSide }), { t: 'ground' })
+    if (sides) this.lid.add(sides)
+    // a garden brings its own rough grass, which is laid round the hole
+    if (laid && this.roughGrass) {
+      const rough = this.roughGrass(holes)
+      this.lid.add(rough)
+      this.gardenRough = rough.children.filter((m) => m.userData.t === 'ground')
+    } else this.gardenRough = []
   }
 
   private workSig = ''
@@ -1039,17 +1225,17 @@ export class Viewer {
       parking: new THREE.MeshLambertMaterial({ color: 0x4a5059 }),
     }
     const line = new THREE.MeshBasicMaterial({ color: 0xe9edf2 })
-    const flat = (g: THREE.BufferGeometry, mat: THREE.Material, y: number) => {
-      const m = new THREE.Mesh(g, mat)
+    const flat = (parts: THREE.BufferGeometry[], mat: THREE.Material, y: number) => {
+      const m = mergedMesh(parts, mat, { t: 'ground' })
+      if (!m) return
       m.rotation.x = -Math.PI / 2
       m.position.y = y
-      m.userData = { t: 'ground' }
       this.roads.add(m)
-      return m
     }
     /** A broken white line down the middle of a road. */
     const dashes = (r: Road, y: number) => {
       if (r.kind !== 'road' || r.width < 4) return
+      const marks: THREE.BufferGeometry[] = []
       for (let i = 1; i < r.pts.length; i++) {
         const a = r.pts[i - 1]
         const b = r.pts[i]
@@ -1059,19 +1245,17 @@ export class Viewer {
           const t = (k + 0.5) / n
           const at = (m: number, side: number) => v(a.x + (b.x - a.x) * (t + m / L) - ((b.y - a.y) / L) * side, a.y + (b.y - a.y) * (t + m / L) + ((b.x - a.x) / L) * side)
           const mark = [at(-1, -0.06), at(1, -0.06), at(1, 0.06), at(-1, 0.06)]
-          for (const d of (raised && drape([[mark]], pieces)) || [{ patch: [mark], height: () => 0 }]) flat(drapedShape(d.patch, d.height, y + 0.006), line, 0)
+          for (const d of (raised && drape([[mark]], pieces)) || [{ patch: [mark], height: () => 0 }]) marks.push(drapedShape(d.patch, d.height, y + 0.006))
         }
       }
+      flat(marks, line, 0)
     }
     for (const r of list) {
       // over a bank, a terrace or a ramp the road goes up and down with the ground
       const draped = raised && r.pts.length >= (r.kind === 'parking' ? 3 : 2) ? drape(roadArea(r), pieces) : null
       if (draped) {
         const lift = r.kind === 'parking' ? 0.012 : r.kind === 'road' ? 0.016 : 0.02
-        const parts = draped.map((d) => drapedShape(d.patch, d.height, lift))
-        const merged = mergeGeometries(parts, false)
-        parts.forEach((g) => g.dispose())
-        if (merged) flat(merged, mats[r.kind], 0)
+        flat(draped.map((d) => drapedShape(d.patch, d.height, lift)), mats[r.kind], 0)
         dashes(r, lift)
         continue
       }
@@ -1079,7 +1263,7 @@ export class Viewer {
       if (r.kind === 'parking') {
         if (r.pts.length < 3) continue
         const sh = new THREE.Shape(r.pts.map((q) => new THREE.Vector2(q.x, -q.y)))
-        flat(new THREE.ShapeGeometry(sh), mats.parking, 0.012)
+        flat([new THREE.ShapeGeometry(sh)], mats.parking, 0.012)
         continue
       }
       const y = r.kind === 'road' ? 0.016 : 0.02
@@ -1101,9 +1285,7 @@ export class Viewer {
         c.translate(r.pts[i].x, -r.pts[i].y, 0)
         parts.push(c)
       }
-      const merged = parts.length ? mergeGeometries(parts, false) : null
-      parts.forEach((g) => g.dispose())
-      if (merged) flat(merged, mats[r.kind], y)
+      flat(parts, mats[r.kind], y)
     }
   }
 
@@ -1120,8 +1302,9 @@ export class Viewer {
     this.levelGroups.clear()
     this.roofs.clear()
     this.segs = []
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0xe6eaf0 })
-    const wallTop = new THREE.MeshLambertMaterial({ color: 0x3a4658 })
+    // set back a hair, and more so where it is seen edge-on: the ends of the walls just behind the brickwork would otherwise show through it as broken lines
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0xe6eaf0, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 })
+    const wallTop = new THREE.MeshLambertMaterial({ color: 0x3a4658, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
     const glassMat = new THREE.MeshLambertMaterial({ color: 0x7cc7ff, transparent: true, opacity: 0.28, depthWrite: false })
     const doorMat = new THREE.MeshLambertMaterial({ color: 0x9a7a55 })
     // lit from above, the underside of a ceiling would be in shadow: it carries some light of its own so that it reads as white
@@ -1213,15 +1396,17 @@ export class Viewer {
           // ceiling joists where there is only the roof above
           if (!up && !l.attic) joists.push(...joistBoxes(cutOut(r.poly, []), ceilingJoists(l), l.height + PLASTER, l.height + 0.11))
         }
-        if (joists.length) {
-          const jg = mergeGeometries(joists, false)
-          joists.forEach((x) => x.dispose())
-          if (jg) {
-            const jm = new THREE.Mesh(jg, joistMat)
-            jm.userData = { t: 'joists' }
-            lg.add(jm)
-            this.joistMeshes.push(jm)
-          }
+        const jm = mergedMesh(joists, joistMat, { t: 'joists' })
+        if (jm) {
+          lg.add(jm)
+          this.joistMeshes.push(jm)
+        }
+        /** Everything of one kind on this storey as one piece. */
+        const join = (list: THREE.BufferGeometry[], mat: THREE.Material, t: string, occlude = false) => {
+          const mesh = mergedMesh(list, mat, { t })
+          if (!mesh) return
+          lg.add(mesh)
+          if (occlude) this.occluders.push(mesh)
         }
 
         // round each stairwell: the cut edge of the floor, and a guard rail everywhere but where the stairs arrive
@@ -1262,15 +1447,6 @@ export class Viewer {
               }
             }
           })
-          const join = (list: THREE.BufferGeometry[], mat: THREE.Material, t: string) => {
-            if (!list.length) return
-            const g = mergeGeometries(list, false)
-            list.forEach((x) => x.dispose())
-            if (!g) return
-            const mesh = new THREE.Mesh(g, mat)
-            mesh.userData = { t }
-            lg.add(mesh)
-          }
           join(lining, slabMat, 'lining')
           join(rails, railMat, 'rail')
         }
@@ -1350,11 +1526,8 @@ export class Viewer {
             const c = inside({ x: mid.x - nx * reach, y: mid.y - ny * reach })
             face = a === c ? 0 : a ? -1 : 1
           }
-          const solid = (s0: number, s1: number, y0: number, y1: number) => {
-            put(geos, s0, s1, y0, y1, w.thickness)
-            // the facing wraps round the end of the wall, so that corners close up
-            if (face) put(clad, s0 <= -ext ? s0 - 0.014 : s0, s1 >= L + ext ? s1 + 0.014 : s1, y0, y1, 0.024, face * (ext + 0.002))
-          }
+          /** Where the wall is open: along it, and up it. */
+          const gaps: { s0: number; s1: number; y0: number; y1: number }[] = []
           let cur = -ext
           for (const { o, t } of ops) {
             // an opening may run on past the end of this stretch, into the next stretch of the same wall
@@ -1363,10 +1536,9 @@ export class Viewer {
             const s0 = Math.max(cur, e0)
             const s1 = Math.min(L + ext, e1)
             if (s1 <= s0) continue
-            solid(cur, s0, 0, l.height)
-            solid(s0, s1, 0, o.sill)
-            solid(s0, s1, Math.min(l.height, o.sill + o.height), l.height)
-            if (o.kind === 'window') put(glass, s0, s1, o.sill, Math.min(l.height, o.sill + o.height), 0.03)
+            const y1 = Math.min(l.height, o.sill + o.height)
+            gaps.push({ s0, s1, y0: o.sill, y1 })
+            if (o.kind === 'window') put(glass, s0, s1, o.sill, y1, 0.03)
             if (o.kind === 'door') {
               // a post only where the doorway really ends: not at the join between two stretches of wall
               const top = Math.min(l.height, o.height)
@@ -1375,28 +1547,54 @@ export class Viewer {
             }
             cur = s1
           }
-          solid(cur, L + ext, 0, l.height)
-          if (!l.attic) put(tops, -ext, L + ext, l.height, l.height + 0.012, w.thickness + 0.002)
-          if (face && band < -0.01) {
-            put(geos, -ext, L + ext, band, 0, w.thickness)
-            put(clad, -ext - 0.014, L + ext + 0.014, band, 0, 0.024, face * (ext + 0.002))
+          if (roofOver) {
+            let from = -ext
+            for (const g of gaps) {
+              put(geos, from, g.s0, 0, l.height, w.thickness)
+              put(geos, g.s0, g.s1, 0, g.y0, w.thickness)
+              put(geos, g.s0, g.s1, g.y1, l.height, w.thickness)
+              from = g.s1
+            }
+            put(geos, from, L + ext, 0, l.height, w.thickness)
+            continue
+          }
+          // all of one piece, with its openings cut out: made up of lengths laid edge to edge, the light shows through the joints
+          const place = new THREE.Matrix4().compose(new THREE.Vector3(w.a.x, 0, w.a.y), q, new THREE.Vector3(1, 1, 1))
+          const foot = face && band < -0.01 ? band : 0
+          const holes = gaps.filter((g) => g.y1 - g.y0 > 0.005)
+          for (const shape of wallFace({ s0: -ext, s1: L + ext, y0: foot, y1: l.height }, holes)) {
+            const g = new THREE.ExtrudeGeometry(shape, { depth: w.thickness, bevelEnabled: false })
+            g.translate(0, 0, -ext)
+            geos.push(g.applyMatrix4(place))
+          }
+          put(tops, -ext, L + ext, l.height, l.height + 0.012, w.thickness + 0.002)
+          if (!face) continue
+          // the facing is a skin over that, lapping round the end of the wall so that corners close up, and over the storeys above and below
+          const lap = 0.003
+          for (const skin of wallFace({ s0: -ext - 0.014, s1: L + ext + 0.014, y0: foot - lap, y1: l.height + lap }, holes)) {
+            const g = new THREE.ShapeGeometry(skin).toNonIndexed()
+            g.deleteAttribute('uv')
+            g.translate(0, 0, face * (ext + 0.014))
+            clad.push(g.applyMatrix4(place))
+          }
+          // its edges, a hair behind its face: round each opening, and along the top
+          const edge = (s0: number, y0: number, s1: number, y1: number, deep = 0.012) => {
+            const g = plate([[s0, y0, ext], [s1, y1, ext], [s1, y1, ext + deep], [s0, y0, ext + deep]].map(([x, y, z]) => new THREE.Vector3(x, y, z * face)), 0)
+            clad.push(g.applyMatrix4(place))
+          }
+          edge(-ext, l.height, L + ext, l.height, 0.004)
+          for (const g of gaps) {
+            edge(g.s0, g.y0, g.s0, g.y1)
+            edge(g.s1, g.y0, g.s1, g.y1)
+            edge(g.s0, g.y1, g.s1, g.y1)
+            if (g.y0 > 0.005) edge(g.s0, g.y0, g.s1, g.y0)
           }
         }
-        const addMerged = (list: THREE.BufferGeometry[], mat: THREE.Material, t: string, occlude: boolean) => {
-          if (!list.length) return
-          const g = mergeGeometries(list, false)
-          list.forEach((x) => x.dispose())
-          if (!g) return
-          const mesh = new THREE.Mesh(g, mat)
-          mesh.userData = { t }
-          lg.add(mesh)
-          if (occlude) this.occluders.push(mesh)
-        }
-        addMerged(geos, wallMat, 'wall', true)
-        addMerged(tops, wallTop, 'walltop', false)
-        addMerged(glass, glassMat, 'glass', false)
-        addMerged(doors, doorMat, 'door', false)
-        addMerged(clad, cladMat, 'wall', false)
+        join(geos, wallMat, 'wall', true)
+        join(tops, wallTop, 'walltop')
+        join(glass, glassMat, 'glass')
+        join(doors, doorMat, 'door')
+        join(clad, cladMat, 'wall')
 
         // stairs: a solid block under every step, landing and winder
         for (const st of l.stairs ?? []) {
@@ -1410,18 +1608,14 @@ export class Viewer {
             const g = prism(t.poly, Math.max(0, top - body), top)
             if (g) parts.push(g)
           }
-          if (!parts.length) continue
-          const g = mergeGeometries(parts, false)
-          parts.forEach((x) => x.dispose())
-          if (!g) continue
-          const mesh = new THREE.Mesh(g, stairMat)
-          mesh.userData = { t: 'stair', id: st.id, buildingId: b.id }
+          const mesh = mergedMesh(parts, stairMat, { t: 'stair', id: st.id, buildingId: b.id })
+          if (!mesh) continue
           lg.add(mesh)
           this.occluders.push(mesh)
           this.stairPicks.push(mesh)
         }
 
-        for (const s of collisionSegs(l)) this.segs.push({ levelId: l.id, buildingId: b.id, elev: l.elevation, a: toSite(b, s.a), b: toSite(b, s.b) })
+        this.segs.push(...wallsOf(b, l))
       }
 
       // the roof, and a flat covering over any lower part with nothing built on top of it
@@ -1445,14 +1639,15 @@ export class Viewer {
         const loftOver = (over: ID) => lofts.find((x) => atticUnder(form, x) === over)
         const ends = form.faces.filter((f) => f.kind === 'wall').map((f) => gableEnd(f.pts, loftOver(f.levelId)))
         const add = (list: THREE.BufferGeometry[], mat: THREE.Material) => {
-          if (!list.length) return
-          const g = mergeGeometries(list, false)
-          list.forEach((x) => x.dispose())
-          if (!g) return
-          const mesh = new THREE.Mesh(g, mat)
-          mesh.userData = { t: 'roof', id: b.id }
+          const mesh = mergedMesh(list, mat, { t: 'roof', id: b.id })
+          if (!mesh) return
           rg.add(mesh)
           this.occluders.push(mesh)
+        }
+        /** What is in the roof but is not the roof: no tap lands on it. */
+        const line = (list: THREE.BufferGeometry[], mat: THREE.Material, t: string) => {
+          const mesh = mergedMesh(list, mat, { t })
+          if (mesh) rg.add(mesh)
         }
         add(slopes, roofMat)
         add(ends, cladMat)
@@ -1462,31 +1657,14 @@ export class Viewer {
           add(part.flat, flatMat)
           add(part.render, dormerMat)
           add(part.frame, frameMat)
-          const glass = part.glass.length ? mergeGeometries(part.glass, false) : null
-          const felt = part.felt.length ? mergeGeometries(part.felt, false) : null
-          for (const [g, mat, t] of [[glass, glassMat, 'glass'], [felt, feltMat, 'rafters']] as [THREE.BufferGeometry | null, THREE.Material, string][]) {
-            if (!g) continue
-            const mesh = new THREE.Mesh(g, mat)
-            mesh.userData = { t }
-            rg.add(mesh)
-          }
-          for (const g of [...part.glass, ...part.felt]) g.dispose()
+          line(part.glass, glassMat, 'glass')
+          line(part.felt, feltMat, 'rafters')
         }
         for (const attic of lofts) {
           // the inside of the roof: felt between the rafters, light enough to see by
           const over = atticUnder(form, attic)
-          const under = sheets(all.filter((x) => x.f.levelId === over), 0, 0.004)
-          const lining = under.length ? mergeGeometries(under, false) : null
-          under.forEach((x) => x.dispose())
-          const beams = rafters(form, over, attic.elevation - 0.05)
-          const timber = beams.length ? mergeGeometries(beams, false) : null
-          beams.forEach((x) => x.dispose())
-          for (const [g, mat] of [[lining, feltMat], [timber, joistMat]] as [THREE.BufferGeometry | null, THREE.Material][]) {
-            if (!g) continue
-            const mesh = new THREE.Mesh(g, mat)
-            mesh.userData = { t: 'rafters' }
-            rg.add(mesh)
-          }
+          line(sheets(all.filter((x) => x.f.levelId === over), 0, 0.004), feltMat, 'rafters')
+          line(rafters(form, over, attic.elevation - 0.05), joistMat, 'rafters')
         }
         for (const f of form.flats) {
           const mesh = new THREE.Mesh(deck(f.region, FLAT_THICK), flatMat)
@@ -1505,23 +1683,22 @@ export class Viewer {
     const xray = o.layers.xray
     for (const m of this.wallMats) {
       const mat = m as THREE.MeshLambertMaterial
+      if (mat.transparent !== xray) mat.needsUpdate = true
       mat.transparent = xray
       mat.opacity = xray ? 0.16 : 1
       mat.depthWrite = !xray
-      mat.needsUpdate = true
+    }
+    const seenFrom = (m: THREE.Material, side: THREE.Side) => {
+      if (m.side === side) return
+      m.side = side
+      m.needsUpdate = true
     }
     // With the structure on show a ceiling is looked down on from the floor above and seen
     // through from the room below, and the boards the other way about.
     const structure = o.layers.structure
     const showCeil = o.mode === 'walk' && !xray && o.layers.ceilings && !structure
-    if (this.ceilMat) {
-      this.ceilMat.side = structure ? THREE.BackSide : THREE.DoubleSide
-      this.ceilMat.needsUpdate = true
-    }
-    for (const m of this.boardMats) {
-      m.side = structure ? THREE.FrontSide : THREE.DoubleSide
-      m.needsUpdate = true
-    }
+    if (this.ceilMat) seenFrom(this.ceilMat, structure ? THREE.BackSide : THREE.DoubleSide)
+    for (const m of this.boardMats) seenFrom(m, structure ? THREE.FrontSide : THREE.DoubleSide)
     for (const c of this.ceilingMeshes) {
       // in the cut-away view the ceiling of the storey being looked into stays off
       const own = o.mode === '3d' && !o.layers.allLevels && c.userData.levelId === o.levelId
@@ -1585,6 +1762,8 @@ export class Viewer {
     const o = this.opts!
     disposeTree(this.items)
     this.items.clear()
+    this.labels = this.labels.filter((l) => l.s.parent === this.tape?.group)
+    this.labelsOwed = true
     this.pickables = []
     this.ringAt.clear()
     this.sig.itemsRev++
@@ -1613,6 +1792,8 @@ export class Viewer {
       this.items.add(pk)
       this.pickables.push(pk)
     }
+    // looking down into one storey, what is on the storeys under it is not named: it would seem to be on this one
+    const named = (it: Placed) => o.mode === 'walk' || o.layers.allLevels || it.buildingId !== o.buildingId || it.levelId === o.levelId
     // where the ring goes when this one is picked: drawn by buildSelection
     const ring = (t: 'point' | 'board' | 'asset', id: ID, pos: THREE.Vector3, r: number) => this.ringAt.set(`${t}:${id}`, { at: pos.clone(), r })
 
@@ -1743,7 +1924,7 @@ export class Viewer {
         if (k.tall && o.layers.labels && o.mode === '3d' && pt.label) {
           const lab = labelSprite(pt.label, { bg: 'rgba(15,20,28,.85)', size: 0.2 })
           lab.position.set(w.x, w.y - pt.h + k.tall + 0.5, w.z)
-          this.items.add(lab)
+          this.addLabel(this.items, lab, 5)
         }
         ring('point', pt.id, center, k.tall ? 0.6 : 0.24)
       }
@@ -1773,7 +1954,7 @@ export class Viewer {
         if (o.layers.labels) {
           const lab = labelSprite(b.name, { bg: 'rgba(15,20,28,.85)', size: o.mode === '3d' ? 0.2 : 0.13 })
           lab.position.set(w.x, base + 1.45, w.z)
-          this.items.add(lab)
+          this.addLabel(this.items, lab, 1)
         }
         addPick(mid, 0.6, { t: 'board', id: b.id })
         ring('board', b.id, mid, 0.8)
@@ -1789,10 +1970,10 @@ export class Viewer {
       door.position.z = 0.058
       g.add(body, door)
       this.items.add(g)
-      if (o.layers.labels) {
+      if (o.layers.labels && named(b)) {
         const lab = labelSprite(b.name, { bg: 'rgba(15,20,28,.85)', size: 0.13 })
         lab.position.set(g.position.x, w.y + 0.26, g.position.z)
-        this.items.add(lab)
+        this.addLabel(this.items, lab, 1)
       }
       addPick(g.position, 0.26, { t: 'board', id: b.id })
       ring('board', b.id, g.position, 0.36)
@@ -1815,10 +1996,10 @@ export class Viewer {
         edges.rotation.copy(m.rotation)
         this.items.add(edges)
         // walking round, an asset is named only while it is the one picked: buildSelection sees to that
-        if (o.layers.labels && o.mode === '3d') {
+        if (o.layers.labels && o.mode === '3d' && named(a)) {
           const lab = labelSprite(a.name, { bg: 'rgba(15,20,28,.85)', size: 0.13 })
           lab.position.set(w.x, w.y + a.ht + 0.16, w.z)
-          this.items.add(lab)
+          this.addLabel(this.items, lab, 4)
         }
         addPick(m.position, Math.max(0.22, Math.max(a.w, a.ht, a.d) * 0.6), { t: 'asset', id: a.id })
         ring('asset', a.id, m.position, Math.max(0.3, Math.max(a.w, a.ht, a.d) * 0.75))
@@ -1831,7 +2012,7 @@ export class Viewer {
         const w = worldPos(p, { buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? 1.2, angle: 0 })
         const s = obsSprite(ob.code)
         s.position.set(w.x, w.y + 0.25, w.z)
-        this.items.add(s)
+        this.addLabel(this.items, s, 2)
         addPick(s.position, 0.2, { t: 'obs', id: ob.id })
       }
 
@@ -1849,7 +2030,7 @@ export class Viewer {
             const lab = labelSprite(r.name, { color: o.theme === 'light' ? '#17202c' : '#ffffff', size: 0.24 })
             ;(lab.material as THREE.SpriteMaterial).opacity = 0.9
             lab.position.set(c.x, l.elevation + 0.3, c.y)
-            this.items.add(lab)
+            this.addLabel(this.items, lab, 3)
           }
         }
   }
@@ -1866,43 +2047,35 @@ export class Viewer {
     const hot: THREE.BufferGeometry[] = []
     const pickMat = new THREE.MeshBasicMaterial({ visible: false })
     const hl = new Set(o.highlightCables)
-    p.circuits.forEach((circuit, ci) => {
-      if (this.circuitHidden(circuit.id)) return
-      for (const c of p.cables) {
-        if (c.circuitId !== circuit.id) continue
-        const path = this.cableRun(c, circuit, ci)
-        if (!path) continue
-        const picks: THREE.BufferGeometry[] = []
-        // a 3-core & earth is drawn stouter than a twin & earth
-        const fat = cableMakeup(p, c).cores > 2
-        for (let i = 1; i < path.length; i++) {
-          const p0 = path[i - 1]
-          const p1 = path[i]
-          if (!p0 || !p1) continue
-          const g = tube(p0, p1, fat ? 0.024 : 0.016)
-          if (g) {
-            if (!byCircuit.has(circuit.id)) byCircuit.set(circuit.id, [])
-            byCircuit.get(circuit.id)!.push(g)
-          }
-          const pg = tube(p0, p1, 0.07)
-          if (pg) picks.push(pg)
-          if (hl.has(c.id)) {
-            const hg = tube(p0, p1, 0.045)
-            if (hg) hot.push(hg)
-          }
-        }
-        if (picks.length) {
-          const pg = mergeGeometries(picks, false)
-          picks.forEach((x) => x.dispose())
-          if (pg) {
-            const pm = new THREE.Mesh(pg, pickMat)
-            pm.userData = { t: 'cable', id: c.id }
-            this.cables.add(pm)
-            this.cablePicks.push(pm)
-          }
+    const circuits = new Map(p.circuits.map((circuit, ci) => [circuit.id, { circuit, ci }]))
+    for (const c of p.cables) {
+      const of = circuits.get(c.circuitId)
+      if (!of || this.circuitHidden(of.circuit.id)) continue
+      const path = this.cableRun(c, of.circuit, of.ci)
+      if (!path) continue
+      const picks: THREE.BufferGeometry[] = []
+      // a 3-core & earth is drawn stouter than a twin & earth
+      const fat = cableMakeup(p, c).cores > 2
+      const runs = byCircuit.get(of.circuit.id) ?? []
+      byCircuit.set(of.circuit.id, runs)
+      for (let i = 1; i < path.length; i++) {
+        const p0 = path[i - 1]
+        const p1 = path[i]
+        if (!p0 || !p1) continue
+        const g = tube(p0, p1, fat ? 0.024 : 0.016)
+        if (g) runs.push(g)
+        const pg = tube(p0, p1, 0.07)
+        if (pg) picks.push(pg)
+        if (hl.has(c.id)) {
+          const hg = tube(p0, p1, 0.045)
+          if (hg) hot.push(hg)
         }
       }
-    })
+      const pm = mergedMesh(picks, pickMat, { t: 'cable', id: c.id })
+      if (!pm) continue
+      this.cables.add(pm)
+      this.cablePicks.push(pm)
+    }
     // Cables left as loose ends: drawn as far as they go, with a bead on the end still to be picked up.
     const loose: THREE.BufferGeometry[] = []
     for (const t of p.tails ?? []) {
@@ -1923,7 +2096,7 @@ export class Viewer {
         loose.push(bead)
       }
     }
-    for (const [id, list] of byCircuit) this.strand(this.cables, list, p.circuits.find((c) => c.id === id)?.color ?? '#ffffff', 0.3)
+    for (const [id, list] of byCircuit) this.strand(this.cables, list, circuits.get(id)?.circuit.color ?? '#ffffff', 0.3)
     this.strand(this.cables, loose, 0xf5a524, 0.45)
     this.strand(this.cables, hot, 0xff3b4e, 0.75)
   }
@@ -1954,14 +2127,11 @@ export class Viewer {
 
   /** Lengths of cable as one piece: solid, and again faintly through walls and ceilings so that runs can be traced. */
   private strand(into: THREE.Group, list: THREE.BufferGeometry[], color: THREE.ColorRepresentation, ghost: number) {
-    if (!list.length) return
-    const g = mergeGeometries(list, false)
-    list.forEach((x) => x.dispose())
-    if (!g) return
     const col = new THREE.Color(color)
-    const solid = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.55 }))
+    const solid = mergedMesh(list, new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.55 }))
+    if (!solid) return
     into.add(solid)
-    const through = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: ghost, depthTest: false, depthWrite: false }))
+    const through = new THREE.Mesh(solid.geometry, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: ghost, depthTest: false, depthWrite: false }))
     through.renderOrder = 10
     into.add(through)
   }
@@ -2027,114 +2197,25 @@ export class Viewer {
 
   // ───────────────────────── Targets and teleporting ─────────────────────────
 
-  private targetWorld(t: Target): { pos: THREE.Vector3; item?: Placed; levelId?: ID; buildingId?: ID; roomPoly?: Vec2[]; stair?: Stair } | null {
-    const p = this.p!
-    const wp = (it: Placed) => {
-      const w = worldPos(p, it)
-      return new THREE.Vector3(w.x, w.y, w.z)
-    }
-    if (t.t === 'point') {
-      const it = p.points.find((x) => x.id === t.id)
-      return it ? { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId } : null
-    }
-    if (t.t === 'board') {
-      const it = p.boards.find((x) => x.id === t.id)
-      return it ? { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId } : null
-    }
-    if (t.t === 'asset') {
-      const it = p.assets.find((x) => x.id === t.id)
-      if (!it) return null
-      const w = wp(it)
-      w.y += it.ht / 2
-      return { pos: w, item: it, levelId: it.levelId, buildingId: it.buildingId }
-    }
-    if (t.t === 'obs') {
-      const ob = p.observations.find((x) => x.id === t.id)
-      if (!ob || !ob.buildingId || !ob.levelId || ob.x === undefined || ob.y === undefined) return null
-      const it: Placed = { buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? 1.2, angle: 0 }
-      return { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId }
-    }
-    if (t.t === 'cable') {
-      const c = p.cables.find((x) => x.id === t.id)
-      if (!c) return null
-      const path = cablePath(p, c, p.circuits.find((x) => x.id === c.circuitId))
-      if (!path.length) return null
-      const mid = path[Math.floor(path.length / 2)]
-      const a = c.a.t === 'b' ? p.boards.find((x) => x.id === c.a.id) : p.points.find((x) => x.id === c.a.id)
-      return { pos: new THREE.Vector3(mid.x, mid.y, mid.z), levelId: a?.levelId, buildingId: a?.buildingId }
-    }
-    if (t.t === 'room') {
-      for (const b of p.buildings)
-        for (const l of b.levels) {
-          const r = l.rooms.find((x) => x.id === t.id)
-          if (r) {
-            // somewhere in the room itself: the middle of an L-shaped one is outside it
-            const c = toSite(b, interiorPoint(r.poly))
-            return { pos: new THREE.Vector3(c.x, l.elevation + 1.2, c.y), levelId: l.id, buildingId: b.id, roomPoly: r.poly }
-          }
-        }
-    }
-    if (t.t === 'stair') {
-      for (const b of p.buildings)
-        for (const l of b.levels) {
-          const st = (l.stairs ?? []).find((x) => x.id === t.id)
-          if (st) {
-            const c = toSite(b, centroid(stairLayout(st, stairCount(st, stairRise(b, l, st))).outline))
-            return { pos: new THREE.Vector3(c.x, l.elevation + stairRise(b, l, st) / 2, c.y), levelId: l.id, buildingId: b.id, stair: st }
-          }
-        }
-    }
-    if (t.t === 'building') {
-      const b = p.buildings.find((x) => x.id === t.id)
-      if (!b) return null
-      const pts = levelPoints(b.levels[0])
-      const bb = bbox(pts.length ? pts : [v(0, 0), v(8, 6)])
-      const c = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
-      return { pos: new THREE.Vector3(c.x, 1.2, c.y), levelId: b.levels[0].id, buildingId: b.id }
-    }
-    if (t.t === 'level') {
-      for (const b of p.buildings) {
-        const l = b.levels.find((x) => x.id === t.id)
-        if (!l) continue
-        // the middle of its biggest room, so that walking there lands indoors
-        const big = [...l.rooms].filter((r) => !r.open).sort((a, c) => Math.abs(polyArea(c.poly)) - Math.abs(polyArea(a.poly)))[0]
-        const pts = big ? big.poly : levelPoints(l, b)
-        const c = toSite(b, big ? interiorPoint(big.poly) : pts.length ? centroid(pts) : v(4, 3))
-        return { pos: new THREE.Vector3(c.x, l.elevation + 1.2, c.y), levelId: l.id, buildingId: b.id, roomPoly: big?.poly }
-      }
-    }
-    if (t.t === 'circuit') {
-      // where the circuit starts: its board
-      const c = p.circuits.find((x) => x.id === t.id)
-      const first = p.points.find((x) => x.circuitId === t.id)
-      const it = p.boards.find((x) => x.id === c?.boardId) ?? first
-      return it ? { pos: wp(it), item: it, levelId: it.levelId, buildingId: it.buildingId } : null
-    }
-    if (t.t === 'ground' || t.t === 'road') {
-      const g = p.buildings.find((x) => x.grounds)
-      const pts = (t.t === 'ground' ? (p.ground ?? []).find((x) => x.id === t.id)?.pts : (p.roads ?? []).find((x) => x.id === t.id)?.pts) ?? []
-      if (!g || !pts.length) return null
-      const c = centroid(pts)
-      return { pos: new THREE.Vector3(c.x, groundHeight(p, c) + 0.2, c.y), levelId: g.levels[0].id, buildingId: g.id }
-    }
-    return null
+  private targetWorld(t: Target) {
+    const at = placeOf(this.p!, t)
+    return at && { ...at, pos: new THREE.Vector3(at.pos.x, at.pos.y, at.pos.z) }
   }
 
   private buildBeacon() {
+    const t = this.opts?.target
+    const tw = t ? this.targetWorld(t) : null
+    this.targetPos = tw?.pos ?? null
+    // the same mark in the same place is left as it is
+    const sig = t && tw ? `${t.t}:${t.id}@${tw.pos.x.toFixed(3)},${tw.pos.y.toFixed(3)},${tw.pos.z.toFixed(3)}` : ''
+    if (sig === this.beaconSig) return
+    this.beaconSig = sig
     if (this.beacon) {
       disposeTree(this.beacon)
       this.marks.remove(this.beacon)
       this.beacon = null
     }
-    this.targetPos = null
-    const t = this.opts?.target
-    if (!t || t.t === 'room' || t.t === 'building') {
-      if (t) this.targetPos = this.targetWorld(t)?.pos ?? null
-      return
-    }
-    const tw = this.targetWorld(t)
-    if (!tw) return
-    this.targetPos = tw.pos
+    if (!t || !tw || WIDE.has(t.t)) return
     const g = new THREE.Group()
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.035, 0.035, 60, 10, 1, true),
@@ -2142,13 +2223,42 @@ export class Viewer {
     )
     beam.position.set(tw.pos.x, tw.pos.y + 30, tw.pos.z)
     beam.renderOrder = 12
-    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffb224, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }))
-    halo.position.copy(tw.pos)
-    halo.renderOrder = 13
+    const halo = haloAt(tw.pos)
     halo.name = 'halo'
     g.add(beam, halo)
     this.beacon = g
     this.marks.add(g)
+    this.throbTill = performance.now() + 5000
+  }
+
+  /** Got to what was being looked for: light it up for a moment, and say so. */
+  private arrive(t: Target, at: THREE.Vector3) {
+    this.dropFound()
+    // the whole room is what was looked for, not a place in the middle of it
+    if (!WIDE.has(t.t)) {
+      const mesh = haloAt(at)
+      this.marks.add(mesh)
+      this.found = { mesh, till: performance.now() + 3500 }
+    }
+    this.ev.onArrive?.(t)
+  }
+  /** Whether whoever is walking has got to it. */
+  private isAt(t: Target, at: THREE.Vector3): boolean {
+    // a cable or a circuit is somewhere to follow rather than somewhere to get to
+    if (t.t === 'cable' || t.t === 'circuit') return false
+    if (WIDE.has(t.t)) {
+      const loc = this.p && findLevel(this.p, this.walkBuilding, this.walkLevel)
+      const r = loc && roomAt(loc.b, loc.l, this.pos)
+      return !!r && t.id === (t.t === 'room' ? r.id : t.t === 'level' ? loc.l.id : loc.b.id)
+    }
+    return Math.hypot(at.x - this.pos.x, at.z - this.pos.z) < 2.3 && Math.abs(at.y - this.pos.y) < 2.8
+  }
+  private dropFound() {
+    if (!this.found) return
+    this.marks.remove(this.found.mesh)
+    disposeTree(this.found.mesh)
+    this.found = null
+    this.dirty = true
   }
 
   /** Move the camera to look at the current target. */
@@ -2171,9 +2281,12 @@ export class Viewer {
     }
     const loc = tw.buildingId && tw.levelId ? findLevel(p, tw.buildingId, tw.levelId) : undefined
     if (!loc) return
+    this.dropAim()
     const floorY = loc.l.elevation
     // the ground outside is reckoned to belong to the building being walked round
     this.walkBuilding = loc.b.id
+    // out of doors, what is in the way is whatever stands there
+    const inWay = this.barriers.filter((g) => (loc.b.grounds ? inTheWay(g, { y: groundHeight(p, v(tw.pos.x, tw.pos.z)), buildingId: loc.b.id, levelId: loc.l.id }) : g.levelId === loc.l.id))
     let stand: THREE.Vector3
     // where the walker ends up: as a rule on the storey the target is on
     let at = { buildingId: loc.b.id, levelId: loc.l.id }
@@ -2183,7 +2296,7 @@ export class Viewer {
       const d = v(Math.cos(st.angle), Math.sin(st.angle))
       // straight back from it where there is room to; else as near that as the walls allow
       const spots = [1.4, 1.1, 0.8, 0.5].flatMap((k) => [0, 0.35, -0.35, 0.7, -0.7].map((side) => v(st.x - d.x * k - d.y * side, st.y - d.y * k + d.x * side)))
-      const walls = this.segs.filter((g) => g.levelId === loc.l.id)
+      const walls = inWay
       const foot = toSite(loc.b, v(st.x + d.x * 0.1, st.y + d.y * 0.1))
       const good = (q: Vec2, room: number) => {
         const s = toSite(loc.b, q)
@@ -2230,14 +2343,14 @@ export class Viewer {
       }
       // and all round it, further off first
       for (const d of [1.4, 0.8]) for (let k = 0; k < 8; k++) candidates.push(new THREE.Vector3(tw.pos.x + Math.cos(a + (k * Math.PI) / 4) * d, 0, tw.pos.z + Math.sin(a + (k * Math.PI) / 4) * d))
-      const walls = this.segs.filter((g) => g.levelId === loc.l.id)
+      const walls = inWay.filter((g) => !(it && closestOnSeg(v(tw.pos.x, tw.pos.z), g.a, g.b).d < g.r && !g.levelId))
       // what is looked at: the face of a wall-mounted item rather than the middle of the wall it is on
       const reach = it && wallish ? this.facing(it).half + 0.06 : 0
       const tx = tw.pos.x + Math.cos(a) * reach
       const tz = tw.pos.z + Math.sin(a) * reach
       const inRoom = (c: THREE.Vector3) => !room || pointInPoly(fromSite(loc.b, v(c.x, c.z)), room.poly)
       const sight = (c: THREE.Vector3) => !walls.some((g) => crosses(c.x, c.z, tx, tz, g.a, g.b))
-      const clear = (c: THREE.Vector3) => !walls.some((g) => closestOnSeg(v(c.x, c.z), g.a, g.b).d < 0.3)
+      const clear = (c: THREE.Vector3) => !walls.some((g) => closestOnSeg(v(c.x, c.z), g.a, g.b).d < g.r + 0.06)
       const stands = (c: THREE.Vector3) => {
         const on = this.standing(c.x, c.z)
         // indoors, on the floor of the room itself: not over the stairwell, where the only footing is the flight below
@@ -2252,7 +2365,7 @@ export class Viewer {
         candidates.find(stands) ??
         candidates[0]
       // stood on whatever is underfoot there: an outside light upstairs is looked up at from the ground
-      const on = this.nearest(this.standing(pick.x, pick.z), floorY)
+      const on = nearest(this.standing(pick.x, pick.z), loc.b.grounds ? tw.pos.y - (it?.h ?? 0) : floorY)
       stand = new THREE.Vector3(pick.x, (on ? on.y : floorY) + EYE, pick.z)
       if (on) at = on
       this.flyTo(stand, tw.pos)
@@ -2292,13 +2405,14 @@ export class Viewer {
     const far = this.pos.distanceTo(stand)
     this.floorY = stand.y - EYE
     // going to stand under the slope of a roof: arrive stooped, not with a head through the tiles
-    const under = this.nearest(this.standing(stand.x, stand.z), this.floorY)
+    const under = nearest(this.standing(stand.x, stand.z), this.floorY)
     if (under && Math.abs(under.y - this.floorY) < 0.05) stand.setY(this.floorY + this.eyeAt(stand.x, stand.z, under.levelId, under.buildingId))
-    this.tween = { from: this.pos.clone(), to: stand, yaw0: y0, yaw1: yaw, pitch0: this.pitch, pitch1: pitch, t: 0, dur: far > 25 ? 0.01 : Math.min(0.9, 0.25 + far * 0.06) }
+    this.tween = { from: this.pos.clone(), to: stand, yaw0: y0, yaw1: yaw, pitch0: this.pitch, pitch1: pitch, t: 0, dur: far > 25 ? 0.01 : Math.min(0.9, 0.25 + far * 0.06), look: true }
     this.dirty = true
   }
 
-  private frameBuilding() {
+  /** Set the camera to take in the building, and its neighbours if they stand close: or that one alone, when it has been picked from among them. */
+  private frameBuilding(alone = false) {
     const p = this.p!
     const o = this.opts!
     const b = p.buildings.find((x) => x.id === o.buildingId) ?? p.buildings[0]
@@ -2309,7 +2423,7 @@ export class Viewer {
     const sitePts = b.grounds
       ? [
           ...p.buildings.flatMap((x) => levelPoints(x.levels[0]).map((q) => toSite(x, q))),
-          ...(p.roads ?? []).flatMap((r) => r.pts),
+          ...[...(p.roads ?? []), ...(p.ground ?? [])].flatMap((r) => r.pts),
           ...[...p.points, ...p.boards].filter((it) => it.buildingId === b.id).map((it) => toSite(b, v(it.x, it.y))),
         ]
       : undefined
@@ -2318,7 +2432,7 @@ export class Viewer {
     const own = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 5)
     // Take in the neighbouring buildings too when the whole site is compact.
     const site = bbox([...pts, ...p.buildings.filter((x) => x.id !== b.id).flatMap((x) => levelPoints(x.levels[0]).map((q) => toSite(x, q)))])
-    if (pts.length && Math.max(site.maxX - site.minX, site.maxY - site.minY) <= own * 2.6) bb = site
+    if (!alone && pts.length && Math.max(site.maxX - site.minX, site.maxY - site.minY) <= own * 2.6) bb = site
     const cx = (bb.minX + bb.maxX) / 2
     const cz = (bb.minY + bb.maxY) / 2
     const w = Math.max(bb.maxX - bb.minX, 5)
@@ -2339,57 +2453,75 @@ export class Viewer {
     this.orbit.update()
   }
 
+  /** Stand somewhere, there and then. */
+  private put(x: number, z: number, y: number, buildingId: ID, levelId: ID) {
+    this.tween = null
+    this.walkBuilding = buildingId
+    this.walkLevel = levelId
+    this.floorY = y
+    this.pos.set(x, y + this.eyeAt(x, z, levelId, buildingId), z)
+    this.dirty = true
+  }
+
+  private putAt(s: Spot) {
+    this.put(s.at.x, s.at.y, s.y, s.buildingId, s.levelId)
+    const dx = s.look.x - s.at.x
+    const dz = s.look.z - s.at.y
+    this.yaw = Math.atan2(dx, dz)
+    this.pitch = Math.max(-0.6, Math.min(0.6, Math.atan2(s.look.y - this.pos.y, Math.hypot(dx, dz))))
+  }
+
   private enterWalk() {
     const p = this.p!
     const o = this.opts!
     const b = p.buildings.find((x) => x.id === o.buildingId) ?? p.buildings[0]
     const l = b?.levels.find((x) => x.id === o.levelId) ?? b?.levels[0]
     if (!b || !l) return
-    this.walkBuilding = b.id
-    this.walkLevel = l.id
-    this.floorY = l.elevation
-    // Start in the largest enclosed room of the level, looking along its length.
-    const rooms = l.rooms.filter((r) => !r.open && r.source !== 'zone')
-    const r = (rooms.length ? rooms : l.rooms).slice().sort((x, y) => bboxArea(y.poly) - bboxArea(x.poly))[0]
-    const all = levelPoints(l)
-    if (r) {
-      const c = toSite(b, this.standIn(b, l, r.poly))
-      this.pos.set(c.x, l.elevation + this.eyeAt(c.x, c.y, l.id, b.id), c.y)
-      const bb = bbox(r.poly)
-      this.yaw = bb.maxX - bb.minX > bb.maxY - bb.minY ? Math.PI / 2 : 0
-    } else if (all.length) {
-      // walls but nothing closed in yet: start in the middle of what has been drawn
-      const bb = bbox(all)
-      const c = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
-      this.pos.set(c.x, l.elevation + EYE, c.y)
-    } else if (b.grounds && p.roads?.[0]?.pts.length) {
-      // out on the grounds: stand on the first road, looking along it
-      const [a, c] = p.roads[0].pts
-      this.pos.set(a.x, EYE, a.y)
-      if (c) this.yaw = Math.atan2(c.x - a.x, c.y - a.y)
-    } else this.pos.set(b.origin.x + 2, l.elevation + EYE, b.origin.y + 2)
-    this.pitch = -0.05
+    this.dropAim()
+    // carry on from where the last walk stopped, unless another storey has been picked since
+    const was = recall(p.id)
+    if (was && was.buildingId === b.id && was.levelId === l.id && nearest(this.standing(was.x, was.z), was.y)) {
+      this.put(was.x, was.z, nearest(this.standing(was.x, was.z), was.y)!.y, b.id, l.id)
+      this.yaw = was.yaw
+      this.pitch = was.pitch
+    } else this.start(b, l)
     this.applyWalkCamera()
   }
 
+  /** Where to begin on a storey nobody has walked round yet. */
+  private start(b: Building, l: Level) {
+    const p = this.p!
+    if (b.grounds) {
+      const s = startOnGrounds(p, b, this.barriers)
+      if (s) return this.putAt(s)
+    }
+    this.pitch = -0.05
+    // in the biggest closed-in room, looking along its length
+    const r = roomsBySize(l)[0]
+    const all = levelPoints(l)
+    if (r) {
+      const c = toSite(b, this.standIn(b, l, r.poly))
+      this.put(c.x, c.y, l.elevation, b.id, l.id)
+      const bb = bbox(r.poly)
+      this.yaw = (bb.maxX - bb.minX > bb.maxY - bb.minY ? Math.PI / 2 : 0) - (b.rotation * Math.PI) / 180
+      return
+    }
+    // walls but nothing closed in yet: the middle of what has been drawn
+    const bb = all.length ? bbox(all) : { minX: 0, minY: 0, maxX: 4, maxY: 4 }
+    const c = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
+    this.put(c.x, c.y, l.elevation, b.id, l.id)
+  }
+
+  /** Go to another storey, or to another building: straight up or down where there is a floor there, else to the biggest room. */
   setLevel(buildingId: ID, levelId: ID) {
     const loc = this.p ? findLevel(this.p, buildingId, levelId) : undefined
     if (!loc || this.opts?.mode !== 'walk') return
-    this.walkBuilding = buildingId
-    this.walkLevel = levelId
-    this.floorY = loc.l.elevation
-    this.tween = null
-    // nothing to stand on straight above or below — no floor, or the well a flight of stairs comes up through: go to the biggest room of that storey instead
-    const here = fromSite(loc.b, v(this.pos.x, this.pos.z))
-    const rooms = enclosedRooms(loc.l)
-    const floor = onFloor(loc.l, here) && this.standing(this.pos.x, this.pos.z).some((c) => c.buildingId === buildingId && c.levelId === levelId && Math.abs(c.y - loc.l.elevation) < 0.02)
-    if (rooms.length && !floor) {
-      const r = rooms.slice().sort((x, y) => bboxArea(y.poly) - bboxArea(x.poly))[0]
-      const c = toSite(loc.b, this.standIn(loc.b, loc.l, r.poly))
-      this.pos.x = c.x
-      this.pos.z = c.y
-    }
-    this.pos.y = loc.l.elevation + this.eyeAt(this.pos.x, this.pos.z, levelId, buildingId)
+    this.dropAim()
+    if (this.tween) this.pos.copy(this.tween.to)
+    const { x, z } = this.pos
+    const over = !loc.b.grounds && this.standing(x, z).some((c) => !c.out && c.buildingId === buildingId && c.levelId === levelId && Math.abs(c.y - loc.l.elevation) < 0.02)
+    if (over && onFloor(loc.l, fromSite(loc.b, v(x, z)))) this.put(x, z, loc.l.elevation, buildingId, levelId)
+    else this.start(loc.b, loc.l)
     this.applyWalkCamera()
     this.dirty = true
   }
@@ -2398,34 +2530,12 @@ export class Viewer {
   goOutside() {
     const p = this.p
     if (!p || this.opts?.mode !== 'walk') return
-    const b = p.buildings.find((x) => x.id === this.walkBuilding) ?? p.buildings[0]
-    if (!b) return
-    const ground = groundLevel(b)
-    const bb = buildingBounds(b)
-    if (!isFinite(bb.minX)) return
-    const mid = v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2)
-    // face the side with a way in, if there is one: otherwise the bottom edge of the plan
-    let dir = v(0, 1)
-    const indoors = enclosedRooms(ground)
-    for (const w of levelWalls(ground)) {
-      if (w.shared !== 1) continue
-      const door = openingsOnWall(ground, w).find((x) => x.o.kind === 'door')
-      if (!door) continue
-      const along = norm(sub(w.b, w.a))
-      const n = v(-along.y, along.x)
-      const at = v(w.a.x + along.x * door.t, w.a.y + along.y * door.t)
-      const probe = v(at.x + n.x * 0.5, at.y + n.y * 0.5)
-      dir = indoors.some((r) => inRegions(probe, [[r.poly]])) ? v(-n.x, -n.y) : n
-      break
-    }
-    const half = Math.abs(dir.x) * (bb.maxX - bb.minX) * 0.5 + Math.abs(dir.y) * (bb.maxY - bb.minY) * 0.5
-    const wide = Math.abs(dir.y) * (bb.maxX - bb.minX) + Math.abs(dir.x) * (bb.maxY - bb.minY)
-    const top = b.levels.reduce((m, l) => Math.max(m, l.elevation + l.height), 0)
-    const back = half + Math.max(7, wide * 0.75, top * 1.5)
-    const stand = toSite(b, v(mid.x + dir.x * back, mid.y + dir.y * back))
-    const look = toSite(b, mid)
-    this.setWalkLevel(b.id, ground.id)
-    this.flyTo(new THREE.Vector3(stand.x, EYE, stand.y), new THREE.Vector3(look.x, Math.max(EYE, top * 0.45), look.y))
+    const b = p.buildings.find((x) => x.id === this.walkBuilding && !x.grounds) ?? p.buildings.find((x) => !x.grounds && x.levels.some((l) => l.rooms.length))
+    const s = b && outsideOf(p, b, this.barriers)
+    if (!s) return
+    this.dropAim()
+    this.setWalkLevel(s.buildingId, s.levelId)
+    this.flyTo(new THREE.Vector3(s.at.x, s.y + EYE, s.at.y), new THREE.Vector3(s.look.x, s.look.y, s.look.z))
   }
 
   /** Put the camera at one place looking at another: from outside in the 3D view, or stood on the floor there when walking. */
@@ -2438,13 +2548,15 @@ export class Viewer {
       this.dirty = true
       return
     }
-    const at = this.nearest(this.standing(from[0], from[2]), from[1])
+    this.dropAim()
+    const at = nearest(this.standing(from[0], from[2]), from[1])
     if (at) this.setWalkLevel(at.buildingId, at.levelId)
     this.flyTo(new THREE.Vector3(from[0], (at ? at.y : from[1]) + EYE, from[2]), new THREE.Vector3(to[0], to[1], to[2]))
   }
 
   moveTo(x: number, z: number) {
-    const at = this.p ? this.nearest(this.standing(x, z), this.floorY) : undefined
+    this.dropAim()
+    const at = this.p ? nearest(this.standing(x, z), this.floorY) : undefined
     const stand = new THREE.Vector3(x, at ? at.y + EYE : this.pos.y, z)
     if (at) this.setWalkLevel(at.buildingId, at.levelId)
     const fwd = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
@@ -2513,7 +2625,8 @@ export class Viewer {
       const s = e.pointerType === 'touch' ? 0.0052 : 0.0042
       this.yaw -= (e.clientX - d.x) * s
       this.pitch = Math.max(-1.35, Math.min(1.35, this.pitch - (e.clientY - d.y) * s))
-      this.tween = null
+      // on the way somewhere: look about, and still get there
+      if (this.tween) this.tween.look = false
       this.dirty = true
     }
     d.x = e.clientX
@@ -2547,6 +2660,12 @@ export class Viewer {
     this.dirty = true
   }
 
+  /** Is it on show, itself and everything it belongs to? */
+  private seen(ob: THREE.Object3D | null): boolean {
+    for (let n = ob; n; n = n.parent) if (!n.visible) return false
+    return true
+  }
+
   private tap(cx: number, cy: number, dbl: boolean) {
     const o = this.opts
     if (!o) return
@@ -2554,15 +2673,14 @@ export class Viewer {
     const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1)
     const rc = new THREE.Raycaster()
     rc.setFromCamera(ndc, this.camera)
+    if (o.measuring) return this.mark(rc)
     /** Looking upwards: at a ceiling, or at the underside of a floor. */
     const rising = rc.ray.direction.y > 0
-    const visible = (ob: THREE.Object3D | null) => {
-      for (let n = ob; n; n = n.parent) if (!n.visible) return false
-      return true
-    }
+    const visible = (ob: THREE.Object3D | null) => this.seen(ob)
     const flat = (h: THREE.Intersection) => h.object.userData.t === 'floor' || h.object.userData.t === 'ceiling'
-    // what is in the way: floors and whatever ceilings are on show, and — unless they are being seen through — walls, stairs and roofs
-    const occ = o.layers.xray ? this.floors : [...this.occluders, ...this.ceilingMeshes]
+    // what is in the way: floors and whatever ceilings are on show, and — unless they are being seen through — walls, stairs and roofs.
+    // A wall that is being seen through is still a wall when it comes to putting something on it.
+    const occ = o.layers.xray && !o.placing ? this.floors : [...this.occluders, ...this.ceilingMeshes]
     const hitsP = rc.intersectObjects([...this.pickables, ...this.stairPicks], false).filter((h) => visible(h.object))
     const hitsO = rc.intersectObjects(occ, false).filter((h) => visible(h.object))
     // how far a tap reaches: to the first thing in its way, and a little into it for whatever is fixed to its face
@@ -2619,11 +2737,12 @@ export class Viewer {
       if (ud.t === 'stair') {
         if (dbl && o.mode === 'walk') {
           // double tap a step to go and stand on it
-          const at = this.nearest(
+          const at = nearest(
             this.standing(firstP.point.x, firstP.point.z).filter((c) => c.buildingId === ud.buildingId),
             firstP.point.y,
           )
           if (at) {
+            this.dropAim()
             this.setWalkLevel(at.buildingId, at.levelId)
             const stand = new THREE.Vector3(firstP.point.x, at.y + EYE, firstP.point.z)
             this.flyTo(stand, stand.clone().add(new THREE.Vector3(Math.sin(this.yaw), Math.sin(this.pitch), Math.cos(this.yaw))))
@@ -2643,19 +2762,17 @@ export class Viewer {
     }
     // somewhere to walk to: a floor in plain view, seen from above — not one behind a wall, nor the underside of the storey overhead
     const floor = hitsO[0]?.object.userData.t === 'floor' && !rising ? hitsO[0] : undefined
-    if (dbl && floor && o.mode === 'walk') {
+    if (floor && o.mode === 'walk') {
       const ud = floor.object.userData as { buildingId: ID; levelId: ID }
       const loc = findLevel(this.p!, ud.buildingId, ud.levelId)
-      if (loc) {
-        if (ud.levelId !== this.walkLevel) {
-          this.walkLevel = ud.levelId
-          this.walkBuilding = ud.buildingId
-          this.ev.onLevel(ud.buildingId, ud.levelId)
-        }
-        const stand = new THREE.Vector3(floor.point.x, loc.l.elevation + EYE, floor.point.z)
-        const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
-        this.flyTo(stand, stand.clone().add(fwd).setY(stand.y + Math.sin(this.pitch)))
-      }
+      if (loc)
+        this.aimAt(new THREE.Vector3(floor.point.x, loc.l.elevation, floor.point.z), dbl, () => {
+          this.setWalkLevel(ud.buildingId, ud.levelId)
+          const stand = new THREE.Vector3(floor.point.x, loc.l.elevation + EYE, floor.point.z)
+          const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
+          this.flyTo(stand, stand.clone().add(fwd).setY(stand.y + Math.sin(this.pitch)))
+        })
+      if (!dbl) this.ev.onPick(null)
       return
     }
     const first = hitsO[0]
@@ -2663,73 +2780,153 @@ export class Viewer {
       if (!dbl) this.ev.onPick({ t: 'building', id: first.object.userData.id as ID })
       return
     }
-    if (dbl && o.mode === 'walk' && !first) {
+    if (o.mode === 'walk' && !first) {
       // out on the grass: walk over to wherever was tapped
-      const g = rc.intersectObjects([this.grass, this.ground, ...this.gardenTops], false).filter((h) => visible(h.object))[0]
-      if (g && g.distance < 60) this.moveTo(g.point.x, g.point.z)
-      return
+      const g = rc.intersectObjects([this.grass, this.ground, ...this.gardenRough, ...this.gardenTops], false).filter((h) => visible(h.object))[0]
+      if (g && g.distance < 60) this.aimAt(g.point, dbl, () => this.moveTo(g.point.x, g.point.z))
+      else this.dropAim()
+    } else this.dropAim()
+    if (!dbl && o.mode === 'walk' && first && !flat(first) && first.distance < 6) {
+      const w = this.wallOf(first)
+      if (w) this.ev.onWall?.(w)
     }
     if (!dbl) this.ev.onPick(null)
+  }
+
+  /** The stretch of wall something hit is part of. */
+  private wallOf(h: THREE.Intersection): WallSpot | undefined {
+    if (h.object.userData.t !== 'wall') return undefined
+    const home = h.object.parent?.userData as { buildingId?: ID; levelId?: ID } | undefined
+    const loc = this.p && home?.buildingId && home.levelId ? findLevel(this.p, home.buildingId, home.levelId) : undefined
+    if (!loc) return undefined
+    // a little way off the wall, on the side it is seen from
+    const c = this.camera.position
+    const L = Math.hypot(c.x - h.point.x, c.z - h.point.z) || 1
+    const off = Math.min(0.3, L / 2) / L
+    return { buildingId: loc.b.id, levelId: loc.l.id, at: fromSite(loc.b, v(h.point.x + (c.x - h.point.x) * off, h.point.z + (c.z - h.point.z) * off)) }
+  }
+
+  /** The wall straight ahead, if there is one near enough to be looking at. */
+  wallAhead(): WallSpot | undefined {
+    const p = this.p
+    if (!p) return undefined
+    const loc = findLevel(p, this.walkBuilding, this.walkLevel)
+    const here = loc && !loc.b.grounds && roomAt(loc.b, loc.l, this.pos) ? facingWall(loc.b, loc.l, this.pos, this.yaw) : undefined
+    if (here) return { buildingId: this.walkBuilding, levelId: this.walkLevel, at: here }
+    const rc = new THREE.Raycaster()
+    // level with the floor: looking down at a skirting board is still looking at the wall
+    rc.set(this.camera.position, new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)))
+    rc.far = 12
+    const h = rc.intersectObjects(this.occluders, false).filter((x) => x.object.userData.t === 'wall' && this.seen(x.object))[0]
+    return h && this.wallOf(h)
+  }
+
+  /** Mark a place on the floor to walk to. A second tap on it, or a double tap to begin with, is the word to go. */
+  private aimAt(at: THREE.Vector3, now: boolean, go: () => void) {
+    const same = this.aim && this.aim.at.distanceTo(at) < Math.max(0.5, this.camera.position.distanceTo(at) * 0.09)
+    if (now || same) {
+      const to = same ? this.aim!.go : go
+      this.dropAim()
+      to()
+      return
+    }
+    this.dropAim()
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.32, 36), new THREE.MeshBasicMaterial({ color: 0x4cc2ff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthTest: false }))
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.set(at.x, at.y + 0.03, at.z)
+    // far off it is drawn bigger, so that there is something to tap
+    mesh.scale.setScalar(Math.max(1, this.camera.position.distanceTo(at) / 5))
+    mesh.renderOrder = 14
+    this.marks.add(mesh)
+    this.aim = { mesh, at: at.clone(), till: performance.now() + 7000, go }
+    this.dirty = true
+    this.ev.onAim?.(true)
+  }
+  private dropAim() {
+    if (!this.aim) return
+    this.marks.remove(this.aim.mesh)
+    disposeTree(this.aim.mesh)
+    this.aim = null
+    this.dirty = true
+    this.ev.onAim?.(false)
+  }
+
+  // ───────────────────────── The tape measure ─────────────────────────
+
+  /** A tap with the tape out: the first is where it is held, the next is how far it is pulled, and the one after starts again. */
+  private mark(rc: THREE.Raycaster) {
+    const solid = rc
+      .intersectObjects([...this.occluders, ...this.ceilingMeshes, ...this.gardenTops, ...this.roads.children, ...this.gardenRough, this.grass, this.ground], false)
+      .filter((h) => this.seen(h.object))[0]
+    const item = rc.intersectObjects(this.pickables, false).filter((h) => this.seen(h.object))[0]
+    // an item is measured from its middle, however near the edge of it the tap lands
+    const at = item && (!solid || item.distance < solid.distance + 0.3) ? item.object.getWorldPosition(new THREE.Vector3()) : solid?.point.clone()
+    if (!at) return
+    const high = (q: THREE.Vector3) => {
+      const below = this.standing(q.x, q.z).filter((c) => c.y < q.y + 0.05)
+      return below.length ? Math.max(0, q.y - Math.max(...below.map((c) => c.y))) : Math.max(0, q.y)
+    }
+    const had = this.tape && !this.tape.b ? this.tape : null
+    if (!had) {
+      this.dropTape(true)
+      const group = new THREE.Group()
+      this.marks.add(group)
+      this.tape = { a: at, aHigh: high(at), group }
+    } else had.b = at
+    const t = this.tape!
+    const dot = (q: THREE.Vector3) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd400, depthTest: false, transparent: true }))
+      m.position.copy(q)
+      m.renderOrder = 17
+      t.group.add(m)
+    }
+    dot(at)
+    if (t.b) {
+      const run = mergedMesh([tube(t.a, t.b, 0.012)], new THREE.MeshBasicMaterial({ color: 0xffd400, depthTest: false, transparent: true }))
+      if (run) {
+        run.renderOrder = 16
+        t.group.add(run)
+      }
+      const straight = t.a.distanceTo(t.b)
+      const lab = labelSprite(`${straight.toFixed(2)} m`, { bg: 'rgba(15,20,28,.9)', color: '#ffd400', size: 0.14 })
+      lab.position.copy(t.a).lerp(t.b, 0.5)
+      this.addLabel(t.group, lab, 0)
+      this.ev.onMeasure?.({ from: t.aHigh, to: { straight, along: Math.hypot(t.b.x - t.a.x, t.b.z - t.a.z), up: t.b.y - t.a.y, high: high(t.b) } })
+    } else this.ev.onMeasure?.({ from: t.aHigh })
+    this.dirty = true
+  }
+  private dropTape(quiet = false) {
+    if (!this.tape) return
+    this.marks.remove(this.tape.group)
+    this.labels = this.labels.filter((l) => l.s.parent !== this.tape!.group)
+    disposeTree(this.tape.group)
+    this.tape = null
+    this.dirty = true
+    if (!quiet) this.ev.onMeasure?.(null)
+  }
+  /** Take up the tape and leave it ready to start again. */
+  clearTape() {
+    this.dropTape()
   }
 
   private stepWalk(move: THREE.Vector2) {
     // a long pace — a notch of the wheel, a slow frame — is taken in short ones: in a single stride it would clear a wall
     const n = Math.max(1, Math.ceil(move.length() / 0.12))
-    const part = move.clone().divideScalar(n)
-    for (let i = 0; i < n; i++) this.stepOnce(part)
-  }
-  private stepOnce(move: THREE.Vector2) {
-    // move.x = strafe right, move.y = forward (metres)
-    const o = this.opts!
     const fx = Math.sin(this.yaw)
     const fz = Math.cos(this.yaw)
-    let nx = this.pos.x + fx * move.y - fz * move.x
-    let nz = this.pos.z + fz * move.y + fx * move.x
-    if (!o.ghost) {
-      const R = 0.24
-      for (let pass = 0; pass < 2; pass++)
-        for (const s of this.segs) {
-          if (s.levelId !== this.walkLevel && (s.buildingId === this.walkBuilding || Math.abs(s.elev - this.floorY) > 0.6)) continue
-          const abx = s.b.x - s.a.x
-          const aby = s.b.y - s.a.y
-          const l2 = abx * abx + aby * aby
-          const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((nx - s.a.x) * abx + (nz - s.a.y) * aby) / l2))
-          const px = s.a.x + abx * t
-          const pz = s.a.y + aby * t
-          const dx = nx - px
-          const dz = nz - pz
-          const d = Math.hypot(dx, dz)
-          if (d < R && d > 1e-6) {
-            nx = px + (dx / d) * R
-            nz = pz + (dz / d) * R
-          }
-        }
+    // move.x is to the right and move.y straight on, in metres
+    const dx = (fx * move.y - fz * move.x) / n
+    const dz = (fz * move.y + fx * move.x) / n
+    let at = { x: this.pos.x, z: this.pos.z, y: this.floorY, buildingId: this.walkBuilding, levelId: this.walkLevel }
+    for (let i = 0; i < n; i++) {
+      const next = stepTo(this.p!, at, at.x + dx, at.z + dz, this.barriers, this.opts!.ghost)
+      if (!next) break
+      at = next
     }
-    // floors, steps and stairwells: follow whatever is underfoot, and stop at a drop or a climb too big to step
-    {
-      const reach = (x: number, z: number) => {
-        const c = this.nearest(this.standing(x, z), this.floorY)
-        return c && Math.abs(c.y - this.floorY) <= STEP ? c : undefined
-      }
-      // somewhere that cannot be stood on (dropped in by teleport, say): let the next step sort it out
-      const lost = !reach(this.pos.x, this.pos.z)
-      let on = reach(nx, nz)
-      if (!on && !o.ghost && !lost) {
-        const alongX = reach(nx, this.pos.z)
-        const alongZ = alongX ? undefined : reach(this.pos.x, nz)
-        if (alongX) nz = this.pos.z
-        else if (alongZ) nx = this.pos.x
-        else return
-        on = alongX ?? alongZ
-      }
-      if (!on && lost) on = this.nearest(this.standing(nx, nz), this.floorY)
-      if (on) {
-        this.floorY = on.y
-        this.setWalkLevel(on.buildingId, on.levelId)
-      }
-    }
-    this.pos.x = nx
-    this.pos.z = nz
+    this.pos.x = at.x
+    this.pos.z = at.z
+    this.floorY = at.y
+    this.setWalkLevel(at.buildingId, at.levelId)
   }
 
   private setWalkLevel(buildingId: ID, levelId: ID) {
@@ -2739,66 +2936,8 @@ export class Viewer {
     this.ev.onLevel(buildingId, levelId)
   }
 
-  private nearest(list: Standing[], y: number): Standing | undefined {
-    let best: Standing | undefined
-    for (const c of list) if (!best || Math.abs(c.y - y) < Math.abs(best.y - y)) best = c
-    return best
-  }
-
-  /**
-   * Every height someone could be standing at for a place on the site: the
-   * ground outside, each floor that reaches that far, and any step or landing
-   * of a flight that passes over it. A floor is left out where a flight comes
-   * up through it, and under a flight where there is not the headroom to walk.
-   */
   private standing(x: number, z: number): Standing[] {
-    const out: Standing[] = []
-    // indoors at ground height the building's own floor stands in for the ground
-    let indoors = false
-    for (const b of this.p!.buildings) {
-      // the garden — the grounds of a site — is no building: what is underfoot there is the ground itself
-      if (b.grounds) continue
-      const local = fromSite(b, v(x, z))
-      let bounds: ReturnType<typeof buildingBounds> | undefined
-      b.levels.forEach((l) => {
-        const under = levelBelow(b, l)
-        const underRise = under ? l.elevation - under.elevation : 0
-        // floor to stand on: in or beside a room, where stairs from below arrive, or anywhere over the building while the storey is still bare
-        let floor = onFloor(l, local)
-        if (!floor && l.rooms.length === 0) {
-          bounds ??= buildingBounds(b)
-          floor = local.x > bounds.minX - 0.3 && local.x < bounds.maxX + 0.3 && local.y > bounds.minY - 0.3 && local.y < bounds.maxY + 0.3
-        }
-        let plain = true
-        for (const st of under?.stairs ?? []) {
-          if (stairTo(b, under!, st)?.id !== l.id) continue
-          const lay = stairLayout(st, stairCount(st, underRise))
-          if (stairAt(lay, local)) plain = false
-          else if (!floor && dist(local, { x: lay.head.x + lay.headDir.x * 0.45, y: lay.head.y + lay.headDir.y * 0.45 }) < 1) floor = true
-        }
-        if (floor && Math.abs(l.elevation) < 0.6) indoors = true
-        for (const st of l.stairs ?? []) {
-          const up = stairTo(b, l, st)
-          const rise = up ? up.elevation - l.elevation : l.height
-          const lay = stairLayout(st, stairCount(st, rise))
-          const t = stairAt(lay, local)
-          if (!t) continue
-          const f = t.i / lay.n
-          out.push({ y: l.elevation + f * rise, levelId: f > 0.5 && up ? up.id : l.id, buildingId: b.id })
-          if (f * rise < 1.9) plain = false
-          if (Math.abs(l.elevation) < 0.6) indoors = true
-        }
-        // in an attic, as far out as there is room to crawl
-        if (plain && floor && l.attic && headAt(b, l, local) < CRAWL) floor = false
-        if (plain && floor) out.push({ y: l.elevation, levelId: l.id, buildingId: b.id })
-      })
-    }
-    if (!indoors) {
-      const b = this.p!.buildings.find((q) => q.id === this.walkBuilding) ?? this.p!.buildings[0]
-      // out of doors: the ground as it has been laid there — up on a deck, down in a sunken garden, part-way up a flight of steps
-      if (b) out.push({ y: this.p!.ground?.length ? groundHeight(this.p!, v(x, z)) : 0, levelId: groundLevel(b).id, buildingId: b.id })
-    }
-    return out
+    return standingAt(this.p!, x, z, this.walkBuilding)
   }
 
   private loop = () => {
@@ -2815,8 +2954,10 @@ export class Viewer {
         tw.t = Math.min(1, tw.t + dt / tw.dur)
         const e = tw.t < 0.5 ? 2 * tw.t * tw.t : 1 - Math.pow(-2 * tw.t + 2, 2) / 2
         this.pos.lerpVectors(tw.from, tw.to, e)
-        this.yaw = tw.yaw0 + (tw.yaw1 - tw.yaw0) * e
-        this.pitch = tw.pitch0 + (tw.pitch1 - tw.pitch0) * e
+        if (tw.look) {
+          this.yaw = tw.yaw0 + (tw.yaw1 - tw.yaw0) * e
+          this.pitch = tw.pitch0 + (tw.pitch1 - tw.pitch0) * e
+        }
         if (tw.t >= 1) this.tween = null
         this.dirty = true
       }
@@ -2831,11 +2972,13 @@ export class Viewer {
       if (k.has('arrowleft') || k.has('q')) turn += 1
       if (k.has('arrowright') || k.has('e')) turn -= 1
       if (turn) {
+        if (this.tween) this.tween.look = false
         this.yaw += turn * 1.9 * dt
         this.dirty = true
       }
-      if (mx || my) {
-        this.tween = null
+      // off again before getting there: be quick about it, and walk on from there. Stopped half-way, there might be no floor to stand on.
+      if ((mx || my) && this.tween) this.tween.dur = Math.min(this.tween.dur, 0.12 / Math.max(0.05, 1 - this.tween.t))
+      else if (mx || my) {
         const sp = (k.has('shift') ? 4.6 : 2.3) * dt
         const l = Math.max(1, Math.hypot(mx, my))
         this.stepWalk(new THREE.Vector2((mx / l) * sp, (my / l) * sp))
@@ -2843,6 +2986,8 @@ export class Viewer {
       }
       if (!this.tween) {
         // the eye rises and falls with the steps rather than jumping
+        const t = o.target
+        if (t && this.targetPos && this.isAt(t, this.targetPos)) this.arrive(t, this.targetPos)
         const dy = this.floorY + this.eyeAt(this.pos.x, this.pos.z, this.walkLevel, this.walkBuilding) - this.pos.y
         if (Math.abs(dy) > 0.001) {
           this.pos.y += Math.abs(dy) < 0.004 ? dy : dy * Math.min(1, dt * 12)
@@ -2853,39 +2998,135 @@ export class Viewer {
     } else {
       this.orbit.update()
     }
-    if (this.beacon) {
+    if (this.beacon && now < this.throbTill + 100) {
       const halo = this.beacon.getObjectByName('halo')
-      if (halo) {
-        const s = 1 + 0.25 * Math.sin(now / 260)
-        halo.scale.setScalar(s)
-      }
+      halo?.scale.setScalar(now < this.throbTill ? 1 + 0.25 * Math.sin(now / 260) : 1)
       this.dirty = true
     }
+    if (this.found) {
+      if (now > this.found.till) this.dropFound()
+      else {
+        this.found.mesh.scale.setScalar(1 + 0.25 * Math.sin(now / 200))
+        this.dirty = true
+      }
+    }
+    if (this.aim && now > this.aim.till) this.dropAim()
     if (this.turning.length) {
       for (const h of this.turning) h.rotation.y -= dt * 9
       this.dirty = true
     }
+    if (this.labelsOwed && !this.dirty && now - this.labelsAt > 120) this.dirty = true
     if (this.dirty) {
       const cam = this.camera.position
+      this.focusNear(o.mode === 'walk' ? 0.1 : Math.max(0.05, Math.min(2, cam.distanceTo(this.orbit.target) * 0.01)))
+      this.readable(now)
       this.lamps?.nearest(o.mode === 'walk' ? cam : this.orbit.target)
       this.sky.position.set(cam.x, 0, cam.z)
-      this.grass.position.set(Math.round(cam.x / TILE) * TILE, -0.03, Math.round(cam.z / TILE) * TILE)
+      if (this.grass.userData.fixed) this.grass.position.set(0, -0.03, 0)
+      else this.grass.position.set(Math.round(cam.x / TILE) * TILE, -0.03, Math.round(cam.z / TILE) * TILE)
       this.renderer.render(this.scene, this.camera)
       this.dirty = false
       this.updateMarker()
     }
     if (now - this.lastPose > 120) {
       this.lastPose = now
-      const pose: Pose =
-        o.mode === 'walk'
-          ? { x: this.pos.x, z: this.pos.z, y: this.pos.y, yaw: this.yaw, levelId: this.walkLevel, buildingId: this.walkBuilding }
-          : { x: this.orbit.target.x, z: this.orbit.target.z, y: this.orbit.target.y, yaw: 0, levelId: o.levelId, buildingId: o.buildingId }
+      // only a walk has a place to tell of
+      const pose: Pose | null = o.mode === 'walk' ? { x: this.pos.x, z: this.pos.z, y: this.pos.y, yaw: this.yaw, levelId: this.walkLevel, buildingId: this.walkBuilding } : null
       // standing still, there is nothing new to tell
-      const key = `${pose.x.toFixed(3)}|${pose.z.toFixed(3)}|${pose.y.toFixed(3)}|${pose.yaw.toFixed(4)}|${pose.levelId}|${pose.buildingId}`
+      const key = pose ? `${pose.x.toFixed(3)}|${pose.z.toFixed(3)}|${pose.y.toFixed(3)}|${pose.yaw.toFixed(4)}|${pose.levelId}|${pose.buildingId}` : ''
       if (key !== this.poseSent) {
         this.poseSent = key
         this.ev.onPose(pose)
       }
+    }
+    if (now - this.lookAt > 200) {
+      this.lookAt = now
+      this.lookAhead()
+    }
+  }
+
+  /** Say what is under the cross in the middle of the view, if the view has moved since it was last looked at. */
+  private lookAhead() {
+    const o = this.opts!
+    const c = this.camera
+    const from = o.mode === 'walk' ? [...c.position.toArray(), this.yaw, this.pitch].map((n) => n.toFixed(3)).join('|') + `|${this.sig.itemsRev}` : ''
+    if (from === this.lookFrom) return
+    this.lookFrom = from
+    let sel: Selection = null
+    if (from && !this.tween) {
+      const rc = new THREE.Raycaster()
+      rc.setFromCamera(new THREE.Vector2(0, 0), c)
+      rc.far = 9
+      const h = rc.intersectObjects([...this.pickables, ...this.stairPicks], false).filter((x) => this.seen(x.object))[0]
+      if (h) {
+        rc.far = h.distance
+        const over = o.layers.xray ? this.floors : this.occluders
+        const wall = rc.intersectObjects(over, false).find((x) => x.object !== h.object && this.seen(x.object))
+        // what is fixed to the face of a wall is a little way into it
+        if (!wall || wall.distance > h.distance - 0.05 || (h.object.userData.t !== 'stair' && wall.distance + 0.3 > h.distance)) sel = { t: h.object.userData.t, id: h.object.userData.id } as Selection
+      }
+    } else if (this.tween) this.lookFrom = ''
+    const key = sel ? `${sel.t}:${sel.id}` : ''
+    if (key === this.lookSent) return
+    this.lookSent = key
+    this.ev.onLook?.(sel)
+  }
+
+  /** How near things can come before they are cut off. The further back the view stands the further that can be, and the steadier what is far away is drawn. */
+  private focusNear(near: number) {
+    if (Math.abs(this.camera.near - near) < this.camera.near * 0.15) return
+    this.camera.near = near
+    this.camera.updateProjectionMatrix()
+  }
+
+  // ───────────────────────── Names ─────────────────────────
+
+  private addLabel(into: THREE.Object3D, s: THREE.Sprite, rank: number) {
+    into.add(s)
+    this.labels.push({ s, w: s.scale.x, h: s.scale.y, rank })
+    this.labelsOwed = true
+  }
+
+  /**
+   * Names are drawn no smaller than can be read, however far off they are. Where two would lie over
+   * each other the one that matters more is shown, or else the nearer; coming closer brings the other back.
+   */
+  private readable(now: number) {
+    if (!this.labels.length) return
+    // on a big site there may be hundreds: a few times a second is enough while the view is moving
+    if (this.labels.length > 60 && now - this.labelsAt < 120) {
+      this.labelsOwed = true
+      return
+    }
+    this.labelsAt = now
+    this.labelsOwed = false
+    const walk = this.opts!.mode === 'walk'
+    const H = this.el.clientHeight || 1
+    const W = this.el.clientWidth || 1
+    const cam = this.camera
+    cam.updateMatrixWorld()
+    const k = H / (2 * Math.tan((cam.fov * Math.PI) / 360))
+    const at = new THREE.Vector3()
+    const list: { l: Label; x: number; y: number; w: number; h: number; d: number }[] = []
+    for (const l of this.labels) {
+      l.s.visible = false
+      l.s.getWorldPosition(at)
+      const d = at.distanceTo(cam.position)
+      // walking round, what is a long way off is behind walls
+      if (d < 0.2 || (walk && d > (l.rank > 1 ? 9 : 16))) continue
+      at.project(cam)
+      if (at.z > 1 || Math.abs(at.x) > 1.2 || Math.abs(at.y) > 1.2) continue
+      const px = (l.h * k) / d
+      const grow = px < LABEL_PX ? LABEL_PX / px : px > LABEL_MOST ? LABEL_MOST / px : 1
+      l.s.scale.set(l.w * grow, l.h * grow, 1)
+      list.push({ l, x: (at.x * W) / 2, y: (at.y * H) / 2, w: (l.w * grow * k) / d, h: (l.h * grow * k) / d, d })
+    }
+    list.sort((a, b) => a.l.rank - b.l.rank || a.d - b.d)
+    const kept: typeof list = []
+    for (const a of list) {
+      if (kept.some((b) => Math.abs(a.x - b.x) * 2 < (a.w + b.w) * 0.96 && Math.abs(a.y - b.y) * 2 < (a.h + b.h) * 0.9)) continue
+      kept.push(a)
+      a.l.s.visible = true
     }
   }
 
@@ -2921,9 +3162,13 @@ export class Viewer {
     if (span) span.textContent = `${d.toFixed(1)} m`
   }
 
-  screenshot(): string {
+  /** The view as it stands, as a picture. */
+  picture(): Promise<Blob | null> {
+    this.labelsAt = 0
+    this.readable(performance.now())
+    // copied off in the same breath as it is drawn: a moment later the browser is free to wipe it
     this.renderer.render(this.scene, this.camera)
-    return this.renderer.domElement.toDataURL('image/jpeg', 0.85)
+    return new Promise((done) => this.renderer.domElement.toBlob(done, 'image/jpeg', 0.9))
   }
 }
 
@@ -2974,13 +3219,6 @@ function idOf(o: unknown): string {
 const idMap = new WeakMap<object, string>()
 let idSeq = 0
 
-function bboxArea(poly: Vec2[]): number {
-  const b = bbox(poly)
-  return (b.maxX - b.minX) * (b.maxY - b.minY)
-}
-
-export type { Building, Level }
-
 /** Trim a 3D path where it rises above `cut`; gaps are returned as holes. */
 function clipPath(path: Vec3[], cut: number): (Vec3 | undefined)[] {
   if (!isFinite(cut)) return path
@@ -3000,4 +3238,50 @@ function clipPath(path: Vec3[], cut: number): (Vec3 | undefined)[] {
     if (a.y <= cut) out.push(a)
   }
   return out
+}
+
+/** The glow round something that is being looked for, or has just been found. */
+function haloAt(at: THREE.Vector3): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffb224, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false }))
+  m.position.copy(at)
+  m.renderOrder = 13
+  return m
+}
+
+/** Level ground, `size` metres each way, with any holes in it, and its pattern measured out in metres. */
+function plain(size: number, holes: Vec2[][] = []): THREE.BufferGeometry {
+  // laid in slabs, small ones where people are: a single one half a mile wide is drawn a hair too high now and then, and comes up through the floors
+  const h = size / 2
+  const near = holes.length ? bbox(holes.flat()) : { minX: 0, maxX: 0, minY: 0, maxY: 0 }
+  const lines = (a: number, b: number) => [-h, a - 90, a - 15, b + 15, b + 90, h]
+  const xs = lines(near.minX, near.maxX)
+  const ys = lines(near.minY, near.maxY)
+  const slab = (i: number, j: number) => [v(xs[i], ys[j]), v(xs[i + 1], ys[j]), v(xs[i + 1], ys[j + 1]), v(xs[i], ys[j + 1])]
+  const slabs = xs.slice(1).flatMap((_, i) => ys.slice(1).flatMap((_, j): Region[] => (i === 2 && j === 2 ? cutOut(slab(i, j), holes) : [[slab(i, j)]])))
+  const g = sheet(slabs) ?? new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2)
+  // turned over to face the sky: a sheet is laid out to be seen from either side
+  const idx = g.index
+  if (idx) for (let i = 0; i < idx.count; i += 3) idx.setXYZ(i, idx.getX(i), idx.getX(i + 2), idx.getX(i + 1))
+  const up = g.getAttribute('normal')
+  for (let i = 0; i < up.count; i++) up.setXYZ(i, 0, 1, 0)
+  const at = g.getAttribute('position')
+  const uv = g.getAttribute('uv')
+  for (let i = 0; i < at.count; i++) uv.setXY(i, at.getX(i), at.getZ(i))
+  return g
+}
+
+/** What is known about each of these things but makes no difference to how they are drawn. */
+const UNDRAWN = new Set(['test', 'notes', 'measured', 'pat', 'make', 'model', 'serial', 'installed', 'lastService', 'nextDue', 'condition', 'joins', 'text', 'where', 'created', 'zdb', 'ipf', 'mainRating', 'mainBs', 'spdType', 'spd', 'ocpd'])
+const lastDrawn = new Map<string, { of: string; token: string }>()
+const tokens = new WeakMap<object, string>()
+/** A mark that stays the same for as long as nothing changes in a list that would show. */
+function tokenOf(kind: string, list: object): string {
+  let t = tokens.get(list)
+  if (t) return t
+  const of = JSON.stringify(list, (k, val) => (UNDRAWN.has(k) ? undefined : val))
+  const last = lastDrawn.get(kind)
+  t = last?.of === of ? last.token : `${kind}${++idSeq}`
+  lastDrawn.set(kind, { of, token: t })
+  tokens.set(list, t)
+  return t
 }

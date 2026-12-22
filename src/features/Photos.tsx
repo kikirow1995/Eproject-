@@ -1,0 +1,463 @@
+// Photos of the job: added from the panel of whatever they are of, looked at full size, drawn on,
+// and all of them together in one place.
+
+import { ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, Circle, Download, EyeOff, ImageOff, Images, MapPin, Pencil, Trash2, Undo2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
+import { createPortal } from 'react-dom'
+import { downloadBlob, safeName } from '../model/actions'
+import { uid } from '../model/ops'
+import { addPhoto, editPhoto, photoSubject, photosOn, removePhoto } from '../model/photos'
+import { readOnly, useProject, useStore } from '../model/store'
+import type { ID, Photo, PhotoOn } from '../model/types'
+import { getPicture, getThumb, putPicture, readPicture } from '../platform/pictures'
+import { Empty, Seg, Text, Toggle } from '../ui/kit'
+import './work.css'
+
+const act = () => useStore.getState()
+type On = { t: PhotoOn; id?: ID }
+
+/** Read pictures in, keep them, and pin them to what they are of. */
+async function takeIn(files: FileList | File[] | null, on: On) {
+  const all = [...(files ?? [])]
+  if (!all.length) return
+  const { toast } = act()
+  if (all.length > 1) toast(`Adding ${all.length} photos…`)
+  let bad = 0
+  let full = false
+  let n = 0
+  for (const f of all) {
+    try {
+      const pic = await readPicture(f)
+      const id = uid()
+      try {
+        await putPicture(id, pic.data)
+      } catch {
+        full = true
+        break
+      }
+      act().mutate((d) => void addPhoto(d, { id, w: pic.w, h: pic.h, on }))
+      n++
+    } catch {
+      bad++
+    }
+  }
+  if (full) toast('This device is out of space, so the photo was not kept. Clear some space and try again.')
+  else if (bad) toast(bad === 1 ? 'One file could not be read as a picture.' : `${bad} files could not be read as pictures.`)
+  else if (n > 1) toast(`${n} photos added`)
+}
+
+/** The button that takes a photo, or chooses one already taken. */
+export function AddPhoto({ on, label = 'Add photo', className = 'btn' }: { on: On; label?: string; className?: string }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <label className={`${className} photo-add ${busy ? 'busy' : ''}`}>
+      <Camera size={16} /> {busy ? 'Adding…' : label}
+      <input
+        type="file"
+        accept="image/*"
+        multiple
+        disabled={busy}
+        onChange={(e) => {
+          const files = e.target.files ? [...e.target.files] : []
+          e.target.value = ''
+          setBusy(true)
+          void takeIn(files, on).finally(() => setBusy(false))
+        }}
+      />
+    </label>
+  )
+}
+
+function Thumb({ x, onClick }: { x: Photo; onClick: () => void }) {
+  const [src, setSrc] = useState<string | null>()
+  useEffect(() => {
+    let live = true
+    void getThumb(x.id).then((d) => live && setSrc(d ?? null))
+    return () => {
+      live = false
+    }
+  }, [x.id])
+  return (
+    <button className="photo-thumb" onClick={onClick} aria-label={x.caption ? `Photo: ${x.caption}` : 'Photo'}>
+      {src ? <img src={src} alt="" loading="lazy" /> : <span className="photo-none">{src === null && <ImageOff size={18} />}</span>}
+      {x.private && (
+        <span className="photo-flag" title="Kept out of the client's copy">
+          <EyeOff size={12} />
+        </span>
+      )}
+      {x.caption && <span className="photo-cap">{x.caption}</span>}
+    </button>
+  )
+}
+
+/** The photos of one thing, in that thing's own panel. */
+export function PhotosOn({ on, title = true }: { on: On; title?: boolean }) {
+  const p = useProject()
+  const ro = useStore(readOnly)
+  const [open, setOpen] = useState<ID>()
+  const list = photosOn(p, on)
+  if (ro && !list.length) return null
+  return (
+    <div className="photos-on">
+      {title && (
+        <div className="section-title" style={{ margin: '6px 0 2px' }}>
+          Photos{list.length ? ` · ${list.length}` : ''}
+        </div>
+      )}
+      <div className="photo-row">
+        {list.map((x) => (
+          <Thumb key={x.id} x={x} onClick={() => setOpen(x.id)} />
+        ))}
+        {!ro && <AddPhoto on={on} className={list.length ? 'btn photo-tile' : 'btn'} />}
+      </div>
+      {open && <PhotoViewer ids={list.map((x) => x.id)} at={open} onClose={() => setOpen(undefined)} />}
+    </div>
+  )
+}
+
+const when = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+
+/** One photo, as large as the screen allows, with the others a swipe away. */
+export function PhotoViewer({ ids, at, onClose }: { ids: ID[]; at: ID; onClose: () => void }) {
+  const p = useProject()
+  const ro = useStore(readOnly)
+  const [id, setId] = useState(at)
+  const [src, setSrc] = useState<string | null>()
+  const [marking, setMarking] = useState(false)
+  const swipe = useRef<{ x: number; y: number } | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  // drawing on one gives it a new id: carry on from the one that took its place
+  const list = useMemo(() => (p.photos ?? []).filter((x) => ids.includes(x.id) || x.id === id), [p.photos, ids, id])
+  const i = list.findIndex((x) => x.id === id)
+  const x = list[i]
+  useEffect(() => {
+    let live = true
+    setSrc(undefined)
+    void getPicture(id).then((d) => live && setSrc(d ?? null))
+    return () => {
+      live = false
+    }
+  }, [id])
+  useEffect(() => {
+    if (!x) onClose()
+  }, [x, onClose])
+  const step = (n: number) => {
+    const to = list[i + n]
+    if (to) setId(to.id)
+  }
+  useEffect(() => box.current?.focus({ preventScroll: true }), [])
+  if (!x) return null
+  const about = photoSubject(p, x.on)
+  const edit = (fn: (q: Photo) => void, key?: string) => act().mutate((d) => editPhoto(d, x.id, fn), key)
+
+  return createPortal(
+    <div
+      ref={box}
+      className="photo-view"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Photo"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (marking || (e.target as HTMLElement).tagName === 'INPUT') return
+        if (e.key === 'Escape') onClose()
+        else if (e.key === 'ArrowLeft') step(-1)
+        else if (e.key === 'ArrowRight') step(1)
+      }}
+    >
+      {marking && src ? (
+        <MarkUp
+          src={src}
+          onClose={() => setMarking(false)}
+          onSave={async (pic) => {
+            // the marked one is a new picture, so that taking the change back brings the clean one back
+            const next = uid()
+            try {
+              await putPicture(next, pic.data)
+            } catch {
+              return act().toast('This device is out of space, so the marks were not kept.')
+            }
+            edit((q) => {
+              q.id = next
+              q.w = pic.w
+              q.h = pic.h
+            })
+            setId(next)
+            setMarking(false)
+          }}
+        />
+      ) : (
+        <>
+          <div className="photo-bar">
+            <span className="grow ellipsis">
+              <b>{x.on.t === 'job' ? 'The job' : (about?.name ?? 'Photo')}</b>
+              <span className="photo-sub">{[x.on.t === 'job' ? '' : about?.where, when(x.created), list.length > 1 ? `${i + 1} of ${list.length}` : ''].filter(Boolean).join(' · ')}</span>
+            </span>
+            <button className="icon-btn" onClick={onClose} aria-label="Close">
+              <X size={22} />
+            </button>
+          </div>
+          <div
+            className="photo-stage"
+            onPointerDown={(e) => (swipe.current = { x: e.clientX, y: e.clientY })}
+            onPointerUp={(e) => {
+              const s = swipe.current
+              swipe.current = null
+              if (s && Math.abs(e.clientX - s.x) > 50 && Math.abs(e.clientX - s.x) > Math.abs(e.clientY - s.y) * 1.5) step(e.clientX < s.x ? 1 : -1)
+            }}
+          >
+            {src && <img src={src} alt={x.caption ?? ''} draggable={false} />}
+            {src === null && (
+              <div className="photo-missing">
+                <ImageOff size={30} />
+                This picture is not on this device.
+              </div>
+            )}
+            {i > 0 && (
+              <button className="photo-step prev" onClick={() => step(-1)} aria-label="Previous photo">
+                <ChevronLeft size={26} />
+              </button>
+            )}
+            {i < list.length - 1 && (
+              <button className="photo-step next" onClick={() => step(1)} aria-label="Next photo">
+                <ChevronRight size={26} />
+              </button>
+            )}
+          </div>
+          <div className="photo-foot">
+            {ro ? x.caption && <p>{x.caption}</p> : <Text label="What it shows" value={x.caption} placeholder="Such as: borrowed neutral at the landing switch" onChange={(v) => edit((q) => void (v ? (q.caption = v) : delete q.caption), `cap${x.id}`)} />}
+            {!ro && <Toggle label="Keep out of the client's copy" checked={!!x.private} onChange={(v) => edit((q) => void (v ? (q.private = true) : delete q.private))} />}
+            <div className="row wrap gap8">
+              {about?.target && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    onClose()
+                    act().goTo(about.target!)
+                  }}
+                >
+                  <MapPin size={16} /> Show me where
+                </button>
+              )}
+              {!ro && src && (
+                <button className="btn" onClick={() => setMarking(true)}>
+                  <Pencil size={16} /> Draw on it
+                </button>
+              )}
+              {src && (
+                <button className="btn" onClick={() => void fetch(src).then(async (r) => downloadBlob(await r.blob(), `${safeName(x.caption || about?.name || p.name).slice(0, 60)}.jpg`))}>
+                  <Download size={16} /> Save
+                </button>
+              )}
+              {!ro && (
+                <button
+                  className="btn danger"
+                  onClick={() => {
+                    const next = list[i + 1] ?? list[i - 1]
+                    act().mutate((d) => removePhoto(d, x.id))
+                    act().toastUndo('Photo deleted')
+                    if (next) setId(next.id)
+                    else onClose()
+                  }}
+                >
+                  <Trash2 size={16} /> Delete
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>,
+    document.body,
+  )
+}
+
+type Mark = { t: 'pen' | 'arrow' | 'ring'; c: string; pts: { x: number; y: number }[] }
+const PENS = ['#ff2d2d', '#ffd400', '#ffffff', '#101418']
+
+/** Draw on a photo: a line, an arrow or a ring round something, in a colour that shows up. */
+function MarkUp({ src, onSave, onClose }: { src: string; onSave: (pic: { data: string; w: number; h: number }) => Promise<void> | void; onClose: () => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const img = useRef<HTMLImageElement | null>(null)
+  const [marks, setMarks] = useState<Mark[]>([])
+  const [tool, setTool] = useState<Mark['t']>('arrow')
+  const [colour, setColour] = useState(PENS[0])
+  const live = useRef<Mark | null>(null)
+  const [ready, setReady] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    const el = new Image()
+    el.onload = () => {
+      img.current = el
+      setReady(true)
+    }
+    el.src = src
+  }, [src])
+
+  const paint = (all: Mark[]) => {
+    const c = canvas.current
+    const g = c?.getContext('2d')
+    const el = img.current
+    if (!c || !g || !el) return
+    if (c.width !== el.naturalWidth) {
+      c.width = el.naturalWidth
+      c.height = el.naturalHeight
+    }
+    g.drawImage(el, 0, 0)
+    const w = Math.max(4, Math.round(Math.max(c.width, c.height) / 190))
+    g.lineCap = g.lineJoin = 'round'
+    for (const m of all) {
+      const a = m.pts[0]
+      const b = m.pts[m.pts.length - 1]
+      // an edge the other way, dark or light, so that it shows on any background
+      for (const [colour, width] of [[m.c === '#101418' ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)', w * 1.8], [m.c, w]] as const) {
+        g.strokeStyle = colour
+        g.lineWidth = width
+        g.beginPath()
+        if (m.t === 'pen') m.pts.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)))
+        else if (m.t === 'ring') g.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.max(2, Math.abs(b.x - a.x) / 2), Math.max(2, Math.abs(b.y - a.y) / 2), 0, 0, Math.PI * 2)
+        else {
+          const dir = Math.atan2(b.y - a.y, b.x - a.x)
+          const head = Math.min(w * 6, Math.hypot(b.x - a.x, b.y - a.y) * 0.6)
+          g.moveTo(a.x, a.y)
+          g.lineTo(b.x, b.y)
+          for (const s of [-1, 1]) {
+            g.moveTo(b.x, b.y)
+            g.lineTo(b.x - Math.cos(dir + s * 0.5) * head, b.y - Math.sin(dir + s * 0.5) * head)
+          }
+        }
+        g.stroke()
+      }
+    }
+  }
+  useEffect(() => paint(marks), [marks, ready])
+
+  const at = (e: PE) => {
+    const r = canvas.current!.getBoundingClientRect()
+    return { x: ((e.clientX - r.left) / r.width) * canvas.current!.width, y: ((e.clientY - r.top) / r.height) * canvas.current!.height }
+  }
+  return (
+    <>
+      <div className="photo-bar">
+        <button className="btn ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <span className="grow" />
+        <button className="btn" disabled={!marks.length} onClick={() => setMarks((m) => m.slice(0, -1))}>
+          <Undo2 size={16} /> Undo
+        </button>
+        <button
+          className="btn primary"
+          disabled={!marks.length || saving}
+          onClick={() => {
+            const c = canvas.current!
+            setSaving(true)
+            void Promise.resolve(onSave({ data: c.toDataURL('image/jpeg', 0.85), w: c.width, h: c.height })).finally(() => setSaving(false))
+          }}
+        >
+          <Check size={16} /> Done
+        </button>
+      </div>
+      <div className="photo-stage marking">
+        <canvas
+          ref={canvas}
+          onPointerDown={(e) => {
+            e.preventDefault()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            live.current = { t: tool, c: colour, pts: [at(e)] }
+          }}
+          onPointerMove={(e) => {
+            const m = live.current
+            if (!m) return
+            m.pts = m.t === 'pen' ? [...m.pts, at(e)] : [m.pts[0], at(e)]
+            paint([...marks, m])
+          }}
+          onPointerUp={() => {
+            const m = live.current
+            live.current = null
+            const [a, b] = m ? [m.pts[0], m.pts[m.pts.length - 1]] : []
+            // a tap without a drag is not a mark
+            if (m && a && b && (m.t === 'pen' ? m.pts.length > 2 : Math.hypot(b.x - a.x, b.y - a.y) > 12)) setMarks((all) => [...all, m])
+            else paint(marks)
+          }}
+          onPointerCancel={() => {
+            live.current = null
+            paint(marks)
+          }}
+        />
+      </div>
+      <div className="photo-foot pens">
+        <Seg
+          value={tool}
+          onChange={setTool}
+          options={[
+            { value: 'arrow', label: <span className="pen-opt"><ArrowUpRight size={17} /> Arrow</span> },
+            { value: 'ring', label: <span className="pen-opt"><Circle size={16} /> Ring</span> },
+            { value: 'pen', label: <span className="pen-opt"><Pencil size={15} /> Pen</span> },
+          ]}
+        />
+        <div className="row gap8">
+          {PENS.map((c, i) => (
+            <button key={c} className={`pen-dot ${c === colour ? 'on' : ''}`} style={{ background: c }} onClick={() => setColour(c)} aria-label={['Red', 'Yellow', 'White', 'Black'][i]} />
+          ))}
+        </div>
+      </div>
+    </>
+  )
+}
+
+/** Every photo on the job. */
+export function PhotosView() {
+  const p = useProject()
+  const ro = useStore(readOnly)
+  const [by, setBy] = useState<'date' | 'place'>('date')
+  const [open, setOpen] = useState<ID>()
+  const all = p.photos ?? []
+  const groups = useMemo(() => {
+    const m = new Map<string, Photo[]>()
+    const newest = [...(p.photos ?? [])].sort((a, b) => b.created.localeCompare(a.created))
+    for (const x of newest) {
+      const s = by === 'place' && x.on.t !== 'job' ? photoSubject(p, x.on) : undefined
+      const k = by === 'date' ? when(x.created) : x.on.t === 'job' ? 'The job as a whole' : [s?.where, s?.name].filter(Boolean).join(' · ') || 'The job as a whole'
+      if (m.has(k)) m.get(k)!.push(x)
+      else m.set(k, [x])
+    }
+    const out = [...m]
+    return by === 'place' ? out.sort((a, b) => a[0].localeCompare(b[0], 'en-GB', { numeric: true })) : out
+  }, [p, by])
+  return (
+    <>
+      <div className="row wrap">
+        <div className="grow muted small">{all.length === 1 ? '1 photo' : all.length ? `${all.length} photos` : ''}</div>
+        {!ro && <AddPhoto on={{ t: 'job' }} className="btn primary" />}
+      </div>
+      {all.length === 0 ? (
+        <Empty icon={<Images size={30} />} title="No photos yet" text={ro ? 'There are none with this copy.' : 'Add one here for the job as a whole, or from the panel of any room, item, board, cable, note or observation so that it stays with it. Photos of a coded observation are printed with the report.'} />
+      ) : (
+        <>
+          <Seg
+            value={by}
+            onChange={setBy}
+            options={[
+              { value: 'date', label: 'By date' },
+              { value: 'place', label: 'By what it shows' },
+            ]}
+          />
+          {groups.map(([k, list]) => (
+            <div key={k} className="col gap8">
+              <div className="section-title">{k}</div>
+              <div className="photo-grid">
+                {list.map((x) => (
+                  <Thumb key={x.id} x={x} onClick={() => setOpen(x.id)} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+      {open && <PhotoViewer ids={groups.flatMap(([, l]) => l.map((x) => x.id))} at={open} onClose={() => setOpen(undefined)} />}
+    </>
+  )
+}

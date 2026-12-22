@@ -1,18 +1,21 @@
-import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, Plus, Search, Table2, Trash2 } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, Plus, Search, Send, Table2, Trash2 } from 'lucide-react'
 import { useMemo, useState, type MouseEvent } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Certificate, ID } from '../model/types'
-import { confirmDialog, Empty, fmtDate } from '../ui/kit'
-import { downloadPdf } from './actions'
+import { canSend } from '../platform/send'
+import { Empty, fmtDate } from '../ui/kit'
+import { deleteCertificate, downloadPdf } from './actions'
 import { CertEditor } from './CertEditor'
 import './certs.css'
 import { addedSince } from './covers'
 import { FORM } from './forms'
+import { IssuedModal } from './Issued'
 import { certNo, duplicateNumbers } from './numbering'
 import { NewCertModal, NewFrom } from './NewCert'
 import { attention, registerCsv, registerRow, statusChip, statusLabel, type RegisterRow } from './register'
 import { certProgress, str } from './schema'
+import { CompanyStrip } from '../ui/Company'
 
 type Show = 'all' | 'look' | 'old' | Certificate['status']
 
@@ -20,11 +23,12 @@ export function CertsTab() {
   const p = useProject()
   const ui = useUi()
   const viewer = useStore((s) => readOnly(s))
-  const { setUi, mutate } = useStore.getState()
+  const { setUi } = useStore.getState()
   const [q, setQ] = useState('')
   const [show, setShow] = useState<Show>('all')
   const [adding, setAdding] = useState<{ formId?: string; scope?: ID[] } | null>(null)
   const [from, setFrom] = useState<Certificate | null>(null)
+  const [sending, setSending] = useState<ID>()
 
   const all = useMemo(() => {
     const dup = duplicateNumbers(p.certificates)
@@ -51,6 +55,8 @@ export function CertsTab() {
   const list = all.filter(is[show]).filter((r) => !s || `${r.no} ${r.form.title} ${r.form.short} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)}`.toLowerCase().includes(s))
   const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
 
+  const send = sending ? p.certificates.find((c) => c.id === sending) : undefined
+  const share = canSend()
   const stop = (e: MouseEvent, fn: () => void) => {
     e.stopPropagation()
     fn()
@@ -78,6 +84,7 @@ export function CertsTab() {
       </div>
       <div className="page cx-root">
         <div className="page-inner col gap12">
+          <CompanyStrip ask />
           {added && (
             <div className="cx-prompt">
               <FilePlus2 size={20} style={{ color: 'var(--accent)' }} />
@@ -176,26 +183,21 @@ export function CertsTab() {
                         <button className="btn sm" onClick={(e) => stop(e, () => void downloadPdf(c))}>
                           <FileDown size={14} /> PDF
                         </button>
+                        {share && c.status === 'issued' && (
+                          <button className="btn sm" onClick={(e) => stop(e, () => setSending(c.id))}>
+                            <Send size={14} /> Send
+                          </button>
+                        )}
                         {!viewer && (
                           <>
                             <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => setFrom(c))}>
-                              <Copy size={14} /> New from this
+                              <Copy size={14} /> {share && c.status === 'issued' ? 'Copy' : 'New from this'}
                             </button>
                             <span className="grow" />
                             <button
                               className="icon-btn sm"
                               aria-label={`Delete ${no}`}
-                              onClick={(e) =>
-                                stop(e, async () => {
-                                  if (await confirmDialog('Delete this certificate?', c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${no} will be removed from this project. You can undo this.`)) {
-                                    mutate((d) => {
-                                      d.certificates = d.certificates.filter((x) => x.id !== c.id)
-                                      for (const x of d.certificates) if (x.replacedBy === c.id) delete x.replacedBy
-                                    })
-                                    useStore.getState().toastUndo(`${no} deleted`)
-                                  }
-                                })
-                              }
+                              onClick={(e) => stop(e, () => void deleteCertificate(c))}
                             >
                               <Trash2 size={15} />
                             </button>
@@ -212,6 +214,7 @@ export function CertsTab() {
         </div>
       </div>
       {adding && <NewCertModal start={adding} onClose={() => setAdding(null)} />}
+      {send && <IssuedModal cert={send} p={p} fresh={false} onClose={() => setSending(undefined)} />}
       {from && FORM[from.formId] && <NewFrom src={from} onClose={() => setFrom(null)} />}
     </>
   )

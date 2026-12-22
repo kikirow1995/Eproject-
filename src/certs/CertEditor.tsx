@@ -2,32 +2,38 @@
 // issued certificate is a locked document; a change to it is an amendment,
 // which is a certificate of its own with the next revision letter.
 
-import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, FileDown, Lock, PenLine, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Eraser, FileDown, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
+import { canSend } from '../platform/send'
 import { confirmDialog, fmtDate, useIsPhone } from '../ui/kit'
+import { Logo } from '../ui/Company'
 import { CheckModal, PullModal, ScopeModal } from './CertDialogs'
 import { NewFrom } from './NewCert'
-import { downloadPdf } from './actions'
+import { deleteCertificate, downloadPdf, startRemedial } from './actions'
 import './certs.css'
 import { checkCertificate, type CheckRow } from './check'
 import { coverSummary, takesCircuits } from './covers'
-import { nextDue } from './due'
-import { Checklist, FieldInput, Fields, Observations, Signatures, type Data, type SetFn } from './EditorParts'
+import { Area, Checklist, FieldInput, Fields, Observations, Signatures, type Data, type SetFn } from './EditorParts'
 import { FORM } from './forms'
-import { amendCert, amendmentOf, issueCert, issuer } from './life'
+import { IssuedModal } from './Issued'
+import { amendCert, amendmentOf, changesIn, issueCert, issuer } from './life'
+import { startAfresh, type PullOpts } from './merge'
 import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel } from './numbering'
 import { gapsIn } from './quick'
-import { isStale, statusChip, statusLabel } from './register'
+import { followedBy, isStale, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
 import { SchedGrid, type GoTo } from './SchedGrid'
-import { BOARD_FIELDS, boards, CIRCUIT_COLS, FIRST_RESULT, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef } from './schema'
+import { blank, BOARD_FIELDS, boards, CIRCUIT_COLS, FIRST_RESULT, observations, RESULT_COLS, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef } from './schema'
+import { UsualSheet } from './UsualSheet'
 
 // ───────── Schedules of circuit details and test results ─────────
 
-function Boards({ data, set, locked, goto, onPull }: { data: Data; set: SetFn; locked: boolean; goto?: GoTo; onPull: () => void }) {
+function Boards({ data, set, locked, goto, onPull, onAfresh, found }: { data: Data; set: SetFn; locked: boolean; goto?: GoTo; onPull: () => void; onAfresh: () => void; found: boolean }) {
   const list = boards(data)
+  const [usual, setUsual] = useState(false)
+  const readings = list.some((b) => b.circuits.some((r) => CIRCUIT_COLS.some((c) => c.id !== 'remarks' && RESULT_COLS.has(c.id) && !blank(r[c.id]) && r[c.id] !== 'N/A')))
   const [shown, setShown] = useState<Record<string, boolean>>({})
   const phone = useIsPhone()
   // a job with many boards opens on the first, not on every circuit of all of them
@@ -49,7 +55,27 @@ function Boards({ data, set, locked, goto, onPull }: { data: Data; set: SetFn; l
         <button type="button" className="btn sm" onClick={() => set((d) => void (d.boards = [...boards(d), { id: uid(), f: { name: `DB${boards(d).length + 1}` }, circuits: [] }]))}>
           <Plus size={14} /> Add a board
         </button>
+        <button type="button" className="btn sm" onClick={() => setUsual(true)}>
+          <ListPlus size={14} /> Add usual circuits
+        </button>
+        {readings && (
+          <button type="button" className="btn sm" onClick={onAfresh}>
+            <Eraser size={14} /> Start readings afresh
+          </button>
+        )}
       </div>
+      {usual && (
+        <UsualSheet
+          data={data}
+          set={set}
+          found={found}
+          onClose={() => setUsual(false)}
+          onDone={(id) => {
+            setUsual(false)
+            setShown((s) => ({ ...s, [id]: true }))
+          }}
+        />
+      )}
       {list.map((b, i) => {
         const open = isOpen(b, i)
         const details = shown[`f${b.id}`] ?? !phone
@@ -98,7 +124,7 @@ function Boards({ data, set, locked, goto, onPull }: { data: Data; set: SetFn; l
           </div>
         )
       })}
-      {list.length === 0 && <div className="muted small">No schedules yet. Pull them from the project to fill in every circuit, its protective device, cable and the readings you have recorded.</div>}
+      {list.length === 0 && <div className="muted small">No schedules yet. Pull them from the project to fill in every circuit, its protective device, cable and the readings you have recorded. If you have not drawn the job, add the usual circuits and change what is different.</div>}
       <div className="tiny faint">{WIRING_CODES}</div>
     </div>
   )
@@ -138,7 +164,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const viewer = useStore((s) => readOnly(s))
   const { mutate, setUi, toast } = useStore.getState()
   const phone = useIsPhone()
-  const [sheet, setSheet] = useState<'check' | 'pull' | 'scope' | 'from' | null>(null)
+  const [sheet, setSheet] = useState<'check' | 'pull' | 'scope' | 'from' | 'issued' | 'send' | null>(null)
+  const [pull, setPull] = useState<PullOpts>()
   const [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState(false)
   const [goto, setGoto] = useState<GoTo>()
@@ -146,6 +173,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const data = cert.data
   const issued = cert.status === 'issued'
   const locked = issued || viewer
+  const share = canSend()
 
   const setCert = (fn: (c: Certificate) => void, key?: string) =>
     mutate(
@@ -161,7 +189,6 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const set: SetFn = (fn, key) => setCert((c) => fn(c.data), key)
 
   const hasObs = form.sections.some((s) => s.kind === 'observations')
-  const sched = form.sections.find((s) => s.kind === 'checklist' && s.outcomes.includes('C1'))
   const assessment = form.assess?.(data)
   const co = issuer(cert, p, settings)
   const older = cert.replaces ? p.certificates.find((c) => c.id === cert.replaces) : undefined
@@ -169,7 +196,11 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const amendment = issued ? amendmentOf(p, id) : undefined
   const dup = isDuplicate(cert, useMemo(() => duplicateNumbers(p.certificates), [p.certificates]))
   const stale = !locked && isStale(p, cert)
-  const due = nextDue(cert)
+  const due = stillDue(p, cert)
+  const later = issued ? followedBy(p, cert) : undefined
+  const about = cert.about ? p.certificates.find((c) => c.id === cert.about) : undefined
+  const remedials = form.id === 'eicr' ? remedialsFor(p, cert) : []
+  const changes = useMemo(() => (cert.rev ? changesIn(p, cert, form) : []), [p, cert, form])
   // once a check has been asked for, the list of sections keeps count of what is left in each
   const left = useMemo(() => {
     const m = new Map<string, { n: number; bad: boolean }>()
@@ -181,15 +212,20 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     return m
   }, [checked, locked, form, cert, p])
 
-  const jump = (sid: string) => document.getElementById(`sec-${sid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const openPull = (opts?: PullOpts) => {
+    setPull(opts)
+    setSheet('pull')
+  }
+  const jump = (sid: string) => {
+    const el = document.getElementById(`sec-${sid}`)
+    // a slide is only worth watching over a short way
+    el?.scrollIntoView({ behavior: Math.abs(el.getBoundingClientRect().top) > window.innerHeight * 2 ? 'auto' : 'smooth', block: 'start' })
+  }
   const open = (cid: ID) => setUi({ certId: cid })
 
   const go = (r: CheckRow) => {
     setSheet(null)
-    if (r.pull) {
-      setSheet('pull')
-      return
-    }
+    if (r.pull) return openPull()
     const f = r.field ?? ''
     if (f === 'number') {
       const el = document.querySelector<HTMLElement>('[data-f="number"] input')
@@ -213,8 +249,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const issue = (accepted: string[]) => {
     const s = useStore.getState().settings
     mutate((d) => issueCert(d, id, s, form, accepted))
-    setSheet(null)
-    toast(`${certNo(cert)} is issued and locked`)
+    setSheet('issued')
     document.querySelector('.cert-main')?.scrollTo({ top: 0 })
   }
   const amend = () => {
@@ -227,15 +262,12 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     const to = next ?? amendment
     if (to) open(to.id)
   }
-  const remove = async () => {
-    const text = issued ? `${certNo(cert)} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${certNo(cert)} will be removed from this project. You can undo this.`
-    if (!(await confirmDialog('Delete this certificate?', text))) return
-    setUi({ certId: undefined })
-    mutate((d) => {
-      d.certificates = d.certificates.filter((c) => c.id !== id)
-      for (const c of d.certificates) if (c.replacedBy === id) delete c.replacedBy
-    })
-    useStore.getState().toastUndo(`${certNo(cert)} deleted`)
+  const remove = () => deleteCertificate(cert)
+  const afresh = async () => {
+    if (await confirmDialog('Start the readings afresh?', 'Every reading and result on the schedules is taken off, with Ze, Ipf and the main switch time, ready to test again. Circuits, devices and cables stay, and so do the readings kept in the project. You can undo this.', 'Take them off')) {
+      setCert((c) => startAfresh(c, form, p, settings))
+      toast('Readings taken off')
+    }
   }
 
   const numberBox = (
@@ -265,6 +297,17 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     </div>
   )
 
+  // the parts gone back to again and again on site, wherever the form puts them
+  const found = observations(data).length
+  const shortcuts = (
+    [
+      ['observations', `Observations${found ? ` (${found})` : ''}`],
+      ['checklist', 'Inspection schedule'],
+      ['boards', 'Test results'],
+      ['signatures', 'Sign'],
+    ] as const
+  ).flatMap(([kind, label]) => form.sections.filter((x) => x.kind === kind).map((x) => ({ id: x.id, label })))
+
   return (
     <>
       <div className="topbar cx-top">
@@ -279,13 +322,18 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           </div>
         </div>
         {!locked && (
-          <button className="btn" onClick={() => setSheet('pull')} title="Fill from the project">
+          <button className="btn" onClick={() => openPull()} title="Fill from the project" aria-label="Pull from project">
             <DatabaseZap size={16} /> <span className="desk-only">Pull from project</span>
           </button>
         )}
-        <button className={`btn ${locked ? 'primary' : ''}`} onClick={() => void pdf()} disabled={busy}>
+        <button className={`btn ${viewer ? 'primary' : ''}`} onClick={() => void pdf()} disabled={busy}>
           <FileDown size={16} /> {busy ? 'Working…' : 'PDF'}
         </button>
+        {issued && !viewer && (
+          <button className="btn primary" onClick={() => setSheet('send')}>
+            {share ? <Send size={16} /> : <ListChecks size={16} />} {share ? 'Send' : 'What next'}
+          </button>
+        )}
         {!locked && (
           <button
             className="btn primary"
@@ -342,11 +390,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
         <div className="cert-main">
           <div className="cert-section">
             <div className="cx-head">
-              {co.logo && (
-                <span className="cx-logo">
-                  <img src={co.logo} alt={`${co.name || 'Company'} logo`} />
-                </span>
-              )}
+              {co.logo && <Logo src={co.logo} name={co.name} />}
               <div className="cx-grow">
                 <h1 style={{ fontSize: phone ? 17 : 20, lineHeight: 1.25 }}>{form.title}</h1>
                 <div className="small muted" style={{ marginTop: 4 }}>
@@ -411,13 +455,93 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                 </button>
               </div>
             )}
+            {!!cert.rev && (
+              <div className="col gap8" style={{ marginTop: 10 }}>
+                {locked ? (
+                  cert.reason && (
+                    <div className="small">
+                      <span className="muted">Reason for this revision: </span>
+                      {cert.reason}
+                    </div>
+                  )
+                ) : (
+                  <div className="field" data-f="rev-reason">
+                    <label>Reason for this amendment</label>
+                    <Area value={cert.reason ?? ''} rows={2} placeholder="e.g. Circuit 4 retested after the cooker switch was replaced" onChange={(v) => setCert((c) => void (c.reason = v), 'reason')} />
+                    <span className="tiny faint">Printed under the revision letter, with the list of what has changed.</span>
+                  </div>
+                )}
+                {(changes.length > 0 || !issued) && (
+                  <details className="small">
+                    <summary className="cx-sum">{changes.length ? `${changes.length} change${changes.length === 1 ? '' : 's'} from ${older ? certNo(older) : 'the one before'}` : 'Nothing has been changed yet'}</summary>
+                    <ul className="cx-changes">
+                      {changes.map((x, i) => (
+                        <li key={i}>{x}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            )}
+            {later && (
+              <div className="cx-banner">
+                <div className="cx-grow">
+                  <b>{certNo(later)}</b>, issued {fmtDate(later.issued)}, has since covered the same ground, so this one no longer sets a date.
+                </div>
+                <button type="button" className="btn sm" onClick={() => open(later.id)}>
+                  Open it <ArrowUpRight size={14} />
+                </button>
+              </div>
+            )}
+            {about && (
+              <div className="cx-banner">
+                <div className="cx-grow">
+                  Follows <b>{certNo(about)}</b>, issued {fmtDate(about.issued)}.
+                </div>
+                <button type="button" className="btn sm" onClick={() => open(about.id)}>
+                  Open it <ArrowUpRight size={14} />
+                </button>
+              </div>
+            )}
+            {remedials
+              .filter((c) => c.status === 'issued')
+              .map((c) => (
+                <div key={c.id} className="cx-banner cx-ok">
+                  <Wrench size={17} />
+                  <div className="cx-grow">
+                    <b>{certNo(c)}</b> confirms remedial work, issued {fmtDate(c.issued)}.
+                  </div>
+                  <button type="button" className="btn sm" onClick={() => open(c.id)}>
+                    Open it <ArrowUpRight size={14} />
+                  </button>
+                </div>
+              ))}
+            {!viewer && unsettled(p, cert) && (
+              <div className="cx-banner cx-warn">
+                <Wrench size={17} />
+                <div className="cx-grow">
+                  <b>No remedial work is confirmed yet.</b> List what has been put right, and give the client a confirmation to keep with this report.
+                </div>
+                <button type="button" className="btn sm" onClick={() => startRemedial(cert)}>
+                  {remedials.some((c) => c.status !== 'issued') ? 'Go on with it' : 'Start remedial work'}
+                </button>
+              </div>
+            )}
+            {!viewer && issued && !newer && mayNotify(form.id) && (
+              <div className={`cx-banner ${toNotify(cert) ? 'cx-warn' : ''}`}>
+                <div className="cx-grow">{toNotify(cert) ? <b>Building control has not been notified yet.</b> : cert.notice?.sent ? `Building control notified ${fmtDate(cert.notice.sent)}${cert.notice.ref ? `, reference ${cert.notice.ref}` : ''}.` : 'Does this work have to be notified to building control?'}</div>
+                <button type="button" className="btn sm" onClick={() => setSheet('send')}>
+                  {cert.notice?.needed ? 'Notification' : 'Keep track of it'}
+                </button>
+              </div>
+            )}
             {stale && (
               <div className="cx-banner cx-warn">
                 <DatabaseZap size={17} />
                 <div className="cx-grow">
-                  <b>The project has moved on.</b> Circuits or readings have changed since this was last filled from it.
+                  <b>The project has moved on.</b> Something this draws on has changed since it was last filled from the project.
                 </div>
-                <button type="button" className="btn sm" onClick={() => setSheet('pull')}>
+                <button type="button" className="btn sm" onClick={() => openPull()}>
                   See what is new
                 </button>
               </div>
@@ -439,6 +563,15 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                   <Copy size={14} /> New one from this
                 </button>
               </div>
+            )}
+            {form.sections.some((x) => x.kind === 'boards') && (
+              <nav className="cx-chips" style={{ marginTop: 12 }} aria-label="Go straight to">
+                {shortcuts.map((x) => (
+                  <button key={x.id} type="button" className="cx-chip" onClick={() => jump(x.id)}>
+                    {x.label}
+                  </button>
+                ))}
+              </nav>
             )}
           </div>
 
@@ -462,23 +595,23 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               <header>
                 <h2>{s.title}</h2>
               </header>
-              {'note' in s && s.note && (
+              {(s.note || (s.screenNote && !locked)) && (
                 <p className="small muted" style={{ marginBottom: 10 }}>
-                  {s.note}
+                  {[s.note, !locked && s.screenNote].filter(Boolean).join(' ')}
                 </p>
               )}
               {/* boards and rows still open and close on a locked certificate, so those are locked box by box */}
               {s.kind === 'boards' || s.kind === 'table' ? (
                 <div className={locked ? 'cx-shut' : undefined}>
                   {s.kind === 'boards' ? (
-                    <Boards data={data} set={set} locked={locked} goto={goto} onPull={() => setSheet('pull')} />
+                    <Boards data={data} set={set} locked={locked} goto={goto} onPull={() => openPull()} onAfresh={() => void afresh()} found={form.id === 'eicr'} />
                   ) : (
                     <SchedGrid columns={s.columns} rows={rows(data, s.id)} addLabel={s.addLabel} mark={`t-${s.id}`} locked={locked} onChange={(r, key) => set((d) => void (d[tblKey(s.id)] = r), key && `tbl${s.id}${key}`)} />
                   )}
                 </div>
               ) : (
                 <fieldset className="cx-lock" disabled={locked}>
-                  {s.kind === 'fields' && <Fields fields={s.fields} data={data} set={set} formId={form.id} />}
+                  {s.kind === 'fields' && <Fields fields={s.fields} data={data} set={set} formId={form.id} issued={issued} />}
                   {s.kind === 'fields' && s.id === 'summary' && assessment && (
                     <div className={`issue ${assessment.level === 'ok' || assessment.level === 'none' ? 'info' : assessment.level === 'bad' ? 'fail' : 'warn'} cx-edit`} style={{ marginTop: 10, alignItems: 'center' }}>
                       <div className="grow">
@@ -491,8 +624,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                       )}
                     </div>
                   )}
-                  {s.kind === 'checklist' && <Checklist sec={s} data={data} set={set} hasObs={hasObs} />}
-                  {s.kind === 'observations' && <Observations data={data} set={set} schedId={sched?.id} />}
+                  {s.kind === 'checklist' && <Checklist form={form} sec={s} data={data} set={set} hasObs={hasObs} locked={locked} />}
+                  {s.kind === 'observations' && <Observations form={form} cert={cert} set={set} />}
                   {s.kind === 'signatures' && <Signatures sec={s} data={data} set={set} locked={locked} company={co.name} />}
                   {s.kind === 'text' && (
                     <div className="col small muted">
@@ -529,8 +662,9 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
       </div>
 
       {sheet === 'check' && <CheckModal cert={cert} form={form} setCert={setCert} onGo={go} onIssue={issue} onClose={() => setSheet(null)} />}
-      {sheet === 'pull' && <PullModal cert={cert} form={form} setCert={setCert} onClose={() => setSheet(null)} />}
-      {sheet === 'scope' && <ScopeModal cert={cert} form={form} setCert={setCert} onClose={() => setSheet(null)} onPull={() => setSheet('pull')} />}
+      {sheet === 'pull' && <PullModal cert={cert} form={form} setCert={setCert} start={pull} onClose={() => setSheet(null)} />}
+      {sheet === 'scope' && <ScopeModal cert={cert} form={form} setCert={setCert} onClose={() => setSheet(null)} onPull={openPull} />}
+      {(sheet === 'issued' || sheet === 'send') && <IssuedModal cert={cert} p={p} fresh={sheet === 'issued'} onClose={() => setSheet(null)} />}
       {sheet === 'from' && <NewFrom src={cert} onClose={() => setSheet(null)} />}
     </>
   )

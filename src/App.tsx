@@ -18,6 +18,7 @@ import { ErrorBoundary } from './ui/ErrorBoundary'
 import { ConfirmHost, dialogOpen, fmtDate } from './ui/kit'
 import { TourHost, openTourMenu } from './tour/state'
 import { twice } from './ui/lazy'
+import { Logo, useCompany } from './ui/Company'
 
 const CertsTab = lazy(() => twice(() => import('./certs/CertsTab')).then((m) => ({ default: m.CertsTab })))
 const LibraryScreen = lazy(() => twice(() => import('./certs/Library')).then((m) => ({ default: m.LibraryScreen })))
@@ -57,7 +58,7 @@ export default function App() {
   const ro = useStore(readOnly)
   const shared = useStore((s) => s.project?.shared)
   const viewAs = useStore((s) => !!s.own)
-  const logo = useStore((s) => s.project?.shared?.by.logo || s.settings.company.logo)
+  const company = useCompany()
   const lab = useStore((s) => !!s.ui.labId)
   const { setUi } = useStore.getState()
 
@@ -74,9 +75,10 @@ export default function App() {
       const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
       const mod = e.ctrlKey || e.metaKey
       if ((mod && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !mod && !e.altKey)) {
-        if (!useStore.getState().ready || dialogOpen()) return
-        e.preventDefault()
         const s = useStore.getState()
+        // Find counts as a dialog itself, and the same keys put it away again
+        if (!s.ready || (dialogOpen() && !s.ui.explorer)) return
+        e.preventDefault()
         if (s.ui.explorer && mod) s.setUi({ explorer: false })
         else openFind()
       }
@@ -103,9 +105,10 @@ export default function App() {
   return (
     <div className={`app ${ro && inProject ? 'ro' : ''}`}>
       <nav className="nav" aria-label="Main">
-        <button className={`brand ${logo ? 'has-logo' : ''}`} onClick={leave} title="All projects" aria-label="All projects">
-          {logo ? <img src={logo} alt="" /> : <Zap size={22} />}
+        <button className={`brand ${company.logo ? 'has-logo' : ''}`} onClick={leave} title="All projects" aria-label="All projects">
+          {company.logo ? <img src={company.logo} alt="" /> : <Zap size={22} />}
         </button>
+        {company.name.trim() && <div className="brand-name desk-only">{company.name}</div>}
         <button className="nav-item desk-only" onClick={() => openFind()} title="Find anything and go to it  ( / )" data-tour="nav-find">
           <Search size={20} />
           Find
@@ -174,7 +177,7 @@ export default function App() {
       <main className="main">
         {ro && inProject && (
           <div className="ro-bar" role="status">
-            <Eye size={15} />
+            {shared?.by.logo ? <Logo src={shared.by.logo} name={shared.by.name} /> : <Eye size={15} />}
             {!viewAs ? (
               <span className="grow ellipsis">
                 Read-only<span className="desk-only"> copy</span>

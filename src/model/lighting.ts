@@ -82,6 +82,17 @@ export function groupLetter(p: Project, g: SwitchGroup | ID): string {
   return s
 }
 
+/** The letter or letters each light and switch goes by. */
+export function switchLetters(p: Project): Map<ID, string> {
+  const m = new Map<ID, string>()
+  for (const g of p.switching ?? []) {
+    if (!g.switches.length) continue
+    const l = groupLetter(p, g)
+    for (const id of [...new Set([...worked(g), ...g.switches])]) m.set(id, m.has(id) ? `${m.get(id)} ${l}` : l)
+  }
+  return m
+}
+
 export type Way = 'one-way' | 'two-way' | 'intermediate'
 /** What sort of switch a position in a set has to be. */
 export function wayOf(g: SwitchGroup, switchId: ID): Way {
@@ -1368,11 +1379,11 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
   return blocks
 }
 
-/** Every connector on the job, by kind, with how many are wanted. */
-export function connectorCount(p: Project): Map<JoinType, number> {
+/** Every connector on the job, or on some of its circuits, by kind, with how many are wanted. */
+export function connectorCount(p: Project, only?: ReadonlySet<ID>): Map<JoinType, number> {
   const out = new Map<JoinType, number>()
   for (const pt of p.points) {
-    if (!pt.circuitId) continue
+    if (!pt.circuitId || (only && !only.has(pt.circuitId))) continue
     for (const b of terminations(p, pt.id))
       for (const t of b.terminals) {
         if (t.joint.type === 'terminal') continue

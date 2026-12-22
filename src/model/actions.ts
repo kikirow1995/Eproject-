@@ -2,12 +2,15 @@
 
 import { findRoofWindow } from './attic'
 import { confirmDialog } from '../ui/kit'
+import { removeGround } from './ground'
 import { findOpening, findRoom, findStair, removeBoard, removeBuilding, removeCable, removePoint, removeRoom, removeWall } from './ops'
 import { useStore } from './store'
+import type { Selection } from './types'
 
-export async function deleteSelection() {
+/** Delete one thing, asking first where a lot goes with it: what is named, or else what is selected on the plan. */
+export async function deleteSelection(of?: Selection) {
   const { ui, project: p, mutate, select, toast, toastUndo, setUi } = useStore.getState()
-  let sel = ui.selection
+  let sel = of ?? ui.selection
   if (!sel || !p) return
   if (sel.t === 'asset') {
     // the record of a column or a board is that thing: deleting one deletes the other
@@ -81,11 +84,12 @@ export async function deleteSelection() {
         d.tails = (d.tails ?? []).filter((t) => t.id !== sel.id)
         break
       case 'ground':
-        d.ground = (d.ground ?? []).filter((g) => g.id !== sel.id)
+        removeGround(d, sel.id)
         break
     }
   })
-  select(null)
+  if (!of || ui.selection?.id === of.id) select(null)
+  if (useStore.getState().project === p) return
   if (sel.t === 'building') {
     const np = useStore.getState().project
     const b = np?.buildings.find((x) => !x.grounds) ?? np?.buildings[0]
@@ -141,5 +145,15 @@ export function downloadText(text: string, name: string, type = 'text/plain') {
   const csv = type.startsWith('text/csv') && !text.startsWith('\uFEFF')
   void downloadBlob(new Blob([csv ? '\uFEFF' + text : text], { type }), name)
 }
+
+/**
+ * A table as a spreadsheet file. Text that starts like a sum is marked as text: a
+ * spreadsheet would otherwise work it out, and what was typed as a note — or put in
+ * a file by somebody else — would run as a formula.
+ */
+export const csvText = (rows: (string | number | undefined)[][]): string =>
+  rows.map((r) => r.map((x) => (typeof x === 'number' ? String(x) : `"${(x ?? '').replace(/^(?=\s*[=+\-@])/, "'").replace(/"/g, '""')}"`)).join(',')).join('\r\n')
+
+export const saveCsv = (rows: (string | number | undefined)[][], name: string): void => downloadText(csvText(rows), name, 'text/csv')
 
 export const safeName = (s: string) => s.replace(/[^\w\d-]+/g, '-').replace(/^-+|-+$/g, '') || 'export'

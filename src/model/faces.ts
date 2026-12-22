@@ -7,7 +7,7 @@
 // how high up from the floor — and everything on or in the wall is placed by
 // those.
 
-import { closestOnSeg, dist, dot, fromSite, len, mul, norm, pointInPoly, sub, v } from '../geom/geom'
+import { closestOnSeg, dist, dot, fromSite, mul, norm, pointInPoly, sub, v } from '../geom/geom'
 import type { Route } from '../elec/routes'
 import type { Building, ID, Level, Opening, Room, Vec2 } from './types'
 
@@ -168,17 +168,6 @@ export function faceOpenings(level: Level, f: Frame): { o: Opening; s: number }[
   return out.sort((x, y) => x.s - y.s)
 }
 
-/** Where other walls meet this one on the onlooker's side, along it — the corners a run has to go round. */
-export function faceJoins(level: Level, f: Frame): number[] {
-  const out: number[] = []
-  for (const r of level.rooms.filter(walled))
-    for (const q of r.poly) {
-      const t = toFace(f, q)
-      if (Math.abs(t.off) < 0.02 && t.s > 0.05 && t.s < f.L - 0.05 && !out.some((s) => Math.abs(s - t.s) < 0.02)) out.push(t.s)
-    }
-  return out.sort((x, y) => x - y)
-}
-
 /** A point of a cable's run as the wall sees it: along, and up from the storey's floor. */
 export interface FacePt {
   s: number
@@ -222,9 +211,6 @@ export function faceRuns(path: Route['path'], b: Building, l: Level, f: Frame, t
   })
   return runs.filter((r) => r.pts.length > 1 || r.from || r.to)
 }
-
-/** The length of a wall face, for a heading. */
-export const faceLength = (w: { a: Vec2; b: Vec2 }) => len(sub(w.b, w.a))
 
 /** Which way a wall face looks, as a compass point of the plan (north is up the screen). */
 export function faceLooks(f: Frame): string {

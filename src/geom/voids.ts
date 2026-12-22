@@ -17,7 +17,7 @@ export function floorType(b: Building, l: Level): 'timber' | 'solid' {
 }
 
 /** Joists span the shorter way across a building, so they run along its shorter side. */
-export function defaultJoists(l: Level): JoistDir {
+function defaultJoists(l: Level): JoistDir {
   const pts = enclosedRooms(l).flatMap((r) => r.poly)
   if (!pts.length) return 'y'
   const bb = bbox(pts)
@@ -95,7 +95,7 @@ export function voidUnder(b: Building, l: Level): VoidSpace {
 }
 
 /** Which way the joists run at a place in a void. */
-export function joistsAt(s: VoidSpace, q: Vec2): JoistDir {
+function joistsAt(s: VoidSpace, q: Vec2): JoistDir {
   if (s.floorOf) {
     const room = enclosedRooms(s.floorOf).find((r) => pointInPoly(q, r.poly))
     return roomJoists(s.floorOf, room)
@@ -167,7 +167,7 @@ export function canRun(s: VoidSpace, q: Vec2, slack = EDGE_SLACK): boolean {
 }
 
 /** Whether a straight run between two places stays where a cable can lie. */
-export function clearRun(s: VoidSpace, a: Vec2, b: Vec2): boolean {
+function clearRun(s: VoidSpace, a: Vec2, b: Vec2): boolean {
   const L = dist(a, b)
   const n = Math.max(1, Math.ceil(L / 0.1))
   for (let i = 0; i <= n; i++) {

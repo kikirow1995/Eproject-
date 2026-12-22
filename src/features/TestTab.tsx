@@ -1,32 +1,30 @@
-import { Activity, ArrowLeftRight, ChevronDown, ChevronRight, Eye, Footprints, SearchCheck, Unplug } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import { IR_MIN_MOHM, RCD_MAX_MS } from '../elec/bs7671'
-import { calcAll, judgeZs, locateFault, pointToPoint, type CircuitResult } from '../elec/calc'
+import { Activity, ArrowLeftRight, Calculator, ChevronDown, ChevronRight, Eye, Footprints, ListChecks, SearchCheck, Unplug } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { IR_MIN_MOHM, high, isOpen, low } from '../elec/bs7671'
+import { calcAll, judgeZs, locateFault, measuredZdb, pointToPoint, type CircuitResult, type PointExpectation } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
-import { FAULT_GROUP, expectations, faultCounts, findings, high, ifBroken, legRows, siteFaults, type Fault, type FaultGroup } from '../elec/readings'
+import { FAULT_GROUP, calcZs, expectations, faultCounts, findings, ifBroken, legRows, putReading, siteFaults, takeCalcZs, testSteps, type Fault, type FaultGroup, type TestStep } from '../elec/readings'
 import { nodeKey, nodeName } from '../elec/routes'
 import { pointKind } from '../model/catalog'
 import { coreLetters } from '../model/lighting'
 import { circuitRef } from '../model/ops'
 import { useHints, readOnly, useProject, useStore, useUi } from '../model/store'
-import type { Cable, Circuit, CircuitTest, ID, LegTest, NodeRef, PointTest, Project } from '../model/types'
+import type { Board, Cable, Circuit, ID, LegTest, NodeRef, Point, PointTest, Project, ReadingKey } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
-import { Empty, fmtOhm, NumInput, Seg, useIsPhone } from '../ui/kit'
-import { roomNameOf } from './Diagram'
+import { Empty, fmtOhm, Seg, useIsPhone } from '../ui/kit'
+import { CircuitOptions, roomNameOf } from './Diagram'
+import { GuidedTest } from './GuidedTest'
+import { Cell, limitOhm, ReadingInput, type ReadingValue, setReading, setTest, setTick, Tick } from './Reading'
+import { CompanyStrip } from '../ui/Company'
 
 type View = NonNullable<ReturnType<typeof useUi>['testView']>
-
-const setTest = (id: ID, fn: (t: CircuitTest) => void, key: string) =>
-  useStore.getState().mutate((d) => {
-    const c = d.circuits.find((x) => x.id === id)
-    if (c) fn(c.test)
-  }, `t${key}${id}`)
 
 const setPointTest = (id: ID, fn: (t: PointTest) => void, key: string) =>
   useStore.getState().mutate((d) => {
     const pt = d.points.find((x) => x.id === id)
     if (pt) fn(pt.test)
   }, `pt${key}${id}`)
+const setPointReading = (id: ID, key: ReadingKey, v: ReadingValue) => setPointTest(id, (t) => putReading(t, key, v), key)
 
 const setLegTest = (id: ID, fn: (t: LegTest) => void, key: string) =>
   useStore.getState().mutate((d) => {
@@ -38,70 +36,128 @@ const setLegTest = (id: ID, fn: (t: LegTest) => void, key: string) =>
     if (Object.values(k.test).every((v) => v === undefined || v === '')) delete k.test
   }, `lt${key}${id}`)
 
-/** A reading: a box to type it in — or, where nothing can be changed, the reading itself. */
-function Cell(props: { value: number | undefined; onChange: (v: number | undefined) => void; placeholder?: string; state?: 'ok' | 'bad' | ''; dp?: number; title?: string }) {
-  const ro = useStore(readOnly)
-  if (ro)
-    return (
-      <span className={`cell-ro ${props.value === undefined ? 'none' : props.state ?? ''}`} title={props.title}>
-        {props.value === undefined ? '—' : fmtOhm(props.value, props.dp ?? 2)}
-      </span>
-    )
-  return <NumInput className={`cell ${props.value === undefined ? '' : props.state ?? ''}`} value={props.value} dp={props.dp ?? 2} min={0} placeholder={props.placeholder} onChange={props.onChange} title={props.title} />
-}
+const figure = (v: ReadingValue) => (typeof v === 'number' ? v : undefined)
 
-function Tick(props: { value: boolean | undefined; onChange: (v: boolean | undefined) => void; label: string }) {
+const VOLTS = [250, 500, 1000]
+
+/** What the insulation was tested at. `mixed`: the circuits of a board are not all the same. */
+export function Volts(props: { value: number | undefined; onChange: (v: number | undefined) => void; label: string; mixed?: boolean; className?: string }) {
   const ro = useStore(readOnly)
-  const v = props.value
+  if (ro) return <span className={`cell-ro ${props.value ? '' : 'none'}`}>{props.mixed ? 'mixed' : props.value ? `${props.value} V` : '—'}</span>
   return (
-    <button
-      className="btn sm"
-      aria-label={props.label}
-      disabled={ro}
-      title={`${props.label}: ${v === undefined ? 'not recorded' : v ? 'satisfactory' : 'unsatisfactory'}`}
-      style={{ width: 34, padding: 0, color: v === undefined ? 'var(--faint)' : v ? 'var(--ok)' : 'var(--bad)', borderColor: v === false ? 'var(--bad)' : undefined, opacity: 1 }}
-      onClick={() => props.onChange(v === undefined ? true : v ? false : undefined)}
-    >
-      {v === undefined ? '–' : v ? '✓' : '✗'}
-    </button>
+    <select className={props.className ?? 'cell'} aria-label={props.label} title={props.label} value={props.mixed ? 'mixed' : String(props.value ?? '')} onChange={(e) => props.onChange(Number(e.target.value) || undefined)}>
+      {props.mixed && (
+        <option value="mixed" disabled>
+          Mixed
+        </option>
+      )}
+      <option value="">—</option>
+      {[...VOLTS, ...(props.value && !VOLTS.includes(props.value) ? [props.value] : [])].map((v) => (
+        <option key={v} value={v}>
+          {v} V
+        </option>
+      ))}
+    </select>
   )
 }
 
-interface TestCell {
-  label: string
-  short: string
-  title?: string
-  tick?: boolean
-  el: ReactNode | null
+function Remark({ c }: { c: Circuit }) {
+  const ro = useStore(readOnly)
+  if (ro) return <span className="small">{c.test.remarks}</span>
+  return <input className="cell words" aria-label={`Remarks on ${c.name}`} value={c.test.remarks ?? ''} placeholder="Remarks" onChange={(e) => setTest(c.id, (t) => (e.target.value ? void (t.remarks = e.target.value) : void delete t.remarks), 'rem')} />
 }
 
-/** Every reading recorded against a circuit, in schedule order. `el: null` means not applicable. */
-function testCells(c: Circuit, r: CircuitResult): TestCell[] {
+/** The box, or the tick, for one test of a circuit. */
+function StepBox({ r, step }: { r: CircuitResult; step: TestStep }) {
+  const c = r.circuit
   const t = c.test
-  const ring = c.kind === 'ring'
-  return [
-    { label: 'Ring r1 (line)', short: 'r1', title: 'Ring end-to-end, line', el: ring ? <Cell value={t.r1} placeholder={fmtOhm(r.ring?.r1)} onChange={(v) => setTest(c.id, (x) => void (x.r1 = v), 'r1')} state={r.ring && high(t.r1, r.ring.r1) ? 'bad' : 'ok'} /> : null },
-    { label: 'Ring rn (neutral)', short: 'rn', title: 'Ring end-to-end, neutral', el: ring ? <Cell value={t.rn} placeholder={fmtOhm(r.ring?.rn)} onChange={(v) => setTest(c.id, (x) => void (x.rn = v), 'rn')} state={t.r1 !== undefined && t.rn !== undefined && Math.abs(t.r1 - t.rn) > 0.05 ? 'bad' : 'ok'} /> : null },
-    { label: 'Ring r2 (cpc)', short: 'r2', title: 'Ring end-to-end, cpc', el: ring ? <Cell value={t.r2} placeholder={fmtOhm(r.ring?.r2)} onChange={(v) => setTest(c.id, (x) => void (x.r2 = v), 'r2')} state={r.ring && high(t.r2, r.ring.r2) ? 'bad' : 'ok'} /> : null },
-    { label: 'R1+R2 Ω', short: 'R1+R2 Ω', el: <Cell value={t.r1r2} placeholder={fmtOhm(r.r1r2)} onChange={(v) => setTest(c.id, (x) => void (x.r1r2 = v), 'rr')} state={high(t.r1r2, r.r1r2) ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.r1r2)} Ω at the furthest point`} /> },
-    { label: 'Insulation L–L MΩ', short: 'IR L–L MΩ', el: <Cell value={t.irLL} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLL = v), 'ill')} state={t.irLL !== undefined && t.irLL < IR_MIN_MOHM ? 'bad' : 'ok'} /> },
-    { label: 'Insulation L–E MΩ', short: 'IR L–E MΩ', el: <Cell value={t.irLE} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLE = v), 'ile')} state={t.irLE !== undefined && t.irLE < IR_MIN_MOHM ? 'bad' : 'ok'} /> },
-    { label: 'Polarity', short: 'Pol.', tick: true, el: <Tick label="Polarity" value={t.polarity} onChange={(v) => setTest(c.id, (x) => void (x.polarity = v), 'pol')} /> },
-    { label: 'Zs Ω', short: 'Zs Ω', el: <Cell value={t.zs} placeholder={`≤ ${fmtOhm(r.zsMaxMeasured)}`} onChange={(v) => setTest(c.id, (x) => void (x.zs = v), 'zs')} state={judgeZs(r, t.zs)?.level === 'fail' ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.zsExpected)} Ω; limit ${fmtOhm(r.zsMaxMeasured)} Ω measured`} /> },
-    { label: 'RCD time ms', short: 'RCD ms', el: c.rcd ? <Cell value={t.rcdMs} dp={0} placeholder={`≤ ${RCD_MAX_MS}`} onChange={(v) => setTest(c.id, (x) => void (x.rcdMs = v), 'rcd')} state={t.rcdMs !== undefined && t.rcdMs > RCD_MAX_MS ? 'bad' : 'ok'} /> : null },
-    { label: 'RCD button', short: 'Btn', title: 'RCD test button', tick: true, el: c.rcd ? <Tick label="RCD test button" value={t.rcdButton} onChange={(v) => setTest(c.id, (x) => void (x.rcdButton = v), 'rb')} /> : null },
-    { label: 'AFDD button', short: 'AFDD', title: 'AFDD test button', tick: true, el: c.afdd ? <Tick label="AFDD test button" value={t.afddButton} onChange={(v) => setTest(c.id, (x) => void (x.afddButton = v), 'ab')} /> : null },
-  ]
+  const key = step.key
+  if (key === 'polarity' || key === 'rcdButton' || key === 'afddButton') return <Tick label={step.label} value={t[key]} onChange={(v) => setTick(c.id, key, v)} />
+  const kind = step.kind === 'tick' ? 'ohm' : step.kind
+  const want = kind === 'ir' ? `≥ ${step.limit}` : key === 'zs' || kind === 'ms' ? `≤ ${kind === 'ms' ? step.limit : limitOhm(step.limit)}` : fmtOhm(step.expected)
+  const title = key === 'zs' ? `${step.expected === undefined ? '' : `Expected about ${fmtOhm(step.expected)} Ω; `}limit ${limitOhm(step.limit)} Ω measured` : step.expected !== undefined ? `Expected about ${fmtOhm(step.expected)} Ω${key === 'r1r2' ? ' at the furthest point' : ''}` : undefined
+  return (
+    <>
+      <Cell kind={kind} label={`${step.label}, ${c.name}`} value={t[key]} mark={t.marks?.[key]} placeholder={want} title={title} state={step.bad ? 'bad' : 'ok'} onChange={(v) => setReading(c.id, key, v)} />
+      {key === 'zs' && t.zsCalc && <span className="tiny calc-mark">worked out</span>}
+    </>
+  )
 }
 
-/** How many of the readings that apply to a circuit have been recorded. */
-function recorded(c: Circuit): { done: number; total: number } {
-  const t = c.test
-  const vals: unknown[] = [t.r1r2, t.irLL, t.irLE, t.polarity, t.zs]
-  if (c.kind === 'ring') vals.push(t.r1, t.rn, t.r2)
-  if (c.rcd) vals.push(t.rcdMs, t.rcdButton)
-  if (c.afdd) vals.push(t.afddButton)
-  return { done: vals.filter((v) => v !== undefined).length, total: vals.length }
+const unit = (s: TestStep) => (s.kind === 'ohm' ? ' Ω' : s.kind === 'ir' ? ' MΩ' : s.kind === 'ms' ? ' ms' : '')
+
+/** What is common to the tests of one board: its Zdb, the insulation test voltage, and working out the Zs that are missing. */
+function BoardTests({ b, cs, onGuide }: { b: Board; cs: Circuit[]; onGuide: () => void }) {
+  const p = useProject()
+  const res = calcAll(p)
+  const { mutate, toast } = useStore.getState()
+  const steps = cs.flatMap((c) => testSteps(res.get(c.id)!).filter((s) => !s.extra))
+  const done = steps.filter((s) => s.done).length
+  const volts = new Set(cs.map((c) => c.test.irVolts))
+  const want = cs.filter((c) => c.test.zs === undefined && !c.test.marks?.zs && c.test.r1r2 !== undefined && !isOpen(c.test.r1r2))
+  const zdb = measuredZdb(p, b)
+  return (
+    <>
+      <div className="row wrap">
+        <span className="chip accent">DB</span>
+        <h2 className="ellipsis">{b.name}</h2>
+        <span className="small muted">
+          {done} of {steps.length} done
+        </span>
+        <span className="grow" />
+        <button className="btn primary" data-edit onClick={onGuide}>
+          <ListChecks size={16} /> {done === 0 ? 'Start testing' : done < steps.length ? 'Carry on testing' : 'Go through the tests'}
+        </button>
+      </div>
+      <div className="test-board">
+        <label>
+          <span>Zdb Ω</span>
+          <Cell
+            label={`Zdb measured at ${b.name}`}
+            title="Measured at this board. Zs can be worked out from it."
+            marks={false}
+            value={b.zdb}
+            placeholder={zdb === undefined ? 'measured' : fmtOhm(zdb)}
+            onChange={(v) =>
+              mutate((d) => {
+                const x = d.boards.find((q) => q.id === b.id)
+                if (!x) return
+                x.zdb = figure(v)
+                for (const c of d.circuits) if (c.boardId === b.id && c.test.zsCalc) takeCalcZs(d, c)
+              }, `bz${b.id}`)
+            }
+          />
+        </label>
+        <label>
+          <span>Insulation tested at</span>
+          <Volts
+            label={`Insulation test voltage for every circuit on ${b.name}`}
+            value={volts.size === 1 ? [...volts][0] : undefined}
+            mixed={volts.size > 1}
+            onChange={(v) =>
+              mutate((d) => {
+                for (const c of d.circuits) if (c.boardId === b.id) c.test.irVolts = v
+              })
+            }
+          />
+        </label>
+        {want.length > 0 && (
+          <button
+            className="btn sm"
+            data-edit
+            title="Zs = Zdb + R1+R2, for every circuit that has R1+R2 and no Zs yet"
+            onClick={() => {
+              if (zdb === undefined) return toast('Type in the Zdb you measured at this board first')
+              mutate((d) => want.forEach((c) => takeCalcZs(d, d.circuits.find((x) => x.id === c.id)!)))
+              toast(`Zs worked out for ${want.length} circuit${want.length === 1 ? '' : 's'}. Each one says so in its remarks.`)
+            }}
+          >
+            <Calculator size={15} /> Work out {want.length} missing Zs
+          </button>
+        )}
+      </div>
+    </>
+  )
 }
 
 function Schedule() {
@@ -109,53 +165,77 @@ function Schedule() {
   const res = calcAll(p)
   const phone = useIsPhone()
   const [open, setOpen] = useState<ID | null>(null)
-  const { setUi } = useStore.getState()
+  const { setUi, mutate } = useStore.getState()
+  const guide = useUi().guideBoard
+  const setGuide = (id?: ID) => setUi({ guideBoard: id })
   const na = <span className="faint">n/a</span>
+  const volts = (c: Circuit) => <Volts label={`Insulation test voltage, ${c.name}`} value={c.test.irVolts} onChange={(v) => setTest(c.id, (t) => void (t.irVolts = v), 'irv')} />
   return (
     <div className="col gap16">
       {p.boards.map((b) => {
         const cs = p.circuits.filter((c) => c.boardId === b.id).sort((a, c) => a.way - c.way)
         if (!cs.length) return null
         const notes = cs.flatMap((c) => findings(p, res.get(c.id)!).map((f) => ({ c, f })))
-        const head = testCells(cs[0], res.get(cs[0].id)!)
+        const steps = new Map(cs.map((c) => [c.id, testSteps(res.get(c.id)!)]))
+        // a column for every test that any circuit here has, in the order they are done
+        const all = [...steps.values()].flat()
+        const head = (['r1', 'rn', 'r2', 'r1r2', 'r2only', 'irLL', 'irLE', 'polarity', 'zs', 'rcdMs', 'rcdButton', 'afddButton'] as const).flatMap((k) => all.find((x) => x.key === k) ?? [])
         return (
           <div key={b.id} className="col">
-            <div className="row">
-              <span className="chip accent">DB</span>
-              <h2>{b.name}</h2>
-            </div>
+            <BoardTests b={b} cs={cs} onGuide={() => setGuide(b.id)} />
             {phone ? (
               <div className="col gap4">
                 {cs.map((c) => {
                   const r = res.get(c.id)!
-                  const isOpen = open === c.id
-                  const rec = recorded(c)
+                  const isShown = open === c.id
+                  const mine = steps.get(c.id)!
+                  const total = mine.filter((x) => !x.extra)
+                  const done = total.filter((x) => x.done).length
                   const bad = findings(p, r).some((f) => f.level === 'fail')
+                  const zs = c.test.zs === undefined && !c.test.marks?.zs ? calcZs(p, c) : undefined
                   return (
                     <div key={c.id} className="card tight" style={{ borderLeft: `3px solid ${c.color}` }}>
-                      <button className="row" style={{ width: '100%', background: 'none', border: 0, color: 'inherit', padding: 0, textAlign: 'left', minHeight: 36 }} onClick={() => setOpen(isOpen ? null : c.id)} aria-expanded={isOpen}>
-                        {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                      <button className="row" style={{ width: '100%', background: 'none', border: 0, color: 'inherit', padding: 0, textAlign: 'left', minHeight: 40 }} onClick={() => setOpen(isShown ? null : c.id)} aria-expanded={isShown}>
+                        {isShown ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                         <b className="grow ellipsis">
                           {circuitRef(p, c)}. {c.name}
                         </b>
-                        <span className={`chip ${bad ? 'bad' : rec.done === rec.total ? 'ok' : ''}`}>
-                          {rec.done}/{rec.total}
+                        <span className={`chip ${bad ? 'bad' : done === total.length ? 'ok' : ''}`}>
+                          {done}/{total.length}
                         </span>
                       </button>
-                      {isOpen && (
+                      {isShown && (
                         <>
                           <div className="grid c3" style={{ marginTop: 8, gap: 8 }}>
-                            {testCells(c, r)
-                              .filter((x) => x.el)
-                              .map((x) => (
-                                <div key={x.short} className="field">
-                                  <label>{x.label}</label>
-                                  {x.el}
-                                </div>
-                              ))}
+                            {mine.flatMap((x) => [
+                              ...(x.key === 'irLL'
+                                ? [
+                                    <div key="v" className="field">
+                                      <label>Tested at</label>
+                                      {volts(c)}
+                                    </div>,
+                                  ]
+                                : []),
+                              <div key={x.key} className="field">
+                                <label className="ellipsis">
+                                  {x.label}
+                                  {unit(x)}
+                                </label>
+                                <StepBox r={r} step={x} />
+                              </div>,
+                            ])}
                           </div>
-                          <div className="row" style={{ marginTop: 8 }}>
-                            <button className="btn sm" onClick={() => setUi({ activeCircuitId: c.id, testView: 'points' })}>
+                          <div className="field" style={{ marginTop: 8 }}>
+                            <label>Remarks, for the certificate</label>
+                            <Remark c={c} />
+                          </div>
+                          <div className="row wrap" style={{ marginTop: 8 }}>
+                            {zs !== undefined && (
+                              <button className="btn" data-edit onClick={() => mutate((d) => void takeCalcZs(d, d.circuits.find((x) => x.id === c.id)!))}>
+                                <Calculator size={15} /> Zs from Zdb + R1+R2: {fmtOhm(zs)} Ω
+                              </button>
+                            )}
+                            <button className="btn" onClick={() => setUi({ activeCircuitId: c.id, testView: 'points' })}>
                               Readings at every point
                             </button>
                           </div>
@@ -167,33 +247,48 @@ function Schedule() {
               </div>
             ) : (
               <div className="table-wrap">
-                <table className="tbl">
+                <table className="tbl tests">
                   <thead>
                     <tr>
                       <th>Circuit</th>
-                      {head.map((h) => (
-                        <th key={h.short} className={h.tick ? '' : 'num'} title={h.title}>
+                      {head.flatMap((h) => [
+                        ...(h.key === 'irLL'
+                          ? [
+                              <th key="v" title="What the insulation was tested at">
+                                IR at
+                              </th>,
+                            ]
+                          : []),
+                        <th key={h.key} className={h.kind === 'tick' ? '' : 'num'} title={h.label}>
                           {h.short}
-                        </th>
-                      ))}
+                        </th>,
+                      ])}
+                      <th>Remarks</th>
                     </tr>
                   </thead>
                   <tbody>
                     {cs.map((c) => (
                       <tr key={c.id}>
                         <td>
-                          <button className="row btn ghost sm" style={{ padding: '0 4px', maxWidth: 210 }} onClick={() => setUi({ activeCircuitId: c.id, testView: 'points' })} title="The readings at every point of this circuit">
+                          <button className="row btn ghost sm" style={{ padding: '0 4px', maxWidth: 190 }} onClick={() => setUi({ activeCircuitId: c.id, testView: 'points' })} title={`${c.name}: the readings at every point`}>
                             <span className="swatch" style={{ background: c.color }} />
                             <span className="ellipsis">
                               {circuitRef(p, c)}. {c.name}
                             </span>
                           </button>
                         </td>
-                        {testCells(c, res.get(c.id)!).map((x) => (
-                          <td key={x.short} className={x.tick ? '' : 'num'}>
-                            {x.el ?? na}
-                          </td>
-                        ))}
+                        {head.flatMap((h) => {
+                          const x = steps.get(c.id)!.find((q) => q.key === h.key)
+                          return [
+                            ...(h.key === 'irLL' ? [<td key="v">{volts(c)}</td>] : []),
+                            <td key={h.key} className={h.kind === 'tick' ? '' : 'num'}>
+                              {x ? <StepBox r={res.get(c.id)!} step={x} /> : na}
+                            </td>,
+                          ]
+                        })}
+                        <td>
+                          <Remark c={c} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -215,27 +310,21 @@ function Schedule() {
           </div>
         )
       })}
-      <p className="tiny faint">Grey figures in empty boxes are what the model expects — they are a guide for fault-finding, never a substitute for a measured reading. Only values you type are carried onto certificates.</p>
+      <p className="tiny faint">
+        Grey figures in empty boxes are what the cable lengths give, or the limit. They are a guide for finding faults, never a substitute for a reading, and are not carried onto certificates. Type what the tester shows: OL and &gt;999 are understood, and N/A or LIM where a test does not apply or cannot be done. A Zs worked out from Zdb and R1+R2 says so in the remarks.
+      </p>
+      {p.boards.some((b) => b.id === guide) && <GuidedTest key={guide} boardId={guide!} onClose={() => setGuide(undefined)} />}
     </div>
   )
 }
 
+/** Said under expected figures where the length of the circuit has been typed in. */
+const scaled = (r: CircuitResult) => (Math.abs(r.stretch - 1) > 0.005 ? ` This circuit has a length typed in, so the lengths along it are taken as ${r.stretch > 1 ? 'longer' : 'shorter'} than drawn to match (× ${r.stretch.toFixed(2)}).` : '')
+
 function CircuitPicker({ value, onChange }: { value: ID | undefined; onChange: (id: ID) => void }) {
-  const p = useProject()
   return (
     <select className="input" style={{ maxWidth: 340 }} value={value ?? ''} onChange={(e) => onChange(e.target.value)} aria-label="Circuit" data-free>
-      {p.boards.map((b) => (
-        <optgroup key={b.id} label={b.name}>
-          {p.circuits
-            .filter((c) => c.boardId === b.id)
-            .sort((a, c) => a.way - c.way)
-            .map((c) => (
-              <option key={c.id} value={c.id}>
-                {circuitRef(p, c)}. {c.name}
-              </option>
-            ))}
-        </optgroup>
-      ))}
+      <CircuitOptions />
     </select>
   )
 }
@@ -256,6 +345,12 @@ function Points({ circuitId }: { circuitId: ID }) {
   const fault = locateFault(p, r)
   const ring = c.kind === 'ring'
   const rows = data.order.map((o) => ({ o, ref: r.graph.refs[o.node] })).filter((x) => x.ref.t === 'p')
+  const box = (pt: Point, e: PointExpectation, key: 'r1r2' | 'zs' | 'ringLN' | 'ringLE') => {
+    const v = pt.test[key]
+    const exp = e[key]
+    const bad = key === 'zs' ? judgeZs(r, v)?.level === 'fail' : isOpen(v) || (e.connected && exp !== undefined && high(v, exp))
+    return <Cell label={`${{ r1r2: 'R1+R2', zs: 'Zs', ringLN: 'Ring L–N', ringLE: 'Ring L–cpc' }[key]} at ${pt.label || pointKind(pt.kind).label}`} value={v} mark={pt.test.marks?.[key]} placeholder={key === 'ringLN' || key === 'ringLE' ? fmtOhm(exp) : undefined} state={bad ? 'bad' : 'ok'} onChange={(x) => setPointReading(pt.id, key, x)} />
+  }
   return (
     <div className="col gap12">
       <div className={`issue ${fault.kind === 'ok' ? 'info' : fault.kind === 'nodata' ? 'info' : 'fail'}`} style={{ alignItems: 'center' }}>
@@ -297,20 +392,26 @@ function Points({ circuitId }: { circuitId: ID }) {
                     <Footprints size={15} />
                   </button>
                 </div>
-                <div className={`grid ${ring ? 'c3' : 'c2'}`} style={{ gap: 8 }}>
+                <div className="grid c2" style={{ gap: 8 }}>
                   <div className="field">
                     <label>R1+R2 · expect {e.connected ? fmtOhm(e.r1r2) : '—'}</label>
-                    <Cell value={pt.test.r1r2} onChange={(v) => setPointTest(pt.id, (x) => void (x.r1r2 = v), 'r')} state={e.connected && high(pt.test.r1r2, e.r1r2) ? 'bad' : 'ok'} />
+                    {box(pt, e, 'r1r2')}
                   </div>
                   <div className="field">
                     <label>Zs · expect {e.connected ? fmtOhm(e.zs) : '—'}</label>
-                    <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={judgeZs(r, pt.test.zs)?.level === 'fail' ? 'bad' : 'ok'} />
+                    {box(pt, e, 'zs')}
                   </div>
                   {ring && (
-                    <div className="field">
-                      <label>Ring L–cpc</label>
-                      <Cell value={pt.test.ringLE} placeholder={fmtOhm(e.ringLE)} onChange={(v) => setPointTest(pt.id, (x) => void (x.ringLE = v), 'le')} state={e.ringLE !== undefined && high(pt.test.ringLE, e.ringLE) ? 'bad' : 'ok'} />
-                    </div>
+                    <>
+                      <div className="field">
+                        <label>Ring L–N · expect {fmtOhm(e.ringLN)}</label>
+                        {box(pt, e, 'ringLN')}
+                      </div>
+                      <div className="field">
+                        <label>Ring L–cpc · expect {fmtOhm(e.ringLE)}</label>
+                        {box(pt, e, 'ringLE')}
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
@@ -328,7 +429,16 @@ function Points({ circuitId }: { circuitId: ID }) {
                 <th className="num">Measured</th>
                 <th className="num">Expected Zs</th>
                 <th className="num">Measured</th>
-                {ring && <th className="num">Ring L–cpc</th>}
+                {ring && (
+                  <>
+                    <th className="num" title="Line and neutral of opposite legs joined at the board, read at each socket">
+                      Ring L–N
+                    </th>
+                    <th className="num" title="Line and cpc of opposite legs joined at the board, read at each socket">
+                      Ring L–cpc
+                    </th>
+                  </>
+                )}
                 <th>Pol.</th>
                 <th />
               </tr>
@@ -351,17 +461,14 @@ function Points({ circuitId }: { circuitId: ID }) {
                     </td>
                     <td className="num">{e.connected ? `${e.routeLength.toFixed(1)} m` : '—'}</td>
                     <td className="num">{e.connected ? fmtOhm(e.r1r2) : 'not wired'}</td>
-                    <td className="num">
-                      <Cell value={pt.test.r1r2} onChange={(v) => setPointTest(pt.id, (x) => void (x.r1r2 = v), 'r')} state={e.connected && high(pt.test.r1r2, e.r1r2) ? 'bad' : 'ok'} />
-                    </td>
+                    <td className="num">{box(pt, e, 'r1r2')}</td>
                     <td className="num">{e.connected ? fmtOhm(e.zs) : '—'}</td>
-                    <td className="num">
-                      <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={judgeZs(r, pt.test.zs)?.level === 'fail' ? 'bad' : 'ok'} />
-                    </td>
+                    <td className="num">{box(pt, e, 'zs')}</td>
                     {ring && (
-                      <td className="num">
-                        <Cell value={pt.test.ringLE} placeholder={fmtOhm(e.ringLE)} onChange={(v) => setPointTest(pt.id, (x) => void (x.ringLE = v), 'le')} state={e.ringLE !== undefined && high(pt.test.ringLE, e.ringLE) ? 'bad' : 'ok'} />
-                      </td>
+                      <>
+                        <td className="num">{box(pt, e, 'ringLN')}</td>
+                        <td className="num">{box(pt, e, 'ringLE')}</td>
+                      </>
                     )}
                     <td>
                       <Tick label="Polarity" value={pt.test.polarity} onChange={(v) => setPointTest(pt.id, (x) => void (x.polarity = v), 'p')} />
@@ -380,7 +487,7 @@ function Points({ circuitId }: { circuitId: ID }) {
       )}
       {rows.length === 0 && <div className="muted small">This circuit has no points yet. Add them on the plan with the Electrics tool.</div>}
       <p className="tiny faint">
-        Record R1+R2 at each point as you test. The fault finder compares the readings along the run with the cable lengths in the model and points to the stretch where they first part company. Zs limit for this circuit: {fmtOhm(r.zsMaxMeasured)} Ω measured.
+        Record R1+R2 at each point as you test. The fault finder compares the readings along the run with the cable lengths in the model and points to the stretch where they first part company. Zs limit for this circuit: {limitOhm(r.zsMaxMeasured)} Ω measured.{scaled(r)}
       </p>
     </div>
   )
@@ -392,7 +499,7 @@ function P2P({ circuitId }: { circuitId: ID }) {
   const nodes = useMemo(() => (r ? orderedNodes(r.graph).order.map((o) => r.graph.refs[o.node]) : []), [r])
   const [a, setA] = useState('')
   const [b, setB] = useState('')
-  const [meas, setMeas] = useState<number | undefined>()
+  const [taken, setTaken] = useState<{ of: string; v: number }>()
   const [cond, setCond] = useState<'loopLE' | 'line' | 'neutral' | 'cpc' | 'loopLN'>('loopLE')
   if (!r) return null
   const c = r.circuit
@@ -416,7 +523,9 @@ function P2P({ circuitId }: { circuitId: ID }) {
     </div>
   )
   const expected = x[cond]
-  const diff = meas !== undefined && isFinite(expected) ? meas - expected : undefined
+  // a reading is of one conductor between two places: with any of them changed it is another reading
+  const of = `${nodeKey(na)}|${nodeKey(nb)}|${cond}`
+  const meas = taken?.of === of ? taken.v : undefined
   const LABEL = { loopLE: 'Line + cpc (R1+R2 between the two)', line: 'Line conductor only', neutral: 'Neutral conductor only', cpc: 'cpc only', loopLN: 'Line + neutral loop' }
   return (
     <div className="col gap12">
@@ -451,7 +560,7 @@ function P2P({ circuitId }: { circuitId: ID }) {
               <div className="field" style={{ width: 170 }}>
                 <label>Your reading — {LABEL[cond].toLowerCase()}</label>
                 <div className="with-unit">
-                  <NumInput value={meas} dp={3} min={0} onChange={setMeas} />
+                  <ReadingInput key={of} label={`Your reading, ${LABEL[cond].toLowerCase()}`} value={meas} dp={3} marks={false} onChange={(v) => setTaken(typeof v === 'number' ? { of, v } : undefined)} />
                   <span className="unit">Ω</span>
                 </div>
               </div>
@@ -462,18 +571,22 @@ function P2P({ circuitId }: { circuitId: ID }) {
                 <Footprints size={16} /> Walk the run
               </button>
             </div>
-            {diff !== undefined &&
-              (!isFinite(meas!) || diff > Math.max(0.05, expected * 0.25) ? (
+            {meas !== undefined &&
+              (isOpen(meas) ? (
                 <div className="issue fail">
-                  {(diff as number).toFixed(2)} Ω higher than the {fmtOhm(expected, 3)} Ω expected. The extra resistance is somewhere on the {x.edges.length} cable leg{x.edges.length === 1 ? '' : 's'} between these two points — halve the run and test again to close in on it.
+                  Open circuit: there is a break on the {x.edges.length} cable leg{x.edges.length === 1 ? '' : 's'} between these two points, or a conductor out of its terminal. Halve the run and test again to close in on it.
                 </div>
-              ) : diff < -Math.max(0.05, expected * 0.3) ? (
-                <div className="issue warn">Lower than expected — the actual route is shorter than the model, or there is a parallel path (an interconnection or a bridged ring).</div>
+              ) : high(meas, expected) ? (
+                <div className="issue fail">
+                  {(meas - expected).toFixed(2)} Ω higher than the {fmtOhm(expected, 3)} Ω expected. The extra resistance is somewhere on the {x.edges.length} cable leg{x.edges.length === 1 ? '' : 's'} between these two points — halve the run and test again to close in on it.
+                </div>
+              ) : low(meas, expected) ? (
+                <div className="issue warn">Lower than expected — the actual route is shorter than it was drawn, or there is a parallel path (an interconnection or a bridged ring).</div>
               ) : (
-                <div className="issue info">Within tolerance of the {fmtOhm(expected, 3)} Ω expected for this run.</div>
+                <div className="issue info">Agrees with the {fmtOhm(expected, 3)} Ω expected for this run.</div>
               ))}
             <div className="tiny faint">
-              Readings at 20 °C for {c.csa}/{c.cpc} mm² conductors ({r.r1m.toFixed(2)} and {r.r2m.toFixed(2)} mΩ/m). Null your test leads first.
+              Readings at 20 °C for {c.csa}/{c.cpc} mm² conductors ({r.r1m.toFixed(2)} and {r.r2m.toFixed(2)} mΩ/m). Null your test leads first.{scaled(r)}
             </div>
           </div>
         </>
@@ -506,6 +619,8 @@ function Legs({ circuitId }: { circuitId: ID }) {
     return {
       loop: (
         <Cell
+          label="Line and cpc together"
+          marks={false}
           value={k.measured}
           placeholder={fmtOhm(row.r1r2)}
           title={`Line and cpc together, end to end — expect about ${fmtOhm(row.r1r2)} Ω`}
@@ -513,15 +628,15 @@ function Legs({ circuitId }: { circuitId: ID }) {
           onChange={(v) =>
             useStore.getState().mutate((d) => {
               const x = d.cables.find((q) => q.id === k.id)
-              if (x) x.measured = v
+              if (x) x.measured = figure(v)
             }, `lm${k.id}`)
           }
         />
       ),
-      r1: <Cell value={t.r1} placeholder={fmtOhm(row.r1)} title={`Line, end to end — expect about ${fmtOhm(row.r1)} Ω`} state={high(t.r1, row.r1) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r1 = v), 'a')} />,
-      rn: <Cell value={t.rn} placeholder={fmtOhm(row.rn)} title={`Neutral, end to end — expect about ${fmtOhm(row.rn)} Ω`} state={high(t.rn, row.rn) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.rn = v), 'n')} />,
-      r2: <Cell value={t.r2} placeholder={fmtOhm(row.r2)} title={`cpc, end to end — expect about ${fmtOhm(row.r2)} Ω`} state={high(t.r2, row.r2) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r2 = v), 'c')} />,
-      ir: <Cell value={t.ir} dp={1} placeholder="≥ 1" title="Insulation resistance of this leg, MΩ" state={t.ir !== undefined && t.ir < IR_MIN_MOHM ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.ir = v), 'i')} />,
+      r1: <Cell label="Line, end to end" marks={false} value={t.r1} placeholder={fmtOhm(row.r1)} title={`Line, end to end — expect about ${fmtOhm(row.r1)} Ω`} state={high(t.r1, row.r1) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r1 = figure(v)), 'a')} />,
+      rn: <Cell label="Neutral, end to end" marks={false} value={t.rn} placeholder={fmtOhm(row.rn)} title={`Neutral, end to end — expect about ${fmtOhm(row.rn)} Ω`} state={high(t.rn, row.rn) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.rn = figure(v)), 'n')} />,
+      r2: <Cell label="cpc, end to end" marks={false} value={t.r2} placeholder={fmtOhm(row.r2)} title={`cpc, end to end — expect about ${fmtOhm(row.r2)} Ω`} state={high(t.r2, row.r2) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r2 = figure(v)), 'c')} />,
+      ir: <Cell kind="ir" label="Insulation resistance of this leg" marks={false} value={t.ir} placeholder="≥ 1" title="Insulation resistance of this leg, MΩ" state={t.ir !== undefined && t.ir < IR_MIN_MOHM ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.ir = figure(v)), 'i')} />,
     }
   }
   const acts = (row: (typeof rows)[number]) => (
@@ -676,7 +791,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
         </div>
       )}
       <p className="tiny faint">
-        {ro ? 'Grey figures are what each leg should read for its length' : 'Grey figures in empty boxes are what each leg should read for its length'} in {c.csa}/{c.cpc} mm² ({r.r1m.toFixed(2)} and {r.r2m.toFixed(2)} mΩ/m at 20 °C). Disconnect a leg at both ends to read it on its own. The plug button shows what the rest of the circuit would read if that leg were broken — compare it with what you are getting.
+        {ro ? 'Grey figures are what each leg should read for its length' : 'Grey figures in empty boxes are what each leg should read for its length'} in {c.csa}/{c.cpc} mm² ({r.r1m.toFixed(2)} and {r.r2m.toFixed(2)} mΩ/m at 20 °C). Disconnect a leg at both ends to read it on its own. The plug button shows what the rest of the circuit would read if that leg were broken — compare it with what you are getting.{scaled(r)}
       </p>
     </div>
   )
@@ -790,6 +905,7 @@ export function TestTab() {
       </div>
       <div className="page">
         <div className="page-inner col gap16">
+          <CompanyStrip phone />
           {view === 'faults' ? (
             <Faults />
           ) : none ? (

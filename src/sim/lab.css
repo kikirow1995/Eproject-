@@ -347,7 +347,7 @@
 }
 .lab-status svg {
   flex: 0 0 auto;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .lab-status.bad {
   border-color: var(--bad);

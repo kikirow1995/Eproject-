@@ -2,7 +2,7 @@
 // Type a few words, or browse the building room by room; tap to see it on the
 // plan, tap the footprints to be stood next to it in 3D.
 
-import { Building2, Cable, ChevronDown, ChevronRight, CornerDownLeft, FileText, Footprints, LandPlot, Layers, NotebookText, Package, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
+import { Building2, Cable, ChevronDown, ChevronRight, CornerDownLeft, FileText, FolderOpen, Footprints, LandPlot, Layers, NotebookText, Package, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
@@ -10,6 +10,7 @@ import { circuitRef } from '../model/ops'
 import { FIND_GROUPS, buildIndex, find, tally, terms, type FindGroup, type Found } from '../model/search'
 import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
 import { migrate, useStore, type Target } from '../model/store'
+import { useLayer } from '../ui/kit'
 import type { Asset, Board, Level, Observation, Point, Project, Road, Room } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { storage } from '../platform/storage'
@@ -56,7 +57,8 @@ export async function goFound(f: Found, walk?: boolean) {
     s = useStore.getState()
     if (s.project?.id !== f.projectId) return
   }
-  if (f.type === 'cert') s.setUi({ screen: 'project', tab: 'certs', certId: f.id, explorer: false })
+  if (f.type === 'job') s.setUi({ screen: 'project', tab: 'more', moreView: 'project', explorer: false })
+  else if (f.type === 'cert') s.setUi({ screen: 'project', tab: 'certs', certId: f.id, explorer: false })
   else if (f.type === 'diagram') s.setUi({ screen: 'project', tab: 'circuits', labId: f.id, explorer: false })
   else if (f.target) {
     s.goTo(f.target, walk)
@@ -107,6 +109,8 @@ function FoundIcon({ f }: { f: Found }) {
       return <FileText size={16} color="var(--blue)" />
     case 'diagram':
       return <Workflow size={16} color={col} />
+    case 'job':
+      return <FolderOpen size={17} color="var(--accent)" />
   }
 }
 
@@ -150,7 +154,7 @@ function FoundRow({ f, words, on, onGo, showBuild }: { f: Found; words: string[]
             <Marked text={line} words={words} />
           </div>
         )}
-        {showBuild && f.projectName && <div className="find-build">{f.projectName}</div>}
+        {showBuild && f.projectName && f.type !== 'job' && <div className="find-build">{f.projectName}</div>}
       </div>
       {f.type === 'note' && f.target && (
         <button
@@ -201,6 +205,7 @@ function FindPanel() {
   const [active, setActive] = useState(0)
   const [rest, setRest] = useState<Found[]>([])
   const input = useRef<HTMLInputElement>(null)
+  useLayer()
   const close = () => setUi({ explorer: false, findQuery: undefined, findFocus: undefined })
   const several = metas.length > (p ? 1 : 0)
 
@@ -355,7 +360,7 @@ function FindPanel() {
                 <div className="find-empty">
                   <Search size={22} />
                   <div className="bold">Search every build on this device</div>
-                  <div className="small muted">A room, a circuit, an asset tag, a serial number, a note, a certificate number — type any part of it.</div>
+                  <div className="small muted">A job, a client, an address, a room, a circuit, an asset tag, a serial number, a note, a certificate number — type any part of it.</div>
                 </div>
               )}
             </>
@@ -446,7 +451,7 @@ function Tree({ p }: { p: Project }) {
               {o.code === 'NOTE' ? 'i' : o.code}
             </span>
           }
-          name={o.text || 'Observation'}
+          name={o.text || 'Issue'}
           sub={o.where}
           target={{ t: 'obs', id: o.id }}
         />

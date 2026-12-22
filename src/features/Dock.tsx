@@ -3,7 +3,7 @@
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
 
-import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, House, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ensureGrounds } from '../model/site'
 import { useProject, useStore, useUi, type Tool } from '../model/store'
@@ -53,21 +53,22 @@ export const TOOLS: ToolDef[] = [
   { id: 'dormer', label: 'Dormer', icon: <DormerIcon />, hint: 'Tap the slope where the front of the dormer is to stand', group: 'build' },
   { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb', group: 'build' },
   { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area', group: 'build' },
+  { id: 'trace', label: 'Trace', icon: <ImageIcon size={19} />, hint: '', group: 'build' },
   { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', group: 'elec' },
   { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: '', group: 'elec' },
   { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap the item the cable starts at, then where it ends. For your own route, tap each corner on the way or drag to draw it — and choose below where each stretch runs', group: 'elec' },
   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', group: 'more' },
   { id: 'obs', label: 'Note', icon: <TriangleAlert size={19} />, hint: 'Tap where the defect or note applies', group: 'more' },
   { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure', group: 'more' },
-  { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Drag a building to position it on the site · tap one to rename or rotate it', group: 'more' },
+  { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Tap a building, then drag it to where it stands · its panel has its name and which way it is turned', group: 'more' },
 ]
 
 /** Tools that work on a wall looked at square-on. */
 export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset']
 /** Tools for the fabric of a building: no use out on the grounds. */
-export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'label']
+export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'label', 'trace']
 /** Tools for the slopes of a roof: only for an attic, which has no storey above it for stairs to go to. */
-export const SLOPES: Tool[] = ['rooflight', 'dormer']
+const SLOPES: Tool[] = ['rooflight', 'dormer']
 /** Tools for the ground out of doors: no use inside a building. */
 export const OUTDOORS: Tool[] = ['road', 'ground']
 
@@ -82,7 +83,7 @@ const GROUPS: { id: ToolGroup; label: string; icon: ReactNode }[] = [
 let lastIndoors: { buildingId: string; levelId: string } | undefined
 
 /** Out into the garden — the grounds of a site — making it the first time it is wanted. */
-export function goOutdoors(tool: Tool = 'ground', more: Partial<ReturnType<typeof useStore.getState>['ui']> = {}) {
+function goOutdoors(tool: Tool = 'ground', more: Partial<ReturnType<typeof useStore.getState>['ui']> = {}) {
   const st = useStore.getState()
   if (!st.project) return
   if (!st.project.buildings.some((b) => b.grounds)) st.mutate((d) => void ensureGrounds(d))
@@ -92,7 +93,7 @@ export function goOutdoors(tool: Tool = 'ground', more: Partial<ReturnType<typeo
 }
 
 /** Back indoors: to the building last worked in. */
-export function goIndoors() {
+function goIndoors() {
   const st = useStore.getState()
   const p = st.project
   if (!p) return
@@ -210,7 +211,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
 
   const btn = (t: ToolDef): Btn => {
     const pillar = onGrounds && t.id === 'board'
-    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && isSite ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof'), title: pillar ? 'Feeder pillar' : t.label, tour: `tool-${t.id}`, act: () => pick(t.id) }
+    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && isSite ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof'), title: pillar ? 'Feeder pillar' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.label, tour: `tool-${t.id}`, act: () => pick(t.id) }
   }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }
   const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: ui.tool === 'point' && onGrounds, title: 'Garden lights and outdoor power', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
@@ -225,12 +226,12 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     act: () => setUi({ dockShut: true }),
   }
   const demoBtn: Btn = { key: 'demo', label: 'Demo', icon: <CirclePlay size={19} />, title: 'Guided demo — watch how everything is done', tour: 'demo', act: () => void openTourMenu() }
-  const undoBtn: Btn = { key: 'undo', label: 'Undo', icon: <Undo2 size={19} />, disabled: !past, tour: 'undo', act: undo }
+  const undoBtn: Btn = { key: 'undo', label: 'Undo', title: ui.drawing ? 'Back one corner' : 'Undo', icon: <Undo2 size={19} />, disabled: !past && !ui.drawing, tour: 'undo', act: undo }
 
   /** The tools of one group, as they stand here. */
   const inGroup = (g: ToolGroup): Btn[] => {
     const list = tools.filter((t) => t.group === g).map(btn)
-    if (g === 'build' && !onWall && !onGrounds) list.splice(Math.max(0, list.length - 1), 0, roofBtn)
+    if (g === 'build' && !onWall && !onGrounds) list.splice(Math.max(0, list.findIndex((b) => b.key === 'label')), 0, roofBtn)
     if (g === 'garden' && onGrounds) list.push(lightsBtn)
     // on a phone the top bar has no room for it
     if (g === 'more' && phone) list.push(demoBtn)
@@ -253,7 +254,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
           </button>
         )}
         {bar && (
-          <button className="tool" onClick={undo} disabled={!past} aria-label="Undo">
+          <button className="tool" onClick={undo} disabled={!past && !ui.drawing} aria-label={ui.drawing ? 'Back one corner' : 'Undo'}>
             <Undo2 size={19} />
             <span>Undo</span>
           </button>

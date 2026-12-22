@@ -9,6 +9,14 @@ export interface KV {
   setMany(entries: [string, unknown][]): Promise<void>
   del(key: string): Promise<void>
   keys(prefix: string): Promise<string[]>
+  /** Change one thing, going by what is there at that moment: no other window can write in between. `fn` may be run more than once. */
+  change?<T>(key: string, fn: (now: T | undefined) => T): Promise<void>
+  /** Write one thing now, or fail: unlike the others, nothing is held back to be tried again. For pictures, which are too big to hold on to. */
+  put?(key: string, value: unknown): Promise<void>
+  /** Whether anything written is still waiting for the device to take it. */
+  held?(): boolean
+  /** The device's own store would not open, so this is a stand-in: what was saved before is still there, and cannot be seen from here. */
+  standIn?: boolean
   /** Stop using the device's storage for this visit: it cannot be read. Nothing stored is touched again. */
   giveUp?(): void
 }
@@ -33,9 +41,9 @@ function within<T>(ms: number, work: Promise<T>, what: string): Promise<T> {
   })
 }
 
-function openDb(): Promise<IDBDatabase> {
+function openDb(ms = 5000): Promise<IDBDatabase> {
   return within(
-    5000,
+    ms,
     new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, 1)
       req.onupgradeneeded = () => req.result.createObjectStore(STORE)
@@ -67,7 +75,8 @@ function idbKV(first: IDBDatabase): KV {
   adopt(first)
   const connect = () => conn ?? (conn = openDb().then(adopt))
 
-  const attempt = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
+  /** `more`: something else is written once the first answer is in, so the end of it is left to the browser. */
+  const attempt = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>, more = false): Promise<T> =>
     within(
       8000,
       connect().then(
@@ -83,7 +92,7 @@ function idbKV(first: IDBDatabase): KV {
             }
             const fail = () => reject(tx.error ?? req.error ?? new Error('Storage request failed'))
             // Without this a write waits to hear back from the page before it is kept, and one made as the page is closed is lost.
-            if (mode === 'readwrite') tx.commit?.()
+            if (mode === 'readwrite' && !more) tx.commit?.()
             // A write only counts once the whole transaction has been committed.
             if (mode === 'readonly') req.onsuccess = () => resolve(req.result)
             else tx.oncomplete = () => resolve(req.result)
@@ -94,10 +103,10 @@ function idbKV(first: IDBDatabase): KV {
       ),
       'Storage',
     )
-  const run = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
-    attempt(mode, fn).catch(() => {
+  const run = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>, more = false): Promise<T> =>
+    attempt(mode, fn, more).catch(() => {
       conn = null
-      return attempt(mode, fn)
+      return attempt(mode, fn, more)
     })
   return {
     kind: 'indexeddb',
@@ -110,12 +119,23 @@ function idbKV(first: IDBDatabase): KV {
         return (last ?? s.count()) as IDBRequest<unknown>
       }).then(() => undefined),
     del: (key) => run('readwrite', (s) => s.delete(key)).then(() => undefined),
-    keys: (prefix) => run('readonly', (s) => s.getAllKeys()).then((ks) => (ks as string[]).filter((k) => String(k).startsWith(prefix))),
+    change: (key, fn) =>
+      run<unknown>(
+        'readwrite',
+        (s) => {
+          const now = s.get(key)
+          now.onsuccess = () => void s.put(fn(now.result), key)
+          return now
+        },
+        true,
+      ).then(() => undefined),
+    keys: (prefix) => run('readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))).then((ks) => ks as string[]),
   }
 }
 
+const P = 'eproject:'
+
 function localKV(): KV {
-  const P = 'eproject:'
   return {
     kind: 'localstorage',
     async get(key) {
@@ -186,14 +206,37 @@ export function guarded(inner: KV): KV {
   /** How long to leave it before the next try, longer each time. */
   let pause = 4000
   let again: ReturnType<typeof setTimeout> | undefined
-  const write = async () => {
-    const entries = [...unsaved]
-    if (entries.length) await inner.setMany(entries)
+  const take = async (entries: [string, unknown][]) => {
+    await inner.setMany(entries)
     for (const [key, value] of entries) if (unsaved.get(key) === value) unsaved.delete(key)
+  }
+  const write = async () => {
+    let failed: unknown
+    // What has been deleted goes first: on a full device that is what makes room for the rest.
     for (const key of [...removed]) {
-      await inner.del(key)
-      removed.delete(key)
+      try {
+        await inner.del(key)
+        removed.delete(key)
+      } catch (e) {
+        failed ??= e
+      }
     }
+    const entries = [...unsaved]
+    if (entries.length) {
+      try {
+        await take(entries)
+      } catch (e) {
+        // One build too big for the room that is left must not keep the others out. A build and its line in the list still go together.
+        const sets = new Map<string, [string, unknown][]>()
+        for (const x of entries) {
+          const id = x[0].slice(x[0].indexOf(':') + 1)
+          sets.set(id, [...(sets.get(id) ?? []), x])
+        }
+        if (sets.size < 2) throw e
+        for (const set of sets.values()) await take(set).catch((x: unknown) => void (failed ??= x))
+      }
+    }
+    if (failed) throw failed
   }
   /** Write everything outstanding. After a failure, wait a few seconds before trying the device again — but do try, whether or not anything else is changed. */
   const flush = async (force = false) => {
@@ -256,6 +299,25 @@ export function guarded(inner: KV): KV {
       const stored = await inner.keys(prefix)
       return [...new Set([...stored.filter((k) => !removed.has(k)), ...own])]
     },
+    async change<T>(key: string, fn: (now: T | undefined) => T) {
+      if (!dead && inner.change && !unsaved.has(key) && !removed.has(key)) {
+        try {
+          return await inner.change(key, fn)
+        } catch {
+          // held like anything else the device will not take
+        }
+      }
+      await this.set(key, fn(await this.get<T>(key).catch(() => undefined)))
+    },
+    async put(key, value) {
+      if (dead) unsaved.set(key, value)
+      else {
+        await inner.set(key, value)
+        removed.delete(key)
+        unsaved.delete(key)
+      }
+    },
+    held: () => !dead && unsaved.size + removed.size > 0,
     giveUp() {
       dead = true
     },
@@ -264,28 +326,64 @@ export function guarded(inner: KV): KV {
 
 let kvPromise: Promise<KV> | null = null
 
+/** Marks that builds have been kept in the browser's database here before. Outside the prefix the stand-in store uses. */
+const USED = 'eproject-database'
+
+/** The database, given a few chances: a phone coming back from sleep often refuses the first time. */
+async function database(): Promise<KV> {
+  for (let go = 1; ; go++) {
+    try {
+      const kv = idbKV(await openDb(go === 1 ? 5000 : 2500))
+      await kv.get('__probe')
+      return kv
+    } catch (e) {
+      if (go === 3) throw e
+      await new Promise((res) => setTimeout(res, 300 * go))
+    }
+  }
+}
+
+const local = <T>(fn: () => T): T | undefined => {
+  try {
+    return fn()
+  } catch {
+    return undefined
+  }
+}
+
 export function storage(): Promise<KV> {
   if (!kvPromise) {
     kvPromise = (async () => {
-      try {
-        if (typeof indexedDB !== 'undefined') {
-          const kv = idbKV(await openDb())
-          await kv.get('__probe')
+      let standIn = false
+      if (typeof indexedDB !== 'undefined') {
+        try {
+          const kv = await database()
+          local(() => localStorage.setItem(USED, '1'))
           return guarded(kv)
+        } catch {
+          // there are builds in there that cannot be seen just now
+          standIn = local(() => localStorage.getItem(USED)) === '1'
         }
-      } catch {
-        /* fall through */
       }
       try {
-        localStorage.setItem('eproject:__probe', '1')
-        localStorage.removeItem('eproject:__probe')
-        return guarded(localKV())
+        localStorage.setItem(`${P}__probe`, '1')
+        localStorage.removeItem(`${P}__probe`)
+        return Object.assign(guarded(localKV()), { standIn })
       } catch {
-        return memoryKV()
+        return { ...memoryKV(), standIn }
       }
     })()
   }
   return kvPromise
+}
+
+/** Anything saved in the stand-in store on a day the database would not open, to be brought back in with the rest. */
+export async function leftBehind(): Promise<KV | undefined> {
+  if ((await storage()).kind !== 'indexeddb') return undefined
+  return local(() => {
+    for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i)?.startsWith(P)) return localKV()
+    return undefined
+  })
 }
 
 /** Ask the browser to keep our data when storage runs low. */

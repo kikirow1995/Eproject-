@@ -44,7 +44,7 @@ import {
 } from '../model/lighting'
 import { pointKind } from '../model/catalog'
 import { clearRoute, legsOf, setLeg } from '../model/legs'
-import { normaliseCable, ringTail } from '../model/ops'
+import { ringTail, setCable } from '../model/ops'
 import { ringToBoard, startCable } from '../model/placing'
 import { useHints, useProject, useStore } from '../model/store'
 import type { Cable, Circuit, ID, JoinType, Leg, OutsideRun, Project, RouteMode } from '../model/types'
@@ -182,9 +182,8 @@ function armour(circuitId: ID, outside: OutsideRun) {
   act().mutate((d) => {
     const x = d.circuits.find((q) => q.id === circuitId)
     if (!x) return
-    x.cable = 'swa90'
+    setCable(x, { cable: 'swa90' })
     x.method = outside === 'buried' ? 'D2' : outside === 'duct' ? 'D1' : outside === 'catenary' ? 'E' : 'C'
-    normaliseCable(x)
   })
   act().toast('The whole circuit is now armoured cable. Check its size on the Circuits tab.')
 }

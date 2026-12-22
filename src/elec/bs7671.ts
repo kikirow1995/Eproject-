@@ -374,12 +374,19 @@ export function factorCi(mm: number): number {
 
 /** Semi-enclosed (rewireable) fuse factor, Regulation 433.1.202. */
 export const CF_BS3036 = 0.725
+/** Cables in the ground, whose ratings are for 20 °C soil: the device may be no more than this much of the cable's rating (433.1.203). */
+export const CC_BURIED = 0.9
+
+/** The smallest live conductor a ring final may be wired in with these cables, mm² (433.1.204). */
+export const MIN_RING = 2.5
+/** The smallest for a power circuit in fixed wiring, mm² (Table 52.3). Lighting may be 1 mm². */
+export const MIN_POWER = 1.5
 
 export function tabulatedIt(cable: CableTypeId, method: RefMethod, csa: number, phases: 1 | 3): number | undefined {
   const t = CCC[cable]
   if (!t) return undefined
   const key = `${method}${phases === 3 ? 3 : 2}`
-  return t[key]?.[csa] ?? (phases === 3 ? undefined : undefined)
+  return t[key]?.[csa]
 }
 
 export function mvPerAm(cable: CableTypeId, csa: number, phases: 1 | 3): number | undefined {
@@ -398,6 +405,24 @@ export const OCPD_TYPES: { id: Ocpd['type']; label: string; bs: string; ratings:
   { id: 'BS1362', label: 'Fuse BS 1362 (plug/FCU)', bs: 'BS 1362', ratings: [3, 13] },
 ]
 export const OCPD_TYPE = Object.fromEntries(OCPD_TYPES.map((o) => [o.id, o])) as Record<Ocpd['type'], (typeof OCPD_TYPES)[number]>
+
+/** The breaking capacity each kind of device usually has, kA: to start from, until the one on the device is typed in. */
+export const KA_USUAL: Record<Ocpd['type'], number> = { MCB: 6, RCBO: 6, MCCB: 25, 'BS88-2': 80, 'BS88-3': 31.5, BS3036: 2, BS1362: 6 }
+
+/**
+ * Change the kind, rating or curve of a device. The figures that went with the
+ * old one — the breaking capacity it usually has, a maker's maximum Zs — do not
+ * stay behind on the new one.
+ */
+export function setDevice(o: Ocpd, to: Partial<Pick<Ocpd, 'type' | 'curve' | 'rating'>>) {
+  if (to.type && to.type !== o.type) {
+    if (o.ka === KA_USUAL[o.type]) o.ka = KA_USUAL[to.type]
+    const has = OCPD_TYPE[to.type].ratings
+    if (!has.includes(o.rating)) o.rating = has.find((q) => q >= o.rating) ?? has[has.length - 1]
+  }
+  if (Object.entries(to).some(([k, v]) => v !== o[k as 'rating'])) delete o.maxZs
+  Object.assign(o, to)
+}
 
 /** Nominal voltage factor Cmin applied to maximum Zs values. */
 export const CMIN = 0.95
@@ -428,8 +453,8 @@ const MCB_MULT_D_5S = 10
 
 /**
  * Maximum Zs for the device at conductor operating temperature
- * (Tables 41.2–41.4, Cmin = 0.95). Returns undefined when the value depends on
- * manufacturer's data (MCCBs).
+ * (Tables 41.2–41.4, Cmin = 0.95). Where they say nothing — an MCCB — it is the
+ * maker's figure, if that has been typed in.
  */
 export function maxZs(o: Ocpd, time: 0.4 | 5, u0 = 230): number | undefined {
   if (o.type === 'MCB' || o.type === 'RCBO') {
@@ -437,9 +462,9 @@ export function maxZs(o: Ocpd, time: 0.4 | 5, u0 = 230): number | undefined {
     return Math.round(((u0 * CMIN) / (mult * o.rating)) * 100) / 100
   }
   const t = ZS_FUSE[o.type]
-  if (!t) return undefined
-  const z = t[time][o.rating] ?? (time === 0.4 ? undefined : undefined)
-  return z === undefined ? undefined : Math.round(z * (u0 / 230) * 100) / 100
+  if (!t) return o.maxZs || undefined
+  const z = t[time][o.rating]
+  return z === undefined ? o.maxZs || undefined : Math.round(z * (u0 / 230) * 100) / 100
 }
 
 /** Table 41.5 — maximum Zs for RCD fault protection (50 V touch voltage). */
@@ -450,15 +475,26 @@ export function maxZsRcd(idnMa: number): number {
 /** Rule-of-thumb limit for a reading taken at ambient temperature. */
 export const MEASURED_ZS_FACTOR = 0.8
 
-/** Fault current that operates the device in the required time, A. */
-export function faultCurrentFor(o: Ocpd, time: 0.4 | 5, u0 = 230): number | undefined {
-  const z = maxZs(o, time, u0)
-  return z ? (u0 * CMIN) / z : undefined
-}
-
 /** Minimum protective conductor size by the adiabatic equation (543.1.3). */
 export function adiabaticCsa(faultA: number, seconds: number, k: number): number {
   return Math.sqrt(faultA * faultA * seconds) / k
+}
+
+/**
+ * The smallest earth a circuit-breaker protects at a given earth fault current,
+ * mm². A breaker clears a big fault in about half a cycle, and what it lets
+ * through is capped by its energy-limiting class: the sizes below are the usual
+ * ones for class 3 breakers up to 40 A. Whichever of the two is less onerous
+ * holds. It is also held to the 0.1 s a breaker may take at the bottom of its
+ * instantaneous range.
+ */
+export function breakerCpc(o: Ocpd, faultA: number, k: number): number {
+  const trip = MCB_MULT[o.curve] * o.rating
+  const slow = adiabaticCsa(trip, 0.1, k)
+  const fast = adiabaticCsa(faultA, 0.01, k)
+  const small = o.rating <= 16
+  const capped = o.curve === 'D' || o.rating > 40 ? undefined : faultA <= 3000 ? (small && o.curve === 'B' ? 1 : 1.5) : faultA <= 6000 ? 2.5 : undefined
+  return Math.max(slow, capped === undefined ? fast : Math.min(fast, capped))
 }
 
 /** Table 54.7 — minimum cpc size relative to the line conductor. */
@@ -469,7 +505,65 @@ export function table547(csa: number): number {
 }
 
 export const RCD_MAX_MS = 300
+/** The same for a time-delayed (type S) RCD. */
+export const RCD_S_MAX_MS = 500
 export const IR_MIN_MOHM = 1
+
+// ───────────────────────── Judging a reading ─────────────────────────
+
+/** The top of a low-resistance tester's range, Ω: anything over it is an open circuit. */
+export const OPEN_OHMS = 1999
+export const isOpen = (m: number | undefined) => m !== undefined && (!isFinite(m) || m > OPEN_OHMS)
+
+/** How far a reading may be from what the cable lengths give before it means something: a quarter, and never less than what the leads could be. */
+const slack = (exp: number) => Math.max(0.05, exp * 0.25)
+/** A reading well above what the cable lengths predict. */
+export const high = (meas: number | undefined, exp: number) => meas !== undefined && (!isFinite(meas) || meas - exp > slack(exp))
+/** A reading well below it. */
+export const low = (meas: number | undefined, exp: number) => meas !== undefined && isFinite(meas) && exp - meas > slack(exp)
+/** Two readings as good as the same. */
+export const close = (meas: number, exp: number) => !high(meas, exp) && !low(meas, exp)
+
+/** What a reading is of: a resistance, insulation, or how long an RCD took. */
+export type ReadingKind = 'ohm' | 'ir' | 'ms'
+/** Kept for insulation over what the tester reads to; written out as ">999". */
+export const IR_TOP = 999
+
+/** A reading as it is written down, with what is off the end of the tester's scale shown as that. */
+export function readingText(kind: ReadingKind, v: number | undefined, dp?: number): string {
+  if (v === undefined) return ''
+  if (kind === 'ir' ? v >= IR_TOP : isOpen(v)) return kind === 'ir' ? `>${IR_TOP}` : `>${OPEN_OHMS}`
+  return kind === 'ohm' ? v.toFixed(dp ?? 2) : String(Number(v.toFixed(dp ?? (kind === 'ir' ? 2 : 0))))
+}
+
+/**
+ * What was typed in a reading box: a number, the letters the tester shows when
+ * it is off the end of its scale, or a word in place of a reading. Undefined
+ * for an empty box, null while it cannot be made out.
+ */
+export function parseReading(kind: ReadingKind, typed: string): number | 'N/A' | 'LIM' | undefined | null {
+  const s = typed.trim().toUpperCase().replace(',', '.').replace(/\s*(M?[Ω\u2126]|M?OHMS?|MS)$/, '').trim()
+  if (!s) return undefined
+  if (/^N\.?\/?A\.?$/.test(s)) return 'N/A'
+  if (/^LIM(ITATION)?$/.test(s)) return 'LIM'
+  const over = kind === 'ir' ? IR_TOP : OPEN_OHMS + 1
+  if (/^(O\.?L|O\/L|O\.?C|O\/C|OPEN|∞|INF|NO TRIP)$/.test(s)) return over
+  const more = /^[>≥+]\s*(\d+(?:\.\d*)?)$/.exec(s) ?? /^(\d+(?:\.\d*)?)\s*\+$/.exec(s)
+  if (more) {
+    const n = Number(more[1])
+    // insulation over what the tester goes up to: the figure it goes up to is what is known
+    if (kind === 'ir') return Math.min(n, IR_TOP)
+    if (kind === 'ms') return Math.min(n + 1, over)
+    // still being typed, until it is plainly the top of a range
+    return n >= 100 ? over : null
+  }
+  if (!/^\d*\.?\d*$/.test(s) || s === '.') return null
+  const n = Number(s)
+  return isFinite(n) ? n : null
+}
+
+/** The length of a cable from what a conductor, or two of them in series, reads end to end at 20 °C, metres. */
+export const lengthFrom = (ohms: number, ...sizes: number[]): number => (ohms * 1000) / sizes.reduce((s, z) => s + (R20[z] ?? 0), 0)
 
 /** Appendix 4, Section 6.4 — permitted voltage drop for public LV supplies. */
 export const VD_LIMIT = { lighting: 3, other: 5 }

@@ -7,6 +7,15 @@ const layers: symbol[] = []
 /** Whether a dialog is open: shortcuts meant for what is behind it are left alone. */
 export const dialogOpen = () => layers.length > 0
 
+/** Counts a panel that is not a Modal as a dialog for as long as it is on screen, so that a key pressed in it does nothing to what is behind it. */
+export function useLayer() {
+  useEffect(() => {
+    const me = Symbol()
+    layers.push(me)
+    return () => void layers.splice(layers.indexOf(me), 1)
+  }, [])
+}
+
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 const isTyping = (el: Element | null) => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button', 'color'].includes(el.type))
 
@@ -123,9 +132,16 @@ export function Drawer(props: { title: ReactNode; onClose: () => void; children:
 }
 
 export function Field(props: { label: ReactNode; children: ReactNode; className?: string; hint?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const id = useId()
+  // tapping the words puts you in the box they are for, and a screen reader says them
+  useEffect(() => {
+    const el = box.current?.querySelector('input:not([type=checkbox], [type=radio], [type=range], [type=file]), select, textarea')
+    if (el && !el.id && !el.hasAttribute('aria-label')) el.id = id
+  })
   return (
-    <div className={`field ${props.className ?? ''}`}>
-      <label>{props.label}</label>
+    <div ref={box} className={`field ${props.className ?? ''}`}>
+      <label htmlFor={id}>{props.label}</label>
       {props.children}
       {props.hint && <span className="tiny faint">{props.hint}</span>}
     </div>
@@ -362,6 +378,7 @@ export function useIsPhone(): boolean {
 export const fmtOhm = (n: number | undefined, dp = 2) => (n === undefined ? '—' : !isFinite(n) ? '∞' : n.toFixed(dp))
 export const fmtDate = (iso: string | undefined) => {
   if (!iso) return '—'
-  const d = new Date(iso)
+  // a date by itself is that day wherever this is read
+  const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso)
   return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }

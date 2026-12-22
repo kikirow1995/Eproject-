@@ -1,18 +1,23 @@
 // Pure operations on a (draft) project. Used by the store inside immer
 // producers and by the demo builder.
 
-import { bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, lerp, levelPoints, levelWalls, mul, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, sub, v } from '../geom/geom'
+import { BELOW_GROUND, bbox, detectFaces, dist, hasOwnWalls, interiorPoint, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
+import { overlap } from '../geom/regions'
+import { keepOpenings } from './openings'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catalog'
-import { mergeSpec } from '../elec/cables'
-import { autoSwitch, isLighting, noteCut, rewireLighting, roleFor, tidySwitching, tieDrawn, unCut } from './lighting'
+import { mergeSpec, usualCpc } from '../elec/cables'
+import { graphOf, ringInfo } from '../elec/network'
+import { autoSwitch, isLighting, isSwitch, noteCut, rewireLighting, roleFor, tidySwitching, tieDrawn, unCut } from './lighting'
 import type {
   Asset,
   AssetCategory,
   Board,
   Building,
   Cable, CableSpec,
+  CableTypeId,
   Circuit,
+  CircuitKind,
   ID,
   Level,
   NodeRef,
@@ -111,7 +116,7 @@ export function getLevel(p: Project, buildingId: ID, levelId: ID): Level | undef
 export function addBuilding(p: Project, name?: string): Building {
   // Place new buildings to the right of everything already on the site.
   let maxX = 0
-  for (const b of p.buildings) for (const l of b.levels) for (const q of levelPoints(l, b)) maxX = Math.max(maxX, b.origin.x + q.x)
+  for (const b of p.buildings) for (const l of b.levels) for (const q of levelPoints(l, b)) maxX = Math.max(maxX, toSite(b, q).x)
   const real = p.buildings.filter((x) => !x.grounds).length
   const b = newBuilding(name ?? `Building ${real + 1}`, v(Math.ceil(maxX + 4), 0))
   // the grounds of a site stay last in the list
@@ -127,8 +132,8 @@ export function addLevel(p: Project, buildingId: ID, name?: string): Level | und
   // a new storey goes on top of the others; an attic moves up to stay over it
   const own = b.levels.filter((l) => !l.attic)
   const top = own.reduce((m, l) => (l.elevation > m.elevation ? l : m), own[0])
-  const names = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor']
-  const l = newLevel(name ?? names[own.length] ?? `Level ${own.length}`, top ? top.elevation + top.height + 0.3 : 0, top?.height ?? 2.4)
+  const elevation = top ? Math.round((top.elevation + top.height + 0.3) * 1000) / 1000 : 0
+  const l = newLevel(name ?? storeyName(b, elevation), elevation, top?.height ?? 2.4)
   b.levels.push(l)
   return l
 }
@@ -299,6 +304,13 @@ export function uniqueRoomName(l: Level, base: string, exceptId?: ID): string {
   return `${base} ${n}`
 }
 
+const plain = (poly: Vec2[]): Vec2[] => poly.map((q) => ({ x: q.x, y: q.y }))
+const edgesOf = (poly: Vec2[]) => poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }))
+
+/** Every area closed in by the walls of a level: the ones drawn one by one, and those of its hand-drawn rooms. */
+const facesOf = (l: Level): Vec2[][] =>
+  detectFaces([...(l.walls ?? []).map((w) => ({ a: { x: w.a.x, y: w.a.y }, b: { x: w.b.x, y: w.b.y } })), ...l.rooms.filter(hasOwnWalls).flatMap((r) => edgesOf(plain(r.poly)))])
+
 /**
  * Keep the spaces of a level in step with its walls. Every area the walls close
  * in becomes a space that can be labelled; a hand-drawn room that walls now
@@ -308,9 +320,10 @@ export function syncSpaces(l: Level) {
   l.walls ??= []
   const traced = l.rooms.filter((r) => r.source === 'walls')
   if (l.walls.length === 0 && traced.length === 0) return
-  const edgesOf = (poly: Vec2[]) => poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }))
   const solid = l.rooms.filter(hasOwnWalls)
-  const faces = detectFaces([...l.walls.map((w) => ({ a: w.a, b: w.b })), ...solid.flatMap((r) => edgesOf(r.poly))]).map((poly) => ({
+  // a plain copy of every outline: reading them out of an edit in progress again and again is slow
+  const shape = new Map(l.rooms.map((r) => [r.id, plain(r.poly)]))
+  const faces = facesOf(l).map((poly) => ({
     poly,
     area: Math.abs(polyArea(poly)),
     at: interiorPoint(poly),
@@ -320,7 +333,7 @@ export function syncSpaces(l: Level) {
   // areas that are simply a hand-drawn room need nothing doing
   const whole = new Set<ID>()
   for (const f of faces) {
-    const r = solid.find((x) => !whole.has(x.id) && pointInPoly(f.at, x.poly) && Math.abs(Math.abs(polyArea(x.poly)) - f.area) < Math.max(0.05, f.area * 0.04))
+    const r = solid.find((x) => !whole.has(x.id) && pointInPoly(f.at, shape.get(x.id)!) && Math.abs(Math.abs(polyArea(shape.get(x.id)!)) - f.area) < Math.max(0.05, f.area * 0.04))
     if (r) {
       whole.add(r.id)
       f.taken = true
@@ -351,11 +364,17 @@ export function syncSpaces(l: Level) {
   // spaces already traced follow their walls; named ones first so they keep their area
   const followers = l.rooms.filter((r) => r.source === 'walls' && !settled.has(r.id))
   followers.sort((a, b) => Number(!!b.named) - Number(!!a.named))
+  const inside = followers.map((r) => interiorPoint(shape.get(r.id)!))
+  const holds = (i: number) => faces.filter((x) => !x.taken && pointInPoly(inside[i], x.poly)).sort((a, b) => a.area - b.area)[0]
+  const claims = followers.map((_, i) => holds(i))
+  // a wall that has gone a long way in one step can leave two spaces' middles in the one area, with another
+  // area to spare: then each goes to the area it has most in common with
+  const contested = claims.some((f, i) => f && claims.indexOf(f) !== i) && faces.some((f) => !f.taken && !claims.includes(f))
+  const mostly = contested ? shareOut(followers.map((r) => shape.get(r.id)!), faces.filter((f) => !f.taken)) : undefined
   const gone = new Set<ID>()
-  for (const r of followers) {
-    const at = interiorPoint(r.poly)
-    const f = faces.filter((x) => !x.taken && pointInPoly(at, x.poly)).sort((a, b) => a.area - b.area)[0]
-    if (f) {
+  for (const [i, r] of followers.entries()) {
+    const f = mostly?.get(i) ?? holds(i)
+    if (f && !f.taken) {
       r.poly = f.poly
       f.taken = true
     } else if (!r.named) gone.add(r.id)
@@ -374,99 +393,49 @@ export function syncLevelSpaces(p: Project, buildingId: ID, levelId: ID) {
   if (l) syncSpaces(l)
 }
 
+const overlapArea = (a: Vec2[], b: Vec2[]): number => {
+  const p = bbox(a)
+  const q = bbox(b)
+  if (p.maxX <= q.minX || q.maxX <= p.minX || p.maxY <= q.minY || q.maxY <= p.minY) return 0
+  return overlap([[a]], [[b]]).reduce((n, reg) => n + reg.reduce((m, r, i) => m + (i ? -1 : 1) * Math.abs(polyArea(r)), 0), 0)
+}
+
+/** Which area each outline has most in common with, no area going to two. */
+function shareOut<F extends { poly: Vec2[]; area: number }>(outlines: Vec2[][], faces: F[]): Map<number, F> {
+  const pairs = outlines.flatMap((poly, i) => faces.map((f) => ({ i, f, common: overlapArea(poly, f.poly) }))).filter((x) => x.common > 0.01)
+  pairs.sort((a, b) => b.common - a.common)
+  const out = new Map<number, F>()
+  const used = new Set<F>()
+  for (const x of pairs)
+    if (!out.has(x.i) && !used.has(x.f)) {
+      out.set(x.i, x.f)
+      used.add(x.f)
+    }
+  return out
+}
+
 /** The smallest closed-in area around a plan position, whether or not it is a room yet. */
 export function enclosureAt(l: Level, at: Vec2): Vec2[] | undefined {
-  const edgesOf = (poly: Vec2[]) => poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }))
-  const faces = detectFaces([...(l.walls ?? []).map((w) => ({ a: w.a, b: w.b })), ...l.rooms.filter(hasOwnWalls).flatMap((r) => edgesOf(r.poly))])
+  const faces = facesOf(l)
   return faces.filter((f) => pointInPoly(at, f)).sort((a, b) => Math.abs(polyArea(a)) - Math.abs(polyArea(b)))[0]
-}
-
-/** Things fixed to a wall, remembered by how far along it they sit, so they can follow it. */
-export interface Hosted {
-  t: 'opening' | 'point' | 'board'
-  id: ID
-  wallId: ID
-  along: number
-  side: number
-}
-
-export function hostedOn(p: Project, l: Level, wallIds: ID[]): Hosted[] {
-  const out: Hosted[] = []
-  for (const w of (l.walls ?? []).filter((x) => wallIds.includes(x.id))) {
-    const L = dist(w.a, w.b)
-    if (L < 0.05) continue
-    const dir = norm(sub(w.b, w.a))
-    const n = v(-dir.y, dir.x)
-    for (const o of l.openings) {
-      const c = closestOnSeg(v(o.x, o.y), w.a, w.b)
-      if (c.d < 0.15 && c.t > 0 && c.t < 1) out.push({ t: 'opening', id: o.id, wallId: w.id, along: c.t, side: 1 })
-    }
-    const fixed = (t: 'point' | 'board', list: (Point | Board)[]) => {
-      for (const it of list) {
-        if (it.levelId !== l.id) continue
-        if (t === 'point' && pointKind((it as Point).kind).mount !== 'wall') continue
-        const c = closestOnSeg(v(it.x, it.y), w.a, w.b)
-        if (c.d < 0.06) out.push({ t, id: it.id, wallId: w.id, along: c.t, side: Math.cos(it.angle) * n.x + Math.sin(it.angle) * n.y >= 0 ? 1 : -1 })
-      }
-    }
-    fixed('point', p.points)
-    fixed('board', p.boards)
-  }
-  return out
-}
-
-export function moveHosted(p: Project, l: Level, hosted: Hosted[]) {
-  for (const h of hosted) {
-    const w = (l.walls ?? []).find((x) => x.id === h.wallId)
-    if (!w || dist(w.a, w.b) < 0.05) continue
-    const at = lerp(w.a, w.b, h.along)
-    const dir = norm(sub(w.b, w.a))
-    if (h.t === 'opening') {
-      const o = l.openings.find((x) => x.id === h.id)
-      if (!o) continue
-      o.x = at.x
-      o.y = at.y
-      o.angle = Math.atan2(dir.y, dir.x)
-    } else {
-      const it = h.t === 'point' ? p.points.find((x) => x.id === h.id) : p.boards.find((x) => x.id === h.id)
-      if (!it) continue
-      const n = mul(v(-dir.y, dir.x), h.side)
-      it.x = at.x
-      it.y = at.y
-      it.angle = Math.atan2(n.y, n.x)
-    }
-  }
-}
-
-/** Wall ends that meet at a position: dragging one drags them all, so corners stay joined. */
-export function jointAt(l: Level, at: Vec2): { wallId: ID; end: 'a' | 'b' }[] {
-  const out: { wallId: ID; end: 'a' | 'b' }[] = []
-  for (const w of l.walls ?? []) {
-    if (dist(w.a, at) < 0.012) out.push({ wallId: w.id, end: 'a' })
-    else if (dist(w.b, at) < 0.012) out.push({ wallId: w.id, end: 'b' })
-  }
-  return out
-}
-
-export function moveJoint(l: Level, joint: { wallId: ID; end: 'a' | 'b' }[], to: Vec2) {
-  for (const j of joint) {
-    const w = (l.walls ?? []).find((x) => x.id === j.wallId)
-    if (w) w[j.end] = { ...to }
-  }
 }
 
 export function removeWall(p: Project, id: ID) {
   const f = findWall(p, id)
   if (!f) return
-  f.l.walls = f.l.walls.filter((w) => w.id !== id)
-  syncSpaces(f.l)
+  keepOpenings(f.l, () => {
+    f.l.walls = f.l.walls.filter((w) => w.id !== id)
+    syncSpaces(f.l)
+  })
 }
 
 export function removeRoom(p: Project, id: ID) {
   const f = findRoom(p, id)
   if (!f) return
-  f.l.rooms = f.l.rooms.filter((r) => r.id !== id)
-  syncSpaces(f.l)
+  keepOpenings(f.l, () => {
+    f.l.rooms = f.l.rooms.filter((r) => r.id !== id)
+    syncSpaces(f.l)
+  })
 }
 
 export function addOpening(p: Project, buildingId: ID, levelId: ID, o: Omit<Opening, 'id'>): Opening | undefined {
@@ -521,31 +490,78 @@ export function feedBoard(p: Project, boardId: ID, fedBy: 'origin' | ID): boolea
   return true
 }
 
+const PHASES = ['L1', 'L2', 'L3'] as const
+
 /** The circuit to a three-phase board is a three-phase one, where the board it starts from has three phases to give. */
 function phaseFeeder(p: Project, b: Board) {
   const feeder = b.fedBy === 'origin' ? undefined : p.circuits.find((x) => x.id === b.fedBy)
-  if (feeder && b.phases === 3 && p.boards.find((x) => x.id === feeder.boardId)?.phases === 3) feeder.phase = '3P'
+  if (!feeder || b.phases !== 3 || feeder.phase === '3P' || p.boards.find((x) => x.id === feeder.boardId)?.phases !== 3) return
+  feeder.phase = '3P'
+  // it takes up a whole way: one that has something else on another phase of it will not do
+  if (sameWay(p, feeder).length) feeder.way = nextSlot({ ...p, circuits: p.circuits.filter((x) => x.id !== feeder.id) }, feeder.boardId, '3P').way
 }
 
-/** Change a board between single and three phase: its circuits are shared out over the phases, or put back on one. */
-export function setBoardPhases(p: Project, boardId: ID, phases: 1 | 3) {
+/**
+ * Change a board between single and three phase. Three single ways make one
+ * three-phase way — 1, 2, 3, 4 become 1L1, 1L2, 1L3, 2L1 — and going back
+ * undoes exactly that. Gives how many three-phase circuits had to go onto one phase.
+ */
+export function setBoardPhases(p: Project, boardId: ID, phases: 1 | 3): number {
   const b = p.boards.find((x) => x.id === boardId)
-  if (!b || b.phases === phases) return
+  if (!b || b.phases === phases) return 0
   b.phases = phases
+  let cut = 0
   for (const c of p.circuits) {
     if (c.boardId !== boardId) continue
-    if (phases === 1) c.phase = 'L1'
-    else if (c.phase !== '3P') c.phase = (['L1', 'L2', 'L3'] as const)[(c.way - 1) % 3]
+    if (phases === 1) {
+      if (c.phase === '3P') cut++
+      c.way = (c.way - 1) * 3 + (c.phase === '3P' ? 0 : PHASES.indexOf(c.phase)) + 1
+      c.phase = 'L1'
+    } else if (c.phase !== '3P') {
+      c.phase = PHASES[(c.way - 1) % 3]
+      c.way = Math.ceil(c.way / 3)
+    }
   }
   phaseFeeder(p, b)
   if (phases === 3) for (const x of p.boards) phaseFeeder(p, x)
+  else {
+    // nothing three-phase is left on the circuit that feeds it: that goes back to one phase too
+    const feeder = p.circuits.find((x) => x.id === b.fedBy)
+    if (feeder?.phase === '3P' && !p.boards.some((x) => x.fedBy === feeder.id && x.phases === 3)) feeder.phase = 'L1'
+  }
+  return cut
 }
 
-export function nextWay(p: Project, boardId: ID): number {
-  const used = new Set(p.circuits.filter((c) => c.boardId === boardId).map((c) => c.way))
-  let w = 1
-  while (used.has(w)) w++
-  return w
+/**
+ * The next free place on a board. On a three-phase board each way has three, one
+ * for each phase, filled in turn: 1L1, 1L2, 1L3, 2L1. `phase` asks for one phase
+ * in particular, or for a way clear on all three.
+ */
+export function nextSlot(p: Project, boardId: ID, phase?: Circuit['phase']): { way: number; phase: Circuit['phase'] } {
+  const three = p.boards.find((b) => b.id === boardId)?.phases === 3
+  const used = new Set<string>()
+  for (const c of p.circuits) {
+    if (c.boardId !== boardId) continue
+    for (const ph of three && c.phase !== '3P' ? [c.phase] : PHASES) used.add(`${c.way}${ph}`)
+  }
+  if (!three) phase = 'L1'
+  const want = phase === '3P' ? undefined : phase ? [phase] : PHASES
+  for (let way = 1; ; way++) {
+    if (!want) {
+      if (PHASES.every((ph) => !used.has(`${way}${ph}`))) return { way, phase: '3P' }
+      continue
+    }
+    const free = want.find((ph) => !used.has(`${way}${ph}`))
+    if (free) return { way, phase: free }
+  }
+}
+
+/** How many of a board's places are taken, of how many. On a three-phase board each way has one for each phase. */
+export function waysUsed(p: Project, b: Board): { used: number; of: number } {
+  const three = b.phases === 3
+  const taken = new Set<string>()
+  for (const c of p.circuits) if (c.boardId === b.id) for (const ph of !three ? ['L1'] : c.phase === '3P' ? PHASES : [c.phase]) taken.add(`${c.way}${ph}`)
+  return { used: taken.size, of: b.ways * (three ? 3 : 1) }
 }
 
 /** The other circuits numbered on the same way of the same board. On a three-phase board each phase of a way is one of its own. */
@@ -556,15 +572,13 @@ export function sameWay(p: Project, c: Circuit): Circuit[] {
 
 export function addCircuit(p: Project, boardId: ID, templateId: string, opts: Partial<Circuit> = {}): Circuit {
   const t = CIRCUIT_TEMPLATES.find((x) => x.id === templateId) ?? CIRCUIT_TEMPLATES[0]
-  const board = p.boards.find((b) => b.id === boardId)
-  const way = nextWay(p, boardId)
+  const slot = nextSlot(p, boardId, opts.phase)
   const usedColors = new Set(p.circuits.map((c) => c.color))
   const color = CIRCUIT_COLORS.find((c) => !usedColors.has(c)) ?? CIRCUIT_COLORS[p.circuits.length % CIRCUIT_COLORS.length]
   const c: Circuit = {
     id: uid(),
     boardId,
-    way,
-    phase: board?.phases === 3 ? (['L1', 'L2', 'L3'] as const)[(way - 1) % 3] : 'L1',
+    ...slot,
     name: t.label.split(',')[0].split(' — ').pop()!.replace(/^./, (m) => m.toUpperCase()),
     kind: t.kind,
     color,
@@ -588,6 +602,43 @@ export function addCircuit(p: Project, boardId: ID, templateId: string, opts: Pa
   }
   p.circuits.push(c)
   return c
+}
+
+/**
+ * The same circuit again on the next place on its board, to be wired from
+ * scratch: what belongs to the first one alone — its readings, notes, typed
+ * length and the cables taken out of it — stays behind.
+ */
+export function duplicateCircuit(p: Project, id: ID): Circuit | undefined {
+  const src = p.circuits.find((x) => x.id === id)
+  if (!src) return undefined
+  const { lengthOverride: _length, cut: _cut, ...rest } = src
+  const c: Circuit = {
+    ...rest,
+    ...nextSlot(p, src.boardId, src.phase === '3P' ? '3P' : undefined),
+    id: uid(),
+    name: `${src.name} (copy)`,
+    notes: '',
+    test: {},
+    ocpd: { ...src.ocpd },
+    color: CIRCUIT_COLORS[p.circuits.length % CIRCUIT_COLORS.length],
+  }
+  p.circuits.push(c)
+  return c
+}
+
+/**
+ * Change what sort of circuit it is. Lighting is laid out by what works what, so
+ * a circuit that becomes one has its switches tied to the lights in their rooms
+ * first; anything drawn by hand stays as it was drawn.
+ */
+export function setCircuitKind(p: Project, id: ID, kind: CircuitKind) {
+  const c = p.circuits.find((x) => x.id === id)
+  if (!c || c.kind === kind) return
+  c.kind = kind
+  if (!isLighting(c)) return
+  for (const pt of p.points) if (pt.circuitId === id && isSwitch(pt.kind)) autoSwitch(p, pt)
+  rewireLighting(p, id)
 }
 
 export const sameNode = (a: NodeRef, b: NodeRef) => a.t === b.t && a.id === b.id
@@ -618,10 +669,58 @@ export function connect(p: Project, circuitId: ID, a: NodeRef, b: NodeRef, role:
   return cable
 }
 
+/** Whether there is a way round from the board and back to it. */
 export function isRingClosed(p: Project, circuitId: ID): boolean {
   const c = p.circuits.find((x) => x.id === circuitId)
   if (!c) return false
-  return p.cables.filter((x) => x.circuitId === circuitId && (sameNode(x.a, { t: 'b', id: c.boardId }) || sameNode(x.b, { t: 'b', id: c.boardId }))).length >= 2
+  return !!ringInfo(graphOf(circuitId, c.boardId, p.cables.filter((x) => x.circuitId === circuitId), () => 1, []))
+}
+
+const legsAtBoard = (p: Project, c: Circuit) => p.cables.filter((x) => x.circuitId === c.id && [x.a, x.b].some((n) => sameNode(n, { t: 'b', id: c.boardId }))).length
+
+/**
+ * The two loose ends of a ring that has both its legs at the board and a break
+ * somewhere round it. Undefined for a ring that is whole, one that has never
+ * been brought back to the board, and one broken in more places than one.
+ */
+export function ringGap(p: Project, circuitId: ID): { a: NodeRef; b: NodeRef } | undefined {
+  const c = p.circuits.find((x) => x.id === circuitId)
+  if (!c || c.kind !== 'ring' || legsAtBoard(p, c) !== 2 || isRingClosed(p, circuitId)) return undefined
+  const mine = p.cables.filter((x) => x.circuitId === circuitId)
+  const board: NodeRef = { t: 'b', id: c.boardId }
+  const key = (n: NodeRef) => `${n.t}:${n.id}`
+  const legs = mine.filter((x) => sameNode(x.a, board) || sameNode(x.b, board))
+  const seen = new Set([key(board)])
+  const [a, b] = legs.map((leg) => {
+    // out along this leg to the furthest thing on it: past a spur, the run goes on
+    let end = sameNode(leg.a, board) ? leg.b : leg.a
+    let far = 1
+    seen.add(key(end))
+    const queue = [{ n: end, hops: 1 }]
+    while (queue.length) {
+      const { n, hops } = queue.shift()!
+      if (hops > far) {
+        far = hops
+        end = n
+      }
+      for (const k of mine) {
+        const on = sameNode(k.a, n) ? k.b : sameNode(k.b, n) ? k.a : undefined
+        if (!on || seen.has(key(on))) continue
+        seen.add(key(on))
+        queue.push({ n: on, hops: hops + 1 })
+      }
+    }
+    return end
+  })
+  // something neither leg gets to: there is more than one break
+  if (mine.some((k) => !seen.has(key(k.a)))) return undefined
+  return a.t === 'p' && b.t === 'p' && !sameNode(a, b) ? { a, b } : undefined
+}
+
+/** Join the two loose ends of a ring that is broken part-way round. */
+export function joinRingGap(p: Project, circuitId: ID): Cable | undefined {
+  const gap = ringGap(p, circuitId)
+  return gap && connect(p, circuitId, gap.a, gap.b, 'feed')
 }
 
 /**
@@ -631,7 +730,8 @@ export function isRingClosed(p: Project, circuitId: ID): boolean {
  */
 export function ringTail(p: Project, circuitId: ID): NodeRef | undefined {
   const c = p.circuits.find((x) => x.id === circuitId)
-  if (!c || c.kind !== 'ring' || isRingClosed(p, circuitId)) return undefined
+  // with both legs at the board already, what is missing is somewhere round it
+  if (!c || c.kind !== 'ring' || isRingClosed(p, circuitId) || legsAtBoard(p, c) > 1) return undefined
   const feeds = p.cables.filter((x) => x.circuitId === circuitId && x.role === 'feed')
   if (!feeds.length) return undefined
   const key = (n: NodeRef) => `${n.t}:${n.id}`
@@ -678,7 +778,7 @@ export function addPoint(
   opts: Partial<Point> = {},
 ): Point {
   const k = pointKind(kind)
-  const pt: Point = { id: uid(), kind, label: '', circuitId, notes: '', test: {}, photoIds: [], ...at, ...opts }
+  const pt: Point = { id: uid(), kind, label: '', circuitId, notes: '', test: {}, ...at, ...opts }
   p.points.push(pt)
   if (!circuitId) return pt
   const circuit = p.circuits.find((c) => c.id === circuitId)
@@ -735,19 +835,62 @@ export function removeCable(p: Project, id: ID) {
   p.cables = p.cables.filter((c) => c.id !== id)
 }
 
+/**
+ * Take every cable off a point. With `heal`, whatever was wired on through it is
+ * joined up again: a ring stays a ring, and anything branching off goes to the
+ * neighbour that still has the supply. A leg that had a size or a way of being
+ * run of its own keeps it.
+ */
+function takeOut(p: Project, me: NodeRef, heal: boolean) {
+  const mine = p.cables.filter((c) => sameNode(c.a, me) || sameNode(c.b, me))
+  p.cables = p.cables.filter((c) => !mine.includes(c))
+  if (!heal) return
+  const key = (n: NodeRef) => `${n.t}:${n.id}`
+  for (const cid of new Set(mine.map((k) => k.circuitId))) {
+    const c = p.circuits.find((x) => x.id === cid)
+    // the things it was joined to, once each
+    const ends = new Map<string, { n: NodeRef; k: Cable }>()
+    for (const k of mine) if (k.circuitId === cid && k.role === 'feed') ends.set(key(sameNode(k.a, me) ? k.b : k.a), { n: sameNode(k.a, me) ? k.b : k.a, k })
+    if (!c || ends.size < 2) continue
+    // which of them the board still reaches without it
+    const fed = new Set([key({ t: 'b', id: c.boardId })])
+    const left = p.cables.filter((k) => k.circuitId === cid)
+    for (let n = -1; n !== fed.size; ) {
+      n = fed.size
+      for (const k of left) {
+        if (fed.has(key(k.a))) fed.add(key(k.b))
+        else if (fed.has(key(k.b))) fed.add(key(k.a))
+      }
+    }
+    const join = (a: { n: NodeRef; k: Cable }, b: { n: NodeRef; k: Cable }) => {
+      const made = connect(p, cid, a.n, b.n, 'feed', c.kind === 'ring' && (a.n.t === 'b' || b.n.t === 'b'))
+      if (!made) return
+      const spec = b.k.spec ?? a.k.spec
+      if (spec) made.spec = { ...spec }
+      if (!b.k.manual) made.route = b.k.route
+      const out = [b.k, a.k].find((k) => k.outside)
+      if (out) made.outside = out.outside
+      if (out?.outsideAt !== undefined) made.outsideAt = out.outsideAt
+    }
+    const all = [...ends.values()]
+    const near = all.filter((x) => fed.has(key(x.n)))
+    const rest = all.filter((x) => !near.includes(x))
+    if (!near.length) near.push(rest.shift()!)
+    for (let i = 1; i < near.length; i++) join(near[i - 1], near[i])
+    // a branch goes to a socket rather than back to the board, where there is the choice
+    let root = near.find((x) => x.n.t === 'p') ?? near[0]
+    for (const x of rest) {
+      join(root, x)
+      if (root.n.t === 'b') root = x
+    }
+  }
+}
+
 export function removePoint(p: Project, id: ID) {
   const me: NodeRef = { t: 'p', id }
   const was = p.points.find((x) => x.id === id)
   const lighting = isLighting(p.circuits.find((c) => c.id === was?.circuitId))
-  const mine = p.cables.filter((c) => sameNode(c.a, me) || sameNode(c.b, me))
-  const feeds = mine.filter((c) => c.role === 'feed')
-  p.cables = p.cables.filter((c) => !mine.includes(c))
-  // Heal a chain: join the two neighbours where the point sat mid-run.
-  if (!lighting && feeds.length === 2) {
-    const o1 = sameNode(feeds[0].a, me) ? feeds[0].b : feeds[0].a
-    const o2 = sameNode(feeds[1].a, me) ? feeds[1].b : feeds[1].a
-    connect(p, feeds[0].circuitId, o1, o2, 'feed')
-  }
+  takeOut(p, me, !lighting)
   p.points = p.points.filter((x) => x.id !== id)
   // a lighting circuit is laid out again round the gap
   if (lighting && was?.circuitId) rewireLighting(p, was.circuitId)
@@ -791,7 +934,25 @@ export function removeLevel(p: Project, buildingId: ID, levelId: ID) {
   // the attic over its lower roofs goes with it
   const gone = b.levels.filter((l) => l.id === levelId || l.attic?.over === levelId).map((l) => l.id)
   for (const id of gone) removeLevelItems(p, id)
+  if (!going.attic) closeUp(b, going)
   b.levels = b.levels.filter((l) => !gone.includes(l.id))
+}
+
+/**
+ * A storey is on its way out: the ones over it come down to where it was — or,
+ * below ground, the ones under it come up — so that no gap is left between them.
+ * Those still going by the name of the floor they were take that of the one they are.
+ */
+function closeUp(b: Building, going: Level) {
+  const own = b.levels.filter((l) => !l.attic && l.id !== going.id)
+  const usual = own.filter((l) => l.name === storeyName(b, l.elevation, l.id))
+  const deep = going.elevation < BELOW_GROUND
+  const moving = own.filter((l) => (deep ? l.elevation < going.elevation - 0.01 : l.elevation > going.elevation + 0.01))
+  if (!moving.length) return
+  const next = deep ? Math.max(...moving.map((l) => l.elevation)) : Math.min(...moving.map((l) => l.elevation))
+  for (const l of moving) l.elevation = Math.round((l.elevation + going.elevation - next) * 1000) / 1000
+  const left: Building = { ...b, levels: own }
+  for (const l of usual) l.name = storeyName(left, l.elevation, l.id)
 }
 
 export function removeBuilding(p: Project, buildingId: ID) {
@@ -819,7 +980,6 @@ export function addAsset(p: Project, at: Placed, name: string, category: AssetCa
     nextDue: '',
     condition: 'good',
     notes: '',
-    photoIds: [],
     w: 0.6,
     d: 0.4,
     ht: 0.8,
@@ -832,12 +992,26 @@ export function addAsset(p: Project, at: Placed, name: string, category: AssetCa
 }
 
 export function addObservation(p: Project, o: Partial<Observation>): Observation {
-  const ob: Observation = { id: uid(), code: 'C3', text: '', where: '', photoIds: [], created: nowIso(), resolved: false, ...o }
+  const ob: Observation = { id: uid(), code: 'C3', text: '', where: '', created: nowIso(), resolved: false, ...o }
   p.observations.push(ob)
   return ob
 }
 
-/** Keep cpc consistent when cable type or size changes on a fixed-cpc cable. */
+/**
+ * Change the cable a circuit is wired in. The earth that comes with a cable
+ * follows its type and size, so a new one of either brings its own unless
+ * another is asked for in the same breath.
+ */
+export function setCable(c: Circuit, to: { cable?: CableTypeId; csa?: number; cpc?: number }) {
+  const was = { cable: c.cable, csa: c.csa }
+  if (to.cable) c.cable = to.cable
+  if (to.csa) c.csa = to.csa
+  normaliseCable(c)
+  if (to.cpc) c.cpc = to.cpc
+  else if (c.cable !== was.cable || c.csa !== was.csa) c.cpc = usualCpc(c.cable, c.csa)
+}
+
+/** Keep size, cpc and method to what the cable type is made in. */
 export function normaliseCable(c: Circuit) {
   const t = CABLE_TYPE[c.cable]
   if (!t.sizes.includes(c.csa)) c.csa = t.sizes.find((s) => s >= c.csa) ?? t.sizes[t.sizes.length - 1]
@@ -860,15 +1034,8 @@ export function assignCircuit(p: Project, pointId: ID, circuitId: ID | undefined
   const pt = p.points.find((x) => x.id === pointId)
   if (!pt || pt.circuitId === circuitId) return
   const me: NodeRef = { t: 'p', id: pointId }
-  const mine = p.cables.filter((c) => sameNode(c.a, me) || sameNode(c.b, me))
-  const feeds = mine.filter((c) => c.role === 'feed')
   const old = p.circuits.find((c) => c.id === pt.circuitId)
-  p.cables = p.cables.filter((c) => !mine.includes(c))
-  if (!isLighting(old) && feeds.length === 2) {
-    const o1 = sameNode(feeds[0].a, me) ? feeds[0].b : feeds[0].a
-    const o2 = sameNode(feeds[1].a, me) ? feeds[1].b : feeds[1].a
-    connect(p, feeds[0].circuitId, o1, o2, 'feed')
-  }
+  takeOut(p, me, !isLighting(old))
   pt.circuitId = circuitId
   tidySwitching(p)
   if (old && isLighting(old)) rewireLighting(p, old.id)

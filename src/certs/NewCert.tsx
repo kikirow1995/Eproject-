@@ -63,9 +63,13 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
   const [scope, setScope] = useState<ID[] | undefined>(start?.scope)
   const [src, setSrc] = useState<Certificate>()
   const [older, setOlder] = useState(false)
+  const [afresh, setAfresh] = useState(true)
   const s = q.trim().toLowerCase()
+  const tested = p.circuits.filter((c) => Object.entries(c.test ?? {}).some(([k, v]) => k !== 'marks' && k !== 'remarks' && k !== 'date' && v !== undefined))
+  // a report on a job that already has a certificate: those readings are most likely from the last time
+  const repeat = form?.id === 'eicr' && tested.length > 0 && p.certificates.some((c) => c.status === 'issued' && takesCircuits(c.formId))
   const create = (id: string, circuits?: ID[]) => {
-    startCertificate(id, circuits)
+    startCertificate(id, { scope: circuits, afresh: repeat && afresh })
     onClose()
   }
   const choose = (f: FormDef) => {
@@ -99,6 +103,12 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
         <div className="cx-root col gap12">
           {one && <p className="small muted">A Minor Works certificate is for an addition or alteration to one circuit. Choose which, or start it blank.</p>}
           <ScopePicker value={scope} onChange={setScope} one={one} />
+          {repeat && (
+            <div className="card tight">
+              <Toggle label="Leave off the readings already in the project" checked={afresh} onChange={setAfresh} />
+              <span className="tiny muted">There {tested.length === 1 ? 'is 1 circuit' : `are ${tested.length} circuits`} with readings, and this job has been certified before. Leave them off for a new inspection; anything you type on the Test tab from now on can still be pulled in.</span>
+            </div>
+          )}
         </div>
       </Modal>
     )

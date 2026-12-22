@@ -8,6 +8,9 @@ import { buildIndex, find, type Found } from '../model/search'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { ID, Note, NoteKind, NoteOn } from '../model/types'
 import { Field, Modal, Toggle, confirmDialog, fmtDate } from '../ui/kit'
+import { today } from '../model/ops'
+import { addDays } from '../model/quote'
+import { PhotosOn } from './Photos'
 
 const act = () => useStore.getState()
 
@@ -86,18 +89,48 @@ function WhoInput({ value, onChange }: { value: string; onChange: (v: string) =>
   )
 }
 
+/** The days a thing is most often wanted by, a tap each. */
+export function DuePicks({ value, onChange }: { value: string | undefined; onChange: (v: string | undefined) => void }) {
+  const t = today()
+  const picks: [string, string][] = [
+    ['Today', t],
+    ['Tomorrow', addDays(t, 1)],
+    ['In a week', addDays(t, 7)],
+  ]
+  return (
+    <div className="due-picks" role="group" aria-label="To be done by">
+      {picks.map(([label, day]) => (
+        <button key={label} type="button" className={`find-chip ${value === day ? 'on' : ''}`} aria-pressed={value === day} onClick={() => onChange(value === day ? undefined : day)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Notes started and not added yet, by what they are about: tapping something else on the plan, or another screen, does not lose them. */
+const unsaved = new Map<string, { text: string; kind: NoteKind; who: string; client: boolean; due?: string; pin: { t: NoteOn; id?: ID } }>()
+
 /** Write a note in one line. With `on`, it is pinned to that; without, to the job — or to whatever is picked. */
-export function QuickNote({ on, placeholder, pick }: { on?: { t: NoteOn; id?: ID }; placeholder?: string; pick?: boolean }) {
+export function QuickNote({ on, placeholder, pick, onAdded }: { on?: { t: NoteOn; id?: ID }; placeholder?: string; pick?: boolean; onAdded?: (n: Note) => void }) {
   const p = useProject()
   const draft = useStore((s) => s.ui.noteDraft)
-  const [text, setText] = useState('')
-  const [kind, setKind] = useState<NoteKind>(draft?.kind ?? 'note')
-  const [who, setWho] = useState('')
-  const [client, setClient] = useState(false)
-  const [pin, setPin] = useState<{ t: NoteOn; id?: ID }>(on ?? draft?.on ?? { t: 'job' })
+  const key = `${p.id}:${on ? `${on.t}:${on.id ?? ''}` : 'any'}`
+  const had = unsaved.get(key)
+  const [text, setText] = useState(had?.text ?? '')
+  const [kind, setKind] = useState<NoteKind>(draft?.kind ?? had?.kind ?? 'note')
+  const [who, setWho] = useState(had?.who ?? '')
+  const [client, setClient] = useState(had?.client ?? false)
+  const [due, setDue] = useState(had?.due)
+  const [pin, setPin] = useState<{ t: NoteOn; id?: ID }>(on ?? draft?.on ?? had?.pin ?? { t: 'job' })
   const [picking, setPicking] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const subject = pin.t === 'job' ? undefined : subjectOf(p, pin)
+
+  useEffect(() => {
+    if (text.trim()) unsaved.set(key, { text, kind, who, client, due, pin })
+    else unsaved.delete(key)
+  }, [key, text, kind, who, client, due, pin])
 
   // asked for from somewhere else ("add a note about this"): start writing straight away
   useEffect(() => {
@@ -115,11 +148,16 @@ export function QuickNote({ on, placeholder, pick }: { on?: { t: NoteOn; id?: ID
     const k = guess?.kind ?? kind
     const w = k === 'waiting' ? (who.trim() || guess?.who) : undefined
     const by = act().settings.engineers.length === 1 ? act().settings.engineers[0].name : undefined
-    act().mutate((d) => void addNote(d, { text: t, kind: k, who: w, on: on ?? pin, client: client || undefined, by }))
+    let made: Note | undefined
+    act().mutate((d) => {
+      made = { ...addNote(d, { text: t, kind: k, who: w, on: on ?? pin, client: client || undefined, by, ...(due && k !== 'note' ? { due } : {}) }) }
+    })
     rememberTrade(w)
     if (guess) act().toast(guess.kind === 'waiting' ? `Saved as waiting on ${w ?? 'someone'}` : `Saved as ${NOTE_KIND[guess.kind].label.toLowerCase()}`)
     setText('')
     setWho('')
+    setDue(undefined)
+    if (made) onAdded?.(made)
   }
 
   return (
@@ -142,6 +180,7 @@ export function QuickNote({ on, placeholder, pick }: { on?: { t: NoteOn; id?: ID
       <div className="row wrap" style={{ gap: 6 }}>
         <KindPicker value={kind} onChange={setKind} />
         {kind === 'waiting' && <WhoInput value={who} onChange={setWho} />}
+        {kind !== 'note' && <DuePicks value={due} onChange={setDue} />}
         <span className="grow" />
         {pick && (
           <button className="btn sm ghost" onClick={() => setPicking(true)} title="Choose what the note is about">
@@ -223,6 +262,8 @@ export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
             <input type="date" value={n.due ?? ''} onChange={(e) => set((x) => void (x.due = e.target.value || undefined))} />
           </Field>
         </div>
+        {n.kind !== 'note' && <DuePicks value={n.due} onChange={(v) => set((x) => void (x.due = v))} />}
+        <PhotosOn on={{ t: 'note', id }} />
         {n.kind !== 'note' && <Toggle label={n.done ? `Done${n.doneAt ? ` — ${fmtDate(n.doneAt)}` : ''}` : 'Done'} checked={!!n.done} onChange={(v) => act().mutate((d) => setDone(d, id, v))} />}
         <Toggle label="Show this note to the client" checked={!!n.client} onChange={(v) => set((x) => void (x.client = v || undefined))} />
         <div className="tiny faint">
@@ -260,9 +301,10 @@ export function NotesOn({ on }: { on: { t: NoteOn; id?: ID } }) {
   const ro = useStore(readOnly)
   const [editing, setEditing] = useState<ID>()
   const list = notesOn(p, on)
-  if (ro && !list.length) return null
+  if (ro && !list.length) return <PhotosOn on={on} />
   return (
     <div className="notes-on">
+      <PhotosOn on={on} />
       <div className="section-title" style={{ margin: '6px 0 2px' }}>
         Notes{list.length ? ` · ${list.length}` : ''}
       </div>
@@ -296,7 +338,7 @@ export function NotesOn({ on }: { on: { t: NoteOn; id?: ID } }) {
           </div>
         </div>
       ))}
-      {!ro && <QuickNote on={on} placeholder="Leave a note about this…" />}
+      {!ro && <QuickNote key={`${on.t}:${on.id ?? ''}`} on={on} placeholder="Leave a note about this…" />}
       {editing && <NoteEditor id={editing} onClose={() => setEditing(undefined)} />}
     </div>
   )

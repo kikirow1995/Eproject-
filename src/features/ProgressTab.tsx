@@ -2,9 +2,9 @@
 // (and building by building on a site), with the entry the engineer makes at
 // the end of each working day.
 
-import { CalendarCheck, Check, ChevronDown, ChevronRight, ClipboardList, Download, FileText, Pencil, Plus, Trash2 } from 'lucide-react'
+import { CalendarCheck, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, Download, FileText, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { downloadText, safeName } from '../model/actions'
+import { safeName, saveCsv } from '../model/actions'
 import {
   addBuildingStages,
   addStage,
@@ -24,12 +24,18 @@ import {
   share,
   SITE_STAGES,
   startProgress,
+  timesheet,
+  timesheetRows,
+  weekOf,
+  weeksLogged,
   type Group,
 } from '../model/progress'
 import { buildingCode, realBuildings } from '../model/site'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { DayLog, ID, JobProgress, JobStage, Project } from '../model/types'
 import { confirmDialog, Empty, Modal, NumInput, Text } from '../ui/kit'
+import { PhotosOn } from './Photos'
+import { CompanyStrip } from '../ui/Company'
 
 const pct = (n: number) => `${Math.round(n)}%`
 const tone = (n: number) => (n >= 99.5 ? 'done' : n > 0 ? 'on' : 'none')
@@ -182,7 +188,7 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
     setPeople(hit.people)
   }
   const [vals, setVals] = useState<Record<ID, number>>(() => Object.fromEntries(pr.stages.map((s) => [s.id, s.done])))
-  const [open, setOpen] = useState<Set<string>>(() => new Set(gs.length <= 2 ? gs.map((g) => g.label) : []))
+  const [open, setOpen] = useState<Set<string>>(() => new Set(gs.length <= 2 ? gs.map((g) => g.key) : []))
 
   const was = overall(pr)
   const now = percent(pr.stages.map((s) => ({ ...s, done: vals[s.id] ?? s.done })))
@@ -271,10 +277,10 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
             <div className="section-title">Where each stage stands now</div>
             <ProgressBar big value={now} was={was} label="The whole job" />
             {gs.map((g) => {
-              const isOpen = open.has(g.label)
+              const isOpen = open.has(g.key)
               const gNow = percent(g.stages.map((s) => ({ ...s, done: vals[s.id] ?? s.done })))
               return (
-                <div key={g.label} className="group-card">
+                <div key={g.key} className="group-card">
                   {gs.length > 1 && (
                     <GroupHead
                       p={p}
@@ -285,7 +291,7 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
                       onToggle={() =>
                         setOpen((o) => {
                           const n = new Set(o)
-                          if (!n.delete(g.label)) n.add(g.label)
+                          if (!n.delete(g.key)) n.add(g.key)
                           return n
                         })
                       }
@@ -311,10 +317,71 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
   )
 }
 
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const hrs = (n: number) => (n ? String(Math.round(n * 100) / 100) : '–')
+
+/** Who worked what, a week at a time. */
+function TimeSheet({ onClose }: { onClose: () => void }) {
+  const p = useProject()
+  const pr = p.progress
+  const weeks = useMemo(() => weeksLogged(pr), [pr])
+  const [week, setWeek] = useState(weeks[0] ?? weekOf(localToday()))
+  const rows = useMemo(() => timesheet(pr, week), [pr, week])
+  const at = weeks.indexOf(week)
+  return (
+    <Modal
+      title="Timesheet"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={() => saveCsv(timesheetRows(pr), `${safeName(p.name)}-timesheet.csv`)}>
+            <Download size={16} /> Every week, as a spreadsheet
+          </button>
+          <span className="grow" />
+          <button className="btn primary" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <div className="col gap12">
+        <div className="row between">
+          <button className="icon-btn" aria-label="The week before" disabled={at < 0 || at >= weeks.length - 1} onClick={() => setWeek(weeks[at + 1])}>
+            <ChevronLeft size={18} />
+          </button>
+          <b aria-live="polite">Week starting {fmtDate(week)}</b>
+          <button className="icon-btn" aria-label="The week after" disabled={at <= 0} onClick={() => setWeek(weeks[at - 1])}>
+            <ChevronRight size={18} />
+          </button>
+        </div>
+        {rows.map((r) => (
+          <div key={r.engineer} className="card tight col gap8">
+            <div className="row between">
+              <b className="ellipsis">{r.engineer}</b>
+              <b className="nowrap">{hrs(r.total)} h</b>
+            </div>
+            <dl className="week-row">
+              {DAYS.map((d, i) => (
+                <div key={d} className={r.days[i] ? 'on' : ''}>
+                  <dt>{d}</dt>
+                  <dd>{hrs(r.days[i])}</dd>
+                </div>
+              ))}
+            </dl>
+            {r.shared && <div className="tiny muted">Includes the hours of others on the job on those days.</div>}
+          </div>
+        ))}
+        {!rows.length && <p className="muted small">Nothing logged that week.</p>}
+        <p className="tiny faint">Taken from the daily log on this job: hours are put against whoever is named as the engineer on each entry.</p>
+      </div>
+    </Modal>
+  )
+}
+
 /** Stage names and weights. */
 function StageEditor({ g, onClose }: { g: Group; onClose: () => void }) {
   const p = useProject()
-  const { mutate } = useStore.getState()
+  const { mutate, toastUndo } = useStore.getState()
   const pr = p.progress!
   const stages = pr.stages.filter((s) => (g.building ? s.buildingId === g.building.id : g.stages.some((x) => x.id === s.id)))
   const total = stages.reduce((n, s) => n + Math.max(0, s.weight), 0)
@@ -350,7 +417,7 @@ function StageEditor({ g, onClose }: { g: Group; onClose: () => void }) {
               title="Remove this stage"
               aria-label={`Remove ${s.name}`}
               disabled={pr.stages.length <= 1}
-              onClick={() => mutate((d) => removeStage(d, s.id))}
+              onClick={() => (mutate((d) => removeStage(d, s.id)), toastUndo(`${s.name} removed`))}
             >
               <Trash2 size={15} />
             </button>
@@ -416,9 +483,9 @@ export function ProgressTab() {
   const { mutate, toast } = useStore.getState()
   const pr = p.progress
   const gs = useMemo(() => groups(p), [p])
-  const [sheet, setSheet] = useState<false | 'new' | ID>(false)
+  const [sheet, setSheet] = useState<false | 'new' | 'hours' | ID>(false)
   const [editing, setEditing] = useState<string | null>(null)
-  const [shut, setShut] = useState<Set<string>>(() => new Set(gs.length > 2 ? gs.map((g) => g.label) : []))
+  const [shut, setShut] = useState<Set<string>>(() => new Set(gs.length > 2 ? gs.map((g) => g.key) : []))
   const [busy, setBusy] = useState(false)
   const has = !!pr?.stages.length
   const f = forecast(pr, localToday())
@@ -428,12 +495,11 @@ export function ProgressTab() {
 
   const csv = () => {
     if (!pr) return
-    const esc = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`
     const stages = pr.stages
     const name = (s: JobStage) => `${s.buildingId ? `${buildingCode(p, p.buildings.find((b) => b.id === s.buildingId))} ` : ''}${s.name} %`
-    const rows: unknown[][] = [['Date', 'Engineer', 'Hours', 'People', 'Job % done', 'Gained %', 'What was done', 'Hold-ups', ...stages.map(name)]]
+    const rows: (string | number)[][] = [['Date', 'Engineer', 'Hours', 'People', 'Job % done', 'Gained %', 'What was done', 'Hold-ups', ...stages.map(name)]]
     for (const d of [...hist].reverse()) rows.push([d.date, d.engineer, d.hours, d.people, d.overall.toFixed(1), d.gained.toFixed(1), d.notes, d.holdUps, ...stages.map((s) => d.stages[s.id] ?? '')])
-    downloadText(rows.map((r) => r.map(esc).join(',')).join('\r\n'), `${safeName(p.name)}-progress.csv`, 'text/csv')
+    saveCsv(rows, `${safeName(p.name)}-progress.csv`)
   }
 
   const report = async () => {
@@ -468,6 +534,7 @@ export function ProgressTab() {
       </div>
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
+          <CompanyStrip phone />
           {!has || !pr ? (
             ro ? (
               <div className="card">
@@ -552,9 +619,9 @@ export function ProgressTab() {
                   </span>
                 </div>
                 {gs.map((g) => {
-                  const open = !shut.has(g.label)
+                  const open = !shut.has(g.key)
                   return (
-                    <div key={g.label} className="card tight group-card">
+                    <div key={g.key} className="card tight group-card">
                       {gs.length > 1 ? (
                         <GroupHead
                           p={p}
@@ -564,7 +631,7 @@ export function ProgressTab() {
                           onToggle={() =>
                             setShut((o) => {
                               const n = new Set(o)
-                              if (!n.delete(g.label)) n.add(g.label)
+                              if (!n.delete(g.key)) n.add(g.key)
                               return n
                             })
                           }
@@ -576,7 +643,7 @@ export function ProgressTab() {
                             <StageRow key={s.id} s={s} value={s.done} shareOf={share(pr, s)} onChange={(v) => mutate((d) => void (d.progress!.stages.find((x) => x.id === s.id)!.done = v), `sd${s.id}`)} />
                           ))}
                           <div className="row" data-edit style={{ padding: '8px 12px 10px' }}>
-                            <button className="btn sm ghost" onClick={() => setEditing(g.label)}>
+                            <button className="btn sm ghost" onClick={() => setEditing(g.key)}>
                               <Pencil size={14} /> Edit stages
                             </button>
                           </div>
@@ -590,6 +657,9 @@ export function ProgressTab() {
               <div className="col gap8">
                 <div className="row">
                   <h2 className="grow">Daily log</h2>
+                  <button className="btn sm" onClick={() => setSheet('hours')} disabled={!hist.length}>
+                    <Clock size={15} /> Timesheet
+                  </button>
                   <button className="btn sm" onClick={csv} disabled={!hist.length}>
                     <Download size={15} /> Spreadsheet
                   </button>
@@ -648,6 +718,7 @@ export function ProgressTab() {
                           <b>Hold-ups / next:</b> {d.holdUps}
                         </p>
                       )}
+                      <PhotosOn on={{ t: 'day', id: d.id }} />
                     </div>
                   ))
                 )}
@@ -672,8 +743,9 @@ export function ProgressTab() {
           )}
         </div>
       </div>
-      {sheet && pr && <DaySheet day={sheet === 'new' ? undefined : pr.days.find((d) => d.id === sheet)} onClose={() => setSheet(false)} />}
-      {editing && gs.find((g) => g.label === editing) && <StageEditor g={gs.find((g) => g.label === editing)!} onClose={() => setEditing(null)} />}
+      {sheet === 'hours' && pr && <TimeSheet onClose={() => setSheet(false)} />}
+      {sheet && sheet !== 'hours' && pr && <DaySheet day={sheet === 'new' ? undefined : pr.days.find((d) => d.id === sheet)} onClose={() => setSheet(false)} />}
+      {editing && gs.find((g) => g.key === editing) && <StageEditor g={gs.find((g) => g.key === editing)!} onClose={() => setEditing(null)} />}
     </>
   )
 }

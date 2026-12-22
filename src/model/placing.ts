@@ -8,7 +8,7 @@ import { loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './a
 import { kindName } from './catalog'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
-import { addBoard, addCircuit, addPoint, assignCircuit, closeRing, drawCable, feedBoard, nextWay, ringTail, sameNode, uid } from './ops'
+import { addBoard, addCircuit, addPoint, assignCircuit, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, ringTail, sameNode, uid } from './ops'
 import { useStore } from './store'
 import type { Board, CableTail, ID, Leg, NodeRef, Placed, Project, Vec2 } from './types'
 
@@ -320,9 +320,8 @@ function meetBoard(d: Project, circuitId: ID, boardId: ID): string {
   if (c.kind === 'distribution') return feedBoard(d, boardId, circuitId) ? `${b.name} is now supplied by ${c.name}` : ''
   const own = d.boards.find((x) => x.id === c.boardId)
   if (own && d.cables.some((k) => k.circuitId === circuitId && [k.a, k.b].some((n) => n.t === 'b' && n.id === own.id))) return `${c.name} starts from ${own.name}, so this cable to ${b.name} does not count as its supply.`
-  c.way = nextWay(d, boardId)
+  Object.assign(c, nextSlot(d, boardId, c.phase === '3P' ? '3P' : undefined))
   c.boardId = boardId
-  c.phase = b.phases === 3 ? (['L1', 'L2', 'L3'] as const)[(c.way - 1) % 3] : 'L1'
   return `${c.name} is now on ${b.name}, way ${c.way}`
 }
 
@@ -475,7 +474,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
     const cb = cur?.cables.find((q) => q.id === drawn)
     const bad = cur && cb && st.settings.hints ? routeOf(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)).issues.find((i) => i.level === 'fail') : undefined
     if (bad) note = bad.text
-    else if (circuit.kind === 'ring' && to.t === 'b' && cur && !note && !ringTail(cur, circuitId)) note = `${circuit.name}: the ring is back at the board.`
+    else if (circuit.kind === 'ring' && to.t === 'b' && cur && !note && isRingClosed(cur, circuitId)) note = `${circuit.name}: the ring is back at the board.`
   }
   if (note) st.toast(note, 4200)
   if (drawn) settleOutside(drawn)

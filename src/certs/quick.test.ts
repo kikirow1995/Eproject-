@@ -5,10 +5,10 @@ import type { Certificate, Project } from '../model/types'
 import { newCertificate } from './autofill'
 import { FORM } from './forms'
 import { issueCert } from './life'
-import { applyPull, planPull } from './merge'
+import { applyPull, planPull, rescope, startAfresh, startTicked, type PullOpts, type Take } from './merge'
 import { blanksBelow, fillBlanks, fillDown, gapsIn, nextTick, offered, tickKey, tidy } from './quick'
 import { attention, isStale, outcomeOf, registerCsv, registerRow } from './register'
-import { boards, chkKey, CIRCUIT_COLS } from './schema'
+import { boards, chkKey, CIRCUIT_COLS, observations, rows } from './schema'
 
 const col = (id: string) => CIRCUIT_COLS.find((c) => c.id === id)!
 const job = (): Project => ({ ...buildDemo(), certificates: [] })
@@ -76,6 +76,200 @@ describe('pulling into a certificate already written on', () => {
     const took = structuredClone(c) as Certificate
     applyPull(took, FORM.eic, plan, { diffs: new Set([at]), added: true, gone: false, tables: true, obs: true }, q, s)
     expect(boards(took.data)[0].circuits[0]).toMatchObject({ zs: '0.42', remarks: 'Typed by hand' })
+  })
+})
+
+describe('what a pull does when the job has changed (bugs 3, 4, 5, 8, 9, 14 and 15)', () => {
+  const s = defaultSettings()
+  /** Press Pull with whatever is ticked to start with. */
+  const pull = (c: Certificate, p: Project, more: Partial<Take> = {}, opts?: PullOpts) => {
+    const form = FORM[c.formId]
+    const plan = planPull(form, c, p, s, opts)
+    applyPull(c, form, plan, { diffs: startTicked(plan), added: true, gone: true, tables: true, obs: true, ...more }, p, s, opts)
+    return plan
+  }
+  const change = (p: Project, fn: (q: Project) => void): Project => {
+    const q = structuredClone(p)
+    fn(q)
+    return q
+  }
+  const row = (c: Certificate, cid: string) => boards(c.data).flatMap((b) => b.circuits).find((r) => r.cid === cid)!
+
+  it('3: changing what it covers rewrites the app’s own description, and leaves one written by hand', () => {
+    const p = job()
+    const c = newCertificate('eic', p, s)
+    expect(c.data.workType).toBe('New installation')
+    const one = p.circuits[0]
+    rescope(c, FORM.eic, p, s, [one.id])
+    expect(c.data.workType).toBe('Addition to an existing installation')
+    expect(String(c.data.extent)).toContain(one.name)
+    expect(boards(c.data)).toHaveLength(1)
+    // and it is not then said to be out of date
+    expect(isStale(p, c)).toBe(false)
+    c.data.extent = 'My own words'
+    rescope(c, FORM.eic, p, s, undefined)
+    expect(c.data.extent).toBe('My own words')
+    // listed after a change of what it is for, and not otherwise
+    expect(planPull(FORM.eic, c, p, s).diffs.some((d) => d.at.kind === 'field' && d.at.id === 'extent')).toBe(false)
+    const d = planPull(FORM.eic, c, p, s, { worded: true }).diffs.find((x) => x.at.kind === 'field' && x.at.id === 'extent')
+    expect(d?.on).toBeFalsy()
+    expect(d?.from).toBe('My own words')
+  })
+
+  it('4: clears the N/A when an RCD has been fitted, or a radial made a ring', () => {
+    const p = change(job(), (q) => {
+      const c = q.circuits[0]
+      Object.assign(c, { kind: 'radial', rcd: false, test: {} })
+      q.boards.find((b) => b.id === c.boardId)!.mainType = 'switch'
+    })
+    const id = p.circuits[0].id
+    const c = newCertificate('eic', p, s)
+    expect(row(c, id).rcdMs).toBe('N/A')
+    const q = change(p, (x) => void Object.assign(x.circuits[0], { rcd: true, kind: 'ring' }))
+    pull(c, q)
+    expect([row(c, id).rcdMs, row(c, id).rcdBtn, row(c, id).r1, row(c, id).rcdIdn]).toEqual(['', '', '', '30'])
+  })
+
+  it('5: takes away what has been cleared in the project, but not what was typed here', () => {
+    const p = change(job(), (q) => {
+      q.supply.ze = 0.2
+      q.supply.bondGas = true
+      q.circuits[0].test = { zs: 0.82, r1r2: 0.3 }
+      q.circuits[1].test = { zs: 0.5 }
+    })
+    const [a, b] = p.circuits
+    const c = newCertificate('eic', p, s)
+    expect(c.data.bondGas).toBe(true)
+    row(c, b.id).zs = '0.61'
+    const q = change(p, (x) => {
+      delete x.circuits[0].test.zs
+      delete x.circuits[1].test.zs
+      x.supply.bondGas = false
+    })
+    pull(c, q)
+    expect(row(c, a.id).zs).toBe('')
+    expect(row(c, a.id).r1r2).toBe('0.3')
+    expect(row(c, b.id).zs).toBe('0.61')
+    expect(c.data.bondGas).toBe(false)
+    // and then there is nothing more to say about it
+    expect(planPull(FORM.eic, c, q, s).diffs).toEqual([])
+  })
+
+  it('8: knows an observation it already has, reworded or not, and offers what changed', () => {
+    const p = change(job(), (q) => {
+      q.observations = [
+        { id: 'o1', code: 'C3', text: 'No SPD', where: 'Board', created: '', resolved: false },
+        { id: 'o2', code: 'C2', text: 'Loose socket', where: 'Hall', created: '', resolved: false },
+      ]
+    })
+    const c = newCertificate('eicr', p, s)
+    c.data.obs = observations(c.data).map((o) => (o.oid === 'o1' ? { ...o, text: 'No surge protection fitted', item: '4.19' } : o))
+    c.data[chkKey('insp', '4.19')] = 'C3'
+    expect(planPull(FORM.eicr, c, p, s).newObs).toEqual([])
+    const q = change(p, (x) => {
+      x.observations[0].code = 'C1'
+      x.observations[1].resolved = true
+      x.observations.push({ id: 'o3', code: 'FI', text: 'Trace circuit 5', where: '', created: '', resolved: false })
+    })
+    const plan = pull(c, q, { goneObs: true })
+    expect(plan.goneObs.map((o) => o.oid)).toEqual(['o2'])
+    expect(observations(c.data).map((o) => [o.oid, o.code, o.text])).toEqual([
+      ['o1', 'C1', 'No surge protection fitted'],
+      ['o3', 'FI', 'Trace circuit 5'],
+    ])
+    // the inspection schedule keeps in step
+    expect(c.data[chkKey('insp', '4.19')]).toBe('C1')
+  })
+
+  it('8: ties an observation from before they were tied to the one it reads the same as', () => {
+    const p = change(job(), (q) => void (q.observations = [{ id: 'o1', code: 'C3', text: 'No SPD', where: 'Board', created: '', resolved: false }]))
+    const c = newCertificate('eicr', p, s)
+    c.data.obs = [{ code: 'C3', text: 'No SPD', where: 'Board', item: '' }]
+    expect(planPull(FORM.eicr, c, p, s).newObs).toEqual([])
+    pull(c, p)
+    expect(observations(c.data)).toEqual([{ code: 'C3', text: 'No SPD', where: 'Board', item: '', oid: 'o1' }])
+  })
+
+  it('9: Minor Works on another circuit changes nothing until Pull, and then everything about the first', () => {
+    const p = change(job(), (q) => {
+      q.circuits[0].test = { zs: 0.82, r1r2: 0.3, irLE: 200, irVolts: 500 }
+      q.circuits[1].test = { zs: 0.5 }
+    })
+    const [a, b] = p.circuits
+    const c = newCertificate('meiwc', p, s, { scope: [a.id] })
+    expect(c.data.zs).toBe('0.82')
+    const was = structuredClone(c.data)
+    planPull(FORM.meiwc, c, p, s, { covers: [b.id] })
+    expect(c.data).toEqual(was)
+    pull(c, p, {}, { covers: [b.id] })
+    expect(c.covers).toEqual([b.id])
+    expect([c.data.zs, c.data.r1r2, c.data.irLE]).toEqual(['0.5', '', ''])
+    expect(String(c.data.circuitRef)).toContain(b.name)
+    expect(String(c.data.extent)).toContain(b.name)
+    expect(String(c.data.extent)).not.toContain(`${a.name} (`)
+  })
+
+  it('14: a circuit moved to another board leaves the first, and takes its readings with it', () => {
+    const p = job()
+    const [x, y] = p.boards
+    const mover = p.circuits.find((c) => c.boardId === x.id && c.kind !== 'distribution')!
+    const c = newCertificate('eic', p, s)
+    row(c, mover.id).rcdMs = '27'
+    row(c, mover.id).remarks = 'Mine'
+    const q = change(p, (z) => {
+      const m = z.circuits.find((k) => k.id === mover.id)!
+      m.boardId = y.id
+      m.way = 77
+      m.test = {}
+    })
+    pull(c, q)
+    const on = boards(c.data).filter((b) => b.circuits.some((r) => r.cid === mover.id))
+    expect(on.map((b) => b.id)).toEqual([y.id])
+    expect(row(c, mover.id).remarks).toBe('Mine')
+  })
+
+  it('15: offers what has been added to a list that already has something in it', () => {
+    const p = change(job(), (q) => {
+      q.points = q.points.filter((x) => x.kind !== 'emergency-light' && x.kind !== 'exit-sign')
+      q.points.push({ ...q.points[0], id: 'e1', kind: 'emergency-light', label: 'Hall' })
+    })
+    const c = newCertificate('el-periodic', p, s)
+    expect(rows(c.data, 'luminaires').map((r) => r.ref)).toEqual(['EL1'])
+    rows(c.data, 'luminaires')[0].func = '✓'
+    const q = change(p, (x) => void x.points.push({ ...x.points[0], id: 'e2', kind: 'exit-sign', label: 'Back door' }))
+    pull(c, q)
+    expect(rows(c.data, 'luminaires').map((r) => [r.ref, r.type, r.func])).toEqual([
+      ['EL1', 'Hall', '✓'],
+      ['EL2', 'Back door', ''],
+    ])
+    expect(planPull(FORM['el-periodic'], c, q, s).tables).toEqual([])
+  })
+
+  it('keeps readings from before a fresh start apart, and offers only new ones', () => {
+    const p = change(job(), (q) => void (q.circuits[0].test = { zs: 0.82, r1r2: 0.3 }))
+    const id = p.circuits[0].id
+    const c = newCertificate('eicr', p, s)
+    startAfresh(c, FORM.eicr, p, s)
+    expect(row(c, id).zs).toBe('')
+    const plan = planPull(FORM.eicr, c, p, s)
+    expect(plan.fills.filter((f) => f.at.kind === 'cell')).toEqual([])
+    expect(plan.before.length).toBeGreaterThan(1)
+    const q = change(p, (x) => void (x.circuits[0].test.zs = 0.91))
+    pull(c, q)
+    expect([row(c, id).zs, row(c, id).r1r2]).toEqual(['0.91', ''])
+    pull(c, q, { before: true })
+    expect(row(c, id).r1r2).toBe('0.3')
+  })
+
+  it('leaves alone a certificate filled before the app kept what it gave', () => {
+    const p = job()
+    const c = newCertificate('eic', p, s)
+    delete c.pulled!.got
+    const id = p.circuits[0].id
+    row(c, id).zs = '0.99'
+    const q = change(p, (x) => void (x.circuits[0].test = {}))
+    pull(c, q)
+    expect(row(c, id).zs).toBe('0.99')
   })
 })
 

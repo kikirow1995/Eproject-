@@ -1,8 +1,7 @@
 // Sites: the open ground between buildings, the roads on it, the equipment
 // that stands out of doors, and the codes every building's assets go by.
 
-import { closestOnSeg, fromSite, pointInPoly, toSite, v } from '../geom/geom'
-import { pointKind } from './catalog'
+import { closestOnSeg, fromSite, pointInPoly, v } from '../geom/geom'
 import { addAsset, newBuilding, uid } from './ops'
 import type { Asset, AssetCategory, Board, Building, ID, Placed, Point, Project, Road, Vec2 } from './types'
 
@@ -139,12 +138,6 @@ export function nextAssetCode(p: Project, buildingId: ID, code: string, except?:
 /** Whether a tag was made by `nextAssetCode` (or by the old A001 numbering), rather than typed in. */
 export const isAutoCode = (tag: string): boolean => !tag || /^A\d{3,}$/.test(tag) || /^[A-Z0-9]{1,8}-[A-Z]{1,4}-\d{3,}$/.test(tag)
 
-/** Where an asset is: its own place, or that of the wired point it is the record for. */
-export function assetPlace(p: Project, a: Asset): Placed {
-  const it = a.pointId ? p.points.find((x) => x.id === a.pointId) : a.boardId ? p.boards.find((x) => x.id === a.boardId) : undefined
-  return it ?? a
-}
-
 /** Add an asset of a listed type, coded for the building it is in. */
 export function addAssetOfType(p: Project, at: Placed, typeId: string, opts: Partial<Asset> = {}): Asset {
   const t = ASSET_TYPE[typeId] ?? ASSET_TYPE.other
@@ -275,21 +268,12 @@ export function roadsCrossed(p: Project, a: Vec2, b: Vec2): Road[] {
 
 // ───────────────────────── What is where ─────────────────────────
 
-/** Where an item is on the site, on plan. */
-export function sitePlace(p: Project, it: Placed): Vec2 {
-  const b = p.buildings.find((x) => x.id === it.buildingId)
-  return b ? toSite(b, v(it.x, it.y)) : v(it.x, it.y)
-}
-
 /** Move an item on the site grounds to a place given in site coordinates. */
 export function groundsPlace(p: Project, site: Vec2, h = 0): Placed {
   const g = ensureGrounds(p)
   const q = fromSite(g, site)
   return { buildingId: g.id, levelId: g.levels[0].id, x: q.x, y: q.y, h, angle: 0 }
 }
-
-/** Whether a kind of wired item stands on its own out of doors (a column, a post, a pillar). */
-export const standsOutside = (kind: string): boolean => !!ASSET_FOR_POINT[kind] && pointKind(kind).mount === 'floor'
 
 /** After any change: every column, post and pillar that is wired has its record, in the right place. */
 export function keepRegister(p: Project) {

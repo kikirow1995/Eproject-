@@ -1,7 +1,7 @@
 // Schema-driven certificates. A form is a list of sections; the editor, the
 // autofill and the PDF writer all work from the same definition.
 
-import type { Certificate, Project, Settings } from '../model/types'
+import type { Certificate } from '../model/types'
 
 export type FieldType = 'text' | 'area' | 'number' | 'date' | 'select' | 'check' | 'choice'
 
@@ -15,6 +15,10 @@ export interface FieldDef {
   unit?: string
   hint?: string
   placeholder?: string
+  /** Counted from what is on the certificate wherever there is something to count: see `counted`. */
+  auto?: boolean
+  /** Printed only where there is something in it. */
+  quiet?: boolean
 }
 
 export interface CheckItem {
@@ -31,7 +35,7 @@ export interface ColumnDef {
   label: string
   /** Relative width for the PDF and minimum input width on screen. */
   w?: number
-  type?: 'text' | 'tick' | 'select'
+  type?: 'text' | 'tick' | 'select' | 'date'
   options?: string[]
   /** Short heading used in the PDF when space is tight. */
   short?: string
@@ -41,20 +45,29 @@ export interface SignRole {
   id: string
   label: string
   declaration?: string
-  /** Extra free-text boxes recorded with the signature. */
-  extra?: FieldDef[]
 }
 
-export type SectionDef =
-  | { kind: 'fields'; id: string; title: string; note?: string; fields: FieldDef[] }
-  | { kind: 'checklist'; id: string; title: string; note?: string; outcomes: string[]; items: CheckItem[] }
-  | { kind: 'table'; id: string; title: string; note?: string; columns: ColumnDef[]; addLabel?: string }
-  | { kind: 'boards'; id: string; title: string; note?: string }
-  | { kind: 'observations'; id: string; title: string; note?: string }
-  | { kind: 'signatures'; id: string; title: string; note?: string; roles: SignRole[] }
-  | { kind: 'text'; id: string; title: string; body: string[] }
+interface SectionHead {
+  id: string
+  title: string
+  /** Part of the certificate: shown on screen and printed. */
+  note?: string
+  /** Help for whoever is filling it in: never printed. */
+  screenNote?: string
+}
 
-export type FormCategory = 'BS 7671 model forms' | 'Fire detection and alarm' | 'Emergency lighting' | 'EV, solar and storage' | 'Safety and site records' | 'Appliances'
+export type SectionDef = SectionHead &
+  (
+    | { kind: 'fields'; fields: FieldDef[] }
+    | { kind: 'checklist'; outcomes: string[]; items: CheckItem[] }
+    | { kind: 'table'; columns: ColumnDef[]; addLabel?: string }
+    | { kind: 'boards' }
+    | { kind: 'observations' }
+    | { kind: 'signatures'; roles: SignRole[] }
+    | { kind: 'text'; body: string[] }
+  )
+
+export type FormCategory = 'BS 7671 model forms' | 'BS 7671 follow-up' | 'Fire detection and alarm' | 'Emergency lighting' | 'EV, solar and storage' | 'Safety and site records' | 'Appliances'
 
 export interface Assessment {
   level: 'ok' | 'bad' | 'warn' | 'none'
@@ -75,13 +88,13 @@ export interface FormDef {
   assess?: (data: Record<string, unknown>) => Assessment
 }
 
-export interface AutofillCtx {
-  p: Project
-  s: Settings
-}
-
 // ───────── Stored shapes ─────────
 
+/**
+ * One line of a schedule or a table. One filled from the project also carries what it came from,
+ * which is never shown or printed: `cid` the circuit, `rid` the asset, point or observation, and
+ * `tested` the day its readings were taken.
+ */
 export type Row = Record<string, string>
 
 export interface BoardSched {
@@ -95,7 +108,10 @@ export interface ObsRow {
   code: string
   text: string
   where: string
+  /** The item on the inspection schedule it stands for. */
   item: string
+  /** The observation in the project it came from. */
+  oid?: string
 }
 
 export const chkKey = (sectionId: string, no: string) => `chk:${sectionId}:${no}`
@@ -108,11 +124,57 @@ export const rows = (data: Record<string, unknown>, sectionId: string): Row[] =>
 export const boards = (data: Record<string, unknown>): BoardSched[] => (data.boards as BoardSched[] | undefined) ?? []
 export const observations = (data: Record<string, unknown>): ObsRow[] => (data.obs as ObsRow[] | undefined) ?? []
 
+/** The roles a certificate can go out without. */
+export const OPTIONAL_ROLES = new Set(['customer', 'authoriser', 'restored'])
+
+/** A spare way has nothing on it to test. */
+export const isSpare = (r: Row): boolean => /^spare\b/i.test((r.desc ?? '').trim()) && blank(r.zs) && blank(r.r1r2)
+
+/**
+ * What a certificate counts for itself. Undefined where there is nothing on it to count, and the
+ * figure is then for the person to give.
+ */
+export function counted(id: string, data: Record<string, unknown>): string | undefined {
+  // the inspection schedule is one of the parts of the form
+  if (id === 'schedInspections') return '1'
+  if (id === 'schedTests') return boards(data).length ? String(boards(data).length) : undefined
+  if (id === 'patTested' || id === 'patPassed' || id === 'patFailed') {
+    const list = rows(data, 'items')
+    if (!list.length) return undefined
+    const passed = list.filter((r) => r.result === 'Pass').length
+    const failed = list.filter((r) => r.result === 'Fail').length
+    return String(id === 'patPassed' ? passed : id === 'patFailed' ? failed : passed + failed)
+  }
+  return undefined
+}
+
+/** What a box says, as shown and as printed. One already issued says what it said that day. */
+export function boxValue(f: Pick<FieldDef, 'id' | 'auto'>, data: Record<string, unknown>, issued: boolean): unknown {
+  if (!f.auto) return data[f.id]
+  return issued && !blank(data[f.id]) ? data[f.id] : (counted(f.id, data) ?? data[f.id])
+}
+
+/** Codes from the most serious down. */
+const SERIOUS = ['C1', 'C2', 'FI', 'C3']
+
+/** The code an item on the inspection schedule should carry, going by the observations made against it: the most serious of them. */
+export function codeFor(list: readonly ObsRow[], item: string): string {
+  const codes = list.filter((o) => o.item === item).map((o) => o.code)
+  return SERIOUS.find((c) => codes.includes(c)) ?? ''
+}
+
+/** Observations in the order they are printed, C1 and C2 first, each with its number and its place in the list. */
+export function numbered(list: readonly ObsRow[]): { o: ObsRow; i: number; n: number }[] {
+  const urgent = (o: ObsRow) => o.code === 'C1' || o.code === 'C2'
+  const all = list.map((o, i) => ({ o, i }))
+  return [...all.filter((x) => urgent(x.o)), ...all.filter((x) => !urgent(x.o))].map((x, k) => ({ ...x, n: k + 1 }))
+}
+
 /** How complete a section is, for the progress ticks in the editor. */
 export function sectionProgress(sec: SectionDef, data: Record<string, unknown>): { done: number; total: number } {
   switch (sec.kind) {
     case 'fields': {
-      const f = sec.fields.filter((x) => x.type !== 'check')
+      const f = sec.fields.filter((x) => x.type !== 'check' && !x.auto)
       return { done: f.filter((x) => str(data[x.id]).trim() !== '').length, total: f.length }
     }
     case 'checklist': {
@@ -208,6 +270,10 @@ export const CIRCUIT_COLS: ColumnDef[] = [
 /** Where the test results begin: everything before is circuit details. */
 export const FIRST_RESULT = CIRCUIT_COLS.findIndex((c) => c.id === 'r1')
 export const RESULT_COLS = new Set(CIRCUIT_COLS.slice(FIRST_RESULT).map((c) => c.id))
+
+/** Boxes marked N/A where the circuit or the board has nothing of the kind: a ring, an RCD, an AFDD, a surge device. */
+export const NA_COLS = new Set(['rcdBs', 'rcdType', 'rcdIdn', 'rcdRating', 'r1', 'rn', 'r2', 'rcdMs', 'rcdBtn', 'afdd'])
+export const NA_BOARD = new Set(['rcdBs', 'rcdType', 'rcdRating', 'rcdIdn', 'spdType', 'spdStatus', 'phaseSeq'])
 
 /** Board boxes that are findings rather than details. */
 export const BOARD_RESULTS = new Set(['zdb', 'ipf', 'spdStatus', 'polarity', 'phaseSeq'])

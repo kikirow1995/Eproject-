@@ -243,15 +243,6 @@ const forcedMode = (cable: Cable, circuit: Circuit | undefined): RouteMode => {
   return own !== 'auto' ? own : legacy(circuit?.route ?? 'auto')
 }
 
-/** Where the indoor part of a cable is run, once 'automatic' has been worked out. */
-export function resolveRoute(p: Project, cable: Cable, circuit: Circuit | undefined, a: Item, b: Item): Indoor {
-  const ea = endOf(p, a)
-  const eb = endOf(p, b)
-  if (!ea || !eb) return 'ceiling'
-  const forced = forcedMode(cable, circuit)
-  return a.buildingId === b.buildingId ? zoneForPair(ea, eb, forced).mode : zoneForEnd(ea, forced).mode
-}
-
 // ───────────────────────── Two runs at every accessory ─────────────────────────
 
 interface Slot {

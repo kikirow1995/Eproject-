@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { newCertificate } from '../certs/autofill'
 import { buildDemo } from './demo'
 import { addNote } from './notes'
+import { pictureIds } from './photos'
 import { logDay, startProgress } from './progress'
 import { clientCopy, defaultShare, makePack, readPack, shareCounts } from './share'
 import { defaultSettings } from './store'
@@ -58,6 +59,88 @@ describe('a copy for the client', () => {
     p.certificates[1].replacedBy = p.certificates[0].id
     expect(clientCopy(p, by).certificates.map((c) => c.id)).toEqual([p.certificates[0].id])
     expect(shareCounts(p, defaultShare()).certs).toBe(1)
+  })
+
+  it('leaves nothing behind that was typed as a remark, wherever it was typed', () => {
+    const p = job()
+    const secret = 'SECRET'
+    const floor = p.buildings[0].levels.find((l) => l.stairs?.length)!
+    floor.stairs[0].notes = secret
+    p.assets[0].pat = [{ date: '2026-01-01', cls: 'I', visual: true, result: 'pass', by: '', note: secret, earthOhm: 0.077 }]
+    p.points[1].joins = { N: { type: 'conn-block', note: secret } } as never
+    p.boards[0].make = secret
+    p.circuits[0].test.remarks = secret
+    p.points[1].test.note = secret
+    p.cables[0].test = { r1: 0.1, note: secret }
+    p.schematics = [{ id: 's', name: 'Two-way', parts: [], wires: [], notes: secret, created: '' }]
+    p.roads = [{ id: 'r', name: 'Drive', kind: 'road', pts: [], width: 3, notes: secret }] as never
+    expect(shareCounts(p, defaultShare()).remarks).toBeGreaterThanOrEqual(9)
+    expect(JSON.stringify(clientCopy(p, by, { ...defaultShare(), remarks: false }))).not.toContain(secret)
+    expect(JSON.stringify(clientCopy(p, by))).toContain(secret)
+  })
+
+  it('leaves out what was measured at the boards and the supply along with the other readings', () => {
+    const p = job()
+    p.boards[0].zdb = 0.311
+    p.boards[0].ipf = 1.234
+    p.supply.ze = 0.222
+    p.supply.pfc = 1.777
+    p.assets[0].pat = [{ date: '2026-01-01', cls: 'I', visual: true, result: 'pass', by: '', note: '', earthOhm: 0.077 }]
+    const text = JSON.stringify(clientCopy(p, by, { ...defaultShare(), readings: false, certs: 'none' }))
+    for (const n of ['0.311', '1.234', '0.222', '1.777', '0.077']) expect(text).not.toContain(n)
+    expect(JSON.stringify(clientCopy(p, by))).toContain('0.311')
+  })
+
+  it('never carries what the job is priced at, or where it has got to', () => {
+    const p = job()
+    p.quote = { number: 'Q0001', date: '2026-01-01', validDays: 30, lines: [], rate: 45, markup: 15, detail: 'total', terms: '' }
+    p.status = 'quoted'
+    const c = clientCopy(p, by)
+    expect(c.quote).toBeUndefined()
+    expect(c.status).toBeUndefined()
+  })
+
+  it('takes a photo only where it is wanted, not private, and what it is of goes too', () => {
+    const p = job()
+    const [open, hidden] = [p.notebook!.find((n) => n.client)!, p.notebook!.find((n) => !n.client)!]
+    p.observations = [
+      { id: 'ob', code: 'NOTE', text: '', where: '', created: '', resolved: false },
+      { id: 'c2', code: 'C2', text: '', where: '', created: '', resolved: false },
+    ]
+    const at = (id: string, on: NonNullable<typeof p.photos>[number]['on'], priv?: boolean) => ({ id, on, created: '', w: 1, h: 1, ...(priv ? { private: true } : {}) })
+    p.photos = [at('job', { t: 'job' }), at('priv', { t: 'job' }, true), at('note', { t: 'note', id: open.id }), at('own', { t: 'note', id: hidden.id }), at('day', { t: 'day', id: p.progress!.days[0].id }), at('pin', { t: 'obs', id: 'ob' }), at('fault', { t: 'obs', id: 'c2' })]
+    const ids = (o: Partial<ReturnType<typeof defaultShare>>) => clientCopy(p, by, { ...defaultShare(), ...o }).photos?.map((x) => x.id)
+    expect(ids({})).toEqual(['job', 'note', 'pin', 'fault'])
+    expect(ids({ dayLog: true })).toEqual(['job', 'note', 'day', 'pin', 'fault'])
+    expect(ids({ remarks: false })).toEqual(['job', 'note', 'fault'])
+    expect(ids({ photos: false })).toBeUndefined()
+    expect(shareCounts(p, defaultShare())).toMatchObject({ photos: 4, photosKept: 3 })
+    expect(shareCounts(p, { ...defaultShare(), photos: false })).toMatchObject({ photos: 4 })
+  })
+
+  it('sends a certificate without the workings behind it, and with the photos that were printed on it', () => {
+    const p = job()
+    const c = p.certificates[0]
+    Object.assign(c, { accepted: ['x'], pulled: { at: '2026-01-01', mark: 'MARK' }, notice: { needed: true, ref: 'NOTICE' }, reason: 'Serial number put right' })
+    c.photos = [{ id: 'shown', item: 1, caption: 'Cracked socket' }]
+    // what it was taken of has since been taken off the job
+    p.photos = [{ id: 'shown', on: { t: 'obs', id: 'gone' }, created: '', w: 1, h: 1 }, { id: 'other', on: { t: 'obs', id: 'gone' }, created: '', w: 1, h: 1 }]
+    const d = clientCopy(p, by)
+    expect(d.certificates[0]).toMatchObject({ reason: 'Serial number put right', photos: c.photos })
+    for (const k of ['accepted', 'pulled', 'notice']) expect(d.certificates[0]).not.toHaveProperty(k)
+    expect(d.photos?.map((x) => x.id)).toEqual(['shown'])
+    // a certificate goes whole: turning photos off leaves its own with it
+    expect(pictureIds(clientCopy(p, by, { ...defaultShare(), photos: false }))).toEqual(['shown'])
+    expect(pictureIds(clientCopy(p, by, { ...defaultShare(), photos: false, certs: 'none' }))).toEqual([])
+    expect(shareCounts(p, defaultShare())).toMatchObject({ photos: 1, printed: 1, photosKept: 1 })
+  })
+
+  it('never carries the drawing a floor was traced from', () => {
+    const p = job()
+    p.buildings[0].levels[0].underlay = { photoId: 'plan', x: 0, y: 0, scale: 0.01, opacity: 0.6, w: 100, h: 100 }
+    expect(pictureIds(p)).toContain('plan')
+    expect(pictureIds(clientCopy(p, by))).toEqual([])
+    expect(JSON.stringify(clientCopy(p, by))).not.toContain('underlay')
   })
 
   it('counts what a copy would hold', () => {

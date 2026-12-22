@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { polyArea, rectPoly as rect, v } from '../geom/geom'
-import { addGround, along, groundAt, groundFloor, groundHeight, groundHit, groundPieces, groundSize, heightIn, heightWords, highOf, isArea, isLine, lowOf, removeGround, slopes, stepsIn } from './ground'
+import { addGround, along, groundAt, groundFloor, groundHeight, groundPieces, groundSize, heightIn, heightWords, isArea, isLine, lowOf, removeGround, slopes, stepsIn } from './ground'
 import { addRoom, newProject } from './ops'
 import { ensureGrounds } from './site'
 
@@ -44,7 +44,6 @@ describe('the garden', () => {
     const bank = addGround(p, 'lawn', rectPoly(0, 0, 10, 4), { level: 0, to: 1.2, dir: 2 })
     expect(slopes(bank)).toBe(true)
     expect(lowOf(bank)).toBe(0)
-    expect(highOf(bank)).toBe(1.2)
     // dir 2 climbs down the drawing
     expect(heightIn(bank, v(5, 0))).toBeCloseTo(0)
     expect(heightIn(bank, v(5, 2))).toBeCloseTo(0.6)
@@ -128,12 +127,8 @@ describe('the garden', () => {
     expect(fence.level).toBe(1.8)
     expect(groundSize(fence)).toBeCloseTo(18)
     // how tall a fence stands is not how high the ground is
-    expect(highOf(fence)).toBe(0)
+    expect(lowOf(fence)).toBe(0)
     expect(groundHeight(p, v(5, 0.01))).toBe(0)
-    // a tap near the fence finds the fence, a tap out on the grass finds the grass
-    expect(groundHit(p, v(5, 0.2))?.kind).toBe('fence')
-    expect(groundHit(p, v(5, 4))?.kind).toBe('lawn')
-    expect(groundHit(p, v(30, 30))).toBeUndefined()
     expect(groundPieces(p).pieces.every((x) => !isLine(x.g))).toBe(true)
   })
 

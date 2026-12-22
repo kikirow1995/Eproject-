@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Cable } from '../model/types'
-import { effectiveLength, graphOf, lengthsFrom, pathEdges, pathsFrom, shortestPath, type CircuitGraph } from './network'
+import { effectiveLength, graphOf, lengthsFrom, pathEdges, pathsFrom, type CircuitGraph } from './network'
 
 /** A network straight from a list of legs: node 0 is the board. */
 function net(legs: [number, number, number][], points: number, straps: number[] = []): CircuitGraph {
@@ -98,7 +98,7 @@ describe('effective length to every point at once', () => {
     }
   })
 
-  it('finds the same shortest routes in one pass as one at a time', () => {
+  it('finds the shortest route to everything, and the cables it goes by', () => {
     const rand = rng(11)
     for (let round = 0; round < 40; round++) {
       const n = 2 + Math.floor(rand() * 12)
@@ -111,10 +111,18 @@ describe('effective length to every point at once', () => {
       }
       const g = net(legs, n)
       const t = pathsFrom(g, g.board)
+      expect(t.dist[g.board]).toBe(0)
+      // no cable gives a short cut
+      for (const e of g.edges) if (isFinite(t.dist[e.a]) || isFinite(t.dist[e.b])) expect(Math.abs(t.dist[e.a] - t.dist[e.b])).toBeLessThanOrEqual(e.length)
       for (let i = 0; i < g.keys.length; i++) {
-        const sp = i === g.board ? { length: 0, edges: [] as number[] } : shortestPath(g, g.board, i)
-        expect(t.dist[i]).toBe(sp ? sp.length : Infinity)
-        expect(pathEdges(g, t, i)).toEqual(sp ? sp.edges : [])
+        // and each route is an unbroken run of cables from the board that comes to its length
+        const run = pathEdges(g, t, i)
+        let at = g.board
+        for (const ei of run) at = g.edges[ei].a === at ? g.edges[ei].b : g.edges[ei].a
+        if (isFinite(t.dist[i])) {
+          expect(at).toBe(i)
+          expect(run.reduce((s, ei) => s + g.edges[ei].length, 0)).toBe(t.dist[i])
+        } else expect(run).toEqual([])
       }
     }
   })

@@ -489,9 +489,9 @@ export function insetPoly(poly: Vec2[], d: number): Vec2[] {
 
 /** Number of rises for a climb, at a comfortable 190 mm or so each. */
 export const stairSteps = (rise: number) => Math.max(2, Math.round(rise / 0.19))
-/** Rises on this staircase: what was set for it, or else worked out from the height it climbs. */
 /** The most steps one staircase can have: generous, so that a build need not be to scale. */
 export const STAIR_MAX_STEPS = 200
+/** Rises on this staircase: what was set for it, or else worked out from the height it climbs. */
 export const stairCount = (s: Stair, rise: number) => Math.max(2, Math.min(STAIR_MAX_STEPS, Math.round(s.steps ?? stairSteps(rise))))
 
 /** Whether the shape is one of the everyday ones. */
@@ -565,9 +565,46 @@ export function levelTags(b: Building): Map<string, string> {
   return tags
 }
 
+const STOREYS = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor', 'Sixth floor']
+/** Half a metre down is a step down to the kitchen; further than that is below ground. */
+export const BELOW_GROUND = -0.5
+
+/** What a storey at this height is called unless it is given a name: by how many are under it, above ground or below. */
+export function storeyName(b: Building, elevation: number, exceptId?: string): string {
+  const own = b.levels.filter((l) => !l.attic && l.id !== exceptId)
+  if (elevation < BELOW_GROUND) {
+    const over = own.filter((l) => l.elevation < BELOW_GROUND && l.elevation > elevation + 0.01).length
+    return over ? `Basement ${over + 1}` : 'Basement'
+  }
+  const n = own.filter((l) => l.elevation >= BELOW_GROUND && l.elevation < elevation - 0.01).length
+  return STOREYS[n] ?? `Level ${n}`
+}
+
 export function levelBelow(b: Building, level: Level): Level | undefined {
   if (sideAttic(level)) return b.levels.find((l) => l.id === level.attic!.over)
   return b.levels.filter((l) => !sideAttic(l) && l.elevation < level.elevation - 0.01).sort((p, q) => q.elevation - p.elevation)[0]
+}
+
+/** Whether two stretches cross, other than by meeting at an end. */
+function cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const side = (p: Vec2, q: Vec2, r: Vec2) => {
+    const n = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+    return Math.abs(n) < 1e-9 ? 0 : Math.sign(n)
+  }
+  return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0
+}
+
+/** Whether an outline crosses over itself, like a bow tie. */
+export function crossesItself(poly: Vec2[]): boolean {
+  const n = poly.length
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) if (!(i === 0 && j === n - 1) && cross(poly[i], poly[(i + 1) % n], poly[j], poly[(j + 1) % n])) return true
+  return false
+}
+
+/** Whether an outline can be a room: it has some floor to it, is the same way round as it was, and does not cross itself. */
+export function soundOutline(poly: Vec2[], was: Vec2[]): boolean {
+  const a = polyArea(poly)
+  return Math.abs(a) >= 0.1 && Math.sign(a) === Math.sign(polyArea(was)) && !crossesItself(poly)
 }
 
 // ───────────────────────── Enclosed spaces ─────────────────────────

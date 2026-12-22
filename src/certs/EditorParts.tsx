@@ -2,17 +2,21 @@
 // inspection schedules, observations and declarations. Each box carries a
 // `data-f` mark so the check before issue can take the user straight to it.
 
-import { BookOpen, Check, DatabaseZap, Plus, Search, Trash2 } from 'lucide-react'
+import { BookOpen, Camera, Check, DatabaseZap, Plus, Search, Trash2 } from 'lucide-react'
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { PhotosOn } from '../features/Photos'
 import { today } from '../model/ops'
+import { photosOn } from '../model/photos'
 import { useProject, useStore } from '../model/store'
+import type { Certificate } from '../model/types'
 import { Modal, Toggle } from '../ui/kit'
 import { SignaturePad } from '../ui/Signature'
-import { projectObservations } from './autofill'
+import { mayBeAbsent, type Absent } from './absent'
 import './certs.css'
 import { addMonths } from './due'
+import { codedSchedule, keepCode, newObservations } from './merge'
 import { libraryText, OBS_KEY, phraseKey, remember, saved, searchLibrary, suggest } from './phrases'
-import { allItems, chkKey, extraItems, isAdded, isCode, itemLabel, observations, sigKey, str, type CheckItem, type FieldDef, type ObsRow, type SectionDef } from './schema'
+import { allItems, blank, boxValue, chkKey, codeFor, counted, extraItems, isAdded, isCode, itemLabel, numbered, observations, OPTIONAL_ROLES, sigKey, str, type CheckItem, type FieldDef, type FormDef, type ObsRow, type SectionDef } from './schema'
 
 export type Data = Record<string, unknown>
 export type SetFn = (fn: (d: Data) => void, key?: string) => void
@@ -135,32 +139,52 @@ export function FieldInput({ f, value, onChange, mark, formId, quick }: { f: Fie
       <label>{f.label}</label>
       {input}
       {quick}
-      {!quick && f.type === 'date' && !v && <Chips options={['Today']} onPick={() => onChange(today())} />}
+      {!quick && f.type === 'date' && f.id !== 'lastInspection' && !v && <Chips options={['Today']} onPick={() => onChange(today())} />}
       {!quick && QUICK[f.id] && !v && <Chips options={QUICK[f.id]} onPick={onChange} />}
       {f.hint && <span className="tiny faint">{f.hint}</span>}
     </div>
   )
 }
 
-export function Fields({ fields, data, set, formId }: { fields: FieldDef[]; data: Data; set: SetFn; formId: string }) {
+/** The boxes on "Test instruments used": one tester that does everything is entered once. */
+const TESTERS = ['instContinuity', 'instInsulation', 'instLoop', 'instRcd', 'instElectrode']
+
+export function Fields({ fields, data, set, formId, issued }: { fields: FieldDef[]; data: Data; set: SetFn; formId: string; issued: boolean }) {
   // the next inspection is so many years on from this one
   const base = /^\d{4}-\d{2}-\d{2}$/.test(str(data.inspDateTo)) ? str(data.inspDateTo) : today()
   const years = [1, 3, 5, 10]
+  // and the next service or test so many months on from this visit
+  const visit = /^\d{4}-\d{2}-\d{2}$/.test(str(data.visitDate)) ? str(data.visitDate) : today()
+  const months: [string, number][] = [['1 month', 1], ['6 months', 6], ['1 year', 12]]
   return (
     <div className="cert-fields">
       {fields.map((f) => (
         <div key={f.id} className={f.w ? `w${f.w}` : ''}>
+          {f.auto && counted(f.id, data) !== undefined ? (
+            // counted from the certificate itself, so it cannot be left wrong
+            <div className="field" data-f={f.id}>
+              <label>{f.label}</label>
+              <div className="cx-counted">{str(boxValue(f, data, issued))}</div>
+            </div>
+          ) : (
           <FieldInput
             f={f}
             formId={formId}
             value={data[f.id]}
             onChange={(v) => set((d) => void (d[f.id] = v), f.id)}
             quick={
-              f.id === 'nextInspectionDate' ? (
+              f.id === 'instMft' && !blank(data.instMft) && TESTERS.some((id) => str(data[id]) !== str(data.instMft)) ? (
+                <button type="button" className="btn sm cx-edit" onClick={() => set((d) => void TESTERS.forEach((id) => (d[id] = d.instMft)))}>
+                  Same tester for every test
+                </button>
+              ) : f.id === 'nextVisit' ? (
+                <Chips options={months.map(([t]) => t)} on={months.find(([, n]) => addMonths(visit, n) === str(data[f.id]))?.[0]} onPick={(o) => set((d) => void (d[f.id] = addMonths(visit, months.find(([t]) => t === o)![1])), f.id)} />
+              ) : f.id === 'nextInspectionDate' ? (
                 <Chips options={years.map((y) => `${y} year${y === 1 ? '' : 's'}`)} on={years.map((y) => (addMonths(base, y * 12) === str(data[f.id]) ? `${y} year${y === 1 ? '' : 's'}` : '')).find(Boolean)} onPick={(o) => set((d) => void (d[f.id] = addMonths(base, parseInt(o) * 12)), f.id)} />
               ) : undefined
             }
           />
+          )}
         </div>
       ))}
     </div>
@@ -176,7 +200,9 @@ export const outcomeClass = (o: string) => (o === 'C1' ? 'c1' : o === 'C2' || o 
  * code gets an observation of its own, and the two are kept in step from both
  * ends: the code can be changed here or on the observation.
  */
-export function Checklist({ sec, data, set, hasObs }: { sec: Extract<SectionDef, { kind: 'checklist' }>; data: Data; set: SetFn; hasObs: boolean }) {
+export function Checklist({ form, sec, data, set, hasObs, locked }: { form: FormDef; sec: Extract<SectionDef, { kind: 'checklist' }>; data: Data; set: SetFn; hasObs: boolean; locked: boolean }) {
+  const p = useProject()
+  const [asking, setAsking] = useState(false)
   const items = allItems(sec, data)
   const real = items.filter((i) => !i.head)
   // an added item with nothing written on it is not an item yet
@@ -190,17 +216,28 @@ export function Checklist({ sec, data, set, hasObs }: { sec: Extract<SectionDef,
       d[k] = next
       if (!sync) return
       const list = [...observations(d)]
-      const idx = list.findIndex((x) => x.item === it.no)
+      // the one that gives the item its code now, where there are several against it
+      const was = codeFor(list, it.no)
+      const idx = list.findIndex((x) => x.item === it.no && x.code === was)
       if (isCode(next)) {
         if (idx >= 0) list[idx] = { ...list[idx], code: next }
         else list.push({ code: next, text: it.text, where: '', item: it.no })
       } else if (idx >= 0 && (list[idx].text.trim() === it.text.trim() || !list[idx].text.trim())) list.splice(idx, 1)
       d.obs = list
+      if (isCode(next)) keepCode(form, d, it.no)
     })
-  const fill = (o: string) =>
+  const fill = (o: string, only: readonly CheckItem[] = counted) =>
     set((d) => {
-      for (const it of counted) if (!str(d[chkKey(sec.id, it.no)])) d[chkKey(sec.id, it.no)] = o
+      for (const it of only) if (!str(d[chkKey(sec.id, it.no)])) d[chkKey(sec.id, it.no)] = o
     })
+  const absent = locked ? [] : mayBeAbsent(form, sec, data, p)
+  /** The items under each heading that are still to be recorded. */
+  const under = new Map<string, CheckItem[]>()
+  let head = ''
+  for (const it of items) {
+    if (it.head) head = it.no
+    else if (head && !str(data[chkKey(sec.id, it.no)]) && !(isAdded(it.no) && !it.text.trim())) under.set(head, [...(under.get(head) ?? []), it])
+  }
   const addItem = () =>
     set((d) => {
       const extra = extraItems(d, sec.id)
@@ -234,13 +271,44 @@ export function Checklist({ sec, data, set, hasObs }: { sec: Extract<SectionDef,
           </span>
         )}
       </div>
+      {absent.length > 0 && (
+        <button type="button" className="btn sm cx-edit" style={{ marginBottom: 8 }} onClick={() => setAsking(true)}>
+          Mark N/A what the job does not have…
+        </button>
+      )}
+      {asking && (
+        <AbsentModal
+          list={absent}
+          onClose={() => setAsking(false)}
+          onDone={(nos) => {
+            fill(
+              'N/A',
+              real.filter((x) => nos.includes(x.no)),
+            )
+            setAsking(false)
+          }}
+        />
+      )}
       {items.map((it) =>
         it.head ? (
           <div key={`h${it.no}`} className="check-row head" style={{ gridTemplateColumns: '48px minmax(0,1fr)' }}>
             <span className="no">{itemLabel(it.no)}</span>
-            <span>
-              {it.text}
-              {it.ref && <span className="tiny faint"> ({it.ref})</span>}
+            <span className="row wrap" style={{ gap: '4px 8px' }}>
+              <span className="cx-grow">
+                {it.text}
+                {it.ref && <span className="tiny faint"> ({it.ref})</span>}
+              </span>
+              {!locked && (under.get(it.no)?.length ?? 0) > 1 && (
+                <span className="cx-rest cx-edit">
+                  {['✓', 'N/A']
+                    .filter((o) => sec.outcomes.includes(o))
+                    .map((o) => (
+                      <button key={o} type="button" title={`Record the rest of this part as ${o === '✓' ? 'satisfactory' : 'not applicable'}`} aria-label={`${it.text}: rest ${o}`} onClick={() => fill(o, under.get(it.no))}>
+                        Rest {o}
+                      </button>
+                    ))}
+                </span>
+              )}
             </span>
           </div>
         ) : (
@@ -286,6 +354,54 @@ export function Checklist({ sec, data, set, hasObs }: { sec: Extract<SectionDef,
         <Plus size={14} /> Add an item
       </button>
     </div>
+  )
+}
+
+/** What the job may not have, to be marked N/A in one go. What the project shows is not there starts ticked. */
+function AbsentModal({ list, onClose, onDone }: { list: Absent[]; onClose: () => void; onDone: (items: string[]) => void }) {
+  const [on, setOn] = useState(() => new Set(list.filter((x) => x.sure).map((x) => x.what)))
+  const items = list.filter((x) => on.has(x.what)).flatMap((x) => x.items)
+  return (
+    <Modal
+      title="What does the job not have?"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!items.length} onClick={() => onDone(items)}>
+            Mark {items.length} item{items.length === 1 ? '' : 's'} N/A
+          </button>
+        </>
+      }
+    >
+      <div className="cx-root col gap4">
+        <p className="small muted">Ticked ones are not in this project. Untick anything that is really there. Items already recorded are left alone.</p>
+        {list.map((x) => (
+          <label key={x.what} className="cx-tickrow">
+            <input
+              type="checkbox"
+              checked={on.has(x.what)}
+              onChange={() =>
+                setOn((s) => {
+                  const n = new Set(s)
+                  if (!n.delete(x.what)) n.add(x.what)
+                  return n
+                })
+              }
+            />
+            <span className="grow small">
+              No {x.what}
+              <span className="tiny faint" style={{ display: 'block' }}>
+                {x.items.length === 1 ? 'Item' : 'Items'} {x.items.join(', ')}
+                {x.sure ? '' : ' · the project does not say'}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </Modal>
   )
 }
 
@@ -345,28 +461,58 @@ function ObsLibrary({ onPick, onClose }: { onPick: (o: ObsRow) => void; onClose:
   )
 }
 
-/** `schedId` is the inspection schedule whose items the observations are tied to, where the form has one. */
-export function Observations({ data, set, schedId }: { data: Data; set: SetFn; schedId?: string }) {
+/** The photos put with an observation in the project, and the button that adds one. */
+function ObsPhotos({ oid, cert, n }: { oid?: string; cert: Certificate; n: number }) {
+  const p = useProject()
+  const [open, setOpen] = useState(false)
+  if (cert.status === 'issued') {
+    const sent = (cert.photos ?? []).filter((x) => x.item === n).length
+    return sent ? (
+      <span className="tiny muted">
+        <Camera size={13} style={{ verticalAlign: -2 }} /> {sent} photo{sent === 1 ? '' : 's'}, at the end of the PDF
+      </span>
+    ) : null
+  }
+  if (!oid || !p.observations.some((o) => o.id === oid)) return null
+  const list = photosOn(p, { t: 'obs', id: oid })
+  const kept = list.filter((x) => x.private).length
+  return (
+    <div>
+      <button type="button" className="btn sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Camera size={14} /> {list.length ? `${list.length} photo${list.length === 1 ? '' : 's'}` : 'Add a photo'}
+      </button>
+      {kept > 0 && <span className="tiny muted"> {kept === list.length ? 'Kept' : `${kept} kept`} out of the client’s copy, so not printed</span>}
+      {open && <PhotosOn on={{ t: 'obs', id: oid }} title={false} />}
+    </div>
+  )
+}
+
+export function Observations({ form, cert, set }: { form: FormDef; cert: Certificate; set: SetFn }) {
   const p = useProject()
   const [lib, setLib] = useState(false)
+  const { data } = cert
   const list = observations(data)
+  const sched = codedSchedule(form)
+  const items = sched ? allItems(sched, data).filter((x) => !(isAdded(x.no) && !x.text.trim())) : []
+  const waiting = cert.status === 'issued' ? [] : newObservations(p, data)
   const upd = (i: number, patch: Partial<ObsRow>, key?: string) => set((d) => void (d.obs = observations(d).map((o, n) => (n === i ? { ...o, ...patch } : o))), key)
-  const recode = (i: number, code: string) =>
+  /** Change an observation, and bring the item or items it stands for on the inspection schedule into step. */
+  const settle = (i: number, patch: Partial<ObsRow>) =>
     set((d) => {
-      const o = observations(d)[i]
-      d.obs = observations(d).map((x, n) => (n === i ? { ...x, code } : x))
-      // the item on the inspection schedule takes the same code
-      if (o?.item && schedId) d[chkKey(schedId, o.item)] = code
+      const was = observations(d)[i]
+      d.obs = observations(d).map((o, n) => (n === i ? { ...o, ...patch } : o))
+      keepCode(form, d, was.item)
+      if (patch.item) keepCode(form, d, patch.item)
     })
   const remove = (i: number) =>
     set((d) => {
       const o = observations(d)[i]
       d.obs = observations(d).filter((_, n) => n !== i)
-      // with its observation gone the item is no longer coded: it is left to be recorded afresh
-      if (o?.item && schedId && d[chkKey(schedId, o.item)] === o.code) d[chkKey(schedId, o.item)] = ''
+      if (o) keepCode(form, d, o.item)
     })
+  const order = numbered(list)
   const part = (codes: string[], title: string, sub: string) => {
-    const mine = list.map((o, i) => ({ o, i })).filter((x) => codes.includes(x.o.code))
+    const mine = order.filter((x) => codes.includes(x.o.code))
     return (
       <div className="col gap4">
         <div className="row wrap">
@@ -374,24 +520,44 @@ export function Observations({ data, set, schedId }: { data: Data; set: SetFn; s
           <span className="tiny muted">{sub}</span>
         </div>
         {mine.length === 0 && <div className="small faint">None recorded.</div>}
-        {mine.map(({ o, i }) => (
+        {mine.map(({ o, i, n }) => (
           <div key={i} className="card tight col gap4" data-f={`obs:${i}`} style={{ borderLeft: `3px solid var(--${o.code === 'C1' || o.code === 'C2' ? 'bad' : 'warn'})` }}>
             <div className="row">
+              <b className="small mono" title="Its number on the printed report">
+                {n}
+              </b>
               <span className="outcomes">
                 {CODES.map((c) => (
-                  <button key={c} type="button" className={o.code === c ? `on ${outcomeClass(c)}` : ''} title={CODE_TEXT[c]} onClick={() => recode(i, c)}>
+                  <button key={c} type="button" className={o.code === c ? `on ${outcomeClass(c)}` : ''} title={CODE_TEXT[c]} onClick={() => settle(i, { code: c })}>
                     {c}
                   </button>
                 ))}
               </span>
-              {o.item && <span className="chip">item {itemLabel(o.item)}</span>}
               <span className="grow" />
-              <button type="button" className="icon-btn sm cx-edit" aria-label="Delete observation" onClick={() => remove(i)}>
+              <button type="button" className="icon-btn sm cx-edit" aria-label={`Delete observation ${n}`} onClick={() => remove(i)}>
                 <Trash2 size={14} />
               </button>
             </div>
-            <Area className="input" style={{ height: 'auto', padding: 8 }} rows={2} value={o.text} placeholder="Observation" label="Observation" phrase={OBS_KEY} onChange={(v) => upd(i, { text: v }, `ot${i}`)} />
-            <input className="input" style={{ height: 34 }} value={o.where} placeholder="Location" aria-label="Location" onChange={(e) => upd(i, { where: e.target.value }, `ow${i}`)} />
+            <Area className="input" style={{ height: 'auto', padding: 8 }} rows={2} value={o.text} placeholder="Observation" label={`Observation ${n}`} phrase={OBS_KEY} onChange={(v) => upd(i, { text: v }, `ot${i}`)} />
+            <input className="input" style={{ height: 34 }} value={o.where} placeholder="Location" aria-label={`Location of observation ${n}`} onChange={(e) => upd(i, { where: e.target.value }, `ow${i}`)} />
+            {items.length > 0 && (
+              <select className="input" style={{ height: 34 }} value={o.item} aria-label={`Item on the inspection schedule for observation ${n}`} onChange={(e) => settle(i, { item: e.target.value })}>
+                <option value="">Which item is it against?</option>
+                {o.item && !items.some((x) => x.no === o.item) && <option value={o.item}>Item {itemLabel(o.item)}</option>}
+                {items.map((x) =>
+                  x.head ? (
+                    <option key={x.no} disabled>
+                      — {x.text} —
+                    </option>
+                  ) : (
+                    <option key={x.no} value={x.no}>
+                      {itemLabel(x.no)} {x.text}
+                    </option>
+                  ),
+                )}
+              </select>
+            )}
+            <ObsPhotos oid={o.oid} cert={cert} n={n} />
           </div>
         ))}
       </div>
@@ -406,18 +572,9 @@ export function Observations({ data, set, schedId }: { data: Data; set: SetFn; s
         <button type="button" className="btn sm" onClick={() => setLib(true)}>
           <BookOpen size={14} /> Common observations
         </button>
-        {p.observations.some((o) => o.code !== 'NOTE' && !o.resolved) && (
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() =>
-              set((d) => {
-                const cur = observations(d)
-                d.obs = [...cur, ...projectObservations(p).filter((x) => !cur.some((y) => y.text === x.text))]
-              })
-            }
-          >
-            <DatabaseZap size={14} /> Pull from the project
+        {waiting.length > 0 && (
+          <button type="button" className="btn sm" onClick={() => set((d) => void (d.obs = [...observations(d), ...newObservations(p, d)]))}>
+            <DatabaseZap size={14} /> Bring in {waiting.length} from the project
           </button>
         )}
       </div>
@@ -441,8 +598,24 @@ export function Observations({ data, set, schedId }: { data: Data; set: SetFn; s
 
 export function Signatures({ sec, data, set, locked, company }: { sec: Extract<SectionDef, { kind: 'signatures' }>; data: Data; set: SetFn; locked: boolean; company: string }) {
   const s = useStore((x) => x.settings)
+  // the people who can be the same one: not the customer, nor whoever is asked to authorise it
+  const ours = sec.roles.filter((r) => !OPTIONAL_ROLES.has(r.id))
+  const [one, ...others] = ours
+  const parts = ['name', 'position', 'date', 'signature', 'company']
+  const signed = !!one && !!str(data[sigKey(one.id, 'name')]).trim() && !!str(data[sigKey(one.id, 'signature')])
+  const alike = others.every((r) => parts.every((k) => str(data[sigKey(r.id, k)]) === str(data[sigKey(one.id, k)])))
   return (
     <div className="col gap12">
+      {others.length > 0 && !locked && !alike && (
+        <div className="cx-banner cx-edit" style={{ marginTop: 0 }}>
+          <div className="cx-grow">
+            <b>Same person for {others.length === 1 ? 'both' : `all ${others.length + 1}`}?</b> {signed ? `Put ${str(data[sigKey(one.id, 'name')])}’s name, date and signature on every one.` : `Sign “${one.label}” first, then come back here.`}
+          </div>
+          <button type="button" className="btn sm" disabled={!signed} onClick={() => set((d) => void others.forEach((r) => parts.forEach((k) => (d[sigKey(r.id, k)] = d[sigKey(one.id, k)] ?? ''))))}>
+            Same person signs {others.length === 1 ? 'both' : `all ${others.length + 1}`}
+          </button>
+        </div>
+      )}
       {sec.roles.map((r) => {
         const k = (part: string) => sigKey(r.id, part)
         return (

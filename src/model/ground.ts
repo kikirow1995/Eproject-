@@ -3,7 +3,7 @@
 // hedges and walls that run round them.
 
 import { difference, intersection, union } from 'polyclip-ts'
-import { bbox, buildingFootprint, closestOnSeg, pointInPoly, polyArea, toSite, v } from '../geom/geom'
+import { bbox, buildingFootprint, pointInPoly, polyArea, toSite, v } from '../geom/geom'
 import { uid } from './ops'
 import type { Ground, GroundKind, ID, Project, Vec2 } from './types'
 
@@ -54,9 +54,8 @@ export function removeGround(p: Project, id: ID) {
   if (p.ground) p.ground = p.ground.filter((g) => g.id !== id)
 }
 
-/** The lowest and highest a piece of ground gets. */
+/** The lowest a piece of ground gets. */
 export const lowOf = (g: Ground) => (isLine(g) ? 0 : Math.min(g.level, g.to ?? g.level))
-export const highOf = (g: Ground) => (isLine(g) ? 0 : Math.max(g.level, g.to ?? g.level))
 
 /** Whether a surface slopes or steps from one height to another. */
 export const slopes = (g: Ground) => !isLine(g) && g.to !== undefined && Math.abs(g.to - g.level) > 1e-6
@@ -97,21 +96,6 @@ export function groundAt(p: Pick<Project, 'ground'>, at: Vec2): { g: Ground; y: 
 
 /** How high the ground is at a place on the site: 0 where nothing has been laid. */
 export const groundHeight = (p: Pick<Project, 'ground'>, at: Vec2): number => groundAt(p, at)?.y ?? 0
-
-/** The piece of garden at a place on plan: a fence or hedge near the tap first, then the uppermost surface. */
-export function groundHit(p: Pick<Project, 'ground'>, at: Vec2, reach = 0.3): Ground | undefined {
-  const list = p.ground ?? []
-  let best: { g: Ground; d: number } | undefined
-  for (const g of list) {
-    if (!isLine(g)) continue
-    const half = (GROUND_KIND[g.kind].thick ?? 0.1) / 2 + reach
-    for (let i = 1; i < g.pts.length; i++) {
-      const d = closestOnSeg(at, g.pts[i - 1], g.pts[i]).d
-      if (d <= half && (!best || d < best.d)) best = { g, d }
-    }
-  }
-  return best?.g ?? groundAt(p, at)?.g
-}
 
 // ───────────────────────── What shows of each surface ─────────────────────────
 

@@ -1,24 +1,50 @@
 import { Check, Copy, Download, HardDriveDownload, Share, Smartphone, Upload } from 'lucide-react'
-import { useState } from 'react'
-import { backupAll } from '../model/backup'
-import { useStore } from '../model/store'
+import { useRef, useState, type ReactNode } from 'react'
+import { backupAll, importFile } from '../model/backup'
+import { useHints, useStore } from '../model/store'
 import { APP_URL, install, useInstall } from '../platform/install'
-import { fmtDate } from '../ui/kit'
+import { fmtDate, Toggle } from '../ui/kit'
 
 /** How long a backup is good for before the app suggests a new one, days. */
 const STALE_DAYS = 7
 
+/** Choosing a file to bring in: a backup, one build, or a copy that was sent. `box` has to be somewhere on the screen. */
+export function useImport(): { pick: () => void; box: ReactNode } {
+  const file = useRef<HTMLInputElement>(null)
+  return {
+    pick: () => file.current?.click(),
+    box: (
+      <input
+        ref={file}
+        type="file"
+        accept=".json,application/json"
+        aria-label="A file to bring in"
+        className="hide"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) void importFile(f)
+          e.target.value = ''
+        }}
+      />
+    ),
+  }
+}
+
 /** Keeping the app and the builds on this phone: install it, back every build up, restore a backup. */
-export function OnThisDevice({ onRestore, compact }: { onRestore: () => void; compact?: boolean }) {
+export function OnThisDevice({ compact }: { compact?: boolean }) {
   const how = useInstall()
-  const count = useStore((s) => s.index.filter((m) => !m.sharedBy).length)
+  // a backup holds every build here, copies that were sent to this device among them
+  const count = useStore((s) => s.index.length)
   const last = useStore((s) => s.settings.lastBackup)
+  const since = useStore((s) => s.index.filter((m) => !m.sharedBy && (!last || m.updated > last)).length)
   const storageKind = useStore((s) => s.storageKind)
   const { toast } = useStore.getState()
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const { pick, box } = useImport()
   const age = last ? (Date.now() - Date.parse(last)) / 86400000 : Infinity
-  const stale = count > 0 && age > STALE_DAYS
+  // worth asking for only when there is work that is in no backup
+  const stale = since > 0 && age > STALE_DAYS
 
   const backup = () => {
     setBusy(true)
@@ -92,13 +118,41 @@ export function OnThisDevice({ onRestore, compact }: { onRestore: () => void; co
         <button className={`btn ${stale ? 'primary' : ''}`} onClick={backup} disabled={busy || count === 0}>
           <HardDriveDownload size={16} /> {busy ? 'Making…' : `Back up all builds${count ? ` (${count})` : ''}`}
         </button>
-        <button className="btn" onClick={onRestore}>
+        <button className="btn" onClick={pick}>
           <Upload size={16} /> Restore or import
         </button>
+        {box}
         <span className={`tiny ${stale ? 'warn-text' : 'muted'}`}>
-          {count === 0 ? 'Nothing to back up yet.' : last ? `Last backup ${fmtDate(last.slice(0, 10))}${stale ? ' — time for a new one' : ''}` : 'Not backed up yet — save a copy to Files, iCloud or Google Drive'}
+          {count === 0
+            ? 'Nothing to back up yet.'
+            : last
+              ? `Last backup ${fmtDate(last)}${stale ? `. ${since === 1 ? '1 build has' : `${since} builds have`} changed since: time for a new one` : since ? '' : '. Nothing has changed since'}`
+              : 'Not backed up yet — save a copy to Files, iCloud or Google Drive'}
         </span>
       </div>
     </div>
+  )
+}
+
+/** Whether the app may remark on wiring that looks unusual. */
+function WiringHints() {
+  const hints = useHints()
+  const { setSettings } = useStore.getState()
+  return (
+    <div className="card col gap8">
+      <div className="section-title">Wiring</div>
+      <Toggle label="Tell me when something looks wrong" checked={hints} onChange={(v) => setSettings((s) => void (s.hints = v))} />
+      <div className="tiny muted">Off: cables, switching and routes are taken just as you draw them, with nothing marked or questioned. On: anything unusual is pointed out on the plan and in the panels. Test results and the design figures for each circuit are not affected.</div>
+    </div>
+  )
+}
+
+/** What is set for this device whichever job is open: the same on the Settings screen and under More. */
+export function DeviceSettings() {
+  return (
+    <>
+      <OnThisDevice compact />
+      <WiringHints />
+    </>
   )
 }

@@ -4,16 +4,20 @@
 // on the plan and the hold-ups from the daily log. Tick them off as they are
 // dealt with, or go straight to the place each is about.
 
-import { Check, Eye, Footprints, MapPin, NotebookText, Search, X } from 'lucide-react'
+import { CalendarPlus, Check, Eye, Footprints, MapPin, NotebookText, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { downloadText, safeName } from '../model/actions'
+import { noteDates } from '../model/dates'
 import { NOTE_KIND, ago, allNotes, setDone, setRemark, waitingOn, type NoteView } from '../model/notes'
 import { readOnly, useProject, useStore } from '../model/store'
 import { today } from '../model/ops'
 import type { NoteKind } from '../model/types'
+import { calendarFile } from '../platform/calendar'
 import { OBS_COLOR } from '../plan/symbols'
 import { Empty, Field, Modal, Seg, fmtDate } from '../ui/kit'
 import { ObsEditor } from './Inspector'
 import { NoteEditor, QuickNote } from './NoteBits'
+import { CompanyStrip } from '../ui/Company'
 
 type Show = 'open' | 'all' | 'done'
 type KindFilter = 'any' | NoteKind | 'issue' | 'remark'
@@ -84,13 +88,13 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="note-text">{v.text || <span className="muted">Nothing written yet</span>}</div>
         <div className="note-meta">
-          <span className="note-tag">{v.source === 'issue' ? (v.code === 'NOTE' ? 'Note on the plan' : `Observation ${v.code}`) : v.source === 'remark' ? 'Remark' : v.source === 'day' ? 'Daily log' : v.kind === 'waiting' ? `Waiting on ${v.who ?? 'someone'}` : kind?.label}</span>
+          <span className="note-tag">{v.source === 'issue' ? (v.code === 'NOTE' ? 'Note on the plan' : `Issue ${v.code}`) : v.source === 'remark' ? 'Remark' : v.source === 'day' ? 'Daily log' : v.kind === 'waiting' ? `Waiting on ${v.who ?? 'someone'}` : kind?.label}</span>
           {(v.about || v.where) && (
             <span className="ellipsis">
               <MapPin size={12} style={{ verticalAlign: -2 }} /> {[v.about, v.where].filter(Boolean).join(' · ')}
             </span>
           )}
-          {v.due && <span className={late ? 'bad-text' : ''}>due {fmtDate(v.due)}</span>}
+          {v.due && <span className={late ? 'bad-text bold' : ''}>{late ? 'overdue, was due' : v.due === today() ? 'due today,' : 'due'} {fmtDate(v.due)}</span>}
           {v.when && <span>{v.source === 'day' ? fmtDate(v.when) : ago(v.when)}</span>}
           {v.by && <span>{v.by}</span>}
           {v.client && v.source === 'notebook' && (
@@ -141,14 +145,18 @@ export function NotesTab() {
   const [editing, setEditing] = useState<NoteView>()
   const all = useMemo(() => allNotes(p), [p])
   const waiting = useMemo(() => waitingOn(p), [p])
+  const dates = useMemo(() => noteDates(p), [p])
   const nOpen = all.filter((v) => v.open).length
   const nDone = all.filter((v) => v.done).length
 
-  // brought here to look at one note: make sure it is in the list
+  // brought here to look at one note, or one has just been added: make sure it is in the list
   useEffect(() => {
     if (!marked) return
     const v = all.find((x) => x.key === marked)
-    if (v && !v.open && show === 'open') setShow('all')
+    if (v && (show === 'open' ? !v.open : show === 'done' && !v.done)) setShow('all')
+    setKind('any')
+    setWho(undefined)
+    setQ('')
     const t = setTimeout(() => act().setUi({ noteId: undefined }), 2600)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -157,8 +165,9 @@ export function NotesTab() {
   const list = useMemo(() => {
     const s = q.trim().toLowerCase()
     return all.filter((v) => {
-      if (show === 'open' && !v.open) return false
-      if (show === 'done' && !v.done) return false
+      // looked for by its words, it is found whether or not it is done with
+      if (!s && show === 'open' && !v.open) return false
+      if (!s && show === 'done' && !v.done) return false
       if (kind !== 'any') {
         if (kind === 'issue' ? v.source !== 'issue' : kind === 'remark' ? v.source !== 'remark' : v.kind !== kind || v.source === 'issue' || v.source === 'remark') return false
       }
@@ -195,7 +204,8 @@ export function NotesTab() {
       </div>
       <div className="page">
         <div className="page-inner col gap12" style={{ maxWidth: 900 }}>
-          {!ro && <QuickNote pick />}
+          <CompanyStrip phone />
+          {!ro && <QuickNote pick onAdded={(n) => act().setUi({ noteId: `n:${n.id}` })} />}
           <div className="row wrap" style={{ gap: 6 }}>
             <div className="find-box" style={{ flex: '1 1 200px', maxWidth: 320 }}>
               <Search size={15} className="find-glass" />
@@ -206,6 +216,11 @@ export function NotesTab() {
                 </button>
               )}
             </div>
+            {dates.length > 0 && !ro && (
+              <button className="icon-btn" title="Put these dates in your calendar" aria-label="Put these dates in your calendar" onClick={() => downloadText(calendarFile(dates), `${safeName(p.name)}-to-do.ics`, 'text/calendar')}>
+                <CalendarPlus size={18} />
+              </button>
+            )}
             <div className="find-chips" style={{ padding: 0, flex: '1 1 auto' }}>
               {(
                 [
@@ -214,7 +229,7 @@ export function NotesTab() {
                   ['waiting', 'Waiting on'],
                   ['snag', 'Snags'],
                   ['note', 'Notes'],
-                  ['issue', 'Observations'],
+                  ['issue', 'Issues'],
                   ['remark', 'Remarks'],
                 ] as [KindFilter, string][]
               ).map(([id, label]) => (
@@ -239,7 +254,7 @@ export function NotesTab() {
             all.length === 0 ? (
               <Empty icon={<NotebookText size={26} />} title="Nothing written down yet" text="Leave a note on the job, or on any room, circuit, item or asset from its own panel. Notes that ask for something — a thing to do, something you are waiting on, a snag — stay on this list until they are ticked off." />
             ) : (
-              <div className="card muted">{show === 'open' ? 'Nothing left to deal with here.' : 'Nothing matches.'}</div>
+              <div className="card muted">{q.trim() ? `No note here says “${q.trim()}”.` : show === 'open' && kind === 'any' && !who ? 'Nothing left to deal with.' : 'Nothing of that kind here.'}</div>
             )
           ) : (
             <div className="col" style={{ gap: 6 }}>
@@ -253,9 +268,9 @@ export function NotesTab() {
       {cur?.source === 'notebook' && <NoteEditor id={cur.id} onClose={() => setEditing(undefined)} />}
       {cur?.source === 'remark' && <RemarkEditor v={cur} onClose={() => setEditing(undefined)} />}
       {cur?.source === 'issue' && (
-        <Modal title="Observation" onClose={() => setEditing(undefined)}>
+        <Modal title="Issue" onClose={() => setEditing(undefined)}>
           <div className="col gap12">
-            <ObsEditor id={cur.id} />
+            <ObsEditor key={cur.id} id={cur.id} />
           </div>
         </Modal>
       )}

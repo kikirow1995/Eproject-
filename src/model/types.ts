@@ -115,18 +115,34 @@ export interface Opening {
   width: number
   height: number
   sill: number
+  /** A door hung on its other side, and one that opens the other way: across the plan of it, and through the wall. Undefined: as it was put in. */
+  hinge?: 'other'
+  swing?: 'other'
 }
 
+/** A drawing — a photo of one, or a page of a PDF — put under the plan of a storey to trace over. */
 export interface Underlay {
-  /** Photo id of the traced image. */
+  /** The picture, kept with the photos. */
   photoId: ID
+  /** Its middle, on the plan of the building. */
   x: number
   y: number
-  /** Metres per image pixel. */
+  /** Metres to one dot of the picture. */
   scale: number
+  /** Degrees it has been turned, clockwise. */
+  turn?: number
+  /** How strongly it shows, 0 to 1. */
   opacity: number
+  /** The size of the picture, in dots. */
   w: number
   h: number
+  /** Its scale has been set from a distance on it. */
+  scaled?: boolean
+  /** It can be moved. Undefined: it is fixed where it is, so that drawing over it never shifts it. */
+  loose?: boolean
+  hidden?: boolean
+  /** What the file was called. */
+  name?: string
 }
 
 export interface Level {
@@ -316,6 +332,8 @@ export interface Ocpd {
   rating: number
   /** Rated short-circuit capacity, kA. */
   ka: number
+  /** Maximum Zs from the maker, Ω, for a device the standard tables do not cover. */
+  maxZs?: number
 }
 
 export type RcdType = 'AC' | 'A' | 'F' | 'B'
@@ -427,7 +445,14 @@ export interface CircuitTest {
   afddButton?: boolean
   remarks?: string
   date?: string
+  /** What was written down in place of a reading: not applicable, or a limitation. */
+  marks?: Partial<Record<ReadingKey, ReadingMark>>
+  /** `zs` was worked out from Zdb and the measured R1+R2, not read. */
+  zsCalc?: boolean
 }
+
+export type ReadingMark = 'N/A' | 'LIM'
+export type ReadingKey = 'r1' | 'rn' | 'r2' | 'r1r2' | 'r2only' | 'irLL' | 'irLE' | 'zs' | 'rcdMs' | 'ringLN' | 'ringLE'
 
 export interface Circuit {
   id: ID
@@ -448,6 +473,8 @@ export interface Circuit {
   method: RefMethod
   /** Design current Ib, A. When undefined the device rating is used. */
   ib?: number
+  /** A car charger that turns itself down when the rest of the house is busy. */
+  loadManaged?: boolean
   /** Ambient temperature, °C. */
   ambient: number
   /** Temperature of the ground round a buried cable, °C. Undefined: 20. */
@@ -484,6 +511,8 @@ export interface PointTest {
   ringLE?: number
   polarity?: boolean
   note?: string
+  /** What was written down in place of a reading. */
+  marks?: Partial<Record<ReadingKey, ReadingMark>>
 }
 
 export interface Point extends Placed {
@@ -493,7 +522,6 @@ export interface Point extends Placed {
   circuitId?: ID
   notes: string
   test: PointTest
-  photoIds: ID[]
   /** How conductors are joined here where that has been said: a connector block for the neutrals behind a switch, say. */
   joins?: Partial<Record<JoinOf, Joint>>
 }
@@ -625,6 +653,8 @@ export interface PatRecord {
   result: 'pass' | 'fail'
   by: string
   note: string
+  /** On a failure, the condition the asset was in before it, to go back to when it is put right. */
+  was?: Asset['condition']
 }
 
 export interface Asset extends Placed {
@@ -647,7 +677,6 @@ export interface Asset extends Placed {
   /** The board this record belongs to, in the same way (on a site, every board and pillar is on the register). */
   boardId?: ID
   notes: string
-  photoIds: ID[]
   /** Footprint for the 3D box, metres. */
   w: number
   d: number
@@ -668,7 +697,6 @@ export interface Observation {
   y?: number
   h?: number
   circuitId?: ID
-  photoIds: ID[]
   created: string
   resolved: boolean
 }
@@ -697,10 +725,25 @@ export interface Certificate {
   firstIssued?: string
   /** Who issued it, as Settings stood on the day, so that later changes there leave an issued certificate alone. */
   snapshot?: CertSnapshot
-  /** When it was last filled from the project, and a mark of the circuits and readings as they then stood. */
-  pulled?: { at: string; mark: string }
+  /**
+   * When it was last filled from the project, and a mark of the circuits and readings as they then stood.
+   * `got` is what the project gave, so that a box changed there can be told from one typed over here.
+   * `afresh`: it was started with the readings blank, and the ones in `got` are from an earlier visit.
+   */
+  pulled?: { at: string; mark: string; got?: Record<string, unknown>; afresh?: boolean }
   /** What the check before issue raised and the person issuing it accepted. */
   accepted?: string[]
+  /** It was for the whole installation: `covers` then holds the circuits there were on the day it was issued. */
+  whole?: boolean
+  /** The photos printed with it, settled when it is issued: which, the number of the observation each belongs to, and the words under it. */
+  photos?: { id: ID; item: number; caption: string }[]
+  /** An amendment: why it was made, and what differs from the one it replaces, settled when it is issued. */
+  reason?: string
+  changes?: string[]
+  /** The report it follows from: the one whose faults it confirms were put right. */
+  about?: ID
+  /** Work that has to be notified to building control, or through a scheme. Kept beside the certificate, not printed on it. */
+  notice?: { needed: boolean; sent?: string; ref?: string }
 }
 
 /** The company block, logo and engineer printed on an issued certificate. */
@@ -744,7 +787,6 @@ export interface DayLog {
   overall: number
   /** How much of the whole job the day added, in per cent. */
   gain?: number
-  photoIds: ID[]
 }
 
 export interface JobProgress {
@@ -757,6 +799,9 @@ export interface JobProgress {
 }
 
 // ───────────────────────── Project ─────────────────────────
+
+/** How far along a job is, from the first price to being paid for it. */
+export type JobStatus = 'quoted' | 'booked' | 'on' | 'finished' | 'invoiced' | 'paid'
 
 export interface Party {
   name: string
@@ -775,6 +820,8 @@ export interface Project {
   sitePostcode: string
   occupier: string
   premises: 'domestic' | 'commercial' | 'industrial' | 'other'
+  /** Where the job has got to. Undefined: not being kept. */
+  status?: JobStatus
   /** A single building, or a site of several with roads and equipment out of doors between them. */
   kind?: 'house' | 'site'
   created: string
@@ -803,10 +850,101 @@ export interface Project {
   notes: string
   /** Notes, things to do and hold-ups, each pinned to what it is about. */
   notebook?: Note[]
+  photos?: Photo[]
+  /** What the job is priced at. */
+  quote?: Quote
   /** Control and wiring diagrams that can be switched on and watched working. */
   schematics?: Schematic[]
   /** Set on a copy handed to a client: it can be looked at and searched, never changed. */
   shared?: SharedCopy
+}
+
+// ───────────────────────── Photos ─────────────────────────
+
+/** What a photo can be of: anything a note can be pinned to, and what notes, observations and the daily log hold themselves. */
+export type PhotoOn = NoteOn | 'obs' | 'note' | 'day'
+
+/** A photo of the job. The picture itself is kept on its own, under this id: only what is known about it is held here. */
+export interface Photo {
+  id: ID
+  on: { t: PhotoOn; id?: ID }
+  caption?: string
+  created: string
+  w: number
+  h: number
+  /** Kept out of the client's copy. */
+  private?: boolean
+}
+
+// ───────────────────────── Prices ─────────────────────────
+
+/** What the electrician pays for one of something, and how long one takes to fit. */
+export interface Price {
+  cost?: number
+  mins?: number
+}
+
+/** How the electrician prices work: carried from job to job. */
+export interface Trade {
+  /** By what it is: the key of a line in the materials list. */
+  prices: Record<string, Price>
+  /** Labour, £ an hour. */
+  rate: number
+  /** Added to the cost of materials, %. */
+  markup: number
+  /** VAT, %. Undefined: not registered for VAT. */
+  vat?: number
+  /** The customer accounts for the VAT (the building-trade reverse charge). */
+  reverse?: boolean
+  vatNo?: string
+  /** Days a quote stands for, and days an invoice is to be paid in. */
+  validDays: number
+  dueDays: number
+  /** How much the customer sees: one price, a price for each part, or every line. */
+  detail: 'total' | 'sections' | 'lines'
+  terms: string
+  /** Bank details, or however it is to be paid: printed on the invoice. */
+  payTo: string
+  quoteSeq: number
+  invoiceSeq: number
+}
+
+/** The price for this job. */
+export interface Quote {
+  number: string
+  /** yyyy-mm-dd */
+  date: string
+  validDays: number
+  /** The circuits it is for. Undefined: the whole job. */
+  covers?: ID[]
+  /** Lines of the materials list left out of the price, and quantities changed by hand. */
+  skip?: string[]
+  qty?: Record<string, number>
+  /** Anything added by hand. */
+  lines: { id: ID; text: string; qty: number; unit?: string; price: number }[]
+  /** Hours charged for. Undefined: as worked out. */
+  hours?: number
+  rate: number
+  markup: number
+  vat?: number
+  reverse?: boolean
+  discount?: number
+  detail: Trade['detail']
+  /** What the work is, and what is not included. */
+  intro?: string
+  excludes?: string
+  terms: string
+  /** When it was sent, and what it came to then. */
+  sent?: { at: string; total: number }
+  /** yyyy-mm-dd it was accepted. */
+  accepted?: string
+  invoice?: {
+    number: string
+    date: string
+    dueDays: number
+    /** Paid so far, a deposit included, £. */
+    paid?: number
+  }
 }
 
 // ───────────────────────── Notes ─────────────────────────
@@ -854,10 +992,15 @@ export interface ProjectMeta {
   kind?: 'house' | 'site'
   /** Per cent of the job done, where progress is being kept. */
   progress?: number
-  /** Notes still asking for something to be done. */
+  /** Notes, issues and hold-ups still asking for something to be done, and the days the ones with a date are due. */
   open?: number
+  dues?: string[]
+  status?: JobStatus
   /** A read-only copy handed over by someone else: who it came from. */
   sharedBy?: string
+  sharedAt?: string
+  /** The pictures it needs, so that none is thrown away while a build still has it. */
+  pictures?: ID[]
 }
 
 // ───────────────────────── Settings ─────────────────────────
@@ -901,6 +1044,10 @@ export interface Settings {
   phrases?: Record<string, string[]>
   /** The trades and people notes have been left waiting on, to pick from again. */
   trades?: string[]
+  /** The company this copy of the app was put up for has been filled in. Once only, so that it can be changed or taken out. */
+  builtIn?: boolean
+  /** Prices, rates and terms, used again on every job. */
+  trade?: Trade
 }
 
 export type Selection =

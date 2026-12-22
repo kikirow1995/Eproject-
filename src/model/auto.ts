@@ -3,13 +3,14 @@
 // that storey's lighting circuit, a cooker or shower on a circuit of its own —
 // so placing an item is one tap, with nothing to set up first.
 
-import { findLevel, nodeKey, worldPos } from '../elec/routes'
+import { graphOf, ringInfo } from '../elec/network'
+import { findLevel, worldPos } from '../elec/routes'
 import { storeys } from '../geom/attic'
 import { bbox, dist3, levelBelow, pointInPoly, roomForItem, round } from '../geom/geom'
 import { POINT_KIND, pointKind } from './catalog'
 import { autoSwitch, isLighting, rewireLighting } from './lighting'
 import { headOver } from './place'
-import { addCircuit, addPoint, chainTail, connect, sameNode, uid } from './ops'
+import { addCircuit, addPoint, chainTail, connect, ringGap, uid } from './ops'
 import type { Board, Cable, Circuit, CircuitKind, ID, NodeRef, Placed, Point, Project, Vec2 } from './types'
 
 export interface Family {
@@ -88,9 +89,7 @@ function nameFor(p: Project, fam: Family, kind: string, at: Where, board: Board)
     if (fam.share === 'level' && (loc.l.attic || storeys(loc.b).length > 1)) bits.push(loc.l.name)
     if (bits.length) name += ', ' + lowerFirst(bits.join(' '))
   }
-  const taken = new Set(p.circuits.map((c) => c.name.trim().toLowerCase()))
-  if (!taken.has(name.toLowerCase())) return name
-  for (let n = 2; ; n++) if (!taken.has(`${name} ${n}`.toLowerCase())) return `${name} ${n}`
+  return uniqueName(p, name)
 }
 
 function uniqueName(p: Project, name: string): string {
@@ -152,18 +151,6 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
   return { family, create: made }
 }
 
-/** The cables that make up the ring itself, with spurs left out. */
-function loopCables(cables: Cable[]): Cable[] {
-  let live = cables
-  for (;;) {
-    const deg = new Map<string, number>()
-    for (const c of live) for (const n of [c.a, c.b]) deg.set(nodeKey(n), (deg.get(nodeKey(n)) ?? 0) + 1)
-    const next = live.filter((c) => deg.get(nodeKey(c.a))! > 1 && deg.get(nodeKey(c.b))! > 1)
-    if (next.length === live.length) return live
-    live = next
-  }
-}
-
 const itemOf = (p: Project, n: NodeRef): Placed | undefined => (n.t === 'b' ? p.boards.find((b) => b.id === n.id) : p.points.find((o) => o.id === n.id))
 
 /** Put a point on a ring and leave the ring closed: it goes into whichever leg it lengthens least. */
@@ -171,9 +158,16 @@ function joinRing(p: Project, c: Circuit, pt: Point) {
   const me: NodeRef = { t: 'p', id: pt.id }
   const board: NodeRef = { t: 'b', id: c.boardId }
   const feeds = p.cables.filter((x) => x.circuitId === c.id && x.role === 'feed')
-  const loop = loopCables(feeds)
-  const closed = loop.filter((x) => sameNode(x.a, board) || sameNode(x.b, board)).length >= 2
-  if (!closed) {
+  const g = graphOf(c.id, c.boardId, feeds, () => 1, [])
+  const ring = ringInfo(g)
+  if (!ring) {
+    // a gap part-way round is where it goes
+    const gap = ringGap(p, c.id)
+    if (gap) {
+      connect(p, c.id, gap.a, me, 'feed')
+      connect(p, c.id, me, gap.b, 'feed')
+      return
+    }
     // carry on from the far end, and bring the return leg back to the board
     const tail = chainTail(p, c.id) ?? board
     connect(p, c.id, tail, me, 'feed')
@@ -185,6 +179,9 @@ function joinRing(p: Project, c: Circuit, pt: Point) {
     const it = itemOf(p, n)
     return it ? dist3(worldPos(p, it), at) : Infinity
   }
+  // the legs of the ring itself, with spurs left out
+  const legs = new Set([...ring.ringEdges].map((i) => g.edges[i].cable))
+  const loop = feeds.filter((k) => legs.has(k))
   let best = loop[0]
   let bestCost = Infinity
   for (const x of loop) {

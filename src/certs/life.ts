@@ -4,9 +4,11 @@
 
 import { today as localToday, uid } from '../model/ops'
 import type { Certificate, CertSnapshot, ID, Project, Settings } from '../model/types'
-import { settleCovers } from './covers'
+import { photosOn } from '../model/photos'
+import { differences } from './changes'
+import { settleCovers, takesCircuits } from './covers'
 import { nextNumber } from './numbering'
-import { BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, RESULT_COLS, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
+import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, numbered, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -40,17 +42,47 @@ export function snapshotOf(s: Settings, cert: Certificate, form: FormDef, at: st
 }
 
 /**
+ * The photos that go with a certificate, in the order they are printed: those
+ * put with the observations it took from the project, but for any kept out of
+ * the client's copy. An issued one keeps the ones it went out with.
+ */
+export function certPhotos(p: Project, c: Certificate): NonNullable<Certificate['photos']> {
+  if (c.status === 'issued') return c.photos ?? []
+  return numbered(observations(c.data)).flatMap(({ o, n }) => (o.oid ? photosOn(p, { t: 'obs', id: o.oid }).filter((x) => !x.private).map((x) => ({ id: x.id, item: n, caption: x.caption?.trim() || o.text })) : []))
+}
+
+/** What differs from the certificate an amendment replaces: worked out while it is being written, kept as it was once it is issued. */
+export function changesIn(p: Pick<Project, 'certificates'>, c: Certificate, form: FormDef): string[] {
+  if (c.status === 'issued') return c.changes ?? []
+  const old = c.replaces ? p.certificates.find((x) => x.id === c.replaces) : undefined
+  return old ? differences(form, old.data, c.data) : []
+}
+
+/**
  * Issue a certificate: it becomes a locked document, dated today, carrying
  * the company details as they are now and the circuits it covers as listed.
  * Where it is an amendment, the certificate it replaces is marked as replaced.
+ * Whatever it counts or takes from the job is written down as it stands, so
+ * that nothing done to the job afterwards alters it.
  */
 export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accepted: string[] = [], today = localToday()): void {
   const c = d.certificates.find((x) => x.id === id)
   if (!c || c.status === 'issued') return
+  const photos = certPhotos(d, c)
+  if (photos.length) c.photos = photos
+  else delete c.photos
+  if (c.replaces) c.changes = changesIn(d, c, form)
+  for (const sec of form.sections)
+    if (sec.kind === 'fields')
+      for (const f of sec.fields) {
+        const v = f.auto ? boxValue(f, c.data, false) : undefined
+        if (v !== undefined) c.data[f.id] = v
+      }
   c.status = 'issued'
   c.issued = today
   c.firstIssued ??= today
   c.snapshot = snapshotOf(s, c, form, new Date().toISOString())
+  if (takesCircuits(c.formId) && !c.covers) c.whole = true
   const covers = settleCovers(d, c)
   if (covers) c.covers = covers
   if (accepted.length) c.accepted = accepted
@@ -58,6 +90,39 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
   c.updated = new Date().toISOString()
   const old = c.replaces ? d.certificates.find((x) => x.id === c.replaces) : undefined
   if (old) old.replacedBy = c.id
+  // what the confirmation says is done is done in the job too
+  if (c.formId === 'remedial') {
+    const done = new Set(rows(c.data, 'works').flatMap((r) => (r.rid && r.done === '✓' ? [r.rid] : [])))
+    for (const o of d.observations) if (done.has(o.id)) o.resolved = true
+  }
+}
+
+/**
+ * Stepping back or forward through the changes to a job never takes back an
+ * issued certificate: it has gone out. `to` is the job being stepped to; the
+ * certificates issued in `from` stay issued in it. One deleted on purpose may
+ * be deleted again (`missing` false), but stepping back to before it was
+ * written does not lose it.
+ */
+export function keepIssued(from: Project, to: Project, missing: boolean): Project {
+  const out = from.certificates.filter((c) => c.status === 'issued')
+  const lost = out.filter((c) => {
+    const there = to.certificates.find((x) => x.id === c.id)
+    return there ? there.status !== 'issued' : missing
+  })
+  if (!lost.length) return to
+  const mine = new Map(lost.map((c) => [c.id, c]))
+  const certificates = to.certificates.map((c) => mine.get(c.id) ?? c)
+  for (const c of lost) if (!to.certificates.some((x) => x.id === c.id)) certificates.unshift(c)
+  // an amendment that stays keeps the mark it put on the one it replaced
+  const by = new Map(certificates.flatMap((c) => (c.status === 'issued' && c.replaces ? [[c.replaces, c.id] as const] : [])))
+  return { ...to, certificates: certificates.map((c) => (by.has(c.id) && c.replacedBy !== by.get(c.id) ? { ...c, replacedBy: by.get(c.id) } : c)) }
+}
+
+/** Take a certificate out of the job. The one it replaced, if any, stands again. */
+export function dropCert(d: Project, id: ID): void {
+  d.certificates = d.certificates.filter((c) => c.id !== id)
+  for (const c of d.certificates) if (c.replacedBy === id) delete c.replacedBy
 }
 
 /** The amendment being written for an issued certificate, if there is one. */
@@ -89,7 +154,10 @@ export function amendCert(d: Project, id: ID): Certificate | undefined {
     replaces: old.id,
     firstIssued: old.firstIssued ?? old.issued,
   }
-  if (old.covers) copy.covers = [...old.covers]
+  // one for the whole installation is for the whole of it still, with whatever has been added since on offer
+  if (old.covers && !old.whole) copy.covers = [...old.covers]
+  if (old.about) copy.about = old.about
+  if (old.notice) copy.notice = { ...old.notice }
   if (old.pulled) copy.pulled = { ...old.pulled }
   d.certificates.splice(Math.max(0, d.certificates.indexOf(old)), 0, copy)
   return copy
@@ -127,10 +195,12 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
   const from = src.data
   const data: Record<string, unknown> = {}
   const schedule = carry.schedule || carry.results
+  /** A result left behind. What did not apply to a circuit still does not. */
+  const without = (v: string | undefined) => (v?.trim() === 'N/A' ? 'N/A' : '')
   for (const sec of form.sections) {
     if (sec.kind === 'fields') {
       for (const f of sec.fields) {
-        if (f.type === 'date' || from[f.id] === undefined) continue
+        if (f.type === 'date' || f.auto || from[f.id] === undefined) continue
         const result = sec.id === 'circuit' ? MW_RESULTS.has(f.id) : FOUND.has(f.id) || !DETAIL_SECTIONS.has(sec.id)
         const keep = sec.id === 'circuit' ? (result ? carry.results : schedule) : result ? carry.results : carry.details
         if (keep) data[f.id] = from[f.id]
@@ -143,16 +213,17 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
     if (sec.kind === 'observations' && carry.obs && from.obs) data.obs = clone(from.obs)
     if (sec.kind === 'table' && schedule && from[tblKey(sec.id)]) {
       const rowsIn = clone(from[tblKey(sec.id)]) as Row[]
-      data[tblKey(sec.id)] = carry.results ? rowsIn : rowsIn.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, TABLE_RESULTS.has(k) || sec.columns.find((c) => c.id === k)?.type === 'tick' ? '' : v])))
+      data[tblKey(sec.id)] = carry.results ? rowsIn : rowsIn.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, TABLE_RESULTS.has(k) || sec.columns.find((c) => c.id === k)?.type === 'tick' || sec.columns.find((c) => c.id === k)?.type === 'date' ? without(v) : v])))
     }
     if (sec.kind === 'boards' && schedule) {
       data.boards = boards(from).map((b): BoardSched => {
         const f: Row = {}
-        for (const fd of BOARD_FIELDS) if (b.f[fd.id] !== undefined && (carry.results || !BOARD_RESULTS.has(fd.id))) f[fd.id] = b.f[fd.id]
+        for (const fd of BOARD_FIELDS) if (b.f[fd.id] !== undefined) f[fd.id] = carry.results || !BOARD_RESULTS.has(fd.id) ? b.f[fd.id] : without(b.f[fd.id])
         const circuits = b.circuits.map((r) => {
           const row: Row = {}
           if (r.cid) row.cid = r.cid
-          for (const c of CIRCUIT_COLS) row[c.id] = carry.results || !RESULT_COLS.has(c.id) ? (r[c.id] ?? '') : ''
+          if (carry.results && r.tested) row.tested = r.tested
+          for (const c of CIRCUIT_COLS) row[c.id] = carry.results || !RESULT_COLS.has(c.id) ? (r[c.id] ?? '') : without(r[c.id])
           return row
         })
         return { id: b.id, f, circuits }
@@ -162,7 +233,8 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
       for (const r of sec.roles) for (const part of ['name', 'position', 'company']) if (from[sigKey(r.id, part)] !== undefined) data[sigKey(r.id, part)] = from[sigKey(r.id, part)]
   }
   const cert: Certificate = { id: uid(), formId: src.formId, number: nextNumber(form.prefix, p.certificates, s.certSeq).number, status: 'draft', created: now, updated: now, data }
-  if (schedule && src.covers) cert.covers = [...src.covers]
+  if (schedule && src.covers && !src.whole) cert.covers = [...src.covers]
+  if (src.about) cert.about = src.about
   // readings carried over keep the mark of when they were taken from the project; without them there is nothing to go stale
   if (carry.results && src.pulled) cert.pulled = { ...src.pulled }
   return cert

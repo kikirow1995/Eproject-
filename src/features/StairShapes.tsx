@@ -4,7 +4,7 @@ import type { Stair, StairTurn } from '../model/types'
 
 type Preset = Exclude<StairShape, 'custom'>
 
-export const STAIR_SHAPES: { id: Preset; label: string; hint: string }[] = [
+const STAIR_SHAPES: { id: Preset; label: string; hint: string }[] = [
   { id: 'straight', label: 'Straight', hint: 'One straight flight' },
   { id: 'l-left', label: 'Turn left', hint: 'Steps, a quarter turn to the left, then more steps' },
   { id: 'l-right', label: 'Turn right', hint: 'Steps, a quarter turn to the right, then more steps' },

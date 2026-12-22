@@ -1,18 +1,18 @@
 // The sheets that open over a certificate: the check before issue, pulling
 // from the project, and choosing which circuits it is for.
 
-import { AlertTriangle, CheckCircle2, CircleAlert, FileCheck2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleAlert, FileCheck2, ListChecks } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
 import { Modal, Toggle } from '../ui/kit'
-import { circuitValues, fieldIds } from './autofill'
-import { checkCertificate, checkCounts, type CheckRow } from './check'
+import { fieldIds } from './autofill'
+import { checkCertificate, checkCounts, quickFixes, type CheckRow } from './check'
 import { coveredBy, lastIssued, takesCircuits, uncertified } from './covers'
-import { applyPull, planPull, planSize, type Change } from './merge'
+import { applyPull, leftToSay, planPull, planSize, rescope, startTicked, type Change, type PullOpts } from './merge'
 import { certNo } from './numbering'
-import { boards, str, type FormDef } from './schema'
+import { boards, type FormDef } from './schema'
 
 export type SetCert = (fn: (c: Certificate) => void, key?: string) => void
 
@@ -30,6 +30,7 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
     .map((r) => r.text)
     .join('|')
   const accepted = warnings === 0 || seen === mark
+  const quick = useMemo(() => quickFixes(form, cert, p), [form, cert, p])
   return (
     <Modal
       wide
@@ -72,6 +73,16 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
                   Tap one to go to it, or accept them as they are.
                 </>
               )}
+            </div>
+          </div>
+        )}
+        {quick.done.length > 1 && (
+          <div className="card tight col gap8">
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => props.setCert((c) => void (c.data = quickFixes(form, c, p).data))}>
+              <ListChecks size={16} /> Do all {quick.done.length} quick fixes
+            </button>
+            <div className="small muted">
+              {quick.done.join(' · ')}. You can undo this. Readings, and anything else you have to find out for yourself, are left for you.
             </div>
           </div>
         )}
@@ -170,24 +181,24 @@ export function ScopePicker({ value, onChange, one }: { value: ID[] | undefined;
   )
 }
 
-export function ScopeModal({ cert, form, setCert, onClose, onPull }: { cert: Certificate; form: FormDef; setCert: SetCert; onClose: () => void; onPull: () => void }) {
+/**
+ * Changing what a certificate is for. A Minor Works certificate is one circuit
+ * from top to bottom, so there the choice is carried on to the pull and nothing
+ * is changed until that is agreed to.
+ */
+export function ScopeModal({ cert, form, setCert, onClose, onPull }: { cert: Certificate; form: FormDef; setCert: SetCert; onClose: () => void; onPull: (opts: PullOpts) => void }) {
+  const p = useProject()
+  const settings = useStore((s) => s.settings)
   const one = form.id === 'meiwc'
   const [value, setValue] = useState<ID[] | undefined>(cert.covers)
   const rowsOff = value ? boards(cert.data).reduce((n, b) => n + b.circuits.filter((r) => r.cid && !value.includes(r.cid)).length, 0) : 0
   const save = () => {
-    setCert((c) => {
-      if (value) c.covers = value
-      else delete c.covers
-      if (!value) return
-      // circuits taken out of what it is for come off its schedules, with any board left empty by that
-      const only = new Set(value)
-      c.data.boards = boards(c.data)
-        .map((b) => ({ ...b, was: b.circuits.length, circuits: b.circuits.filter((r) => !r.cid || only.has(r.cid)) }))
-        .filter((b) => b.circuits.length || !b.was)
-        .map(({ was: _was, ...b }) => b)
-    })
     onClose()
-    onPull()
+    if (one) return onPull({ covers: value })
+    setCert((c) => rescope(c, form, p, settings, value))
+    const now = useStore.getState().project?.certificates.find((c) => c.id === cert.id)
+    // only where there is something to choose
+    if (now && leftToSay(planPull(form, now, p, settings, { worded: true }))) onPull({ worded: true })
   }
   return (
     <Modal
@@ -200,7 +211,7 @@ export function ScopeModal({ cert, form, setCert, onClose, onPull }: { cert: Cer
             Cancel
           </button>
           <button className="btn primary" disabled={!!value && value.length === 0} onClick={save}>
-            Save
+            {one ? 'Next' : 'Save'}
           </button>
         </>
       }
@@ -233,25 +244,34 @@ function Group({ title, count, children }: { title: string; count: number; child
   )
 }
 
-export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate; form: FormDef; setCert: SetCert; onClose: () => void }) {
+export function PullModal({ cert, form, setCert, onClose, start }: { cert: Certificate; form: FormDef; setCert: SetCert; onClose: () => void; start?: PullOpts }) {
   const p = useProject()
   const settings = useStore((s) => s.settings)
   const { toast } = useStore.getState()
-  const plan = useMemo(() => planPull(form, cert, p, settings), [form, cert, p, settings])
-  const [take, setTake] = useState<ReadonlySet<number>>(new Set())
-  const [added, setAdded] = useState(true)
-  const [gone, setGone] = useState(false)
-  const [tables, setTables] = useState(true)
-  const [obs, setObs] = useState(true)
+  const own = takesCircuits(form.id)
   const names = fieldIds(form).has('circuitRef')
+  // held here until Pull is pressed: choosing a circuit to look at changes nothing
+  const [circuit, setCircuit] = useState<ID>(names && own ? (start?.covers?.[0] ?? cert.covers?.[0] ?? '') : '')
+  const opts = useMemo<PullOpts>(() => (!names || !circuit ? (start ?? {}) : own ? { ...start, covers: [circuit] } : { circuit }), [names, own, circuit, start])
+  const plan = useMemo(() => planPull(form, cert, p, settings, opts), [form, cert, p, settings, opts])
+  const [ticks, setTicks] = useState<{ of: typeof plan; on: ReadonlySet<number> }>()
+  // another circuit is another list, with its own boxes ticked to start with
+  const take = ticks?.of === plan ? ticks.on : startTicked(plan)
+  const setTake = (on: ReadonlySet<number>) => setTicks({ of: plan, on })
+  // an amendment puts one thing right: what has been added to the job since is not on it unless asked for
+  const [added, setAdded] = useState(!cert.rev)
+  const [gone, setGone] = useState(true)
+  const [tables, setTables] = useState(true)
+  const [obs, setObs] = useState(!cert.rev)
+  const [goneObs, setGoneObs] = useState(false)
+  const [before, setBefore] = useState(false)
   const size = planSize(plan)
-  const flip = (i: number) =>
-    setTake((s) => {
-      const n = new Set(s)
-      if (n.has(i)) n.delete(i)
-      else n.add(i)
-      return n
-    })
+  const another = names && own && circuit !== (cert.covers?.[0] ?? '')
+  const flip = (i: number) => {
+    const n = new Set(take)
+    if (!n.delete(i)) n.add(i)
+    setTake(n)
+  }
   const newCircuits = plan.newRows.length + plan.newBoards.reduce((n, b) => n + b.circuits.length, 0)
   const row = (ch: Change, i: number) => (
     <div key={i} className="small" style={{ padding: '4px 6px' }}>
@@ -259,7 +279,7 @@ export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate;
     </div>
   )
   const apply = () => {
-    setCert((c) => applyPull(c, form, plan, { diffs: take, added, gone, tables, obs }, p, settings))
+    setCert((c) => applyPull(c, form, plan, { diffs: take, added, gone, tables, obs, goneObs, before }, p, settings, opts))
     onClose()
     toast('Filled from the project')
   }
@@ -274,8 +294,8 @@ export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate;
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" onClick={apply}>
-            {size ? 'Pull' : 'Mark as up to date'}
+          <button className="btn primary" disabled={names && own && !circuit && !size} onClick={apply}>
+            {size || another ? 'Pull' : 'Mark as up to date'}
           </button>
         </>
       }
@@ -283,21 +303,8 @@ export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate;
       <div className="cx-root col gap12">
         {names && p.circuits.length > 0 && (
           <div className="field">
-            <label>{takesCircuits(form.id) ? 'The circuit worked on' : 'Fill the circuit details from'}</label>
-            <select
-              value={takesCircuits(form.id) ? (cert.covers?.[0] ?? '') : ''}
-              onChange={(e) => {
-                const id = e.target.value
-                if (!id) return
-                if (takesCircuits(form.id)) setCert((c) => void (c.covers = [id]))
-                else {
-                  setCert((c) => {
-                    for (const [k, v] of Object.entries(circuitValues(form, p, id))) if (str(v) !== '') c.data[k] = v
-                  })
-                  onClose()
-                }
-              }}
-            >
+            <label>{own ? 'The circuit worked on' : 'Fill the circuit details from'}</label>
+            <select value={circuit} onChange={(e) => setCircuit(e.target.value)}>
               <option value="">Choose a circuit…</option>
               {p.circuits.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -305,9 +312,10 @@ export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate;
                 </option>
               ))}
             </select>
+            {another && !!cert.covers?.length && <span className="tiny faint">Everything about the last circuit is ticked to be replaced or cleared.</span>}
           </div>
         )}
-        {size === 0 && (
+        {size === 0 && plan.before.length === 0 && (
           <div className="cx-banner cx-ok" style={{ marginTop: 0 }}>
             <CheckCircle2 size={18} style={{ color: 'var(--ok)' }} />
             <div className="cx-grow">Everything the project holds is already on the certificate.</div>
@@ -325,9 +333,11 @@ export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate;
             onChange={setAdded}
           />
         )}
-        {plan.gone.length > 0 && <Toggle label={`Take off ${plan.gone.length} that ${plan.gone.length === 1 ? 'is' : 'are'} no longer in the project: ${plan.gone.slice(0, 3).map((g) => g.label).join('; ')}`} checked={gone} onChange={setGone} />}
-        {plan.tables.length > 0 && <Toggle label={`List what the project holds: ${plan.tables.map((t) => `${t.title} (${t.rows.length})`).join(', ')}`} checked={tables} onChange={setTables} />}
+        {plan.gone.length > 0 && <Toggle label={`Take off ${plan.gone.length} circuit${plan.gone.length === 1 ? '' : 's'} no longer there: ${plan.gone.slice(0, 3).map((g) => g.label).join('; ')}${plan.gone.length > 3 ? '…' : ''}`} checked={gone} onChange={setGone} />}
+        {plan.tables.length > 0 && <Toggle label={plan.tables.map((t) => `${t.more ? 'Add to' : 'Fill in'} “${t.title}”: ${t.rows.length} from the project`).join('; ')} checked={tables} onChange={setTables} />}
         {plan.newObs.length > 0 && <Toggle label={`Add ${plan.newObs.length} open observation${plan.newObs.length === 1 ? '' : 's'}`} checked={obs} onChange={setObs} />}
+        {plan.goneObs.length > 0 && <Toggle label={`Take off ${plan.goneObs.length} observation${plan.goneObs.length === 1 ? '' : 's'} put right or deleted in the project: ${plan.goneObs[0].label}${plan.goneObs.length > 1 ? '…' : ''}`} checked={goneObs} onChange={setGoneObs} />}
+        {plan.before.length > 0 && <Toggle label={`Bring over ${plan.before.length} reading${plan.before.length === 1 ? '' : 's'} from before this certificate was started`} checked={before} onChange={setBefore} />}
         {plan.diffs.length > 0 && (
           <div>
             <div className="row wrap">
@@ -338,14 +348,14 @@ export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate;
                 {take.size === plan.diffs.length ? 'None' : 'All'}
               </button>
             </div>
-            <p className="small muted">These stay as they are on the certificate unless you tick them.</p>
+            <p className="small muted">Ticked boxes take what the project says. Ones you changed on the certificate yourself start unticked, and stay as they are unless you tick them.</p>
             {plan.diffs.map((ch, i) => (
               <label key={i} className="cx-change">
                 <input type="checkbox" checked={take.has(i)} onChange={() => flip(i)} />
                 <span>
                   {ch.label}
                   <br />
-                  <span className="cx-old">{ch.from}</span> → <span className="cx-new">{ch.to}</span>
+                  <span className="cx-old">{ch.from}</span> → <span className="cx-new">{ch.to || 'nothing: it is not in the project now'}</span>
                 </span>
               </label>
             ))}

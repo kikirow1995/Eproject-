@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { add, rectPoly, v } from '../geom/geom'
-import { carriedBy, carryAll, carryEdges } from './carry'
-import { addAsset, addBoard, addCircuit, addOpening, addPoint, addRoom, newProject } from './ops'
+import { add, polyArea, rectPoly, v } from '../geom/geom'
+import { carriedBy, carryAll, carryEdges, holdWalls, moveWalls } from './carry'
+import { addAsset, addBoard, addCircuit, addOpening, addPoint, addRoom, addWall, newProject, syncSpaces } from './ops'
 import type { Placed, Project } from './types'
 
 /** Two rooms side by side, sharing the wall at x = 4. */
@@ -87,5 +87,61 @@ describe('what goes with a room that is dragged', () => {
     expect(l.walls[0].a).toEqual(v(1.5, -1))
     expect([far.x, far.y]).toEqual([8, 1])
     expect(next.poly[0]).toEqual(v(4, 0))
+  })
+})
+
+describe('a partition that stops against a wall', () => {
+  /** Four walls 6 m by 4 m, a partition down the middle, a window in the bottom wall and a socket on the partition. */
+  function walls() {
+    const p: Project = newProject('Walls')
+    const b = p.buildings[0]
+    const l = b.levels[0]
+    l.rooms = []
+    const pts = [v(0, 0), v(6, 0), v(6, 4), v(0, 4)]
+    const [top, , bottom] = pts.map((q, i) => addWall(p, b.id, l.id, q, pts[(i + 1) % 4])!)
+    const mid = addWall(p, b.id, l.id, v(3, 0), v(3, 4))!
+    const win = addOpening(p, b.id, l.id, { kind: 'window', x: 1.5, y: 4, angle: 0, width: 1, height: 1.2, sill: 0.9 })!
+    const socket = addPoint(p, 'socket2', { buildingId: b.id, levelId: l.id, x: 3, y: 1, h: 0.45, angle: 0 })
+    syncSpaces(l)
+    return { p, l, top, bottom, mid, win, socket }
+  }
+
+  it('stays against it when that wall is pushed out, and still divides the two rooms', () => {
+    const { p, l, bottom, mid, win, socket } = walls()
+    const h = holdWalls(p, l, [bottom.a, bottom.b])
+    moveWalls(p, l, h, [v(6, 5), v(0, 5)], true)
+    syncSpaces(l)
+    expect(mid.b).toEqual(v(3, 5))
+    expect(mid.a).toEqual(v(3, 0))
+    expect(l.rooms).toHaveLength(2)
+    expect([win.x, win.y]).toEqual([1.5, 5])
+    // a metre from the wall that did not move, and there it stays
+    expect([socket.x, socket.y]).toEqual([3, 1])
+  })
+
+  it('goes with one that is pulled in, and comes back with it', () => {
+    const { p, l, bottom, mid } = walls()
+    const h = holdWalls(p, l, [bottom.a, bottom.b])
+    moveWalls(p, l, h, [v(6, 2.5), v(0, 2.5)], true)
+    expect(mid.b).toEqual(v(3, 2.5))
+    moveWalls(p, l, h, [v(6, 4), v(0, 4)], true)
+    expect(mid.b).toEqual(v(3, 4))
+  })
+
+  it('stays against both walls when it is the partition that is moved', () => {
+    const { p, l, mid } = walls()
+    const h = holdWalls(p, l, [mid.a, mid.b])
+    moveWalls(p, l, h, [v(2, 0), v(2, 4)], true)
+    syncSpaces(l)
+    expect(l.rooms.map((r) => Math.round(Math.abs(polyArea(r.poly)))).sort()).toEqual([16, 8])
+  })
+
+  it('leaves what is on a wall that is made longer where it was', () => {
+    const { p, l, bottom, win } = walls()
+    // the right-hand corner pulled out by two metres
+    const h = holdWalls(p, l, [bottom.a])
+    moveWalls(p, l, h, [v(8, 4)])
+    expect(win.x).toBeCloseTo(1.5)
+    expect(win.y).toBeCloseTo(4)
   })
 })

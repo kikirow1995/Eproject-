@@ -9,18 +9,13 @@ import { lightingIssues } from '../model/lighting'
 import { placeWords } from '../model/notes'
 import { circuitRef, today as todayHere } from '../model/ops'
 import type { Target } from '../model/store'
-import type { Cable, ID, NodeRef, Project } from '../model/types'
-import { IR_MIN_MOHM, RCD_MAX_MS } from './bs7671'
-import { calcAll, checkRing, judgeZs, locateFault, pointExpectations, type CircuitResult } from './calc'
+import type { Cable, Circuit, CircuitTest, ID, NodeRef, Project, ReadingKey, ReadingMark } from '../model/types'
+import { IR_MIN_MOHM, RCD_MAX_MS, RCD_S_MAX_MS, high, isOpen, readingText, type ReadingKind } from './bs7671'
+import { calcAll, checkRing, judgeZs, locateFault, measuredZdb, pointExpectations, type CircuitResult } from './calc'
 import { lengthsFrom, orderedNodes, weighted } from './network'
 import { nodeKey, nodeName } from './routes'
 
-const OPEN = 1999
-
-/** A reading well above what the cable lengths predict. */
-export const high = (meas: number | undefined, exp: number) => meas !== undefined && (!isFinite(meas) || meas - exp > Math.max(0.05, exp * 0.25))
-const isOpen = (m: number | undefined) => m !== undefined && (!isFinite(m) || m > OPEN)
-
+export { high }
 export const expectations = pointExpectations
 
 // ───────────────────────── Leg by leg ─────────────────────────
@@ -51,11 +46,12 @@ export function legRows(p: Project, res: CircuitResult): LegRow[] {
   const g = res.graph
   const { order, closing } = orderedNodes(g)
   const exp = expectations(p, res)
+  const k = res.stretch
   const rows: LegRow[] = []
   const add = (ei: number, from: number, to: number, depth: number, loop: boolean) => {
     const e = g.edges[ei]
-    const r1 = (e.length * (e.k?.line ?? 1) * res.r1m) / 1000
-    const r2 = (e.length * (e.k?.earth ?? 1) * res.r2m) / 1000
+    const r1 = (e.length * k * (e.k?.line ?? 1) * res.r1m) / 1000
+    const r2 = (e.length * k * (e.k?.earth ?? 1) * res.r2m) / 1000
     const t = e.cable.test
     const pairs: [number | undefined, number][] = [
       [e.cable.measured, r1 + r2],
@@ -75,7 +71,7 @@ export function legRows(p: Project, res: CircuitResult): LegRow[] {
       }
     }
     if (status === 'ok' && t?.ir !== undefined && t.ir < IR_MIN_MOHM) status = 'low-ir'
-    rows.push({ cable: e.cable, from: g.refs[from], to: g.refs[to], depth, closing: loop, length: e.length, r1, rn: r1, r2, r1r2: r1 + r2, far: exp.get(g.keys[to])?.r1r2, status, excess })
+    rows.push({ cable: e.cable, from: g.refs[from], to: g.refs[to], depth, closing: loop, length: e.length * k, r1, rn: r1, r2, r1r2: r1 + r2, far: exp.get(g.keys[to])?.r1r2, status, excess })
   }
   for (const o of order) if (o.viaEdge >= 0) add(o.viaEdge, o.parent, o.node, o.depth, false)
   for (const ei of closing) add(ei, g.edges[ei].a, g.edges[ei].b, 0, true)
@@ -106,9 +102,124 @@ export function ifBroken(p: Project, res: CircuitResult, cableId: ID): BreakRow[
     // a lamp is dead with its switch drop broken, though its own supply is sound
     const lamp = res.lamps?.get(i)
     const cut = lamp?.cables.some((k) => k.id === cableId) && lamp.extra > 0.05
-    const after = isFinite(lines[i]) && !cut ? ((lines[i] + (lamp?.extra ?? 0)) * res.r1m + earths[i] * res.r2m) / 1000 : Infinity
+    const after = isFinite(lines[i]) && !cut ? (res.stretch * ((lines[i] + (lamp?.extra ?? 0)) * res.r1m + earths[i] * res.r2m)) / 1000 : Infinity
     if (Math.abs(after - before) > 0.005 || (!isFinite(after) && isFinite(before))) out.push({ ref: g.refs[i], name: nodeName(p, g.refs[i]), before, after })
   }
+  return out
+}
+
+// ───────────────────────── Writing readings down ─────────────────────────
+
+/** Put a reading, or what is written in place of one, against a circuit or a point. */
+export function putReading(t: Partial<Record<ReadingKey, number>> & { marks?: Partial<Record<ReadingKey, ReadingMark>> }, key: ReadingKey, v: number | ReadingMark | undefined) {
+  if (typeof v === 'number') t[key] = v
+  else delete t[key]
+  if (typeof v === 'string') (t.marks ??= {})[key] = v
+  else if (t.marks) {
+    delete t.marks[key]
+    if (!Object.keys(t.marks).length) delete t.marks
+  }
+}
+
+const CALC_NOTE = 'Zs calculated (Zdb + R1+R2)'
+
+/** Zs from the measured Zdb and the measured R1+R2, where there are both. */
+export function calcZs(p: Project, c: Circuit): number | undefined {
+  const zdb = measuredZdb(p, p.boards.find((b) => b.id === c.boardId))
+  const rr = c.test.r1r2
+  return zdb === undefined || rr === undefined || isOpen(rr) ? undefined : Math.round((zdb + rr) * 100) / 100
+}
+
+/** Put the calculated Zs in the circuit's results, marked as that there and in its remarks. */
+export function takeCalcZs(p: Project, c: Circuit): boolean {
+  const zs = calcZs(p, c)
+  if (zs === undefined) return false
+  putReading(c.test, 'zs', zs)
+  c.test.zsCalc = true
+  if (!c.test.remarks?.includes(CALC_NOTE)) c.test.remarks = [c.test.remarks?.trim(), CALC_NOTE].filter(Boolean).join('; ')
+  return true
+}
+
+function noLongerCalc(t: CircuitTest) {
+  if (!t.zsCalc) return
+  delete t.zsCalc
+  const rest = t.remarks?.replace(CALC_NOTE, '').replace(/^[;\s]+|[;\s]+$/g, '').replace(/;\s*;/g, ';')
+  if (rest) t.remarks = rest
+  else delete t.remarks
+}
+
+const WORDS = new Set(['remarks', 'date', 'irVolts', 'zsCalc'])
+
+/** Put today's date against a circuit that has just been tested, so that a certificate can tell a reading of today from an old one. */
+export function dateTest(t: CircuitTest) {
+  if (Object.entries(t).some(([k, v]) => v !== undefined && !WORDS.has(k))) t.date = todayHere()
+  else delete t.date
+}
+
+/** Record a reading for a circuit. A Zs that was worked out follows the R1+R2 it came from, until one is measured. */
+export function recordReading(p: Project, circuitId: ID, key: ReadingKey, v: number | ReadingMark | undefined) {
+  const c = p.circuits.find((x) => x.id === circuitId)
+  if (!c) return
+  putReading(c.test, key, v)
+  if (key === 'zs') noLongerCalc(c.test)
+  if (key === 'r1r2' && c.test.zsCalc && !takeCalcZs(p, c)) {
+    delete c.test.zs
+    noLongerCalc(c.test)
+  }
+  dateTest(c.test)
+}
+
+export type TestKey = Exclude<ReadingKey, 'ringLN' | 'ringLE'> | 'polarity' | 'rcdButton' | 'afddButton'
+
+export interface TestStep {
+  key: TestKey
+  kind: ReadingKind | 'tick'
+  label: string
+  short: string
+  /** Done with the supply on. */
+  live: boolean
+  /** Taken only where it is wanted: it does not count as missing. */
+  extra?: boolean
+  /** What the cable lengths give, Ω. */
+  expected?: number
+  /** The most it may be, or for insulation the least. */
+  limit?: number
+  done: boolean
+  bad: boolean
+}
+
+/** Every test that applies to a circuit, in the order they are done, with what has been recorded and what is looked for. */
+export function testSteps(r: CircuitResult): TestStep[] {
+  const c = r.circuit
+  const t = c.test
+  const wired = r.lengthSource !== 'none'
+  const out: TestStep[] = []
+  const add = (key: TestKey, kind: TestStep['kind'], label: string, short: string, more: Partial<TestStep> = {}) => {
+    const v = t[key]
+    out.push({ key, kind, label, short, live: false, done: v !== undefined || (kind !== 'tick' && t.marks?.[key as ReadingKey] !== undefined), bad: v === false, ...more })
+  }
+  const far = (key: ReadingKey, expected: number | undefined) => ({ expected, bad: isOpen(t[key as 'r1']) || (expected !== undefined && high(t[key as 'r1'], expected)) })
+  if (c.kind === 'ring') {
+    add('r1', 'ohm', 'Ring r1 (line)', 'r1', far('r1', r.ring?.r1))
+    const rn = far('rn', r.ring?.rn)
+    add('rn', 'ohm', 'Ring rn (neutral)', 'rn', { ...rn, bad: rn.bad || (t.r1 !== undefined && t.rn !== undefined && Math.abs(t.r1 - t.rn) > 0.05) })
+    add('r2', 'ohm', 'Ring r2 (cpc)', 'r2', far('r2', r.ring?.r2))
+  }
+  add('r1r2', 'ohm', 'R1+R2', 'R1+R2 Ω', far('r1r2', wired ? r.r1r2 : undefined))
+  add('r2only', 'ohm', 'R2 on its own', 'R2 Ω', { extra: true, ...far('r2only', wired && r.r1m + r.r2m > 0 ? (r.r1r2 * r.r2m) / (r.r1m + r.r2m) : undefined) })
+  add('irLL', 'ir', 'Insulation L–L', 'IR L–L MΩ', { limit: IR_MIN_MOHM, bad: t.irLL !== undefined && t.irLL < IR_MIN_MOHM })
+  add('irLE', 'ir', 'Insulation L–E', 'IR L–E MΩ', { limit: IR_MIN_MOHM, bad: t.irLE !== undefined && t.irLE < IR_MIN_MOHM })
+  add('polarity', 'tick', 'Polarity', 'Pol.')
+  add('zs', 'ohm', 'Zs', 'Zs Ω', { live: true, expected: wired ? r.zsExpected : undefined, limit: r.zsMaxMeasured, bad: isOpen(t.zs) || judgeZs(r, t.zs)?.level === 'fail' })
+  if (r.rcd) {
+    const limit = rcdMaxMs(r)
+    add('rcdMs', 'ms', 'RCD time', 'RCD ms', { live: true, limit, bad: t.rcdMs !== undefined && t.rcdMs > limit })
+    add('rcdButton', 'tick', 'RCD test button', 'Btn', { live: true })
+  }
+  if (c.afdd) add('afddButton', 'tick', 'AFDD test button', 'AFDD', { live: true })
+  // R2 on its own is instead of R1+R2, so either will do
+  const rr = out.find((x) => x.key === 'r1r2')!
+  if (!rr.done && (t.r2only !== undefined || t.marks?.r2only)) rr.done = true
   return out
 }
 
@@ -119,14 +230,23 @@ export interface Finding {
   text: string
 }
 
+/** How long the RCD protecting a circuit may take at its rated current, ms. */
+export const rcdMaxMs = (r: CircuitResult) => (r.rcd?.delayed ? RCD_S_MAX_MS : RCD_MAX_MS)
+
 /** Plain-language findings for one circuit from everything recorded so far. */
 export function findings(p: Project, r: CircuitResult): Finding[] {
   const out: Finding[] = []
   const t = r.circuit.test
   for (const x of checkRing(r)) if (x.level !== 'pass') out.push(x)
-  if (t.r1r2 !== undefined && high(t.r1r2, r.r1r2)) out.push({ level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r.r1r2)} Ω expected from the cable lengths.` })
+  if (isOpen(t.r1r2)) out.push({ level: 'fail', text: 'R1+R2 reads open circuit: the line or the cpc is broken, or was not joined at the board for the test.' })
+  else if (t.r1r2 !== undefined && r.lengthSource !== 'none' && high(t.r1r2, r.r1r2)) out.push({ level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r.r1r2)} Ω expected from the cable lengths.` })
+  if (isOpen(t.r2only)) out.push({ level: 'fail', text: 'R2 reads open circuit: the cpc is broken somewhere.' })
   const zs = judgeZs(r, t.zs)
   if (zs) out.push(zs)
+  if (t.zsCalc && t.zs !== undefined) {
+    const now = calcZs(p, r.circuit)
+    if (now === undefined || Math.abs(now - t.zs) > 0.015) out.push({ level: 'warn', text: `Zs was worked out as ${fmt(t.zs)} Ω, but the Zdb it came from has changed since. Work it out again.` })
+  }
   for (const [k, lbl] of [
     ['irLL', 'live–live'],
     ['irLE', 'live–earth'],
@@ -135,14 +255,15 @@ export function findings(p: Project, r: CircuitResult): Finding[] {
     if (v !== undefined && v < IR_MIN_MOHM) out.push({ level: 'fail', text: `Insulation resistance ${lbl} ${v} MΩ is below the ${IR_MIN_MOHM} MΩ minimum.` })
     else if (v !== undefined && v < 2) out.push({ level: 'warn', text: `Insulation resistance ${lbl} ${v} MΩ is low — investigate.` })
   }
-  if (t.rcdMs !== undefined && t.rcdMs > RCD_MAX_MS) out.push({ level: 'fail', text: `RCD took ${t.rcdMs} ms — the limit is ${RCD_MAX_MS} ms at IΔn.` })
+  const ms = rcdMaxMs(r)
+  if (t.rcdMs !== undefined && t.rcdMs > ms) out.push({ level: 'fail', text: isOpen(t.rcdMs) ? 'The RCD did not trip.' : `RCD took ${t.rcdMs} ms — the limit is ${ms} ms at IΔn.` })
   if (t.polarity === false) out.push({ level: 'fail', text: 'Polarity is recorded as incorrect.' })
   const f = locateFault(p, r)
   if (f.kind === 'open' || f.kind === 'high') out.push({ level: 'fail', text: f.text })
   return out
 }
 
-const fmt = (n: number | undefined, dp = 2) => (n === undefined ? '—' : !isFinite(n) ? '∞' : n.toFixed(dp))
+const fmt = (n: number | undefined, dp = 2) => (n === undefined ? '—' : readingText('ohm', n, dp))
 
 // ───────────────────────── Everything that wants looking at, anywhere on the job ─────────────────────────
 
@@ -289,7 +410,7 @@ export function siteFaults(p: Project, hints = false): Fault[] {
     if (a.condition === 'defective') out.push({ ...base, key: `ac:${a.id}`, level: 'fail', group: 'asset', text: 'Recorded as defective.' })
     else if (a.condition === 'poor') out.push({ ...base, key: `ac:${a.id}`, level: 'warn', group: 'asset', text: 'Recorded as in poor condition.' })
     if (a.nextDue && a.nextDue < today) out.push({ ...base, key: `ad:${a.id}`, level: 'warn', group: 'asset', text: `Service or inspection was due on ${a.nextDue}.` })
-    const last = a.pat[a.pat.length - 1]
+    const last = a.pat[0] // the newest is kept first
     if (last && last.result === 'fail') out.push({ ...base, key: `ap:${a.id}`, level: 'fail', group: 'asset', text: 'Failed its last appliance test.' })
   }
 

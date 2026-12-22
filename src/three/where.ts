@@ -1,0 +1,235 @@
+// Where the things on a job are on the site, what they are called, and what is worth saying about
+// each on the way past. Shared by the 3D view, the map in its corner and whatever else asks.
+
+import { cablePath, worldPos } from '../elec/routes'
+import { bbox, centroid, dist, fromSite, interiorPoint, levelPoints, levelWalls, pointInPoly, polyArea, roomForItem, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
+import { pointKind } from '../model/catalog'
+import { groundHeight } from '../model/ground'
+import type { Target } from '../model/store'
+import type { Building, ID, Level, Placed, Project, Room, Selection, Stair, Vec2, Vec3 } from '../model/types'
+
+export interface Place {
+  pos: Vec3
+  item?: Placed
+  levelId?: ID
+  buildingId?: ID
+  roomPoly?: Vec2[]
+  stair?: Stair
+}
+
+export function placeOf(p: Project, t: Target): Place | null {
+  const of = (it: Placed | undefined, lift = 0): Place | null => {
+    if (!it) return null
+    const w = worldPos(p, it)
+    return { pos: { ...w, y: w.y + lift }, item: it, levelId: it.levelId, buildingId: it.buildingId }
+  }
+  switch (t.t) {
+    case 'point':
+      return of(p.points.find((x) => x.id === t.id))
+    case 'board':
+      return of(p.boards.find((x) => x.id === t.id))
+    case 'asset': {
+      const it = p.assets.find((x) => x.id === t.id)
+      return of(it, (it?.ht ?? 0) / 2)
+    }
+    case 'obs': {
+      const ob = p.observations.find((x) => x.id === t.id)
+      if (!ob || !ob.buildingId || !ob.levelId || ob.x === undefined || ob.y === undefined) return null
+      return of({ buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? 1.2, angle: 0 })
+    }
+    case 'cable': {
+      const c = p.cables.find((x) => x.id === t.id)
+      if (!c) return null
+      const path = cablePath(p, c, p.circuits.find((x) => x.id === c.circuitId))
+      if (!path.length) return null
+      const a = c.a.t === 'b' ? p.boards.find((x) => x.id === c.a.id) : p.points.find((x) => x.id === c.a.id)
+      return { pos: path[Math.floor(path.length / 2)], levelId: a?.levelId, buildingId: a?.buildingId }
+    }
+    case 'room':
+      for (const b of p.buildings)
+        for (const l of b.levels) {
+          const r = l.rooms.find((x) => x.id === t.id)
+          if (!r) continue
+          // somewhere in the room itself: the middle of an L-shaped one is outside it
+          const c = toSite(b, interiorPoint(r.poly))
+          return { pos: { x: c.x, y: l.elevation + 1.2, z: c.y }, levelId: l.id, buildingId: b.id, roomPoly: r.poly }
+        }
+      return null
+    case 'stair':
+      for (const b of p.buildings)
+        for (const l of b.levels) {
+          const st = (l.stairs ?? []).find((x) => x.id === t.id)
+          if (!st) continue
+          const rise = stairRise(b, l, st)
+          const c = toSite(b, centroid(stairLayout(st, stairCount(st, rise)).outline))
+          return { pos: { x: c.x, y: l.elevation + rise / 2, z: c.y }, levelId: l.id, buildingId: b.id, stair: st }
+        }
+      return null
+    case 'building': {
+      const b = p.buildings.find((x) => x.id === t.id)
+      if (!b) return null
+      const pts = levelPoints(b.levels[0])
+      const bb = bbox(pts.length ? pts : [v(0, 0), v(8, 6)])
+      const c = toSite(b, v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2))
+      return { pos: { x: c.x, y: 1.2, z: c.y }, levelId: b.levels[0].id, buildingId: b.id }
+    }
+    case 'level':
+      for (const b of p.buildings) {
+        const l = b.levels.find((x) => x.id === t.id)
+        if (!l) continue
+        // the middle of its biggest room, so that walking there lands indoors
+        const big = [...l.rooms].filter((r) => !r.open).sort((a, c) => Math.abs(polyArea(c.poly)) - Math.abs(polyArea(a.poly)))[0]
+        const pts = big ? big.poly : levelPoints(l, b)
+        const c = toSite(b, big ? interiorPoint(big.poly) : pts.length ? centroid(pts) : v(4, 3))
+        return { pos: { x: c.x, y: l.elevation + 1.2, z: c.y }, levelId: l.id, buildingId: b.id, roomPoly: big?.poly }
+      }
+      return null
+    case 'circuit': {
+      // where the circuit starts: its board
+      const c = p.circuits.find((x) => x.id === t.id)
+      return of(p.boards.find((x) => x.id === c?.boardId) ?? p.points.find((x) => x.circuitId === t.id))
+    }
+    case 'ground':
+    case 'road': {
+      const g = p.buildings.find((x) => x.grounds)
+      const pts = (t.t === 'ground' ? p.ground : p.roads)?.find((x) => x.id === t.id)?.pts ?? []
+      if (!g || !pts.length) return null
+      const c = centroid(pts)
+      return { pos: { x: c.x, y: groundHeight(p, c) + 0.2, z: c.y }, levelId: g.levels[0].id, buildingId: g.id }
+    }
+  }
+  return null
+}
+
+export function targetName(p: Project, t: Target): string {
+  const named = <T extends { id: ID; name: string }>(list: T[] | undefined, other: string) => list?.find((x) => x.id === t.id)?.name || other
+  switch (t.t) {
+    case 'point': {
+      const pt = p.points.find((x) => x.id === t.id)
+      return pt ? pt.label || pointKind(pt.kind).label : 'Point'
+    }
+    case 'board':
+      return named(p.boards, 'Board')
+    case 'asset':
+      return named(p.assets, 'Asset')
+    case 'obs': {
+      const o = p.observations.find((x) => x.id === t.id)
+      return !o ? 'Observation' : o.code === 'NOTE' ? 'Note' : `${o.code} observation`
+    }
+    case 'building':
+      return named(p.buildings, 'Building')
+    case 'cable':
+      return 'Cable run'
+    case 'circuit':
+      return named(p.circuits, 'Circuit')
+    case 'ground':
+      return named(p.ground, 'Garden')
+    case 'road':
+      return named(p.roads, 'Road')
+    case 'level':
+      return named(p.buildings.flatMap((b) => b.levels), 'Level')
+    case 'stair':
+      return named(p.buildings.flatMap((b) => b.levels.flatMap((l) => l.stairs ?? [])), 'Stairs')
+    default:
+      return named(p.buildings.flatMap((b) => b.levels.flatMap((l) => l.rooms)), 'Location')
+  }
+}
+
+const metres = (h: number) => `${h.toFixed(2)} m`
+
+/** One line on whatever is being looked at: "Double socket · Circuit 1 · 0.45 m". */
+export function sayWhat(p: Project, s: Selection): string | undefined {
+  if (!s) return undefined
+  const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ')
+  if (s.t === 'point') {
+    const pt = p.points.find((x) => x.id === s.id)
+    if (!pt) return undefined
+    const k = pointKind(pt.kind)
+    const c = p.circuits.find((x) => x.id === pt.circuitId)
+    return join(pt.label || k.label, c?.name, k.mount === 'wall' ? metres(pt.h) : undefined)
+  }
+  if (s.t === 'board') {
+    const b = p.boards.find((x) => x.id === s.id)
+    return b && join(b.name, `${p.circuits.filter((c) => c.boardId === b.id).length || 'no'} circuits`.replace(/^1 circuits/, '1 circuit'))
+  }
+  if (s.t === 'asset') {
+    const a = p.assets.find((x) => x.id === s.id)
+    return a && join(a.name, a.tag)
+  }
+  if (s.t === 'obs') {
+    const o = p.observations.find((x) => x.id === s.id)
+    return o && join(o.code === 'NOTE' ? 'Note' : o.code, o.text)
+  }
+  if (s.t === 'stair') return targetName(p, { t: 'stair', id: s.id })
+  return undefined
+}
+
+export interface Stop {
+  b: Building
+  l: Level
+  r: Room
+}
+/**
+ * Every room of the job in the order to show somebody round it: a building at a time, from the
+ * ground floor up and then the cellar, and on each storey always the nearest room not yet seen.
+ */
+export function roundOf(p: Project): Stop[] {
+  const out: Stop[] = []
+  for (const b of p.buildings) {
+    if (b.grounds) continue
+    const up = b.levels.slice().sort((x, y) => x.elevation - y.elevation)
+    let at: Vec2 | undefined
+    for (const l of [...up.filter((x) => x.elevation > -0.6), ...up.filter((x) => x.elevation <= -0.6).reverse()]) {
+      const left = l.rooms.filter((r) => r.poly.length >= 3).map((r) => ({ r, c: interiorPoint(r.poly) }))
+      // in at the hall, if there is one
+      if (!at) at = left.find((x) => x.r.type === 'hall')?.c ?? left[0]?.c
+      while (left.length) {
+        let k = 0
+        for (let i = 1; i < left.length; i++) if (dist(left[i].c, at!) < dist(left[k].c, at!)) k = i
+        const [next] = left.splice(k, 1)
+        at = next.c
+        out.push({ b, l, r: next.r })
+      }
+    }
+  }
+  return out
+}
+
+/** What there is in a room: what has a name of its own, then the rest, whatever there is most of first ("4 × Double socket"). */
+export function whatIsIn(p: Project, s: Stop): string[] {
+  const here = (it: { levelId?: ID; buildingId?: ID; x?: number; y?: number }) => it.levelId === s.l.id && it.x !== undefined && it.y !== undefined && roomForItem(s.l, it as Placed)?.id === s.r.id
+  const count = new Map<string, number>()
+  const add = (k: string) => count.set(k, (count.get(k) ?? 0) + 1)
+  for (const x of p.points) if (here(x)) add(pointKind(x.kind).label)
+  const named = [...p.boards.filter(here).map((x) => x.name), ...p.assets.filter((x) => !x.pointId && !x.boardId && here(x)).map((x) => x.name)]
+  return [...named, ...[...count].sort((a, b) => b[1] - a[1]).map(([k, n]) => (n > 1 ? `${n} × ${k}` : k))]
+}
+
+/** The room at a place on the site. */
+export function roomAt(b: Building, l: Level | undefined, at: { x: number; z: number }): Room | undefined {
+  const q = fromSite(b, v(at.x, at.z))
+  return l?.rooms.find((r) => pointInPoly(q, r.poly))
+}
+
+/**
+ * A place just this side of the wall somebody indoors is facing. A doorway or a window is part of the
+ * wall it is in: the wall seen through it is not the one in front of them.
+ */
+export function facingWall(b: Building, l: Level, at: { x: number; z: number }, yaw: number, far = 12): Vec2 | undefined {
+  const from = fromSite(b, v(at.x, at.z))
+  const to = fromSite(b, v(at.x + Math.sin(yaw) * far, at.z + Math.cos(yaw) * far))
+  const r = sub(to, from)
+  let near = 1
+  for (const w of levelWalls(l)) {
+    const q = sub(w.b, w.a)
+    const den = r.x * q.y - r.y * q.x
+    if (Math.abs(den) < 1e-9) continue
+    const c = sub(w.a, from)
+    const t = (c.x * q.y - c.y * q.x) / den
+    const u = (c.x * r.y - c.y * r.x) / den
+    if (t > 0 && t < near && u > -0.01 && u < 1.01) near = t
+  }
+  if (near === 1) return undefined
+  const back = Math.max(near / 2, near - 0.3 / far)
+  return v(from.x + r.x * back, from.y + r.y * back)
+}

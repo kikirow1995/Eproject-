@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ROOM_TYPE, ROOM_TYPES } from '../model/catalog'
 import { findRoom, syncLevelSpaces, uniqueRoomName } from '../model/ops'
+import { keepOpenings } from '../model/openings'
 import { useProject, useStore } from '../model/store'
 import type { ID, RoomType } from '../model/types'
 import { Modal } from '../ui/kit'
@@ -42,8 +43,10 @@ export function LabelSheet(props: { roomId: ID }) {
         f.r.type = type
         // an outdoor area has no walls of its own, so the level's walls may change
         if (!f.r.source) {
-          f.r.open = ROOM_TYPE[type]?.open || undefined
-          syncLevelSpaces(d, f.b.id, f.l.id)
+          keepOpenings(f.l, () => {
+            f.r.open = ROOM_TYPE[type]?.open || undefined
+            syncLevelSpaces(d, f.b.id, f.l.id)
+          })
         }
       }
     })

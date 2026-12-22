@@ -2,20 +2,22 @@
 // the company settings. Only what someone has entered or confirmed is carried
 // across: modelled expectations and the figures a new job starts with never are.
 
-import { CABLE_TYPE, OCPD_TYPE } from '../elec/bs7671'
-import { boardDemand, boardZdb, resultFor, incomingRating } from '../elec/calc'
+import { CABLE_TYPE, isOpen, OCPD_TYPE, readingText } from '../elec/bs7671'
+import { boardDemand, boardZdb, incomingRating, rcdOf, resultFor } from '../elec/calc'
 import { findLevel } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
-import { ASSET_CATEGORY, POINT_KIND } from '../model/catalog'
-import { circuitRef, defaultSupply, uid } from '../model/ops'
-import type { Asset, Board, Certificate, Circuit, ID, PatRecord, Project, Settings, Supply } from '../model/types'
-import { describeCircuits, readingsMark, scheduleBoards, takesCircuits } from './covers'
+import { circuitRef, defaultSupply, today as localToday, uid } from '../model/ops'
+import type { Asset, Board, Certificate, Circuit, ID, PatRecord, Project, ReadingKey, Settings, Supply } from '../model/types'
+import { describeCircuits, pointCounts, readingsMark, scheduleBoards, takesCircuits } from './covers'
+import { addMonths } from './due'
 import { FORM } from './forms'
 import { mainBsOf } from './mainDevice'
-import { nextNumber } from './numbering'
-import { sigKey, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
+import { certNo, nextNumber } from './numbering'
+import { BOARD_RESULTS, observations, OPTIONAL_ROLES, RESULT_COLS, sigKey, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
 
 const num = (v: number | undefined, dp = 2) => (v === undefined || !isFinite(v) ? '' : String(Number(v.toFixed(dp))))
+/** A reading off the end of the tester's scale — an open circuit, an RCD that never tripped — is written as that, not as the figure it is kept as. */
+const measured = (kind: 'ohm' | 'ms', v: number | undefined, dp = kind === 'ms' ? 0 : 2) => (isOpen(v) ? readingText(kind, v) : num(v, dp))
 const tick = (v: boolean | undefined) => (v === undefined ? '' : v ? '✓' : '✗')
 
 /**
@@ -87,25 +89,24 @@ export function supplyOffer(p: Project): Record<string, unknown> {
 
 // ───────── Schedules ─────────
 
-/** Outlets, lights and equipment on a circuit: what a schedule means by "points served". Switches and joints are not points. */
-const pointsServed = (p: Project, c: Circuit) => p.points.filter((x) => x.circuitId === c.id && !POINT_KIND[x.kind]?.control && x.kind !== 'jb').length
-
 export function circuitRow(p: Project, c: Circuit): Row {
   const r = resultFor(p, c)
   const t = c.test ?? {}
   const dev = OCPD_TYPE[c.ocpd.type]
   const board = p.boards.find((b) => b.id === c.boardId)
   const ring = c.kind === 'ring'
-  // protected by the board's own RCD where the circuit has none of its own
-  const viaBoard = !c.rcd && board?.mainType === 'rcd'
-  const rcd = c.rcd || viaBoard
+  // one of its own, or the board's where it has none
+  const rcd = rcdOf(c, board)
+  /** A reading, or what was written down in place of one: N/A, or LIM for a limitation. */
+  const read = (k: ReadingKey, v: number | undefined, kind: 'ohm' | 'ms' = 'ohm') => (v === undefined ? (t.marks?.[k] ?? '') : measured(kind, v))
   return {
     cid: c.id,
+    tested: t.date ?? '',
     no: circuitRef(p, c),
     desc: c.name,
     wiring: WIRING[c.cable] ?? 'O',
     method: c.method,
-    points: String(pointsServed(p, c) || ''),
+    points: String(pointCounts(p).get(c.id) ?? ''),
     live: String(c.csa),
     cpc: String(c.cpc),
     maxT: r ? String(r.time) : '',
@@ -114,23 +115,23 @@ export function circuitRow(p: Project, c: Circuit): Row {
     rating: String(c.ocpd.rating),
     ka: String(c.ocpd.ka),
     maxZs: num(r?.zsMax),
-    rcdBs: c.rcd ? (c.ocpd.type === 'RCBO' ? 'BS EN 61009' : 'BS EN 61008') : viaBoard && board ? mainBsOf(board) : 'N/A',
-    rcdType: c.rcd ? c.rcdType : viaBoard ? (board?.mainRcdType ?? '') : 'N/A',
-    rcdIdn: c.rcd ? String(c.rcdIdn) : viaBoard ? String(board?.mainIdn ?? '') : 'N/A',
-    rcdRating: c.rcd ? (c.ocpd.type === 'RCBO' ? String(c.ocpd.rating) : '') : viaBoard ? String(board?.mainRating ?? '') : 'N/A',
+    rcdBs: !rcd ? 'N/A' : rcd.board && board ? mainBsOf(board) : c.ocpd.type === 'RCBO' ? 'BS EN 61009' : 'BS EN 61008',
+    rcdType: !rcd ? 'N/A' : (rcd.type ?? ''),
+    rcdIdn: !rcd ? 'N/A' : String(rcd.idn ?? ''),
+    rcdRating: !rcd ? 'N/A' : rcd.board ? String(board?.mainRating ?? '') : c.ocpd.type === 'RCBO' ? String(c.ocpd.rating) : '',
     // ring readings belong to ring circuits only; anything left behind on another kind of circuit is not a result
-    r1: ring ? num(t.r1) : 'N/A',
-    rn: ring ? num(t.rn) : 'N/A',
-    r2: ring ? num(t.r2) : 'N/A',
-    r1r2: num(t.r1r2),
-    r2only: num(t.r2only),
+    r1: ring ? read('r1', t.r1) : 'N/A',
+    rn: ring ? read('rn', t.rn) : 'N/A',
+    r2: ring ? read('r2', t.r2) : 'N/A',
+    r1r2: read('r1r2', t.r1r2),
+    r2only: read('r2only', t.r2only),
     // the test voltage is a finding too: printed only where it was recorded
     irV: (t.irLL !== undefined || t.irLE !== undefined) && t.irVolts ? String(t.irVolts) : '',
-    irLL: irText(t.irLL),
-    irLE: irText(t.irLE),
+    irLL: irText(t.irLL) || (t.marks?.irLL ?? ''),
+    irLE: irText(t.irLE) || (t.marks?.irLE ?? ''),
     pol: tick(t.polarity),
-    zs: num(t.zs),
-    rcdMs: rcd ? num(t.rcdMs, 0) : 'N/A',
+    zs: read('zs', t.zs),
+    rcdMs: rcd ? read('rcdMs', t.rcdMs, 'ms') : 'N/A',
     rcdBtn: rcd ? tick(t.rcdButton) : 'N/A',
     afdd: c.afdd ? tick(t.afddButton) : 'N/A',
     remarks: t.remarks ?? '',
@@ -152,7 +153,7 @@ export function boardSchedule(p: Project, b: Board, scope?: readonly ID[]): Boar
       suppliedFrom: from,
       phases: String(b.phases),
       // a reading taken at the board, or the supply's Ze where that has been entered — never a calculated figure
-      zdb: z.source === 'measured' || (z.source === 'origin' && st.ze) ? num(z.z) : '',
+      zdb: z.source === 'measured' || (z.source === 'origin' && st.ze) ? measured('ohm', z.z) : '',
       ipf: b.ipf !== undefined ? num(b.ipf) : !feeder && st.pfc ? num(p.supply.pfc) : '',
       ocpdBs: feeder ? OCPD_TYPE[feeder.ocpd.type].bs : st.known ? p.supply.fuseBs : '',
       ocpdRating: feeder ? String(feeder.ocpd.rating) : st.known ? String(p.supply.fuseRating) : '',
@@ -162,7 +163,8 @@ export function boardSchedule(p: Project, b: Board, scope?: readonly ID[]): Boar
       rcdIdn: mainIsRcd ? String(b.mainIdn ?? '') : 'N/A',
       spdType: b.spd ? b.spdType : 'N/A',
       spdStatus: b.spd ? '' : 'N/A',
-      polarity: st.known && p.supply.polarityConfirmed ? 'Yes' : '',
+      // the supply was confirmed at the origin; a board further on has to be checked for itself
+      polarity: !feeder && st.known && p.supply.polarityConfirmed ? 'Yes' : '',
       phaseSeq: b.phases === 3 ? '' : 'N/A',
     },
     circuits: p.circuits
@@ -178,7 +180,7 @@ export const schedules = (p: Project, scope?: readonly ID[]): BoardSched[] => sc
 export function projectObservations(p: Project): ObsRow[] {
   return p.observations
     .filter((o) => o.code !== 'NOTE' && !o.resolved)
-    .map((o) => ({ code: o.code, text: o.text, where: o.where || (o.buildingId && o.levelId && o.x !== undefined ? locationOf(p, { buildingId: o.buildingId, levelId: o.levelId, x: o.x, y: o.y ?? 0, angle: 0 }) : ''), item: '' }))
+    .map((o) => ({ oid: o.id, code: o.code, text: o.text, where: o.where || (o.buildingId && o.levelId && o.x !== undefined ? locationOf(p, { buildingId: o.buildingId, levelId: o.levelId, x: o.x, y: o.y ?? 0, angle: 0 }) : ''), item: '' }))
 }
 
 // ───────── Fields ─────────
@@ -186,19 +188,43 @@ export function projectObservations(p: Project): ObsRow[] {
 /** Nominal line voltage of a three-phase supply: 400 V on a 230 V system, never the 398 the sum comes to. */
 const lineVolts = (u0: number) => (u0 === 230 ? 400 : u0 === 240 ? 415 : Math.round(u0 * Math.sqrt(3)))
 
+/**
+ * The board with the main switch: the first one fed straight from the supply
+ * that has circuits on it. A meter or an isolator drawn as a board is looked
+ * past, to what comes after it.
+ */
+function mainBoard(p: Project): Board | undefined {
+  const origin = p.boards.filter((b) => b.fedBy === 'origin')
+  const after = (b: Board) => p.boards.filter((x) => p.circuits.some((c) => c.id === x.fedBy && c.boardId === b.id))
+  const list = origin.flatMap((b) => (b.kind === 'meter' ? after(b) : [b]))
+  const real = list.filter((b) => b.kind !== 'isolator')
+  return real.find((b) => p.circuits.some((c) => c.boardId === b.id)) ?? real[0] ?? list[0] ?? origin[0] ?? p.boards[0]
+}
+
+/**
+ * The estimated demand of everything fed from the supply, phase by phase where
+ * there are three. Nothing where it comes to more than the supply or a main
+ * switch is rated at: that is for the designer to assess.
+ */
+function originDemand(p: Project): number | undefined {
+  const at = p.boards.filter((b) => b.fedBy === 'origin')
+  const all = (at.length ? at : p.boards.slice(0, 1)).map((b) => ({ d: boardDemand(p, b.id), limit: incomingRating(p, b.id) }))
+  if (!all.length || all.some((x) => x.limit !== undefined && x.d.diversified > x.limit)) return undefined
+  const sum = (of: (d: (typeof all)[number]['d']) => number) => all.reduce((n, x) => n + of(x.d), 0)
+  const total = p.supply.phases === 3 ? Math.max(sum((d) => d.perPhase.L1), sum((d) => d.perPhase.L2), sum((d) => d.perPhase.L3)) : sum((d) => d.diversified)
+  return p.supply.fuseRating && total > p.supply.fuseRating ? undefined : total
+}
+
 /** Values every form can draw on, keyed by the shared field ids. */
-export function commonValues(p: Project, s: Settings, scope?: readonly ID[]): Record<string, unknown> {
+export function commonValues(p: Project, s: Settings): Record<string, unknown> {
   const sup = p.supply
   const st = supplyState(p)
   const offer = supplyOffer(p)
   const known = (k: string) => (st.known ? offer[k] : typeof offer[k] === 'boolean' ? false : '')
-  const main = p.boards.find((b) => b.fedBy === 'origin') ?? p.boards[0]
+  const main = mainBoard(p)
   const three = sup.phases === 3
   const tt = sup.earthing === 'TT' || sup.earthing === 'IT'
-  // Offer the estimate only where it sits within the supply; otherwise leave it for the designer to assess.
-  const est = main ? boardDemand(p, main.id).diversified : undefined
-  const limit = main ? incomingRating(p, main.id) : undefined
-  const demand = est !== undefined && (limit === undefined || est <= limit) ? est : undefined
+  const demand = originDemand(p)
   const address = [p.siteAddress, p.sitePostcode].filter(Boolean).join('\n')
   const prem = p.premises.charAt(0).toUpperCase() + p.premises.slice(1)
   const rcdMain = main?.mainType === 'rcd'
@@ -217,14 +243,14 @@ export function commonValues(p: Project, s: Settings, scope?: readonly ID[]): Re
     u0: String(sup.u0),
     freq: String(sup.frequency),
     ipf: st.pfc ? num(sup.pfc) : '',
-    ze: st.ze ? num(sup.ze) : '',
+    ze: st.ze ? measured('ohm', sup.ze) : '',
     supplyBs: known('supplyBs'),
     supplyType: known('supplyType'),
     supplyRating: known('supplyRating'),
     polaritySupply: known('polaritySupply'),
     meansEarthing: known('meansEarthing'),
     electrodeType: tt ? sup.electrodeType : '',
-    electrodeRa: tt ? num(sup.electrodeRa, 1) : '',
+    electrodeRa: tt ? measured('ohm', sup.electrodeRa, 1) : '',
     maxDemand: demand ? num(demand, 0) : '',
     maxDemandBasis: demand ? 'A (estimated after diversity)' : '',
     earthMaterial: known('earthMaterial'),
@@ -251,7 +277,6 @@ export function commonValues(p: Project, s: Settings, scope?: readonly ID[]): Re
     instRcd: s.instruments.rcd,
     instElectrode: s.instruments.electrode,
     schedInspections: '1',
-    schedTests: String(Math.max(1, scheduleBoards(p, scope).length)),
     jobRef: p.ref,
   }
 }
@@ -265,6 +290,7 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
   const z = boardZdb(p, b)
   const st = supplyState(p)
   const yes = (v: boolean | undefined) => (v === undefined ? '' : v ? 'Yes' : 'No')
+  const rcd = rcdOf(c, b)
   return {
     dbRef: b ? `${b.name} — ${locationOf(p, b)}` : '',
     circuitRef: `${row.no}. ${c.name}`,
@@ -275,6 +301,7 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
     rcdBs: row.rcdBs === 'N/A' ? '' : row.rcdBs,
     rcdType: row.rcdType,
     rcdIdn: row.rcdIdn === 'N/A' ? '' : row.rcdIdn,
+    rcdDelay: rcd?.delayed ? String(b?.mainDelay ?? '') : '',
     afddFitted: c.afdd ? 'Yes' : 'No',
     spdFitted: b?.spd ? 'Yes' : 'No',
     refMethod: c.method,
@@ -295,8 +322,10 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
     rcdMs: row.rcdMs,
     rcdBtn: row.rcdBtn === 'N/A' ? 'N/A' : yes(c.test?.rcdButton),
     afddBtn: c.afdd ? yes(c.test?.afddButton) : 'N/A',
+    // among them, that a Zs was worked out and not measured
+    circuitRemarks: row.remarks,
     // a reading at the board, or the supply's Ze where that was entered: a calculated Zdb is not a measurement
-    ze: z.source === 'measured' || (z.source === 'origin' && st.ze) ? num(z.z) : '',
+    ze: z.source === 'measured' || (z.source === 'origin' && st.ze) ? measured('ohm', z.z) : '',
   }
 }
 
@@ -334,22 +363,41 @@ export function latestPat(a: Pick<Asset, 'pat'>): PatRecord | undefined {
   return last
 }
 
+/** How far back an appliance's test still counts as part of this visit. */
+const VISIT_MONTHS = 1
+
 function tableSeeds(form: FormDef, p: Project): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (form.id === 'pat') {
+    const since = addMonths(localToday(), -VISIT_MONTHS)
     out[tblKey('items')] = p.assets
       .filter((a) => a.category === 'appliance')
       .map((a) => {
         const last = latestPat(a)
-        return { tag: a.tag, desc: [a.name, a.make, a.model].filter(Boolean).join(' '), location: locationOf(p, a), cls: last?.cls ?? '', visual: last ? (last.visual ? '✓' : '✗') : '', earth: num(last?.earthOhm), ir: irText(last?.irMOhm), fuse: '', result: last ? (last.result === 'pass' ? 'Pass' : 'Fail') : '', notes: last?.note ?? '' }
+        // the item always, its results only where it has just been tested: an old pass is not a pass today
+        const now = last && last.date >= since ? last : undefined
+        return {
+          rid: a.id,
+          tag: a.tag,
+          desc: [a.name, a.make, a.model].filter(Boolean).join(' '),
+          location: locationOf(p, a),
+          cls: last?.cls ?? '',
+          date: now?.date ?? '',
+          visual: now ? (now.visual ? '✓' : '✗') : '',
+          earth: measured('ohm', now?.earthOhm),
+          ir: irText(now?.irMOhm),
+          fuse: '',
+          result: now ? (now.result === 'pass' ? 'Pass' : 'Fail') : '',
+          notes: now?.note ?? '',
+        }
       })
   }
   if (form.id === 'fire-domestic') {
     const kinds: Record<string, string> = { smoke: 'Optical smoke', heat: 'Heat', co: 'Carbon monoxide' }
-    out[tblKey('alarms')] = p.points.filter((x) => kinds[x.kind]).map((x) => ({ location: locationOf(p, x), type: kinds[x.kind], make: '', expiry: '', tested: '', linked: '' }))
+    out[tblKey('alarms')] = p.points.filter((x) => kinds[x.kind]).map((x) => ({ rid: x.id, location: locationOf(p, x), type: kinds[x.kind], make: '', expiry: '', tested: '', linked: '' }))
   }
   if (form.id === 'el-completion' || form.id === 'el-periodic') {
-    out[tblKey('luminaires')] = p.points.filter((x) => x.kind === 'emergency-light' || x.kind === 'exit-sign').map((x, i) => ({ ref: `EL${i + 1}`, location: locationOf(p, x), type: x.label || (x.kind === 'exit-sign' ? 'Exit sign' : 'Emergency luminaire'), func: '', duration: '', notes: '' }))
+    out[tblKey('luminaires')] = p.points.filter((x) => x.kind === 'emergency-light' || x.kind === 'exit-sign').map((x, i) => ({ rid: x.id, ref: `EL${i + 1}`, location: locationOf(p, x), type: x.label || (x.kind === 'exit-sign' ? 'Exit sign' : 'Emergency luminaire'), func: '', duration: '', notes: '' }))
   }
   if (form.id === 'ev') {
     const a = p.assets.find((x) => x.category === 'ev')
@@ -364,6 +412,22 @@ function tableSeeds(form: FormDef, p: Project): Record<string, unknown> {
   return out
 }
 
+/** What the app writes for the work itself: the kind of work, and what it covers. Both follow from the circuits chosen. */
+export function wording(form: FormDef, p: Project, scope?: readonly ID[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  const put = (lead: string) => {
+    const text = describeCircuits(p, scope, lead)
+    if (text) out.extent = text
+  }
+  if (form.id === 'eic') {
+    out.workType = scope ? 'Addition to an existing installation' : 'New installation'
+    put(scope ? 'New circuits —' : 'New installation —')
+  }
+  if (form.id === 'eicr' && scope) put('Limited to —')
+  if (form.id === 'meiwc' && scope?.length) put('Work on —')
+  return out
+}
+
 /**
  * Everything the project can tell a form, for a new certificate or a refresh.
  * `scope` is the circuits the certificate is for; leave it out for the whole
@@ -373,7 +437,7 @@ function tableSeeds(form: FormDef, p: Project): Record<string, unknown> {
 export function autofill(form: FormDef, p: Project, s: Settings, scope?: readonly ID[]): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   const part = takesCircuits(form.id) ? scope : undefined
-  const common = commonValues(p, s, part)
+  const common = commonValues(p, s)
   const ids = fieldIds(form)
   for (const sec of form.sections) {
     if (sec.kind === 'boards') out.boards = schedules(p, part)
@@ -381,22 +445,60 @@ export function autofill(form: FormDef, p: Project, s: Settings, scope?: readonl
   }
   for (const [k, v] of Object.entries(common)) if (ids.has(k) && v !== '' && v !== undefined && v !== false) out[k] = v
   for (const [k, v] of Object.entries(tableSeeds(form, p))) if (v !== '' && v !== undefined) out[k] = v
-  // what the certificate is for, in words, to start the description of the work
-  if (form.id === 'eic') {
-    out.workType = part ? 'Addition to an existing installation' : 'New installation'
-    const text = describeCircuits(p, part, part ? 'New circuits —' : 'New installation —')
-    if (text) out.extent = text
-  }
-  if (form.id === 'eicr' && part) {
-    const text = describeCircuits(p, part, 'Limited to —')
-    if (text) out.extent = text
-  }
-  if (form.id === 'meiwc' && part?.length) {
-    for (const [k, v] of Object.entries(minorWorksValues(p, part[0]))) if (v !== '' && v !== undefined) out[k] = v
-    const text = describeCircuits(p, part, 'Work on —')
-    if (text) out.extent = text
-  }
+  Object.assign(out, wording(form, p, part))
+  if (form.id === 'meiwc' && part?.length) for (const [k, v] of Object.entries(minorWorksValues(p, part[0]))) if (v !== '' && v !== undefined) out[k] = v
   return out
+}
+
+/** What the project gave, to keep with the certificate: a copy of its own, without the boxes it had nothing for. */
+export function gave(fresh: Record<string, unknown>): Record<string, unknown> {
+  const drop = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(drop)
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '' && x !== undefined && x !== false).map(([k, x]) => [k, drop(x)]))
+    return v
+  }
+  return drop(fresh) as Record<string, unknown>
+}
+
+/** Boxes outside the schedules that hold a reading taken on the day. */
+export const DAY_READINGS = new Set(['ze', 'ipf', 'electrodeRa', 'polaritySupply', 'mainTime'])
+
+/** The schedules with every reading and result taken out. "N/A" stays: what a circuit does not have it still does not have. */
+export function withoutReadings(list: readonly BoardSched[]): BoardSched[] {
+  const wipe = (r: Row, results: ReadonlySet<string>): Row => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'tested' || (results.has(k) && v.trim() !== 'N/A') ? '' : v]))
+  return list.map((b) => ({ ...b, f: wipe(b.f, BOARD_RESULTS), circuits: b.circuits.map((r) => wipe(r, RESULT_COLS)) }))
+}
+
+/** Codes on a report that have to be put right, or looked into, before the installation can be called safe. */
+export const TO_PUT_RIGHT = new Set(['C1', 'C2', 'FI'])
+
+/** What a report leaves to be put right, to start the confirmation that it has been. */
+export function remedialValues(report: Certificate, p: Project): Record<string, unknown> {
+  const d = report.data
+  const inspector = str(d[sigKey('inspector', 'name')])
+  return {
+    clientName: d.clientName,
+    clientPhone: d.clientPhone,
+    siteAddress: d.siteAddress,
+    reportNo: certNo(report),
+    reportDate: report.issued ?? '',
+    reportBy: [inspector, report.snapshot?.company.name].filter(Boolean).join(', '),
+    [tblKey('works')]: observations(d)
+      .filter((o) => TO_PUT_RIGHT.has(o.code))
+      .map((o) => ({ rid: o.oid ?? '', code: o.code, item: o.item, fault: [o.text, o.where].filter(Boolean).join(' — '), done: o.oid && p.observations.find((x) => x.id === o.oid)?.resolved ? '✓' : '', how: '', date: '', cert: '' })),
+  }
+}
+
+/** The report a confirmation of remedial work would follow from, where nobody has said: the last one issued. */
+const lastReport = (p: Project): Certificate | undefined => p.certificates.filter((c) => c.formId === 'eicr' && c.status === 'issued' && !c.replacedBy).sort((a, b) => (b.issued ?? '').localeCompare(a.issued ?? ''))[0]
+
+export interface Start {
+  /** The circuits it is for. Left out: the whole installation. */
+  scope?: readonly ID[]
+  /** A new inspection of a job tested before: the readings in the project are left off. */
+  afresh?: boolean
+  /** The report it follows from. */
+  about?: Certificate
 }
 
 /**
@@ -405,24 +507,30 @@ export function autofill(form: FormDef, p: Project, s: Settings, scope?: readonl
  * device's count on. Names are offered from Settings, but nothing is signed
  * and nothing is dated.
  */
-export function newCertificate(formId: string, p: Project, s: Settings, opts: { scope?: readonly ID[] } = {}): Certificate {
+export function newCertificate(formId: string, p: Project, s: Settings, opts: Start = {}): Certificate {
   const form = FORM[formId]
   const now = new Date().toISOString()
   const scope = takesCircuits(formId) && opts.scope ? [...opts.scope] : undefined
   const data = autofill(form, p, s, scope)
+  const got = gave(data)
+  if (opts.afresh) {
+    if (data.boards) data.boards = withoutReadings(data.boards as BoardSched[])
+    for (const id of DAY_READINGS) delete data[id]
+  }
+  const about = formId === 'remedial' ? (opts.about ?? lastReport(p)) : undefined
+  if (about) for (const [k, v] of Object.entries(remedialValues(about, p))) if (v !== '' && v !== undefined) data[k] = v
   const eng = s.engineers[0]
   if (eng)
     for (const sec of form.sections)
       if (sec.kind === 'signatures')
         for (const r of sec.roles) {
-          if (r.id === 'customer' || r.id === 'authoriser' || r.id === 'restored') continue
+          if (OPTIONAL_ROLES.has(r.id)) continue
           data[sigKey(r.id, 'name')] = eng.name
           data[sigKey(r.id, 'position')] = eng.position
         }
   const cert: Certificate = { id: uid(), formId, number: nextNumber(form.prefix, p.certificates, s.certSeq).number, status: 'draft', created: now, updated: now, data }
   if (scope) cert.covers = scope
-  if (takesCircuits(formId)) cert.pulled = { at: now, mark: readingsMark(p, scope) }
+  if (about) cert.about = about.id
+  cert.pulled = { at: now, mark: takesCircuits(formId) ? readingsMark(p, scope, formId) : '', got, ...(opts.afresh ? { afresh: true } : {}) }
   return cert
 }
-
-export const assetCategoryLabel = (id: keyof typeof ASSET_CATEGORY) => ASSET_CATEGORY[id].label

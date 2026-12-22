@@ -3,12 +3,15 @@ import { buildDemo } from '../model/demo'
 import { defaultSupply } from '../model/ops'
 import type { Certificate, Circuit, Project, Settings } from '../model/types'
 import { autofill, circuitRow, circuitValues, commonValues, fieldIds, irText, minorWorksValues, newCertificate } from './autofill'
-import { checkCertificate } from './check'
-import { addedSince, uncertified } from './covers'
+import { mayBeAbsent } from './absent'
+import { checkCertificate, quickFixes } from './check'
+import { addedSince, coverSummary, movedOn, uncertified } from './covers'
 import { FORM, FORMS } from './forms'
-import { amendCert, copyCert, draftsForCopy, issueCert, issuer } from './life'
+import { amendCert, certPhotos, changesIn, copyCert, draftsForCopy, dropCert, issueCert, issuer, keepIssued } from './life'
 import { certNo, duplicateNumbers, nextNumber } from './numbering'
-import { boards, sigKey } from './schema'
+import { followedBy, stillDue, toNotify, unsettled } from './register'
+import { boards, boxValue, chkKey, codeFor, numbered, observations, rows, sigKey, type ObsRow } from './schema'
+import { usualRows } from './usual'
 
 const settings = (): Settings => ({
   company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },
@@ -222,11 +225,351 @@ describe('the life of a certificate', () => {
   })
 })
 
+const texts = (form: string, c: Certificate, p: Project) => checkCertificate(FORM[form], c, p).map((r) => `${r.level}: ${r.text}`)
+
+describe('bugs found in the review of certificates', () => {
+  const S = settings()
+
+  it('6: a Zs over the limit stops the certificate, one near it is spoken of, and a time-delayed RCD has 500 ms', () => {
+    const p = job()
+    const c = newCertificate('eic', p, S)
+    const b = boards(c.data)[0]
+    const at = b.circuits.findIndex((r) => r.rcdIdn === 'N/A' || r.rcdIdn === '30')
+    const r = b.circuits[at]
+    const say = (zs: string, idn = 'N/A') => {
+      Object.assign(r, { zs, maxZs: '1.37', rcdIdn: idn })
+      return texts('eic', c, p).filter((t) => t.includes(`circuit ${r.no} `) && t.includes('Zs '))
+    }
+    expect(say('1.05')).toEqual([])
+    expect(say('1.25')[0]).toMatch(/^warn: .*above the 1\.1 Ω/)
+    expect(say('1.5')[0]).toMatch(/^error: .*above the maximum/)
+    // with a 30 mA RCD the circuit still disconnects: said, but not stopped
+    expect(say('1.5', '30')[0]).toMatch(/^warn: .*relies on its 30 mA RCD/)
+
+    const board = p.boards.find((x) => x.id === b.id)!
+    const own = p.circuits.find((x) => x.id === r.cid)!
+    Object.assign(own, { rcd: false })
+    Object.assign(board, { mainType: 'rcd', mainIdn: 100, mainDelay: 60 })
+    Object.assign(r, { rcdIdn: '100', rcdMs: '380' })
+    const slow = () => texts('eic', c, p).filter((t) => t.startsWith('error') && t.includes('RCD time'))
+    expect(slow()).toEqual([])
+    r.rcdMs = '520'
+    expect(slow()[0]).toContain('above 500 ms')
+    Object.assign(own, { rcd: true })
+    r.rcdMs = '380'
+    expect(slow()[0]).toContain('above 300 ms')
+  })
+
+  it('4 and 8: warns of N/A against what a circuit has, and of a coded observation with no item', () => {
+    const p = job()
+    const c = newCertificate('eicr', p, S)
+    const row = boards(c.data)[0].circuits.find((r) => p.circuits.find((x) => x.id === r.cid)?.rcd)!
+    row.rcdMs = 'N/A'
+    expect(texts('eicr', c, p).some((t) => t.includes('the RCD test is marked N/A, but the circuit has an RCD'))).toBe(true)
+    // written down as not applicable on purpose, in the project
+    p.circuits.find((x) => x.id === row.cid)!.test.marks = { rcdMs: 'N/A' }
+    expect(texts('eicr', c, p).some((t) => t.includes('the RCD test is marked N/A'))).toBe(false)
+
+    c.data.obs = [{ code: 'C2', text: 'Damaged socket', where: 'Hall', item: '' }] satisfies ObsRow[]
+    expect(texts('eicr', c, p).some((t) => t.includes('not say which item'))).toBe(true)
+  })
+
+  it('8: an item takes the most serious code against it, and observations are numbered as they are printed', () => {
+    const list: ObsRow[] = [
+      { code: 'C3', text: 'a', where: '', item: '5.12' },
+      { code: 'C2', text: 'b', where: '', item: '5.12' },
+      { code: 'FI', text: 'c', where: '', item: '4.3' },
+    ]
+    expect(codeFor(list, '5.12')).toBe('C2')
+    expect(codeFor(list, '9.9')).toBe('')
+    expect(numbered(list).map((x) => [x.n, x.o.text])).toEqual([
+      [1, 'b'],
+      [2, 'a'],
+      [3, 'c'],
+    ])
+  })
+
+  it('7: stepping back does not call an issued certificate back in', () => {
+    const p = job()
+    p.certificates = [newCertificate('eic', p, S)]
+    const before = structuredClone(p)
+    issueCert(p, p.certificates[0].id, S, FORM.eic, [], '2026-01-10')
+    const back = keepIssued(p, before, true)
+    expect([back.certificates[0].status, back.certificates[0].issued]).toEqual(['issued', '2026-01-10'])
+    expect(back.circuits).toBe(before.circuits)
+    // one that was not there yet is put back; an amendment that stays keeps its mark on the one it replaced
+    expect(keepIssued(p, { ...before, certificates: [] }, true).certificates).toHaveLength(1)
+    expect(keepIssued(p, { ...before, certificates: [] }, false).certificates).toHaveLength(0)
+    const first = p.certificates[0].id
+    const open = structuredClone(p)
+    const rev = amendCert(p, first)!
+    issueCert(p, rev.id, S, FORM.eic, [], '2026-02-01')
+    const again2 = keepIssued(p, open, true)
+    expect(again2.certificates.find((c) => c.id === first)?.replacedBy).toBe(rev.id)
+    // nothing to keep: the very same project, so that nothing is said about it
+    expect(keepIssued(before, open, true)).toBe(open)
+  })
+
+  it('10: the app’s own instructions are kept apart from what is printed', () => {
+    for (const f of FORMS) for (const x of f.sections) expect(`${f.id} ${x.id}: ${x.note ?? ''}`).not.toMatch(/pull|project|tap |press|sign all/i)
+  })
+
+  it('11: the EICR runs A to K, with a letter to each part', () => {
+    const letters = FORM.eicr.sections.flatMap((x) => /^([A-Z])\. /.exec(x.title)?.[1] ?? [])
+    expect(letters.join('')).toBe('ABCDEFGHIJK')
+  })
+
+  it('3: the number of schedules is counted, not kept', () => {
+    const p = job()
+    const c = newCertificate('eic', p, S)
+    const f = FORM.eic.sections.flatMap((x) => (x.kind === 'fields' ? x.fields : [])).find((x) => x.id === 'schedTests')!
+    expect(boxValue(f, c.data, false)).toBe(String(boards(c.data).length))
+    c.data.boards = boards(c.data).slice(0, 1)
+    expect(boxValue(f, c.data, false)).toBe('1')
+    // an issued one says what it said
+    expect(boxValue(f, { ...c.data, schedTests: '4' }, true)).toBe('4')
+  })
+
+  it('12: a later inspection of the same circuits ends the earlier date, and a monthly test does not end an annual one', () => {
+    const p = job()
+    const old = newCertificate('eicr', p, S)
+    p.certificates = [old]
+    old.data.nextInspectionDate = '2026-01-01'
+    issueCert(p, old.id, S, FORM.eicr, [], '2021-01-01')
+    expect(stillDue(p, old)).toBe('2026-01-01')
+    const part = newCertificate('eic', p, S, { scope: [p.circuits[0].id] })
+    p.certificates.unshift(part)
+    issueCert(p, part.id, S, FORM.eic, [], '2025-06-01')
+    expect(followedBy(p, old)).toBeUndefined()
+    const now = newCertificate('eicr', p, S)
+    p.certificates.unshift(now)
+    issueCert(p, now.id, S, FORM.eicr, [], '2026-01-05')
+    expect(followedBy(p, old)?.id).toBe(now.id)
+    expect(stillDue(p, old)).toBeUndefined()
+
+    const el = (type: string, day: string) => {
+      const c = newCertificate('el-periodic', p, S)
+      c.data.testType = type
+      p.certificates.unshift(c)
+      issueCert(p, c.id, S, FORM['el-periodic'], [], day)
+      return c
+    }
+    const types = FORM['el-periodic'].sections.flatMap((x) => (x.kind === 'fields' ? x.fields : [])).find((x) => x.id === 'testType')!.options!
+    const annual = el(types.find((t) => /annual/i.test(t))!, '2025-01-01')
+    const monthly = el(types.find((t) => /month/i.test(t))!, '2025-02-01')
+    const next = el(types.find((t) => /month/i.test(t))!, '2025-03-01')
+    expect(followedBy(p, annual)).toBeUndefined()
+    expect(followedBy(p, monthly)?.id).toBe(next.id)
+  })
+
+  it('13: adds up every board at the origin, looks past the meter, and confirms polarity only there', () => {
+    const p = job()
+    p.supply.polarityConfirmed = true
+    p.supply.ze = 0.2
+    const main = p.boards.find((b) => b.fedBy === 'origin')!
+    main.mainRating = 80
+    p.boards.unshift({ ...main, id: 'meter', name: 'Meter', kind: 'meter', mainRating: 60 })
+    const one = commonValues(again(p), S)
+    expect(one.mainRating).toBe('80')
+    // a light load on each, so that the total is within what the supply can give
+    const light = p.circuits.filter((c) => c.boardId === main.id && c.kind === 'lighting').map((c) => ({ ...c, ib: 6 }))
+    const lit: Project = { ...p, circuits: light }
+    const q: Project = { ...lit, boards: [...p.boards, { ...main, id: 'twin', name: 'Workshop' }], circuits: [...light, ...light.map((c) => ({ ...c, id: `t${c.id}`, boardId: 'twin' }))] }
+    const alone = Number(commonValues(lit, S).maxDemand)
+    expect(alone).toBeGreaterThan(0)
+    expect(Number(commonValues(q, S).maxDemand)).toBeGreaterThan(alone)
+    const sub = p.boards.find((b) => b.fedBy !== 'origin')!
+    const list = boards(autofill(FORM.eic, again(p), S))
+    expect(list.find((b) => b.id === main.id)?.f.polarity).toBe('Yes')
+    expect(list.find((b) => b.id === sub.id)?.f.polarity).toBe('')
+  })
+
+  it('14: one for the whole installation stays so in a copy, and a circuit taken off by amendment is no longer certified', () => {
+    const p = job()
+    const c = newCertificate('eic', p, S)
+    p.certificates = [c]
+    issueCert(p, c.id, S, FORM.eic, [], '2021-01-10')
+    expect(c.whole).toBe(true)
+    expect(coverSummary(p, c)).toBe(`Whole installation (${p.circuits.length} circuits)`)
+    expect(copyCert(c, FORM.eic, { details: true, schedule: true, results: false, obs: false }, p, S).covers).toBeUndefined()
+    const rev = amendCert(p, c.id)!
+    const gone = p.circuits[0].id
+    rev.covers = p.circuits.slice(1).map((x) => x.id)
+    rev.data.boards = boards(rev.data).map((b) => ({ ...b, circuits: b.circuits.filter((r) => r.cid !== gone) }))
+    issueCert(p, rev.id, S, FORM.eic, [], '2021-02-10')
+    expect(uncertified(p).map((x) => x.id)).toEqual([gone])
+  })
+
+  it('15: a PAT result only comes in while it is recent, and the totals are counted', () => {
+    const p = job()
+    const today = new Date().toISOString().slice(0, 10)
+    const pat = (date: string) => [{ date, cls: 'I' as const, visual: true, earthOhm: 0.1, irMOhm: 200, result: 'pass' as const, by: '', note: '' }]
+    const base = { ...p.assets[0], category: 'appliance' as const, make: '', model: '' }
+    p.assets = [
+      { ...base, id: 'old', name: 'Kettle', tag: 'A1', pat: pat('2019-05-01') },
+      { ...base, id: 'new', name: 'Toaster', tag: 'A2', pat: pat(today) },
+    ]
+    const c = newCertificate('pat', p, S)
+    const [kettle, toaster] = rows(c.data, 'items')
+    expect([kettle.result, kettle.visual, kettle.earth, kettle.date]).toEqual(['', '', '', ''])
+    expect([toaster.result, toaster.date]).toEqual(['Pass', today])
+    expect(boxValue({ id: 'patPassed', auto: true }, c.data, false)).toBe('1')
+    expect(boxValue({ id: 'patFailed', auto: true }, c.data, false)).toBe('0')
+  })
+
+  it('5: notices a change to anything the certificate draws on', () => {
+    const p = job()
+    const c = newCertificate('eicr', p, S)
+    expect(movedOn(p, c)).toBe(false)
+    const changes: ((q: Project) => void)[] = [(q) => (q.client.name = 'Another'), (q) => (q.supply.bondGas = !q.supply.bondGas), (q) => (q.boards[0].name = 'New name'), (q) => (q.circuits[0].ocpd.ka = 10), (q) => (q.circuits[0].method = 'B'), (q) => (q.circuits[0].afdd = true), (q) => (q.observations[0].code = 'C1')]
+    for (const fn of changes) {
+      const q = structuredClone(p)
+      fn(q)
+      expect(movedOn(q, c)).toBe(true)
+    }
+    // one filled before the mark covered all this is still judged by the old mark
+    expect(movedOn(p, { ...c, pulled: { at: '', mark: 'zzz' } })).toBe(true)
+  })
+})
+
+describe('getting a certificate done', () => {
+  const S = settings()
+
+  it('does the quick fixes in one go, but never fills in a reading, an unconfirmed figure or the verdict', () => {
+    const p = job()
+    const c = newCertificate('eicr', p, S)
+    c.data[chkKey('insp', '4.3')] = 'C2'
+    const q = quickFixes(FORM.eicr, c, p)
+    expect(observations(q.data).some((o) => o.item === '4.3' && o.code === 'C2')).toBe(true)
+    for (const k of ['ze', 'ipf', 'earthing', 'supplyBs', 'earthCsa', 'polaritySupply', 'overall']) expect(q.data[k]).toBeUndefined()
+    expect(q.done.length).toBeGreaterThan(1)
+    // the certificate itself is untouched
+    expect(c.data[sigKey('inspector', 'date')]).toBeUndefined()
+  })
+
+  it('offers N/A for what the job has not got, and leaves out what it has', () => {
+    const p = job()
+    const sec = FORM.eicr.sections.find((x) => x.kind === 'checklist')!
+    if (sec.kind !== 'checklist') throw new Error()
+    const what = (q: Project) => mayBeAbsent(FORM.eicr, sec, {}, q).filter((x) => x.sure).map((x) => x.what)
+    expect(what(p)).toContain('battery')
+    expect(what(p)).not.toContain('bath or shower room')
+    // a job nobody has drawn says nothing about what is there
+    expect(what({ ...p, buildings: [], points: [], circuits: [], assets: [], boards: [] })).toEqual([])
+    for (const x of mayBeAbsent(FORM.eicr, sec, {}, p)) for (const no of x.items) expect(sec.items.some((i) => i.no === no && !i.head)).toBe(true)
+  })
+
+  it('writes the usual circuits without a drawing, with nothing measured', () => {
+    const [ring, lights] = usualRows([{ id: 'ring', name: 'Sockets' }, { id: 'lights', name: 'Lights' }], 'rcbo', 3, false)
+    expect([ring.no, ring.desc, ring.rating, ring.bs, ring.maxZs, ring.rcdIdn]).toEqual(['4', 'Sockets', '32', 'BS EN 61009', '1.37', '30'])
+    expect([lights.no, lights.live, lights.r1]).toEqual(['5', '1.5', 'N/A'])
+    expect([ring.zs, ring.r1r2, ring.irLE, ring.pol, ring.rcdMs, ring.cid]).toEqual(['', '', '', '', '', undefined])
+    const [old] = usualRows([{ id: 'ring', name: 'Sockets' }], 'fuse', 0, true)
+    expect([old.bs, old.rating, old.rcdIdn, old.rcdMs, old.ka]).toEqual(['BS 3036', '30', 'N/A', 'N/A', ''])
+  })
+
+  it('follows an unsatisfactory report with a confirmation, and marks what was done in the job', () => {
+    const p = job()
+    p.observations = [
+      { id: 'o1', code: 'C2', text: 'Socket damaged', where: 'Hall', created: '', resolved: false },
+      { id: 'o2', code: 'C3', text: 'No SPD', where: '', created: '', resolved: false },
+    ]
+    const c = newCertificate('eicr', p, S)
+    c.data.overall = 'UNSATISFACTORY'
+    p.certificates = [c]
+    issueCert(p, c.id, S, FORM.eicr, [], '2026-01-10')
+    expect(unsettled(p, c)).toBe(true)
+    const r = newCertificate('remedial', p, S, { about: c })
+    expect([r.about, r.data.reportNo, r.data.reportDate]).toEqual([c.id, c.number, '2026-01-10'])
+    expect(rows(r.data, 'works').map((x) => x.fault)).toEqual(['Socket damaged — Hall'])
+    p.certificates.unshift(r)
+    r.data.remedialResult = 'Everything coded C1, C2 or FI has been put right or settled'
+    expect(checkCertificate(FORM.remedial, r, p).some((x) => x.level === 'error' && x.text.includes('not ticked as done'))).toBe(true)
+    rows(r.data, 'works')[0].done = '✓'
+    issueCert(p, r.id, S, FORM.remedial, [], '2026-01-20')
+    expect(p.observations.map((o) => o.resolved)).toEqual([true, false])
+    expect(unsettled(p, c)).toBe(false)
+  })
+
+  it('says what an amendment changed, and keeps the list and the photos as they were at issue', () => {
+    const p = job()
+    p.observations = [{ id: 'o1', code: 'C3', text: 'No SPD', where: 'Board', created: '', resolved: false }]
+    p.photos = [
+      { id: 'f1', on: { t: 'obs', id: 'o1' }, created: '', w: 1, h: 1, caption: 'The board' },
+      { id: 'f2', on: { t: 'obs', id: 'o1' }, created: '', w: 1, h: 1, private: true },
+    ]
+    const c = newCertificate('eicr', p, S)
+    p.certificates = [c]
+    expect(certPhotos(p, c)).toEqual([{ id: 'f1', item: 1, caption: 'The board' }])
+    issueCert(p, c.id, S, FORM.eicr, [], '2026-01-10')
+    p.photos = []
+    expect(c.photos).toEqual([{ id: 'f1', item: 1, caption: 'The board' }])
+    const rev = amendCert(p, c.id)!
+    expect(changesIn(p, rev, FORM.eicr)).toEqual([])
+    const row = boards(rev.data)[0].circuits[0]
+    row.zs = '0.44'
+    rev.reason = 'Retested'
+    const list = changesIn(p, rev, FORM.eicr)
+    expect(list).toHaveLength(1)
+    expect(list[0]).toContain('→ 0.44')
+    issueCert(p, rev.id, S, FORM.eicr, [], '2026-02-10')
+    expect(rev.changes).toEqual(list)
+    dropCert(p, rev.id)
+    expect(c.replacedBy).toBeUndefined()
+  })
+
+  it('keeps N/A in a copy, so that it is not full of gaps', () => {
+    const p = job()
+    const c = newCertificate('eic', p, S)
+    const na = boards(c.data).flatMap((b) => b.circuits).find((r) => r.r1 === 'N/A')!
+    const copy = copyCert(c, FORM.eic, { details: true, schedule: true, results: false, obs: false }, p, S)
+    expect(boards(copy.data).flatMap((b) => b.circuits).find((r) => r.cid === na.cid)?.r1).toBe('N/A')
+  })
+
+  it('starts a repeat inspection with the readings left off', () => {
+    const p = job()
+    const c = newCertificate('eicr', p, S, { afresh: true })
+    expect(boards(c.data).every((b) => b.circuits.every((r) => !r.zs && !r.r1r2 && !r.irLE && r.rating))).toBe(true)
+  })
+
+  it('lists notifiable work until it has been notified', () => {
+    const c = cert('EIC-0001', { status: 'issued', issued: '2026-01-01', notice: { needed: true } })
+    expect(toNotify(c)).toBe(true)
+    expect(toNotify({ ...c, notice: { needed: true, sent: '2026-01-09' } })).toBe(false)
+    expect(toNotify({ ...c, status: 'draft' })).toBe(false)
+  })
+
+  it('never prints the figure an open circuit is kept as, and says when a Zs was worked out', () => {
+    const p = job()
+    const c = p.circuits.find((x) => x.rcd)!
+    Object.assign(c, { kind: 'ring', test: { r1: 2000, rn: 0.5, r2: 2000, r1r2: 2000, r2only: 2000, zs: 2000, rcdMs: 2000, irLL: 2000, irVolts: 250, remarks: 'Zs calculated (Zdb + R1+R2)', zsCalc: true } })
+    for (const f of ['eic', 'meiwc']) {
+      const x = newCertificate(f, again(p), S, { scope: [c.id] })
+      expect(JSON.stringify(x.data)).not.toContain('2000')
+      const say = texts(f, x, p)
+      expect(say.some((t) => t.startsWith('error') && /the RCD did not trip/i.test(t))).toBe(true)
+      expect(say.some((t) => t.startsWith('error') && t.includes('R1+R2 reads as an open circuit'))).toBe(true)
+    }
+    const r = circuitRow(again(p), c)
+    expect([r.r1, r.rn, r.r1r2, r.r2only, r.zs, r.rcdMs, r.irLL, r.irV]).toEqual(['>1999', '0.5', '>1999', '>1999', '>1999', '>1999', '>999', '250'])
+    expect(r.remarks).toBe('Zs calculated (Zdb + R1+R2)')
+    expect(newCertificate('meiwc', again(p), S, { scope: [c.id] }).data.circuitRemarks).toBe('Zs calculated (Zdb + R1+R2)')
+  })
+
+  it('puts what was written in place of a reading on the schedule', () => {
+    const p = job()
+    const c = p.circuits[0]
+    c.test = { marks: { r1r2: 'LIM', irLL: 'N/A' }, zs: 0.4 }
+    const r = circuitRow(again(p), c)
+    expect([r.r1r2, r.irLL, r.zs]).toEqual(['LIM', 'N/A', '0.4'])
+  })
+})
+
 describe('every form', () => {
   it('starts from the project, checks and assesses without falling over, undated and unsigned', () => {
     const p = job()
     const s = settings()
-    expect(FORMS).toHaveLength(16)
+    expect(FORMS).toHaveLength(17)
     for (const f of FORMS) {
       const c = newCertificate(f.id, p, s)
       expect(c.number).toBe(`${f.prefix}-0001`)

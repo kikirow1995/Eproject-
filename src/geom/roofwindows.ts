@@ -59,7 +59,7 @@ const DORMER_PITCH = Math.tan((35 * Math.PI) / 180)
 const LEAST = 0.3
 
 /** The slope over a place, the highest where there is more than one. */
-export function slopeOver(faces: RoofFace[], over: ID, q: Vec2): { face: number; plane: Plane } | null {
+function slopeOver(faces: RoofFace[], over: ID, q: Vec2): { face: number; plane: Plane } | null {
   let best: { face: number; plane: Plane } | null = null
   faces.forEach((f, face) => {
     if (f.kind !== 'slope' || f.levelId !== over || !pointInPoly(q, f.pts)) return

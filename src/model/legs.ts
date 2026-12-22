@@ -5,8 +5,6 @@
 
 import type { Cable, Leg, Level, Project, RouteMode, Vec2 } from './types'
 
-export const sameLeg = (a: Leg | null | undefined, b: Leg | null | undefined): boolean => (!a && !b) || (!!a && !!b && a.in === b.in && (a.levelId ?? '') === (b.levelId ?? '') && (a.h ?? -1) === (b.h ?? -1))
-
 /** Every stretch of a cable, filled out to one for each run between corners. */
 export function legsOf(c: Cable): (Leg | null)[] {
   return Array.from({ length: c.via.length + 1 }, (_, i) => c.legs?.[i] ?? null)

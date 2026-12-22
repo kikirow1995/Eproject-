@@ -1,10 +1,11 @@
 import { Fragment, useMemo, useState } from 'react'
-import { CABLE_TYPE, CABLE_TYPES, MEASURED_ZS_FACTOR, OCPD_TYPE, OCPD_TYPES, R20, REF_METHODS, STANDARD, adiabaticCsa, ambientResistanceFactor, maxZs, tempFactor } from '../elec/bs7671'
-import { calcCircuit, suggestCsa } from '../elec/calc'
+import { CABLE_TYPE, CABLE_TYPES, MEASURED_ZS_FACTOR, OCPD_TYPE, OCPD_TYPES, R20, REF_METHODS, STANDARD, adiabaticCsa, ambientResistanceFactor, maxZs, maxZsRcd, tempFactor } from '../elec/bs7671'
+import { calcCircuit, suggestSize } from '../elec/calc'
+import { usualCpc } from '../elec/cables'
 import { addBoard, addCircuit, newProject, normaliseCable } from '../model/ops'
 import type { CableTypeId, Circuit, Earthing, OcpdType, RefMethod } from '../model/types'
 import { fmtOhm, Num, Seg, Select, Toggle } from '../ui/kit'
-import { Issues, Working } from './CircuitEditor'
+import { Issues, LengthFromReading, Working } from './CircuitEditor'
 
 type Tool = 'cable' | 'zs' | 'r' | 'adiabatic' | 'power'
 
@@ -28,7 +29,13 @@ function CableCalc() {
   const cable = CABLE_TYPE[circuit.cable]
   const d = OCPD_TYPE[dev.type]
   const up = (patch: Partial<Circuit>) => setC((x) => ({ ...x, ...patch }))
-  const best = suggestCsa(p, circuit)
+  const best = suggestSize(p, circuit)
+  // the earth that comes with a cable follows its type and size
+  const cableUp = (patch: { cable?: CableTypeId; csa?: number }) => {
+    const type = patch.cable ?? circuit.cable
+    const csa = patch.csa ?? (CABLE_TYPE[type].sizes.includes(circuit.csa) ? circuit.csa : CABLE_TYPE[type].sizes.find((s) => s >= circuit.csa) ?? CABLE_TYPE[type].sizes[0])
+    up({ cable: type, csa, cpc: usualCpc(type, csa) })
+  }
   return (
     <div className="split">
       <div className="col gap12">
@@ -38,8 +45,8 @@ function CableCalc() {
           <Select label="Device" value={dev.type} className="span2" onChange={(v) => setDev((x) => ({ ...x, type: v, rating: OCPD_TYPE[v].ratings.includes(x.rating) ? x.rating : OCPD_TYPE[v].ratings.find((q) => q >= x.rating) ?? OCPD_TYPE[v].ratings[0] }))} options={OCPD_TYPES.map((o) => ({ value: o.id, label: o.label }))} />
           {d.curves ? <Select label="Curve" value={dev.curve} onChange={(v) => setDev((x) => ({ ...x, curve: v }))} options={['B', 'C', 'D']} /> : <div />}
           <Select label="Rating" value={dev.rating} onChange={(v) => setDev((x) => ({ ...x, rating: v }))} options={d.ratings.map((q) => ({ value: q, label: `${q} A` }))} />
-          <Select label="Cable" className="span2" value={circuit.cable} onChange={(v) => up({ cable: v as CableTypeId })} options={CABLE_TYPES.map((t) => ({ value: t.id, label: t.label }))} />
-          <Select label="Size" value={circuit.csa} onChange={(v) => up({ csa: v })} options={cable.sizes.map((s) => ({ value: s, label: `${s} mm²` }))} />
+          <Select label="Cable" className="span2" value={circuit.cable} onChange={(v) => cableUp({ cable: v as CableTypeId })} options={CABLE_TYPES.map((t) => ({ value: t.id, label: t.label }))} />
+          <Select label="Size" value={circuit.csa} onChange={(v) => cableUp({ csa: v })} options={cable.sizes.map((s) => ({ value: s, label: `${s} mm²` }))} />
           {cable.cpc ? <Select label="cpc" value={circuit.cpc} onChange={() => undefined} options={[{ value: circuit.cpc, label: `${circuit.cpc} mm² (fixed)` }]} /> : <Select label="cpc" value={circuit.cpc} onChange={(v) => up({ cpc: v })} options={[1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50].map((s) => ({ value: s, label: `${s} mm²` }))} />}
           <Select label="Reference method" className="span2" value={circuit.method} onChange={(v) => up({ method: v as RefMethod })} options={REF_METHODS.filter((m) => cable.methods.includes(m.id)).map((m) => ({ value: m.id, label: m.label }))} />
           <Num label="Ambient" unit="°C" value={c.ambient} required onChange={(v) => up({ ambient: v })} />
@@ -52,10 +59,12 @@ function CableCalc() {
           <Toggle label="Lighting circuit (3 % limit)" checked={lighting} onChange={setLighting} />
           <Toggle label="RCD protected" checked={!!c.rcd} onChange={(v) => up({ rcd: v })} />
         </div>
-        {best !== undefined && best !== circuit.csa && (
+        {best && (best.csa !== circuit.csa || best.cpc !== circuit.cpc) && (
           <div className="issue info" style={{ alignItems: 'center' }}>
-            <div className="grow">Smallest size of this cable that passes every check: {best} mm².</div>
-            <button className="btn sm" onClick={() => up({ csa: best })}>
+            <div className="grow">
+              Smallest size of this cable that passes every check: {best.csa} mm² with a {best.cpc} mm² earth.
+            </div>
+            <button className="btn sm" onClick={() => up(best)}>
               Use it
             </button>
           </div>
@@ -74,6 +83,7 @@ function ZsTable() {
   const [u0, setU0] = useState(230)
   const d = OCPD_TYPE[type]
   const curves: ('B' | 'C' | 'D')[] = d.curves ? ['B', 'C', 'D'] : ['B']
+  const [time, setTime] = useState<'0.4' | '5'>('0.4')
   return (
     <div className="col gap12">
       <div className="row wrap" style={{ alignItems: 'flex-end' }}>
@@ -83,6 +93,27 @@ function ZsTable() {
         <div style={{ width: 120 }}>
           <Num label="U0" unit="V" value={u0} required onChange={(v) => setU0(v ?? 230)} />
         </div>
+        {d.curves && (
+          <div className="field">
+            <label>Disconnection</label>
+            <Seg
+              value={time}
+              onChange={setTime}
+              options={[
+                { value: '0.4', label: '0.4 s' },
+                { value: '5', label: '5 s' },
+              ]}
+            />
+          </div>
+        )}
+      </div>
+      <div className="work row wrap" style={{ gap: '4px 16px' }}>
+        <b>By an RCD: 50 ÷ IΔn</b>
+        {[10, 30, 100, 300, 500].map((mA) => (
+          <span key={mA} className="small">
+            {mA} mA <b className="mono">{maxZsRcd(mA)} Ω</b>
+          </span>
+        ))}
       </div>
       <div className="table-wrap">
         <table className="tbl">
@@ -113,7 +144,7 @@ function ZsTable() {
                 <td className="num bold">{rating} A</td>
                 {d.curves
                   ? curves.map((cv) => {
-                      const z = maxZs({ type, curve: cv, rating, ka: 6 }, 0.4, u0)
+                      const z = maxZs({ type, curve: cv, rating, ka: 6 }, time === '5' ? 5 : 0.4, u0)
                       return (
                         <Fragment key={cv}>
                           <td className="num">{fmtOhm(z)}</td>
@@ -136,7 +167,7 @@ function ZsTable() {
         </table>
       </div>
       <p className="tiny faint">
-        Maximum Zs in ohms at conductor operating temperature (Cmin 0.95), with the {Math.round(MEASURED_ZS_FACTOR * 100)} % figure to compare against a reading taken at ambient temperature. Circuit-breaker values apply to both 0.4 s and 5 s. Confirm against Tables 41.2–41.4 of {STANDARD}.
+        Maximum Zs in ohms at conductor operating temperature (Cmin 0.95), with the {Math.round(MEASURED_ZS_FACTOR * 100)} % figure to compare against a reading taken at ambient temperature. Types B and C trip at the same current for 0.4 s and 5 s; type D may take twice the Zs where 5 s is allowed. 0.4 s is for final circuits up to 32 A, and up to 63 A with sockets on them; 5 s is for sub-mains and other final circuits. On a TT supply it is 0.2 s and 1 s. RCD figures keep the touch voltage under 50 V, and are for the RCD only: an electrode over 200 Ω may not stay steady. Confirm against Tables 41.2–41.4 of {STANDARD}.
       </p>
     </div>
   )
@@ -147,6 +178,7 @@ function Resistance() {
   const [cpc, setCpc] = useState(1.5)
   const [len, setLen] = useState(25)
   const [amb, setAmb] = useState(20)
+  const [ring, setRing] = useState(false)
   const sizes = Object.keys(R20)
     .map(Number)
     .sort((a, b) => a - b)
@@ -170,12 +202,20 @@ function Resistance() {
         <dd>{fmtOhm((r1 + r2) * k, 3)} Ω</dd>
         <dt>R1 + R2 at 70 °C operating temperature (× {tempFactor(70)})</dt>
         <dd>{fmtOhm((r1 + r2) * tempFactor(70), 3)} Ω</dd>
-        <dt>Length for a measured R1+R2 of 1 Ω</dt>
-        <dd>{((1000 / ((R20[csa] ?? 1) + (R20[cpc] ?? 1))) / k).toFixed(0)} m</dd>
       </dl>
       <p className="tiny faint">
-        Copper at 20 °C: {R20[csa]} + {R20[cpc]} mΩ/m. Divide a measured R1+R2 by {(((R20[csa] ?? 0) + (R20[cpc] ?? 0)) / 1000).toFixed(4)} Ω/m to estimate the length of an unknown run.
+        Copper at 20 °C: {R20[csa]} + {R20[cpc]} mΩ/m.
       </p>
+      <div className="section-title">Length from a reading</div>
+      <Seg
+        value={ring ? 'ring' : 'radial'}
+        onChange={(v) => setRing(v === 'ring')}
+        options={[
+          { value: 'radial', label: 'Radial' },
+          { value: 'ring', label: 'Ring' },
+        ]}
+      />
+      <LengthFromReading key={String(ring)} c={{ kind: ring ? 'ring' : 'radial', csa, cpc }} />
     </div>
   )
 }

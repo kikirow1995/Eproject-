@@ -10,6 +10,7 @@ import type { Cable, Circuit, ID, Project, SwitchGroup } from '../model/types'
 import { R20 } from './bs7671'
 import { cableSize, ownSize } from './cables'
 import { lengthsFrom, pathEdges, pathsFrom, weighted, type CircuitGraph } from './network'
+import { nodeKey } from './routes'
 
 export interface LampRun {
   /** Metres of line conductor beyond the supply run to the lamp, in the circuit's own size. */
@@ -48,8 +49,6 @@ function spread(starts: Map<string, Step>, legs: { a: string; b: string; len: nu
   }
   return best
 }
-
-const keyOf = (n: { t: string; id: ID }) => `${n.t}:${n.id}`
 
 /** The line's way to every switched lamp of a circuit, by its place in the network. Lamps with no switch, or whose switch nothing reaches, are left out. */
 export function lampRuns(p: Project, g: CircuitGraph, cables: readonly Cable[], c: Circuit, lengthOf: (k: Cable) => number): Map<number, LampRun> {
@@ -94,7 +93,7 @@ export function lampRuns(p: Project, g: CircuitGraph, cables: readonly Cable[], 
 
   const work = (s: SwitchGroup): boolean => {
     const mine = own.get(s.id) ?? []
-    const leg = (k: Cable) => ({ a: keyOf(k.a), b: keyOf(k.b), len: line(k), k })
+    const leg = (k: Cable) => ({ a: nodeKey(k.a), b: nodeKey(k.b), len: line(k), k })
     const straps = mine.filter((k) => k.role === 'strap').map(leg)
     const drops = mine.filter((k) => k.role === 'switch').map(leg)
     const others = mine.filter((k) => k.role === 'switched').map(leg)

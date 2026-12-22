@@ -1,0 +1,185 @@
+// The quote, and the invoice that follows it: what is being done, what it comes to and how to pay.
+// What the materials cost and the mark-up on them are the electrician's own business and are never on it.
+
+import { jsPDF } from 'jspdf'
+import autoTable from 'jspdf-autotable'
+import { safeName } from '../model/actions'
+import { MAT_GROUPS } from '../model/materials'
+import { fmtDate } from '../model/progress'
+import { addDays, money, priceUp, tradeOf } from '../model/quote'
+import type { Project, Quote, Settings } from '../model/types'
+import { ACCENT, BAR, INK, LINE, MUTED, appFont, letterhead, penFor } from './kit'
+
+const M = 16
+
+/** The lines the client sees, as set out. They always add up to the net. */
+export function clientLines(p: Project, q: Quote, s: Settings, sum = priceUp(p, q, tradeOf(s).prices)): { text: string; qty?: string; amount?: number }[] {
+  const own = q.lines.filter((l) => l.text.trim() || l.price).map((l) => ({ text: l.text.trim() || 'Other work', qty: l.qty === 1 && !l.unit ? '' : `${l.qty}${l.unit ? ` ${l.unit}` : ''}`, amount: Math.round(l.qty * l.price * 100) / 100 }))
+  const out: { text: string; qty?: string; amount?: number }[] = []
+  if (q.detail === 'lines') {
+    const rows = sum.rows.filter((r) => !r.off && r.materials + r.labour > 0)
+    for (const g of MAT_GROUPS) for (const r of rows.filter((x) => x.group === g.id)) out.push({ text: r.label, qty: `${r.qty}${g.unit ? ` ${g.unit}` : ''}`, amount: Math.round((r.materials + r.labour) * 100) / 100 })
+    // the odd penny from sharing the labour out goes on the last line; hours with nothing to put them on get one of their own
+    const short = Math.round((sum.materials + sum.labour - out.reduce((a, r) => a + (r.amount ?? 0), 0)) * 100) / 100
+    if (out.length && Math.abs(short) < 1) out[out.length - 1].amount = Math.round((out[out.length - 1].amount! + short) * 100) / 100
+    else if (short) out.push({ text: 'Labour', amount: short })
+  } else if (q.detail === 'sections') {
+    if (sum.materials) out.push({ text: 'Materials', amount: sum.materials })
+    if (sum.labour) out.push({ text: 'Labour', amount: sum.labour })
+  } else {
+    const all = sum.materials + sum.labour
+    if (all) out.push({ text: 'Labour and materials for the work described', amount: Math.round(all * 100) / 100 })
+  }
+  out.push(...own)
+  if (sum.discount) out.push({ text: 'Discount', amount: -sum.discount })
+  return out
+}
+
+export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'quote' | 'invoice'): Promise<jsPDF> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
+  const { font: FONT, T } = await appFont(doc)
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  const t = tradeOf(s)
+  const sum = priceUp(p, q, t.prices)
+  const inv = kind === 'invoice' ? q.invoice : undefined
+  let y = M
+  const font = penFor(doc, FONT)
+  const ensure = (h: number) => {
+    if (y + h > H - 18) {
+      doc.addPage()
+      y = M
+    }
+  }
+  /** Text that runs on to as many lines, and pages, as it needs. */
+  const para = (text: string, size = 9, bold = false, colour = INK, w = W - 2 * M) => {
+    font(size, bold, colour)
+    const step = size * 0.48
+    for (const ln of doc.splitTextToSize(T(text), w) as string[]) {
+      ensure(step)
+      font(size, bold, colour)
+      doc.text(ln, M, y + step * 0.75)
+      y += step
+    }
+  }
+
+  // who it is from
+  y = await letterhead(doc, { font, T }, s.company, {
+    M,
+    y,
+    title: inv ? 'Invoice' : 'Quote',
+    facts: inv ? [inv.number, fmtDate(inv.date), `Pay by ${fmtDate(addDays(inv.date, inv.dueDays))}`] : [q.number, fmtDate(q.date), `Valid until ${fmtDate(addDays(q.date, q.validDays))}`],
+    extra: t.vatNo && q.vat !== undefined ? `VAT number ${t.vatNo}` : undefined,
+  })
+  const flat = (x: string) => x.replace(/\s*\n\s*/g, ', ')
+
+  // who it is for, and where the work is
+  const half = (W - 2 * M - 8) / 2
+  const block = (x: number, head: string, lines: string[]) => {
+    font(7.6, true, MUTED)
+    doc.text(head.toUpperCase(), x, y + 2)
+    let yy = y + 6.6
+    lines.forEach((ln, i) => {
+      font(9.4, i === 0)
+      for (const part of doc.splitTextToSize(T(ln), half) as string[]) {
+        doc.text(part, x, yy)
+        yy += 4.4
+      }
+    })
+    return yy
+  }
+  const site = [flat(p.siteAddress), p.sitePostcode].filter(Boolean).join(', ')
+  const a = block(M, 'For', [p.client.name || 'The client', flat(p.client.address), p.client.postcode, p.client.email].filter(Boolean))
+  const b = block(M + half + 8, 'The work', [p.name, site, p.ref ? `Job ${p.ref}` : ''].filter(Boolean))
+  y = Math.max(a, b) + 3
+
+  if (q.intro?.trim()) {
+    para(q.intro.trim(), 9.4)
+    y += 3
+  }
+
+  const lines = clientLines(p, q, s, sum)
+  const counts = lines.some((l) => l.qty)
+  autoTable(doc, {
+    startY: y,
+    margin: { left: M, right: M, top: M, bottom: 20 },
+    theme: 'plain',
+    styles: { font: FONT, fontSize: 9.2, cellPadding: { top: 1.7, bottom: 1.7, left: 2, right: 2 }, textColor: INK, overflow: 'linebreak', valign: 'top' },
+    headStyles: { font: FONT, fontStyle: 'bold', fillColor: BAR, textColor: INK },
+    columnStyles: counts ? { 1: { cellWidth: 24, halign: 'right' }, 2: { cellWidth: 32, halign: 'right' } } : { 1: { cellWidth: 32, halign: 'right' } },
+    head: [(counts ? ['Description', 'Number', 'Amount'] : ['Description', 'Amount']).map(T)],
+    body: lines.map((l) => (counts ? [l.text, l.qty ?? '', money(l.amount ?? 0)] : [l.text, money(l.amount ?? 0)]).map(T)),
+    didParseCell: (d) => {
+      if (d.section === 'head' && d.column.index > 0) d.cell.styles.halign = 'right'
+    },
+    didDrawCell: (d) => {
+      if (d.section !== 'body') return
+      doc.setDrawColor(...LINE)
+      doc.setLineWidth(0.15)
+      doc.line(d.cell.x, d.cell.y + d.cell.height, d.cell.x + d.cell.width, d.cell.y + d.cell.height)
+    },
+  })
+  y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 4
+
+  const totals: [string, string, boolean?][] = []
+  if (q.vat !== undefined) {
+    totals.push(['Total before VAT', money(sum.net)])
+    totals.push([q.reverse ? `VAT at ${q.vat}% — for you to account for` : `VAT at ${q.vat}%`, money(sum.vat)])
+  }
+  totals.push([inv && !inv.paid ? 'Total to pay' : 'Total', money(sum.total), true])
+  if (inv?.paid) {
+    totals.push(['Paid already', money(-inv.paid)])
+    totals.push(['Left to pay', money(sum.total - inv.paid), true])
+  }
+  ensure(totals.length * 6 + 4)
+  for (const [name, amount, bold] of totals) {
+    font(bold ? 11.5 : 9.4, bold, bold ? INK : MUTED)
+    doc.text(T(name), W - M - 40, y + 4, { align: 'right' })
+    font(bold ? 11.5 : 9.4, bold)
+    doc.text(T(amount), W - M - 2, y + 4, { align: 'right' })
+    y += bold ? 7 : 5.4
+  }
+  if (q.vat !== undefined && q.reverse) {
+    y += 1
+    para('Domestic reverse charge applies: the customer accounts for the VAT shown to HMRC, and it is not included in the total to pay.', 8.4, false, MUTED)
+  }
+  y += 4
+
+  const part = (head: string, text: string | undefined) => {
+    if (!text?.trim()) return
+    ensure(14)
+    doc.setFillColor(...ACCENT)
+    doc.rect(M, y, 1.2, 4.6, 'F')
+    font(9.6, true)
+    doc.text(T(head), M + 3.4, y + 3.6)
+    y += 7
+    para(text.trim(), 9)
+    y += 4
+  }
+  if (inv) part('How to pay', t.payTo)
+  else part('Not included', q.excludes)
+  part('Terms', q.terms)
+  if (!inv) {
+    ensure(24)
+    font(9.6, true)
+    doc.text(T('To accept this quote'), M, y + 4)
+    font(9, false, MUTED)
+    doc.text(T('Signed'), M, y + 14)
+    doc.text(T('Date'), M + 100, y + 14)
+    doc.setDrawColor(...LINE)
+    doc.line(M + 14, y + 14.5, M + 92, y + 14.5)
+    doc.line(M + 110, y + 14.5, W - M, y + 14.5)
+  }
+
+  const pages = doc.getNumberOfPages()
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i)
+    font(7.4, false, MUTED)
+    doc.text(T([s.company.name, inv ? inv.number : q.number].filter(Boolean).join('  ·  ')), M, H - 9)
+    doc.text(`Page ${i} of ${pages}`, W - M, H - 9, { align: 'right' })
+  }
+  doc.setProperties({ title: `${inv ? `Invoice ${inv.number}` : `Quote ${q.number}`} — ${p.name}`, creator: 'EProject' })
+  return doc
+}
+
+export const quoteFile = (p: Project, q: Quote, kind: 'quote' | 'invoice'): string => `${safeName(p.name)}-${kind === 'invoice' && q.invoice ? q.invoice.number : q.number}.pdf`

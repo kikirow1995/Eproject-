@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest'
+import { stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
+import { addAsset, addLevel, addOpening, addPoint, addRoom, addStair, newProject } from '../model/ops'
+import { addGround } from '../model/ground'
+import { ensureGrounds } from '../model/site'
+import type { Building, Project, Vec2 } from '../model/types'
+import { STEP, fenceBays, fencesOf, inTheWay, nearest, outsideOf, solidsOf, standingAt, startOnGrounds, stepTo, wallsOf, type Barrier, type Walker } from './walk'
+
+const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
+/** One room with a door in its bottom side, and another over it. */
+function house() {
+  const p = newProject('Test')
+  const b = p.buildings[0]
+  const g = b.levels[0]
+  addRoom(p, b.id, g.id, box(0, 0, 8, 6), 'living')
+  const up = b.levels[1] ?? addLevel(p, b.id)!
+  addRoom(p, b.id, up.id, box(0, 0, 8, 6), 'bedroom')
+  return { p, b, g, up }
+}
+const barriers = (p: Project): Barrier[] => [...p.buildings.flatMap((b) => b.levels.flatMap((l) => wallsOf(b, l))), ...fencesOf(p), ...solidsOf(p, { points: true, assets: true }, () => true)]
+/** Walk straight towards a place in short steps, as the viewer does. */
+function walk(p: Project, w: Walker, to: Vec2, steps = 200): Walker {
+  const all = barriers(p)
+  for (let i = 0; i < steps; i++) {
+    const dx = to.x - w.x
+    const dz = to.y - w.z
+    const L = Math.hypot(dx, dz)
+    if (L < 0.02) break
+    const k = Math.min(0.1, L) / L
+    const next = stepTo(p, w, w.x + dx * k, w.z + dz * k, all)
+    if (!next) break
+    w = next
+  }
+  return w
+}
+const outdoors = (b: Building, x: number, z: number, y = 0): Walker => ({ x, z, y, buildingId: b.id, levelId: b.levels[0].id })
+
+describe('stairs', () => {
+  for (const steps of [3, 4, 5, 13, undefined])
+    it(`climbs a flight of ${steps ?? 'the usual number of'} steps and comes down again`, () => {
+      const { p, b, g, up } = house()
+      const st = addStair(p, b.id, g.id, { x: 1, y: 3, angle: 0, steps, going: steps && steps < 6 ? 0.5 : 0.22 })!
+      const rise = stairRise(b, g, st)
+      const lay = stairLayout(st, stairCount(st, rise))
+      if (steps && steps < 5) expect(rise / lay.n).toBeGreaterThan(STEP)
+      const beyond = v(lay.head.x + 0.5, 3)
+      const top = walk(p, outdoors(b, 0.5, 3), beyond)
+      expect(top.levelId).toBe(up.id)
+      expect(top.y).toBeCloseTo(up.elevation)
+      const down = walk(p, top, v(0.5, 3))
+      expect(down.levelId).toBe(g.id)
+      expect(down.y).toBeCloseTo(0)
+      expect(down.x).toBeCloseTo(0.5, 1)
+    })
+
+  it('does not step off the edge of an upper floor', () => {
+    const { p, b, g, up } = house()
+    addStair(p, b.id, g.id, { x: 1, y: 3, angle: 0 })
+    // beside the well, walking across it part-way along where the flight below is well down
+    const w = walk(p, { x: 1.6, z: 1.5, y: up.elevation, buildingId: b.id, levelId: up.id }, v(1.6, 4.5))
+    expect(w.y).toBeCloseTo(up.elevation)
+    expect(w.z).toBeLessThan(3)
+  })
+})
+
+describe('what is in the way', () => {
+  it('stops at a wall and goes through a doorway', () => {
+    const { p, b, g } = house()
+    expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z).toBeLessThan(6)
+    addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 6, angle: 0, width: 0.9, height: 2, sill: 0 })
+    expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z).toBeCloseTo(9, 1)
+  })
+
+  it('stops at a fence, a hedge and a garden wall, and steps over an edging', () => {
+    for (const [kind, tall, stops] of [['fence', 1.8, true], ['hedge', 1.5, true], ['gwall', 0.9, true], ['gwall', 0.3, false]] as const) {
+      const { p, b } = house()
+      ensureGrounds(p)
+      addGround(p, kind, [v(-10, 10), v(20, 10)], { level: tall })
+      const w = walk(p, outdoors(b, 4, 8), v(4, 13))
+      if (stops) expect(w.z, kind).toBeLessThan(10)
+      else expect(w.z, kind).toBeCloseTo(13, 1)
+    }
+  })
+
+  it('follows a fence over the ground it stands on', () => {
+    const { p } = house()
+    ensureGrounds(p)
+    addGround(p, 'lawn', box(0, 8, 12, 16), { level: 1 })
+    const f = addGround(p, 'fence', [v(-10, 10), v(10, 10)], { level: 1.8 })
+    const bays = fenceBays(p, f)
+    expect(bays[0]).toMatchObject({ base: 0, top: 1.8, last: false })
+    expect(bays[bays.length - 1]).toMatchObject({ base: 1, top: 2.8, last: true })
+  })
+
+  it('stops at another building’s walls from raised ground too, but not at a storey overhead', () => {
+    const { p, b } = house()
+    const other = structuredClone(b)
+    other.id = 'other'
+    other.origin = v(b.origin.x, b.origin.y + 20)
+    other.levels.forEach((l) => (l.id = `other-${l.id}`))
+    p.buildings.push(other)
+    ensureGrounds(p)
+    addGround(p, 'lawn', box(-5, 7, 15, 40), { level: 1.2 })
+    const from = toSite(b, v(4, 15))
+    const w = walk(p, { ...outdoors(b, from.x, from.y, 1.2) }, toSite(b, v(4, 23)))
+    expect(w.z).toBeLessThan(toSite(b, v(4, 20)).y)
+    const upper = { ...wallsOf(other, other.levels[1])[0] }
+    expect(inTheWay(upper, { y: 0, buildingId: b.id, levelId: b.levels[0].id })).toBe(false)
+  })
+
+  it('stops at a lamp post and at a cylinder on the floor, but not at one on the wall, and lets anyone put down inside one walk out', () => {
+    const { p, b, g } = house()
+    addAsset(p, { buildingId: b.id, levelId: g.id, x: 4, y: 3, h: 0, angle: 0 }, 'Cylinder', 'other', { w: 0.6, d: 0.6, ht: 1.5 })
+    expect(walk(p, outdoors(b, 1, 3), v(7, 3)).x).toBeLessThan(4)
+    expect(walk(p, outdoors(b, 4, 3.05), v(4, 5)).z).toBeCloseTo(5, 1)
+    p.assets[0].h = 1.4
+    expect(walk(p, outdoors(b, 1, 3), v(7, 3)).x).toBeCloseTo(7, 1)
+    const gr = ensureGrounds(p)
+    addPoint(p, 'lamp-post', { buildingId: gr.id, levelId: gr.levels[0].id, x: 4, y: 12, h: 0.6, angle: 0 })
+    expect(walk(p, outdoors(b, 4, 9), v(4, 15)).z).toBeLessThan(12)
+  })
+
+  it('walks through everything when asked to', () => {
+    const { p, b } = house()
+    const w = stepTo(p, outdoors(b, 4, 5.8), 4, 5.9, barriers(p), true)
+    expect(w?.z).toBe(5.9)
+  })
+})
+
+describe('where to start', () => {
+  it('steps out to the side with the door, on the ground as it lies there', () => {
+    const { p, b, g } = house()
+    addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 0, angle: 0, width: 0.9, height: 2, sill: 0 })
+    ensureGrounds(p)
+    addGround(p, 'lawn', box(-20, -40, 30, -1), { level: 1.5 })
+    const s = outsideOf(p, b, barriers(p))!
+    expect(s.at.y).toBeLessThan(b.origin.y)
+    expect(s.y).toBe(1.5)
+  })
+
+  it('does not step out into the house next door', () => {
+    const { p, b } = house()
+    const far = outsideOf(p, b, barriers(p))!.at
+    const other = structuredClone(b)
+    other.id = 'other'
+    other.origin = v(far.x - 4, far.y - 3)
+    other.levels.forEach((l) => (l.id = `other-${l.id}`))
+    p.buildings.push(other)
+    const s = outsideOf(p, b, barriers(p))!
+    const on = standingAt(p, s.at.x, s.at.y, b.id)
+    expect(on).toHaveLength(1)
+    expect(on[0].out).toBe(true)
+  })
+
+  it('starts a walk round a garden with no road out in the garden, not in the house or the pond', () => {
+    const { p, b } = house()
+    const g = ensureGrounds(p)
+    addGround(p, 'lawn', box(-5, -5, 14, 20))
+    addGround(p, 'pond', box(-4, 7, 13, 11))
+    const s = startOnGrounds(p, g, barriers(p))!
+    const on = standingAt(p, s.at.x, s.at.y, b.id)
+    expect(on.every((c) => c.out)).toBe(true)
+    expect(nearest(on, 0)!.y).toBe(0)
+    expect(s.buildingId).toBe(g.id)
+  })
+})

@@ -1,10 +1,17 @@
-// Every build on this device in one file: kept somewhere safe (Files, iCloud, Google Drive, an email to
-// yourself), and read back in to restore them, here or on a new phone.
+// Builds going out of the app and coming back into it, as files: every build on the device in one,
+// one build on its own, or a copy for the client. Kept somewhere safe (Files, iCloud, Google Drive,
+// an email to yourself), and read back in to restore them, here or on a new phone.
 
+import { gatherPictures } from '../platform/pictures'
+import { sendFile } from '../platform/send'
 import { storage } from '../platform/storage'
-import { downloadBlob } from './actions'
-import { useStore } from './store'
-import type { Project, Settings } from './types'
+import { safeName } from './actions'
+import { pictureIds } from './photos'
+import { localToday } from './progress'
+import { isCompanyFile, takeCompany } from './company'
+import { makePack, readPack, sharedBy, type ShareOpts } from './share'
+import { migrate, useStore, type TakenIn } from './store'
+import type { ID, Project, Settings } from './types'
 
 export interface Backup {
   app: 'eproject'
@@ -12,26 +19,58 @@ export interface Backup {
   version: 1
   made: string
   projects: Project[]
-  /** Company details, logo, engineers and instruments, to bring onto a new device. */
+  /** Company details, logo, engineers, instruments and prices, to bring onto a new device. */
   settings?: Settings
+  /** The pictures the builds need, by number. */
+  pictures?: Record<ID, string>
 }
 
-/** Gather every build saved on this device. The open one is taken as it stands on screen. */
-export async function gatherAll(): Promise<Backup> {
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** A build as it stands: the open one as it is on screen — the job itself, while it is being looked at as the client sees it — or as it is on the device. */
+async function buildOf(id: ID): Promise<Project | undefined> {
   const s = useStore.getState()
-  await s.save()
-  const kv = await storage()
-  const projects: Project[] = []
-  for (const m of s.index) {
-    const p = s.project?.id === m.id && !s.own ? s.project : await kv.get<Project>(`project:${m.id}`).catch(() => undefined)
-    if (p) projects.push(p)
-  }
-  return { app: 'eproject', kind: 'backup', version: 1, made: new Date().toISOString(), projects, settings: s.settings }
+  const open = s.own ?? s.project
+  if (open?.id === id) return open
+  return (await storage()).get<Project>(`project:${id}`).catch(() => undefined)
 }
 
-const day = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/** The pictures of a build, going by its photos rather than by the list, and never failing for a build that is damaged. */
+const picturesOf = (p: Project): ID[] => {
+  try {
+    return pictureIds(p)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Write a file holding builds and their pictures. It is put together in pieces, a
+ * build and a picture at a time: with a few hundred photos it is far more than a
+ * phone can hold as one piece of text.
+ */
+export async function packFile(head: object, projects: Project[], one = false): Promise<Blob> {
+  const parts: BlobPart[] = [JSON.stringify(head).slice(0, -1), one ? ',"project":' : ',"projects":[']
+  projects.forEach((p, i) => parts.push(new Blob([i ? ',' : '', JSON.stringify(p)])))
+  if (!one) parts.push(']')
+  let n = 0
+  for (const id of new Set(projects.flatMap(picturesOf))) {
+    const data = (await gatherPictures([id]))[id]
+    if (data) parts.push(new Blob([n++ ? ',' : ',"pictures":{', JSON.stringify(id), ':', JSON.stringify(data)]))
+  }
+  if (n) parts.push('}')
+  parts.push('}')
+  return new Blob(parts, { type: 'application/json' })
+}
+
+/** Every build on this device in one file, with how many are in it and how many could not be read. */
+export async function backupFile(): Promise<{ blob: Blob; builds: number; missed: number }> {
+  await useStore.getState().save()
+  const { index, settings } = useStore.getState()
+  const got = await Promise.all(index.map((m) => buildOf(m.id)))
+  const projects = got.filter((p) => !!p)
+  const head: Omit<Backup, 'projects'> = { app: 'eproject', kind: 'backup', version: 1, made: new Date().toISOString(), settings }
+  return { blob: await packFile(head, projects), builds: projects.length, missed: index.length - projects.length }
 }
 
 /**
@@ -40,25 +79,86 @@ const day = () => {
  */
 export async function backupAll(): Promise<void> {
   const { toast, setSettings } = useStore.getState()
-  const b = await gatherAll()
-  if (!b.projects.length) return toast('There are no builds on this device to back up yet.')
-  const name = `EProject-backup-${day()}.eproject.json`
-  const blob = new Blob([JSON.stringify(b)], { type: 'application/json' })
-  const file = typeof File !== 'undefined' ? new File([blob], name, { type: 'application/json' }) : undefined
-  const phone = matchMedia('(pointer: coarse)').matches
-  const canShare = phone && window.top === window.self && file && navigator.canShare?.({ files: [file] })
-  if (canShare) {
-    try {
-      await navigator.share({ files: [file!], title: 'EProject backup' })
-    } catch (e) {
-      // put away without choosing anywhere: nothing was saved
-      if ((e as { name?: string })?.name === 'AbortError') return
-      await downloadBlob(blob, name)
-    }
-  } else await downloadBlob(blob, name)
+  const { blob, builds, missed } = await backupFile()
+  if (!builds) return toast('There are no builds on this device to back up yet.')
+  const how = await sendFile(blob, `EProject-backup-${localToday()}.eproject.json`, 'EProject backup')
+  // put away without choosing anywhere: nothing was saved
+  if (how === 'cancelled') return
   setSettings((s) => void (s.lastBackup = new Date().toISOString()))
-  toast(`Backup of ${b.projects.length} build${b.projects.length === 1 ? '' : 's'} made — keep the file somewhere safe`)
+  toast(`Backup of ${count(builds, 'build')} made — keep the file somewhere safe${missed ? `. ${count(missed, 'build')} could not be read and ${missed === 1 ? 'is' : 'are'} not in it.` : ''}`, missed ? 8000 : undefined)
+}
+
+/** Save one build to a file, to keep or to pass to a colleague. */
+export async function exportProject(id: ID): Promise<void> {
+  const p = await buildOf(id)
+  if (!p) return useStore.getState().toast('That project could not be loaded.')
+  await sendFile(await packFile({ app: 'eproject', version: 1 }, [p], true), `${safeName(p.name)}.eproject.json`, p.name)
+}
+
+/** The client's copy of the open build, and of any others picked to go with it, in one file. */
+export async function clientFile(ids: ID[], o: ShareOpts): Promise<{ blob: Blob; builds: number; missed: number }> {
+  await useStore.getState().save()
+  const got = await Promise.all(ids.map((id) => buildOf(id).then((p) => p && migrate(p)).catch(() => undefined)))
+  const list = got.filter((p) => !!p)
+  const { projects, ...head } = makePack(list, sharedBy(useStore.getState().settings), o)
+  return { blob: await packFile(head, projects), builds: list.length, missed: ids.length - list.length }
 }
 
 /** Is this file a backup of several builds? */
 export const isBackup = (raw: unknown): raw is Backup => !!raw && typeof raw === 'object' && (raw as Backup).kind === 'backup' && Array.isArray((raw as Backup).projects)
+
+const trouble = (got: Pick<TakenIn, 'lost'> & { bad?: number }): string =>
+  [got.bad && `${count(got.bad, 'build')} in the file ${got.bad === 1 ? 'is' : 'are'} damaged and could not be brought in.`, got.lost && `There was no room on this device for ${count(got.lost, 'photo')}.`].filter(Boolean).join(' ')
+
+/** Bring in whatever a file holds, and say in words what came of it. */
+export async function takeIn(text: string): Promise<string> {
+  const { importProject, importShared, restoreBackup } = useStore.getState()
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return /^\s*\{\s*"app"\s*:\s*"eproject"/.test(text) ? 'That file is damaged: part of it is missing. Try downloading it, or sending it, again.' : 'That file is not an EProject backup or a client’s copy.'
+  }
+  if (isCompanyFile(raw)) {
+    useStore.getState().setSettings((s) => takeCompany(s, raw.company))
+    return `${raw.company.name || 'The company'} is now on your pages, certificates and printouts. Change it in Settings.`
+  }
+  if (isBackup(raw)) {
+    const got = await restoreBackup(raw.projects, raw.settings, raw.pictures)
+    const said = [got.added && `${count(got.added, 'build')} added`, got.replaced && `${got.replaced} brought up to date`, got.kept && `${got.kept} already here as up to date as the backup, so left as ${got.kept === 1 ? 'it is' : 'they are'}`].filter(Boolean).join(', ')
+    return [`Backup restored: ${said || 'nothing to change'}.`, trouble(got)].filter(Boolean).join(' ')
+  }
+  const got = readPack(raw)
+  if (!got) return 'That file is not an EProject backup or a client’s copy.'
+  // a client's copy comes in as it is, read-only; a backup comes in as a job to carry on with
+  if (got.shared) {
+    const came = await importShared(got.projects, got.pictures)
+    const said =
+      came.kept && !came.added && !came.replaced
+        ? 'You already have a newer copy than the one in that file, so it has been left as it is.'
+        : got.projects.length > 1
+          ? `${count(got.projects.length - came.bad, 'build has', 'builds have')} been shared with you.`
+          : came.bad
+            ? ''
+            : 'This is a read-only copy: look round it, search it, read the results.'
+    return [said, trouble(came)].filter(Boolean).join(' ')
+  }
+  const { how, lost } = await importProject(got.projects[0], { pictures: got.pictures })
+  const said = {
+    added: 'Project imported.',
+    replaced: 'The build in that file was newer than the one here, so it has taken its place.',
+    same: 'That build was already here, just as it is in the file.',
+    beside: 'The build here has been worked on since that file was made. Both are kept: the one from the file has “(older version)” after its name.',
+  }[how]
+  return [said, trouble({ lost })].filter(Boolean).join(' ')
+}
+
+export async function importFile(file: Blob): Promise<void> {
+  const { toast } = useStore.getState()
+  try {
+    toast(await takeIn(await file.text()), 7000)
+  } catch (e) {
+    console.error(e)
+    toast('That file could not be read. Nothing on this device has been changed.', 7000)
+  }
+}

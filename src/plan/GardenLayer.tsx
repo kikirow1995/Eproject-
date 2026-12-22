@@ -8,7 +8,7 @@ import type { Ground, GroundKind, ID, Vec2 } from '../model/types'
 const path = (pts: Vec2[], close: boolean) => pts.map((q, i) => `${i ? 'L' : 'M'} ${q.x} ${q.y}`).join(' ') + (close ? ' Z' : '')
 
 /** +300 mm, −150 mm, 1.2 m */
-export function levelTag(m: number): string {
+function levelTag(m: number): string {
   const mm = Math.round(m * 1000)
   const a = Math.abs(mm)
   const s = a >= 1000 ? `${(a / 1000).toFixed(2).replace(/\.?0+$/, '')} m` : `${a} mm`

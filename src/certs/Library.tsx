@@ -1,7 +1,7 @@
 // The register: every certificate in every job on this device, to find one
 // again, and to see what falls due for its next inspection.
 
-import { CalendarClock, FileDown, FileText, FolderOpen, Search, Table2 } from 'lucide-react'
+import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderOpen, Search, Table2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { downloadText } from '../model/actions'
 import { today } from '../model/ops'
@@ -9,14 +9,16 @@ import { migrate, useStore } from '../model/store'
 import type { Certificate, Project } from '../model/types'
 import { storage } from '../platform/storage'
 import { Empty, fmtDate } from '../ui/kit'
-import { downloadPdf } from './actions'
+import { downloadPdf, toCalendar } from './actions'
 import './certs.css'
 import { FORMS } from './forms'
-import { registerCsv, registerRow, statusChip, statusLabel, type RegisterRow } from './register'
+import { duplicateNumbers, isDuplicate } from './numbering'
+import { registerCsv, registerRow, statusChip, statusLabel, toNotify, type RegisterRow } from './register'
 import { str } from './schema'
+import { CompanyStrip } from '../ui/Company'
 
 type Sort = 'edited' | 'due' | 'number' | 'client'
-type Show = 'all' | 'overdue' | 'soon' | Certificate['status']
+type Show = 'all' | 'overdue' | 'soon' | 'notify' | 'twice' | 'old' | Certificate['status']
 
 export function LibraryScreen() {
   const index = useStore((s) => s.index)
@@ -50,7 +52,16 @@ export function LibraryScreen() {
     }
   }, [index, open])
 
-  const is = (r: RegisterRow, v: Show) => v === 'all' || (v === 'overdue' || v === 'soon' ? r.state === v : r.c.status === v)
+  // the same number on two certificates in different jobs: a job sent from someone else keeps that person's numbers, so those are left out
+  const twice = useMemo(() => duplicateNumbers((entries ?? []).filter((r) => !r.p.shared).map((r) => r.c)), [entries])
+  const is = (r: RegisterRow, v: Show): boolean => {
+    if (v === 'all') return true
+    if (v === 'overdue' || v === 'soon') return r.state === v
+    if (v === 'notify') return toNotify(r.c)
+    if (v === 'twice') return !r.p.shared && isDuplicate(r.c, twice)
+    if (v === 'old') return !!r.c.replacedBy
+    return r.c.status === v && !r.c.replacedBy
+  }
   const list = useMemo(() => {
     const s = q.trim().toLowerCase()
     const hits = (entries ?? []).filter(
@@ -64,7 +75,8 @@ export function LibraryScreen() {
       client: (a, b) => (a.p.client.name || a.p.name).localeCompare(b.p.client.name || b.p.name),
     }
     return hits.sort(by[sort])
-  }, [entries, q, formId, show, sort])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, q, formId, show, sort, twice])
 
   const used = useMemo(() => FORMS.filter((f) => entries?.some((e) => e.c.formId === f.id)), [entries])
   const count = (v: Show) => (entries ?? []).filter((r) => is(r, v)).length
@@ -82,6 +94,11 @@ export function LibraryScreen() {
           <Search size={15} style={{ position: 'absolute', left: 10, top: 12, color: 'var(--faint)' }} />
           <input className="input" style={{ paddingLeft: 32 }} placeholder="Number, client, address, job…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search certificates" />
         </div>
+        {list.some((r) => r.due && r.c.status === 'issued') && (
+          <button className="btn" title="Put the next inspections in this list in a calendar" aria-label="Put the next inspections in this list in a calendar" onClick={() => toCalendar(list, 'next-inspections')}>
+            <CalendarPlus size={16} /> <span className="desk-only">Calendar</span>
+          </button>
+        )}
         {!!entries?.length && (
           <button className="btn" title="Save this list as a spreadsheet" aria-label="Save this list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `certificate-register-${today()}.csv`, 'text/csv')}>
             <Table2 size={16} /> <span className="desk-only">CSV</span>
@@ -90,6 +107,7 @@ export function LibraryScreen() {
       </div>
       <div className="page cx-root">
         <div className="page-inner col gap12">
+          <CompanyStrip ask />
           {entries === null ? (
             <div className="muted">Loading…</div>
           ) : entries.length === 0 ? (
@@ -117,9 +135,12 @@ export function LibraryScreen() {
                   [
                     ['overdue', 'Overdue'],
                     ['soon', 'Due soon'],
+                    ['notify', 'To notify'],
+                    ['twice', 'Number used twice'],
                     ['draft', 'Draft'],
                     ['complete', 'Complete'],
                     ['issued', 'Issued'],
+                    ['old', 'Superseded'],
                   ] as [Show, string][]
                 )
                   .filter(([v]) => count(v) > 0 || v === show)
@@ -129,6 +150,8 @@ export function LibraryScreen() {
                     </button>
                   ))}
               </div>
+              {show === 'twice' && <p className="small muted">These numbers are on more than one certificate. Give a draft the next free number from inside it. One already issued keeps its number: amend it if it has to be told apart.</p>}
+              {show === 'notify' && <p className="small muted">Issued work marked as notifiable, with no date yet for telling building control. Open one to put the date in.</p>}
               <div className="list">
                 {list.map((r) => (
                   <div key={r.c.id} className="list-item" role="button" tabIndex={0} onClick={() => void go(r)} onKeyDown={(ev) => ev.target === ev.currentTarget && ev.key === 'Enter' && void go(r)}>
@@ -147,6 +170,12 @@ export function LibraryScreen() {
                       <div className="row wrap tiny faint" style={{ gap: 6, marginTop: 2 }}>
                         <span className={`chip ${statusChip(r.c)}`}>{statusLabel(r.c)}</span>
                         {r.outcome && <span className={`chip ${r.outcome.cls}`}>{r.outcome.label}</span>}
+                        {toNotify(r.c) && <span className="chip warn">To notify</span>}
+                        {is(r, 'twice') && (
+                          <span className="row" style={{ gap: 4, color: 'var(--warn)' }}>
+                            <AlertTriangle size={12} /> number used twice
+                          </span>
+                        )}
                         {r.due && r.c.status === 'issued' && (
                           <span className="row" style={{ gap: 4, color: r.state === 'overdue' ? 'var(--bad)' : r.state === 'soon' ? 'var(--warn)' : undefined }}>
                             <CalendarClock size={12} /> {r.state === 'overdue' ? 'was due' : 'due'} {fmtDate(r.due)}
@@ -166,7 +195,7 @@ export function LibraryScreen() {
                     >
                       <FileDown size={17} />
                     </button>
-                    <FolderOpen size={16} style={{ color: 'var(--faint)' }} />
+                    <FolderOpen size={16} style={{ color: 'var(--faint)', flex: '0 0 auto' }} />
                   </div>
                 ))}
                 {list.length === 0 && <div className="muted small">Nothing matches that search.</div>}

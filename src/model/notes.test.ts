@@ -108,4 +108,28 @@ describe('notes', () => {
     expect(ago(back(24 * 21), now)).toBe('3 weeks ago')
     expect(ago('not a date', now)).toBe('')
   })
+
+  it('counts the same things as are listed as still to deal with', () => {
+    const p = buildDemo()
+    addNote(p, { text: 'Order cable', kind: 'todo' })
+    addNote(p, { text: 'Just a note' })
+    p.progress = { stages: [], days: [{ date: '2026-02-01', holdUps: 'Old one' }, { date: '2026-02-03', holdUps: 'No key' }, { date: '2026-02-02', holdUps: '' }].map((d, i) => ({ id: `d${i}`, engineer: '', hours: 8, people: 1, notes: '', stages: {}, overall: 0, ...d })) }
+    expect(p.observations.some((o) => o.code !== 'NOTE' && !o.resolved)).toBe(true)
+    expect(openCount(p)).toBe(allNotes(p).filter((v) => v.open).length)
+    p.progress.days[1].holdUps = ' '
+    expect(openCount(p)).toBe(allNotes(p).filter((v) => v.open).length)
+  })
+
+  it('lists what is overdue first, then what is due, then the rest', () => {
+    const p = buildDemo()
+    p.observations = []
+    p.notebook = []
+    p.progress = undefined
+    addNote(p, { text: 'late', kind: 'todo', due: '2026-01-05', created: '2026-01-01T09:00:00Z' })
+    addNote(p, { text: 'plain', created: '2026-01-09T09:00:00Z' })
+    addNote(p, { text: 'no date', kind: 'snag', created: '2026-01-08T09:00:00Z' })
+    addNote(p, { text: 'later', kind: 'todo', due: '2026-03-05', created: '2026-01-07T09:00:00Z' })
+    addNote(p, { text: 'done', kind: 'todo', done: true, due: '2026-01-02', created: '2026-01-02T09:00:00Z' })
+    expect(allNotes(p).filter((v) => v.source === 'notebook').map((v) => v.text)).toEqual(['late', 'later', 'no date', 'plain', 'done'])
+  })
 })

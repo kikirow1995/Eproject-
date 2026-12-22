@@ -2,6 +2,7 @@
 // certificate covers yet. No screen code in here: the list, the editor, the
 // new-certificate flow and the tests all ask the same questions.
 
+import { POINT_KIND } from '../model/catalog'
 import { circuitRef } from '../model/ops'
 import type { Board, Certificate, Circuit, ID, Project } from '../model/types'
 
@@ -49,17 +50,17 @@ export function settleCovers(p: Project, c: Certificate): ID[] | undefined {
   return listed.length ? listed : c.covers
 }
 
-/** Circuits that no issued certificate covers. */
+/** Circuits that no certificate standing today covers. One that has been replaced no longer speaks for anything. */
 export function uncertified(p: Project): Circuit[] {
   const done = new Set<ID>()
-  for (const c of p.certificates) if (c.status === 'issued') for (const id of coveredBy(p, c)) done.add(id)
+  for (const c of p.certificates) if (c.status === 'issued' && !c.replacedBy) for (const id of coveredBy(p, c)) done.add(id)
   return p.circuits.filter((c) => !done.has(c.id))
 }
 
 /** The certificate for circuits that was issued most recently. */
 export function lastIssued(p: Project): Certificate | undefined {
   return p.certificates
-    .filter((c) => c.status === 'issued' && takesCircuits(c.formId))
+    .filter((c) => c.status === 'issued' && !c.replacedBy && takesCircuits(c.formId))
     .sort((a, b) => (b.issued ?? '').localeCompare(a.issued ?? '') || b.updated.localeCompare(a.updated))[0]
 }
 
@@ -99,6 +100,7 @@ export function coverSummary(p: Project, c: Certificate): string {
   if (!takesCircuits(c.formId)) return ''
   if (!c.covers) return 'Whole installation'
   const ids = coveredBy(p, c)
+  if (c.whole) return `Whole installation (${plural(c.covers.length, 'circuit')})`
   if (!ids.length) return 'No circuits chosen'
   if (ids.length > 1 && ids.length === p.circuits.length) return `Every circuit (${ids.length})`
   const names = ids
@@ -123,12 +125,49 @@ export function describeCircuits(p: Project, ids: readonly ID[] | undefined, lea
   return parts.length ? `${lead} ${parts.join('; ')}.` : ''
 }
 
+/** Outlets, lights and equipment on each circuit: what a schedule means by "points served". Switches and joints are not points. */
+export function pointCounts(p: Project): Map<ID, number> {
+  const out = new Map<ID, number>()
+  for (const x of p.points) if (x.circuitId && x.kind !== 'jb' && !POINT_KIND[x.kind]?.control) out.set(x.circuitId, (out.get(x.circuitId) ?? 0) + 1)
+  return out
+}
+
+/** FNV-1a: short, and the same on every device. */
+function hash(text: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return (h >>> 0).toString(36)
+}
+
 /**
- * A mark of the circuits and readings a certificate draws on. When the mark
- * taken at the last fill no longer matches, the project has moved on.
- * Cheap on purpose (no calculation), so it can be worked out on every render.
+ * A mark of everything in the project a certificate draws on: the client and
+ * address, the supply, its boards and circuits with their readings, and on a
+ * report the observations. When the mark taken at the last fill no longer
+ * matches, the project has moved on. Cheap on purpose (no calculation), so it
+ * can be worked out on every render.
  */
-export function readingsMark(p: Project, scope?: readonly ID[]): string {
+export function readingsMark(p: Project, scope: readonly ID[] | undefined, formId: string): string {
+  const only = scope ? new Set(scope) : undefined
+  const circuits = only ? p.circuits.filter((c) => only.has(c.id)) : p.circuits
+  const on = new Set(circuits.map((c) => c.boardId))
+  const points = pointCounts(p)
+  const parts = [
+    [p.client, p.siteAddress, p.sitePostcode, p.occupier, p.premises],
+    p.supply,
+    p.boards
+      .filter((b) => !only || on.has(b.id) || b.fedBy === 'origin')
+      .map((b) => [b.id, b.name, b.kind, b.fedBy, b.levelId, b.phases, b.mainType, b.mainRating, b.mainBs, b.mainIdn, b.mainRcdType, b.mainDelay, b.zdb, b.ipf, b.spd, b.spdType]),
+    circuits.map((c) => [c.id, c.boardId, c.way, c.phase, c.name, c.kind, c.ocpd, c.cable, c.csa, c.cpc, c.method, c.rcd, c.rcdType, c.rcdIdn, c.afdd, c.test, points.get(c.id)]),
+    formId === 'eicr' ? p.observations.map((o) => [o.id, o.code, o.text, o.where, o.resolved]) : [],
+  ]
+  return `2:${hash(JSON.stringify(parts))}`
+}
+
+/** The mark as it was taken before it covered more than readings: certificates filled then are still judged by it. */
+function firstMark(p: Project, scope?: readonly ID[]): string {
   const only = scope ? new Set(scope) : undefined
   const parts: unknown[] = [p.supply.ze, p.supply.pfc, p.supply.polarityConfirmed]
   for (const b of p.boards) parts.push(b.id, b.zdb ?? '', b.ipf ?? '')
@@ -137,12 +176,12 @@ export function readingsMark(p: Project, scope?: readonly ID[]): string {
     const t = c.test ?? {}
     parts.push(c.id, c.way, c.phase, c.name, c.ocpd.type, c.ocpd.curve, c.ocpd.rating, c.csa, c.cpc, c.rcd, c.rcdIdn, t.r1, t.rn, t.r2, t.r1r2, t.r2only, t.irLL, t.irLE, t.irVolts, t.polarity, t.zs, t.rcdMs, t.rcdButton, t.afddButton, t.remarks)
   }
-  // FNV-1a over the joined text: short, and the same on every device
-  const text = parts.map((x) => (x === undefined ? '' : String(x))).join('|')
-  let h = 0x811c9dc5
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  return (h >>> 0).toString(36)
+  return hash(parts.map((x) => (x === undefined ? '' : String(x))).join('|'))
+}
+
+/** Whether the project has changed since a certificate was last filled from it. */
+export function movedOn(p: Project, c: Certificate): boolean {
+  if (!c.pulled || !takesCircuits(c.formId)) return false
+  const now = c.pulled.mark.startsWith('2:') ? readingsMark(p, c.covers, c.formId) : firstMark(p, c.covers)
+  return now !== c.pulled.mark
 }

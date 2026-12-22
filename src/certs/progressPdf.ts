@@ -7,16 +7,8 @@ import { downloadBlob, safeName } from '../model/actions'
 import { fmtDate, forecast, groups, history, localToday } from '../model/progress'
 import { buildingCode } from '../model/site'
 import type { Project, Settings } from '../model/types'
-import { appFont } from './pdf'
+import { ACCENT, BAR, GREEN, INK, LINE, MUTED, RED, appFont, letterhead, penFor, type RGB } from '../print/kit'
 
-type RGB = [number, number, number]
-const INK: RGB = [22, 27, 34]
-const MUTED: RGB = [95, 105, 118]
-const LINE: RGB = [196, 202, 210]
-const BAR: RGB = [233, 236, 241]
-const ACCENT: RGB = [217, 138, 0]
-const GREEN: RGB = [18, 120, 62]
-const RED: RGB = [190, 30, 30]
 const M = 14
 
 export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> {
@@ -28,11 +20,7 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
   const f = forecast(pr, localToday())
   let y = M
 
-  const font = (size: number, bold = false, colour: RGB = INK) => {
-    doc.setFont(FONT, bold ? 'bold' : 'normal')
-    doc.setFontSize(size)
-    doc.setTextColor(...colour)
-  }
+  const font = penFor(doc, FONT)
   const ensure = (h: number) => {
     if (y + h > H - 16) {
       doc.addPage()
@@ -60,17 +48,13 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
   }
 
   // heading
-  font(17, true)
-  doc.text(T('Progress report'), M, y + 6)
-  font(9, false, MUTED)
-  doc.text(T(`As of ${fmtDate(localToday())}`), W - M, y + 6, { align: 'right' })
-  y += 10
+  y = await letterhead(doc, { font, T }, s.company, { M, y, title: 'Progress report', facts: [`As of ${fmtDate(localToday())}`] })
   font(11, true)
   doc.text(T(p.name), M, y + 4)
   y += 6
   font(8.6, false, MUTED)
   const where = [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', ')
-  const lines = [where, [p.ref && `Job ${p.ref}`, p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   '), s.company.name].filter(Boolean)
+  const lines = [where, [p.ref && `Job ${p.ref}`, p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   ')].filter(Boolean)
   for (const ln of lines) {
     // a long address runs on to further lines: move down by as many as were drawn
     const drawn = doc.splitTextToSize(T(ln), W - 2 * M) as string[]
@@ -125,14 +109,15 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
   for (const g of gs) {
     title(`${g.building && p.kind === 'site' ? `${buildingCode(p, g.building)}  ` : ''}${g.label} — ${Math.round(g.percent)}%`)
     for (const st of g.stages) {
-      ensure(7)
       font(8.6)
       const name = doc.splitTextToSize(T(st.name), W - 2 * M - 70) as string[]
-      doc.text(name[0], M, y + 3.2)
+      ensure(7 + (name.length - 1) * 3.7)
+      font(8.6)
+      doc.text(name, M, y + 3.2)
       bar(W - M - 64, y + 0.8, 50, 3, st.done, st.done >= 100 ? GREEN : ACCENT)
       font(8.6, true)
       doc.text(`${Math.round(st.done)}%`, W - M, y + 3.2, { align: 'right' })
-      y += 6
+      y += 6 + (name.length - 1) * 3.7
     }
     y += 3
   }
@@ -145,6 +130,8 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
       startY: y,
       margin: { left: M, right: M, top: M, bottom: 16 },
       theme: 'grid',
+      // a day is never cut in two by the foot of a page
+      rowPageBreak: 'avoid',
       styles: { font: FONT, fontSize: 7.8, cellPadding: 1.3, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'top' },
       headStyles: { font: FONT, fontStyle: 'bold', fillColor: BAR, textColor: INK, lineColor: LINE, lineWidth: 0.2 },
       columnStyles: { 0: { cellWidth: 25 }, 1: { cellWidth: 24 }, 2: { cellWidth: 12, halign: 'right' }, 3: { cellWidth: 12, halign: 'right' }, 4: { cellWidth: 15, halign: 'right' } },

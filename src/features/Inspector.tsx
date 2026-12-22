@@ -1,20 +1,23 @@
 import { isStartingBs, MAIN_BS, mainBsOf } from '../certs/mainDevice'
-import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
+import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, Copy, Ellipsis, FlipHorizontal2, FlipVertical2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
 import { PartRoof, RoofControls, seeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
 import { andAttics, storeys } from '../geom/attic'
 import { newRoofWindow } from '../geom/roofwindows'
 import { findRoofWindow, placeInSlope } from '../model/attic'
 import { roofForm, roofOver } from '../geom/roof'
+import { limitOhm, ReadingInput } from './Reading'
 import { CableCores, CableWiring, CorePick, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
 import { CableCard } from './CablePick'
-import { MEASURED_ZS_FACTOR, R20, REF_METHOD } from '../elec/bs7671'
+import { MEASURED_ZS_FACTOR, R20, REF_METHOD, high, isOpen } from '../elec/bs7671'
 import { cableSize, ownSize, sizeText } from '../elec/cables'
 import { boardDemand, boardZdb, calcAll, feedsItself, judgeZs, pointExpectations } from '../elec/calc'
+import { putReading } from '../elec/readings'
 import { cableLength, nodeName } from '../elec/routes'
 import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
+import { setAssetType } from '../model/assets'
 import { addGrid, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
@@ -22,22 +25,31 @@ import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
 import { legLabel } from '../model/legs'
 import { cableMakeup, relay } from '../model/lighting'
 import { landTail, removeTail, resumeTail, tailNear } from '../model/placing'
-import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces, today } from '../model/ops'
-import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
+import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces, today } from '../model/ops'
+import { ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isLinked, setBuildingCode } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoofWindow, RoomType, Stair, StairTurn } from '../model/types'
+import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { useTourFolds } from '../tour/state'
-import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
+import { Field, Num, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 import { pickKind } from './ItemTray'
 import { InfoBody } from './InfoCard'
 import { NotesOn } from './NoteBits'
+import { PhotosOn } from './Photos'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
+import { holdWalls, moveWalls } from '../model/carry'
+import { fitOpening, keepOpenings } from '../model/openings'
+import { copyRoom } from '../model/copying'
+import { CopyCard, RepeatCard } from './CopyBits'
+import { WALL_THICKNESS, roomSize, setRoomSize } from '../model/rooms'
+import { turnBuilding } from '../model/storeys'
+import { BIG_WALL, Size, Turn } from '../ui/size'
 
 const act = () => useStore.getState()
 
-function Actions(props: { target?: Target; children?: ReactNode }) {
+/** `of` is what Delete takes away where that may not be what is selected on the plan: a thing opened in a dialog. */
+function Actions(props: { target?: Target; of?: Selection; children?: ReactNode }) {
   return (
     <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
       {props.target && (
@@ -47,7 +59,7 @@ function Actions(props: { target?: Target; children?: ReactNode }) {
       )}
       {props.children}
       <span className="grow" />
-      <button className="btn sm danger" onClick={() => void deleteSelection()}>
+      <button className="btn sm danger" onClick={() => void deleteSelection(props.of)}>
         <Trash2 size={15} /> Delete
       </button>
     </div>
@@ -142,6 +154,7 @@ export function CircuitSelect(props: { p: Project; value: ID | undefined; onChan
 
 function RoomEditor({ id }: { id: ID }) {
   const p = useProject()
+  const [copying, setCopying] = useState(false)
   const f = findRoom(p, id)
   if (!f) return null
   const { r, l } = f
@@ -151,9 +164,23 @@ function RoomEditor({ id }: { id: ID }) {
     act().mutate((d) => {
       const x = findRoom(d, id)
       if (!x) return
-      fn(x.r)
-      if (walls) syncSpaces(x.l)
+      if (!walls) return fn(x.r)
+      // with its walls gone, a door that was in one has nothing to be in
+      keepOpenings(x.l, () => {
+        fn(x.r)
+        syncSpaces(x.l)
+      })
     }, key)
+  const size = roomSize(r)
+  const resize = (axis: 'x' | 'y') => (n: number, visit: number) =>
+    act().mutate(
+      (d) => {
+        const x = findRoom(d, id)
+        if (x) setRoomSize(d, x.b, x.l, x.r, axis, n)
+      },
+      `rs${axis}${id}:${visit}`,
+      true,
+    )
   const per = r.poly.reduce((a, q, i) => a + Math.hypot(q.x - r.poly[(i + 1) % r.poly.length].x, q.y - r.poly[(i + 1) % r.poly.length].y), 0)
   const inside = roomContents(p, l.id, l, r.id)
   // a porch, an extension or a wing has a roof of its own to choose
@@ -185,6 +212,12 @@ function RoomEditor({ id }: { id: ID }) {
         }
         options={ROOM_TYPES.map((t) => ({ value: t.id, label: t.label }))}
       />
+      {(size.width !== undefined || size.depth !== undefined) && (
+        <div className="grid c2">
+          {size.width !== undefined && <Size label="Width" value={size.width} min={0.3} big={BIG_WALL} hint="Moves its right-hand wall" onChange={resize('x')} />}
+          {size.depth !== undefined && <Size label="Depth" value={size.depth} min={0.3} big={BIG_WALL} hint="Moves its bottom wall" onChange={resize('y')} />}
+        </div>
+      )}
       <dl className="kv">
         <dt>Floor area</dt>
         <dd>{polyArea(r.poly).toFixed(1)} m²</dd>
@@ -250,7 +283,26 @@ function RoomEditor({ id }: { id: ID }) {
             : 'Drag a corner to reshape, drag an edge to push or pull the wall, double-tap an edge handle to add a corner.'}
       </div>
       <NotesOn on={{ t: 'room', id }} />
+      {copying && (
+        <CopyCard
+          what="room"
+          onCopy={({ mirror, wiring }) => {
+            let nid: ID | undefined
+            act().mutate((d) => {
+              if (wiring !== 'walls') nid = copyRoom(d, id, { mirror, wiring })
+            })
+            setCopying(false)
+            if (!nid) return
+            // out of the way, with all of the floor in view: the copy is beside the room or, where there was no space, past the others
+            act().setUi({ selection: null, fitNonce: (act().ui.fitNonce ?? 0) + 1 })
+            act().toastUndo('Room copied. Tap it, then drag it to where it goes')
+          }}
+        />
+      )}
       <Actions target={{ t: 'room', id }}>
+        <button className={`btn sm ${copying ? 'on' : ''}`} aria-expanded={copying} onClick={() => setCopying(!copying)} title="Another room the same, with what is in it">
+          <Copy size={15} /> Copy
+        </button>
         <button className="btn sm" onClick={() => act().setUi({ labelRoom: id })} title="Pick a name from the list">
           <Tag size={15} /> Label
         </button>
@@ -339,19 +391,7 @@ function ItemRow(props: { icon: ReactNode; name: string; sub?: string; target: T
   )
 }
 
-// ───────── Opening ─────────
-
 // ───────── Wall ─────────
-
-const WALL_THICKNESS = [
-  { value: 0, label: 'Automatic — outside 225, inside 100 mm' },
-  { value: 0.075, label: '75 mm — thin partition' },
-  { value: 0.1, label: '100 mm — stud or single block' },
-  { value: 0.15, label: '150 mm' },
-  { value: 0.225, label: '225 mm — one-brick solid' },
-  { value: 0.3, label: '300 mm — cavity wall' },
-  { value: 0.45, label: '450 mm — thick stone' },
-]
 
 function WallEditor({ id }: { id: ID }) {
   const p = useProject()
@@ -359,22 +399,23 @@ function WallEditor({ id }: { id: ID }) {
   if (!f) return null
   const { w, l } = f
   const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y)
-  const setLength = (len: number) =>
-    act().mutate((d) => {
-      const x = findWall(d, id)
-      if (!x || len < 0.1) return
-      // stretch from the first end; whatever is joined to the far end goes with it
-      const to = add(x.w.a, mul(norm(sub(x.w.b, x.w.a)), len))
-      const joint = jointAt(x.l, x.w.b)
-      const hosted = hostedOn(d, x.l, joint.map((j) => j.wallId))
-      moveJoint(x.l, joint, v(round(to.x, 0.001), round(to.y, 0.001)))
-      moveHosted(d, x.l, hosted)
-      syncSpaces(x.l)
-    }, `wlen${id}`)
+  const setLength = (len: number, visit: number) =>
+    act().mutate(
+      (d) => {
+        const x = findWall(d, id)
+        if (!x || len < 0.1) return
+        // stretch from the first end; whatever is joined to the far end goes with it
+        const to = add(x.w.a, mul(norm(sub(x.w.b, x.w.a)), len))
+        moveWalls(d, x.l, holdWalls(d, x.l, [x.w.b]), [v(round(to.x, 0.001), round(to.y, 0.001))])
+        syncSpaces(x.l)
+      },
+      `wlen${id}:${visit}`,
+      true,
+    )
   const beside = l.rooms.filter((r) => r.source === 'walls' && r.poly.some((q, i) => onSeg(q, r.poly[(i + 1) % r.poly.length], w.a, w.b)))
   return (
     <>
-      <Num label="Length" unit="m" value={round(L, 0.01)} dp={2} min={0.1} required onChange={(n) => setLength(n!)} />
+      <Size label="Length" value={L} min={0.1} big={BIG_WALL} onChange={setLength} />
       <Select
         label="Thickness"
         value={w.thickness ?? 0}
@@ -390,7 +431,7 @@ function WallEditor({ id }: { id: ID }) {
         <dt>Between</dt>
         <dd>{beside.length ? beside.map((r) => r.name).join(' · ') : 'Not closing anything in yet'}</dd>
       </dl>
-      <div className="tiny faint">Drag the wall to move it, or drag either end to stretch or swing it. Walls that meet at a corner stay joined, and doors, windows and anything fixed to the wall move with it.</div>
+      <div className="tiny faint">Drag the wall to move it, or drag either end to stretch or swing it. Walls that meet at a corner stay joined, partitions that stop against it stay against it, and doors, windows and anything fixed to it move with it.</div>
       <Actions />
     </>
   )
@@ -542,7 +583,7 @@ function StairEditor({ id }: { id: ID }) {
           hint="Every step up, counting the last one onto the floor above. Empty: worked out from the storey height."
           onChange={(v) => set((x) => void (x.steps = v === undefined ? undefined : Math.max(2, Math.min(STAIR_MAX_STEPS, Math.round(v)))), `stc${id}`)}
         />
-        <Num label="Width" unit="m" value={s.width} dp={2} min={0.3} required onChange={(v) => set((x) => void (x.width = Math.max(0.3, Math.min(50, v!))), `stw${id}`, true)} />
+        <Size label="Width" value={s.width} min={0.3} onChange={(v) => set((x) => void (x.width = Math.max(0.3, v)), `stw${id}`, true)} />
         <Num
           label="Depth of each step"
           unit="mm"
@@ -607,6 +648,13 @@ function StairEditor({ id }: { id: ID }) {
   )
 }
 
+const flipDoor = (p: Project, id: ID, what: 'hinge' | 'swing') => {
+  const o = findOpening(p, id)?.o
+  if (!o) return
+  if (o[what]) delete o[what]
+  else o[what] = 'other'
+}
+
 function OpeningEditor({ id }: { id: ID }) {
   const p = useProject()
   const f = findOpening(p, id)
@@ -617,6 +665,21 @@ function OpeningEditor({ id }: { id: ID }) {
       const x = findOpening(d, id)
       if (x) fn(x.o)
     }, `op${id}`)
+  /** Give it a size, as big as its wall and its storey have room for, and keep all of it in the wall. */
+  const size = (what: 'width' | 'height' | 'sill') => (n: number, visit: number) =>
+    act().mutate(
+      (d) => {
+        const x = findOpening(d, id)
+        if (!x) return
+        const top = x.l.height
+        if (what === 'height') x.o.height = Math.max(0.3, Math.min(n, top - x.o.sill))
+        else if (what === 'sill') x.o.sill = Math.max(0, Math.min(n, top - x.o.height))
+        else x.o.width = n
+        if (what === 'width') Object.assign(x.o, fitOpening(x.l, x.o))
+      },
+      `op${what}${id}:${visit}`,
+      true,
+    )
   return (
     <>
       <Select
@@ -641,11 +704,21 @@ function OpeningEditor({ id }: { id: ID }) {
         ]}
       />
       <div className="grid c3">
-        <Num label="Width" unit="m" value={o.width} min={0.3} required onChange={(v) => set((x) => void (x.width = v!))} />
-        <Num label="Height" unit="m" value={o.height} min={0.3} required onChange={(v) => set((x) => void (x.height = v!))} />
-        <Num label="Sill" unit="m" value={o.sill} min={0} required onChange={(v) => set((x) => void (x.sill = v!))} />
+        <Size label="Width" value={o.width} min={0.3} onChange={size('width')} />
+        <Size label="Height" value={o.height} min={0.3} onChange={size('height')} />
+        <Size label="Sill" value={o.sill} min={0} onChange={size('sill')} />
       </div>
-      <div className="tiny faint">Drag it along the wall on the plan to reposition.</div>
+      {o.kind === 'door' && (
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <button className="btn sm" onClick={() => act().mutate((d) => flipDoor(d, id, 'hinge'))}>
+            <FlipHorizontal2 size={15} /> Hinge other side
+          </button>
+          <button className="btn sm" onClick={() => act().mutate((d) => flipDoor(d, id, 'swing'))}>
+            <FlipVertical2 size={15} /> Opens other way
+          </button>
+        </div>
+      )}
+      <div className="tiny faint">Drag it along its wall on the plan, or on the wall itself, to move it.</div>
       <Actions />
     </>
   )
@@ -678,8 +751,8 @@ function RoofWindowEditor({ id }: { id: ID }) {
         ]}
       />
       <div className="grid c2">
-        <Num label="Width" unit="m" value={w.width} min={0.3} required onChange={(v) => set((x) => void (x.width = v!))} />
-        <Num label={dormer ? 'Headroom at the front' : 'Length up the slope'} unit="m" value={w.height} min={0.3} required onChange={(v) => set((x) => void (x.height = v!))} />
+        <Size label="Width" value={w.width} min={0.3} onChange={(v) => set((x) => void (x.width = v))} />
+        <Size label={dormer ? 'Headroom at the front' : 'Length up the slope'} value={w.height} min={0.3} onChange={(v) => set((x) => void (x.height = v))} />
       </div>
       {dormer && (
         <Seg<'flat' | 'gable'>
@@ -718,6 +791,7 @@ function CableTag({ p, cb, c }: { p: Project; cb: Cable; c: Circuit }) {
 
 function PointEditor({ id }: { id: ID }) {
   const p = useProject()
+  const [repeating, setRepeating] = useState(false)
   const pt = p.points.find((x) => x.id === id)
   if (!pt) return null
   const k = pointKind(pt.kind)
@@ -730,12 +804,14 @@ function PointEditor({ id }: { id: ID }) {
       const x = d.points.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
+  const home = p.buildings.flatMap((q) => q.levels).find((q) => q.id === pt.levelId)
+  const onWall = k.mount === 'wall' && !!home && !!faceFor(home, pt)
   const me = { t: 'p' as const, id }
   const cables = p.cables.filter((x) => sameNode(x.a, me) || sameNode(x.b, me))
   const zsLimit = res?.zsMaxMeasured
   const mR = pt.test.r1r2
   const mZ = pt.test.zs
-  const rBad = mR !== undefined && exp?.connected && (!isFinite(mR) || mR - exp.r1r2 > Math.max(0.05, exp.r1r2 * 0.25))
+  const rBad = mR !== undefined && exp?.connected && high(mR, exp.r1r2)
   const zBad = zs?.level === 'fail'
   return (
     <>
@@ -837,7 +913,7 @@ function PointEditor({ id }: { id: ID }) {
                 {zsLimit !== undefined && (
                   <>
                     <dt>Max measured Zs {res?.zsByRcd ? '(by RCD)' : `(${Math.round(MEASURED_ZS_FACTOR * 100)} %)`}</dt>
-                    <dd>{fmtOhm(zsLimit)} Ω</dd>
+                    <dd>{limitOhm(zsLimit)} Ω</dd>
                   </>
                 )}
                 {exp.ringLN !== undefined && (
@@ -852,7 +928,7 @@ function PointEditor({ id }: { id: ID }) {
               <div className="grid c2">
                 <Field label="Measured R1+R2">
                   <div className="with-unit">
-                    <NumInput value={mR} dp={2} min={0} onChange={(v) => set((x) => void (x.test.r1r2 = v), `pr${id}`)} />
+                    <ReadingInput label="Measured R1+R2" value={mR} mark={pt.test.marks?.r1r2} onChange={(v) => set((x) => putReading(x.test, 'r1r2', v), `pr${id}`)} />
                     <span className="unit" style={{ color: mR === undefined ? undefined : rBad ? 'var(--bad)' : 'var(--ok)' }}>
                       Ω
                     </span>
@@ -860,14 +936,14 @@ function PointEditor({ id }: { id: ID }) {
                 </Field>
                 <Field label="Measured Zs">
                   <div className="with-unit">
-                    <NumInput value={mZ} dp={2} min={0} onChange={(v) => set((x) => void (x.test.zs = v), `pz${id}`)} />
+                    <ReadingInput label="Measured Zs" value={mZ} mark={pt.test.marks?.zs} onChange={(v) => set((x) => putReading(x.test, 'zs', v), `pz${id}`)} />
                     <span className="unit" style={{ color: mZ === undefined ? undefined : zBad ? 'var(--bad)' : 'var(--ok)' }}>
                       Ω
                     </span>
                   </div>
                 </Field>
               </div>
-              {rBad && <div className="issue fail">R1+R2 is {(mR! - exp.r1r2).toFixed(2)} Ω above the model — look for a loose or high-resistance joint between here and the previous point.</div>}
+              {rBad && <div className="issue fail">{isOpen(mR) ? 'R1+R2 reads open circuit here — look for a break, or a conductor out of its terminal, between here and the previous point.' : `R1+R2 is ${(mR! - exp.r1r2).toFixed(2)} Ω above the model — look for a loose or high-resistance joint between here and the previous point.`}</div>}
               {zs && <div className={`issue ${zs.level}`}>{zs.text}</div>}
             </>
           ) : (
@@ -879,10 +955,16 @@ function PointEditor({ id }: { id: ID }) {
       <Terminals id={id} />
       <Text label="Remarks" value={pt.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `pn${id}`)} />
       <NotesOn on={{ t: 'point', id }} />
+      {repeating && <RepeatCard id={id} onDone={() => setRepeating(false)} />}
       <Actions target={{ t: 'point', id }}>
         <button className="btn sm" title="Place more of the same" onClick={() => pickKind(pt.kind)}>
           <Plus size={15} /> Another
         </button>
+        {onWall && (
+          <button className={`btn sm ${repeating ? 'on' : ''}`} aria-expanded={repeating} title="More of the same along this wall, evenly spaced" onClick={() => setRepeating(!repeating)}>
+            <Ellipsis size={15} /> Repeat along the wall
+          </button>
+        )}
         {pointKind(pt.kind).mount === 'wall' && <SeeOnWall at={pt} wall={(l) => faceFor(l, pt)} />}
         {c && (
           <>
@@ -955,7 +1037,11 @@ function BoardEditor({ id }: { id: ID }) {
         <Select
           label="Phases"
           value={b.phases}
-          onChange={(v) => act().mutate((d) => setBoardPhases(d, id, v as 1 | 3))}
+          onChange={(v) => {
+            let cut = 0
+            act().mutate((d) => void (cut = setBoardPhases(d, id, v as 1 | 3)))
+            if (cut) act().toast(`${cut} three-phase circuit${cut === 1 ? ' is' : 's are'} now on one phase. Check the device and cable of ${cut === 1 ? 'it' : 'each'}.`)
+          }}
           options={[
             { value: 1, label: 'Single phase' },
             { value: 3, label: 'Three phase' },
@@ -1002,7 +1088,7 @@ function BoardEditor({ id }: { id: ID }) {
         </select>
       </Field>
       <div className="grid c2">
-        <Num label="Measured Zdb" unit="Ω" value={b.zdb} dp={2} min={0} placeholder={z.z.toFixed(2)} hint={`Model: ${z.z.toFixed(2)} Ω`} onChange={(v) => set((x) => void (x.zdb = v), `bz${id}`)} />
+        <Num label="Measured Zdb" unit="Ω" value={b.zdb} dp={2} min={0} placeholder={z.missing ? '' : z.z.toFixed(2)} hint={z.missing ? 'The sub-main is not wired yet' : `Model: ${z.z.toFixed(2)} Ω`} onChange={(v) => set((x) => void (x.zdb = v), `bz${id}`)} />
         <Num label="Measured Ipf" unit="kA" value={b.ipf} dp={2} min={0} onChange={(v) => set((x) => void (x.ipf = v), `bi${id}`)} />
       </div>
       <div className="row between">
@@ -1027,7 +1113,8 @@ function BoardEditor({ id }: { id: ID }) {
         <dt>Location</dt>
         <dd>{roomNameOf(p, b)}</dd>
       </dl>
-      <Text label="Make / notes" value={b.make} onChange={(v) => set((x) => void (x.make = v), `bm${id}`)} />
+      <Text label="Make" value={b.make} placeholder="Maker and range" onChange={(v) => set((x) => void (x.make = v), `bm${id}`)} />
+      <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bn${id}`)} />
       <NotesOn on={{ t: 'board', id }} />
       <Actions target={{ t: 'board', id }}>
         <button className="btn sm" onClick={() => act().setUi({ tab: 'circuits' })}>
@@ -1066,18 +1153,7 @@ function AssetEditor({ id }: { id: ID }) {
           <select
             value={a.kind ?? ''}
             disabled={linked}
-            onChange={(e) =>
-              set((x) => {
-                const t = ASSET_TYPE[e.target.value]
-                if (!t) return
-                const renamed = !x.kind || x.name === ASSET_TYPE[x.kind]?.label || /^New .* asset$/.test(x.name)
-                x.kind = t.id
-                x.category = t.category
-                if (renamed) x.name = t.label
-                // a code the app made follows the type; one typed in by hand is left alone
-                if (isAutoCode(x.tag)) x.tag = nextAssetCode(act().project!, x.buildingId, t.code, x.id)
-              })
-            }
+            onChange={(e) => set((x) => setAssetType(p, x, e.target.value))}
           >
             {!a.kind && <option value="">{ASSET_CATEGORIES.find((c) => c.id === a.category)?.label ?? 'Not set'}</option>}
             <optgroup label="In a building">
@@ -1155,7 +1231,7 @@ function CableEditor({ id }: { id: ID }) {
   const r1 = res && z ? (L * (R20[z.csa] ?? res.r1m)) / 1000 : undefined
   const r2 = res && z ? (L * (R20[z.cpc] ?? res.r2m)) / 1000 : undefined
   const expLeg = r1 !== undefined && r2 !== undefined ? r1 + r2 : undefined
-  const bad = cb.measured !== undefined && expLeg !== undefined && (!isFinite(cb.measured) || cb.measured - expLeg > Math.max(0.05, expLeg * 0.3))
+  const bad = cb.measured !== undefined && expLeg !== undefined && high(cb.measured, expLeg)
   return (
     <>
       {c && (
@@ -1236,11 +1312,12 @@ export function ObsEditor({ id }: { id: ID }) {
         ))}
       </div>
       <div className="tiny muted">{CODES.find((c) => c.id === o.code)?.label}</div>
-      <Text label="Observation" value={o.text} area rows={4} placeholder="What did you find?" onChange={(v) => set((x) => void (x.text = v), `ot${id}`)} />
+      <Text label="What you found" value={o.text} area rows={4} placeholder="As it is to read on the report" onChange={(v) => set((x) => void (x.text = v), `ot${id}`)} />
       <Text label="Location" value={o.where} placeholder="e.g. Kitchen, left of sink" onChange={(v) => set((x) => void (x.where = v), `ow${id}`)} />
       <CircuitSelect p={p} value={o.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Related circuit" none="None" />
       <Toggle label="Resolved / remedied" checked={o.resolved} onChange={(v) => set((x) => void (x.resolved = v))} />
-      <Actions target={o.x !== undefined ? { t: 'obs', id } : undefined} />
+      <PhotosOn on={{ t: 'obs', id }} />
+      <Actions target={o.x !== undefined ? { t: 'obs', id } : undefined} of={{ t: 'obs', id }} />
     </>
   )
 }
@@ -1280,11 +1357,20 @@ function BuildingEditor({ id }: { id: ID }) {
     <>
       <Text label="Building name" value={b.name} onChange={(v) => set((x) => void (x.name = v), `bdn${id}`)} />
       {code}
-      <div className="grid c3">
+      <div className="grid c2">
         <Num label="Site X" unit="m" value={b.origin.x} dp={2} required onChange={(v) => set((x) => void (x.origin.x = v!), `bdx${id}`)} />
         <Num label="Site Y" unit="m" value={b.origin.y} dp={2} required onChange={(v) => set((x) => void (x.origin.y = v!), `bdy${id}`)} />
-        <Num label="Rotation" unit="°" value={b.rotation} dp={0} required onChange={(v) => set((x) => void (x.rotation = v!), `bdr${id}`)} />
       </div>
+      <Field label="Turned" hint="Clockwise, about the middle of the building.">
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <Turn value={b.rotation} onChange={(n, visit) => act().mutate((d) => void turnBuilding(d.buildings.find((q) => q.id === id)!, n), `bdr${id}:${visit}`, true)} />
+          {[-15, 15, 90].map((n) => (
+            <button key={n} type="button" className="btn sm" onClick={() => set((x) => turnBuilding(x, x.rotation + n))}>
+              {n > 0 ? `+${n}°` : `−${-n}°`}
+            </button>
+          ))}
+        </div>
+      </Field>
       <dl className="kv">
         <dt>Levels</dt>
         <dd>{storeys(b).length + andAttics(b)}</dd>
@@ -1388,7 +1474,7 @@ export function Inspector() {
       if (!f) return null
       title = f.r.name
       icon = <span className="swatch" style={{ background: ROOM_TYPE[f.r.type]?.color }} />
-      body = <RoomEditor id={sel.id} />
+      body = <RoomEditor key={sel.id} id={sel.id} />
       break
     }
     case 'wall': {
@@ -1426,7 +1512,7 @@ export function Inspector() {
       const c = p.circuits.find((x) => x.id === pt.circuitId)
       title = pt.label || pointKind(pt.kind).label
       icon = <KindIcon kind={pt.kind} color={c?.color ?? 'var(--muted)'} size={24} />
-      body = <PointEditor id={sel.id} />
+      body = <PointEditor key={sel.id} id={sel.id} />
       break
     }
     case 'board': {
@@ -1455,7 +1541,7 @@ export function Inspector() {
     case 'obs': {
       const o = p.observations.find((x) => x.id === sel.id)
       if (!o) return null
-      title = o.code === 'NOTE' ? 'Note' : `Observation ${o.code}`
+      title = o.code === 'NOTE' ? 'Note' : `Issue ${o.code}`
       icon = <span className="dot" style={{ background: OBS_COLOR[o.code], width: 12, height: 12 }} />
       body = <ObsEditor id={sel.id} />
       break
@@ -1495,7 +1581,7 @@ export function Inspector() {
   // out of the way while lights are being chosen on the plan
   if (picking) return null
   return (
-    <Sheet key={`${sel.t}:${sel.id}:${tourFolds}`} title={title} icon={icon} startShut={tourFolds || ((ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground') && ui.mode === '2d')}>
+    <Sheet key={`${sel.t}:${sel.id}:${tourFolds}`} title={title} icon={icon} startShut={tourFolds || ui.mode !== '2d' || ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground'}>
       {ro ? <InfoBody sel={sel} /> : body}
     </Sheet>
   )

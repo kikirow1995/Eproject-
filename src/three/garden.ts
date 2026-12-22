@@ -3,11 +3,12 @@
 // treads, and the fences, hedges and walls that stand round them.
 
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { pointInPoly } from '../geom/geom'
 import { merge, overlap, subtract, type Region } from '../geom/regions'
-import { GROUND_KIND, groundFloor, groundHeight, groundPieces, heightIn, isLine, slopes, type GroundPiece, type Patch } from '../model/ground'
+import { GROUND_KIND, groundFloor, groundPieces, heightIn, isLine, slopes, type GroundPiece, type Patch } from '../model/ground'
 import type { Ground, GroundKind, Project, Road, Vec2 } from '../model/types'
+import { mergedMesh } from './mesh'
+import { fenceBays } from './walk'
 
 /** How far below its nominal height a surface is laid, so that paths and floors at the same height lie cleanly over it. */
 const SINK = 0.01
@@ -204,10 +205,12 @@ export interface GardenBuilt {
   group: THREE.Group
   /** The surfaces that can be walked on: a tap on one of them is somewhere to walk to. */
   tops: THREE.Object3D[]
+  /** Lays the rough grass of the ground beyond what has been laid, less any holes in it. */
+  rough?: (holes: Vec2[][]) => THREE.Group
 }
 
-/** Build the whole garden. `openMap` is the rough grass of the ground beyond what has been laid. */
-export function buildGarden(p: Project, openMap: THREE.Texture): GardenBuilt {
+/** Build the whole garden. `openMap` makes the pattern of the rough grass round about it. */
+export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBuilt {
   const group = new THREE.Group()
   const tops: THREE.Object3D[] = []
   const list = p.ground ?? []
@@ -234,19 +237,13 @@ export function buildGarden(p: Project, openMap: THREE.Texture): GardenBuilt {
   }
 
   /** One patch of a surface: its top, and its sides carried down below everything. */
-  const lay = (patch: Patch, height: (at: Vec2) => number, top: THREE.Material, side: THREE.Material) => {
-    const [outer, ...holes] = patch
-    const sh = new THREE.Shape(outer.map((q) => new THREE.Vector2(q.x, -q.y)))
-    for (const h of holes) sh.holes.push(new THREE.Path(h.map((q) => new THREE.Vector2(q.x, -q.y))))
-    const geo = new THREE.ShapeGeometry(sh)
-    const pos = geo.attributes.position as THREE.BufferAttribute
-    for (let i = 0; i < pos.count; i++) pos.setZ(i, height({ x: pos.getX(i), y: -pos.getY(i) }))
+  const lay = (patch: Patch, height: (at: Vec2) => number, top: THREE.Material, side: THREE.Material, into?: THREE.Group) => {
+    const geo = drapedShape(patch, height, 0)
     geo.rotateX(-Math.PI / 2)
-    geo.computeVertexNormals()
     const mesh = new THREE.Mesh(geo, top)
     mesh.userData = { t: 'ground' }
-    group.add(mesh)
-    tops.push(mesh)
+    ;(into ?? group).add(mesh)
+    if (!into) tops.push(mesh)
 
     // the sides: each faces out of the patch, so two that share an edge never fight
     const verts: number[] = []
@@ -316,7 +313,7 @@ export function buildGarden(p: Project, openMap: THREE.Texture): GardenBuilt {
       sg.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3))
       const sm = new THREE.Mesh(sg, side)
       sm.userData = { t: 'ground' }
-      group.add(sm)
+      ;(into ?? group).add(sm)
     }
   }
 
@@ -326,12 +323,17 @@ export function buildGarden(p: Project, openMap: THREE.Texture): GardenBuilt {
     for (const patch of piece.patches) lay(patch, h, topMat(g.kind), sideMat(SIDE[g.kind]))
     if (g.kind === 'bed') plant(group, piece.patches, (at) => heightIn(g, at) - SINK)
   }
-  // the rough grass left around what has been laid
-  const openMat = new THREE.MeshLambertMaterial({ map: openMap })
-  for (const patch of open) lay(patch, () => -0.03, openMat, sideMat(0x7a6046))
 
   for (const g of list) if (isLine(g) && g.pts.length >= 2) stand(group, p, g)
-  return { group, tops }
+  // the rough grass left around what has been laid, and under the buildings unless there is a cellar there
+  const rough = (holes: Vec2[][]) => {
+    const g = new THREE.Group()
+    const mat = new THREE.MeshLambertMaterial({ map: openMap() })
+    const earth = new THREE.MeshLambertMaterial({ color: 0x7a6046 })
+    for (const patch of holes.length ? open.flatMap((x) => subtract([x], merge(holes))) : open) lay(patch, () => -0.03, mat, earth, g)
+    return g
+  }
+  return { group, tops, rough }
 }
 
 /** The strip of ground a road or path covers, or the shape of a yard. */
@@ -426,10 +428,8 @@ function plant(group: THREE.Group, patches: Patch[], height: (at: Vec2) => numbe
     }
   }
   const add = (parts: THREE.BufferGeometry[], mat: THREE.Material) => {
-    if (!parts.length) return
-    const merged = mergeGeometries(parts, false)
-    parts.forEach((q) => q.dispose())
-    if (merged) group.add(new THREE.Mesh(merged, mat))
+    const m = mergedMesh(parts, mat)
+    if (m) group.add(m)
   }
   add(greens, new THREE.MeshLambertMaterial({ color: 0x4d8a42 }))
   add(blooms, new THREE.MeshLambertMaterial({ color: 0xe8679a, emissive: 0x4a1028, emissiveIntensity: 0.4 }))
@@ -439,7 +439,6 @@ function plant(group: THREE.Group, patches: Patch[], height: (at: Vec2) => numbe
 function stand(group: THREE.Group, p: Project, g: Ground) {
   const info = GROUND_KIND[g.kind]
   const thick = info.thick ?? 0.1
-  const tall = Math.max(0.05, g.level)
   const mat =
     g.kind === 'fence'
       ? new THREE.MeshLambertMaterial({ map: texture('panel') })
@@ -449,55 +448,36 @@ function stand(group: THREE.Group, p: Project, g: Ground) {
   const dark = new THREE.MeshLambertMaterial({ color: g.kind === 'fence' ? 0x5f4628 : 0xb9b2a6 })
   const bodies: THREE.BufferGeometry[] = []
   const trims: THREE.BufferGeometry[] = []
-  for (let i = 1; i < g.pts.length; i++) {
-    const a = g.pts[i - 1]
-    const b = g.pts[i]
-    const L = Math.hypot(b.x - a.x, b.y - a.y)
-    if (L < 0.02) continue
-    // in bays, so that a run over sloping or stepped ground follows it
-    const bays = Math.max(1, Math.round(L / 1.8))
+  for (const bay of fenceBays(p, g)) {
+    const { a, b } = bay
+    const len = Math.hypot(b.x - a.x, b.y - a.y)
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     const rot = -Math.atan2(b.y - a.y, b.x - a.x)
-    for (let k = 0; k < bays; k++) {
-      const t0 = k / bays
-      const t1 = (k + 1) / bays
-      const s0 = { x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0 }
-      const s1 = { x: a.x + (b.x - a.x) * t1, y: a.y + (b.y - a.y) * t1 }
-      const mid = { x: (s0.x + s1.x) / 2, y: (s0.y + s1.y) / 2 }
-      const y0 = groundHeight(p, s0)
-      const y1 = groundHeight(p, s1)
-      const ym = groundHeight(p, mid)
-      const base = Math.min(y0, y1, ym) - 0.05
-      const top = Math.max(y0, y1, ym) + tall
-      const len = L / bays
-      const box = new THREE.BoxGeometry(len + (g.kind === 'fence' ? 0 : 0.001), top - base, thick)
-      // the pattern runs at its true size along the length and up the height
-      const uv = box.attributes.uv as THREE.BufferAttribute
-      for (let q = 0; q < uv.count; q++) uv.setXY(q, uv.getX(q) * len, uv.getY(q) * (top - base))
-      box.rotateY(rot)
-      box.translate(mid.x, (top + base) / 2, mid.y)
-      bodies.push(box)
-      if (g.kind === 'fence') {
+    const base = bay.base - 0.05
+    const top = bay.top
+    const box = new THREE.BoxGeometry(len + (g.kind === 'fence' ? 0 : 0.001), top - base, thick)
+    // the pattern runs at its true size along the length and up the height
+    const uv = box.attributes.uv as THREE.BufferAttribute
+    for (let q = 0; q < uv.count; q++) uv.setXY(q, uv.getX(q) * len, uv.getY(q) * (top - base))
+    box.rotateY(rot)
+    box.translate(mid.x, (top + base) / 2, mid.y)
+    bodies.push(box)
+    if (g.kind === 'fence') {
+      for (const q of bay.last ? [a, b] : [a]) {
         const post = new THREE.BoxGeometry(0.1, top - base + 0.06, 0.1)
-        post.translate(s0.x, (top + base) / 2 + 0.03, s0.y)
+        post.translate(q.x, (top + base) / 2 + 0.03, q.y)
         trims.push(post)
-        if (k === bays - 1) {
-          const end = new THREE.BoxGeometry(0.1, top - base + 0.06, 0.1)
-          end.translate(s1.x, (top + base) / 2 + 0.03, s1.y)
-          trims.push(end)
-        }
-      } else if (g.kind === 'gwall') {
-        const cope = new THREE.BoxGeometry(len + 0.02, 0.05, thick + 0.06)
-        cope.rotateY(rot)
-        cope.translate(mid.x, top + 0.025, mid.y)
-        trims.push(cope)
       }
+    } else if (g.kind === 'gwall') {
+      const cope = new THREE.BoxGeometry(len + 0.02, 0.05, thick + 0.06)
+      cope.rotateY(rot)
+      cope.translate(mid.x, top + 0.025, mid.y)
+      trims.push(cope)
     }
   }
   const add = (parts: THREE.BufferGeometry[], m: THREE.Material) => {
-    if (!parts.length) return
-    const merged = mergeGeometries(parts, false)
-    parts.forEach((q) => q.dispose())
-    if (merged) group.add(new THREE.Mesh(merged, m))
+    const merged = mergedMesh(parts, m)
+    if (merged) group.add(merged)
   }
   add(bodies, mat)
   add(trims, dark)

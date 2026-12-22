@@ -5,9 +5,9 @@
 import { ChevronLeft, ChevronRight, CirclePlay, Clock, Gauge, ListVideo, Pause, Play, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Modal } from '../ui/kit'
-import { SECTIONS, SECTION_START, STEPS, howLong, minutes } from './script'
+import { OR, SECTIONS, SECTION_START, STEPS, howLong, minutes } from './script'
 import { useTour } from './state'
-import { aboutNav, askLeave, cancelLeave, closeTourMenu, cycleSpeed, hasOrigin, leaveTour, next, pauseTour, playTour, prev, showMenu, startTour } from './tour'
+import { aboutNav, askLeave, cancelLeave, closeTourMenu, cycleSpeed, hasOrigin, leaveTour, next, pauseTour, playTour, prev, showMenu, startAt, startTour } from './tour'
 
 /** A ring round whatever the demo is talking about. It follows the thing if the screen moves. */
 function Ring({ selector }: { selector?: string }) {
@@ -23,9 +23,9 @@ function Ring({ selector }: { selector?: string }) {
     const measure = () => {
       let found: DOMRect | undefined
       try {
-        for (const el of document.querySelectorAll(selector)) {
-          // inside a dialog or a page that scrolls, bring it into view first (that one only: nothing else is moved)
-          const body = shown ? null : el.closest('.modal-body, .page, .inspector .body')
+        for (const el of selector.split(OR).flatMap((one) => [...document.querySelectorAll(one)])) {
+          // inside a dialog, a page or a row of buttons that scrolls, bring it into view first (that one only: nothing else is moved)
+          const body = shown ? null : el.closest('.modal-body, .page, .inspector .body, .nav')
           if (body) {
             const r0 = el.getBoundingClientRect()
             const b0 = body.getBoundingClientRect()
@@ -33,6 +33,9 @@ function Ring({ selector }: { selector?: string }) {
             shown = true
           }
           const r = el.getBoundingClientRect()
+          // under a sheet that has come up over it, as things are on a phone
+          const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.modal')
+          if (over && !over.contains(el)) continue
           if (r.width > 2 && r.height > 2 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth) {
             found = r
             break
@@ -153,7 +156,7 @@ function Bar() {
         <button className="icon-btn" onClick={cycleSpeed} aria-label={`Speed ${t.speed}×`} title="Change the speed">
           {t.speed === 1 ? <Gauge size={18} /> : <span className="tour-speed">{t.speed}×</span>}
         </button>
-        <button className="btn tour-sections" onClick={showMenu} title="Choose a section">
+        <button className="btn tour-sections" onClick={() => void showMenu()} title="Choose a section">
           <ListVideo size={17} /> <span>Sections</span>
         </button>
         <button className="icon-btn" onClick={askLeave} aria-label="Leave the demo" title="Leave the demo (Esc)">
@@ -179,7 +182,12 @@ function Menu() {
           Watch a three-bedroom house with a garage and a garden being built, wired, tested and certified — one action at a time, each one explained. Sit through it all, pick the part you want, or leave it for now: it is always one tap away — the play button at the top of the Model and More tabs (on a phone, under More in the tools), the side bar, and the home screen.
         </div>
         <div className="row wrap" style={{ gap: 8 }}>
-          <button className="btn primary lg" onClick={() => void startTour(0)}>
+          {!t.on && !!t.last && (
+            <button className="btn primary lg" onClick={() => void startAt(t.last!)}>
+              <Play size={18} /> Carry on where you left off
+            </button>
+          )}
+          <button className={`btn lg ${!t.on && t.last ? '' : 'primary'}`} onClick={() => void startTour(0)}>
             <Play size={18} /> Watch the whole demo
           </button>
           <span className="chip">
@@ -190,6 +198,11 @@ function Menu() {
             {t.on ? 'Carry on' : 'Skip the demo'}
           </button>
         </div>
+        {!t.on && !!t.last && (
+          <div className="small muted">
+            You had got to “{STEPS[t.last].title}”, in part {STEPS[t.last].section + 1}: {SECTIONS[STEPS[t.last].section].title}.
+          </div>
+        )}
         <div className="section-title" style={{ marginTop: 4 }}>
           Or pick a section
         </div>
@@ -217,16 +230,42 @@ function Leave() {
   return (
     <Modal title="Leave the demo?" onClose={cancelLeave}>
       <div className="col gap12">
-        <div className="muted">The house the demo has built so far is a real job. Keep it to explore and change, or put it away.</div>
+        <div className="muted">The house the demo has built so far is a real job. Keep it to explore and change, and it is yours for good. Or clear it away: the demo can always build another.</div>
         <div className="col gap8">
           <button className="btn primary lg" onClick={() => void leaveTour(true)}>
             Keep the demo house and explore it
           </button>
           <button className="btn lg" onClick={() => void leaveTour(false)}>
-            {back ? 'Put it away and go back to my project' : 'Put it away and go to the home screen'}
+            {back ? 'Clear it away and go back to my project' : 'Clear it away and go to the home screen'}
           </button>
           <button className="btn lg ghost" onClick={cancelLeave}>
             Carry on with the demo
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** The app was closed part-way through the demo and has been opened again. */
+function Back() {
+  const step = STEPS[useTour((s) => s.step)]
+  const back = hasOrigin()
+  return (
+    <Modal title="Carry on with the demo?" onClose={() => void leaveTour(true)}>
+      <div className="col gap12">
+        <div className="muted">
+          The app was closed part-way through the guided demo, at “{step.title}” in part {step.section + 1}: {SECTIONS[step.section].title}. This is the house it had built.
+        </div>
+        <div className="col gap8">
+          <button className="btn primary lg" onClick={() => void startAt(useTour.getState().step)}>
+            <Play size={18} /> Carry on where I left off
+          </button>
+          <button className="btn lg" onClick={() => void leaveTour(true)}>
+            Keep the house as it is and explore it
+          </button>
+          <button className="btn lg" onClick={() => void leaveTour(false)}>
+            {back ? 'Clear it away and go back to my project' : 'Clear it away and go to the home screen'}
           </button>
         </div>
       </div>
@@ -241,7 +280,8 @@ export function Tour() {
   const leaving = useTour((s) => s.leaving)
   const playing = useTour((s) => s.playing)
   const ring = useTour((s) => s.ring)
-  if (!on && !menu) return null
+  const back = useTour((s) => s.back)
+  if (!on && !menu && !back) return null
   return (
     <>
       {on && <Bar />}
@@ -250,6 +290,7 @@ export function Tour() {
       {on && !menu && !leaving && <Ring selector={ring} />}
       {menu && <Menu />}
       {leaving && <Leave />}
+      {back && !on && <Back />}
     </>
   )
 }

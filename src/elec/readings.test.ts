@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { buildDemo, fillReadings } from '../model/demo'
+import { today } from '../model/ops'
 import type { Project } from '../model/types'
 import { calcAll } from './calc'
-import { faultCounts, findings, high, ifBroken, legRows, siteFaults } from './readings'
+import { calcZs, dateTest, faultCounts, findings, high, ifBroken, legRows, putReading, recordReading, siteFaults, takeCalcZs, testSteps } from './readings'
 
 /** The demo with sound readings everywhere, before one of them is made wrong. */
 function sound(): Project {
@@ -97,6 +98,68 @@ describe('readings', () => {
   })
 })
 
+describe('writing readings down', () => {
+  it('keeps a word in place of a reading, and drops it when a figure is typed', () => {
+    const t: Parameters<typeof putReading>[0] = {}
+    putReading(t, 'zs', 'LIM')
+    expect(t).toEqual({ marks: { zs: 'LIM' } })
+    putReading(t, 'zs', 0.5)
+    expect(t).toEqual({ zs: 0.5 })
+    putReading(t, 'zs', undefined)
+    expect(t).toEqual({})
+  })
+
+  it('works out Zs from a measured Zdb and R1+R2, says so, and follows them until one is measured', () => {
+    const p = sound()
+    const c = p.circuits.find((x) => x.kind === 'cooker')!
+    const board = p.boards.find((b) => b.id === c.boardId)!
+    c.test = { r1r2: 0.2, remarks: 'Hob isolated' }
+    board.zdb = undefined
+    p.supply.ze = 0.35
+    // nothing measured to add it to
+    expect(calcZs(p, c)).toBeUndefined()
+    board.zdb = 0.31
+    expect(takeCalcZs(p, c)).toBe(true)
+    expect(c.test).toMatchObject({ zs: 0.51, zsCalc: true, remarks: 'Hob isolated; Zs calculated (Zdb + R1+R2)' })
+    recordReading(p, c.id, 'r1r2', 0.3)
+    expect(c.test.zs).toBe(0.61)
+    // Zdb put right somewhere else: it is said to be out of date
+    board.zdb = 0.4
+    expect(findings(p, resOf(p, c.id)).some((f) => /worked out as 0.61/.test(f.text))).toBe(true)
+    recordReading(p, c.id, 'zs', 0.66)
+    expect(c.test).toEqual({ r1r2: 0.3, zs: 0.66, remarks: 'Hob isolated', date: today() })
+  })
+
+  it('asks for the RCD tests where the main switch is the RCD, and counts a word as done', () => {
+    const p = sound()
+    const c = p.circuits.find((x) => x.kind === 'ring')!
+    c.test = {}
+    c.rcd = false
+    const keys = () => testSteps(resOf(p, c.id)).map((s) => s.key)
+    expect(keys()).toEqual(['r1', 'rn', 'r2', 'r1r2', 'r2only', 'irLL', 'irLE', 'polarity', 'zs'])
+    p.boards.find((b) => b.id === c.boardId)!.mainType = 'rcd'
+    expect(keys()).toEqual(expect.arrayContaining(['rcdMs', 'rcdButton']))
+    const done = (k: string) => testSteps(resOf(p, c.id)).find((s) => s.key === k)!.done
+    expect(done('irLL')).toBe(false)
+    c.test.marks = { irLL: 'N/A' }
+    expect(done('irLL')).toBe(true)
+    // R2 on its own does instead of R1+R2
+    c.test.r2only = 0.4
+    expect(done('r1r2')).toBe(true)
+  })
+
+  it('has nothing to say about R1+R2 where there is no length to go by, unless it is open', () => {
+    const p = sound()
+    const c = p.circuits.find((x) => x.kind === 'cooker')!
+    p.cables = p.cables.filter((k) => k.circuitId !== c.id)
+    for (const x of p.points) if (x.circuitId === c.id) x.test = {}
+    c.test = { r1r2: 0.4 }
+    expect(findings(p, resOf(p, c.id))).toEqual([])
+    c.test = { r1r2: 2000, zs: 2000 }
+    expect(findings(p, resOf(p, c.id)).map((f) => f.text).join(' ')).toMatch(/R1\+R2 reads open circuit.*Zs reads open circuit/)
+  })
+})
+
 describe('every fault on the job', () => {
   it('has no test faults on a sound job, and puts the worst first on a bad one', () => {
     const p = sound()
@@ -138,5 +201,25 @@ describe('every fault on the job', () => {
     expect(keys).toContain('o:o1')
     expect(keys).not.toContain('o:o2')
     expect(keys).toContain('ad:a1')
+  })
+})
+
+describe('the day a circuit was tested', () => {
+  it('is the day a reading was last put in, and goes when there are none left', () => {
+    const p = buildDemo()
+    const c = p.circuits[0]
+    c.test = {}
+    recordReading(p, c.id, 'zs', 0.5)
+    expect(c.test.date).toBe(today())
+    c.test.date = '2020-01-01'
+    recordReading(p, c.id, 'irLE', 'LIM')
+    expect(c.test.date).toBe(today())
+    recordReading(p, c.id, 'zs', undefined)
+    recordReading(p, c.id, 'irLE', undefined)
+    expect(c.test.date).toBeUndefined()
+    // words about a circuit are not a test of it
+    c.test.remarks = 'Behind the freezer'
+    dateTest(c.test)
+    expect(c.test.date).toBeUndefined()
   })
 })

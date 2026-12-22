@@ -366,4 +366,51 @@ describe('a lighting circuit taken from the building', () => {
       }
     }
   })
+
+  /** A light and what works it, on a lighting circuit wired from the board. */
+  async function lit(control: string) {
+    const { addBoard, addCircuit, addPoint, newProject } = await import('../model/ops')
+    const { rewireLighting } = await import('../model/lighting')
+    const { fromLighting } = await import('./templates')
+    const p = newProject('t')
+    const at = (x: number, y: number) => ({ buildingId: p.buildings[0].id, levelId: p.buildings[0].levels[0].id, x, y, h: 2.4, angle: 0 })
+    const c = addCircuit(p, addBoard(p, at(0, 0)).id, 'lights')
+    const one = addPoint(p, 'light', at(3, 0), c.id, undefined, { label: 'Porch' })
+    const two = addPoint(p, 'light', at(6, 0), c.id, undefined, { label: 'Drive' })
+    const by1 = addPoint(p, control, at(3, 2), c.id, undefined, { label: 'By porch' })
+    const by2 = addPoint(p, 'switch1', at(6, 2), c.id, undefined, { label: 'By drive' })
+    p.switching = [
+      { id: 'a', lights: [one.id], switches: [by1.id] },
+      { id: 'b', lights: [two.id], switches: [by2.id] },
+    ]
+    rewireLighting(p, c.id)
+    return { p, c, one, two, draw: () => fromLighting(p, c.id)! }
+  }
+
+  it('draws a detector as one, with the neutral it needs', async () => {
+    const { draw } = await lit('pir')
+    const s = draw()
+    const pir = s.parts.find((x) => x.label === 'By porch')!
+    expect(pir.kind).toBe('pir')
+    const lamp = s.parts.find((x) => x.label === 'Porch')!.id
+    let r = solve(s, freshState(s), 0)
+    expect(r.on[lamp]).toBe(false)
+    r = press(s, r.state, pir.id, 1000)
+    expect(r.on[lamp]).toBe(true)
+    // and it lets go by itself
+    expect(solve(s, r.state, 20000).on[lamp]).toBe(false)
+  })
+
+  it('leaves dark what no cable reaches', async () => {
+    const { p, two, draw } = await lit('switch1')
+    p.cables = p.cables.filter((k) => k.a.id !== two.id && k.b.id !== two.id)
+    const s = draw()
+    expect(s.notes).toMatch(/Not wired yet, so dark: Drive/)
+    const on = (label: string, lamp: RegExp) => press(s, freshState(s), s.parts.find((x) => x.label === label)!.id, 0).on[s.parts.find((x) => lamp.test(x.label ?? '') && x.kind === 'lamp')!.id]
+    expect(on('By porch', /^Porch/)).toBe(true)
+    expect(on('By drive', /^Drive.*not wired yet/)).toBe(false)
+    // with no cables at all yet, it is drawn as it is meant to work
+    p.cables = []
+    expect(draw().notes).not.toMatch(/Not wired/)
+  })
 })

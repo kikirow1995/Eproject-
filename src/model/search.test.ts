@@ -34,6 +34,22 @@ describe('finding things', () => {
     expect(find(index, 'charger').some((f) => /ev/i.test(f.title + f.sub))).toBe(true)
   })
 
+  it('finds the other names by their plurals, and only as words of their own', () => {
+    const n = (q: string) => find(index, q).filter((f) => f.type === 'point').length
+    for (const [one, many] of [['oven', 'ovens'], ['toilet', 'toilets'], ['charger', 'chargers']]) expect(n(many)).toBe(n(one))
+    // EV is not the middle of "device"
+    expect(find(index, 'charger').some((f) => /surge protective device/i.test(f.title))).toBe(false)
+    expect(find(index, '2 way').map((f) => f.key)).toEqual(find(index, 'two-way').map((f) => f.key))
+    expect(find(index, '2 way').some((f) => f.type === 'point')).toBe(true)
+  })
+
+  it('finds the job by its name, its reference, the client, the address or the postcode', () => {
+    const j = { ...buildDemo(), name: 'Rear extension', ref: 'J-2207', siteAddress: '4 Acacia Road\nLeeds', sitePostcode: 'LS6 2AB' }
+    j.client = { ...j.client, name: 'A. Example', phone: '01632 960 101' }
+    const list = buildIndex(j)
+    for (const q of ['extension', 'J-2207', 'example', 'acacia', 'LS6', 'ls62ab', '01632960101']) expect(find(list, q).some((f) => f.type === 'job')).toBe(true)
+  })
+
   it('finds a word by its plural', () => {
     expect(find(index, 'dimmers').some((f) => f.type === 'point')).toBe(true)
   })
