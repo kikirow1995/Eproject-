@@ -1,8 +1,11 @@
 // Choosing a roof for a building: a shape, how steep, how far it overhangs —
 // and what the outside walls are faced with.
 
-import { Box, Minus, Plus, RotateCw } from 'lucide-react'
+import { Box, Minus, Plus, RotateCw, Triangle } from 'lucide-react'
+import { atticOf } from '../geom/attic'
+import { fmtM } from '../geom/geom'
 import { ROOF_KINDS, defaultRoof, partSummary, roofForm, roofLevel, setPartRoof, type RoofPart } from '../geom/roof'
+import { addAttic, canHaveAttic, drawnLoft, makeAttic } from '../model/attic'
 import { WALL_FINISHES } from '../model/catalog'
 import { useProject, useStore } from '../model/store'
 import type { Building, ID, Roof, RoofKind, WallFinish } from '../model/types'
@@ -53,6 +56,58 @@ export function seeRoof(buildingId: ID) {
   const { setUi, setLayers } = useStore.getState()
   setLayers({ roof: true, allLevels: true })
   setUi({ mode: '3d', tool: 'select', panel: 'none', selection: null, buildingId })
+}
+
+/** The attic under a roof: go to it, or put one there. */
+export function AtticRow({ buildingId }: { buildingId: ID }) {
+  const p = useProject()
+  const b = p.buildings.find((x) => x.id === buildingId)
+  if (!b) return null
+  const { mutate, setUi, toast } = useStore.getState()
+  const l = atticOf(b)
+  const loft = drawnLoft(b)
+  const go = (levelId: ID) => setUi({ buildingId, levelId, mode: '2d', face: 'plan', panel: 'none', tool: 'select', selection: null })
+  if (l)
+    return (
+      <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => go(l.id)}>
+        <Triangle size={14} /> Open the attic · {fmtM(l.height, 1)} to the ridge
+      </button>
+    )
+  if (loft && canHaveAttic(b))
+    return (
+      <button
+        className="btn sm"
+        style={{ alignSelf: 'flex-start' }}
+        title="The roof comes down over it, and everything in it stays"
+        onClick={() => {
+          let done = false
+          mutate((d) => {
+            const x = d.buildings.find((q) => q.id === buildingId)
+            done = !!x && makeAttic(x, loft.id)
+          })
+          toast(done ? `${loft.name} is now under the roof. Everything in it has been kept` : 'There is not enough height under this roof for an attic')
+        }}
+      >
+        <Triangle size={14} /> Put {loft.name} under the roof
+      </button>
+    )
+  if (!canHaveAttic(b)) return null
+  return (
+    <button
+      className="btn sm"
+      style={{ alignSelf: 'flex-start' }}
+      onClick={() => {
+        let id = ''
+        mutate((d) => {
+          const x = d.buildings.find((q) => q.id === buildingId)
+          id = (x && addAttic(x)?.id) ?? ''
+        })
+        if (id) go(id)
+      }}
+    >
+      <Triangle size={14} /> Add the attic
+    </button>
+  )
 }
 
 const PART_KINDS: { id: RoofKind; label: string }[] = [
@@ -138,7 +193,10 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
     })
     if (k !== 'none') {
       setLayers({ roof: true })
-      if (!roof) toast(on ? `Roof added over ${on.name} — look at it in 3D or Walk` : 'Roof chosen — it will appear once walls are drawn')
+      if (!roof) {
+        const made = useStore.getState().project?.buildings.find((x) => x.id === buildingId)
+        toast(!on ? 'Roof chosen — it will appear once walls are drawn' : made && atticOf(made) ? `Roof added over ${on.name}, with an attic under it — A on the level buttons` : `Roof added over ${on.name} — look at it in 3D or Walk`, 4200)
+      }
     }
   }
   const see = () => {
@@ -209,6 +267,7 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
             : 'Draw the walls of the building and the roof goes on over the top storey.'}
         </div>
       )}
+      {roof && <AtticRow buildingId={buildingId} />}
       <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={see}>
         <Box size={16} /> See the whole building in 3D
       </button>

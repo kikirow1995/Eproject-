@@ -1,4 +1,5 @@
 import { produce } from 'immer'
+import { settleAttics } from './attic'
 import { create } from 'zustand'
 import { onStorageProblem, requestPersistence, storage } from '../platform/storage'
 import { buildDemo, buildSiteDemo } from './demo'
@@ -259,6 +260,10 @@ let lastLockNote = 0
 
 /** Bring older saved projects up to the current shape. */
 export function migrate(p: Project): Project {
+  return settleAttics(upgrade(p))
+}
+
+function upgrade(p: Project): Project {
   return produce(p, (d) => {
     d.assets ??= []
     d.observations ??= []
@@ -542,7 +547,7 @@ export const useStore = create<State>((set, get) => ({
       }
       return
     }
-    const next = produce(cur, (d) => {
+    const changed = produce(cur, (d) => {
       fn(d)
       // every wired column, post and pillar keeps its record on the asset register
       keepRegister(d)
@@ -552,7 +557,9 @@ export const useStore = create<State>((set, get) => ({
       if (d.tails?.length) d.tails = d.tails.filter((t) => (t.from.t === 'b' ? d.boards : d.points).some((x) => x.id === t.from.id))
       d.updated = nowIso()
     })
-    if (next === cur) return
+    if (changed === cur) return
+    // the attic goes up and down with the roof
+    const next = settleAttics(changed, cur)
     const now = Date.now()
     const merge = coalesce !== undefined && coalesce === get().coalesceKey && now - get().coalesceAt < 1500
     set((s) => ({

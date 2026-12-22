@@ -35,7 +35,8 @@ import {
 } from '../geom/geom'
 import { cutOut, enclosedRooms, inRegions, onFloor, stairWells, type Region } from '../geom/regions'
 import { JOIST_CENTRES, ceilingJoists, floorType, roomJoists } from '../geom/voids'
-import { FLAT_THICK, ROOF_THICK, roofForm } from '../geom/roof'
+import { FLAT_THICK, ROOF_THICK, roofForm, type RoofFace, type RoofPt } from '../geom/roof'
+import { atticOf, headAt, headUnder, slopeBreaks, underTiles } from '../geom/attic'
 import { FAN_SWEEP, ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/catalog'
 import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
@@ -82,6 +83,8 @@ export interface ViewerEvents {
 }
 
 const EYE = 1.62
+/** The least headroom in an attic that anyone would go into, on hands and knees. */
+const CRAWL = 0.75
 const UP = new THREE.Vector3(0, 1, 0)
 /** The biggest change of floor height that can be walked over in one go. */
 const STEP = 0.55
@@ -163,6 +166,83 @@ function plate(pts: THREE.Vector3[], thick: number): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   g.computeVertexNormals()
   return g
+}
+
+/** The wall under the end of a roof, with the attic's own windows and doors left open in it. */
+function gableEnd(pts: RoofPt[], attic: Level | undefined): THREE.BufferGeometry {
+  const whole = () => plate(pts.map((q) => new THREE.Vector3(q.x, q.h, q.y)), 0)
+  const [a, b] = pts
+  const L = dist(a, b)
+  if (!attic || L < 0.1) return whole()
+  const d = v((b.x - a.x) / L, (b.y - a.y) / L)
+  const along = (q: Vec2) => (q.x - a.x) * d.x + (q.y - a.y) * d.y
+  const holes = attic.openings.filter((o) => Math.abs((o.x - a.x) * d.y - (o.y - a.y) * d.x) < 0.3 && Math.abs(Math.cos(o.angle) * d.y - Math.sin(o.angle) * d.x) < 0.1 && along(o) > 0 && along(o) < L)
+  if (!holes.length) return whole()
+  const shape = new THREE.Shape(pts.map((q) => new THREE.Vector2(along(q), q.h)))
+  for (const o of holes) {
+    const [s0, s1, y0, y1] = [along(o) - o.width / 2, along(o) + o.width / 2, attic.elevation + o.sill, attic.elevation + o.sill + o.height]
+    shape.holes.push(new THREE.Path([new THREE.Vector2(s0, y0), new THREE.Vector2(s0, y1), new THREE.Vector2(s1, y1), new THREE.Vector2(s1, y0)]))
+  }
+  const flat = new THREE.ShapeGeometry(shape).toNonIndexed()
+  const p = flat.getAttribute('position')
+  const pos: number[] = []
+  for (let i = 0; i < p.count; i++) pos.push(a.x + d.x * p.getX(i), p.getY(i), a.y + d.y * p.getX(i))
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.computeVertexNormals()
+  flat.dispose()
+  return g
+}
+
+/** Rafters under the slopes of a roof: every 600 mm, running down from the ridge. */
+function rafters(faces: RoofFace[], from: number): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = []
+  for (const f of faces) {
+    if (f.kind !== 'slope') continue
+    const [a, b] = f.pts
+    const c = f.pts.slice(2).find((x) => Math.abs((b.x - a.x) * (x.y - a.y) - (b.y - a.y) * (x.x - a.x)) > 1e-6)
+    if (!c) continue
+    const n = new THREE.Vector3(b.x - a.x, b.h - a.h, b.y - a.y).cross(new THREE.Vector3(c.x - a.x, c.h - a.h, c.y - a.y)).normalize()
+    if (n.y < 0) n.negate()
+    const flat = Math.hypot(n.x, n.z)
+    if (flat < 0.05) continue
+    // down the slope on plan, and across it
+    const dn = v(n.x / flat, n.z / flat)
+    const ac = v(-dn.y, dn.x)
+    const h = (x: number, y: number) => a.h - (n.x * (x - a.x) + n.z * (y - a.y)) / n.y
+    const us = f.pts.map((q) => q.x * ac.x + q.y * ac.y)
+    for (let u = Math.ceil((Math.min(...us) + 0.05) / 0.6) * 0.6; u < Math.max(...us) - 0.05; u += 0.6) {
+      const cuts: number[] = []
+      f.pts.forEach((p, i) => {
+        const q = f.pts[(i + 1) % f.pts.length]
+        const [pu, qu] = [p.x * ac.x + p.y * ac.y, q.x * ac.x + q.y * ac.y]
+        if (pu > u === qu > u) return
+        const t = (u - pu) / (qu - pu)
+        cuts.push((p.x + (q.x - p.x) * t) * dn.x + (p.y + (q.y - p.y) * t) * dn.y)
+      })
+      if (cuts.length < 2) continue
+      const [t0, t1] = [Math.min(...cuts), Math.max(...cuts)]
+      const at = (t: number) => {
+        const [x, y] = [ac.x * u + dn.x * t, ac.y * u + dn.y * t]
+        return new THREE.Vector3(x, h(x, y), y)
+      }
+      const [p, q] = [at(t0), at(t1)]
+      // only what can be seen from inside
+      if (Math.max(p.y, q.y) < from) continue
+      if (q.y < from) q.lerpVectors(p, q, (p.y - from) / (p.y - q.y))
+      const len = p.distanceTo(q)
+      if (len < 0.15) continue
+      const D = 0.1
+      const g = new THREE.BoxGeometry(0.047, D, len)
+      const z = q.clone().sub(p).normalize()
+      const x = new THREE.Vector3(ac.x, 0, ac.y)
+      g.applyMatrix4(new THREE.Matrix4().makeBasis(x, z.clone().cross(x), z))
+      const mid = p.clone().add(q).multiplyScalar(0.5).addScaledVector(n, -D / 2)
+      g.translate(mid.x, mid.y, mid.z)
+      out.push(g)
+    }
+  }
+  return out
 }
 
 /** Thickness of floorboards, and of the plasterboard under a ceiling. */
@@ -861,7 +941,8 @@ export class Viewer {
     const railMat = new THREE.MeshLambertMaterial({ color: 0x8c7758 })
     const roofMat = new THREE.MeshLambertMaterial({ color: 0x545b66, side: THREE.DoubleSide })
     const flatMat = new THREE.MeshLambertMaterial({ color: 0x6b727c, side: THREE.DoubleSide })
-    this.wallMats = [wallMat, wallTop, roofMat, flatMat]
+    const feltMat = new THREE.MeshLambertMaterial({ color: 0xc9bda6, emissive: 0x4d483f, side: THREE.DoubleSide })
+    this.wallMats = [wallMat, wallTop, roofMat, flatMat, feltMat]
 
     for (const b of p.buildings) {
       const bg = new THREE.Group()
@@ -884,13 +965,14 @@ export class Viewer {
         // a stairwell is cut a touch smaller than the flight so the floor meets the top step
         const floorWells = under ? stairWells(b, under) : []
         const ceilWells = up ? stairWells(b, l) : []
+        const tiles = underTiles(b, l)
         // the depth of the floor: from the ceiling of the storey below up to this floor
         const zone = under ? Math.max(0.06, l.elevation - (under.elevation + under.height)) : 0.25
         const timber = floorType(b, l) === 'timber'
         const joists: THREE.BufferGeometry[] = []
         for (const r of l.rooms) {
           if (r.poly.length < 3) continue
-          const cut = cutOut(r.poly, floorWells)
+          const cut = cutOut(r.poly, [...floorWells, ...tiles])
           const geo = sheet(cut)
           if (!geo) continue
           const col = new THREE.Color(ROOM_TYPE[r.type]?.color ?? '#bbbbbb')
@@ -903,7 +985,8 @@ export class Viewer {
           this.floors.push(floor)
           this.occluders.push(floor)
           if (!indoor) continue
-          const cg = ceilWells.length ? sheet(cutOut(r.poly, ceilWells)) : geo.clone()
+          // in an attic the roof itself is what is overhead
+          const cg = l.attic ? null : ceilWells.length ? sheet(cutOut(r.poly, ceilWells)) : geo.clone()
           if (cg) {
             const ceil = new THREE.Mesh(cg, ceilMat)
             // a hair under the top of the walls: level with it, the ceiling and the underside of whatever sits on the walls — a flat roof, the wall above — flicker through each other
@@ -929,7 +1012,7 @@ export class Viewer {
             }
           }
           // ceiling joists where there is only the roof above
-          if (!up) joists.push(...joistBoxes(cutOut(r.poly, []), ceilingJoists(l), l.height + PLASTER, l.height + 0.11))
+          if (!up && !l.attic) joists.push(...joistBoxes(cutOut(r.poly, []), ceilingJoists(l), l.height + PLASTER, l.height + 0.11))
         }
         if (joists.length) {
           const jg = mergeGeometries(joists, false)
@@ -1006,6 +1089,7 @@ export class Viewer {
         const clad: THREE.BufferGeometry[] = []
         const m = new THREE.Matrix4()
         const q = new THREE.Quaternion()
+        const form = l.attic ? roofForm(b) : null
         for (const w of walls) {
           const L = dist(w.a, w.b)
           const ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x)
@@ -1014,8 +1098,36 @@ export class Viewer {
           const ops = openingsOnWall(l, w)
           const nx = -Math.sin(ang)
           const ny = Math.cos(ang)
+          // in an attic a wall stops at the underside of the slope, across its whole thickness
+          const roofOver = form
+            ? (s: number) => {
+                const c = Math.max(0, Math.min(L, s))
+                const x = w.a.x + Math.cos(ang) * c
+                const y = w.a.y + Math.sin(ang) * c
+                return Math.min(...[-1, 0, 1].map((k) => headUnder(form, l, { x: x + nx * ext * k * 0.98, y: y + ny * ext * k * 0.98 }))) - 0.02
+              }
+            : undefined
           const put = (list: THREE.BufferGeometry[], s0: number, s1: number, y0: number, y1: number, t: number, off = 0) => {
             if (s1 - s0 < 0.005 || y1 - y0 < 0.005) return
+            if (roofOver && y1 > 0) {
+              // cut into lengths at every change of slope, each with a top that follows the roof
+              const top = (s: number) => Math.max(y0, Math.min(y1, roofOver(s)))
+              const at = slopeBreaks({ x: s0, y: 0 }, { x: s1, y: 0 }, (k) => top(k.x), 0.04).map((k) => k.x)
+              for (let i = 1; i < at.length; i++) {
+                const [a, c] = [at[i - 1], at[i]]
+                const [ha, hc] = [top(a), top(c)]
+                if (Math.max(ha, hc) - y0 < 0.03) continue
+                const g = new THREE.BoxGeometry(c - a, 1, t)
+                const pos = g.getAttribute('position') as THREE.BufferAttribute
+                for (let j = 0; j < pos.count; j++) pos.setY(j, pos.getY(j) < 0 ? y0 : pos.getX(j) < 0 ? ha : hc)
+                g.computeVertexNormals()
+                const mid = (a + c) / 2
+                m.compose(new THREE.Vector3(w.a.x + Math.cos(ang) * mid + nx * off, 0, w.a.y + Math.sin(ang) * mid + ny * off), q, new THREE.Vector3(1, 1, 1))
+                g.applyMatrix4(m)
+                list.push(g)
+              }
+              return
+            }
             const g = new THREE.BoxGeometry(s1 - s0, y1 - y0, t)
             const mid = (s0 + s1) / 2
             m.compose(new THREE.Vector3(w.a.x + Math.cos(ang) * mid + nx * off, (y0 + y1) / 2, w.a.y + Math.sin(ang) * mid + ny * off), q, new THREE.Vector3(1, 1, 1))
@@ -1024,7 +1136,8 @@ export class Viewer {
           }
           // which face of an outside wall looks outwards, if it is one
           let face = 0
-          if (w.shared === 1 && indoors.length) {
+          // the outside of an attic's end walls is the gable, which goes on with the roof
+          if (w.shared === 1 && indoors.length && !l.attic) {
             const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }
             const reach = ext + 0.12
             const a = inside({ x: mid.x + nx * reach, y: mid.y + ny * reach })
@@ -1057,7 +1170,7 @@ export class Viewer {
             cur = s1
           }
           solid(cur, L + ext, 0, l.height)
-          put(tops, -ext, L + ext, l.height, l.height + 0.012, w.thickness + 0.002)
+          if (!l.attic) put(tops, -ext, L + ext, l.height, l.height + 0.012, w.thickness + 0.002)
           if (face && band < -0.01) {
             put(geos, -ext, L + ext, band, 0, w.thickness)
             put(clad, -ext - 0.014, L + ext + 0.014, band, 0, 0.024, face * (ext + 0.002))
@@ -1113,7 +1226,7 @@ export class Viewer {
         bg.add(rg)
         this.roofs.set(b.id, rg)
         const slopes = form.faces.filter((f) => f.kind === 'slope').map((f) => plate(f.pts.map((q) => new THREE.Vector3(q.x, q.h, q.y)), ROOF_THICK))
-        const ends = form.faces.filter((f) => f.kind === 'wall').map((f) => plate(f.pts.map((q) => new THREE.Vector3(q.x, q.h, q.y)), 0))
+        const ends = form.faces.filter((f) => f.kind === 'wall').map((f) => gableEnd(f.pts, atticOf(b)))
         const add = (list: THREE.BufferGeometry[], mat: THREE.Material) => {
           if (!list.length) return
           const g = mergeGeometries(list, false)
@@ -1126,6 +1239,20 @@ export class Viewer {
         }
         add(slopes, roofMat)
         add(ends, cladMat)
+        const attic = atticOf(b)
+        if (attic) {
+          // the inside of the roof: felt between the rafters, light enough to see by
+          const under = form.faces.filter((f) => f.kind === 'slope').map((f) => plate(f.pts.map((q) => new THREE.Vector3(q.x, q.h - 0.004, q.y)), 0))
+          const lining = mergeGeometries(under, false)
+          under.forEach((x) => x.dispose())
+          const timber = mergeGeometries(rafters(form.faces, attic.elevation - 0.05), false)
+          for (const [g, mat] of [[lining, feltMat], [timber, joistMat]] as [THREE.BufferGeometry | null, THREE.Material][]) {
+            if (!g) continue
+            const mesh = new THREE.Mesh(g, mat)
+            mesh.userData = { t: 'rafters' }
+            rg.add(mesh)
+          }
+        }
         for (const f of form.flats) {
           const mesh = new THREE.Mesh(deck(f.region, FLAT_THICK), flatMat)
           mesh.position.y = f.h + FLAT_THICK
@@ -1900,6 +2027,9 @@ export class Viewer {
     while (yaw - y0 < -Math.PI) y0 -= Math.PI * 2
     const far = this.pos.distanceTo(stand)
     this.floorY = stand.y - EYE
+    // going to stand under the slope of a roof: arrive stooped, not with a head through the tiles
+    const under = this.nearest(this.standing(stand.x, stand.z), this.floorY)
+    if (under && Math.abs(under.y - this.floorY) < 0.05) stand.setY(this.floorY + this.eyeAt(stand.x, stand.z, under.levelId, under.buildingId))
     this.tween = { from: this.pos.clone(), to: stand, yaw0: y0, yaw1: yaw, pitch0: this.pitch, pitch1: pitch, t: 0, dur: far > 25 ? 0.01 : Math.min(0.9, 0.25 + far * 0.06) }
     this.dirty = true
   }
@@ -1960,7 +2090,7 @@ export class Viewer {
     const all = levelPoints(l)
     if (r) {
       const c = toSite(b, this.standIn(b, l, r.poly))
-      this.pos.set(c.x, l.elevation + EYE, c.y)
+      this.pos.set(c.x, l.elevation + this.eyeAt(c.x, c.y, l.id, b.id), c.y)
       const bb = bbox(r.poly)
       this.yaw = bb.maxX - bb.minX > bb.maxY - bb.minY ? Math.PI / 2 : 0
     } else if (all.length) {
@@ -1995,7 +2125,7 @@ export class Viewer {
       this.pos.x = c.x
       this.pos.z = c.y
     }
-    this.pos.y = loc.l.elevation + EYE
+    this.pos.y = loc.l.elevation + this.eyeAt(this.pos.x, this.pos.z, levelId, buildingId)
     this.applyWalkCamera()
     this.dirty = true
   }
@@ -2055,6 +2185,14 @@ export class Viewer {
     if (at) this.setWalkLevel(at.buildingId, at.levelId)
     const fwd = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
     this.flyTo(stand, stand.clone().add(fwd))
+  }
+
+  /** How high the eye is over the floor at a place: lower where the roof of an attic makes anyone stoop. */
+  private eyeAt(x: number, z: number, levelId: ID, buildingId: ID): number {
+    const loc = this.p ? findLevel(this.p, buildingId, levelId) : undefined
+    if (!loc?.l.attic) return EYE
+    const head = headAt(loc.b, loc.l, fromSite(loc.b, v(x, z))) - (this.floorY - loc.l.elevation)
+    return Math.max(0.45, Math.min(EYE, head - 0.22))
   }
 
   private applyWalkCamera() {
@@ -2182,6 +2320,14 @@ export class Viewer {
         hits = [...hits, ...over].sort((p, q) => p.distance - q.distance)
       }
       const h = hits[0]
+      // looked up at from inside an attic, the slope of the roof is where a light goes
+      const loft = h && o.mode === 'walk' && rising && h.object.userData.t === 'roof' ? this.p?.buildings.find((x) => x.id === h.object.userData.id) : undefined
+      const under0 = loft && atticOf(loft)
+      if (h && loft && under0 && under0.id === this.walkLevel) {
+        const at = fromSite(loft, v(h.point.x, h.point.z))
+        this.ev.onPlace?.({ buildingId: loft.id, levelId: under0.id, x: at.x, y: at.y, up: h.point.y - under0.elevation, surface: 'ceiling' })
+        return
+      }
       let home: THREE.Object3D | null = h?.object ?? null
       while (home && !home.userData.levelId) home = home.parent
       const b = home ? this.p?.buildings.find((x) => x.id === home!.userData.buildingId) : undefined
@@ -2370,6 +2516,8 @@ export class Viewer {
           if (f * rise < 1.9) plain = false
           if (Math.abs(l.elevation) < 0.6) indoors = true
         }
+        // in an attic, as far out as there is room to crawl
+        if (plain && floor && l.attic && headAt(b, l, local) < CRAWL) floor = false
         if (plain && floor) out.push({ y: l.elevation, levelId: l.id, buildingId: b.id })
       })
     }
@@ -2423,7 +2571,7 @@ export class Viewer {
       }
       if (!this.tween) {
         // the eye rises and falls with the steps rather than jumping
-        const dy = this.floorY + EYE - this.pos.y
+        const dy = this.floorY + this.eyeAt(this.pos.x, this.pos.z, this.walkLevel, this.walkBuilding) - this.pos.y
         if (Math.abs(dy) > 0.001) {
           this.pos.y += Math.abs(dy) < 0.004 ? dy : dy * Math.min(1, dt * 12)
           this.dirty = true

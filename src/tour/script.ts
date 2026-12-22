@@ -5,6 +5,7 @@
 // plays forwards on screen, rebuilds the job to any step, and is run by a test.
 
 import { faceAt } from '../model/faces'
+import { atticOf } from '../geom/attic'
 import { defaultRoof, roofOver, setPartRoof } from '../geom/roof'
 import { rectPoly, v } from '../geom/geom'
 import { addGrid, placeAuto } from '../model/auto'
@@ -413,7 +414,7 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Changing storey',
-        say: 'These buttons change the storey you are working on: G for the ground floor, 1 for the first floor.',
+        say: 'These buttons change the storey you are working on: G for the ground floor, 1 for the first floor — and A for the attic, once there is a roof.',
         at: '.levelpills',
         ui: { tool: 'select' },
       },
@@ -441,6 +442,12 @@ export const SECTIONS: Section[] = [
           const part = roofOver(b, c.id.g, box(9, 0, 12, 5.6))
           if (part) setPartRoof(b, part, { kind: 'mono', pitch: 15, overhang: 0.3 })
         },
+      },
+      {
+        title: 'The attic',
+        say: 'A pitched roof brings an attic with it: A on the storey buttons. It is a room like any other — name it, divide it, wire it. The lines show the ridge and where there is 1.5 m of headroom.',
+        ui: (c, p) => ({ ...CLEAR, layers: { ...defaultLayers }, buildingId: c.id.house, levelId: atticOf(house(p, c))?.id ?? c.id.f }),
+        fit: true,
       },
       {
         title: 'See it standing',

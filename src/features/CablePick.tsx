@@ -99,7 +99,7 @@ export function CableCard({ id }: { id: ID }) {
             <button
               className="btn sm"
               onClick={() => {
-                act().mutate((d) => useForCircuit(d.circuits.find((x) => x.id === c.id)!, d.cables, z))
+                act().mutate((d) => spreadToCircuit(d.circuits.find((x) => x.id === c.id)!, d.cables, z))
                 act().toast(`${c.name}: every cable is now ${CABLE_TYPE[z.type].short} ${z.csa} mm²`)
               }}
             >
@@ -126,7 +126,7 @@ export function CableCard({ id }: { id: ID }) {
 }
 
 /** Make a type and size the circuit's own, on every one of its cables. */
-function useForCircuit(c: Circuit, cables: Cable[], z: { type: CableTypeId; csa: number; cpc: number }) {
+function spreadToCircuit(c: Circuit, cables: Cable[], z: { type: CableTypeId; csa: number; cpc: number }) {
   c.cable = z.type
   c.csa = z.csa
   c.cpc = z.cpc

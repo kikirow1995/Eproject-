@@ -550,7 +550,7 @@ export function stairRise(b: Building, level: Level): number {
 export function levelTags(b: Building): Map<string, string> {
   const sorted = [...b.levels].sort((p, q) => p.elevation - q.elevation)
   const g = sorted.reduce((best, l, i) => (Math.abs(l.elevation) < Math.abs(sorted[best].elevation) ? i : best), 0)
-  return new Map(sorted.map((l, i) => [l.id, i === g ? 'G' : i > g ? String(i - g) : `B${g - i}`]))
+  return new Map(sorted.map((l, i) => [l.id, l.attic ? 'A' : i === g ? 'G' : i > g ? String(i - g) : `B${g - i}`]))
 }
 
 export function levelBelow(b: Building, level: Level): Level | undefined {

@@ -229,6 +229,8 @@ function Issues({ list }: { list: { level: 'fail' | 'warn' | 'info'; text: strin
 
 export function CableWiring({ id }: { id: ID }) {
   const p = useProject()
+  const hints = useHints()
+  const [uses, setUses] = useState(false)
   const cb = p.cables.find((x) => x.id === id)
   if (!cb) return null
   const c = p.circuits.find((x) => x.id === cb.circuitId)
@@ -239,8 +241,6 @@ export function CableWiring({ id }: { id: ID }) {
       const x = d.cables.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
-  const hints = useHints()
-  const [uses, setUses] = useState(false)
   const wrong = hints && isLighting(c) ? lightingIssues(p, cb.circuitId).filter((i) => i.cableId === id) : []
   const roles: CableRole[] = ['feed', 'switch', 'switched', 'strap', 'link']
   return (

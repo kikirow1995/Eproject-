@@ -150,6 +150,12 @@ export interface Level {
   joists?: JoistDir
   /** Which way the ceiling joists run where nothing is built above. Undefined: as the floor joists. */
   ceilingJoists?: JoistDir
+  /**
+   * The space under the roof. Its floor level and its height (to the ridge) come
+   * from the roof, and its walls stop at the slopes. `laid` is the outline it was
+   * given, so that it can follow the walls below until it is altered by hand.
+   */
+  attic?: { laid: Vec2[][] }
 }
 
 export interface Building {
@@ -168,6 +174,8 @@ export interface Building {
    * the part of its storey that `at` falls in.
    */
   roofParts?: { levelId: ID; at: Vec2; roof: Roof }[]
+  /** The attic was taken out on purpose: it is not to be put back. */
+  noAttic?: boolean
   /** What the outside walls are faced with. */
   finish?: WallFinish
   /** Short code used at the front of this building's asset codes, such as B01 or GATE. */

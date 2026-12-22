@@ -5,7 +5,8 @@ import { cableSize, sizeText } from '../elec/cables'
 import { boardZdb, calcAll } from '../elec/calc'
 import { expectations, high, legRows } from '../elec/readings'
 import { cableLength, findLevel, nodeName } from '../elec/routes'
-import { bbox, fmtM, polyArea, roomForItem, stairCount, stairRise, stairShape } from '../geom/geom'
+import { atticOf, headAt, storeys } from '../geom/attic'
+import { bbox, fmtM, polyArea, roomForItem, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
@@ -377,7 +378,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['Kind of room', ROOM_TYPE[f.r.type]?.label],
               ['Floor area', `${polyArea(f.r.poly).toFixed(1)} m²`],
               ['Size', `${fmtM(bb.maxX - bb.minX)} × ${fmtM(bb.maxY - bb.minY)}`],
-              ['Ceiling height', fmtM(f.l.height)],
+              f.l.attic ? ['Headroom', `${fmtM(Math.max(...spotsIn(f.r.poly, 14).map((q) => headAt(f.b, f.l, q))))} at the most, under the slope`] : ['Ceiling height', fmtM(f.l.height)],
             ]}
           />
           {(inside.boards.length > 0 || kinds.size > 0 || inside.assets.length > 0) && (
@@ -561,7 +562,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
           <Facts
             rows={[
               ['Code', p.kind === 'site' && !b.grounds ? <span className="mono bold">{buildingCode(p, b)}</span> : ''],
-              ['Storeys', b.grounds ? '' : String(b.levels.length)],
+              ['Storeys', b.grounds ? '' : storeys(b).length + (atticOf(b) ? ' and an attic' : '')],
               ['Rooms', rooms.length ? String(rooms.length) : ''],
               ['Floor area', rooms.length ? `${rooms.reduce((s, r) => s + polyArea(r.poly), 0).toFixed(0)} m²` : ''],
               ['Outside walls', b.finish ? WALL_FINISH[b.finish]?.label : ''],

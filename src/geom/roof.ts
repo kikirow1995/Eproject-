@@ -81,7 +81,7 @@ export const FLAT_THICK = 0.2
 
 /** The storey that carries the roof: the highest one with rooms, or failing that with anything drawn. */
 export function roofLevel(b: Building): Level | undefined {
-  const down = [...b.levels].sort((p, q) => q.elevation - p.elevation)
+  const down = b.levels.filter((l) => !l.attic).sort((p, q) => q.elevation - p.elevation)
   return down.find((l) => enclosedRooms(l).length > 0) ?? down.find((l) => (l.walls ?? []).length > 0)
 }
 
@@ -241,7 +241,19 @@ interface Built {
   run: number
 }
 
+const forms = new WeakMap<Building, { form: RoofForm | null }>()
+/** The roof of a building as it is built. */
 export function roofForm(b: Building): RoofForm | null {
+  // only a building that can no longer change is safe to remember
+  if (!Object.isFrozen(b)) return deriveForm(b)
+  const hit = forms.get(b)
+  if (hit) return hit.form
+  const form = deriveForm(b)
+  forms.set(b, { form })
+  return form
+}
+
+function deriveForm(b: Building): RoofForm | null {
   const roof = b.roof
   const lv = roofLevel(b)
   if (!roof || !lv) return null
@@ -269,7 +281,7 @@ export function roofForm(b: Building): RoofForm | null {
   const tops = pieces.sort((p, q) => rectArea(q.rect) - rectArea(p.rect))
   const lowers: Piece[] = []
   for (const l of b.levels) {
-    if (l.id === lv.id || l.elevation > lv.elevation) continue
+    if (l.id === lv.id || l.attic || l.elevation > lv.elevation) continue
     const n = pieces.length
     split(l, uncovered(b, l), true)
     lowers.push(...pieces.splice(n))

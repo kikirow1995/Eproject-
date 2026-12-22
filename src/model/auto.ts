@@ -4,9 +4,11 @@
 // so placing an item is one tap, with nothing to set up first.
 
 import { findLevel, nodeKey, worldPos } from '../elec/routes'
-import { bbox, dist3, pointInPoly, roomForItem, round } from '../geom/geom'
+import { storeys } from '../geom/attic'
+import { bbox, dist3, levelBelow, pointInPoly, roomForItem, round } from '../geom/geom'
 import { POINT_KIND, pointKind } from './catalog'
 import { autoSwitch, isLighting, rewireLighting } from './lighting'
+import { headOver } from './place'
 import { addCircuit, addPoint, chainTail, connect, sameNode, uid } from './ops'
 import type { Board, Cable, Circuit, CircuitKind, ID, NodeRef, Placed, Point, Project, Vec2 } from './types'
 
@@ -83,7 +85,7 @@ function nameFor(p: Project, fam: Family, kind: string, at: Where, board: Board)
   if (loc && fam.share !== 'each') {
     const bits: string[] = []
     if (loc.b.id !== board.buildingId) bits.push(loc.b.name)
-    if (fam.share === 'level' && loc.b.levels.length > 1) bits.push(loc.l.name)
+    if (fam.share === 'level' && (loc.l.attic || storeys(loc.b).length > 1)) bits.push(loc.l.name)
     if (bits.length) name += ', ' + lowerFirst(bits.join(' '))
   }
   const taken = new Set(p.circuits.map((c) => c.name.trim().toLowerCase()))
@@ -104,7 +106,10 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
   const board = boardFor(p, at)
   if (!board) return { family, none: 'no-board' }
 
-  const level = findLevel(p, at.buildingId, at.levelId)?.l
+  const home = findLevel(p, at.buildingId, at.levelId)
+  const level = home?.l
+  // with nothing of its own yet, an attic is fed from the storey it is over: the loft light is off the upstairs lights
+  const next = home?.l.attic ? levelBelow(home.b, home.l)?.id : undefined
   const room = at.x !== undefined && at.y !== undefined ? roomForItem(level, { x: at.x, y: at.y, angle: 0 }) : undefined
   const pointsOf = (c: Circuit) => p.points.filter((o) => o.circuitId === c.id && o.id !== exceptPoint)
   // circuits of the right kind that hold nothing from another family
@@ -124,7 +129,8 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
       .map((x) => {
         const here = x.pts.filter((o) => o.levelId === at.levelId)
         const inRoom = room ? here.filter((o) => roomForItem(level, o)?.id === room.id).length : 0
-        return { ...x, score: here.length ? (inRoom ? 2 : 1) : 0, n: here.length }
+        const near = !here.length && next ? x.pts.filter((o) => o.levelId === next).length : 0
+        return { ...x, score: here.length ? (inRoom ? 2 : 1) : near ? 0.5 : 0, n: here.length || near }
       })
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score || b.n - a.n || byWay(a, b))
@@ -288,7 +294,8 @@ export function wireLoose(p: Project): { wired: number; circuits: number } {
  * wire each one. Spots that fall outside an L-shaped room are left out.
  */
 export function addGrid(p: Project, buildingId: ID, levelId: ID, poly: Vec2[], kind: string, rows: number, perRow: number, wire = true): { placed: number; circuitName?: string } {
-  const level = findLevel(p, buildingId, levelId)?.l
+  const loc = findLevel(p, buildingId, levelId)
+  const level = loc?.l
   if (!level || poly.length < 3) return { placed: 0 }
   const bb = bbox(poly)
   const w = bb.maxX - bb.minX
@@ -304,7 +311,7 @@ export function addGrid(p: Project, buildingId: ID, levelId: ID, poly: Vec2[], k
       const across = (r + 0.5) / rows
       const at = wide ? { x: bb.minX + along * w, y: bb.minY + across * h } : { x: bb.minX + across * w, y: bb.minY + along * h }
       if (!pointInPoly(at, poly)) continue
-      const where: Placed = { buildingId, levelId, x: round(at.x, 0.01), y: round(at.y, 0.01), h: pointKind(kind).mount === 'ceiling' ? level.height : pointKind(kind).h, angle: 0 }
+      const where: Placed = { buildingId, levelId, x: round(at.x, 0.01), y: round(at.y, 0.01), h: pointKind(kind).mount === 'ceiling' ? headOver(loc.b, level, at) : pointKind(kind).h, angle: 0 }
       if (wire) circuitName = placeAuto(p, kind, where).circuitName ?? circuitName
       else addPoint(p, kind, where)
       placed++

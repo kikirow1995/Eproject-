@@ -25,14 +25,15 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
-import { RoofIcon, RoofSheet } from './Roof'
+import { AtticRow, RoofIcon, RoofSheet } from './Roof'
 import { CablePen } from './CablePick'
 import { TourButton } from '../tour/Tour'
 import { Dock, OUTDOORS, STRUCTURE, TOOLS, WALL_TOOLS } from './Dock'
 import { GROUND_KIND, GROUND_KINDS } from '../model/ground'
 import { roofSummary } from '../geom/roof'
 import { calcAll } from '../elec/calc'
-import { levelTags } from '../geom/geom'
+import { atticOf, storeys } from '../geom/attic'
+import { fmtM, levelTags } from '../geom/geom'
 import { ceilingJoists, floorJoists, floorType } from '../geom/voids'
 import { deleteSelection } from '../model/actions'
 import { ROOM_TYPES, pointKind } from '../model/catalog'
@@ -885,14 +886,19 @@ function LevelsPanel() {
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => setL((x) => void (x.name = e.target.value), `ln${l.id}`)}
                     />
-                    <label className="tiny muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Floor level above ground" onClick={(e) => e.stopPropagation()}>
+                    {l.attic && (
+                      <span className="tiny muted" title="Its floor and its height follow the roof">
+                        Under the roof · {fmtM(l.height, 1)} to the ridge
+                      </span>
+                    )}
+                    {!l.attic && <><label className="tiny muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Floor level above ground" onClick={(e) => e.stopPropagation()}>
                       FFL
                       <NumInput className="input mini" value={l.elevation} dp={2} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.elevation = v), `le${l.id}`)} />
                     </label>
                     <label className="tiny muted" style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Ceiling height" onClick={(e) => e.stopPropagation()}>
                       H
                       <NumInput className="input mini" value={l.height} dp={2} min={0.5} allowEmpty={false} onChange={(v) => v !== undefined && setL((x) => void (x.height = v), `lh${l.id}`)} />
-                    </label>
+                    </label></>}
                     <div className="level-fabric" onClick={(e) => e.stopPropagation()}>
                       <label className="tiny muted">
                         Floor
@@ -910,7 +916,7 @@ function LevelsPanel() {
                           </select>
                         </label>
                       )}
-                      {levels[0].id === l.id && (
+                      {levels[0].id === l.id && !l.attic && (
                         <label className="tiny muted">
                           Ceiling joists
                           <select className="input mini" style={{ width: 'auto' }} value={ceilingJoists(l)} aria-label={`${l.name} ceiling joists run`} onChange={(e) => setL((x) => void (x.ceilingJoists = e.target.value as JoistDir), `lc${l.id}`)}>
@@ -920,7 +926,7 @@ function LevelsPanel() {
                         </label>
                       )}
                     </div>
-                    <button
+                    {!l.attic && <button
                       className="icon-btn sm"
                       title="Add a level above with the same rooms"
                       onClick={(e) => {
@@ -929,14 +935,14 @@ function LevelsPanel() {
                       }}
                     >
                       <Copy size={14} />
-                    </button>
-                    {b.levels.length > 1 && (
+                    </button>}
+                    {(l.attic || storeys(b).length > 1) && (
                       <button
                         className="icon-btn sm"
                         title="Delete level"
                         onClick={async (e) => {
                           e.stopPropagation()
-                          if (!(await confirmDialog('Delete this level?', 'Its rooms, points, boards and assets will be removed. You can undo this.'))) return
+                          if (!(await confirmDialog(l.attic ? 'Take the attic out?' : 'Delete this level?', 'Its rooms, points, boards and assets will be removed. You can undo this.'))) return
                           mutate((d) => removeLevel(d, b.id, l.id))
                           const nb = useStore.getState().project?.buildings.find((x) => x.id === b.id)
                           if (nb) setUi({ buildingId: nb.id, levelId: nb.levels[0].id, selection: null })
@@ -964,6 +970,11 @@ function LevelsPanel() {
               <button className="btn sm ghost" style={{ marginTop: 6, marginLeft: 6 }} onClick={() => setUi({ buildingId: b.id, levelId: ui.buildingId === b.id ? ui.levelId : b.levels[0].id, panel: 'roof' })}>
                 <RoofIcon size={15} /> {b.roof ? roofSummary(b) : 'Add a roof'}
               </button>
+              {!atticOf(b) && (
+                <div style={{ display: 'inline-block', marginTop: 6, marginLeft: 6 }}>
+                  <AtticRow buildingId={b.id} />
+                </div>
+              )}
             </div>
           )
         })}

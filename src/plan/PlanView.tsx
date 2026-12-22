@@ -15,6 +15,7 @@ import {
   levelPoints,
   levelWalls,
   mul,
+  levelAbove,
   nearestWall,
   norm,
   pointInPoly,
@@ -34,6 +35,8 @@ import {
 } from '../geom/geom'
 import { enclosedRooms } from '../geom/regions'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
+import { atticLines } from '../geom/attic'
+import { headOver } from '../model/place'
 import { ASSET_CATEGORY, FAN_SWEEP, ROOM_TYPE, pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
 import { insertCorner, legsOf, removeCorner } from '../model/legs'
@@ -172,6 +175,7 @@ export function PlanView() {
     return lower[0]
   }, [building, level])
   const walls = useMemo(() => levelWalls(level), [level])
+  const attic = useMemo(() => (level.attic ? atticLines(building, level, 1.5) : null), [building, level])
   const siteMode = ui.tool === 'site'
   const grounds = useMemo(() => p.buildings.find((b) => b.grounds), [p.buildings])
   const onGrounds = !!building.grounds
@@ -458,9 +462,9 @@ export function PlanView() {
       const k = pointKind(kind)
       if (k.mount === 'wall') return wallPlace(local, k.h)
       const g = snapV(local, 0.05)
-      return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: k.mount === 'ceiling' ? level.height : k.h, angle: 0 }
+      return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: k.mount === 'ceiling' ? headOver(building, level, g) : k.h, angle: 0 }
     },
-    [wallPlace, building.id, level.id, level.height],
+    [wallPlace, building, level],
   )
 
   // ── Walls, stairs and labels ──
@@ -506,7 +510,7 @@ export function PlanView() {
       setTimeout(() => {
         // the panel is not opened for it: a tap on the stairs does that
         setUi({ tool: 'select', selection: null })
-        toast(added ? `Stairs placed, and ${added.name} added above for them to lead to. Tap the stairs to change them` : 'Stairs placed — tap them to set the steps and turns', added ? 5000 : undefined)
+        toast(added ? `Stairs placed, and ${added.name} added above for them to lead to. Tap the stairs to change them` : levelAbove(building, level)?.attic ? 'Stairs placed, up to the attic. For another full storey instead, use Add level in the list of levels' : 'Stairs placed — tap them to set the steps and turns', added || levelAbove(building, level)?.attic ? 5000 : undefined)
       })
     })
   }
@@ -1868,6 +1872,17 @@ export function PlanView() {
           <g transform={bT(building)} data-hit={siteMode ? `building:${building.id}` : undefined}>
             {below && !siteMode && drawRooms(below, false, true)}
             {drawRooms(level, true)}
+            {/* an attic: where the slopes of the roof meet, and how far out there is headroom */}
+            {attic && (
+              <g pointerEvents="none">
+                {attic.ridges.map(([a, b], i) => (
+                  <line key={`r${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="plan-ridge" vectorEffect="non-scaling-stroke" />
+                ))}
+                {attic.head.map(([a, b], i) => (
+                  <line key={`h${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="plan-headroom" vectorEffect="non-scaling-stroke" />
+                ))}
+              </g>
+            )}
             {(ui.layers.structure || voidView) &&
               !siteMode &&
               (() => {
@@ -1885,6 +1900,16 @@ export function PlanView() {
               })()}
             {!siteMode && below && (below.stairs ?? []).map((st) => drawStair(st, below, true))}
             {drawWalls(walls, level)}
+            {/* once along the top and once along the bottom is enough to read it by */}
+            {attic &&
+              k > 34 &&
+              attic.head
+                .filter(([a, b]) => Math.abs(a.x - b.x) > 2 && Math.abs(a.y - b.y) < 0.01)
+                .map(([a, b], i) => (
+                  <text key={`ht${i}`} x={Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 4} y={a.y - px(4)} textAnchor="middle" fontSize={px(9.5)} className="plan-headroom-tag" pointerEvents="none">
+                    1.5 m headroom
+                  </text>
+                ))}
             {(level.stairs ?? []).map((st) => drawStair(st, level))}
             {ui.layers.labels &&
               level.rooms.map((r) => {

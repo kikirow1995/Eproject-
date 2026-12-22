@@ -3,6 +3,7 @@
 // goes into one list that can be searched in plain words and gone to.
 
 import { formShort, formTitle } from '../certs/names'
+import { atticOf, storeys } from '../geom/attic'
 import { polyArea, roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
@@ -110,7 +111,7 @@ export function buildIndex(p: Project): Found[] {
       group: b.grounds ? 'outside' : 'places',
       id: b.id,
       title: b.name,
-      sub: b.grounds ? (site ? 'The grounds of the site' : 'The garden') : `Building · ${b.levels.length} storey${b.levels.length === 1 ? '' : 's'}`,
+      sub: b.grounds ? (site ? 'The grounds of the site' : 'The garden') : `Building · ${storeys(b).length} storey${storeys(b).length === 1 ? '' : 's'}${atticOf(b) ? ' and an attic' : ''}`,
       where: '',
       code,
       target: { t: 'building', id: b.id },
@@ -298,6 +299,8 @@ const ALIAS: Record<string, string> = {
   charger: 'ev',
   todo: 'to do',
   snags: 'snag',
+  loft: 'attic',
+  attic: 'loft',
 }
 
 /** The ways one typed word may be found: as typed, without its plural ending, or by another name. */

@@ -263,7 +263,10 @@ export function autoSwitch(p: Project, pt: Point): string | undefined {
     const g: SwitchGroup = { id: uid(), lights: loose.map((o) => o.id), switches: [pt.id] }
     p.switching.push(g)
     leadNear(p, g, pt)
-    return `Works the ${plural(loose.length, 'light')} in this room (${groupLetter(p, g)})`
+    const fans = loose.filter((o) => FANS.has(o.kind) && o.kind !== 'ceiling-fan-light').length
+    const lit = loose.length - fans
+    const what = [lit ? plural(lit, 'light') : '', fans ? plural(fans, 'fan') : ''].filter(Boolean).join(' and ')
+    return `Works the ${what} in this room (${groupLetter(p, g)})`
   }
   const here = switched.filter(inRoom)
   const pool = here.length ? here : pt.kind === 'switch-2way' ? switched : []

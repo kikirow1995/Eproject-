@@ -47,6 +47,8 @@ export interface VoidSpace {
   wells: Vec2[][]
   /** A solid floor: nothing can be run through it. */
   solid: boolean
+  /** The underside of a roof: cables are clipped along the rafters, not taken through them. */
+  rafters?: boolean
   /** The storey whose floor joists these are; undefined where they are ceiling joists. */
   floorOf?: Level
   /** The storey whose ceiling this is the top of, if any. */
@@ -77,6 +79,7 @@ export function voidAbove(b: Building, l: Level): VoidSpace {
       solid: up ? floorType(b, up) === 'solid' : false,
       floorOf: up,
       ceilingOf: l,
+      ...(l.attic ? { rafters: true } : {}),
     }
   })
 }
@@ -352,7 +355,7 @@ export function routeInVoid(s: VoidSpace, a: Vec2, b: Vec2): { pts: Vec2[]; bloc
 
 /** How many joists a run crosses. */
 export function joistsCrossed(s: VoidSpace, pts: Vec2[]): number {
-  if (s.solid) return 0
+  if (s.solid || s.rafters) return 0
   let across = 0
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1]

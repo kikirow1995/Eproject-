@@ -1,14 +1,17 @@
 # Still to do
 
-Written at the end of round 10 (17 December 2026). Most important first.
+Written at the end of round 10 (17 December 2026), added to in round 11 (22 December 2026). Most important first.
 
 ## Where things stand
 
 - **Working and published:** Find anything (search and jump to it), notes on everything with a Notes screen, read-only client copies and share packs, readings and faults at every leg, and working diagrams: lighting and control circuits you can switch on and watch, including the build's own lighting circuits.
 - **Certificates are as they were at the end of round 9.** A large piece of certificate work was started this round but stopped part-way when the usage limit was reached. It is saved, unfinished and not yet checked, in `wip/certificates-round10.patch`. To pick it up: `git apply wip/certificates-round10.patch`, then review and test it before relying on it. Two small parts of it are already in the app: today's date now uses local time rather than UTC, and new jobs no longer start with water/gas bonding and polarity ticked as confirmed.
 - **Sharing with a client is by file** (a share pack the client opens in the app). There is no live online sharing or client login; that needs a hosted service with accounts.
-- **Installing on a phone:** done in the app (install prompts, back up all builds / restore). The one step left is yours: switch on GitHub Pages (Settings → Pages → Source: GitHub Actions) so the app has a web address to install from. Not yet tried on a real phone: the Share sheet for backups and the install prompts.
+- **Installing on a phone:** done in the app (install prompts, back up all builds / restore). It is live on GitHub Pages. Not yet tried on a real phone: the Share sheet for backups and the install prompts.
 - **Company logo:** add it in Settings → Company. It is kept on your device, not in this public repository.
+
+- **Added in round 11:** each cable with its own type, size and cores, and a joint for each conductor; wiring kept exactly as drawn, with opinions off unless asked for; ceiling fans; attics as real rooms.
+- **Attics cover the main roof** over the top storey. The lower roof of an extension, porch or garage that is part of the same building does not get one, and there are no dormers or roof windows yet.
 
 ## 1. Certificates (top priority)
 

@@ -11,6 +11,7 @@ import { guardTap, hitUnder } from './hit'
 import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, FlipHorizontal2, Maximize, Minus, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { nodeItem, routeOf, tailPath } from '../elec/routes'
+import { headAt, slopeBreaks } from '../geom/attic'
 import { fromSite, toSite, v } from '../geom/geom'
 import { floorType } from '../geom/voids'
 import { ASSET_CATEGORY, kindName, pointKind } from '../model/catalog'
@@ -55,6 +56,15 @@ export function ElevationView() {
   const H = level.height
   const L = f.L
 
+  /** Under a sloping roof the wall is only as high as the roof lets it be: how high it is at a place along it. */
+  const headOn = useMemo(() => (s: number) => {
+    if (!level.attic) return H
+    // just in from the face, so that the wall at the eaves is judged by the room and not by the overhang
+    const q = fromFace(f, Math.max(0, Math.min(L, s)))
+    return Math.max(0, headAt(building, level, q))
+  }, [building, level, f, H, L])
+  /** The top edge of the wall, left to right, where it is not level. */
+  const slope = useMemo(() => (level.attic ? slopeBreaks(v(0, 0), v(L, 0), (q) => headOn(q.x)).map((q) => ({ s: q.x, z: headOn(q.x) })) : null), [level.attic, L, headOn])
   const [ref, size] = useSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
   const [view, setView] = useState<View>({ cx: 2, cy: -1.2, k: 80 })
@@ -175,7 +185,7 @@ export function ElevationView() {
   /** Where a tap on the wall lands: on the 50 mm grid, and onto the height or line of what is already there if it is close. */
   const place = (s: number, z: number) => {
     let ss = Math.max(0, Math.min(L, snap(s)))
-    let zz = Math.max(0, Math.min(H, snap(z)))
+    let zz = Math.max(0, Math.min(headOn(ss), snap(z)))
     const tol = 9 / k
     for (const g of GUIDES) if (Math.abs(z - g.z) < tol) zz = g.z
     for (const q of [...points, ...boards]) {
@@ -183,7 +193,7 @@ export function ElevationView() {
       if (Math.abs(z - q.it.h) < tol) zz = q.it.h
       if (Math.abs(s - q.s) < tol) ss = q.s
     }
-    return { s: ss, z: zz }
+    return { s: ss, z: Math.min(zz, headOn(ss)) }
   }
 
   /**
@@ -214,7 +224,7 @@ export function ElevationView() {
   const tapAt = (x: number, y: number, hit: string | null) => {
     const w = toWall(x, y)
     const [ht, hid] = hit ? hit.split(':') : [null, '']
-    const band: 'ceiling' | 'floor' | null = w.z > H - 0.02 ? 'ceiling' : w.z < 0.02 ? 'floor' : null
+    const band: 'ceiling' | 'floor' | null = w.z > (slope ? headOn(w.s) + 0.03 : H - 0.02) ? 'ceiling' : w.z < 0.02 ? 'floor' : null
     const at = place(w.s, w.z)
     const placed = (s: number, h: number) => {
       const q = fromFace(f, s)
@@ -228,7 +238,7 @@ export function ElevationView() {
         if (ht === 'point' || ht === 'board') return select({ t: ht, id: hid })
         const kd = pointKind(ui.placeKind)
         if (kd.mount !== 'wall') return toast(`${kindName(ui.placeKind)} goes on the ${kd.mount === 'ceiling' ? 'ceiling' : 'floor'}. Look at the ${kd.mount === 'ceiling' ? 'ceiling' : 'plan'} to put one in, or pick something that goes on a wall.`, 4600)
-        if (w.s < -0.05 || w.s > L + 0.05 || w.z < -0.05 || w.z > H + 0.05) return toast('Tap on the wall itself.')
+        if (w.s < -0.05 || w.s > L + 0.05 || w.z < -0.05 || w.z > headOn(w.s) + 0.05) return toast('Tap on the wall itself.')
         if (inOpening) return noWall()
         const id = placeItem(ui.placeKind, placed(at.s, at.z))
         if (id) toast(`${kindName(ui.placeKind)} at ${mm(at.z)} up, ${at.s.toFixed(2)} m along.`, 2200)
@@ -299,14 +309,14 @@ export function ElevationView() {
         if (!a) return
         a.x = q.x + f.n.x * (a.d / 2)
         a.y = q.y + f.n.y * (a.d / 2)
-        a.h = Math.max(0, Math.min(H - a.ht, snap(z - a.ht / 2)))
+        a.h = Math.max(0, Math.min(headOn(s) - a.ht, snap(z - a.ht / 2)))
         return
       }
       const it: Point | Board | undefined = ht === 'board' ? d.boards.find((x) => x.id === hid) : d.points.find((x) => x.id === hid)
       if (!it) return
       it.x = q.x
       it.y = q.y
-      it.h = Math.max(0, Math.min(H, snap(z)))
+      it.h = Math.max(0, Math.min(headOn(s), snap(z)))
     }, `elev:${hit}`)
   }
 
@@ -495,28 +505,40 @@ export function ElevationView() {
         </defs>
         <g transform={`translate(${size.w / 2 - view.cx * k} ${size.h / 2 - view.cy * k}) scale(${k})`} style={{ ['--px' as string]: 1 / k }}>
           {/* the joist space over the ceiling, and what is under the floor */}
-          <g data-hit="band:ceiling">
-            <rect x={-0.1} y={Y(H + VOID)} width={L + 0.2} height={VOID} className="elev-void" />
-            <rect x={-0.1} y={Y(H + VOID)} width={L + 0.2} height={VOID} fill="url(#elev-joists)" opacity={0.5} />
-          </g>
+          {slope ? (
+            <g data-hit="band:ceiling">
+              <path d={`M ${slope.map((q) => `${q.s} ${Y(q.z)}`).join(' L ')} L ${[...slope].reverse().map((q) => `${q.s} ${Y(q.z + VOID * 0.7)}`).join(' L ')} Z`} className="elev-void" />
+            </g>
+          ) : (
+            <g data-hit="band:ceiling">
+              <rect x={-0.1} y={Y(H + VOID)} width={L + 0.2} height={VOID} className="elev-void" />
+              <rect x={-0.1} y={Y(H + VOID)} width={L + 0.2} height={VOID} fill="url(#elev-joists)" opacity={0.5} />
+            </g>
+          )}
           <g data-hit="band:floor">
             <rect x={-0.1} y={Y(0)} width={L + 0.2} height={VOID} className="elev-void" />
             <rect x={-0.1} y={Y(0)} width={L + 0.2} height={VOID} fill={solidFloor ? 'url(#elev-solid)' : 'url(#elev-joists)'} opacity={0.5} />
           </g>
           <text x={L / 2} y={Y(H + VOID) - px(7)} textAnchor="middle" fontSize={px(11)} className="elev-note">
-            Above the ceiling
+            {slope ? (Math.max(...slope.map((q) => q.z)) < 0.3 ? 'The roof comes down to the floor here: there is no wall to fix to' : `The roof · ${mm(Math.max(...slope.map((q) => q.z)))} at its highest`) : 'Above the ceiling'}
           </text>
           <text x={L / 2} y={Y(-VOID) + px(15)} textAnchor="middle" fontSize={px(11)} className="elev-note">
             {solidFloor ? 'Solid floor — nothing can be run under it' : 'Under the floor'}
           </text>
 
           {/* the wall itself, with the walls it meets at each end */}
-          <rect x={0} y={Y(H)} width={L} height={H} className="elev-wall" />
-          <rect x={-0.1} y={Y(H)} width={0.1} height={H} className="elev-return" />
-          <rect x={L} y={Y(H)} width={0.1} height={H} className="elev-return" />
+          {slope ? (
+            <path d={`M 0 ${Y(0)} L ${slope.map((q) => `${q.s} ${Y(q.z)}`).join(' L ')} L ${L} ${Y(0)} Z`} className="elev-wall" />
+          ) : (
+            <>
+              <rect x={0} y={Y(H)} width={L} height={H} className="elev-wall" />
+              <rect x={-0.1} y={Y(H)} width={0.1} height={H} className="elev-return" />
+              <rect x={L} y={Y(H)} width={0.1} height={H} className="elev-return" />
+            </>
+          )}
 
           {/* where a buried cable is expected: along the top, down the corners, and level with or above and below each accessory */}
-          {(ui.tool === 'connect' || sel?.t === 'cable') && (
+          {!slope && (ui.tool === 'connect' || sel?.t === 'cable') && (
             <g className="elev-zone" pointerEvents="none">
               <rect x={0} y={Y(H)} width={L} height={0.15} />
               <rect x={0} y={Y(H)} width={0.15} height={H} />
@@ -541,9 +563,11 @@ export function ElevationView() {
               </text>
             </g>
           ))}
-          <text x={tagX} y={Y(H) + (narrow ? px(9) : 0)} textAnchor={narrow ? 'start' : 'end'} dominantBaseline="central" fontSize={px(10.5)} className="elev-note">
-            {mm(H)}
-          </text>
+          {!slope && (
+            <text x={tagX} y={Y(H) + (narrow ? px(9) : 0)} textAnchor={narrow ? 'start' : 'end'} dominantBaseline="central" fontSize={px(10.5)} className="elev-note">
+              {mm(H)}
+            </text>
+          )}
           {!narrow && (
             <text x={tagX} y={Y(0)} textAnchor="end" dominantBaseline="central" fontSize={px(10.5)} className="elev-note">
               0

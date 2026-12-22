@@ -124,9 +124,11 @@ export function addBuilding(p: Project, name?: string): Building {
 export function addLevel(p: Project, buildingId: ID, name?: string): Level | undefined {
   const b = p.buildings.find((x) => x.id === buildingId)
   if (!b) return undefined
-  const top = b.levels.reduce((m, l) => (l.elevation > m.elevation ? l : m), b.levels[0])
+  // a new storey goes on top of the others; an attic moves up to stay over it
+  const own = b.levels.filter((l) => !l.attic)
+  const top = own.reduce((m, l) => (l.elevation > m.elevation ? l : m), own[0])
   const names = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor']
-  const l = newLevel(name ?? names[b.levels.length] ?? `Level ${b.levels.length}`, top ? top.elevation + top.height + 0.3 : 0, top?.height ?? 2.4)
+  const l = newLevel(name ?? names[own.length] ?? `Level ${own.length}`, top ? top.elevation + top.height + 0.3 : 0, top?.height ?? 2.4)
   b.levels.push(l)
   return l
 }
@@ -727,7 +729,10 @@ export function removeLevelItems(p: Project, levelId: ID) {
 
 export function removeLevel(p: Project, buildingId: ID, levelId: ID) {
   const b = p.buildings.find((x) => x.id === buildingId)
-  if (!b || b.levels.length <= 1) return
+  const going = b?.levels.find((l) => l.id === levelId)
+  // a building keeps at least one storey, not counting its attic
+  if (!b || !going || (!going.attic && b.levels.filter((l) => !l.attic).length <= 1)) return
+  if (going.attic) b.noAttic = true
   removeLevelItems(p, levelId)
   b.levels = b.levels.filter((l) => l.id !== levelId)
 }

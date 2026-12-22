@@ -1,6 +1,7 @@
 import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
 import { PartRoof, RoofControls, seeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
+import { atticOf, storeys } from '../geom/attic'
 import { roofOver } from '../geom/roof'
 import { CableWiring, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
@@ -1202,7 +1203,7 @@ function BuildingEditor({ id }: { id: ID }) {
       </div>
       <dl className="kv">
         <dt>Levels</dt>
-        <dd>{b.levels.length}</dd>
+        <dd>{storeys(b).length + (atticOf(b) ? ' and an attic' : '')}</dd>
         <dt>Rooms</dt>
         <dd>{b.levels.reduce((a, l) => a + l.rooms.length, 0)}</dd>
         {site && (

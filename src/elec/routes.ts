@@ -9,6 +9,7 @@
 // route can also be drawn by hand, corner to corner.
 
 import { dist, dist3, fromSite, levelAbove, levelBelow, levelWalls, nearestWall, toSite, v } from '../geom/geom'
+import { headAt, slopeBreaks, toEaves } from '../geom/attic'
 import { merge, type Region } from '../geom/regions'
 import { canRun, floorType, gapTo, inWell, joistsCrossed, nearestEdge, pieceAt, roomsOut, routeInVoid, voidAbove, voidUnder, wallRoute, type VoidSpace } from '../geom/voids'
 import { CABLE_TYPE } from './bs7671'
@@ -181,6 +182,8 @@ interface Zone {
   /** The void the run is in, for the two void modes. */
   space?: VoidSpace
   y: number
+  /** Along the underside of a sloping roof, the height at each place (in the building's own plan). */
+  yAt?: (q: Vec2) => number
   /** Under a solid floor: nothing can be run there. */
   solid?: boolean
   /** The building and storey the run is in, where that is not simply that of the cable's ends. */
@@ -193,7 +196,16 @@ interface Zone {
 const CEILING_UP = 0.08
 const FLOOR_DOWN = 0.08
 
-const above = (b: Building, l: Level): Zone => ({ mode: 'ceiling', space: voidAbove(b, l), y: l.elevation + l.height + CEILING_UP })
+/** How far under the slope of a roof a cable clipped to the rafters is. */
+const RAFTER_DOWN = 0.03
+/** The height of a cable along the rafters of an attic, at a place in it. */
+const rafterY = (b: Building, l: Level, q: Vec2) => l.elevation + Math.max(0.02, headAt(b, l, q) - RAFTER_DOWN)
+
+const above = (b: Building, l: Level): Zone =>
+  l.attic
+    ? // an attic has no ceiling void: overhead there means along the rafters, up and down the slope
+      { mode: 'ceiling', space: voidAbove(b, l), y: l.elevation + l.height - RAFTER_DOWN, yAt: (q) => rafterY(b, l, q), b, l }
+    : { mode: 'ceiling', space: voidAbove(b, l), y: l.elevation + l.height + CEILING_UP }
 const under = (b: Building, l: Level): Zone => ({ mode: 'floor', space: voidUnder(b, l), y: l.elevation - FLOOR_DOWN, solid: floorType(b, l) === 'solid' })
 
 /** Where the wiring to one accessory is normally run. */
@@ -219,6 +231,8 @@ function zoneForPair(a: End, b: End, forced: RouteMode): Zone {
     if (isCeiling(a.it) || isCeiling(b.it)) return above(a.b, a.l)
     return zoneForEnd(a, 'auto')
   }
+  // up into an attic: through the joists under its floor, whatever it is going to
+  if (hi.l.attic) return under(hi.b, hi.l)
   if (isCeiling(hi.it)) return above(hi.b, hi.l)
   if (isCeiling(lo.it)) return above(lo.b, lo.l)
   return floorType(hi.b, hi.l) === 'solid' ? above(hi.b, hi.l) : under(hi.b, hi.l)
@@ -314,8 +328,12 @@ function legHome(p: Project, leg: Leg | null | undefined, home: { b: Building; l
 }
 
 /** The height a stretch drawn by hand is run at. One with nothing said is shown in the ceiling. */
-export function legY(p: Project, leg: Leg | null | undefined, home: { b: Building; l: Level }, itemH = WALL_H): number {
-  const { l } = legHome(p, leg, home)
+export function legY(p: Project, leg: Leg | null | undefined, home: { b: Building; l: Level }, itemH = WALL_H, at?: Vec2): number {
+  const { b, l } = legHome(p, leg, home)
+  if (l.attic && at && leg?.in !== 'floor') {
+    const top = rafterY(b, l, at)
+    return !leg || leg.in === 'ceiling' ? top : Math.min(top, l.elevation + Math.max(0, leg.h ?? itemH))
+  }
   if (!leg || leg.in === 'ceiling') return l.elevation + l.height + CEILING_UP
   if (leg.in === 'floor') return l.elevation - FLOOR_DOWN
   return l.elevation + Math.max(0, Math.min(l.height, leg.h ?? itemH))
@@ -327,6 +345,8 @@ export function legY(p: Project, leg: Leg | null | undefined, home: { b: Buildin
  * one below are the same space, so either way of saying it falls in the band.
  */
 export function voidBand(b: Building, l: Level, which: 'ceiling' | 'floor'): [number, number] {
+  // the slopes of an attic come all the way down to its floor
+  if (which === 'ceiling' && l.attic) return [l.elevation + 0.015, l.elevation + l.height + 0.3]
   if (which === 'ceiling') {
     const up = levelAbove(b, l)
     const lo = l.elevation + l.height - 0.01
@@ -352,13 +372,18 @@ export function tailPath(p: Project, t: CableTail): Vec3[] {
   }
   let cur = toSite(loc.b, v(it.x, it.y))
   for (const c of t.pts) {
-    const y = legY(p, c.leg, loc, it.h)
     const q = toSite(loc.b, c.at)
-    push({ x: cur.x, y, z: cur.y })
-    push({ x: q.x, y, z: q.y })
+    if (loc.l.attic) {
+      const y = (s: Vec2) => legY(p, c.leg, loc, it.h, fromSite(loc.b, s))
+      for (const s of slopeBreaks(cur, q, y)) push({ x: s.x, y: y(s), z: s.y })
+    } else {
+      const y = legY(p, c.leg, loc, it.h)
+      push({ x: cur.x, y, z: cur.y })
+      push({ x: q.x, y, z: q.y })
+    }
     cur = q
   }
-  push({ x: cur.x, y: legY(p, t.end, loc, it.h), z: cur.y })
+  push({ x: cur.x, y: legY(p, t.end, loc, it.h, fromSite(loc.b, cur)), z: cur.y })
   return path
 }
 
@@ -516,8 +541,15 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
       put(tag, e)
     }
   } else if (together) {
-    const mid = inside(a, zoneA, la.lane, lb.lane)
-    stretches.push({ zone: zoneA, pts: [...(la.lane !== la.foot ? [la.foot] : []), ...mid, ...(lb.lane !== lb.foot ? [lb.foot] : [])].map(siteA) })
+    // something hung from the slope of an attic, fed through its floor: the cable comes up at the eaves and
+    // is clipped along the rafter to it, rather than standing up through the middle of the room
+    const slung = (e: End) => !!e.l.attic && isCeiling(e.it) && zoneA.mode === 'floor'
+    const footA = slung(a) ? toEaves(a.b, a.l, la.lane) : undefined
+    const footB = slung(b) ? toEaves(b.b, b.l, lb.lane) : undefined
+    if (footA) stretches.push({ zone: above(a.b, a.l), pts: [la.foot, footA].map(siteA) })
+    const mid = inside(a, zoneA, footA ?? la.lane, footB ?? lb.lane)
+    stretches.push({ zone: zoneA, pts: [...(!footA && la.lane !== la.foot ? [la.foot] : []), ...mid, ...(!footB && lb.lane !== lb.foot ? [lb.foot] : [])].map(siteA) })
+    if (footB) stretches.push({ zone: above(b.b, b.l), pts: [footB, lb.foot].map(siteB) })
   } else {
     // out of one building (or piece of one) and into another
     const areaA = indoorArea(a.l)
@@ -588,6 +620,7 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
       const inLine = [a, b].some((e) => e.l.id === z.l!.id && Math.abs(e.it.h - h) <= 0.08)
       if (len > 0.3 && !inLine && z.l.height - h > 0.15 + 1e-6) offZone = h
     }
+    let s0: Vec2 | undefined
     s.pts.forEach((q, i) => {
       if (i > 0) {
         const d = dist(s.pts[i - 1], q)
@@ -602,7 +635,17 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
       else if (z.mode === 'direct' && (z.slope || !z.b)) y = a.W.y + (b.W.y - a.W.y) * (planTotal > 0 ? run / planTotal : 0)
       else if (z.mode === 'wall' && !z.b) y = z === zoneA ? a.W.y : b.W.y
       else y = z.y
-      push({ x: q.x, y, z: q.y }, w)
+      const bld = z === 'out' ? undefined : (z.b ?? (z === zoneA ? a.b : b.b))
+      const lvl = z === 'out' ? undefined : (z.l ?? (z === zoneA ? a.l : b.l))
+      if (z !== 'out' && z.yAt && bld) {
+        // up and over with the roof
+        const h = (s: Vec2) => z.yAt!(fromSite(bld, s))
+        for (const s of i > 0 ? slopeBreaks(s0!, q, h) : [q]) push({ x: s.x, y: h(s), z: s.y }, w)
+      } else {
+        if (lvl?.attic && bld && z !== 'out' && z.mode !== 'floor') y = Math.min(y, rafterY(bld, lvl, fromSite(bld, q)))
+        push({ x: q.x, y, z: q.y }, w)
+      }
+      s0 = q
     })
   }
   const lastStretch = stretches[stretches.length - 1]
