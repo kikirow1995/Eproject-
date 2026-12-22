@@ -131,6 +131,9 @@ export const GARDEN_KINDS: { id: string; name: string }[] = [
 ]
 
 export const POINT_KIND: Record<string, PointKind> = Object.fromEntries(POINT_KINDS.map((k) => [k.id, k]))
+const SITE_LIGHTS = new Set(['lamp-post', 'bollard-light', 'flood-mast', 'sign-light', 'spike-light', 'post-lantern', 'deck-light'])
+/** Something that gives light, indoors or out. */
+export const isLuminaire = (kind: string) => SITE_LIGHTS.has(kind) || (POINT_KIND[kind]?.group === 'Lighting' && kind !== 'ceiling-fan')
 export const POINT_GROUPS: PointGroup[] = ['Power', 'Lighting', 'Control', 'Fire & safety', 'Data & ELV', 'Equipment', 'Site & outdoors']
 
 export function pointKind(id: string): PointKind {

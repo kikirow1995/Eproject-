@@ -252,6 +252,49 @@ const baseUi = (): UI => ({
   wallThickness: 0,
 })
 
+/**
+ * The screen after the job has changed under it: nothing is left pointing at
+ * something that has gone — a circuit shown on its own that has been deleted
+ * would leave the plan bare, and a half-drawn cable needs the item it starts at.
+ */
+function keepUi(ui: UI, p: Project): UI {
+  const circuit = (id?: ID) => !id || p.circuits.some((c) => c.id === id)
+  const node = (n?: NodeRef) => !n || (n.t === 'b' ? p.boards : p.points).some((x) => x.id === n.id)
+  const out: Partial<UI> = {}
+  if (!circuit(ui.solo)) out.solo = undefined
+  if (!circuit(ui.activeCircuitId)) out.activeCircuitId = undefined
+  if (!circuit(ui.circuitDetail)) out.circuitDetail = undefined
+  if (!node(ui.chainFrom)) out.chainFrom = undefined
+  if (ui.cableDraft && (!node(ui.cableDraft.from) || (ui.cableDraft.tailId && !p.tails?.some((t) => t.id === ui.cableDraft!.tailId)))) out.cableDraft = undefined
+  if (ui.pickGroup && !p.switching.some((g) => g.id === ui.pickGroup)) out.pickGroup = undefined
+  if (ui.askOutside && !p.cables.some((k) => k.id === ui.askOutside)) out.askOutside = undefined
+  if (ui.certId && !p.certificates.some((c) => c.id === ui.certId)) out.certId = undefined
+  if (ui.highlightCables.length && !ui.highlightCables.every((id) => p.cables.some((k) => k.id === id))) out.highlightCables = ui.highlightCables.filter((id) => p.cables.some((k) => k.id === id))
+  const b = p.buildings.find((x) => x.id === ui.buildingId)
+  if (!b?.levels.some((l) => l.id === ui.levelId)) {
+    const home = b ?? p.buildings[0]
+    if (home) {
+      out.buildingId = home.id
+      out.levelId = home.levels[0]?.id ?? ''
+    }
+  }
+  return Object.keys(out).length ? { ...ui, ...out } : ui
+}
+
+/**
+ * Whether an edit left everything as it was. Whatever was not touched is the
+ * very same object, so only what was touched is looked into.
+ */
+function unchanged(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false
+  const x = a as Record<string, unknown>
+  const y = b as Record<string, unknown>
+  const keys = Object.keys(x)
+  if (keys.length !== Object.keys(y).length) return false
+  return keys.every((k) => k in y && unchanged(x[k], y[k]))
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** Asked once a visit for the browser to keep what is saved, even when the phone runs short of space. */
 let persistAsked = false
@@ -560,11 +603,11 @@ export const useStore = create<State>((set, get) => ({
       keepNotes(d)
       // a loose end goes with the item it was run from
       if (d.tails?.length) d.tails = d.tails.filter((t) => (t.from.t === 'b' ? d.boards : d.points).some((x) => x.id === t.from.id))
-      d.updated = nowIso()
     })
-    if (changed === cur) return
+    // nothing came of it: there is nothing to undo, and nothing to save
+    if (changed === cur || unchanged(changed, cur)) return
     // the attic goes up and down with the roof
-    const next = settleAttics(changed, cur)
+    const next = produce(settleAttics(changed, cur), (d) => void (d.updated = nowIso()))
     const now = Date.now()
     const merge = coalesce !== undefined && coalesce === get().coalesceKey && now - get().coalesceAt < 1500
     set((s) => ({
@@ -574,6 +617,7 @@ export const useStore = create<State>((set, get) => ({
       coalesceKey: coalesce,
       coalesceAt: now,
       dirty: true,
+      ui: keepUi(s.ui, next),
     }))
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
@@ -582,7 +626,8 @@ export const useStore = create<State>((set, get) => ({
   undo() {
     const { past, project, future } = get()
     if (!project || past.length === 0 || readOnly(get())) return
-    set({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], coalesceKey: undefined, dirty: true })
+    const back = past[past.length - 1]
+    set((s) => ({ project: back, past: past.slice(0, -1), future: [project, ...future], coalesceKey: undefined, dirty: true, ui: keepUi(s.ui, back) }))
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
   },
@@ -590,7 +635,8 @@ export const useStore = create<State>((set, get) => ({
   redo() {
     const { past, project, future } = get()
     if (!project || future.length === 0 || readOnly(get())) return
-    set({ project: future[0], past: [...past, project], future: future.slice(1), coalesceKey: undefined, dirty: true })
+    const on = future[0]
+    set((s) => ({ project: on, past: [...past, project], future: future.slice(1), coalesceKey: undefined, dirty: true, ui: keepUi(s.ui, on) }))
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
   },

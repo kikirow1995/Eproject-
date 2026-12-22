@@ -1,6 +1,6 @@
 import { Copy, Eye, Network, Trash2, Wand2 } from 'lucide-react'
 import { CABLE_TYPE, CABLE_TYPES, OCPD_TYPE, OCPD_TYPES, REF_METHOD, REF_METHODS, STANDARD } from '../elec/bs7671'
-import { calcAll, checkRing, connectedLoadW, designCurrent, suggestCsa, type CircuitResult } from '../elec/calc'
+import { calcAll, checkRing, connectedLoadW, designCurrent, isBuried, suggestCsa, type CircuitResult } from '../elec/calc'
 import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
 import { circuitRef, normaliseCable, nextWay, removeCircuit, uid } from '../model/ops'
 import { useProject, useStore } from '../model/store'
@@ -17,6 +17,7 @@ export function Working({ r }: { r: CircuitResult }) {
   const capOk = r.Iz !== undefined && r.In <= r.Iz + 1e-9 && r.Ib <= r.In + 1e-9
   const vdOk = r.vdPct === undefined || r.vdPct <= r.vdLimit
   const zsOk = r.zsMax === undefined || r.zsDesign <= r.zsMax
+  const none = r.lengthSource === 'none'
   return (
     <div className="col gap12">
       <div className="work">
@@ -42,11 +43,12 @@ export function Working({ r }: { r: CircuitResult }) {
           <StatusChip status={r.vdPct === undefined ? 'warn' : vdOk ? 'pass' : 'fail'} label={r.vdPct === undefined ? 'No length' : undefined} />
         </div>
         <div className="eq">
-          {f1(r.vd, 2)} V = {f1(r.vdPct, 2)} % <span className="muted">(limit {r.vdLimit} %)</span>
+          {f1(r.vd, 2)} V{r.vdUpPct > 0.005 && r.vdPct !== undefined ? ` = ${f1(r.vdPct - r.vdUpPct, 2)} %, and ${f1(r.vdUpPct, 2)} % before the board` : ''} = {f1(r.vdPct, 2)} % <span className="muted">(limit {r.vdLimit} %)</span>
         </div>
         <div className="tiny muted">
-          {f1(r.mv, 2)} mV/A/m × I<sub>b</sub> {f1(r.Ib)} A × {f1(r.designLength)} m ÷ 1000
-          {c.kind === 'ring' ? ' — ring: effective length to the midpoint (quarter of the loop)' : ''} · length from {r.lengthSource === 'manual' ? 'your measurement' : r.lengthSource === 'model' ? 'the model' : 'nothing yet'}
+          {f1(r.mv, 2)} mV/A/m × I<sub>b</sub> {f1(r.Ib)} A × {f1(r.dropLength)} m ÷ 1000
+          {c.kind === 'ring' ? ' — ring: effective length to the midpoint (quarter of the loop)' : ''}
+          {r.dropLength > r.designLength + 0.05 && c.kind === 'lighting' ? ` — ${f1(r.designLength)} m to the furthest light, and its share of the way down to the switch and back` : ''} · length from {r.lengthSource === 'manual' ? 'your measurement' : r.lengthSource === 'model' ? 'the model' : 'nothing yet'}
         </div>
         <div className={`bar ${vdOk ? ((r.vdPct ?? 0) / r.vdLimit > 0.85 ? 'warn' : '') : 'bad'}`}>
           <i style={{ width: `${Math.min(100, ((r.vdPct ?? 0) / r.vdLimit) * 100)}%` }} />
@@ -56,13 +58,13 @@ export function Working({ r }: { r: CircuitResult }) {
       <div className="work">
         <div className="row between">
           <b>Earth fault loop impedance</b>
-          <StatusChip status={zsOk ? 'pass' : 'fail'} />
+          <StatusChip status={none ? 'warn' : zsOk ? 'pass' : 'fail'} label={none ? 'No length' : undefined} />
         </div>
         <div className="eq">
           Z<sub>s</sub> {fmtOhm(r.zsDesign)} Ω ≤ {fmtOhm(r.zsMax)} Ω <span className="muted">max for {r.time} s{r.zsByRcd ? ' (by RCD)' : ''}</span>
         </div>
         <div className="tiny muted">
-          Z<sub>db</sub> {fmtOhm(r.zdb)} Ω ({r.zdbSource}) + (R1+R2) {fmtOhm(r.r1r2)} Ω × {cable.temp === 90 ? '1.28' : '1.20'} at {cable.temp} °C. Conductors {r.r1m.toFixed(2)} + {r.r2m.toFixed(2)} mΩ/m.
+          Z<sub>db</sub> {fmtOhm(r.zdbHot)} Ω ({r.zdbSource}{r.zdbHot > r.zdb + 0.005 ? `; ${fmtOhm(r.zdb)} Ω cold` : ''}) + (R1+R2) {fmtOhm(r.r1r2)} Ω × {cable.temp === 90 ? '1.28' : '1.20'} at {cable.temp} °C. Conductors {r.r1m.toFixed(2)} + {r.r2m.toFixed(2)} mΩ/m.
         </div>
         <dl className="kv" style={{ marginTop: 4 }}>
           <dt>Expect to measure R1+R2</dt>
@@ -107,7 +109,7 @@ export function Working({ r }: { r: CircuitResult }) {
 }
 
 export function Issues({ r }: { r: CircuitResult }) {
-  if (r.issues.length === 0) return <div className="issue info">All design checks pass for this circuit.</div>
+  if (r.issues.length === 0 && r.status === 'pass') return <div className="issue info">All design checks pass for this circuit.</div>
   return (
     <div className="col gap4">
       {r.issues.map((i, n) => (
@@ -337,7 +339,11 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           <div className="section-title">Design conditions</div>
           <div className="grid c2">
             <Num label="Design current Ib" unit="A" value={c.ib} dp={1} min={0} placeholder={`${autoIb.toFixed(0)} (auto)`} hint={load ? `Connected points ≈ ${(load / 1000).toFixed(1)} kW` : undefined} onChange={(v) => set((x) => void (x.ib = v), `ib${id}`)} />
-            <Num label="Ambient temperature" unit="°C" value={c.ambient} required onChange={(v) => set((x) => void (x.ambient = v!), `amb${id}`)} />
+            {isBuried(c) ? (
+              <Num label="Ground temperature" unit="°C" value={c.groundTemp} placeholder="20 (usual)" hint="Of the soil round the buried cable" onChange={(v) => set((x) => void (x.groundTemp = v), `gnd${id}`)} />
+            ) : (
+              <Num label="Ambient temperature" unit="°C" value={c.ambient} required onChange={(v) => set((x) => void (x.ambient = v!), `amb${id}`)} />
+            )}
             <Num label="Grouped circuits" value={c.grouped} min={1} required onChange={(v) => set((x) => void (x.grouped = Math.max(1, Math.round(v!))), `grp${id}`)} />
             <Num label="In thermal insulation" unit="mm" value={c.insulationMm} min={0} required hint="Length surrounded by insulation (0 = none)" onChange={(v) => set((x) => void (x.insulationMm = v!), `ins${id}`)} />
             <Select label="Cable route in model" value={c.route} onChange={(v) => set((x) => void (x.route = v))} options={ROUTES} />

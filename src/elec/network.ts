@@ -5,7 +5,7 @@
 // multiplied by a conductor's mΩ/m to give the expected reading between those
 // two points. This handles radials, rings, spurs and any mix of them.
 
-import type { Cable, Circuit, ID, NodeRef, Project } from '../model/types'
+import type { Cable, Circuit, ID, NodeRef, Point, Project } from '../model/types'
 import { R20, mvPerAm } from './bs7671'
 import { cableSize, ownSize } from './cables'
 import { cableLength, nodeKey } from './routes'
@@ -35,15 +35,15 @@ export interface CircuitGraph {
   mixed?: boolean
 }
 
-/** `as` is the circuit to go by where it is being tried at another size. */
-export function buildGraph(p: Project, circuitId: ID, as?: Circuit): CircuitGraph {
+/** `as` is the circuit to go by where it is being tried at another size; `own` its cables and points where they are already picked out. */
+export function buildGraph(p: Project, circuitId: ID, as?: Circuit, own?: { cables: readonly Cable[]; points: readonly Point[]; lengthOf: (k: Cable) => number }): CircuitGraph {
   const circuit = as ?? p.circuits.find((c) => c.id === circuitId)
   const g = graphOf(
     circuitId,
     circuit?.boardId,
-    p.cables.filter((c) => c.circuitId === circuitId),
-    (cable) => cableLength(p, cable, circuit),
-    p.points.filter((pt) => pt.circuitId === circuitId).map((pt) => pt.id),
+    own?.cables ?? p.cables.filter((c) => c.circuitId === circuitId),
+    own?.lengthOf ?? ((cable) => cableLength(p, cable, circuit)),
+    (own?.points ?? p.points.filter((pt) => pt.circuitId === circuitId)).map((pt) => pt.id),
   )
   if (!circuit) return g
   const phases = circuit.phase === '3P' ? 3 : 1

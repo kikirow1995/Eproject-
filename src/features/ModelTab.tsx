@@ -672,7 +672,7 @@ function CircuitsPanel() {
                       {c.ocpd.rating} · {c.csa} mm² · {r ? `${r.totalLength.toFixed(0)} m` : ''}
                     </div>
                   </div>
-                  {r && r.status !== 'pass' && <span className={`dot`} style={{ background: r.status === 'fail' ? 'var(--bad)' : 'var(--warn)' }} title={r.status === 'fail' ? 'Fails a check' : 'Has a warning'} />}
+                  {r && r.status !== 'pass' && <span className={`dot`} style={{ background: r.status === 'fail' ? 'var(--bad)' : r.status === 'open' ? 'var(--faint)' : 'var(--warn)' }} title={r.status === 'fail' ? 'Fails a check' : r.status === 'open' ? 'Not wired back to the board yet' : 'Has a warning'} />}
                   <button
                     className={`btn sm ${ui.solo === c.id ? 'on' : ''}`}
                     onClick={(e) => {

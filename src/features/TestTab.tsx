@@ -1,7 +1,7 @@
 import { Activity, ArrowLeftRight, ChevronDown, ChevronRight, Eye, Footprints, SearchCheck, Unplug } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { IR_MIN_MOHM, RCD_MAX_MS } from '../elec/bs7671'
-import { calcAll, locateFault, pointToPoint, type CircuitResult } from '../elec/calc'
+import { calcAll, judgeZs, locateFault, pointToPoint, type CircuitResult } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
 import { FAULT_GROUP, expectations, faultCounts, findings, high, ifBroken, legRows, siteFaults, type Fault, type FaultGroup } from '../elec/readings'
 import { nodeKey, nodeName } from '../elec/routes'
@@ -87,7 +87,7 @@ function testCells(c: Circuit, r: CircuitResult): TestCell[] {
     { label: 'Insulation L–L MΩ', short: 'IR L–L MΩ', el: <Cell value={t.irLL} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLL = v), 'ill')} state={t.irLL !== undefined && t.irLL < IR_MIN_MOHM ? 'bad' : 'ok'} /> },
     { label: 'Insulation L–E MΩ', short: 'IR L–E MΩ', el: <Cell value={t.irLE} dp={1} placeholder="≥ 1" onChange={(v) => setTest(c.id, (x) => void (x.irLE = v), 'ile')} state={t.irLE !== undefined && t.irLE < IR_MIN_MOHM ? 'bad' : 'ok'} /> },
     { label: 'Polarity', short: 'Pol.', tick: true, el: <Tick label="Polarity" value={t.polarity} onChange={(v) => setTest(c.id, (x) => void (x.polarity = v), 'pol')} /> },
-    { label: 'Zs Ω', short: 'Zs Ω', el: <Cell value={t.zs} placeholder={`≤ ${fmtOhm(r.zsMaxMeasured)}`} onChange={(v) => setTest(c.id, (x) => void (x.zs = v), 'zs')} state={t.zs !== undefined && r.zsMaxMeasured !== undefined && t.zs > r.zsMaxMeasured ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.zsExpected)} Ω; limit ${fmtOhm(r.zsMaxMeasured)} Ω measured`} /> },
+    { label: 'Zs Ω', short: 'Zs Ω', el: <Cell value={t.zs} placeholder={`≤ ${fmtOhm(r.zsMaxMeasured)}`} onChange={(v) => setTest(c.id, (x) => void (x.zs = v), 'zs')} state={judgeZs(r, t.zs)?.level === 'fail' ? 'bad' : 'ok'} title={`Expected about ${fmtOhm(r.zsExpected)} Ω; limit ${fmtOhm(r.zsMaxMeasured)} Ω measured`} /> },
     { label: 'RCD time ms', short: 'RCD ms', el: c.rcd ? <Cell value={t.rcdMs} dp={0} placeholder={`≤ ${RCD_MAX_MS}`} onChange={(v) => setTest(c.id, (x) => void (x.rcdMs = v), 'rcd')} state={t.rcdMs !== undefined && t.rcdMs > RCD_MAX_MS ? 'bad' : 'ok'} /> : null },
     { label: 'RCD button', short: 'Btn', title: 'RCD test button', tick: true, el: c.rcd ? <Tick label="RCD test button" value={t.rcdButton} onChange={(v) => setTest(c.id, (x) => void (x.rcdButton = v), 'rb')} /> : null },
     { label: 'AFDD button', short: 'AFDD', title: 'AFDD test button', tick: true, el: c.afdd ? <Tick label="AFDD test button" value={t.afddButton} onChange={(v) => setTest(c.id, (x) => void (x.afddButton = v), 'ab')} /> : null },
@@ -304,7 +304,7 @@ function Points({ circuitId }: { circuitId: ID }) {
                   </div>
                   <div className="field">
                     <label>Zs · expect {e.connected ? fmtOhm(e.zs) : '—'}</label>
-                    <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={pt.test.zs !== undefined && r.zsMaxMeasured !== undefined && pt.test.zs > r.zsMaxMeasured ? 'bad' : 'ok'} />
+                    <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={judgeZs(r, pt.test.zs)?.level === 'fail' ? 'bad' : 'ok'} />
                   </div>
                   {ring && (
                     <div className="field">
@@ -356,7 +356,7 @@ function Points({ circuitId }: { circuitId: ID }) {
                     </td>
                     <td className="num">{e.connected ? fmtOhm(e.zs) : '—'}</td>
                     <td className="num">
-                      <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={pt.test.zs !== undefined && r.zsMaxMeasured !== undefined && pt.test.zs > r.zsMaxMeasured ? 'bad' : 'ok'} />
+                      <Cell value={pt.test.zs} onChange={(v) => setPointTest(pt.id, (x) => void (x.zs = v), 'z')} state={judgeZs(r, pt.test.zs)?.level === 'fail' ? 'bad' : 'ok'} />
                     </td>
                     {ring && (
                       <td className="num">

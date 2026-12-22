@@ -2,7 +2,7 @@ import { BrickWall, Cable as CableIcon, Check, ClipboardList, Footprints, Grid2x
 import type { ReactNode } from 'react'
 import { CABLE_TYPE, OCPD_TYPE, REF_METHOD } from '../elec/bs7671'
 import { cableSize, sizeText } from '../elec/cables'
-import { boardZdb, calcAll } from '../elec/calc'
+import { boardZdb, calcAll, judgeZs } from '../elec/calc'
 import { expectations, high, legRows } from '../elec/readings'
 import { cableLength, findLevel, nodeName } from '../elec/routes'
 import { atticOf, headAt, storeys } from '../geom/attic'
@@ -234,6 +234,7 @@ function PointInfo({ pt }: { pt: Point }) {
   const mR = pt.test.r1r2
   const mZ = pt.test.zs
   const limit = res?.zsMaxMeasured
+  const zs = res && judgeZs(res, mZ)
   const any = mR !== undefined || mZ !== undefined || pt.test.polarity !== undefined
   return (
     <>
@@ -261,8 +262,10 @@ function PointInfo({ pt }: { pt: Point }) {
           </div>
           <div className="info-readings">
             <Reading label="R1+R2" value={mR} unit="Ω" expect={exp.r1r2} bad={high(mR, exp.r1r2)} />
-            <Reading label="Earth loop, Zs" value={mZ} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={mZ !== undefined && limit !== undefined && mZ > limit} />
+            <Reading label="Earth loop, Zs" value={mZ} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={zs?.level === 'fail'} />
           </div>
+          {zs?.level === 'warn' && <div className="tiny muted">Above the limit for the breaker, so it is the {c.rcdIdn} mA RCD that disconnects.</div>}
+          {exp.viaSwitch !== undefined && <div className="tiny muted">R1+R2 here includes {exp.viaSwitch.toFixed(1)} m of line to the switch and back.</div>}
           {pt.test.polarity !== undefined && (
             <div className={`small ${pt.test.polarity ? '' : 'bad-text'}`}>
               {pt.test.polarity ? <Check size={13} style={{ verticalAlign: -2 }} /> : <TriangleAlert size={13} style={{ verticalAlign: -2 }} />} Polarity {pt.test.polarity ? 'correct' : 'wrong'}

@@ -3,6 +3,7 @@
 import type { Building, Level, Roof, RoofKind, Vec2 } from '../model/types'
 import { bbox, insetPoly, levelAbove, levelWalls, pointInPoly } from './geom'
 import { enclosedRooms, inRegions, levelFootprint, regionArea, uncovered, type Region } from './regions'
+import { kept } from './still'
 
 export const ROOF_KINDS: { id: RoofKind; label: string; sub: string }[] = [
   { id: 'gable', label: 'Gable', sub: 'Two slopes meeting at a ridge' },
@@ -244,13 +245,7 @@ interface Built {
 const forms = new WeakMap<Building, { form: RoofForm | null }>()
 /** The roof of a building as it is built. */
 export function roofForm(b: Building): RoofForm | null {
-  // only a building that can no longer change is safe to remember
-  if (!Object.isFrozen(b)) return deriveForm(b)
-  const hit = forms.get(b)
-  if (hit) return hit.form
-  const form = deriveForm(b)
-  forms.set(b, { form })
-  return form
+  return kept(forms, b, () => ({ form: deriveForm(b) })).form
 }
 
 function deriveForm(b: Building): RoofForm | null {

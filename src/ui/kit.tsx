@@ -208,9 +208,11 @@ export function Empty(props: { icon: ReactNode; title: string; text?: string; ch
   )
 }
 
-export function StatusChip(props: { status: 'pass' | 'warn' | 'fail'; label?: string }) {
-  const cls = props.status === 'pass' ? 'ok' : props.status === 'warn' ? 'warn' : 'bad'
-  const txt = props.label ?? (props.status === 'pass' ? 'Pass' : props.status === 'warn' ? 'Check' : 'Fail')
+const STATUS_LOOK = { pass: ['ok', 'Pass'], warn: ['warn', 'Check'], fail: ['bad', 'Fail'], open: ['', 'Not wired'] } as const
+
+export function StatusChip(props: { status: 'pass' | 'warn' | 'fail' | 'open'; label?: string }) {
+  const [cls, word] = STATUS_LOOK[props.status]
+  const txt = props.label ?? word
   return <span className={`chip ${cls}`}>{txt}</span>
 }
 

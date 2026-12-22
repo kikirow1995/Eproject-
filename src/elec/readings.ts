@@ -11,8 +11,8 @@ import { circuitRef } from '../model/ops'
 import type { Target } from '../model/store'
 import type { Cable, ID, NodeRef, Project } from '../model/types'
 import { IR_MIN_MOHM, RCD_MAX_MS } from './bs7671'
-import { calcAll, checkRing, locateFault, pointExpectations, type CircuitResult, type PointExpectation } from './calc'
-import { effectiveLength, orderedNodes, weighted } from './network'
+import { calcAll, checkRing, judgeZs, locateFault, pointExpectations, type CircuitResult } from './calc'
+import { lengthsFrom, orderedNodes, weighted } from './network'
 import { nodeKey, nodeName } from './routes'
 
 const OPEN = 1999
@@ -21,16 +21,7 @@ const OPEN = 1999
 export const high = (meas: number | undefined, exp: number) => meas !== undefined && (!isFinite(meas) || meas - exp > Math.max(0.05, exp * 0.25))
 const isOpen = (m: number | undefined) => m !== undefined && (!isFinite(m) || m > OPEN)
 
-// Expected readings at every point are asked for by several screens at once: worked out once for each result.
-const expCache = new WeakMap<CircuitResult, Map<string, PointExpectation>>()
-export function expectations(p: Project, res: CircuitResult): Map<string, PointExpectation> {
-  let m = expCache.get(res)
-  if (!m) {
-    m = pointExpectations(p, res)
-    expCache.set(res, m)
-  }
-  return m
-}
+export const expectations = pointExpectations
 
 // ───────────────────────── Leg by leg ─────────────────────────
 
@@ -107,12 +98,15 @@ export function ifBroken(p: Project, res: CircuitResult, cableId: ID): BreakRow[
   const skip = new Set([ei])
   const exp = expectations(p, res)
   const out: BreakRow[] = []
+  const lines = lengthsFrom(weighted(g, 'line'), g.board, skip)
+  const earths = g.mixed ? lengthsFrom(weighted(g, 'earth'), g.board, skip) : lines
   for (let i = 0; i < g.keys.length; i++) {
     if (i === g.board || g.refs[i].t !== 'p') continue
     const before = exp.get(g.keys[i])?.r1r2 ?? Infinity
-    const L = effectiveLength(weighted(g, 'line'), g.board, i, skip)
-    const LE = g.mixed ? effectiveLength(weighted(g, 'earth'), g.board, i, skip) : L
-    const after = isFinite(L) ? (L * res.r1m + LE * res.r2m) / 1000 : Infinity
+    // a lamp is dead with its switch drop broken, though its own supply is sound
+    const lamp = res.lamps?.get(i)
+    const cut = lamp?.cables.some((k) => k.id === cableId) && lamp.extra > 0.05
+    const after = isFinite(lines[i]) && !cut ? ((lines[i] + (lamp?.extra ?? 0)) * res.r1m + earths[i] * res.r2m) / 1000 : Infinity
     if (Math.abs(after - before) > 0.005 || (!isFinite(after) && isFinite(before))) out.push({ ref: g.refs[i], name: nodeName(p, g.refs[i]), before, after })
   }
   return out
@@ -131,7 +125,8 @@ export function findings(p: Project, r: CircuitResult): Finding[] {
   const t = r.circuit.test
   for (const x of checkRing(r)) if (x.level !== 'pass') out.push(x)
   if (t.r1r2 !== undefined && high(t.r1r2, r.r1r2)) out.push({ level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r.r1r2)} Ω expected from the cable lengths.` })
-  if (t.zs !== undefined && r.zsMaxMeasured !== undefined && t.zs > r.zsMaxMeasured) out.push({ level: 'fail', text: `Zs ${fmt(t.zs)} Ω exceeds the ${fmt(r.zsMaxMeasured)} Ω limit for a measured value.` })
+  const zs = judgeZs(r, t.zs)
+  if (zs) out.push(zs)
   for (const [k, lbl] of [
     ['irLL', 'live–live'],
     ['irLE', 'live–earth'],
@@ -249,7 +244,8 @@ export function siteFaults(p: Project, hints = false): Fault[] {
       const e = exp.get(nodeKey({ t: 'p', id: pt.id }))
       const name = pt.label || kindName(pt.kind)
       const at = { ...base, title: `${name} — ${title}`, where: whereOf(pt), target: { t: 'point', id: pt.id } as Target }
-      if (pt.test.zs !== undefined && r.zsMaxMeasured !== undefined && pt.test.zs > r.zsMaxMeasured) out.push({ ...at, key: `pz:${pt.id}`, level: 'fail', group: 'test', text: `Zs here reads ${fmt(pt.test.zs)} Ω — above the ${fmt(r.zsMaxMeasured)} Ω limit for a measured value.` })
+      const zs = judgeZs(r, pt.test.zs)
+      if (zs) out.push({ ...at, key: `pz:${pt.id}`, level: zs.level, group: 'test', text: zs.text })
       if (pt.test.polarity === false) out.push({ ...at, key: `pp:${pt.id}`, level: 'fail', group: 'test', text: 'Polarity is recorded as incorrect here.' })
       if (!e || !e.connected) out.push({ ...at, key: `pu:${pt.id}`, level: 'warn', group: 'unfinished', text: 'On this circuit, but no cable reaches it from the board.' })
     }

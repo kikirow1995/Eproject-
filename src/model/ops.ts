@@ -497,7 +497,48 @@ export function addBoard(p: Project, at: Placed, opts: Partial<Board> = {}): Boa
     ...opts,
   }
   p.boards.push(b)
+  phaseFeeder(p, b)
   return b
+}
+
+/** Say what a board is supplied from. Never from a circuit that it feeds itself. A three-phase board is fed on all three. */
+export function feedBoard(p: Project, boardId: ID, fedBy: 'origin' | ID): boolean {
+  const b = p.boards.find((x) => x.id === boardId)
+  if (!b) return false
+  if (fedBy !== 'origin') {
+    // follow the supply back from that circuit: it must not come round to this board
+    const seen = new Set<ID>()
+    for (let by: string | undefined = fedBy; by && by !== 'origin'; ) {
+      const c = p.circuits.find((x) => x.id === by)
+      if (!c) break
+      if (c.boardId === boardId || seen.has(c.boardId)) return false
+      seen.add(c.boardId)
+      by = p.boards.find((x) => x.id === c.boardId)?.fedBy
+    }
+  }
+  b.fedBy = fedBy
+  phaseFeeder(p, b)
+  return true
+}
+
+/** The circuit to a three-phase board is a three-phase one, where the board it starts from has three phases to give. */
+function phaseFeeder(p: Project, b: Board) {
+  const feeder = b.fedBy === 'origin' ? undefined : p.circuits.find((x) => x.id === b.fedBy)
+  if (feeder && b.phases === 3 && p.boards.find((x) => x.id === feeder.boardId)?.phases === 3) feeder.phase = '3P'
+}
+
+/** Change a board between single and three phase: its circuits are shared out over the phases, or put back on one. */
+export function setBoardPhases(p: Project, boardId: ID, phases: 1 | 3) {
+  const b = p.boards.find((x) => x.id === boardId)
+  if (!b || b.phases === phases) return
+  b.phases = phases
+  for (const c of p.circuits) {
+    if (c.boardId !== boardId) continue
+    if (phases === 1) c.phase = 'L1'
+    else if (c.phase !== '3P') c.phase = (['L1', 'L2', 'L3'] as const)[(c.way - 1) % 3]
+  }
+  phaseFeeder(p, b)
+  if (phases === 3) for (const x of p.boards) phaseFeeder(p, x)
 }
 
 export function nextWay(p: Project, boardId: ID): number {
@@ -561,6 +602,9 @@ export function chainTail(p: Project, circuitId: ID): NodeRef | undefined {
  */
 export function connect(p: Project, circuitId: ID, a: NodeRef, b: NodeRef, role: Cable['role'] = 'feed', twin = false): Cable | undefined {
   if (sameNode(a, b)) return undefined
+  // both ends have to be there
+  const there = (n: NodeRef) => (n.t === 'b' ? p.boards : p.points).some((x) => x.id === n.id)
+  if (!there(a) || !there(b)) return undefined
   const already = p.cables.filter((c) => c.circuitId === circuitId && ((sameNode(c.a, a) && sameNode(c.b, b)) || (sameNode(c.a, b) && sameNode(c.b, a)))).length
   if (already > (twin ? 1 : 0)) return undefined
   const cable: Cable = { id: uid(), circuitId, a, b, route: 'auto', via: [], role }
@@ -705,11 +749,15 @@ export function removePoint(p: Project, id: ID) {
 }
 
 export function removeCircuit(p: Project, id: ID, withPoints = true) {
-  p.cables = p.cables.filter((c) => c.circuitId !== id)
+  const gone = new Set(withPoints ? p.points.filter((x) => x.circuitId === id).map((x) => x.id) : [])
+  // its own cables, and any from another circuit that ran to something going with it
+  const ends = (k: Cable) => [k.a, k.b].some((n) => n.t === 'p' && gone.has(n.id))
+  p.cables = p.cables.filter((c) => c.circuitId !== id && !ends(c))
   if (withPoints) p.points = p.points.filter((x) => x.circuitId !== id)
   else for (const pt of p.points) if (pt.circuitId === id) pt.circuitId = undefined
   for (const b of p.boards) if (b.fedBy === id) b.fedBy = 'origin'
   for (const a of p.assets) if (a.circuitId === id) a.circuitId = undefined
+  for (const o of p.observations) if (o.circuitId === id) o.circuitId = undefined
   p.circuits = p.circuits.filter((c) => c.id !== id)
   tidySwitching(p)
 }

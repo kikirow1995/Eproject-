@@ -1,7 +1,7 @@
 // A fully wired example project so every part of the app has something to show.
 
 import { defaultRoof } from '../geom/roof'
-import { calcCircuit, pointExpectations } from '../elec/calc'
+import { calcAll, pointExpectations } from '../elec/calc'
 import { rectPoly, v } from '../geom/geom'
 import {
   addAsset,
@@ -56,8 +56,10 @@ export function fillReadings(p: Project, faultId?: ID) {
   const wobble = [0.0, 0.01, -0.01, 0.02, 0.0, -0.02, 0.01]
   let wi = 0
   const r2 = (n: number) => Math.round(n * 100) / 100
+  // the readings go in as they are worked out, but nothing they are worked out from changes
+  const all = calcAll(p)
   for (const c of p.circuits) {
-    const res = calcCircuit(p, c)
+    const res = all.get(c.id)!
     const exp = pointExpectations(p, res)
     let maxR = 0
     for (const pt of p.points) {
@@ -399,12 +401,13 @@ export function buildSiteDemo(): Project {
   const k1 = connect(p, sFp.id, { t: 'b', id: msb.id }, { t: 'b', id: fp.id }, 'feed')
   if (k1) Object.assign(k1, { outside: 'duct', outsideAt: 0.6 })
   const sUb = sub('Unit B', 100)
+  sUb.csa = 25
   const dbB = addBoard(p, at(ub.id, ub0.id, 0, 6, 1.5, E), { name: 'DB-B', kind: 'distribution-board', phases: 3, ways: 12, fedBy: sUb.id, mainRating: 100 })
   const k2 = connect(p, sUb.id, { t: 'b', id: msb.id }, { t: 'b', id: dbB.id }, 'feed')
   if (k2) Object.assign(k2, { outside: 'duct', outsideAt: 0.75 })
   const sGh = sub('Gatehouse', 32)
-  sGh.csa = 6
-  sGh.cpc = 6
+  sGh.csa = 10
+  sGh.cpc = 10
   const dbG = addBoard(p, at(gh.id, gh0.id, 0, 1.5, 1.5, E), { name: 'DB-GH', kind: 'consumer-unit', ways: 6, fedBy: sGh.id, mainRating: 63 })
   const k3 = connect(p, sGh.id, { t: 'b', id: fp.id }, { t: 'b', id: dbG.id }, 'feed')
   if (k3) Object.assign(k3, { outside: 'buried', outsideAt: 0.6 })
@@ -449,6 +452,7 @@ export function buildSiteDemo(): Project {
   placeAuto(p, 'light', H(1.5, 1.5, 2.4, 0))
   placeAuto(p, 'switch1', H(3, 0.8, 1.2, W))
   placeAuto(p, 'socket2', H(1.5, 0, 0.45, N))
+  placeAuto(p, 'socket2', H(3, 2.2, 0.45, W))
   placeAuto(p, 'heater', H(0, 2.6, 0.3, E))
 
   // ── Assets: each building has its own, coded for it ──

@@ -4,6 +4,7 @@
 import { difference, union } from 'polyclip-ts'
 import type { Building, Level, Vec2 } from '../model/types'
 import { closestOnSeg, insetPoly, levelAbove, pointInPoly, polyArea, stairCount, stairLayout, stairRise } from './geom'
+import { kept } from './still'
 
 /** One piece of floor: its outline first, then any holes in it. */
 export type Region = Vec2[][]
@@ -76,11 +77,7 @@ export const enclosedRooms = (l: Level) => l.rooms.filter((r) => !r.open && r.so
 const prints = new WeakMap<Level, Region[]>()
 /** The indoor area of a storey as one shape. */
 export function levelFootprint(l: Level): Region[] {
-  const hit = prints.get(l)
-  if (hit) return hit
-  const out = merge(enclosedRooms(l).map((r) => r.poly))
-  if (Object.isFrozen(l)) prints.set(l, out)
-  return out
+  return kept(prints, l, () => merge(enclosedRooms(l).map((r) => r.poly)))
 }
 
 /** The openings the stairs on a storey need in whatever is above them. */

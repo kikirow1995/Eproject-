@@ -6,6 +6,7 @@
 import type { Building, JoistDir, Level, Room, Vec2 } from '../model/types'
 import { bbox, closestOnSeg, dist, insetPoly, levelAbove, levelBelow, levelWalls, pointInPoly, v } from './geom'
 import { enclosedRooms, inRegions, merge, stairWells, type Region } from './regions'
+import { kept, keptFor } from './still'
 
 /** Joists are set out at 400 mm centres. */
 export const JOIST_CENTRES = 0.4
@@ -32,11 +33,7 @@ const grown = new WeakMap<Level, Vec2[][]>()
  * rooms drawn a wall's thickness apart still make one floor.
  */
 export function roomsOut(l: Level): Vec2[][] {
-  const hit = grown.get(l)
-  if (hit) return hit
-  const out = enclosedRooms(l).map((r) => insetPoly(r.poly, -0.15))
-  if (Object.isFrozen(l)) grown.set(l, out)
-  return out
+  return kept(grown, l, () => enclosedRooms(l).map((r) => insetPoly(r.poly, -0.15)))
 }
 
 export interface VoidSpace {
@@ -59,10 +56,10 @@ export interface VoidSpace {
 const spaces = new WeakMap<Building, Map<string, VoidSpace>>()
 
 function remember(b: Building, key: string, make: () => VoidSpace): VoidSpace {
-  // only a building that can no longer change is safe to remember
-  if (!Object.isFrozen(b)) return make()
-  let m = spaces.get(b)
-  if (!m) spaces.set(b, (m = new Map()))
+  const at = keptFor(spaces, b)
+  if (!at) return make()
+  let m = at.get(b)
+  if (!m) at.set(b, (m = new Map()))
   let s = m.get(key)
   if (!s) m.set(key, (s = make()))
   return s

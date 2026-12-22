@@ -11,6 +11,7 @@
 import { dist, dist3, fromSite, levelAbove, levelBelow, levelWalls, nearestWall, toSite, v } from '../geom/geom'
 import { headAt, slopeBreaks, toEaves } from '../geom/attic'
 import { merge, type Region } from '../geom/regions'
+import { kept } from '../geom/still'
 import { canRun, floorType, gapTo, inWell, joistsCrossed, nearestEdge, pieceAt, roomsOut, routeInVoid, voidAbove, voidUnder, wallRoute, type VoidSpace } from '../geom/voids'
 import { CABLE_TYPE } from './bs7671'
 import { cableSize } from './cables'
@@ -143,11 +144,7 @@ export const OUTSIDE_RUN = Object.fromEntries(OUTSIDE_RUNS.map((o) => [o.id, o])
 const indoors = new WeakMap<Level, Region[]>()
 /** The indoor area of a storey, taken out to the outside face of its walls. */
 export function indoorArea(l: Level): Region[] {
-  const hit = indoors.get(l)
-  if (hit) return hit
-  const out = merge(roomsOut(l))
-  if (Object.isFrozen(l)) indoors.set(l, out)
-  return out
+  return kept(indoors, l, () => merge(roomsOut(l)))
 }
 
 /** Whether a place on a storey is indoors (or on an outside wall), rather than out in the open. */

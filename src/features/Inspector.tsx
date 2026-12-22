@@ -9,7 +9,7 @@ import { useState, type ReactNode } from 'react'
 import { CableCard } from './CablePick'
 import { MEASURED_ZS_FACTOR, R20, REF_METHOD } from '../elec/bs7671'
 import { cableSize, ownSize, sizeText } from '../elec/cables'
-import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
+import { boardDemand, boardZdb, calcAll, feedsItself, judgeZs, pointExpectations } from '../elec/calc'
 import { cableLength, nodeName } from '../elec/routes'
 import { STAIR_MAX_STEPS, add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
@@ -20,7 +20,7 @@ import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
 import { legLabel } from '../model/legs'
 import { ROLE_LABEL, cableMakeup, relay } from '../model/lighting'
 import { removeTail, resumeTail } from '../model/placing'
-import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, syncSpaces } from '../model/ops'
+import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoomType, Stair, StairTurn } from '../model/types'
@@ -663,6 +663,7 @@ function PointEditor({ id }: { id: ID }) {
   const c = p.circuits.find((x) => x.id === pt.circuitId)
   const res = c ? calcAll(p).get(c.id) : undefined
   const exp = res ? pointExpectations(p, res).get(`p:${id}`) : undefined
+  const zs = res && judgeZs(res, p.points.find((x) => x.id === id)?.test.zs)
   const set = (fn: (x: Point) => void, key?: string) =>
     act().mutate((d) => {
       const x = d.points.find((q) => q.id === id)
@@ -674,7 +675,7 @@ function PointEditor({ id }: { id: ID }) {
   const mR = pt.test.r1r2
   const mZ = pt.test.zs
   const rBad = mR !== undefined && exp?.connected && (!isFinite(mR) || mR - exp.r1r2 > Math.max(0.05, exp.r1r2 * 0.25))
-  const zBad = mZ !== undefined && zsLimit !== undefined && mZ > zsLimit
+  const zBad = zs?.level === 'fail'
   return (
     <>
       <Text label="Label" value={pt.label} placeholder={k.label} onChange={(v) => set((x) => void (x.label = v), `pl${id}`)} />
@@ -745,12 +746,14 @@ function PointEditor({ id }: { id: ID }) {
                 <dt>Cable from board</dt>
                 <dd>{exp.routeLength.toFixed(1)} m</dd>
                 <dt>Expected R1+R2</dt>
-                <dd>{fmtOhm(exp.r1r2)} Ω</dd>
+                <dd>
+                  {fmtOhm(exp.r1r2)} Ω{exp.viaSwitch !== undefined && <span className="muted"> · {exp.viaSwitch.toFixed(1)} m of it to the switch and back</span>}
+                </dd>
                 <dt>Expected Zs</dt>
                 <dd>{fmtOhm(exp.zs)} Ω</dd>
                 {zsLimit !== undefined && (
                   <>
-                    <dt>Max measured Zs ({Math.round(MEASURED_ZS_FACTOR * 100)} %)</dt>
+                    <dt>Max measured Zs {res?.zsByRcd ? '(by RCD)' : `(${Math.round(MEASURED_ZS_FACTOR * 100)} %)`}</dt>
                     <dd>{fmtOhm(zsLimit)} Ω</dd>
                   </>
                 )}
@@ -782,7 +785,7 @@ function PointEditor({ id }: { id: ID }) {
                 </Field>
               </div>
               {rBad && <div className="issue fail">R1+R2 is {(mR! - exp.r1r2).toFixed(2)} Ω above the model — look for a loose or high-resistance joint between here and the previous point.</div>}
-              {zBad && <div className="issue fail">Measured Zs exceeds the {fmtOhm(zsLimit)} Ω limit for this device.</div>}
+              {zs && <div className={`issue ${zs.level}`}>{zs.text}</div>}
             </>
           ) : (
             <div className="small muted">This point is on the circuit but has no cable to the board yet. Use “Wire” to join it.</div>
@@ -867,7 +870,8 @@ function BoardEditor({ id }: { id: ID }) {
   const z = boardZdb(p, { ...b, zdb: undefined })
   const dem = boardDemand(p, id)
   const circuits = p.circuits.filter((c) => c.boardId === id)
-  const feeders = p.circuits.filter((c) => c.kind === 'distribution' && c.boardId !== id)
+  // never from a circuit that this board feeds itself; whatever is set already is shown
+  const feeders = p.circuits.filter((c) => c.id === b.fedBy || (c.kind === 'distribution' && !feedsItself(p, id, c.id)))
   return (
     <>
       <Text label="Board name" value={b.name} onChange={(v) => set((x) => void (x.name = v), `bn${id}`)} />
@@ -889,7 +893,7 @@ function BoardEditor({ id }: { id: ID }) {
         <Select
           label="Phases"
           value={b.phases}
-          onChange={(v) => set((x) => void (x.phases = v as 1 | 3))}
+          onChange={(v) => act().mutate((d) => setBoardPhases(d, id, v as 1 | 3))}
           options={[
             { value: 1, label: 'Single phase' },
             { value: 3, label: 'Three phase' },
@@ -926,7 +930,7 @@ function BoardEditor({ id }: { id: ID }) {
         )}
       </div>
       <Field label="Supplied from">
-        <select value={b.fedBy} onChange={(e) => set((x) => void (x.fedBy = e.target.value))}>
+        <select value={b.fedBy} onChange={(e) => act().mutate((d) => feedBoard(d, id, e.target.value))}>
           <option value="origin">Origin of the installation</option>
           {feeders.map((c) => (
             <option key={c.id} value={c.id}>
@@ -955,7 +959,9 @@ function BoardEditor({ id }: { id: ID }) {
           {circuits.length} of {b.ways} ways
         </dd>
         <dt>Estimated demand</dt>
-        <dd>{dem.diversified.toFixed(0)} A after diversity</dd>
+        <dd>
+          {dem.diversified.toFixed(0)} A after diversity{b.phases === 3 ? ', busiest phase' : ''}
+        </dd>
         <dt>Location</dt>
         <dd>{roomNameOf(p, b)}</dd>
       </dl>

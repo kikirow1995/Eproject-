@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDemo } from '../model/demo'
+import { buildDemo, buildSiteDemo } from '../model/demo'
 import { addBoard, addCircuit, addPoint, closeRing, newProject } from '../model/ops'
 import { adiabaticCsa, factorCa, factorCg, factorCi, maxZs, mvPerAm, tabulatedIt } from './bs7671'
 import { calcAll, calcCircuit, locateFault, pointExpectations, pointToPoint } from './calc'
@@ -106,5 +106,12 @@ describe('demo project', () => {
       expect(r.issues.filter((i) => i.level === 'fail'), r.circuit.name).toEqual([])
       expect(r.zsDesign).toBeGreaterThan(p.supply.ze)
     }
+  })
+  it('and so does the example site, sub-mains and all', () => {
+    const p = buildSiteDemo()
+    for (const r of calcAll(p).values()) expect(r.issues.filter((i) => i.level !== 'info').map((i) => i.text), r.circuit.name).toEqual([])
+    // the three-phase board is fed on three phases
+    const three = p.boards.find((b) => b.phases === 3 && b.fedBy !== 'origin')!
+    expect(p.circuits.find((c) => c.id === three.fedBy)!.phase).toBe('3P')
   })
 })

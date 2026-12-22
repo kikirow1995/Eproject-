@@ -8,7 +8,7 @@ import { loosePoints, placeAuto, wireLoose, type AutoResult } from './auto'
 import { kindName } from './catalog'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
-import { addBoard, addPoint, assignCircuit, closeRing, drawCable, ringTail, sameNode, uid } from './ops'
+import { addBoard, addCircuit, addPoint, assignCircuit, closeRing, drawCable, feedBoard, nextWay, ringTail, sameNode, uid } from './ops'
 import { useStore } from './store'
 import type { Board, CableTail, ID, Leg, NodeRef, Placed, Project, Vec2 } from './types'
 
@@ -264,12 +264,47 @@ export function undoCableCorner() {
   st.setUi({ cableDraft: { ...d, pts: d.pts.slice(0, -1) }, cableRoute: pen?.in ?? 'auto', cableH: pen?.h })
 }
 
+/**
+ * A cable of a circuit is being taken to a board. Where that is not the board
+ * the circuit starts from: a sub-main now feeds it; a circuit with nothing back
+ * to its own board yet moves over to it. Says what was done.
+ */
+function meetBoard(d: Project, circuitId: ID, boardId: ID): string {
+  const c = d.circuits.find((x) => x.id === circuitId)
+  const b = d.boards.find((x) => x.id === boardId)
+  if (!c || !b || c.boardId === boardId || b.fedBy === circuitId) return ''
+  if (c.kind === 'distribution') return feedBoard(d, boardId, circuitId) ? `${b.name} is now supplied by ${c.name}` : ''
+  const own = d.boards.find((x) => x.id === c.boardId)
+  if (own && d.cables.some((k) => k.circuitId === circuitId && [k.a, k.b].some((n) => n.t === 'b' && n.id === own.id))) return `${c.name} starts from ${own.name}, so this cable to ${b.name} does not count as its supply.`
+  c.way = nextWay(d, boardId)
+  c.boardId = boardId
+  c.phase = b.phases === 3 ? (['L1', 'L2', 'L3'] as const)[(c.way - 1) % 3] : 'L1'
+  return `${c.name} is now on ${b.name}, way ${c.way}`
+}
+
 /** The ring final that `n` is on, if it has not yet been brought back to its board. */
 export function openRingAt(p: Project, n: NodeRef | undefined): ID | undefined {
   if (!n || n.t !== 'p') return undefined
   const pt = p.points.find((x) => x.id === n.id)
   const c = p.circuits.find((x) => x.id === pt?.circuitId)
   return c && c.kind === 'ring' && ringTail(p, c.id) ? c.id : undefined
+}
+
+/**
+ * Between two boards, which one feeds the other: as it is set already, or else
+ * the one that is fed from somewhere itself, or has nothing on it yet, is the far end.
+ */
+function whichFeeds(p: Project, a: ID, b: ID): { up: ID; down: ID; circuit?: ID } {
+  const board = (id: ID) => p.boards.find((x) => x.id === id)!
+  const link = (up: ID, down: ID) => p.circuits.find((c) => c.id === board(down).fedBy && c.boardId === up)?.id
+  const there = link(a, b)
+  if (there) return { up: a, down: b, circuit: there }
+  const back = link(b, a)
+  if (back) return { up: b, down: a, circuit: back }
+  const count = (id: ID) => p.circuits.filter((c) => c.boardId === id).length
+  const fed = (id: ID) => board(id).fedBy !== 'origin'
+  const turn = fed(a) !== fed(b) ? fed(a) : !count(a) && count(b) > 0
+  return turn ? { up: b, down: a } : { up: a, down: b }
 }
 
 /**
@@ -303,11 +338,25 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       move = circuitId === sw.circuitId ? { id: load.id, to: circuitId! } : { id: sw.id, to: circuitId! }
     }
   }
-  if (!circuitId || !p.circuits.some((c) => c.id === circuitId)) {
+  // board to board: a sub-main, whatever circuit happens to be chosen
+  let made = false
+  const feed = from.t === 'b' && to.t === 'b' ? whichFeeds(p, from.id, to.id) : undefined
+  if (feed) {
+    const spare = (c: { id: ID; boardId: ID; kind: string }) => c.kind === 'distribution' && c.boardId === feed.up && !p.boards.some((b) => b.fedBy === c.id) && !p.cables.some((k) => k.circuitId === c.id && (k.b.t === 'b' || k.a.t === 'b'))
+    circuitId = feed.circuit ?? (p.circuits.find((c) => c.id === ui.activeCircuitId && spare(c)) ?? p.circuits.find(spare))?.id
+    if (!circuitId) {
+      const name = p.boards.find((b) => b.id === feed.down)?.name
+      st.mutate((d) => {
+        circuitId = addCircuit(d, feed.up, 'submain', { name: `Sub-main to ${name || 'board'}`, ib: undefined }).id
+      }, 'sub-main')
+      made = true
+    }
+  }
+  const circuit = useStore.getState().project!.circuits.find((c) => c.id === circuitId)
+  if (!circuitId || !circuit) {
     st.toast('Choose a circuit first: neither of these is on one yet.')
     return undefined
   }
-  const circuit = p.circuits.find((c) => c.id === circuitId)!
   const last = join ? join.last : nextLeg()
   let drawn: ID | undefined
   let note = ''
@@ -323,14 +372,20 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       // it is wired by what is being drawn, not by what would have been put in for it
       if (!isLighting(d.circuits.find((x) => x.id === move!.to))) d.cables = d.cables.filter((k) => was.has(k.id) || !(k.a.id === move!.id || k.b.id === move!.id))
       note = `${nodeName(d, { t: 'p', id: move.id })} is now on ${d.circuits.find((x) => x.id === move!.to)?.name ?? 'the same circuit'}`
+    } else if (pa?.circuitId && pb?.circuitId && pa.circuitId !== pb.circuitId) {
+      note = `These two are on different circuits. The cable is part of ${circuit.name}.`
     }
+    if (feed) {
+      const down = d.boards.find((b) => b.id === feed.down)
+      if (down && down.fedBy !== circuitId && feedBoard(d, down.id, circuitId!)) note = `${down.name} is now supplied from ${d.boards.find((b) => b.id === feed.up)?.name ?? 'here'} by ${circuit.name}`
+    } else if (from.t === 'b' || to.t === 'b') note = meetBoard(d, circuitId!, from.t === 'b' ? from.id : to.id) || note
     const between = d.cables.filter((k) => k.circuitId === circuitId && ((sameNode(k.a, from) && sameNode(k.b, to)) || (sameNode(k.a, to) && sameNode(k.b, from))))
     // the two legs of a ring with one socket on it both run between that socket and the board
     const twin = circuit.kind === 'ring' && between.length === 1 && (from.t === 'b' || to.t === 'b') && d.cables.filter((k) => k.circuitId === circuitId && k.role === 'feed').length === 1
     let c = twin ? undefined : between[0]
     const fresh = !c
     if (!c) {
-      const done = drawCable(d, circuitId, from, to, { spec: ui.cablePen, twin })
+      const done = drawCable(d, circuitId!, from, to, { spec: ui.cablePen, twin })
       c = done.cable
       if (done.note) note = note ? `${note} · ${done.note}` : done.note
       if (c && !pts.length && ui.cableRoute !== 'auto') c.route = ui.cableRoute
@@ -338,7 +393,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       // it was put in automatically; drawn over, it is there to stay
       c.drawn = true
       unCut(d, c)
-      if (isLighting(circuit)) rewireLighting(d, circuitId)
+      if (isLighting(circuit)) rewireLighting(d, circuitId!)
       note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
       c = d.cables.find((k) => k.id === c!.id)
     } else note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
@@ -357,14 +412,14 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       else delete c.legs
       drawn = c.id
     } else if (fresh) drawn = c.id
-  })
+  }, made ? 'sub-main' : undefined)
   if (drawn) {
     // say at once if it cannot be run where it was put
     const cur = useStore.getState().project
     const cb = cur?.cables.find((q) => q.id === drawn)
     const bad = cur && cb && st.settings.hints ? routeOf(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)).issues.find((i) => i.level === 'fail') : undefined
     if (bad) note = bad.text
-    else if (circuit.kind === 'ring' && to.t === 'b' && cur && !ringTail(cur, circuitId)) note = `${circuit.name}: the ring is back at the board.`
+    else if (circuit.kind === 'ring' && to.t === 'b' && cur && !note && !ringTail(cur, circuitId)) note = `${circuit.name}: the ring is back at the board.`
   }
   if (note) st.toast(note, 4200)
   if (drawn) settleOutside(drawn)

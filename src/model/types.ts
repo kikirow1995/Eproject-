@@ -423,6 +423,8 @@ export interface Circuit {
   ib?: number
   /** Ambient temperature, °C. */
   ambient: number
+  /** Temperature of the ground round a buried cable, °C. Undefined: 20. */
+  groundTemp?: number
   /** Number of grouped circuits. */
   grouped: number
   /** Length of run enclosed in thermal insulation, mm (0 = none). */

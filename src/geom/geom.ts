@@ -1,4 +1,5 @@
 import type { Building, Level, Opening, Room, Stair, StairTurn, Vec2, Vec3 } from '../model/types'
+import { kept } from './still'
 
 export const v = (x: number, y: number): Vec2 => ({ x, y })
 export const add = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x + b.x, y: a.y + b.y })
@@ -114,13 +115,7 @@ const wallCache = new WeakMap<Level, WallSeg[]>()
  * traced over a room edge) are merged so each stretch is emitted exactly once.
  */
 export function levelWalls(level: Level): WallSeg[] {
-  // only a level that can no longer change is safe to remember
-  if (!Object.isFrozen(level)) return deriveWalls(level)
-  const hit = wallCache.get(level)
-  if (hit) return hit
-  const out = deriveWalls(level)
-  wallCache.set(level, out)
-  return out
+  return kept(wallCache, level, () => deriveWalls(level))
 }
 
 function deriveWalls(level: Level): WallSeg[] {

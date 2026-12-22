@@ -654,7 +654,7 @@ export function ProgressTab() {
                   className="btn sm ghost"
                   data-edit
                   onClick={async () => {
-                    if (await confirmDialog('Start the stages again?', 'The stages go back to a fresh set at 0%. The daily log is kept. You can undo this.', 'Start again')) mutate((d) => void (d.progress!.stages = []))
+                    if (await confirmDialog('Start the stages again?', 'The stages go back to a fresh set at 0%. The daily log, the start date and the date it is due are kept. You can undo this.', 'Start again')) mutate((d) => void (d.progress!.stages = []))
                   }}
                 >
                   Change the kind of job

@@ -63,7 +63,7 @@ export function startProgress(p: Project, template: keyof typeof BUILDING_STAGES
     for (const b of blds) for (const s of t.stages) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0, buildingId: b.id })
     for (const s of SITE_STAGES) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0 })
   } else for (const s of t.stages) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0 })
-  p.progress = { start: today(), stages, days: p.progress?.days ?? [] }
+  p.progress = { ...p.progress, start: p.progress?.start || today(), stages, days: p.progress?.days ?? [] }
   return p.progress
 }
 

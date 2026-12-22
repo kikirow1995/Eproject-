@@ -81,6 +81,7 @@ export function CircuitsTab() {
   const [supply, setSupply] = useState(false)
   const fails = [...res.values()].filter((r) => r.status === 'fail').length
   const warns = [...res.values()].filter((r) => r.status === 'warn').length
+  const bare = [...res.values()].filter((r) => r.status === 'open').length
 
   return (
     <>
@@ -90,7 +91,8 @@ export function CircuitsTab() {
           <span className="row desk-only" style={{ gap: 6 }}>
             {fails > 0 && <span className="chip bad">{fails} failing</span>}
             {warns > 0 && <span className="chip warn">{warns} to check</span>}
-            {fails + warns === 0 && <span className="chip ok">All checks pass</span>}
+            {bare > 0 && <span className="chip">{bare} not wired yet</span>}
+            {fails + warns + bare === 0 && <span className="chip ok">All checks pass</span>}
           </span>
         )}
         <button className="btn" onClick={() => setUi({ labId: 'home' })} title="Diagrams you can switch on and watch working" data-tour="lab-open">
@@ -162,8 +164,8 @@ export function CircuitsTab() {
                     {b.spd ? ` · SPD ${b.spdType}` : ''}
                   </span>
                   <span className="grow" />
-                  <span className={`chip ${over ? 'warn' : ''}`} title="Estimated maximum demand after diversity, against the device that feeds this board">
-                    Demand ≈ {dem.diversified.toFixed(0)} A{limit !== undefined && isFinite(limit) ? ` of ${limit} A` : ''}
+                  <span className={`chip ${over ? 'warn' : ''}`} title={`Estimated maximum demand after diversity${b.phases === 3 ? ' on the busiest phase' : ''}, against the device that feeds this board`}>
+                    Demand ≈ {dem.diversified.toFixed(0)} A{b.phases === 3 ? ' a phase' : ''}{limit !== undefined && isFinite(limit) ? ` of ${limit} A` : ''}
                   </span>
                   {b.phases === 3 && (
                     <span className="chip" title="After-diversity load per phase">
@@ -250,7 +252,7 @@ export function CircuitsTab() {
                               <td className="num">
                                 {r.Ib.toFixed(0)} / {r.In} / {r.Iz?.toFixed(0) ?? '—'}
                               </td>
-                              <td className="num" style={{ color: r.vdPct !== undefined && r.vdPct > r.vdLimit ? 'var(--bad)' : undefined }}>
+                              <td className="num" title={r.vdUpPct > 0.005 ? `${r.vdUpPct.toFixed(2)} % of this is lost before the board` : undefined} style={{ color: r.vdPct !== undefined && r.vdPct > r.vdLimit ? 'var(--bad)' : undefined }}>
                                 {r.vdPct !== undefined ? `${r.vdPct.toFixed(2)} %` : '—'}
                               </td>
                               <td className="num" style={{ color: r.zsMax !== undefined && r.zsDesign > r.zsMax ? 'var(--bad)' : undefined }}>

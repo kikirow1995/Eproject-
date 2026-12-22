@@ -3,7 +3,7 @@
 // across: modelled expectations and the figures a new job starts with never are.
 
 import { CABLE_TYPE, OCPD_TYPE } from '../elec/bs7671'
-import { boardDemand, boardZdb, calcAll, incomingRating } from '../elec/calc'
+import { boardDemand, boardZdb, resultFor, incomingRating } from '../elec/calc'
 import { findLevel } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, POINT_KIND } from '../model/catalog'
@@ -91,7 +91,7 @@ export function supplyOffer(p: Project): Record<string, unknown> {
 const pointsServed = (p: Project, c: Circuit) => p.points.filter((x) => x.circuitId === c.id && !POINT_KIND[x.kind]?.control && x.kind !== 'jb').length
 
 export function circuitRow(p: Project, c: Circuit): Row {
-  const r = calcAll(p).get(c.id)
+  const r = resultFor(p, c)
   const t = c.test ?? {}
   const dev = OCPD_TYPE[c.ocpd.type]
   const board = p.boards.find((b) => b.id === c.boardId)
