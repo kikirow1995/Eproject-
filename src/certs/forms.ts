@@ -184,9 +184,12 @@ function assessEicr(data: Record<string, unknown>): Assessment {
   const obs = observations(data)
   for (const o of obs) add(o.code)
   const linked = new Set(obs.map((o) => o.item).filter(Boolean))
+  let seen = obs.length
   for (const it of [...EICR_ITEMS, ...extraItems(data, 'insp')]) {
-    if (it.head || linked.has(it.no)) continue
+    if (it.head) continue
     const v = data[chkKey('insp', it.no)]
+    if (v) seen++
+    if (linked.has(it.no)) continue
     if (v === 'C1' || v === 'C2' || v === 'C3' || v === 'FI') add(v)
   }
   const c1 = codes.get('C1') ?? 0
@@ -196,6 +199,8 @@ function assessEicr(data: Record<string, unknown>): Assessment {
   const tally = [c1 && `${c1} × C1`, c2 && `${c2} × C2`, fi && `${fi} × FI`, c3 && `${c3} × C3`].filter(Boolean).join(', ')
   if (c1 + c2 > 0) return { level: 'bad', label: 'UNSATISFACTORY', text: `${tally}. C1 or C2 observations mean the installation is unsatisfactory for continued use until they are remedied.` }
   if (fi > 0) return { level: 'warn', label: 'Check: FI recorded', text: `${tally}. Under A4:2026 the model report records C3 and FI in the advisory part of the observations. Decide whether what could not be established affects your overall assessment, and say so in the summary.` }
+  // nothing coded means nothing until something has been looked at
+  if (!seen) return { level: 'none', label: 'Not inspected yet', text: 'Nothing has been recorded on the schedule of inspections yet, so there is no result to give.' }
   return { level: 'ok', label: 'SATISFACTORY', text: tally ? `${tally}. Improvement is recommended but nothing recorded prevents continued use.` : 'No coded observations recorded.' }
 }
 

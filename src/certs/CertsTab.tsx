@@ -62,7 +62,7 @@ export function CertsTab() {
         <div className="title ellipsis">Certificates</div>
         <div className="grow" style={{ position: 'relative', maxWidth: 360 }}>
           <Search size={15} style={{ position: 'absolute', left: 10, top: 12, color: 'var(--faint)' }} />
-          <input className="input" style={{ paddingLeft: 32 }} placeholder="Search certificates…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search certificates" />
+          <input className="input" style={{ paddingLeft: 32 }} placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search certificates" />
         </div>
         <span className="grow desk-only" />
         {all.length > 0 && (

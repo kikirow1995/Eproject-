@@ -443,6 +443,9 @@
 
 /* ───────── On a phone: nothing to press is under 40 px tall ───────── */
 @media (max-width: 760px) {
+  .cx-top > .title:first-child {
+    flex: 0 0 auto;
+  }
   .cx-root .btn,
   .cx-root .btn.sm,
   .cx-top .btn,

@@ -480,7 +480,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                 <fieldset className="cx-lock" disabled={locked}>
                   {s.kind === 'fields' && <Fields fields={s.fields} data={data} set={set} formId={form.id} />}
                   {s.kind === 'fields' && s.id === 'summary' && assessment && (
-                    <div className={`issue ${assessment.level === 'ok' ? 'info' : assessment.level === 'bad' ? 'fail' : 'warn'} cx-edit`} style={{ marginTop: 10, alignItems: 'center' }}>
+                    <div className={`issue ${assessment.level === 'ok' || assessment.level === 'none' ? 'info' : assessment.level === 'bad' ? 'fail' : 'warn'} cx-edit`} style={{ marginTop: 10, alignItems: 'center' }}>
                       <div className="grow">
                         <b>From what is recorded: {assessment.label}.</b> {assessment.text}
                       </div>

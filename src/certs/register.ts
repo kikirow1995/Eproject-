@@ -9,7 +9,7 @@ import { coverSummary, readingsMark, takesCircuits } from './covers'
 import { dueState, nextDue, type DueState } from './due'
 import { FORM } from './forms'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
-import { str, type FormDef } from './schema'
+import { chkKey, str, type FormDef } from './schema'
 
 /** Changed in the project since the certificate was filled from it, or since it was issued. */
 export const isStale = (p: Project, c: Certificate): boolean => !c.replacedBy && !!c.pulled && takesCircuits(c.formId) && c.pulled.mark !== readingsMark(p, c.covers)
@@ -39,12 +39,21 @@ export function attention(p: Project, c: Certificate, today = localToday(), dup 
   return out
 }
 
-/** The outcome in a word: the verdict of a report, or a pass or fail. The person's own choice comes first; the codes speak where none was made. */
+/** Whether every item on the form's inspection schedules has been given an outcome. */
+const allInspected = (form: FormDef, c: Certificate) => form.sections.every((s) => s.kind !== 'checklist' || s.items.every((i) => i.head || str(c.data[chkKey(s.id, i.no)])))
+
+/**
+ * The outcome in a word: the verdict of a report, or a pass or fail. The
+ * person's own choice comes first; the codes speak where none was made. A
+ * report still being filled in is not called satisfactory: what is left to
+ * inspect may change that.
+ */
 export function outcomeOf(form: FormDef, c: Certificate): { label: string; cls: string } | undefined {
   const a = form.assess?.(c.data)
   const o = str(c.data.overall)
   // recorded codes settle it: C1, C2 or FI on the report is never shown as satisfactory
   if (a?.level === 'bad') return { label: a.label, cls: 'bad' }
+  if (a && a.level !== 'warn' && c.status === 'draft' && !/unsat/i.test(o) && !allInspected(form, c)) return undefined
   if (o) return { label: o, cls: /unsat|fail/i.test(o) ? 'bad' : a?.level === 'warn' ? 'warn' : 'ok' }
   if (a && a.level !== 'none') return { label: a.label, cls: a.level === 'ok' ? 'ok' : 'warn' }
   return undefined

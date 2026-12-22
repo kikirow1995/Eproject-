@@ -8,7 +8,7 @@ import { issueCert } from './life'
 import { applyPull, planPull } from './merge'
 import { blanksBelow, fillBlanks, fillDown, gapsIn, nextTick, offered, tickKey, tidy } from './quick'
 import { attention, isStale, outcomeOf, registerCsv, registerRow } from './register'
-import { boards, CIRCUIT_COLS } from './schema'
+import { boards, chkKey, CIRCUIT_COLS } from './schema'
 
 const col = (id: string) => CIRCUIT_COLS.find((c) => c.id === id)!
 const job = (): Project => ({ ...buildDemo(), certificates: [] })
@@ -103,5 +103,22 @@ describe('the register', () => {
     c.data.overall = 'SATISFACTORY'
     c.data.obs = [{ code: 'C2', text: 'No RCD', where: '', item: '' }]
     expect(outcomeOf(FORM.eicr, c)).toEqual({ label: 'UNSATISFACTORY', cls: 'bad' })
+  })
+
+  it('does not call a report satisfactory before the inspection is done', () => {
+    const p = job()
+    p.observations = []
+    const c = newCertificate('eicr', p, defaultSettings())
+    expect(FORM.eicr.assess!(c.data).level).toBe('none')
+    expect(outcomeOf(FORM.eicr, c)).toBeUndefined()
+    c.data.overall = 'SATISFACTORY'
+    expect(outcomeOf(FORM.eicr, c)).toBeUndefined()
+    const sec = FORM.eicr.sections.find((s) => s.kind === 'checklist')!
+    const items = sec.kind === 'checklist' ? sec.items.filter((i) => !i.head) : []
+    c.data[chkKey(sec.id, items[0].no)] = '✓'
+    expect(FORM.eicr.assess!(c.data).level).toBe('ok')
+    expect(outcomeOf(FORM.eicr, c)).toBeUndefined()
+    for (const i of items) c.data[chkKey(sec.id, i.no)] = '✓'
+    expect(outcomeOf(FORM.eicr, c)).toEqual({ label: 'SATISFACTORY', cls: 'ok' })
   })
 })
