@@ -27,7 +27,7 @@ import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
 import { AtticRow, RoofIcon, RoofSheet } from './Roof'
 import { CablePen } from './CablePick'
-import { TourButton } from '../tour/Tour'
+import { TourButton } from '../tour/state'
 import { Dock, OUTDOORS, STRUCTURE, TOOLS, WALL_TOOLS } from './Dock'
 import { GROUND_KIND, GROUND_KINDS } from '../model/ground'
 import { roofSummary } from '../geom/roof'
@@ -45,7 +45,7 @@ import { readOnly, useProject, useStore, useUi, type Layers, type Mode, type Too
 import type { GroundKind, ID, JoistDir, RouteMode } from '../model/types'
 import { ElevationView, WallHead } from '../plan/ElevationView'
 import { PlanView } from '../plan/PlanView'
-import { confirmDialog, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
+import { confirmDialog, dialogOpen, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
 import { Inspector } from './Inspector'
 import { OutsidePrompt } from './Wiring'
@@ -106,6 +106,7 @@ export function ModelTab() {
       const st = useStore.getState()
       if (st.ui.screen !== 'project' || st.ui.tab !== 'model') return
       const mod = e.ctrlKey || e.metaKey
+      if (dialogOpen() && !mod) return
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         if (e.shiftKey) st.redo()
@@ -942,8 +943,9 @@ function LevelsPanel() {
                         title="Delete level"
                         onClick={async (e) => {
                           e.stopPropagation()
-                          if (!(await confirmDialog(l.attic ? 'Take the attic out?' : 'Delete this level?', 'Its rooms, points, boards and assets will be removed. You can undo this.'))) return
+                          if (!(await confirmDialog(l.attic ? 'Take the attic out?' : 'Delete this level?', b.levels.some((x) => x.attic?.over === l.id) ? 'Its rooms, points, boards and assets will be removed, and the attic over its lower roof with them. You can undo this.' : 'Its rooms, points, boards and assets will be removed. You can undo this.'))) return
                           mutate((d) => removeLevel(d, b.id, l.id))
+                          useStore.getState().toastUndo(l.attic ? 'Attic taken out' : `${l.name} deleted`)
                           const nb = useStore.getState().project?.buildings.find((x) => x.id === b.id)
                           if (nb) setUi({ buildingId: nb.id, levelId: nb.levels[0].id, selection: null })
                         }}

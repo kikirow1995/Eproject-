@@ -54,9 +54,12 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
       const x = d.assets.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
+  // everything else here is saved as it is typed; a test is not until it is added
+  const unsaved = !!rec && (rec.earthOhm !== undefined || rec.irMOhm !== undefined || !!rec.by || !!rec.note || !rec.visual || rec.result !== 'pass')
   return (
     <Modal
       wide
+      dirty={unsaved}
       title={
         <span className="row">
           <span className="dot" style={{ background: ASSET_CATEGORY[a.category].color, width: 12, height: 12, borderRadius: 3 }} />
@@ -82,6 +85,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
               if (!(await confirmDialog('Delete this asset?', 'Its record and test history will be removed. You can undo this.'))) return
               onClose()
               mutate((d) => void (d.assets = d.assets.filter((x) => x.id !== id)))
+              useStore.getState().toastUndo(`${a.name} deleted`)
             }}
           >
             <Trash2 size={16} /> Delete
@@ -442,6 +446,7 @@ export function AssetsTab() {
                     onClick={async () => {
                       if (!(await confirmDialog('Renumber the assets?', 'Every code the app made is made again, counting from 001 within each building and type — useful after a building’s code has changed. Codes you typed in yourself are left alone. You can undo this.', 'Renumber', false))) return
                       mutate((d) => void codeAssets(d, true))
+                      useStore.getState().toastUndo('Assets renumbered')
                     }}
                   >
                     <Hash size={14} /> Renumber

@@ -6,7 +6,7 @@ import { findOpening, findRoom, findStair, removeBoard, removeBuilding, removeCa
 import { useStore } from './store'
 
 export async function deleteSelection() {
-  const { ui, project: p, mutate, select, toast, setUi } = useStore.getState()
+  const { ui, project: p, mutate, select, toast, toastUndo, setUi } = useStore.getState()
   let sel = ui.selection
   if (!sel || !p) return
   if (sel.t === 'asset') {
@@ -92,7 +92,7 @@ export async function deleteSelection() {
     if (b) setUi({ buildingId: b.id, levelId: b.levels[0].id })
   }
   if (ui.target?.id === sel.id) setUi({ target: undefined })
-  toast(traced ? 'Label cleared. The walls still close this space in — delete a wall to open it up.' : 'Deleted — undo to bring it back')
+  toastUndo(traced ? 'Label cleared. The walls still close this space in — delete a wall to open it up.' : 'Deleted')
 }
 
 interface HostDownloads {

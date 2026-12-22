@@ -2,7 +2,7 @@ import { CircuitBoard, Play, Plus, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { CABLE_TYPE, STANDARD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, incomingRating } from '../elec/calc'
-import { circuitRef } from '../model/ops'
+import { circuitRef, sameWay } from '../model/ops'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Earthing, ID, Supply } from '../model/types'
 import { Empty, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle, useIsPhone } from '../ui/kit'
@@ -99,7 +99,8 @@ export function CircuitsTab() {
           <Play size={16} /> <span className="desk-only">Working diagrams</span>
           <span className="phone-only">Diagrams</span>
         </button>
-        <button className="btn" onClick={() => setSupply(true)}>
+        {/* on a phone the card just below does the same, and there is not the width for both */}
+        <button className="btn desk-only" onClick={() => setSupply(true)}>
           <Zap size={16} /> Supply
         </button>
         <button className="btn primary" data-edit onClick={() => setAdding('any')}>
@@ -148,6 +149,7 @@ export function CircuitsTab() {
 
           {p.boards.map((b) => {
             const cs = p.circuits.filter((c) => c.boardId === b.id).sort((a, c) => a.way - c.way)
+            const twice = [...new Set(cs.filter((c) => sameWay(p, c).length).map((c) => circuitRef(p, c)))]
             const z = boardZdb(p, b)
             const dem = boardDemand(p, b.id)
             const limit = incomingRating(p, b.id)
@@ -180,6 +182,13 @@ export function CircuitsTab() {
                   <div className="issue warn">
                     <div>
                       <b>Estimated demand {dem.diversified.toFixed(0)} A is above the {limit} A that feeds this board.</b> The estimate uses simple On-Site Guide style diversity, which is cautious. Assess the real load, or allow for load curtailment (for example an EV charge point with load management).
+                    </div>
+                  </div>
+                )}
+                {twice.length > 0 && (
+                  <div className="issue info">
+                    <div>
+                      {twice.length === 1 ? `Way ${twice[0]} has` : `Ways ${twice.slice(0, -1).join(', ')} and ${twice[twice.length - 1]} have`} more than one circuit. Open a circuit to give it a number of its own.
                     </div>
                   </div>
                 )}

@@ -206,6 +206,8 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
       wide
       title={day ? `Entry for ${fmtDate(day.date)}` : 'End of day'}
       onClose={onClose}
+      draft
+      dirty={Object.entries(vals).some(([k, v]) => v !== pr.stages.find((s) => s.id === k)?.done)}
       footer={
         <>
           <div className="grow small">
@@ -630,7 +632,10 @@ export function ProgressTab() {
                           title="Delete this entry"
                           aria-label={`Delete the entry for ${fmtDate(d.date)}`}
                           onClick={async () => {
-                            if (await confirmDialog(`Delete the entry for ${fmtDate(d.date)}?`, 'The stages stay where they are now. You can undo this.')) mutate((x) => removeDay(x, d.id))
+                            if (await confirmDialog(`Delete the entry for ${fmtDate(d.date)}?`, 'The stages stay where they are now. You can undo this.')) {
+                              mutate((x) => removeDay(x, d.id))
+                              useStore.getState().toastUndo('Entry deleted')
+                            }
                           }}
                         >
                           <Trash2 size={15} />
@@ -654,7 +659,10 @@ export function ProgressTab() {
                   className="btn sm ghost"
                   data-edit
                   onClick={async () => {
-                    if (await confirmDialog('Start the stages again?', 'The stages go back to a fresh set at 0%. The daily log, the start date and the date it is due are kept. You can undo this.', 'Start again')) mutate((d) => void (d.progress!.stages = []))
+                    if (await confirmDialog('Start the stages again?', 'The stages go back to a fresh set at 0%. The daily log, the start date and the date it is due are kept. You can undo this.', 'Start again')) {
+                      mutate((d) => void (d.progress!.stages = []))
+                      useStore.getState().toastUndo('Stages taken away')
+                    }
                   }}
                 >
                   Change the kind of job

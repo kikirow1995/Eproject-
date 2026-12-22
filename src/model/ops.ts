@@ -548,6 +548,12 @@ export function nextWay(p: Project, boardId: ID): number {
   return w
 }
 
+/** The other circuits numbered on the same way of the same board. On a three-phase board each phase of a way is one of its own. */
+export function sameWay(p: Project, c: Circuit): Circuit[] {
+  const three = p.boards.find((b) => b.id === c.boardId)?.phases === 3
+  return p.circuits.filter((x) => x.id !== c.id && x.boardId === c.boardId && x.way === c.way && (!three || x.phase === c.phase || x.phase === '3P' || c.phase === '3P'))
+}
+
 export function addCircuit(p: Project, boardId: ID, templateId: string, opts: Partial<Circuit> = {}): Circuit {
   const t = CIRCUIT_TEMPLATES.find((x) => x.id === templateId) ?? CIRCUIT_TEMPLATES[0]
   const board = p.boards.find((b) => b.id === boardId)

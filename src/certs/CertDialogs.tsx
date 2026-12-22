@@ -193,6 +193,7 @@ export function ScopeModal({ cert, form, setCert, onClose, onPull }: { cert: Cer
     <Modal
       title="What is this certificate for?"
       onClose={onClose}
+      dirty={(value ?? []).join() !== (cert.covers ?? []).join() || !value !== !cert.covers}
       footer={
         <>
           <button className="btn" onClick={onClose}>
@@ -267,6 +268,7 @@ export function PullModal({ cert, form, setCert, onClose }: { cert: Certificate;
       wide
       title="Pull from the project"
       onClose={onClose}
+      draft
       footer={
         <>
           <button className="btn" onClick={onClose}>

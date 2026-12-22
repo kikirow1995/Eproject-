@@ -821,7 +821,7 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
             title="Let the app lay every cable of this circuit out again. Undo brings back what you drew."
             onClick={() => {
               act().mutate((d) => layAgain(d, circuitId))
-              act().toast('Laid out again. Undo brings back what you drew.')
+              act().toastUndo('Laid out again')
             }}
           >
             <RefreshCw size={15} /> Lay it out for me again

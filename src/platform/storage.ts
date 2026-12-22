@@ -5,6 +5,8 @@ export interface KV {
   kind: string
   get<T>(key: string): Promise<T | undefined>
   set(key: string, value: unknown): Promise<void>
+  /** Several at once: all of them are written, or none. */
+  setMany(entries: [string, unknown][]): Promise<void>
   del(key: string): Promise<void>
   keys(prefix: string): Promise<string[]>
   /** Stop using the device's storage for this visit: it cannot be read. Nothing stored is touched again. */
@@ -72,8 +74,16 @@ function idbKV(first: IDBDatabase): KV {
         (db) =>
           new Promise<T>((resolve, reject) => {
             const tx = db.transaction(STORE, mode)
-            const req = fn(tx.objectStore(STORE))
+            let req: IDBRequest<T>
+            try {
+              req = fn(tx.objectStore(STORE))
+            } catch (e) {
+              tx.abort()
+              throw e
+            }
             const fail = () => reject(tx.error ?? req.error ?? new Error('Storage request failed'))
+            // Without this a write waits to hear back from the page before it is kept, and one made as the page is closed is lost.
+            if (mode === 'readwrite') tx.commit?.()
             // A write only counts once the whole transaction has been committed.
             if (mode === 'readonly') req.onsuccess = () => resolve(req.result)
             else tx.oncomplete = () => resolve(req.result)
@@ -93,6 +103,12 @@ function idbKV(first: IDBDatabase): KV {
     kind: 'indexeddb',
     get: (key) => run('readonly', (s) => s.get(key)) as Promise<never>,
     set: (key, value) => run('readwrite', (s) => s.put(value, key)).then(() => undefined),
+    setMany: (entries) =>
+      run<unknown>('readwrite', (s) => {
+        let last: IDBRequest | undefined
+        for (const [key, value] of entries) last = s.put(value, key)
+        return (last ?? s.count()) as IDBRequest<unknown>
+      }).then(() => undefined),
     del: (key) => run('readwrite', (s) => s.delete(key)).then(() => undefined),
     keys: (prefix) => run('readonly', (s) => s.getAllKeys()).then((ks) => (ks as string[]).filter((k) => String(k).startsWith(prefix))),
   }
@@ -108,6 +124,9 @@ function localKV(): KV {
     },
     async set(key, value) {
       localStorage.setItem(P + key, JSON.stringify(value))
+    },
+    async setMany(entries) {
+      for (const [key, value] of entries) localStorage.setItem(P + key, JSON.stringify(value))
     },
     async del(key) {
       localStorage.removeItem(P + key)
@@ -133,6 +152,9 @@ function memoryKV(): KV {
     async set(key, value) {
       m.set(key, value)
     },
+    async setMany(entries) {
+      for (const [key, value] of entries) m.set(key, value)
+    },
     async del(key) {
       m.delete(key)
     },
@@ -142,48 +164,66 @@ function memoryKV(): KV {
   }
 }
 
-type Problem = (error: unknown) => void
-let onProblem: Problem = () => {}
+let onProblem: (error: unknown) => void = () => {}
+let onBack: () => void = () => {}
 
-/** Be told when something could not be written to the device. */
-export function onStorageProblem(fn: Problem): void {
-  onProblem = fn
+/** Be told when something could not be written to the device, and when it has been after all. */
+export function onStorageProblem(problem: (error: unknown) => void, back: () => void = () => {}): void {
+  onProblem = problem
+  onBack = back
 }
 
 /**
  * Never let a failed write stop the app. What could not be written is kept in
- * memory, so the page carries on working, and is written again on the next save.
+ * memory, so the page carries on working, and is tried again every so often
+ * until it has been.
  */
-function guarded(inner: KV): KV {
+export function guarded(inner: KV): KV {
   const unsaved = new Map<string, unknown>()
   const removed = new Set<string>()
   let dead = false
   let failedAt = 0
+  /** How long to leave it before the next try, longer each time. */
+  let pause = 4000
+  let again: ReturnType<typeof setTimeout> | undefined
   const write = async () => {
-    for (const [key, value] of [...unsaved]) {
-      await inner.set(key, value)
-      if (unsaved.get(key) === value) unsaved.delete(key)
-    }
+    const entries = [...unsaved]
+    if (entries.length) await inner.setMany(entries)
+    for (const [key, value] of entries) if (unsaved.get(key) === value) unsaved.delete(key)
     for (const key of [...removed]) {
       await inner.del(key)
       removed.delete(key)
     }
   }
-  /** Write everything outstanding. After a failure, wait a few seconds before trying the device again. */
+  /** Write everything outstanding. After a failure, wait a few seconds before trying the device again — but do try, whether or not anything else is changed. */
   const flush = async (force = false) => {
     if (dead || (!force && Date.now() - failedAt < 4000)) return
+    clearTimeout(again)
     try {
       await write()
+      if (failedAt) onBack()
       failedAt = 0
+      pause = 4000
     } catch (e) {
       failedAt = Date.now()
       onProblem(e)
+      clearTimeout(again)
+      again = setTimeout(() => void flush(true), pause)
+      pause = Math.min(60_000, pause * 2)
     }
   }
-  if (typeof document !== 'undefined')
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && (unsaved.size || removed.size)) void flush(true)
+  if (typeof window !== 'undefined') {
+    const now = () => {
+      if (unsaved.size || removed.size) void flush(true)
+    }
+    // back on the page, or on the way out of it: the time to try
+    document.addEventListener('visibilitychange', now)
+    window.addEventListener('pagehide', now)
+    // work that is only in this page is worth a word before the page is closed
+    window.addEventListener('beforeunload', (e) => {
+      if (failedAt && unsaved.size && !dead) e.preventDefault()
     })
+  }
   return {
     get kind() {
       return dead ? 'memory' : inner.kind
@@ -196,6 +236,13 @@ function guarded(inner: KV): KV {
     async set(key, value) {
       removed.delete(key)
       unsaved.set(key, value)
+      await flush()
+    },
+    async setMany(entries) {
+      for (const [key, value] of entries) {
+        removed.delete(key)
+        unsaved.set(key, value)
+      }
       await flush()
     },
     async del(key) {

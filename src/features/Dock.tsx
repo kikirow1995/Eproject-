@@ -7,7 +7,7 @@ import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, D
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ensureGrounds } from '../model/site'
 import { useProject, useStore, useUi, type Tool } from '../model/store'
-import { openTourMenu } from '../tour/tour'
+import { openTourMenu } from '../tour/state'
 import { useIsPhone } from '../ui/kit'
 import { RoofIcon } from './Roof'
 
@@ -224,7 +224,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     tour: 'dock-fold',
     act: () => setUi({ dockShut: true }),
   }
-  const demoBtn: Btn = { key: 'demo', label: 'Demo', icon: <CirclePlay size={19} />, title: 'Guided demo — watch how everything is done', tour: 'demo', act: openTourMenu }
+  const demoBtn: Btn = { key: 'demo', label: 'Demo', icon: <CirclePlay size={19} />, title: 'Guided demo — watch how everything is done', tour: 'demo', act: () => void openTourMenu() }
   const undoBtn: Btn = { key: 'undo', label: 'Undo', icon: <Undo2 size={19} />, disabled: !past, tour: 'undo', act: undo }
 
   /** The tools of one group, as they stand here. */

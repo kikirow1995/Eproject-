@@ -187,11 +187,13 @@ export function CertsTab() {
                               aria-label={`Delete ${no}`}
                               onClick={(e) =>
                                 stop(e, async () => {
-                                  if (await confirmDialog('Delete this certificate?', c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${no} will be removed from this project. You can undo this.`))
+                                  if (await confirmDialog('Delete this certificate?', c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${no} will be removed from this project. You can undo this.`)) {
                                     mutate((d) => {
                                       d.certificates = d.certificates.filter((x) => x.id !== c.id)
                                       for (const x of d.certificates) if (x.replacedBy === c.id) delete x.replacedBy
                                     })
+                                    useStore.getState().toastUndo(`${no} deleted`)
+                                  }
                                 })
                               }
                             >

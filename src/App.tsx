@@ -1,4 +1,4 @@
-import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, FolderOpen, Home as HomeIcon, Library, NotebookText, Package, Search, Settings as SettingsIcon, Wrench, Zap } from 'lucide-react'
+import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, FolderOpen, Home as HomeIcon, Library, NotebookText, Package, Search, Settings as SettingsIcon, Undo2, Wrench, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { AssetsTab } from './features/AssetsTab'
 import { CircuitsTab } from './features/CircuitsTab'
@@ -15,9 +15,8 @@ import { openCount } from './model/notes'
 import { overall } from './model/progress'
 import { readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary } from './ui/ErrorBoundary'
-import { ConfirmHost, fmtDate } from './ui/kit'
-import { Tour } from './tour/Tour'
-import { openTourMenu } from './tour/tour'
+import { ConfirmHost, dialogOpen, fmtDate } from './ui/kit'
+import { TourHost, openTourMenu } from './tour/state'
 import { twice } from './ui/lazy'
 
 const CertsTab = lazy(() => twice(() => import('./certs/CertsTab')).then((m) => ({ default: m.CertsTab })))
@@ -75,7 +74,7 @@ export default function App() {
       const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
       const mod = e.ctrlKey || e.metaKey
       if ((mod && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !mod && !e.altKey)) {
-        if (!useStore.getState().ready) return
+        if (!useStore.getState().ready || dialogOpen()) return
         e.preventDefault()
         const s = useStore.getState()
         if (s.ui.explorer && mod) s.setUi({ explorer: false })
@@ -141,7 +140,7 @@ export default function App() {
             </button>
             <span className="spacer" />
             {!ro && (
-              <button className="nav-item desk-only" onClick={openTourMenu} title="Guided demo — watch how everything is done" data-tour="demo">
+              <button className="nav-item desk-only" onClick={() => void openTourMenu()} title="Guided demo — watch how everything is done" data-tour="demo">
                 <CirclePlay size={20} />
                 Demo
               </button>
@@ -178,13 +177,18 @@ export default function App() {
             <Eye size={15} />
             {!viewAs ? (
               <span className="grow ellipsis">
-                Read-only copy{shared?.by.name ? ` from ${shared.by.name}` : ''} · {fmtDate(shared?.at)}
+                Read-only<span className="desk-only"> copy</span>
+                {shared?.by.name ? ` from ${shared.by.name}` : ''} · {fmtDate(shared?.at)}
               </span>
             ) : (
               <>
-                <span className="grow ellipsis">This is what your client sees — nothing can be changed here</span>
+                <span className="grow ellipsis">
+                  <span className="desk-only">This is what your client sees — nothing can be changed here</span>
+                  <span className="phone-only">What your client sees</span>
+                </span>
                 <button className="btn sm" onClick={() => useStore.getState().viewAsClient(false)}>
-                  Back to editing
+                  <span className="desk-only">Back to editing</span>
+                  <span className="phone-only">Back</span>
                 </button>
               </>
             )}
@@ -219,10 +223,15 @@ export default function App() {
       {toast && (
         <div className="toast" key={toast.id} role="status">
           {toast.text}
+          {toast.undo && (
+            <button className="toast-undo" onClick={() => useStore.getState().undo()}>
+              <Undo2 size={15} /> Undo
+            </button>
+          )}
         </div>
       )}
       <ConfirmHost />
-      <Tour />
+      <TourHost />
     </div>
   )
 }

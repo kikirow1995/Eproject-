@@ -747,7 +747,10 @@ export function LabHome() {
                       aria-label={`Delete ${s.name}`}
                       onClick={async (e) => {
                         e.stopPropagation()
-                        if (await confirmDialog('Delete this diagram?', `“${s.name}” will be removed from this build. You can undo this.`)) mutate((d) => void (d.schematics = (d.schematics ?? []).filter((x) => x.id !== s.id)))
+                        if (await confirmDialog('Delete this diagram?', `“${s.name}” will be removed from this build. You can undo this.`)) {
+                          mutate((d) => void (d.schematics = (d.schematics ?? []).filter((x) => x.id !== s.id)))
+                          useStore.getState().toastUndo(`“${s.name}” deleted`)
+                        }
                       }}
                     >
                       <Trash2 size={15} />

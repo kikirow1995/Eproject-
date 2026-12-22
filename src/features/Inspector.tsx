@@ -27,7 +27,7 @@ import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCod
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoofWindow, RoomType, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
-import { useTourFolds } from '../tour/tour'
+import { useTourFolds } from '../tour/state'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 import { pickKind } from './ItemTray'

@@ -6,7 +6,8 @@ import { ChevronLeft, ChevronRight, CirclePlay, Clock, Gauge, ListVideo, Pause, 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Modal } from '../ui/kit'
 import { SECTIONS, SECTION_START, STEPS, howLong, minutes } from './script'
-import { aboutNav, askLeave, cancelLeave, closeTourMenu, cycleSpeed, hasOrigin, leaveTour, next, openTourMenu, pauseTour, playTour, prev, startTour, useTour } from './tour'
+import { useTour } from './state'
+import { aboutNav, askLeave, cancelLeave, closeTourMenu, cycleSpeed, hasOrigin, leaveTour, next, pauseTour, playTour, prev, showMenu, startTour } from './tour'
 
 /** A ring round whatever the demo is talking about. It follows the thing if the screen moves. */
 function Ring({ selector }: { selector?: string }) {
@@ -109,7 +110,8 @@ function Bar() {
         else playTour()
       } else if (e.key === 'Escape') askLeave()
       else return
-      e.stopPropagation()
+      // nor to a dialog the demo has open, which would close under it
+      e.stopImmediatePropagation()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
@@ -150,7 +152,7 @@ function Bar() {
         <button className="icon-btn" onClick={cycleSpeed} aria-label={`Speed ${t.speed}×`} title="Change the speed">
           {t.speed === 1 ? <Gauge size={18} /> : <span className="tour-speed">{t.speed}×</span>}
         </button>
-        <button className="btn tour-sections" onClick={openTourMenu} title="Choose a section">
+        <button className="btn tour-sections" onClick={showMenu} title="Choose a section">
           <ListVideo size={17} /> <span>Sections</span>
         </button>
         <button className="icon-btn" onClick={askLeave} aria-label="Leave the demo" title="Leave the demo (Esc)">
@@ -248,14 +250,5 @@ export function Tour() {
       {menu && <Menu />}
       {leaving && <Leave />}
     </>
-  )
-}
-
-/** A button that opens the demo, for a top bar. */
-export function TourButton() {
-  return (
-    <button className="icon-btn desk-only" onClick={openTourMenu} aria-label="Guided demo" title="Guided demo — watch how everything is done" data-tour="demo">
-      <CirclePlay size={19} />
-    </button>
   )
 }

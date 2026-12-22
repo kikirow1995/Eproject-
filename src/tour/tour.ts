@@ -1,44 +1,16 @@
 // Playing the guided demo: one step at a time on a job of its own, with the
 // job rebuilt from scratch whenever a section is jumped to or a step gone back to.
 
-import { create } from 'zustand'
 import { migrate, useStore, type UI } from '../model/store'
 import type { ID, Project } from '../model/types'
 import { DEMO_ID, SECTION_START, STEPS, dwell, patchOf, replay, type Ctx, type Step } from './script'
-
-interface TourState {
-  /** The demo is on screen. */
-  on: boolean
-  /** The list of sections is open. */
-  menu: boolean
-  /** Asking what to do with the demo house on the way out. */
-  leaving: boolean
-  step: number
-  playing: boolean
-  /** The step's change is still being made. */
-  busy: boolean
-  /** What is being pointed at, as a CSS selector. */
-  ring?: string
-  speed: number
-  /** How long this step stays up, for the bar that counts it down; 0 when nothing is counting. */
-  countdown: number
-  /** Bumped each time a countdown starts, so the bar starts again. */
-  tick: number
-}
+import { useTour } from './state'
 
 /** Whether a step points at the tabs of the app. */
 export const aboutNav = (s: Step) => [s.at, s.then].some((x) => typeof x === 'string' && (x.includes('.nav') || x.includes('"nav-')))
 
 /** Whether a step is about the panel of the selected item. */
 const aboutPanel = (s: Step) => [s.at, s.then].some((x) => typeof x === 'string' && x.includes('.inspector'))
-
-/**
- * On a phone the panel of the selected item lies over the plan, so while the demo is on it stays folded to its
- * heading unless the step is about what is in it.
- */
-export const useTourFolds = () => useTour((t) => t.on && !aboutPanel(STEPS[t.step]))
-
-export const useTour = create<TourState>(() => ({ on: false, menu: false, leaving: false, step: 0, playing: false, busy: false, speed: 1, countdown: 0, tick: 0 }))
 
 const set = useTour.setState
 const get = useTour.getState
@@ -118,7 +90,7 @@ async function enter(i: number, how: 'forward' | 'jump') {
   const my = ++token
   stopTimer()
   const step = STEPS[i]
-  set({ step: i, busy: true, ring: undefined })
+  set({ step: i, busy: true, ring: undefined, folds: !aboutPanel(step) })
   if (how === 'jump' || !ctx) {
     await rebuild(i)
     if (my !== token) return
@@ -153,8 +125,8 @@ async function enter(i: number, how: 'forward' | 'jump') {
   schedule()
 }
 
-/** Open the list of sections — from anywhere, whether or not the demo is running. */
-export function openTourMenu() {
+/** Open the list of sections, whether or not the demo is running. */
+export function showMenu() {
   stopTimer()
   set({ menu: true })
 }

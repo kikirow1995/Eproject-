@@ -1995,7 +1995,13 @@ button.card {
 }
 @media (min-width: 761px) {
   .plan2d .diagram-hud {
-    left: 76px;
+    /* clear of the tools, and of the details of whatever is selected on the other side */
+    left: var(--dock-l, 80px);
+    width: min(380px, calc(100% - var(--dock-l, 80px) - 330px));
+    min-width: 240px;
+  }
+  .tray-open .diagram-hud {
+    bottom: calc(150px + var(--safe-b));
   }
 }
 
@@ -4594,4 +4600,39 @@ kbd {
     font-size: 9px;
     letter-spacing: -0.02em;
   }
+}
+
+.modal:focus {
+  outline: none;
+}
+.modal-foot.asking {
+  align-items: center;
+  background: var(--panel-2);
+}
+.modal-foot.asking > .grow {
+  display: block;
+}
+.toast:has(.toast-undo) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 8px 7px 16px;
+  text-align: left;
+  width: max-content;
+}
+.toast-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+  flex: 0 0 auto;
 }

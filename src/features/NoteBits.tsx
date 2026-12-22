@@ -184,6 +184,7 @@ export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
               void confirmDialog('Delete this note?', n.text.slice(0, 140)).then((ok) => {
                 if (!ok) return
                 act().mutate((d) => removeNote(d, id))
+                act().toastUndo('Note deleted')
                 onClose()
               })
             }

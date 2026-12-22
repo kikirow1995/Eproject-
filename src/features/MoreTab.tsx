@@ -1,5 +1,5 @@
 import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Download, FolderOpen, Library, ListChecks, MapPin, Moon, NotebookText, Package, Plus, Search, Send, Settings as SettingsIcon, ShoppingCart, SlidersHorizontal, Sun, TriangleAlert, Upload, DatabaseBackup, Workflow } from 'lucide-react'
-import { openTourMenu } from '../tour/tour'
+import { openTourMenu } from '../tour/state'
 import { useMemo, useRef, type ReactNode } from 'react'
 import { CABLE_TYPE, STANDARD_LONG } from '../elec/bs7671'
 import { cableSize } from '../elec/cables'
@@ -115,7 +115,7 @@ export function MoreTab() {
         <div className="title ellipsis">{view === 'menu' ? p.name : VIEW_TITLE[view]}</div>
         <span className="grow" />
         {!ro && (
-          <button className="icon-btn" onClick={openTourMenu} aria-label="Guided demo" title="Guided demo — watch how everything is done">
+          <button className="icon-btn" onClick={() => void openTourMenu()} aria-label="Guided demo" title="Guided demo — watch how everything is done">
             <CirclePlay size={19} />
           </button>
         )}
@@ -138,7 +138,7 @@ export function MoreTab() {
                 <Tile icon={<Calculator size={20} />} title="Calculators" text="Volt drop, Zs, cable size, conduit fill and more" onClick={() => setUi({ screen: 'tools' })} />
                 {!ro && <Tile icon={<Library size={20} />} title="Certificate library" text="Every certificate on this device" onClick={() => setUi({ screen: 'library' })} />}
                 {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Company and engineers" text="Your details, logo and test instruments" onClick={() => setUi({ screen: 'settings' })} />}
-                {!ro && <Tile icon={<CirclePlay size={20} />} title="Guided demo" text="Watch how everything is done, a part at a time" onClick={openTourMenu} />}
+                {!ro && <Tile icon={<CirclePlay size={20} />} title="Guided demo" text="Watch how everything is done, a part at a time" onClick={() => void openTourMenu()} />}
                 <Tile icon={<FolderOpen size={20} />} title="All projects" text="Close this one and choose another" onClick={() => void closeProject()} />
               </div>
             </>
@@ -334,7 +334,7 @@ export function MoreTab() {
                   </button>
                   {!ro && (
                     <>
-                      <button className="btn" onClick={openTourMenu}>
+                      <button className="btn" onClick={() => void openTourMenu()}>
                         <CirclePlay size={16} /> Guided demo
                       </button>
                       <button className="btn" onClick={() => setUi({ screen: 'settings' })}>

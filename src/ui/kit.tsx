@@ -1,24 +1,104 @@
 import { X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 
-export function Modal(props: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+/** The dialogs open now, the topmost last. */
+const layers: symbol[] = []
+/** Whether a dialog is open: shortcuts meant for what is behind it are left alone. */
+export const dialogOpen = () => layers.length > 0
+
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+const isTyping = (el: Element | null) => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button', 'color'].includes(el.type))
+
+/**
+ * A dialog. Escape closes the topmost one only, and Tab stays inside it.
+ *
+ * `draft` is for a dialog whose contents are lost unless its own button saves
+ * them: once something in it has been filled in, or `dirty` says it has been
+ * changed, closing it asks first. Most dialogs save as they are typed in and
+ * need neither.
+ */
+export function Modal(props: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; draft?: boolean; dirty?: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const typed = useRef(false)
+  const [asking, setAsking] = useState(false)
+  const title = useId()
+  const close = () => {
+    if (asking) return props.onClose()
+    if (props.dirty || (props.draft && typed.current)) return setAsking(true)
+    props.onClose()
+  }
+  const esc = useRef(close)
+  esc.current = () => (asking ? setAsking(false) : close())
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+    const el = box.current
+    const me = Symbol()
+    const from = document.activeElement
+    layers.push(me)
+    if (el && !el.contains(from)) el.focus({ preventScroll: true })
+    const onKey = (e: KeyboardEvent) => {
+      if (layers[layers.length - 1] !== me) return
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        esc.current()
+      } else if (e.key === 'Tab' && el && !document.documentElement.classList.contains('touring')) {
+        // round and round what is in the dialog, never out into what is behind it
+        const all = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null)
+        if (!all.length) return e.preventDefault()
+        const at = document.activeElement
+        const out = !el.contains(at) || at === el
+        if (e.shiftKey ? out || at === all[0] : at === all[all.length - 1] || (out && at !== el)) {
+          e.preventDefault()
+          all[e.shiftKey ? all.length - 1 : 0].focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      layers.splice(layers.indexOf(me), 1)
+      // back to the button that opened it, for whoever is working from the keyboard
+      if (from instanceof HTMLElement && from.isConnected && !el?.isConnected && !isTyping(from) && document.activeElement === document.body) from.focus({ preventScroll: true })
+    }
+  }, [])
+
   return (
-    <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div className={`modal ${props.wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
+    <div
+      className="scrim"
+      onPointerDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        // with the keyboard up on a phone, a tap outside puts that away and nothing else
+        const at = document.activeElement
+        if (e.pointerType === 'touch' && isTyping(at) && box.current?.contains(at)) (at as HTMLElement).blur()
+        else close()
+      }}
+    >
+      <div ref={box} className={`modal ${props.wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1}>
         <div className="modal-head">
-          <h2 className="grow ellipsis">{props.title}</h2>
-          <button className="icon-btn" onClick={props.onClose} aria-label="Close">
+          <h2 className="grow ellipsis" id={title}>
+            {props.title}
+          </h2>
+          <button className="icon-btn" onClick={close} aria-label="Close">
             <X size={18} />
           </button>
         </div>
-        <div className="modal-body">{props.children}</div>
-        {props.footer && <div className="modal-foot">{props.footer}</div>}
+        <div className="modal-body" onInput={() => (typed.current = true)}>
+          {props.children}
+        </div>
+        {asking ? (
+          <div className="modal-foot asking" role="alert">
+            <span className="grow small bold">This has not been saved.</span>
+            <button className="btn" onClick={props.onClose}>
+              Close without saving
+            </button>
+            <button className="btn primary" onClick={() => setAsking(false)}>
+              Go back to it
+            </button>
+          </div>
+        ) : (
+          props.footer && <div className="modal-foot">{props.footer}</div>
+        )}
       </div>
     </div>
   )

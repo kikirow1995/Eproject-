@@ -10,7 +10,7 @@ import { storage } from '../platform/storage'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 import { ProgressBar } from './ProgressTab'
 import { OnThisDevice } from './OnThisDevice'
-import { openTourMenu } from '../tour/tour'
+import { openTourMenu } from '../tour/state'
 
 export async function exportProject(id: string) {
   const kv = await storage()
@@ -69,7 +69,7 @@ export function Home() {
 
   // the first time the app is opened, offer the demo: watch it, pick a part, or skip it
   useEffect(() => {
-    if (!useStore.getState().settings.welcomed) openTourMenu()
+    if (!useStore.getState().settings.welcomed) void openTourMenu()
   }, [])
 
   const mine = index.filter((m) => !m.sharedBy)
@@ -182,7 +182,7 @@ export function Home() {
                 <button className="btn primary lg" onClick={() => setCreating(true)}>
                   <Plus size={18} /> New project
                 </button>
-                <button className="btn lg" onClick={openTourMenu} data-tour="demo">
+                <button className="btn lg" onClick={() => void openTourMenu()} data-tour="demo">
                   <CirclePlay size={18} /> Guided demo
                 </button>
                 <button className="btn lg" onClick={() => run(createProject('', true))}>
@@ -284,6 +284,7 @@ export function Home() {
         <Modal
           title="New project"
           onClose={() => setCreating(false)}
+          draft
           footer={
             <>
               <button className="btn" onClick={() => setCreating(false)}>

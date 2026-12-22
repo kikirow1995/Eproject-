@@ -2,7 +2,7 @@ import { Copy, Eye, Network, Trash2, Wand2 } from 'lucide-react'
 import { CABLE_TYPE, CABLE_TYPES, OCPD_TYPE, OCPD_TYPES, REF_METHOD, REF_METHODS, STANDARD } from '../elec/bs7671'
 import { calcAll, checkRing, connectedLoadW, designCurrent, isBuried, suggestCsa, type CircuitResult } from '../elec/calc'
 import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
-import { circuitRef, normaliseCable, nextWay, removeCircuit, uid } from '../model/ops'
+import { circuitRef, normaliseCable, nextWay, removeCircuit, sameWay, uid } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import { LightingMethod, RingOpen } from './Wiring'
 import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, RefMethod, RouteMode } from '../model/types'
@@ -14,7 +14,10 @@ const f1 = (n: number | undefined, dp = 1) => (n === undefined || !isFinite(n) ?
 export function Working({ r }: { r: CircuitResult }) {
   const c = r.circuit
   const cable = CABLE_TYPE[c.cable]
-  const capOk = r.Iz !== undefined && r.In <= r.Iz + 1e-9 && r.Ib <= r.In + 1e-9
+  // a ring shares its load between two legs: each needs 20 A of its cable, not the rating of the device
+  const ring = c.kind === 'ring'
+  const need = ring ? 20 : r.In
+  const capOk = r.Iz !== undefined && need <= r.Iz + 1e-9 && r.Ib <= r.In + 1e-9
   const vdOk = r.vdPct === undefined || r.vdPct <= r.vdLimit
   const zsOk = r.zsMax === undefined || r.zsDesign <= r.zsMax
   const none = r.lengthSource === 'none'
@@ -26,14 +29,22 @@ export function Working({ r }: { r: CircuitResult }) {
           <StatusChip status={capOk ? 'pass' : 'fail'} />
         </div>
         <div className="eq">
-          I<sub>b</sub> {f1(r.Ib)} A ≤ I<sub>n</sub> {f1(r.In, 0)} A ≤ I<sub>z</sub> {f1(r.Iz)} A
+          {ring ? (
+            <>
+              I<sub>z</sub> {f1(r.Iz)} A ≥ 20 A <span className="muted">for each leg of a ring on I<sub>n</sub> {f1(r.In, 0)} A</span>
+            </>
+          ) : (
+            <>
+              I<sub>b</sub> {f1(r.Ib)} A ≤ I<sub>n</sub> {f1(r.In, 0)} A ≤ I<sub>z</sub> {f1(r.Iz)} A
+            </>
+          )}
         </div>
         <div className="tiny muted">
           I<sub>z</sub> = I<sub>t</sub> {f1(r.It, 1)} A (Table {cable.table}, method {c.method}) × C<sub>a</sub> {r.Ca.toFixed(2)} × C<sub>g</sub> {r.Cg.toFixed(2)} × C<sub>i</sub> {r.Ci.toFixed(2)}
           {r.Cf !== 1 ? ` × Cf ${r.Cf}` : ''}
         </div>
-        <div className={`bar ${capOk ? (r.Iz && r.In / r.Iz > 0.9 ? 'warn' : '') : 'bad'}`}>
-          <i style={{ width: `${Math.min(100, r.Iz ? (r.In / r.Iz) * 100 : 100)}%` }} />
+        <div className={`bar ${capOk ? (r.Iz && need / r.Iz > 0.9 ? 'warn' : '') : 'bad'}`}>
+          <i style={{ width: `${Math.min(100, r.Iz ? (need / r.Iz) * 100 : 100)}%` }} />
         </div>
       </div>
 
@@ -146,6 +157,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
       if (x) fn(x)
     }, key)
   const points = p.points.filter((x) => x.circuitId === id).length
+  const shared = sameWay(p, c)
   const autoIb = designCurrent(p, { ...c, ib: undefined })
   const load = connectedLoadW(p, c)
 
@@ -171,6 +183,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               if (!(await confirmDialog('Delete this circuit?', `${points ? `Its ${points} point${points === 1 ? '' : 's'} and their cables` : 'Its cables'} will be removed too. You can undo this.`))) return
               onClose()
               mutate((d) => removeCircuit(d, id))
+              useStore.getState().toastUndo(`${c.name} deleted`)
             }}
           >
             <Trash2 size={16} /> Delete
@@ -226,6 +239,16 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               )}
             </div>
           </div>
+          {shared.length > 0 && (
+            <div className="issue info">
+              <div className="grow">
+                Way {circuitRef(p, c)} is also the number of <b>{shared.map((x) => x.name).join(', ')}</b>.
+              </div>
+              <button className="btn sm" data-edit onClick={() => mutate((d) => void (d.circuits.find((x) => x.id === id)!.way = nextWay(d, c.boardId)))}>
+                Use {nextWay(p, c.boardId)}
+              </button>
+            </div>
+          )}
           <div className="row wrap" style={{ gap: 5 }}>
             {CIRCUIT_COLORS.map((col) => (
               <button

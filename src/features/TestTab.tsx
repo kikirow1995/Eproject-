@@ -155,8 +155,8 @@ function Schedule() {
                               ))}
                           </div>
                           <div className="row" style={{ marginTop: 8 }}>
-                            <button className="btn sm" onClick={() => setUi({ activeCircuitId: c.id })}>
-                              Point readings
+                            <button className="btn sm" onClick={() => setUi({ activeCircuitId: c.id, testView: 'points' })}>
+                              Readings at every point
                             </button>
                           </div>
                         </>
@@ -182,7 +182,7 @@ function Schedule() {
                     {cs.map((c) => (
                       <tr key={c.id}>
                         <td>
-                          <button className="row btn ghost sm" style={{ padding: '0 4px', maxWidth: 210 }} onClick={() => setUi({ activeCircuitId: c.id })} title="Open point readings for this circuit" onDoubleClick={() => setUi({ circuitDetail: c.id, tab: 'circuits' })}>
+                          <button className="row btn ghost sm" style={{ padding: '0 4px', maxWidth: 210 }} onClick={() => setUi({ activeCircuitId: c.id, testView: 'points' })} title="The readings at every point of this circuit">
                             <span className="swatch" style={{ background: c.color }} />
                             <span className="ellipsis">
                               {circuitRef(p, c)}. {c.name}

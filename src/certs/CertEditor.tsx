@@ -235,6 +235,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
       d.certificates = d.certificates.filter((c) => c.id !== id)
       for (const c of d.certificates) if (c.replacedBy === id) delete c.replacedBy
     })
+    useStore.getState().toastUndo(`${certNo(cert)} deleted`)
   }
 
   const numberBox = (

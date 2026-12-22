@@ -84,7 +84,8 @@ export interface UI {
   circuitDetail?: ID
   certId?: ID
   assetId?: ID
-  toast?: { text: string; id: number }
+  /** `undo` puts a button on it that takes the change it speaks of back. */
+  toast?: { text: string; id: number; undo?: boolean }
   /** Request the plan view to centre on a position. */
   focus?: { p: Vec2; nonce: number }
   ghost: boolean
@@ -200,6 +201,8 @@ interface State {
   setLayers(patch: Partial<Layers>): void
   setSettings(fn: (s: Settings) => void): void
   toast(text: string, ms?: number): void
+  /** Say what has just been done, with a button to take it back. */
+  toastUndo(text: string): void
   select(sel: Selection): void
   /** Focus a target in the model view; `walk` drops into the 3D walk-through beside it. */
   goTo(target: Target, walk?: boolean): void
@@ -262,6 +265,8 @@ function keepUi(ui: UI, p: Project): UI {
   const node = (n?: NodeRef) => !n || (n.t === 'b' ? p.boards : p.points).some((x) => x.id === n.id)
   const out: Partial<UI> = {}
   if (!circuit(ui.solo)) out.solo = undefined
+  // the button on a message takes back the last change: once there has been another, it is not for that one
+  if (ui.toast?.undo) out.toast = undefined
   if (!circuit(ui.activeCircuitId)) out.activeCircuitId = undefined
   if (!circuit(ui.circuitDetail)) out.circuitDetail = undefined
   if (!node(ui.chainFrom)) out.chainFrom = undefined
@@ -299,7 +304,6 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** Asked once a visit for the browser to keep what is saved, even when the phone runs short of space. */
 let persistAsked = false
 /** A save that failed has been told about: say it once, not at every retry. */
-let saveFailing = false
 let lastStorageWarning = 0
 let lastLockNote = 0
 
@@ -404,8 +408,8 @@ export const useStore = create<State>((set, get) => ({
       const now = Date.now()
       if (now - lastStorageWarning < 30000) return
       lastStorageWarning = now
-      get().toast('Could not save to this device. Your work stays while this page is open — download a backup from More › Data.', 7000)
-    })
+      get().toast('Could not save to this device just now. Your work stays while this page is open, and the app keeps trying. To be safe, download a backup from More › Data.', 8000)
+    }, () => get().toast('Saved'))
     const kv = await storage()
     let index: ProjectMeta[] = []
     let saved: Settings | undefined
@@ -665,6 +669,12 @@ export const useStore = create<State>((set, get) => ({
     }, ms)
   },
 
+  toastUndo(text) {
+    if (readOnly(get()) || !get().past.length) return
+    get().toast(text, 7000)
+    set((s) => ({ ui: { ...s.ui, toast: s.ui.toast && { ...s.ui.toast, undo: true } } }))
+  },
+
   select(sel) {
     set((s) => ({ ui: { ...s.ui, selection: sel } }))
   },
@@ -778,23 +788,12 @@ export const useStore = create<State>((set, get) => ({
     // Cleared first: an edit made while this is being written marks it dirty again.
     const index = [metaOf(project), ...get().index.filter((m) => m.id !== project.id)]
     set({ index, dirty: false })
-    try {
-      const kv = await storage()
-      await kv.set(`project:${project.id}`, project)
-      await kv.set('index', index)
-    } catch (e) {
-      // not saved: keep it marked as changed and try again shortly, so nothing is lost while the problem lasts
-      console.error(e)
-      if (!get().dirty) set({ dirty: true })
-      if (!saveFailing) get().toast('This build could not be saved just now — trying again. Make a backup if this keeps happening.', 7000)
-      saveFailing = true
-      saveTimer = setTimeout(() => void get().save(), 4000)
-      return
-    }
-    if (saveFailing) {
-      saveFailing = false
-      get().toast('Saved')
-    }
+    // in one go, so that both are kept if the page is on its way out. What the device will not take is held and tried again.
+    const kv = await storage()
+    await kv.setMany([
+      [`project:${project.id}`, project],
+      ['index', index],
+    ])
     // once something is saved, ask the browser not to clear it when the phone runs short of space
     if (!persistAsked) {
       persistAsked = true
