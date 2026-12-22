@@ -72,8 +72,10 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
   const where = [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', ')
   const lines = [where, [p.ref && `Job ${p.ref}`, p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   '), s.company.name].filter(Boolean)
   for (const ln of lines) {
-    doc.text(doc.splitTextToSize(T(ln), W - 2 * M) as string[], M, y + 3.4)
-    y += 4.4
+    // a long address runs on to further lines: move down by as many as were drawn
+    const drawn = doc.splitTextToSize(T(ln), W - 2 * M) as string[]
+    doc.text(drawn, M, y + 3.4)
+    y += 4.4 * drawn.length
   }
   y += 3
   doc.setDrawColor(...LINE)

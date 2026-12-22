@@ -1,208 +1,204 @@
-import { Copy, FileDown, FilePlus2, FileText, Plus, Search, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { uid } from '../model/ops'
-import { useProject, useStore, useUi } from '../model/store'
-import type { Certificate } from '../model/types'
-import { confirmDialog, Empty, fmtDate, Modal } from '../ui/kit'
-import { newCertificate } from './autofill'
+import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, Plus, Search, Table2, Trash2 } from 'lucide-react'
+import { useMemo, useState, type MouseEvent } from 'react'
+import { downloadText, safeName } from '../model/actions'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
+import type { Certificate, ID } from '../model/types'
+import { confirmDialog, Empty, fmtDate } from '../ui/kit'
+import { downloadPdf } from './actions'
 import { CertEditor } from './CertEditor'
-import { FORM, FORM_CATEGORIES, FORMS } from './forms'
-import { certProgress, str, type FormDef } from './schema'
+import './certs.css'
+import { addedSince } from './covers'
+import { FORM } from './forms'
+import { certNo, duplicateNumbers } from './numbering'
+import { NewCertModal, NewFrom } from './NewCert'
+import { attention, registerCsv, registerRow, statusChip, statusLabel, type RegisterRow } from './register'
+import { certProgress, str } from './schema'
 
-export const statusChip = (s: Certificate['status']) => (s === 'issued' ? 'ok' : s === 'complete' ? 'blue' : '')
-export const statusLabel = (s: Certificate['status']) => (s === 'issued' ? 'Issued' : s === 'complete' ? 'Complete' : 'Draft')
-
-/** One-line outcome for the list: the EICR verdict, or a pass/fail result. */
-export function outcomeOf(form: FormDef, c: Certificate): { label: string; cls: string } | undefined {
-  const a = form.assess?.(c.data)
-  if (a && a.level !== 'none') return { label: a.label, cls: a.level === 'ok' ? 'ok' : a.level === 'bad' ? 'bad' : 'warn' }
-  const o = str(c.data.overall)
-  if (o) return { label: o, cls: /unsat|fail/i.test(o) ? 'bad' : 'ok' }
-  return undefined
-}
-
-export async function downloadPdf(c: Certificate) {
-  const { project, settings, toast } = useStore.getState()
-  const form = FORM[c.formId]
-  if (!project || !form) return
-  try {
-    const m = await import('./pdf')
-    await m.exportPdf(c, form, project, settings)
-  } catch (e) {
-    console.error(e)
-    toast('The PDF could not be created on this device.')
-  }
-}
-
-export function NewCertModal({ onClose }: { onClose: () => void }) {
-  const p = useProject()
-  const [q, setQ] = useState('')
-  const s = q.trim().toLowerCase()
-  const create = (f: FormDef) => {
-    const { settings, mutate, setSettings, setUi } = useStore.getState()
-    const cert = newCertificate(f.id, p, settings)
-    mutate((d) => void d.certificates.unshift(cert))
-    setSettings((x) => void (x.certSeq += 1))
-    setUi({ certId: cert.id })
-    onClose()
-  }
-  return (
-    <Modal wide title="New certificate" onClose={onClose}>
-      <div style={{ position: 'relative', marginBottom: 10 }}>
-        <Search size={15} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--faint)' }} />
-        <input className="input" style={{ paddingLeft: 32 }} placeholder="Search forms…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search forms" />
-      </div>
-      {FORM_CATEGORIES.map((cat) => {
-        const list = FORMS.filter((f) => f.category === cat && (!s || `${f.title} ${f.short} ${f.standard} ${f.description}`.toLowerCase().includes(s)))
-        if (!list.length) return null
-        return (
-          <div key={cat} style={{ marginBottom: 14 }}>
-            <div className="section-title">{cat}</div>
-            <div className="grid c2">
-              {list.map((f) => (
-                <button key={f.id} className="card click" style={{ textAlign: 'left' }} onClick={() => create(f)}>
-                  <div className="row" style={{ alignItems: 'flex-start' }}>
-                    <span className="proj-ico">
-                      <FileText size={18} />
-                    </span>
-                    <div className="grow">
-                      <div className="bold">{f.title}</div>
-                      <div className="tiny faint">{f.standard}</div>
-                      <div className="small muted" style={{ marginTop: 4 }}>
-                        {f.description}
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        )
-      })}
-      <p className="tiny faint">Each certificate starts filled in from this project: client and address, supply and earthing, boards, circuits and the test results you have recorded.</p>
-    </Modal>
-  )
-}
+type Show = 'all' | 'look' | 'old' | Certificate['status']
 
 export function CertsTab() {
   const p = useProject()
   const ui = useUi()
-  const { setUi, mutate, toast, setSettings } = useStore.getState()
+  const viewer = useStore((s) => readOnly(s))
+  const { setUi, mutate } = useStore.getState()
   const [q, setQ] = useState('')
-  const [status, setStatus] = useState<'all' | Certificate['status']>('all')
-  const [adding, setAdding] = useState(false)
-  const list = useMemo(() => {
-    const s = q.trim().toLowerCase()
+  const [show, setShow] = useState<Show>('all')
+  const [adding, setAdding] = useState<{ formId?: string; scope?: ID[] } | null>(null)
+  const [from, setFrom] = useState<Certificate | null>(null)
+
+  const all = useMemo(() => {
+    const dup = duplicateNumbers(p.certificates)
     return p.certificates
-      .filter((c) => status === 'all' || c.status === status)
-      .filter((c) => {
-        const f = FORM[c.formId]
-        return !s || `${c.number} ${f?.title ?? ''} ${f?.short ?? ''} ${str(c.data.clientName)} ${str(c.data.siteAddress)}`.toLowerCase().includes(s)
+      .map((c) => {
+        const row = registerRow(p, c)
+        return row && { ...row, look: attention(p, c, undefined, dup) }
       })
-  }, [p.certificates, q, status])
+      .filter((x): x is RegisterRow & { look: string[] } => !!x)
+  }, [p])
+  const added = useMemo(() => (viewer ? undefined : addedSince(p)), [p, viewer])
 
   if (ui.certId && p.certificates.some((c) => c.id === ui.certId)) return <CertEditor id={ui.certId} />
 
-  const count = (s: Certificate['status']) => p.certificates.filter((c) => c.status === s).length
+  const is: Record<Show, (r: (typeof all)[number]) => boolean> = {
+    all: () => true,
+    look: (r) => r.look.length > 0,
+    old: (r) => !!r.c.replacedBy,
+    draft: (r) => r.c.status === 'draft',
+    complete: (r) => r.c.status === 'complete',
+    issued: (r) => r.c.status === 'issued' && !r.c.replacedBy,
+  }
+  const s = q.trim().toLowerCase()
+  const list = all.filter(is[show]).filter((r) => !s || `${r.no} ${r.form.title} ${r.form.short} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)}`.toLowerCase().includes(s))
+  const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
+
+  const stop = (e: MouseEvent, fn: () => void) => {
+    e.stopPropagation()
+    fn()
+  }
+
   return (
     <>
-      <div className="topbar">
+      <div className="topbar cx-top">
         <div className="title ellipsis">Certificates</div>
         <div className="grow" style={{ position: 'relative', maxWidth: 360 }}>
-          <Search size={15} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--faint)' }} />
+          <Search size={15} style={{ position: 'absolute', left: 10, top: 12, color: 'var(--faint)' }} />
           <input className="input" style={{ paddingLeft: 32 }} placeholder="Search certificates…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search certificates" />
         </div>
         <span className="grow desk-only" />
-        <button className="btn primary" onClick={() => setAdding(true)}>
-          <Plus size={16} /> <span className="desk-only">New certificate</span>
-        </button>
+        {all.length > 0 && (
+          <button className="btn" title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
+            <Table2 size={16} /> <span className="desk-only">CSV</span>
+          </button>
+        )}
+        {!viewer && (
+          <button className="btn primary" onClick={() => setAdding({})}>
+            <Plus size={16} /> <span className="desk-only">New certificate</span>
+          </button>
+        )}
       </div>
-      <div className="page">
+      <div className="page cx-root">
         <div className="page-inner col gap12">
-          {p.certificates.length === 0 ? (
-            <div className="card">
-              <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text="EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this project, so you only add what you measured and saw.">
-                <button className="btn primary" onClick={() => setAdding(true)}>
-                  Start a certificate
+          {added && (
+            <div className="cx-prompt">
+              <FilePlus2 size={20} style={{ color: 'var(--accent)' }} />
+              <div className="cx-grow small">
+                <b>
+                  {added.circuits.length} circuit{added.circuits.length === 1 ? ' has' : 's have'} been added since {certNo(added.since)}
+                </b>
+                <div className="muted">
+                  {added.circuits
+                    .slice(0, 4)
+                    .map((c) => c.name)
+                    .join(', ')}
+                  {added.circuits.length > 4 ? ` and ${added.circuits.length - 4} more` : ''}. {added.draft ? `${certNo(added.draft)} is being written for ${added.loose.length ? 'some of them' : added.circuits.length === 1 ? 'it' : 'them'}.` : `No issued certificate covers ${added.circuits.length === 1 ? 'it' : 'them'}.`}
+                </div>
+              </div>
+              {added.draft && !added.loose.length ? (
+                <button className="btn sm" onClick={() => setUi({ certId: added.draft!.id })}>
+                  Open {certNo(added.draft)}
                 </button>
-              </Empty>
+              ) : (
+                <>
+                  <button className="btn sm primary" onClick={() => setAdding({ formId: 'eic', scope: added.loose.map((c) => c.id) })}>
+                    New EIC for {added.loose.length === 1 ? 'it' : 'them'}
+                  </button>
+                  {added.loose.length === 1 && (
+                    <button className="btn sm" onClick={() => setAdding({ formId: 'meiwc', scope: added.loose.map((c) => c.id) })}>
+                      Minor Works
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          {all.length === 0 ? (
+            <div className="card">
+              {viewer ? (
+                <Empty icon={<FileText size={26} />} title="No certificates here" text="None have been issued for this job, or they were left out of this copy." />
+              ) : (
+                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text="EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this project, so you only add what you measured and saw.">
+                  <button className="btn primary" onClick={() => setAdding({})}>
+                    Start a certificate
+                  </button>
+                </Empty>
+              )}
             </div>
           ) : (
             <>
-              <div className="row wrap" style={{ gap: 6 }}>
-                <button className={`btn sm ${status === 'all' ? 'on' : ''}`} onClick={() => setStatus('all')}>
-                  All {p.certificates.length}
-                </button>
-                {(['draft', 'complete', 'issued'] as const).map((s) => (
-                  <button key={s} className={`btn sm ${status === s ? 'on' : ''}`} onClick={() => setStatus(status === s ? 'all' : s)}>
-                    {statusLabel(s)} {count(s)}
-                  </button>
-                ))}
-              </div>
+              {tabs.length > 2 && (
+                <div className="row wrap" style={{ gap: 6 }}>
+                  {tabs.map((t) => (
+                    <button key={t.id} className={`btn sm ${show === t.id ? 'on' : ''}`} onClick={() => setShow(show === t.id ? 'all' : t.id)}>
+                      {t.label} {t.n}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="grid cards">
-                {list.map((c) => {
-                  const f = FORM[c.formId]
-                  if (!f) return null
-                  const pct = Math.round(certProgress(f, c) * 100)
-                  const out = outcomeOf(f, c)
+                {list.map(({ c, form, no, covers, outcome, due, state, look }) => {
+                  const pct = Math.round(certProgress(form, c) * 100)
                   return (
-                    <div key={c.id} className="card click col gap4" role="button" tabIndex={0} onClick={() => setUi({ certId: c.id })} onKeyDown={(e) => e.key === 'Enter' && setUi({ certId: c.id })}>
+                    <div key={c.id} className={`card click col gap4 cx-card ${c.replacedBy ? 'cx-old-issue' : ''}`} role="button" tabIndex={0} onClick={() => setUi({ certId: c.id })} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setUi({ certId: c.id })}>
                       <div className="row" style={{ alignItems: 'flex-start' }}>
                         <span className="proj-ico">
                           <FileText size={18} />
                         </span>
-                        <div className="grow">
-                          <div className="bold ellipsis">{f.short}</div>
-                          <div className="tiny muted ellipsis">
-                            {c.number} · {f.standard}
-                          </div>
+                        <div className="grow" style={{ minWidth: 0 }}>
+                          <div className="bold ellipsis">{form.short}</div>
+                          <div className="tiny muted ellipsis">{no}</div>
                         </div>
-                        <span className={`chip ${statusChip(c.status)}`}>{statusLabel(c.status)}</span>
+                        <span className={`chip ${statusChip(c)}`}>{statusLabel(c)}</span>
                       </div>
-                      <div className="progress" aria-label={`${pct}% filled in`}>
-                        <i style={{ width: `${pct}%` }} />
-                      </div>
+                      {c.status !== 'issued' && (
+                        <div className="progress" aria-label={`${pct}% filled in`}>
+                          <i style={{ width: `${pct}%` }} />
+                        </div>
+                      )}
+                      {covers && <div className="small ellipsis">{covers}</div>}
                       <div className="row wrap small muted" style={{ gap: 6 }}>
-                        <span>{pct}% filled in</span>
-                        <span>· edited {fmtDate(c.updated)}</span>
-                        {out && <span className={`chip ${out.cls}`}>{out.label}</span>}
+                        <span>{c.status === 'issued' ? `Issued ${fmtDate(c.issued)}` : `${pct}% filled in · edited ${fmtDate(c.updated)}`}</span>
+                        {outcome && <span className={`chip ${outcome.cls}`}>{outcome.label}</span>}
                       </div>
+                      {due && c.status === 'issued' && (
+                        <div className="row small" style={{ gap: 6, color: state === 'overdue' ? 'var(--bad)' : state === 'soon' ? 'var(--warn)' : 'var(--muted)' }}>
+                          <CalendarClock size={14} /> Next {state === 'overdue' ? 'was due' : 'due'} {fmtDate(due)}
+                        </div>
+                      )}
+                      {look
+                        .filter((t) => !t.startsWith('Next inspection'))
+                        .map((t) => (
+                          <div key={t} className="row small" style={{ gap: 6, color: 'var(--warn)', alignItems: 'flex-start' }}>
+                            <AlertTriangle size={14} style={{ flex: '0 0 auto', marginTop: 2 }} /> <span>{t}</span>
+                          </div>
+                        ))}
+                      <span className="grow" />
                       <div className="row" style={{ gap: 4, marginTop: 2 }}>
-                        <button
-                          className="btn sm"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void downloadPdf(c)
-                          }}
-                        >
+                        <button className="btn sm" onClick={(e) => stop(e, () => void downloadPdf(c))}>
                           <FileDown size={14} /> PDF
                         </button>
-                        <button
-                          className="btn sm"
-                          title="Start a new certificate with the same details"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            const { settings } = useStore.getState()
-                            const now = new Date().toISOString()
-                            const copy: Certificate = { ...c, id: uid(), number: `${f.prefix}-${String(settings.certSeq).padStart(4, '0')}`, status: 'draft', issued: undefined, created: now, updated: now, data: JSON.parse(JSON.stringify(c.data)) as Record<string, unknown> }
-                            mutate((d) => void d.certificates.unshift(copy))
-                            setSettings((x) => void (x.certSeq += 1))
-                            toast(`Copied as ${copy.number}`)
-                          }}
-                        >
-                          <Copy size={14} /> Copy
-                        </button>
-                        <span className="grow" />
-                        <button
-                          className="icon-btn sm"
-                          aria-label="Delete certificate"
-                          onClick={async (e) => {
-                            e.stopPropagation()
-                            if (await confirmDialog('Delete this certificate?', `${c.number} will be removed from this project. You can undo this.`)) mutate((d) => void (d.certificates = d.certificates.filter((x) => x.id !== c.id)))
-                          }}
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        {!viewer && (
+                          <>
+                            <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => setFrom(c))}>
+                              <Copy size={14} /> New from this
+                            </button>
+                            <span className="grow" />
+                            <button
+                              className="icon-btn sm"
+                              aria-label={`Delete ${no}`}
+                              onClick={(e) =>
+                                stop(e, async () => {
+                                  if (await confirmDialog('Delete this certificate?', c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${no} will be removed from this project. You can undo this.`))
+                                    mutate((d) => {
+                                      d.certificates = d.certificates.filter((x) => x.id !== c.id)
+                                      for (const x of d.certificates) if (x.replacedBy === c.id) delete x.replacedBy
+                                    })
+                                })
+                              }
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   )
@@ -213,7 +209,8 @@ export function CertsTab() {
           )}
         </div>
       </div>
-      {adding && <NewCertModal onClose={() => setAdding(false)} />}
+      {adding && <NewCertModal start={adding} onClose={() => setAdding(null)} />}
+      {from && FORM[from.formId] && <NewFrom src={from} onClose={() => setFrom(null)} />}
     </>
   )
 }

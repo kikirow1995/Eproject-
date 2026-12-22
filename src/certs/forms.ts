@@ -7,7 +7,7 @@
 
 import { STANDARD } from '../elec/bs7671'
 import { EICR_ITEMS, EICR_OUTCOMES, EIC_ITEMS, EIC_OUTCOMES, PASS_FAIL } from './schedules'
-import { chkKey, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
+import { chkKey, extraItems, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
 
 type W = FieldDef['w']
 const t = (id: string, label: string, w?: W, x: Partial<FieldDef> = {}): FieldDef => ({ id, label, type: 'text', w, ...x })
@@ -173,11 +173,19 @@ const EIC: FormDef = {
 
 // ───────── Electrical Installation Condition Report ─────────
 
+/**
+ * The verdict the recorded codes point to. Every observation counts once; a
+ * coded item on the inspection schedule counts too — the items added on the
+ * certificate included — unless an observation already stands for it.
+ */
 function assessEicr(data: Record<string, unknown>): Assessment {
   const codes = new Map<string, number>()
   const add = (c: string) => codes.set(c, (codes.get(c) ?? 0) + 1)
-  for (const o of observations(data)) add(o.code)
-  for (const it of EICR_ITEMS) {
+  const obs = observations(data)
+  for (const o of obs) add(o.code)
+  const linked = new Set(obs.map((o) => o.item).filter(Boolean))
+  for (const it of [...EICR_ITEMS, ...extraItems(data, 'insp')]) {
+    if (it.head || linked.has(it.no)) continue
     const v = data[chkKey('insp', it.no)]
     if (v === 'C1' || v === 'C2' || v === 'C3' || v === 'FI') add(v)
   }
@@ -320,7 +328,19 @@ const MEIWC: FormDef = {
       kind: 'fields',
       id: 'earthing',
       title: 'C. Supply and earthing',
-      fields: [sel('earthing', 'System earthing arrangement', EARTHING, 4), yn('earthingAdequate', 'Earthing and bonding arrangements adequate for the work', 4, ['Yes', 'No']), t('ze', 'Ze (or Zdb at the board)', 4, { unit: 'Ω' })],
+      fields: [
+        sel('earthing', 'System earthing arrangement', EARTHING, 4),
+        yn('earthingAdequate', 'Earthing and bonding arrangements adequate for the work', 4, ['Yes', 'No']),
+        t('ze', 'Ze (or Zdb at the board)', 4, { unit: 'Ω' }),
+        yn('earthPresent', 'Earthing conductor present', 4, ['Yes', 'No']),
+        t('earthCsa', 'Earthing conductor csa', 4, { unit: 'mm²' }),
+        t('bondCsa', 'Main protective bonding csa', 4, { unit: 'mm²' }),
+        ck('bondWater', 'Bonded: water installation pipes', 3),
+        ck('bondGas', 'Bonded: gas installation pipes', 3),
+        ck('bondOil', 'Bonded: oil installation pipes', 3),
+        ck('bondSteel', 'Bonded: structural steel', 3),
+        t('bondOther', 'Bonded: other (specify)', 12),
+      ],
     },
     {
       kind: 'fields',
@@ -730,7 +750,7 @@ const PAT: FormDef = {
   description: 'Equipment register with visual inspection, earth continuity and insulation results. Pulls appliances from the asset register.',
   sections: [
     { kind: 'fields', id: 'client', title: 'Client and site', fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Site address'), d('visitDate', 'Date of testing', 4), t('instMft', 'Test instrument serial number', 4), d('nextVisit', 'Suggested re-test date', 4)] },
-    { kind: 'table', id: 'items', title: 'Equipment register', columns: [{ id: 'tag', label: 'ID', w: 4 }, { id: 'desc', label: 'Description', w: 9 }, { id: 'location', label: 'Location', w: 7 }, { id: 'cls', label: 'Class', w: 3, type: 'select', options: ['I', 'II', 'III'] }, { id: 'visual', label: 'Visual', w: 2, type: 'tick' }, { id: 'earth', label: 'Earth (Ω)', w: 3 }, { id: 'ir', label: 'IR (MΩ)', w: 3 }, { id: 'fuse', label: 'Fuse (A)', w: 3 }, { id: 'result', label: 'Result', w: 3, type: 'select', options: ['Pass', 'Fail'] }, { id: 'notes', label: 'Notes', w: 7 }], addLabel: 'Add item' },
+    { kind: 'table', id: 'items', title: 'Equipment register', columns: [{ id: 'tag', label: 'ID', w: 4 }, { id: 'desc', label: 'Description', w: 9 }, { id: 'location', label: 'Location', w: 7 }, { id: 'cls', label: 'Class', w: 3, type: 'select', options: ['I', 'II', 'III'] }, { id: 'visual', label: 'Visual', w: 3, type: 'tick' }, { id: 'earth', label: 'Earth (Ω)', w: 3 }, { id: 'ir', label: 'IR (MΩ)', w: 3 }, { id: 'fuse', label: 'Fuse (A)', w: 3 }, { id: 'result', label: 'Result', w: 3, type: 'select', options: ['Pass', 'Fail'] }, { id: 'notes', label: 'Notes', w: 7 }], addLabel: 'Add item' },
     { kind: 'fields', id: 'summary', title: 'Summary', fields: [t('patTested', 'Items tested', 3), t('patPassed', 'Passed', 3), t('patFailed', 'Failed', 3), a('defects', 'Failed items and action taken')] },
     { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('engineer', 'Inspected and tested by', 'I certify that the equipment listed has been inspected and tested in accordance with the IET Code of Practice and the results are as recorded.')] },
   ],

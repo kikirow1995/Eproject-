@@ -166,22 +166,29 @@ export const BOARD_FIELDS: FieldDef[] = [
   { id: 'phaseSeq', label: 'Phase sequence confirmed', type: 'select', options: ['', 'Yes', 'No', 'N/A'], w: 3 },
 ]
 
-/** One row per circuit: details (left) then test results (right). */
+/**
+ * One row per circuit: details (left) then test results (right), in the order
+ * of the model schedule. A row filled from the project also carries `cid`, the
+ * circuit it came from, which is never shown or printed.
+ */
 export const CIRCUIT_COLS: ColumnDef[] = [
   { id: 'no', label: 'Circuit number', short: 'No.', w: 3 },
-  { id: 'desc', label: 'Circuit description', short: 'Description', w: 12 },
-  { id: 'wiring', label: 'Type of wiring', short: 'Wiring', w: 3 },
+  { id: 'desc', label: 'Circuit description', short: 'Description', w: 11 },
+  { id: 'wiring', label: 'Type of wiring', short: 'Wire', w: 3 },
   { id: 'method', label: 'Reference method', short: 'Ref.', w: 3 },
   { id: 'points', label: 'Number of points served', short: 'Pts', w: 3 },
   { id: 'live', label: 'Live conductor (mm²)', short: 'Live', w: 3 },
   { id: 'cpc', label: 'cpc (mm²)', short: 'cpc', w: 3 },
+  { id: 'maxT', label: 'Maximum disconnection time (s)', short: 'Max t', w: 3 },
   { id: 'bs', label: 'Protective device BS (EN)', short: 'BS (EN)', w: 5 },
   { id: 'type', label: 'Device type', short: 'Type', w: 3 },
   { id: 'rating', label: 'Rating (A)', short: 'In', w: 3 },
   { id: 'ka', label: 'Breaking capacity (kA)', short: 'kA', w: 3 },
   { id: 'maxZs', label: 'Maximum permitted Zs (Ω)', short: 'Max Zs', w: 4 },
+  { id: 'rcdBs', label: 'RCD BS (EN)', short: 'RCD BS', w: 5 },
   { id: 'rcdType', label: 'RCD type', short: 'RCD', w: 3 },
   { id: 'rcdIdn', label: 'RCD IΔn (mA)', short: 'IΔn', w: 3 },
+  { id: 'rcdRating', label: 'RCD rating (A)', short: 'RCD In', w: 3 },
   { id: 'r1', label: 'Ring r1 (line) Ω', short: 'r1', w: 3 },
   { id: 'rn', label: 'Ring rn (neutral) Ω', short: 'rn', w: 3 },
   { id: 'r2', label: 'Ring r2 (cpc) Ω', short: 'r2', w: 3 },
@@ -190,20 +197,41 @@ export const CIRCUIT_COLS: ColumnDef[] = [
   { id: 'irV', label: 'Insulation test voltage (V)', short: 'IR V', w: 3 },
   { id: 'irLL', label: 'Insulation resistance live–live (MΩ)', short: 'L–L', w: 3 },
   { id: 'irLE', label: 'Insulation resistance live–earth (MΩ)', short: 'L–E', w: 3 },
-  { id: 'pol', label: 'Polarity', short: 'Pol', w: 2, type: 'tick' },
+  { id: 'pol', label: 'Polarity', short: 'Pol', w: 3, type: 'tick' },
   { id: 'zs', label: 'Maximum measured Zs (Ω)', short: 'Zs', w: 4 },
   { id: 'rcdMs', label: 'RCD disconnection time (ms)', short: 'ms', w: 3 },
-  { id: 'rcdBtn', label: 'RCD test button', short: 'RCD btn', w: 2, type: 'tick' },
-  { id: 'afdd', label: 'AFDD test button', short: 'AFDD', w: 2, type: 'tick' },
-  { id: 'remarks', label: 'Remarks', short: 'Remarks', w: 8 },
+  { id: 'rcdBtn', label: 'RCD test button', short: 'Btn', w: 3, type: 'tick' },
+  { id: 'afdd', label: 'AFDD test button', short: 'AFDD', w: 3, type: 'tick' },
+  { id: 'remarks', label: 'Remarks', short: 'Remarks', w: 7 },
 ]
+
+/** Where the test results begin: everything before is circuit details. */
+export const FIRST_RESULT = CIRCUIT_COLS.findIndex((c) => c.id === 'r1')
+export const RESULT_COLS = new Set(CIRCUIT_COLS.slice(FIRST_RESULT).map((c) => c.id))
+
+/** Board boxes that are findings rather than details. */
+export const BOARD_RESULTS = new Set(['zdb', 'ipf', 'spdStatus', 'polarity', 'phaseSeq'])
+
+/** Nothing has been put in a box. "N/A", "LIM" and the like are something. */
+export const blank = (v: unknown): boolean => str(v).trim() === ''
+
+/** A reading as a number, where it is one: ">999" is 999, "LIM" and "N/A" are not numbers. */
+export function reading(v: unknown): number | undefined {
+  const m = /^\s*[<>≥≤]?\s*(\d+(?:[.,]\d+)?)\s*$/.exec(str(v))
+  return m ? Number(m[1].replace(',', '.')) : undefined
+}
 
 export const WIRING_CODES =
   'Type of wiring: A thermoplastic insulated/sheathed cables · B thermoplastic cables in metallic conduit · C thermoplastic cables in non-metallic conduit · D thermoplastic cables in metallic trunking · E thermoplastic cables in non-metallic trunking · F thermoplastic SWA cables · G thermosetting SWA cables · H mineral-insulated cables · O other'
 
+/** Items added on a certificate are kept as X1, X2 …, and shown and printed as A1, A2 … under a heading of their own. */
+export const isAdded = (no: string): boolean => /^X\d+$/.test(no)
+export const itemLabel = (no: string): string => (isAdded(no) ? `A${no.slice(1)}` : no === '+' ? 'A' : no)
+export const extraItems = (data: Record<string, unknown>, sectionId: string): CheckItem[] => (data[`extra:${sectionId}`] as CheckItem[] | undefined) ?? []
+
 /** Built-in checklist items plus any the user added on this certificate. */
 export function allItems(sec: Extract<SectionDef, { kind: 'checklist' }>, data: Record<string, unknown>): CheckItem[] {
-  const extra = (data[`extra:${sec.id}`] as CheckItem[] | undefined) ?? []
+  const extra = extraItems(data, sec.id)
   return extra.length ? [...sec.items, { no: '+', text: 'Additional items', head: true }, ...extra] : sec.items
 }
 

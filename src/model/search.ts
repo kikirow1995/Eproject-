@@ -3,6 +3,7 @@
 // goes into one list that can be searched in plain words and gone to.
 
 import { formShort, formTitle } from '../certs/names'
+import { certNo } from '../certs/numbering'
 import { atticOf, storeys } from '../geom/attic'
 import { polyArea, roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
@@ -254,8 +255,8 @@ export function buildIndex(p: Project): Found[] {
       type: 'cert',
       group: 'certs',
       id: c.id,
-      title: `${formShort(c.formId)} ${c.number}`.trim(),
-      sub: [formTitle(c.formId), c.status === 'issued' ? 'issued' : c.status === 'complete' ? 'complete' : 'draft'].join(' · '),
+      title: `${formShort(c.formId)} ${certNo(c)}`.trim(),
+      sub: [formTitle(c.formId), c.replacedBy ? 'superseded' : c.status === 'issued' ? 'issued' : c.status === 'complete' ? 'complete' : 'draft'].join(' · '),
       where: (c.issued ?? c.updated ?? c.created ?? '').slice(0, 10),
       code: c.number,
       words: 'certificate cert report form',

@@ -1,3 +1,4 @@
+import { isStartingBs, MAIN_BS, mainBsOf } from '../certs/mainDevice'
 import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
 import { PartRoof, RoofControls, seeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
@@ -899,7 +900,13 @@ function BoardEditor({ id }: { id: ID }) {
         <Select
           label="Main device"
           value={b.mainType}
-          onChange={(v) => set((x) => void (x.mainType = v))}
+          onChange={(v) =>
+            set((x) => {
+              x.mainType = v
+              // the standard goes with the kind of device, unless one was typed
+              if (isStartingBs(x.mainBs)) x.mainBs = MAIN_BS[v]
+            })
+          }
           options={[
             { value: 'switch', label: 'Main switch' },
             { value: 'rcd', label: 'RCD' },
@@ -909,6 +916,14 @@ function BoardEditor({ id }: { id: ID }) {
           ]}
         />
         <Num label="Rating" unit="A" value={b.mainRating} min={1} required onChange={(v) => set((x) => void (x.mainRating = v!))} />
+        <Text label="Main device BS (EN)" value={mainBsOf(b)} onChange={(v) => set((x) => void (x.mainBs = v), `bbs${id}`)} />
+        {b.mainType === 'rcd' && (
+          <>
+            <Num label="RCD IΔn" unit="mA" value={b.mainIdn} min={1} onChange={(v) => set((x) => void (x.mainIdn = v))} />
+            <Select label="RCD type" value={b.mainRcdType ?? ''} onChange={(v) => set((x) => void (x.mainRcdType = v || undefined))} options={[{ value: '', label: '—' }, 'AC', 'A', 'F', 'B']} />
+            <Num label="RCD time delay" unit="ms" value={b.mainDelay} min={0} placeholder="None" onChange={(v) => set((x) => void (x.mainDelay = v))} />
+          </>
+        )}
       </div>
       <Field label="Supplied from">
         <select value={b.fedBy} onChange={(e) => set((x) => void (x.fedBy = e.target.value))}>

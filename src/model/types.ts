@@ -304,6 +304,8 @@ export interface Board extends Placed {
   mainBs: string
   mainIdn?: number
   mainRcdType?: RcdType
+  /** Rated time delay of an RCD main switch, ms (0 or not set: none). */
+  mainDelay?: number
   /** 'origin' or the id of the distribution circuit that feeds this board. */
   fedBy: 'origin' | ID
   /** Measured loop impedance at the board, Ω (overrides the calculated value). */
@@ -652,6 +654,29 @@ export interface Certificate {
   issued?: string
   /** Field values keyed by field id; see certs/schema.ts. */
   data: Record<string, unknown>
+  /** The circuits this certificate is for. Not set: the installation as a whole. Settled when it is issued. */
+  covers?: ID[]
+  /** How many times it has been amended since it was first issued: 1 prints as "Rev A". */
+  rev?: number
+  /** An amendment: the issued certificate it takes the place of. */
+  replaces?: ID
+  /** An issued certificate that has since been amended: the one that took its place. */
+  replacedBy?: ID
+  /** The day the first issue went out, kept through every amendment. */
+  firstIssued?: string
+  /** Who issued it, as Settings stood on the day, so that later changes there leave an issued certificate alone. */
+  snapshot?: CertSnapshot
+  /** When it was last filled from the project, and a mark of the circuits and readings as they then stood. */
+  pulled?: { at: string; mark: string }
+  /** What the check before issue raised and the person issuing it accepted. */
+  accepted?: string[]
+}
+
+/** The company block, logo and engineer printed on an issued certificate. */
+export interface CertSnapshot {
+  company: Settings['company']
+  engineer?: { name: string; position: string }
+  at: string
 }
 
 // ───────────────────────── Progress on the job ─────────────────────────

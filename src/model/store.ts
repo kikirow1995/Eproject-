@@ -1,4 +1,6 @@
 import { produce } from 'immer'
+import { draftsForCopy } from '../certs/life'
+import { highestAny } from '../certs/numbering'
 import { settleAttics } from './attic'
 import { create } from 'zustand'
 import { onStorageProblem, requestPersistence, storage } from '../platform/storage'
@@ -528,7 +530,10 @@ export const useStore = create<State>((set, get) => ({
       get().toast('That project could not be loaded.')
       return
     }
-    const copy: Project = { ...raw, id: uid(), name: `${raw.name} (copy)`, created: nowIso(), updated: nowIso() }
+    // the certificates issued for the first job belong to it alone; drafts go along, with numbers of their own
+    const { certs, seq } = draftsForCopy(raw.certificates ?? [], Math.max(get().settings.certSeq, highestAny(raw.certificates ?? []) + 1))
+    const copy: Project = { ...raw, id: uid(), name: `${raw.name} (copy)`, created: nowIso(), updated: nowIso(), certificates: certs }
+    if (certs.length) get().setSettings((s) => void (s.certSeq = seq))
     await kv.set(`project:${copy.id}`, copy)
     const index = [metaOf(copy), ...get().index]
     await kv.set('index', index)

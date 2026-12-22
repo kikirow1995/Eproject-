@@ -8,7 +8,9 @@ import { jsPDF } from 'jspdf'
 import autoTable, { type CellDef, type RowInput, type UserOptions } from 'jspdf-autotable'
 import { downloadBlob, safeName } from '../model/actions'
 import type { Certificate, Project, Settings } from '../model/types'
-import { allItems, BOARD_FIELDS, boards, chkKey, CIRCUIT_COLS, observations, rows, sigKey, str, WIRING_CODES, type FieldDef, type FormDef, type ObsRow } from './schema'
+import { issuer } from './life'
+import { certNo, revLabel } from './numbering'
+import { allItems, BOARD_FIELDS, boards, chkKey, CIRCUIT_COLS, FIRST_RESULT, itemLabel, observations, rows, sigKey, str, WIRING_CODES, type FieldDef, type FormDef, type ObsRow } from './schema'
 
 type RGB = [number, number, number]
 const INK: RGB = [22, 27, 34]
@@ -123,6 +125,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   }
   const T = (v: unknown) => (FONT === 'helvetica' ? ascii(str(v)) : str(v))
   const data = cert.data
+  // whose certificate it is: as issued, or as the copy was handed over, or as Settings stand now
+  const co = issuer(cert, p, s)
   const W = () => doc.internal.pageSize.getWidth()
   const H = () => doc.internal.pageSize.getHeight()
   let y = TOP
@@ -192,7 +196,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         const label = wrap(T(c.f.label), c.w - 3)
         font(8.8)
         const raw = c.f.type === 'date' ? dateText(str(value(c.f))) : str(value(c.f))
-        const text = raw && c.f.unit ? `${raw} ${c.f.unit}` : raw
+        // a mark is not a measurement: "N/A", not "N/A mA"
+        const text = raw && c.f.unit && /\d/.test(raw) ? `${raw} ${c.f.unit}` : raw
         const val = text ? text.split('\n').flatMap((t) => wrap(T(t), c.w - 3)) : []
         const minLines = c.f.type === 'area' ? 2 : 1
         return { ...c, label, val, h: 1.4 + label.length * lineH(6.2) + Math.max(minLines, val.length) * lineH(8.8) + 1.2 }
@@ -206,7 +211,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         doc.rect(x, y, c.w, h)
         font(6.2, false, MUTED)
         doc.text(c.label, x + 1.5, y + 1.2 + 6.2 * 0.3528)
-        const colour = c.f.type === 'choice' || c.f.type === 'select' ? outcomeColour(c.val.join(' ')) : undefined
+        // "AFDD fitted: No" is a fact, not a failure
+        const colour = (c.f.type === 'choice' || c.f.type === 'select') && !/fitted|attached/i.test(c.f.label) ? outcomeColour(c.val.join(' ')) : undefined
         font(8.8, c.f.id === 'overall', c.f.id === 'overall' ? (/UNSAT/i.test(c.val.join(' ')) ? RED : GREEN) : colour ?? INK)
         doc.text(c.val, x + 1.5, y + 1.4 + c.label.length * lineH(6.2) + 8.8 * 0.3528)
         x += c.w
@@ -221,6 +227,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
       startY: y,
       margin: { left: M, right: M, top: TOP, bottom: FOOT + 1 },
       theme: 'grid',
+      // a row is never cut in two by the foot of a page
+      rowPageBreak: 'avoid',
       styles: { font: FONT, fontSize: 7.8, cellPadding: 1.1, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'middle' },
       headStyles: { font: FONT, fontStyle: 'bold', fillColor: BAR, textColor: INK, lineColor: LINE, lineWidth: 0.2 },
       ...opts,
@@ -232,7 +240,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     if (!list.length) return paragraph(empty, 8, INK, 2.5)
     table({
       head: [['Code', 'Item', 'Observation', 'Location']],
-      body: list.map((o) => [o.code, T(o.item), T(o.text), T(o.where)]),
+      body: list.map((o) => [o.code, T(itemLabel(o.item)), T(o.text), T(o.where)]),
       columnStyles: { 0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' }, 1: { cellWidth: 14, halign: 'center' }, 3: { cellWidth: 44 } },
       didParseCell: (h) => {
         if (h.section === 'body' && h.column.index === 0) {
@@ -244,6 +252,13 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   }
 
   // ───────── Sections ─────────
+
+  // an amendment says what it replaces; a certificate that has been replaced says so
+  const older = cert.replaces ? p.certificates.find((c) => c.id === cert.replaces) : undefined
+  const newer = cert.replacedBy ? p.certificates.find((c) => c.id === cert.replacedBy) : undefined
+  if (cert.rev)
+    paragraph(`Revision ${revLabel(cert.rev)}. This certificate replaces ${older ? certNo(older) : cert.number}${older?.issued ? `, issued ${dateText(older.issued)}` : ''}.${cert.firstIssued ? ` First issued ${dateText(cert.firstIssued)}.` : ''}`, 7.8, INK, 2.4)
+  if (cert.replacedBy) paragraph(`Superseded. This certificate has been replaced by ${newer ? certNo(newer) : 'a later revision'}${newer?.issued ? `, issued ${dateText(newer.issued)}` : ''}.`, 7.8, RED, 2.4)
 
   for (const sec of form.sections) {
     if (sec.kind !== 'boards') orient(false)
@@ -260,15 +275,15 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         const body: RowInput[] = allItems(sec, data).map((it) =>
           it.head
             ? [
-                { content: T(it.no), styles: { fontStyle: 'bold', fillColor: [244, 245, 248] } } as CellDef,
+                { content: T(itemLabel(it.no)), styles: { fontStyle: 'bold', fillColor: [244, 245, 248] } } as CellDef,
                 { content: T(it.text + (it.ref ? ` (${it.ref})` : '')), colSpan: 2, styles: { fontStyle: 'bold', fillColor: [244, 245, 248] } } as CellDef,
               ]
-            : [T(it.no.startsWith('X') ? '' : it.no), T(it.text + (it.ref ? ` (${it.ref})` : '')), T(data[chkKey(sec.id, it.no)])],
+            : [T(itemLabel(it.no)), T(it.text + (it.ref ? ` (${it.ref})` : '')), T(data[chkKey(sec.id, it.no)])],
         )
         table({
           head: [['Item', 'Description', 'Outcome']],
           body,
-          styles: { font: FONT, fontSize: 7.4, cellPadding: 0.9, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'middle' },
+          styles: { font: FONT, fontSize: 7.2, cellPadding: 0.72, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'middle' },
           columnStyles: { 0: { cellWidth: 13 }, 2: { cellWidth: 17, halign: 'center', fontStyle: 'bold' } },
           didParseCell: (h) => {
             if (h.section === 'body' && h.column.index === 2) {
@@ -318,7 +333,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
           break
         }
         const totalW = CIRCUIT_COLS.reduce((n, c) => n + (c.w ?? 3), 0)
-        const details = CIRCUIT_COLS.findIndex((c) => c.id === 'r1')
+        const details = FIRST_RESULT
         for (const b of list) {
           newPage(true)
           sectionTitle(`${sec.title} — ${b.f.name || 'Distribution board'}`)
@@ -408,7 +423,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
           const cells: [string, string][] = [
             ['Name', k('name')],
             ['Position', k('position')],
-            [r.id === 'customer' ? 'Organisation' : 'For and on behalf of', k('company') || (r.id === 'customer' ? '' : s.company.name)],
+            [r.id === 'customer' ? 'Organisation' : 'For and on behalf of', k('company') || (r.id === 'customer' ? '' : co.name)],
             ['Date', dateText(k('date'))],
           ]
           doc.setDrawColor(...LINE)
@@ -450,9 +465,26 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
 
   // ───────── Header, footer and draft mark on every page ─────────
 
-  const logo = await loadImage(s.company.logo)
+  const logo = await loadImage(co.logo)
   const pages = doc.getNumberOfPages()
-  const co = s.company
+  const no = certNo(cert)
+  // the address on the certificate itself: the project's may have been changed since
+  const address = (str(data.siteAddress) || p.siteAddress).split('\n')[0].trim()
+  const state = cert.replacedBy
+    ? `SUPERSEDED${newer ? ` by ${certNo(newer)}` : ''}`
+    : cert.status === 'issued' && cert.issued
+      ? `Issued ${dateText(cert.issued)}${cert.rev && cert.firstIssued ? ` · first issued ${dateText(cert.firstIssued)}` : ''}`
+      : cert.status === 'draft'
+        ? 'DRAFT — not for issue'
+        : 'Not yet issued'
+  /** Cut a line short, with a mark to say so, where it would run into what is printed beside it. */
+  const clip = (text: string, width: number) => {
+    if (doc.getTextWidth(text) <= width) return text
+    const dots = T('…')
+    let t = text
+    while (t.length > 1 && doc.getTextWidth(t + dots) > width) t = t.slice(0, -1)
+    return t.trimEnd() + dots
+  }
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     const w = W()
@@ -480,7 +512,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     font(6.8, false, MUTED)
     doc.text(T(form.standard), w - M, 12.6 + title.length * 4.6, { align: 'right' })
     font(8.6, true)
-    doc.text(T(`No. ${cert.number}`), w - M, 16.4 + title.length * 4.6, { align: 'right' })
+    doc.text(T(`No. ${no}`), w - M, 16.4 + title.length * 4.6, { align: 'right' })
 
     doc.setDrawColor(...ACCENT)
     doc.setLineWidth(0.6)
@@ -490,27 +522,31 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     doc.setLineWidth(0.2)
     doc.line(M, h - 9.5, w - M, h - 9.5)
     font(6.6, false, MUTED)
-    doc.text(T(`${form.short} · ${cert.number}${p.siteAddress ? ` · ${p.siteAddress.split('\n')[0]}` : ''}`), M, h - 6)
-    doc.text(T(`Page ${i} of ${pages}`), w - M, h - 6, { align: 'right' })
-    doc.text(T(cert.status === 'issued' && cert.issued ? `Issued ${dateText(cert.issued)}` : cert.status === 'draft' ? 'DRAFT — not for issue' : ''), w / 2, h - 6, { align: 'center' })
+    const page = T(`Page ${i} of ${pages}`)
+    const mid = T(state)
+    doc.text(page, w - M, h - 6, { align: 'right' })
+    doc.text(mid, w / 2, h - 6, { align: 'center' })
+    // the left-hand line stops short of the middle one
+    doc.text(clip(T(`${form.short} · ${no}${address ? ` · ${address}` : ''}`), w / 2 - doc.getTextWidth(mid) / 2 - M - 3), M, h - 6)
 
-    if (cert.status === 'draft') {
+    const mark = cert.replacedBy ? 'SUPERSEDED' : cert.status === 'draft' ? 'DRAFT' : ''
+    if (mark) {
       const g = doc as unknown as { GState: new (o: { opacity: number }) => unknown; setGState: (s: unknown) => void }
       try {
         g.setGState(new g.GState({ opacity: 0.07 }))
-        font(110, true, [0, 0, 0])
-        doc.text('DRAFT', w / 2, h / 2 + 20, { align: 'center', angle: 32 })
+        font(mark.length > 6 ? 64 : 110, true, [0, 0, 0])
+        doc.text(mark, w / 2, h / 2 + 20, { align: 'center', angle: 32 })
         g.setGState(new g.GState({ opacity: 1 }))
       } catch {
         /* no watermark */
       }
     }
   }
-  doc.setProperties({ title: `${form.title} ${cert.number}`, subject: form.standard, creator: 'EProject' })
+  doc.setProperties({ title: `${form.title} ${no}`, subject: form.standard, creator: 'EProject' })
   return doc
 }
 
 export async function exportPdf(cert: Certificate, form: FormDef, p: Project, s: Settings): Promise<void> {
   const doc = await buildPdf(cert, form, p, s)
-  await downloadBlob(doc.output('blob'), `${safeName(cert.number)}-${safeName(form.short)}.pdf`)
+  await downloadBlob(doc.output('blob'), `${safeName(certNo(cert))}-${safeName(form.short)}.pdf`)
 }

@@ -1,5 +1,6 @@
 import { Download, Eye, Footprints, Hash, LandPlot, Package, Plus, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { addMonths } from '../certs/due'
 import { deleteSelection, downloadText, safeName } from '../model/actions'
 import { ASSET_CATEGORIES, ASSET_CATEGORY } from '../model/catalog'
 import { today } from '../model/ops'
@@ -42,6 +43,8 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
   const p = useProject()
   const a = p.assets.find((x) => x.id === id)
   const [rec, setRec] = useState<PatRecord | null>(null)
+  /** Months until the next test, put in the next-due date when a pass is saved. */
+  const [again, setAgain] = useState(12)
   if (!a) return null
   const { mutate, goTo, select } = useStore.getState()
   const linked = isLinked(a)
@@ -195,6 +198,21 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                   ]}
                 />
               </div>
+              {rec.result === 'pass' && (
+                <Select
+                  label="Test again in"
+                  value={again}
+                  onChange={setAgain}
+                  options={[
+                    { value: 0, label: 'Leave the next-due date as it is' },
+                    { value: 3, label: '3 months' },
+                    { value: 6, label: '6 months' },
+                    { value: 12, label: '1 year' },
+                    { value: 24, label: '2 years' },
+                    { value: 48, label: '4 years' },
+                  ]}
+                />
+              )}
               <Toggle label="Visual inspection satisfactory" checked={rec.visual} onChange={(v) => setRec({ ...rec, visual: v })} />
               <Text label="Note" value={rec.note} onChange={(v) => setRec({ ...rec, note: v })} />
               <div className="row">
@@ -206,8 +224,11 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                   className="btn sm primary"
                   onClick={() => {
                     set((x) => {
-                      x.pat.unshift(rec)
-                      x.lastService = rec.date
+                      x.pat.push(rec)
+                      // the latest by date heads the list, whatever order they were typed in
+                      x.pat.sort((m, n) => n.date.localeCompare(m.date))
+                      x.lastService = x.pat[0].date
+                      if (again && x.pat[0] === rec && rec.result === 'pass') x.nextDue = addMonths(rec.date, again)
                       if (rec.result === 'fail') x.condition = 'defective'
                     })
                     setRec(null)

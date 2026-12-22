@@ -1,0 +1,564 @@
+/* Certificates. Every rule starts from a class of its own (cx-…), so none of
+   it depends on where this file lands among the others. */
+
+/* ───────── The certificate as a document ───────── */
+.cx-lock {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+/* an issued certificate is read, not edited: its boxes stay easy to read, and nothing offers to change them */
+.cx-lock[disabled] input,
+.cx-lock[disabled] select,
+.cx-lock[disabled] textarea {
+  opacity: 1;
+  color: var(--text);
+  -webkit-text-fill-color: var(--text);
+  background: transparent;
+  border-style: dashed;
+  cursor: default;
+}
+.cx-lock[disabled] .outcomes button,
+.cx-lock[disabled] .btn,
+.cx-lock[disabled] .switch {
+  cursor: default;
+}
+.cx-lock[disabled] .outcomes button:not(.on) {
+  opacity: 0.35;
+}
+.cx-lock[disabled] .cx-edit {
+  display: none !important;
+}
+
+.cx-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.cx-logo {
+  flex: 0 0 auto;
+  width: 96px;
+  height: 52px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  padding: 4px;
+}
+.cx-logo img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.cx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.cx-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  background: var(--blue-soft);
+}
+.cx-banner.cx-ok {
+  background: var(--ok-soft);
+}
+.cx-banner.cx-warn {
+  background: var(--warn-soft);
+}
+.cx-banner.cx-bad {
+  background: var(--bad-soft);
+}
+.cx-banner > .cx-grow {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.cx-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* the box the check sent you to */
+.cx-flash {
+  animation: cx-flash 1.6s ease-out 1;
+  border-radius: 9px;
+}
+@keyframes cx-flash {
+  0%,
+  45% {
+    box-shadow: 0 0 0 3px var(--accent);
+    background: var(--accent-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+    background: transparent;
+  }
+}
+
+/* ───────── Chips to tap a value in ───────── */
+.cx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.cx-chip {
+  min-height: 32px;
+  min-width: 40px;
+  padding: 0 11px;
+  border-radius: 16px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cx-chip:hover {
+  border-color: var(--accent);
+}
+.cx-chip.cx-act {
+  background: transparent;
+  color: var(--muted);
+  border-style: dashed;
+}
+.cx-chip.cx-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.cx-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-2);
+  min-height: 50px;
+}
+.cx-quick .cx-where {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.cx-cellchips {
+  grid-column: 1 / -1;
+  padding: 2px 0 6px;
+}
+
+/* schedule boxes: wide enough to read, and a clear mark on the one being worked in */
+.cx-sched input.cx-cell,
+.cx-sched select.cx-cell {
+  height: 32px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+}
+.cx-sched input.cx-cell:focus,
+.cx-sched select.cx-cell:focus,
+.cx-sched .cx-tick:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.cx-sched .cx-tick {
+  width: 38px;
+  height: 32px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+}
+.cx-sched th.cx-split,
+.cx-sched td.cx-split {
+  border-left: 2px solid var(--line-2);
+}
+.cx-sched tr.cx-at td {
+  background: var(--panel-2);
+}
+.cx-rowhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.cx-gap {
+  color: var(--warn);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+/* ───────── Saved wording ───────── */
+.cx-sugg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.cx-sugg-item {
+  text-align: left;
+  padding: 8px 10px;
+  min-height: 36px;
+  border-radius: 9px;
+  border: 1px dashed var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cx-sugg-item:hover {
+  border-color: var(--accent);
+}
+.cx-lib {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  min-height: 44px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.cx-lib:hover {
+  background: var(--panel-2);
+}
+.cx-code {
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11.5px;
+  font-weight: 750;
+  color: #fff;
+  background: var(--faint);
+}
+.cx-code.cx-c1,
+.cx-code.cx-c2 {
+  background: var(--bad);
+}
+.cx-code.cx-c3,
+.cx-code.cx-fi {
+  background: var(--warn);
+  color: #1a1203;
+}
+
+/* ───────── The check before issue ───────── */
+.cx-check {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.cx-check:last-child {
+  border-bottom: 0;
+}
+.cx-check .cx-ico {
+  flex: 0 0 auto;
+  display: grid;
+}
+.cx-check.cx-error .cx-ico {
+  color: var(--bad);
+}
+.cx-check.cx-warn .cx-ico {
+  color: var(--warn);
+}
+.cx-check .cx-go {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.cx-check .cx-go:hover {
+  text-decoration: underline;
+}
+.cx-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 750;
+  background: var(--warn);
+  color: #1a1203;
+}
+.cx-count.cx-bad {
+  background: var(--bad);
+  color: #fff;
+}
+.cx-count.cx-ok {
+  background: var(--ok);
+  color: #04130c;
+}
+
+/* ───────── Choosing what a certificate is for ───────── */
+.cx-pick {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  min-height: 48px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.cx-pick.cx-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.cx-pick .cx-radio {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 2px solid var(--faint);
+  display: grid;
+  place-items: center;
+}
+.cx-pick.cx-on .cx-radio {
+  border-color: var(--accent);
+}
+.cx-pick.cx-on .cx-radio::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.cx-tickrow {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.cx-tickrow:hover {
+  background: var(--panel-2);
+}
+.cx-tickrow input[type='checkbox'],
+.cx-tickrow input[type='radio'] {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+.cx-change {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 4px 8px;
+  align-items: start;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.cx-change input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+.cx-old {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.cx-new {
+  font-weight: 650;
+}
+
+/* ───────── The list ───────── */
+.cx-card.cx-old-issue {
+  opacity: 0.62;
+}
+.cx-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
+.cx-prompt > .cx-grow {
+  flex: 1 1 240px;
+}
+
+/* ───────── On a phone: nothing to press is under 40 px tall ───────── */
+@media (max-width: 760px) {
+  .cx-root .btn,
+  .cx-root .btn.sm,
+  .cx-top .btn,
+  .cx-top .btn.sm {
+    min-height: 40px;
+  }
+  .cx-root .icon-btn,
+  .cx-root .icon-btn.sm,
+  .cx-top .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .cx-root .input,
+  .cx-root .field input,
+  .cx-root .field select,
+  .cx-root select.input,
+  .cx-top .input {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .cx-root .outcomes {
+    gap: 5px;
+  }
+  .cx-root .outcomes button {
+    min-width: 42px;
+    height: 40px;
+    font-size: 12.5px;
+  }
+  .cx-root .switch {
+    min-height: 40px;
+  }
+  .cx-root .list-item {
+    min-height: 44px;
+  }
+  .cx-root .cx-chip {
+    min-height: 40px;
+    min-width: 44px;
+    font-size: 13.5px;
+  }
+  .cx-root .cx-sugg-item {
+    min-height: 40px;
+  }
+  .cx-root .cx-sched input.cx-cell,
+  .cx-root .cx-sched select.cx-cell,
+  .cx-root .cx-sched .cx-tick {
+    height: 40px;
+    font-size: 16px;
+  }
+  .cx-root .cx-sched .cx-tick {
+    width: 100%;
+  }
+  .cx-root .chip.cx-tap {
+    min-height: 40px;
+    padding: 0 12px;
+  }
+  .cx-logo {
+    width: 72px;
+    height: 44px;
+  }
+  .cx-head {
+    gap: 10px;
+  }
+  /* the close button of a sheet opened from here */
+  .modal:has(.cx-root) .modal-head .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .modal:has(.cx-root) .modal-foot .btn {
+    min-height: 44px;
+  }
+}
+
+/* a locked schedule: its rows still open to be read, but nothing in it can be pressed or typed in */
+.cx-shut .cx-edit {
+  display: none !important;
+}
+.cx-shut .cx-sched input.cx-cell,
+.cx-shut .cx-sched select.cx-cell,
+.cx-shut .cx-sched .cx-tick {
+  opacity: 1;
+  color: var(--text);
+  -webkit-text-fill-color: var(--text);
+  background: transparent;
+  border-style: dashed;
+  cursor: default;
+}
+/* the circuit's number and name stay in sight while the rest of the row slides past */
+.cx-stay th:nth-child(1),
+.cx-stay td:nth-child(1),
+.cx-stay th:nth-child(2),
+.cx-stay td:nth-child(2) {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--panel);
+}
+.cx-stay th:nth-child(2),
+.cx-stay td:nth-child(2) {
+  left: 46px;
+  box-shadow: 1px 0 0 var(--line-2);
+}
+.cx-stay td:nth-child(1),
+.cx-stay th:nth-child(1) {
+  width: 46px;
+  max-width: 46px;
+}
+.cx-forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+/* on a phone the list of sections stays to hand while the page moves under it */
+select.input.cx-jump {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  margin-bottom: 12px;
+  background-color: var(--panel-2);
+}

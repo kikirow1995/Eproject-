@@ -1,5 +1,7 @@
-import { ImagePlus, Moon, Plus, Sun, Trash2 } from 'lucide-react'
-import { useRef } from 'react'
+import { ImagePlus, Moon, Plus, Sun, Trash2, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { formShort } from '../certs/names'
+import { forget, keyLabel } from '../certs/phrases'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
 import { requestPersistence } from '../platform/storage'
@@ -117,6 +119,8 @@ export function SettingsScreen() {
             </div>
           </div>
 
+          <Wording />
+
           <div className="card col gap12">
             <div className="section-title">Storage</div>
             <p className="small muted">
@@ -132,5 +136,39 @@ export function SettingsScreen() {
         </div>
       </div>
     </>
+  )
+}
+
+/** Wording kept from certificates, to look through and take out what is not wanted again. */
+function Wording() {
+  const phrases = useStore((x) => x.settings.phrases)
+  const { setSettings } = useStore.getState()
+  const [open, setOpen] = useState<string | null>(null)
+  const keys = Object.keys(phrases ?? {}).filter((k) => phrases![k].length)
+  return (
+    <div className="card col gap12">
+      <div className="section-title">Wording saved from certificates</div>
+      <p className="small muted">What you type in the longer boxes and on observations is kept and offered again on the next certificate. Take out anything you do not want offered.</p>
+      {keys.length === 0 && <div className="small faint">Nothing saved yet.</div>}
+      {keys.map((k) => (
+        <div key={k} className="col gap4">
+          <button type="button" className="list-item" style={{ minHeight: 40 }} aria-expanded={open === k} onClick={() => setOpen(open === k ? null : k)}>
+            <span className="grow">{keyLabel(k, formShort)}</span>
+            <span className="tiny muted">{phrases![k].length}</span>
+          </button>
+          {open === k &&
+            phrases![k].map((t) => (
+              <div key={t} className="row small" style={{ paddingLeft: 12 }}>
+                <span className="grow" style={{ overflowWrap: 'anywhere' }}>
+                  {t}
+                </span>
+                <button type="button" className="icon-btn sm" aria-label={`Forget “${t.slice(0, 40)}”`} onClick={() => setSettings((s) => forget(s, k, t))}>
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
+        </div>
+      ))}
+    </div>
   )
 }

@@ -29,7 +29,7 @@ export function shareCounts(p: Project, o: ShareOpts) {
     notes: (p.notebook ?? []).filter((n) => n.client).length,
     private: (p.notebook ?? []).filter((n) => !n.client).length,
     remarks,
-    certs: p.certificates.filter((c) => (o.certs === 'all' ? true : o.certs === 'issued' ? c.status === 'issued' : false)).length,
+    certs: p.certificates.filter((c) => (o.certs === 'all' ? true : o.certs === 'issued' ? c.status === 'issued' && !c.replacedBy : false)).length,
     drafts: p.certificates.filter((c) => c.status !== 'issued').length,
     issues: p.observations.filter((x) => x.code !== 'NOTE').length,
     days: p.progress?.days.length ?? 0,
@@ -43,7 +43,9 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   d.shared = { by: { ...by }, at: nowIso(), ...(pack ? { pack } : {}) }
   // only what was marked for the client to see
   d.notebook = (d.notebook ?? []).filter((n) => n.client)
-  d.certificates = o.certs === 'none' ? [] : o.certs === 'issued' ? d.certificates.filter((c) => c.status === 'issued') : d.certificates
+  d.certificates = o.certs === 'none' ? [] : o.certs === 'issued' ? d.certificates.filter((c) => c.status === 'issued' && !c.replacedBy) : d.certificates
+  // what was looked at and accepted before issue is the electrician's own record
+  for (const c of d.certificates) delete c.accepted
   if (!o.remarks) {
     d.notes = ''
     for (const b of d.buildings) {
