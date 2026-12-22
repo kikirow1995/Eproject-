@@ -144,6 +144,18 @@ export const CABLE_TYPES: CableType[] = [
     sizes: [1, 1.5, 2.5, 4],
     note: 'Rated as Table 4D2A; confirm against the manufacturer’s data.',
   },
+  {
+    id: 'flex',
+    label: 'Flexible cord (3183Y, 3093Y heat-resistant)',
+    short: 'Flex',
+    spec: 'BS EN 50525',
+    table: '4F3A',
+    temp: 70,
+    k: 115,
+    methods: ['C', 'A', 'B', 'E'],
+    sizes: [0.5, 0.75, 1, 1.5, 2.5, 4],
+    note: 'Rated as Table 4F3A for a 60 °C cord.',
+  },
 ]
 export const CABLE_TYPE = Object.fromEntries(CABLE_TYPES.map((c) => [c.id, c])) as Record<CableTypeId, CableType>
 
@@ -234,6 +246,11 @@ export const CCC: Record<string, Record<string, Record<number, number>>> = {
     D13: row(SA, [21, 28, 36, 44, 58, 75, 96, 115, 135, 167, 197, 223, 251, 281, 324, 365]),
   },
 }
+// Table 4F3A — flexible cords; the rating is the same however the cord is run
+const FLEX = [0.5, 0.75, 1, 1.5, 2.5, 4]
+const FLEX2 = row(FLEX, [3, 6, 10, 16, 25, 32])
+const FLEX3 = row(FLEX, [3, 6, 10, 16, 20, 25])
+CCC.flex = { A2: FLEX2, B2: FLEX2, C2: FLEX2, E2: FLEX2, A3: FLEX3, B3: FLEX3, C3: FLEX3, E3: FLEX3 }
 CCC.fp = { C2: CCC.multi70.C2, C3: CCC.multi70.C3, B2: CCC.multi70.B2, B3: CCC.multi70.B3, E2: CCC.multi70.E2, E3: CCC.multi70.E3 }
 // A4:2026 splits Method D into D1 (ducted) and D2 (direct buried). D2 ratings
 // are generally higher than D1; until the published D2 columns are entered the
@@ -264,7 +281,10 @@ export const VDROP: Record<string, { 1: Record<number, number>; 3: Record<number
     3: row(S, [40, 27, 16, 10, 6.8, 4.0, 2.5, 1.65, 1.15, 0.9, 0.65, 0.5, 0.42, 0.37, 0.33, 0.29, 0.28]),
   },
 }
+// Table 4F3B — flexible cords
+VDROP.flex = { 1: row(FLEX, [93, 62, 46, 32, 19, 12]), 3: row(FLEX, [80, 54, 40, 27, 16, 10]) }
 const VD_KEY: Record<CableTypeId, string> = {
+  flex: 'flex',
   te: 't70',
   multi70: 't70',
   swa70: 't70',
@@ -277,6 +297,8 @@ const VD_KEY: Record<CableTypeId, string> = {
 
 /** Conductor resistance at 20 °C, mΩ/m (copper). */
 export const R20: Record<number, number> = {
+  0.5: 39,
+  0.75: 26,
   1: 18.1,
   1.5: 12.1,
   2.5: 7.41,

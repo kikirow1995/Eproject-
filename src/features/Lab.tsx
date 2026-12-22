@@ -1,6 +1,7 @@
 import { ArrowLeft, CircuitBoard, Copy, Lightbulb, Maximize, Pencil, Play, Plus, RotateCcw, RotateCw, Trash2, X, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
+import { worked } from '../model/lighting'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Project } from '../model/types'
 import { PointerSet } from '../plan/pointers'
@@ -705,7 +706,7 @@ export function LabHome() {
               </div>
               <div className="grid cards">
                 {lighting.map((c) => {
-                  const sets = p.switching.filter((g) => g.lights.some((id) => p.points.find((x) => x.id === id)?.circuitId === c.id)).length
+                  const sets = p.switching.filter((g) => worked(g).some((id) => p.points.find((x) => x.id === id)?.circuitId === c.id)).length
                   return (
                     <button key={c.id} className="card click lab-card" onClick={() => setUi({ labId: `live:${c.id}` })}>
                       <span className="swatch" style={{ background: c.color }} />

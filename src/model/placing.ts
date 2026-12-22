@@ -1,13 +1,14 @@
 // Putting electrical items down, from the plan or from the 3D view: the item
 // lands, wires itself where it can, and the user is told what happened.
 
+import { cableSize } from '../elec/cables'
 import { OUTSIDE_RUN, nodeItem, nodeName, routeOf } from '../elec/routes'
 import { fromSite, toSite, v } from '../geom/geom'
 import { loosePoints, placeAuto, wireLoose, type AutoResult } from './auto'
 import { kindName } from './catalog'
 import { legFor } from './legs'
-import { roleFor } from './lighting'
-import { addBoard, addPoint, closeRing, connect, ringTail, sameNode, uid } from './ops'
+import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
+import { addBoard, addPoint, assignCircuit, closeRing, drawCable, ringTail, sameNode, uid } from './ops'
 import { useStore } from './store'
 import type { Board, CableTail, ID, Leg, NodeRef, Placed, Project, Vec2 } from './types'
 
@@ -74,7 +75,7 @@ export function settleOutside(cableId: ID): boolean {
     return false
   }
   const circuit = p.circuits.find((c) => c.id === cb.circuitId)
-  if (circuit?.cable.startsWith('swa')) {
+  if (circuit && cableSize(circuit, cb).type.startsWith('swa')) {
     // armoured cable out of doors goes in the ground unless something else is said: no need to stop and ask
     const run = OUTSIDE_RUN.buried
     st.mutate((d) => {
@@ -291,7 +292,17 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
   }
   const pa = from.t === 'p' ? p.points.find((x) => x.id === from.id) : undefined
   const pb = to.t === 'p' ? p.points.find((x) => x.id === to.id) : undefined
-  const circuitId = pa?.circuitId ?? pb?.circuitId ?? ui.activeCircuitId
+  let circuitId = pa?.circuitId ?? pb?.circuitId ?? ui.activeCircuitId
+  // a switch joined to something on another circuit: one of the two comes over, whichever has less to lose by it
+  let move: { id: ID; to: ID } | undefined
+  if (pa?.circuitId && pb?.circuitId && pa.circuitId !== pb.circuitId) {
+    const sw = isSwitch(pa.kind) ? pa : isSwitch(pb.kind) ? pb : undefined
+    const load = sw === pa ? pb : pa
+    if (sw && canSwitch(load.kind)) {
+      circuitId = groupsOfSwitch(p, sw.id).some(setSize) ? sw.circuitId : load.circuitId
+      move = circuitId === sw.circuitId ? { id: load.id, to: circuitId! } : { id: sw.id, to: circuitId! }
+    }
+  }
   if (!circuitId || !p.circuits.some((c) => c.id === circuitId)) {
     st.toast('Choose a circuit first: neither of these is on one yet.')
     return undefined
@@ -306,16 +317,30 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       const pt = d.points.find((x) => x.id === id)
       if (pt && !pt.circuitId) pt.circuitId = circuitId
     }
+    if (move) {
+      const was = new Set(d.cables.map((k) => k.id))
+      assignCircuit(d, move.id, move.to)
+      // it is wired by what is being drawn, not by what would have been put in for it
+      if (!isLighting(d.circuits.find((x) => x.id === move!.to))) d.cables = d.cables.filter((k) => was.has(k.id) || !(k.a.id === move!.id || k.b.id === move!.id))
+      note = `${nodeName(d, { t: 'p', id: move.id })} is now on ${d.circuits.find((x) => x.id === move!.to)?.name ?? 'the same circuit'}`
+    }
     const between = d.cables.filter((k) => k.circuitId === circuitId && ((sameNode(k.a, from) && sameNode(k.b, to)) || (sameNode(k.a, to) && sameNode(k.b, from))))
     // the two legs of a ring with one socket on it both run between that socket and the board
     const twin = circuit.kind === 'ring' && between.length === 1 && (from.t === 'b' || to.t === 'b') && d.cables.filter((k) => k.circuitId === circuitId && k.role === 'feed').length === 1
     let c = twin ? undefined : between[0]
     const fresh = !c
     if (!c) {
-      const job = roleFor(d, circuitId, from, to)
-      c = connect(d, circuitId, from, to, job.role, twin)
-      if (c && job.group) c.group = job.group
+      const done = drawCable(d, circuitId, from, to, { spec: ui.cablePen, twin })
+      c = done.cable
+      if (done.note) note = note ? `${note} · ${done.note}` : done.note
       if (c && !pts.length && ui.cableRoute !== 'auto') c.route = ui.cableRoute
+    } else if (!c.drawn) {
+      // it was put in automatically; drawn over, it is there to stay
+      c.drawn = true
+      unCut(d, c)
+      if (isLighting(circuit)) rewireLighting(d, circuitId)
+      note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
+      c = d.cables.find((k) => k.id === c!.id)
     } else note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
     if (!c) return
     if (pts.length) {
@@ -337,7 +362,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
     // say at once if it cannot be run where it was put
     const cur = useStore.getState().project
     const cb = cur?.cables.find((q) => q.id === drawn)
-    const bad = cur && cb ? routeOf(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)).issues.find((i) => i.level === 'fail') : undefined
+    const bad = cur && cb && st.settings.hints ? routeOf(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)).issues.find((i) => i.level === 'fail') : undefined
     if (bad) note = bad.text
     else if (circuit.kind === 'ring' && to.t === 'b' && cur && !ringTail(cur, circuitId)) note = `${circuit.name}: the ring is back at the board.`
   }

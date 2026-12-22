@@ -1,6 +1,8 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { guardTap, hitUnder } from './hit'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CABLE_TYPE } from '../elec/bs7671'
+import { cableSize, ownSize } from '../elec/cables'
 import { routeCorners, routeOf, tailPath, voidBand } from '../elec/routes'
 import {
   add,
@@ -32,11 +34,12 @@ import {
 } from '../geom/geom'
 import { enclosedRooms } from '../geom/regions'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
-import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
+import { ASSET_CATEGORY, FAN_SWEEP, ROOM_TYPE, pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
 import { insertCorner, legsOf, removeCorner } from '../model/legs'
-import { addSwitchTo, cableMakeup, canTakeGang, groupLetter, groupOfLight, groupsOfSwitch, isLamp, isSwitch, removeSwitchFrom, toggleLight } from '../model/lighting'
+import { addSwitchTo, cableMakeup, canSwitch, canTakeGang, groupLetter, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, isSwitch, removeSwitchFrom, toggleLight, worked } from '../model/lighting'
 import {
+  assignCircuit,
   addObservation,
   addOpening,
   addRoom,
@@ -57,7 +60,7 @@ import {
   uniqueRoomName,
   type Hosted,
 } from '../model/ops'
-import { readOnly, useProject, useStore, useUi } from '../model/store'
+import { readOnly, useHints, useProject, useStore, useUi } from '../model/store'
 import type { Board, Building, Cable, Ground, ID, Leg, Level, NodeRef, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
 import { addCableCorners, cancelCable, finishCable, joinTail, leaveCable, nextLeg, openRingAt, placeBoard, placeItem, resumeTail, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
@@ -112,6 +115,7 @@ const legColor = (leg: Leg | null | undefined) => (leg ? `var(--leg-${leg.in})` 
 export function PlanView() {
   const p = useProject()
   const ui = useUi()
+  const hints = useHints()
   const { mutate, setUi, select, toast } = useStore.getState()
   const [ref, size] = useSize<HTMLDivElement>()
   const [view, setViewState] = useState<View>({ cx: 4.5, cy: 3.5, k: 60 })
@@ -668,10 +672,19 @@ export function PlanView() {
           const g = p.switching.find((x) => x.id === ui.pickGroup)
           const pt = ht === 'point' ? p.points.find((x) => x.id === hid) : undefined
           if (!g) return setUi({ pickGroup: undefined })
-          if (!pt || !(isLamp(pt.kind) || isSwitch(pt.kind))) return toast('Tap a light, a fan or another switch — then Done.')
+          if (!pt || !(canSwitch(pt.kind) || isSwitch(pt.kind))) return toast('Tap a light, a fan or another switch — then Done.')
           const cid = p.points.find((x) => x.id === g.switches[0])?.circuitId
-          if (pt.circuitId !== cid) return toast('That one is on a different circuit. Put it on this circuit first.')
-          if (isLamp(pt.kind)) mutate((d) => toggleLight(d, g.id, pt.id))
+          if (!pt.circuitId || pt.circuitId !== cid) {
+            // it comes over to this circuit: that is what choosing it says
+            if (!cid) return
+            mutate((d) => {
+              assignCircuit(d, pt.id, cid)
+              if (isSwitch(pt.kind)) addSwitchTo(d, g.id, pt.id)
+              else if (!d.switching.find((x) => x.id === g.id)?.lights.includes(pt.id)) toggleLight(d, g.id, pt.id)
+            })
+            return toast(`Moved on to ${p.circuits.find((x) => x.id === cid)?.name ?? 'this circuit'}`)
+          }
+          if (canSwitch(pt.kind)) mutate((d) => toggleLight(d, g.id, pt.id))
           else if (g.switches.includes(pt.id)) {
             if (g.switches.length < 2) return toast('A set needs at least one switch.')
             mutate((d) => removeSwitchFrom(d, g.id, pt.id))
@@ -1486,7 +1499,7 @@ export function PlanView() {
   const spread = k > 160 ? 0.06 : k > 110 ? 0.09 : k > 75 ? 0.13 : k > 50 ? 0.19 : 0.27
   const cables = useMemo(() => {
     if (!ui.layers.cables) return []
-    const out: { id: ID; d: string; dIn: string; risers: { at: Vec2; up: boolean }[]; color: string; role: Cable['role']; cores: number; circuitId: ID; issue?: 'fail' | 'warn'; mid: Vec2; pts: Vec2[] }[] = []
+    const out: { id: ID; d: string; dIn: string; risers: { at: Vec2; up: boolean }[]; color: string; role: Cable['role']; cores: number; tag: string; circuitId: ID; issue?: 'fail' | 'warn'; mid: Vec2; pts: Vec2[] }[] = []
     const band = voidView ? voidBand(building, level, voidView) : undefined
     for (const c of p.cables) {
       const circuit = p.circuits.find((q) => q.id === c.circuitId)
@@ -1515,7 +1528,7 @@ export function PlanView() {
         }
         run -= L
       }
-      const issue = r.issues.some((i) => i.level === 'fail') ? 'fail' : r.issues.some((i) => i.level === 'warn') ? 'warn' : undefined
+      const issue = !hints ? undefined : r.issues.some((i) => i.level === 'fail') ? 'fail' : r.issues.some((i) => i.level === 'warn') ? 'warn' : undefined
       // looking at a ceiling or under a floor: the parts of the run that are in that space, and where it comes into it
       let dIn = ''
       const risers: { at: Vec2; up: boolean }[] = []
@@ -1538,11 +1551,14 @@ export function PlanView() {
           }
         }
       }
-      out.push({ id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), dIn, risers, color: circuit.color, role: c.role, cores: cableMakeup(p, c).cores, circuitId: circuit.id, issue, mid, pts })
+      const made = cableMakeup(p, c)
+      // what it says beside it: only what is not the ordinary twin and earth of its circuit
+      const tag = [c.spec?.name || (made.cores !== 2 ? made.short : ''), ownSize(circuit, c) ? `${CABLE_TYPE[cableSize(circuit, c).type].short} ${cableSize(circuit, c).csa}` : ''].filter(Boolean).join(' · ')
+      out.push({ id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), dIn, risers, color: circuit.color, role: c.role, cores: made.cores, tag, circuitId: circuit.id, issue, mid, pts })
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread, voidView])
+  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread, voidView, hints])
 
   // Runs left part-way: each drawn to where it was left, with its loose end marked.
   const tails = useMemo(() => {
@@ -1566,14 +1582,14 @@ export function PlanView() {
     for (const g of p.switching ?? []) {
       if (!g.switches.length) continue
       const l = groupLetter(p, g)
-      for (const id of g.lights) m.set(id, l)
+      for (const id of worked(g)) m.set(id, m.has(id) ? `${m.get(id)} ${l}` : l)
       for (const id of g.switches) m.set(id, m.has(id) ? `${m.get(id)} ${l}` : l)
     }
     return m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.switching, p.points])
   const tied = useMemo(() => {
-    const groups = ui.pickGroup ? (p.switching ?? []).filter((g) => g.id === ui.pickGroup) : sel?.t === 'point' ? [...groupsOfSwitch(p, sel.id), ...(groupOfLight(p, sel.id) ? [groupOfLight(p, sel.id)!] : [])] : []
+    const groups = ui.pickGroup ? (p.switching ?? []).filter((g) => g.id === ui.pickGroup) : sel?.t === 'point' ? [...groupsOfSwitch(p, sel.id), ...[groupOfLight(p, sel.id), groupOfFan(p, sel.id)].filter((g) => !!g)] : []
     const ids = new Set<ID>()
     const arcs: { a: Vec2; b: Vec2; key: string }[] = []
     const at = (id: ID) => {
@@ -1581,11 +1597,11 @@ export function PlanView() {
       return pt && pt.levelId === level.id && pt.buildingId === building.id ? v(pt.x, pt.y) : undefined
     }
     for (const g of new Set(groups)) {
-      for (const id of [...g.lights, ...g.switches]) ids.add(id)
+      for (const id of [...worked(g), ...g.switches]) ids.add(id)
       for (const s of g.switches) {
         const a = at(s)
         if (!a) continue
-        for (const l of g.lights) {
+        for (const l of worked(g)) {
           const b = at(l)
           if (b) arcs.push({ a, b, key: `${g.id}:${s}:${l}` })
         }
@@ -1906,7 +1922,7 @@ export function PlanView() {
               const isHl = hl.has(c.id)
               // a switch drop is dashed, a switched feed dash-dotted, and anything with three cores is a double line
               const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
-              const w = (isSel ? 3 : 2) + (c.cores === 3 ? 2.6 : 0)
+              const w = (isSel ? 3 : 2) + (c.cores > 2 ? 2.6 : 0)
               return (
                 <g key={c.id} data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }}>
                   {(isSel || isHl) && <path d={c.d} stroke={isHl ? 'var(--bad)' : '#fff'} strokeWidth={w + 5} opacity={0.55} vectorEffect="non-scaling-stroke" />}
@@ -1919,11 +1935,11 @@ export function PlanView() {
                   ) : (
                     <path d={c.d} stroke={c.color} strokeWidth={w} strokeDasharray={dash} vectorEffect="non-scaling-stroke" opacity={0.92} />
                   )}
-                  {c.cores === 3 && <path d={voidView ? c.dIn || 'M0 0' : c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+                  {c.cores > 2 && <path d={voidView ? c.dIn || 'M0 0' : c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
                   <path d={c.d} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
-                  {c.cores === 3 && k > 55 && (
+                  {c.tag && k > 55 && (
                     <text x={c.mid.x} y={c.mid.y - px(6)} textAnchor="middle" fontSize={px(9)} className="plan-cable-tag" fill={c.color}>
-                      3C+E
+                      {c.tag}
                     </text>
                   )}
                   {c.issue && (
@@ -2123,6 +2139,8 @@ export function PlanView() {
                         <circle r={sym * 1.9} fill={isChain(node) || isConn(node) ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={isChain(node) || isConn(node) ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray={isSel ? undefined : '4 3'} />
                       )}
                       {!isSel && tied.ids.has(pt.id) && <circle r={sym * 1.7} fill="var(--tie-soft)" stroke="var(--tie)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+                      {/* a ceiling fan: the sweep of its blades, to size */}
+                      {isCeilingFan(pt.kind) && <circle r={FAN_SWEEP} fill="none" stroke={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'} strokeWidth={1} strokeDasharray="5 4" opacity={dim ? 0.2 : 0.55} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
                       {/* from the ceiling, or from under the floor, what is on the walls is further off: drawn fainter */}
                       <g transform={`rotate(${wallM && rotates ? deg(pt.angle) - 90 : 0}) scale(${sym})`} opacity={voidView && wallM ? 0.62 : 1}>
                         <PointSymbol kind={pt.kind} color={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'} selected={isSel} dim={dim} />

@@ -12,6 +12,7 @@ import { dist, dist3, fromSite, levelAbove, levelBelow, levelWalls, nearestWall,
 import { merge, type Region } from '../geom/regions'
 import { canRun, floorType, gapTo, inWell, joistsCrossed, nearestEdge, pieceAt, roomsOut, routeInVoid, voidAbove, voidUnder, wallRoute, type VoidSpace } from '../geom/voids'
 import { CABLE_TYPE } from './bs7671'
+import { cableSize } from './cables'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
 import { roadsCrossed } from '../model/site'
@@ -622,8 +623,9 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
     })
   if (outdoor > 0.3) {
     if (!cable.outside) issues.push({ level: 'warn', code: 'ask-outside', text: `${outdoor.toFixed(1)} m of this cable is out of doors. Choose how it is run — until then it is taken as buried.` })
-    const type = circuit ? CABLE_TYPE[circuit.cable] : undefined
-    const armoured = circuit ? circuit.cable === 'swa70' || circuit.cable === 'swa90' : true
+    const made = circuit ? cableSize(circuit, cable).type : undefined
+    const type = made ? CABLE_TYPE[made] : undefined
+    const armoured = made ? made === 'swa70' || made === 'swa90' : true
     if (outside === 'buried' && !armoured) issues.push({ level: 'fail', code: 'armour', text: `${type?.short ?? 'This cable'} must not be buried straight in the ground. Use armoured cable (SWA), or run it in a duct.` })
     if ((outside === 'buried' || outside === 'duct') && at < 0.45) issues.push({ level: 'warn', code: 'shallow', text: `${Math.round(at * 1000)} mm is shallow. A buried cable has to be deep enough not to be disturbed — commonly at least 450 mm, and 600 mm or more under a drive or dug ground.` })
     if (outside === 'catenary' && at < 3.5) issues.push({ level: 'warn', code: 'low', text: `${at.toFixed(1)} m is low for an overhead span. Allow at least 3.5 m where there are no vehicles and 5.2 m where there are.` })
@@ -637,7 +639,7 @@ function build(p: Project, cable: Cable, circuit: Circuit | undefined, spread: n
       else if (outside === 'catenary' && at >= 3.5 && at < need) issues.push({ level: 'warn', code: 'road', text: `This goes over ${names} at ${at.toFixed(1)} m. Overhead, allow at least ${need} m ${road ? 'across a road' : 'where vehicles can get to'}.` })
       else if (outside === 'surface') issues.push({ level: 'warn', code: 'road', text: `This is set to run on the surface, but it crosses ${names}. Take it under in a duct, or overhead.` })
     }
-    if ((outside === 'catenary' || outside === 'surface' || outside === 'duct') && circuit?.cable === 'te') issues.push({ level: 'warn', code: 'sunlight', text: outside === 'duct' ? 'Twin & earth in a buried duct is only acceptable if the duct gives the protection armour would. Armoured cable is the usual choice.' : 'Twin & earth does not stand sunlight and weather. Use a cable made for outdoors (armoured, or a rubber-sheathed flex), or run it in conduit.' })
+    if ((outside === 'catenary' || outside === 'surface' || outside === 'duct') && made === 'te') issues.push({ level: 'warn', code: 'sunlight', text: outside === 'duct' ? 'Twin & earth in a buried duct is only acceptable if the duct gives the protection armour would. Armoured cable is the usual choice.' : 'Twin & earth does not stand sunlight and weather. Use a cable made for outdoors (armoured, or a rubber-sheathed flex), or run it in conduit.' })
   }
   return { path, where, mode, outdoor, outside, joists, issues }
 }

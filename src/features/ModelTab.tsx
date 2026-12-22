@@ -26,6 +26,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
 import { RoofIcon, RoofSheet } from './Roof'
+import { CablePen } from './CablePick'
 import { TourButton } from '../tour/Tour'
 import { Dock, OUTDOORS, STRUCTURE, TOOLS, WALL_TOOLS } from './Dock'
 import { GROUND_KIND, GROUND_KINDS } from '../model/ground'
@@ -448,6 +449,7 @@ export function ModelTab() {
                 </select>
               </>
             )}
+            {ui.tool === 'connect' && <CablePen />}
             {ui.tool === 'connect' && voidFace && (
               <span className="small void-note">
                 <i style={{ background: `var(--leg-${voidFace})` }} />

@@ -5,7 +5,9 @@
 // multiplied by a conductor's mΩ/m to give the expected reading between those
 // two points. This handles radials, rings, spurs and any mix of them.
 
-import type { Cable, ID, NodeRef, Project } from '../model/types'
+import type { Cable, Circuit, ID, NodeRef, Project } from '../model/types'
+import { R20, mvPerAm } from './bs7671'
+import { cableSize, ownSize } from './cables'
 import { cableLength, nodeKey } from './routes'
 
 export interface GEdge {
@@ -13,6 +15,11 @@ export interface GEdge {
   a: number
   b: number
   length: number
+  /**
+   * Resistance of a cable that is not the circuit's own size, against one that
+   * is: of its live conductors, its earth, and its volt drop. Undefined: 1.
+   */
+  k?: { line: number; earth: number; drop: number }
 }
 
 export interface CircuitGraph {
@@ -24,17 +31,44 @@ export interface CircuitGraph {
   adj: number[][]
   board: number
   total: number
+  /** Some of the cables are a different size from the rest. */
+  mixed?: boolean
 }
 
-export function buildGraph(p: Project, circuitId: ID): CircuitGraph {
-  const circuit = p.circuits.find((c) => c.id === circuitId)
-  return graphOf(
+/** `as` is the circuit to go by where it is being tried at another size. */
+export function buildGraph(p: Project, circuitId: ID, as?: Circuit): CircuitGraph {
+  const circuit = as ?? p.circuits.find((c) => c.id === circuitId)
+  const g = graphOf(
     circuitId,
     circuit?.boardId,
     p.cables.filter((c) => c.circuitId === circuitId),
     (cable) => cableLength(p, cable, circuit),
     p.points.filter((pt) => pt.circuitId === circuitId).map((pt) => pt.id),
   )
+  if (!circuit) return g
+  const phases = circuit.phase === '3P' ? 3 : 1
+  for (const e of g.edges) {
+    if (!e.cable.spec || !ownSize(circuit, e.cable)) continue
+    const z = cableSize(circuit, e.cable)
+    const over = (a: number | undefined, b: number | undefined) => (a && b ? a / b : 1)
+    const line = over(R20[z.csa], R20[circuit.csa])
+    const mv = mvPerAm(z.type, z.csa, phases)
+    const own = mvPerAm(circuit.cable, circuit.csa, phases)
+    e.k = { line, earth: over(R20[z.cpc], R20[circuit.cpc]), drop: mv && own ? mv / own : line }
+    g.mixed = true
+  }
+  return g
+}
+
+/**
+ * The same network with each length as it counts for one conductor: a leg in a
+ * smaller size than the rest is as good as a longer one. Lengths taken from
+ * this can be multiplied by the circuit's own mΩ/m, or mV/A/m.
+ */
+export function weighted(g: CircuitGraph, by: 'line' | 'earth' | 'drop'): CircuitGraph {
+  if (!g.mixed) return g
+  const edges = g.edges.map((e) => (e.k ? { ...e, length: e.length * e.k[by] } : e))
+  return { ...g, edges, total: edges.reduce((s, e) => s + e.length, 0) }
 }
 
 /**

@@ -36,10 +36,10 @@ import {
 import { cutOut, enclosedRooms, inRegions, onFloor, stairWells, type Region } from '../geom/regions'
 import { JOIST_CENTRES, ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { FLAT_THICK, ROOF_THICK, roofForm } from '../geom/roof'
-import { ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/catalog'
+import { FAN_SWEEP, ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/catalog'
 import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
-import { cableMakeup, groupOfLight, groupsOfSwitch } from '../model/lighting'
+import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, worked } from '../model/lighting'
 import { isLinked } from '../model/site'
 import { groundHeight } from '../model/ground'
 import { buildGarden } from './garden'
@@ -1296,6 +1296,35 @@ export class Viewer {
             rose.position.y = -0.015
             g.add(cord, bulb, rose)
             center = new THREE.Vector3(w.x, w.y - 0.2, w.z)
+          } else if (isCeilingFan(pt.kind)) {
+            // a drop rod from the ceiling, the motor, five blades to size, and the lamp under it where it has one.
+            // Under a sloping roof the rod is as long as it needs to be: the fan hangs at the height it is set to.
+            const drop = 0.28
+            const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.05, 18), cmat)
+            canopy.position.y = -0.025
+            const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, drop, 8), dark)
+            rod.position.y = -drop / 2
+            const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.13, 22), white)
+            motor.position.y = -drop - 0.03
+            g.add(canopy, rod, motor)
+            const wood = new THREE.MeshLambertMaterial({ color: 0x8a6a48 })
+            const blade = new THREE.BoxGeometry(FAN_SWEEP - 0.13, 0.008, 0.13)
+            for (let i = 0; i < 5; i++) {
+              const arm = new THREE.Group()
+              const b = new THREE.Mesh(blade, wood)
+              b.position.x = 0.13 + (FAN_SWEEP - 0.13) / 2
+              b.rotation.x = 0.2
+              arm.add(b)
+              arm.rotation.y = (i * 2 * Math.PI) / 5
+              arm.position.y = -drop - 0.03
+              g.add(arm)
+            }
+            if (pt.kind === 'ceiling-fan-light') {
+              const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 }))
+              bowl.position.y = -drop - 0.09
+              g.add(bowl)
+            }
+            center = new THREE.Vector3(w.x, w.y - drop, w.z)
           } else if (pt.kind === 'batten') {
             const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.08), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xfff4d6, emissiveIntensity: 0.8 }))
             b.position.y = -0.03
@@ -1463,7 +1492,7 @@ export class Viewer {
         if (!path) continue
         const picks: THREE.BufferGeometry[] = []
         // a 3-core & earth is drawn stouter than a twin & earth
-        const fat = cableMakeup(p, c).cores === 3
+        const fat = cableMakeup(p, c).cores > 2
         for (let i = 1; i < path.length; i++) {
           const p0 = path[i - 1]
           const p1 = path[i]
@@ -1578,9 +1607,9 @@ export class Viewer {
     if (sel.t === 'point' || sel.t === 'board' || sel.t === 'asset') ring(`${sel.t}:${sel.id}`, 0x4cc2ff)
     if (sel.t === 'point') {
       // the lights a selected switch works, and the switches that work a selected light
-      const own = groupOfLight(p, sel.id)
+      const own = groupOfLight(p, sel.id) ?? groupOfFan(p, sel.id)
       const linked = new Set<ID>()
-      for (const g of [...groupsOfSwitch(p, sel.id), ...(own ? [own] : [])]) for (const id of [...g.lights, ...g.switches]) if (id !== sel.id) linked.add(id)
+      for (const g of [...groupsOfSwitch(p, sel.id), ...(own ? [own] : [])]) for (const id of [...worked(g), ...g.switches]) if (id !== sel.id) linked.add(id)
       for (const id of linked) ring(`point:${id}`, 0xffc83d, 0.2)
     }
     if (sel.t === 'asset' && o.mode !== '3d' && o.layers.labels && this.ringAt.has(`asset:${sel.id}`)) {

@@ -2,7 +2,7 @@
 // Each is laid out on a grid with a joint wherever wires meet, so every wire is a straight run.
 
 import { pointKind } from '../model/catalog'
-import { isLamp } from '../model/lighting'
+import { isLamp, worked } from '../model/lighting'
 import type { Project } from '../model/types'
 import { uid } from '../model/ops'
 import { roomForItem } from '../geom/geom'
@@ -423,10 +423,10 @@ export function fromLighting(p: Project, circuitId: string, perColumn = 4): Sche
     const kind = pointKind(pt.kind).label
     return room ? `${room} ${kind.toLowerCase()}` : kind
   }
-  const groups = p.switching.filter((g) => g.lights.some((id) => pts.get(id)?.circuitId === c.id))
-  const grouped = new Set(groups.flatMap((g) => g.lights))
+  const groups = p.switching.filter((g) => worked(g).some((id) => pts.get(id)?.circuitId === c.id))
+  const grouped = new Set(groups.flatMap(worked))
   const loose = p.points.filter((x) => x.circuitId === c.id && isLamp(x.kind) && !grouped.has(x.id))
-  const rows: { switches: string[]; lights: string[] }[] = [...groups.map((g) => ({ switches: g.switches.filter((id) => pts.has(id)), lights: g.lights.filter((id) => pts.has(id)) })), ...loose.map((x) => ({ switches: [], lights: [x.id] }))].filter((r) => r.lights.length)
+  const rows: { switches: string[]; lights: string[]; fanOnly?: boolean }[] = [...groups.map((g) => ({ switches: g.switches.filter((id) => pts.has(id)), lights: worked(g).filter((id) => pts.has(id)), fanOnly: !g.lights.length })), ...loose.map((x) => ({ switches: [], lights: [x.id] }))].filter((r) => r.lights.length)
   if (!rows.length) return undefined
 
   const per = Math.max(1, Math.min(perColumn, rows.length))
@@ -481,8 +481,8 @@ export function fromLighting(p: Project, circuitId: string, perColumn = 4): Sche
           feed = sw
         }
       })
-      const fans = r.lights.filter((id) => pts.get(id)?.kind === 'extractor')
-      const lamps = r.lights.filter((id) => pts.get(id)?.kind !== 'extractor')
+      const fans = r.lights.filter((id) => r.fanOnly || pts.get(id)?.kind === 'extractor' || pts.get(id)?.kind === 'ceiling-fan')
+      const lamps = r.lights.filter((id) => !fans.includes(id))
       const room = roomOf(r.lights[0])
       const count = [lamps.length > 1 ? `${lamps.length} lights` : '', fans.length && lamps.length ? (fans.length === 1 ? 'fan' : `${fans.length} fans`) : fans.length > 1 ? `${fans.length} fans` : ''].filter(Boolean).join(' and ')
       // one of them is called by its own name; several by the room and how many there are

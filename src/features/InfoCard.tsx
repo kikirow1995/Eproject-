@@ -1,6 +1,7 @@
 import { BrickWall, Cable as CableIcon, Check, ClipboardList, Footprints, Grid2x2, MapPin, Network, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { CABLE_TYPE, OCPD_TYPE, REF_METHOD } from '../elec/bs7671'
+import { cableSize, sizeText } from '../elec/cables'
 import { boardZdb, calcAll } from '../elec/calc'
 import { expectations, high, legRows } from '../elec/readings'
 import { cableLength, findLevel, nodeName } from '../elec/routes'
@@ -8,7 +9,7 @@ import { bbox, fmtM, polyArea, roomForItem, stairCount, stairRise, stairShape } 
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
-import { ROLE_LABEL, groupOfLight, groupsOfSwitch, isLamp, isSwitch, switchSummary } from '../model/lighting'
+import { JOINT, ROLE_LABEL, cableMakeup, canSwitch, groupOfLight, groupsOfSwitch, isSwitch, switchSummary, worked } from '../model/lighting'
 import { placeWords } from '../model/notes'
 import { circuitRef, findOpening, findRoom, findStair, findWall, itemName, roomContents, sameNode } from '../model/ops'
 import { ASSET_TYPE, ROAD_KIND, buildingCode } from '../model/site'
@@ -223,7 +224,7 @@ function PointInfo({ pt }: { pt: Point }) {
   const asset = p.assets.find((a) => a.pointId === pt.id)
   const me = { t: 'p' as const, id: pt.id }
   const cables = p.cables.filter((x) => sameNode(x.a, me) || sameNode(x.b, me))
-  const lamp = isLamp(pt.kind) ? groupOfLight(p, pt.id) : undefined
+  const lamp = canSwitch(pt.kind) ? groupOfLight(p, pt.id) : undefined
   const works = isSwitch(pt.kind) ? groupsOfSwitch(p, pt.id) : []
   const name = (id: ID) => {
     const x = p.points.find((q) => q.id === id)
@@ -241,8 +242,9 @@ function PointInfo({ pt }: { pt: Point }) {
           ['What it is', pt.label && pt.label !== k.label ? k.label : kindName(pt.kind) !== k.label ? k.label : ''],
           ['Height', k.mount === 'ceiling' ? 'On the ceiling' : k.mount === 'floor' && pt.h < 0.05 ? 'At ground level' : `${fmtM(pt.h)} above the floor`],
           ['Switching', isSwitch(pt.kind) ? switchSummary(p, pt) : ''],
-          ['Works', works.length ? works.map((g) => g.lights.map(name).filter(Boolean).join(', ')).filter(Boolean).join(' · ') : ''],
+          ['Works', works.length ? works.map((g) => worked(g).map(name).filter(Boolean).join(', ')).filter(Boolean).join(' · ') : ''],
           ['Switched from', lamp ? lamp.switches.map(name).filter(Boolean).join(', ') : ''],
+          ['Joined in', Object.entries(pt.joins ?? {}).filter(([, j]) => j.type !== 'terminal').map(([k2, j]) => `${k2 === 'N' ? 'neutral' : k2 === 'E' ? 'earth' : 'live'}: ${JOINT[j.type].label.toLowerCase()}${j.note ? `, ${j.note}` : ''}`).join(' · ')],
           ['Cable from the board', exp?.connected ? `${exp.routeLength.toFixed(1)} m` : ''],
           ['Asset code', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
         ]}
@@ -441,7 +443,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['From', nodeName(p, cb.a)],
               ['To', nodeName(p, cb.b)],
               ['What it does', cb.role !== 'feed' ? ROLE_LABEL[cb.role] : ''],
-              ['Cable', c ? cableWords(c) : ''],
+              ['Cable', c ? `${sizeText(cableSize(c, cb))} ${cableMakeup(p, cb).name.toLowerCase()}` : ''],
               ['Length', `${cableLength(p, cb, c).toFixed(1)} m`],
               ['How it is run', c ? REF_METHOD[c.method]?.label.split(' — ')[1] : ''],
             ]}

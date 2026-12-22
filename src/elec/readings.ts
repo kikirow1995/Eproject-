@@ -12,7 +12,7 @@ import type { Target } from '../model/store'
 import type { Cable, ID, NodeRef, Project } from '../model/types'
 import { IR_MIN_MOHM, RCD_MAX_MS } from './bs7671'
 import { calcAll, checkRing, locateFault, pointExpectations, type CircuitResult, type PointExpectation } from './calc'
-import { effectiveLength, orderedNodes } from './network'
+import { effectiveLength, orderedNodes, weighted } from './network'
 import { nodeKey, nodeName } from './routes'
 
 const OPEN = 1999
@@ -63,8 +63,8 @@ export function legRows(p: Project, res: CircuitResult): LegRow[] {
   const rows: LegRow[] = []
   const add = (ei: number, from: number, to: number, depth: number, loop: boolean) => {
     const e = g.edges[ei]
-    const r1 = (e.length * res.r1m) / 1000
-    const r2 = (e.length * res.r2m) / 1000
+    const r1 = (e.length * (e.k?.line ?? 1) * res.r1m) / 1000
+    const r2 = (e.length * (e.k?.earth ?? 1) * res.r2m) / 1000
     const t = e.cable.test
     const pairs: [number | undefined, number][] = [
       [e.cable.measured, r1 + r2],
@@ -110,8 +110,9 @@ export function ifBroken(p: Project, res: CircuitResult, cableId: ID): BreakRow[
   for (let i = 0; i < g.keys.length; i++) {
     if (i === g.board || g.refs[i].t !== 'p') continue
     const before = exp.get(g.keys[i])?.r1r2 ?? Infinity
-    const L = effectiveLength(g, g.board, i, skip)
-    const after = isFinite(L) ? (L * (res.r1m + res.r2m)) / 1000 : Infinity
+    const L = effectiveLength(weighted(g, 'line'), g.board, i, skip)
+    const LE = g.mixed ? effectiveLength(weighted(g, 'earth'), g.board, i, skip) : L
+    const after = isFinite(L) ? (L * res.r1m + LE * res.r2m) / 1000 : Infinity
     if (Math.abs(after - before) > 0.005 || (!isFinite(after) && isFinite(before))) out.push({ ref: g.refs[i], name: nodeName(p, g.refs[i]), before, after })
   }
   return out
@@ -178,10 +179,15 @@ export interface Fault {
   code?: string
 }
 
-const cache = new WeakMap<Project, Fault[]>()
+const caches = { plain: new WeakMap<Project, Fault[]>(), hints: new WeakMap<Project, Fault[]>() }
 
-/** Every fault, failed check and loose end on the job, worst first. Worked out once for each state of the job. */
-export function siteFaults(p: Project): Fault[] {
+/**
+ * Every fault, failed check and loose end on the job, worst first. Worked out
+ * once for each state of the job. What the app makes of the way the lighting is
+ * wired is left out unless `hints` are wanted: the wiring is taken as drawn.
+ */
+export function siteFaults(p: Project, hints = false): Fault[] {
+  const cache = hints ? caches.hints : caches.plain
   const hit = cache.get(p)
   if (hit) return hit
   const out: Fault[] = []
@@ -248,7 +254,7 @@ export function siteFaults(p: Project): Fault[] {
       if (!e || !e.connected) out.push({ ...at, key: `pu:${pt.id}`, level: 'warn', group: 'unfinished', text: 'On this circuit, but no cable reaches it from the board.' })
     }
 
-    for (const [i, x] of lightingIssues(p, c.id).entries()) {
+    for (const [i, x] of hints ? lightingIssues(p, c.id).entries() : []) {
       if (x.level === 'info') continue
       const pt = x.pointId ? p.points.find((q) => q.id === x.pointId) : undefined
       out.push({ ...base, key: `w:${c.id}:${i}`, level: x.level, group: 'wiring', text: x.text, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : x.cableId ? { t: 'cable', id: x.cableId } : base.target, cableIds: x.cableId ? [x.cableId] : undefined })

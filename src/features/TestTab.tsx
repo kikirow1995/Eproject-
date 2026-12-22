@@ -8,7 +8,7 @@ import { nodeKey, nodeName } from '../elec/routes'
 import { pointKind } from '../model/catalog'
 import { ROLE_LABEL } from '../model/lighting'
 import { circuitRef } from '../model/ops'
-import { readOnly, useProject, useStore, useUi } from '../model/store'
+import { useHints, readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Cable, Circuit, CircuitTest, ID, LegTest, NodeRef, PointTest } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { Empty, fmtOhm, NumInput, Seg, useIsPhone } from '../ui/kit'
@@ -693,7 +693,8 @@ function showFault(f: Fault, walk?: boolean) {
 /** Everything on the job that is wrong or wants looking at, with the place to go to. */
 function Faults() {
   const p = useProject()
-  const all = useMemo(() => siteFaults(p), [p])
+  const hints = useHints()
+  const all = useMemo(() => siteFaults(p, hints), [p, hints])
   const [group, setGroup] = useState<FaultGroup | 'all'>('all')
   const n = faultCounts(all)
   const groups = (Object.keys(FAULT_GROUP) as FaultGroup[]).filter((g) => all.some((x) => x.group === g))
@@ -766,7 +767,8 @@ export function TestTab() {
   const view: View = ui.testView ?? 'schedule'
   const setView = (v: View) => setUi({ testView: v })
   const cid = p.circuits.some((c) => c.id === ui.activeCircuitId) ? ui.activeCircuitId! : p.circuits[0]?.id
-  const nFaults = useMemo(() => siteFaults(p).filter((f) => f.level !== 'info').length, [p])
+  const hints = useHints()
+  const nFaults = useMemo(() => siteFaults(p, hints).filter((f) => f.level !== 'info').length, [p, hints])
   const none = p.circuits.length === 0
   return (
     <>

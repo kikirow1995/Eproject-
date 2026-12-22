@@ -35,7 +35,7 @@ export const FAMILIES: Family[] = [
     kinds: ['lighting'],
     name: 'Lighting',
     share: 'level',
-    items: ['light', 'downlight', 'batten', 'wall-light', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch3', 'switch-2way', 'dimmer', 'pull-cord', 'pir', 'fan-isolator', 'extractor', 'shaver', 'jb', 'spike-light', 'post-lantern', 'deck-light'],
+    items: ['light', 'downlight', 'batten', 'wall-light', 'ceiling-fan', 'ceiling-fan-light', 'fan-control', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch3', 'switch-2way', 'dimmer', 'pull-cord', 'pir', 'fan-isolator', 'extractor', 'shaver', 'jb', 'spike-light', 'post-lantern', 'deck-light'],
   },
   { id: 'fire', template: 'smoke', kinds: ['fire'], name: 'Smoke alarms', share: 'building', items: ['smoke', 'heat', 'co', 'call-point', 'sounder'] },
   { id: 'heating', template: 'heating', kinds: ['heating'], name: 'Heating', share: 'building', items: ['boiler', 'thermostat', 'timer', 'heater', 'towel-rail'] },

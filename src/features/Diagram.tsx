@@ -5,7 +5,7 @@ import { orderedNodes } from '../elec/network'
 import { findLevel, worldPos } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
 import { pointKind } from '../model/catalog'
-import { ROLE_LABEL } from '../model/lighting'
+import { worked, ROLE_LABEL } from '../model/lighting'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
 import type { ID, Project } from '../model/types'
@@ -179,7 +179,7 @@ export function DiagramHud(props: { pose?: Pose | null }) {
             Solo
           </button>
         )}
-        {active?.kind === 'lighting' && p.switching.some((g) => g.lights.some((id) => p.points.find((x) => x.id === id)?.circuitId === active.id)) && (
+        {active?.kind === 'lighting' && p.switching.some((g) => worked(g).some((id) => p.points.find((x) => x.id === id)?.circuitId === active.id)) && (
           <button className="btn sm" title="See this circuit drawn out and work its switches" onClick={() => setUi({ tab: 'circuits', labId: `live:${active.id}` })}>
             <Play size={13} /> Switch
           </button>

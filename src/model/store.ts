@@ -10,7 +10,7 @@ import { isOpen, keepNotes } from './notes'
 import { overall } from './progress'
 import { clientCopy, sharedBy, type ShareOpts } from './share'
 import { ensureGrounds, groundsOf, keepRegister } from './site'
-import type { GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
+import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
@@ -102,6 +102,8 @@ export interface UI {
   cableRoute: RouteMode
   /** How high the next stretch is, when it is run in or on a wall, metres. Undefined: level with the item the cable starts at. */
   cableH?: number
+  /** What the Cable tool puts in, where that is not simply the circuit's own cable: type, size, number of cores. */
+  cablePen?: CableSpec
   /** The cable being drawn with the Cable tool. It is kept when the storey shown is changed, so a run can go from floor to floor. */
   cableDraft?: CableDraft
   /** Site tool: what a tap on open ground does. */
@@ -752,6 +754,8 @@ if (typeof window !== 'undefined') {
 
 export const useProject = () => useStore((s) => s.project)!
 export const useUi = () => useStore((s) => s.ui)
+/** Whether wiring and routes that look unusual are to be pointed out. */
+export const useHints = () => useStore((s) => !!s.settings.hints)
 
 // handy when driving the app from a test or the console
 if (import.meta.env.DEV) (globalThis as unknown as { __store?: typeof useStore }).__store = useStore

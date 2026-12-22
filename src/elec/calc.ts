@@ -21,7 +21,8 @@ import {
   tabulatedIt,
   tempFactor,
 } from './bs7671'
-import { buildGraph, effectiveLength, ringInfo, shortestPath, type CircuitGraph } from './network'
+import { cableSize, ownSize } from './cables'
+import { buildGraph, effectiveLength, ringInfo, shortestPath, weighted, type CircuitGraph } from './network'
 import { findLevel, nodeKey } from './routes'
 
 export interface Issue {
@@ -87,12 +88,15 @@ export function boardZdb(p: Project, board: Board | undefined, seen = new Set<ID
   const g = buildGraph(p, feeder.id)
   const target = g.index.get(nodeKey({ t: 'b', id: board.id }))
   let L = feeder.lengthOverride ?? 0
+  let LE = L
   if (target !== undefined && g.board >= 0) {
-    const e = effectiveLength(g, g.board, target)
-    if (isFinite(e)) L = e
+    const e = effectiveLength(weighted(g, 'line'), g.board, target)
+    if (isFinite(e)) {
+      L = e
+      LE = g.mixed ? effectiveLength(weighted(g, 'earth'), g.board, target) : e
+    }
   }
-  const r = ((R20[feeder.csa] ?? 0) + (R20[feeder.cpc] ?? 0)) / 1000
-  return { z: up.z + L * r, source: 'calculated' }
+  return { z: up.z + (L * (R20[feeder.csa] ?? 0) + LE * (R20[feeder.cpc] ?? 0)) / 1000, source: 'calculated' }
 }
 
 /** Default design current where none is entered. */
@@ -127,7 +131,7 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
   const cable = CABLE_TYPE[c.cable]
   const phases: 1 | 3 = c.phase === '3P' ? 3 : 1
   const issues: Issue[] = []
-  const g = buildGraph(p, c.id)
+  const g = buildGraph(p, c.id, c)
   const In = c.ocpd.rating
   const Ib = designCurrent(p, c)
   const buried = c.method === 'D1' || c.method === 'D2'
@@ -152,12 +156,27 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
     } else if (Iz < In) {
       issues.push({ level: 'fail', text: `Cable capacity Iz ${Iz.toFixed(1)} A is less than the device rating In ${In} A.`, reg: '433.1.1' })
     }
+    // any cable that is not the circuit's own size
+    const least = new Map<string, number>()
+    for (const e of g.edges) {
+      if (!e.cable.spec || !ownSize(c, e.cable)) continue
+      const z = cableSize(c, e.cable)
+      const t = CABLE_TYPE[z.type]
+      const it = tabulatedIt(z.type, t.methods.includes(c.method) ? c.method : t.methods[0], z.csa, phases)
+      if (it === undefined) continue
+      const iz = it * factorCa(t.temp, c.ambient, buried) * Cg * Ci * Cf
+      if (iz < (c.kind === 'ring' ? 20 : In)) least.set(`${t.short} ${z.csa} mm²`, iz)
+    }
+    for (const [what, iz] of least) issues.push({ level: 'warn', text: `The ${what} cable on this circuit carries ${iz.toFixed(1)} A, less than the ${c.kind === 'ring' ? '20 A a ring needs' : `device rating of ${In} A`}.`, reg: '433.1.1' })
     if (Ib > In) issues.push({ level: 'fail', text: `Design current Ib ${Ib.toFixed(1)} A exceeds the device rating In ${In} A.`, reg: '433.1.1' })
   }
 
   // ── Lengths ──
   const ring = c.kind === 'ring' ? ringInfo(g) : null
   let designLength = 0
+  // the same length as it counts for volt drop, and R1+R2 at the furthest point in terms of it
+  let dropLength = 0
+  let far: number | undefined
   let lengthSource: CircuitResult['lengthSource'] = 'none'
   let totalLength = g.total
   if (c.lengthOverride !== undefined && c.lengthOverride > 0) {
@@ -166,12 +185,18 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
     designLength = c.kind === 'ring' ? c.lengthOverride / 4 : c.lengthOverride
   } else if (g.edges.length > 0 && g.board >= 0) {
     lengthSource = 'model'
+    const by = g.mixed ? { drop: weighted(g, 'drop'), line: weighted(g, 'line'), earth: weighted(g, 'earth') } : undefined
     for (let i = 0; i < g.keys.length; i++) {
       if (i === g.board) continue
       const e = effectiveLength(g, g.board, i)
       if (isFinite(e) && e > designLength) designLength = e
+      if (by && isFinite(e)) {
+        dropLength = Math.max(dropLength, effectiveLength(by.drop, g.board, i))
+        far = Math.max(far ?? 0, (effectiveLength(by.line, g.board, i) * (R20[c.csa] ?? 0) + effectiveLength(by.earth, g.board, i) * (R20[c.cpc] ?? 0)) / 1000)
+      }
     }
   }
+  if (far === undefined) dropLength = designLength
   if (lengthSource === 'none') {
     issues.push({ level: 'info', text: 'No cable route modelled yet — place points on this circuit or enter a length to check voltage drop and Zs.' })
   }
@@ -189,7 +214,7 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
   let vd: number | undefined
   let vdPct: number | undefined
   if (mv !== undefined && designLength > 0) {
-    vd = (mv * Ib * designLength) / 1000
+    vd = (mv * Ib * dropLength) / 1000
     vdPct = (vd / (phases === 3 ? p.supply.u0 * Math.sqrt(3) : p.supply.u0)) * 100
     if (vdPct > vdLimit) {
       issues.push({ level: 'fail', text: `Voltage drop ${vdPct.toFixed(2)} % (${vd.toFixed(2)} V) exceeds the ${vdLimit} % limit.`, reg: '525 / Appendix 4' })
@@ -199,7 +224,7 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
   // ── Loop impedance ──
   const r1m = R20[c.csa] ?? 0
   const r2m = R20[c.cpc] ?? 0
-  const r1r2 = (designLength * (r1m + r2m)) / 1000
+  const r1r2 = far ?? (designLength * (r1m + r2m)) / 1000
   const zb = boardZdb(p, board)
   const zsExpected = zb.z + r1r2
   const zsDesign = zb.z + r1r2 * tempFactor(cable.temp)
@@ -279,8 +304,9 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
   if (c.kind === 'ring') {
     const loop = ring ? ring.loop : c.lengthOverride ?? 0
     if (loop > 0) {
-      const r1 = (loop * r1m) / 1000
-      const r2 = (loop * r2m) / 1000
+      const mixed = ring && g.mixed
+      const r1 = ((mixed ? ringInfo(weighted(g, 'line'))!.loop : loop) * r1m) / 1000
+      const r2 = ((mixed ? ringInfo(weighted(g, 'earth'))!.loop : loop) * r2m) / 1000
       ringOut = { loop, r1, rn: r1, r2, crossLN: (r1 + r1) / 4, crossLE: (r1 + r2) / 4 }
     }
   }
@@ -357,15 +383,19 @@ export interface PointExpectation {
 /** Expected readings at every node of a circuit (20 °C). */
 export function pointExpectations(p: Project, res: CircuitResult): Map<string, PointExpectation> {
   const g = res.graph
+  const gl = weighted(g, 'line')
+  const ge = weighted(g, 'earth')
   const out = new Map<string, PointExpectation>()
   const ring = res.circuit.kind === 'ring' ? ringInfo(g) : null
+  const ringL = ring && g.mixed ? ringInfo(gl) : ring
+  const ringE = ring && g.mixed ? ringInfo(ge) : ring
   for (let i = 0; i < g.keys.length; i++) {
     if (i === g.board) continue
     const eff = g.board >= 0 ? effectiveLength(g, g.board, i) : Infinity
     const sp = g.board >= 0 ? shortestPath(g, g.board, i) : null
     const connected = isFinite(eff)
-    const r1 = connected ? (eff * res.r1m) / 1000 : Infinity
-    const r2 = connected ? (eff * res.r2m) / 1000 : Infinity
+    const r1 = connected ? ((g.mixed ? effectiveLength(gl, g.board, i) : eff) * res.r1m) / 1000 : Infinity
+    const r2 = connected ? ((g.mixed ? effectiveLength(ge, g.board, i) : eff) * res.r2m) / 1000 : Infinity
     const ex: PointExpectation = {
       ref: g.refs[i],
       routeLength: sp?.length ?? Infinity,
@@ -380,8 +410,10 @@ export function pointExpectations(p: Project, res: CircuitResult): Map<string, P
       const s = ring.spur[i]
       if (isFinite(s)) {
         ex.onSpur = s > 0.001
-        ex.ringLN = res.ring.crossLN + (s * (res.r1m + res.r1m)) / 1000
-        ex.ringLE = res.ring.crossLE + (s * (res.r1m + res.r2m)) / 1000
+        const sl = ringL!.spur[i]
+        const se = ringE!.spur[i]
+        ex.ringLN = res.ring.crossLN + (sl * (res.r1m + res.r1m)) / 1000
+        ex.ringLE = res.ring.crossLE + (sl * res.r1m + se * res.r2m) / 1000
       }
     }
     out.set(g.keys[i], ex)
@@ -412,8 +444,8 @@ export function pointToPoint(res: CircuitResult, a: NodeRef, b: NodeRef): P2P {
   const eff = effectiveLength(g, ia, ib)
   if (!isFinite(eff)) return none
   const sp = shortestPath(g, ia, ib)
-  const line = (eff * res.r1m) / 1000
-  const cpc = (eff * res.r2m) / 1000
+  const line = ((g.mixed ? effectiveLength(weighted(g, 'line'), ia, ib) : eff) * res.r1m) / 1000
+  const cpc = ((g.mixed ? effectiveLength(weighted(g, 'earth'), ia, ib) : eff) * res.r2m) / 1000
   return {
     connected: true,
     routeLength: sp?.length ?? eff,

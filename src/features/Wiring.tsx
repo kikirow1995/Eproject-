@@ -1,24 +1,35 @@
-import { AlertTriangle, CircleHelp, Hand, Lightbulb, MousePointerClick, Pencil, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, Undo2, X } from 'lucide-react'
+import { AlertTriangle, Check, CircleHelp, Fan, Hand, Lightbulb, MousePointerClick, Pencil, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, Undo2, X } from 'lucide-react'
 import { CABLE_TYPE } from '../elec/bs7671'
+import { cableSize, mergeSpec } from '../elec/cables'
 import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeOf, type Route, type Where } from '../elec/routes'
 import {
+  CORE_FN,
+  JOINTS,
   LIGHT_WIRING,
   ROLE_LABEL,
   addGang,
   cableMakeup,
+  canSwitch,
   canTakeGang,
+  dropTo,
   groupLetter,
+  groupOfFan,
   groupOfLight,
   groupsOfSwitch,
   isLamp,
   isLighting,
   isSwitch,
+  layAgain,
   lightingIssues,
+  neutralAt,
   relay,
   removeSwitchFrom,
-  rewireLighting,
   roleFor,
+  setFanGroup,
+  setJoint,
   setLightGroup,
+  setNeutralAt,
+  setSize,
   switchSummary,
   terminations,
   wayOf,
@@ -27,14 +38,17 @@ import {
   type CoreColour,
   type LightWiring,
   type Makeup,
+  type Terminal,
 } from '../model/lighting'
 import { pointKind } from '../model/catalog'
 import { clearRoute, legsOf, setLeg } from '../model/legs'
 import { normaliseCable, ringTail } from '../model/ops'
 import { ringToBoard, startCable } from '../model/placing'
-import { useProject, useStore } from '../model/store'
-import type { Cable, CableRole, Circuit, ID, Leg, OutsideRun, Project, RouteMode } from '../model/types'
-import { Field, Modal, Num, NumInput, Seg, Select } from '../ui/kit'
+import { useHints, useProject, useStore } from '../model/store'
+import type { Cable, CableRole, Circuit, CoreFn, ID, JoinType, Leg, OutsideRun, Project, RouteMode } from '../model/types'
+import { useState } from 'react'
+import { Field, Modal, Num, NumInput, Seg, Select, Toggle } from '../ui/kit'
+import { settleRound } from './CablePick'
 
 const act = () => useStore.getState()
 
@@ -45,9 +59,10 @@ const CORE_HEX: Record<CoreColour, string> = {
   blue: '#2b6fe0',
   black: '#14171b',
   grey: '#9aa3ad',
+  white: '#e9ecef',
   earth: 'repeating-linear-gradient(135deg, #2fa84f 0 4px, #f2d21b 4px 8px)',
 }
-const CORE_NAME: Record<CoreColour, string> = { brown: 'Brown', blue: 'Blue', black: 'Black', grey: 'Grey', earth: 'Earth' }
+const CORE_NAME: Record<CoreColour, string> = { brown: 'Brown', blue: 'Blue', black: 'Black', grey: 'Grey', white: 'White', earth: 'Earth' }
 
 /** A short length of one core, with its sleeving on the end if it has any. */
 export function CoreMark({ core }: { core: Core }) {
@@ -58,16 +73,28 @@ export function CoreMark({ core }: { core: Core }) {
   )
 }
 
-export function CoreList({ m }: { m: Makeup }) {
+const coreWords = (c: Core) => `${c.no ? `Core ${c.no}` : CORE_NAME[c.colour]}${c.sleeve ? ` (sleeved ${c.sleeve})` : ''}`
+
+/** The cores of a cable and what each is for. With `onUse`, what a core is used for can be changed. */
+export function CoreList({ m, onUse }: { m: Makeup; onUse?: (i: number, fn: CoreFn) => void }) {
   return (
     <div className="cores">
       {m.conductors.map((c, i) => (
         <div key={i} className="core-row">
           <CoreMark core={c} />
-          <span className="small">
-            <b>{CORE_NAME[c.colour]}</b>
+          <span className="small grow" style={{ minWidth: 0 }}>
+            <b>{c.no ? `Core ${c.no}` : CORE_NAME[c.colour]}</b>
             {c.sleeve ? `, sleeved ${c.sleeve}` : ''} — {c.colour === 'earth' ? 'cpc, sleeved green-and-yellow at each end' : c.use}
           </span>
+          {onUse && c.fn !== 'E' && (
+            <select className="input sm core-use" value={c.fn} onChange={(e) => onUse(i, e.target.value as CoreFn)} aria-label={`What the ${c.no ? `core ${c.no}` : CORE_NAME[c.colour].toLowerCase()} core is used for`}>
+              {CORE_FN.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       ))}
     </div>
@@ -106,7 +133,7 @@ function stretches(r: Route): { where: Where; m: number }[] {
   return [...by.entries()].filter(([, m]) => m > 0.05).map(([where, m]) => ({ where, m }))
 }
 
-const isArmoured = (c: Circuit | undefined) => c?.cable === 'swa70' || c?.cable === 'swa90'
+const isArmoured = (c: Circuit | undefined, cb?: Cable) => !!c && cableSize(c, cb).type.startsWith('swa')
 
 function armour(circuitId: ID, outside: OutsideRun) {
   act().mutate((d) => {
@@ -162,10 +189,26 @@ function OutsideControls({ cb, c, r }: { cb: Cable; c: Circuit | undefined; r: R
           <div className="tiny muted">{info.advice}</div>
         </>
       )}
-      {c && !isArmoured(c) && r.issues.some((i) => i.code === 'armour' || i.code === 'sunlight') && (
-        <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => armour(c.id, r.outside)}>
-          <ShieldCheck size={15} /> Change the whole circuit to armoured (SWA)
-        </button>
+      {c && !isArmoured(c, cb) && r.issues.some((i) => i.code === 'armour' || i.code === 'sunlight') && (
+        <div className="row gap6 wrap">
+          <button
+            className="btn sm"
+            onClick={() =>
+              act().mutate((d) => {
+                const x = d.cables.find((q) => q.id === cb.id)
+                const cc = d.circuits.find((q) => q.id === c.id)
+                if (!x || !cc) return
+                x.spec = mergeSpec(cc, x.spec, { type: 'swa90' })
+                x.drawn = true
+              })
+            }
+          >
+            <ShieldCheck size={15} /> Make this cable armoured (SWA)
+          </button>
+          <button className="btn sm" onClick={() => armour(c.id, r.outside)}>
+            The whole circuit
+          </button>
+        </div>
       )}
     </>
   )
@@ -196,9 +239,10 @@ export function CableWiring({ id }: { id: ID }) {
       const x = d.cables.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
-  const lighting = isLighting(c)
-  const wrong = lighting ? lightingIssues(p, cb.circuitId).filter((i) => i.cableId === id) : []
-  const roles: CableRole[] = lighting ? ['feed', 'switch', 'switched', 'strap', 'link'] : ['feed', 'link']
+  const hints = useHints()
+  const [uses, setUses] = useState(false)
+  const wrong = hints && isLighting(c) ? lightingIssues(p, cb.circuitId).filter((i) => i.cableId === id) : []
+  const roles: CableRole[] = ['feed', 'switch', 'switched', 'strap', 'link']
   return (
     <>
       <div className="card tight col gap6">
@@ -206,32 +250,53 @@ export function CableWiring({ id }: { id: ID }) {
           <div className="section-title" style={{ margin: 0 }}>
             In this cable
           </div>
-          <span className={`chip ${m.cores === 3 ? 'accent' : ''}`}>{m.name}</span>
+          <span className={`chip ${m.cores > 2 ? 'accent' : ''}`}>{m.name}</span>
         </div>
-        <div className="small">
-          {c ? `${c.csa} mm² ${m.cores === 3 || c.cable === 'te' ? m.name.toLowerCase() : CABLE_TYPE[c.cable].short}` : m.name} · {m.what}
+        <div className="small muted">{m.what}</div>
+        <CoreList
+          m={m}
+          onUse={
+            uses
+              ? (i, fn) =>
+                  set((x) => {
+                    x.uses = m.conductors.filter((k) => k.fn !== 'E').map((k, n) => (n === i ? fn : (k.fn as CoreFn)))
+                    x.drawn = true
+                  })
+              : undefined
+          }
+        />
+        <div className="row gap6 wrap">
+          <button className="btn sm" onClick={() => setUses(!uses)}>
+            {uses ? <Check size={14} /> : <Pencil size={14} />} {uses ? 'Done' : 'Change what each core does'}
+          </button>
+          {cb.uses && (
+            <button className="btn sm ghost" onClick={() => set((x) => void delete x.uses)}>
+              <RefreshCw size={14} /> Put them back
+            </button>
+          )}
         </div>
-        <CoreList m={m} />
         <Select
           label="What it does"
-          value={cb.role}
+          value={cb.roleSet ? cb.role : ('auto' as CableRole | 'auto')}
           onChange={(v) =>
             act().mutate((d) => {
               const x = d.cables.find((q) => q.id === id)
               if (!x) return
-              x.role = v
-              const job = roleFor(d, x.circuitId, x.a, x.b)
-              x.group = v === 'feed' || v === 'link' ? undefined : (job.group ?? x.group)
+              x.drawn = true
+              delete x.uses
+              if (v === 'auto') {
+                delete x.roleSet
+                x.role = roleFor({ ...d, cables: d.cables.filter((q) => q.id !== id) }, x.circuitId, x.a, x.b).role
+              } else {
+                x.role = v
+                x.roleSet = true
+              }
+              settleRound(d, x.circuitId)
             })
           }
-          options={roles.map((q) => ({ value: q, label: ROLE_LABEL[q] }))}
+          options={[{ value: 'auto' as CableRole | 'auto', label: `Worked out — ${ROLE_LABEL[cb.role].toLowerCase()}` }, ...roles.map((q) => ({ value: q as CableRole | 'auto', label: ROLE_LABEL[q] }))]}
         />
         <Issues list={wrong} />
-        {wrong.length > 0 && (
-          <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => act().mutate((d) => rewireLighting(d, cb.circuitId))}>
-            <RefreshCw size={15} /> Rewire the circuit to match its switching
-          </button>
-        )}
       </div>
 
       <div className="card tight col gap6">
@@ -299,7 +364,7 @@ export function CableWiring({ id }: { id: ID }) {
             edges. Running along the joists needs no drilling.
           </div>
         )}
-        <Issues list={r.issues.filter((i) => i.code !== 'ask-outside' || !cb.outside)} />
+        {hints && <Issues list={r.issues.filter((i) => i.code !== 'ask-outside' || !cb.outside)} />}
       </div>
 
       {r.outdoor > 0.3 && (
@@ -407,6 +472,7 @@ export function OutsidePrompt() {
   if (!cb) return null
   const c = p.circuits.find((x) => x.id === cb.circuitId)
   const r = routeOf(p, cb, c)
+  const hints = act().settings.hints
   const close = () => {
     act().setUi({ askOutside: undefined })
     act().select({ t: 'cable', id: cb.id })
@@ -431,10 +497,10 @@ export function OutsidePrompt() {
     >
       <div className="col gap8">
         <div className="small">
-          <b>{r.outdoor.toFixed(1)} m</b> of the run from {nodeName(p, cb.a)} to {nodeName(p, cb.b)} is out of doors{c ? `, in ${CABLE_TYPE[c.cable].short}` : ''}. How is it going to be run?
+          <b>{r.outdoor.toFixed(1)} m</b> of the run from {nodeName(p, cb.a)} to {nodeName(p, cb.b)} is out of doors{c ? `, in ${CABLE_TYPE[cableSize(c, cb).type].short}` : ''}. How is it going to be run?
         </div>
         <OutsideControls cb={cb} c={c} r={r} />
-        {cb.outside && <Issues list={r.issues.filter((i) => i.code !== 'ask-outside' && i.code !== 'well' && i.code !== 'solid' && i.code !== 'blocked')} />}
+        {cb.outside && hints && <Issues list={r.issues.filter((i) => i.code !== 'ask-outside' && i.code !== 'well' && i.code !== 'solid' && i.code !== 'blocked')} />}
       </div>
     </Modal>
   )
@@ -473,8 +539,12 @@ export function SwitchCard({ id }: { id: ID }) {
   const pt = p.points.find((x) => x.id === id)
   if (!pt || !isSwitch(pt.kind)) return null
   const c = p.circuits.find((x) => x.id === pt.circuitId)
-  if (!c || !isLighting(c)) return <div className="tiny muted">Put this switch on a lighting circuit to choose which lights it works.</div>
+  if (!c) return <div className="tiny muted">Put this switch on a circuit to choose what it works.</div>
   const groups = groupsOfSwitch(p, id)
+  const drop = dropTo(p, id)
+  const neutral = neutralAt(p, id)
+  const always = neutral && (!drop || cableMakeup(p, { ...drop, spec: undefined, uses: undefined }).conductors.some((x) => x.fn === 'N'))
+  const joint = pt.joins?.N?.type ?? 'strip'
   return (
     <div className="card tight col gap6 tie-card">
       <div className="section-title" style={{ margin: 0 }}>
@@ -493,13 +563,13 @@ export function SwitchCard({ id }: { id: ID }) {
                 {WAY_LABEL[wayOf(g, id)]}
                 {others.length > 0 && <span className="muted"> · with {names(p, others)}</span>}
               </div>
-              <div className="tiny muted">{g.lights.length ? names(p, g.lights) : 'Nothing yet'}</div>
+              <div className="tiny muted">{setSize(g) ? [names(p, g.lights), g.fans?.length ? `the fan of ${names(p, g.fans)}` : ''].filter(Boolean).join(', ') : 'Nothing yet'}</div>
             </div>
-            <button className="btn sm" onClick={() => pick(g.id)} title="Tap lights on the plan to add or take them off this gang">
+            <button className="btn sm" onClick={() => pick(g.id)} title="Tap lights, fans or anything else on the plan to add or take them off this gang">
               <MousePointerClick size={14} /> Choose
             </button>
-            {(groups.length > 1 || g.lights.length > 0) && (
-              <button className="icon-btn sm" aria-label="Take this switch off these lights" title="Take this switch off these lights" onClick={() => act().mutate((d) => removeSwitchFrom(d, g.id, id))}>
+            {(groups.length > 1 || setSize(g) > 0) && (
+              <button className="icon-btn sm" aria-label="Take this switch off these" title="Take this switch off these" onClick={() => act().mutate((d) => removeSwitchFrom(d, g.id, id))}>
                 <X size={14} />
               </button>
             )}
@@ -519,24 +589,55 @@ export function SwitchCard({ id }: { id: ID }) {
             if (made) pick(made)
           }}
         >
-          <Plus size={14} /> {groups.length ? 'Add a gang for other lights' : 'Choose its lights'}
+          <Plus size={14} /> {groups.length ? 'Add a gang for something else' : 'Choose what it works'}
         </button>
       )}
-      <div className="tiny faint">“Choose” lets you tap lights on the plan. Tap another switch there to make the set two-way; a third makes an intermediate.</div>
+      {(drop || neutral) && (
+        <div className="neutral-row col gap6">
+          {always ? (
+            <div className="small">There is a neutral at this switch.</div>
+          ) : (
+            <Toggle
+              label="Neutral at this switch"
+              checked={neutral}
+              onChange={(v) =>
+                act().mutate((d) => {
+                  setNeutralAt(d, id, v)
+                  const k = dropTo(d, id)
+                  if (k) k.drawn = true
+                })
+              }
+            />
+          )}
+          {neutral && (
+            <div className="row gap6">
+              <span className="small muted">Joined in</span>
+              <JointPick pointId={id} of="N" type={joint} />
+            </div>
+          )}
+        </div>
+      )}
+      <div className="tiny faint">“Choose” lets you tap things on the plan. Tap another switch there to make the set two-way; a third makes an intermediate. Or draw a cable from the switch to whatever it is to work.</div>
     </div>
   )
 }
 
-/** A light: which switches work it. */
+/** A light, a fan or anything else on the end of a switch: which switches work it. */
 export function LightCard({ id }: { id: ID }) {
   const p = useProject()
   const pt = p.points.find((x) => x.id === id)
-  if (!pt || !isLamp(pt.kind)) return null
+  if (!pt || !canSwitch(pt.kind)) return null
   const c = p.circuits.find((x) => x.id === pt.circuitId)
-  if (!c || !isLighting(c)) return null
+  if (!c) return null
   const g = groupOfLight(p, id)
+  // anything can be switched, but only what usually is has the question asked of it
+  if (!g && !(isLighting(c) && isLamp(pt.kind))) return null
   const sets = p.switching.filter((x) => p.points.find((q) => q.id === x.switches[0])?.circuitId === c.id)
   const way = g ? (g.switches.length === 1 ? 'one-way' : g.switches.length === 2 ? 'two-way' : `two-way with ${g.switches.length - 2} intermediate`) : ''
+  const combined = pt.kind === 'ceiling-fan-light'
+  const fan = combined ? groupOfFan(p, id) : undefined
+  const setWords = (s: (typeof sets)[number]) => `${groupLetter(p, s)} — ${names(p, s.switches)}${s.lights.length ? ` (with ${s.lights.length})` : ''}`
+  const plates = combined ? p.points.filter((x) => x.circuitId === c.id && isSwitch(x.kind) && canTakeGang(p, x)) : []
   return (
     <div className="card tight col gap6 tie-card">
       <div className="row between">
@@ -545,21 +646,48 @@ export function LightCard({ id }: { id: ID }) {
         </div>
         {g && <span className="gang-letter">{groupLetter(p, g)}</span>}
       </div>
-      <Field label="Switch">
+      <Field label={combined ? (fan ? 'The light' : 'The fan and light') : 'Switch'}>
         <select value={g?.id ?? ''} onChange={(e) => act().mutate((d) => setLightGroup(d, id, e.target.value || undefined))}>
           <option value="">Not switched — on with the circuit</option>
           {sets.map((s) => (
             <option key={s.id} value={s.id}>
-              {groupLetter(p, s)} — {names(p, s.switches)}
-              {s.lights.length ? ` (${s.lights.length} light${s.lights.length === 1 ? '' : 's'})` : ''}
+              {setWords(s)}
             </option>
           ))}
         </select>
       </Field>
+      {combined && (
+        <Field label={<><Fan size={12} style={{ verticalAlign: -2 }} /> The fan</>}>
+          <select
+            value={fan?.id ?? ''}
+            onChange={(e) =>
+              act().mutate((d) => {
+                const v = e.target.value
+                if (v.startsWith('new:')) setFanGroup(d, id, addGang(d, v.slice(4))?.id)
+                else setFanGroup(d, id, v || undefined)
+              })
+            }
+          >
+            <option value="">With the light</option>
+            {sets
+              .filter((s) => s.id !== g?.id)
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  {setWords(s)}
+                </option>
+              ))}
+            {plates.map((x) => (
+              <option key={x.id} value={`new:${x.id}`}>
+                A gang of its own on {ptName(p, x.id)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       {g && (
         <div className="small">
           {names(p, g.switches)} · <span className="muted">{way}</span>
-          {g.lights.length > 1 && <span className="muted"> · with {g.lights.length - 1} other light{g.lights.length === 2 ? '' : 's'}</span>}
+          {g.lights.length > 1 && <span className="muted"> · with {g.lights.length - 1} other{g.lights.length === 2 ? '' : 's'}</span>}
         </div>
       )}
       {g && (
@@ -567,8 +695,32 @@ export function LightCard({ id }: { id: ID }) {
           <MousePointerClick size={14} /> Change what’s on this switch
         </button>
       )}
-      {!g && sets.length === 0 && <div className="tiny muted">Add a light switch to this circuit and it picks up the lights in its room.</div>}
+      {!g && sets.length === 0 && <div className="tiny muted">Add a switch to this circuit, or draw a cable from here to one.</div>}
     </div>
+  )
+}
+
+/** How a set of conductors is joined: on the terminal, in a connector block, in a lever connector… */
+function JointPick({ pointId, of, type }: { pointId: ID; of: Terminal['of']; type: JoinType }) {
+  return (
+    <select
+      className={`input sm joint-pick ${type === 'terminal' ? '' : 'on'}`}
+      value={type}
+      aria-label="How these are joined"
+      title="How these are joined"
+      onChange={(e) =>
+        act().mutate((d) => {
+          const was = d.points.find((x) => x.id === pointId)?.joins?.[of]
+          setJoint(d, pointId, of, { ...was, type: e.target.value as JoinType })
+        })
+      }
+    >
+      {JOINTS.map((j) => (
+        <option key={j.id} value={j.id}>
+          {j.label}
+        </option>
+      ))}
+    </select>
   )
 }
 
@@ -588,14 +740,25 @@ export function Terminals({ id }: { id: ID }) {
           {b.note && <div className="tiny muted">{b.note}</div>}
           {b.terminals.map((t, k) => (
             <div key={k} className="terminal">
-              <div className="terminal-name">{t.name}</div>
+              <div className="terminal-head">
+                <div className="terminal-name">{t.name}</div>
+                <JointPick pointId={id} of={t.of} type={t.joint.type} />
+              </div>
+              {t.joint.type !== 'terminal' && (
+                <input
+                  className="input sm"
+                  value={t.joint.note ?? ''}
+                  placeholder="Size or make, if it matters"
+                  aria-label={`Size or make of the connector: ${t.name}`}
+                  onChange={(e) => act().mutate((d) => setJoint(d, id, t.of, { type: t.joint.type, ...(e.target.value ? { note: e.target.value } : {}) }), `jn${id}${t.of}`)}
+                />
+              )}
               <div className="col" style={{ gap: 3 }}>
                 {t.wires.map((w, n) => (
                   <button key={n} className="wire" onClick={() => act().select({ t: 'cable', id: w.cableId })} title="Show this cable">
                     <CoreMark core={w.core} />
                     <span className="tiny">
-                      {CORE_NAME[w.core.colour]}
-                      {w.core.sleeve ? ` (sleeved ${w.core.sleeve})` : ''} <span className="muted">· cable to {w.to}</span>
+                      {coreWords(w.core)} <span className="muted">· cable to {w.to}</span>
                     </span>
                   </button>
                 ))}
@@ -609,14 +772,17 @@ export function Terminals({ id }: { id: ID }) {
   )
 }
 
-/** How a lighting circuit is looped, and anything that would stop it working. */
+/** How a lighting circuit is looped, with a check of its wiring for whenever one is wanted. */
 export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; checks?: boolean }) {
   const p = useProject()
+  const hints = useHints()
+  const [asked, setAsked] = useState<ID | null>(null)
   const c = p.circuits.find((x) => x.id === circuitId)
   if (!c || !isLighting(c)) return null
   const now = wiringOf(c)
-  const issues = checks ? lightingIssues(p, circuitId) : []
-  const wiring = issues.some((i) => i.level === 'fail' || i.cableId)
+  const show = checks && (hints || asked === circuitId)
+  const issues = show ? lightingIssues(p, circuitId) : []
+  const byHand = now === 'hand' || !!c.cut?.length || p.cables.some((k) => k.circuitId === circuitId && (k.drawn || k.roleSet))
   return (
     <div className="col gap6">
       <Select
@@ -627,6 +793,8 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
             const x = d.circuits.find((q) => q.id === circuitId)
             if (!x) return
             x.lightWiring = v as LightWiring
+            // what is there now becomes what was drawn: nothing goes when the app stops laying it out
+            if (v === 'hand') for (const k of d.cables) if (k.circuitId === circuitId) k.drawn = true
             relay(d)
           })
         }
@@ -636,11 +804,30 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
         <CircleHelp size={11} style={{ verticalAlign: -1 }} /> {LIGHT_WIRING.find((w) => w.id === now)?.detail}
       </div>
       <Issues list={issues} />
-      {wiring && (
-        <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => act().mutate((d) => rewireLighting(d, circuitId))}>
-          <RefreshCw size={15} /> Rewire to match the switching
-        </button>
+      {show && issues.length === 0 && (
+        <div className="small muted">
+          <Check size={13} style={{ verticalAlign: -2 }} /> Everything is joined up.
+        </div>
       )}
+      <div className="row gap6 wrap">
+        {checks && !hints && (
+          <button className="btn sm" onClick={() => setAsked(asked === circuitId ? null : circuitId)}>
+            <ShieldCheck size={15} /> {asked === circuitId ? 'Hide the check' : 'Check this wiring'}
+          </button>
+        )}
+        {byHand && (
+          <button
+            className="btn sm"
+            title="Let the app lay every cable of this circuit out again. Undo brings back what you drew."
+            onClick={() => {
+              act().mutate((d) => layAgain(d, circuitId))
+              act().toast('Laid out again. Undo brings back what you drew.')
+            }}
+          >
+            <RefreshCw size={15} /> Lay it out for me again
+          </button>
+        )}
+      </div>
     </div>
   )
 }

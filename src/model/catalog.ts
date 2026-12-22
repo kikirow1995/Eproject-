@@ -41,6 +41,8 @@ export const POINT_KINDS: PointKind[] = [
   { id: 'wall-light', label: 'Wall light', short: 'WL', group: 'Lighting', mount: 'wall', h: 1.8, watts: 40 },
   { id: 'outside-light', label: 'Outside light', short: 'OL', group: 'Lighting', mount: 'wall', h: 2.2, watts: 30 },
   { id: 'floodlight', label: 'Floodlight', short: 'FL', group: 'Lighting', mount: 'wall', h: 2.6, watts: 50 },
+  { id: 'ceiling-fan', label: 'Ceiling fan', short: 'CF', group: 'Lighting', mount: 'ceiling', h: 2.4, watts: 60 },
+  { id: 'ceiling-fan-light', label: 'Ceiling fan with light', short: 'CFL', group: 'Lighting', mount: 'ceiling', h: 2.4, watts: 80 },
   { id: 'emergency-light', label: 'Emergency luminaire', short: 'EM', group: 'Lighting', mount: 'ceiling', h: 2.4, watts: 8 },
   { id: 'exit-sign', label: 'Illuminated exit sign', short: 'EX', group: 'Lighting', mount: 'wall', h: 2.2, watts: 8 },
   // Control
@@ -51,6 +53,7 @@ export const POINT_KINDS: PointKind[] = [
   { id: 'dimmer', label: 'Dimmer switch', short: 'DIM', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
   { id: 'pull-cord', label: 'Pull-cord switch', short: 'PC', group: 'Control', mount: 'ceiling', h: 2.4, watts: 0, control: true },
   { id: 'pir', label: 'PIR / presence detector', short: 'PIR', group: 'Control', mount: 'ceiling', h: 2.4, watts: 1, control: true },
+  { id: 'fan-control', label: 'Ceiling fan speed controller', short: 'FS', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
   { id: 'fan-isolator', label: 'Fan isolator (3-pole)', short: 'FI', group: 'Control', mount: 'wall', h: 2.1, watts: 0, control: true },
   { id: 'thermostat', label: 'Thermostat', short: 'T', group: 'Control', mount: 'wall', h: 1.5, watts: 1, control: true },
   { id: 'timer', label: 'Timer / programmer', short: 'TM', group: 'Control', mount: 'wall', h: 1.5, watts: 2, control: true },
@@ -134,6 +137,9 @@ export function pointKind(id: string): PointKind {
   return POINT_KIND[id] ?? { id, label: id, short: '?', group: 'Power', mount: 'wall', h: 1, watts: 0 }
 }
 
+/** Radius a ceiling fan's blades sweep, metres: the common 52-inch one. */
+export const FAN_SWEEP = 0.66
+
 /** The items most often fitted, in plain words, for the quick-pick tray. */
 export const QUICK_KINDS: { id: string; name: string }[] = [
   { id: 'socket2', name: 'Double socket' },
@@ -147,6 +153,8 @@ export const QUICK_KINDS: { id: string; name: string }[] = [
   { id: 'smoke', name: 'Smoke alarm' },
   { id: 'outside-light', name: 'Outside light' },
   { id: 'extractor', name: 'Extractor fan' },
+  { id: 'ceiling-fan', name: 'Ceiling fan' },
+  { id: 'ceiling-fan-light', name: 'Ceiling fan with light' },
   { id: 'shower', name: 'Electric shower' },
   { id: 'ev', name: 'EV charger' },
 ]

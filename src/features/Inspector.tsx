@@ -4,7 +4,9 @@ import { GardenEditor } from './GardenEditor'
 import { roofOver } from '../geom/roof'
 import { CableWiring, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
-import { MEASURED_ZS_FACTOR, REF_METHOD } from '../elec/bs7671'
+import { CableCard } from './CablePick'
+import { MEASURED_ZS_FACTOR, R20, REF_METHOD } from '../elec/bs7671'
+import { cableSize, ownSize, sizeText } from '../elec/cables'
 import { boardDemand, boardZdb, calcAll, pointExpectations } from '../elec/calc'
 import { cableLength, nodeName } from '../elec/routes'
 import { STAIR_MAX_STEPS, add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
@@ -19,7 +21,7 @@ import { removeTail, resumeTail } from '../model/placing'
 import { addLevelLike, assignCircuit, circuitRef, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, syncSpaces } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Cable, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoomType, Stair, StairTurn } from '../model/types'
+import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoomType, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { useTourFolds } from '../tour/tour'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
@@ -641,6 +643,16 @@ function OpeningEditor({ id }: { id: ID }) {
 
 // ───────── Point ─────────
 
+/** "3C+E 1.5": what a cable is, small enough for a list. */
+function CableTag({ p, cb, c }: { p: Project; cb: Cable; c: Circuit }) {
+  const m = cableMakeup(p, cb)
+  return (
+    <span className={`chip ${m.cores > 2 || ownSize(c, cb) || cb.spec?.name ? 'accent' : ''}`}>
+      {m.short} {cableSize(c, cb).csa}
+    </span>
+  )
+}
+
 function PointEditor({ id }: { id: ID }) {
   const p = useProject()
   const pt = p.points.find((x) => x.id === id)
@@ -790,7 +802,7 @@ function PointEditor({ id }: { id: ID }) {
                   {cb.role !== 'feed' ? `${ROLE_LABEL[cb.role]} · ` : ''}
                   {nodeName(p, other)}
                 </div>
-                {cableMakeup(p, cb).cores === 3 && <span className="chip accent">3C+E</span>}
+                {cc && <CableTag p={p} cb={cb} c={cc} />}
                 <span className="mono tiny muted">{cableLength(p, cb, cc).toFixed(1)} m</span>
               </div>
             )
@@ -1055,8 +1067,9 @@ function CableEditor({ id }: { id: ID }) {
       if (x) fn(x)
     }, key)
   const L = cableLength(p, cb, c)
-  const r1 = res ? (L * res.r1m) / 1000 : undefined
-  const r2 = res ? (L * res.r2m) / 1000 : undefined
+  const z = c ? cableSize(c, cb) : undefined
+  const r1 = res && z ? (L * (R20[z.csa] ?? res.r1m)) / 1000 : undefined
+  const r2 = res && z ? (L * (R20[z.cpc] ?? res.r2m)) / 1000 : undefined
   const expLeg = r1 !== undefined && r2 !== undefined ? r1 + r2 : undefined
   const bad = cb.measured !== undefined && expLeg !== undefined && (!isFinite(cb.measured) || cb.measured - expLeg > Math.max(0.05, expLeg * 0.3))
   return (
@@ -1067,11 +1080,12 @@ function CableEditor({ id }: { id: ID }) {
           <div className="grow">
             <div className="bold">{c.name}</div>
             <div className="tiny muted">
-              {c.csa}/{c.cpc} mm² · method {c.method} · {REF_METHOD[c.method]?.label.split(' — ')[1]}
+              {sizeText(cableSize(c, cb))} · method {c.method} · {REF_METHOD[c.method]?.label.split(' — ')[1]}
             </div>
           </div>
         </div>
       )}
+      <CableCard id={id} />
       <dl className="kv">
         <dt>From</dt>
         <dd className="ellipsis">{nodeName(p, cb.a)}</dd>

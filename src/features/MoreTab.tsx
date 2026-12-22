@@ -2,16 +2,18 @@ import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Download, FolderOpe
 import { openTourMenu } from '../tour/tour'
 import { useMemo, useRef, type ReactNode } from 'react'
 import { CABLE_TYPE, STANDARD_LONG } from '../elec/bs7671'
+import { cableSize } from '../elec/cables'
 import { cableLength } from '../elec/routes'
 import { downloadText, safeName } from '../model/actions'
 import { pointKind } from '../model/catalog'
+import { JOINT, cableMakeup, connectorCount } from '../model/lighting'
 import { openCount } from '../model/notes'
 import { addObservation } from '../model/ops'
 import { overall } from '../model/progress'
-import { readOnly, useProject, useStore, useUi } from '../model/store'
+import { readOnly, useHints, useProject, useStore, useUi } from '../model/store'
 import type { Party, Project } from '../model/types'
 import { OBS_COLOR } from '../plan/symbols'
-import { Modal, Num, Select, Text } from '../ui/kit'
+import { Modal, Num, Select, Text, Toggle } from '../ui/kit'
 import { exportProject, importFile } from './Home'
 import { ObsEditor } from './Inspector'
 import { ShareView } from './Share'
@@ -26,8 +28,11 @@ export function materials(p: Project) {
   for (const cb of p.cables) {
     const c = p.circuits.find((x) => x.id === cb.circuitId)
     if (!c) continue
-    const t = CABLE_TYPE[c.cable]
-    const key = `${t.label} — ${c.csa}${t.cpc || c.cable.startsWith('singles') ? `/${c.cpc}` : ''} mm²`
+    const z = cableSize(c, cb)
+    const t = CABLE_TYPE[z.type]
+    const m = cableMakeup(p, cb)
+    const what = cb.spec?.name || (z.type === 'te' ? m.name : `${t.label}, ${m.name}`)
+    const key = `${what} — ${z.csa}${t.cpc || z.type.startsWith('singles') ? `/${z.cpc}` : ''} mm²`
     cables.set(key, (cables.get(key) ?? 0) + cableLength(p, cb, c))
   }
   const acc = new Map<string, number>()
@@ -40,8 +45,10 @@ export function materials(p: Project) {
     const k = `${c.ocpd.type} ${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} A${c.ocpd.type === 'RCBO' ? ` ${c.rcdIdn} mA type ${c.rcdType}` : ''}${c.afdd ? ' + AFDD' : ''}`
     dev.set(k, (dev.get(k) ?? 0) + 1)
   }
+  const conn = new Map<string, number>()
+  for (const [k, n] of connectorCount(p)) conn.set(JOINT[k].label, n)
   const sort = (m: Map<string, number>) => [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  return { cables: sort(cables), acc: sort(acc), dev: sort(dev) }
+  return { cables: sort(cables), acc: sort(acc), dev: sort(dev), conn: sort(conn) }
 }
 
 function PartyFields({ v, onChange, k }: { v: Party; onChange: (fn: (x: Party) => void, key: string) => void; k: string }) {
@@ -76,6 +83,7 @@ export function MoreTab() {
   const ui = useUi()
   const ro = useStore(readOnly)
   const theme = useStore((s) => s.settings.theme)
+  const hints = useHints()
   const { mutate, setUi, select, goTo, setSettings, closeProject } = useStore.getState()
   const view: View = ui.moreView ?? 'menu'
   const setView = (v: View) => setUi({ moreView: v })
@@ -92,6 +100,7 @@ export function MoreTab() {
     for (const [k, v] of mat.cables) rows.push(['Cable', k, Math.ceil(v), 'm'])
     for (const [k, v] of mat.acc) rows.push(['Accessories', k, v, 'no.'])
     for (const [k, v] of mat.dev) rows.push(['Protective devices', k, v, 'no.'])
+    for (const [k, v] of mat.conn) rows.push(['Connectors', k, v, 'no.'])
     downloadText(rows.map((r) => r.map(esc).join(',')).join('\r\n'), `${safeName(p.name)}-materials.csv`, 'text/csv')
   }
 
@@ -238,6 +247,7 @@ export function MoreTab() {
                 [
                   ['Cable (including slack allowance)', mat.cables, 'm'],
                   ['Accessories and equipment', mat.acc, ''],
+                  ['Connectors', mat.conn, ''],
                   ['Protective devices', mat.dev, ''],
                 ] as const
               ).map(([title, rows, unit]) => (
@@ -307,6 +317,13 @@ export function MoreTab() {
                   <p className="small muted">
                     A read-only copy{p.shared.by.name ? ` from ${p.shared.by.name}` : ''}. It shows the job as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.
                   </p>
+                </div>
+              )}
+              {!ro && (
+                <div className="card col gap8">
+                  <div className="section-title">Wiring</div>
+                  <Toggle label="Tell me when something looks wrong" checked={!!hints} onChange={(v) => setSettings((s) => void (s.hints = v))} />
+                  <div className="tiny muted">Off: cables, switching and routes are taken just as you draw them, with nothing marked or questioned. On: anything unusual is pointed out on the plan and in the panels. Test results and the design figures for each circuit are not affected.</div>
                 </div>
               )}
               <div className="card col gap12">

@@ -35,6 +35,28 @@ export function PointSymbol(props: { kind: string; color: string; selected?: boo
       </g>
     )
   }
+  if (kind === 'ceiling-fan' || kind === 'ceiling-fan-light') {
+    // a fan seen from below: four blades round the motor, with the lamp's cross in the middle where it has one
+    return (
+      <g opacity={props.dim ? 0.35 : 1}>
+        <circle r={1.15} stroke={stroke} strokeWidth={1.1} strokeDasharray="3 2" fill="var(--plan-bg)" {...NS} />
+        {[45, 135, 225, 315].map((a) => (
+          <path key={a} d="M 0.12 -0.12 Q 0.62 -0.36 1.0 -0.2 Q 1.08 0 1.0 0.2 Q 0.62 0.1 0.12 0.12 Z" transform={`rotate(${a})`} {...common} strokeWidth={sw * 0.7} fill={color} fillOpacity={0.45} />
+        ))}
+        <circle r={kind === 'ceiling-fan-light' ? 0.42 : 0.22} {...common} fill={kind === 'ceiling-fan-light' ? 'var(--plan-bg)' : color} />
+        {kind === 'ceiling-fan-light' && <path d="M -0.29 -0.29 L 0.29 0.29 M -0.29 0.29 L 0.29 -0.29" {...common} fill="none" />}
+      </g>
+    )
+  }
+  if (kind === 'fan-control') {
+    return (
+      <g opacity={props.dim ? 0.35 : 1}>
+        <circle r={0.75} {...common} />
+        <path d="M -0.42 0.32 A 0.53 0.53 0 1 1 0.42 0.32" {...common} fill="none" />
+        <line x1={0} y1={0} x2={0.3} y2={-0.34} {...common} />
+      </g>
+    )
+  }
   if (k.group === 'Lighting') {
     if (kind === 'batten')
       return (

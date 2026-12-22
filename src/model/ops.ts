@@ -4,13 +4,14 @@
 import { bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, lerp, levelPoints, levelWalls, mul, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, sub, v } from '../geom/geom'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catalog'
-import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
+import { mergeSpec } from '../elec/cables'
+import { autoSwitch, isLighting, noteCut, rewireLighting, roleFor, tidySwitching, tieDrawn, unCut } from './lighting'
 import type {
   Asset,
   AssetCategory,
   Board,
   Building,
-  Cable,
+  Cable, CableSpec,
   Circuit,
   ID,
   Level,
@@ -635,8 +636,8 @@ export function addPoint(
     // lighting is laid out to suit what switches what; a supply run asked for by hand is kept where it can be
     const live = p.points.find((x) => x.id === pt.id) ?? pt
     autoSwitch(p, live)
-    if (from && !k.control) connect(p, circuitId, from, me, 'feed')
-    rewireLighting(p, circuitId)
+    if (from) drawCable(p, circuitId, from, me)
+    else rewireLighting(p, circuitId)
     return pt
   }
   if (from) {
@@ -648,7 +649,37 @@ export function addPoint(
   return pt
 }
 
+/**
+ * A cable drawn by hand between two things. It stays as it was drawn; on a
+ * lighting circuit the rest is laid out round it, and the switching follows
+ * from what has been joined to what. `note` says what came of it.
+ */
+export function drawCable(p: Project, circuitId: ID, a: NodeRef, b: NodeRef, opts: { spec?: CableSpec; twin?: boolean } = {}): { cable: Cable | undefined; note?: string } {
+  const circuit = p.circuits.find((x) => x.id === circuitId)
+  if (!circuit) return { cable: undefined }
+  const job = roleFor(p, circuitId, a, b)
+  const made = connect(p, circuitId, a, b, job.role, opts.twin)
+  if (!made) return { cable: undefined }
+  made.drawn = true
+  if (job.group) made.group = job.group
+  const spec = opts.spec && mergeSpec(circuit, undefined, opts.spec)
+  if (spec) made.spec = spec
+  unCut(p, made)
+  const note = tieDrawn(p, circuitId, a, b)
+  if (isLighting(circuit)) rewireLighting(p, circuitId)
+  else if (note) tidySwitching(p)
+  return { cable: p.cables.find((k) => k.id === made.id), note }
+}
+
+/** Keep a cable that was put in automatically just as it is from now on: it has been changed by hand. */
+export function keepCable(k: Cable) {
+  k.drawn = true
+}
+
 export function removeCable(p: Project, id: ID) {
+  const k = p.cables.find((c) => c.id === id)
+  if (!k) return
+  noteCut(p, k)
   p.cables = p.cables.filter((c) => c.id !== id)
 }
 

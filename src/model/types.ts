@@ -333,6 +333,7 @@ export type CableTypeId =
   | 'swa70'
   | 'swa90'
   | 'fp'
+  | 'flex'
 
 /**
  * Where the indoor part of a cable runs: 'auto' picks the void an electrician
@@ -423,8 +424,11 @@ export interface Circuit {
    * Lighting circuits: where the supply loops in. 'light' is loop-in at each
    * ceiling rose with a switch drop (no neutral at the switch); 'switch' loops
    * the supply through the switches and takes a switched feed up to the lights.
+   * 'hand' puts in only the cables that are drawn.
    */
-  lightWiring?: 'light' | 'switch'
+  lightWiring?: 'light' | 'switch' | 'hand'
+  /** Cables taken out by hand on a circuit that lays itself out: pairs of ends that are not to be joined again unasked. */
+  cut?: string[]
   /** Permitted voltage drop %, defaults by circuit kind. */
   maxVd?: number
   test: CircuitTest
@@ -451,6 +455,35 @@ export interface Point extends Placed {
   notes: string
   test: PointTest
   photoIds: ID[]
+  /** How conductors are joined here where that has been said: a connector block for the neutrals behind a switch, say. */
+  joins?: Partial<Record<JoinOf, Joint>>
+}
+
+/**
+ * What a core is used for: line (permanent live), neutral, switched live, the
+ * switched live of the fan on a combined fan and light, the two strappers and
+ * the common of two-way switching, the other phases, or nothing (parked).
+ */
+export type CoreFn = 'L' | 'N' | 'SL' | 'SF' | 'S1' | 'S2' | 'COM' | 'L2' | 'L3' | 'spare'
+export type JoinOf = CoreFn | 'E'
+
+/** How a set of conductors is joined at a point. */
+export type JoinType = 'terminal' | 'strip' | 'lever' | 'push' | 'crimp' | 'solder'
+export interface Joint {
+  type: JoinType
+  /** Size in amps or number of ways, make, where it is tucked: anything worth knowing. */
+  note?: string
+}
+
+/** What a cable is, wherever that differs from the rest of its circuit. */
+export interface CableSpec {
+  type?: CableTypeId
+  csa?: number
+  cpc?: number
+  /** Insulated cores, not counting the earth. */
+  cores?: number
+  /** A name of its own: Cat 6, CY, bell wire… */
+  name?: string
 }
 
 export type CableRole = 'feed' | 'switch' | 'switched' | 'strap' | 'link'
@@ -462,6 +495,8 @@ export interface SwitchGroup {
   lights: ID[]
   /** One switch is one-way, two is two-way, each one more adds an intermediate. The first is where the supply lands. */
   switches: ID[]
+  /** Combined fans and lights whose fan is worked from here, the light being on another set or none. */
+  fans?: ID[]
 }
 
 export interface NodeRef {
@@ -499,6 +534,14 @@ export interface Cable {
   role: CableRole
   /** The set of lights this cable switches, for switch drops, switched feeds and strappers. */
   group?: ID
+  /** Drawn by hand: it stays as it was drawn, whatever the rest of the circuit does. */
+  drawn?: boolean
+  /** What it does was chosen, not worked out. */
+  roleSet?: boolean
+  /** Its own type, size or number of cores, where different from the circuit's. */
+  spec?: CableSpec
+  /** What each core is used for, brown first, where that has been chosen. */
+  uses?: CoreFn[]
   /** Measured end-to-end reading for this leg, Ω (fault finding). */
   measured?: number
   /** Readings taken on this one leg, conductor by conductor. */
@@ -786,6 +829,8 @@ export interface Settings {
   theme: 'dark' | 'light'
   certSeq: number
   welcomed: boolean
+  /** Point out wiring that looks unusual, and routes that look awkward. Off unless it is asked for: the wiring is taken as drawn. */
+  hints?: boolean
   /** When every build was last backed up to a file. */
   lastBackup?: string
   /** Wording used before, offered again as it is typed: observation text, limitations, descriptions of work. Field id → what was typed, newest first. */
