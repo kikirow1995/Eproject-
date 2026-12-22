@@ -2,8 +2,10 @@ import { isStartingBs, MAIN_BS, mainBsOf } from '../certs/mainDevice'
 import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, FlipHorizontal2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
 import { PartRoof, RoofControls, seeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
-import { atticOf, storeys } from '../geom/attic'
-import { roofOver } from '../geom/roof'
+import { andAttics, storeys } from '../geom/attic'
+import { newRoofWindow } from '../geom/roofwindows'
+import { findRoofWindow, placeInSlope } from '../model/attic'
+import { roofForm, roofOver } from '../geom/roof'
 import { CableWiring, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
 import { CableCard } from './CablePick'
@@ -11,7 +13,7 @@ import { MEASURED_ZS_FACTOR, R20, REF_METHOD } from '../elec/bs7671'
 import { cableSize, ownSize, sizeText } from '../elec/cables'
 import { boardDemand, boardZdb, calcAll, feedsItself, judgeZs, pointExpectations } from '../elec/calc'
 import { cableLength, nodeName } from '../elec/routes'
-import { STAIR_MAX_STEPS, add, bbox, fmtM, levelAbove, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, sub, v, type StairShape } from '../geom/geom'
+import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
 import { addGrid, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
@@ -23,7 +25,7 @@ import { removeTail, resumeTail } from '../model/placing'
 import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoomType, Stair, StairTurn } from '../model/types'
+import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoofWindow, RoomType, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { useTourFolds } from '../tour/tour'
 import { Field, Num, NumInput, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
@@ -405,8 +407,8 @@ function StairEditor({ id }: { id: ID }) {
   const f = findStair(p, id)
   if (!f) return null
   const { s, l, b } = f
-  const up = levelAbove(b, l)
-  const rise = stairRise(b, l)
+  const up = stairTo(b, l, s)
+  const rise = stairRise(b, l, s)
   const n = stairCount(s, rise)
   const lay = stairLayout(s, n)
   /** `seat` slides the staircase back against the wall beside its bottom steps after a change of shape or width. */
@@ -415,7 +417,7 @@ function StairEditor({ id }: { id: ID }) {
       const x = findStair(d, id)
       if (!x) return
       fn(x.s)
-      if (seat) seatStair(x.l, x.s, stairCount(x.s, stairRise(x.b, x.l)))
+      if (seat) seatStair(x.l, x.s, stairCount(x.s, stairRise(x.b, x.l, x.s)))
     }, key)
   const shape = stairShape(s)
   const setShape = (sh: Exclude<StairShape, 'custom'>) =>
@@ -638,6 +640,59 @@ function OpeningEditor({ id }: { id: ID }) {
         <Num label="Sill" unit="m" value={o.sill} min={0} required onChange={(v) => set((x) => void (x.sill = v!))} />
       </div>
       <div className="tiny faint">Drag it along the wall on the plan to reposition.</div>
+      <Actions />
+    </>
+  )
+}
+
+function RoofWindowEditor({ id }: { id: ID }) {
+  const p = useProject()
+  const f = findRoofWindow(p, id)
+  if (!f) return null
+  const { b, l, w } = f
+  const hole = roofForm(b)?.holes.find((x) => x.id === id)
+  const dormer = w.kind === 'dormer'
+  /** Make a change, sliding it along the roof if it no longer fits where it was. */
+  const set = (fn: (x: RoofWindow) => void) =>
+    act().mutate((d) => {
+      const x = findRoofWindow(d, id)
+      if (!x) return
+      fn(x.w)
+      const q = placeInSlope(b, l, { ...x.w })
+      if (q) Object.assign(x.w, q)
+    }, `rw${id}`)
+  return (
+    <>
+      <Seg<RoofWindow['kind']>
+        value={w.kind}
+        onChange={(k) => set((x) => void Object.assign(x, newRoofWindow(k, l)))}
+        options={[
+          { value: 'window', label: 'In the slope' },
+          { value: 'dormer', label: 'Dormer' },
+        ]}
+      />
+      <div className="grid c2">
+        <Num label="Width" unit="m" value={w.width} min={0.3} required onChange={(v) => set((x) => void (x.width = v!))} />
+        <Num label={dormer ? 'Headroom at the front' : 'Length up the slope'} unit="m" value={w.height} min={0.3} required onChange={(v) => set((x) => void (x.height = v!))} />
+      </div>
+      {dormer && (
+        <Seg<'flat' | 'gable'>
+          value={w.roof ?? 'flat'}
+          onChange={(k) => set((x) => void (x.roof = k))}
+          options={[
+            { value: 'gable', label: 'Pitched roof' },
+            { value: 'flat', label: 'Flat roof' },
+          ]}
+        />
+      )}
+      {!hole ? (
+        <div className="tiny" style={{ color: 'var(--warn)' }}>
+          The roof has no room for this where it is now. Drag it to another part of the slope, make it smaller, or make the roof steeper.
+        </div>
+      ) : dormer && hole.eaves < l.elevation + w.height - 0.02 ? (
+        <div className="tiny faint">Built at {fmtM(hole.eaves - l.elevation)}: it cannot stand higher than the ridge behind it.</div>
+      ) : null}
+      <div className="tiny faint">Drag it on the plan to move it. {dormer ? 'The blue line is its front window; it runs back from there into the slope.' : ''}</div>
       <Actions />
     </>
   )
@@ -1224,7 +1279,7 @@ function BuildingEditor({ id }: { id: ID }) {
       </div>
       <dl className="kv">
         <dt>Levels</dt>
-        <dd>{storeys(b).length + (atticOf(b) ? ' and an attic' : '')}</dd>
+        <dd>{storeys(b).length + andAttics(b)}</dd>
         <dt>Rooms</dt>
         <dd>{b.levels.reduce((a, l) => a + l.rooms.length, 0)}</dd>
         {site && (
@@ -1348,6 +1403,13 @@ export function Inspector() {
       if (!f) return null
       title = f.o.kind === 'door' ? 'Door' : f.o.kind === 'window' ? 'Window' : 'Archway'
       body = <OpeningEditor id={sel.id} />
+      break
+    }
+    case 'roofwin': {
+      const f = findRoofWindow(p, sel.id)
+      if (!f) return null
+      title = f.w.kind === 'dormer' ? 'Dormer' : 'Roof window'
+      body = <RoofWindowEditor id={sel.id} />
       break
     }
     case 'point': {

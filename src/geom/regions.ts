@@ -92,8 +92,7 @@ export function levelFootprint(l: Level): Region[] {
 
 /** The openings the stairs on a storey need in whatever is above them. */
 export function stairWells(b: Building, l: Level, shrink = 0.02): Vec2[][] {
-  const rise = stairRise(b, l)
-  return (l.stairs ?? []).map((st) => insetPoly(stairLayout(st, stairCount(st, rise)).outline, shrink))
+  return (l.stairs ?? []).map((st) => insetPoly(stairLayout(st, stairCount(st, stairRise(b, l, st))).outline, shrink))
 }
 
 /** The part of a storey with nothing built over it — where a lower roof goes. */

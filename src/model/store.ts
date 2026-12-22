@@ -17,7 +17,7 @@ import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site' | 'road' | 'ground'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site' | 'road' | 'ground'
 
 export interface Layers {
   cables: boolean
@@ -712,7 +712,7 @@ export const useStore = create<State>((set, get) => ({
           if (st) {
             buildingId = b.id
             levelId = l.id
-            const bb = stairLayout(st, stairCount(st, stairRise(b, l))).outline
+            const bb = stairLayout(st, stairCount(st, stairRise(b, l, st))).outline
             pos = { x: bb.reduce((m, q) => m + q.x, 0) / bb.length, y: bb.reduce((m, q) => m + q.y, 0) / bb.length }
           }
         }

@@ -78,7 +78,7 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   for (const w of walls) out.inside.push({ t: 'wall', id: w.id, at: w.a, to: w.b })
   for (const o of l.openings) if (walls.some((w) => closestOnSeg(v(o.x, o.y), w.a, w.b).d < 0.15)) stand('opening', o.id, l.id, o.x, o.y)
   for (const st of l.stairs ?? []) {
-    const c = centroid(stairLayout(st, stairCount(st, stairRise(b, l))).outline)
+    const c = centroid(stairLayout(st, stairCount(st, stairRise(b, l, st))).outline)
     if (within(c)) out.inside.push({ t: 'stair', id: st.id, at: v(st.x, st.y) })
   }
   for (const pt of p.points) {

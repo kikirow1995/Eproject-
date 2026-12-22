@@ -4,7 +4,7 @@
 
 import { formShort, formTitle } from '../certs/names'
 import { certNo } from '../certs/numbering'
-import { atticOf, storeys } from '../geom/attic'
+import { andAttics, storeys } from '../geom/attic'
 import { polyArea, roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
@@ -112,7 +112,7 @@ export function buildIndex(p: Project): Found[] {
       group: b.grounds ? 'outside' : 'places',
       id: b.id,
       title: b.name,
-      sub: b.grounds ? (site ? 'The grounds of the site' : 'The garden') : `Building · ${storeys(b).length} storey${storeys(b).length === 1 ? '' : 's'}${atticOf(b) ? ' and an attic' : ''}`,
+      sub: b.grounds ? (site ? 'The grounds of the site' : 'The garden') : `Building · ${storeys(b).length} storey${storeys(b).length === 1 ? '' : 's'}${andAttics(b)}`,
       where: '',
       code,
       target: { t: 'building', id: b.id },

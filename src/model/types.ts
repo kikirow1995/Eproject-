@@ -155,7 +155,32 @@ export interface Level {
    * from the roof, and its walls stop at the slopes. `laid` is the outline it was
    * given, so that it can follow the walls below until it is altered by hand.
    */
-  attic?: { laid: Vec2[][] }
+  attic?: {
+    laid: Vec2[][]
+    /**
+     * The storey it lies on, for an attic over an extension, a porch or a garage: it is beside the storeys
+     * above that one, not one of them. Not given for the attic under the main roof.
+     */
+    over?: ID
+    /** Asked for although there is less room in it than would be given an attic unasked. */
+    low?: boolean
+  }
+  /** Windows in the slopes of the roof over an attic, and dormers built out of them. */
+  roofWindows?: RoofWindow[]
+}
+
+/** A window in the slope of a roof, or a dormer standing out of it. */
+export interface RoofWindow {
+  id: ID
+  kind: 'window' | 'dormer'
+  /** On plan: the middle of a window; the middle of the front of a dormer. */
+  x: number
+  y: number
+  width: number
+  /** A window: how long it is, up the slope. A dormer: how high its ceiling is above the attic floor. */
+  height: number
+  /** What a dormer is covered with. Undefined: flat. */
+  roof?: 'flat' | 'gable'
 }
 
 export interface Building {
@@ -176,6 +201,8 @@ export interface Building {
   roofParts?: { levelId: ID; at: Vec2; roof: Roof }[]
   /** The attic was taken out on purpose: it is not to be put back. */
   noAttic?: boolean
+  /** The same for the attics over lower roofs: the storeys they were over. */
+  noAtticOver?: ID[]
   /** What the outside walls are faced with. */
   finish?: WallFinish
   /** Short code used at the front of this building's asset codes, such as B01 or GATE. */
@@ -877,6 +904,7 @@ export interface Settings {
 export type Selection =
   | { t: 'room'; id: ID }
   | { t: 'opening'; id: ID }
+  | { t: 'roofwin'; id: ID }
   | { t: 'point'; id: ID }
   | { t: 'board'; id: ID }
   | { t: 'asset'; id: ID }

@@ -256,7 +256,7 @@ export function levelPoints(l: Level | undefined, b?: Building): Vec2[] {
   const pts: Vec2[] = []
   for (const r of l.rooms) pts.push(...r.poly)
   for (const w of l.walls ?? []) pts.push(w.a, w.b)
-  for (const st of l.stairs ?? []) pts.push(...stairLayout(st, stairCount(st, b ? stairRise(b, l) : l.height + 0.3)).outline)
+  for (const st of l.stairs ?? []) pts.push(...stairLayout(st, stairCount(st, b ? stairRise(b, l, st) : l.height + 0.3)).outline)
   return pts
 }
 
@@ -531,25 +531,43 @@ export function reverseStair(s: Stair, n: number): Pick<Stair, 'x' | 'y' | 'angl
   return { x: lay.head.x, y: lay.head.y, angle: Math.atan2(-lay.headDir.y, -lay.headDir.x), turns }
 }
 
-/** The level a stair on `level` climbs to, if the building has one. */
+/** An attic over a lower roof — an extension, a porch, a garage: beside the storeys above, not one of them. */
+export const sideAttic = (l: Level): boolean => l.attic?.over !== undefined
+/** The attic over the parts of a storey that have nothing else built on them. */
+export const sideAtticOver = (b: Building, l: Level): Level | undefined => b.levels.find((x) => x.attic?.over === l.id)
+
+/** The storey over this one, if the building has one. */
 export function levelAbove(b: Building, level: Level): Level | undefined {
-  return b.levels.filter((l) => l.elevation > level.elevation + 0.01).sort((p, q) => p.elevation - q.elevation)[0]
+  if (sideAttic(level)) return undefined
+  return b.levels.filter((l) => !sideAttic(l) && l.elevation > level.elevation + 0.01).sort((p, q) => p.elevation - q.elevation)[0]
+}
+/** The storey a stair on `level` climbs to: the attic over a lower roof where that is what it comes up in. */
+export function stairTo(b: Building, level: Level, st: Stair): Level | undefined {
+  const up = levelAbove(b, level)
+  const side = sideAtticOver(b, level)
+  if (!side) return up
+  const { head } = stairLayout(st, stairCount(st, stairRise(b, level)))
+  return side.rooms.some((r) => pointInPoly(head, r.poly)) ? side : up
 }
 /** Height a stair on this level climbs: to the level above, or one storey when there is none yet. */
-export function stairRise(b: Building, level: Level): number {
-  const up = levelAbove(b, level)
+export function stairRise(b: Building, level: Level, st?: Stair): number {
+  const up = st ? stairTo(b, level, st) : levelAbove(b, level)
   return up ? up.elevation - level.elevation : level.height + 0.3
 }
 
 /** Lift-button names for a building's levels: G for the one at ground, 1, 2… above it and B1, B2… below. */
 export function levelTags(b: Building): Map<string, string> {
-  const sorted = [...b.levels].sort((p, q) => p.elevation - q.elevation)
+  const sorted = b.levels.filter((l) => !sideAttic(l)).sort((p, q) => p.elevation - q.elevation)
   const g = sorted.reduce((best, l, i) => (Math.abs(l.elevation) < Math.abs(sorted[best].elevation) ? i : best), 0)
-  return new Map(sorted.map((l, i) => [l.id, l.attic ? 'A' : i === g ? 'G' : i > g ? String(i - g) : `B${g - i}`]))
+  const tags = new Map(sorted.map((l, i) => [l.id, l.attic ? 'A' : i === g ? 'G' : i > g ? String(i - g) : `B${g - i}`]))
+  // over a lower roof: GA is the attic over part of the ground floor
+  for (const l of b.levels) if (sideAttic(l)) tags.set(l.id, `${tags.get(l.attic!.over!) ?? ''}A`)
+  return tags
 }
 
 export function levelBelow(b: Building, level: Level): Level | undefined {
-  return b.levels.filter((l) => l.elevation < level.elevation - 0.01).sort((p, q) => q.elevation - p.elevation)[0]
+  if (sideAttic(level)) return b.levels.find((l) => l.id === level.attic!.over)
+  return b.levels.filter((l) => !sideAttic(l) && l.elevation < level.elevation - 0.01).sort((p, q) => q.elevation - p.elevation)[0]
 }
 
 // ───────────────────────── Enclosed spaces ─────────────────────────

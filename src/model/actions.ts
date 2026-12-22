@@ -1,5 +1,6 @@
 // UI-level actions shared by the inspector, keyboard shortcuts and menus.
 
+import { findRoofWindow } from './attic'
 import { confirmDialog } from '../ui/kit'
 import { findOpening, findRoom, findStair, removeBoard, removeBuilding, removeCable, removePoint, removeRoom, removeWall } from './ops'
 import { useStore } from './store'
@@ -48,6 +49,11 @@ export async function deleteSelection() {
       case 'opening': {
         const f = findOpening(d, sel.id)
         if (f) f.l.openings = f.l.openings.filter((o) => o.id !== sel.id)
+        break
+      }
+      case 'roofwin': {
+        const f = findRoofWindow(d, sel.id)
+        if (f) f.l.roofWindows = f.l.roofWindows!.filter((x) => x.id !== sel.id)
         break
       }
       case 'point':

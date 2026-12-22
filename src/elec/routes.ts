@@ -230,6 +230,8 @@ function zoneForPair(a: End, b: End, forced: RouteMode): Zone {
   }
   // up into an attic: through the joists under its floor, whatever it is going to
   if (hi.l.attic) return under(hi.b, hi.l)
+  // an attic over an extension is lower than the storey beside it: the same joists serve both
+  if (lo.l.attic) return under(lo.b, lo.l)
   if (isCeiling(hi.it)) return above(hi.b, hi.l)
   if (isCeiling(lo.it)) return above(lo.b, lo.l)
   return floorType(hi.b, hi.l) === 'solid' ? above(hi.b, hi.l) : under(hi.b, hi.l)

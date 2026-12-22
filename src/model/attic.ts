@@ -3,18 +3,32 @@
 // and falls, and spreads and shrinks, as the roof is altered.
 
 import { produce } from 'immer'
-import { polyArea, dist } from '../geom/geom'
-import { ATTIC_HEAD, ATTIC_LEAST, atticOf, headAt, headUnder, roofSpace, storeys } from '../geom/attic'
+import { bbox, polyArea, dist, pointInPoly, sideAttic, sideAtticOver } from '../geom/geom'
+import { ATTIC_HEAD, ATTIC_LEAST, atticOf, atticUnder, atticsOf, headAt, headUnder, roofSpace, sideSpace, storeys, type RoofSpace } from '../geom/attic'
 import { roofForm, roofLevel } from '../geom/roof'
+import { fitRoofWindow, newRoofWindow } from '../geom/roofwindows'
 import { ceilingJoists } from '../geom/voids'
 import { pointKind } from './catalog'
-import type { Building, ID, Level, Project, Room, Vec2 } from './types'
+import type { Building, ID, Level, Project, RoofWindow, Room, Vec2 } from './types'
 
 const uid = (): ID => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
 const same = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((q, i) => dist(q, b[i]) < 0.002)
 const copy = (poly: Vec2[]) => poly.map((q) => ({ x: q.x, y: q.y }))
-const roomFor = (poly: Vec2[], n: number): Room => ({ id: uid(), name: n ? `Attic ${n + 1}` : 'Attic', type: 'loft', poly: copy(poly) })
 const bySize = (list: Vec2[][]) => [...list].sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))
+
+/** What a room of an attic is called until it is given a name: after the part of the building it is over, off the main one. */
+function atticName(b: Building, over: ID | undefined, poly: Vec2[], n: number): string {
+  if (!over) return n ? `Attic ${n + 1}` : 'Attic'
+  const bb = bbox(poly)
+  const mid = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }
+  const parts = roofForm(b)?.parts.filter((x) => x.levelId === over && x.lower) ?? []
+  const part = parts.find((x) => mid.x >= x.rect.x0 && mid.x <= x.rect.x1 && mid.y >= x.rect.y0 && mid.y <= x.rect.y1) ?? parts.find((x) => pointInPoly(x.at, poly))
+  return `${part?.name ?? 'Side'} attic`
+}
+const AS_LAID = /^Attic( \d+)?$| attic$/
+const roomFor = (b: Building, over: ID | undefined, poly: Vec2[], n: number): Room => ({ id: uid(), name: atticName(b, over, poly, n), type: 'loft', poly: copy(poly) })
+/** What an attic over lower roofs is called: the part it is over, where that is all it is over. */
+const sideName = (rooms: Room[]) => (rooms.length === 1 ? rooms[0].name : 'Lower attics')
 
 /** A storey drawn by hand to stand for the loft, from before there were attics. */
 export const drawnLoft = (b: Building): Level | undefined => {
@@ -31,29 +45,83 @@ export function canHaveAttic(b: Building): boolean {
   return !!s && s.height >= ATTIC_LEAST
 }
 
-/** Put an attic under a building's roof. */
-export function addAttic(b: Building): Level | undefined {
-  if (!canHaveAttic(b)) return undefined
-  const s = roofSpace(b)!
-  const top = roofLevel(b)!
+/** The storey an attic is laid out as: under the main roof, or (with `over`) under the lower roofs of a storey. */
+function lay(b: Building, s: RoofSpace, under: Level, over?: ID, low?: boolean): Level {
   const laid = bySize(s.outlines)
+  const rooms = laid.map((poly, n) => roomFor(b, over, poly, n))
   const l: Level = {
     id: uid(),
-    name: 'Attic',
+    name: over ? sideName(rooms) : 'Attic',
     elevation: s.elevation,
     height: s.height,
-    rooms: laid.map(roomFor),
+    rooms,
     openings: [],
     walls: [],
     stairs: [],
     floor: 'timber',
     // its floor is the ceiling joists that are there already
-    joists: ceilingJoists(top),
-    attic: { laid: laid.map(copy) },
+    joists: ceilingJoists(under),
+    attic: { laid: laid.map(copy), ...(over ? { over } : {}), ...(low ? { low } : {}) },
   }
-  delete b.noAttic
   b.levels.push(l)
   return l
+}
+
+/** Put an attic under a building's roof. */
+export function addAttic(b: Building): Level | undefined {
+  if (!canHaveAttic(b)) return undefined
+  const s = roofSpace(b)!
+  delete b.noAttic
+  return lay(b, s, roofLevel(b)!)
+}
+
+/** Whether the roof over the lower parts of a storey could have an attic under it, and has not got one. */
+export function canHaveSideAttic(b: Building, levelId: ID): boolean {
+  const l = b.levels.find((x) => x.id === levelId)
+  return !!l && !b.grounds && !sideAtticOver(b, l) && !!sideSpace(b, l, ATTIC_LEAST)
+}
+
+/** Put an attic under the lower roofs of a storey: over an extension, a porch or a garage built on to the side. */
+export function addSideAttic(b: Building, levelId: ID): Level | undefined {
+  if (!canHaveSideAttic(b, levelId)) return undefined
+  const under = b.levels.find((x) => x.id === levelId)!
+  b.noAtticOver = (b.noAtticOver ?? []).filter((x) => x !== levelId)
+  if (!b.noAtticOver.length) delete b.noAtticOver
+  // over every part with the headroom one is given unasked; if there is none of those, wherever there is room at all
+  const good = sideSpace(b, under, ATTIC_HEAD)
+  return lay(b, good ?? sideSpace(b, under, ATTIC_LEAST)!, under, levelId, !good)
+}
+
+// ───────────────────────── Roof windows and dormers ─────────────────────────
+
+export function findRoofWindow(p: Project, id: ID): { b: Building; l: Level; w: RoofWindow } | undefined {
+  for (const b of p.buildings) for (const l of b.levels) for (const w of l.roofWindows ?? []) if (w.id === id) return { b, l, w }
+  return undefined
+}
+
+/** The place nearest to one asked for that a roof window or a dormer will go in. */
+export function placeInSlope(b: Building, l: Level, w: RoofWindow): Vec2 | null {
+  const form = roofForm(b)
+  if (!form || !l.attic) return null
+  const q = fitRoofWindow(form.faces, l, atticUnder(form, l), w, (at) => l.rooms.some((r) => pointInPoly(at, r.poly)))
+  return q && { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 }
+}
+
+/** Let a window into the slope over a place in an attic, or build a dormer out of it. */
+export function addRoofWindow(b: Building, l: Level, kind: RoofWindow['kind'], at: Vec2): RoofWindow | undefined {
+  const w: RoofWindow = { id: uid(), x: at.x, y: at.y, ...newRoofWindow(kind, l) }
+  let q = placeInSlope(b, l, w)
+  // a small roof takes a small dormer
+  while (!q && w.width > 0.7) {
+    w.width = Math.round((w.width - 0.2) * 100) / 100
+    if (kind === 'window') w.height = Math.max(0.6, Math.round((w.height - 0.2) * 100) / 100)
+    q = placeInSlope(b, l, w)
+  }
+  if (!q) return undefined
+  w.x = q.x
+  w.y = q.y
+  l.roofWindows = [...(l.roofWindows ?? []), w]
+  return w
 }
 
 /** Turn a loft drawn as an ordinary storey into the attic under the roof, keeping everything in it. */
@@ -72,43 +140,70 @@ export function makeAttic(b: Building, levelId: ID): boolean {
 
 /** Nothing has been put in it, drawn in it or written about it: it can come and go with the roof. */
 function untouched(p: Project, l: Level): boolean {
-  if (l.walls.length || l.openings.length || l.stairs.length || l.underlay) return false
-  if (l.rooms.some((r) => r.notes || !/^Attic( \d+)?$/.test(r.name))) return false
+  if (l.walls.length || l.openings.length || l.stairs.length || l.underlay || l.roofWindows?.length) return false
+  if (l.rooms.some((r) => r.notes || !AS_LAID.test(r.name))) return false
   const on = (list: { levelId?: ID }[]) => list.some((x) => x.levelId === l.id)
   if (on(p.points) || on(p.boards) || on(p.assets) || on(p.observations)) return false
   const ids = new Set<ID>([l.id, ...l.rooms.map((r) => r.id)])
   return !(p.notebook ?? []).some((n) => 'id' in n.on && ids.has(n.on.id as ID))
 }
 
-/** Bring one building's attic into line with its roof. `was` is the building before whatever has just been done to it. */
+/** Bring one building's attics into line with its roofs. `was` is the building before whatever has just been done to it. */
 function settle(p: Project, b: Building, was: Building | undefined) {
   const space = b.grounds ? null : roofSpace(b)
-  let l = atticOf(b)
-  if (!l) {
-    if (!space || b.noAttic || space.height < ATTIC_HEAD || drawnLoft(b)) return
-    l = addAttic(b)
-    return
+  const l = atticOf(b)
+  if (l) fit(p, b, was, l, space && space.height >= ATTIC_LEAST ? space : null)
+  else if (space && !b.noAttic && space.height >= ATTIC_HEAD && !drawnLoft(b)) addAttic(b)
+  // and over the lower roofs, one for each storey that has any
+  const top = roofLevel(b)
+  for (const x of b.levels.filter(sideAttic)) {
+    const under = b.levels.find((q) => q.id === x.attic!.over)
+    if (under && under.id !== top?.id) continue
+    // what was a lower roof is the main one now: whatever is up there is in the attic under that
+    const main = atticOf(b)
+    if (untouched(p, x) || !main) {
+      if (main || untouched(p, x)) b.levels = b.levels.filter((q) => q.id !== x.id)
+      else delete x.attic!.over
+      continue
+    }
+    for (const list of [p.points, p.boards, p.assets, p.observations] as { levelId?: ID }[][]) for (const it of list) if (it.levelId === x.id) it.levelId = main.id
+    b.levels = b.levels.filter((q) => q.id !== x.id)
   }
-  if (!space || space.height < ATTIC_LEAST) {
-    if (untouched(p, l)) b.levels = b.levels.filter((x) => x !== l && x.id !== l!.id)
-    return
+  for (const under of b.levels.filter((q) => !q.attic && q.id !== top?.id)) {
+    const side = sideAtticOver(b, under)
+    const room = b.grounds ? null : sideSpace(b, under, side?.attic!.low ? ATTIC_LEAST : ATTIC_HEAD)
+    if (side) fit(p, b, was, side, room ?? sideSpace(b, under, ATTIC_LEAST), !room)
+    else if (room && !b.noAtticOver?.includes(under.id)) lay(b, room, under, under.id)
   }
+}
+
+/** Put one attic back in step with the space there is for it, or take it out where there is none and nothing in it. */
+function fit(p: Project, b: Building, was: Building | undefined, l: Level, space: RoofSpace | null, short = false) {
+  if (!space || short) {
+    if (untouched(p, l)) b.levels = b.levels.filter((x) => x.id !== l.id)
+    if (!space || untouched(p, l)) return
+  }
+  const over = l.attic!.over
   if (l.elevation !== space.elevation) l.elevation = space.elevation
   if (l.height !== space.height) l.height = space.height
   // the rooms follow the walls below only while they are still as they were laid out
   const laid = l.attic!.laid
   const want = bySize(space.outlines)
   const own = l.rooms
+  const called = over !== undefined && l.name === sideName(own)
   if (!l.walls.length && laid.length && own.length === laid.length && own.every((r, i) => same(r.poly, laid[i])) && !(want.length === laid.length && want.every((q, i) => same(q, laid[i])))) {
     want.forEach((poly, i) => {
-      if (own[i]) own[i].poly = copy(poly)
-      else own.push(roomFor(poly, i))
+      if (own[i]) {
+        own[i].poly = copy(poly)
+        if (over && AS_LAID.test(own[i].name)) own[i].name = atticName(b, over, poly, i)
+      } else own.push(roomFor(b, over, poly, i))
     })
     own.length = Math.min(own.length, want.length)
     l.attic!.laid = want.map(copy)
+    if (called) l.name = sideName(own)
   }
   // what hangs from the slope goes up and down with it, and nothing is left sticking out through the tiles
-  const before = was && atticOf(was)
+  const before = was?.levels.find((x) => x.id === l.id)
   const form = roofForm(b)
   for (const pt of p.points) {
     if (pt.levelId !== l.id) continue
@@ -135,9 +230,8 @@ export function settleAttics(next: Project, prev?: Project): Project {
   const due = next.buildings.filter((b) => {
     if (b.grounds) return false
     const old = prev?.buildings.find((x) => x.id === b.id)
-    if (old !== b) return !!b.roof || !!atticOf(b)
-    const l = atticOf(b)
-    return !!l && !!moved?.has(l.id)
+    if (old !== b) return !!b.roof || atticsOf(b).length > 0
+    return atticsOf(b).some((l) => moved?.has(l.id))
   })
   if (!due.length) return next
   lastPoints = prev ? new Map(prev.points.map((x) => [x.id, x])) : undefined

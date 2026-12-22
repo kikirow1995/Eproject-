@@ -30,13 +30,16 @@ import {
   stairCount,
   stairLayout,
   stairRise,
+  stairTo,
+  sideAttic,
   toSite,
   v,
 } from '../geom/geom'
 import { cutOut, enclosedRooms, inRegions, onFloor, stairWells, type Region } from '../geom/regions'
 import { JOIST_CENTRES, ceilingJoists, floorType, roomJoists } from '../geom/voids'
-import { FLAT_THICK, ROOF_THICK, roofForm, type RoofFace, type RoofPt } from '../geom/roof'
-import { atticOf, headAt, headUnder, slopeBreaks, underTiles } from '../geom/attic'
+import { FLAT_THICK, ROOF_THICK, roofForm, type RoofFace, type RoofForm, type RoofPt } from '../geom/roof'
+import { planeOf, type RoofHole } from '../geom/roofwindows'
+import { atticUnder, atticsOf, headAt, headUnder, slopeBreaks, underTiles } from '../geom/attic'
 import { FAN_SWEEP, ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/catalog'
 import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
@@ -194,11 +197,100 @@ function gableEnd(pts: RoofPt[], attic: Level | undefined): THREE.BufferGeometry
   return g
 }
 
-/** Rafters under the slopes of a roof: every 600 mm, running down from the ridge. */
-function rafters(faces: RoofFace[], from: number): THREE.BufferGeometry[] {
+/** The covering over an area of a slope, holes and all: `h` is its underside, and it is `thick` deep measured straight up. */
+function covering(regions: Region[], h: (q: Vec2) => number, thick: number): THREE.BufferGeometry[] {
+  return regions.map((reg) => {
+    const flat = new THREE.ShapeGeometry(toShape(reg)).toNonIndexed()
+    const at = flat.getAttribute('position')
+    const pos: number[] = []
+    const put = (q: Vec2, up: number) => pos.push(q.x, h(q) + up, q.y)
+    for (let i = 0; i < at.count; i += 3) {
+      const t = [0, 1, 2].map((k) => v(at.getX(i + k), at.getY(i + k)))
+      for (const q of t) put(q, thick)
+      if (thick > 0) for (const q of [t[2], t[1], t[0]]) put(q, 0)
+    }
+    if (thick > 0)
+      for (const edge of reg)
+        edge.forEach((a, i) => {
+          const b = edge[(i + 1) % edge.length]
+          put(a, 0), put(b, 0), put(b, thick)
+          put(a, 0), put(b, thick), put(a, thick)
+        })
+    flat.dispose()
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.computeVertexNormals()
+    return g
+  })
+}
+
+/** What stands in the holes in a roof: the frame and glass of a roof window, or the walls, window and roof of a dormer. */
+function roofWindowParts(h: RoofHole) {
+  const parts = { tiles: [] as THREE.BufferGeometry[], flat: [] as THREE.BufferGeometry[], render: [] as THREE.BufferGeometry[], felt: [] as THREE.BufferGeometry[], frame: [] as THREE.BufferGeometry[], glass: [] as THREE.BufferGeometry[] }
+  const { down, t } = h.plane
+  const on = (u: number, s: number) => v(h.at.x + h.across.x * u - down.x * s, h.at.y + h.across.y * u - down.y * s)
+  const P = (u: number, s: number, y: number) => {
+    const q = on(u, s)
+    return new THREE.Vector3(q.x, y, q.y)
+  }
+  const w = h.width / 2
+  if (h.kind === 'window') {
+    const box = (d: number) => [on(-w - d, -h.back - d), on(w + d, -h.back - d), on(w + d, h.back + d), on(-w - d, h.back + d)]
+    parts.frame.push(...covering([[box(0.045), box(-0.04)]], h.plane.at, ROOF_THICK + 0.035))
+    parts.glass.push(...covering([[box(-0.03)]], h.plane.at, 0).map((g) => g.translate(0, ROOF_THICK * 0.8, 0)))
+    return parts
+  }
+  // a flat piece standing up across the front, `thick` deep going back from `s`
+  const standing = (outline: [number, number][], holes: [number, number][][], s: number, thick: number) => {
+    const shape = new THREE.Shape(outline.map(([u, y]) => new THREE.Vector2(u, y)))
+    for (const x of holes) shape.holes.push(new THREE.Path(x.map(([u, y]) => new THREE.Vector2(u, y))))
+    const g = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false })
+    g.deleteAttribute('uv')
+    const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(h.across.x, 0, h.across.y), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-down.x, 0, -down.y))
+    m.setPosition(P(0, s, 0))
+    return g.applyMatrix4(m)
+  }
+  const rect = (u0: number, u1: number, y0: number, y1: number): [number, number][] => [[u0, y0], [u1, y0], [u1, y1], [u0, y1]]
+  const gable = h.ridge > h.eaves + 0.01
+  const [g0, g1] = [h.h0 + ROOF_THICK + 0.1, h.eaves - 0.08]
+  const [a0, a1] = [-w + 0.1, w - 0.1]
+  const lit = g1 - g0 > 0.2 && a1 - a0 > 0.2
+  parts.render.push(standing([[-w, h.h0], [w, h.h0], [w, h.eaves], ...((gable ? [[0, h.ridge]] : []) as [number, number][]), [-w, h.eaves]], lit ? [rect(a0, a1, g0, g1)] : [], 0, 0.06))
+  if (lit) {
+    const n = Math.max(1, Math.round((a1 - a0) / 0.7))
+    const each = (a1 - a0) / n
+    const panes = Array.from({ length: n }, (_, i) => rect(a0 + each * i + 0.035, a0 + each * (i + 1) - 0.035, g0 + 0.045, g1 - 0.045))
+    parts.frame.push(standing(rect(a0, a1, g0, g1), panes, 0.005, 0.045))
+    parts.glass.push(plate([P(a0, 0.03, g0), P(a1, 0.03, g0), P(a1, 0.03, g1), P(a0, 0.03, g1)], 0))
+  }
+  // the cheeks: tiled outside, boarded in
+  for (const side of [-1, 1]) {
+    parts.tiles.push(plate([P(side * w, 0, h.h0), P(side * w, 0, h.eaves), P(side * w, h.back, h.eaves)], 0))
+    const u = side * (w - 0.05)
+    parts.render.push(plate([P(u, 0, h.h0), P(u, 0, h.eaves), P(u, h.back, h.eaves)], 0))
+  }
+  if (gable) {
+    const p = (h.ridge - h.eaves) / w
+    const low = h.eaves - 0.12 * p
+    for (const side of [-1, 1]) {
+      const u = side * (w + 0.12)
+      parts.tiles.push(plate([P(u, -0.15, low), P(u, Math.max(0, (low - h.h0) / t), low), P(0, h.ridgeBack, h.ridge), P(0, -0.15, h.ridge)], 0.07))
+      parts.felt.push(plate([P(side * w, 0.05, h.eaves - 0.004), P(side * w, h.back, h.eaves - 0.004), P(0, h.ridgeBack, h.ridge - 0.004), P(0, 0.05, h.ridge - 0.004)], 0))
+    }
+  } else {
+    const q = [on(-w - 0.1, -0.14), on(w + 0.1, -0.14), on(w + 0.1, h.back), on(-w - 0.1, h.back)]
+    parts.flat.push(...covering([[q]], () => h.eaves, 0.11))
+    parts.felt.push(plate([P(-w, 0.05, h.eaves - 0.004), P(w, 0.05, h.eaves - 0.004), P(w, h.back, h.eaves - 0.004), P(-w, h.back, h.eaves - 0.004)], 0))
+  }
+  return parts
+}
+
+/** Rafters under the slopes of a roof: every 600 mm, running down from the ridge, and stopped at anything let into it. */
+function rafters(form: RoofForm, over: ID, from: number): THREE.BufferGeometry[] {
   const out: THREE.BufferGeometry[] = []
-  for (const f of faces) {
-    if (f.kind !== 'slope') continue
+  for (const [face, f] of form.faces.entries()) {
+    if (f.kind !== 'slope' || f.levelId !== over) continue
+    const holes = form.holes.filter((x) => x.face === face)
     const [a, b] = f.pts
     const c = f.pts.slice(2).find((x) => Math.abs((b.x - a.x) * (x.y - a.y) - (b.y - a.y) * (x.x - a.x)) > 1e-6)
     if (!c) continue
@@ -221,11 +313,23 @@ function rafters(faces: RoofFace[], from: number): THREE.BufferGeometry[] {
         cuts.push((p.x + (q.x - p.x) * t) * dn.x + (p.y + (q.y - p.y) * t) * dn.y)
       })
       if (cuts.length < 2) continue
-      const [t0, t1] = [Math.min(...cuts), Math.max(...cuts)]
       const at = (t: number) => {
         const [x, y] = [ac.x * u + dn.x * t, ac.y * u + dn.y * t]
         return new THREE.Vector3(x, h(x, y), y)
       }
+      let runs: [number, number][] = [[Math.min(...cuts), Math.max(...cuts)]]
+      for (const x of holes) {
+        const gap: number[] = []
+        x.foot.forEach((p, i) => {
+          const q = x.foot[(i + 1) % x.foot.length]
+          const [pu, qu] = [p.x * ac.x + p.y * ac.y, q.x * ac.x + q.y * ac.y]
+          if (pu > u !== qu > u) gap.push((p.x + ((q.x - p.x) * (u - pu)) / (qu - pu)) * dn.x + (p.y + ((q.y - p.y) * (u - pu)) / (qu - pu)) * dn.y)
+        })
+        if (gap.length < 2) continue
+        const [g0, g1] = [Math.min(...gap) - 0.05, Math.max(...gap) + 0.05]
+        runs = runs.flatMap(([a0, a1]) => ([[a0, Math.min(a1, g0)], [Math.max(a0, g1), a1]] as [number, number][]).filter(([s, e]) => e - s > 0.1))
+      }
+      for (const [t0, t1] of runs) {
       const [p, q] = [at(t0), at(t1)]
       // only what can be seen from inside
       if (Math.max(p.y, q.y) < from) continue
@@ -240,6 +344,7 @@ function rafters(faces: RoofFace[], from: number): THREE.BufferGeometry[] {
       const mid = p.clone().add(q).multiplyScalar(0.5).addScaledVector(n, -D / 2)
       g.translate(mid.x, mid.y, mid.z)
       out.push(g)
+      }
     }
   }
   return out
@@ -965,7 +1070,9 @@ export class Viewer {
     const roofMat = new THREE.MeshLambertMaterial({ color: 0x545b66, side: THREE.DoubleSide })
     const flatMat = new THREE.MeshLambertMaterial({ color: 0x6b727c, side: THREE.DoubleSide })
     const feltMat = new THREE.MeshLambertMaterial({ color: 0xc9bda6, emissive: 0x4d483f, side: THREE.DoubleSide })
-    this.wallMats = [wallMat, wallTop, roofMat, flatMat, feltMat]
+    const dormerMat = new THREE.MeshLambertMaterial({ color: 0xf1efe9, side: THREE.DoubleSide })
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0x3d444c, side: THREE.DoubleSide })
+    this.wallMats = [wallMat, wallTop, roofMat, flatMat, feltMat, dormerMat, frameMat]
 
     for (const b of p.buildings) {
       const bg = new THREE.Group()
@@ -1051,7 +1158,6 @@ export class Viewer {
         // round each stairwell: the cut edge of the floor, and a guard rail everywhere but where the stairs arrive
         if (under) {
           const depth = Math.max(0.05, l.elevation - (under.elevation + under.height))
-          const rise = stairRise(b, under)
           const lining: THREE.BufferGeometry[] = []
           const rails: THREE.BufferGeometry[] = []
           const box = (a: Vec2, c: Vec2, y0: number, y1: number, t: number) => {
@@ -1069,7 +1175,8 @@ export class Viewer {
           }
           ;(under.stairs ?? []).forEach((st, k) => {
             const well = floorWells[k]
-            const lay = stairLayout(st, stairCount(st, rise))
+            if (stairTo(b, under, st)?.id !== l.id) return
+            const lay = stairLayout(st, stairCount(st, stairRise(b, under, st)))
             // nothing to fence off where the floor up here does not reach the stairs
             if (!well || !well.some((q) => onFloor(l, q, 0.05))) return
             for (let i = 0; i < well.length; i++) {
@@ -1113,7 +1220,14 @@ export class Viewer {
         const m = new THREE.Matrix4()
         const q = new THREE.Quaternion()
         const form = l.attic ? roofForm(b) : null
+        // an attic over an extension has the wall of the house for one of its own
+        const beside = sideAttic(l) && under ? levelAbove(b, under) : undefined
+        const house = beside ? levelWalls(beside) : []
         for (const w of walls) {
+          if (house.length) {
+            const mid = v((w.a.x + w.b.x) / 2, (w.a.y + w.b.y) / 2)
+            if (house.some((h) => closestOnSeg(mid, h.a, h.b).d < 0.1 && closestOnSeg(v((mid.x + w.a.x) / 2, (mid.y + w.a.y) / 2), h.a, h.b).d < 0.1)) continue
+          }
           const L = dist(w.a, w.b)
           const ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x)
           q.setFromAxisAngle(UP, -ang)
@@ -1217,7 +1331,7 @@ export class Viewer {
 
         // stairs: a solid block under every step, landing and winder
         for (const st of l.stairs ?? []) {
-          const rise = stairRise(b, l)
+          const rise = stairRise(b, l, st)
           const lay = stairLayout(st, stairCount(st, rise))
           const parts: THREE.BufferGeometry[] = []
           // each step reaches down past the one below, so the staircase reads as one solid piece
@@ -1248,8 +1362,19 @@ export class Viewer {
         rg.userData = { buildingId: b.id }
         bg.add(rg)
         this.roofs.set(b.id, rg)
-        const slopes = form.faces.filter((f) => f.kind === 'slope').map((f) => plate(f.pts.map((q) => new THREE.Vector3(q.x, q.h, q.y)), ROOF_THICK))
-        const ends = form.faces.filter((f) => f.kind === 'wall').map((f) => gableEnd(f.pts, atticOf(b)))
+        // each slope, with whatever is let into it left open
+        const sheets = (list: { f: RoofFace; face: number }[], thick: number, drop = 0) =>
+          list.flatMap(({ f, face }) => {
+            const holes = form.holes.filter((x) => x.face === face)
+            const plane = holes.length ? planeOf(f) : null
+            if (!plane) return [plate(f.pts.map((q) => new THREE.Vector3(q.x, q.h - drop, q.y)), thick)]
+            return covering(cutOut(f.pts.map((q) => v(q.x, q.y)), holes.map((x) => x.foot)), (q) => plane.at(q) - drop, thick)
+          })
+        const all = form.faces.map((f, face) => ({ f, face })).filter((x) => x.f.kind === 'slope')
+        const slopes = sheets(all, ROOF_THICK)
+        const lofts = atticsOf(b)
+        const loftOver = (over: ID) => lofts.find((x) => atticUnder(form, x) === over)
+        const ends = form.faces.filter((f) => f.kind === 'wall').map((f) => gableEnd(f.pts, loftOver(f.levelId)))
         const add = (list: THREE.BufferGeometry[], mat: THREE.Material) => {
           if (!list.length) return
           const g = mergeGeometries(list, false)
@@ -1262,13 +1387,31 @@ export class Viewer {
         }
         add(slopes, roofMat)
         add(ends, cladMat)
-        const attic = atticOf(b)
-        if (attic) {
+        for (const h of form.holes) {
+          const part = roofWindowParts(h)
+          add(part.tiles, roofMat)
+          add(part.flat, flatMat)
+          add(part.render, dormerMat)
+          add(part.frame, frameMat)
+          const glass = part.glass.length ? mergeGeometries(part.glass, false) : null
+          const felt = part.felt.length ? mergeGeometries(part.felt, false) : null
+          for (const [g, mat, t] of [[glass, glassMat, 'glass'], [felt, feltMat, 'rafters']] as [THREE.BufferGeometry | null, THREE.Material, string][]) {
+            if (!g) continue
+            const mesh = new THREE.Mesh(g, mat)
+            mesh.userData = { t }
+            rg.add(mesh)
+          }
+          for (const g of [...part.glass, ...part.felt]) g.dispose()
+        }
+        for (const attic of lofts) {
           // the inside of the roof: felt between the rafters, light enough to see by
-          const under = form.faces.filter((f) => f.kind === 'slope').map((f) => plate(f.pts.map((q) => new THREE.Vector3(q.x, q.h - 0.004, q.y)), 0))
-          const lining = mergeGeometries(under, false)
+          const over = atticUnder(form, attic)
+          const under = sheets(all.filter((x) => x.f.levelId === over), 0, 0.004)
+          const lining = under.length ? mergeGeometries(under, false) : null
           under.forEach((x) => x.dispose())
-          const timber = mergeGeometries(rafters(form.faces, attic.elevation - 0.05), false)
+          const beams = rafters(form, over, attic.elevation - 0.05)
+          const timber = beams.length ? mergeGeometries(beams, false) : null
+          beams.forEach((x) => x.dispose())
           for (const [g, mat] of [[lining, feltMat], [timber, joistMat]] as [THREE.BufferGeometry | null, THREE.Material][]) {
             if (!g) continue
             const mesh = new THREE.Mesh(g, mat)
@@ -1847,8 +1990,8 @@ export class Viewer {
         for (const l of b.levels) {
           const st = (l.stairs ?? []).find((x) => x.id === t.id)
           if (st) {
-            const c = toSite(b, centroid(stairLayout(st, stairCount(st, stairRise(b, l))).outline))
-            return { pos: new THREE.Vector3(c.x, l.elevation + stairRise(b, l) / 2, c.y), levelId: l.id, buildingId: b.id, stair: st }
+            const c = toSite(b, centroid(stairLayout(st, stairCount(st, stairRise(b, l, st))).outline))
+            return { pos: new THREE.Vector3(c.x, l.elevation + stairRise(b, l, st) / 2, c.y), levelId: l.id, buildingId: b.id, stair: st }
           }
         }
     }
@@ -2356,8 +2499,8 @@ export class Viewer {
       const h = hits[0]
       // looked up at from inside an attic, the slope of the roof is where a light goes
       const loft = h && o.mode === 'walk' && rising && h.object.userData.t === 'roof' ? this.p?.buildings.find((x) => x.id === h.object.userData.id) : undefined
-      const under0 = loft && atticOf(loft)
-      if (h && loft && under0 && under0.id === this.walkLevel) {
+      const under0 = loft?.levels.find((x) => x.attic && x.id === this.walkLevel)
+      if (h && loft && under0) {
         const at = fromSite(loft, v(h.point.x, h.point.z))
         this.ev.onPlace?.({ buildingId: loft.id, levelId: under0.id, x: at.x, y: at.y, up: h.point.y - under0.elevation, surface: 'ceiling' })
         return
@@ -2527,12 +2670,9 @@ export class Viewer {
       // the garden — the grounds of a site — is no building: what is underfoot there is the ground itself
       if (b.grounds) continue
       const local = fromSite(b, v(x, z))
-      const levels = [...b.levels].sort((p, q) => p.elevation - q.elevation)
       let bounds: ReturnType<typeof buildingBounds> | undefined
-      levels.forEach((l, i) => {
-        const up = levels[i + 1]
-        const rise = up ? up.elevation - l.elevation : l.height
-        const under = levels[i - 1]
+      b.levels.forEach((l) => {
+        const under = levelBelow(b, l)
         const underRise = under ? l.elevation - under.elevation : 0
         // floor to stand on: in or beside a room, where stairs from below arrive, or anywhere over the building while the storey is still bare
         let floor = onFloor(l, local)
@@ -2542,12 +2682,15 @@ export class Viewer {
         }
         let plain = true
         for (const st of under?.stairs ?? []) {
+          if (stairTo(b, under!, st)?.id !== l.id) continue
           const lay = stairLayout(st, stairCount(st, underRise))
           if (stairAt(lay, local)) plain = false
           else if (!floor && dist(local, { x: lay.head.x + lay.headDir.x * 0.45, y: lay.head.y + lay.headDir.y * 0.45 }) < 1) floor = true
         }
         if (floor && Math.abs(l.elevation) < 0.6) indoors = true
         for (const st of l.stairs ?? []) {
+          const up = stairTo(b, l, st)
+          const rise = up ? up.elevation - l.elevation : l.height
           const lay = stairLayout(st, stairCount(st, rise))
           const t = stairAt(lay, local)
           if (!t) continue

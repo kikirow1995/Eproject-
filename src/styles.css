@@ -4583,3 +4583,15 @@ kbd {
   opacity: 0.85;
   font-weight: 600;
 }
+
+/* an attic has nine tools to build with: on a phone their names are kept whole by giving up the space between them */
+@media (max-width: 760px) {
+  .dock-row:has(> .tool:nth-child(9)) {
+    gap: 1px;
+  }
+  .dock-row:has(> .tool:nth-child(9)) .tool {
+    padding-inline: 0;
+    font-size: 9px;
+    letter-spacing: -0.02em;
+  }
+}

@@ -292,7 +292,7 @@ export function View3D() {
               {(curLevel.stairs ?? []).map((st) => (
                 <polygon
                   key={st.id}
-                  points={stairLayout(st, stairCount(st, stairRise(building, curLevel))).outline.map((q) => toSite(building, q)).map((q) => `${q.x},${q.y}`).join(' ')}
+                  points={stairLayout(st, stairCount(st, stairRise(building, curLevel, st))).outline.map((q) => toSite(building, q)).map((q) => `${q.x},${q.y}`).join(' ')}
                   fill="var(--plan-bg)"
                   fillOpacity={0.6}
                   stroke="var(--muted)"

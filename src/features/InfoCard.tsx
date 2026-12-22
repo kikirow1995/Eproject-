@@ -5,7 +5,8 @@ import { cableSize, sizeText } from '../elec/cables'
 import { boardZdb, calcAll, judgeZs } from '../elec/calc'
 import { expectations, high, legRows } from '../elec/readings'
 import { cableLength, findLevel, nodeName } from '../elec/routes'
-import { atticOf, headAt, storeys } from '../geom/attic'
+import { andAttics, headAt, storeys } from '../geom/attic'
+import { findRoofWindow } from '../model/attic'
 import { bbox, fmtM, polyArea, roomForItem, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
@@ -507,7 +508,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
           <Facts
             rows={[
               ['Shape', SHAPE_WORDS[stairShape(f.s)] ?? 'Staircase'],
-              ['Steps', String(stairCount(f.s, stairRise(f.b, f.l)))],
+              ['Steps', String(stairCount(f.s, stairRise(f.b, f.l, f.s)))],
               ['Width', fmtM(f.s.width)],
             ]}
           />
@@ -531,6 +532,18 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
             ['Width', fmtM(f.o.width)],
             ['Height', fmtM(f.o.height)],
             ['Sill', f.o.kind === 'window' ? `${fmtM(f.o.sill)} above the floor` : ''],
+          ]}
+        />
+      )
+    }
+    case 'roofwin': {
+      const f = findRoofWindow(p, sel.id)
+      if (!f) return null
+      return (
+        <Facts
+          rows={[
+            ['Width', fmtM(f.w.width)],
+            [f.w.kind === 'dormer' ? 'Headroom at the front' : 'Length up the slope', fmtM(f.w.height)],
           ]}
         />
       )
@@ -565,7 +578,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
           <Facts
             rows={[
               ['Code', p.kind === 'site' && !b.grounds ? <span className="mono bold">{buildingCode(p, b)}</span> : ''],
-              ['Storeys', b.grounds ? '' : storeys(b).length + (atticOf(b) ? ' and an attic' : '')],
+              ['Storeys', b.grounds ? '' : storeys(b).length + andAttics(b)],
               ['Rooms', rooms.length ? String(rooms.length) : ''],
               ['Floor area', rooms.length ? `${rooms.reduce((s, r) => s + polyArea(r.poly), 0).toFixed(0)} m²` : ''],
               ['Outside walls', b.finish ? WALL_FINISH[b.finish]?.label : ''],

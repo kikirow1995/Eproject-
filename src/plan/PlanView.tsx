@@ -16,6 +16,7 @@ import {
   levelWalls,
   mul,
   levelAbove,
+  levelBelow,
   nearestWall,
   norm,
   pointInPoly,
@@ -27,6 +28,7 @@ import {
   stairCount,
   stairLayout,
   stairRise,
+  stairTo,
   stairSteps,
   sub,
   toSite,
@@ -36,6 +38,8 @@ import {
 import { enclosedRooms } from '../geom/regions'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { atticLines } from '../geom/attic'
+import { roofForm } from '../geom/roof'
+import { addRoofWindow, placeInSlope } from '../model/attic'
 import { headOver } from '../model/place'
 import { ASSET_CATEGORY, FAN_SWEEP, ROOM_TYPE, pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
@@ -88,7 +92,7 @@ type Gesture =
   | { kind: 'vertex'; roomId: ID; i: number; grab: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
   | { kind: 'edge'; roomId: ID; i: number; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
   | { kind: 'room'; roomId: ID; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
-  | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'opening' | 'stair'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2 }
+  | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'opening' | 'stair' | 'roofwin'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2 }
   | { kind: 'wall'; a: Vec2; fresh: boolean; sx: number; sy: number; moved: boolean }
   | { kind: 'stairs'; a: Vec2; sx: number; sy: number; moved: boolean }
   | { kind: 'zone'; a: Vec2; sx: number; sy: number; moved: boolean }
@@ -300,10 +304,7 @@ export function PlanView() {
 
   const building: Building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
   const level: Level = building.levels.find((l) => l.id === ui.levelId) ?? building.levels[0]
-  const below = useMemo(() => {
-    const lower = building.levels.filter((l) => l.elevation < level.elevation).sort((a, b) => b.elevation - a.elevation)
-    return lower[0]
-  }, [building, level])
+  const below = useMemo(() => levelBelow(building, level), [building, level])
   const walls = useMemo(() => levelWalls(level), [level])
   const attic = useMemo(() => (level.attic ? atticLines(building, level, 1.5) : null), [building, level])
   const siteMode = ui.tool === 'site'
@@ -551,7 +552,7 @@ export function PlanView() {
           corners.push(w.a, w.b)
           segs.push({ a: w.a, b: w.b })
         }
-        for (const st of l.stairs ?? []) corners.push(...stairLayout(st, stairCount(st, stairRise(building, l))).outline)
+        for (const st of l.stairs ?? []) corners.push(...stairLayout(st, stairCount(st, stairRise(building, l, st))).outline)
       }
       let best: { p: Vec2; d: number } | null = null
       for (const q of corners) {
@@ -644,7 +645,7 @@ export function PlanView() {
   }
 
   const placeStair = (a: Vec2, b?: Vec2) => {
-    const above = building.levels.some((l) => l.elevation > level.elevation + 0.01)
+    const above = !!levelAbove(building, level)
     mutate((d) => {
       // stairs have to lead somewhere: with nothing above yet, the next storey goes on with them
       const added = above ? undefined : addLevelLike(d, building.id, level.id)
@@ -652,13 +653,28 @@ export function PlanView() {
       const lv = lvOf(d)
       if (!st) return
       // put down beside a wall: sit against it instead of astride it
-      if (lv) seatStair(lv, st, stairCount(st, stairRise(building, level)))
+      if (lv) seatStair(lv, st, stairCount(st, stairRise(building, level, st)))
+      const to = added ?? stairTo(building, level, st)
+      const name = to?.name ?? ''
+      const loft = to?.attic ? (to.attic.over ? 'side' : 'main') : undefined
       setTimeout(() => {
         // the panel is not opened for it: a tap on the stairs does that
         setUi({ tool: 'select', selection: null })
-        toast(added ? `Stairs placed, and ${added.name} added above for them to lead to. Tap the stairs to change them` : levelAbove(building, level)?.attic ? 'Stairs placed, up to the attic. For another full storey instead, use Add level in the list of levels' : 'Stairs placed — tap them to set the steps and turns', added || levelAbove(building, level)?.attic ? 5000 : undefined)
+        toast(!above ? `Stairs placed, and ${name} added above for them to lead to. Tap the stairs to change them` : loft === 'main' ? 'Stairs placed, up to the attic. For another full storey instead, use Add level in the list of levels' : loft ? `Stairs placed, up to the ${name.toLowerCase()}` : 'Stairs placed — tap them to set the steps and turns', !above || loft ? 5000 : undefined)
       })
     })
+  }
+
+  /** Let a window into the slope of the roof at a place, or build a dormer out of it. */
+  const addToSlope = (kind: 'window' | 'dormer', at: Vec2) => {
+    let made = false
+    mutate((d) => {
+      const b = d.buildings.find((x) => x.id === building.id)
+      const l = lvOf(d)
+      made = !!b && !!l && !!addRoofWindow(b, l, kind, at)
+    })
+    if (!made) toast(kind === 'dormer' ? 'There is not the height for a dormer there. Tap a steeper or a taller part of the roof.' : 'There is no slope there for a window. Tap inside the attic.')
+    else if (ui.selection) select(null)
   }
 
   /** Name whatever space is at a position, making it a space first if walls close it in. */
@@ -699,9 +715,14 @@ export function PlanView() {
         else setPoly([...poly, pt])
         return
       }
+      case 'rooflight':
+      case 'dormer':
+        return addToSlope(ui.tool === 'dormer' ? 'dormer' : 'window', local)
       case 'door':
       case 'window': {
-        const nw = nearestWall(walls, local, 0.8)
+        const nw = nearestWall(walls, local, level.attic ? 0.4 : 0.8)
+        // in an attic, away from the end walls, a window is one in the slope
+        if (!nw && level.attic && ui.tool === 'window') return addToSlope('window', local)
         if (!nw) return toast('Tap on a wall to add it there.')
         const kind = ui.tool
         mutate((d) => {
@@ -844,7 +865,7 @@ export function PlanView() {
         }
         if (!hit) return select(null)
         if (ht === 'tail') return select({ t: 'tail', id: hid })
-        if (ht === 'room' || ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'opening' || ht === 'cable' || ht === 'wall' || ht === 'stair') {
+        if (ht === 'room' || ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'opening' || ht === 'cable' || ht === 'wall' || ht === 'stair' || ht === 'roofwin') {
           const now = Date.now()
           if (ht === 'room' && lastTap.current?.hit === hit && now - lastTap.current.at < 420) {
             // a second tap on a space opens its name
@@ -1113,6 +1134,12 @@ export function PlanView() {
           return
         }
       }
+      if (ht === 'roofwin') {
+        const w = (level.roofWindows ?? []).find((q) => q.id === hid)
+        select({ t: 'roofwin', id: hid })
+        gesture.current = { kind: 'item', t: 'roofwin', id: hid, sx: x, sy: y, moved: false, grab: w ? sub(local, v(w.x, w.y)) : undefined }
+        return
+      }
       if (ht === 'stair') {
         const st = (level.stairs ?? []).find((q) => q.id === hid)
         select({ t: 'stair', id: hid })
@@ -1313,6 +1340,14 @@ export function PlanView() {
             const c = snapV(sub(local, g.grab ?? v(0, 0)), 0.05)
             st.x = c.x
             st.y = c.y
+          } else if (g.t === 'roofwin') {
+            const lv = lvOf(d)
+            const w = (lv?.roofWindows ?? []).find((q) => q.id === g.id)
+            if (!w || !lv) return
+            const to = placeInSlope(building, level, { ...w, ...snapV(sub(local, g.grab ?? v(0, 0)), 0.05) })
+            if (!to) return
+            w.x = to.x
+            w.y = to.y
           } else if (g.t === 'opening') {
             const lv = d.buildings.find((bb) => bb.id === building.id)?.levels.find((l) => l.id === level.id)
             const o = lv?.openings.find((q) => q.id === g.id)
@@ -1795,7 +1830,7 @@ export function PlanView() {
   const selCable = sel?.t === 'cable' && ui.tool === 'select' ? p.cables.find((c) => c.id === sel.id) : undefined
   // looking at a ceiling or under a floor always shows the joists of that space
   const joistSide = voidView ?? ui.joistSide
-  const joistLevel = joistSide === 'ceiling' ? building.levels.filter((l) => l.elevation > level.elevation + 0.01).sort((a, b) => a.elevation - b.elevation)[0] : level
+  const joistLevel = joistSide === 'ceiling' ? levelAbove(building, level) : level
 
   const selRoom = sel?.t === 'room' ? level.rooms.find((r) => r.id === sel.id) : undefined
   const bT = (b: Building) => `translate(${b.origin.x} ${b.origin.y}) rotate(${b.rotation})`
@@ -1869,7 +1904,7 @@ export function PlanView() {
   const drawStair = (st: Stair, lv: Level, down = false) => {
     const isSel = !down && sel?.t === 'stair' && sel.id === st.id
     const tgt = !down && ui.target?.t === 'stair' && ui.target.id === st.id
-    const lay = stairLayout(st, stairCount(st, stairRise(building, lv)))
+    const lay = stairLayout(st, stairCount(st, stairRise(building, lv, st)))
     const line = isSel || tgt ? 'var(--accent)' : 'var(--muted)'
     const pts = (poly: Vec2[]) => poly.map((q) => `${q.x},${q.y}`).join(' ')
     // start the line of travel a little way onto the bottom step
@@ -2070,6 +2105,41 @@ export function PlanView() {
                 ))}
               </g>
             )}
+            {/* windows in the slopes, and dormers */}
+            {(level.roofWindows ?? []).map((w) => {
+              const h = roofForm(building)?.holes.find((x) => x.id === w.id)
+              const on = sel?.t === 'roofwin' && sel.id === w.id
+              const line = on ? 'var(--accent)' : 'var(--blue)'
+              // the roof has been changed since, and there is nowhere for it now
+              if (!h)
+                return (
+                  <rect key={w.id} data-hit={`roofwin:${w.id}`} x={w.x - w.width / 2} y={w.y - 0.3} width={w.width} height={0.6} fill="transparent" stroke={on ? 'var(--accent)' : 'var(--warn)'} strokeDasharray="4 4" strokeWidth={1.5} vectorEffect="non-scaling-stroke">
+                    <title>There is no room in the roof for this now</title>
+                  </rect>
+                )
+              const [a, b] = h.foot
+              const mid = centroid(h.foot)
+              return (
+                <g key={w.id} data-hit={`roofwin:${w.id}`} style={{ cursor: 'pointer' }}>
+                  <polygon points={h.foot.map((q) => `${q.x},${q.y}`).join(' ')} fill={w.kind === 'dormer' ? 'var(--panel-2)' : 'var(--blue-soft)'} fillOpacity={w.kind === 'dormer' ? 0.7 : 1} stroke={on ? 'var(--accent)' : w.kind === 'dormer' ? 'var(--plan-wall)' : line} strokeWidth={on ? 2 : 1.4} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                  {w.kind === 'dormer' ? (
+                    <>
+                      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={line} strokeWidth={4} vectorEffect="non-scaling-stroke" />
+                      {h.ridge > h.eaves + 0.01 && <line x1={h.at.x} y1={h.at.y} x2={h.foot[3].x} y2={h.foot[3].y} className="plan-ridge" vectorEffect="non-scaling-stroke" />}
+                    </>
+                  ) : (
+                    <line x1={(h.foot[0].x + h.foot[3].x) / 2} y1={(h.foot[0].y + h.foot[3].y) / 2} x2={(h.foot[1].x + h.foot[2].x) / 2} y2={(h.foot[1].y + h.foot[2].y) / 2} stroke={line} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+                  )}
+                  {/* never less than a fingertip across */}
+                  <circle cx={mid.x} cy={mid.y} r={px(14)} fill="transparent" />
+                  {w.kind === 'dormer' && k > 34 && ui.layers.labels && (
+                    <text x={mid.x} y={mid.y} textAnchor="middle" fontSize={px(9.5)} className="plan-headroom-tag" pointerEvents="none">
+                      Dormer
+                    </text>
+                  )}
+                </g>
+              )
+            })}
             {(ui.layers.structure || voidView) &&
               !siteMode &&
               (() => {
@@ -2092,6 +2162,8 @@ export function PlanView() {
               k > 34 &&
               attic.head
                 .filter(([a, b]) => Math.abs(a.x - b.x) > 2 && Math.abs(a.y - b.y) < 0.01)
+                // where dormers break it up, on its longest stretch
+                .filter(([a, b], _, all) => !all.some(([c, e]) => Math.abs(c.y - a.y) < 0.01 && (Math.abs(c.x - e.x) > Math.abs(a.x - b.x) + 0.01 || (Math.abs(c.x - e.x) > Math.abs(a.x - b.x) - 0.01 && Math.min(c.x, e.x) < Math.min(a.x, b.x) - 0.01))))
                 .map(([a, b], i) => (
                   <text key={`ht${i}`} x={Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 4} y={a.y - px(4)} textAnchor="middle" fontSize={px(9.5)} className="plan-headroom-tag" pointerEvents="none">
                     1.5 m headroom

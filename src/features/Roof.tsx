@@ -2,10 +2,10 @@
 // and what the outside walls are faced with.
 
 import { Box, Minus, Plus, RotateCw, Triangle } from 'lucide-react'
-import { atticOf } from '../geom/attic'
-import { fmtM } from '../geom/geom'
+import { ATTIC_FLOOR, ATTIC_LEAST, atticOf } from '../geom/attic'
+import { fmtM, levelTags, pointInPoly, sideAtticOver } from '../geom/geom'
 import { ROOF_KINDS, defaultRoof, partSummary, roofForm, roofLevel, setPartRoof, type RoofPart } from '../geom/roof'
-import { addAttic, canHaveAttic, drawnLoft, makeAttic } from '../model/attic'
+import { addAttic, addSideAttic, canHaveAttic, canHaveSideAttic, drawnLoft, makeAttic } from '../model/attic'
 import { WALL_FINISHES } from '../model/catalog'
 import { useProject, useStore } from '../model/store'
 import type { Building, ID, Roof, RoofKind, WallFinish } from '../model/types'
@@ -110,6 +110,44 @@ export function AtticRow({ buildingId }: { buildingId: ID }) {
   )
 }
 
+/** The attic over a lower roof: go to it, or put one there. */
+function SideAttic({ buildingId, part }: { buildingId: ID; part: RoofPart }) {
+  const p = useProject()
+  const b = p.buildings.find((x) => x.id === buildingId)
+  const under = b?.levels.find((l) => l.id === part.levelId)
+  if (!b || !under || !part.lower) return null
+  const { mutate, setUi, toast } = useStore.getState()
+  const go = (levelId: ID) => setUi({ buildingId, levelId, mode: '2d', face: 'plan', panel: 'none', tool: 'select', selection: null })
+  const l = sideAtticOver(b, under)
+  const has = l?.rooms.some((r) => pointInPoly(part.at, r.poly))
+  if (l && has)
+    return (
+      <button className="btn sm" onClick={() => go(l.id)}>
+        <Triangle size={14} /> Open its attic
+      </button>
+    )
+  // so much room under the ridge, and none to be had at all in a shallow lean-to over a porch
+  if (l || part.roof.kind === 'flat' || part.fixed || part.top - part.base < ATTIC_FLOOR + ATTIC_LEAST + 0.09 || !canHaveSideAttic(b, part.levelId)) return null
+  return (
+    <button
+      className="btn sm"
+      onClick={() => {
+        let made: { id: ID; name: string } | undefined
+        mutate((d) => {
+          const x = d.buildings.find((q) => q.id === buildingId)
+          const at = x && addSideAttic(x, part.levelId)
+          if (at) made = { id: at.id, name: at.name }
+        })
+        if (!made) return
+        go(made.id)
+        toast(`${made.name} added — ${levelTags(useStore.getState().project!.buildings.find((x) => x.id === buildingId)!).get(made.id)} on the level buttons`)
+      }}
+    >
+      <Triangle size={14} /> Add an attic
+    </button>
+  )
+}
+
 const PART_KINDS: { id: RoofKind; label: string }[] = [
   { id: 'mono', label: 'Lean-to' },
   { id: 'gable', label: 'Gable' },
@@ -154,8 +192,9 @@ export function PartRoof({ buildingId, part, named = true }: { buildingId: ID; p
       </div>
       {r.kind !== 'flat' && <StepBy label="Pitch" text={`${Math.round(r.pitch)}°`} less={r.pitch > 5} more={r.pitch < 75} onLess={() => step(-5)} onMore={() => step(5)} />}
       <StepBy label="Overhang" text={`${Math.round(r.overhang * 1000)} mm`} less={r.overhang > 0.001} more={r.overhang < 5} onLess={() => hang(-0.05)} onMore={() => hang(0.05)} />
-      {part.held !== undefined && r.kind !== 'flat' && <div className="tiny faint">Built at {part.held}° — any steeper and it would rise over the windows of the storey above.</div>}
+      {part.held !== undefined && r.kind !== 'flat' && <div className="tiny faint">Built at {part.held}° — any steeper and it would cover a window of the storey above, or rise past its eaves.</div>}
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <SideAttic buildingId={buildingId} part={part} />
         {(r.kind === 'gable' || r.kind === 'mono') && (
           <button className="btn sm" onClick={() => put({ ...r, turn: ((r.turn ?? 0) + 1) % 4 })}>
             <RotateCw size={15} /> {r.kind === 'gable' ? 'Turn the ridge' : part.leans ? 'Fall to another side' : 'Turn the slope'}

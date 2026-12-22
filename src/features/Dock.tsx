@@ -17,6 +17,19 @@ const StairsIcon = ({ size = 19 }: { size?: number }) => (
   </svg>
 )
 
+const RooflightIcon = ({ size = 19 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2.5 20 13 4l8.5 13" />
+    <path d="m13.5 9 4 6" strokeWidth={4.5} />
+  </svg>
+)
+const DormerIcon = ({ size = 19 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 21 12.5 4l3.5 5" />
+    <path d="M10.5 12.5h10.5M12 12.5V21h7.5v-8.5" />
+  </svg>
+)
+
 export type ToolGroup = 'select' | 'build' | 'garden' | 'elec' | 'more'
 
 export interface ToolDef {
@@ -36,6 +49,8 @@ export const TOOLS: ToolDef[] = [
   { id: 'poly', label: 'Shape', icon: <Pentagon size={19} />, hint: 'Tap each corner of the room, then Finish', group: 'build' },
   { id: 'door', label: 'Door', icon: <DoorOpen size={19} />, hint: 'Tap a wall to fit a door', group: 'build' },
   { id: 'window', label: 'Window', icon: <RectangleHorizontal size={19} />, hint: 'Tap a wall to fit a window', group: 'build' },
+  { id: 'rooflight', label: 'Skylight', icon: <RooflightIcon />, hint: 'Tap the slope to let a window into the roof', group: 'build' },
+  { id: 'dormer', label: 'Dormer', icon: <DormerIcon />, hint: 'Tap the slope where the front of the dormer is to stand', group: 'build' },
   { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb', group: 'build' },
   { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area', group: 'build' },
   { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', group: 'elec' },
@@ -50,7 +65,9 @@ export const TOOLS: ToolDef[] = [
 /** Tools that work on a wall looked at square-on. */
 export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset']
 /** Tools for the fabric of a building: no use out on the grounds. */
-export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'stairs', 'label']
+export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'label']
+/** Tools for the slopes of a roof: only for an attic, which has no storey above it for stairs to go to. */
+export const SLOPES: Tool[] = ['rooflight', 'dormer']
 /** Tools for the ground out of doors: no use inside a building. */
 export const OUTDOORS: Tool[] = ['road', 'ground']
 
@@ -183,7 +200,8 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     }
   }, [bar])
 
-  const usable = (t: ToolDef) => (onWall ? WALL_TOOLS.includes(t.id) : onGrounds ? !STRUCTURE.includes(t.id) : !OUTDOORS.includes(t.id))
+  const attic = !!p.buildings.find((b) => b.id === ui.buildingId)?.levels.find((l) => l.id === ui.levelId)?.attic
+  const usable = (t: ToolDef) => (onWall ? WALL_TOOLS.includes(t.id) : onGrounds ? !STRUCTURE.includes(t.id) : !OUTDOORS.includes(t.id) && (attic ? t.id !== 'stairs' : !SLOPES.includes(t.id)))
   const tools = TOOLS.filter(usable)
   const active = TOOLS.find((t) => t.id === ui.tool) ?? TOOLS[0]
   const pick = (t: Tool) => setUi({ tool: t, chainFrom: undefined })
@@ -252,7 +270,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
       if (last && last !== t.group) b.sep = true
       last = t.group
       flat.push(b)
-      if (t.id === 'stairs' && !onWall) flat.push(roofBtn)
+      if (t.id === (attic ? 'dormer' : 'stairs') && !onWall) flat.push(roofBtn)
     }
     if (!onWall) flat.push(onGrounds ? inBtn : outBtn)
     flat.push({ ...foldBtn, sep: true })

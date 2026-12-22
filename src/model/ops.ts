@@ -780,9 +780,12 @@ export function removeLevel(p: Project, buildingId: ID, levelId: ID) {
   const going = b?.levels.find((l) => l.id === levelId)
   // a building keeps at least one storey, not counting its attic
   if (!b || !going || (!going.attic && b.levels.filter((l) => !l.attic).length <= 1)) return
-  if (going.attic) b.noAttic = true
-  removeLevelItems(p, levelId)
-  b.levels = b.levels.filter((l) => l.id !== levelId)
+  if (going.attic?.over) b.noAtticOver = [...new Set([...(b.noAtticOver ?? []), going.attic.over])]
+  else if (going.attic) b.noAttic = true
+  // the attic over its lower roofs goes with it
+  const gone = b.levels.filter((l) => l.id === levelId || l.attic?.over === levelId).map((l) => l.id)
+  for (const id of gone) removeLevelItems(p, id)
+  b.levels = b.levels.filter((l) => !gone.includes(l.id))
 }
 
 export function removeBuilding(p: Project, buildingId: ID) {

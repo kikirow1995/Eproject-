@@ -3,6 +3,7 @@
 import type { Building, Level, Roof, RoofKind, Vec2 } from '../model/types'
 import { bbox, insetPoly, levelAbove, levelWalls, pointInPoly } from './geom'
 import { enclosedRooms, inRegions, levelFootprint, regionArea, uncovered, type Region } from './regions'
+import { roofHole, type RoofHole } from './roofwindows'
 import { kept } from './still'
 
 export const ROOF_KINDS: { id: RoofKind; label: string; sub: string }[] = [
@@ -24,6 +25,8 @@ export interface RoofFace {
   pts: RoofPt[]
   /** 'slope' is roof covering; 'wall' is the triangle of wall that fills in under it. */
   kind: 'slope' | 'wall'
+  /** The storey it is the roof of. */
+  levelId: string
 }
 export interface Rect {
   x0: number
@@ -69,7 +72,9 @@ export interface RoofForm {
   top: number
   faces: RoofFace[]
   /** Flat coverings: a flat main roof, and any other part that has been given one. */
-  flats: { region: Region; h: number; main: boolean }[]
+  flats: { region: Region; h: number; main: boolean; levelId: string }[]
+  /** Windows in the slopes, and dormers. */
+  holes: RoofHole[]
   /** Outer face of the walls the main roof sits on. */
   rect: Rect
   /** Every roof the building has, the main one first. */
@@ -285,7 +290,7 @@ function deriveForm(b: Building): RoofForm | null {
   const order = [...tops, ...lowers]
   if (rectArea(order[0].rect) < 0.25) return null
 
-  const form: RoofForm = { kind: roof.kind, levelId: lv.id, base: lv.elevation + lv.height, top: lv.elevation + lv.height, faces: [], flats: [], rect: order[0].rect, parts: [] }
+  const form: RoofForm = { kind: roof.kind, levelId: lv.id, base: lv.elevation + lv.height, top: lv.elevation + lv.height, faces: [], flats: [], holes: [], rect: order[0].rect, parts: [] }
   const built: Built[] = []
   const names = new Map<string, number>()
 
@@ -319,8 +324,22 @@ function deriveForm(b: Building): RoofForm | null {
     // the outer faces: out past the wall where it is an outside wall, on its middle where the building carries on
     const edge = { x0: rect.x0 - (joined[3] ? 0 : out), x1: rect.x1 + (joined[1] ? 0 : out), y0: rect.y0 - (joined[0] ? 0 : out), y1: rect.y1 + (joined[2] ? 0 : out) }
     if (main) form.rect = edge
-    // room under a higher storey's windows for the roof to rise into
-    const room = tall.some(Boolean) && up ? Math.max(0.3, up.elevation + 0.8 - H) : Infinity
+    // how far it can rise: to the eaves of the storey beside it, or to the sill of any window that looks out over it
+    let room = Infinity
+    if (tall.some(Boolean) && up) {
+      let lim = up.elevation + up.height
+      tall.forEach((is, k) => {
+        if (!is) return
+        const flat = k === 0 || k === 2
+        const line = [rect.y0, rect.x1, rect.y1, rect.x0][k]
+        const [lo, hi] = flat ? [rect.x0 - o, rect.x1 + o] : [rect.y0 - o, rect.y1 + o]
+        for (const w of up.openings) {
+          const [off, s] = flat ? [w.y, w.x] : [w.x, w.y]
+          if (Math.abs(off - line) < 0.4 && s + w.width / 2 > lo && s - w.width / 2 < hi) lim = Math.min(lim, up.elevation + w.sill - 0.1)
+        }
+      })
+      room = Math.max(0.3, lim - H)
+    }
 
     let name = 'Main roof'
     if (!main) {
@@ -338,7 +357,7 @@ function deriveForm(b: Building): RoofForm | null {
       const grown: Region = piece.whole
         ? grow(piece.region, piece.lower ? Math.min(0.15, out + o) : out + o)
         : rectRegion({ x0: rect.x0 - (joined[3] ? 0 : out + o), x1: rect.x1 + (joined[1] ? 0 : out + o), y0: rect.y0 - (joined[0] ? 0 : out + o), y1: rect.y1 + (joined[2] ? 0 : out + o) })
-      form.flats.push({ region: grown, h: H, main })
+      form.flats.push({ region: grown, h: H, main, levelId: level.id })
       part.top = H + FLAT_THICK
       form.top = Math.max(form.top, part.top)
       built.push({ levelId: level.id, rect, kind: 'flat', t: 0, alongX: true, hs: -1, run: 0 })
@@ -368,8 +387,8 @@ function deriveForm(b: Building): RoofForm | null {
     const [sU0, sU1, sV0, sV1] = alongX ? [3, 1, 0, 2] : [0, 2, 3, 1]
     const vm = (v0 + v1) / 2
     const pt = (u: number, v: number, h: number): RoofPt => (alongX ? { x: u, y: v, h } : { x: v, y: u, h })
-    const slope = (...q: RoofPt[]) => form.faces.push({ pts: q, kind: 'slope' })
-    const wall = (...q: RoofPt[]) => form.faces.push({ pts: q, kind: 'wall' })
+    const slope = (...q: RoofPt[]) => form.faces.push({ pts: q, kind: 'slope', levelId: level.id })
+    const wall = (...q: RoofPt[]) => form.faces.push({ pts: q, kind: 'wall', levelId: level.id })
     // the roof next door, where this one runs into it: how steeply it climbs away from the side they share, and how far
     const nextDoor = (k: number): { t: number; run: number } => {
       const mid = k === 0 ? { x: at.x, y: rect.y0 - 0.3 } : k === 2 ? { x: at.x, y: rect.y1 + 0.3 } : k === 1 ? { x: rect.x1 + 0.3, y: at.y } : { x: rect.x0 - 0.3, y: at.y }
@@ -477,6 +496,11 @@ function deriveForm(b: Building): RoofForm | null {
     form.top = Math.max(form.top, part.top)
   })
   if (form.parts[0]) form.base = form.parts[0].base
+  for (const l of b.levels)
+    for (const w of (l.attic && l.roofWindows) || []) {
+      const h = roofHole(form.faces, l, l.attic!.over ?? form.levelId, w)
+      if (h) form.holes.push(h)
+    }
   return form
 }
 
