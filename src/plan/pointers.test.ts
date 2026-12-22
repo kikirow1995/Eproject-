@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PointerSet, STALE_MS, isMouseWheel } from './pointers'
+import { PointerSet, STALE_MS, isMouseWheel, PEN_MS } from './pointers'
 
 describe('fingers on the plan', () => {
   it('follows two fingers down and up', () => {
@@ -73,3 +73,23 @@ describe('wheel or trackpad', () => {
     expect(isMouseWheel({ deltaX: 0, deltaY: 1.5, deltaMode: 0 })).toBe(false)
   })
 })
+
+describe('a palm resting on the screen while a pen is in use', () => {
+  it('is left out while the pen is down, or was over the screen a moment ago', () => {
+    const p = new PointerSet()
+    expect(p.palm('touch', 0)).toBe(false)
+    p.down(1, 'pen', true, 10, 10, 1000)
+    expect(p.palm('touch', 1100)).toBe(true)
+    // still down after a long line
+    expect(p.palm('touch', 9000)).toBe(true)
+    p.move(1, 20, 20, 9000)
+    p.up(1)
+    expect(p.palm('touch', 9300)).toBe(true)
+    // the pen has been put down: a finger moves the plan again
+    expect(p.palm('touch', 9000 + PEN_MS + 1)).toBe(false)
+    p.penSeen(20000)
+    expect(p.palm('touch', 20100)).toBe(true)
+    expect(p.palm('mouse', 20100)).toBe(false)
+  })
+})
+

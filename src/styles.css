@@ -934,6 +934,12 @@ input.cell.ok {
     opacity: 0;
   }
 }
+@keyframes arrive {
+  0%,
+  99% {
+    pointer-events: none;
+  }
+}
 @keyframes slide-r {
   from {
     transform: translateX(-24px);
@@ -1331,6 +1337,8 @@ input.cell.ok {
     border-right: 0;
     border-bottom: 0;
     z-index: 30;
+    /* it comes up under the finger that called for it: the second tap of a double tap still goes to the plan */
+    animation: arrive 0.4s;
   }
   .wirebar {
     bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
@@ -3374,6 +3382,85 @@ button.chip.on {
     width: fit-content;
     max-width: none;
     margin-inline: auto;
+  }
+  /* with a tool in hand the switch between plan, ceiling, floor and wall is its icons alone, and the line of help
+     goes beside it rather than under it: one row of the drawing instead of two */
+  .workspace.has-faces:not(.face-wall):has(> .hint) .facebar {
+    left: calc(var(--dock-l, 80px) + 52px);
+    right: auto;
+    margin: 0;
+    padding: 2px;
+  }
+  .workspace.has-faces:not(.face-wall):has(> .hint) .facebar .seg span {
+    display: none;
+  }
+  .workspace.has-faces:not(.face-wall):has(> .facebar) > .hint {
+    top: 10px;
+    left: calc(var(--dock-l, 80px) + 232px);
+    padding-block: 7px;
+    font-size: 12.5px;
+    margin-inline: 0 auto;
+  }
+  /* the items in one row, how they are wired at the end of it */
+  .tray {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    bottom: 8px;
+    padding: 4px;
+  }
+  .tray-hint {
+    flex: 1 0 100%;
+  }
+  .tray-items {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  .tray-item {
+    width: 60px;
+    min-height: 50px;
+    padding: 3px 2px;
+    font-size: 9.5px;
+    gap: 1px;
+  }
+  .tray-item svg {
+    width: 22px;
+    height: 22px;
+    margin: 0 !important;
+  }
+  .tray-foot {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: 132px auto;
+    grid-auto-flow: column;
+    grid-template-rows: 28px 18px;
+    gap: 3px 6px;
+  }
+  .tray-wiring {
+    width: 132px;
+    min-width: 0;
+    height: 28px;
+    padding-block: 0;
+    font-size: 11.5px;
+  }
+  .tray-status {
+    font-size: 11px;
+    max-width: 132px;
+  }
+  .tray-foot > .btn {
+    grid-row: 1 / span 2;
+  }
+  /* the small map beside the buttons, not under them */
+  .minimap {
+    width: 128px;
+    height: 128px;
+    right: 76px;
+  }
+}
+@media (max-height: 520px) {
+  /* the demo's bar says what is being done: the plan's own line of help would only lie over the drawing */
+  html.touring .workspace > .float.hint {
+    display: none;
   }
 }
 

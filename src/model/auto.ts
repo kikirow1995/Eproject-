@@ -103,6 +103,9 @@ function uniqueName(p: Project, name: string): string {
 export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): AutoPlan {
   const family = familyOf(kind)
   if (!family) return { none: 'elv' }
+  // a bollard or a lantern on a post is street lighting on a site, but in the garden of a house it is garden lighting like any other
+  const garden = p.kind !== 'site' && !!p.buildings.find((x) => x.id === at.buildingId)?.grounds
+  const isGardenLight = (k: string) => familyOf(k)?.id === 'street' || familyOf(k)?.id === 'lighting'
   const board = boardFor(p, at)
   if (!board) return { family, none: 'no-board' }
 
@@ -114,9 +117,9 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
   const pointsOf = (c: Circuit) => p.points.filter((o) => o.circuitId === c.id && o.id !== exceptPoint)
   // circuits of the right kind that hold nothing from another family
   const cands = p.circuits
-    .filter((c) => family.kinds.includes(c.kind))
+    .filter((c) => family.kinds.includes(c.kind) || (garden && isGardenLight(kind) && (c.kind === 'lighting' || c.kind === 'radial')))
     .map((c) => ({ c, pts: pointsOf(c) }))
-    .filter((x) => x.pts.every((o) => familyOf(o.kind) === family))
+    .filter((x) => x.pts.every((o) => familyOf(o.kind) === family || (garden && isGardenLight(kind) && isGardenLight(o.kind) && o.buildingId === at.buildingId)))
   const byWay = (a: { c: Circuit }, b: { c: Circuit }) => a.c.way - b.c.way
   const empty = () => {
     const free = cands.filter((x) => x.pts.length === 0).sort(byWay)
@@ -143,8 +146,6 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
   }
   if (pick) return { family, circuitId: pick.c.id }
   // out in a garden a new circuit is a small buried armoured one, not the house's twin and earth or a site's street lighting
-  const out = findLevel(p, at.buildingId, at.levelId)?.b
-  const garden = !!out?.grounds && p.kind !== 'site'
   const template = garden && family.id === 'lighting' ? 'garden' : garden && (family.id === 'site-power' || family.id === 'street') ? (family.id === 'street' ? 'garden' : 'garden-power') : family.template
   const made = { boardId: board.id, template, name: nameFor(p, family, kind, at, board) }
   if (garden && (family.id === 'site-power' || family.id === 'street' || family.id === 'lighting')) made.name = uniqueName(p, family.id === 'site-power' ? 'Garden power' : 'Garden lighting')

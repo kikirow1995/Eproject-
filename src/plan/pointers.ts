@@ -20,8 +20,12 @@ export interface Ptr {
 /** A pointer not heard from for this long is taken to have gone, once another comes down. */
 export const STALE_MS = 5000
 
+/** For this long after a pen was last heard from, a touch is the hand that holds it. */
+export const PEN_MS = 700
+
 export class PointerSet {
   private m = new Map<number, Ptr>()
+  private penAt = -Infinity
 
   get size(): number {
     return this.m.size
@@ -45,6 +49,7 @@ export class PointerSet {
    * of its kind in contact, so anything else still on the books is a leftover.
    */
   down(id: number, type: string, primary: boolean, x: number, y: number, now: number): void {
+    if (type === 'pen') this.penAt = now
     for (const [k, q] of this.m) {
       if (k === id) continue
       if (primary || now - q.at > STALE_MS || q.type !== type) this.m.delete(k)
@@ -60,7 +65,19 @@ export class PointerSet {
     q.x = x
     q.y = y
     q.at = now
+    if (q.type === 'pen') this.penAt = now
     return true
+  }
+
+  /** A pen is over the screen, whether or not it is touching it. */
+  penSeen(now: number): void {
+    this.penAt = now
+  }
+
+  /** Whether something coming down is only the palm of a hand that is using a pen: it is to be left out altogether. */
+  palm(type: string, now: number): boolean {
+    if (type !== 'touch') return false
+    return this.all().some((q) => q.type === 'pen') || now - this.penAt < PEN_MS
   }
 
   up(id: number): void {

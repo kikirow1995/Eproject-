@@ -42,8 +42,8 @@ import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
 import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, worked } from '../model/lighting'
 import { isLinked } from '../model/site'
-import { groundHeight } from '../model/ground'
-import { buildGarden } from './garden'
+import { groundHeight, groundPieces, isLine, slopes } from '../model/ground'
+import { buildGarden, drape, drapedShape, roadArea } from './garden'
 import type { Building, Cable, CableTail, Circuit, ID, JoistDir, Level, Placed, Project, Road, Selection, Stair, Vec2, Vec3 } from '../model/types'
 import { guardTap } from '../plan/hit'
 import { PointerSet, isMouseWheel } from '../plan/pointers'
@@ -625,6 +625,8 @@ export class Viewer {
     cablesRev: 0,
     picked: '',
     roads: null as unknown,
+    /** The state of the garden the roads were laid over. */
+    roadsOn: undefined as unknown,
     garden: null as unknown,
     gardenOn: -1,
     gardenRev: 0,
@@ -785,8 +787,9 @@ export class Viewer {
     this.garden.visible = out
     this.ground.visible = this.grid.visible = !out
 
-    if (this.sig.roads !== p.roads) {
+    if (this.sig.roads !== p.roads || this.sig.roadsOn !== this.sig.gardenRev) {
       this.sig.roads = p.roads
+      this.sig.roadsOn = this.sig.gardenRev
       this.buildRoads()
     }
     if (reshaped) this.buildFabric()
@@ -852,8 +855,11 @@ export class Viewer {
   private buildRoads() {
     disposeTree(this.roads)
     this.roads.clear()
-    const list: Road[] = this.p?.roads ?? []
-    if (!list.length) return
+    const p = this.p
+    const list: Road[] = p?.roads ?? []
+    if (!p || !list.length) return
+    const raised = (p.ground ?? []).some((g) => !isLine(g) && (slopes(g) || g.level !== 0))
+    const pieces = raised ? groundPieces(p).pieces : []
     const mats: Record<Road['kind'], THREE.MeshLambertMaterial> = {
       road: new THREE.MeshLambertMaterial({ color: 0x3d434c }),
       path: new THREE.MeshLambertMaterial({ color: 0xa9adb3 }),
@@ -868,7 +874,34 @@ export class Viewer {
       this.roads.add(m)
       return m
     }
+    /** A broken white line down the middle of a road. */
+    const dashes = (r: Road, y: number) => {
+      if (r.kind !== 'road' || r.width < 4) return
+      for (let i = 1; i < r.pts.length; i++) {
+        const a = r.pts[i - 1]
+        const b = r.pts[i]
+        const L = Math.hypot(b.x - a.x, b.y - a.y)
+        const n = Math.floor(L / 6)
+        for (let k = 0; k < n; k++) {
+          const t = (k + 0.5) / n
+          const at = (m: number, side: number) => v(a.x + (b.x - a.x) * (t + m / L) - ((b.y - a.y) / L) * side, a.y + (b.y - a.y) * (t + m / L) + ((b.x - a.x) / L) * side)
+          const mark = [at(-1, -0.06), at(1, -0.06), at(1, 0.06), at(-1, 0.06)]
+          for (const d of (raised && drape([[mark]], pieces)) || [{ patch: [mark], height: () => 0 }]) flat(drapedShape(d.patch, d.height, y + 0.006), line, 0)
+        }
+      }
+    }
     for (const r of list) {
+      // over a bank, a terrace or a ramp the road goes up and down with the ground
+      const draped = raised && r.pts.length >= (r.kind === 'parking' ? 3 : 2) ? drape(roadArea(r), pieces) : null
+      if (draped) {
+        const lift = r.kind === 'parking' ? 0.012 : r.kind === 'road' ? 0.016 : 0.02
+        const parts = draped.map((d) => drapedShape(d.patch, d.height, lift))
+        const merged = mergeGeometries(parts, false)
+        parts.forEach((g) => g.dispose())
+        if (merged) flat(merged, mats[r.kind], 0)
+        dashes(r, lift)
+        continue
+      }
       // a shape in the plan's own axes: laid flat, its y becomes the scene's z
       if (r.kind === 'parking') {
         if (r.pts.length < 3) continue
@@ -887,18 +920,8 @@ export class Viewer {
         g.rotateZ(Math.atan2(-(b.y - a.y), b.x - a.x))
         g.translate((a.x + b.x) / 2, -(a.y + b.y) / 2, 0)
         parts.push(g)
-        if (r.kind === 'road' && r.width >= 4) {
-          // a broken white line down the middle
-          const n = Math.floor(L / 6)
-          for (let k = 0; k < n; k++) {
-            const t = (k + 0.5) / n
-            const d = new THREE.PlaneGeometry(2, 0.12)
-            d.rotateZ(Math.atan2(-(b.y - a.y), b.x - a.x))
-            d.translate(a.x + (b.x - a.x) * t, -(a.y + (b.y - a.y) * t), 0)
-            flat(d, line, y + 0.006)
-          }
-        }
       }
+      dashes(r, y)
       // round the corners off
       for (let i = 1; i < r.pts.length - 1; i++) {
         const c = new THREE.CircleGeometry(r.width / 2, 20)
@@ -1926,10 +1949,19 @@ export class Viewer {
       // stand a pace or two back from the bottom step, looking up the flight
       const st = tw.stair
       const d = v(Math.cos(st.angle), Math.sin(st.angle))
-      const back = [1.4, 0.9, 0.5]
-        .map((k) => v(st.x - d.x * k, st.y - d.y * k))
-        .filter((q, i, all) => i === all.length - 1 || loc.l.rooms.some((r) => pointInPoly(q, r.poly)))[0]
-      const s = toSite(loc.b, back)
+      // straight back from it where there is room to; else as near that as the walls allow
+      const spots = [1.4, 1.1, 0.8, 0.5].flatMap((k) => [0, 0.35, -0.35, 0.7, -0.7].map((side) => v(st.x - d.x * k - d.y * side, st.y - d.y * k + d.x * side)))
+      const walls = this.segs.filter((g) => g.levelId === loc.l.id)
+      const foot = toSite(loc.b, v(st.x + d.x * 0.1, st.y + d.y * 0.1))
+      const good = (q: Vec2, room: number) => {
+        const s = toSite(loc.b, q)
+        return (
+          loc.l.rooms.some((r) => pointInPoly(q, r.poly)) &&
+          this.standing(s.x, s.y).some((c) => c.levelId === loc.l.id && Math.abs(c.y - floorY) < 0.02) &&
+          !walls.some((g) => closestOnSeg(s, g.a, g.b).d < room || crosses(s.x, s.y, foot.x, foot.y, g.a, g.b))
+        )
+      }
+      const s = toSite(loc.b, spots.find((q) => good(q, 0.3)) ?? spots.find((q) => good(q, 0.2)) ?? v(st.x - d.x * 0.5, st.y - d.y * 0.5))
       // look up the bottom steps, which may be all that can be seen before a turn
       const ahead = toSite(loc.b, v(st.x + d.x * 1.2, st.y + d.y * 1.2))
       stand = new THREE.Vector3(s.x, floorY + EYE, s.y)
@@ -2220,6 +2252,7 @@ export class Viewer {
 
   private onDown = (e: PointerEvent) => {
     const now = performance.now()
+    if (this.ptrs.palm(e.pointerType, now)) return
     this.ptrs.down(e.pointerId, e.pointerType, e.isPrimary, e.clientX, e.clientY, now)
     if (this.opts?.mode === 'walk') {
       try {
@@ -2237,6 +2270,7 @@ export class Viewer {
     this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, t: now }
   }
   private onMove = (e: PointerEvent) => {
+    if (e.pointerType === 'pen') this.ptrs.penSeen(performance.now())
     this.ptrs.move(e.pointerId, e.clientX, e.clientY, performance.now())
     // the first of two fingers has lifted: the one still down carries on looking round
     if (!this.drag && this.many && this.ptrs.has(e.pointerId)) this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: true, t: 0 }
@@ -2407,6 +2441,12 @@ export class Viewer {
   }
 
   private stepWalk(move: THREE.Vector2) {
+    // a long pace — a notch of the wheel, a slow frame — is taken in short ones: in a single stride it would clear a wall
+    const n = Math.max(1, Math.ceil(move.length() / 0.12))
+    const part = move.clone().divideScalar(n)
+    for (let i = 0; i < n; i++) this.stepOnce(part)
+  }
+  private stepOnce(move: THREE.Vector2) {
     // move.x = strafe right, move.y = forward (metres)
     const o = this.opts!
     const fx = Math.sin(this.yaw)

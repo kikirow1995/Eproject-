@@ -5,8 +5,9 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { pointInPoly } from '../geom/geom'
-import { GROUND_KIND, groundFloor, groundHeight, groundPieces, heightIn, isLine, type Patch } from '../model/ground'
-import type { Ground, GroundKind, Project, Vec2 } from '../model/types'
+import { merge, overlap, subtract, type Region } from '../geom/regions'
+import { GROUND_KIND, groundFloor, groundHeight, groundPieces, heightIn, isLine, slopes, type GroundPiece, type Patch } from '../model/ground'
+import type { Ground, GroundKind, Project, Road, Vec2 } from '../model/types'
 
 /** How far below its nominal height a surface is laid, so that paths and floors at the same height lie cleanly over it. */
 const SINK = 0.01
@@ -331,6 +332,63 @@ export function buildGarden(p: Project, openMap: THREE.Texture): GardenBuilt {
 
   for (const g of list) if (isLine(g) && g.pts.length >= 2) stand(group, p, g)
   return { group, tops }
+}
+
+/** The strip of ground a road or path covers, or the shape of a yard. */
+export function roadArea(r: Road): Region[] {
+  if (r.kind === 'parking') return merge([r.pts])
+  const parts: Vec2[][] = []
+  const w = r.width / 2
+  for (let i = 1; i < r.pts.length; i++) {
+    const a = r.pts[i - 1]
+    const b = r.pts[i]
+    const L = Math.hypot(b.x - a.x, b.y - a.y)
+    if (L < 0.01) continue
+    const n = { x: (-(b.y - a.y) / L) * w, y: ((b.x - a.x) / L) * w }
+    parts.push([
+      { x: a.x + n.x, y: a.y + n.y },
+      { x: b.x + n.x, y: b.y + n.y },
+      { x: b.x - n.x, y: b.y - n.y },
+      { x: a.x - n.x, y: a.y - n.y },
+    ])
+    // round the corners off
+    if (i < r.pts.length - 1) parts.push(Array.from({ length: 20 }, (_, k) => ({ x: b.x + Math.cos((k * Math.PI) / 10) * w, y: b.y + Math.sin((k * Math.PI) / 10) * w })))
+  }
+  return merge(parts)
+}
+
+/**
+ * A road, or a mark on one, laid over ground that has been raised, sunk or sloped: cut up along
+ * the edges of what it crosses, each piece at the height of the ground there.
+ * Null where it is all on the level, and can simply be laid flat.
+ */
+export function drape(area: Region[], pieces: GroundPiece[]): { patch: Patch; height: (at: Vec2) => number }[] | null {
+  const out: { patch: Patch; height: (at: Vec2) => number }[] = []
+  let left = area
+  for (const x of pieces) {
+    const g = x.g
+    if (!slopes(g) && Math.abs(g.level) < 1e-6) continue
+    const on = overlap(left, x.patches)
+    if (!on.length) continue
+    const height = x.tread !== undefined ? () => x.tread! : (at: Vec2) => heightIn(g, at)
+    for (const patch of on) out.push({ patch, height })
+    left = subtract(left, x.patches)
+  }
+  if (!out.length) return null
+  for (const patch of left) out.push({ patch, height: () => 0 })
+  return out
+}
+
+/** One draped piece as a shape in the scene, `lift` above the ground it lies on. */
+export function drapedShape(patch: Patch, height: (at: Vec2) => number, lift: number): THREE.BufferGeometry {
+  const [outer, ...holes] = patch
+  const sh = new THREE.Shape(outer.map((q) => new THREE.Vector2(q.x, -q.y)))
+  for (const h of holes) sh.holes.push(new THREE.Path(h.map((q) => new THREE.Vector2(q.x, -q.y))))
+  const geo = new THREE.ShapeGeometry(sh)
+  const pos = geo.attributes.position as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) pos.setZ(i, height({ x: pos.getX(i), y: -pos.getY(i) }) + lift)
+  geo.computeVertexNormals()
+  return geo
 }
 
 /** Shrubs and a few flowers scattered over a bed: always in the same places for the same bed. */

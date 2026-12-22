@@ -1,7 +1,7 @@
 // Areas on plan with holes in them: floors with stairwells cut out, the
 // footprint of a storey, and the part of a storey that has nothing built over it.
 
-import { difference, union } from 'polyclip-ts'
+import { difference, intersection, union } from 'polyclip-ts'
 import type { Building, Level, Vec2 } from '../model/types'
 import { closestOnSeg, insetPoly, levelAbove, pointInPoly, polyArea, stairCount, stairLayout, stairRise } from './geom'
 import { kept } from './still'
@@ -40,6 +40,16 @@ export function merge(polys: Vec2[][]): Region[] {
     return fromGeom(union(list.map((q) => [ring(q)])))
   } catch {
     return list.map((q) => [q])
+  }
+}
+
+/** Where two sets of areas overlap. */
+export function overlap(a: Region[], b: Region[]): Region[] {
+  if (!a.length || !b.length) return []
+  try {
+    return fromGeom(intersection(toGeom(a), toGeom(b)), 0.002)
+  } catch {
+    return []
   }
 }
 

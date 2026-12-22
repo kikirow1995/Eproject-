@@ -323,6 +323,7 @@ export function ElevationView() {
   const hitOf = (e: React.PointerEvent): string | null => hitUnder(e)
 
   const onDown = (e: React.PointerEvent) => {
+    if (ptrs.current.palm(e.pointerType, performance.now())) return
     try {
       ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
     } catch {
@@ -355,9 +356,11 @@ export function ElevationView() {
 
   const onMove = (e: React.PointerEvent) => {
     const { x, y } = evXY(e)
+    if (e.pointerType === 'pen') ptrs.current.penSeen(performance.now())
     const g = gesture.current
     if (!ptrs.current.move(e.pointerId, x, y, performance.now()) || !g) {
-      if (e.pointerType === 'mouse') setHover(toWall(x, y))
+      // where the mouse is matters only with something in hand: otherwise the wall is not drawn again for it
+      if (e.pointerType === 'mouse' && ui.tool !== 'select') setHover(toWall(x, y))
       return
     }
     if (g.kind === 'pinch') {
@@ -385,6 +388,8 @@ export function ElevationView() {
   }
 
   const end = (e: React.PointerEvent, tap: boolean) => {
+    // a palm that was left out when it came down is left out when it goes
+    if (!ptrs.current.has(e.pointerId)) return
     const { x, y } = evXY(e)
     ptrs.current.up(e.pointerId)
     guardTap(e, e.currentTarget)

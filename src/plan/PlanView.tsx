@@ -1,6 +1,6 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { guardTap, hitUnder } from './hit'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, ownSize } from '../elec/cables'
 import { routeCorners, routeOf, tailPath, voidBand } from '../elec/routes'
@@ -40,6 +40,7 @@ import { headOver } from '../model/place'
 import { ASSET_CATEGORY, FAN_SWEEP, ROOM_TYPE, pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
 import { insertCorner, legsOf, removeCorner } from '../model/legs'
+import { carriedBy, carryAll, carryEdges, type Carried } from '../model/carry'
 import { addSwitchTo, cableMakeup, canSwitch, canTakeGang, groupLetter, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, isSwitch, removeSwitchFrom, toggleLight, worked } from '../model/lighting'
 import {
   assignCircuit,
@@ -84,21 +85,38 @@ type Gesture =
   | { kind: 'pinch'; ids: [number, number]; d0: number; mx: number; my: number; view: View }
   | { kind: 'rect'; a: Vec2 }
   | { kind: 'measure'; a: Vec2 }
-  | { kind: 'vertex'; roomId: ID; i: number }
-  | { kind: 'edge'; roomId: ID; i: number; start: Vec2; poly: Vec2[] }
-  | { kind: 'room'; roomId: ID; start: Vec2; poly: Vec2[]; moved: boolean; sx: number; sy: number }
+  | { kind: 'vertex'; roomId: ID; i: number; grab: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
+  | { kind: 'edge'; roomId: ID; i: number; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
+  | { kind: 'room'; roomId: ID; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
   | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'opening' | 'stair'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2 }
   | { kind: 'wall'; a: Vec2; fresh: boolean; sx: number; sy: number; moved: boolean }
   | { kind: 'stairs'; a: Vec2; sx: number; sy: number; moved: boolean }
   | { kind: 'zone'; a: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'wend'; joint: Joint; hosted: Hosted[]; anchors: Vec2[]; except: Set<ID> }
+  | { kind: 'wend'; joint: Joint; hosted: Hosted[]; anchors: Vec2[]; except: Set<ID>; grab: Vec2; sx: number; sy: number; moved: boolean }
   | { kind: 'wallmove'; id: ID; start: Vec2; a: Vec2; b: Vec2; ja: Joint; jb: Joint; hosted: Hosted[]; except: Set<ID>; sx: number; sy: number; moved: boolean }
   | { kind: 'building'; id: ID; start: Vec2; origin: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'rvertex'; roadId: ID; i: number; garden?: boolean }
+  /** A corner of a road, path or garden surface; `insert` makes a new one there once it is dragged. */
+  | { kind: 'rvertex'; roadId: ID; i: number; garden?: boolean; insert?: boolean; grab: Vec2; sx: number; sy: number; moved: boolean }
   | { kind: 'gmove'; id: ID; start: Vec2; pts: Vec2[]; sx: number; sy: number; moved: boolean }
   | { kind: 'via'; cableId: ID; i: number; insert: boolean; sx: number; sy: number; moved: boolean }
   /** Drawing a cable's run freehand: `start` is the item it sets off from when no cable was under way. */
   | { kind: 'draw'; start?: NodeRef; pts: Vec2[]; sx: number; sy: number; moved: boolean; tapHit: string | null }
+
+/** A cable as it is drawn on the plan. */
+interface DrawnCable {
+  id: ID
+  d: string
+  /** The parts of it in the ceiling or under the floor that is being looked at. */
+  dIn: string
+  risers: { at: Vec2; up: boolean }[]
+  color: string
+  role: Cable['role']
+  cores: number
+  tag: string
+  circuitId: ID
+  issue?: 'fail' | 'warn'
+  mid: Vec2
+}
 
 type Joint = { wallId: ID; end: 'a' | 'b' }[]
 
@@ -110,10 +128,110 @@ interface SnapOpt {
   anchors?: Vec2[]
 }
 
+/** The last jump to something found, and the last request to fit the screen, that were acted on — and where the plan was when it was last left. */
+let jumped: object | undefined
+let fittedFor: number | undefined
+let lastView: { key: string; view: View } = { key: '', view: { cx: 0, cy: 0, k: 60 } }
+
 const deg = (r: number) => (r * 180) / Math.PI
 const roadLength = (pts: Vec2[]) => pts.reduce((n, q, i) => (i ? n + Math.hypot(q.x - pts[i - 1].x, q.y - pts[i - 1].y) : 0), 0)
 /** The colour a stretch of a hand-drawn run is shown in, by where it is run. */
 const legColor = (leg: Leg | null | undefined) => (leg ? `var(--leg-${leg.in})` : 'var(--accent)')
+
+const symSize = (k: number) => Math.max(0.14, 10 / k)
+
+/** One cable on the plan. Drawn again only when something about it has changed, not for every move of the mouse. */
+const CableLine = memo(function CableLine({ c, k, selected, lit, inVoid }: { c: DrawnCable; k: number; selected: boolean; lit: boolean; inVoid: boolean }) {
+  const px = (n: number) => n / k
+  // a switch drop is dashed, a switched feed dash-dotted, and anything with three cores is a double line
+  const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
+  const w = (selected ? 3 : 2) + (c.cores > 2 ? 2.6 : 0)
+  return (
+    <g data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }}>
+      {(selected || lit) && <path d={c.d} stroke={lit ? 'var(--bad)' : '#fff'} strokeWidth={w + 5} opacity={0.55} vectorEffect="non-scaling-stroke" />}
+      {inVoid ? (
+        <>
+          {/* what is not in this space is only hinted at; what is in it is drawn in full */}
+          <path d={c.d} stroke={c.color} strokeWidth={1.2} strokeDasharray="2 5" vectorEffect="non-scaling-stroke" opacity={0.4} />
+          {c.dIn && <path d={c.dIn} stroke={c.color} strokeWidth={w + 0.6} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />}
+        </>
+      ) : (
+        <path d={c.d} stroke={c.color} strokeWidth={w} strokeDasharray={dash} vectorEffect="non-scaling-stroke" opacity={0.92} />
+      )}
+      {c.cores > 2 && <path d={inVoid ? c.dIn || 'M0 0' : c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+      <path d={c.d} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
+      {c.tag && k > 55 && (
+        <text x={c.mid.x} y={c.mid.y - px(6)} textAnchor="middle" fontSize={px(9)} className="plan-cable-tag" fill={c.color}>
+          {c.tag}
+        </text>
+      )}
+      {c.issue && (
+        <g transform={`translate(${c.mid.x} ${c.mid.y}) scale(${px(1)})`}>
+          <path d="M 0 -9 L 9 7 L -9 7 Z" fill={c.issue === 'fail' ? 'var(--bad)' : 'var(--warn)'} stroke="var(--plan-bg)" strokeWidth={1.5} strokeLinejoin="round" />
+          <text x={0} y={5} textAnchor="middle" fontSize={11} fontWeight={900} fill="#111">
+            !
+          </text>
+        </g>
+      )}
+    </g>
+  )
+})
+
+/** One item on the plan, drawn again only when something about it has changed. */
+const PointItem = memo(function PointItem(props: {
+  pt: Point
+  k: number
+  color: string
+  dim: boolean
+  selected: boolean
+  /** A cable is being drawn from it, or the next item will be wired from it. */
+  from: boolean
+  target: boolean
+  /** Works, or is worked by, what is selected. */
+  tied: boolean
+  letter?: string
+  labels: boolean
+  inVoid: boolean
+}) {
+  const { pt, k, color, dim, selected, from, inVoid } = props
+  const px = (n: number) => n / k
+  const sym = symSize(k)
+  const wallM = pointKind(pt.kind).mount === 'wall'
+  const ox = wallM ? Math.cos(pt.angle) * sym * 1.05 : 0
+  const oy = wallM ? Math.sin(pt.angle) * sym * 1.05 : 0
+  const rotates = pt.kind.startsWith('socket') || pt.kind === 'commando' || pt.kind.includes('light') || pt.kind === 'floodlight'
+  return (
+    <g data-hit={`point:${pt.id}`} transform={`translate(${pt.x + ox} ${pt.y + oy})`} style={{ cursor: 'pointer' }}>
+      {(selected || from || props.target) && (
+        <circle r={sym * 1.9} fill={from ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={from ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray={selected ? undefined : '4 3'} />
+      )}
+      {!selected && props.tied && <circle r={sym * 1.7} fill="var(--tie-soft)" stroke="var(--tie)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+      {/* a ceiling fan: the sweep of its blades, to size */}
+      {isCeilingFan(pt.kind) && <circle r={FAN_SWEEP} fill="none" stroke={color} strokeWidth={1} strokeDasharray="5 4" opacity={dim ? 0.2 : 0.55} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
+      {/* from the ceiling, or from under the floor, what is on the walls is further off: drawn fainter */}
+      <g transform={`rotate(${wallM && rotates ? deg(pt.angle) - 90 : 0}) scale(${sym})`} opacity={inVoid && wallM ? 0.62 : 1}>
+        <PointSymbol kind={pt.kind} color={color} selected={selected} dim={dim} />
+      </g>
+      <circle r={px(15)} fill="transparent" />
+      {props.letter && (
+        <text x={sym * 1.25} y={sym * 1.5} fontSize={px(11.5)} className="plan-sw-letter">
+          {props.letter}
+        </text>
+      )}
+      {props.labels && k > 78 && pt.label && !dim && !inVoid && (
+        <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label">
+          {pt.label}
+        </text>
+      )}
+      {/* seen from the ceiling or from under the floor, something on a wall is a drop: how far up the wall it is */}
+      {inVoid && wallM && k > 38 && !dim && (
+        <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label plan-drop-tag">
+          {Math.round(pt.h * 1000)} up
+        </text>
+      )}
+    </g>
+  )
+})
 
 export function PlanView() {
   const p = useProject()
@@ -138,17 +256,27 @@ export function PlanView() {
   const slideTimer = useRef(0)
   const landView = useCallback(() => {
     window.clearTimeout(slideTimer.current)
+    slideTimer.current = 0
     setViewState(viewRef.current)
   }, [])
-  const slide = useCallback((nv: View, restMs?: number) => {
+  const slide = useCallback((nv: View, restMs?: number, steady = false) => {
     viewRef.current = nv
     const sz = sizeRef.current
     sceneRef.current?.setAttribute('transform', `translate(${sz.w / 2 - nv.cx * nv.k} ${sz.h / 2 - nv.cy * nv.k}) scale(${nv.k})`)
     gridRef.current?.setAttribute('x', String(nv.cx - sz.w / nv.k))
     gridRef.current?.setAttribute('y', String(nv.cy - sz.h / nv.k))
+    // `steady`: set down every so often on the way, not only at the end
+    if (steady && slideTimer.current) return
     window.clearTimeout(slideTimer.current)
-    if (restMs !== undefined) slideTimer.current = window.setTimeout(() => setViewState(viewRef.current), restMs)
+    slideTimer.current = 0
+    if (restMs !== undefined)
+      slideTimer.current = window.setTimeout(() => {
+        slideTimer.current = 0
+        setViewState(viewRef.current)
+      }, restMs)
   }, [])
+  /** Zooming slides the drawing in the same way: lettering and symbols come back to their proper size a few times a second. */
+  const zoomTo = useCallback((nv: View) => slide(nv, 90, true), [slide])
   useEffect(() => () => window.clearTimeout(slideTimer.current), [])
   const [draft, setDraft] = useState<{ t: 'rect' | 'measure' | 'wall' | 'stairs' | 'zone'; a: Vec2; b: Vec2 } | null>(null)
   const [poly, setPoly] = useState<Vec2[]>([])
@@ -167,6 +295,8 @@ export function PlanView() {
   const sizeRef = useRef(size)
   sizeRef.current = size
   const lastTap = useRef<{ hit: string; at: number } | null>(null)
+  /** Walls or rooms are being dragged. */
+  const [reshaping, setReshaping] = useState(false)
 
   const building: Building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
   const level: Level = building.levels.find((l) => l.id === ui.levelId) ?? building.levels[0]
@@ -323,10 +453,11 @@ export function PlanView() {
     if (host) {
       const tight = size.w < 760 || size.h < 480
       const box = host.getBoundingClientRect()
-      for (const el of host.querySelectorAll(tight ? '.dock, .tray, .wirebar, .inspector, .facebar, .float.hint' : '.dock, .tray, .wirebar, .inspector')) {
+      for (const el of host.querySelectorAll(`.dock, .tray, .wirebar, .inspector${tight ? ', .facebar, .float.hint' : ''}${size.w >= 760 && size.h < 480 ? ', .levelpills' : ''}`)) {
         const r = el.getBoundingClientRect()
         if (r.width < 2 || r.height < 2) continue
-        if (r.width > box.width * 0.5) {
+        if (el.matches('.levelpills')) left = Math.max(left, r.right - box.left)
+        else if (r.width > box.width * 0.5 || el.matches('.facebar, .hint, .tray')) {
           // right across: at the top or along the bottom
           if (r.top - box.top < box.height * 0.3) top = Math.max(top, r.bottom - box.top)
           else below = Math.max(below, box.bottom - r.top)
@@ -338,7 +469,7 @@ export function PlanView() {
       left = Math.min(left, size.w * 0.35)
       right = Math.min(right, size.w * 0.45)
       pad = tight ? (size.w < 760 ? 44 : 30) : 60
-      padY = tight ? 24 : below ? 44 : 80
+      padY = size.h < 420 ? 12 : tight ? 24 : below ? 44 : 80
     }
     const k = Math.max(8, Math.min(140, Math.min((size.w - pad * 2 - left - right) / Math.max(1, bb.maxX - bb.minX), (size.h - padY * 2 - top - below) / Math.max(1, bb.maxY - bb.minY))))
     setView({ cx: (bb.minX + bb.maxX) / 2 + (right - left) / 2 / k, cy: (bb.minY + bb.maxY) / 2 + (below - top) / 2 / k, k })
@@ -352,22 +483,36 @@ export function PlanView() {
     if (!size.w || !size.h) return
     const key = `${p.id}:${building.id}:${siteMode}`
     if (fitted.current === key) return
+    const back = !fitted.current && lastView.key === key ? lastView.view : undefined
     fitted.current = key
     if (keepView.current) {
       keepView.current = false
       return
     }
-    fit()
+    // back from 3D or another screen: the plan is as it was left
+    if (back) setView(back)
+    else fit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [size.w > 0 && size.h > 0, p.id, building.id, siteMode])
 
-  useEffect(() => {
-    if (ui.fitNonce) fit()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ui.fitNonce])
+  useEffect(
+    () => () => {
+      if (fitted.current) lastView = { key: fitted.current, view: viewRef.current }
+    },
+    [],
+  )
 
   useEffect(() => {
-    if (!ui.focus || !size.w) return
+    if (!size.w || !size.h || ui.fitNonce === fittedFor) return
+    fittedFor = ui.fitNonce
+    if (ui.fitNonce) fit()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.fitNonce, size.w > 0 && size.h > 0])
+
+  useEffect(() => {
+    // each jump is made once: coming back to the plan later does not make it again
+    if (!ui.focus || !size.w || ui.focus === jumped) return
+    jumped = ui.focus
     const s = toSite(building, ui.focus.p)
     setView((vw) => ({ cx: s.x, cy: s.y, k: Math.max(vw.k, 70) }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -378,6 +523,7 @@ export function PlanView() {
     setDraft(null)
     setTrace(null)
     setRoadPts([])
+    setHover(null)
   }, [ui.tool, ui.levelId])
   // a cable being drawn is kept from storey to storey, but not from tool to tool
   useEffect(() => {
@@ -758,8 +904,19 @@ export function PlanView() {
     setPoly([])
   }
 
+  /** Whether anything is drawn at the mouse: the plan is only drawn again for a move of it when something is. */
+  const usesHover = () => ui.pickWall || (ui.tool === 'connect' ? !!ui.cableDraft : ['point', 'board', 'road', 'ground', 'wall', 'poly'].includes(ui.tool))
+
   // ── Pointer handling ──
-  const hitOf = (e: React.PointerEvent): string | null => hitUnder(e)
+  const hitOf = (e: React.PointerEvent): string | null => {
+    if (ui.tool !== 'site') return hitUnder(e)
+    // laying out the site: whatever is in a building — a room, a door, a socket — is the building
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      const g = el.closest?.('[data-hit^="building:"], [data-hit^="road:"], [data-hit^="ground:"], [data-hit^="rv:"]')
+      if (g && svgRef.current?.contains(g)) return g.getAttribute('data-hit')
+    }
+    return null
+  }
 
   /** Drop whatever is half done: the pointer has gone without finishing it. Nothing is placed or changed. */
   const abandon = () => {
@@ -767,6 +924,7 @@ export function PlanView() {
     active.current = null
     setDraft(null)
     setTrace(null)
+    setReshaping(false)
     landView()
   }
   /** After a pointer has gone: a pinch carries on as a one-finger move, anything else of that pointer's is dropped. */
@@ -782,6 +940,7 @@ export function PlanView() {
         // the finger that stays carries on moving the plan, and is not taken for a tap when it lifts
         gesture.current = { kind: 'pan', sx: rest.x, sy: rest.y, view: viewRef.current, moved: true }
         active.current = rest.id
+        landView()
       } else abandon()
       return
     }
@@ -791,6 +950,7 @@ export function PlanView() {
   settleRef.current = settle
 
   const onDown = (e: React.PointerEvent) => {
+    if (ptrs.current.palm(e.pointerType, performance.now())) return
     try {
       ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
     } catch {
@@ -848,7 +1008,8 @@ export function PlanView() {
     }
     if (ui.tool === 'site') {
       if (ht === 'rv') {
-        gesture.current = { kind: 'rvertex', roadId: hid, i: Number(hx) }
+        const q = roads.find((r) => r.id === hid)?.pts[Number(hx)]
+        gesture.current = { kind: 'rvertex', roadId: hid, i: Number(hx), grab: q ? sub(toSiteXY(x, y), q) : v(0, 0), sx: x, sy: y, moved: false }
         return
       }
       if (ht === 'building') {
@@ -880,17 +1041,18 @@ export function PlanView() {
         return
       }
       if (ht === 'vertex') {
-        gesture.current = { kind: 'vertex', roomId: hid, i: Number(hx) }
+        const r = level.rooms.find((q) => q.id === hid)
+        const q = r?.poly[Number(hx)]
+        if (r && q) gesture.current = { kind: 'vertex', roomId: hid, i: Number(hx), grab: sub(local, q), carried: carriedBy(p, building, level, r), sx: x, sy: y, moved: false }
         return
       }
-      if (ht === 'gv' || ht === 'gm') {
-        let i = Number(hx)
-        if (ht === 'gm') {
-          const at = snapV(toSiteXY(x, y), 0.1)
-          mutate((d) => void d.ground?.find((r) => r.id === hid)?.pts.splice(i + 1, 0, at))
-          i += 1
-        }
-        gesture.current = { kind: 'rvertex', roadId: hid, i, garden: true }
+      if (ht === 'gv' || ht === 'gm' || ht === 'rv' || ht === 'rm') {
+        const garden = ht[0] === 'g'
+        // a handle half-way along a stretch makes a new corner there, once it is dragged
+        const insert = ht[1] === 'm'
+        const i = Number(hx) + (insert ? 1 : 0)
+        const q = insert ? undefined : (garden ? gardens : roads).find((r) => r.id === hid)?.pts[i]
+        gesture.current = { kind: 'rvertex', roadId: hid, i, garden, insert, grab: q ? sub(toSiteXY(x, y), q) : v(0, 0), sx: x, sy: y, moved: false }
         return
       }
       if (ht === 'ground' && ui.selection?.t === 'ground' && ui.selection.id === hid) {
@@ -899,17 +1061,6 @@ export function PlanView() {
           gesture.current = { kind: 'gmove', id: hid, start: toSiteXY(x, y), pts: g0.pts, sx: x, sy: y, moved: false }
           return
         }
-      }
-      if (ht === 'rv' || ht === 'rm') {
-        let i = Number(hx)
-        if (ht === 'rm') {
-          // a handle half-way along a stretch makes a new corner there
-          const at = snapV(toSiteXY(x, y), 0.25)
-          mutate((d) => void d.roads?.find((r) => r.id === hid)?.pts.splice(i + 1, 0, at))
-          i += 1
-        }
-        gesture.current = { kind: 'rvertex', roadId: hid, i }
-        return
       }
       if (ht === 'edge') {
         const now = Date.now()
@@ -928,7 +1079,7 @@ export function PlanView() {
         }
         lastTap.current = { hit: hit!, at: now }
         const r = level.rooms.find((q) => q.id === hid)
-        if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, poly: r.poly }
+        if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, carried: carriedBy(p, building, level, r), sx: x, sy: y, moved: false }
         return
       }
       if (ht === 'wend') {
@@ -944,6 +1095,10 @@ export function PlanView() {
             hosted: hostedOn(p, level, ids),
             anchors: moving.map((q) => (dist(q.a, w[end]) < 0.012 ? q.b : q.a)),
             except: new Set(ids),
+            grab: sub(local, w[end]),
+            sx: x,
+            sy: y,
+            moved: false,
           }
         }
         return
@@ -979,7 +1134,7 @@ export function PlanView() {
         const r = level.rooms.find((q) => q.id === hid)
         // a space traced from its walls is moved by moving the walls
         if (r && r.source !== 'walls') {
-          gesture.current = { kind: 'room', roomId: hid, start: local, poly: r.poly, moved: false, sx: x, sy: y }
+          gesture.current = { kind: 'room', roomId: hid, start: local, carried: carriedBy(p, building, level, r), moved: false, sx: x, sy: y }
           return
         }
       }
@@ -989,10 +1144,11 @@ export function PlanView() {
 
   const onMove = (e: React.PointerEvent) => {
     const { x, y } = evXY(e)
+    if (e.pointerType === 'pen') ptrs.current.penSeen(performance.now())
     ptrs.current.move(e.pointerId, x, y, performance.now())
     const g = gesture.current
     if (!g) {
-      if (e.pointerType === 'mouse') setHover(toLocal(x, y))
+      if (e.pointerType === 'mouse' && usesHover()) setHover(toLocal(x, y))
       return
     }
     if (g.kind !== 'pinch') {
@@ -1000,6 +1156,14 @@ export function PlanView() {
       if (e.pointerId !== active.current) return
       // a mouse button let go where the plan was not told: stop, rather than drag on with nothing held
       if (e.pointerType === 'mouse' && e.buttons === 0) return abandon()
+    }
+    // a press that has only wavered is still a tap: nothing is moved until it has gone a little way
+    let begins = false
+    if ('moved' in g && !g.moved) {
+      if (Math.hypot(x - g.sx, y - g.sy) < (g.kind === 'draw' ? 8 : 6)) return
+      g.moved = begins = true
+      // while walls are on the move only the cables that go with them are drawn afresh: the rest are when they come to rest
+      if (g.kind === 'vertex' || g.kind === 'edge' || g.kind === 'room' || g.kind === 'wend' || g.kind === 'wallmove' || g.kind === 'building') setReshaping(true)
     }
     const local = toLocal(x, y)
     switch (g.kind) {
@@ -1014,12 +1178,10 @@ export function PlanView() {
         // keep the site point under the original midpoint under the current midpoint
         const wx = (g.mx - size.w / 2) / g.view.k + g.view.cx
         const wy = (g.my - size.h / 2) / g.view.k + g.view.cy
-        setView({ k, cx: wx - (mx - size.w / 2) / k, cy: wy - (my - size.h / 2) / k })
+        zoomTo({ k, cx: wx - (mx - size.w / 2) / k, cy: wy - (my - size.h / 2) / k })
         return
       }
       case 'pan': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         slide({ ...g.view, cx: g.view.cx - (x - g.sx) / g.view.k, cy: g.view.cy - (y - g.sy) / g.view.k })
         return
       }
@@ -1031,17 +1193,13 @@ export function PlanView() {
         return
       case 'wall':
       case 'stairs':
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         setDraft({ t: g.kind, a: g.a, b: snap(local, { anchors: [g.a] }) })
         return
       case 'zone':
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         setDraft({ t: 'zone', a: g.a, b: snap(local) })
         return
       case 'wend': {
-        const np = snap(local, { exceptWalls: g.except, anchors: g.anchors })
+        const np = snap(sub(local, g.grab), { exceptWalls: g.except, anchors: g.anchors })
         mutate((d) => {
           const l = lvOf(d)
           if (!l) return
@@ -1052,8 +1210,6 @@ export function PlanView() {
         return
       }
       case 'wallmove': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         const first = snap(add(g.a, sub(local, g.start)), { exceptWalls: g.except })
         const delta = sub(first, g.a)
         mutate((d) => {
@@ -1067,18 +1223,21 @@ export function PlanView() {
         return
       }
       case 'vertex': {
-        const np = snap(local, { exceptRoom: g.roomId })
+        const np = snap(sub(local, g.grab), { exceptRoom: g.roomId })
         mutate((d) => {
-          const r = d.buildings.find((b) => b.id === building.id)?.levels.find((l) => l.id === level.id)?.rooms.find((q) => q.id === g.roomId)
-          if (r) r.poly[g.i] = np
           const l = lvOf(d)
-          if (l && r && !r.source) syncSpaces(l)
+          const r = l?.rooms.find((q) => q.id === g.roomId)
+          if (!l || !r) return
+          r.poly[g.i] = np
+          carryEdges(d, l, g.carried, r.poly)
+          if (!r.source) syncSpaces(l)
         }, `vx:${g.roomId}:${g.i}`)
         return
       }
       case 'edge': {
-        const a = g.poly[g.i]
-        const b = g.poly[(g.i + 1) % g.poly.length]
+        const was = g.carried.poly
+        const a = was[g.i]
+        const b = was[(g.i + 1) % was.length]
         const dir = norm(sub(b, a))
         const n = v(-dir.y, dir.x)
         const raw = (local.x - g.start.x) * n.x + (local.y - g.start.y) * n.y
@@ -1086,33 +1245,33 @@ export function PlanView() {
         const target = snap(add(a, mul(n, raw)), { exceptRoom: g.roomId })
         const off = round((target.x - a.x) * n.x + (target.y - a.y) * n.y, 0.01)
         mutate((d) => {
-          const r = d.buildings.find((bb) => bb.id === building.id)?.levels.find((l) => l.id === level.id)?.rooms.find((q) => q.id === g.roomId)
-          if (!r) return
+          const l = lvOf(d)
+          const r = l?.rooms.find((q) => q.id === g.roomId)
+          if (!l || !r) return
           r.poly[g.i] = add(a, mul(n, off))
           r.poly[(g.i + 1) % r.poly.length] = add(b, mul(n, off))
-          const l = lvOf(d)
-          if (l && !r.source) syncSpaces(l)
+          carryEdges(d, l, g.carried, r.poly)
+          if (!r.source) syncSpaces(l)
         }, `edge:${g.roomId}:${g.i}`)
         return
       }
       case 'room': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         const raw = sub(local, g.start)
         // snap by the first vertex
-        const first = snap(add(g.poly[0], raw), { exceptRoom: g.roomId })
-        const delta = sub(first, g.poly[0])
+        const was = g.carried.poly
+        const first = snap(add(was[0], raw), { exceptRoom: g.roomId })
+        const delta = sub(first, was[0])
         mutate((d) => {
-          const r = d.buildings.find((bb) => bb.id === building.id)?.levels.find((l) => l.id === level.id)?.rooms.find((q) => q.id === g.roomId)
-          if (r) r.poly = g.poly.map((q) => add(q, delta))
           const l = lvOf(d)
-          if (l && r && !r.source) syncSpaces(l)
+          const r = l?.rooms.find((q) => q.id === g.roomId)
+          if (!l || !r) return
+          r.poly = was.map((q) => add(q, delta))
+          carryAll(d, l, g.carried, delta)
+          if (!r.source) syncSpaces(l)
         }, `room:${g.roomId}`)
         return
       }
       case 'item': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         mutate((d) => {
           if (g.t === 'point') {
             const pt = d.points.find((q) => q.id === g.id)
@@ -1167,11 +1326,7 @@ export function PlanView() {
         return
       }
       case 'draw': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 8) return
-        if (!g.moved) {
-          g.moved = true
-          if (g.start) startCable(g.start)
-        }
+        if (begins && g.start) startCable(g.start)
         const q = toSiteXY(x, y)
         const last = g.pts[g.pts.length - 1]
         if (!last || dist(last, q) > 4 / view.k) {
@@ -1181,8 +1336,6 @@ export function PlanView() {
         return
       }
       case 'via': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         // the store, not this render: several moves can arrive before the next one
         const cur = useStore.getState().project
         const cb = cur?.cables.find((q) => q.id === g.cableId)
@@ -1213,16 +1366,16 @@ export function PlanView() {
         return
       }
       case 'rvertex': {
-        const at = snapV(toSiteXY(x, y), g.garden ? 0.1 : 0.25)
+        const at = snapV(sub(toSiteXY(x, y), g.grab), g.garden ? 0.1 : 0.25)
         mutate((d) => {
           const r = (g.garden ? d.ground : d.roads)?.find((q) => q.id === g.roadId)
-          if (r && r.pts[g.i]) r.pts[g.i] = at
+          if (!r) return
+          if (begins && g.insert) r.pts.splice(g.i, 0, at)
+          else if (r.pts[g.i]) r.pts[g.i] = at
         }, `rv:${g.roadId}:${g.i}`)
         return
       }
       case 'gmove': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         const s = toSiteXY(x, y)
         const dx = Math.round((s.x - g.start.x) / 0.1) * 0.1
         const dy = Math.round((s.y - g.start.y) / 0.1) * 0.1
@@ -1233,8 +1386,6 @@ export function PlanView() {
         return
       }
       case 'building': {
-        if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
-        g.moved = true
         const s = toSiteXY(x, y)
         const o = snapV(add(g.origin, sub(s, g.start)), 0.1)
         mutate((d) => {
@@ -1253,6 +1404,8 @@ export function PlanView() {
   }
 
   const onUp = (e: React.PointerEvent) => {
+    // a palm left out when it came down is left out when it goes
+    if (!ptrs.current.has(e.pointerId)) return
     const { x, y } = evXY(e)
     ptrs.current.up(e.pointerId)
     guardTap(e, e.currentTarget)
@@ -1262,6 +1415,7 @@ export function PlanView() {
     if (e.pointerId !== active.current) return
     gesture.current = null
     active.current = null
+    setReshaping(false)
     if (g.kind === 'pan') {
       if (!g.moved) tapAt(x, y, g.tapHit ?? null)
       else landView()
@@ -1370,6 +1524,11 @@ export function PlanView() {
       return
     }
     if (g.kind === 'wallmove' && !g.moved) return
+    if (g.kind === 'room' && !g.moved) {
+      // a tap on the room already chosen: the second of a double tap opens its name
+      tapAt(x, y, `room:${g.roomId}`)
+      return
+    }
     if (g.kind === 'building' && !g.moved) {
       tapAt(x, y, `building:${g.id}`)
       return
@@ -1378,7 +1537,6 @@ export function PlanView() {
       tapAt(x, y, `ground:${g.id}`)
       return
     }
-    if (g.kind === 'item' && !g.moved && ui.tool === 'select') return
   }
 
   // Keeping count of fingers honest, the wheel, and the trackpad. These are listened for directly: React's
@@ -1393,7 +1551,7 @@ export function PlanView() {
       const k = Math.max(6, Math.min(400, to))
       const wx = (x - sz.w / 2) / vw.k + vw.cx
       const wy = (y - sz.h / 2) / vw.k + vw.cy
-      setView({ k, cx: wx - (x - sz.w / 2) / k, cy: wy - (y - sz.h / 2) / k })
+      zoomTo({ k, cx: wx - (x - sz.w / 2) / k, cy: wy - (y - sz.h / 2) / k })
     }
     const at = (e: { clientX: number; clientY: number }) => {
       const r = el.getBoundingClientRect()
@@ -1466,17 +1624,18 @@ export function PlanView() {
       window.removeEventListener('touchend', touches)
       window.removeEventListener('touchcancel', touches)
     }
-  }, [setView, slide])
+  }, [zoomTo, slide])
 
   const zoomBy = (f: number) => setView((vw) => ({ ...vw, k: Math.max(6, Math.min(400, vw.k * f)) }))
 
   // ── Derived drawing data ──
   const k = view.k
   const px = (n: number) => n / k
-  const sym = Math.max(0.14, 10 / k)
+  const sym = symSize(k)
   const sel = ui.selection
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
-  const circuitColor = (id?: ID) => p.circuits.find((c) => c.id === id)?.color ?? '#9aa7b8'
+  const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
+  const circuitColor = (id?: ID) => (id && colors.get(id)) || '#9aa7b8'
   const levelIds = new Set([level.id])
   const selRoad: Road | undefined = sel?.t === 'road' ? roads.find((r) => r.id === sel.id) : undefined
   const selGround: Ground | undefined = sel?.t === 'ground' ? gardens.find((r) => r.id === sel.id) : undefined
@@ -1501,16 +1660,32 @@ export function PlanView() {
 
   // The runs at an accessory are set side by side — wide enough apart to tell them from one another at this zoom.
   const spread = k > 160 ? 0.06 : k > 110 ? 0.09 : k > 75 ? 0.13 : k > 50 ? 0.19 : 0.27
+  const drawnBefore = useRef(new Map<ID, { of: unknown[]; drawn: DrawnCable }>())
   const cables = useMemo(() => {
     if (!ui.layers.cables) return []
-    const out: { id: ID; d: string; dIn: string; risers: { at: Vec2; up: boolean }[]; color: string; role: Cable['role']; cores: number; tag: string; circuitId: ID; issue?: 'fail' | 'warn'; mid: Vec2; pts: Vec2[] }[] = []
+    const out: DrawnCable[] = []
     const band = voidView ? voidBand(building, level, voidView) : undefined
+    const circuits = new Map(p.circuits.map((q) => [q.id, q]))
+    const nodes = new Map<string, Point | Board>()
+    for (const q of p.points) nodes.set(`p${q.id}`, q)
+    for (const q of p.boards) nodes.set(`b${q.id}`, q)
+    const origin = new Map(p.buildings.map((q) => [q.id, q.origin]))
+    const before = drawnBefore.current
+    const after: typeof before = new Map()
+    drawnBefore.current = after
     for (const c of p.cables) {
-      const circuit = p.circuits.find((q) => q.id === c.circuitId)
-      const a = c.a.t === 'b' ? p.boards.find((q) => q.id === c.a.id) : p.points.find((q) => q.id === c.a.id)
-      const b = c.b.t === 'b' ? p.boards.find((q) => q.id === c.b.id) : p.points.find((q) => q.id === c.b.id)
+      const circuit = circuits.get(c.circuitId)
+      const a = nodes.get(c.a.t + c.a.id)
+      const b = nodes.get(c.b.t + c.b.id)
       if (!a || !b || !circuit) continue
       if (!siteMode && a.levelId !== level.id && b.levelId !== level.id) continue
+      const of = [c, a, b, circuit, origin.get(a.buildingId), origin.get(b.buildingId), level.id, siteMode, spread, voidView, hints]
+      const was = before.get(c.id)
+      if (reshaping && was && was.of.every((x, i) => x === of[i])) {
+        after.set(c.id, was)
+        out.push(was.drawn)
+        continue
+      }
       const r = routeOf(p, c, circuit, spread)
       // collapse vertical runs (identical plan position)
       const pts: Vec2[] = []
@@ -1558,11 +1733,13 @@ export function PlanView() {
       const made = cableMakeup(p, c)
       // what it says beside it: only what is not the ordinary twin and earth of its circuit
       const tag = [c.spec?.name || (made.cores !== 2 ? made.short : ''), ownSize(circuit, c) ? `${CABLE_TYPE[cableSize(circuit, c).type].short} ${cableSize(circuit, c).csa}` : ''].filter(Boolean).join(' · ')
-      out.push({ id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), dIn, risers, color: circuit.color, role: c.role, cores: made.cores, tag, circuitId: circuit.id, issue, mid, pts })
+      const drawn: DrawnCable = { id: c.id, d: 'M' + pts.map((q) => `${q.x.toFixed(3)} ${q.y.toFixed(3)}`).join(' L'), dIn, risers, color: circuit.color, role: c.role, cores: made.cores, tag, circuitId: circuit.id, issue, mid }
+      after.set(c.id, { of, drawn })
+      out.push(drawn)
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread, voidView, hints])
+  }, [p.cables, p.points, p.boards, p.circuits, p.buildings, level.id, ui.layers.cables, siteMode, spread, voidView, hints, reshaping])
 
   // Runs left part-way: each drawn to where it was left, with its loose end marked.
   const tails = useMemo(() => {
@@ -1769,6 +1946,16 @@ export function PlanView() {
     )
   }
 
+  /** The middle of each room, and how near the nearest item is to it. */
+  const middles = useMemo(() => {
+    const its = [...p.points, ...p.assets].filter((it) => it.levelId === level.id)
+    return new Map(
+      level.rooms.map((r) => {
+        const c = centroid(r.poly)
+        return [r.id, { c, near: its.reduce((m, it) => Math.min(m, Math.hypot(it.x - c.x, it.y - c.y)), Infinity) }]
+      }),
+    )
+  }, [level, p.points, p.assets])
   const fontRoom = px(Math.max(10, Math.min(14, k * 0.22)))
 
   return (
@@ -1913,10 +2100,10 @@ export function PlanView() {
             {(level.stairs ?? []).map((st) => drawStair(st, level))}
             {ui.layers.labels &&
               level.rooms.map((r) => {
-                const c0 = centroid(r.poly)
+                const c0 = middles.get(r.id)?.c ?? centroid(r.poly)
                 const area = Math.abs(polyArea(r.poly))
                 // A ceiling light usually sits dead centre: lift the name clear of it.
-                const crowded = [...p.points, ...p.assets].some((it) => it.levelId === level.id && Math.hypot(it.x - c0.x, it.y - c0.y) < Math.max(0.45, fontRoom * 1.6))
+                const crowded = (middles.get(r.id)?.near ?? Infinity) < Math.max(0.45, fontRoom * 1.6)
                 const c = crowded ? { x: c0.x, y: c0.y - Math.max(0.55, fontRoom * 2.7) } : c0
                 return (
                   <g key={r.id}>
@@ -1941,43 +2128,7 @@ export function PlanView() {
 
           {/* Cables (site coordinates) */}
           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-            {cables.map((c) => {
-              if (hiddenCircuit(c.circuitId)) return null
-              const isSel = sel?.t === 'cable' && sel.id === c.id
-              const isHl = hl.has(c.id)
-              // a switch drop is dashed, a switched feed dash-dotted, and anything with three cores is a double line
-              const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
-              const w = (isSel ? 3 : 2) + (c.cores > 2 ? 2.6 : 0)
-              return (
-                <g key={c.id} data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }}>
-                  {(isSel || isHl) && <path d={c.d} stroke={isHl ? 'var(--bad)' : '#fff'} strokeWidth={w + 5} opacity={0.55} vectorEffect="non-scaling-stroke" />}
-                  {voidView ? (
-                    <>
-                      {/* what is not in this space is only hinted at; what is in it is drawn in full */}
-                      <path d={c.d} stroke={c.color} strokeWidth={1.2} strokeDasharray="2 5" vectorEffect="non-scaling-stroke" opacity={0.4} />
-                      {c.dIn && <path d={c.dIn} stroke={c.color} strokeWidth={w + 0.6} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />}
-                    </>
-                  ) : (
-                    <path d={c.d} stroke={c.color} strokeWidth={w} strokeDasharray={dash} vectorEffect="non-scaling-stroke" opacity={0.92} />
-                  )}
-                  {c.cores > 2 && <path d={voidView ? c.dIn || 'M0 0' : c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
-                  <path d={c.d} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
-                  {c.tag && k > 55 && (
-                    <text x={c.mid.x} y={c.mid.y - px(6)} textAnchor="middle" fontSize={px(9)} className="plan-cable-tag" fill={c.color}>
-                      {c.tag}
-                    </text>
-                  )}
-                  {c.issue && (
-                    <g transform={`translate(${c.mid.x} ${c.mid.y}) scale(${px(1)})`}>
-                      <path d="M 0 -9 L 9 7 L -9 7 Z" fill={c.issue === 'fail' ? 'var(--bad)' : 'var(--warn)'} stroke="var(--plan-bg)" strokeWidth={1.5} strokeLinejoin="round" />
-                      <text x={0} y={5} textAnchor="middle" fontSize={11} fontWeight={900} fill="#111">
-                        !
-                      </text>
-                    </g>
-                  )}
-                </g>
-              )
-            })}
+            {cables.map((c) => (hiddenCircuit(c.circuitId) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={hl.has(c.id)} inVoid={!!voidView} />))}
             {/* where each run comes into the space being looked at: up a wall from the room, or down from the storey above */}
             {voidView &&
               cables.map((c) =>
@@ -2149,45 +2300,23 @@ export function PlanView() {
               p.points
                 .filter((pt) => levelIds.has(pt.levelId))
                 .map((pt) => {
-                  const kind = pointKind(pt.kind)
-                  const wallM = kind.mount === 'wall'
-                  const ox = wallM ? Math.cos(pt.angle) * sym * 1.05 : 0
-                  const oy = wallM ? Math.sin(pt.angle) * sym * 1.05 : 0
                   const node: NodeRef = { t: 'p', id: pt.id }
-                  const isSel = sel?.t === 'point' && sel.id === pt.id
                   const dim = hiddenCircuit(pt.circuitId)
-                  const rotates = pt.kind.startsWith('socket') || pt.kind === 'commando' || pt.kind.includes('light') || pt.kind === 'floodlight'
-                  const tgt = ui.target?.t === 'point' && ui.target.id === pt.id
                   return (
-                    <g key={pt.id} data-hit={`point:${pt.id}`} transform={`translate(${pt.x + ox} ${pt.y + oy})`} style={{ cursor: 'pointer' }}>
-                      {(isSel || isChain(node) || isConn(node) || tgt) && (
-                        <circle r={sym * 1.9} fill={isChain(node) || isConn(node) ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={isChain(node) || isConn(node) ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray={isSel ? undefined : '4 3'} />
-                      )}
-                      {!isSel && tied.ids.has(pt.id) && <circle r={sym * 1.7} fill="var(--tie-soft)" stroke="var(--tie)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
-                      {/* a ceiling fan: the sweep of its blades, to size */}
-                      {isCeilingFan(pt.kind) && <circle r={FAN_SWEEP} fill="none" stroke={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'} strokeWidth={1} strokeDasharray="5 4" opacity={dim ? 0.2 : 0.55} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
-                      {/* from the ceiling, or from under the floor, what is on the walls is further off: drawn fainter */}
-                      <g transform={`rotate(${wallM && rotates ? deg(pt.angle) - 90 : 0}) scale(${sym})`} opacity={voidView && wallM ? 0.62 : 1}>
-                        <PointSymbol kind={pt.kind} color={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'} selected={isSel} dim={dim} />
-                      </g>
-                      <circle r={px(15)} fill="transparent" />
-                      {ui.layers.switching && k > 24 && !dim && letters.has(pt.id) && (
-                        <text x={sym * 1.25} y={sym * 1.5} fontSize={px(11.5)} className="plan-sw-letter">
-                          {letters.get(pt.id)}
-                        </text>
-                      )}
-                      {ui.layers.labels && k > 78 && pt.label && !dim && !voidView && (
-                        <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label">
-                          {pt.label}
-                        </text>
-                      )}
-                      {/* seen from the ceiling or from under the floor, something on a wall is a drop: how far up the wall it is */}
-                      {voidView && wallM && k > 38 && !dim && (
-                        <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label plan-drop-tag">
-                          {Math.round(pt.h * 1000)} up
-                        </text>
-                      )}
-                    </g>
+                    <PointItem
+                      key={pt.id}
+                      pt={pt}
+                      k={k}
+                      color={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'}
+                      dim={dim}
+                      selected={sel?.t === 'point' && sel.id === pt.id}
+                      from={isChain(node) || isConn(node)}
+                      target={ui.target?.t === 'point' && ui.target.id === pt.id}
+                      tied={tied.ids.has(pt.id)}
+                      letter={ui.layers.switching && k > 24 && !dim ? letters.get(pt.id) : undefined}
+                      labels={ui.layers.labels}
+                      inVoid={!!voidView}
+                    />
                   )
                 })}
             {p.boards
