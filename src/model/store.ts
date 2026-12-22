@@ -145,6 +145,10 @@ export interface UI {
   viewAs?: boolean
   /** Switches are worked rather than selected: tap one and see what comes on. */
   operate?: boolean
+  /** What was tapped last while operating, whose switches are to hand. */
+  opAt?: { t: 'point' | 'board'; id: ID }
+  /** While operating in 3D: daylight, in place of the dark that shows what the lights do. */
+  day?: boolean
   /** Switch positions while operating, keyed by set and switch; and circuits switched off at the board. */
   sw?: Record<string, boolean>
   off?: Record<ID, boolean>
@@ -272,6 +276,7 @@ function keepUi(ui: UI, p: Project): UI {
   if (!node(ui.chainFrom)) out.chainFrom = undefined
   if (ui.cableDraft && (!node(ui.cableDraft.from) || (ui.cableDraft.tailId && !p.tails?.some((t) => t.id === ui.cableDraft!.tailId)))) out.cableDraft = undefined
   if (ui.pickGroup && !p.switching.some((g) => g.id === ui.pickGroup)) out.pickGroup = undefined
+  if (ui.opAt && !(ui.opAt.t === 'board' ? p.boards : p.points).some((x) => x.id === ui.opAt!.id)) out.opAt = undefined
   if (ui.askOutside && !p.cables.some((k) => k.id === ui.askOutside)) out.askOutside = undefined
   if (ui.certId && !p.certificates.some((c) => c.id === ui.certId)) out.certId = undefined
   if (ui.highlightCables.length && !ui.highlightCables.every((id) => p.cables.some((k) => k.id === id))) out.highlightCables = ui.highlightCables.filter((id) => p.cables.some((k) => k.id === id))
@@ -646,8 +651,16 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setUi(patch) {
-    // in a copy that cannot be changed there is one tool: the one that picks things out
-    set((s) => ({ ui: { ...s.ui, ...patch, ...(patch.tool && patch.tool !== 'select' && readOnly(s) ? { tool: 'select' as const } : {}) } }))
+    set((s) => ({
+      ui: {
+        ...s.ui,
+        ...patch,
+        // in a copy that cannot be changed there is one tool: the one that picks things out
+        ...(patch.tool && patch.tool !== 'select' && readOnly(s) ? { tool: 'select' as const } : {}),
+        // working the switches gives way to anything else taken up
+        ...(s.ui.operate && patch.operate === undefined && ((patch.tool && patch.tool !== 'select') || patch.selection || patch.diagram || patch.pickWall || patch.pickGroup || patch.face === 'wall') ? { operate: false, opAt: undefined } : {}),
+      },
+    }))
   },
 
   setLayers(patch) {
@@ -676,7 +689,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   select(sel) {
-    set((s) => ({ ui: { ...s.ui, selection: sel } }))
+    set((s) => ({ ui: { ...s.ui, selection: sel, ...(sel && s.ui.operate ? { operate: false, opAt: undefined } : {}) } }))
   },
 
   goTo(target, walk) {
@@ -767,6 +780,8 @@ export const useStore = create<State>((set, get) => ({
         levelId,
         target,
         selection: sel,
+        operate: false,
+        opAt: undefined,
         teleportNonce: s.ui.teleportNonce + 1,
         focus: pos ? { p: pos, nonce: s.ui.teleportNonce + 1 } : s.ui.focus,
         explorer: false,

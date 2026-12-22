@@ -8,6 +8,7 @@ import { Check, Eye, Footprints, MapPin, NotebookText, Search, X } from 'lucide-
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NOTE_KIND, ago, allNotes, setDone, setRemark, waitingOn, type NoteView } from '../model/notes'
 import { readOnly, useProject, useStore } from '../model/store'
+import { today } from '../model/ops'
 import type { NoteKind } from '../model/types'
 import { OBS_COLOR } from '../plan/symbols'
 import { Empty, Field, Modal, Seg, fmtDate } from '../ui/kit'
@@ -62,7 +63,7 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
         if (o) o.resolved = !o.resolved
       })
   }
-  const late = v.due && v.open && v.due < new Date().toISOString().slice(0, 10)
+  const late = v.due && v.open && v.due < today()
   return (
     <div ref={ref} className={`note-card ${v.done ? 'done' : ''} ${mark ? 'mark' : ''}`} style={{ ['--k' as string]: color }} onClick={() => onOpen(v)}>
       {tickable ? (

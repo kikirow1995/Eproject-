@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Ghost, Navigation, Network, Plug, Trees, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Ghost, Lightbulb, Navigation, Network, Plug, Trees, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { worldPos } from '../elec/routes'
 import { bbox, levelPoints, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
@@ -8,6 +8,8 @@ import { placeBoard, placeItem } from '../model/placing'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Project } from '../model/types'
 import { DiagramHud } from '../features/Diagram'
+import { OperateHud } from '../features/Operate'
+import { operateAt, setIsOn, setOperate, workingOf } from '../model/operate'
 import { RoofIcon } from '../features/Roof'
 import { Viewer, type Pose } from './viewer'
 
@@ -55,11 +57,18 @@ export function View3D() {
   const walk = ui.mode === 'walk'
   /** The item tray is open: taps in the view put things down. */
   const placing = ui.tool === 'point' || ui.tool === 'board'
+  /** The job's own switches being worked: what is on. */
+  const work = useMemo(() => {
+    if (!ui.operate) return undefined
+    const { lit, spin } = workingOf(p, ui.sw, ui.off)
+    return { lit, spin, pressed: new Set(p.switching.filter((g) => setIsOn(g, ui.sw)).flatMap((g) => g.switches)), day: !!ui.day }
+  }, [p, ui.operate, ui.sw, ui.off, ui.day])
 
   useEffect(() => {
     try {
       const vw = new Viewer(host.current!, {
         onPick: (sel) => {
+          if (useStore.getState().ui.operate) return operateAt(sel && 'id' in sel ? { t: sel.t, id: sel.id } : null)
           select(sel)
           if (sel && (sel.t === 'point' || sel.t === 'board' || sel.t === 'asset' || sel.t === 'obs')) {
             const st = useStore.getState()
@@ -107,8 +116,9 @@ export function View3D() {
       ghost: ui.ghost,
       theme,
       placing,
+      work,
     })
-  }, [p, walk, ui.layers, ui.hidden, ui.solo, ui.selection, ui.target, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, placing])
+  }, [p, walk, ui.layers, ui.hidden, ui.solo, ui.selection, ui.target, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, placing, work])
 
   useEffect(() => {
     if (ui.target && ui.teleportNonce > 0) viewer.current?.teleport(ui.target)
@@ -315,6 +325,11 @@ export function View3D() {
       )}
 
       <div className="float hud-actions">
+        {p.points.some((x) => x.circuitId) && (
+          <button className={`icon-btn ${ui.operate ? 'on' : ''}`} onClick={() => setOperate(!ui.operate)} title="Work the switches and see the lights come on" aria-label="Work the switches" aria-pressed={!!ui.operate} data-tour="operate">
+            <Lightbulb size={18} />
+          </button>
+        )}
         <button
           className={`tool ${placing ? 'on' : ''}`}
           onClick={() => setUi(placing ? { tool: 'select' } : { tool: 'point', selection: null, diagram: false })}
@@ -363,8 +378,9 @@ export function View3D() {
       </div>
 
       {ui.diagram && <DiagramHud pose={walk ? pose : null} />}
+      {ui.operate && <OperateHud />}
 
-      {walk && !ui.target && !ui.diagram && !placing && (
+      {walk && !ui.target && !ui.diagram && !placing && !ui.operate && (
         <div className="float hint desk-only" style={{ top: 'auto', bottom: 14 }}>
           W A S D to walk · drag to look · double-click the floor to move there · walk onto stairs to climb, or out of a door to go outside
         </div>

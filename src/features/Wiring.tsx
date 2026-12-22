@@ -1,4 +1,5 @@
 import { AlertTriangle, Check, CircleHelp, Fan, Hand, Lightbulb, MousePointerClick, Pencil, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, Undo2, X } from 'lucide-react'
+import { workFrom } from '../model/operate'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, mergeSpec } from '../elec/cables'
 import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeOf, type Route, type Where } from '../elec/routes'
@@ -550,9 +551,17 @@ export function SwitchCard({ id }: { id: ID }) {
       <div className="section-title" style={{ margin: 0 }}>
         <ToggleLeft size={12} style={{ verticalAlign: -1 }} /> What this switch works
       </div>
-      <span className="chip" style={{ alignSelf: 'flex-start' }}>
-        {switchSummary(p, pt)}
-      </span>
+      <div className="row" style={{ gap: 8 }}>
+        <span className="chip" style={{ minWidth: 0 }}>
+          {switchSummary(p, pt)}
+        </span>
+        <span className="grow" />
+        {groups.some(setSize) && (
+          <button className="btn sm" onClick={() => workFrom(id)} title="Press it, and see what comes on">
+            <Lightbulb size={14} /> Work it
+          </button>
+        )}
+      </div>
       {groups.map((g) => {
         const others = g.switches.filter((s) => s !== id)
         return (

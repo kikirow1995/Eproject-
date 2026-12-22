@@ -1486,6 +1486,7 @@ input.cell.ok {
   bottom: 14px;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 2px;
   padding: 4px;
 }
@@ -4635,4 +4636,160 @@ kbd {
   cursor: pointer;
   pointer-events: auto;
   flex: 0 0 auto;
+}
+
+/* ───────── Working the job's own switches ───────── */
+.diagram-fab {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.op-hud {
+  left: calc(10px + var(--safe-l, 0px));
+  bottom: 12px;
+  width: min(370px, calc(100% - 20px));
+  max-height: min(58%, 440px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 24;
+}
+.walk .op-hud {
+  left: calc(150px + var(--safe-l, 0px));
+  width: min(370px, calc(100% - 226px));
+}
+.op-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.op-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.op-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--line-2);
+  flex: 0 0 auto;
+}
+.op-dot.on {
+  background: #ffcf57;
+  box-shadow: 0 0 10px 2px rgba(255, 207, 87, 0.7);
+}
+.op-press {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 12px 6px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.op-press .grow {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.op-press.on {
+  border-color: var(--accent);
+}
+/* the rocker itself: which end of it is pressed in */
+.op-rocker {
+  width: 24px;
+  height: 34px;
+  border-radius: 5px;
+  flex: 0 0 auto;
+  border: 1px solid #aab3bf;
+  background: linear-gradient(#f7f8fa 0 50%, #c6ccd5 50% 100%);
+}
+.op-press.on .op-rocker {
+  background: linear-gradient(#c6ccd5 0 50%, #f7f8fa 50% 100%);
+}
+.op-state {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.op-press.on .op-state {
+  color: var(--accent);
+}
+.op-room {
+  fill: #0a1220;
+  fill-opacity: 0.42;
+}
+.op-room.lit {
+  fill: #ffcf57;
+  fill-opacity: 0.16;
+}
+.op-hot {
+  stroke: #ffb224;
+  opacity: 0.6;
+}
+.op-ring {
+  fill: var(--plan-bg);
+  stroke: var(--blue);
+  stroke-width: 2;
+}
+.op-ring.on {
+  stroke: var(--accent);
+  stroke-width: 3.5;
+}
+.op-lit {
+  fill: #ffcf57;
+  opacity: 0.75;
+}
+.op-spin {
+  transform-origin: 0 0;
+  animation: op-spin 0.9s linear infinite;
+}
+@keyframes op-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .op-spin {
+    animation-duration: 6s;
+  }
+}
+@media (max-width: 760px) {
+  .op-hud,
+  .walk .op-hud {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: 46%;
+  }
+  .plan2d .op-hud {
+    bottom: calc(8px + var(--sheet, 0px));
+  }
+  .workspace:not(.plan2d) .op-hud {
+    top: 8px;
+    bottom: auto;
+  }
+  .operating .minimap,
+  .operating.plan2d .zoombar {
+    display: none;
+  }
+}
+@media (max-height: 520px) {
+  .op-hud {
+    width: min(320px, calc(100% - 20px));
+    max-height: calc(100% - 70px);
+  }
 }

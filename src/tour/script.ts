@@ -13,6 +13,9 @@ import { pointKind } from '../model/catalog'
 import { fillReadings } from '../model/demo'
 import { addGround } from '../model/ground'
 import { addGang, setLightGroup } from '../model/lighting'
+import { addRoofWindow } from '../model/attic'
+import { addNote } from '../model/notes'
+import { allTo, gangKey } from '../model/operate'
 import { addAsset, addBoard, addCircuit, addLevel, addObservation, addOpening, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
 import { logDay, startProgress } from '../model/progress'
 import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, registerBoard } from '../model/site'
@@ -104,6 +107,16 @@ const CLEAR: Partial<UI> = {
   testView: 'schedule',
   moreView: 'project',
   joistSide: 'floor',
+  operate: false,
+  opAt: undefined,
+  sw: {},
+  off: {},
+  day: false,
+  labId: undefined,
+  findQuery: undefined,
+  findFocus: false,
+  noteId: undefined,
+  noteDraft: undefined,
 }
 
 const resolve = (u: UiPatch | undefined, c: Ctx, p: Project): Partial<UI> => (typeof u === 'function' ? u(c, p) : (u ?? {}))
@@ -448,6 +461,20 @@ export const SECTIONS: Section[] = [
         say: 'A pitched roof brings an attic with it: A on the storey buttons. It is a room like any other — name it, divide it, wire it. The lines show the ridge and where there is 1.5 m of headroom.',
         ui: (c, p) => ({ ...CLEAR, layers: { ...defaultLayers }, buildingId: c.id.house, levelId: atticOf(house(p, c))?.id ?? c.id.f }),
         fit: true,
+      },
+      {
+        title: 'Windows in the roof',
+        say: 'In an attic the Build tools have Skylight and Dormer. Tap the slope and it is fitted; drag it to move it. A dormer gives headroom where the roof comes down low.',
+        run: (p, c) => {
+          const b = house(p, c)
+          const l = atticOf(b)
+          if (!l) return
+          const dormer = addRoofWindow(b, l, 'dormer', v(2.6, 6.6))
+          const light = addRoofWindow(b, l, 'window', v(6.4, 5.6))
+          if (dormer) c.id.dormer = dormer.id
+          if (light) c.id.skylight = light.id
+        },
+        then: hit('roofwin', 'dormer'),
       },
       {
         title: 'See it standing',
@@ -802,6 +829,22 @@ export const SECTIONS: Section[] = [
         after: pick('point', 'swStairs'),
         then: hit('point', 'swStairs'),
       },
+      {
+        title: 'Work the switches',
+        say: 'The bulb button lets you work them. Tap a switch and its lights come on, with the live cables lit up. Tap a board to turn a circuit off and see what goes dead.',
+        at: T('operate-panel'),
+        ui: scene('g', (c, p) => {
+          const g = p.switching.find((x) => x.lights.includes(c.id.lLiv))
+          return { operate: true, opAt: { t: 'point', id: c.id.swLiv }, sw: g ? { [gangKey(g.id, c.id.swLiv)]: true } : {} }
+        }),
+        fit: true,
+      },
+      {
+        title: 'The same in 3D',
+        say: 'In 3D and in Walk it goes dark, so you see what each switch does to the room. Handy for showing a client before anything is fitted.',
+        ui: (c, p) => ({ mode: '3d', opAt: undefined, sw: allTo(p, true), levelId: c.id.g, layers: { ...defaultLayers, labels: false } }),
+        shot: { from: [-3.5, 11, 13.5], to: [5.8, 0.6, 3.6] },
+      },
     ],
   },
   {
@@ -1032,6 +1075,11 @@ export const SECTIONS: Section[] = [
         say: 'The supply — earthing, Ze, fault current and main fuse — feeds every calculation. Each board’s estimated demand is checked against it: here the car charger, shower and cooker together get a note to look closer.',
         ui: { circuitDetail: undefined },
       },
+      {
+        title: 'Working diagrams',
+        say: 'Working diagrams show lighting and control circuits core by core. Press a switch or a contactor and watch what goes live. This one is the lighting you have just wired; there are ready-made ones too.',
+        ui: (c) => ({ labId: `live:${c.id.lightsG}` }),
+      },
     ],
   },
   {
@@ -1052,9 +1100,19 @@ export const SECTIONS: Section[] = [
         ui: (c) => ({ testView: 'points', activeCircuitId: c.id.garageSockets }),
       },
       {
+        title: 'Leg by leg',
+        say: 'Every leg lists each cable end to end: what it should read by its length, and boxes for what it did read. A bad joint shows up on the leg it is in.',
+        ui: { testView: 'legs' },
+      },
+      {
         title: 'Point to point',
         say: 'Point to point works out what you should read between any two items on a circuit, to narrow down where a fault lies.',
         ui: { testView: 'p2p' },
+      },
+      {
+        title: 'Every fault in one place',
+        say: 'Faults gathers everything that wants looking at across the whole job: readings that do not add up, failed checks and items not wired yet. Tap one to go to it.',
+        ui: { testView: 'faults' },
       },
       {
         title: 'Find it on the plan',
@@ -1083,8 +1141,13 @@ export const SECTIONS: Section[] = [
         after: (c) => ({ certId: c.id.cert }),
       },
       {
-        title: 'Check, sign, issue',
-        say: 'Work down the sections: client, supply, the inspection schedule, and the schedule of test results taken from the Test tab. Sign on screen, then save it as a PDF.',
+        title: 'Fill it in and sign',
+        say: 'Work down the sections: client, supply, the inspection schedule, and the schedule of test results taken from the Test tab. Then sign on the screen.',
+      },
+      {
+        title: 'Check and issue',
+        say: 'Check lists anything missing or that does not agree, and takes you to it. Once issued a certificate is locked: a change makes a new revision. Save it as a PDF, with your logo.',
+        at: T('cert-check'),
       },
     ],
   },
@@ -1147,8 +1210,8 @@ export const SECTIONS: Section[] = [
   },
   {
     id: 'progress',
-    title: 'Progress, materials and finding things',
-    blurb: 'The job day by day, the shopping list, and the site menu',
+    title: 'Progress, notes, finding and sharing',
+    blurb: 'The job day by day, notes, Find, and a copy for the client',
     steps: [
       {
         title: 'Keep progress',
@@ -1179,10 +1242,27 @@ export const SECTIONS: Section[] = [
         ui: { moreView: 'obs' },
       },
       {
+        title: 'Notes on anything',
+        say: 'Any room, item, circuit or cable can have a note: to do, waiting on someone, or a snag. Notes gathers them all. Type “waiting for the plasterer” and it knows what kind it is.',
+        at: T('nav-notes'),
+        ui: scene('g', { tab: 'notes' }),
+        run: (p, c) => {
+          addNote(p, { kind: 'todo', on: { t: 'point', id: c.id.sGar3 }, text: 'Re-make the terminations at the workbench socket, then re-test.' })
+          addNote(p, { kind: 'waiting', who: 'Plasterer', on: { t: 'room', id: c.id.kitchen }, text: 'Waiting for the plasterer to skim the ceiling before the downlights go in.' })
+          addNote(p, { kind: 'note', on: { t: 'board', id: c.id.cu }, text: 'Main switch is on the left. Torch kept on the shelf above.', client: true })
+        },
+      },
+      {
         title: 'Find anything',
-        say: 'The site menu lists every room, board, circuit, item and asset. Tap one to go to it on the plan — or walk straight to it in 3D.',
-        at: T('find'),
-        ui: scene('g', { explorer: true }),
+        say: 'Find looks through the whole job: rooms, circuits, items, cables, notes and certificates. Type a word or two, then go to it on the plan or walk straight to it in 3D.',
+        at: T('find-input'),
+        ui: scene('g', { explorer: true, findQuery: 'bathroom light' }),
+      },
+      {
+        title: 'Share it with the client',
+        say: 'Share makes a copy the client can look round, search and read, but not change. You choose what goes in it, and one file can hold several jobs. Preview it to see what they will see.',
+        at: T('share-preview'),
+        ui: scene('g', { tab: 'more', moreView: 'share' }),
       },
       {
         title: 'That is the tour',

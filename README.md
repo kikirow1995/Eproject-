@@ -8,7 +8,7 @@ Everything runs in the browser and is saved on the device. There is no server an
 
 **A guided demo**
 - The app shows itself off. The demo builds a three-bedroom house with a garage and a garden in front of you — rooms, stairs, roof, lawns, patio and decking — then wires it, checks the design, tests it, certifies it and logs the job, one action at a time with a line saying what is being done and a ring round what is being used.
-- Sit through all of it (about twelve minutes), pick one of its seventeen sections from a menu, or skip it. Pause, go back a step, change the speed, or tap the app to stop and try something yourself — pressing Play puts the demo's house back as it was and carries on.
+- Sit through all of it (about fourteen minutes), pick one of its seventeen sections from a menu, or skip it. Pause, go back a step, change the speed, or tap the app to stop and try something yourself — pressing Play puts the demo's house back as it was and carries on.
 - It is offered the first time the app is opened and is always there afterwards: on the home screen, in the side bar, at the top of the Model and More tabs, and on a phone under More in the tools. When you leave it you can keep the house as a job of your own or put it away.
 
 **Build**
@@ -19,7 +19,8 @@ Everything runs in the browser and is saved on the device. There is no server an
 - Label any space with a tap (common names are one tap, anything else can be typed), or drag a box to label an open area that has no walls.
 - Stairs of any everyday shape that link one level to the next: straight, a quarter turn or a U-turn, to the left or right, with a landing or winders at each turn. Pick the shape, tap where the bottom step is, then set how many steps come before each turn. Every step is drawn and numbered on the plan, built in 3D and can be climbed in the walk-through. The floor above is opened up over the whole flight whichever rooms it comes up under, with a guard rail round the opening; put stairs on the top storey and the next one is added for them to lead to.
 - A roof for each building from the Roof button: gable, hip, lean-to or flat, with the pitch and overhang set by plus and minus buttons and the ridge turned either way. A porch, an extension or a wing gets a roof of its own rather than a share of the main one: a lean-to where it stands against a higher wall, a smaller gable or hip running into the main roof where it is the same height. Change any of them to a lean-to, gable, hip or flat roof from the Roof button or from that room's own panel, with its own pitch and overhang. Outside walls can be faced in brick, render, stone, timber or metal.
-- The attic is a storey of its own. A pitched roof with room to get into brings an **A** button with it: the space under the slopes, on the plan with its ridge and its 1.5 m headroom line. Name it, divide it with walls, put doors and gable windows in it, run stairs up to it, and wire it like any other room — lights hang from the slope, and cables come up at the eaves and along the rafters. Walk about in it in 3D, among the rafters. Change the roof and it changes too; take it out, or turn a loft drawn as a storey into it, from the Roof button or the list of levels.
+- The attic is a storey of its own. A pitched roof with room to get into brings an **A** button with it: the space under the slopes, on the plan with its ridge and its 1.5 m headroom line. Name it, divide it with walls, put doors and gable windows in it, run stairs up to it, and wire it like any other room — lights hang from the slope, and cables come up at the eaves and along the rafters. Walk about in it in 3D, among the rafters. Change the roof and it changes too; take it out, or turn a loft drawn as a storey into it, from the Roof button or the list of levels. A pitched roof over a garage, a porch or an extension has an attic of its own.
+- Roof windows and dormers. In an attic the tools have **Skylight** and **Dormer**: tap the slope, drag it to move it, and set its size. They are drawn on the plan and built in 3D, and a dormer gives the headroom it would.
 - Doors and windows, buildings with any number of levels (a new level can start with the walls of the one below), and several buildings on one site, each positioned, rotated and named.
 - Whole sites as well as single buildings. Start a project as a site and it has grounds as well as buildings: draw roads, footpaths, car parks and yards, stand lamp posts, bollard lights, floodlight masts, EV charge posts, lit signs, gates and feeder pillars on them, and place each building where it sits. From the grounds you can see every building's boards, and from inside a building the columns and pillars outside, so a supply can be taken from one to the other.
 - Floors and ceilings with something in them: each storey has a timber floor on joists or a solid one, and you choose which way the joists run — for the whole floor, or room by room. In 3D there are boards on joists with the ceiling below, and solid ceilings you cannot see through. Switch ceilings off to look up into the joists, or turn on the Joists layer to lift the boards and see the cables among them.
@@ -36,6 +37,8 @@ Everything runs in the browser and is saved on the device. There is no server an
 - Lighting that shows what works what. Every switch and the lights it works carry the same letter on the plan, and selecting one draws a line to the others. A switch's panel lists each gang and whether it is one-way, two-way or intermediate; press Choose and tap lights on the plan to put them on or take them off, tap a second switch to make the set two-way, and a plate gains gangs as it needs them. The cables follow: supply, switch drop, switched feed and two-way strappers are drawn differently, each cable says whether it is twin & earth or 3-core & earth and what every core does (with its sleeving), and each light and switch lists what lands on each terminal. Choose loop-in at the lights or at the switches for each circuit. One press re-lays the cables to suit the switching.
 - Any cable, any size, any cores. Choose the type, size and number of cores before you draw, or select a cable afterwards and change it there: that one cable, or the whole circuit. Say what each core is used for, and how each conductor is joined at a switch, light or fan — a connector block, a lever or push-in connector, straight onto the terminal and so on, the neutral at a switch included.
 - Wiring stays as you drew it. The app does not stop a cable, take one out or question it: a fan fed from a light can still have a cable drawn to its switch. If you would like its opinion, turn on *Tell me when something looks wrong* in **More → Backup and settings**. The design figures and test results for each circuit are always there.
+- **Work the switches.** Press the bulb button on the plan, in 3D or while walking, then tap a switch: its lights come on, its fan turns, and the cables carrying the live are lit up. Two-way sets work from either end. Tap a light to see what switches it and why it is on or off, or a board to turn off a circuit, or the main switch, and see what goes dead. In 3D it goes dark, so you see what each switch does to the room. It follows the wiring as drawn, changes nothing on the job, and works in a client's copy too.
+- Working diagrams: lighting and control circuits drawn core by core, which you can switch on and watch, from the job's own lighting or from ready-made ones, or draw your own.
 - Ceiling fans, with or without a light, and a speed controller: on the plan with the sweep of their blades to size, in 3D, and worked from a switch, a second gang for the light, or the controller.
 - No consumer unit yet? Place items anyway — they wait, and the moment the consumer unit goes on the wall everything is wired to it.
 - The same tray works in 3D and while walking: press Add, then tap a wall, the floor or the ceiling.
@@ -48,29 +51,38 @@ Everything runs in the browser and is saved on the device. There is no server an
 - Leave a cable part-way and pick it up later. *Leave it here* keeps the run as a loose end — in the ceiling, under the floor or on a wall — and it is drawn in every view and in 3D. Tap a loose end to carry it on, or start a cable somewhere else and tap the loose end to join the two into one cable. So a socket on one wall and a socket on another are linked by taking each up to the ceiling and joining them there.
 - Take a cable out of doors and the app asks how it is run — buried, in a duct, overhead on a catenary wire or clipped to an outside wall — with a depth or height. With wiring opinions turned on it warns about twin & earth in the ground, shallow trenches, low spans, and a run that goes under or over a road without the depth or height a road needs.
 - Every installation reference method from Appendix 4 (A, B, C, D1/D2, E, F, G and the insulation methods 100–103).
-- Live checks on every circuit: Ib ≤ In ≤ Iz with correction factors, voltage drop, earth fault loop impedance against the device, adiabatic check on the cpc, RCD and AFDD requirements — with the working shown.
+- Live checks on every circuit: Ib ≤ In ≤ Iz with correction factors, voltage drop from the origin (sub-mains included), earth fault loop impedance against the device, adiabatic check on the cpc, RCD and AFDD requirements — with the working shown. Three-phase boards go by their busiest phase. A circuit with nothing back to its board says *Not wired* rather than passing.
 - Show, hide or solo any circuit; cable runs on or off; a wiring diagram for each circuit that you can keep open while you walk round.
 
 **Test and fault-find**
-- Expected R1+R2 and Zs at every point, ring end-to-end and cross-connected values, and the resistance between any two points on a circuit.
+- Expected R1+R2 and Zs at every point, the way to the switch and back counted in at a lamp, what every leg should read end to end, ring end-to-end and cross-connected values, and the resistance between any two points on a circuit.
 - Type in what you measure: the fault finder compares your readings along the run with the model and highlights the stretch of cable where they part company — then shows it on the plan or walks you to it.
+- Faults gathers everything that wants looking at across the job: readings that do not add up, failed checks, observations, overdue equipment and items not wired yet.
 
 **Certify**
 - Electrical Installation Certificate, Electrical Installation Condition Report and Minor Electrical Installation Works Certificate laid out for BS 7671:2018+A4:2026, plus fire alarm (BS 5839-1 and -6), emergency lighting (BS 5266-1), EV charge point, solar PV, danger notice, isolation record, risk assessment, job sheet and in-service equipment (PAT) records.
 - Each certificate starts filled in from the project: client, supply and earthing, boards, circuits and the test results you recorded. Inspection schedules tick through quickly and coded items become observations automatically.
-- Sign on screen, export to PDF, and find any certificate from any project in the library.
+- **Check and issue.** The check lists anything missing or that does not agree, takes you to the box, and offers one-tap fixes. Once issued a certificate is locked, with your details as they were that day; a change is an amendment (Rev A, B…) that replaces the one before.
+- Cover the whole installation, only what has been added since the last certificate, or circuits you choose. The list points out circuits that are on no certificate.
+- Quick schedules: usual values to tap, fill down, Enter moves down, and LIM, N/A and >999 anywhere. Pulling from the project fills blanks and asks before changing anything you typed.
+- Saved wording, a library of coded observations, next inspection dates, and a register of every certificate with what is due, as a spreadsheet if you want it.
+- Sign on screen, save as a PDF with your logo on it, and find any certificate from any project in the library.
 
-**Assets and the site menu**
+**Find, notes and sharing**
+- **Find** (or press `/`) looks through everything: rooms, circuits, items, cables, assets, notes and certificates. Go to what you find on the plan, or walk straight to it in 3D.
+- A note can be put on anything: a plain note, a to-do, waiting on someone, or a snag. The Notes screen gathers them with the remarks, observations and hold-ups typed anywhere else on the job.
+- **Share** makes a copy for a client that they can look round, search and read but not change. You choose what goes in it, one file can hold several jobs, and you can look at it as they will before you send it. The file is sent however you like and opened in the app: there is no online account.
+
+**Assets**
 - Place boilers, fire panels, EV chargers, plant and appliances on the plan with make, serial, service dates and test history.
 - On a site every building has a short code and its own register. Each asset gets a code from its building and what it is — `UA-DB-001` for the first board in Unit A, `EXT-LC-007` for the seventh lighting column out on the grounds. Boards, feeder pillars, lamp posts and the other outdoor items are entered on the register as they are placed, and the record follows the item if it is moved, renamed or taken out. The register can be looked at one building at a time and exported as a spreadsheet.
-- One menu lists every building, level, room and everything in each room, and on a site the grounds with their roads and everything standing on them. Tap to show it on the plan, or teleport straight to it in 3D.
 
 **Progress**
 - A progress bar for every job. The work is split into stages (first fix, second fix, testing and so on — per building on a site, plus the site works), each with a weight you can change.
 - At the end of each working day the engineer fills in one sheet: who, hours, how far each stage has got, what was done and anything holding the job up. The bar moves, the day is added to the log, and the app works out the rate of progress, the working days left and the likely finish against the date the job is due.
 - The bar is on the project's card on the home screen and in the menu, and the whole thing can be sent as a PDF report or a spreadsheet.
 
-Also: observations pinned to the plan, a materials take-off with cable lengths, calculators (cable size, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo, project backup and import, light and dark themes.
+Also: observations pinned to the plan, a materials take-off with cable lengths, calculators (cable size, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo with an Undo button on every deletion, project backup and import, light and dark themes.
 
 ## Running it
 
@@ -97,7 +109,7 @@ Once installed it opens full-screen and works with no signal.
 
 ## Where the data lives
 
-Builds, certificates and settings save automatically, as you work, in the browser's storage on the device you are using (IndexedDB); the app asks the browser to keep that storage so it is not cleared to free space. Each website address has its own storage, so builds made in one place (for example the preview inside Claude) are not seen by the installed app.
+Builds, certificates and settings save automatically, as you work and again as you leave, in the browser's storage on the device you are using (IndexedDB). A save the device refuses is tried again until it is taken, and you are told while it is failing; the app asks the browser to keep that storage so it is not cleared to free space. Each website address has its own storage, so builds made in one place (for example the preview inside Claude) are not seen by the installed app.
 
 - **Home → Keep it on this phone → Back up all builds** saves one file with every build and your company details. On a phone it opens the Share sheet, so you can save it to Files, iCloud Drive or Google Drive. The card turns amber when the last backup is more than a week old.
 - **Restore or import** reads that file back: builds that aren't on the device are added, and one that is already here is replaced only if the backup copy is newer. Use it to move everything onto a new phone or into the installed app.
@@ -118,7 +130,8 @@ The app is an aid to a competent person, not a replacement for one. The tabulate
 | `src/geom` | Plan geometry: walls and spaces, stairs, roofs, and the floor and ceiling voids cables run in |
 | `src/plan` | The 2D drawings: the floor plan, the ceiling and under-floor views, and the wall view |
 | `src/three` | The 3D viewer and walk-through |
-| `src/features` | Screens: model, circuits, test, assets, progress, site menu, settings, calculators |
+| `src/features` | Screens: model, circuits, test, assets, progress, notes, Find, sharing, settings, calculators |
+| `src/sim` | The simulator behind the working diagrams |
 | `src/tour` | The guided demo: its steps as plain data, the player, and the bar, ring and section menu it puts on screen |
 | `src/certs` | Certificate definitions, autofill from the project, editor, library and PDF export |
 | `src/ui`, `src/platform` | Shared interface pieces and device storage |

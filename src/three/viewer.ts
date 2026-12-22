@@ -43,6 +43,7 @@ import { atticUnder, atticsOf, headAt, headUnder, slopeBreaks, underTiles } from
 import { FAN_SWEEP, ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, pointKind } from '../model/catalog'
 import type { Hit3D } from '../model/place'
 import type { Layers, Target } from '../model/store'
+import { LampLight, type LampSource } from './lamps'
 import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, worked } from '../model/lighting'
 import { isLinked } from '../model/site'
 import { groundHeight, groundPieces, isLine, slopes } from '../model/ground'
@@ -66,6 +67,8 @@ export interface ViewOpts {
   theme: 'dark' | 'light'
   /** Taps put an item down on whatever surface they land on, rather than selecting. */
   placing?: boolean
+  /** The job's own switches are being worked: what is lit and turning, which switches are on, and whether it is by daylight. */
+  work?: { lit: ReadonlySet<ID>; spin: ReadonlySet<ID>; pressed: ReadonlySet<ID>; day: boolean }
 }
 
 export interface Pose {
@@ -444,14 +447,14 @@ const groundLevel = (b: Building): Level => b.levels.reduce((m, l) => (Math.abs(
 
 const SKY_TOP = 0x4b8fdc
 const SKY_HORIZON = 0xd4e6f6
+const NIGHT = 0x0a0f18
 /** Size of one tile of the ground's pattern, metres. */
 const TILE = 6
 
 /** A column, post or pedestal that stands out of doors, built at the origin with its foot on the ground. */
-function outdoorShape(g: THREE.Group, kind: string, tall: number, cmat: THREE.Material) {
+function outdoorShape(g: THREE.Group, kind: string, tall: number, cmat: THREE.Material, lamp: THREE.Material) {
   const steel = new THREE.MeshLambertMaterial({ color: 0x7d8792 })
   const dark = new THREE.MeshLambertMaterial({ color: 0x2f3742 })
-  const lamp = new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 })
   const box = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
     m.position.set(x, y, z)
@@ -737,6 +740,17 @@ export class Viewer {
     gardenRev: 0,
   }
   private ro: ResizeObserver
+  /** The lights that are always there, each with how bright it is by day. */
+  private daylight: THREE.Light[] = []
+  /** Ceilings and the underside of the roof, which are given some brightness of their own by day. */
+  private pale: THREE.MeshLambertMaterial[] = []
+  /** What each lamp is drawn in and where its light comes from; the blades of the fans; the rockers of the switches. */
+  private lampMats = new Map<ID, THREE.MeshLambertMaterial[]>()
+  private lampAt = new Map<ID, THREE.Vector3>()
+  private hubs = new Map<ID, THREE.Group>()
+  private rockers = new Map<ID, THREE.Object3D>()
+  private turning: THREE.Group[] = []
+  private lamps?: LampLight
 
   constructor(
     private el: HTMLElement,
@@ -756,13 +770,16 @@ export class Viewer {
     this.orbit.zoomToCursor = true
     this.orbit.addEventListener('change', () => (this.dirty = true))
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.15))
+    const sky = new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.15)
     const sun = new THREE.DirectionalLight(0xffffff, 1.25)
     sun.position.set(18, 30, 12)
-    this.scene.add(sun)
     const fill = new THREE.DirectionalLight(0xffffff, 0.45)
     fill.position.set(-14, 12, -20)
-    this.scene.add(fill)
+    this.daylight = [sky, sun, fill]
+    this.daylight.forEach((l) => {
+      l.userData.k = l.intensity
+      this.scene.add(l)
+    })
 
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(800, 800), new THREE.MeshLambertMaterial({ color: 0x1b2430 }))
     this.ground.rotation.x = -Math.PI / 2
@@ -854,7 +871,11 @@ export class Viewer {
     this.p = p
     this.opts = o
     const out = o.layers.outside
-    const bg = out ? SKY_HORIZON : o.theme === 'light' ? 0xdfe6ee : 0x0c1118
+    const night = !!o.work && !o.work.day
+    const bg = night ? NIGHT : out ? SKY_HORIZON : o.theme === 'light' ? 0xdfe6ee : 0x0c1118
+    this.fog.color.set(night ? NIGHT : SKY_HORIZON)
+    ;(this.sky.material as THREE.MeshBasicMaterial).color.set(night ? 0x1a2338 : 0xffffff)
+    for (const l of this.daylight) l.intensity = l.userData.k * (night ? 0.17 : 1)
     this.scene.background = new THREE.Color(bg)
     ;(this.ground.material as THREE.MeshLambertMaterial).color.set(o.theme === 'light' ? 0xc9d2dc : 0x18212c)
     this.scene.fog = out ? this.fog : null
@@ -936,6 +957,8 @@ export class Viewer {
       this.buildSelection()
     }
     this.buildBeacon()
+    this.applyWork()
+    for (const m of this.pale) m.emissiveIntensity = night ? 0.1 : 1
 
     if (modeChanged) {
       // a thumb left on the joystick when the walk ended must not carry on walking the next time
@@ -945,6 +968,51 @@ export class Viewer {
       else this.frameBuilding()
     } else if (o.mode === '3d' && o.layers.allLevels && !prev.layers.allLevels) this.frameBuilding()
     this.dirty = true
+  }
+
+  private workSig = ''
+  /** The lamps, fans and switches as they stand while the switches are being worked — and as they are drawn otherwise. */
+  private applyWork() {
+    const o = this.opts!
+    const p = this.p!
+    const w = o.work
+    const sig = w ? [idOf(w.lit), idOf(w.spin), idOf(w.pressed), this.sig.itemsRev, this.sig.cablesRev, this.sig.fabricRev, this.sig.gardenRev, w.day].join('|') : `none|${this.sig.itemsRev}`
+    if (sig === this.workSig) return
+    this.workSig = sig
+    for (const [id, mats] of this.lampMats) {
+      const lit = !w || w.lit.has(id)
+      for (const m of mats) {
+        m.color.set(lit ? m.userData.color : 0x77756c)
+        m.emissiveIntensity = lit ? m.userData.k * (w ? 1.5 : 1) : 0
+      }
+    }
+    for (const [id, r] of this.rockers) r.rotation.x = w ? (w.pressed.has(id) ? 0.28 : -0.28) : 0
+    this.turning = w ? [...this.hubs].filter(([id]) => w.spin.has(id)).map(([, h]) => h) : []
+    if (!w) {
+      this.lamps?.dispose()
+      this.lamps = undefined
+      return
+    }
+    this.lamps ??= new LampLight(this.scene)
+    const from: LampSource[] = []
+    const byId = new Map(p.points.map((x) => [x.id, x]))
+    for (const id of w.lit) {
+      const at = this.lampAt.get(id)
+      const pt = byId.get(id)
+      const loc = pt && findLevel(p, pt.buildingId, pt.levelId)
+      if (!at || !pt || !loc || !this.lampMats.has(id)) continue
+      const wall = pointKind(pt.kind).mount === 'wall'
+      const inside = wall ? { x: pt.x + Math.cos(pt.angle) * 0.3, y: pt.y + Math.sin(pt.angle) * 0.3 } : pt
+      const room = enclosedRooms(loc.l).find((r) => pointInPoly(inside, r.poly))
+      from.push({
+        at,
+        big: pt.kind === 'batten' || pt.kind === 'floodlight' || !!pointKind(pt.kind).tall,
+        room: room && { id: room.id, poly: room.poly.map((q) => toSite(loc.b, q)), y0: loc.l.elevation - 0.04, y1: loc.l.elevation + (loc.l.attic ? 9 : loc.l.height + 0.06) },
+        faces: !room && wall ? this.facing(pt).dir : undefined,
+      })
+    }
+    this.lamps.set(from)
+    this.lamps.dress()
   }
 
   /** The rough grass, as a texture of its own for the fixed ground a garden is cut into. */
@@ -1070,6 +1138,7 @@ export class Viewer {
     const roofMat = new THREE.MeshLambertMaterial({ color: 0x545b66, side: THREE.DoubleSide })
     const flatMat = new THREE.MeshLambertMaterial({ color: 0x6b727c, side: THREE.DoubleSide })
     const feltMat = new THREE.MeshLambertMaterial({ color: 0xc9bda6, emissive: 0x4d483f, side: THREE.DoubleSide })
+    this.pale = [ceilMat, feltMat]
     const dormerMat = new THREE.MeshLambertMaterial({ color: 0xf1efe9, side: THREE.DoubleSide })
     const frameMat = new THREE.MeshLambertMaterial({ color: 0x3d444c, side: THREE.DoubleSide })
     this.wallMats = [wallMat, wallTop, roofMat, flatMat, feltMat, dormerMat, frameMat]
@@ -1524,6 +1593,19 @@ export class Viewer {
     const pickMat = new THREE.MeshBasicMaterial({ visible: false })
     const colorOf = (id?: ID) => new THREE.Color(p.circuits.find((c) => c.id === id)?.color ?? '#9aa7b8')
 
+    this.lampMats.clear()
+    this.lampAt.clear()
+    this.hubs.clear()
+    this.rockers.clear()
+    /** What a lamp is drawn in: lit as a matter of course, or as its switch has it while the switches are being worked. */
+    const glow = (id: ID, k = 0.9, color = 0xfff2c0, emissive = 0xffd76a) => {
+      const m = new THREE.MeshLambertMaterial({ color, emissive, emissiveIntensity: k })
+      m.userData = { k, color }
+      const had = this.lampMats.get(id)
+      if (had) had.push(m)
+      else this.lampMats.set(id, [m])
+      return m
+    }
     const addPick = (pos: THREE.Vector3, r: number, data: object) => {
       const pk = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), pickMat)
       pk.position.copy(pos)
@@ -1563,7 +1645,7 @@ export class Viewer {
           g.rotation.y = f.rotY
           const back = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.03, ph + 0.03, pd * 0.5), cmat)
           back.position.z = -pd * 0.25
-          const plate = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), k.group === 'Lighting' ? new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.7 }) : white)
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), k.group === 'Lighting' && !k.control ? glow(pt.id, 0.7) : white)
           g.add(back, plate)
           if (pt.kind.startsWith('socket')) {
             const n = pt.kind === 'socket2' ? 2 : 1
@@ -1575,15 +1657,18 @@ export class Viewer {
           } else if (k.control) {
             const r = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.04, 0.006), new THREE.MeshLambertMaterial({ color: 0xdcdfe4 }))
             r.position.z = pd / 2
+            this.rockers.set(pt.id, r)
             g.add(r)
           }
           center = g.position.clone()
+          this.lampAt.set(pt.id, center.clone().addScaledVector(f.dir, 0.22))
         } else if (k.mount === 'ceiling') {
+          this.lampAt.set(pt.id, new THREE.Vector3(w.x, w.y - (pt.kind === 'light' ? 0.4 : isCeilingFan(pt.kind) ? 0.5 : 0.22), w.z))
           g.position.set(w.x, w.y, w.z)
           if (pt.kind === 'light') {
             const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.3, 6), dark)
             cord.position.y = -0.15
-            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 }))
+            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), glow(pt.id))
             bulb.position.y = -0.34
             const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 14), cmat)
             rose.position.y = -0.015
@@ -1602,6 +1687,10 @@ export class Viewer {
             g.add(canopy, rod, motor)
             const wood = new THREE.MeshLambertMaterial({ color: 0x8a6a48 })
             const blade = new THREE.BoxGeometry(FAN_SWEEP - 0.13, 0.008, 0.13)
+            const hub = new THREE.Group()
+            hub.position.y = -drop - 0.03
+            this.hubs.set(pt.id, hub)
+            g.add(hub)
             for (let i = 0; i < 5; i++) {
               const arm = new THREE.Group()
               const b = new THREE.Mesh(blade, wood)
@@ -1609,17 +1698,16 @@ export class Viewer {
               b.rotation.x = 0.2
               arm.add(b)
               arm.rotation.y = (i * 2 * Math.PI) / 5
-              arm.position.y = -drop - 0.03
-              g.add(arm)
+              hub.add(arm)
             }
             if (pt.kind === 'ceiling-fan-light') {
-              const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 }))
+              const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), glow(pt.id))
               bowl.position.y = -drop - 0.09
               g.add(bowl)
             }
             center = new THREE.Vector3(w.x, w.y - drop, w.z)
           } else if (pt.kind === 'batten') {
-            const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.08), new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xfff4d6, emissiveIntensity: 0.8 }))
+            const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.08), glow(pt.id, 0.8, 0xffffff, 0xfff4d6))
             b.position.y = -0.03
             const base = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.012, 0.11), cmat)
             base.position.y = -0.006
@@ -1629,7 +1717,7 @@ export class Viewer {
             const r = lit ? 0.05 : 0.065
             const body = new THREE.Mesh(
               new THREE.CylinderGeometry(r, r, lit ? 0.012 : 0.04, 18),
-              lit ? new THREE.MeshLambertMaterial({ color: 0xfff2c0, emissive: 0xffd76a, emissiveIntensity: 0.9 }) : white,
+              lit ? glow(pt.id) : white,
             )
             body.position.y = lit ? -0.008 : -0.022
             const base = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.016, r + 0.016, 0.006, 18), cmat)
@@ -1640,7 +1728,8 @@ export class Viewer {
           // a column, post or pedestal standing on the ground in its own right
           const base = w.y - pt.h
           g.position.set(w.x, base, w.z)
-          outdoorShape(g, pt.kind, k.tall, cmat)
+          outdoorShape(g, pt.kind, k.tall, cmat, glow(pt.id))
+          this.lampAt.set(pt.id, new THREE.Vector3(w.x, base + k.tall * (k.tall > 1.5 ? 0.96 : 0.86), w.z))
           center = new THREE.Vector3(w.x, base + Math.min(1.2, k.tall * 0.6), w.z)
         } else {
           g.position.set(w.x, w.y, w.z)
@@ -2772,8 +2861,13 @@ export class Viewer {
       }
       this.dirty = true
     }
+    if (this.turning.length) {
+      for (const h of this.turning) h.rotation.y -= dt * 9
+      this.dirty = true
+    }
     if (this.dirty) {
       const cam = this.camera.position
+      this.lamps?.nearest(o.mode === 'walk' ? cam : this.orbit.target)
       this.sky.position.set(cam.x, 0, cam.z)
       this.grass.position.set(Math.round(cam.x / TILE) * TILE, -0.03, Math.round(cam.z / TILE) * TILE)
       this.renderer.render(this.scene, this.camera)

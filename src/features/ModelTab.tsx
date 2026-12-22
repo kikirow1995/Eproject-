@@ -9,7 +9,7 @@ import {
   PanelBottom,
   PanelTop,
   LandPlot,
-  Layers as LayersIcon,
+  Layers as LayersIcon, Lightbulb,
   ListFilter,
   Network,
   Plug,
@@ -47,6 +47,8 @@ import { ElevationView, WallHead } from '../plan/ElevationView'
 import { PlanView } from '../plan/PlanView'
 import { confirmDialog, dialogOpen, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { DiagramHud } from './Diagram'
+import { OperateHud } from './Operate'
+import { setOperate } from '../model/operate'
 import { Inspector } from './Inspector'
 import { OutsidePrompt } from './Wiring'
 import { LabelSheet } from './LabelSheet'
@@ -121,6 +123,7 @@ export function ModelTab() {
       if (mod || e.altKey) return
       if (e.key === 'Escape') {
         if (st.ui.panel !== 'none') st.setUi({ panel: 'none' })
+        else if (st.ui.operate) st.setUi(st.ui.opAt ? { opAt: undefined } : { operate: false })
         else if (st.ui.pickWall) st.setUi({ pickWall: false })
         else if (st.ui.pickGroup) st.setUi({ pickGroup: undefined })
         else if (st.ui.tool !== 'select') st.setUi({ tool: 'select', chainFrom: undefined })
@@ -319,7 +322,7 @@ export function ModelTab() {
         </button>
       </div>
 
-      <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''}`}>
+      <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''}`}>
         {is2d ? (
           onWall ? (
             <ElevationView />
@@ -332,7 +335,7 @@ export function ModelTab() {
           </Suspense>
         )}
 
-        {is2d && !ro && <Dock onWall={onWall} onGrounds={onGrounds} />}
+        {is2d && !ro && !ui.operate && <Dock onWall={onWall} onGrounds={onGrounds} />}
 
         {showFaces && (
           <div className="float facebar" role="group" aria-label="What to look at">
@@ -352,7 +355,7 @@ export function ModelTab() {
           </div>
         )}
 
-        {is2d && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && <div className="float hint">{hint}</div>}
+        {is2d && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && <div className="float hint">{hint}</div>}
 
         {is2d && building.levels.length > 1 && ui.tool !== 'site' && !onWall && (
           <div className="float levelpills" role="group" aria-label="Level">
@@ -592,16 +595,18 @@ export function ModelTab() {
         {tray && <ItemTray onNewCircuit={() => setNewCircuit(true)} />}
 
         {is2d && ui.diagram && <DiagramHud />}
-        {is2d && !ui.diagram && p.circuits.length > 0 && (
-          <button
-            className="float icon-btn diagram-fab"
-            style={{ right: 10, bottom: 'calc(var(--zoombar-h, 126px) + 22px)' }}
-            onClick={() => setUi({ diagram: true, activeCircuitId: ui.activeCircuitId ?? p.circuits[0].id })}
-            title="Wiring diagram"
-            aria-label="Wiring diagram"
-          >
-            <Network size={18} />
-          </button>
+        {is2d && ui.operate && <OperateHud />}
+        {is2d && !ui.diagram && !ui.operate && p.circuits.length > 0 && (
+          <div className="float diagram-fab" style={{ right: 10, bottom: 'calc(var(--zoombar-h, 126px) + 22px)' }}>
+            {p.points.some((x) => x.circuitId) && !onWall && ui.tool === 'select' && (
+              <button className="icon-btn" onClick={() => setOperate(true)} title="Work the switches and see the lights come on" aria-label="Work the switches" data-tour="operate">
+                <Lightbulb size={18} />
+              </button>
+            )}
+            <button className="icon-btn" onClick={() => setUi({ diagram: true, activeCircuitId: ui.activeCircuitId ?? p.circuits[0].id })} title="Wiring diagram" aria-label="Wiring diagram">
+              <Network size={18} />
+            </button>
+          </div>
         )}
 
         <Inspector />

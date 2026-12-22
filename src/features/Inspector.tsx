@@ -22,7 +22,7 @@ import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
 import { legLabel } from '../model/legs'
 import { ROLE_LABEL, cableMakeup, relay } from '../model/lighting'
 import { removeTail, resumeTail } from '../model/placing'
-import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces } from '../model/ops'
+import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces, today } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoofWindow, RoomType, Stair, StairTurn } from '../model/types'
@@ -1043,7 +1043,7 @@ function AssetEditor({ id }: { id: ID }) {
       const x = d.assets.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
-  const overdue = a.nextDue && a.nextDue < new Date().toISOString().slice(0, 10)
+  const overdue = a.nextDue && a.nextDue < today()
   const linked = isLinked(a)
   const bld = p.buildings.find((b) => b.id === a.buildingId)
   return (

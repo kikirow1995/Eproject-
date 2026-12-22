@@ -17,14 +17,15 @@ function Ring({ selector }: { selector?: string }) {
       setBox(null)
       return
     }
-    let last = ''
+    // unlike anything measured, so that a target that is not on the screen takes the mark of the step before away
+    let last: string | undefined
     let shown = false
     const measure = () => {
       let found: DOMRect | undefined
       try {
         for (const el of document.querySelectorAll(selector)) {
-          // inside a dialog that scrolls, bring it into view first (that one list only: nothing else is moved)
-          const body = shown ? null : el.closest('.modal-body')
+          // inside a dialog or a page that scrolls, bring it into view first (that one only: nothing else is moved)
+          const body = shown ? null : el.closest('.modal-body, .page')
           if (body) {
             const r0 = el.getBoundingClientRect()
             const b0 = body.getBoundingClientRect()

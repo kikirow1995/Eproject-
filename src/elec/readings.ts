@@ -4,10 +4,10 @@
 // to go to.
 
 import { roomForItem } from '../geom/geom'
-import { ASSET_CATEGORY, kindName } from '../model/catalog'
+import { ASSET_CATEGORY, POINT_KIND, kindName } from '../model/catalog'
 import { lightingIssues } from '../model/lighting'
 import { placeWords } from '../model/notes'
-import { circuitRef } from '../model/ops'
+import { circuitRef, today as todayHere } from '../model/ops'
 import type { Target } from '../model/store'
 import type { Cable, ID, NodeRef, Project } from '../model/types'
 import { IR_MIN_MOHM, RCD_MAX_MS } from './bs7671'
@@ -258,7 +258,8 @@ export function siteFaults(p: Project, hints = false): Fault[] {
   }
 
   for (const pt of p.points) {
-    if (pt.circuitId) continue
+    // aerial, data and bell points are extra-low voltage: they never go on a circuit
+    if (pt.circuitId || POINT_KIND[pt.kind]?.group === 'Data & ELV') continue
     out.push({ key: `nw:${pt.id}`, level: 'info', group: 'unfinished', title: pt.label || kindName(pt.kind), text: 'Not wired to a circuit yet.', where: whereOf(pt), target: { t: 'point', id: pt.id } })
   }
 
@@ -281,7 +282,7 @@ export function siteFaults(p: Project, hints = false): Fault[] {
     })
   }
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayHere()
   for (const a of p.assets) {
     const target: Target = a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id: a.id }
     const base = { title: [a.tag, a.name].filter(Boolean).join(' '), where: whereOf(a), target, color: ASSET_CATEGORY[a.category]?.color }

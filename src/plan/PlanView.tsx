@@ -71,6 +71,7 @@ import {
 import { readOnly, useHints, useProject, useStore, useUi } from '../model/store'
 import type { Board, Building, Cable, Ground, ID, Leg, Level, NodeRef, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
+import { operateAt, setIsOn, workingOf } from '../model/operate'
 import { addCableCorners, cancelCable, finishCable, joinTail, leaveCable, nextLeg, openRingAt, placeBoard, placeItem, resumeTail, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
 import { ROAD_KIND, addAssetOfType, addRoad, isLinked } from '../model/site'
 import { GROUND_KIND, addGround, groundSize } from '../model/ground'
@@ -145,13 +146,14 @@ const legColor = (leg: Leg | null | undefined) => (leg ? `var(--leg-${leg.in})` 
 const symSize = (k: number) => Math.max(0.14, 10 / k)
 
 /** One cable on the plan. Drawn again only when something about it has changed, not for every move of the mouse. */
-const CableLine = memo(function CableLine({ c, k, selected, lit, inVoid }: { c: DrawnCable; k: number; selected: boolean; lit: boolean; inVoid: boolean }) {
+const CableLine = memo(function CableLine({ c, k, selected, lit, inVoid, work }: { c: DrawnCable; k: number; selected: boolean; lit: boolean; inVoid: boolean; work?: 'hot' | 'dead' }) {
   const px = (n: number) => n / k
   // a switch drop is dashed, a switched feed dash-dotted, and anything with three cores is a double line
   const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
   const w = (selected ? 3 : 2) + (c.cores > 2 ? 2.6 : 0)
   return (
-    <g data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }}>
+    <g data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }} opacity={work === 'dead' ? 0.22 : undefined}>
+      {work === 'hot' && <path d={c.d} className="op-hot" strokeWidth={w + 4.5} vectorEffect="non-scaling-stroke" />}
       {(selected || lit) && <path d={c.d} stroke={lit ? 'var(--bad)' : '#fff'} strokeWidth={w + 5} opacity={0.55} vectorEffect="non-scaling-stroke" />}
       {inVoid ? (
         <>
@@ -196,8 +198,11 @@ const PointItem = memo(function PointItem(props: {
   letter?: string
   labels: boolean
   inVoid: boolean
+  /** While the switches are being worked: whether it is on, off or without a supply; a switch is there to be pressed. */
+  work?: 'on' | 'off' | 'dead' | 'press' | 'pressed'
+  spin?: boolean
 }) {
-  const { pt, k, color, dim, selected, from, inVoid } = props
+  const { pt, k, color, dim, selected, from, inVoid, work } = props
   const px = (n: number) => n / k
   const sym = symSize(k)
   const wallM = pointKind(pt.kind).mount === 'wall'
@@ -205,7 +210,9 @@ const PointItem = memo(function PointItem(props: {
   const oy = wallM ? Math.sin(pt.angle) * sym * 1.05 : 0
   const rotates = pt.kind.startsWith('socket') || pt.kind === 'commando' || pt.kind.includes('light') || pt.kind === 'floodlight'
   return (
-    <g data-hit={`point:${pt.id}`} transform={`translate(${pt.x + ox} ${pt.y + oy})`} style={{ cursor: 'pointer' }}>
+    <g data-hit={`point:${pt.id}`} transform={`translate(${pt.x + ox} ${pt.y + oy})`} style={{ cursor: 'pointer' }} opacity={work === 'dead' ? 0.35 : undefined}>
+      {(work === 'press' || work === 'pressed') && <circle r={sym * 1.4} className={`op-ring ${work === 'pressed' ? 'on' : ''}`} vectorEffect="non-scaling-stroke" />}
+      {work === 'on' && !props.spin && <circle r={sym * 1.5} className="op-lit" />}
       {(selected || from || props.target) && (
         <circle r={sym * 1.9} fill={from ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={from ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray={selected ? undefined : '4 3'} />
       )}
@@ -214,9 +221,11 @@ const PointItem = memo(function PointItem(props: {
       {isCeilingFan(pt.kind) && <circle r={FAN_SWEEP} fill="none" stroke={color} strokeWidth={1} strokeDasharray="5 4" opacity={dim ? 0.2 : 0.55} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
       {/* from the ceiling, or from under the floor, what is on the walls is further off: drawn fainter */}
       <g transform={`rotate(${wallM && rotates ? deg(pt.angle) - 90 : 0}) scale(${sym})`} opacity={inVoid && wallM ? 0.62 : 1}>
-        <PointSymbol kind={pt.kind} color={color} selected={selected} dim={dim} />
+        <g className={props.spin ? 'op-spin' : undefined}>
+          <PointSymbol kind={pt.kind} color={color} selected={selected} dim={dim} />
+        </g>
       </g>
-      <circle r={px(15)} fill="transparent" />
+      <circle r={px(work ? 19 : 15)} fill="transparent" />
       {props.letter && (
         <text x={sym * 1.25} y={sym * 1.5} fontSize={px(11.5)} className="plan-sw-letter">
           {props.letter}
@@ -701,6 +710,7 @@ export function PlanView() {
   const tapAt = (sx: number, sy: number, hit: string | null) => {
     const local = toLocal(sx, sy)
     const [ht, hid] = (hit ?? '').split(':')
+    if (ui.operate) return operateAt(ht ? { t: ht, id: hid } : null)
     if (ui.pickWall) {
       // choosing a wall to look at: the one tapped, seen from the side it was tapped on
       const w = faceAt(level, local)
@@ -997,7 +1007,7 @@ export function PlanView() {
       gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: true }
       return
     }
-    if (ui.pickWall || readOnly(useStore.getState())) {
+    if (ui.operate || ui.pickWall || readOnly(useStore.getState())) {
       // choosing a wall to look at — or a copy that cannot be changed: a tap picks, a drag moves the plan, whatever tool is in hand
       gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
       return
@@ -1670,6 +1680,15 @@ export function PlanView() {
   const sel = ui.selection
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
   const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
+  // the job's own switches being worked: what is on, and what is dead
+  const working = useMemo(() => (ui.operate ? workingOf(p, ui.sw, ui.off) : undefined), [p, ui.operate, ui.sw, ui.off])
+  const switchedOn = useMemo(() => new Set(ui.operate ? p.switching.filter((g) => setIsOn(g, ui.sw)).flatMap((g) => g.switches) : []), [p.switching, ui.operate, ui.sw])
+  const workOf = (pt: Point) => {
+    if (!working) return undefined
+    if (isSwitch(pt.kind)) return switchedOn.has(pt.id) ? 'pressed' : 'press'
+    if (working.lit.has(pt.id) || working.spin.has(pt.id)) return 'on'
+    return pt.circuitId && working.dead.has(pt.circuitId) ? 'dead' : 'off'
+  }
   const circuitColor = (id?: ID) => (id && colors.get(id)) || '#9aa7b8'
   const levelIds = new Set([level.id])
   const selRoad: Road | undefined = sel?.t === 'road' ? roads.find((r) => r.id === sel.id) : undefined
@@ -1863,6 +1882,53 @@ export function PlanView() {
     </g>
   )
 
+  /** While the switches are being worked the rooms are in the dark, but for the light of the lamps that are on — which stays inside its room. */
+  const drawGlow = (lv: Level) => {
+    const rooms = enclosedRooms(lv)
+    const lamps = p.points.filter((x) => x.levelId === lv.id && working!.lit.has(x.id))
+    const inside = (x: Point) => {
+      const wall = pointKind(x.kind).mount === 'wall'
+      const at = wall ? { x: x.x + Math.cos(x.angle) * 0.3, y: x.y + Math.sin(x.angle) * 0.3 } : x
+      return rooms.find((r) => pointInPoly(at, r.poly))
+    }
+    const by = new Map<string, Point[]>()
+    const out: Point[] = []
+    for (const x of lamps) {
+      const r = inside(x)
+      if (!r) out.push(x)
+      else if (by.has(r.id)) by.get(r.id)!.push(x)
+      else by.set(r.id, [x])
+    }
+    return (
+      <g pointerEvents="none">
+        {rooms.map((r) => {
+          const pts = r.poly.map((q) => `${q.x},${q.y}`).join(' ')
+          const on = by.get(r.id)
+          return (
+            <g key={r.id}>
+              <polygon points={pts} className={on ? 'op-room lit' : 'op-room'} />
+              {on && (
+                <>
+                  <clipPath id={`op-${r.id}`}>
+                    <polygon points={pts} />
+                  </clipPath>
+                  <g clipPath={`url(#op-${r.id})`}>
+                    {on.map((x) => (
+                      <circle key={x.id} cx={x.x} cy={x.y} r={pointKind(x.kind).mount === 'wall' ? 2 : 2.8} fill="url(#op-glow)" opacity={on.length > 4 ? 0.6 : 1} />
+                    ))}
+                  </g>
+                </>
+              )}
+            </g>
+          )
+        })}
+        {out.map((x) => (
+          <circle key={x.id} cx={x.x + (pointKind(x.kind).mount === 'wall' ? Math.cos(x.angle) * 0.6 : 0)} cy={x.y + (pointKind(x.kind).mount === 'wall' ? Math.sin(x.angle) * 0.6 : 0)} r={2.4} fill="url(#op-glow)" />
+        ))}
+      </g>
+    )
+  }
+
   const drawWalls = (ws: WallSeg[], lv: Level) => (
     <g>
       {ws.map((w, i) => (
@@ -2020,6 +2086,13 @@ export function PlanView() {
             <rect width={gridStep * 5} height={gridStep * 5} fill="url(#grid-minor)" />
             <path d={`M ${gridStep * 5} 0 L 0 0 0 ${gridStep * 5}`} fill="none" stroke="var(--plan-grid-major)" strokeWidth={px(1)} />
           </pattern>
+          {working && (
+            <radialGradient id="op-glow">
+              <stop offset="0" stopColor="#ffd257" stopOpacity={0.95} />
+              <stop offset="0.35" stopColor="#ffcf57" stopOpacity={0.5} />
+              <stop offset="1" stopColor="#ffcf57" stopOpacity={0} />
+            </radialGradient>
+          )}
           {/* joists at 400 mm centres, either way, and a stipple for a solid floor */}
           <pattern id="joists-x" width={0.4} height={0.4} patternUnits="userSpaceOnUse">
             <line x1={0} y1={0.2} x2={0.4} y2={0.2} stroke="var(--plan-joist)" strokeWidth={Math.max(0.047, px(1.2))} />
@@ -2094,6 +2167,7 @@ export function PlanView() {
           <g transform={bT(building)} data-hit={siteMode ? `building:${building.id}` : undefined}>
             {below && !siteMode && drawRooms(below, false, true)}
             {drawRooms(level, true)}
+            {working && !siteMode && drawGlow(level)}
             {/* an attic: where the slopes of the roof meet, and how far out there is headroom */}
             {attic && (
               <g pointerEvents="none">
@@ -2200,7 +2274,7 @@ export function PlanView() {
 
           {/* Cables (site coordinates) */}
           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-            {cables.map((c) => (hiddenCircuit(c.circuitId) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={hl.has(c.id)} inVoid={!!voidView} />))}
+            {cables.map((c) => (hiddenCircuit(c.circuitId) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
             {/* where each run comes into the space being looked at: up a wall from the room, or down from the storey above */}
             {voidView &&
               cables.map((c) =>
@@ -2246,7 +2320,8 @@ export function PlanView() {
                   return (
                     <g key={pt.id} data-hit={`point:${pt.id}`} transform={`translate(${pt.x} ${pt.y})`} style={{ cursor: 'pointer' }}>
                       {(isChain(node) || isConn(node)) && <circle r={sym * 1.9} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
-                      <g transform={`scale(${sym})`}>
+                      {working?.lit.has(pt.id) && <circle r={3} fill="url(#op-glow)" pointerEvents="none" />}
+                      <g transform={`scale(${sym})`} opacity={workOf(pt) === 'dead' ? 0.35 : undefined}>
                         <PointSymbol kind={pt.kind} color={pt.circuitId ? circuitColor(pt.circuitId) : '#9aa7b8'} dim={dim} />
                       </g>
                       <circle r={px(15)} fill="transparent" />
@@ -2388,6 +2463,8 @@ export function PlanView() {
                       letter={ui.layers.switching && k > 24 && !dim ? letters.get(pt.id) : undefined}
                       labels={ui.layers.labels}
                       inVoid={!!voidView}
+                      work={workOf(pt)}
+                      spin={working?.spin.has(pt.id)}
                     />
                   )
                 })}

@@ -1,4 +1,5 @@
-import { BrickWall, Cable as CableIcon, Check, ClipboardList, Footprints, Grid2x2, MapPin, Network, TriangleAlert } from 'lucide-react'
+import { Lightbulb, BrickWall, Cable as CableIcon, Check, ClipboardList, Footprints, Grid2x2, MapPin, Network, TriangleAlert } from 'lucide-react'
+import { workFrom } from '../model/operate'
 import type { ReactNode } from 'react'
 import { CABLE_TYPE, OCPD_TYPE, REF_METHOD } from '../elec/bs7671'
 import { cableSize, sizeText } from '../elec/cables'
@@ -13,7 +14,7 @@ import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
 import { JOINT, ROLE_LABEL, cableMakeup, canSwitch, groupOfLight, groupsOfSwitch, isSwitch, switchSummary, worked } from '../model/lighting'
 import { placeWords } from '../model/notes'
-import { circuitRef, findOpening, findRoom, findStair, findWall, itemName, roomContents, sameNode } from '../model/ops'
+import { circuitRef, findOpening, findRoom, findStair, findWall, itemName, roomContents, sameNode, today } from '../model/ops'
 import { ASSET_TYPE, ROAD_KIND, buildingCode } from '../model/site'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Circuit, ID, Placed, Point, Project, Selection } from '../model/types'
@@ -177,7 +178,7 @@ function Reading({ label, value, unit, expect, limit, bad }: { label: string; va
 
 function AssetFacts({ a }: { a: Asset }) {
   const p = useProject()
-  const overdue = !!a.nextDue && a.nextDue < new Date().toISOString().slice(0, 10)
+  const overdue = !!a.nextDue && a.nextDue < today()
   const cond = CONDITION[a.condition]
   const type = (a.kind && ASSET_TYPE[a.kind]?.label) || ASSET_CATEGORY[a.category]?.label
   const c = p.circuits.find((x) => x.id === a.circuitId)
@@ -252,6 +253,11 @@ function PointInfo({ pt }: { pt: Point }) {
           ['Asset code', asset?.tag ? <span className="mono bold">{asset.tag}</span> : ''],
         ]}
       />
+      {works.some((g) => worked(g).length) && (
+        <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => workFrom(pt.id)}>
+          <Lightbulb size={14} /> Work this switch
+        </button>
+      )}
       {c ? <CircuitRow p={p} c={c} /> : <div className="small muted">Not on a circuit.</div>}
       {c && exp?.connected && (
         <div className="card tight col gap4" style={{ borderLeft: `3px solid ${c.color}` }}>

@@ -211,7 +211,7 @@ export async function leaveTour(keep: boolean) {
   const st = useStore.getState()
   if (keep) {
     // tidy the screen: no half-open tool, the plan of the ground floor
-    if (st.project?.id === DEMO_ID) st.setUi({ tool: 'select', selection: null, panel: 'none', explorer: false, diagram: false, solo: undefined, target: undefined, certId: undefined, circuitDetail: undefined })
+    if (st.project?.id === DEMO_ID) st.setUi({ tool: 'select', selection: null, panel: 'none', explorer: false, diagram: false, solo: undefined, target: undefined, certId: undefined, circuitDetail: undefined, operate: false, opAt: undefined, sw: {}, off: {}, labId: undefined, findQuery: undefined })
     return
   }
   const back = hasOrigin() ? origin : undefined
