@@ -4,7 +4,7 @@
 import { cableSize } from '../elec/cables'
 import { OUTSIDE_RUN, nodeItem, nodeName, routeOf } from '../elec/routes'
 import { fromSite, toSite, v } from '../geom/geom'
-import { loosePoints, placeAuto, wireLoose, type AutoResult } from './auto'
+import { loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './auto'
 import { kindName } from './catalog'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
@@ -138,6 +138,12 @@ export function nextLeg(): Leg | null {
   return legFor(ui.cableRoute, ui.levelId, ui.cableH ?? from?.h ?? 0.45)
 }
 
+/** Whether the cable being drawn has set off with no corner yet: looking at a wall, straight up to the ceiling or down under the floor. */
+export function leavesItem(): boolean {
+  const { ui } = useStore.getState()
+  return ui.face === 'wall' && (ui.cableRoute === 'ceiling' || ui.cableRoute === 'floor')
+}
+
 export function startCable(from: NodeRef) {
   useStore.getState().setUi({ cableDraft: { from, pts: [] } })
 }
@@ -154,7 +160,8 @@ export function tailEnd(p: Project, t: CableTail): Vec2 | undefined {
 /**
  * Leave the cable being drawn where it has got to, as a loose end. It stays
  * on the drawing — in the wall, at the ceiling, under the floor — until it is
- * carried on or joined to another.
+ * carried on or joined to another. Straight after a cable has been taken to
+ * an item, with nothing drawn since, there is nothing to leave: that cable is in.
  */
 export function leaveCable(): ID | undefined {
   const st = useStore.getState()
@@ -166,6 +173,11 @@ export function leaveCable(): ID | undefined {
   if (!it || !home) return undefined
   const end = nextLeg()
   let id = draft.tailId
+  if (!draft.pts.length && !leavesItem()) {
+    if (id) removeTail(id)
+    cancelCable()
+    return undefined
+  }
   st.mutate((d) => {
     d.tails ??= []
     let t = d.tails.find((x) => x.id === id)
@@ -198,6 +210,38 @@ export function resumeTail(id: ID): boolean {
     cableH: t.end?.h,
   })
   return true
+}
+
+/** The item a loose end stops at or right beside, if it could be connected to it. */
+export function tailNear(p: Project, id: ID): NodeRef | undefined {
+  const t = p.tails?.find((x) => x.id === id)
+  const end = t && tailEnd(p, t)
+  if (!t || !end) return undefined
+  const from = nodeItem(p, t.from)
+  const level = t.end?.levelId ?? from?.levelId
+  const here: { n: NodeRef; d: number }[] = []
+  const offer = (n: NodeRef, levelId: ID) => {
+    const at = levelId === level && !sameNode(n, t.from) ? siteOf(p, n) : undefined
+    if (at) here.push({ n, d: Math.hypot(at.x - end.x, at.y - end.y) })
+  }
+  for (const x of p.points) offer({ t: 'p', id: x.id }, x.levelId)
+  for (const x of p.boards) offer({ t: 'b', id: x.id }, x.levelId)
+  const best = here.sort((a, b) => a.d - b.d)[0]
+  return best && best.d < 0.8 ? best.n : undefined
+}
+
+/** Connect a loose end to the item it stops at. A last corner put down right beside the item was meant for the item. */
+export function landTail(id: ID, to: NodeRef): ID | undefined {
+  if (!resumeTail(id)) return undefined
+  const { ui, project, setUi } = useStore.getState()
+  const d = ui.cableDraft
+  const at = project && siteOf(project, to)
+  const last = d?.pts[d.pts.length - 1]
+  if (d && at && last && Math.hypot(at.x - last.at.x, at.y - last.at.y) < 0.3) setUi({ cableDraft: { ...d, pts: d.pts.slice(0, -1) } })
+  const made = finishCable(to, false)
+  setUi({ tool: 'select' })
+  if (made) useStore.getState().select({ t: 'cable', id: made })
+  return made
 }
 
 export function removeTail(id: ID) {
@@ -352,9 +396,21 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       made = true
     }
   }
+  // neither is on a circuit yet: the one either of them would have been put on, made if there is none
+  if (!circuitId || (ui.autoWire && !pa?.circuitId && !pb?.circuitId && !feed && from.t !== 'b' && to.t !== 'b')) {
+    const plan = [pa, pb].map((x) => x && planFor(p, x.kind, x, x.id)).find((x) => x?.circuitId || x?.create)
+    if (plan?.circuitId) circuitId = plan.circuitId
+    else if (plan?.create) {
+      const { boardId, template, name } = plan.create
+      st.mutate((d) => {
+        circuitId = addCircuit(d, boardId, template, { name }).id
+      }, 'sub-main')
+      made = true
+    }
+  }
   const circuit = useStore.getState().project!.circuits.find((c) => c.id === circuitId)
   if (!circuitId || !circuit) {
-    st.toast('Choose a circuit first: neither of these is on one yet.')
+    st.toast(p.boards.length ? 'Choose a circuit first: neither of these is on one yet.' : 'Put a consumer unit in first: a cable has to belong to a circuit, and there is nothing yet to start one from.', 4600)
     return undefined
   }
   const last = join ? join.last : nextLeg()
@@ -394,9 +450,9 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       c.drawn = true
       unCut(d, c)
       if (isLighting(circuit)) rewireLighting(d, circuitId!)
-      note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
+      note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : ''
       c = d.cables.find((k) => k.id === c!.id)
-    } else note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : 'Those two are already connected.'
+    } else note = pts.length ? 'These two were already connected: the cable now follows the route you drew.' : ''
     if (!c) return
     if (pts.length) {
       // corners are kept in the plan of the building the cable's own first end is in
@@ -423,7 +479,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
   }
   if (note) st.toast(note, 4200)
   if (drawn) settleOutside(drawn)
-  st.setUi({ cableDraft: carryOn && to.t === 'p' ? { from: to, pts: [] } : undefined })
+  st.setUi({ cableDraft: carryOn && to.t === 'p' ? { from: to, pts: [], joined: true } : undefined })
   return drawn
 }
 

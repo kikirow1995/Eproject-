@@ -12,7 +12,7 @@ import { bbox, fmtM, polyArea, roomForItem, spotsIn, stairCount, stairRise, stai
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
-import { JOINT, ROLE_LABEL, cableMakeup, canSwitch, groupOfLight, groupsOfSwitch, isSwitch, switchSummary, worked } from '../model/lighting'
+import { JOINT, cableMakeup, coreLetters, canSwitch, groupOfLight, groupsOfSwitch, isSwitch, switchSummary, worked } from '../model/lighting'
 import { placeWords } from '../model/notes'
 import { circuitRef, findOpening, findRoom, findStair, findWall, itemName, roomContents, sameNode, today } from '../model/ops'
 import { ASSET_TYPE, ROAD_KIND, buildingCode } from '../model/site'
@@ -294,8 +294,7 @@ function PointInfo({ pt }: { pt: Point }) {
               <div key={cb.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().select({ t: 'cable', id: cb.id })}>
                 <CableIcon size={14} color={cc?.color} />
                 <div className="grow ellipsis small">
-                  {cb.role !== 'feed' ? `${ROLE_LABEL[cb.role]} · ` : ''}
-                  {nodeName(p, other)}
+                  {nodeName(p, other)} <span className="muted">· {coreLetters(p, cb)}</span>
                 </div>
                 <span className="mono tiny muted">{cableLength(p, cb, cc).toFixed(1)} m</span>
               </div>
@@ -453,8 +452,8 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
             rows={[
               ['From', nodeName(p, cb.a)],
               ['To', nodeName(p, cb.b)],
-              ['What it does', cb.role !== 'feed' ? ROLE_LABEL[cb.role] : ''],
               ['Cable', c ? `${sizeText(cableSize(c, cb))} ${cableMakeup(p, cb).name.toLowerCase()}` : ''],
+              ['Cores', coreLetters(p, cb)],
               ['Length', `${cableLength(p, cb, c).toFixed(1)} m`],
               ['How it is run', c ? REF_METHOD[c.method]?.label.split(' — ')[1] : ''],
             ]}

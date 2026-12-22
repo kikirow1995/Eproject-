@@ -289,6 +289,22 @@ const P = (id: ID): NodeRef => ({ t: 'p', id })
 const same = (a: NodeRef, b: NodeRef) => a.t === b.t && a.id === b.id
 const pair = (a: NodeRef, b: NodeRef) => (a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`)
 
+/**
+ * What a cable's cores, where they have been set by hand, make of what it was
+ * taken to be from where it runs. A live and a neutral with nothing switched
+ * is a supply, whatever is at the ends; a switched live is not in one. Nobody
+ * is asked what a cable is for: the routes, the readings and the switching go
+ * by this.
+ */
+function roleByCores(k: Pick<Cable, 'uses'>, role: CableRole, plates: boolean): CableRole {
+  if (!k.uses) return role
+  const as = k.uses.map(said)
+  const live = as.some(isLive)
+  if (!as.includes('SL')) return live && as.includes('N') && role !== 'link' ? 'feed' : role
+  if (role !== 'feed' && role !== 'link') return role
+  return plates ? 'strap' : live && !as.includes('N') ? 'switch' : 'switched'
+}
+
 /** One set as it is wired: where the supply for it is, and the light and switch its cables start at. */
 interface Laid {
   g: SwitchGroup
@@ -321,6 +337,19 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
   const hand = method === 'hand' ? mine : mine.filter((k) => k.drawn || k.manual)
   const drawnPairs = new Set(hand.map((k) => pair(k.a, k.b)))
   const cut = new Set(c.cut ?? [])
+  /** A supply run, by its cores where those are set. */
+  const supplies = (k: Cable) => roleByCores(k, k.role, false) === 'feed'
+  /** Not one of the cables between a switch and what it works, whatever it runs between. */
+  const plain = (k: Cable) => (k.uses || k.roleSet) && supplies(k)
+  /** The switches taken down from an isolator by hand. */
+  const under = (iso: ID) => hand.flatMap((k) => (k.a.id === iso ? [k.b.id] : k.b.id === iso ? [k.a.id] : [])).filter((id) => isSwitch(kind(id)))
+  /** An isolator with a switch below it goes with what that switch works, whatever else it is joined to. */
+  const elsewhere = (iso: ID, switches: ID[]) => under(iso).length > 0 && !under(iso).some((id) => switches.includes(id))
+  /** Brings a supply to an isolator from something its set does not work: the light it was taken from has a switch of its own. */
+  const supplyTo = (k: Cable, iso: ID, nodes: Set<ID>) => {
+    const o = k.a.id === iso ? k.b : k.a
+    return !nodes.has(o.id) && !isSwitch(kind(o.id)) && !passes(kind(o.id)) && (k.uses || k.roleSet ? supplies(k) : true)
+  }
   const mayJoin = (a: NodeRef, b: NodeRef) => !drawnPairs.has(pair(a, b)) && !cut.has(pair(a, b))
 
   const cutEnds = new Set([...cut].flatMap((x) => x.split('|')))
@@ -340,25 +369,28 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
           [k.a, k.b],
           [k.b, k.a],
         ])
-          if (n.t === 'p' && !nodes.has(n.id) && passes(kind(n.id)) && o.t === 'p' && nodes.has(o.id) && !(k.roleSet && k.role === 'feed') && (kind(n.id) === 'fan-isolator' || switches.includes(o.id))) {
+          if (n.t === 'p' && !nodes.has(n.id) && passes(kind(n.id)) && o.t === 'p' && nodes.has(o.id) && !plain(k) && (kind(n.id) === 'fan-isolator' ? !elsewhere(n.id, switches) : switches.includes(o.id))) {
             nodes.add(n.id)
             more = true
           }
     }
     // the supply drawn to something in the set from outside it says where the supply is
-    const fedByHand = (id: ID) => hand.some((k) => k.role === 'feed' && ((k.a.id === id && !nodes.has(k.b.id)) || (k.b.id === id && !nodes.has(k.a.id))))
+    const fedByHand = (id: ID) => hand.some((k) => supplies(k) && ((k.a.id === id && !nodes.has(k.b.id)) || (k.b.id === id && !nodes.has(k.a.id))))
     const box = [...nodes].find((id) => kind(id) === 'jb')
     // a light whose supply was taken out by hand, on a plate that has a live for something else, is fed from there
     const starved = !!lights.length && lights.every((id) => cutEnds.has(id) && !fedByHand(id)) && (p.switching ?? []).some((o) => o !== g && o.lights.some((id) => at.has(id)) && o.switches.some((id) => switches.includes(id)))
     const atSwitch = !box && (switches.some(fedByHand) || starved || (method === 'switch' && !lights.some(fedByHand)))
     const s0 = (atSwitch && switches.find(fedByHand)) || switches[0]
     const lead = lights.find(fedByHand) ?? lights[0]
-    laid.push({ g, nodes, source: box ?? (atSwitch ? s0 : (lead ?? s0)), lead, s0, atSwitch: atSwitch || !lead, fedBy: starved && method !== 'switch' })
+    // the supply taken to an isolator, from outside the set or as a cable with nothing switched in it, starts the set there
+    const onlyFans = lights.length > 0 && lights.every((id) => isFan(kind(id)) || kind(id) === 'ceiling-fan')
+    const inlet = box || lights.some(fedByHand) ? undefined : [...nodes].find((id) => kind(id) === 'fan-isolator' && ((onlyFans && under(id).length > 0) || hand.some((k) => (k.a.id === id || k.b.id === id) && (plain(k) || supplyTo(k, id, nodes)))))
+    laid.push({ g, nodes, source: box ?? (atSwitch ? s0 : (inlet ?? lead ?? s0)), lead, s0, atSwitch: atSwitch || !lead, fedBy: starved && method !== 'switch' })
   }
   const lit = laid.filter((x) => x.lead)
   const switchedLamps = new Set(lit.flatMap((x) => x.g.lights))
   /** The set a cable drawn by hand belongs to: both its ends are in it. */
-  const setOf = (k: Cable) => (k.roleSet && k.role === 'feed' ? undefined : laid.find((x) => x.nodes.has(k.a.id) && x.nodes.has(k.b.id) && !(passes(kind(k.a.id)) && passes(kind(k.b.id)))))
+  const setOf = (k: Cable) => (plain(k) ? undefined : laid.find((x) => x.nodes.has(k.a.id) && x.nodes.has(k.b.id) && !(passes(kind(k.a.id)) && passes(kind(k.b.id)))))
 
   // everything the supply itself calls at
   const spine: ID[] = []
@@ -384,8 +416,11 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
   const bump = (k: string) => degree.set(k, (degree.get(k) ?? 0) + 1)
   /** What a cable that is in no set does: a supply run, unless one end is a switch or something on the way to one. */
   const looseRole = (k: Cable): CableRole => {
-    if (k.roleSet || k.role === 'feed') return k.role
     const ends = [k.a, k.b]
+    if (k.uses) return roleByCores(k, k.role, ends.every((n) => isSwitch(kind(n.id))))
+    if (k.roleSet || k.role === 'feed') return k.role
+    // to an isolator from anything but a switch it is a supply too
+    if (ends.some((n) => kind(n.id) === 'fan-isolator') && !ends.some((n) => isSwitch(kind(n.id)) || kind(n.id) === 'jb')) return 'feed'
     return ends.some((n) => n.t === 'b') || !ends.some((n) => isSwitch(kind(n.id)) || passes(kind(n.id))) ? 'feed' : k.role
   }
   for (const k of hand) {
@@ -476,6 +511,8 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
     if (lead) {
       const run = [lead, ...lights.filter((id) => id !== lead && !isFan(kind(id)))]
       const fans = lights.filter((id) => id !== lead && isFan(kind(id)))
+      // a switch taken down from an isolator: the supply comes to that first, and the switch is reached through it
+      if (!atSwitch) for (const id of x.nodes) if (kind(id) === 'fan-isolator' && hand.some((k) => switches.some((s) => pair(k.a, k.b) === pair(P(id), P(s))))) add(source, id, 'switched')
       if (atSwitch) add(s0, lead, 'switched')
       else {
         if (source !== lead) add(source, lead, 'switched')
@@ -485,7 +522,7 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
       for (const f of fans) {
         const fan = at.get(f)!
         const drawnIso = [...x.nodes].find((id) => kind(id) === 'fan-isolator' && hand.some((k) => pair(k.a, k.b) === pair(P(id), P(f))))
-        const iso = drawnIso ?? isolators.find((q) => !usedIso.has(q.id) && roomOf(p, q) !== undefined && roomOf(p, q) === roomOf(p, fan))?.id
+        const iso = drawnIso ?? [...x.nodes].find((id) => kind(id) === 'fan-isolator') ?? isolators.find((q) => !usedIso.has(q.id) && roomOf(p, q) !== undefined && roomOf(p, q) === roomOf(p, fan))?.id
         if (iso) {
           usedIso.add(iso)
           add(source, iso, 'switched')
@@ -523,7 +560,7 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
         u = w.a.id === u ? w.b.id : w.a.id
       }
       for (const w of here) {
-        if (!w.k || w.k.roleSet) continue
+        if (w.k ? w.k.roleSet : !toSwitch.has(w)) continue
         const ends = [kind(w.a.id), kind(w.b.id)]
         w.role = ends.every(isSwitch) ? 'strap' : !atSwitch && toSwitch.has(w) ? 'switch' : 'switched'
       }
@@ -581,6 +618,7 @@ export function layAgain(p: Project, circuitId: ID) {
     if (k.circuitId !== circuitId) continue
     delete k.drawn
     delete k.roleSet
+    delete k.uses
   }
   rewireLighting(p, circuitId)
 }
@@ -675,12 +713,21 @@ export function tieDrawn(p: Project, circuitId: ID, a: NodeRef, b: NodeRef): str
   }
   if (!loads.length) return undefined
   const plate = (swA[0] ?? swB[0])!
+  const viaIso = !direct && passesIso(p, a, b)
+  // a switch taken down from an isolator is one of its own, not the second of a pair it was only taken for by being in the same room
+  if (viaIso && plate.kind !== 'switch-2way')
+    for (const g of groupsOfSwitch(p, plate.id)) {
+      const paired = p.cables.some((k) => (k.drawn || wiringOf(p.circuits.find((x) => x.id === circuitId)!) === 'hand') && g.switches.includes(k.a.id) && g.switches.includes(k.b.id) && (k.a.id === plate.id || k.b.id === plate.id))
+      if (g.switches.length > 1 && !paired) g.switches = g.switches.filter((id) => id !== plate.id)
+    }
   let said: string | undefined
   for (const load of loads) {
     const own = groupsOfSwitch(p, plate.id)
     const now = groupOfLight(p, load.id)
     // looking through a joint box there may be lights that already have a switch of their own
-    if (now && !direct && !passesIso(p, a, b)) continue
+    if (now && !direct && !viaIso) continue
+    // nor is a light with a switch of its own taken off it by a cable carried on through an isolator to another
+    if (viaIso && !isFan(load.kind) && now?.switches.some((id) => id !== plate.id)) continue
     // already worked by this switch: a cable of its own from a plate with a gang to spare puts it on that gang
     const with_ = own.find((g) => g.lights.includes(load.id))
     if (own.some((g) => g.fans?.includes(load.id))) continue
@@ -804,9 +851,11 @@ export type CoreColour = 'brown' | 'blue' | 'black' | 'grey' | 'white' | 'earth'
 export interface Core {
   colour: CoreColour
   /** Sleeving put on at each end to show what the core is really doing. */
-  sleeve?: 'brown' | 'blue'
-  /** What it is used for. */
+  sleeve?: 'brown' | 'blue' | 'earth'
+  /** Which conductor it is, for working out what it meets. */
   fn: JoinOf
+  /** What it is, as it is said and picked: L, PL, SL, N, E, or not used. */
+  as: CoreFn
   use: string
   /** Its number, on a cable whose cores are numbered instead of coloured. */
   no?: number
@@ -818,29 +867,35 @@ export interface Makeup {
   usual: number
   name: string
   short: string
-  /** What the cable is for. */
-  what: string
+  /** On a circuit with all three phases. */
+  phases: boolean
   conductors: Core[]
 }
 
 /** Numbers of cores a cable can be given. */
 export const CORE_COUNTS = [1, 2, 3, 4, 5, 7, 12]
 
-/** What a core can be used for, in words. */
-export const CORE_FN: { id: CoreFn; label: string }[] = [
-  { id: 'L', label: 'Line — permanent live' },
-  { id: 'N', label: 'Neutral' },
-  { id: 'SL', label: 'Switched live' },
-  { id: 'SF', label: 'Switched live, fan' },
-  { id: 'S1', label: 'Two-way L1' },
-  { id: 'S2', label: 'Two-way L2' },
-  { id: 'COM', label: 'Two-way common' },
-  { id: 'L2', label: 'Line 2' },
-  { id: 'L3', label: 'Line 3' },
-  { id: 'spare', label: 'Not used — parked' },
+/** What a core can be: a letter to tap, and the word for it. */
+export const CORE_FN: { id: CoreFn; short: string; label: string; phases?: boolean }[] = [
+  { id: 'L', short: 'L', label: 'Phase' },
+  { id: 'L2', short: 'L2', label: 'Phase 2', phases: true },
+  { id: 'L3', short: 'L3', label: 'Phase 3', phases: true },
+  { id: 'PL', short: 'PL', label: 'Permanent live' },
+  { id: 'SL', short: 'SL', label: 'Switched live' },
+  { id: 'N', short: 'N', label: 'Neutral' },
+  { id: 'E', short: 'E', label: 'Earth' },
+  { id: 'spare', short: '–', label: 'Not used' },
 ]
+/** The ones there are to pick from on a circuit: the other two phases only where it has them. */
+export const coreChoices = (c: Pick<Circuit, 'phase'> | undefined) => CORE_FN.filter((f) => !f.phases || c?.phase === '3P').map((f) => (f.id === 'L' && c?.phase === '3P' ? { ...f, short: 'L1', label: 'Phase 1' } : f))
 
-const EARTH: Core = { colour: 'earth', fn: 'E', use: 'Earth (cpc)' }
+/** What a conductor is called: however many switched lives there are in a cable, each is one. */
+const said = (fn: CoreFn): CoreFn => (fn === 'SF' || fn === 'S1' || fn === 'S2' || fn === 'COM' ? 'SL' : fn)
+const isLive = (fn: CoreFn) => fn === 'L' || fn === 'PL'
+/** Live to start with, before any switch. */
+const LIVE: CoreFn[] = ['L', 'PL']
+
+const EARTH: Core = { colour: 'earth', fn: 'E', as: 'E', use: 'Earth' }
 const COLOURS: Record<number, CoreColour[]> = { 1: ['brown'], 2: ['brown', 'blue'], 3: ['brown', 'black', 'grey'], 4: ['brown', 'black', 'grey', 'blue'] }
 
 const cableIndex = new WeakMap<Cable[], Map<string, Cable[]>>()
@@ -856,14 +911,13 @@ function cablesAt(p: Project, id: ID): Cable[] {
   return m.get(id) ?? []
 }
 
-/** What a cable has to carry to do its job, in the order the cores are used, and what that job is called. */
-function carries(p: Project, cable: Cable, c: Circuit | undefined): { fns: CoreFn[]; extra?: CoreFn[]; what: string } {
+/** What a cable has to carry to do its job, in the order the cores are used: what its cores are taken to be until they are set by hand. */
+function carries(p: Project, cable: Cable, c: Circuit | undefined): { fns: CoreFn[]; extra?: CoreFn[] } {
   const end = (n: NodeRef) => (n.t === 'p' ? p.points.find((x) => x.id === n.id) : undefined)
   const three = c?.phase === '3P'
   const supply: CoreFn[] = three ? ['L', 'L2', 'L3', 'N'] : ['L', 'N']
-  if (cable.role === 'link') return { fns: supply, what: 'Link' }
-  if (cable.role === 'feed') return { fns: supply, what: isLighting(c) ? 'Supply, looping on' : c?.kind === 'ring' ? 'Ring or spur leg' : 'Supply' }
-  if (cable.role === 'strap') return { fns: ['S1', 'S2', 'COM'], what: 'Strappers between two-way switches' }
+  if (cable.role === 'link' || cable.role === 'feed') return { fns: supply }
+  if (cable.role === 'strap') return { fns: ['S1', 'S2', 'COM'] }
   const a = end(cable.a)
   const b = end(cable.b)
   const sw = a && isSwitch(a.kind) ? a : b && isSwitch(b.kind) ? b : undefined
@@ -871,38 +925,39 @@ function carries(p: Project, cable: Cable, c: Circuit | undefined): { fns: CoreF
   // a combined fan and light with its fan on another gang of the same plate takes one more core
   const fanSet = load?.kind === 'ceiling-fan-light' && sw ? groupOfFan(p, load.id) : undefined
   const fanHere = !!fanSet && !!sw && fanSet.switches.includes(sw.id)
-  if (fanHere && fanSet!.id === cable.group) return cable.role === 'switch' ? { fns: ['L', 'SF'], extra: ['N'], what: 'Switch drop for the fan' } : { fns: ['SF', 'N'], what: 'Switched feed to the fan' }
+  if (fanHere && fanSet!.id === cable.group) return cable.role === 'switch' ? { fns: ['L', 'SF'], extra: ['N'] } : { fns: ['SF', 'N'] }
   const alone = fanHere && cablesAt(p, load!.id).some((k) => k.id !== cable.id && k.group === fanSet!.id && (k.a.id === sw!.id || k.b.id === sw!.id))
   const both = fanHere && !alone
   if (cable.role === 'switch') {
-    if (!sw) return { fns: ['L', 'SL', 'N'], what: 'On towards the switch, and the live back' }
-    if (needsNeutral(sw.kind)) return { fns: ['L', 'SL', 'N'], what: 'Drop to a sensor that needs a neutral' }
+    if (!sw) return { fns: ['PL', 'SL', 'N'] }
+    if (needsNeutral(sw.kind)) return { fns: ['L', 'SL', 'N'] }
     // something is fed on from the switch, so the neutral has to come down with the live
     const there = cablesAt(p, sw.id).filter((k) => k.id !== cable.id && k.circuitId === cable.circuitId)
     const on = there.some((k) => k.role === 'switched') && !there.some((k) => k.role === 'feed')
-    if (both) return { fns: on ? ['L', 'SL', 'SF', 'N'] : ['L', 'SL', 'SF'], extra: ['N'], what: 'Switch drop for the light and the fan' }
-    return on ? { fns: ['L', 'SL', 'N'], what: 'Switch drop with the neutral' } : { fns: ['L', 'SL'], extra: ['N'], what: 'Switch drop' }
+    if (both) return { fns: on ? ['L', 'SL', 'SF', 'N'] : ['L', 'SL', 'SF'], extra: ['N'] }
+    return on ? { fns: ['L', 'SL', 'N'] } : { fns: ['L', 'SL'], extra: ['N'] }
   }
   if (cable.role === 'switched') {
-    if ([a, b].some((x) => x && (isFan(x.kind) || x.kind === 'fan-isolator'))) return { fns: ['L', 'SL', 'N'], what: 'Fan supply with run-on' }
-    if (both) return { fns: ['SL', 'SF', 'N'], extra: ['L'], what: 'Switched feeds to the light and the fan' }
-    return { fns: ['SL', 'N'], extra: ['L'], what: 'Switched feed to a light' }
+    if ([a, b].some((x) => x && (isFan(x.kind) || x.kind === 'fan-isolator'))) return { fns: ['PL', 'SL', 'N'] }
+    if (both) return { fns: ['SL', 'SF', 'N'], extra: ['PL'] }
+    return { fns: ['SL', 'N'], extra: ['PL'] }
   }
-  return { fns: supply, what: 'Supply' }
+  return { fns: supply }
 }
 
 const USE: Record<JoinOf, string> = {
-  L: 'Permanent live',
+  L: 'Phase',
+  PL: 'Permanent live',
   N: 'Neutral',
   SL: 'Switched live',
-  SF: 'Switched live for the fan',
-  S1: 'L1 to L1',
-  S2: 'L2 to L2',
-  COM: 'Common to common',
-  L2: 'Line 2',
-  L3: 'Line 3',
-  spare: 'Not used — parked in a connector',
-  E: 'Earth (cpc)',
+  SF: 'Switched live, the second',
+  S1: 'Switched live, L1 to L1',
+  S2: 'Switched live, L2 to L2',
+  COM: 'Switched live, COM to COM',
+  L2: 'Phase 2',
+  L3: 'Phase 3',
+  spare: 'Not used',
+  E: 'Earth',
 }
 
 /** Which core does what: the neutral on blue where there is a blue, on the last core otherwise. */
@@ -913,7 +968,7 @@ function assign(fns: CoreFn[], extra: CoreFn[] | undefined, n: number): CoreFn[]
   let use = need
   if (need.length > n) {
     // too few cores: a fan on two runs without its permanent live; the rest lose what comes last
-    if (n >= 2 && need.length === 3 && need[0] === 'L' && need[1] === 'SL' && need[2] === 'N' && !fns.includes('S1')) use = ['SL', 'N']
+    if (n >= 2 && need.length === 3 && isLive(need[0]) && need[1] === 'SL' && need[2] === 'N' && !fns.includes('S1')) use = ['SL', 'N']
     use = use.slice(0, n)
   }
   const out: CoreFn[] = Array.from({ length: n }, () => 'spare')
@@ -935,44 +990,110 @@ export function coreName(type: CableTypeId, n: number): string {
   return `${n} core${n === 1 ? '' : 's'} + earth`
 }
 
+/**
+ * Which conductor each core set by hand is. A switched live is one of several
+ * where a cable has more than one: between two-way switches they go to L1, L2
+ * and COM in turn; anywhere else the first is the light's and the next is
+ * another gang's, or the fan's.
+ */
+function conductorsOf(picks: CoreFn[], jobs: CoreFn[], role: CableRole): CoreFn[] {
+  const strap: CoreFn[] = ['S1', 'S2', 'COM']
+  const fanOnly = jobs.includes('SF') && !jobs.includes('SL')
+  let nth = 0
+  return picks.map((pick) => {
+    const as = said(pick)
+    if (role === 'strap') return isLive(as) || as === 'SL' ? (strap[nth++] ?? 'SL') : as
+    if (as !== 'SL') return as
+    return nth++ === 0 && !fanOnly ? 'SL' : 'SF'
+  })
+}
+
 export function cableMakeup(p: Project, cable: Cable): Makeup {
   const c = p.circuits.find((x) => x.id === cable.circuitId)
   const type = c ? cableSize(c, cable).type : 'te'
-  const { fns, extra, what } = carries(p, cable, c)
+  const { fns, extra } = carries(p, cable, c)
   const usual = Math.max(2, fns.length)
   const n = Math.max(1, cable.spec?.cores ?? cable.uses?.length ?? usual)
   const colours = COLOURS[n]
   const jobs = assign(fns, extra, n)
   const phases = c?.phase === '3P'
-  const plainFeed = cable.role === 'feed' && !isLighting(c)
-  const conductors = jobs.map((job, i): Core => {
-    const fn = cable.uses?.[i] ?? job
+  // one core more than have been set is not used until it is
+  const picks = cable.uses && Array.from({ length: n }, (_, i): CoreFn => said(cable.uses![i] ?? 'spare'))
+  const real = picks ? conductorsOf(picks, jobs, cable.role) : jobs
+  const conductors = real.map((fn, i): Core => {
+    const as = picks?.[i] ?? said(fn)
     const colour = colours?.[i] ?? 'white'
-    let use = USE[fn]
-    if (fn === 'L') use = phases ? 'Line 1' : plainFeed || cable.role === 'link' ? 'Line' : cable.role === 'switch' && !fns.includes('N') ? 'Permanent live down to the switch' : use
-    else if (fn === 'SL' && cable.role === 'switch') use = 'Switched live back to the light'
-    else if (fn === 'N' && cable.role === 'switch' && !fns.includes('N')) use = 'Neutral, for use at the switch'
     let sleeve: Core['sleeve']
-    if (fn === 'N') sleeve = colour === 'blue' ? undefined : 'blue'
-    else if (fn !== 'spare' && !(fn === 'L2' && colour === 'black') && !(fn === 'L3' && colour === 'grey')) sleeve = colour === 'brown' ? undefined : 'brown'
-    return { colour, fn, use, ...(sleeve ? { sleeve } : {}), ...(colours ? {} : { no: i + 1 }) }
+    if (as === 'N') sleeve = colour === 'blue' ? undefined : 'blue'
+    else if (as === 'E') sleeve = 'earth'
+    else if (as !== 'spare' && !(as === 'L2' && colour === 'black') && !(as === 'L3' && colour === 'grey')) sleeve = colour === 'brown' ? undefined : 'brown'
+    const use = as === 'L' ? (phases ? 'Phase 1' : 'Phase') : isLive(as) ? USE[as] : USE[fn]
+    return { colour, fn, as, use, ...(sleeve ? { sleeve } : {}), ...(colours ? {} : { no: i + 1 }) }
   })
   return {
     cores: n,
     usual,
     name: cable.spec?.name || coreName(type, n),
     short: cable.spec?.name || (n === 2 ? 'T&E' : `${n}C+E`),
-    what,
+    phases,
     conductors: [...conductors, EARTH],
   }
 }
 
-export const ROLE_LABEL: Record<CableRole, string> = {
-  feed: 'Supply',
-  switch: 'Switch drop',
-  switched: 'Switched feed',
-  strap: 'Two-way strappers',
-  link: 'Link',
+/** "L · SL · N · E": a cable by what its cores are. */
+export const coreLetters = (p: Project, cable: Cable): string => lettersOf(cableMakeup(p, cable))
+
+const lettersOf = (m: Makeup): string =>
+  m.conductors
+    .filter((x) => x.as !== 'spare')
+    .map((x) => (x.as === 'L' && m.phases ? 'L1' : x.as))
+    .join(' · ')
+
+/** The cores of a cable as they stand, for picking from. */
+const picksOf = (p: Project, k: Cable): CoreFn[] => cableMakeup(p, k).conductors.slice(0, -1).map((x) => x.as)
+
+/** Work out again what part a cable plays, from its ends and from its cores where they are set. */
+function placeCable(p: Project, k: Cable) {
+  delete k.roleSet
+  if (isLighting(p.circuits.find((x) => x.id === k.circuitId))) return rewireLighting(p, k.circuitId)
+  const plate = (n: NodeRef) => n.t === 'p' && isSwitch(p.points.find((x) => x.id === n.id)?.kind ?? '')
+  k.role = roleByCores(k, roleFor({ ...p, cables: p.cables.filter((x) => x.id !== k.id) }, k.circuitId, k.a, k.b).role, plate(k.a) && plate(k.b))
+}
+
+/** Say what one core of a cable is. It is one wire, so that is what it is at both ends. */
+export function setCore(p: Project, cableId: ID, i: number, as: CoreFn) {
+  const k = p.cables.find((x) => x.id === cableId)
+  if (!k) return
+  const picks = picksOf(p, k)
+  if (i < 0 || i >= picks.length) return
+  picks[i] = said(as)
+  k.uses = picks
+  k.drawn = true
+  placeCable(p, k)
+}
+
+/** Leave the cores of a cable to the app again. */
+export function clearCores(p: Project, cableId: ID) {
+  const k = p.cables.find((x) => x.id === cableId)
+  if (!k) return
+  delete k.uses
+  placeCable(p, k)
+}
+
+/** Give a cable another number of cores. What was set on the ones it had stays set. */
+export function setCores(p: Project, k: Cable, n: number) {
+  const { cores: _, ...spec } = k.spec ?? {}
+  const usual = cableMakeup(p, { ...k, spec, uses: undefined }).usual
+  if (k.uses) {
+    const now = picksOf(p, k)
+    const auto = picksOf(p, { ...k, uses: undefined, spec: { ...spec, cores: n } })
+    // a core that is new is whatever is still missing, if anything is
+    const missing = auto.filter((x) => x !== 'spare' && !now.includes(x) && !(isLive(x) && now.some(isLive)))
+    k.uses = Array.from({ length: n }, (_, i) => now[i] ?? missing.shift() ?? 'spare')
+  }
+  if (n !== usual) k.spec = { ...spec, cores: n }
+  else if (Object.keys(spec).length) k.spec = spec
+  else delete k.spec
 }
 
 // ───────────────────────── What goes in each terminal ─────────────────────────
@@ -1035,9 +1156,21 @@ export function neutralAt(p: Project, switchId: ID): boolean {
 export function setNeutralAt(p: Project, switchId: ID, on: boolean) {
   const drop = dropsAt(p, switchId)[0]
   if (!drop) return
+  if (drop.uses) {
+    // cores set by hand stay as they were set: the neutral takes one that is not used, or one more
+    const uses = picksOf(p, drop)
+    if (!on) drop.uses = uses.map((x) => (x === 'N' ? 'spare' : x))
+    else if (!uses.includes('N')) {
+      const i = uses.indexOf('spare')
+      if (i >= 0) uses[i] = 'N'
+      else uses.push('N')
+      drop.uses = uses
+      if (drop.spec?.cores) drop.spec = { ...drop.spec, cores: uses.length }
+    }
+    return
+  }
   const spec = { ...drop.spec }
   delete spec.cores
-  delete drop.uses
   drop.spec = spec
   if (on) {
     const m = cableMakeup(p, drop)
@@ -1080,9 +1213,9 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
 
   if (pt.kind === 'fan-isolator') {
     blocks.push({
-      title: 'Fan isolator',
+      title: '3-pole switch',
       note: 'Three poles, straight through: each core in at the top leaves on the same pole at the bottom.',
-      terminals: drop([term('Pole 1 — permanent live', 'L', on(at, 'L')), term('Pole 2 — switched live', 'SL', on(at, 'SL', 'SF')), term('Pole 3 — neutral', 'N', on(at, 'N')), parked(), earths()]),
+      terminals: drop([term('Pole 1 — live', 'L', on(at, ...LIVE)), term('Pole 2 — switched live', 'SL', on(at, 'SL', 'SF', 'S1', 'S2', 'COM')), term('Pole 3 — neutral', 'N', on(at, 'N')), parked(), earths()]),
     })
     return blocks
   }
@@ -1091,14 +1224,14 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
     blocks.push({
       title: 'Joint box',
       terminals: drop([
-        term(c.phase === '3P' ? 'L1' : 'Permanent live', 'L', on(at, 'L'), undefined, 'lever'),
+        term(c.phase === '3P' ? 'L1' : 'Live', 'L', on(at, ...LIVE), undefined, 'lever'),
         term('L2', 'L2', on(at, 'L2'), undefined, 'lever'),
         term('L3', 'L3', on(at, 'L3'), undefined, 'lever'),
         term('Switched live', 'SL', on(at, 'SL'), undefined, 'lever'),
-        term('Switched live, fan', 'SF', on(at, 'SF'), undefined, 'lever'),
-        term('Two-way L1', 'S1', on(at, 'S1'), undefined, 'lever'),
-        term('Two-way L2', 'S2', on(at, 'S2'), undefined, 'lever'),
-        term('Two-way common', 'COM', on(at, 'COM'), undefined, 'lever'),
+        term('Switched live, the second', 'SF', on(at, 'SF'), undefined, 'lever'),
+        term('Switched live, L1 to L1', 'S1', on(at, 'S1'), undefined, 'lever'),
+        term('Switched live, L2 to L2', 'S2', on(at, 'S2'), undefined, 'lever'),
+        term('Switched live, COM to COM', 'COM', on(at, 'COM'), undefined, 'lever'),
         term('Neutral', 'N', on(at, 'N'), undefined, 'lever'),
         parked(),
         term('Earth', 'E', on(at, 'E'), 'Sleeve every bare earth green-and-yellow.', 'lever'),
@@ -1110,8 +1243,29 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
   if (isSwitch(pt.kind)) {
     const groups = groupsOfSwitch(p, pt.id)
     const sensor = needsNeutral(pt.kind)
+    const sets = isLighting(c)
+    // switched lives that are nobody's yet: a gang with none of its own takes the next of them
+    const taken = new Set<Core>()
+    const claim = (list: Wire[]) => {
+      for (const w of list) taken.add(w.core)
+      return list
+    }
+    const plain = at.filter((k) => k.role !== 'strap')
+    const loadOf = (g: SwitchGroup) => {
+      const forFan = (k: Cable) => {
+        const o = otherPt(k)
+        return !!o && !!g.fans?.includes(o.id)
+      }
+      const mine = sets ? at.filter((k) => k.group === g.id || forFan(k)) : at.filter((k) => k.role !== 'feed' && k.role !== 'link')
+      return [...on(mine.filter((k) => k.group === g.id || !sets), 'SL'), ...on(mine.filter((k) => forFan(k)), 'SF')]
+    }
+    const loads = new Map(groups.map((g) => [g.id, claim(loadOf(g))]))
+    for (const g of groups) {
+      if (loads.get(g.id)!.length || (wayOf(g, pt.id) !== 'one-way' && g.switches[0] !== pt.id)) continue
+      const next = on(plain, 'SL', 'SF').find((w) => !taken.has(w.core))
+      if (next) loads.set(g.id, claim([next]))
+    }
     groups.forEach((g, gi) => {
-      const sets = isLighting(c)
       const forFan = (k: Cable) => {
         const o = otherPt(k)
         return !!o && !!g.fans?.includes(o.id)
@@ -1123,28 +1277,29 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
       const way = wayOf(g, pt.id)
       // the permanent live and the switched live, wherever they arrive from
       const shared = !drops.length ? at.filter((k) => k.role === 'switch' && !mine.includes(k)) : []
-      const live: Wire[] = [...on(drops, 'L'), ...(outs.length ? on([...feeds, ...shared], 'L') : []), ...on(outs, 'L')]
-      const load: Wire[] = [...on(mine.filter((k) => k.group === g.id || !sets), 'SL'), ...on(mine.filter((k) => forFan(k)), 'SF')]
+      let live: Wire[] = [...on(drops, ...LIVE), ...(outs.length ? on([...feeds, ...shared], ...LIVE) : []), ...on(outs, ...LIVE)]
+      const load = loads.get(g.id)!
+      if (!live.length && load.length) live = on(plain, ...LIVE)
       const title = `${groups.length > 1 ? `Gang ${gi + 1} — ` : ''}set ${groupLetter(p, g)}, ${sensor ? 'sensor' : pt.kind === 'fan-control' ? 'fan speed' : way}`
       let terminals: (Terminal | false)[]
       let note: string | undefined
       if (sensor) {
-        terminals = [term('L — permanent live', 'L', live), term('Load — switched live', 'SL', load), term('N — neutral', 'N', on(drops, 'N'))]
+        terminals = [term('L — live', 'L', live), term('Load — switched live', 'SL', load), term('N — neutral', 'N', on(drops, 'N'))]
       } else if (way === 'one-way') {
-        terminals = [term('COM', 'L', live, 'Permanent live'), term('L1', forFan(mine[0] ?? at[0]) && !g.lights.length ? 'SF' : 'SL', load, 'Switched live')]
+        terminals = [term('COM', 'L', live, 'Live in'), term('L1', forFan(mine[0] ?? at[0]) && !g.lights.length ? 'SF' : 'SL', load, 'Switched live out')]
         if (!live.length || !load.length) note = 'This gang is not connected yet.'
       } else if (way === 'intermediate') {
         const [s1, s2] = straps
         terminals = [
           term('L1 and L2, one side', 'S1', s1 ? on([s1], 'S1', 'S2') : []),
           term('L1 and L2, other side', 'S2', s2 ? on([s2], 'S1', 'S2') : []),
-          term('Greys — joined in a connector', 'COM', on(straps, 'COM'), 'The common passes straight through: it does not go on the switch.', 'strip'),
+          term('COM to COM — joined in a connector', 'COM', on(straps, 'COM'), 'It passes straight through: it does not go on the switch.', 'strip'),
         ]
-        note = 'An intermediate switch has four terminals and swaps the two strappers over.'
+        note = 'An intermediate switch has four terminals and swaps L1 and L2 over.'
       } else {
         terminals = [
-          term('L1', 'S1', [...live, ...on(straps, 'S1')], live.length ? 'Permanent live, with the brown strapper' : undefined),
-          term('L2', 'S2', [...load, ...on(straps, 'S2')], load.length ? 'Switched live, with the black strapper' : undefined),
+          term('L1', 'S1', [...live, ...on(straps, 'S1')], live.length ? 'Live in, and on to L1 at the other switch' : undefined),
+          term('L2', 'S2', [...load, ...on(straps, 'S2')], load.length ? 'Switched live out, and on to L2 at the other switch' : undefined),
           term('COM', 'COM', on(straps, 'COM')),
         ]
         note = live.length ? 'This is the end the supply and the light come to.' : 'The far end: only the 3-core & earth comes here.'
@@ -1152,7 +1307,7 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
       }
       blocks.push({ title, note, terminals: drop(terminals) })
     })
-    if (!groups.length) blocks.push({ title: 'Switch', note: isLighting(c) ? 'This switch does not work anything yet.' : undefined, terminals: isLighting(c) ? [] : drop([term('COM', 'L', on(at, 'L')), term('L1', 'SL', on(at, 'SL'))]) })
+    if (!groups.length) blocks.push({ title: 'Switch', note: isLighting(c) ? 'This switch does not work anything yet.' : undefined, terminals: drop([term('COM', 'L', on(at, ...LIVE)), term('L1', 'SL', on(at, 'SL', 'SF'))]) })
     const neutrals = sensor ? on(at.filter((k) => k.role !== 'switch'), 'N') : on(at, 'N')
     blocks.push({
       title: 'Behind the plate',
@@ -1170,8 +1325,8 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
   const drops = at.filter((k) => k.role === 'switch')
   const switched = at.filter((k) => k.role === 'switched')
   const fan = isFan(pt.kind)
-  const loop = on(at, 'L')
-  const sl = on(at, 'SL')
+  const loop = on(at, ...LIVE)
+  const sl = on(at, 'SL', 'S1', 'S2', 'COM')
   const sf = on(at, 'SF')
   const group = groupOfLight(p, pt.id)
   const isSwitched = (!!group && group.switches.length > 0) || sl.length > 0 || sf.length > 0
@@ -1267,10 +1422,10 @@ export function lightingIssues(p: Project, circuitId: ID): LightingIssue[] {
     const exact = mine.find((k) => !used.has(k.id) && matches(k, w) && k.role === w.role)
     const k = exact ?? mine.find((x) => !used.has(x.id) && matches(x, w))
     const need = cableMakeup(p, { id: '', circuitId, a: w.a, b: w.b, route: 'auto', via: [], role: w.role, group: w.group })
-    if (!k) out.push({ level: 'fail', text: `No cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)}. It needs a ${need.name.toLowerCase()} — ${need.what.toLowerCase()}.`, pointId: w.b.t === 'p' ? w.b.id : undefined })
+    if (!k) out.push({ level: 'fail', text: `No cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)}. It needs a ${need.name.toLowerCase()}: ${lettersOf(need)}.`, pointId: w.b.t === 'p' ? w.b.id : undefined })
     else {
       used.add(k.id)
-      if (!exact) out.push({ level: 'fail', text: `The cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)} is set as ${ROLE_LABEL[k.role].toLowerCase()} but has to be ${ROLE_LABEL[w.role].toLowerCase()} (${need.name.toLowerCase()}).`, cableId: k.id })
+      if (!exact) out.push({ level: 'fail', text: `The cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)} carries ${coreLetters(p, k)} where this switching needs ${lettersOf(need)}.`, cableId: k.id })
     }
   }
   for (const k of mine) if (!used.has(k.id)) out.push({ level: 'warn', text: `The cable between ${nameOf(p, k.a)} and ${nameOf(p, k.b)} is not part of the wiring this switching needs.`, cableId: k.id })
@@ -1291,7 +1446,7 @@ export function lightingIssues(p: Project, circuitId: ID): LightingIssue[] {
   // cables with fewer cores than their job takes
   for (const k of mine) {
     const m = cableMakeup(p, k)
-    if (!k.uses && m.cores < m.usual) out.push({ level: 'warn', text: `The cable between ${nameOf(p, k.a)} and ${nameOf(p, k.b)} has ${m.cores} core${m.cores === 1 ? '' : 's'}; ${m.what.toLowerCase()} usually takes ${m.usual}.`, cableId: k.id })
+    if (!k.uses && m.cores < m.usual) out.push({ level: 'warn', text: `The cable between ${nameOf(p, k.a)} and ${nameOf(p, k.b)} has ${m.cores} core${m.cores === 1 ? '' : 's'}, where ${m.usual} would usually be used.`, cableId: k.id })
   }
   return out
 }

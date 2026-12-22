@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CABLE_TYPE, CABLE_TYPES } from '../elec/bs7671'
 import { cableSize, mergeSpec, ownSize, usualCpc } from '../elec/cables'
-import { CORE_COUNTS, cableMakeup, coreName, isLighting, rewireLighting } from '../model/lighting'
+import { CORE_COUNTS, cableMakeup, coreName, setCores } from '../model/lighting'
 import { keepCable, normaliseCable } from '../model/ops'
 import { useProject, useStore, useUi } from '../model/store'
 import type { Cable, CableSpec, CableTypeId, Circuit, ID } from '../model/types'
@@ -71,15 +71,14 @@ export function CableCard({ id }: { id: ID }) {
       const k = d.cables.find((x) => x.id === id)
       const cc = d.circuits.find((x) => x.id === k?.circuitId)
       if (!k || !cc) return
-      // a number of cores that is what the job takes anyway is not a difference worth keeping
-      const next = { ...patch }
-      if ('cores' in next) {
-        delete k.uses
-        if (next.cores === m.usual) next.cores = undefined
+      const { cores, ...rest } = patch
+      if (Object.keys(rest).length) {
+        const spec = mergeSpec(cc, k.spec, rest)
+        if (spec) k.spec = spec
+        else delete k.spec
       }
-      const spec = mergeSpec(cc, k.spec, next)
-      if (spec) k.spec = spec
-      else delete k.spec
+      // what has been set on the cores it had stays set
+      if (cores) setCores(d, k, cores)
       keepCable(k)
     }, key)
   return (
@@ -113,7 +112,6 @@ export function CableCard({ id }: { id: ID }) {
                 const k = d.cables.find((x) => x.id === id)
                 if (!k) return
                 delete k.spec
-                delete k.uses
               })
             }
           >
@@ -197,7 +195,7 @@ export function CablePen() {
           <div className="col gap8">
             <div className="small muted">Every cable you draw is this until you change it. Tap a cable once it is in to change just that one.</div>
             <CableFields type={z.type} csa={z.csa} cpc={pen?.cpc ?? (pen?.type || pen?.csa ? usualCpc(z.type, z.csa) : z.cpc)} cores={pen?.cores ?? 0} name={pen?.name} onChange={(patch) => set(patch.cores && patch.cores === pen?.cores ? { cores: undefined } : patch)} />
-            <div className="tiny muted">{pen?.cores ? 'Tap the number of cores again to leave it to the app.' : 'Cores: left to the app — two for a supply or a switch drop, three between two-way switches or to a fan.'}</div>
+            <div className="tiny muted">{pen?.cores ? 'Tap the number of cores again to leave it to the app.' : 'Cores: left to the app. It gives each cable as many as it needs; you can change them, and what each core is, once it is in.'}</div>
           </div>
         </Modal>,
         // the bar scrolls and clips what is in it: the window belongs to the page
@@ -205,9 +203,4 @@ export function CablePen() {
       )}
     </>
   )
-}
-
-/** After a cable's job or cores are changed by hand, lay the rest of a lighting circuit out round it. */
-export function settleRound(d: { circuits: Circuit[] } & Parameters<typeof rewireLighting>[0], circuitId: ID) {
-  if (isLighting(d.circuits.find((x) => x.id === circuitId))) rewireLighting(d, circuitId)
 }

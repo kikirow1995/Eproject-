@@ -54,7 +54,7 @@ export const POINT_KINDS: PointKind[] = [
   { id: 'pull-cord', label: 'Pull-cord switch', short: 'PC', group: 'Control', mount: 'ceiling', h: 2.4, watts: 0, control: true },
   { id: 'pir', label: 'PIR / presence detector', short: 'PIR', group: 'Control', mount: 'ceiling', h: 2.4, watts: 1, control: true },
   { id: 'fan-control', label: 'Ceiling fan speed controller', short: 'FS', group: 'Control', mount: 'wall', h: 1.2, watts: 0, control: true },
-  { id: 'fan-isolator', label: 'Fan isolator (3-pole)', short: 'FI', group: 'Control', mount: 'wall', h: 2.1, watts: 0, control: true },
+  { id: 'fan-isolator', label: '3-pole switch (fan isolator)', short: '3P', group: 'Control', mount: 'wall', h: 2.1, watts: 0, control: true },
   { id: 'thermostat', label: 'Thermostat', short: 'T', group: 'Control', mount: 'wall', h: 1.5, watts: 1, control: true },
   { id: 'timer', label: 'Timer / programmer', short: 'TM', group: 'Control', mount: 'wall', h: 1.5, watts: 2, control: true },
   { id: 'contactor', label: 'Contactor', short: 'K', group: 'Control', mount: 'wall', h: 1.6, watts: 5, control: true },

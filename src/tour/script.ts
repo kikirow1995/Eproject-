@@ -820,8 +820,14 @@ export const SECTIONS: Section[] = [
         fit: true,
       },
       {
+        title: 'What each core is',
+        say: 'Select a light, a switch or a fan to see the cables that come to it. Each core has a button for phase, permanent live, switched live, neutral and earth: tap one to change it.',
+        at: '.inspector .cable-here',
+        ui: pick('point', 'fan'),
+      },
+      {
         title: 'Two-way switching',
-        say: 'The landing light is worked from upstairs and from the hall. Put a two-way switch at each end and the strappers between them are run for you.',
+        say: 'The landing light is worked from upstairs and from the hall. Put a two-way switch at each end and the 3-core cable between them is run for you.',
         ui: on('g'),
         run: (p, c) => {
           c.id.swStairs = addPoint(p, 'switch-2way', G(c, 4.7, 0, 1.2, N), c.id.lightsF, undefined, { label: 'Stairs switch' }).id

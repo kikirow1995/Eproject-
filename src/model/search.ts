@@ -8,7 +8,7 @@ import { andAttics, storeys } from '../geom/attic'
 import { polyArea, roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
-import { ROLE_LABEL } from './lighting'
+import { coreLetters } from './lighting'
 import { NOTE_KIND, allNotes, placeWords } from './notes'
 import { circuitRef } from './ops'
 import { ASSET_TYPE, ROAD_KIND, buildingCode, isLinked } from './site'
@@ -202,7 +202,7 @@ export function buildIndex(p: Project): Found[] {
       group: 'items',
       id: k.id,
       title: `${a} to ${b}`,
-      sub: [k.role === 'feed' ? 'Cable leg' : ROLE_LABEL[k.role], c ? `${circuitRef(p, c)}. ${c.name}` : ''].filter(Boolean).join(' · '),
+      sub: [k.role === 'feed' && !k.uses ? 'Cable leg' : `Cable · ${coreLetters(p, k)}`, c ? `${circuitRef(p, c)}. ${c.name}` : ''].filter(Boolean).join(' · '),
       where: (k.a.t === 'b' ? whereBd.get(k.a.id) : wherePt.get(k.a.id)) ?? '',
       target: { t: 'cable', id: k.id },
       circuitId: k.circuitId,

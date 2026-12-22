@@ -5,7 +5,7 @@
 // two-way pair and back. R1+R2 at the lamp, its Zs and its volt drop all
 // include that, so it is worked out here for every lamp on a circuit.
 
-import { worked } from '../model/lighting'
+import { cableMakeup, worked } from '../model/lighting'
 import type { Cable, Circuit, ID, Project, SwitchGroup } from '../model/types'
 import { R20 } from './bs7671'
 import { cableSize, ownSize } from './cables'
@@ -102,22 +102,26 @@ export function lampRuns(p: Project, g: CircuitGraph, cables: readonly Cable[], 
 
     // how the live gets to the switches: with the supply, down from a light, or by way of another gang
     let entry: { sw: string; at: Step } | undefined
-    let from: { key: string; down: Step; cost: number } | undefined
+    let from: { key: string; down: Step; cost: number; way: typeof drops } | undefined
     for (const sw of switches) {
       const at = fed(sw)
       if (at && (!entry || at.cost < entry.at.cost)) entry = { sw, at }
     }
-    if (!entry) {
-      const tops = new Set(drops.flatMap((d) => [d.a, d.b]).filter((k) => !switches.includes(k)))
+    // down from a light first of all; failing that by any cable of the set with a live in it
+    const carriers = () => [...drops, ...others.filter((o) => cableMakeup(p, o.k).conductors.some((x) => x.as === 'L' || x.as === 'PL'))]
+    for (const pick of [() => drops, carriers]) {
+      if (entry) break
+      const way = pick()
+      const tops = new Set(way.flatMap((d) => [d.a, d.b]).filter((k) => !switches.includes(k)))
       for (const top of tops) {
         const at = fed(top)
         if (!at) continue
-        const down = spread(new Map([[top, { cost: 0, cables: [] }]]), drops)
+        const down = spread(new Map([[top, { cost: 0, cables: [] }]]), way)
         for (const sw of switches) {
           const d = down.get(sw)
           if (d && (!entry || at.cost + d.cost < entry.at.cost)) {
             entry = { sw, at: { cost: at.cost + d.cost, cables: [...at.cables, ...d.cables] } }
-            from = { key: top, down: d, cost: at.cost }
+            from = { key: top, down: d, cost: at.cost, way }
           }
         }
       }
@@ -139,7 +143,18 @@ export function lampRuns(p: Project, g: CircuitGraph, cables: readonly Cable[], 
       const d = across.get(sw)
       if (d) starts.set(sw, { cost: entry.at.cost + Math.max(0, 2 * all - d.cost), cables: [...entry.at.cables, ...through] })
     }
-    if (from) starts.set(from.key, { cost: from.cost + 2 * from.down.cost + 2 * all, cables: [...entry.at.cables, ...through] })
+    if (from) {
+      // it comes back up the way the live went down, and can be taken off at the top or anywhere it is joined on the way
+      let here = from.key
+      let left = from.down.cost
+      starts.set(here, { cost: from.cost + from.down.cost + left + 2 * all, cables: [...entry.at.cables, ...through] })
+      for (const k of from.down.cables) {
+        const l = from.way.find((x) => x.k === k)!
+        here = l.a === here ? l.b : l.a
+        left -= l.len
+        if (!starts.has(here)) starts.set(here, { cost: from.cost + from.down.cost + left + 2 * all, cables: [...entry.at.cables, ...through] })
+      }
+    }
     // on to the lamps: along the cables that carry the switched live, or a drop that is not the one the live came down
     const onward = [...others, ...drops.filter((d) => !from?.down.cables.includes(d.k))]
     const reached = spread(starts, onward)

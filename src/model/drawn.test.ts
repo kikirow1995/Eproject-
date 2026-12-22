@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { calcCircuit, pointExpectations } from '../elec/calc'
 import { rectPoly, v } from '../geom/geom'
 import { placeAuto } from './auto'
-import { addGang, cableMakeup, connectorCount, groupOfFan, groupOfLight, groupsOfSwitch, layAgain, lightingIssues, neutralAt, relay, setJoint, setNeutralAt, terminations } from './lighting'
+import { addGang, cableMakeup, clearCores, connectorCount, coreChoices, coreLetters, groupOfFan, groupOfLight, groupsOfSwitch, layAgain, lightingIssues, neutralAt, relay, setCore, setCores, setJoint, setNeutralAt, terminations } from './lighting'
 import { addBoard, addRoom, drawCable, newProject, removeCable } from './ops'
-import type { Cable, ID, Placed, Project } from './types'
+import { gangKey, workingOf } from './operate'
+import type { Cable, CoreFn, ID, Placed, Project } from './types'
 
 /** One room with a board just outside it. */
 function room() {
@@ -36,7 +37,7 @@ describe('cables drawn by hand', () => {
     // the cable put in for it goes, and the drop brings the neutral the fan now needs
     expect(between(p, light, fan)).toBeUndefined()
     expect(k.role).toBe('switched')
-    expect(fns(p, k)).toEqual(['L', 'SL', 'N', 'E'])
+    expect(fns(p, k)).toEqual(['PL', 'SL', 'N', 'E'])
     expect(fns(p, between(p, light, sw)!)).toEqual(['L', 'SL', 'N', 'E'])
     expect(lightingIssues(p, lights().id)).toEqual([])
     // and it is still there after the circuit is laid out again for something else
@@ -198,5 +199,172 @@ describe('cables of different sizes on one circuit', () => {
     expect(at(l1).r1).toBeCloseTo(near, 9)
     expect(after.r1 - near).toBeCloseTo(((r1 - near) * 7.41) / (c.csa === 1 ? 18.1 : 12.1), 6)
     expect(calcCircuit(p, c).vd!).toBeLessThan(before.vd!)
+  })
+})
+
+/** What runs with every switch pressed, and with none. */
+const running = (p: Project) => {
+  const at = (pos: Record<string, boolean>) => {
+    const w = workingOf(structuredClone(p), pos, {})
+    return { lit: [...w.lit], spin: [...w.spin], unwired: [...w.unwired] }
+  }
+  return { on: at(Object.fromEntries(p.switching.map((g) => [gangKey(g.id, g.switches[0]), true]))), off: at({}) }
+}
+const picks = (p: Project, k: Cable) => cableMakeup(p, k).conductors.slice(0, -1).map((c) => c.as)
+const setAll = (p: Project, k: Cable, to: CoreFn[]) => to.forEach((x, i) => setCore(p, k.id, i, x))
+
+describe('a light, a 3-pole switch, a light switch and a fan', () => {
+  for (const kind of ['extractor', 'ceiling-fan'])
+    for (const how of ['by hand', 'automatic'])
+      it(`works when drawn down through the 3-pole: ${kind}, ${how}`, () => {
+        const { p, put, draw, lights } = room()
+        const light = put('light', 2.5, 2)
+        if (how === 'by hand') lights().lightWiring = 'hand'
+        const iso = put('fan-isolator', 5, 1, 2.1)
+        const sw = put('switch1', 5, 3, 1.2)
+        const fan = put(kind, 0, 2, 2.1)
+        draw(light, iso)
+        draw(iso, sw)
+        // the switch is reached through the 3-pole now, and nothing is put in to go round it
+        expect(between(p, light, iso)).toBeTruthy()
+        expect(between(p, light, sw)).toBeUndefined()
+        draw(iso, fan)
+        expect(between(p, light, fan)).toBeUndefined()
+        expect(picks(p, between(p, light, iso)!)).toEqual(['PL', 'SL', 'N'])
+        expect(picks(p, between(p, iso, sw)!)).toEqual(['L', 'SL'])
+        expect(picks(p, between(p, iso, fan)!)).toEqual(['PL', 'SL', 'N'])
+        const r = running(p)
+        expect(r.on).toEqual({ lit: [light], spin: [fan], unwired: [] })
+        expect(r.off).toEqual({ lit: [], spin: [], unwired: [] })
+      })
+
+  it('goes on working whatever order the cores are used in', () => {
+    const { p, put, draw, lights } = room()
+    const light = put('light', 2.5, 2)
+    lights().lightWiring = 'hand'
+    const iso = put('fan-isolator', 5, 1, 2.1)
+    const sw = put('switch1', 5, 3, 1.2)
+    const fan = put('extractor', 0, 2, 2.1)
+    draw(light, iso)
+    draw(iso, sw)
+    draw(iso, fan)
+    setAll(p, between(p, light, iso)!, ['SL', 'N', 'L'])
+    setAll(p, between(p, iso, sw)!, ['SL', 'L'])
+    setAll(p, between(p, iso, fan)!, ['N', 'PL', 'SL'])
+    expect(picks(p, between(p, light, iso)!)).toEqual(['SL', 'N', 'L'])
+    expect(running(p).on).toEqual({ lit: [light], spin: [fan], unwired: [] })
+    // each pole of the 3-pole takes the cores that were said to be that
+    const poles = terminations(p, iso)[0].terminals.map((t) => t.wires.map((w) => w.core.as))
+    expect(poles.slice(0, 3)).toEqual([['L', 'L', 'PL'], ['SL', 'SL', 'SL'], ['N', 'N']])
+  })
+
+  for (const how of ['by hand', 'automatic'])
+    for (const first of ['switch', 'fan'])
+      it(`leaves the light on its own switch, and puts the fan on the one below the 3-pole: ${how}, ${first} first`, () => {
+        const { p, put, draw, lights } = room()
+        const light = put('downlight', 2.5, 2)
+        if (how === 'by hand') lights().lightWiring = 'hand'
+        const own = put('switch1', 5, 3, 1.2)
+        draw(light, own)
+        const iso = put('fan-isolator', 5, 1, 2.1)
+        const sw = put('switch1', 5, 2, 1.2)
+        const fan = put('extractor', 0, 2, 2.1)
+        draw(light, iso)
+        for (const to of first === 'switch' ? [sw, fan] : [fan, sw]) draw(iso, to)
+        expect(groupOfLight(p, light)!.switches).toEqual([own])
+        expect(groupOfLight(p, fan)!.switches).toEqual([sw])
+        // what comes from the light is a supply, and only the fan's switch wire goes below the 3-pole
+        expect(picks(p, between(p, light, iso)!)).toEqual(['L', 'N'])
+        expect(picks(p, between(p, iso, sw)!)).toEqual(['L', 'SL'])
+        expect(running(p).on).toEqual({ lit: [light], spin: [fan], unwired: [] })
+      })
+})
+
+describe('what each core is', () => {
+  it('is picked core by core, and stays as it was picked', () => {
+    const { p, put, draw } = room()
+    const light = put('light', 2.5, 2)
+    const sw = put('switch1', 5, 3, 1.2)
+    const k = between(p, light, sw)!
+    setCore(p, k.id, 0, 'SL')
+    // half way through changing them over, nothing is moved or taken away
+    expect(between(p, light, sw)?.id).toBe(k.id)
+    setCore(p, k.id, 1, 'L')
+    expect(picks(p, k)).toEqual(['SL', 'L'])
+    expect(k.role).toBe('switch')
+    expect(k.roleSet).toBeUndefined()
+    expect(terminations(p, sw)[0].terminals.map((t) => t.wires.map((w) => w.core.colour))).toEqual([['blue'], ['brown']])
+    expect(running(p).on.lit).toEqual([light])
+    // the rest of the circuit being laid out again does not touch it
+    put('light', 1, 1)
+    draw(light, sw)
+    relay(p)
+    expect(picks(p, k)).toEqual(['SL', 'L'])
+    clearCores(p, k.id)
+    expect(k.uses).toBeUndefined()
+    expect(picks(p, k)).toEqual(['L', 'SL'])
+  })
+
+  it('offers phase, permanent live, switched live, neutral, earth and not used, and the other phases only where there are three', () => {
+    expect(coreChoices({ phase: 'L1' }).map((x) => x.short)).toEqual(['L', 'PL', 'SL', 'N', 'E', '–'])
+    expect(coreChoices({ phase: '3P' }).map((x) => x.short)).toEqual(['L1', 'L2', 'L3', 'PL', 'SL', 'N', 'E', '–'])
+  })
+
+  it('calls every core between two-way switches a switched live, and still puts each on its own terminal', () => {
+    const { p, put } = room()
+    put('light', 2.5, 2)
+    const one = put('switch-2way', 5, 3, 1.2)
+    const two = put('switch-2way', 0, 3, 1.2)
+    const k = between(p, one, two)!
+    expect(coreLetters(p, k)).toBe('SL · SL · SL · E')
+    expect(fns(p, k)).toEqual(['S1', 'S2', 'COM', 'E'])
+    setAll(p, k, ['SL', 'SL', 'L'])
+    expect(k.role).toBe('strap')
+    expect(coreLetters(p, k)).toBe('SL · SL · L · E')
+    expect(fns(p, k)).toEqual(['S1', 'S2', 'COM', 'E'])
+    expect(running(p).on.lit).toHaveLength(1)
+  })
+
+  it('makes a supply of a cable with a live and a neutral and nothing switched', () => {
+    const { p, put, draw, lights } = room()
+    const light = put('light', 2.5, 2)
+    lights().lightWiring = 'hand'
+    const sw = put('switch1', 5, 3, 1.2)
+    draw(light, sw)
+    const k = between(p, light, sw)!
+    setAll(p, k, ['L', 'N'])
+    expect(k.role).toBe('feed')
+    expect(k.group).toBeUndefined()
+    // and it is the switch wire again as soon as a core is
+    setCore(p, k.id, 1, 'SL')
+    expect(k.role).toBe('switch')
+    expect(k.group).toBeTruthy()
+  })
+
+  it('keeps what was set when the number of cores is changed', () => {
+    const { p, put } = room()
+    const light = put('light', 2.5, 2)
+    const sw = put('switch1', 5, 3, 1.2)
+    const k = between(p, light, sw)!
+    setAll(p, k, ['SL', 'L'])
+    setCores(p, k, 3)
+    expect(picks(p, k)).toEqual(['SL', 'L', 'N'])
+    setCores(p, k, 5)
+    expect(picks(p, k)).toEqual(['SL', 'L', 'N', 'spare', 'spare'])
+    setCores(p, k, 2)
+    expect(picks(p, k)).toEqual(['SL', 'L'])
+    setCore(p, k.id, 1, 'E')
+    expect(cableMakeup(p, k).conductors[1]).toMatchObject({ colour: 'blue', as: 'E', sleeve: 'earth' })
+  })
+
+  it('keeps cores set before now, whatever they were called', () => {
+    const { p, put } = room()
+    const cf = put('ceiling-fan-light', 2.5, 2)
+    const sw = put('switch2', 5, 3, 1.2)
+    const k = between(p, cf, sw)!
+    k.uses = ['L', 'SL', 'SF']
+    k.spec = { cores: 3 }
+    expect(coreLetters(p, k)).toBe('L · SL · SL · E')
+    expect(fns(p, k)).toEqual(['L', 'SL', 'SF', 'E'])
   })
 })

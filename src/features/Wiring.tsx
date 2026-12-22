@@ -1,17 +1,18 @@
-import { AlertTriangle, Check, CircleHelp, Fan, Hand, Lightbulb, MousePointerClick, Pencil, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, Undo2, X } from 'lucide-react'
+import { AlertTriangle, Check, CircleHelp, Fan, Hand, Lightbulb, Minus, MousePointerClick, Pencil, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, Undo2, X } from 'lucide-react'
 import { workFrom } from '../model/operate'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, mergeSpec } from '../elec/cables'
 import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeOf, type Route, type Where } from '../elec/routes'
 import {
-  CORE_FN,
+  CORE_COUNTS,
   JOINTS,
   LIGHT_WIRING,
-  ROLE_LABEL,
   addGang,
   cableMakeup,
   canSwitch,
   canTakeGang,
+  clearCores,
+  coreChoices,
   dropTo,
   groupLetter,
   groupOfFan,
@@ -25,7 +26,8 @@ import {
   neutralAt,
   relay,
   removeSwitchFrom,
-  roleFor,
+  setCore,
+  setCores,
   setFanGroup,
   setJoint,
   setLightGroup,
@@ -38,7 +40,6 @@ import {
   type Core,
   type CoreColour,
   type LightWiring,
-  type Makeup,
   type Terminal,
 } from '../model/lighting'
 import { pointKind } from '../model/catalog'
@@ -46,10 +47,9 @@ import { clearRoute, legsOf, setLeg } from '../model/legs'
 import { normaliseCable, ringTail } from '../model/ops'
 import { ringToBoard, startCable } from '../model/placing'
 import { useHints, useProject, useStore } from '../model/store'
-import type { Cable, CableRole, Circuit, CoreFn, ID, JoinType, Leg, OutsideRun, Project, RouteMode } from '../model/types'
+import type { Cable, Circuit, ID, JoinType, Leg, OutsideRun, Project, RouteMode } from '../model/types'
 import { useState } from 'react'
 import { Field, Modal, Num, NumInput, Seg, Select, Toggle } from '../ui/kit'
-import { settleRound } from './CablePick'
 
 const act = () => useStore.getState()
 
@@ -74,30 +74,72 @@ export function CoreMark({ core }: { core: Core }) {
   )
 }
 
-const coreWords = (c: Core) => `${c.no ? `Core ${c.no}` : CORE_NAME[c.colour]}${c.sleeve ? ` (sleeved ${c.sleeve})` : ''}`
+const coreWords = (c: Core) => `${c.no ? `Core ${c.no}` : CORE_NAME[c.colour]}${c.sleeve ? ` (${c.sleeve} sleeve)` : ''}`
 
-/** The cores of a cable and what each is for. With `onUse`, what a core is used for can be changed. */
-export function CoreList({ m, onUse }: { m: Makeup; onUse?: (i: number, fn: CoreFn) => void }) {
+/**
+ * Every core of a cable, with a button for each thing it can be: phase,
+ * permanent live, switched live, neutral, earth or not used. The same whether it
+ * is opened from the cable or from an accessory at either end.
+ */
+export function CorePick({ id, counts: withCount = true }: { id: ID; counts?: boolean }) {
+  const p = useProject()
+  const cb = p.cables.find((x) => x.id === id)
+  if (!cb) return null
+  const c = p.circuits.find((x) => x.id === cb.circuitId)
+  const m = cableMakeup(p, cb)
+  const choices = coreChoices(c)
+  const cores = m.conductors.slice(0, -1)
+  const counts = c && cableSize(c, cb).type === 'te' ? CORE_COUNTS.filter((n) => n <= 4) : CORE_COUNTS
+  const fewer = [...counts].reverse().find((n) => n < m.cores)
+  const more = counts.find((n) => n > m.cores)
+  const resize = (n: number | undefined) =>
+    n &&
+    act().mutate((d) => {
+      const k = d.cables.find((x) => x.id === id)
+      if (!k) return
+      setCores(d, k, n)
+      k.drawn = true
+    })
   return (
     <div className="cores">
-      {m.conductors.map((c, i) => (
-        <div key={i} className="core-row">
-          <CoreMark core={c} />
-          <span className="small grow" style={{ minWidth: 0 }}>
-            <b>{c.no ? `Core ${c.no}` : CORE_NAME[c.colour]}</b>
-            {c.sleeve ? `, sleeved ${c.sleeve}` : ''} — {c.colour === 'earth' ? 'cpc, sleeved green-and-yellow at each end' : c.use}
-          </span>
-          {onUse && c.fn !== 'E' && (
-            <select className="input sm core-use" value={c.fn} onChange={(e) => onUse(i, e.target.value as CoreFn)} aria-label={`What the ${c.no ? `core ${c.no}` : CORE_NAME[c.colour].toLowerCase()} core is used for`}>
-              {CORE_FN.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.label}
-                </option>
+      {cores.map((core, i) => {
+        const name = core.no ? `Core ${core.no}` : CORE_NAME[core.colour]
+        return (
+          <div key={i} className={`core-row ${choices.length > 6 ? 'long' : ''}`}>
+            <CoreMark core={core} />
+            <span className="core-name">
+              {name}
+              {core.sleeve && <small>{core.sleeve} sleeve</small>}
+            </span>
+            <div className="core-fns" role="radiogroup" aria-label={`What the ${name.toLowerCase()} core is`}>
+              {choices.map((f) => (
+                <button key={f.id} role="radio" aria-checked={core.as === f.id} aria-label={f.label} title={f.label} className={`core-fn ${core.as === f.id ? 'on' : ''} ${f.id === 'spare' ? 'none' : ''}`} onClick={() => core.as !== f.id && act().mutate((d) => setCore(d, id, i, f.id))}>
+                  {f.short}
+                </button>
               ))}
-            </select>
-          )}
-        </div>
-      ))}
+            </div>
+          </div>
+        )
+      })}
+      <div className="row gap6 core-foot">
+        <span className="tiny muted grow">+ earth</span>
+        {(cb.uses || cb.roleSet) && (
+          <button className="btn sm ghost" onClick={() => act().mutate((d) => clearCores(d, id))} title="Put the cores back to what they would usually be for this cable">
+            <RefreshCw size={13} /> Usual
+          </button>
+        )}
+        {withCount && <div className="core-count" role="group" aria-label="Cores, besides the earth">
+          <button className="icon-btn sm" disabled={!fewer} onClick={() => resize(fewer)} aria-label="One core fewer">
+            <Minus size={14} />
+          </button>
+          <span className="tiny bold">
+            {m.cores} core{m.cores === 1 ? '' : 's'}
+          </span>
+          <button className="icon-btn sm" disabled={!more} onClick={() => resize(more)} aria-label="One core more">
+            <Plus size={14} />
+          </button>
+        </div>}
+      </div>
     </div>
   )
 }
@@ -228,78 +270,40 @@ function Issues({ list }: { list: { level: 'fail' | 'warn' | 'info'; text: strin
   )
 }
 
+/** A cable's cores, in its own panel. */
+export function CableCores({ id }: { id: ID }) {
+  const p = useProject()
+  const hints = useHints()
+  const cb = p.cables.find((x) => x.id === id)
+  if (!cb) return null
+  const wrong = hints && isLighting(p.circuits.find((x) => x.id === cb.circuitId)) ? lightingIssues(p, cb.circuitId).filter((i) => i.cableId === id) : []
+  return (
+    <div className="card tight col gap6">
+      <div className="section-title" style={{ margin: 0 }}>
+        What each core is
+      </div>
+      <CorePick id={id} counts={false} />
+      <div className="tiny faint">A core is one wire: what you set here is what it is at both ends. It can be set from the accessory at either end as well.</div>
+      <Issues list={wrong} />
+    </div>
+  )
+}
+
+/** Where a cable runs. */
 export function CableWiring({ id }: { id: ID }) {
   const p = useProject()
   const hints = useHints()
-  const [uses, setUses] = useState(false)
   const cb = p.cables.find((x) => x.id === id)
   if (!cb) return null
   const c = p.circuits.find((x) => x.id === cb.circuitId)
-  const m = cableMakeup(p, cb)
   const r = routeOf(p, cb, c)
   const set = (fn: (x: Cable) => void, key?: string) =>
     act().mutate((d) => {
       const x = d.cables.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
-  const wrong = hints && isLighting(c) ? lightingIssues(p, cb.circuitId).filter((i) => i.cableId === id) : []
-  const roles: CableRole[] = ['feed', 'switch', 'switched', 'strap', 'link']
   return (
     <>
-      <div className="card tight col gap6">
-        <div className="row between">
-          <div className="section-title" style={{ margin: 0 }}>
-            In this cable
-          </div>
-          <span className={`chip ${m.cores > 2 ? 'accent' : ''}`}>{m.name}</span>
-        </div>
-        <div className="small muted">{m.what}</div>
-        <CoreList
-          m={m}
-          onUse={
-            uses
-              ? (i, fn) =>
-                  set((x) => {
-                    x.uses = m.conductors.filter((k) => k.fn !== 'E').map((k, n) => (n === i ? fn : (k.fn as CoreFn)))
-                    x.drawn = true
-                  })
-              : undefined
-          }
-        />
-        <div className="row gap6 wrap">
-          <button className="btn sm" onClick={() => setUses(!uses)}>
-            {uses ? <Check size={14} /> : <Pencil size={14} />} {uses ? 'Done' : 'Change what each core does'}
-          </button>
-          {cb.uses && (
-            <button className="btn sm ghost" onClick={() => set((x) => void delete x.uses)}>
-              <RefreshCw size={14} /> Put them back
-            </button>
-          )}
-        </div>
-        <Select
-          label="What it does"
-          value={cb.roleSet ? cb.role : ('auto' as CableRole | 'auto')}
-          onChange={(v) =>
-            act().mutate((d) => {
-              const x = d.cables.find((q) => q.id === id)
-              if (!x) return
-              x.drawn = true
-              delete x.uses
-              if (v === 'auto') {
-                delete x.roleSet
-                x.role = roleFor({ ...d, cables: d.cables.filter((q) => q.id !== id) }, x.circuitId, x.a, x.b).role
-              } else {
-                x.role = v
-                x.roleSet = true
-              }
-              settleRound(d, x.circuitId)
-            })
-          }
-          options={[{ value: 'auto' as CableRole | 'auto', label: `Worked out — ${ROLE_LABEL[cb.role].toLowerCase()}` }, ...roles.map((q) => ({ value: q as CableRole | 'auto', label: ROLE_LABEL[q] }))]}
-        />
-        <Issues list={wrong} />
-      </div>
-
       <div className="card tight col gap6">
         <div className="row between">
           <div className="section-title" style={{ margin: 0 }}>

@@ -499,12 +499,14 @@ export interface Point extends Placed {
 }
 
 /**
- * What a core is used for: line (permanent live), neutral, switched live, the
- * switched live of the fan on a combined fan and light, the two strappers and
- * the common of two-way switching, the other phases, or nothing (parked).
+ * What a core is used for. The ones a person picks from are phase, permanent
+ * live, switched live, neutral, earth, the other phases, and nothing (parked).
+ * The rest are how a switched live is told from another in the same cable: the
+ * second one (a fan's, say), and the three between two-way switches by the
+ * terminal each goes to. They are all just "SL" on the screen.
  */
-export type CoreFn = 'L' | 'N' | 'SL' | 'SF' | 'S1' | 'S2' | 'COM' | 'L2' | 'L3' | 'spare'
-export type JoinOf = CoreFn | 'E'
+export type CoreFn = 'L' | 'PL' | 'SL' | 'N' | 'E' | 'L2' | 'L3' | 'spare' | 'SF' | 'S1' | 'S2' | 'COM'
+export type JoinOf = CoreFn
 
 /** How a set of conductors is joined at a point. */
 export type JoinType = 'terminal' | 'strip' | 'lever' | 'push' | 'crimp' | 'solder'
@@ -575,11 +577,11 @@ export interface Cable {
   group?: ID
   /** Drawn by hand: it stays as it was drawn, whatever the rest of the circuit does. */
   drawn?: boolean
-  /** What it does was chosen, not worked out. */
+  /** `role` follows from the cores as they were set by hand, and is not to be worked out again. */
   roleSet?: boolean
   /** Its own type, size or number of cores, where different from the circuit's. */
   spec?: CableSpec
-  /** What each core is used for, brown first, where that has been chosen. */
+  /** What each core is used for, brown first, where that has been set by hand. It is one wire, so it is the same at both ends. */
   uses?: CoreFn[]
   /** Measured end-to-end reading for this leg, Ω (fault finding). */
   measured?: number

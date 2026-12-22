@@ -18,7 +18,7 @@ export const isPressed = (pos: Positions | undefined, group: ID, switchId: ID) =
 /** Whether the switches of a set, as they stand, let the live through: any one of them changes it over. */
 export const setIsOn = (g: SwitchGroup, pos: Positions | undefined) => g.switches.reduce((on, s) => on !== isPressed(pos, g.id, s), false)
 
-export const givesLight = (kind: string) => (POINT_KIND[kind]?.group === 'Lighting' && !isSwitch(kind)) || kind === 'ceiling-fan-light'
+export const givesLight = (kind: string) => (POINT_KIND[kind]?.group === 'Lighting' && !isSwitch(kind) && kind !== 'ceiling-fan') || kind === 'ceiling-fan-light'
 /** Fittings with a battery of their own, that light when the supply fails. A sign is lit all the time; an emergency light only then. */
 const onBattery = (kind: string) => kind === 'emergency-light' || kind === 'exit-sign'
 const turns = (kind: string) => isCeilingFan(kind) || kind === 'extractor'

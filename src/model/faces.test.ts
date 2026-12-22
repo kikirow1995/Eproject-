@@ -3,8 +3,8 @@ import { routeOf, tailPath, voidBand } from '../elec/routes'
 import { rectPoly, v } from '../geom/geom'
 import { faceAt, faceBehind, faceFor, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace } from './faces'
 import { addBoard, addCircuit, addLevel, addOpening, addPoint, addRoom, connect, newProject } from './ops'
-import { addCableCorners, finishCable, joinTail, leaveCable, resumeTail, startCable, undoCableCorner } from './placing'
-import { useStore } from './store'
+import { addCableCorners, finishCable, joinTail, landTail, leaveCable, resumeTail, tailNear, startCable, undoCableCorner } from './placing'
+import { migrate, useStore } from './store'
 import type { ID, Placed } from './types'
 
 /** Two rooms side by side on the ground floor (a party wall at x = 4), a storey above, a board and a sockets circuit. */
@@ -228,6 +228,43 @@ describe('runs left part-way', () => {
     // left again, it is the same loose end, not a second one
     leaveCable()
     expect(project().tails).toHaveLength(1)
+  })
+
+  it('leaves nothing behind once a cable has been taken to an item', () => {
+    const { a, far } = start()
+    startCable({ t: 'p', id: a.id })
+    const cableId = finishCable({ t: 'p', id: far.id })
+    expect(cableId).toBeTruthy()
+    // ready to carry on from there, but there is no end to leave
+    expect(ui().cableDraft).toMatchObject({ from: { id: far.id }, pts: [], joined: true })
+    expect(leaveCable()).toBeUndefined()
+    expect(project().tails ?? []).toHaveLength(0)
+    expect(ui().cableDraft).toBeUndefined()
+    expect(project().cables.some((k) => k.id === cableId)).toBe(true)
+  })
+
+  it('connects a loose end that stops at an item to that item', () => {
+    const { a, far } = start()
+    startCable({ t: 'p', id: a.id })
+    addCableCorners([v(1.2, 1), v(2.1, 2.9)])
+    const id = leaveCable()!
+    const near = tailNear(project(), id)!
+    expect(near.id).toBe(far.id)
+    const cableId = landTail(id, near)!
+    expect(project().tails).toHaveLength(0)
+    const k = project().cables.find((x) => x.id === cableId)!
+    // the corner put down beside the item was meant for the item
+    expect(k.via).toEqual([v(1.2, 1)])
+  })
+
+  it('clears the stubs an earlier version left at items that have their cable', () => {
+    const { p, a, far, circuit } = start()
+    connect(p, circuit.id, { t: 'p', id: a.id }, { t: 'p', id: far.id })
+    p.tails = [
+      { id: 'stub', from: { t: 'p', id: far.id }, pts: [], end: null },
+      { id: 'real', from: { t: 'p', id: a.id }, pts: [{ at: v(1, 1), leg: null }], end: null },
+    ]
+    expect(migrate(p).tails!.map((t) => t.id)).toEqual(['real'])
   })
 
   it('joins two loose ends into one cable, by every corner of both', () => {

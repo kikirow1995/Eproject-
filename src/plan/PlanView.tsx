@@ -1,9 +1,9 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
-import { guardTap, hitUnder } from './hit'
+import { guardTap, hitUnder, itemNear } from './hit'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, ownSize } from '../elec/cables'
-import { routeCorners, routeOf, tailPath, voidBand } from '../elec/routes'
+import { nodeName, routeCorners, routeOf, tailPath, voidBand } from '../elec/routes'
 import {
   add,
   bbox,
@@ -821,6 +821,9 @@ export function PlanView() {
       }
       case 'connect': {
         const cd = ui.cableDraft
+        // a tap right beside an item means the item: a cable taken to it ends there, not at a corner next to it
+        const near = ht === 'point' || ht === 'board' || ht === 'tail' ? null : nearItem(sx, sy, cd?.from)
+        if (near) return cd ? void finishCable(near) : startCable(near)
         if (ht === 'tail') {
           // a loose end: pick it up — or, with a cable in hand, join the two
           if (!cd) resumeTail(hid)
@@ -939,6 +942,13 @@ export function PlanView() {
   const usesHover = () => ui.pickWall || (ui.tool === 'connect' ? !!ui.cableDraft : ['point', 'board', 'road', 'ground', 'wall', 'poly'].includes(ui.tool))
 
   // ── Pointer handling ──
+  /** The item right beside a place on the screen, if there is one: what a tap that just misses it was meant for. */
+  const nearItem = (sx: number, sy: number, not?: NodeRef): NodeRef | undefined => {
+    const r = svgRef.current?.getBoundingClientRect()
+    const [t, id] = (r ? itemNear(svgRef.current, sx + r.left, sy + r.top, not && `${not.t === 'b' ? 'board' : 'point'}:${not.id}`) : null)?.split(':') ?? []
+    return id ? { t: t === 'board' ? 'b' : 'p', id } : undefined
+  }
+
   const hitOf = (e: React.PointerEvent): string | null => {
     if (ui.tool !== 'site') return hitUnder(e)
     // laying out the site: whatever is in a building — a room, a door, a socket — is the building
@@ -1053,12 +1063,12 @@ export function PlanView() {
     }
     if (ui.tool === 'connect') {
       // press on the item a cable starts at, or on the end of the one being drawn, and drag to draw its run
-      const onItem = ht === 'point' || ht === 'board'
+      const onItem: NodeRef | undefined = ht === 'point' || ht === 'board' ? { t: ht === 'board' ? 'b' : 'p', id: hid } : cd || ht === 'tail' ? undefined : nearItem(x, y)
       const tip = tipOf()
       const tipPx = tip ? { x: (tip.x - view.cx) * view.k + size.w / 2, y: (tip.y - view.cy) * view.k + size.h / 2 } : undefined
       const atTip = !!tipPx && Math.hypot(tipPx.x - x, tipPx.y - y) < 26
       if ((onItem && !cd) || atTip) {
-        gesture.current = { kind: 'draw', start: onItem && !cd ? { t: ht === 'board' ? 'b' : 'p', id: hid } : undefined, pts: [], sx: x, sy: y, moved: false, tapHit: hit }
+        gesture.current = { kind: 'draw', start: cd ? undefined : onItem, pts: [], sx: x, sy: y, moved: false, tapHit: hit }
         return
       }
     }
@@ -1476,7 +1486,7 @@ export function PlanView() {
       // let go over an item: the cable ends there
       const under = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-hit]')?.getAttribute('data-hit') ?? ''
       const [ut, uid2] = under.split(':')
-      const end: NodeRef | undefined = ut === 'point' || ut === 'board' ? { t: ut === 'board' ? 'b' : 'p', id: uid2 } : undefined
+      const end: NodeRef | undefined = ut === 'point' || ut === 'board' ? { t: ut === 'board' ? 'b' : 'p', id: uid2 } : nearItem(x, y, draft.from)
       const stop = end && !sameNode(end, draft.from) ? end : undefined
       let corners = tidyTrace([...g.pts, toSiteXY(x, y)], from)
       if (stop) {
@@ -2793,7 +2803,7 @@ export function PlanView() {
       {ui.tool === 'connect' && cd && !ui.pickWall && (
         <div className="float pick-bar draw-bar" role="group" aria-label="The cable being drawn">
           <span>
-            {cd.pts.length ? `${cd.pts.length} corner${cd.pts.length === 1 ? '' : 's'} — tap where it ends` : 'Tap each corner, or drag from the dot. Tap where it ends.'}
+            {cd.pts.length ? `${cd.pts.length} corner${cd.pts.length === 1 ? '' : 's'} — tap where it ends` : cd.joined ? `Connected to ${nodeName(p, cd.from)}. To carry on from there, tap the next item.` : 'Tap each corner, or drag from the dot. Tap where it ends.'}
           </span>
           {(() => {
             const ring = openRingAt(p, cd.from)
@@ -2815,16 +2825,19 @@ export function PlanView() {
                 </button>
               ) : null
             })()}
-          <button className="btn sm" onClick={() => leaveCable()} title="Leave the run where it has got to. It stays on the drawing as a loose end, to carry on or to join to another.">
-            Leave it here
-          </button>
+          {/* with nothing drawn since the last item there is no end to leave: that cable is in */}
+          {cd.pts.length > 0 && (
+            <button className="btn sm" onClick={() => leaveCable()} title="Leave the run where it has got to. It stays on the drawing as a loose end, to carry on or to join to another.">
+              Leave as a loose end
+            </button>
+          )}
           {cd.pts.length > 0 && (
             <button className="btn sm" onClick={undoCableCorner}>
               Undo corner
             </button>
           )}
-          <button className="btn sm" onClick={cancelCable}>
-            Cancel
+          <button className={`btn sm ${cd.joined && !cd.pts.length ? 'primary' : ''}`} onClick={cancelCable}>
+            {cd.joined && !cd.pts.length ? 'Done' : 'Cancel'}
           </button>
         </div>
       )}

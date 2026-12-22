@@ -6,7 +6,7 @@ import { andAttics, storeys } from '../geom/attic'
 import { newRoofWindow } from '../geom/roofwindows'
 import { findRoofWindow, placeInSlope } from '../model/attic'
 import { roofForm, roofOver } from '../geom/roof'
-import { CableWiring, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
+import { CableCores, CableWiring, CorePick, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
 import { CableCard } from './CablePick'
 import { MEASURED_ZS_FACTOR, R20, REF_METHOD } from '../elec/bs7671'
@@ -20,8 +20,8 @@ import { floorType, roomJoists } from '../geom/voids'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
 import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
 import { legLabel } from '../model/legs'
-import { ROLE_LABEL, cableMakeup, relay } from '../model/lighting'
-import { removeTail, resumeTail } from '../model/placing'
+import { cableMakeup, relay } from '../model/lighting'
+import { landTail, removeTail, resumeTail, tailNear } from '../model/placing'
 import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, hostedOn, jointAt, moveHosted, moveJoint, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces, today } from '../model/ops'
 import { ASSET_TYPE, ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isAutoCode, isLinked, nextAssetCode, setBuildingCode } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
@@ -85,6 +85,7 @@ function TailEditor({ id }: { id: ID }) {
   const p = useProject()
   const t = (p.tails ?? []).find((x) => x.id === id)
   if (!t) return null
+  const near = tailNear(p, id)
   return (
     <>
       <dl className="kv">
@@ -97,7 +98,12 @@ function TailEditor({ id }: { id: ID }) {
       </dl>
       <div className="tiny faint">A loose end stays on every drawing — plan, ceiling, under the floor and the wall it is at — until it is carried on to an item or joined to another loose end. With the Cable tool, tap one and then the other to join them.</div>
       <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-        <button className="btn sm primary" onClick={() => resumeTail(id)}>
+        {near && (
+          <button className="btn sm primary" onClick={() => landTail(id, near)}>
+            <Link2 size={15} /> Connect to {nodeName(p, near)}
+          </button>
+        )}
+        <button className={`btn sm ${near ? '' : 'primary'}`} onClick={() => resumeTail(id)}>
           <Spline size={15} /> Carry it on
         </button>
         <span className="grow" />
@@ -785,6 +791,28 @@ function PointEditor({ id }: { id: ID }) {
       </div>
       <SwitchCard id={id} />
       <LightCard id={id} />
+      <RingOpen circuitId={c?.kind === 'ring' ? c.id : undefined} />
+      {cables.length > 0 && (
+        <div className="col gap4">
+          <div className="section-title">Cables here, and what each core is</div>
+          {cables.map((cb) => {
+            const other = sameNode(cb.a, me) ? cb.b : cb.a
+            const cc = p.circuits.find((x) => x.id === cb.circuitId)
+            return (
+              <div key={cb.id} className="card tight col gap4 cable-here">
+                <button className="cable-open" onClick={() => act().select({ t: 'cable', id: cb.id })} title="Open this cable">
+                  <CableIcon size={14} color={cc?.color} />
+                  <span className="grow ellipsis small bold">To {nodeName(p, other)}</span>
+                  {cc && <CableTag p={p} cb={cb} c={cc} />}
+                  <span className="mono tiny muted" style={{ whiteSpace: 'nowrap' }}>{cableLength(p, cb, cc).toFixed(1)} m</span>
+                </button>
+                <CorePick id={cb.id} />
+              </div>
+            )
+          })}
+          <div className="tiny faint">A core is one wire, so what you set here is what it is at the other end too.</div>
+        </div>
+      )}
 
       {c && res && exp && (
         <div className="card tight col gap4" style={{ borderLeft: `3px solid ${c.color}` }}>
@@ -848,27 +876,6 @@ function PointEditor({ id }: { id: ID }) {
         </div>
       )}
 
-      <RingOpen circuitId={c?.kind === 'ring' ? c.id : undefined} />
-      {cables.length > 0 && (
-        <div className="col gap4">
-          <div className="section-title">Connections</div>
-          {cables.map((cb) => {
-            const other = sameNode(cb.a, me) ? cb.b : cb.a
-            const cc = p.circuits.find((x) => x.id === cb.circuitId)
-            return (
-              <div key={cb.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().select({ t: 'cable', id: cb.id })}>
-                <CableIcon size={14} color={cc?.color} />
-                <div className="grow ellipsis small">
-                  {cb.role !== 'feed' ? `${ROLE_LABEL[cb.role]} · ` : ''}
-                  {nodeName(p, other)}
-                </div>
-                {cc && <CableTag p={p} cb={cb} c={cc} />}
-                <span className="mono tiny muted">{cableLength(p, cb, cc).toFixed(1)} m</span>
-              </div>
-            )
-          })}
-        </div>
-      )}
       <Terminals id={id} />
       <Text label="Remarks" value={pt.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `pn${id}`)} />
       <NotesOn on={{ t: 'point', id }} />
@@ -1163,6 +1170,7 @@ function CableEditor({ id }: { id: ID }) {
         </div>
       )}
       <CableCard id={id} />
+      <CableCores id={id} />
       <dl className="kv">
         <dt>From</dt>
         <dd className="ellipsis">{nodeName(p, cb.a)}</dd>

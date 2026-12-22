@@ -6,10 +6,10 @@ import { orderedNodes } from '../elec/network'
 import { FAULT_GROUP, expectations, faultCounts, findings, high, ifBroken, legRows, siteFaults, type Fault, type FaultGroup } from '../elec/readings'
 import { nodeKey, nodeName } from '../elec/routes'
 import { pointKind } from '../model/catalog'
-import { ROLE_LABEL } from '../model/lighting'
+import { coreLetters } from '../model/lighting'
 import { circuitRef } from '../model/ops'
 import { useHints, readOnly, useProject, useStore, useUi } from '../model/store'
-import type { Cable, Circuit, CircuitTest, ID, LegTest, NodeRef, PointTest } from '../model/types'
+import type { Cable, Circuit, CircuitTest, ID, LegTest, NodeRef, PointTest, Project } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { Empty, fmtOhm, NumInput, Seg, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
@@ -484,8 +484,8 @@ function P2P({ circuitId }: { circuitId: ID }) {
 
 const ROUTE_WORDS: Record<string, string> = { ceiling: 'above the ceiling', floor: 'under the floor', wall: 'in the wall', direct: 'straight across' }
 
-/** What a leg is, in a few words: its part in the circuit, or where it is run. */
-const legWords = (k: Cable): string => (k.role && k.role !== 'feed' ? ROLE_LABEL[k.role] : k.outside ? 'out of doors' : k.route !== 'auto' ? ROUTE_WORDS[k.route] ?? '' : k.manual ? 'drawn by hand' : '')
+/** What a leg is, in a few words: its cores where it is more than a supply, or where it is run. */
+const legWords = (p: Project, k: Cable): string => ((k.role && k.role !== 'feed') || k.uses ? coreLetters(p, k) : k.outside ? 'out of doors' : k.route !== 'auto' ? ROUTE_WORDS[k.route] ?? '' : k.manual ? 'drawn by hand' : '')
 
 /** Every cable of the circuit, one by one: what each should read on its own, and what it does. */
 function Legs({ circuitId }: { circuitId: ID }) {
@@ -581,7 +581,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
                     <div className="bold ellipsis">
                       {nodeName(p, row.from)} → {nodeName(p, row.to)}
                     </div>
-                    <div className="tiny muted ellipsis">{[`${row.length.toFixed(1)} m`, legWords(row.cable), row.closing ? 'closes the loop' : ''].filter(Boolean).join(' · ')}</div>
+                    <div className="tiny muted ellipsis">{[`${row.length.toFixed(1)} m`, legWords(p, row.cable), row.closing ? 'closes the loop' : ''].filter(Boolean).join(' · ')}</div>
                   </div>
                   {STATUS[row.status]}
                   {acts(row)}
@@ -645,7 +645,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
                           <span className="bold">
                             {nodeName(p, row.from)} → {nodeName(p, row.to)}
                           </span>
-                          <span className="tiny muted">{[' ', legWords(row.cable), row.closing ? 'closes the loop' : ''].filter(Boolean).join(' · ')}</span>
+                          <span className="tiny muted">{[' ', legWords(p, row.cable), row.closing ? 'closes the loop' : ''].filter(Boolean).join(' · ')}</span>
                         </span>
                       </span>
                     </td>

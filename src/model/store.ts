@@ -44,6 +44,8 @@ export interface CableDraft {
   from: NodeRef
   /** The corners put down so far, in site plan coordinates, each with where the stretch arriving at it is run. */
   pts: { at: Vec2; leg: Leg | null }[]
+  /** It carries on from an item the last cable has just been taken to. */
+  joined?: boolean
   /** The loose end this was picked up from: it goes once the cable is finished, and stays if the drawing is given up. */
   tailId?: ID
 }
@@ -353,6 +355,8 @@ function upgrade(p: Project): Project {
       // waypoints from before routes could be drawn by hand were stops on a hand-made route
       if (k.via.length && k.manual === undefined) k.manual = true
     }
+    // a stub with no run to it, left at an item that has its cable: there was never anything to carry on
+    if (d.tails?.length) d.tails = d.tails.filter((t) => t.pts.length || (t.end && t.end.in !== 'wall' && !d.cables.some((k) => k.a.id === t.from.id || k.b.id === t.from.id)))
     // which switch works which light, for projects from before that was recorded
     if (!Array.isArray(d.switching)) deriveSwitching(d)
     for (const pt of d.points) {

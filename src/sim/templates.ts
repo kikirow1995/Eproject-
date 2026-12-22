@@ -78,7 +78,7 @@ function twoWay(): Schematic {
     [20, 6],
     [2, 6],
   ])
-  return b.done('Two-way lighting', 'Two strappers run between the switches. Either switch changes the light over, wherever the other one is.')
+  return b.done('Two-way lighting', 'Two switched lives run between the switches. Either switch changes the light over, wherever the other one is.')
 }
 
 function intermediate(): Schematic {
@@ -101,7 +101,7 @@ function intermediate(): Schematic {
     [22, 6],
     [2, 6],
   ])
-  return b.done('Two-way and intermediate', 'A light worked from three places: a two-way switch at each end and an intermediate between them, which swaps the strappers over.')
+  return b.done('Two-way and intermediate', 'A light worked from three places: a two-way switch at each end and an intermediate between them, which swaps the two switched lives over.')
 }
 
 function loopIn(): Schematic {

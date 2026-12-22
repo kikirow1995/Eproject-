@@ -4537,10 +4537,100 @@ kbd {
 .cable-card {
   border-left: 3px solid var(--accent);
 }
-.core-use {
-  flex: 0 1 172px;
+.cable-here {
+  padding-top: 6px;
+}
+.cable-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.core-name {
+  flex: 0 0 66px;
   min-width: 0;
-  height: 30px;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.core-name small {
+  display: block;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.core-fns {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+}
+.core-fn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.core-fn.none {
+  color: var(--muted);
+}
+.core-fn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+/* with the other two phases to pick from as well, the buttons go on a line of their own */
+.core-row.long {
+  flex-wrap: wrap;
+}
+.core-row.long .core-name {
+  flex: 1 1 auto;
+}
+.core-row.long .core-fns {
+  flex: 1 0 100%;
+}
+.cores {
+  container-type: inline-size;
+}
+/* in a narrow side panel too */
+@container (max-width: 280px) {
+  .core-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .core-name {
+    flex: 1 1 auto;
+  }
+  .core-name small {
+    display: inline;
+    margin-left: 5px;
+  }
+  .core-fns {
+    flex: 1 0 100%;
+  }
+  .core-fn {
+    height: 30px;
+  }
+}
+.core-foot,
+.core-count {
+  display: flex;
+  align-items: center;
+}
+.core-count {
+  gap: 4px;
 }
 .terminal-head {
   display: flex;

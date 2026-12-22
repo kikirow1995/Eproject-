@@ -25,7 +25,7 @@ function Ring({ selector }: { selector?: string }) {
       try {
         for (const el of document.querySelectorAll(selector)) {
           // inside a dialog or a page that scrolls, bring it into view first (that one only: nothing else is moved)
-          const body = shown ? null : el.closest('.modal-body, .page')
+          const body = shown ? null : el.closest('.modal-body, .page, .inspector .body')
           if (body) {
             const r0 = el.getBoundingClientRect()
             const b0 = body.getBoundingClientRect()

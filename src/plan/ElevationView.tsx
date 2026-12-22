@@ -7,16 +7,16 @@
 // ceiling line and one below the floor stand for the joist spaces: a cable
 // taken into one of them is picked up again in the ceiling or under-floor view.
 
-import { guardTap, hitUnder } from './hit'
+import { guardTap, hitUnder, itemNear } from './hit'
 import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, FlipHorizontal2, Maximize, Minus, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { nodeItem, routeOf, tailPath } from '../elec/routes'
+import { nodeItem, nodeName, routeOf, tailPath } from '../elec/routes'
 import { headAt, slopeBreaks } from '../geom/attic'
 import { fromSite, toSite, v } from '../geom/geom'
 import { floorType } from '../geom/voids'
 import { ASSET_CATEGORY, kindName, pointKind } from '../model/catalog'
 import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace, type FaceRun, type Frame } from '../model/faces'
-import { addCableCorners, finishCable, joinTail, leaveCable, nextLeg, placeBoard, placeItem, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
+import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeBoard, placeItem, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
 import { ASSET_TYPE, addAssetOfType, isLinked } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Board, ID, NodeRef, Point, Vec2 } from '../model/types'
@@ -182,6 +182,11 @@ export function ElevationView() {
     return { runs, tip: onWall ? { s: Math.max(0, Math.min(L, q.s)), z } : null, pen, from: it }
   }, [cd, p, building, level, f, L, H, ui.cableRoute, ui.cableH]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** The run has set off up to the ceiling or down under the floor, with no corner yet. */
+  const risen = !!cd && !cd.pts.length && leavesItem()
+  /** The last cable has just been taken to an item, and nothing has been drawn since. */
+  const landed = !!cd?.joined && !cd.pts.length && !risen
+
   /** Where a tap on the wall lands: on the 50 mm grid, and onto the height or line of what is already there if it is close. */
   const place = (s: number, z: number) => {
     let ss = Math.max(0, Math.min(L, snap(s)))
@@ -221,8 +226,14 @@ export function ElevationView() {
     setUi({ cableRoute: 'wall', cableH: z })
   }
 
-  const tapAt = (x: number, y: number, hit: string | null) => {
+  const tapAt = (x: number, y: number, on: string | null) => {
     const w = toWall(x, y)
+    let hit = on
+    if (ui.tool === 'connect' && !/^(point|board|tail):/.test(on ?? '')) {
+      // a tap right beside an item means the item: a cable taken to it ends there, not at a corner next to it
+      const r = svgRef.current?.getBoundingClientRect()
+      if (r) hit = itemNear(svgRef.current, x + r.left, y + r.top, cd && `${cd.from.t === 'b' ? 'board' : 'point'}:${cd.from.id}`) ?? on
+    }
     const [ht, hid] = hit ? hit.split(':') : [null, '']
     const band: 'ceiling' | 'floor' | null = w.z > (slope ? headOn(w.s) + 0.03 : H - 0.02) ? 'ceiling' : w.z < 0.02 ? 'floor' : null
     const at = place(w.s, w.z)
@@ -778,6 +789,8 @@ export function ElevationView() {
           <span>
             {!draft
               ? ''
+              : landed
+                ? `Connected to ${nodeName(p, cd.from)}. To carry on from there, tap the next item, or where the cable goes next.`
               : draft.pen?.in === 'ceiling' || !draft.pen
                 ? `Up in the ceiling${draft.tip ? '' : ', away from this wall'}. Tap the wall where it comes down — or look at the ceiling to run it across.`
                 : draft.pen.in === 'floor'
@@ -801,16 +814,18 @@ export function ElevationView() {
               Look at the {draft?.pen?.in === 'floor' ? 'floor' : 'ceiling'}
             </button>
           )}
-          <button className="btn sm" onClick={() => leaveCable()}>
-            Leave it here
-          </button>
+          {(cd.pts.length > 0 || risen) && (
+            <button className="btn sm" onClick={() => leaveCable()} title="Leave the run where it has got to. It stays on the drawing as a loose end, to carry on or to join to another.">
+              Leave as a loose end
+            </button>
+          )}
           {cd.pts.length > 0 && (
             <button className="btn sm" onClick={undoCableCorner}>
               Undo corner
             </button>
           )}
-          <button className="btn sm ghost" onClick={cancelCable}>
-            Cancel
+          <button className={`btn sm ${landed ? 'primary' : 'ghost'}`} onClick={cancelCable}>
+            {landed ? 'Done' : 'Cancel'}
           </button>
         </div>
       )}
