@@ -37,9 +37,13 @@ jobs:
             fi
             echo "Not set up for Fly, so there is nothing to do."; exit 0
           fi
-          if ! printf %s "$FLY_APP" | grep -qE '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'; then
-            echo "::error::FLY_APP can only have small letters, numbers and dashes in it"; exit 1
+          # a phone puts in capitals and spaces by itself, and the whole address may have been given
+          app=$(printf %s "$FLY_APP" | tr -d '\r\n' | tr '[:upper:]' '[:lower:]' | sed -E 's#^ *(https?://)?##; s#/* *$##; s#\.fly\.dev$##; s#[ _]+#-#g')
+          if ! printf %s "$app" | grep -qE '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'; then
+            echo "::error::FLY_APP can only have letters, numbers and dashes in it, up to 63 of them"; exit 1
           fi
+          echo "::add-mask::$app"
+          echo "APP=$app" >> "$GITHUB_ENV"
           if [ -n "$SUPABASE_KEY" ]; then
             missing=
             for x in SUPABASE_PROJECT APP_URL CONTACT; do [ -n "${!x}" ] || missing="$missing $x"; done
@@ -78,17 +82,17 @@ jobs:
         if: steps.ready.outputs.go
         run: |
           # never put over the top of another website: only a new name, an empty one, or this app already
-          if machines=$($FLY machines list --app "$FLY_APP" --json 2>/dev/null); then
+          if machines=$($FLY machines list --app "$APP" --json 2>/dev/null); then
             if [ "$(printf %s "$machines" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).length')" != 0 ] &&
-               [ "$(curl -s --retry 5 --retry-all-errors --max-time 30 "https://$FLY_APP.fly.dev/which-app")" != eproject ]; then
+               [ "$(curl -s --retry 5 --retry-all-errors --max-time 30 "https://$APP.fly.dev/which-app")" != eproject ]; then
               echo "::error::Something else is already running under the name in FLY_APP. Choose a new name, so that it is left alone"; exit 1
             fi
           else
-            $FLY apps create "$FLY_APP" --org "${FLY_ORG:-personal}"
+            $FLY apps create "$APP" --org "${FLY_ORG:-personal}"
           fi
       - name: Put it there
         if: steps.ready.outputs.go
         run: |
-          $FLY deploy --app "$FLY_APP" --local-only --ha=false --yes
-          curl -sf --retry 10 --retry-all-errors --max-time 30 "https://$FLY_APP.fly.dev/which-app"
+          $FLY deploy --app "$APP" --local-only --ha=false --yes
+          curl -sf --retry 10 --retry-all-errors --max-time 30 "https://$APP.fly.dev/which-app"
           echo "::notice::The app is on Fly. Its address is the name in FLY_APP followed by .fly.dev"
