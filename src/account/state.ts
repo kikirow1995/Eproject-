@@ -31,8 +31,8 @@ export interface Prices {
 }
 
 export interface AccountState {
-  /** `new`: here from an email, and has to choose a password. `closed`: the account has been closed. */
-  phase: 'loading' | 'out' | 'new' | 'closed' | 'in'
+  /** `new`: here from an email, and has to choose a password. `link`: here from a link that the creator sent them. `closed`: the account has been closed. */
+  phase: 'loading' | 'out' | 'link' | 'new' | 'closed' | 'in'
   me?: Standing
   prices?: Prices
   /** Working from what is on the device, with no way to reach the account just now. */

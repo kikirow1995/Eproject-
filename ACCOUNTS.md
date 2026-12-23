@@ -82,9 +82,16 @@ Nobody can pay until step 5, but you can sign in, and let people in free.
 
 Nobody can do this from inside the app, so nobody else can make themselves the creator.
 
-## 4. Emails to other people
+## 4. Letting other people in
 
-Until this is done Supabase only sends a few emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp). So your own sign-up works, but nobody else's does.
+**With a link that you send yourself.** This needs nothing else setting up.
+
+1. **People → Add someone**. Put in their name and email, choose **Free** or **They pay**, and press **Make their link**.
+2. Send it to them by text, WhatsApp or your own email. They open it, choose a password, and they are in. If they pay, they are asked for a card first, which needs step 5.
+
+A link is only for the person it was made for, and lasts two weeks. **Send their link** by their name makes another, and stops the one before. Once they have joined the button says **New password**: that is for when they have forgotten theirs. It works once, and lasts a day. Only the creator can make links.
+
+**With emails that the app sends.** You need this only if you want people to sign themselves up, to get their own new password, or to be asked by your engineers. Until it is done Supabase only sends a few emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp).
 
 Open an account with an email sender, then in Supabase under **Authentication → Emails → SMTP settings** put in the details that it gives you.
 

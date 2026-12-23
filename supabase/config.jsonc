@@ -23,6 +23,7 @@
   "functions": {
     // each one checks for itself who is calling
     "billing": { "verify_jwt": false },
+    "join": { "verify_jwt": false },
     "people": { "verify_jwt": false },
     "stripe": { "verify_jwt": false }
   },

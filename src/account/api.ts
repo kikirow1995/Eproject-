@@ -8,6 +8,10 @@ import { type Prices, type Standing, useAccount } from './state'
 /** What the address said when the page was opened, before the sign-in library tidies it away. */
 const opened = typeof location === 'undefined' ? '' : location.hash
 const fromEmail = /[#&]type=(invite|recovery)\b/.test(opened)
+/** The code in a link that the creator sent them. */
+const code = /^#join=([\w-]+)$/.exec(opened)?.[1]
+/** Set while somebody who followed one still has a password to choose, in case the page is opened again first. */
+const CHOOSE = 'eproject-choose'
 /** Why a link from an email did not work, if it did not. */
 export const linkTrouble = /[#&]error/.test(opened) ? 'That link has been used already, or is too old. Sign in below, or ask for a new one.' : undefined
 
@@ -32,6 +36,7 @@ const remembered = (id: string): Standing | undefined => {
 /** Words for something that went wrong, for the person it happened to. */
 export function sorry(e: unknown): string {
   const said = e instanceof Error ? e.message : ((e as { message?: string })?.message ?? String(e))
+  if (/not authorized/i.test(said) && /email/i.test(said)) return 'Emails cannot be sent to that address yet. Ask your electrician, or whoever runs the app, for a link to join with.'
   if (/fetch|network|load failed/i.test(said)) return 'There is no connection just now. Try again when you have signal.'
   if (/invalid login credentials/i.test(said)) return 'That email address and password do not go together.'
   if (/email not confirmed/i.test(said)) return 'You have not confirmed your email address yet. Open the email we sent you and press the link in it.'
@@ -64,6 +69,7 @@ export async function check(): Promise<Standing | undefined> {
   const { data } = await db.auth.getSession()
   const id = data.session?.user.id ?? signedInHere()
   if (!id) {
+    chosen()
     useAccount.setState({ phase: 'out', me: undefined })
     return undefined
   }
@@ -88,7 +94,14 @@ let begun = false
 export async function begin(): Promise<void> {
   if (begun) return
   begun = true
-  if (fromEmail) useAccount.setState({ phase: 'new' })
+  addEventListener('hashchange', () => location.hash.startsWith('#join=') && location.reload())
+  void db
+    .from('prices')
+    .select('*')
+    .single()
+    .then(({ data: p }) => p && useAccount.setState({ prices: p as Prices }))
+  if (code) return useAccount.setState({ phase: 'link' })
+  if (fromEmail || localStorage.getItem(CHOOSE)) useAccount.setState({ phase: 'new' })
   db.auth.onAuthStateChange((event) => {
     // nothing more may be asked of the library from in here, so it is left until it has finished
     if (event === 'PASSWORD_RECOVERY') useAccount.setState({ phase: 'new' })
@@ -96,15 +109,31 @@ export async function begin(): Promise<void> {
   })
   await check()
   if (/^#(access_token|error)/.test(opened)) history.replaceState(null, '', here() + location.search)
-  void db
-    .from('prices')
-    .select('*')
-    .single()
-    .then(({ data: p }) => p && useAccount.setState({ prices: p as Prices }))
 }
 
+/** Whose link it is, and who is signed in here already, if that is somebody else. */
+export async function whoseLink(): Promise<{ name: string; email: string; kind: 'join' | 'password'; instead?: string }> {
+  const who = await ask<{ name: string; email: string; kind: 'join' | 'password' }>('join', { code })
+  const here = (await db.auth.getSession()).data.session?.user.email
+  return { ...who, instead: here && here !== who.email ? here : undefined }
+}
+
+/** Sign in with the link, and start again from the top: what is on the device is kept apart for each person. */
+export async function followLink(): Promise<void> {
+  const { token_hash, type } = await ask<{ token_hash: string; type: 'invite' | 'recovery' }>('join', { code, go: true })
+  const { error } = await db.auth.verifyOtp({ token_hash, type })
+  if (error) throw error
+  localStorage.setItem(CHOOSE, '1')
+  leaveLink()
+}
+export const leaveLink = () => {
+  history.replaceState(null, '', here())
+  location.reload()
+}
+export const chosen = () => localStorage.removeItem(CHOOSE)
+
 /** Ask the server to do something. What it says back when it will not is in words for the person. */
-export async function ask<T = { ok?: boolean; url?: string; done?: boolean }>(fn: 'billing' | 'people', body: Record<string, unknown>): Promise<T> {
+export async function ask<T = { ok?: boolean; url?: string; done?: boolean }>(fn: 'billing' | 'people' | 'join', body: Record<string, unknown>): Promise<T> {
   const { data } = await db.auth.getSession()
   const r = await fetch(`${SERVER.url}/functions/v1/${fn}`, {
     method: 'POST',
@@ -153,6 +182,7 @@ export async function backFromPaying(): Promise<string | undefined> {
 
 export async function leave(): Promise<void> {
   localStorage.removeItem(KEEP)
+  chosen()
   await db.auth.signOut({ scope: 'local' })
   location.replace(here())
 }

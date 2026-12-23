@@ -6,10 +6,10 @@ import { useEffect, useState } from 'react'
 import App from '../App'
 import { useStore } from '../model/store'
 import { setSpaceOf } from '../platform/storage'
-import { backFromPaying, begin, check, leave } from './api'
+import { backFromPaying, begin, check, chosen, leave } from './api'
 import './account.css'
 import { CONTACT } from './config'
-import { Front, SignIn, Welcome } from './SignIn'
+import { FromLink, Front, SignIn, Welcome } from './SignIn'
 import { useAccount } from './state'
 import { startSync } from './sync'
 import { Paywall } from './Paywall'
@@ -54,11 +54,13 @@ export default function Gate() {
         <div className="muted">Loading…</div>
       </div>
     )
+  if (phase === 'link') return <FromLink />
   if (phase === 'out') return <SignIn />
   if (phase === 'new')
     return (
       <Welcome
         onDone={() => {
+          chosen()
           useAccount.setState((s) => ({ phase: 'in', me: s.me && { ...s.me, agreed: true } }))
           void check()
         }}

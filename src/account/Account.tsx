@@ -5,6 +5,7 @@ import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 import { ask, check, db, leave, sorry } from './api'
 import { PackOffer, PayButton, usePack } from './Paywall'
 import { Password } from './SignIn'
+import { type Handed, type LinkTo, SendLink } from './SendLink'
 import { paidUp, pounds, type Standing, useAccount } from './state'
 import { syncNow, unsentIds } from './sync'
 import { Terms } from './Terms'
@@ -150,6 +151,9 @@ function Team({ me }: { me: Standing }) {
       .order('created_at')
       .then(({ data }) => setList((data as Mate[] | null) ?? undefined))
   useEffect(load, [me.firm])
+  // the creator can always hand somebody a link, whether or not emails have been set up
+  const byHand = me.role === 'creator'
+  const [link, setLink] = useState<LinkTo>()
   const cost = me.free || !prices ? '' : `${pounds(prices.engineer_extra)} a month is added to what you pay. `
   const set = async (x: Mate, on: boolean) => {
     if (on && cost && !(await confirmDialog(`Let ${x.name || x.email} back in?`, cost, 'Let them in', false))) return
@@ -180,6 +184,11 @@ function Team({ me }: { me: Standing }) {
             <div className="tiny muted ellipsis">{x.email}</div>
           </div>
           {x.status === 'removed' ? <span className="chip bad">Off</span> : !x.agreed_at && <span className="chip warn">Not joined yet</span>}
+          {byHand && x.id !== me.id && x.status !== 'removed' && (
+            <button className="btn sm" onClick={() => void tryTo(async () => setLink({ ...(await ask<Handed>('people', { do: 'link', id: x.id })), name: x.name, role: 'engineer', free: true }))}>
+              {x.agreed_at ? 'New password' : 'Send their link'}
+            </button>
+          )}
           {x.id !== me.id && (
             <button className="btn sm" onClick={() => void set(x, x.status === 'removed')}>
               {x.status === 'removed' ? 'Let back in' : 'Take off'}
@@ -198,7 +207,9 @@ function Team({ me }: { me: Standing }) {
               disabled={busy}
               onClick={() => {
                 setBusy(true)
-                void tryTo(() => ask('billing', { do: 'add-engineer', email, name }), `An email is on its way to ${email.trim()}.`).then(async (ok) => {
+                const who = { do: 'add-engineer', email, name }
+                const add = byHand ? async () => setLink({ ...(await ask<Handed>('billing', { ...who, link: true })), name, role: 'engineer', free: true, email: () => ask('billing', who) }) : () => ask('billing', who)
+                void tryTo(add, byHand ? undefined : `An email is on its way to ${email.trim()}.`).then(async (ok) => {
                   setBusy(false)
                   if (!ok) return
                   setAdding(false)
@@ -209,17 +220,21 @@ function Team({ me }: { me: Standing }) {
                 })
               }}
             >
-              {busy ? 'Sending…' : 'Ask them to join'}
+              {busy ? 'One moment…' : byHand ? 'Make their link' : 'Ask them to join'}
             </button>
           }
         >
           <div className="col gap12">
             <Text label="Name" value={name} onChange={setName} />
             <Text label="Email" value={email} onChange={setEmail} />
-            <p className="small muted">{cost}They get an email with a link to choose a password, and then see all of your company’s jobs.</p>
+            <p className="small muted">
+              {cost}
+              {byHand ? 'You get a link to send them, by text, WhatsApp or email. They choose a password' : 'They get an email with a link to choose a password'}, and then see all of your company’s jobs.
+            </p>
           </div>
         </Modal>
       )}
+      {link && <SendLink to={link} onClose={() => setLink(undefined)} />}
     </div>
   )
 }

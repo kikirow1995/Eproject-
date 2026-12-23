@@ -9,6 +9,7 @@ import { migrate, useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { gatherPictures } from '../platform/pictures'
 import { ask, db } from './api'
+import type { Handed, LinkTo } from './SendLink'
 import { paidUp, useAccount } from './state'
 import { addressOf, blobOf, FILES, syncNow, unsentIds } from './sync'
 
@@ -96,12 +97,13 @@ export async function give(ids: ID[], email: string, o: ShareOpts): Promise<void
   }
 }
 
-/** Ask somebody to join. `free` is for the creator to choose. True: they have an account already. */
-export async function invite(email: string, name: string, free: boolean): Promise<boolean> {
+/** Ask somebody to join. For the creator, who chooses whether it is free, it makes a link for them to send on. */
+export async function invite(email: string, name: string, free: boolean): Promise<{ already?: boolean; to?: LinkTo }> {
   const creator = useAccount.getState().me?.role === 'creator'
-  if (creator && (await customers([email.trim().toLowerCase()]))[0]?.joined) return true
-  const got = creator ? await ask('people', { do: 'invite', role: 'customer', email, name, free }) : await ask<{ already?: boolean }>('billing', { do: 'invite-customer', email, name })
-  return !!(got as { already?: boolean } | undefined)?.already
+  if (creator && (await customers([email.trim().toLowerCase()]))[0]?.joined) return { already: true }
+  if (!creator) return { already: !!(await ask<{ already?: boolean }>('billing', { do: 'invite-customer', email, name })).already }
+  const who = { do: 'invite', role: 'customer', email, name, free }
+  return { to: { ...(await ask<Handed>('people', { ...who, link: true })), name, role: 'customer', free, email: () => ask('people', who) } }
 }
 
 export async function stopSharing(c: CopyLine): Promise<void> {

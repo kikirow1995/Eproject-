@@ -1,7 +1,7 @@
 import { Eye, EyeOff, HardHat, House as HouseIcon, LogIn, MailCheck, Zap } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Field, Text } from '../ui/kit'
-import { db, here, linkTrouble, sorry } from './api'
+import { db, followLink, here, leaveLink, linkTrouble, sorry, whoseLink } from './api'
 import { pounds, type Standing, useAccount } from './state'
 import { Terms } from './Terms'
 
@@ -150,6 +150,51 @@ export function SignIn() {
         </div>
       )}
       {terms && <Terms show={terms} onClose={() => setTerms(undefined)} />}
+    </Front>
+  )
+}
+
+/** Here from a link that the creator sent them. It is only used once they press the button. */
+export function FromLink() {
+  const [who, setWho] = useState<Awaited<ReturnType<typeof whoseLink>>>()
+  const [wrong, setWrong] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    whoseLink().then(setWho, (e) => setWrong(sorry(e)))
+  }, [])
+  const go = async () => {
+    setBusy(true)
+    setWrong(undefined)
+    try {
+      await followLink()
+    } catch (e) {
+      setWrong(sorry(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Front>
+      {wrong && (
+        <div className="issue fail" role="alert">
+          {wrong}
+        </div>
+      )}
+      {!who && !wrong && <p className="muted">Loading…</p>}
+      {who && (
+        <div className="col gap12">
+          <h2>{who.name ? `Hello ${who.name.split(' ')[0]}` : 'Hello'}</h2>
+          <p>{who.kind === 'join' ? `This is your own link to join, with ${who.email}. All you need to do is choose a password.` : `This is your own link to choose a new password, for ${who.email}.`}</p>
+          {who.instead && <div className="issue warn">{who.instead} is signed in on this device. Carrying on signs them out. Their work is kept for when they sign in again.</div>}
+          <button className="btn primary lg" disabled={busy} onClick={() => void go()}>
+            {busy ? 'One moment…' : 'Carry on'}
+          </button>
+        </div>
+      )}
+      {(wrong || who?.instead) && (
+        <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={leaveLink}>
+          {who?.instead ? 'Leave it' : 'Go to the sign-in page'}
+        </button>
+      )}
     </Front>
   )
 }

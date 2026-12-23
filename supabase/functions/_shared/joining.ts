@@ -11,17 +11,66 @@ async function sendLink(k: Kit, email: string, said: { name?: string; company?: 
   try {
     await k.auth(`invite?redirect_to=${encodeURIComponent(`${k.home}/`)}`, { method: 'POST', body: { email, data: { name: said.name ?? '', company: said.company ?? '' } } })
   } catch (e) {
-    if ((e as { http?: number }).http === 429) throw new Fail('Too many emails have been sent in the last hour. Please try again later.', 429)
+    const { http, code } = e as { http?: number; code?: unknown }
+    if (code === 'email_address_not_authorized') throw new Fail(NO_EMAILS, 503)
+    if (http === 429) throw new Fail('Too many emails have been sent in the last hour. Please try again later.', 429)
     throw e
   }
 }
+const NO_EMAILS = 'Emails to other people have not been set up yet, so it could not be sent. The creator of the app can give them a link instead.'
 
-/** Send somebody an email with a link to join. What they will be is written down first, so their account is right from the moment it is made. */
-async function ask(k: Kit, by: Person, email: string, as: { role: 'engineer' | 'customer'; firm_id?: string; free?: boolean }, said: { name?: string; company?: string } = {}): Promise<void> {
+// ───────────────────────── links handed over by the creator ─────────────────────────
+
+export interface Handed {
+  link: string
+  kind: 'join' | 'password'
+}
+
+const fingerprint = async (code: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)))].map((x) => x.toString(16).padStart(2, '0')).join('')
+
+/**
+ * A link for the creator to send on themselves. It opens the app, not the sign-in service, and nothing is
+ * used up until a button there is pressed: phones open every link in a message to make a picture of it.
+ * Making another stops the one before. To join it lasts two weeks; to choose a new password, a day.
+ */
+async function linkFor(k: Kit, by: Person, who: Person | undefined): Promise<Handed> {
+  if (by.role !== 'creator') throw new Fail('Only the creator can do that.', 403)
+  if (!who) throw new Fail('That person could not be found.', 404)
+  if (who.role === 'creator') throw new Fail('That is your own account. Use “Forgotten your password?” on the sign-in page.')
+  if (who.status !== 'active') throw new Fail('Their account is closed. Let them back in first.')
+  const kind = who.agreed_at ? 'password' : 'join'
+  const code = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24)))).replace(/\+/g, '-').replace(/\//g, '_')
+  await k.db(`links?user_id=eq.${who.id}`, { method: 'DELETE' })
+  await k.db('links', { method: 'POST', body: { code_hash: await fingerprint(code), user_id: who.id, kind, made_by: by.id, until: new Date(Date.now() + (kind === 'join' ? 14 : 1) * 86400000).toISOString() } })
+  return { link: `${k.home}/#join=${code}`, kind }
+}
+
+/** Somebody with a link: first to see whose it is, then, once they press the button, a pass to sign in with. */
+export async function follow(k: Kit, body: { code?: unknown; go?: unknown }): Promise<{ name: string; email: string; kind: string } | { token_hash: string; type: string }> {
+  const old = new Fail('This link has been used, or is too old. Ask whoever sent it to you for a new one.', 410)
+  if (typeof body.code !== 'string' || !/^[\w-]{32}$/.test(body.code)) throw old
+  const hash = await fingerprint(body.code)
+  const row = (await k.db<{ user_id: string; kind: string; until: string; used_at: string | null }[]>(`links?code_hash=eq.${hash}&select=*`))[0]
+  if (!row || row.used_at || Date.parse(row.until) < Date.now()) throw old
+  const who = await personBy(k, row.user_id)
+  if (!who || who.status !== 'active') throw old
+  if (row.kind === 'join' && who.agreed_at) throw new Fail('You have joined already. Sign in with your email address and the password you chose.', 410)
+  if (!body.go) return { name: who.name, email: who.email, kind: row.kind }
+  // one to choose a password works once. One to join can be opened again until they have finished
+  if (row.kind === 'password' && !(await k.db<unknown[]>(`links?code_hash=eq.${hash}&used_at=is.null`, { method: 'PATCH', body: { used_at: new Date().toISOString() } })).length) throw old
+  const user = await k.auth<{ email_confirmed_at?: string | null }>(`admin/users/${who.id}`)
+  const type = user.email_confirmed_at ? 'recovery' : 'invite'
+  const { hashed_token } = await k.auth<{ hashed_token: string }>('admin/generate_link', { method: 'POST', body: { type, email: who.email } })
+  return { token_hash: hashed_token, type }
+}
+
+/** Make somebody's account, and send them an email with a link to join (or, by hand, make it and send nothing). What they will be is written down first, so their account is right from the moment it is made. */
+async function ask(k: Kit, by: Person, email: string, as: { role: 'engineer' | 'customer'; firm_id?: string; free?: boolean }, said: { name?: string; company?: string } = {}, byHand = false): Promise<void> {
   await k.db(`invites?email=eq.${encodeURIComponent(email)}&used_at=is.null`, { method: 'DELETE' })
   await k.db('invites', { method: 'POST', body: { email, role: as.role, firm_id: as.firm_id ?? null, free: !!as.free, invited_by: by.id } })
   try {
-    await sendLink(k, email, said)
+    if (byHand) await k.auth('admin/generate_link', { method: 'POST', body: { type: 'invite', email, data: { name: said.name ?? '', company: said.company ?? '' } } })
+    else await sendLink(k, email, said)
   } catch (e) {
     await k.db(`invites?email=eq.${encodeURIComponent(email)}&used_at=is.null`, { method: 'DELETE' })
     throw e
@@ -56,16 +105,18 @@ export async function inviteCustomer(k: Kit, by: Person, body: { email?: unknown
 }
 
 /** Another engineer for the firm. They are paid for from now, whether or not they have opened the email yet. */
-export async function addEngineer(k: Kit, by: Person, body: { email?: unknown; name?: unknown }): Promise<void> {
+export async function addEngineer(k: Kit, by: Person, body: { email?: unknown; name?: unknown; link?: unknown }): Promise<void | Handed> {
+  const byHand = by.role === 'creator' && !!body.link
   const email = tidyEmail(body.email)
   const firm = await ownFirm(k, by)
   if (by.role !== 'creator' && !firm.free && !paid((await membershipOf(k, { firm: firm.id }))?.status)) throw new Fail('Start your own membership first, then add the other engineers.')
   if (by.role !== 'creator') await notTooMany(k, by)
   const there = await anyone(k, email)
-  if (there && !there.agreed_at && there.firm_id === firm.id) return sendLink(k, email)
+  if (there && !there.agreed_at && there.firm_id === firm.id) return byHand ? linkFor(k, by, there) : sendLink(k, email)
   if (there) throw new Fail('There is already an account with that address.')
-  await ask(k, by, email, { role: 'engineer', firm_id: firm.id }, { name: String(body.name ?? '').slice(0, 200) })
+  await ask(k, by, email, { role: 'engineer', firm_id: firm.id }, { name: String(body.name ?? '').slice(0, 200) }, byHand)
   await syncFirm(k, firm.id)
+  if (byHand) return linkFor(k, by, await anyone(k, email))
 }
 
 async function ownFirm(k: Kit, by: Person): Promise<Firm> {
@@ -98,12 +149,13 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
     case 'invite': {
       const email = tidyEmail(body.email)
       if (body.role !== 'engineer' && body.role !== 'customer') throw new Fail('Choose whether they are an engineer or a customer.')
+      const byHand = !!body.link
       const there = await anyone(k, email)
       if (there && !there.agreed_at && there.role === body.role) {
         // asked before, and not joined yet: ask again, on whatever terms are chosen now
         if (there.role === 'customer') await k.db(`profiles?id=eq.${there.id}`, { method: 'PATCH', body: { free: !!body.free } })
         else if ((await firmBy(k, there.firm_id))?.owner_id === there.id) await k.db(`firms?id=eq.${there.firm_id}`, { method: 'PATCH', body: { free: !!body.free } })
-        return sendLink(k, email)
+        return byHand ? linkFor(k, by, there) : sendLink(k, email)
       }
       const theirs = there?.role === 'engineer' ? await firmBy(k, there.firm_id) : undefined
       if (there && !there.agreed_at && (there.role === 'customer' || theirs?.owner_id === there.id)) {
@@ -111,8 +163,11 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
         await k.auth(`admin/users/${there.id}`, { method: 'DELETE' })
         if (theirs) await k.db(`firms?id=eq.${theirs.id}`, { method: 'DELETE' })
       } else if (there) throw new Fail('There is already an account with that address.')
-      return ask(k, by, email, { role: body.role, free: !!body.free }, { name: String(body.name ?? '').slice(0, 200), company: String(body.company ?? '').slice(0, 200) })
+      await ask(k, by, email, { role: body.role, free: !!body.free }, { name: String(body.name ?? '').slice(0, 200), company: String(body.company ?? '').slice(0, 200) }, byHand)
+      return byHand ? linkFor(k, by, await anyone(k, email)) : undefined
     }
+    case 'link':
+      return linkFor(k, by, await personBy(k, needId(body.id)))
     case 'free': {
       const free = !!body.free
       if (body.firm) {

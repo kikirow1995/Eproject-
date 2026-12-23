@@ -1,7 +1,7 @@
 // Sharing a build with a customer who signs in: who can see it, whether they can yet, and keeping
 // their copy up to date. Above the older way, a file sent to them, which still works.
 
-import { Check, CloudUpload, Mail, UserRound } from 'lucide-react'
+import { Check, CloudUpload, Link as LinkIcon, Mail, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { ShareOpts } from '../model/share'
 import { useProject, useStore } from '../model/store'
@@ -11,6 +11,7 @@ import { tryTo } from './Account'
 import './account.css'
 import { ask } from './api'
 import { copiesOf, customers, give, invite, stopSharing, type CopyLine, type Customer } from './share'
+import { type LinkTo, SendLink } from './SendLink'
 import { pounds, useAccount } from './state'
 
 export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
@@ -24,6 +25,7 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
   const [name, setName] = useState(p.client.name.trim())
   const [free, setFree] = useState(false)
   const [busy, setBusy] = useState('')
+  const [link, setLink] = useState<LinkTo>()
   const creator = me?.role === 'creator'
   const load = useCallback(async () => {
     try {
@@ -50,9 +52,10 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return useStore.getState().toast('Put in the customer’s email address.')
     const ok = await doing('share', async () => {
       // asked first: an address that will not do is found out before anything is put there
-      const already = await invite(to, name.trim(), free)
+      const { already, to: handed } = await invite(to, name.trim(), free)
       await give([p.id, ...also], to, o)
-      useStore.getState().toast(already ? 'Shared. They will see it when they next open the app.' : `Shared. An email is on its way to ${to}, asking them to join.`, 7000)
+      if (handed) setLink(handed)
+      else useStore.getState().toast(already ? 'Shared. They will see it when they next open the app.' : `Shared. An email is on its way to ${to}, asking them to join.`, 7000)
     })
     if (ok) setEmail('')
   }
@@ -75,8 +78,8 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
             {!who?.joined ? <span className="chip warn">Not joined yet</span> : who.can_see ? <span className="chip ok">{who.free ? 'Can see it, free' : 'Can see it'}</span> : <span className="chip warn">Joined, not paying</span>}
             <div className="acts">
               {!who?.joined && (
-                <button className="btn sm" disabled={!!busy} onClick={() => void doing(c.id, () => invite(c.customer_email, '', free), 'Asked again. The email is on its way.')}>
-                  <Mail size={15} /> Ask again
+                <button className="btn sm" disabled={!!busy} onClick={() => void doing(c.id, async () => setLink((await invite(c.customer_email, who?.name ?? '', who?.free ?? free)).to), creator ? undefined : 'Asked again. The email is on its way.')}>
+                  {creator ? <LinkIcon size={15} /> : <Mail size={15} />} {creator ? 'Send their link' : 'Ask again'}
                 </button>
               )}
               {creator && who?.id && (
@@ -127,6 +130,7 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
           <p className="tiny faint">{offline ? 'There is no connection just now.' : `What goes in it is chosen below.${creator ? '' : prices ? ` It is ${pounds(prices.customer)} a month for them to see it, which they pay when they join.` : ''}`}</p>
         </div>
       )}
+      {link && <SendLink to={link} onClose={() => setLink(undefined)} />}
     </div>
   )
 }

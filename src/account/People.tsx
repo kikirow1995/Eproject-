@@ -1,6 +1,6 @@
 // The creator's own page: everybody who uses the app, on what terms, and every job there is.
 
-import { Building2, ChevronDown, ChevronRight, FileText, HardHat, House as HouseIcon, Package as PackageIcon, Search, UserPlus, UserRound } from 'lucide-react'
+import { Building2, ChevronDown, ChevronRight, FileText, HardHat, House as HouseIcon, KeyRound, Link as LinkIcon, Package as PackageIcon, Search, UserPlus, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { today } from '../model/ops'
 import type { ID, ProjectMeta } from '../model/types'
@@ -9,6 +9,7 @@ import { Stands, tryTo } from './Account'
 import './account.css'
 import { ask, db } from './api'
 import type { Pack } from './Paywall'
+import { type Handed, type LinkTo, SendLink } from './SendLink'
 import { type Prices, paidUp, pounds, useAccount } from './state'
 import { everything, openTheirs } from './sync'
 
@@ -82,6 +83,7 @@ export default function PeopleScreen() {
   const [q, setQ] = useState('')
   const [adding, setAdding] = useState<Adding>()
   const [pack, setPack] = useState<Person>()
+  const [link, setLink] = useState<LinkTo>()
   const [firmJobs, setFirmJobs] = useState<ID>()
   const me = useAccount((s) => s.me)
   const again = useCallback(async () => {
@@ -97,6 +99,13 @@ export default function PeopleScreen() {
   const doing = async (body: Record<string, unknown>, done: string) => {
     await tryTo(() => ask('people', body), done)
     await again()
+  }
+  const onLink = async (p: Person, free: boolean) => {
+    await tryTo(async () => {
+      const got = await ask<Handed>('people', { do: 'link', id: p.id })
+      const role = p.role === 'engineer' ? 'engineer' : 'customer'
+      setLink({ ...got, name: p.name, role, free, email: () => ask('people', { do: 'invite', email: p.email, role, free }) })
+    })
   }
 
   if (!all || !me)
@@ -163,6 +172,7 @@ export default function PeopleScreen() {
               all={all}
               firms={firms.filter((f) => has(q, f.name, ...all.people.filter((p) => p.firm_id === f.id).flatMap((p) => [p.name, p.email])))}
               doing={doing}
+              onLink={onLink}
               onJobs={(id) => {
                 setFirmJobs(id)
                 setQ('')
@@ -171,12 +181,24 @@ export default function PeopleScreen() {
               onAdd={() => setAdding({ role: 'engineer' })}
             />
           )}
-          {view === 'customers' && <Customers all={all} list={buyers.filter((p) => has(q, p.name, p.email))} doing={doing} onPack={setPack} onAdd={() => setAdding({ role: 'customer' })} />}
+          {view === 'customers' && <Customers all={all} list={buyers.filter((p) => has(q, p.name, p.email))} doing={doing} onLink={onLink} onPack={setPack} onAdd={() => setAdding({ role: 'customer' })} />}
           {view === 'jobs' && <Jobs all={all} q={q} firm={firmJobs} onAll={() => setFirmJobs(undefined)} mine={me.firm?.id} />}
           {view === 'prices' && <PriceList />}
         </div>
       </div>
-      {adding && <Add role={adding.role} onClose={() => setAdding(undefined)} onDone={again} />}
+      {adding && (
+        <Add
+          role={adding.role}
+          onClose={() => setAdding(undefined)}
+          onDone={again}
+          onLink={(to) => {
+            setLink(to)
+            setView(to.role === 'customer' ? 'customers' : 'engineers')
+            setQ('')
+          }}
+        />
+      )}
+      {link && <SendLink to={link} onClose={() => setLink(undefined)} />}
       {pack && <PackSheet who={pack} pack={all.packs.find((p) => p.customer_email === pack.email)} onClose={() => setPack(undefined)} onDone={again} />}
     </>
   )
@@ -198,6 +220,24 @@ const Sum = ({ n, text }: { n: ReactNode; text: string }) => (
 )
 
 type Doing = (body: Record<string, unknown>, done: string) => Promise<void>
+type OnLink = (p: Person, free: boolean) => Promise<void>
+
+/** To join with, or once they have, to choose a new password. */
+function LinkButton({ p, free, onLink }: { p: Person; free: boolean; onLink: OnLink }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button
+      className="btn sm"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true)
+        void onLink(p, free).then(() => setBusy(false))
+      }}
+    >
+      {p.agreed_at ? <KeyRound size={15} /> : <LinkIcon size={15} />} {p.agreed_at ? 'New password' : 'Send their link'}
+    </button>
+  )
+}
 
 /** Free or paying: the creator's choice, for anybody, at any time. */
 function Terms({ free, status, price, name, onChange }: { free: boolean; status?: string; price: string; name: string; onChange: (free: boolean) => void }) {
@@ -220,7 +260,7 @@ function Terms({ free, status, price, name, onChange }: { free: boolean; status?
   )
 }
 
-function Firms({ all, firms, doing, onJobs, onAdd }: { all: All; firms: Firm[]; doing: Doing; onJobs: (id: ID) => void; onAdd: () => void }) {
+function Firms({ all, firms, doing, onLink, onJobs, onAdd }: { all: All; firms: Firm[]; doing: Doing; onLink: OnLink; onJobs: (id: ID) => void; onAdd: () => void }) {
   const [open, setOpen] = useState<ID>()
   const prices = useAccount((s) => s.prices)
   if (!firms.length)
@@ -268,11 +308,7 @@ function Firms({ all, firms, doing, onJobs, onAdd }: { all: All; firms: Firm[]; 
               <button className="btn sm" aria-expanded={open === f.id} onClick={() => setOpen(open === f.id ? undefined : f.id)}>
                 {open === f.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />} Engineers
               </button>
-              {!off && !owner?.agreed_at && owner && (
-                <button className="btn sm" onClick={() => void doing({ do: 'invite', email: owner.email, role: 'engineer', free: f.free }, 'Asked again. The email is on its way.')}>
-                  Ask again
-                </button>
-              )}
+              {!off && owner && <LinkButton p={owner} free={f.free} onLink={onLink} />}
               <button
                 className={`btn sm ghost ${off ? '' : 'danger'}`}
                 onClick={async () => {
@@ -293,9 +329,12 @@ function Firms({ all, firms, doing, onJobs, onAdd }: { all: All; firms: Firm[]; 
                   {p.id === f.owner_id ? (
                     <span className="chip">Set up the account</span>
                   ) : (
-                    <button className="btn sm" onClick={() => void doing({ do: p.status === 'removed' ? 'restore' : 'remove', id: p.id }, p.status === 'removed' ? 'They can sign in again.' : 'They have been removed.')}>
-                      {p.status === 'removed' ? 'Let back in' : 'Remove'}
-                    </button>
+                    <div className="acts">
+                      {p.status !== 'removed' && !off && <LinkButton p={p} free onLink={onLink} />}
+                      <button className="btn sm" onClick={() => void doing({ do: p.status === 'removed' ? 'restore' : 'remove', id: p.id }, p.status === 'removed' ? 'They can sign in again.' : 'They have been removed.')}>
+                        {p.status === 'removed' ? 'Let back in' : 'Remove'}
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -306,11 +345,11 @@ function Firms({ all, firms, doing, onJobs, onAdd }: { all: All; firms: Firm[]; 
   )
 }
 
-function Customers({ all, list, doing, onPack, onAdd }: { all: All; list: Person[]; doing: Doing; onPack: (p: Person) => void; onAdd: () => void }) {
+function Customers({ all, list, doing, onLink, onPack, onAdd }: { all: All; list: Person[]; doing: Doing; onLink: OnLink; onPack: (p: Person) => void; onAdd: () => void }) {
   const prices = useAccount((s) => s.prices)
   if (!list.length)
     return (
-      <Empty icon={<UserRound size={28} />} title="No customers here" text="Customers can sign themselves up, or you can add them. You can also share a build with somebody from More, and they are asked to join.">
+      <Empty icon={<UserRound size={28} />} title="No customers here" text="Customers can sign themselves up, or you can add them. You can also share a build with somebody from More, and get their link there.">
         <button className="btn primary" onClick={onAdd}>
           <UserPlus size={16} /> Add a customer
         </button>
@@ -356,11 +395,7 @@ function Customers({ all, list, doing, onPack, onAdd }: { all: All; list: Person
                   <PackageIcon size={15} /> {pack ? 'Their package' : 'Offer a package'}
                 </button>
               )}
-              {!off && !p.agreed_at && (
-                <button className="btn sm" onClick={() => void doing({ do: 'invite', email: p.email, role: 'customer', free: p.free }, 'Asked again. The email is on its way.')}>
-                  Ask again
-                </button>
-              )}
+              {!off && <LinkButton p={p} free={p.free} onLink={onLink} />}
               <button
                 className={`btn sm ghost ${off ? '' : 'danger'}`}
                 onClick={async () => {
@@ -460,7 +495,7 @@ function Due({ pack, name, onDone }: { pack: Pack; name: string; onDone: (on: st
 }
 
 /** Let somebody in: as what, and whether they pay. */
-function Add({ role: start, onClose, onDone }: { role: 'engineer' | 'customer'; onClose: () => void; onDone: () => Promise<void> }) {
+function Add({ role: start, onClose, onDone, onLink }: { role: 'engineer' | 'customer'; onClose: () => void; onDone: () => Promise<void>; onLink: (to: LinkTo) => void }) {
   const prices = useAccount((s) => s.prices)
   const [role, setRole] = useState(start)
   const [free, setFree] = useState<boolean>()
@@ -471,7 +506,8 @@ function Add({ role: start, onClose, onDone }: { role: 'engineer' | 'customer'; 
   const price = prices ? pounds(role === 'engineer' ? prices.engineer_first : prices.customer) : ''
   const go = async () => {
     setBusy(true)
-    const ok = await tryTo(() => ask('people', { do: 'invite', role, free, name, company, email }), `An email is on its way to ${email.trim()}, asking them to join.`)
+    const who = { do: 'invite', role, free: !!free, name, company, email }
+    const ok = await tryTo(async () => onLink({ ...(await ask<Handed>('people', { ...who, link: true })), name, role, free: !!free, email: () => ask('people', who) }))
     setBusy(false)
     if (!ok) return
     onClose()
@@ -488,7 +524,7 @@ function Add({ role: start, onClose, onDone }: { role: 'engineer' | 'customer'; 
             Cancel
           </button>
           <button className="btn primary" disabled={busy || !email.trim() || free === undefined} onClick={() => void go()}>
-            {busy ? 'Sending…' : 'Ask them to join'}
+            {busy ? 'One moment…' : 'Make their link'}
           </button>
         </>
       }
@@ -514,10 +550,10 @@ function Add({ role: start, onClose, onDone }: { role: 'engineer' | 'customer'; 
           </button>
           <button className={`card click kind-card ${free === false ? 'sel' : ''}`} aria-pressed={free === false} onClick={() => setFree(false)}>
             <div className="bold">They pay {price} a month</div>
-            <div className="small muted">They are asked for a card when they join.</div>
+            <div className="small muted">They are asked for a card when they open their link.</div>
           </button>
         </div>
-        <p className="tiny faint">You can change this for anybody, at any time.</p>
+        <p className="tiny faint">Next you get a link to send them, by text, WhatsApp or email. You can change free or paying at any time.</p>
       </div>
     </Modal>
   )
