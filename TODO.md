@@ -7,7 +7,7 @@ These are what is left. None of it can be done from the code alone.
 ## Switching accounts on
 
 - Follow `ACCOUNTS.md`: it needs accounts opening with Supabase, Stripe, an email sender and Fly, in your own name.
-- **Not tried on the real services yet.** It has been tested against Supabase running on a computer and stand-ins for Stripe, so go through step 8 of `ACCOUNTS.md` with pretend cards before opening it to anybody.
+- **Not tried on the real services yet.** It has been tested against Supabase running on a computer and stand-ins for Stripe, so go through step 6 of `ACCOUNTS.md` with pretend cards before opening it to anybody.
 - The terms and privacy notice are a draft to be checked.
 
 ## Could come later

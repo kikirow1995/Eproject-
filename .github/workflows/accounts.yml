@@ -1,8 +1,8 @@
 name: Set up accounts
 
-# Sends the database and the server functions to Supabase, and gives them the Stripe keys. It is run by hand:
-# Actions → Set up accounts → Run workflow. Run it once to set up, and again after either changes.
-# ACCOUNTS.md says what to put in first.
+# Sends the database, the server functions and the sign-in settings to Supabase. It is run by hand:
+# Actions → Set up accounts → Run workflow. Run it once to set up, and again after any of it changes.
+# When it has gone well, "Put the app on Fly" follows by itself. ACCOUNTS.md says what to put in first.
 on:
   workflow_dispatch:
 
@@ -21,29 +21,59 @@ jobs:
       STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
       STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
       APP_URL: ${{ secrets.APP_URL }}
+      FLY_APP: ${{ secrets.FLY_APP }}
       CLI: supabase@3.8.0
+      API: https://api.supabase.com/v1/projects
     steps:
+      - uses: actions/checkout@v4
       - name: Everything has been filled in
         run: |
+          where='Settings → Secrets and variables → Actions'
           missing=
-          for x in SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET APP_URL; do
-            [ -n "${!x}" ] || missing="$missing $x"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::Still to be added under Settings → Secrets and variables → Actions:$missing"
-            exit 1
-          fi
-      - uses: actions/checkout@v4
+          for x in SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT; do [ -n "${!x}" ] || missing="$missing $x"; done
+          [ -n "$APP_URL$FLY_APP" ] || missing="$missing FLY_APP"
+          if [ -n "$STRIPE_SECRET_KEY" ] && [ -z "$STRIPE_WEBHOOK_SECRET" ]; then missing="$missing STRIPE_WEBHOOK_SECRET"; fi
+          if [ -z "$STRIPE_SECRET_KEY" ] && [ -n "$STRIPE_WEBHOOK_SECRET" ]; then missing="$missing STRIPE_SECRET_KEY"; fi
+          if [ -n "$missing" ]; then echo "::error::Still to be added under $where:$missing"; exit 1; fi
+          bash .github/tidy.sh
+          [ -n "$STRIPE_SECRET_KEY" ] || echo "::notice::There are no Stripe keys yet, so nobody can pay. People can still be let in free"
+      - name: The keys work
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 -H "Authorization: Bearer $TOKEN" "$API/$PROJECT")
+          case "$code" in
+            200) ;;
+            401) echo "::error::Supabase does not know that access token. Make a new one and put it in SUPABASE_ACCESS_TOKEN"; exit 1 ;;
+            403) echo "::error::That access token is not allowed to do enough. Make one with full access and put it in SUPABASE_ACCESS_TOKEN"; exit 1 ;;
+            404) echo "::error::There is no such project under that Supabase account. Check SUPABASE_PROJECT"; exit 1 ;;
+            *) echo "::error::Supabase answered $code. Wait a few minutes and run this again"; exit 1 ;;
+          esac
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: The database
-        run: npx --yes "$CLI" db push --remote="$SUPABASE_PROJECT" --yes
-      - name: The keys
+        run: SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" db push --remote="$PROJECT" --yes
+      - name: What the server functions need to know
         run: |
-          printf 'STRIPE_SECRET_KEY=%s\nSTRIPE_WEBHOOK_SECRET=%s\nAPP_URL=%s\n' "$STRIPE_SECRET_KEY" "$STRIPE_WEBHOOK_SECRET" "$APP_URL" > "$RUNNER_TEMP/keys"
-          npx --yes "$CLI" secrets set --remote="$SUPABASE_PROJECT" --env-file "$RUNNER_TEMP/keys" --yes
+          { printf 'APP_URL=%s\n' "$SITE"
+            if [ -n "$STRIPE_SECRET_KEY" ]; then printf 'STRIPE_SECRET_KEY=%s\nSTRIPE_WEBHOOK_SECRET=%s\n' "$STRIPE_SECRET_KEY" "$STRIPE_WEBHOOK_SECRET"; fi
+          } > "$RUNNER_TEMP/keys"
+          SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" secrets set --remote="$PROJECT" --env-file "$RUNNER_TEMP/keys" --yes
           rm "$RUNNER_TEMP/keys"
       # each function checks for itself who is calling, so the gateway's own check is off
       - name: The server functions
-        run: npx --yes "$CLI" functions deploy --remote="$SUPABASE_PROJECT" --use-api --no-verify-jwt --yes
+        run: SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" functions deploy --remote="$PROJECT" --use-api --no-verify-jwt --yes
+      # an email has to be confirmed, a password is 8 or more, and a link in an email lasts a day
+      - name: The sign-in settings
+        run: |
+          want=$(node -p 'JSON.stringify({ site_url: process.env.SITE, uri_allow_list: process.env.SITE + "/**", mailer_autoconfirm: false, disable_signup: false, external_email_enabled: true, external_anonymous_users_enabled: false, password_min_length: 8, mailer_otp_exp: 86400 })')
+          code=$(printf %s "$want" | curl -s -o "$RUNNER_TEMP/said" -w '%{http_code}' --retry 3 -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @- "$API/$PROJECT/config/auth")
+          if [ "$code" != 200 ]; then
+            echo "::error::Supabase would not take the sign-in settings ($code). Everything else has gone in"
+            node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).message) } catch {}' "$RUNNER_TEMP/said"
+            exit 1
+          fi
+          WANT="$want" node -e '
+            const got = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), want = JSON.parse(process.env.WANT)
+            const off = Object.keys(want).filter((k) => got[k] !== want[k])
+            if (off.length) { console.log("::error::These sign-in settings did not take: " + off.join(", ")); process.exit(1) }' "$RUNNER_TEMP/said"
+          rm "$RUNNER_TEMP/said"

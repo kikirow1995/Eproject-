@@ -35,23 +35,22 @@ GitHub itself cannot be the website for this, even on a paid plan: it [does not 
 
 ## Where the keys go
 
-All of them go in one place, in this repository on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Once saved, nobody can read them back, not even you. By the end there are nine:
+All of them go in one place, in this repository on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. The **Name** has to be exactly as it is here. Once saved, nobody can read them back, not even you.
 
 | Name | What goes in it | From step |
 |---|---|---|
 | `FLY_API_TOKEN` | the token from Fly, all of it, with the `FlyV1` at the start | 1 |
-| `FLY_APP` | a **new** name for the app on Fly, in small letters, numbers and dashes | 1 |
+| `FLY_APP` | a **new** name for the app on Fly, in letters, numbers and dashes | 1 |
 | `SUPABASE_PROJECT` | the project ID | 2 |
-| `SUPABASE_KEY` | the publishable (or anon) key. **Not** a secret one | 2 |
-| `SUPABASE_ACCESS_TOKEN` | the access token | 2 |
-| `STRIPE_SECRET_KEY` | `sk_test_…` | 3 |
-| `STRIPE_WEBHOOK_SECRET` | `whsec_…` | 3 |
-| `APP_URL` | the app's address, with `https://` and no `/` on the end | 4 |
-| `CONTACT` | who runs the app and how to reach them, such as your trading name, address and email. Everybody can see it, in the terms | 4 |
+| `SUPABASE_ACCESS_TOKEN` | the access token. It starts `sbp_` | 2 |
+| `CONTACT` | who runs the app and how to reach them, such as your trading name, address and email. Everybody can see it, in the terms | 2 |
+| `STRIPE_SECRET_KEY` | `sk_test_…` | 5 |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_…` | 5 |
+| `APP_URL` | the app's own address, with `https://`. Leave it out until step 7: without it the app is at its `.fly.dev` one | 7 |
 
 ## 1. The website, on Fly
 
-Your old website is not touched by this. The app goes up beside it under a new name, and takes over its address only at step 9.
+Your old website is not touched by this. The app goes up beside it under a new name, and takes over its address only at step 7.
 
 1. Sign in at fly.io. Under the same account as your old website, open **Tokens** and make an **organization** token. Set it to run out in, say, a year. It can change anything in that Fly account, so treat it like a password.
 2. Think of a new name, such as `yourname-app`. It must not be the name your old website has on Fly.
@@ -60,45 +59,19 @@ Your old website is not touched by this. The app goes up beside it under a new n
 
 It stops by itself if there is already another website under that name. From then on the app updates whenever the code changes. If your Fly account is not a personal one, ask whoever looks after the code to set `FLY_ORG` in `.github/workflows/fly.yml`.
 
-## 2. Supabase
+## 2. Supabase, for the sign-ins
 
-1. Sign up at supabase.com and press **New project**. Choose the **London** region. Keep the database password it asks for somewhere safe.
-2. From the project's settings, note three things:
-   - the **project ID**: about twenty letters
-   - the **project URL**: `https://` then the project ID then `.supabase.co`
-   - the **publishable key** (or "anon" key on an older project). This one is not a secret.
-3. From your own account menu, not the project's, go to **Access tokens** and make one. Copy it: it is shown once.
+1. Sign up at supabase.com, with the email address that you will use in the app, and press **New project**. Choose the **London** region. Keep the database password it asks for somewhere safe.
+2. In the project's settings, copy the **project ID**: twenty letters.
+3. From your own account menu, not the project's, open **Access tokens** and make one with **full access**. Copy it: it is shown once. It can change anything in that Supabase account, so treat it like a password.
+4. Add `SUPABASE_PROJECT`, `SUPABASE_ACCESS_TOKEN` and `CONTACT` on GitHub.
+5. **Actions → Set up accounts → Run workflow**. It puts in the database, the server and the sign-in settings. After a green tick, **Put the app on Fly** runs by itself, and the app then opens on the sign-in page. A red cross says what is wrong.
 
-## 3. Stripe
+Nobody can pay until step 5, but you can sign in, and let people in free.
 
-1. Sign up at stripe.com. Stay in its **test mode** (it may say *sandbox*) for now: nothing is really charged.
-2. **Developers → API keys**: note the **secret key**. It starts `sk_test_`.
-3. **Developers → Webhooks → Add**: this is how Stripe tells the app that somebody has paid.
-   - Address: your Supabase project URL followed by `/functions/v1/stripe`
-   - Events: `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`
-   - Note its **signing secret**. It starts `whsec_`.
-4. In the billing settings, find what happens when a card keeps failing, and choose **cancel the subscription**. Somebody whose card fails keeps their access while Stripe tries again, and loses it when Stripe cancels.
+## 3. Make yourself the creator
 
-## 4. Send it all to Supabase
-
-1. Add the rest of the nine on GitHub. For now `APP_URL` is `https://` the name `.fly.dev`.
-2. **Actions → Set up accounts → Run workflow**. A green tick means that the database and server are ready. A red cross says what is missing.
-
-## 5. Sign-in settings, in Supabase
-
-Under **Authentication**:
-
-- **URL configuration**: put the app's address as the **Site URL**, and the app's address followed by `/**` under **Redirect URLs**.
-- **Email** sign-in: leave **Confirm email** switched **on**. It is what stops somebody signing up with an address that is not theirs. Set the shortest password to 8, and the time a link lasts to 86400 seconds (a day).
-- **Emails → SMTP settings**: put in the details from your email sender. Without this Supabase only sends a few test emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp).
-
-## 6. Switch the sign-ins on
-
-**Actions → Put the app on Fly → Run workflow** again. The app now opens on the sign-in page.
-
-## 7. Make yourself the creator
-
-1. Open the app at its `.fly.dev` address and sign up as an engineer, with your own email. Press the link in the email.
+1. Open the app and sign up as an engineer, with your own email. Press the link in the email.
 2. In Supabase open **SQL Editor**, paste this with your email in it, and run it:
 
    ```sql
@@ -109,10 +82,27 @@ Under **Authentication**:
 
 Nobody can do this from inside the app, so nobody else can make themselves the creator.
 
-## 8. Try it, then take real money
+## 4. Emails to other people
+
+Until this is done Supabase only sends a few emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp). So your own sign-up works, but nobody else's does.
+
+Open an account with an email sender, then in Supabase under **Authentication → Emails → SMTP settings** put in the details that it gives you.
+
+## 5. Stripe, for the payments
+
+1. Sign up at stripe.com. Stay in its **test mode** (it may say *sandbox*) for now: nothing is really charged.
+2. **Developers → API keys**: note the **secret key**. It starts `sk_test_`.
+3. **Developers → Webhooks → Add**: this is how Stripe tells the app that somebody has paid.
+   - Address: `https://` your project ID `.supabase.co/functions/v1/stripe`
+   - Events: `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`
+   - Note its **signing secret**. It starts `whsec_`.
+4. In the billing settings, find what happens when a card keeps failing, and choose **cancel the subscription**. Somebody whose card fails keeps their access while Stripe tries again, and loses it when Stripe cancels.
+5. Add `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on GitHub, and run **Set up accounts** again.
+
+## 6. Try it, then take real money
 
 1. Add an engineer and a customer with other email addresses of your own, one free and one paying. Stripe's test card is `4242 4242 4242 4242`, with any future date and any three numbers.
-2. When you are happy, finish Stripe's own checks (your bank and business details) and switch it to live. Do step 3 again there, because the live key, webhook and signing secret are different ones.
+2. When you are happy, finish Stripe's own checks (your bank and business details) and switch it to live. Do step 5 again there, because the live key, webhook and signing secret are different ones.
 3. Change `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on GitHub to the live ones, and run **Set up accounts** again.
 4. Clear out the pretend memberships, in the SQL Editor:
 
@@ -122,7 +112,7 @@ Nobody can do this from inside the app, so nobody else can make themselves the c
 
    Only do this once, before anybody real has paid.
 
-## 9. Take over your old website's address
+## 7. Take over your old website's address
 
 Do this when everything above works.
 
@@ -130,15 +120,15 @@ Do this when everything above works.
 2. In Fly open the **new** app, then **Certificates**, and add your web address. Add it again with `www.` in front if you use both. Fly shows the records to put in.
 3. Where you bought the address, change the website's records (`A`, `AAAA`, and `CNAME` for `www`) to the ones Fly showed. **Leave every `MX` and `TXT` record alone**: those are your email.
 4. When Fly says that the certificate is ready, open your address and check that it is the app. It can take from a few minutes to a day.
-5. Change `APP_URL` on GitHub to your address, and run **Set up accounts** and then **Put the app on Fly**. Change the **Site URL** and **Redirect URLs** in Supabase to match (step 5).
+5. Add `APP_URL` on GitHub with your address in it, and run **Set up accounts**. It changes the sign-in settings and the app to match.
 6. Sign in again at the new address. Your jobs are in your account, so they come with you.
 7. In Fly, take the address off the old website and stop it. Leave it a week in case you need something, then delete it, with any volume or database that it had. Deleting cannot be undone.
 
-## 10. Bring your jobs across
+## 8. Bring your jobs across
 
 Jobs made at the old address stay on the device they were made on. There, press **Back up all builds**. At the new address, signed in, press **Restore or import** and choose the file. They then go into your account and on to every device you sign in on.
 
-## 11. Make it private
+## 9. Make it private
 
 Do this last, when the new address works:
 
