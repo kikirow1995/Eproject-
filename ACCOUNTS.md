@@ -26,16 +26,39 @@ You choose free or paying for every engineer and customer when you add them, and
 |---|---|---|
 | [Supabase](https://supabase.com/pricing) | Sign-ins, jobs, photos | Free to try. The free one stops after a week with nobody using it and has no backups, so move to the paid one (from $25 a month) before real customers |
 | [Stripe](https://stripe.com/gb/pricing) | Card payments | No monthly fee. A percentage and a few pence of each payment, and a little more for monthly ones |
-| [Cloudflare Pages](https://developers.cloudflare.com/pages/platform/limits/) | The website the app is on | Free |
-| A web address | `app.yourname.co.uk` | About £10 a year |
+| [Fly.io](https://docs.fly.io/about/pricing) | The website the app is on | About $2 a month if it never slept, and it sleeps when nobody is opening it. On an older personal account [a whole bill under $5 is let off](https://docs.fly.io/about/free-waiver); at $5 or more all of it is charged |
+| A web address | The one your website has now, or a new one | About £10 a year |
 | An email sender (Resend, Brevo, Postmark or your own email company) | Sign-up and password emails | Often free for small numbers |
 | GitHub | The code, kept private | Free |
 
 GitHub itself cannot be the website for this, even on a paid plan: it [does not allow Pages to be used for an online business or for passwords and card details](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
 
-## 1. A web address
+## Where the keys go
 
-Buy one if you have not got one (Cloudflare sells them, as do many others), and decide what the app's address will be, such as `https://app.yourname.co.uk`. It is called **the app's address** from here on.
+All of them go in one place, in this repository on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Once saved, nobody can read them back, not even you. By the end there are nine:
+
+| Name | What goes in it | From step |
+|---|---|---|
+| `FLY_API_TOKEN` | the token from Fly, all of it, with the `FlyV1` at the start | 1 |
+| `FLY_APP` | a **new** name for the app on Fly, in small letters, numbers and dashes | 1 |
+| `SUPABASE_PROJECT` | the project ID | 2 |
+| `SUPABASE_KEY` | the publishable (or anon) key. **Not** a secret one | 2 |
+| `SUPABASE_ACCESS_TOKEN` | the access token | 2 |
+| `STRIPE_SECRET_KEY` | `sk_test_…` | 3 |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_…` | 3 |
+| `APP_URL` | the app's address, with `https://` and no `/` on the end | 4 |
+| `CONTACT` | who runs the app and how to reach them, such as your trading name, address and email. Everybody can see it, in the terms | 4 |
+
+## 1. The website, on Fly
+
+Your old website is not touched by this. The app goes up beside it under a new name, and takes over its address only at step 9.
+
+1. Sign in at fly.io. Under the same account as your old website, open **Tokens** and make an **organization** token. Set it to run out in, say, a year. It can change anything in that Fly account, so treat it like a password.
+2. Think of a new name, such as `yourname-app`. It must not be the name your old website has on Fly.
+3. Add `FLY_API_TOKEN` and `FLY_APP` on GitHub.
+4. **Actions → Put the app on Fly → Run workflow**. After a green tick the app is at `https://` the name `.fly.dev`, without sign-ins for now.
+
+It stops by itself if there is already another website under that name. From then on the app updates whenever the code changes. If your Fly account is not a personal one, ask whoever looks after the code to set `FLY_ORG` in `.github/workflows/fly.yml`.
 
 ## 2. Supabase
 
@@ -58,16 +81,7 @@ Buy one if you have not got one (Cloudflare sells them, as do many others), and 
 
 ## 4. Send it all to Supabase
 
-1. In this repository on GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Add these five, spelled exactly so:
-
-   | Name | What goes in it |
-   |---|---|
-   | `SUPABASE_ACCESS_TOKEN` | the access token |
-   | `SUPABASE_PROJECT` | the project ID |
-   | `STRIPE_SECRET_KEY` | `sk_test_…` |
-   | `STRIPE_WEBHOOK_SECRET` | `whsec_…` |
-   | `APP_URL` | the app's address, with `https://` |
-
+1. Add the rest of the nine on GitHub. For now `APP_URL` is `https://` the name `.fly.dev`.
 2. **Actions → Set up accounts → Run workflow**. A green tick means that the database and server are ready. A red cross says what is missing.
 
 ## 5. Sign-in settings, in Supabase
@@ -78,27 +92,13 @@ Under **Authentication**:
 - **Email** sign-in: leave **Confirm email** switched **on**. It is what stops somebody signing up with an address that is not theirs. Set the shortest password to 8, and the time a link lasts to 86400 seconds (a day).
 - **Emails → SMTP settings**: put in the details from your email sender. Without this Supabase only sends a few test emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp).
 
-## 6. The website
+## 6. Switch the sign-ins on
 
-1. Sign up at cloudflare.com. Go to **Workers & Pages**, make a new **Pages** project, connect it to GitHub and choose this repository. It works with a private one.
-2. Build command: `npm run build`. Output folder: `dist`.
-3. Add these as environment variables:
-
-   | Name | What goes in it |
-   |---|---|
-   | `NODE_VERSION` | `22` |
-   | `VITE_SUPABASE_URL` | the project URL |
-   | `VITE_SUPABASE_KEY` | the publishable key. **Not** a secret one |
-   | `VITE_APP_URL` | the app's address |
-   | `VITE_CONTACT` | who runs the app and how to reach them, such as your trading name, address and email. It is shown in the terms |
-
-4. Deploy it, then add the app's address under **Custom domains**.
-
-From then on the website updates by itself whenever the code changes.
+**Actions → Put the app on Fly → Run workflow** again. The app now opens on the sign-in page.
 
 ## 7. Make yourself the creator
 
-1. Open the app at its new address and sign up as an engineer, with your own email. Press the link in the email.
+1. Open the app at its `.fly.dev` address and sign up as an engineer, with your own email. Press the link in the email.
 2. In Supabase open **SQL Editor**, paste this with your email in it, and run it:
 
    ```sql
@@ -122,11 +122,23 @@ Nobody can do this from inside the app, so nobody else can make themselves the c
 
    Only do this once, before anybody real has paid.
 
-## 9. Bring your jobs across
+## 9. Take over your old website's address
+
+Do this when everything above works.
+
+1. **Save a copy of the old website first**: its words, pictures, and anything people have sent in through it.
+2. In Fly open the **new** app, then **Certificates**, and add your web address. Add it again with `www.` in front if you use both. Fly shows the records to put in.
+3. Where you bought the address, change the website's records (`A`, `AAAA`, and `CNAME` for `www`) to the ones Fly showed. **Leave every `MX` and `TXT` record alone**: those are your email.
+4. When Fly says that the certificate is ready, open your address and check that it is the app. It can take from a few minutes to a day.
+5. Change `APP_URL` on GitHub to your address, and run **Set up accounts** and then **Put the app on Fly**. Change the **Site URL** and **Redirect URLs** in Supabase to match (step 5).
+6. Sign in again at the new address. Your jobs are in your account, so they come with you.
+7. In Fly, take the address off the old website and stop it. Leave it a week in case you need something, then delete it, with any volume or database that it had. Deleting cannot be undone.
+
+## 10. Bring your jobs across
 
 Jobs made at the old address stay on the device they were made on. There, press **Back up all builds**. At the new address, signed in, press **Restore or import** and choose the file. They then go into your account and on to every device you sign in on.
 
-## 10. Make it private
+## 11. Make it private
 
 Do this last, when the new address works:
 

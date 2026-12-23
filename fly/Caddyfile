@@ -1,0 +1,33 @@
+{
+	admin off
+	auto_https off
+}
+
+# Fly does the https in front of this
+:8080 {
+	root * /srv
+	encode zstd gzip
+
+	# no other site may show the app inside its own page, and its address is not passed on
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	# a file in assets never changes: a new version has a new name. Everything else is asked for afresh
+	header ?Cache-Control no-cache
+	@lasting {
+		path /assets/*
+		file
+	}
+	header @lasting Cache-Control "public, max-age=31536000, immutable"
+
+	# how "Put the app on Fly" knows that this is the app, and not some other website of yours
+	respond /which-app "eproject"
+
+	file_server {
+		hide _headers
+	}
+}
