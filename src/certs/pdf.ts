@@ -10,7 +10,7 @@ import { getPicture } from '../platform/pictures'
 import { ACCENT, AMBER, BAR, GREEN, INK, LINE, MUTED, RED, appFont, loadImage, penFor, type RGB } from '../print/kit'
 import { certPhotos, changesIn, issuer } from './life'
 import { certNo, revLabel } from './numbering'
-import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, CIRCUIT_COLS, FIRST_RESULT, itemLabel, numbered, observations, rows, sigKey, str, WIRING_CODES, type FieldDef, type FormDef } from './schema'
+import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, CIRCUIT_COLS, EXPECTED_MARK, EXPECTED_NOTE, FIRST_RESULT, isExpectedIn, itemLabel, numbered, observations, rows, sigKey, str, WIRING_CODES, type FieldDef, type FormDef } from './schema'
 
 const M = 12
 const TOP = 33
@@ -96,7 +96,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         font(8.8)
         const raw = c.f.type === 'date' ? dateText(str(value(c.f))) : str(value(c.f))
         // a mark is not a measurement: "N/A", not "N/A mA"
-        const text = raw && c.f.unit && /\d/.test(raw) ? `${raw} ${c.f.unit}` : raw
+        const text = (raw && c.f.unit && /\d/.test(raw) ? `${raw} ${c.f.unit}` : raw) + (raw && fields !== BOARD_FIELDS && isExpectedIn(data, c.f.id) ? ` ${EXPECTED_MARK}` : '')
         const val = text ? text.split('\n').flatMap((t) => wrap(T(t), c.w - 3)) : []
         const minLines = c.f.type === 'area' ? 2 : 1
         return { ...c, label, val, h: 1.4 + label.length * lineH(6.2) + Math.max(minLines, val.length) * lineH(8.8) + 1.2 }
@@ -204,6 +204,22 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   }
   if (cert.replacedBy) paragraph(`Superseded. This certificate has been replaced by ${newer ? certNo(newer) : 'a later revision'}${newer?.issued ? `, issued ${dateText(newer.issued)}` : ''}.`, 7.8, RED, 2.4)
 
+  // who it is from, on every form: a box left blank is there to be seen, not left out
+  sectionTitle('Company details')
+  const from: Record<string, string> = { ...co, address: [co.address.trim(), co.postcode.trim()].filter(Boolean).join('\n') }
+  fieldGrid(
+    [
+      { id: 'name', label: 'Company name', type: 'text', w: 6 },
+      { id: 'registration', label: 'Registration number', type: 'text', w: 3 },
+      { id: 'scheme', label: 'Registered with', type: 'text', w: 3 },
+      { id: 'address', label: 'Address', type: 'text', w: 4 },
+      { id: 'phone', label: 'Phone', type: 'text', w: 2 },
+      { id: 'email', label: 'Email', type: 'text', w: 6 },
+      { id: 'website', label: 'Website', type: 'text', w: 12, quiet: true },
+    ],
+    (fd) => from[fd.id],
+  )
+
   for (const sec of form.sections) {
     if (sec.kind !== 'boards') orient(false)
     switch (sec.kind) {
@@ -212,6 +228,10 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         sectionTitle(sec.title, sec.note ? 28 : 16)
         if (sec.note) paragraph(sec.note)
         fieldGrid(sec.fields, (fd) => boxValue(fd, data, cert.status === 'issued'))
+        if (sec.fields.some((fd) => isExpectedIn(data, fd.id))) {
+          y -= 1.4
+          paragraph(EXPECTED_NOTE, 7.6, INK, 2.4)
+        }
         break
 
       case 'checklist': {
@@ -294,7 +314,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
               ],
               CIRCUIT_COLS.map((c) => T(c.short ?? c.label)),
             ],
-            body: b.circuits.length ? b.circuits.map((r) => CIRCUIT_COLS.map((c) => T(r[c.id]))) : [[{ content: 'No circuits recorded.', colSpan: CIRCUIT_COLS.length }]],
+            body: b.circuits.length ? b.circuits.map((r) => CIRCUIT_COLS.map((c) => T(str(r[c.id]) + (r[c.id] && isExpectedIn(r, c.id) ? EXPECTED_MARK : '')))) : [[{ content: 'No circuits recorded.', colSpan: CIRCUIT_COLS.length }]],
             styles: { font: FONT, fontSize: 6.3, cellPadding: 0.7, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'middle', halign: 'center' },
             headStyles: { font: FONT, fontStyle: 'bold', fontSize: 5.8, fillColor: BAR, textColor: INK, lineColor: LINE, lineWidth: 0.2, halign: 'center', valign: 'bottom' },
             columnStyles: Object.fromEntries(CIRCUIT_COLS.map((c, i) => [i, { cellWidth: (avail * (c.w ?? 3)) / totalW, halign: c.id === 'desc' || c.id === 'remarks' ? 'left' : 'center' }])),
@@ -308,6 +328,13 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
               }
             },
           })
+          // said in full under the table, where nobody can miss it
+          if (b.circuits.some((r) => CIRCUIT_COLS.some((c) => r[c.id] && isExpectedIn(r, c.id)))) {
+            ensure(6)
+            font(7.6, true)
+            doc.text(T(EXPECTED_NOTE), M, y + 0.4)
+            y += 4
+          }
           font(5.8, false, MUTED)
           const legend = [
             ...wrap(T(CIRCUIT_COLS.filter((c) => c.short && c.short !== c.label).map((c) => `${c.short} = ${c.label}`).join(' · ')), W() - 2 * M),
@@ -501,7 +528,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     font(small, false, MUTED)
     const said = () => contact.flatMap((c) => wrap(T(c), leftW))
     while (small > 5 && below + (said().length - 1) * lineH(small) > 27.8) font((small -= 0.2), false, MUTED)
-    doc.text(said(), x, below)
+    // the first page has it all in the box beneath
+    if (i > 1) doc.text(said(), x, below)
 
     font(11, true)
     const title = wrap(T(form.title.toUpperCase()), rightW).slice(0, 2)

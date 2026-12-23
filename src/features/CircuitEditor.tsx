@@ -2,6 +2,7 @@ import { Copy, Eye, Link2, Network, Ruler, Trash2, Wand2 } from 'lucide-react'
 import { useState } from 'react'
 import { CABLE_TYPE, CABLE_TYPES, OCPD_TYPE, OCPD_TYPES, REF_METHOD, REF_METHODS, STANDARD, isOpen, lengthFrom, maxZs, setDevice } from '../elec/bs7671'
 import { calcAll, checkRing, connectedLoadW, designCurrent, isBuried, suggestSize, type CircuitResult } from '../elec/calc'
+import { onlyMeasured } from '../elec/readings'
 import { nodeName } from '../elec/routes'
 import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
 import { circuitRef, duplicateCircuit, joinRingGap, nextSlot, removeCircuit, ringGap, sameWay, setCable, setCircuitKind } from '../model/ops'
@@ -154,7 +155,8 @@ const ROUTES: { value: RouteMode; label: string }[] = [
 /** The length of a run from a reading taken on it. A ring is read end to end, or with its legs joined across, which reads a quarter of the way round. */
 export function LengthFromReading({ c, onUse }: { c: Pick<Circuit, 'kind' | 'csa' | 'cpc'> & Partial<Pick<Circuit, 'test'>>; onUse?: (m: number) => void }) {
   const ring = c.kind === 'ring'
-  const t = c.test ?? {}
+  // a length worked out from an expected figure would only say what is there already
+  const t = onlyMeasured(c.test ?? {})
   const ways = ring
     ? [
         { id: 'r1', label: 'r1, line end to end', sizes: [c.csa], times: 1, had: t.r1 },

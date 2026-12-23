@@ -1774,6 +1774,11 @@ input.cell.ok {
   max-width: 980px;
   margin: 0 auto 16px;
 }
+/* in a column of its own it would shrink to what is in it */
+.page-inner.col > .cert-section {
+  width: 100%;
+  margin-bottom: 4px;
+}
 .cert-section > header {
   display: flex;
   align-items: baseline;
@@ -4316,6 +4321,9 @@ kbd {
   font-size: 13.5px;
   line-height: 1.4;
 }
+.fault .note-meta {
+  align-items: baseline;
+}
 .fault.fail {
   border-left-color: var(--bad);
 }
@@ -4874,6 +4882,22 @@ input.cell.words {
 }
 .field > input.cell {
   height: 40px;
+}
+/* an expected figure standing in for a reading: told apart by its slant, not only by its colour */
+input.cell.exp,
+.cell-ro.exp {
+  color: var(--warn);
+  font-style: italic;
+  border-style: dashed;
+}
+.exp-mark {
+  color: var(--warn);
+  font-weight: 650;
+}
+td .exp-mark,
+.field > .exp-mark {
+  display: block;
+  line-height: 1.1;
 }
 .calc-mark {
   display: block;

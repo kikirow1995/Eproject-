@@ -613,3 +613,81 @@ select.input.cx-jump {
     min-height: 40px;
   }
 }
+
+/* ───────── Expected figures, and carrying readings across ───────── */
+.cx-cell.cx-exp,
+.cx-expbox input {
+  font-style: italic;
+  color: var(--warn);
+  -webkit-text-fill-color: var(--warn);
+  border-bottom-style: dashed;
+}
+.cx-exptag {
+  color: var(--warn);
+  font-weight: 650;
+}
+.cx-across {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+.cx-swap {
+  width: 44px;
+  height: 40px;
+  padding: 0;
+}
+.cx-swap svg {
+  transform: rotate(90deg);
+}
+.cx-moves {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.cx-moves > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 8px 10px;
+}
+.cx-moves > div + div {
+  border-top: 1px solid var(--line);
+}
+.cx-moves > div > b {
+  flex: 1 1 170px;
+}
+.cx-moves > div > span {
+  flex: 3 1 240px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.cx-move {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cx-move b {
+  color: var(--text);
+}
+.cx-move.cx-exp b {
+  color: var(--warn);
+  font-style: italic;
+}
+@media (max-width: 760px) {
+  .cx-across {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .cx-swap {
+    justify-self: center;
+    width: 64px;
+  }
+  .cx-swap svg {
+    transform: none;
+  }
+}

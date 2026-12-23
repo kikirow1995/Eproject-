@@ -1,17 +1,14 @@
-import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Copy, DatabaseBackup, Download, FolderOpen, Images, Library, ListChecks, Mail, MapPin, Moon, Navigation, NotebookText, Package, Phone, Plus, PoundSterling, Printer, Search, Send, SlidersHorizontal, Sun, TriangleAlert, Workflow } from 'lucide-react'
+import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Copy, DatabaseBackup, Download, DraftingCompass, FolderOpen, Images, Library, ListChecks, Mail, Moon, Navigation, NotebookText, Package, Phone, PoundSterling, Printer, Search, Send, SlidersHorizontal, Sun, Workflow } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { STANDARD_LONG } from '../elec/bs7671'
 import { exportProject } from '../model/backup'
 import { openCount } from '../model/notes'
-import { addObservation } from '../model/ops'
 import { JOB_STATUSES, overall } from '../model/progress'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { JobStatus, Party, Project } from '../model/types'
-import { OBS_COLOR } from '../plan/symbols'
 import { openTourMenu } from '../tour/state'
-import { Modal, Num, Select, Text } from '../ui/kit'
+import { Num, Select, Text } from '../ui/kit'
 import { DrawingsView } from './Drawings'
-import { ObsEditor } from './Inspector'
 import { DeviceSettings } from './OnThisDevice'
 import { PhotosView } from './Photos'
 import { PricesView } from './Prices'
@@ -23,7 +20,6 @@ type View = NonNullable<ReturnType<typeof useUi>['moreView']>
 const VIEW_TITLE: Record<View, string> = {
   menu: 'More',
   project: 'Project details',
-  obs: 'Issues',
   photos: 'Photos',
   prices: 'Materials and prices',
   // the name this page went by before prices were on it
@@ -110,17 +106,17 @@ export function MoreTab() {
   const ui = useUi()
   const ro = useStore(readOnly)
   const theme = useStore((s) => s.settings.theme)
-  const { mutate, setUi, select, goTo, setSettings, closeProject, toastUndo } = useStore.getState()
-  const view: View = ro && ui.moreView && OWN.includes(ui.moreView) ? 'menu' : (ui.moreView ?? 'menu')
+  const { mutate, setUi, setSettings, closeProject, toastUndo } = useStore.getState()
+  const view: View = ro && ui.moreView && OWN.includes(ui.moreView) ? 'menu' : (ui.moreView && ui.moreView in VIEW_TITLE ? ui.moreView : 'menu')
+  // nothing is drawn on this job: leave out what only a drawing can answer
+  const bare = p.only === 'certs'
   const setView = (v: View) => setUi({ moreView: v })
-  const obsSel = ui.selection?.t === 'obs' ? ui.selection.id : null
-  const issues = p.observations.filter((o) => !o.resolved && o.code !== 'NOTE').length
   const todo = openCount(p)
   const pct = p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined
 
-  const openObs = (o: Project['observations'][number]) => {
-    if (!ro) select({ t: 'obs', id: o.id })
-    else if (o.x !== undefined) goTo({ t: 'obs', id: o.id })
+  const addBuild = () => {
+    mutate((d) => void delete d.only)
+    setUi({ tab: 'model' })
   }
   /** One address taken from the other, which may be put back. */
   const sameAs = (fn: (d: Project) => void) => {
@@ -153,17 +149,17 @@ export function MoreTab() {
             <>
               <Tiles title="On this job">
                 <Tile icon={<Search size={20} />} title="Find anything" text="Rooms, circuits, items, assets, notes — and go straight to them" onClick={() => setUi({ explorer: true, findFocus: true })} tone="var(--accent)" />
-                <Tile icon={<NotebookText size={20} />} title="Notes" text={ro ? 'What your electrician has noted for you' : 'To do, waiting on, snags — pinned to where they belong'} onClick={() => setUi({ tab: 'notes' })} badge={todo} tone="#a78bfa" tour="tile-notes" />
-                <Tile icon={<ClipboardList size={20} />} title="Progress" text={pct === undefined ? 'Stages of the job and the daily log' : `${pct}% of the job done`} onClick={() => setUi({ tab: 'progress' })} tone="var(--ok)" tour="tile-progress" />
-                <Tile icon={<TriangleAlert size={20} />} title="Issues" text="Observations and defects, coded for the report" onClick={() => setView('obs')} badge={issues} tone="var(--bad)" />
+                <Tile icon={<NotebookText size={20} />} title={ro || bare ? 'Notes and observations' : 'Notes, observations and faults'} text={ro ? 'What your electrician has noted for you' : bare ? 'To do, waiting on, snags, and what was found' : 'All in one list, each with the way to where it is'} onClick={() => setUi({ tab: 'notes', noteShow: undefined })} badge={todo} tone="#a78bfa" tour="tile-notes" />
+                {!bare && <Tile icon={<ClipboardList size={20} />} title="Progress" text={pct === undefined ? 'Stages of the job and the daily log' : `${pct}% of the job done`} onClick={() => setUi({ tab: 'progress' })} tone="var(--ok)" tour="tile-progress" />}
                 <Tile icon={<Images size={20} />} title="Photos" text={p.photos?.length ? `${p.photos.length} on this job, each with what it is of` : 'Boards, cable runs and faults, kept with what they are of'} onClick={() => setView('photos')} tone="#38bdf8" />
-                <Tile icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => setUi({ tab: 'assets' })} badge={p.assets.length} tone="var(--blue)" tour="tile-assets" />
+                {!bare && <Tile icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => setUi({ tab: 'assets' })} badge={p.assets.length} tone="var(--blue)" tour="tile-assets" />}
+                {bare && !ro && <Tile icon={<DraftingCompass size={20} />} title="Add a build" text="Draw the building, wire it and walk round it. The certificates stay as they are" onClick={addBuild} tone="var(--accent)" tour="tile-build" />}
               </Tiles>
-              <Tiles title="Paperwork">
-                <Tile icon={<Printer size={20} />} title="Drawings to print" text="A plan of each floor, and the chart for the board door" onClick={() => setView('drawings')} />
-                {!ro && <Tile icon={<PoundSterling size={20} />} title="Materials and prices" text="What to buy, a quote and an invoice" onClick={() => setView('prices')} tone="var(--ok)" />}
+              {!(bare && ro) && <Tiles title="Paperwork">
+                {!bare && <Tile icon={<Printer size={20} />} title="Drawings to print" text="A plan of each floor, and the chart for the board door" onClick={() => setView('drawings')} />}
+                {!ro && <Tile icon={<PoundSterling size={20} />} title={bare ? 'Quote and invoice' : 'Materials and prices'} text={bare ? 'What the job comes to, as a PDF' : 'What to buy, a quote and an invoice'} onClick={() => setView('prices')} tone="var(--ok)" />}
                 {!ro && <Tile icon={<Send size={20} />} title="Share with the client" text="A read-only copy they can walk round and search" onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
-              </Tiles>
+              </Tiles>}
               <Tiles title="Set-up">
                 <Tile icon={<ListChecks size={20} />} title="Project details" text={ro ? 'The address and who the work is for' : 'Address, client, and where the job has got to'} onClick={() => setView('project')} />
                 {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Company and engineers" text="Your details, logo and test instruments" onClick={() => setUi({ screen: 'settings' })} />}
@@ -204,7 +200,17 @@ export function MoreTab() {
                     onChange={(v) => mutate((d) => void (v ? (d.status = v) : delete d.status))}
                     options={[{ value: '', label: 'Not set' }, ...JOB_STATUSES.map((x) => ({ value: x.id, label: x.label }))]}
                   />
-                  <Num label="Cable slack allowance" unit="%" value={p.slackPct} min={0} required hint="Added to modelled cable lengths for terminations and routing" onChange={(v) => mutate((d) => void (d.slackPct = v!), 'ps')} />
+                  <Select<'' | 'certs'>
+                    label="What this job is for"
+                    value={p.only ?? ''}
+                    onChange={(v) => mutate((d) => void (v ? (d.only = v) : delete d.only))}
+                    options={[
+                      { value: '', label: 'A build, with its certificates' },
+                      { value: 'certs', label: 'Certificates only' },
+                    ]}
+                    hint={bare ? 'The pages for drawing, wiring and testing are put away. Nothing on them is lost.' : undefined}
+                  />
+                  {!bare && <Num label="Cable slack allowance" unit="%" value={p.slackPct} min={0} required hint="Added to modelled cable lengths for terminations and routing" onChange={(v) => mutate((d) => void (d.slackPct = v!), 'ps')} />}
                 </div>
               </div>
               <div className="card col gap12">
@@ -234,58 +240,6 @@ export function MoreTab() {
               <div className="card col gap12">
                 <Text label="Project notes" value={p.notes} area rows={4} onChange={(v) => mutate((d) => void (d.notes = v), 'pnotes')} />
               </div>
-            </>
-          )}
-
-          {view === 'obs' && (
-            <>
-              <div className="row">
-                <span className="grow" />
-                {!ro && (
-                  <button
-                    className="btn primary"
-                    onClick={() => {
-                      let id = ''
-                      mutate((d) => {
-                        id = addObservation(d, { code: 'C3' }).id
-                      })
-                      select({ t: 'obs', id })
-                    }}
-                  >
-                    <Plus size={16} /> Add
-                  </button>
-                )}
-              </div>
-              {p.observations.length === 0 && <div className="card muted">Nothing found so far. Add what you find here, or drop a pin on the plan so that the place is saved with it. Give each one its code and it goes straight onto an EICR as an observation.</div>}
-              {p.observations.map((o) => {
-                const c = p.circuits.find((x) => x.id === o.circuitId)
-                return (
-                  <div key={o.id} className="card tight click row" style={{ alignItems: 'flex-start', opacity: o.resolved ? 0.6 : 1 }} role="button" tabIndex={0} onClick={() => openObs(o)} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openObs(o)}>
-                    <span className="chip" style={{ background: OBS_COLOR[o.code], color: '#111', minWidth: 36, justifyContent: 'center' }}>
-                      {o.code === 'NOTE' ? 'Note' : o.code}
-                    </span>
-                    <div className="grow">
-                      <div>{o.text || <span className="muted">No description yet</span>}</div>
-                      <div className="tiny muted">
-                        {[o.where, c?.name, o.resolved ? 'resolved' : ''].filter(Boolean).join(' · ')}
-                      </div>
-                    </div>
-                    {o.x !== undefined && (
-                      <button
-                        className="icon-btn sm"
-                        title="Show on plan"
-                        aria-label="Show on plan"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          goTo({ t: 'obs', id: o.id })
-                        }}
-                      >
-                        <MapPin size={15} />
-                      </button>
-                    )}
-                  </div>
-                )
-              })}
             </>
           )}
 
@@ -330,13 +284,6 @@ export function MoreTab() {
           )}
         </div>
       </div>
-      {obsSel && !ro && (
-        <Modal title="Issue" onClose={() => select(null)}>
-          <div className="col gap12">
-            <ObsEditor id={obsSel} />
-          </div>
-        </Modal>
-      )}
     </>
   )
 }

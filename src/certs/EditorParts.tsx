@@ -16,7 +16,7 @@ import './certs.css'
 import { addMonths } from './due'
 import { codedSchedule, keepCode, newObservations } from './merge'
 import { libraryText, OBS_KEY, phraseKey, remember, saved, searchLibrary, suggest } from './phrases'
-import { allItems, blank, boxValue, chkKey, codeFor, counted, extraItems, isAdded, isCode, itemLabel, numbered, observations, OPTIONAL_ROLES, sigKey, str, type CheckItem, type FieldDef, type FormDef, type ObsRow, type SectionDef } from './schema'
+import { allItems, blank, boxValue, chkKey, codeFor, counted, extraItems, isAdded, isCode, isExpectedIn, itemLabel, markExpected, numbered, observations, OPTIONAL_ROLES, sigKey, str, type CheckItem, type FieldDef, type FormDef, type ObsRow, type SectionDef } from './schema'
 
 export type Data = Record<string, unknown>
 export type SetFn = (fn: (d: Data) => void, key?: string) => void
@@ -91,7 +91,7 @@ const QUICK: Record<string, string[]> = {
 /** Long boxes that are addresses, not wording. */
 const NOT_WORDING = new Set(['siteAddress', 'clientAddress'])
 
-export function FieldInput({ f, value, onChange, mark, formId, quick }: { f: FieldDef; value: unknown; onChange: (v: unknown) => void; mark?: string; formId?: string; quick?: ReactNode }) {
+export function FieldInput({ f, value, onChange, mark, formId, quick, expected }: { /** Only the expected figure, not a reading. */ expected?: boolean; f: FieldDef; value: unknown; onChange: (v: unknown) => void; mark?: string; formId?: string; quick?: ReactNode }) {
   const v = str(value)
   if (f.type === 'check')
     return (
@@ -135,8 +135,11 @@ export function FieldInput({ f, value, onChange, mark, formId, quick }: { f: Fie
     )
   }
   return (
-    <div className="field" data-f={mark ?? f.id}>
-      <label>{f.label}</label>
+    <div className={`field ${expected ? 'cx-expbox' : ''}`} data-f={mark ?? f.id}>
+      <label>
+        {f.label}
+        {expected && <span className="cx-exptag"> · expected, not measured</span>}
+      </label>
       {input}
       {quick}
       {!quick && f.type === 'date' && f.id !== 'lastInspection' && !v && <Chips options={['Today']} onPick={() => onChange(today())} />}
@@ -171,7 +174,14 @@ export function Fields({ fields, data, set, formId, issued }: { fields: FieldDef
             f={f}
             formId={formId}
             value={data[f.id]}
-            onChange={(v) => set((d) => void (d[f.id] = v), f.id)}
+            expected={isExpectedIn(data, f.id)}
+            onChange={(v) =>
+              set((d) => {
+                d[f.id] = v
+                // what is typed is what was found
+                if (d.exp) markExpected(d, f.id, false)
+              }, f.id)
+            }
             quick={
               f.id === 'instMft' && !blank(data.instMft) && TESTERS.some((id) => str(data[id]) !== str(data.instMft)) ? (
                 <button type="button" className="btn sm cx-edit" onClick={() => set((d) => void TESTERS.forEach((id) => (d[id] = d.instMft)))}>
@@ -200,7 +210,7 @@ export const outcomeClass = (o: string) => (o === 'C1' ? 'c1' : o === 'C2' || o 
  * code gets an observation of its own, and the two are kept in step from both
  * ends: the code can be changed here or on the observation.
  */
-export function Checklist({ form, sec, data, set, hasObs, locked }: { form: FormDef; sec: Extract<SectionDef, { kind: 'checklist' }>; data: Data; set: SetFn; hasObs: boolean; locked: boolean }) {
+export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** A template: there is no job to look at. */ bare?: boolean; form: FormDef; sec: Extract<SectionDef, { kind: 'checklist' }>; data: Data; set: SetFn; hasObs: boolean; locked: boolean }) {
   const p = useProject()
   const [asking, setAsking] = useState(false)
   const items = allItems(sec, data)
@@ -230,7 +240,7 @@ export function Checklist({ form, sec, data, set, hasObs, locked }: { form: Form
     set((d) => {
       for (const it of only) if (!str(d[chkKey(sec.id, it.no)])) d[chkKey(sec.id, it.no)] = o
     })
-  const absent = locked ? [] : mayBeAbsent(form, sec, data, p)
+  const absent = locked || bare || !p ? [] : mayBeAbsent(form, sec, data, p)
   /** The items under each heading that are still to be recorded. */
   const under = new Map<string, CheckItem[]>()
   let head = ''
@@ -487,14 +497,14 @@ function ObsPhotos({ oid, cert, n }: { oid?: string; cert: Certificate; n: numbe
   )
 }
 
-export function Observations({ form, cert, set }: { form: FormDef; cert: Certificate; set: SetFn }) {
+export function Observations({ form, cert, set, bare }: { form: FormDef; cert: Certificate; set: SetFn; /** A template: there is no job to look at. */ bare?: boolean }) {
   const p = useProject()
   const [lib, setLib] = useState(false)
   const { data } = cert
   const list = observations(data)
   const sched = codedSchedule(form)
   const items = sched ? allItems(sched, data).filter((x) => !(isAdded(x.no) && !x.text.trim())) : []
-  const waiting = cert.status === 'issued' ? [] : newObservations(p, data)
+  const waiting = cert.status === 'issued' || bare || !p ? [] : newObservations(p, data)
   const upd = (i: number, patch: Partial<ObsRow>, key?: string) => set((d) => void (d.obs = observations(d).map((o, n) => (n === i ? { ...o, ...patch } : o))), key)
   /** Change an observation, and bring the item or items it stands for on the inspection schedule into step. */
   const settle = (i: number, patch: Partial<ObsRow>) =>
@@ -557,7 +567,7 @@ export function Observations({ form, cert, set }: { form: FormDef; cert: Certifi
                 )}
               </select>
             )}
-            <ObsPhotos oid={o.oid} cert={cert} n={n} />
+            {!bare && <ObsPhotos oid={o.oid} cert={cert} n={n} />}
           </div>
         ))}
       </div>
@@ -578,7 +588,7 @@ export function Observations({ form, cert, set }: { form: FormDef; cert: Certifi
           </button>
         )}
       </div>
-      {list.length === 0 && <div className="issue info">No remedial action is required — no observations recorded.</div>}
+      {list.length === 0 && !bare && <div className="issue info">No remedial action is required — no observations recorded.</div>}
       {part(['C1', 'C2'], 'Part 1 — C1 and C2', 'These make the installation unsatisfactory.')}
       {part(['C3', 'FI'], 'Part 2 — C3 and FI', 'Advisory: improvement recommended, or further investigation.')}
       {lib && (

@@ -186,18 +186,23 @@ export function Cell(props: {
   dp?: number
   title?: string
   marks?: boolean
+  /** Only the expected figure carried over, not a reading. */
+  expected?: boolean
 }) {
   const ro = useStore(readOnly)
   const none = props.value === undefined && !props.mark
-  const state = props.mark ? '' : none ? 'none' : props.state ?? ''
+  const state = props.mark ? '' : none ? 'none' : props.expected ? 'exp' : props.state ?? ''
   if (ro)
     return (
       <span className={`cell-ro ${state}`} title={props.title}>
         {none ? '—' : props.mark ?? readingText(props.kind ?? 'ohm', props.value, props.dp)}
       </span>
     )
-  return <ReadingInput {...props} className={`cell ${state === 'none' ? '' : state}`} />
+  return <ReadingInput {...props} title={props.expected ? 'Expected, not measured. Type over it with what you read.' : props.title} className={`cell ${state === 'none' ? '' : state}`} />
 }
+
+/** Said under a figure that nobody has measured. */
+export const ExpectedTag = () => <span className="tiny exp-mark">expected</span>
 
 export function Tick(props: { value: boolean | undefined; onChange: (v: boolean | undefined) => void; label: string }) {
   const ro = useStore(readOnly)

@@ -6,9 +6,9 @@
 // one that was typed over on the certificate.
 
 import type { Certificate, ID, Project, Settings } from '../model/types'
-import { autofill, circuitValues, DAY_READINGS, fieldIds, gave, minorWorksValues, projectObservations, withoutReadings, wording } from './autofill'
+import { autofill, circuitValues, DAY_READINGS, fieldIds, gave, minorWorksValues, MW_BOX, projectObservations, withoutReadings, wording } from './autofill'
 import { readingsMark, takesCircuits } from './covers'
-import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, chkKey, codeFor, NA_BOARD, NA_COLS, observations, RESULT_COLS, rows, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row, type SectionDef } from './schema'
+import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, chkKey, codeFor, isExpectedIn, markExpected, NA_BOARD, NA_COLS, observations, RESULT_COLS, rows, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row, type SectionDef } from './schema'
 
 type ObsPart = 'code' | 'text' | 'where'
 
@@ -298,6 +298,20 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
   plan.diffs.forEach((ch, i) => {
     if (take.diffs.has(i)) put(form, data, ch.at, ch.to, raw(ch.at))
   })
+  // an expected figure is marked as one wherever it is put, and one measured since is not
+  const filled = new Set([...plan.fills, ...plan.diffs.filter((_, i) => take.diffs.has(i))].map((ch) => JSON.stringify(ch.at)))
+  const mark = (to: Record<string, unknown>, from: Record<string, unknown>, id: string, at: Place) => {
+    if (blank(to[id]) || !same(to[id], from[id])) return
+    if (!isExpectedIn(from, id)) markExpected(to, id, false)
+    else if (filled.has(JSON.stringify(at))) markExpected(to, id, true)
+  }
+  for (const nb of (fresh.boards as BoardSched[] | undefined) ?? [])
+    for (const nr of nb.circuits) {
+      const b = boards(data).find((x) => x.id === nb.id)
+      const row = b?.circuits.findIndex((x) => (x.cid ? x.cid === nr.cid : (x.no ?? '').trim() === nr.no)) ?? -1
+      if (b && row >= 0) for (const col of RESULT_COLS) mark(b.circuits[row], nr, col, { kind: 'cell', board: b.id, row, col })
+    }
+  if (form.id === 'meiwc') for (const id of Object.values(MW_BOX)) mark(data, fresh as Record<string, unknown>, id, { kind: 'field', id })
   // a row's readings are dated by the project's, once they are the project's
   for (const nb of (fresh.boards as BoardSched[] | undefined) ?? [])
     for (const nr of nb.circuits) {
@@ -325,7 +339,12 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
     const moved = (r: Row): Row => {
       const old = r.cid ? off.get(r.cid) : undefined
       const base = cert.pulled?.afresh && !old ? withoutReadings([{ id: '', f: {}, circuits: [r] }])[0].circuits[0] : { ...r }
-      if (old) for (const c of RESULT_COLS) if (blank(base[c]) && !blank(old[c])) base[c] = old[c]
+      if (old)
+        for (const c of RESULT_COLS)
+          if (blank(base[c]) && !blank(old[c])) {
+            base[c] = old[c]
+            if (isExpectedIn(old, c)) markExpected(base, c, true)
+          }
       return base
     }
     for (const n of plan.newRows) {

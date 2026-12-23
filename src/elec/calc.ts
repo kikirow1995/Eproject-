@@ -964,7 +964,8 @@ export function locateFault(p: Project, res: CircuitResult): FaultFinding {
   const rows: Reading[] = []
   let tree: ReturnType<typeof pathsFrom> | undefined
   for (const pt of p.points) {
-    if (pt.circuitId !== res.circuit.id || pt.test.r1r2 === undefined) continue
+    // an expected figure carried over says nothing about the wiring
+    if (pt.circuitId !== res.circuit.id || pt.test.r1r2 === undefined || pt.test.expected?.includes('r1r2')) continue
     const i = g.index.get(`p:${pt.id}`)
     const e = exp.get(`p:${pt.id}`)
     if (i === undefined || !e || !e.connected) continue

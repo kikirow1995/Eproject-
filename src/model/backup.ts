@@ -11,6 +11,7 @@ import { localToday } from './progress'
 import { isCompanyFile, takeCompany } from './company'
 import { makePack, readPack, sharedBy, type ShareOpts } from './share'
 import { migrate, useStore, type TakenIn } from './store'
+import { isTemplateFile, takeTemplates } from './templates'
 import type { ID, Project, Settings } from './types'
 
 export interface Backup {
@@ -122,6 +123,11 @@ export async function takeIn(text: string): Promise<string> {
   if (isCompanyFile(raw)) {
     useStore.getState().setSettings((s) => takeCompany(s, raw.company))
     return `${raw.company.name || 'The company'} is now on your pages, certificates and printouts. Change it in Settings.`
+  }
+  if (isTemplateFile(raw)) {
+    let said = ''
+    useStore.getState().setSettings((s) => void (said = takeTemplates(s, raw.templates)))
+    return said
   }
   if (isBackup(raw)) {
     const got = await restoreBackup(raw.projects, raw.settings, raw.pictures)

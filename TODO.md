@@ -1,6 +1,6 @@
 # Still to do
 
-Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 14, December 2026. What the app does now is in `README.md`.
+Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 15, December 2026. What the app does now is in `README.md`.
 
 These are what is left. Neither can be done from the code alone.
 

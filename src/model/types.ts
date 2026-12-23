@@ -449,6 +449,8 @@ export interface CircuitTest {
   marks?: Partial<Record<ReadingKey, ReadingMark>>
   /** `zs` was worked out from Zdb and the measured R1+R2, not read. */
   zsCalc?: boolean
+  /** Readings here that are the expected figures carried over, until somebody measures them or says that they did. */
+  expected?: ReadingKey[]
 }
 
 export type ReadingMark = 'N/A' | 'LIM'
@@ -513,6 +515,8 @@ export interface PointTest {
   note?: string
   /** What was written down in place of a reading. */
   marks?: Partial<Record<ReadingKey, ReadingMark>>
+  /** The ones that are expected figures carried over, not measured. */
+  expected?: ReadingKey[]
 }
 
 export interface Point extends Placed {
@@ -699,6 +703,8 @@ export interface Observation {
   circuitId?: ID
   created: string
   resolved: boolean
+  /** What the app had found, where it was written up from a fault: so that the same one is not written up twice. */
+  from?: string
 }
 
 // ───────────────────────── Certificates ─────────────────────────
@@ -744,6 +750,8 @@ export interface Certificate {
   about?: ID
   /** Work that has to be notified to building control, or through a scheme. Kept beside the certificate, not printed on it. */
   notice?: { needed: boolean; sent?: string; ref?: string }
+  /** Observations written only on this certificate that have since been dealt with, by their words. Kept beside it, not printed on it. */
+  dealt?: string[]
 }
 
 /** The company block, logo and engineer printed on an issued certificate. */
@@ -824,6 +832,8 @@ export interface Project {
   status?: JobStatus
   /** A single building, or a site of several with roads and equipment out of doors between them. */
   kind?: 'house' | 'site'
+  /** Nothing is drawn on this job: it is only here for its certificates. Taken off when a build is wanted. */
+  only?: 'certs'
   created: string
   updated: string
   supply: Supply
@@ -990,6 +1000,7 @@ export interface ProjectMeta {
   updated: string
   counts: { buildings: number; circuits: number; points: number; certificates: number }
   kind?: 'house' | 'site'
+  only?: 'certs'
   /** Per cent of the job done, where progress is being kept. */
   progress?: number
   /** Notes, issues and hold-ups still asking for something to be done, and the days the ones with a date are due. */
@@ -1048,6 +1059,18 @@ export interface Settings {
   builtIn?: boolean
   /** Prices, rates and terms, used again on every job. */
   trade?: Trade
+  /** Certificates part-filled, to start others from. */
+  templates?: CertTemplate[]
+}
+
+/** How a form is filled in before a job starts: wording, usual circuits, outcomes. Nothing about any one job. */
+export interface CertTemplate {
+  id: ID
+  name: string
+  formId: string
+  data: Record<string, unknown>
+  created: string
+  updated: string
 }
 
 export type Selection =

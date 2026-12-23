@@ -21,7 +21,8 @@ export type SetCert = (fn: (c: Certificate) => void, key?: string) => void
 export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: SetCert; onGo: (r: CheckRow) => void; onIssue: (accepted: string[]) => void; onClose: () => void }) {
   const p = useProject()
   const { cert, form } = props
-  const list = useMemo(() => checkCertificate(form, cert, p), [form, cert, p])
+  const company = useStore((s) => s.settings.company)
+  const list = useMemo(() => checkCertificate(form, cert, p, undefined, company), [form, cert, p, company])
   const { errors, warnings } = checkCounts(list)
   const [seen, setSeen] = useState('')
   // agreeing to one list of points is not agreeing to another

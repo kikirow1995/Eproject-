@@ -7,12 +7,13 @@ import { boardDemand, boardZdb, incomingRating, rcdOf, resultFor } from '../elec
 import { findLevel } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
 import { circuitRef, defaultSupply, today as localToday, uid } from '../model/ops'
-import type { Asset, Board, Certificate, Circuit, ID, PatRecord, Project, ReadingKey, Settings, Supply } from '../model/types'
+import type { Asset, Board, Certificate, CertTemplate, Circuit, ID, PatRecord, Project, ReadingKey, Settings, Supply } from '../model/types'
 import { describeCircuits, pointCounts, readingsMark, scheduleBoards, takesCircuits } from './covers'
 import { addMonths } from './due'
 import { FORM } from './forms'
 import { mainBsOf } from './mainDevice'
 import { certNo, nextNumber } from './numbering'
+import { putTemplate } from './templates'
 import { BOARD_RESULTS, observations, OPTIONAL_ROLES, RESULT_COLS, sigKey, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
 
 const num = (v: number | undefined, dp = 2) => (v === undefined || !isFinite(v) ? '' : String(Number(v.toFixed(dp))))
@@ -97,6 +98,8 @@ export function circuitRow(p: Project, c: Circuit): Row {
   const ring = c.kind === 'ring'
   // one of its own, or the board's where it has none
   const rcd = rcdOf(c, board)
+  // which of them are only the expected figures carried over: the boxes go by the same names here
+  const exp = (t.expected ?? []).filter((k) => ring || (k !== 'r1' && k !== 'rn' && k !== 'r2')).join(',')
   /** A reading, or what was written down in place of one: N/A, or LIM for a limitation. */
   const read = (k: ReadingKey, v: number | undefined, kind: 'ohm' | 'ms' = 'ohm') => (v === undefined ? (t.marks?.[k] ?? '') : measured(kind, v))
   return {
@@ -135,6 +138,7 @@ export function circuitRow(p: Project, c: Circuit): Row {
     rcdBtn: rcd ? tick(t.rcdButton) : 'N/A',
     afdd: c.afdd ? tick(t.afddButton) : 'N/A',
     remarks: t.remarks ?? '',
+    ...(exp ? { exp } : {}),
   }
 }
 
@@ -281,6 +285,9 @@ export function commonValues(p: Project, s: Settings): Record<string, unknown> {
   }
 }
 
+/** The boxes a Minor Works certificate has for what a schedule keeps in columns. */
+export const MW_BOX: Record<string, string> = { r1: 'ringR1', rn: 'ringRn', r2: 'ringR2', r1r2: 'r1r2', r2only: 'r2', irV: 'irV', irLL: 'irLL', irLE: 'irLE', pol: 'polarity', zs: 'zs', rcdMs: 'rcdMs', rcdBtn: 'rcdBtn', afdd: 'afddBtn', remarks: 'circuitRemarks' }
+
 /** Values for a Minor Works certificate from one circuit. */
 export function minorWorksValues(p: Project, circuitId: ID): Record<string, unknown> {
   const c = p.circuits.find((x) => x.id === circuitId)
@@ -324,6 +331,7 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
     afddBtn: c.afdd ? yes(c.test?.afddButton) : 'N/A',
     // among them, that a Zs was worked out and not measured
     circuitRemarks: row.remarks,
+    ...(row.exp ? { exp: row.exp.split(',').map((k) => MW_BOX[k]).join(',') } : {}),
     // a reading at the board, or the supply's Ze where that was entered: a calculated Zdb is not a measurement
     ze: z.source === 'measured' || (z.source === 'origin' && st.ze) ? measured('ohm', z.z) : '',
   }
@@ -465,7 +473,7 @@ export const DAY_READINGS = new Set(['ze', 'ipf', 'electrodeRa', 'polaritySupply
 
 /** The schedules with every reading and result taken out. "N/A" stays: what a circuit does not have it still does not have. */
 export function withoutReadings(list: readonly BoardSched[]): BoardSched[] {
-  const wipe = (r: Row, results: ReadonlySet<string>): Row => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'tested' || (results.has(k) && v.trim() !== 'N/A') ? '' : v]))
+  const wipe = (r: Row, results: ReadonlySet<string>): Row => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === 'tested' || k === 'exp' || (results.has(k) && v.trim() !== 'N/A') ? '' : v]))
   return list.map((b) => ({ ...b, f: wipe(b.f, BOARD_RESULTS), circuits: b.circuits.map((r) => wipe(r, RESULT_COLS)) }))
 }
 
@@ -499,6 +507,8 @@ export interface Start {
   afresh?: boolean
   /** The report it follows from. */
   about?: Certificate
+  /** How it is to be filled in where the job does not say. */
+  template?: CertTemplate
 }
 
 /**
@@ -519,6 +529,7 @@ export function newCertificate(formId: string, p: Project, s: Settings, opts: St
   }
   const about = formId === 'remedial' ? (opts.about ?? lastReport(p)) : undefined
   if (about) for (const [k, v] of Object.entries(remedialValues(about, p))) if (v !== '' && v !== undefined) data[k] = v
+  if (opts.template?.formId === formId) putTemplate(form, data, opts.template, { fresh: true })
   const eng = s.engineers[0]
   if (eng)
     for (const sec of form.sections)

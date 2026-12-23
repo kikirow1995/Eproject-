@@ -1,14 +1,14 @@
-import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, Plus, Search, Send, Table2, Trash2 } from 'lucide-react'
-import { useMemo, useState, type MouseEvent } from 'react'
+import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, LayoutTemplate, Plus, Search, Send, Table2, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
-import type { Certificate, ID } from '../model/types'
+import type { Certificate, CertTemplate, ID } from '../model/types'
 import { canSend } from '../platform/send'
 import { Empty, fmtDate } from '../ui/kit'
-import { deleteCertificate, downloadPdf } from './actions'
+import { deleteCertificate, downloadPdf, startCertificate } from './actions'
 import { CertEditor } from './CertEditor'
 import './certs.css'
-import { addedSince } from './covers'
+import { addedSince, takesCircuits } from './covers'
 import { FORM } from './forms'
 import { IssuedModal } from './Issued'
 import { certNo, duplicateNumbers } from './numbering'
@@ -26,9 +26,21 @@ export function CertsTab() {
   const { setUi } = useStore.getState()
   const [q, setQ] = useState('')
   const [show, setShow] = useState<Show>('all')
-  const [adding, setAdding] = useState<{ formId?: string; scope?: ID[] } | null>(null)
+  const [adding, setAdding] = useState<{ formId?: string; scope?: ID[]; template?: CertTemplate } | null>(null)
   const [from, setFrom] = useState<Certificate | null>(null)
   const [sending, setSending] = useState<ID>()
+  const templates = useStore((s) => s.settings.templates)
+
+  // one asked for from outside the job: straight in, or — with circuits to choose from — to the question of which
+  const asked = ui.certStart
+  useEffect(() => {
+    if (!asked || viewer) return
+    setUi({ certStart: undefined })
+    const template = templates?.find((t) => t.id === asked.template)
+    if (takesCircuits(asked.formId) && p.circuits.length) setAdding({ formId: asked.formId, template, ...(asked.formId === 'meiwc' ? { scope: [] } : {}) })
+    else startCertificate(asked.formId, { template })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked])
 
   const all = useMemo(() => {
     const dup = duplicateNumbers(p.certificates)
@@ -74,6 +86,11 @@ export function CertsTab() {
         {all.length > 0 && (
           <button className="btn" title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
             <Table2 size={16} /> <span className="desk-only">CSV</span>
+          </button>
+        )}
+        {!viewer && (
+          <button className="btn" title="Certificates part-filled, to start others from" aria-label="Templates" onClick={() => setUi({ screen: 'library', libView: 'templates' })} data-tour="cert-templates">
+            <LayoutTemplate size={16} /> <span className="desk-only">Templates</span>
           </button>
         )}
         {!viewer && (
@@ -123,7 +140,7 @@ export function CertsTab() {
               {viewer ? (
                 <Empty icon={<FileText size={26} />} title="No certificates here" text="None have been issued for this job, or they were left out of this copy." />
               ) : (
-                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text="EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this project, so you only add what you measured and saw.">
+                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={p.only === 'certs' ? 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms. Start one blank, or from a template.' : 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this project, so you only add what you measured and saw.'}>
                   <button className="btn primary" onClick={() => setAdding({})}>
                     Start a certificate
                   </button>

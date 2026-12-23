@@ -82,7 +82,8 @@ function howTo(r: CircuitResult, key: TestKey): string {
 function verdict(r: CircuitResult, s: TestStep): { ok: boolean; warn?: boolean; text: string } | undefined {
   const t = r.circuit.test
   const v = t[s.key]
-  if (v === undefined) return undefined
+  // an expected figure is not a reading to pass or fail
+  if (v === undefined || s.carried) return undefined
   if (typeof v === 'boolean') return v ? { ok: true, text: s.key === 'polarity' ? 'Correct' : 'It tripped' } : { ok: false, text: s.key === 'polarity' ? 'Recorded as wrong. Put it right before the supply goes on.' : 'Recorded as not working.' }
   if (s.kind === 'ir') return v < 1 ? { ok: false, text: 'Below the 1 MΩ minimum' } : v < 2 ? { ok: false, warn: true, text: 'Passes, but low. Worth finding out why.' } : { ok: true, text: 'Passes' }
   if (s.kind === 'ms') return isOpen(v) ? { ok: false, text: 'It did not trip' } : s.bad ? { ok: false, text: `Over the ${s.limit} ms limit` } : { ok: true, text: 'Passes' }
@@ -330,11 +331,16 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
             </>
           )}
         </span>
-        {v ? <b style={{ color: `var(--${v.ok ? 'ok' : v.warn ? 'warn' : 'bad'})` }}>{v.text}</b> : mark ? <b>{mark === 'LIM' ? 'Down as a limitation. Say why in the remarks.' : 'Down as not applicable'}</b> : null}
+        {v ? <b style={{ color: `var(--${v.ok ? 'ok' : v.warn ? 'warn' : 'bad'})` }}>{v.text}</b> : mark ? <b>{mark === 'LIM' ? 'Down as a limitation. Say why in the remarks.' : 'Down as not applicable'}</b> : s.carried ? <b style={{ color: 'var(--warn)' }}>This is the expected figure. Type what you read.</b> : null}
       </div>
       {zs !== undefined && (
         <button className="btn" onClick={() => set((d, id) => void takeCalcZs(d, d.circuits.find((q) => q.id === id)!))}>
           <Calculator size={16} /> Use Zdb {fmtOhm(zdb)} + R1+R2 {fmtOhm(t.r1r2)} = {fmtOhm(zs)} Ω
+        </button>
+      )}
+      {s.carried && (
+        <button className="btn" onClick={() => write(t[key as 'r1'])}>
+          <Check size={16} /> It reads that: I measured it
         </button>
       )}
       <div className="guide-foot">

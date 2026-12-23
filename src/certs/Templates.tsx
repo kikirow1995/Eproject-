@@ -1,0 +1,233 @@
+// Certificate templates: the list of them, and the page where one is written.
+// A template is filled in just as a certificate is, less everything that is
+// about one job.
+
+import { ArrowLeft, Copy, FilePlus2, LayoutTemplate, Plus, Send, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { produce } from 'immer'
+import { useStore } from '../model/store'
+import type { Certificate, CertTemplate, ID } from '../model/types'
+import { confirmDialog, Empty, fmtDate, Modal } from '../ui/kit'
+import { sendTemplates } from './actions'
+import { Boards } from './CertEditor'
+import './certs.css'
+import { Checklist, Fields, Observations, type SetFn } from './EditorParts'
+import { FORM, FORM_CATEGORIES, FORMS } from './forms'
+import { SchedGrid } from './SchedGrid'
+import { rows, tblKey } from './schema'
+import { newTemplate, saysTemplate, templateSection } from './templates'
+
+/** Pick the form, and give it a name. */
+export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: (id: ID) => void }) {
+  const [formId, setFormId] = useState('eic')
+  const [name, setName] = useState('')
+  const make = () => {
+    const t = newTemplate(formId, name || `${FORM[formId].short} template`)
+    useStore.getState().setSettings((s) => void (s.templates = [t, ...(s.templates ?? [])]))
+    onClose()
+    onMade(t.id)
+  }
+  return (
+    <Modal
+      title="New template"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" onClick={make}>
+            Fill it in
+          </button>
+        </>
+      }
+    >
+      <div className="cx-root col gap12">
+        <div className="field">
+          <label htmlFor="tpl-form">Which certificate or form</label>
+          <select id="tpl-form" value={formId} onChange={(e) => setFormId(e.target.value)}>
+            {FORM_CATEGORIES.map((cat) => (
+              <optgroup key={cat} label={cat}>
+                {FORMS.filter((f) => f.category === cat).map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.short}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="tpl-new">Name</label>
+          <input id="tpl-new" value={name} placeholder="e.g. Rented flat, new build 3 bed, extra socket" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          You can also fill in a certificate on a job and press “Save as a template” on it.
+        </p>
+      </div>
+    </Modal>
+  )
+}
+
+export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
+  const list = useStore((s) => s.settings.templates) ?? []
+  const { setUi, setSettings, toast } = useStore.getState()
+  const [adding, setAdding] = useState(false)
+  const stop = (e: MouseEvent, fn: () => void) => {
+    e.stopPropagation()
+    fn()
+  }
+  const remove = async (t: CertTemplate) => {
+    if (await confirmDialog('Delete this template?', `“${t.name}” goes for good. Certificates already started from it are not changed.`)) setSettings((s) => void (s.templates = (s.templates ?? []).filter((x) => x.id !== t.id)))
+  }
+  const copy = (t: CertTemplate) => {
+    setSettings((s) => void (s.templates = (s.templates ?? []).flatMap((x) => (x.id === t.id ? [x, newTemplate(t.formId, `${t.name} (copy)`, JSON.parse(JSON.stringify(t.data)))] : [x]))))
+    toast('Template copied')
+  }
+  const open = (t: CertTemplate) => setUi({ templateId: t.id })
+  return (
+    <>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <p className="small muted cx-grow" style={{ margin: 0 }}>
+          Fill in once what is the same every time. A certificate started from a template has it in already, and you add the job.
+        </p>
+        {list.length > 0 && (
+          <button className="btn" onClick={() => void sendTemplates(list)} title="Save them as a file, for others in the firm to import">
+            <Send size={15} /> Send {list.length === 1 ? 'it' : 'them all'}
+          </button>
+        )}
+        <button className="btn primary" onClick={() => setAdding(true)} data-tour="template-new">
+          <Plus size={16} /> New template
+        </button>
+      </div>
+      {list.length === 0 ? (
+        <div className="card">
+          <Empty icon={<LayoutTemplate size={26} />} title="No templates yet" text="Set one up for the jobs you do most: a new build, a rented flat, an extra socket. Wording, usual circuits, supply details, inspection outcomes and common observations can all be in it." />
+        </div>
+      ) : (
+        <div className="grid cards">
+          {list.map((t) => (
+            <div key={t.id} className="card click col gap4 cx-card" role="button" tabIndex={0} onClick={() => open(t)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && open(t)}>
+              <div className="row" style={{ alignItems: 'flex-start' }}>
+                <span className="proj-ico">
+                  <LayoutTemplate size={18} />
+                </span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="bold ellipsis">{t.name || 'No name'}</div>
+                  <div className="tiny muted ellipsis">{FORM[t.formId]?.short}</div>
+                </div>
+              </div>
+              <div className="small muted">{saysTemplate(FORM[t.formId], t.data)}</div>
+              <div className="tiny faint">Changed {fmtDate(t.updated)}</div>
+              <span className="grow" />
+              <div className="row" style={{ gap: 4, marginTop: 2 }}>
+                <button className="btn sm primary" onClick={(e) => stop(e, () => onUse(t))}>
+                  <FilePlus2 size={14} /> Use it
+                </button>
+                <span className="grow" />
+                <button className="icon-btn sm" title="Make a copy to change" aria-label={`Copy ${t.name}`} onClick={(e) => stop(e, () => copy(t))}>
+                  <Copy size={15} />
+                </button>
+                <button className="icon-btn sm" title="Send to someone in the firm" aria-label={`Send ${t.name}`} onClick={(e) => stop(e, () => void sendTemplates([t]))}>
+                  <Send size={15} />
+                </button>
+                <button className="icon-btn sm" title="Delete" aria-label={`Delete ${t.name}`} onClick={(e) => stop(e, () => void remove(t))}>
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {adding && <NewTemplate onClose={() => setAdding(false)} onMade={(id) => setUi({ templateId: id })} />}
+    </>
+  )
+}
+
+export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate) => void }) {
+  const kept = useStore((s) => s.settings.templates?.find((t) => t.id === id))
+  const { setUi, setSettings } = useStore.getState()
+  // held here while it is typed, and put by a moment after: Settings are written out whole each time
+  const [t, setT] = useState(kept)
+  const wait = useRef<number>(undefined)
+  const latest = useRef(t)
+  latest.current = t
+  const write = useRef(() => {})
+  write.current = () => {
+    window.clearTimeout(wait.current)
+    wait.current = undefined
+    const now = latest.current
+    if (now) setSettings((s) => void (s.templates = (s.templates ?? []).map((x) => (x.id === id ? now : x))))
+  }
+  useEffect(() => {
+    const away = () => wait.current !== undefined && write.current()
+    window.addEventListener('pagehide', away)
+    return () => {
+      window.removeEventListener('pagehide', away)
+      away()
+    }
+  }, [])
+  const change = (fn: (t: CertTemplate) => void) => {
+    setT((x) => x && produce(x, (d) => (fn(d), void (d.updated = new Date().toISOString()))))
+    window.clearTimeout(wait.current)
+    wait.current = window.setTimeout(() => write.current(), 500)
+  }
+  const form = t && FORM[t.formId]
+  const sections = useMemo(() => form?.sections.flatMap((s) => templateSection(s) ?? []) ?? [], [form])
+  if (!t || !form) return null
+  const set: SetFn = (fn) => change((x) => fn(x.data))
+  // the parts of the editor take a certificate: this is one that never goes anywhere
+  const cert: Certificate = { id: t.id, formId: t.formId, number: '', status: 'draft', created: t.created, updated: t.updated, data: t.data }
+  const hasObs = form.sections.some((s) => s.kind === 'observations')
+  const close = () => {
+    if (wait.current !== undefined) write.current()
+    setUi({ templateId: undefined })
+  }
+  return (
+    <>
+      <div className="topbar cx-top">
+        <button className="icon-btn" onClick={close} aria-label="Back to templates">
+          <ArrowLeft size={19} />
+        </button>
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="title ellipsis">{t.name || 'Template'}</div>
+          <div className="tiny muted ellipsis">Template · {form.short}</div>
+        </div>
+        <button
+          className="btn primary"
+          onClick={() => {
+            write.current()
+            onUse(latest.current ?? t)
+          }}
+        >
+          <FilePlus2 size={16} /> Use it
+        </button>
+      </div>
+      <div className="page cx-root">
+        <div className="page-inner col gap12">
+          <div className="cert-section card col gap8">
+            <div className="field">
+              <label htmlFor="tpl-title">Name of the template</label>
+              <input id="tpl-title" value={t.name} onChange={(e) => change((x) => void (x.name = e.target.value))} />
+            </div>
+            <p className="small muted" style={{ margin: 0 }}>
+              Fill in only what is the same every time, and leave the rest. The client, the address, dates, readings and signatures are for each job, so they are not here. It saves as you type.
+            </p>
+          </div>
+          {sections.map((s) => (
+            <section key={s.id} className="cert-section card">
+              <header>
+                <h2>{s.title}</h2>
+              </header>
+              {s.kind === 'fields' && <Fields fields={s.fields} data={t.data} set={set} formId={form.id} issued={false} />}
+              {s.kind === 'boards' && <Boards bare data={t.data} set={set} locked={false} found={form.id === 'eicr'} />}
+              {s.kind === 'table' && <SchedGrid columns={s.columns} rows={rows(t.data, s.id)} addLabel={s.addLabel} mark={`t-${s.id}`} onChange={(r) => set((d) => void (d[tblKey(s.id)] = r))} />}
+              {s.kind === 'checklist' && <Checklist bare form={form} sec={s} data={t.data} set={set} hasObs={hasObs} locked={false} />}
+              {s.kind === 'observations' && <Observations bare form={form} cert={cert} set={set} />}
+            </section>
+          ))}
+        </div>
+      </div>
+    </>
+  )
+}

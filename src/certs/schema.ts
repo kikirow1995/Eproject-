@@ -92,8 +92,8 @@ export interface FormDef {
 
 /**
  * One line of a schedule or a table. One filled from the project also carries what it came from,
- * which is never shown or printed: `cid` the circuit, `rid` the asset, point or observation, and
- * `tested` the day its readings were taken.
+ * which is never shown or printed: `cid` the circuit, `rid` the asset, point or observation,
+ * `tested` the day its readings were taken, and `exp` which of them are only expected (see `expectedIn`).
  */
 export type Row = Record<string, string>
 
@@ -113,6 +113,28 @@ export interface ObsRow {
   /** The observation in the project it came from. */
   oid?: string
 }
+
+/**
+ * The boxes of a row — or of a certificate that has one circuit's readings in boxes of its own —
+ * that hold the expected figure carried over, not a reading. Kept under `exp`, printed as a mark.
+ */
+export const expectedIn = (r: Record<string, unknown>): string[] => (typeof r.exp === 'string' && r.exp ? r.exp.split(',') : [])
+export const isExpectedIn = (r: Record<string, unknown>, id: string): boolean => typeof r.exp === 'string' && expectedIn(r).includes(id)
+export function markExpected(r: Record<string, unknown>, id: string, on: boolean): void {
+  const left = expectedIn(r).filter((x) => x !== id)
+  if (on) left.push(id)
+  if (left.length) r.exp = left.join(',')
+  else delete r.exp
+}
+/** A row with something typed in one of its boxes: what is typed is what was found, so it is no longer an expected figure. */
+export function typed(r: Row, id: string, v: string): Row {
+  const next = { ...r, [id]: v }
+  if (r.exp) markExpected(next, id, false)
+  return next
+}
+/** What is printed beside an expected figure, and what it means. */
+export const EXPECTED_MARK = '*'
+export const EXPECTED_NOTE = '* Expected from the length and size of the cable. Not measured.'
 
 export const chkKey = (sectionId: string, no: string) => `chk:${sectionId}:${no}`
 export const tblKey = (sectionId: string) => `tbl:${sectionId}`

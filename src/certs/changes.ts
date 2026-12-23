@@ -1,7 +1,7 @@
 // What an amendment changed: the certificate as it was issued against the one that takes its
 // place, box by box, in words for whoever holds the first one.
 
-import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, CIRCUIT_COLS, itemLabel, observations, rows, sigKey, str, type BoardSched, type FormDef, type Row } from './schema'
+import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, CIRCUIT_COLS, isExpectedIn, itemLabel, observations, rows, sigKey, str, type BoardSched, type FormDef, type Row } from './schema'
 
 type Data = Record<string, unknown>
 
@@ -17,6 +17,9 @@ function line(label: string, a: unknown, b: unknown): string | undefined {
   if (from.length > 50 || to.length > 50 || /\n/.test(from + to)) return `${label}: ${!from ? 'added' : !to ? 'taken out' : 'wording changed'}`
   return `${label}: ${from ? day(from) : 'blank'} → ${to ? day(to) : 'blank'}`
 }
+
+/** A figure that was only expected, and has since been measured, has changed though it reads the same. */
+const figure = (r: Data, id: string, v: unknown = r[id]) => (isExpectedIn(r, id) && say(v) ? `${say(v)} (expected)` : v)
 
 const circuit = (r: Row) => `circuit ${[r.no, r.desc].filter(Boolean).join(' ')}`.trim()
 
@@ -38,7 +41,7 @@ function inBoards(a: BoardSched[], b: BoardSched[], out: string[]) {
         continue
       }
       const [was] = left.splice(i, 1)
-      for (const c of CIRCUIT_COLS) add(line(`${name}, ${circuit(r)} — ${c.label}`, was[c.id], r[c.id]))
+      for (const c of CIRCUIT_COLS) add(line(`${name}, ${circuit(r)} — ${c.label}`, figure(was, c.id), figure(r, c.id)))
     }
     for (const r of left) add(`${name}: ${circuit(r)} taken off`)
   }
@@ -49,7 +52,7 @@ export function differences(form: FormDef, a: Data, b: Data): string[] {
   const out: string[] = []
   const add = (x: string | undefined) => x && out.push(x)
   for (const sec of form.sections) {
-    if (sec.kind === 'fields') for (const f of sec.fields) add(line(f.label, boxValue(f, a, true), boxValue(f, b, false)))
+    if (sec.kind === 'fields') for (const f of sec.fields) add(line(f.label, figure(a, f.id, boxValue(f, a, true)), figure(b, f.id, boxValue(f, b, false))))
     if (sec.kind === 'checklist') {
       const before = new Map(allItems(sec, a).map((i) => [i.no, i]))
       for (const i of allItems(sec, b)) if (!i.head) add(line(`${sec.title}, item ${itemLabel(i.no)}`, before.has(i.no) ? a[chkKey(sec.id, i.no)] : '', b[chkKey(sec.id, i.no)]))

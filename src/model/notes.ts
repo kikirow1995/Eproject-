@@ -10,7 +10,7 @@ import { GROUND_KIND } from './ground'
 import { circuitRef, nowIso, uid } from './ops'
 import { ROAD_KIND } from './site'
 import type { Target } from './store'
-import type { Building, ID, Level, Note, NoteKind, NoteOn, ObsCode, Project } from './types'
+import type { Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Project } from './types'
 
 export const NOTE_KINDS: { id: NoteKind; label: string; plural: string; color: string; hint: string }[] = [
   { id: 'note', label: 'Note', plural: 'Notes', color: '#38bdf8', hint: 'Kept for reference' },
@@ -160,8 +160,8 @@ export function keepNotes(p: Project) {
 
 export interface NoteView {
   key: string
-  /** Where it is kept: the notebook, the remarks box of an item, an observation on the plan, or the daily log. */
-  source: 'notebook' | 'remark' | 'issue' | 'day'
+  /** Where it is kept: the notebook, the remarks box of an item, an observation on the job, one written only on a certificate, or the daily log. */
+  source: 'notebook' | 'remark' | 'issue' | 'cert' | 'day'
   id: ID
   text: string
   kind: NoteKind | 'issue'
@@ -189,6 +189,43 @@ export interface NoteView {
  */
 const byUrgency = (a: NoteView, b: NoteView): number =>
   Number(b.open) - Number(a.open) || (a.open ? (a.due ?? '9').localeCompare(b.due ?? '9') : 0) || (b.when ?? '').localeCompare(a.when ?? '')
+
+type OnCert = { code: ObsCode; text: string; where: string; oid?: ID }
+
+/**
+ * The observations written straight onto a certificate, which the job itself does
+ * not hold: on a job with nothing drawn that is all of them. Only the latest of a
+ * certificate that has been amended counts.
+ */
+export function certObservations(p: Project): { c: Certificate; o: OnCert; i: number; done: boolean }[] {
+  const own = new Set(p.observations.map((o) => o.id))
+  return p.certificates.flatMap((c) => {
+    if (c.replacedBy || !Array.isArray(c.data.obs)) return []
+    // this certificate and the ones it took the place of: what was dealt with before an amendment still is
+    const line = new Set<Certificate>()
+    for (let x: Certificate | undefined = c; x && !line.has(x); x = p.certificates.find((y) => y.id === x?.replaces)) line.add(x)
+    const dealt = new Set([...line].flatMap((x) => x.dealt ?? []))
+    // a line of an issued confirmation ticked as done, for one that has no observation on the job to mark
+    for (const r of p.certificates)
+      if (r.formId === 'remedial' && r.status === 'issued' && !r.replacedBy && [...line].some((x) => x.id === r.about))
+        for (const w of Array.isArray(r.data['tbl:works']) ? (r.data['tbl:works'] as Record<string, string>[]) : []) if (w.done === '✓' && w.fault) dealt.add(w.fault)
+    return (c.data.obs as OnCert[]).flatMap((o, i) => {
+      if (!o.text?.trim() && !o.where?.trim()) return []
+      if (o.oid && own.has(o.oid)) return []
+      return [{ c, o, i, done: dealt.has(o.text) || dealt.has([o.text, o.where].filter(Boolean).join(' — ')) }]
+    })
+  })
+}
+
+/** Tick off, or bring back, an observation that is only on a certificate. The certificate itself is not changed. */
+export function setDealt(p: Project, certId: ID, text: string, done: boolean) {
+  for (let c = p.certificates.find((x) => x.id === certId); c; c = p.certificates.find((x) => x.id === c?.replaces)) {
+    const rest = (c.dealt ?? []).filter((t) => t !== text)
+    if (done) return void (c.dealt = [...rest, text])
+    if (rest.length) c.dealt = rest
+    else delete c.dealt
+  }
+}
 
 /** Every note on the job, most pressing first. */
 export function allNotes(p: Project): NoteView[] {
@@ -257,6 +294,23 @@ export function allNotes(p: Project): NoteView[] {
     })
   }
 
+  for (const { c, o, i, done } of certObservations(p))
+    out.push({
+      key: `c:${c.id}:${i}`,
+      source: 'cert',
+      id: c.id,
+      text: o.text,
+      kind: 'issue',
+      code: o.code,
+      open: !done,
+      done,
+      client: true,
+      on: { t: 'cert', id: c.id },
+      about: o.where,
+      where: `${formShort(c.formId)} ${c.number}`.trim(),
+      when: c.issued ?? c.created,
+    })
+
   const days = [...(p.progress?.days ?? [])].sort((a, b) => b.date.localeCompare(a.date))
   days.forEach((d, i) => {
     if (!d.holdUps?.trim()) return
@@ -269,7 +323,7 @@ export function allNotes(p: Project): NoteView[] {
 /** How many things are still to deal with: the same ones the Notes screen lists as such, counted without working out where each of them is. */
 export function openCount(p: Project): number {
   const last = p.progress?.days.reduce<{ date: string; holdUps: string } | undefined>((a, d) => (!a || d.date > a.date ? d : a), undefined)
-  return (p.notebook ?? []).filter(isOpen).length + p.observations.filter((o) => o.code !== 'NOTE' && !o.resolved).length + (last?.holdUps?.trim() ? 1 : 0)
+  return (p.notebook ?? []).filter(isOpen).length + p.observations.filter((o) => o.code !== 'NOTE' && !o.resolved).length + certObservations(p).filter((x) => !x.done).length + (last?.holdUps?.trim() ? 1 : 0)
 }
 
 /** Change the remarks typed against an item — the same text as in its own panel. */

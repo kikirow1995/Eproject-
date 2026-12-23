@@ -1,6 +1,7 @@
 // Putting two sets of settings together: those changed in one window with those changed in another,
 // and those from a backup with those already on the device.
 
+import { joinTemplates } from './templates'
 import type { Settings } from './types'
 
 type Bag = Record<string, unknown>
@@ -46,6 +47,7 @@ export function tookIn(mine: Settings, theirs: Partial<Settings>): Settings {
     out.phrases = { ...mine.phrases }
     for (const [k, v] of Object.entries(theirs.phrases)) if (Array.isArray(v)) out.phrases[k] = together(mine.phrases?.[k], v)
   }
+  if (theirs.templates?.length) out.templates = joinTemplates(mine.templates, theirs.templates).list
   if (theirs.trade)
     out.trade = mine.trade
       ? { ...mine.trade, prices: { ...theirs.trade.prices, ...mine.trade.prices }, quoteSeq: higher(mine.trade.quoteSeq, theirs.trade.quoteSeq), invoiceSeq: higher(mine.trade.invoiceSeq, theirs.trade.invoiceSeq) }

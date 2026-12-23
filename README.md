@@ -70,10 +70,13 @@ Everything runs in the browser and is saved on the device. There is no server an
 - Zs can be worked out from Zdb and R1+R2 instead of measured live, and the schedule says when it was. Boxes take a number, or OL, >999, N/A and LIM.
 - Expected R1+R2 and Zs at every point, the way to the switch and back counted in at a lamp, what every leg should read end to end, ring end-to-end and cross-connected values, and the resistance between any two points on a circuit.
 - Type in what you measure: the fault finder compares your readings along the run with the model and highlights the stretch of cable where they part company — then shows it on the plan or walks you to it.
-- Faults gathers everything that wants looking at across the job: readings that do not add up, failed checks, observations, overdue equipment and items not wired yet.
+- **Carry readings across.** One button takes readings from what is expected to the test results, from the test results to a certificate, or back the other way. A figure carried over from what is expected stays marked as expected, prints with a `*` and a note, and is pointed out before a certificate is issued, until it is measured or you say it was.
 
 **Certify**
 - Electrical Installation Certificate, Electrical Installation Condition Report, Minor Electrical Installation Works Certificate and Confirmation of Remedial Work laid out for BS 7671:2018+A4:2026, plus fire alarm (BS 5839-1 and -6), emergency lighting (BS 5266-1), EV charge point, solar PV, danger notice, isolation record, risk assessment, job sheet and in-service equipment (PAT) records.
+- **Just a certificate.** No need to draw anything: choose the form, say who and where, and fill it in. The job then has only its certificates and notes, and a build can be added to it at any time.
+- **Templates.** Keep a part-filled certificate — wording, a usual board and its circuits, inspection outcomes, observations — and start others from it, or put it on one already begun. The client, dates, readings and signatures are never kept in one. Templates go in your backup, and can be sent to others in the firm.
+- Your company's name, address and registration number are at the top of every certificate, on screen and in print. They are typed once, and the check before issue says if one is missing.
 - Each certificate starts filled in from the project: client, supply and earthing, boards, circuits and the test results you recorded. Inspection schedules tick through quickly and coded items become observations automatically.
 - **Check and issue.** The check lists anything missing or that does not agree, takes you to the box, and offers one-tap fixes. Once issued a certificate is locked, with your details as they were that day; a change is an amendment (Rev A, B…) that replaces the one before.
 - Cover the whole installation, only what has been added since the last certificate, or circuits you choose. The list points out circuits that are on no certificate.
@@ -85,7 +88,8 @@ Everything runs in the browser and is saved on the device. There is no server an
 
 **Find, notes and sharing**
 - **Find** (or press `/`) looks through everything: rooms, circuits, items, cables, assets, notes and certificates. Go to what you find on the plan, or walk straight to it in 3D.
-- A note can be put on anything: a plain note, a to-do, waiting on someone, or a snag. Overdue ones come first, and one with a date can go in your phone's calendar. The Notes screen gathers them with the remarks, observations and hold-ups typed anywhere else on the job.
+- A note can be put on anything: a plain note, a to-do, waiting on someone, or a snag. Overdue ones come first, and one with a date can go in your phone's calendar.
+- **Notes, observations and faults are on one page.** It gathers every note, the observations for the report (those written straight onto a certificate too), remarks and hold-ups, and the faults the app can see: readings that do not add up, failed checks, overdue equipment and items not wired yet. Where there is a build, each has a button to show it on the plan and one to teleport to it in 3D. A fault can be written up as an observation in one tap.
 - **Share** makes a copy for a client that they can look round, search and read but not change. You choose what goes in it, one file can hold several jobs, and you can look at it as they will before you send it. The file is sent however you like and opened in the app: there is no online account.
 
 **Assets**

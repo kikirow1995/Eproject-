@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { high, isOpen, readingText } from '../elec/bs7671'
 import { calcAll, pointExpectations } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
+import { isExpected } from '../elec/readings'
 import { findLevel, worldPos } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
 import { pointKind } from '../model/catalog'
@@ -124,7 +125,7 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
                         R1+R2 <b>{fmtOhm(e.r1r2)}</b>
                       </div>
                       <div className="muted">Zs {fmtOhm(e.zs)}</div>
-                      {meas !== undefined && <div style={{ color: bad ? 'var(--bad)' : 'var(--ok)' }}>meas {readingText('ohm', meas)}</div>}
+                      {meas !== undefined && !isExpected(pt!.test, 'r1r2') && <div style={{ color: bad ? 'var(--bad)' : 'var(--ok)' }}>meas {readingText('ohm', meas)}</div>}
                     </>
                   ) : (
                     <span className="chip warn">not wired</span>

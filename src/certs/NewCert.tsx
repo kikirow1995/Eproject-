@@ -1,10 +1,10 @@
 // Starting a certificate: which form, what it is for, or which earlier one it
 // starts from.
 
-import { ArrowLeft, Copy, FileText, Search } from 'lucide-react'
+import { ArrowLeft, Copy, FileText, LayoutTemplate, Search } from 'lucide-react'
 import { useState } from 'react'
-import { useProject } from '../model/store'
-import type { Certificate, ID } from '../model/types'
+import { useProject, useStore } from '../model/store'
+import type { Certificate, CertTemplate, ID } from '../model/types'
 import { fmtDate, Modal, Toggle } from '../ui/kit'
 import { startCertificate, startFrom } from './actions'
 import { ScopePicker } from './CertDialogs'
@@ -15,6 +15,7 @@ import type { Carry } from './life'
 import { certNo } from './numbering'
 import { statusLabel } from './register'
 import type { FormDef } from './schema'
+import { saysTemplate } from './templates'
 
 /** What to bring over from an earlier certificate. */
 export function NewFrom({ src, onClose, onBack }: { src: Certificate; onClose: () => void; onBack?: () => void }) {
@@ -56,8 +57,30 @@ export function NewFrom({ src, onClose, onBack }: { src: Certificate; onClose: (
   )
 }
 
-export function NewCertModal({ onClose, start }: { onClose: () => void; start?: { formId?: string; scope?: ID[] } }) {
+/** A template to start from, in a list of forms. */
+export function TemplateCard({ t, onPick, on }: { t: CertTemplate; onPick: () => void; on?: boolean }) {
+  return (
+    <button type="button" className={`card click ${on ? 'sel' : ''}`} style={{ textAlign: 'left' }} onClick={onPick}>
+      <div className="row" style={{ alignItems: 'flex-start' }}>
+        <span className="proj-ico">
+          <LayoutTemplate size={18} />
+        </span>
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="bold">{t.name || 'No name'}</div>
+          <div className="tiny faint">{FORM[t.formId].short}</div>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            {saysTemplate(FORM[t.formId], t.data)}
+          </div>
+        </div>
+      </div>
+    </button>
+  )
+}
+
+export function NewCertModal({ onClose, start }: { onClose: () => void; start?: { formId?: string; scope?: ID[]; template?: CertTemplate } }) {
   const p = useProject()
+  const templates = useStore((x) => x.settings.templates) ?? []
+  const [tpl, setTpl] = useState<CertTemplate | undefined>(start?.template)
   const [q, setQ] = useState('')
   const [form, setForm] = useState<FormDef | undefined>(start?.formId ? FORM[start.formId] : undefined)
   const [scope, setScope] = useState<ID[] | undefined>(start?.scope)
@@ -68,17 +91,21 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
   const tested = p.circuits.filter((c) => Object.entries(c.test ?? {}).some(([k, v]) => k !== 'marks' && k !== 'remarks' && k !== 'date' && v !== undefined))
   // a report on a job that already has a certificate: those readings are most likely from the last time
   const repeat = form?.id === 'eicr' && tested.length > 0 && p.certificates.some((c) => c.status === 'issued' && takesCircuits(c.formId))
-  const create = (id: string, circuits?: ID[]) => {
-    startCertificate(id, { scope: circuits, afresh: repeat && afresh })
+  const create = (id: string, circuits?: ID[], t = tpl) => {
+    startCertificate(id, { scope: circuits, afresh: repeat && afresh, template: t })
     onClose()
   }
-  const choose = (f: FormDef) => {
+  const choose = (f: FormDef, t?: CertTemplate) => {
     // only a form for circuits has anything to choose, and only where there are circuits
-    if (!takesCircuits(f.id) || !p.circuits.length) return create(f.id)
+    if (!takesCircuits(f.id) || !p.circuits.length) return create(f.id, undefined, t)
+    setTpl(t)
     const added = uncertified(p)
     if (f.id === 'meiwc') setScope(added.length === 1 ? [added[0].id] : [])
     setForm(f)
   }
+
+  // the ones that start from the form asked for, where one was; else all of them
+  const mine = templates.filter((t) => FORM[t.formId] && (!s || `${t.name} ${FORM[t.formId].short} ${FORM[t.formId].title}`.toLowerCase().includes(s)))
 
   if (src) return <NewFrom src={src} onClose={onClose} onBack={() => setSrc(undefined)} />
 
@@ -101,6 +128,21 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
         }
       >
         <div className="cx-root col gap12">
+          {templates.some((t) => t.formId === form.id) && (
+            <div className="field">
+              <label htmlFor="new-tpl">Start from</label>
+              <select id="new-tpl" value={tpl?.id ?? ''} onChange={(e) => setTpl(templates.find((t) => t.id === e.target.value))}>
+                <option value="">No template</option>
+                {templates
+                  .filter((t) => t.formId === form.id)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      Template: {t.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
           {one && <p className="small muted">A Minor Works certificate is for an addition or alteration to one circuit. Choose which, or start it blank.</p>}
           <ScopePicker value={scope} onChange={setScope} one={one} />
           {repeat && (
@@ -147,6 +189,16 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
             )}
           </div>
         )}
+        {mine.length > 0 && (
+          <div style={{ marginBottom: 14 }}>
+            <div className="section-title">Your templates</div>
+            <div className="cx-forms">
+              {mine.map((t) => (
+                <TemplateCard key={t.id} t={t} onPick={() => choose(FORM[t.formId], t)} />
+              ))}
+            </div>
+          </div>
+        )}
         {FORM_CATEGORIES.map((cat) => {
           const list = FORMS.filter((f) => f.category === cat && (!s || `${f.title} ${f.short} ${f.standard} ${f.description}`.toLowerCase().includes(s)))
           if (!list.length) return null
@@ -174,7 +226,7 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
             </div>
           )
         })}
-        <p className="tiny faint">Each certificate starts filled in from this project: client and address, supply and earthing, boards, circuits and the test results you have recorded.</p>
+        <p className="tiny faint">{p.only === 'certs' ? 'Each certificate starts with the client and the address of this job.' : 'Each certificate starts filled in from this project: client and address, supply and earthing, boards, circuits and the test results you have recorded.'}</p>
       </div>
     </Modal>
   )

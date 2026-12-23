@@ -3,7 +3,8 @@
 
 import { downloadBlob, safeName } from '../model/actions'
 import { useStore } from '../model/store'
-import type { Certificate, Project } from '../model/types'
+import { templateFile } from '../model/templates'
+import type { Certificate, CertTemplate, Project } from '../model/types'
 import { calendarFile } from '../platform/calendar'
 import { sendFile } from '../platform/send'
 import { confirmDialog, fmtDate } from '../ui/kit'
@@ -92,6 +93,15 @@ export function startRemedial(report: Certificate): void {
   const open = remedialsFor(p, report).find((c) => c.status !== 'issued')
   if (open) setUi({ certId: open.id })
   else startCertificate('remedial', { about: report })
+}
+
+/** Start a certificate in the open job from a template. */
+export const startFromTemplate = (t: CertTemplate, start: Start = {}): void => startCertificate(t.formId, { ...start, template: t })
+
+/** Send templates to somebody else in the firm, or keep them, as a file that Import takes in. */
+export async function sendTemplates(list: readonly CertTemplate[]): Promise<void> {
+  const one = list.length === 1 ? list[0].name : 'Certificate templates'
+  await sendFile(new Blob([JSON.stringify(templateFile(list))], { type: 'application/json' }), `${safeName(one)}.templates.eproject.json`, one)
 }
 
 export function startFrom(src: Certificate, carry: Carry): void {

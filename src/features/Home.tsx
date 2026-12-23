@@ -1,5 +1,5 @@
 import { Building2, CirclePlay, Clock, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, Search, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { STANDARD } from '../elec/bs7671'
 import { exportProject } from '../model/backup'
 import { today } from '../model/ops'
@@ -11,6 +11,9 @@ import { ProgressBar } from './ProgressTab'
 import { OnThisDevice, useImport } from './OnThisDevice'
 import { openTourMenu } from '../tour/state'
 import { Logo } from '../ui/Company'
+import { twice } from '../ui/lazy'
+
+const StartCert = lazy(() => twice(() => import('../certs/StartCert')))
 
 /** Never let a failed action pass silently. */
 const run = (work: Promise<unknown>) =>
@@ -25,6 +28,7 @@ export function Home() {
   const storageKind = useStore((s) => s.storageKind)
   const { createProject, openProject, deleteProject, duplicateProject, setUi } = useStore.getState()
   const [creating, setCreating] = useState(false)
+  const [cert, setCert] = useState(false)
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'house' | 'site'>('house')
   const { pick, box } = useImport()
@@ -49,8 +53,8 @@ export function Home() {
   const card = (m: ProjectMeta) => (
               <div key={m.id} className="card click col" onClick={() => run(openProject(m.id))} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && run(openProject(m.id))}>
                 <div className="row" style={{ alignItems: 'flex-start' }}>
-                  <div className="proj-ico" title={m.kind === 'site' ? 'A site of several buildings' : undefined}>
-                    {m.kind === 'site' ? <Building2 size={18} /> : <HouseIcon size={18} />}
+                  <div className="proj-ico" title={m.only ? 'Certificates only' : m.kind === 'site' ? 'A site of several buildings' : undefined}>
+                    {m.only ? <FileText size={18} /> : m.kind === 'site' ? <Building2 size={18} /> : <HouseIcon size={18} />}
                   </div>
                   <div className="grow">
                     <div className="bold ellipsis" style={{ fontSize: 15 }}>
@@ -77,17 +81,21 @@ export function Home() {
                       <span className="tiny muted">buildings</span>
                     </div>
                   )}
-                  <div className="stat">
-                    <b>{m.counts.circuits}</b>
-                    <span className="tiny muted">circuits</span>
-                  </div>
-                  <div className="stat">
-                    <b>{m.counts.points}</b>
-                    <span className="tiny muted">points</span>
-                  </div>
+                  {!m.only && (
+                    <>
+                      <div className="stat">
+                        <b>{m.counts.circuits}</b>
+                        <span className="tiny muted">circuits</span>
+                      </div>
+                      <div className="stat">
+                        <b>{m.counts.points}</b>
+                        <span className="tiny muted">points</span>
+                      </div>
+                    </>
+                  )}
                   <div className="stat">
                     <b>{m.counts.certificates}</b>
-                    <span className="tiny muted">certificates</span>
+                    <span className="tiny muted">certificate{m.counts.certificates === 1 ? '' : 's'}</span>
                   </div>
                   <span className="grow" />
                 </div>
@@ -171,6 +179,9 @@ export function Home() {
               <div className="row wrap" style={{ marginTop: 16, gap: 8 }}>
                 <button className="btn primary lg" onClick={() => setCreating(true)}>
                   <Plus size={18} /> New project
+                </button>
+                <button className="btn lg" onClick={() => setCert(true)} data-tour="cert-only" title="No drawing: just the certificate">
+                  <FileText size={18} /> Just a certificate
                 </button>
                 <button className="btn lg" onClick={() => void openTourMenu()} data-tour="demo">
                   <CirclePlay size={18} /> Guided demo
@@ -274,6 +285,11 @@ export function Home() {
         </p>
       </div>
 
+      {cert && (
+        <Suspense>
+          <StartCert onClose={() => setCert(false)} />
+        </Suspense>
+      )}
       {creating && (
         <Modal
           title="New project"

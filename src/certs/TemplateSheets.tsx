@@ -1,0 +1,156 @@
+// The two sheets that go between a certificate and the templates: keep what is
+// on this one as a template, and put a template on this one.
+
+import { useState } from 'react'
+import { useStore } from '../model/store'
+import type { Certificate } from '../model/types'
+import { Modal, Seg, Toggle } from '../ui/kit'
+import './certs.css'
+import { boards, rows, type FormDef } from './schema'
+import { ALL_PARTS, newTemplate, partsOf, putTemplate, saysTemplate, templateData, type Parts } from './templates'
+
+const WORDS: [keyof Parts, string][] = [
+  ['words', 'Wording and details'],
+  ['supply', 'Supply, earthing and main switch'],
+  ['schedule', 'Boards, circuits and items listed'],
+  ['outcomes', 'Inspection outcomes'],
+  ['obs', 'Observations'],
+]
+
+function PartsPicker({ has, value, onChange }: { has: Parts; value: Parts; onChange: (v: Parts) => void }) {
+  return (
+    <div className="col gap8">
+      {WORDS.filter(([k]) => has[k]).map(([k, label]) => (
+        <Toggle key={k} label={label} checked={value[k]} onChange={(v) => onChange({ ...value, [k]: v })} />
+      ))}
+    </div>
+  )
+}
+
+export function SaveTemplate({ cert, form, onClose }: { cert: Certificate; form: FormDef; onClose: () => void }) {
+  const mine = useStore((s) => s.settings.templates)?.filter((t) => t.formId === form.id) ?? []
+  const { setSettings, toast } = useStore.getState()
+  const has = partsOf(form, cert.data)
+  // what was found on one job is not usually what will be found on the next
+  const [keep, setKeep] = useState<Parts>({ ...ALL_PARTS, outcomes: false, obs: false })
+  const [over, setOver] = useState('')
+  const [name, setName] = useState('')
+  const some = WORDS.some(([k]) => has[k] && keep[k])
+  const save = () => {
+    const data = templateData(form, cert.data, keep)
+    if (over)
+      setSettings((s) => {
+        const t = s.templates?.find((x) => x.id === over)
+        if (t) Object.assign(t, { data, updated: new Date().toISOString() })
+      })
+    else setSettings((s) => void (s.templates = [newTemplate(form.id, name || `${form.short} template`, data), ...(s.templates ?? [])]))
+    onClose()
+    toast(`${over ? 'Template brought up to date' : 'Template saved'}. It is offered whenever you start ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}.`, 5000)
+  }
+  return (
+    <Modal
+      title="Save as a template"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!some} onClick={save} data-tour="template-save">
+            {over ? 'Write over it' : 'Save it'}
+          </button>
+        </>
+      }
+    >
+      <div className="cx-root col gap12">
+        {mine.length > 0 && (
+          <div className="field">
+            <label htmlFor="tpl-over">Save it as</label>
+            <select id="tpl-over" value={over} onChange={(e) => setOver(e.target.value)}>
+              <option value="">A new template</option>
+              {mine.map((t) => (
+                <option key={t.id} value={t.id}>
+                  In place of “{t.name}”
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {!over && (
+          <div className="field">
+            <label htmlFor="tpl-name">Name</label>
+            <input id="tpl-name" value={name} placeholder={`e.g. ${form.id === 'eicr' ? 'Rented flat' : form.id === 'meiwc' ? 'Extra socket' : 'New build, 3 bed'}`} onChange={(e) => setName(e.target.value)} />
+          </div>
+        )}
+        <div>
+          <div className="section-title">What to keep</div>
+          {WORDS.some(([k]) => has[k]) ? <PartsPicker has={has} value={keep} onChange={setKeep} /> : <div className="small muted">There is nothing on this certificate to keep yet.</div>}
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          The client, the address, dates, readings and signatures are never kept.
+        </p>
+      </div>
+    </Modal>
+  )
+}
+
+export function UseTemplate({ cert, form, setCert, onClose }: { cert: Certificate; form: FormDef; setCert: (fn: (c: Certificate) => void) => void; onClose: () => void }) {
+  const mine = useStore((s) => s.settings.templates)?.filter((t) => t.formId === form.id) ?? []
+  const { toastUndo } = useStore.getState()
+  const [id, setId] = useState(mine[0]?.id ?? '')
+  const [over, setOver] = useState(false)
+  const t = mine.find((x) => x.id === id) ?? mine[0]
+  // circuits already listed stay as they are, unless more are asked for
+  const listed = boards(cert.data).some((b) => b.circuits.length) || form.sections.some((s) => s.kind === 'table' && rows(cert.data, s.id).length > 0)
+  const [parts, setParts] = useState<Parts>({ ...ALL_PARTS, schedule: !listed })
+  if (!t) return null
+  const has = partsOf(form, t.data)
+  return (
+    <Modal
+      title="Use a template"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            disabled={!WORDS.some(([k]) => has[k] && parts[k])}
+            onClick={() => {
+              setCert((c) => putTemplate(form, c.data, t, { over, parts }))
+              onClose()
+              toastUndo(`Filled in from “${t.name}”`)
+            }}
+          >
+            Fill it in
+          </button>
+        </>
+      }
+    >
+      <div className="cx-root col gap12">
+        <div className="field">
+          <label htmlFor="tpl-pick">Template</label>
+          <select id="tpl-pick" value={t.id} onChange={(e) => setId(e.target.value)}>
+            {mine.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+          <span className="tiny faint">{saysTemplate(form, t.data)}</span>
+        </div>
+        <Seg
+          value={over ? 'over' : 'blank'}
+          onChange={(v) => setOver(v === 'over')}
+          options={[
+            { value: 'blank', label: 'Only fill what is blank' },
+            { value: 'over', label: 'Write over what is there' },
+          ]}
+        />
+        <PartsPicker has={has} value={parts} onChange={setParts} />
+        {listed && has.schedule && parts.schedule && <p className="small muted" style={{ margin: 0 }}>There are circuits or items listed already. They stay, and the template’s are added after them.</p>}
+      </div>
+    </Modal>
+  )
+}

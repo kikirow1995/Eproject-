@@ -2,7 +2,7 @@
 // issued certificate is a locked document; a change to it is an amendment,
 // which is a certificate of its own with the next revision letter.
 
-import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Eraser, FileDown, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Eraser, FileDown, LayoutTemplate, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
 import { readOnly, useProject, useStore } from '../model/store'
@@ -14,7 +14,8 @@ import { CheckModal, PullModal, ScopeModal } from './CertDialogs'
 import { NewFrom } from './NewCert'
 import { deleteCertificate, downloadPdf, startRemedial } from './actions'
 import './certs.css'
-import { checkCertificate, type CheckRow } from './check'
+import AcrossSheet from './AcrossSheet'
+import { checkCertificate, measuredAll, type CheckRow } from './check'
 import { coverSummary, takesCircuits } from './covers'
 import { Area, Checklist, FieldInput, Fields, Observations, Signatures, type Data, type SetFn } from './EditorParts'
 import { FORM } from './forms'
@@ -22,15 +23,21 @@ import { IssuedModal } from './Issued'
 import { amendCert, amendmentOf, changesIn, issueCert, issuer } from './life'
 import { startAfresh, type PullOpts } from './merge'
 import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel } from './numbering'
+import { CompanyBlock } from './CompanyBlock'
+import { followCert } from './jobs'
 import { gapsIn } from './quick'
 import { followedBy, isStale, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
 import { SchedGrid, type GoTo } from './SchedGrid'
-import { blank, BOARD_FIELDS, boards, CIRCUIT_COLS, FIRST_RESULT, observations, RESULT_COLS, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef } from './schema'
+import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, observations, RESULT_COLS, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef } from './schema'
+import { SaveTemplate, UseTemplate } from './TemplateSheets'
 import { UsualSheet } from './UsualSheet'
 
 // ───────── Schedules of circuit details and test results ─────────
 
-function Boards({ data, set, locked, goto, onPull, onAfresh, found }: { data: Data; set: SetFn; locked: boolean; goto?: GoTo; onPull: () => void; onAfresh: () => void; found: boolean }) {
+const PLAIN_COLS = CIRCUIT_COLS.slice(0, FIRST_RESULT)
+const PLAIN_FIELDS = BOARD_FIELDS.filter((f) => !BOARD_RESULTS.has(f.id))
+
+export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, found, bare }: { /** A template: what the boards and circuits are, with nowhere for readings. */ bare?: boolean; data: Data; set: SetFn; locked: boolean; goto?: GoTo; /** Left out where the job has no circuits of its own. */ onPull?: () => void; onAcross?: () => void; onAfresh?: () => void; found: boolean }) {
   const list = boards(data)
   const [usual, setUsual] = useState(false)
   const readings = list.some((b) => b.circuits.some((r) => CIRCUIT_COLS.some((c) => c.id !== 'remarks' && RESULT_COLS.has(c.id) && !blank(r[c.id]) && r[c.id] !== 'N/A')))
@@ -49,16 +56,23 @@ function Boards({ data, set, locked, goto, onPull, onAfresh, found }: { data: Da
   return (
     <div className="col gap12">
       <div className="row wrap cx-edit" style={{ gap: 6 }}>
-        <button type="button" className="btn sm" onClick={onPull}>
-          <DatabaseZap size={14} /> Pull from the project
-        </button>
+        {onPull && (
+          <button type="button" className="btn sm" onClick={onPull}>
+            <DatabaseZap size={14} /> Pull from the project
+          </button>
+        )}
+        {onAcross && (
+          <button type="button" className="btn sm" onClick={onAcross} data-tour="cert-across" title="Expected figures or test results onto this certificate, or its results back to the project">
+            <ArrowLeftRight size={14} /> Carry readings across
+          </button>
+        )}
         <button type="button" className="btn sm" onClick={() => set((d) => void (d.boards = [...boards(d), { id: uid(), f: { name: `DB${boards(d).length + 1}` }, circuits: [] }]))}>
           <Plus size={14} /> Add a board
         </button>
         <button type="button" className="btn sm" onClick={() => setUsual(true)}>
           <ListPlus size={14} /> Add usual circuits
         </button>
-        {readings && (
+        {readings && onAfresh && (
           <button type="button" className="btn sm" onClick={onAfresh}>
             <Eraser size={14} /> Start readings afresh
           </button>
@@ -79,7 +93,7 @@ function Boards({ data, set, locked, goto, onPull, onAfresh, found }: { data: Da
       {list.map((b, i) => {
         const open = isOpen(b, i)
         const details = shown[`f${b.id}`] ?? !phone
-        const gaps = b.circuits.reduce((n, r) => n + (gapsIn(r) ? 1 : 0), 0)
+        const gaps = bare ? 0 : b.circuits.reduce((n, r) => n + (gapsIn(r) ? 1 : 0), 0)
         return (
           <div key={b.id} className="card col gap12">
             <div className="cx-rowhead" role="button" tabIndex={0} aria-expanded={open} onClick={() => setShown((s) => ({ ...s, [b.id]: !open }))} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setShown((s) => ({ ...s, [b.id]: !open }))}>
@@ -111,21 +125,41 @@ function Boards({ data, set, locked, goto, onPull, onAfresh, found }: { data: Da
                 )}
                 {details && (
                   <fieldset className="cx-lock cert-fields" disabled={locked}>
-                    {BOARD_FIELDS.map((f) => (
+                    {(bare ? PLAIN_FIELDS : BOARD_FIELDS).map((f) => (
                       <div key={f.id} className={f.w ? `w${f.w}` : ''}>
                         <FieldInput f={f} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), `b${i}${f.id}`)} />
                       </div>
                     ))}
                   </fieldset>
                 )}
-                <SchedGrid columns={CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" mark={`b${i}`} split={FIRST_RESULT} gaps={gapsIn} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
+                <SchedGrid columns={bare ? PLAIN_COLS : CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" mark={`b${i}`} split={bare ? undefined : FIRST_RESULT} gaps={bare ? undefined : gapsIn} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
               </>
             )}
           </div>
         )
       })}
-      {list.length === 0 && <div className="muted small">No schedules yet. Pull them from the project to fill in every circuit, its protective device, cable and the readings you have recorded. If you have not drawn the job, add the usual circuits and change what is different.</div>}
+      {list.length === 0 && <div className="muted small">No schedules yet. {onPull ? 'Pull them from the project to fill in every circuit, its protective device, cable and the readings you have recorded.' : 'Add the usual circuits and change what is different, or add a board and type them in.'}</div>}
+      <Carried data={data} set={set} />
       <div className="tiny faint">{WIRING_CODES}</div>
+    </div>
+  )
+}
+
+/** Expected figures standing in for readings, and the one press that says they were measured. */
+function Carried({ data, set }: { data: Data; set: SetFn }) {
+  const n = expectedIn(data).length + boards(data).reduce((t, b) => t + b.circuits.reduce((m, r) => m + expectedIn(r).length, 0), 0)
+  if (!n) return null
+  return (
+    <div className="cx-banner cx-warn" style={{ marginTop: 0 }}>
+      <div className="cx-grow">
+        <b>
+          {n} figure{n === 1 ? ' here is' : 's here are'} expected, not measured.
+        </b>{' '}
+        {n === 1 ? 'It prints' : 'They print'} with a * and a note that says so. Type over {n === 1 ? 'it' : 'each'} with what you read.
+      </div>
+      <button type="button" className="btn sm cx-edit" onClick={() => set((d) => void Object.assign(d, measuredAll(d)))}>
+        I measured {n === 1 ? 'it' : 'these'}
+      </button>
     </div>
   )
 }
@@ -164,7 +198,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const viewer = useStore((s) => readOnly(s))
   const { mutate, setUi, toast } = useStore.getState()
   const phone = useIsPhone()
-  const [sheet, setSheet] = useState<'check' | 'pull' | 'scope' | 'from' | 'issued' | 'send' | null>(null)
+  const [sheet, setSheet] = useState<'check' | 'pull' | 'scope' | 'from' | 'issued' | 'send' | 'across' | 'template' | 'keep' | null>(null)
   const [pull, setPull] = useState<PullOpts>()
   const [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -174,6 +208,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const issued = cert.status === 'issued'
   const locked = issued || viewer
   const share = canSend()
+  // with nothing drawn there is nothing to fill it in from
+  const build = p.only !== 'certs' || p.circuits.length > 0
 
   const setCert = (fn: (c: Certificate) => void, key?: string) =>
     mutate(
@@ -181,7 +217,10 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
         const c = d.certificates.find((x) => x.id === id)
         // an issued certificate does not change, whatever asks it to
         if (!c || c.status === 'issued') return
+        const before = p.only ? { ...c.data } : undefined
         fn(c)
+        // with nothing drawn, who and where the job is comes from here
+        if (before) followCert(d, before, c)
         c.updated = new Date().toISOString()
       },
       key ? `cert${id}${key}` : undefined,
@@ -205,12 +244,12 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const left = useMemo(() => {
     const m = new Map<string, { n: number; bad: boolean }>()
     if (checked && !locked)
-      for (const r of checkCertificate(form, cert, p)) {
+      for (const r of checkCertificate(form, cert, p, undefined, settings.company)) {
         const x = m.get(r.section) ?? { n: 0, bad: false }
         m.set(r.section, { n: x.n + 1, bad: x.bad || r.level === 'error' })
       }
     return m
-  }, [checked, locked, form, cert, p])
+  }, [checked, locked, form, cert, p, settings.company])
 
   const openPull = (opts?: PullOpts) => {
     setPull(opts)
@@ -321,7 +360,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             {phone ? '' : ` · ${form.standard}`}
           </div>
         </div>
-        {!locked && (
+        {!locked && build && (
           <button className="btn" onClick={() => openPull()} title="Fill from the project" aria-label="Pull from project">
             <DatabaseZap size={16} /> <span className="desk-only">Pull from project</span>
           </button>
@@ -351,6 +390,12 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
       <div className="cert-layout cx-root">
         <div className="cert-nav">
           {numberBox}
+          <button className="list-item" style={{ minHeight: 38, padding: '6px 8px' }} onClick={() => jump('company')}>
+            <span className="dot" style={{ background: co.name.trim() && co.address.trim() && co.registration.trim() ? 'var(--ok)' : 'var(--line-2)' }} />
+            <span className="grow small" style={{ lineHeight: 1.25 }}>
+              Company details
+            </span>
+          </button>
           {form.sections.map((s) => {
             const pr = sectionProgress(s, data)
             const done = pr.total > 0 && pr.done >= pr.total
@@ -562,6 +607,14 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                 <button type="button" className="btn sm" onClick={() => setSheet('from')}>
                   <Copy size={14} /> New one from this
                 </button>
+                {!issued && settings.templates?.some((t) => t.formId === form.id) && (
+                  <button type="button" className="btn sm" onClick={() => setSheet('template')} data-tour="cert-use-template">
+                    <LayoutTemplate size={14} /> Use a template
+                  </button>
+                )}
+                <button type="button" className="btn sm" onClick={() => setSheet('keep')} data-tour="cert-save-template">
+                  <LayoutTemplate size={14} /> Save as a template
+                </button>
               </div>
             )}
             {form.sections.some((x) => x.kind === 'boards') && (
@@ -578,6 +631,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           {phone && (
             <select className="input cx-jump" value="" onChange={(e) => jump(e.target.value)} aria-label="Jump to section">
               <option value="">Jump to a section…</option>
+              <option value="company">Company details</option>
               {form.sections.map((s) => {
                 const l = left.get(s.id)
                 return (
@@ -590,6 +644,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             </select>
           )}
 
+          <CompanyBlock co={co} locked={locked} viewer={viewer} />
           {form.sections.map((s) => (
             <section key={s.id} id={`sec-${s.id}`} className="cert-section card">
               <header>
@@ -604,14 +659,22 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               {s.kind === 'boards' || s.kind === 'table' ? (
                 <div className={locked ? 'cx-shut' : undefined}>
                   {s.kind === 'boards' ? (
-                    <Boards data={data} set={set} locked={locked} goto={goto} onPull={() => openPull()} onAfresh={() => void afresh()} found={form.id === 'eicr'} />
+                    <Boards data={data} set={set} locked={locked} goto={goto} onPull={build ? () => openPull() : undefined} onAcross={locked || !p.circuits.length ? undefined : () => setSheet('across')} onAfresh={() => void afresh()} found={form.id === 'eicr'} />
                   ) : (
                     <SchedGrid columns={s.columns} rows={rows(data, s.id)} addLabel={s.addLabel} mark={`t-${s.id}`} locked={locked} onChange={(r, key) => set((d) => void (d[tblKey(s.id)] = r), key && `tbl${s.id}${key}`)} />
                   )}
                 </div>
               ) : (
                 <fieldset className="cx-lock" disabled={locked}>
+                  {form.id === 'meiwc' && s.id === 'circuit' && !locked && cert.covers?.length === 1 && (
+                    <div className="row wrap cx-edit" style={{ marginBottom: 10 }}>
+                      <button type="button" className="btn sm" onClick={() => setSheet('across')} data-tour="cert-across">
+                        <ArrowLeftRight size={14} /> Carry readings across
+                      </button>
+                    </div>
+                  )}
                   {s.kind === 'fields' && <Fields fields={s.fields} data={data} set={set} formId={form.id} issued={issued} />}
+                  {form.id === 'meiwc' && s.id === 'circuit' && <Carried data={data} set={set} />}
                   {s.kind === 'fields' && s.id === 'summary' && assessment && (
                     <div className={`issue ${assessment.level === 'ok' || assessment.level === 'none' ? 'info' : assessment.level === 'bad' ? 'fail' : 'warn'} cx-edit`} style={{ marginTop: 10, alignItems: 'center' }}>
                       <div className="grow">
@@ -665,6 +728,9 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
       {sheet === 'pull' && <PullModal cert={cert} form={form} setCert={setCert} start={pull} onClose={() => setSheet(null)} />}
       {sheet === 'scope' && <ScopeModal cert={cert} form={form} setCert={setCert} onClose={() => setSheet(null)} onPull={openPull} />}
       {(sheet === 'issued' || sheet === 'send') && <IssuedModal cert={cert} p={p} fresh={sheet === 'issued'} onClose={() => setSheet(null)} />}
+      {sheet === 'across' && <AcrossSheet start={{ from: { t: 'tests' }, to: { t: 'cert', id } }} onClose={() => setSheet(null)} />}
+      {sheet === 'template' && <UseTemplate cert={cert} form={form} setCert={setCert} onClose={() => setSheet(null)} />}
+      {sheet === 'keep' && <SaveTemplate cert={cert} form={form} onClose={() => setSheet(null)} />}
       {sheet === 'from' && <NewFrom src={cert} onClose={() => setSheet(null)} />}
     </>
   )

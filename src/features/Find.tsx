@@ -451,7 +451,7 @@ function Tree({ p }: { p: Project }) {
               {o.code === 'NOTE' ? 'i' : o.code}
             </span>
           }
-          name={o.text || 'Issue'}
+          name={o.text || 'Observation'}
           sub={o.where}
           target={{ t: 'obs', id: o.id }}
         />

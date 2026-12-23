@@ -1,26 +1,71 @@
 // The register: every certificate in every job on this device, to find one
 // again, and to see what falls due for its next inspection.
 
-import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderOpen, Search, Table2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderOpen, Plus, Search, Table2 } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { downloadText } from '../model/actions'
 import { today } from '../model/ops'
 import { migrate, useStore } from '../model/store'
-import type { Certificate, Project } from '../model/types'
+import type { Certificate, CertTemplate, Project } from '../model/types'
 import { storage } from '../platform/storage'
-import { Empty, fmtDate } from '../ui/kit'
+import { Empty, fmtDate, Seg, useIsPhone } from '../ui/kit'
 import { downloadPdf, toCalendar } from './actions'
 import './certs.css'
 import { FORMS } from './forms'
 import { duplicateNumbers, isDuplicate } from './numbering'
 import { registerCsv, registerRow, statusChip, statusLabel, toNotify, type RegisterRow } from './register'
 import { str } from './schema'
+import StartCert from './StartCert'
+import { TemplateEditor, TemplateList } from './Templates'
 import { CompanyStrip } from '../ui/Company'
 
 type Sort = 'edited' | 'due' | 'number' | 'client'
 type Show = 'all' | 'overdue' | 'soon' | 'notify' | 'twice' | 'old' | Certificate['status']
 
+/** Certificates and templates, for every job on the device. */
 export function LibraryScreen() {
+  const view = useStore((s) => s.ui.libView ?? 'certs')
+  const editing = useStore((s) => (s.settings.templates?.some((t) => t.id === s.ui.templateId) ? s.ui.templateId : undefined))
+  const [starting, setStarting] = useState<{ template?: string }>()
+  const phone = useIsPhone()
+  const use = (t: CertTemplate) => setStarting({ template: t.id })
+  const nav = (
+    <Seg
+      value={view}
+      onChange={(libView) => useStore.getState().setUi({ libView })}
+      options={[
+        { value: 'certs', label: 'Certificates' },
+        { value: 'templates', label: 'Templates' },
+      ]}
+    />
+  )
+  return (
+    <>
+      {editing ? (
+        <TemplateEditor key={editing} id={editing} onUse={use} />
+      ) : view === 'templates' ? (
+        <>
+          <div className="topbar cx-top">
+            <div className="title ellipsis">Certificate templates</div>
+            {!phone && nav}
+            <span className="grow" />
+          </div>
+          <div className="page cx-root">
+            <div className="page-inner col gap12">
+              {phone && nav}
+              <TemplateList onUse={use} />
+            </div>
+          </div>
+        </>
+      ) : (
+        <Register nav={nav} phone={phone} onNew={() => setStarting({})} />
+      )}
+      {starting && <StartCert template={starting.template} onClose={() => setStarting(undefined)} />}
+    </>
+  )
+}
+
+function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew: () => void }) {
   const index = useStore((s) => s.index)
   const open = useStore((s) => s.project)
   const { openProject, setUi } = useStore.getState()
@@ -89,11 +134,13 @@ export function LibraryScreen() {
   return (
     <>
       <div className="topbar cx-top">
-        <div className="title ellipsis">Certificate library</div>
+        <div className="title ellipsis desk-only">Certificate library</div>
+        {!phone && nav}
         <div className="grow" style={{ position: 'relative', maxWidth: 420 }}>
           <Search size={15} style={{ position: 'absolute', left: 10, top: 12, color: 'var(--faint)' }} />
           <input className="input" style={{ paddingLeft: 32 }} placeholder="Number, client, address, job…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search certificates" />
         </div>
+        <span className="desk-only" style={{ flex: 1 }} />
         {list.some((r) => r.due && r.c.status === 'issued') && (
           <button className="btn" title="Put the next inspections in this list in a calendar" aria-label="Put the next inspections in this list in a calendar" onClick={() => toCalendar(list, 'next-inspections')}>
             <CalendarPlus size={16} /> <span className="desk-only">Calendar</span>
@@ -104,15 +151,23 @@ export function LibraryScreen() {
             <Table2 size={16} /> <span className="desk-only">CSV</span>
           </button>
         )}
+        <button className="btn primary" onClick={onNew} title="New certificate" aria-label="New certificate" data-tour="lib-new">
+          <Plus size={16} /> <span className="desk-only">New certificate</span>
+        </button>
       </div>
       <div className="page cx-root">
         <div className="page-inner col gap12">
+          {phone && nav}
           <CompanyStrip ask />
           {entries === null ? (
             <div className="muted">Loading…</div>
           ) : entries.length === 0 ? (
             <div className="card">
-              <Empty icon={<FileText size={26} />} title="No certificates stored yet" text="Every certificate you write in any project is kept here, so you can find it by number, client or address and open or download it again." />
+              <Empty icon={<FileText size={26} />} title="No certificates stored yet" text="Every certificate you write in any project is kept here, so you can find it by number, client or address and open or download it again. You do not need to draw anything to write one.">
+                <button className="btn primary" onClick={onNew}>
+                  New certificate
+                </button>
+              </Empty>
             </div>
           ) : (
             <>
@@ -164,7 +219,7 @@ export function LibraryScreen() {
                       </div>
                       <div className="small muted ellipsis">
                         {r.p.name}
-                        {r.p.siteAddress ? ` · ${r.p.siteAddress.split('\n')[0]}` : ''}
+                        {r.p.siteAddress && r.p.siteAddress.split('\n')[0] !== r.p.name ? ` · ${r.p.siteAddress.split('\n')[0]}` : ''}
                         {r.p.client.name ? ` · ${r.p.client.name}` : ''}
                       </div>
                       <div className="row wrap tiny faint" style={{ gap: 6, marginTop: 2 }}>

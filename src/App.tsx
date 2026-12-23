@@ -26,7 +26,10 @@ const Lab = lazy(() => twice(() => import('./features/Lab')))
 
 let started = false
 
-/** The tabs of a job. On a phone the first four and More are along the bottom; the rest are reached from More. */
+/** With nothing drawn, the ones there is a use for. */
+const CERTS_ONLY: Tab[] = ['certs', 'notes', 'more']
+
+/** The tabs of a job. On a phone some are along the bottom; the rest are reached from More. */
 const TABS: { id: Tab; label: string; client?: string; icon: ReactNode; phone?: boolean }[] = [
   { id: 'model', label: 'Model', client: 'Look round', icon: <DraftingCompass size={20} />, phone: true },
   { id: 'circuits', label: 'Circuits', icon: <CircuitBoard size={20} />, phone: true },
@@ -34,7 +37,7 @@ const TABS: { id: Tab; label: string; client?: string; icon: ReactNode; phone?: 
   { id: 'certs', label: 'Certs', icon: <FileText size={20} />, phone: true },
   { id: 'assets', label: 'Assets', icon: <Package size={20} /> },
   { id: 'progress', label: 'Progress', icon: <ClipboardList size={20} /> },
-  { id: 'notes', label: 'Notes', icon: <NotebookText size={20} /> },
+  { id: 'notes', label: 'Notes', icon: <NotebookText size={20} />, phone: true },
   { id: 'more', label: 'More', icon: <Ellipsis size={20} />, phone: true },
 ]
 
@@ -55,6 +58,7 @@ export default function App() {
   const toast = useStore((s) => s.ui.toast)
   const done = useStore((s) => (s.project?.progress?.stages.length ? Math.round(overall(s.project.progress)) : undefined))
   const todo = useStore((s) => (s.project ? openCount(s.project) : 0))
+  const only = useStore((s) => s.project?.only)
   const ro = useStore(readOnly)
   const shared = useStore((s) => s.project?.shared)
   const viewAs = useStore((s) => !!s.own)
@@ -101,7 +105,8 @@ export default function App() {
   const fallback = <div className="page muted">Loading…</div>
   const leave = () => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))
   // on a phone, what is reached through More lights More up
-  const underMore = tab === 'assets' || tab === 'progress' || tab === 'notes'
+  const underMore = tab === 'assets' || tab === 'progress'
+  const tabs = only === 'certs' ? TABS.filter((t) => CERTS_ONLY.includes(t.id) || t.id === tab) : TABS
   return (
     <div className={`app ${ro && inProject ? 'ro' : ''}`}>
       <nav className="nav" aria-label="Main">
@@ -115,7 +120,7 @@ export default function App() {
         </button>
         {inProject ? (
           <>
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t.id}
                 className={`nav-item ${tab === t.id ? 'on' : ''} ${t.phone ? '' : 'desk-only'} ${t.id === 'more' && underMore ? 'on-phone' : ''}`}
@@ -134,7 +139,6 @@ export default function App() {
                     {todo}
                   </span>
                 )}
-                {t.id === 'more' && todo > 0 && <span className="badge phone-only">{todo}</span>}
               </button>
             ))}
             <button className="nav-item phone-only nav-find" onClick={() => openFind()} data-tour="nav-find-phone">

@@ -9,7 +9,7 @@ import { useStore } from '../model/store'
 import { useIsPhone } from '../ui/kit'
 import { colKey, remember, saved } from './phrases'
 import { blanksBelow, blanksIn, fillBlanks, fillDown, KEPT_COLS, nextTick, offered, tickKey, tidy } from './quick'
-import { blank, type ColumnDef, type Row } from './schema'
+import { blank, isExpectedIn, typed, type ColumnDef, type Row } from './schema'
 
 interface At {
   r: number
@@ -25,7 +25,7 @@ export interface GoTo {
 
 const tickColour = (v: string) => (v === '✓' ? 'var(--ok)' : v === '✗' ? 'var(--bad)' : v ? 'var(--text)' : 'var(--faint)')
 
-function Cell({ col, value, onChange, onFocus, onLeave, mark, pos, locked }: { locked?: boolean; col: ColumnDef; value: string; onChange: (v: string) => void; onFocus: () => void; onLeave: () => void; mark: string; pos: string }) {
+function Cell({ col, value, onChange, onFocus, onLeave, mark, pos, locked, expected }: { locked?: boolean; /** Only the expected figure, not a reading. */ expected?: boolean; col: ColumnDef; value: string; onChange: (v: string) => void; onFocus: () => void; onLeave: () => void; mark: string; pos: string }) {
   if (col.type === 'tick')
     return (
       <button
@@ -58,7 +58,7 @@ function Cell({ col, value, onChange, onFocus, onLeave, mark, pos, locked }: { l
         ))}
       </select>
     )
-  return <input className={`cx-cell ${col.type === 'date' ? 'cx-date' : ''}`} type={col.type === 'date' ? 'date' : 'text'} disabled={locked} data-f={mark} data-pos={pos} value={value} onFocus={onFocus} onBlur={onLeave} onChange={(e) => onChange(e.target.value)} aria-label={col.label} autoComplete="off" />
+  return <input className={`cx-cell ${col.type === 'date' ? 'cx-date' : ''} ${expected ? 'cx-exp' : ''}`} title={expected ? 'Expected, not measured. Type over it with what you read.' : undefined} type={col.type === 'date' ? 'date' : 'text'} disabled={locked} data-f={mark} data-pos={pos} value={value} onFocus={onFocus} onBlur={onLeave} onChange={(e) => onChange(e.target.value)} aria-label={col.label} autoComplete="off" />
 }
 
 const TableRow = memo(function TableRow(props: { r: Row; i: number; columns: ColumnDef[]; mark: string; on: boolean; split: number; locked?: boolean; put: (r: number, c: number, v: string) => void; focus: (r: number, c: number) => void; leave: (r: number, c: number) => void; del: (i: number) => void }) {
@@ -67,7 +67,7 @@ const TableRow = memo(function TableRow(props: { r: Row; i: number; columns: Col
     <tr className={props.on ? 'cx-at' : ''}>
       {columns.map((c, ci) => (
         <td key={c.id} className={ci === props.split ? 'cx-split' : ''} style={{ minWidth: c.type === 'tick' ? 46 : c.type === 'date' ? 136 : c.id === 'bs' || c.id === 'rcdBs' ? 112 : c.id === 'irLL' || c.id === 'irLE' ? 58 : Math.max(46, (c.w ?? 4) * 15) }}>
-          <Cell locked={props.locked} col={c} value={r[c.id] ?? ''} mark={`${props.mark}:r${i}:${c.id}`} pos={`${i}:${ci}`} onChange={(v) => props.put(i, ci, v)} onFocus={() => props.focus(i, ci)} onLeave={() => props.leave(i, ci)} />
+          <Cell locked={props.locked} expected={isExpectedIn(r, c.id)} col={c} value={r[c.id] ?? ''} mark={`${props.mark}:r${i}:${c.id}`} pos={`${i}:${ci}`} onChange={(v) => props.put(i, ci, v)} onFocus={() => props.focus(i, ci)} onLeave={() => props.leave(i, ci)} />
         </td>
       ))}
       <td className="cx-edit">
@@ -108,7 +108,7 @@ export function SchedGrid(props: {
   const put = useCallback((r: number, c: number, v: string) => {
     const { rows, columns: cols, onChange } = live.current
     onChange(
-      rows.map((x, n) => (n === r ? { ...x, [cols[c].id]: v } : x)),
+      rows.map((x, n) => (n === r ? typed(x, cols[c].id, v) : x)),
       `r${r}${cols[c].id}`,
     )
   }, [])
@@ -265,8 +265,11 @@ export function SchedGrid(props: {
                   {columns.map((c, ci) => (
                     <div key={c.id} style={{ display: 'contents' }}>
                       <div className="field">
-                        <label>{c.label}</label>
-                        <Cell locked={props.locked} col={c} value={r[c.id] ?? ''} mark={`${props.mark}:r${i}:${c.id}`} pos={`${i}:${ci}`} onChange={(v) => put(i, ci, v)} onFocus={() => focus(i, ci)} onLeave={() => leave(i, ci)} />
+                        <label>
+                          {c.label}
+                          {isExpectedIn(r, c.id) && <span className="cx-exptag"> · expected</span>}
+                        </label>
+                        <Cell locked={props.locked} expected={isExpectedIn(r, c.id)} col={c} value={r[c.id] ?? ''} mark={`${props.mark}:r${i}:${c.id}`} pos={`${i}:${ci}`} onChange={(v) => put(i, ci, v)} onFocus={() => focus(i, ci)} onLeave={() => leave(i, ci)} />
                       </div>
                       {/* under the pair the box is in */}
                       {at?.r === i && (ci === at.c + (at.c % 2 === 0 ? 1 : 0) || (ci === at.c && ci === columns.length - 1)) && <div className="cx-chips cx-cellchips cx-edit">{quick(false)}</div>}

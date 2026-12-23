@@ -5,12 +5,12 @@
 import { IR_MIN_MOHM, maxZsRcd, MEASURED_ZS_FACTOR, OPEN_OHMS, RCD_MAX_MS, RCD_S_MAX_MS } from '../elec/bs7671'
 import { rcdOf } from '../elec/calc'
 import { today as localToday } from '../model/ops'
-import type { Certificate, Project, ReadingKey } from '../model/types'
+import type { Certificate, Project, ReadingKey, Settings } from '../model/types'
 import { fieldIds, supplyOffer, supplyState, TO_PUT_RIGHT } from './autofill'
 import { movedOn, takesCircuits } from './covers'
 import { REMEDIAL_DONE } from './forms'
 import { duplicateNumbers, isDuplicate } from './numbering'
-import { allItems, blank, boards, chkKey, codeFor, isAdded, isCode, isSpare, itemLabel, observations, OPTIONAL_ROLES, reading, rows, sigKey, str, type FieldDef, type FormDef, type ObsRow } from './schema'
+import { allItems, blank, boards, chkKey, codeFor, EXPECTED_MARK, expectedIn, isAdded, isCode, isSpare, itemLabel, observations, OPTIONAL_ROLES, reading, rows, sigKey, str, type FieldDef, type FormDef, type ObsRow } from './schema'
 
 export interface CheckRow {
   level: 'error' | 'warn'
@@ -63,7 +63,7 @@ const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 
-export function checkCertificate(form: FormDef, cert: Certificate, p: Project, today = localToday()): CheckRow[] {
+export function checkCertificate(form: FormDef, cert: Certificate, p: Project, today = localToday(), company?: Settings['company']): CheckRow[] {
   const out: CheckRow[] = []
   const data = cert.data
   const ids = fieldIds(form)
@@ -81,6 +81,12 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   if (blank(cert.number)) add('error', 'There is no certificate number.', first, 'number')
   else if (isDuplicate(cert, duplicateNumbers(p.certificates))) add('error', `The number ${cert.number} is already used by another certificate in this job. Give this one a number of its own.`, first, 'number')
 
+  // ── who it is from ──
+  if (company) {
+    const gaps = ([['name', 'name'], ['address', 'address'], ['registration', 'registration number']] as const).filter(([k]) => !company[k].trim())
+    if (gaps.length) add('warn', `It does not give your company’s ${list(gaps.map(([, w]) => w))}. Put ${gaps.length === 1 ? 'it' : 'them'} in once and ${gaps.length === 1 ? 'it goes' : 'they go'} on every certificate.`, 'company', `co-${gaps[0][0]}`)
+  }
+
   // ── boxes that have to be filled in ──
   const need = NEED[form.id] ?? GENERAL
   for (const id of need.must) if (empty(id)) add('error', `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id)
@@ -90,27 +96,30 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   const st = supplyState(p)
   const offer = supplyOffer(p)
   const sec = (id: string) => where.get(id)?.section ?? first
-  const unconfirmed = st.known ? '' : ' The project still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
+  // a job with no build has nothing to offer: the figures it starts with are for calculations nobody has asked for
+  const bare = p.only === 'certs' && !st.known
+  const orUse = (fix: CheckRow['fix']): Partial<CheckRow> => (bare ? {} : { fix })
+  const unconfirmed = st.known || bare ? '' : ' The project still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
   const reading2 = (id: 'ze' | 'ipf', name: string, unit: string, known: boolean) => {
     if (!ids.has(id)) return
     const startOnly = `The project only holds the figure a new job starts with (${offer[id]} ${unit}); use it only if it is what you measured or were told.`
-    if (blank(data[id])) add('warn', `${name} is empty. ${known ? `The project has ${offer[id]} ${unit}.` : startOnly}`, sec(id), id, { fix: { label: `Use ${offer[id]} ${unit}`, values: { [id]: offer[id] }, alone: true } })
+    if (blank(data[id])) add('warn', `${name} is empty.${bare ? '' : known ? ` The project has ${offer[id]} ${unit}.` : ` ${startOnly}`}`, sec(id), id, orUse({ label: `Use ${offer[id]} ${unit}`, values: { [id]: offer[id] }, alone: true }))
     // a certificate from before unconfirmed figures were held back may be carrying one
     else if (!known && !cert.pulled && takesCircuits(form.id) && str(data[id]) === offer[id]) add('warn', `${name} ${offer[id]} ${unit} is the figure a new job starts with. Check it is what you measured or were told.`, sec(id), id)
   }
   if (cert.rev && blank(cert.reason)) add('warn', 'This is an amendment. Say why it was made: the reason is printed under the revision.', first, 'rev-reason')
   reading2('ze', form.id === 'meiwc' ? 'Ze (or Zdb)' : 'Ze', 'Ω', st.ze)
   reading2('ipf', 'Ipf', 'kA', st.pfc)
-  if (empty('earthing')) add('warn', `No earthing arrangement is given.${unconfirmed}`, sec('earthing'), 'earthing', { fix: { label: `Use ${offer.earthing}`, values: { earthing: offer.earthing, ...(empty('meansEarthing') ? { meansEarthing: offer.meansEarthing } : {}) }, alone: !st.known, says: `Earthing: ${offer.earthing}` } })
+  if (empty('earthing')) add('warn', `No earthing arrangement is given.${unconfirmed}`, sec('earthing'), 'earthing', orUse({ label: `Use ${offer.earthing}`, values: { earthing: offer.earthing, ...(empty('meansEarthing') ? { meansEarthing: offer.meansEarthing } : {}) }, alone: !st.known, says: `Earthing: ${offer.earthing}` }))
   if (empty('polaritySupply')) add('warn', 'Supply polarity is not confirmed.', sec('polaritySupply'), 'polaritySupply', { fix: { label: 'Confirmed', values: { polaritySupply: 'Yes' }, alone: true } })
   if (empty('supplyBs') || empty('supplyRating'))
-    add('warn', `The supply protective device is not filled in.${unconfirmed}`, sec('supplyBs'), empty('supplyBs') ? 'supplyBs' : 'supplyRating', {
-      fix: { label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating }, alone: !st.known, says: 'The supply protective device, as in the project' },
-    })
+    add('warn', `The supply protective device is not filled in.${unconfirmed}`, sec('supplyBs'), empty('supplyBs') ? 'supplyBs' : 'supplyRating',
+      orUse({ label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating }, alone: !st.known, says: 'The supply protective device, as in the project' }),
+    )
   if (empty('earthCsa') || empty('bondCsa'))
-    add('warn', `The earthing and main bonding conductor sizes are not filled in.${unconfirmed}`, sec('earthCsa'), empty('earthCsa') ? 'earthCsa' : 'bondCsa', {
-      fix: { label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) }, alone: !st.known, says: 'Earthing and bonding conductor sizes, as in the project' },
-    })
+    add('warn', `The earthing and main bonding conductor sizes are not filled in.${unconfirmed}`, sec('earthCsa'), empty('earthCsa') ? 'earthCsa' : 'bondCsa',
+      orUse({ label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) }, alone: !st.known, says: 'Earthing and bonding conductor sizes, as in the project' }),
+    )
   if (ids.has('bondWater')) {
     const ticks = ['bondWater', 'bondGas', 'bondOil', 'bondSteel', 'bondLightning'].filter((k) => ids.has(k))
     if (!ticks.some((k) => data[k] === true || data[k] === 'Yes') && blank(data.bondOther)) {
@@ -149,6 +158,14 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
     }
     if (data.polarity === 'No') add('error', 'Polarity is recorded as not satisfactory.', 'circuit', 'polarity')
     if (data.earthingAdequate === 'No') add('error', 'The earthing and bonding are recorded as not adequate for the work.', 'earthing', 'earthingAdequate')
+  }
+
+  // ── expected figures carried over, and never measured ──
+  const sched = form.sections.find((x) => x.kind === 'boards')
+  const carried = [...(sched ? boards(data).flatMap((b, bi) => b.circuits.flatMap((r, ri) => expectedIn(r).map((k) => `b${bi}:r${ri}:${k}`))) : []), ...(form.id === 'meiwc' ? expectedIn(data) : [])]
+  if (carried.length) {
+    const one = carried.length === 1
+    add('warn', `${carried.length} reading${one ? ' is the expected figure' : 's are expected figures'} worked out from the cable, not measured. ${one ? 'It prints' : 'They print'} with a ${EXPECTED_MARK} and a note that says so. Measure ${one ? 'it' : 'them'}, or say that this is what you measured.`, sched?.id ?? 'circuit', carried[0], { fix: { label: one ? 'I measured it' : 'I measured these', values: measuredAll(data), alone: true } })
   }
 
   // ── section by section ──
@@ -321,6 +338,14 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
     add('warn', 'Something in the project has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true })
 
   return [...out.filter((r) => r.level === 'error'), ...out.filter((r) => r.level === 'warn')]
+}
+
+/** The boxes of a certificate with every expected figure on it taken as measured. */
+export function measuredAll(data: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (data.exp) out.exp = ''
+  if (boards(data).some((b) => b.circuits.some((r) => r.exp))) out.boards = boards(data).map((b) => ({ ...b, circuits: b.circuits.map((r) => (r.exp ? (Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'exp')) as typeof r) : r)) }))
+  return out
 }
 
 export const checkCounts = (list: readonly CheckRow[]) => ({ errors: list.filter((r) => r.level === 'error').length, warnings: list.filter((r) => r.level === 'warn').length })

@@ -1,7 +1,7 @@
 // Quick scheduling: what is offered for a column, and filling a run of boxes in
 // one go. No screen code, so it can be tested.
 
-import { blank, FIRST_RESULT, CIRCUIT_COLS, isSpare, type ColumnDef, type Row } from './schema'
+import { blank, FIRST_RESULT, CIRCUIT_COLS, isExpectedIn, isSpare, markExpected, type ColumnDef, type Row } from './schema'
 
 const OHMS = ['LIM', 'N/A']
 
@@ -87,7 +87,12 @@ export const tickKey = (key: string): string | undefined => {
 export function fillDown(rows: readonly Row[], from: number, col: string): Row[] {
   const v = rows[from]?.[col] ?? ''
   if (blank(v)) return [...rows]
-  return rows.map((r, i) => (i > from && blank(r[col]) ? { ...r, [col]: v } : r))
+  return rows.map((r, i) => {
+    if (i <= from || !blank(r[col])) return r
+    const next = { ...r, [col]: v }
+    if (isExpectedIn(rows[from], col)) markExpected(next, col, true)
+    return next
+  })
 }
 
 /** Put a value in every empty box of a column. */

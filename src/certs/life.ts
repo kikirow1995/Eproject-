@@ -223,6 +223,7 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
           const row: Row = {}
           if (r.cid) row.cid = r.cid
           if (carry.results && r.tested) row.tested = r.tested
+          if (carry.results && r.exp) row.exp = r.exp
           for (const c of CIRCUIT_COLS) row[c.id] = carry.results || !RESULT_COLS.has(c.id) ? (r[c.id] ?? '') : without(r[c.id])
           return row
         })
@@ -232,6 +233,7 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
     if (sec.kind === 'signatures' && carry.details)
       for (const r of sec.roles) for (const part of ['name', 'position', 'company']) if (from[sigKey(r.id, part)] !== undefined) data[sigKey(r.id, part)] = from[sigKey(r.id, part)]
   }
+  if (carry.results && from.exp) data.exp = from.exp
   const cert: Certificate = { id: uid(), formId: src.formId, number: nextNumber(form.prefix, p.certificates, s.certSeq).number, status: 'draft', created: now, updated: now, data }
   if (schedule && src.covers && !src.whole) cert.covers = [...src.covers]
   if (src.about) cert.about = src.about

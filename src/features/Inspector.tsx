@@ -13,7 +13,7 @@ import { CableCard } from './CablePick'
 import { MEASURED_ZS_FACTOR, R20, REF_METHOD, high, isOpen } from '../elec/bs7671'
 import { cableSize, ownSize, sizeText } from '../elec/cables'
 import { boardDemand, boardZdb, calcAll, feedsItself, judgeZs, pointExpectations } from '../elec/calc'
-import { putReading } from '../elec/readings'
+import { isExpected, putReading } from '../elec/readings'
 import { cableLength, nodeName } from '../elec/routes'
 import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
@@ -926,7 +926,7 @@ function PointEditor({ id }: { id: ID }) {
                 )}
               </dl>
               <div className="grid c2">
-                <Field label="Measured R1+R2">
+                <Field label="Measured R1+R2" hint={isExpected(pt.test, 'r1r2') ? <span className="exp-mark">Expected, not measured yet</span> : undefined}>
                   <div className="with-unit">
                     <ReadingInput label="Measured R1+R2" value={mR} mark={pt.test.marks?.r1r2} onChange={(v) => set((x) => putReading(x.test, 'r1r2', v), `pr${id}`)} />
                     <span className="unit" style={{ color: mR === undefined ? undefined : rBad ? 'var(--bad)' : 'var(--ok)' }}>
@@ -934,7 +934,7 @@ function PointEditor({ id }: { id: ID }) {
                     </span>
                   </div>
                 </Field>
-                <Field label="Measured Zs">
+                <Field label="Measured Zs" hint={isExpected(pt.test, 'zs') ? <span className="exp-mark">Expected, not measured yet</span> : undefined}>
                   <div className="with-unit">
                     <ReadingInput label="Measured Zs" value={mZ} mark={pt.test.marks?.zs} onChange={(v) => set((x) => putReading(x.test, 'zs', v), `pz${id}`)} />
                     <span className="unit" style={{ color: mZ === undefined ? undefined : zBad ? 'var(--bad)' : 'var(--ok)' }}>
@@ -1541,7 +1541,7 @@ export function Inspector() {
     case 'obs': {
       const o = p.observations.find((x) => x.id === sel.id)
       if (!o) return null
-      title = o.code === 'NOTE' ? 'Note' : `Issue ${o.code}`
+      title = o.code === 'NOTE' ? 'Note' : `Observation ${o.code}`
       icon = <span className="dot" style={{ background: OBS_COLOR[o.code], width: 12, height: 12 }} />
       body = <ObsEditor id={sel.id} />
       break

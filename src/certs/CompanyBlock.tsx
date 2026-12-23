@@ -1,0 +1,53 @@
+// Who the certificate is from: the company's name, address and registration
+// number, at the head of every form. They are kept in Settings, so they are typed
+// once; an issued certificate keeps them as they were that day.
+
+import { useStore } from '../model/store'
+import type { Settings } from '../model/types'
+import { Logo } from '../ui/Company'
+import { str } from './schema'
+
+type Company = Settings['company']
+
+const BOXES: { k: keyof Company; label: string; wide?: boolean; area?: boolean; type?: string; placeholder?: string }[] = [
+  { k: 'name', label: 'Company name' },
+  { k: 'registration', label: 'Registration number' },
+  { k: 'address', label: 'Address', area: true, wide: true },
+  { k: 'postcode', label: 'Postcode' },
+  { k: 'scheme', label: 'Registered with', placeholder: 'e.g. NICEIC, NAPIT' },
+  { k: 'phone', label: 'Phone', type: 'tel' },
+  { k: 'email', label: 'Email', type: 'email' },
+]
+
+export function CompanyBlock({ co, locked, viewer }: { co: Company; locked: boolean; viewer: boolean }) {
+  const set = (k: keyof Company, v: string) => useStore.getState().setSettings((s) => void (s.company[k] = v))
+  return (
+    <section id="sec-company" className="cert-section card" data-tour="cert-company">
+      <header>
+        <h2>Company details</h2>
+        <span className="grow" />
+        {co.logo && <Logo src={co.logo} name={co.name} />}
+      </header>
+      {!locked && <p className="small muted cx-edit" style={{ marginBottom: 10 }}>These print at the top of every certificate. They are kept in Settings, so you only type them once: a change here is a change for every certificate not issued yet.</p>}
+      {locked ? (
+        <dl className="kv">
+          {BOXES.map((b) => (
+            <div key={b.k} style={{ display: 'contents' }}>
+              <dt>{b.label}</dt>
+              <dd style={{ whiteSpace: 'pre-line' }}>{str(co[b.k]).trim() || (viewer ? '—' : 'Not given')}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <div className="grid c2">
+          {BOXES.map((b) => (
+            <div key={b.k} className={`field ${b.wide ? 'span2' : ''}`} data-f={`co-${b.k}`}>
+              <label htmlFor={`co-${b.k}`}>{b.label}</label>
+              {b.area ? <textarea id={`co-${b.k}`} rows={2} value={co[b.k]} onChange={(e) => set(b.k, e.target.value)} /> : <input id={`co-${b.k}`} type={b.type ?? 'text'} value={co[b.k]} placeholder={b.placeholder} onChange={(e) => set(b.k, e.target.value)} />}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

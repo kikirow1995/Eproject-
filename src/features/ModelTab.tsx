@@ -727,7 +727,7 @@ const LAYERS: { id: keyof Layers; label: string; sub?: string }[] = [
   { id: 'points', label: 'Accessories and boards' },
   { id: 'labels', label: 'Room and point labels' },
   { id: 'assets', label: 'Assets' },
-  { id: 'obs', label: 'Issues and notes' },
+  { id: 'obs', label: 'Observations and notes' },
   { id: 'dims', label: 'Dimensions', sub: 'Plan view' },
   { id: 'allLevels', label: 'Whole building', sub: '3D view — every storey and the roof, rather than a cut-away of the current level' },
   { id: 'roof', label: 'Roofs', sub: '3D — on when walking, and with Whole building' },

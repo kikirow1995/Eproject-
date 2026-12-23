@@ -91,6 +91,11 @@ export interface UI {
   highlightCables: ID[]
   circuitDetail?: ID
   certId?: ID
+  /** Which page of the certificate library is showing, and the template being written. */
+  libView?: 'certs' | 'templates'
+  /** A certificate asked for before its job was open: which form, and which template. */
+  certStart?: { formId: string; template?: ID }
+  templateId?: ID
   assetId?: ID
   /** `undo` puts a button on it that takes the change it speaks of back. */
   toast?: { text: string; id: number; undo?: boolean }
@@ -142,10 +147,10 @@ export interface UI {
   /** Asks the 3D view to put the camera somewhere: from outside looking at a place, or — walking — stood at one. Scene metres: x across, y up, z down the plan. */
   shot?: { from: [number, number, number]; to: [number, number, number]; nonce: number }
   /** Which page of the Test tab, and of the More tab, is showing. */
-  testView?: 'schedule' | 'points' | 'legs' | 'p2p' | 'faults'
+  testView?: 'schedule' | 'points' | 'legs' | 'p2p'
   /** The board being tested one reading at a time. */
   guideBoard?: ID
-  moreView?: 'menu' | 'project' | 'obs' | 'materials' | 'data' | 'share' | 'photos' | 'prices' | 'drawings'
+  moreView?: 'menu' | 'project' | 'materials' | 'data' | 'share' | 'photos' | 'prices' | 'drawings'
   /** Which page of Materials and prices is showing. */
   pricePage?: 'materials' | 'quote' | 'invoice'
   /** What Find opens with: words already typed, and whether the keyboard comes up straight away. */
@@ -153,6 +158,8 @@ export interface UI {
   findFocus?: boolean
   /** The note being looked at on the Notes screen, and a new one being written about something. */
   noteId?: ID
+  /** Which of the notes, observations and faults are listed. */
+  noteShow?: 'any' | 'fault' | 'issue' | 'remark' | NoteKind
   noteDraft?: { on: { t: NoteOn; id?: ID }; kind?: NoteKind }
   /** Looking at the job as the client will: nothing can be changed. */
   viewAs?: boolean
@@ -209,7 +216,7 @@ interface State {
   dirty: boolean
   init(): Promise<void>
   /** `demo` opens an example instead of an empty job; `kind` says whether a new job is one building or a site. */
-  createProject(name: string, demo?: boolean | 'site', kind?: 'house' | 'site'): Promise<void>
+  createProject(name: string, demo?: boolean | 'site', kind?: 'house' | 'site' | 'certs'): Promise<void>
   /**
    * Put a build on the device and open it. One that comes from a file may be here
    * already: a newer one takes its place, the same one is simply opened, and an
@@ -262,6 +269,7 @@ function metaOf(p: Project): ProjectMeta {
     updated: p.updated,
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
+    ...(p.only ? { only: p.only } : {}),
     progress: p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined,
     open: openCount(p) || undefined,
     dues: (p.notebook ?? []).flatMap((n) => (isOpen(n) && n.due ? [n.due] : [])).sort(),
@@ -668,7 +676,7 @@ function show(p: Project) {
     // typing on in the next job is not part of what was being typed in the last one
     coalesceKey: undefined,
     // a site opens on the whole site, a house on its ground floor
-    ui: { ...baseUi(), screen: 'project', buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
+    ui: { ...baseUi(), screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
   })
 }
 
@@ -740,6 +748,8 @@ export const useStore = create<State>((set, get) => ({
       p.buildings[0].name = 'Building 1'
       ensureGrounds(p)
     }
+    // nothing to draw: straight to the certificates
+    if (!demo && kind === 'certs') p.only = 'certs'
     await get().importProject(p)
   },
 
@@ -1143,7 +1153,8 @@ export const useStore = create<State>((set, get) => ({
         ...s.ui,
         screen: 'project',
         tab: 'model',
-        mode: walk ? 'walk' : s.ui.mode,
+        // asked for from another page, "show it on the plan" is the plan, whatever was on show there last
+        mode: walk ? 'walk' : s.ui.tab !== 'model' || s.ui.screen !== 'project' ? '2d' : s.ui.mode,
         buildingId,
         levelId,
         target,

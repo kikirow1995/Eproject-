@@ -27,7 +27,7 @@ export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'assets', label: 'Assets' },
   { id: 'outside', label: 'Outside' },
   { id: 'notes', label: 'Notes' },
-  { id: 'issues', label: 'Issues' },
+  { id: 'issues', label: 'Observations' },
   { id: 'certs', label: 'Certificates' },
 ]
 
@@ -248,14 +248,15 @@ export function buildIndex(p: Project): Found[] {
     push({ type: 'road', group: 'outside', id: r.id, title: r.name, sub: ROAD_KIND[r.kind].label, where: 'Out of doors', code: r.code, target: { t: 'road', id: r.id }, words: lower(r.notes, 'outside site road path yard parking') })
 
   for (const n of allNotes(p)) {
-    const issue = n.source === 'issue' && n.code !== 'NOTE'
+    // it is found as part of its certificate too, but going to it by its words is quicker
+    const issue = (n.source === 'issue' || n.source === 'cert') && n.code !== 'NOTE'
     const kind = n.kind === 'issue' ? undefined : NOTE_KIND[n.kind]
     push({
       type: issue ? 'issue' : 'note',
       group: issue ? 'issues' : 'notes',
       id: n.key,
-      title: n.text || (issue ? 'Issue' : 'Note'),
-      sub: [issue ? `Issue ${n.code}` : n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : kind?.label, n.done ? 'done' : n.open ? 'outstanding' : '', n.client && !issue ? 'client can see' : ''].filter(Boolean).join(' · '),
+      title: n.text || (issue ? 'Observation' : 'Note'),
+      sub: [issue ? `Observation ${n.code}` : n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : kind?.label, n.done ? 'done' : n.open ? 'outstanding' : '', n.client && !issue ? 'client can see' : ''].filter(Boolean).join(' · '),
       where: [n.about, n.where].filter(Boolean).join(' · '),
       code: issue ? n.code : undefined,
       target: n.target,
@@ -281,8 +282,10 @@ export function buildIndex(p: Project): Found[] {
     push({ type: 'diagram', group: 'circuits', id: s.id, title: s.name, sub: 'Working diagram', where: c ? `${circuitRef(p, c)}. ${c.name}` : '', circuitId: s.circuitId, color: c?.color, words: lower('diagram schematic control circuit wiring how it works', s.notes, s.parts.map((x) => x.label).join(' ')) })
   }
 
-  cache.set(p, out)
-  return out
+  // where nothing is drawn, the empty building every job starts with is not somewhere to go
+  const found = p.only === 'certs' ? out.filter((f) => f.type !== 'building' && f.type !== 'level') : out
+  cache.set(p, found)
+  return found
 }
 
 /** Split what was typed into words; quoted words stay together. */

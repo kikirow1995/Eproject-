@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { OCPD_TYPE, REF_METHOD, readingText } from '../elec/bs7671'
 import { cableSize, sizeText } from '../elec/cables'
 import { boardZdb, calcAll, judgeZs } from '../elec/calc'
-import { expectations, high, legRows } from '../elec/readings'
+import { expectations, high, isExpected, legRows } from '../elec/readings'
 import { cableLength, findLevel, nodeName } from '../elec/routes'
 import { andAttics, headAt, storeys } from '../geom/attic'
 import { findRoofWindow } from '../model/attic'
@@ -157,15 +157,15 @@ function WallButton({ at }: { at: Placed }) {
 }
 
 /** One reading: what was measured beside what it should be. */
-function Reading({ label, value, unit, expect, limit, bad }: { label: string; value?: number; unit: string; expect?: number; limit?: string; bad?: boolean }) {
+function Reading({ label, value, unit, expect, limit, bad, only }: { /** Only the expected figure, not measured. */ only?: boolean; label: string; value?: number; unit: string; expect?: number; limit?: string; bad?: boolean }) {
   return (
-    <div className={`info-reading ${value === undefined ? 'none' : bad ? 'bad' : 'ok'}`}>
+    <div className={`info-reading ${value === undefined || only ? 'none' : bad ? 'bad' : 'ok'}`}>
       <div className="tiny muted">{label}</div>
       <div className="mono bold">
         {value === undefined ? '—' : readingText(unit === 'MΩ' ? 'ir' : 'ohm', value)} <span className="tiny muted">{unit}</span>
-        {value !== undefined && (bad ? <TriangleAlert size={13} style={{ verticalAlign: -2, marginLeft: 4 }} /> : <Check size={13} style={{ verticalAlign: -2, marginLeft: 4 }} />)}
+        {value !== undefined && !only && (bad ? <TriangleAlert size={13} style={{ verticalAlign: -2, marginLeft: 4 }} /> : <Check size={13} style={{ verticalAlign: -2, marginLeft: 4 }} />)}
       </div>
-      {(expect !== undefined || limit) && <div className="tiny muted">{limit ?? `expected ${fmtOhm(expect)}`}</div>}
+      {only ? <div className="tiny exp-mark">expected, not measured</div> : (expect !== undefined || limit) && <div className="tiny muted">{limit ?? `expected ${fmtOhm(expect)}`}</div>}
     </div>
   )
 }
@@ -262,8 +262,8 @@ function PointInfo({ pt }: { pt: Point }) {
             {exp.onSpur && <span className="chip">spur</span>}
           </div>
           <div className="info-readings">
-            <Reading label="R1+R2" value={mR} unit="Ω" expect={exp.r1r2} bad={high(mR, exp.r1r2)} />
-            <Reading label="Earth loop, Zs" value={mZ} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={zs?.level === 'fail'} />
+            <Reading label="R1+R2" value={mR} only={isExpected(pt.test, 'r1r2')} unit="Ω" expect={exp.r1r2} bad={high(mR, exp.r1r2)} />
+            <Reading label="Earth loop, Zs" value={mZ} only={isExpected(pt.test, 'zs')} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={zs?.level === 'fail'} />
           </div>
           {zs?.level === 'warn' && <div className="tiny muted">Above the limit for the breaker, so it is the {c.rcdIdn} mA RCD that disconnects.</div>}
           {exp.viaSwitch !== undefined && <div className="tiny muted">R1+R2 here includes {exp.viaSwitch.toFixed(1)} m of line to the switch and back.</div>}

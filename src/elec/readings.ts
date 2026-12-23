@@ -8,8 +8,9 @@ import { ASSET_CATEGORY, POINT_KIND, kindName } from '../model/catalog'
 import { lightingIssues } from '../model/lighting'
 import { placeWords } from '../model/notes'
 import { circuitRef, today as todayHere } from '../model/ops'
+import { fmtDate } from '../model/progress'
 import type { Target } from '../model/store'
-import type { Cable, Circuit, CircuitTest, ID, NodeRef, Project, ReadingKey, ReadingMark } from '../model/types'
+import type { Cable, Circuit, CircuitTest, ID, NodeRef, PointTest, Project, ReadingKey, ReadingMark } from '../model/types'
 import { IR_MIN_MOHM, RCD_MAX_MS, RCD_S_MAX_MS, high, isOpen, readingText, type ReadingKind } from './bs7671'
 import { calcAll, checkRing, judgeZs, locateFault, measuredZdb, pointExpectations, type CircuitResult } from './calc'
 import { lengthsFrom, orderedNodes, weighted } from './network'
@@ -110,8 +111,11 @@ export function ifBroken(p: Project, res: CircuitResult, cableId: ID): BreakRow[
 
 // ───────────────────────── Writing readings down ─────────────────────────
 
-/** Put a reading, or what is written in place of one, against a circuit or a point. */
-export function putReading(t: Partial<Record<ReadingKey, number>> & { marks?: Partial<Record<ReadingKey, ReadingMark>> }, key: ReadingKey, v: number | ReadingMark | undefined) {
+type Results = Partial<Record<ReadingKey, number>> & { marks?: Partial<Record<ReadingKey, ReadingMark>>; expected?: ReadingKey[] }
+
+/** Put a reading, or what is written in place of one, against a circuit or a point. Whatever was there, this is what was measured. */
+export function putReading(t: Results, key: ReadingKey, v: number | ReadingMark | undefined) {
+  if (t.expected?.includes(key)) dropExpected(t, [key])
   if (typeof v === 'number') t[key] = v
   else delete t[key]
   if (typeof v === 'string') (t.marks ??= {})[key] = v
@@ -119,6 +123,77 @@ export function putReading(t: Partial<Record<ReadingKey, number>> & { marks?: Pa
     delete t.marks[key]
     if (!Object.keys(t.marks).length) delete t.marks
   }
+}
+
+// ── Expected figures carried into the results ──
+
+/** Whether a reading is only the expected figure carried over: nobody has said that it was measured. */
+export const isExpected = (t: { expected?: ReadingKey[] }, key: string): boolean => !!t.expected?.includes(key as ReadingKey)
+
+/** The results with the expected figures left out: what somebody has measured, which is all there is to find a fault in. */
+export function onlyMeasured<T extends { expected?: ReadingKey[] }>(t: T): T {
+  if (!t.expected?.length) return t
+  const out = { ...t } as Record<string, unknown>
+  for (const k of [...t.expected, 'expected']) delete out[k]
+  return out as T
+}
+
+function dropExpected(t: { expected?: ReadingKey[] }, keys: readonly ReadingKey[]) {
+  const left = (t.expected ?? []).filter((k) => !keys.includes(k))
+  if (left.length) t.expected = left
+  else delete t.expected
+}
+
+/** Put an expected figure where a reading goes, marked as that. */
+export function putExpected(t: Results, key: ReadingKey, v: number) {
+  putReading(t, key, v)
+  t.expected = [...(t.expected ?? []), key]
+}
+
+/** The figures of a circuit that can be worked out from its cable, to two places as they would be written down. Nothing where its length is not known. */
+export function expectedReadings(r: CircuitResult): Partial<Record<ReadingKey, number>> {
+  if (r.lengthSource === 'none') return {}
+  const two = (n: number | undefined) => (n === undefined || !isFinite(n) ? undefined : Math.round(n * 100) / 100)
+  const out: Partial<Record<ReadingKey, number>> = {}
+  const put = (k: ReadingKey, v: number | undefined) => {
+    const n = two(v)
+    if (n !== undefined) out[k] = n
+  }
+  if (r.circuit.kind === 'ring' && r.ring) {
+    put('r1', r.ring.r1)
+    put('rn', r.ring.rn)
+    put('r2', r.ring.r2)
+  }
+  if (r.r1m + r.r2m > 0) put('r1r2', r.r1r2)
+  // with a sub-main on the way that has no length yet, Zs would leave it out
+  if (!r.upMissing?.z) put('zs', r.zsExpected)
+  return out
+}
+
+/** How long a circuit would have to be to read this R1+R2, metres: what makes the expected figures agree with a measured one. */
+export function lengthFor(r: CircuitResult, r1r2: number): number | undefined {
+  const perM = r.r1m + r.r2m
+  if (!(perM > 0) || !(r1r2 > 0) || isOpen(r1r2)) return undefined
+  // round a ring and back, where the reading is a quarter of the way
+  return Math.round(((r1r2 * 1000) / perM) * (r.circuit.kind === 'ring' ? 4 : 1) * 10) / 10
+}
+
+/** The expected figures on a circuit, or at a point, are what was measured after all. */
+export function confirmExpected(t: CircuitTest | PointTest, circuit = true) {
+  if (!t.expected) return
+  delete t.expected
+  if (circuit) dateTest(t as CircuitTest)
+}
+
+/** How many figures in the build's results are only expected, on these circuits and at their points. */
+export function expectedCount(p: Project, circuits: readonly Circuit[]): number {
+  const ids = new Set(circuits.map((c) => c.id))
+  return circuits.reduce((n, c) => n + (c.test.expected?.length ?? 0), 0) + p.points.reduce((n, x) => n + (x.circuitId && ids.has(x.circuitId) ? (x.test.expected?.length ?? 0) : 0), 0)
+}
+
+export function confirmCircuits(d: Project, ids: readonly ID[]): void {
+  for (const c of d.circuits) if (ids.includes(c.id)) confirmExpected(c.test)
+  for (const x of d.points) if (x.circuitId && ids.includes(x.circuitId)) confirmExpected(x.test, false)
 }
 
 const CALC_NOTE = 'Zs calculated (Zdb + R1+R2)'
@@ -134,7 +209,9 @@ export function calcZs(p: Project, c: Circuit): number | undefined {
 export function takeCalcZs(p: Project, c: Circuit): boolean {
   const zs = calcZs(p, c)
   if (zs === undefined) return false
-  putReading(c.test, 'zs', zs)
+  // worked out from an expected R1+R2, it is no more than expected itself
+  if (isExpected(c.test, 'r1r2')) putExpected(c.test, 'zs', zs)
+  else putReading(c.test, 'zs', zs)
   c.test.zsCalc = true
   if (!c.test.remarks?.includes(CALC_NOTE)) c.test.remarks = [c.test.remarks?.trim(), CALC_NOTE].filter(Boolean).join('; ')
   return true
@@ -148,11 +225,11 @@ function noLongerCalc(t: CircuitTest) {
   else delete t.remarks
 }
 
-const WORDS = new Set(['remarks', 'date', 'irVolts', 'zsCalc'])
+const WORDS = new Set(['remarks', 'date', 'irVolts', 'zsCalc', 'expected'])
 
 /** Put today's date against a circuit that has just been tested, so that a certificate can tell a reading of today from an old one. */
 export function dateTest(t: CircuitTest) {
-  if (Object.entries(t).some(([k, v]) => v !== undefined && !WORDS.has(k))) t.date = todayHere()
+  if (Object.entries(t).some(([k, v]) => v !== undefined && !WORDS.has(k) && !isExpected(t, k))) t.date = todayHere()
   else delete t.date
 }
 
@@ -186,6 +263,8 @@ export interface TestStep {
   limit?: number
   done: boolean
   bad: boolean
+  /** What is written down is the expected figure carried over: it is still to be measured. */
+  carried?: boolean
 }
 
 /** Every test that applies to a circuit, in the order they are done, with what has been recorded and what is looked for. */
@@ -196,7 +275,8 @@ export function testSteps(r: CircuitResult): TestStep[] {
   const out: TestStep[] = []
   const add = (key: TestKey, kind: TestStep['kind'], label: string, short: string, more: Partial<TestStep> = {}) => {
     const v = t[key]
-    out.push({ key, kind, label, short, live: false, done: v !== undefined || (kind !== 'tick' && t.marks?.[key as ReadingKey] !== undefined), bad: v === false, ...more })
+    const carried = isExpected(t, key)
+    out.push({ key, kind, label, short, live: false, done: (v !== undefined && !carried) || (kind !== 'tick' && t.marks?.[key as ReadingKey] !== undefined), bad: v === false, ...more, ...(carried ? { carried, bad: false } : {}) })
   }
   const far = (key: ReadingKey, expected: number | undefined) => ({ expected, bad: isOpen(t[key as 'r1']) || (expected !== undefined && high(t[key as 'r1'], expected)) })
   if (c.kind === 'ring') {
@@ -219,7 +299,7 @@ export function testSteps(r: CircuitResult): TestStep[] {
   if (c.afdd) add('afddButton', 'tick', 'AFDD test button', 'AFDD', { live: true })
   // R2 on its own is instead of R1+R2, so either will do
   const rr = out.find((x) => x.key === 'r1r2')!
-  if (!rr.done && (t.r2only !== undefined || t.marks?.r2only)) rr.done = true
+  if (!rr.done && ((t.r2only !== undefined && !isExpected(t, 'r2only')) || t.marks?.r2only)) rr.done = true
   return out
 }
 
@@ -236,8 +316,8 @@ export const rcdMaxMs = (r: CircuitResult) => (r.rcd?.delayed ? RCD_S_MAX_MS : R
 /** Plain-language findings for one circuit from everything recorded so far. */
 export function findings(p: Project, r: CircuitResult): Finding[] {
   const out: Finding[] = []
-  const t = r.circuit.test
-  for (const x of checkRing(r)) if (x.level !== 'pass') out.push(x)
+  const t = onlyMeasured(r.circuit.test)
+  for (const x of checkRing(t === r.circuit.test ? r : { ...r, circuit: { ...r.circuit, test: t } })) if (x.level !== 'pass') out.push(x)
   if (isOpen(t.r1r2)) out.push({ level: 'fail', text: 'R1+R2 reads open circuit: the line or the cpc is broken, or was not joined at the board for the test.' })
   else if (t.r1r2 !== undefined && r.lengthSource !== 'none' && high(t.r1r2, r.r1r2)) out.push({ level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r.r1r2)} Ω expected from the cable lengths.` })
   if (isOpen(t.r2only)) out.push({ level: 'fail', text: 'R2 reads open circuit: the cpc is broken somewhere.' })
@@ -365,7 +445,7 @@ export function siteFaults(p: Project, hints = false): Fault[] {
       const e = exp.get(nodeKey({ t: 'p', id: pt.id }))
       const name = pt.label || kindName(pt.kind)
       const at = { ...base, title: `${name} — ${title}`, where: whereOf(pt), target: { t: 'point', id: pt.id } as Target }
-      const zs = judgeZs(r, pt.test.zs)
+      const zs = judgeZs(r, onlyMeasured(pt.test).zs)
       if (zs) out.push({ ...at, key: `pz:${pt.id}`, level: zs.level, group: 'test', text: zs.text })
       if (pt.test.polarity === false) out.push({ ...at, key: `pp:${pt.id}`, level: 'fail', group: 'test', text: 'Polarity is recorded as incorrect here.' })
       if (!e || !e.connected) out.push({ ...at, key: `pu:${pt.id}`, level: 'warn', group: 'unfinished', text: 'On this circuit, but no cable reaches it from the board.' })
@@ -409,7 +489,7 @@ export function siteFaults(p: Project, hints = false): Fault[] {
     const base = { title: [a.tag, a.name].filter(Boolean).join(' '), where: whereOf(a), target, color: ASSET_CATEGORY[a.category]?.color }
     if (a.condition === 'defective') out.push({ ...base, key: `ac:${a.id}`, level: 'fail', group: 'asset', text: 'Recorded as defective.' })
     else if (a.condition === 'poor') out.push({ ...base, key: `ac:${a.id}`, level: 'warn', group: 'asset', text: 'Recorded as in poor condition.' })
-    if (a.nextDue && a.nextDue < today) out.push({ ...base, key: `ad:${a.id}`, level: 'warn', group: 'asset', text: `Service or inspection was due on ${a.nextDue}.` })
+    if (a.nextDue && a.nextDue < today) out.push({ ...base, key: `ad:${a.id}`, level: 'warn', group: 'asset', text: `Service or inspection was due on ${fmtDate(a.nextDue)}.` })
     const last = a.pat[0] // the newest is kept first
     if (last && last.result === 'fail') out.push({ ...base, key: `ap:${a.id}`, level: 'fail', group: 'asset', text: 'Failed its last appliance test.' })
   }

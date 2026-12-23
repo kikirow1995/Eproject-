@@ -125,6 +125,7 @@ export const CLEAR: Partial<UI> = {
   findQuery: undefined,
   findFocus: false,
   noteId: undefined,
+  noteShow: undefined,
   noteDraft: undefined,
 }
 
@@ -1126,6 +1127,11 @@ export const SECTIONS: Section[] = [
         run: (p, c) => fillReadings(p, c.id.sGar3),
       },
       {
+        title: 'Carry readings across',
+        say: 'One button takes readings across: from what is expected to the test results, from the test results to a certificate, or back again. Expected figures stay marked as expected until you have measured them.',
+        at: T('across'),
+      },
+      {
         title: 'Reading by reading',
         say: 'Point readings sets what you measured at each item beside what the model expects there. One socket in the garage reads high.',
         ui: (c) => ({ testView: 'points', activeCircuitId: c.id.garageSockets }),
@@ -1142,8 +1148,9 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Every fault in one place',
-        say: 'Faults gathers everything that wants looking at across the whole job: readings that do not add up, failed checks and items not wired yet. Tap one to go to it.',
-        ui: { testView: 'faults' },
+        say: 'Notes, observations and faults are all on one page. Faults are the readings that do not add up and the checks that fail. Go to one on the plan, walk to it in 3D, or write it up as an observation.',
+        at: T('nav-notes'),
+        ui: { tab: 'notes', noteShow: 'fault' },
       },
       {
         title: 'Find it on the plan',
@@ -1161,7 +1168,7 @@ export const SECTIONS: Section[] = [
     steps: [
       {
         title: 'Start a certificate',
-        say: 'Certs: choose the form — Electrical Installation Certificate, condition report, minor works and more. It opens already filled in from the job.',
+        say: 'Certs: choose the form — Electrical Installation Certificate, condition report, minor works and more. It opens already filled in from the job. Nothing to draw? “Just a certificate” on the first page goes straight to one.',
         at: T('nav-certs'),
         ui: scene('g', { tab: 'certs' }),
         run: (p, c) => {
@@ -1173,7 +1180,12 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Fill it in and sign',
-        say: 'Work down the sections: client, supply, the inspection schedule, and the schedule of test results taken from the Test tab. Then sign on the screen.',
+        say: 'Your company’s name, address and registration number are at the top of every one. Work down the sections: client, supply, inspection, and the test results taken from the Test tab. Then sign on the screen.',
+      },
+      {
+        title: 'Save it as a template',
+        say: 'Fill in once what is the same every time — wording, a usual board, the inspection outcomes — and keep it as a template to start others from. The client, readings and signatures are never kept.',
+        at: T('cert-save-template'),
       },
       {
         title: 'Check and issue',
@@ -1290,9 +1302,9 @@ export const SECTIONS: Section[] = [
         ui: { moreView: 'drawings' },
       },
       {
-        title: 'Issues, backups and settings',
-        say: 'Also under More: the list of open defects, a backup of the job to download, and settings for your engineers, test instruments and company. Put your name and logo in once and they go on every page, certificate and printout.',
-        ui: { moreView: 'obs' },
+        title: 'Backups and settings',
+        say: 'Also under More: a backup of the job to download, and settings for your engineers, test instruments and company. Put your name, address, registration number and logo in once and they go on every certificate and printout.',
+        ui: { moreView: 'data' },
       },
       {
         title: 'Notes on anything',
