@@ -12,6 +12,11 @@ permissions:
 concurrency:
   group: accounts
 
+# with this, a step whose output is passed on still fails when the command itself does
+defaults:
+  run:
+    shell: bash
+
 jobs:
   send:
     runs-on: ubuntu-latest
@@ -24,6 +29,8 @@ jobs:
       FLY_APP: ${{ secrets.FLY_APP }}
       CLI: supabase@3.8.0
       API: https://api.supabase.com/v1/projects
+      # the project is often named after somebody's email address, and these logs can be read by anybody
+      HIDE: s/(project ).*( \()/\1***\2/; s/[^ ]+@[^ ]+/***/g
     steps:
       - uses: actions/checkout@v4
       - name: Everything has been filled in
@@ -51,17 +58,17 @@ jobs:
         with:
           node-version: 22
       - name: The database
-        run: SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" db push --remote="$PROJECT" --yes
+        run: SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" db push --remote="$PROJECT" --yes 2>&1 | sed -uE "$HIDE"
       - name: What the server functions need to know
         run: |
           { printf 'APP_URL=%s\n' "$SITE"
             if [ -n "$STRIPE_SECRET_KEY" ]; then printf 'STRIPE_SECRET_KEY=%s\nSTRIPE_WEBHOOK_SECRET=%s\n' "$STRIPE_SECRET_KEY" "$STRIPE_WEBHOOK_SECRET"; fi
           } > "$RUNNER_TEMP/keys"
-          SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" secrets set --remote="$PROJECT" --env-file "$RUNNER_TEMP/keys" --yes
+          SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" secrets set --remote="$PROJECT" --env-file "$RUNNER_TEMP/keys" --yes 2>&1 | sed -uE "$HIDE"
           rm "$RUNNER_TEMP/keys"
       # each function checks for itself who is calling, so the gateway's own check is off
       - name: The server functions
-        run: SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" functions deploy --remote="$PROJECT" --use-api --no-verify-jwt --yes
+        run: SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" functions deploy --remote="$PROJECT" --use-api --no-verify-jwt --yes 2>&1 | sed -uE "$HIDE"
       # an email has to be confirmed, a password is 8 or more, and a link in an email lasts a day
       - name: The sign-in settings
         run: |
