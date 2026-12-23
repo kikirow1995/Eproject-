@@ -3,6 +3,7 @@
 
 import { useState } from 'react'
 import { Modal, Seg } from '../ui/kit'
+import { CONTACT } from './config'
 import { pounds, useAccount } from './state'
 
 export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?: 'terms' | 'privacy' }) {
@@ -11,6 +12,7 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
   return (
     <Modal wide title={<Seg value={on} onChange={setOn} options={[{ value: 'terms', label: 'Terms' }, { value: 'privacy', label: 'Privacy' }]} />} onClose={onClose}>
       <div className="col gap12 terms">
+        {CONTACT && <p>This app is run by {CONTACT}.</p>}
         {on === 'terms' ? (
           <>
             <h3>What you get</h3>

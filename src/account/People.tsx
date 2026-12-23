@@ -254,7 +254,7 @@ function Firms({ all, firms, doing, onJobs, onAdd }: { all: All; firms: Firm[]; 
                   {owner?.phone ? ` · ${owner.phone}` : ''}
                 </div>
               </div>
-              {off ? <span className="chip bad">Removed</span> : !owner?.agreed_at ? <span className="chip warn">Asked to join</span> : <Stands status={m?.status} free={f.free} />}
+              {off ? <span className="chip bad">Removed</span> : !owner?.agreed_at ? <span className="chip warn">Not joined yet</span> : <Stands status={m?.status} free={f.free} />}
             </div>
             <div className="small muted">
               {team.filter((p) => p.status === 'active').length} engineer{team.filter((p) => p.status === 'active').length === 1 ? '' : 's'}, {jobs} job{jobs === 1 ? '' : 's'}
@@ -337,7 +337,7 @@ function Customers({ all, list, doing, onPack, onAdd }: { all: All; list: Person
                   {p.phone ? ` · ${p.phone}` : ''}
                 </div>
               </div>
-              {off ? <span className="chip bad">Removed</span> : !p.agreed_at ? <span className="chip warn">Asked to join</span> : <Stands status={m?.status} free={p.free} />}
+              {off ? <span className="chip bad">Removed</span> : !p.agreed_at ? <span className="chip warn">Not joined yet</span> : <Stands status={m?.status} free={p.free} />}
             </div>
             <div className="small muted">
               {builds.length ? `Has ${builds.map((b) => b.name).join(', ')}` : 'Nothing shared with them yet'}

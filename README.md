@@ -2,7 +2,7 @@
 
 An electrical installation app for phones, tablets and laptops. Model a building or a whole site, wire it circuit by circuit with live BS 7671 design checks, walk through it in 3D with the wiring diagram in your hand, find faults from point-to-point readings, keep an asset register, and write up the certificates.
 
-Everything runs in the browser and is saved on the device. There is no server and no account, and the app keeps working offline once it has been opened.
+Everything runs in the browser and is saved on the device, and the app keeps working offline once it has been opened. It can be used as it is, with no server and nobody to sign in; or with accounts switched on, so that engineers and customers sign up, pay, and find their jobs on every device they own. [ACCOUNTS.md](ACCOUNTS.md) says how.
 
 ## What it does
 
@@ -90,7 +90,7 @@ Everything runs in the browser and is saved on the device. There is no server an
 - **Find** (or press `/`) looks through everything: rooms, circuits, items, cables, assets, notes and certificates. Go to what you find on the plan, or walk straight to it in 3D.
 - A note can be put on anything: a plain note, a to-do, waiting on someone, or a snag. Overdue ones come first, and one with a date can go in your phone's calendar.
 - **Notes, observations and faults are on one page.** It gathers every note, the observations for the report (those written straight onto a certificate too), remarks and hold-ups, and the faults the app can see: readings that do not add up, failed checks, overdue equipment and items not wired yet. Where there is a build, each has a button to show it on the plan and one to teleport to it in 3D. A fault can be written up as an observation in one tap.
-- **Share** makes a copy for a client that they can look round, search and read but not change. You choose what goes in it, one file can hold several jobs, and you can look at it as they will before you send it. The file is sent however you like and opened in the app: there is no online account.
+- **Share** makes a copy for a client that they can look round, search and read but not change. You choose what goes in it, one file can hold several jobs, and you can look at it as they will before you send it. The file is sent however you like and opened in the app. With accounts switched on, you can share it by email address instead, and bring it up to date later.
 
 **Assets**
 - Place boilers, fire panels, EV chargers, plant and appliances on the plan with make, serial, service dates and test history.
@@ -116,6 +116,13 @@ Everything runs in the browser and is saved on the device. There is no server an
 **Drawings to print**
 - **More → Drawings to print** makes a PDF of each floor to a true scale on A3 or A4, with the cables, circuit numbers and room sizes if you want them, a key of the symbols used, the list of circuits, a scale bar and your name and logo in the corner.
 - The circuit chart for the board door: what each way feeds, which rooms, what protects it, and the RCD and next-inspection notices to go beside it.
+
+**Accounts, when they are switched on**
+- Three kinds of sign-in. The **creator** has everything free, sees every job, adds and removes anybody, and chooses who pays and who does not. **Engineers** draw, certify and share as much as they like under their own company's badge, and add the others in their company. **Customers** look round the builds shared with them, go straight to any circuit and read their certificates, and never see prices or change anything.
+- Jobs, photos, settings and templates are in the account and on every device signed in to it. Everything still works with no signal and catches up afterwards. A job changed in two places at once is kept both ways.
+- A customer can ask for somebody else's work to be added to their build: they pay for each request and send in the certificate, and the engineer accepts it, turns it down, or says what a visit would cost.
+- The creator can offer a customer a package at its own price, such as testing every five years, and sees which tests are coming up.
+- Memberships and requests are paid by card on Stripe's own page.
 
 Also: observations pinned to the plan, calculators (cable size, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo with an Undo button on every deletion, project backup and import, light and dark themes.
 

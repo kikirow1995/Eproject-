@@ -248,7 +248,7 @@ begin
   insert into public.profiles (id, role, email, name, phone, free, firm_id, agreed_at)
   values (new.id, who, lower(new.email), left(coalesce(said ->> 'name', ''), 200), left(coalesce(said ->> 'phone', ''), 60),
     who = 'customer' and coalesce(inv.free, false), case when who = 'engineer' then firm end,
-    case when said ->> 'agreed' = 'true' then now() end);
+    case when said ->> 'agreed' = 'true' and new.email_confirmed_at is not null then now() end);
   if who = 'engineer' and inv.firm_id is null then
     update public.firms set owner_id = new.id where id = firm;
   end if;
@@ -256,6 +256,21 @@ begin
   return new;
 end $$;
 create trigger new_user after insert on auth.users for each row execute function private.new_user();
+
+/**
+ * Somebody who signed up has joined once they have followed the link in their email. Anybody can type
+ * anybody's address, so until then it says nothing about whose account it is. If they were asked to join
+ * as well, they choose a password on the way in, and one that was set before by whoever it was is gone.
+ */
+create function private.confirmed() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.raw_user_meta_data ->> 'agreed' = 'true' and new.invited_at is null then
+    update public.profiles set agreed_at = coalesce(agreed_at, now()) where id = new.id;
+  end if;
+  return new;
+end $$;
+create trigger confirmed after update of email_confirmed_at on auth.users for each row
+  when (old.email_confirmed_at is null and new.email_confirmed_at is not null) execute function private.confirmed();
 
 /** A new email address counts once it has been confirmed, which is when it changes here. */
 create function private.new_email() returns trigger language plpgsql security definer set search_path = '' as $$
@@ -362,7 +377,7 @@ $$;
 /** Who sent a firm the requests it has: their name and how to reach them, to answer them or arrange a visit. */
 create function public.asking() returns table (id uuid, name text, email text, phone text) language sql stable security definer set search_path = '' as $$
   select distinct p.id, p.name, p.email, p.phone from public.requests r join public.profiles p on p.id = r.customer_id
-  where r.status <> 'draft' and (r.firm_id = private.my_firm() or private.is_creator())
+  where (r.status <> 'draft' and r.firm_id = private.my_firm()) or private.is_creator()
 $$;
 
 /** Where the person asking stands: all the app needs to know which screens to show. */

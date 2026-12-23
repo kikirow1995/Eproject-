@@ -224,6 +224,32 @@ for (const role of ['engineer', 'customer'])
       is(`${what}: then pays, and is back in`, [(await who.stand()).may, (await who.stand()).membership.monthly], [true, role === 'engineer' ? 1500 : 1000])
     }
   }
+// a page to pay on, opened twice: only the last can be paid on, so nobody pays twice
+const eve = await join('eve', { role: 'customer' })
+const [first, second] = [await eve.fn('billing', { do: 'start' }), await eve.fn('billing', { do: 'start' })]
+is('the first page is shut when a second is opened', (await pay(first)).to, 'expired')
+await pay(second)
+is('the second is paid on, once', [(await eve.stand()).membership.monthly, (await (await fetch(`${CARDS}/all`)).json()).subscription.filter((s) => s.metadata.id === eve.id).length], [1000, 1])
+await anna.add('copies', { firm_id: firmA, job_id: 'j1', customer_email: eve.email, name: 'Job', by_name: 'Anna', data: {} })
+const theirs = (await eve.get('copies?select=id')).data[0]
+const paidFor = (await eve.add('requests', { copy_id: theirs.id, title: 'Paid for once' })).data[0]
+await cards(`${new URL((await eve.fn('billing', { do: 'request', id: paidFor.id })).data.url).pathname}?quiet&silent`)
+is('a request paid for, before the message about it has come, is not charged for again', [(await eve.fn('billing', { do: 'request', id: paidFor.id })).data, (await eve.get(`requests?id=eq.${paidFor.id}&select=status`)).data[0].status], [{ done: true }, 'sent'])
+// somebody signs up with an address that is not theirs, before whoever it belongs to is asked to join
+const vic = mail('vic')
+const signUp = (email, role) => call('/auth/v1/signup', { method: 'POST', body: { email, password: 'the wrong hands 1', data: { role, name: 'Not them', agreed: 'true' } } })
+await signUp(vic, 'customer')
+is('it does not count as having joined', sql(`select agreed_at is null from profiles where email='${vic}'`), 't')
+await anna.fn('billing', { do: 'invite-customer', email: vic, name: 'Vic' })
+sql(`update auth.users set email_confirmed_at = now() where email='${vic}'`)
+is('whoever it belongs to still has to choose a password', sql(`select agreed_at is null from profiles where email='${vic}'`), 't')
+const una = mail('una')
+await signUp(una, 'customer')
+sql(`update auth.users set email_confirmed_at = now() where email='${una}'`)
+is('signing up with an address that is yours is enough', sql(`select agreed_at is not null from profiles where email='${una}'`), 't')
+const wes = mail('wes')
+await signUp(wes, 'engineer')
+is('a sign-up nobody finished does not stand in the creator’s way', [(await boss.fn('people', { do: 'invite', email: wes, role: 'customer', free: true })).ok, sql(`select role||free from profiles where email='${wes}'`)], [true, 'customertrue'])
 // asked, and asked again before they have joined: free or paying can still be changed
 const ivy = mail('ivy')
 await boss.fn('people', { do: 'invite', email: ivy, role: 'customer', free: false, name: 'Ivy' })

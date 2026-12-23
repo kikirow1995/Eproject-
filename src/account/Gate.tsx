@@ -8,6 +8,7 @@ import { useStore } from '../model/store'
 import { setSpaceOf } from '../platform/storage'
 import { backFromPaying, begin, check, leave } from './api'
 import './account.css'
+import { CONTACT } from './config'
 import { Front, SignIn, Welcome } from './SignIn'
 import { useAccount } from './state'
 import { startSync } from './sync'
@@ -67,7 +68,7 @@ export default function Gate() {
     return (
       <Front>
         <h2>This account has been closed</h2>
-        <p>You are not being charged. If you think this is a mistake, get in touch with whoever set the app up for you.</p>
+        <p>You are not being charged. If you think this is a mistake, get in touch with {CONTACT || 'whoever set the app up for you'}.</p>
         <button className="btn" onClick={() => void leave()}>
           Sign out
         </button>

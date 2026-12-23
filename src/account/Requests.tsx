@@ -1,7 +1,7 @@
 // A customer has had something added by somebody who does not use the app: they ask for it to be put
 // on their build, and send the certificate for it. The electrician looks at it and answers.
 
-import { ExternalLink, FilePlus2, FileText, Inbox, Paperclip, Plus, X } from 'lucide-react'
+import { ExternalLink, FilePlus2, FileText, Gift, Inbox, Paperclip, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { addNote } from '../model/notes'
 import { today, uid } from '../model/ops'
@@ -10,7 +10,7 @@ import type { ID } from '../model/types'
 import { confirmDialog, Empty, Field, fmtDate, Modal, Num, Select, Text } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
-import { db, toPay } from './api'
+import { ask, db, toPay } from './api'
 import { pounds, useAccount } from './state'
 import { countAsks, FILES, openTheirs } from './sync'
 
@@ -43,7 +43,7 @@ interface Request {
 }
 
 const WHERE: Record<Request['status'], [tone: string, theirs: string, ours: string]> = {
-  draft: ['', 'Not sent yet', 'Not sent yet'],
+  draft: ['', 'Not sent yet', 'Not paid for yet'],
   sent: ['blue', 'With your electrician', 'To answer'],
   visit: ['warn', 'Needs a visit', 'Visit to do'],
   accepted: ['ok', 'Accepted', 'Accepted'],
@@ -84,7 +84,8 @@ export default function RequestsScreen() {
   }, [me?.role])
   useEffect(() => void load(), [load])
   if (!me) return null
-  const shown = customer ? list : list?.filter((r) => r.status !== 'draft')
+  // the creator sees the ones not paid for as well, and can let anybody off
+  const shown = customer || me.role === 'creator' ? list : list?.filter((r) => r.status !== 'draft')
   const waiting = shown?.filter((r) => r.status === 'sent' || r.status === 'visit') ?? []
   const rest = shown?.filter((r) => !waiting.includes(r)) ?? []
   const card = (r: Request) => (customer ? <Mine key={r.id} r={r} onChange={load} onEdit={() => setAsking(r)} /> : <Theirs key={r.id} r={r} who={people[r.customer_id]} mine={r.firm_id === me.firm?.id} onChange={load} />)
@@ -258,6 +259,23 @@ function Theirs({ r, who, mine, onChange }: { r: Request; who?: { name: string; 
               <a href={`tel:${who.phone}`}>{who.phone}</a>
             </>
           ) : null}
+        </div>
+      )}
+      {r.status === 'draft' && (
+        <div className="acts">
+          <button
+            className="btn sm"
+            disabled={busy}
+            onClick={async () => {
+              if (!(await confirmDialog('Send this one free?', `It has not been paid for. Letting them off the ${pounds(r.fee_pence)} sends it to the electrician now.`, 'Send it free'))) return
+              setBusy(true)
+              await tryTo(() => ask('people', { do: 'waive', request: r.id }), 'Sent, with nothing to pay.')
+              setBusy(false)
+              await onChange()
+            }}
+          >
+            <Gift size={15} /> Let them off the {pounds(r.fee_pence)}
+          </button>
         </div>
       )}
       {!r.files.length && open && <div className="issue warn">No certificate was sent with this, so an electrician has to check the work before it is accepted.</div>}

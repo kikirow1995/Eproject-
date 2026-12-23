@@ -9,4 +9,6 @@ declare global {
 }
 
 export const accountsOn: boolean = typeof __ACCOUNTS__ !== 'undefined' && __ACCOUNTS__
+/** Who runs the app and how to reach them, for the terms. Kept out of the code: it is given as the app is built. */
+export const CONTACT = (env.VITE_CONTACT ?? '').trim()
 export const SERVER = { url: (env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, ''), key: env.VITE_SUPABASE_KEY ?? '' }

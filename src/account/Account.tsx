@@ -179,7 +179,7 @@ function Team({ me }: { me: Standing }) {
             </div>
             <div className="tiny muted ellipsis">{x.email}</div>
           </div>
-          {x.status === 'removed' ? <span className="chip bad">Off</span> : !x.agreed_at && <span className="chip warn">Asked to join</span>}
+          {x.status === 'removed' ? <span className="chip bad">Off</span> : !x.agreed_at && <span className="chip warn">Not joined yet</span>}
           {x.id !== me.id && (
             <button className="btn sm" onClick={() => void set(x, x.status === 'removed')}>
               {x.status === 'removed' ? 'Let back in' : 'Take off'}

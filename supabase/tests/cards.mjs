@@ -34,9 +34,11 @@ async function tell(type, object, secret = SECRET) {
 const item = (x) => ({ id: id('si'), quantity: Number(x.quantity ?? 1), current_period_end: Math.floor(Date.now() / 1000) + 30 * 86400, price: db.price.get(x.price) })
 
 /** Somebody pays on the card company's page. */
-async function pay(s) {
+async function pay(s, silent) {
   if (s.done) return s.success_url
+  if (s.status !== 'open') return 'expired'
   s.done = true
+  s.status = 'complete'
   s.payment_status = 'paid'
   if (s.mode === 'subscription') {
     const sub = { id: id('sub'), status: s.subscription_data?.trial_period_days ? 'trialing' : 'active', customer: s.customer, metadata: s.subscription_data?.metadata ?? {}, cancel_at_period_end: false, items: { data: list(s.line_items).map(item) } }
@@ -44,7 +46,7 @@ async function pay(s) {
     s.subscription = sub.id
     await tell('customer.subscription.created', sub)
   }
-  await tell('checkout.session.completed', s)
+  if (!silent) await tell('checkout.session.completed', s)
   return s.success_url
 }
 
@@ -61,8 +63,9 @@ const routes = {
     return c
   },
   'GET /v1/subscriptions': (q) => ({ data: [...db.subscription.values()].filter((x) => x.customer === q.customer) }),
+  'GET /v1/checkout/sessions': (q) => ({ data: [...db.session.values()].filter((x) => x.customer === q.customer && (!q.status || x.status === q.status)) }),
   'POST /v1/checkout/sessions': (q) => {
-    const s = { id: id('cs'), payment_status: 'unpaid', ...q }
+    const s = { id: id('cs'), status: 'open', payment_status: 'unpaid', ...q }
     s.url = `http://localhost:5199/pay/${s.id}`
     db.session.set(s.id, s)
     return s
@@ -87,7 +90,7 @@ createServer(async (req, res) => {
     // for the tests: what is held, a payment made, somebody leaving, and a message with the wrong signature
     if (url.pathname === '/all') return send(200, Object.fromEntries(Object.entries(db).map(([k, v]) => [k, [...v.values()]])))
     if (url.pathname.startsWith('/pay/')) {
-      const to = await pay(db.session.get(url.pathname.slice(5)))
+      const to = await pay(db.session.get(url.pathname.slice(5)), url.searchParams.has('silent'))
       return url.searchParams.has('quiet') ? send(200, { to }) : res.writeHead(302, { location: to }).end()
     }
     if (url.pathname.startsWith('/fail/')) {
@@ -97,6 +100,13 @@ createServer(async (req, res) => {
     }
     if (url.pathname === '/forge') return send(200, { told: await tell('customer.subscription.updated', { id: 'sub_made_up' }, 'whsec_wrong') })
     if (req.headers.authorization !== 'Bearer sk_test_local') return send(401, { error: { message: 'bad key' } })
+    const shut = /^\/v1\/checkout\/sessions\/(\w+)\/expire$/.exec(url.pathname)
+    if (shut) {
+      const s = db.session.get(shut[1])
+      if (s?.status !== 'open') return send(400, { error: { message: 'only an open one can be shut' } })
+      s.status = 'expired'
+      return send(200, s)
+    }
     const key = req.headers['idempotency-key']
     if (key && once.has(key)) return send(200, once.get(key))
     if (one) {

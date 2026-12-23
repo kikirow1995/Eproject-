@@ -15,11 +15,21 @@ const accounts = (mode: string) => {
   return mode !== 'embed' && !!env.VITE_SUPABASE_URL && !!env.VITE_SUPABASE_KEY
 }
 
+// Asked for by the website that serves the copy with accounts: no other site may show it inside its own
+// page, and the address of a page is not passed on to anybody else.
+const headers = {
+  name: 'headers',
+  generateBundle(this: { emitFile(f: { type: 'asset'; fileName: string; source: string }): void }) {
+    this.emitFile({ type: 'asset', fileName: '_headers', source: '/*\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: same-origin\n' })
+  },
+}
+
 export default defineConfig((({ mode }: { mode: string }) => ({
   base: './',
   define: { __ACCOUNTS__: JSON.stringify(accounts(mode)) },
   plugins: [
     react(),
+    accounts(mode) && headers,
     mode !== 'embed' && VitePWA({
       registerType: 'autoUpdate',
       injectRegister: null,

@@ -189,6 +189,13 @@ async function payer(k: Kit, who: Person, kind: 'firm' | 'customer', id: string,
   return c.id
 }
 
+/** A page to pay on that was opened and left is shut before another is made, so that nothing can be paid for twice. */
+async function shutOpen(k: Kit, customer: string): Promise<void> {
+  const left = await k.stripe<{ data: { id: string }[] }>('GET', 'checkout/sessions', { customer, status: 'open', limit: 100 })
+  // one that has been paid on in the last second cannot be shut, and is found by whoever called this
+  await Promise.all(left.data.map((s) => k.stripe('POST', `checkout/sessions/${s.id}/expire`).catch(() => undefined)))
+}
+
 /** Start paying: gives back the address of the card company's own page, so that no card number ever comes near the app. */
 export async function begin(k: Kit, who: Person, pack?: Package): Promise<{ url?: string; done?: boolean }> {
   const firm = who.role === 'customer' ? undefined : await firmBy(k, who.firm_id)
@@ -198,6 +205,7 @@ export async function begin(k: Kit, who: Person, pack?: Package): Promise<{ url?
   const id = firm ? firm.id : who.id
   const m = await membershipOf(k, firm ? { firm: id } : { customer: id })
   const customer = await payer(k, who, kind, id, m)
+  await shutOpen(k, customer)
   // paid a moment ago, and the message has not reached us yet: it must not be paid twice
   const had = await k.stripe<{ data: Subscription[] }>('GET', 'subscriptions', { customer, status: 'all', limit: 20 })
   const running = had.data.find((s) => paid(s.status))
@@ -259,6 +267,12 @@ export async function payRequest(k: Kit, who: Person, id: string): Promise<{ url
     return { done: true }
   }
   const customer = await payer(k, who, 'customer', who.id, m)
+  await shutOpen(k, customer)
+  const before = await k.stripe<{ data: { payment_status: string; metadata?: { request?: string } }[] }>('GET', 'checkout/sessions', { customer, status: 'complete', limit: 100 })
+  if (before.data.some((s) => s.metadata?.request === id && s.payment_status === 'paid')) {
+    await requestPaid(k, id)
+    return { done: true }
+  }
   const s = await k.stripe<{ url: string }>('POST', 'checkout/sessions', {
     mode: 'payment',
     customer,

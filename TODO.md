@@ -1,12 +1,19 @@
 # Still to do
 
-Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 15, December 2026. What the app does now is in `README.md`.
+Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 16, December 2026. What the app does now is in `README.md`.
 
-These are what is left. Neither can be done from the code alone.
+These are what is left. None of it can be done from the code alone.
 
-## Needs a decision
+## Switching accounts on
 
-- **Live online sharing and client logins.** Sharing is by file: the client opens it in the app and can look but not change. Letting a client sign in and see a job as it changes needs a hosted service with accounts, which has a running cost and means keeping clients' details somewhere other than your own device.
+- Follow `ACCOUNTS.md`: it needs accounts opening with Supabase, Stripe, Cloudflare and an email sender, in your own name.
+- **Not tried on the real services yet.** It has been tested against Supabase running on a computer and stand-ins for Stripe, so go through step 8 of `ACCOUNTS.md` with pretend cards before opening it to anybody.
+- The terms and privacy notice are a draft to be checked.
+
+## Could come later
+
+- An email when a request is answered or another build is shared. At the moment it only shows in the app.
+- Refunding a £5 request from inside the app. At the moment it is done in Stripe.
 
 ## Needs a real phone or tablet
 

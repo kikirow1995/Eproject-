@@ -105,7 +105,12 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
         else if ((await firmBy(k, there.firm_id))?.owner_id === there.id) await k.db(`firms?id=eq.${there.firm_id}`, { method: 'PATCH', body: { free: !!body.free } })
         return sendLink(k, email)
       }
-      if (there) throw new Fail('There is already an account with that address.')
+      const theirs = there?.role === 'engineer' ? await firmBy(k, there.firm_id) : undefined
+      if (there && !there.agreed_at && (there.role === 'customer' || theirs?.owner_id === there.id)) {
+        // a sign-up of the other kind that nobody ever finished: there is nothing in it
+        await k.auth(`admin/users/${there.id}`, { method: 'DELETE' })
+        if (theirs) await k.db(`firms?id=eq.${theirs.id}`, { method: 'DELETE' })
+      } else if (there) throw new Fail('There is already an account with that address.')
       return ask(k, by, email, { role: body.role, free: !!body.free }, { name: String(body.name ?? '').slice(0, 200), company: String(body.company ?? '').slice(0, 200) })
     }
     case 'free': {
