@@ -1,4 +1,4 @@
-import { Building2, CirclePlay, Clock, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, Search, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
+import { Building2, CirclePlay, Clock, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, Search, Send, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { STANDARD } from '../elec/bs7671'
 import { exportProject } from '../model/backup'
@@ -15,6 +15,7 @@ import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
 import { twice } from '../ui/lazy'
 
+const Offers = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Offers'))) : undefined
 const StartCert = lazy(() => twice(() => import('../certs/StartCert')))
 
 /** Never let a failed action pass silently. */
@@ -42,6 +43,8 @@ export function Home() {
   useEffect(() => {
     if (known && !useStore.getState().settings.welcomed) void openTourMenu()
   }, [known])
+
+  const offered = useAccount((s) => !!s.offers?.length)
 
   const mine = index.filter((m) => !m.sharedBy && !m.from)
   // another company's, still on its way back to them
@@ -125,6 +128,19 @@ export function Home() {
                 )}
                 <div className="row" style={{ marginTop: 2 }}>
                   <span className="tiny faint grow">Updated {fmtDate(m.updated)}</span>
+                  {accountsOn && !m.sharedBy && (
+                    <button
+                      className="icon-btn sm"
+                      title="Send it to a customer or an engineer"
+                      aria-label={`Send ${m.name} to somebody`}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        run(openProject(m.id).then(() => setUi({ tab: 'more', moreView: 'share' })))
+                      }}
+                    >
+                      <Send size={15} />
+                    </button>
+                  )}
                   <button
                     className="icon-btn sm"
                     title="Back up this build"
@@ -207,6 +223,11 @@ export function Home() {
             </div>
           </div>
         </div>
+        {Offers && offered && (
+          <Suspense>
+            <Offers />
+          </Suspense>
+        )}
         <OnThisDevice />
 
         {index.length > 0 && (

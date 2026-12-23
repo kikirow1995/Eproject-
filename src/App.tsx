@@ -79,6 +79,7 @@ export default function App() {
   const from = useStore((s) => s.project?.from?.name)
   const role = useAccount((s) => s.me?.role)
   const asks = useAccount((s) => s.asks)
+  const offers = useAccount((s) => s.offers?.length)
   const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
   const customer = role === 'customer'
   const { setUi } = useStore.getState()
@@ -187,6 +188,7 @@ export default function App() {
                 {t.icon}
                 {(customer && t.theirs) || t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
+                {t.id === 'home' && !!offers && <span className="badge">{offers}</span>}
               </button>
             ))}
             <button className="nav-item phone-only" onClick={() => openFind()}>

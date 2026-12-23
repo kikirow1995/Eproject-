@@ -7,6 +7,7 @@ import { JOB_STATUSES, overall } from '../model/progress'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { JobStatus, Party, Project } from '../model/types'
 import { useAccount } from '../account/state'
+import { accountsOn } from '../account/config'
 import { openTourMenu } from '../tour/state'
 import { Num, Select, Text } from '../ui/kit'
 import { DrawingsView } from './Drawings'
@@ -27,7 +28,7 @@ const VIEW_TITLE: Record<View, string> = {
   materials: 'Materials and prices',
   drawings: 'Drawings to print',
   data: 'Backup and settings',
-  share: 'Share with the client',
+  share: accountsOn ? 'Send to a customer or engineer' : 'Share with the client',
 }
 const failed = (e: unknown) => {
   console.error(e)
@@ -160,7 +161,7 @@ export function MoreTab() {
               {!(bare && ro) && <Tiles title="Paperwork">
                 {!bare && <Tile icon={<Printer size={20} />} title="Drawings to print" text="A plan of each floor, and the chart for the board door" onClick={() => setView('drawings')} />}
                 {!ro && <Tile icon={<PoundSterling size={20} />} title={bare ? 'Quote and invoice' : 'Materials and prices'} text={bare ? 'What the job comes to, as a PDF' : 'What to buy, a quote and an invoice'} onClick={() => setView('prices')} tone="var(--ok)" />}
-                {!ro && <Tile icon={<Send size={20} />} title="Share with the client" text="A read-only copy they can walk round and search" onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
+                {!ro && <Tile icon={<Send size={20} />} title={VIEW_TITLE.share} text={accountsOn ? 'Pick them from your list, and see who has it' : 'A read-only copy they can walk round and search'} onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
               </Tiles>}
               <Tiles title="Set-up">
                 <Tile icon={<ListChecks size={20} />} title="Project details" text={ro ? 'The address and who the work is for' : 'Address, client, and where the job has got to'} onClick={() => setView('project')} />

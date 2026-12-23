@@ -30,6 +30,15 @@ export interface Prices {
   trial_days: number
 }
 
+export interface Offer {
+  id: ID
+  name: string
+  by_name: string
+  by_firm: string
+  by_email: string
+  sent_at: string
+}
+
 export interface AccountState {
   /** `new`: here from an email, and has to choose a password. `link`: here from a link that the creator sent them. `closed`: the account has been closed. */
   phase: 'loading' | 'out' | 'link' | 'new' | 'closed' | 'in'
@@ -40,6 +49,8 @@ export interface AccountState {
   sync: 'idle' | 'busy' | 'waiting'
   /** Requests that are waiting for the person signed in to do something. */
   asks?: number
+  /** Jobs that engineers in other companies have sent, waiting to be added or turned down. */
+  offers?: Offer[]
   /** When everything here was last the same as in the account. */
   synced?: number
 }

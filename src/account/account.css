@@ -79,3 +79,38 @@
   font-weight: 500;
   color: var(--muted);
 }
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 380px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  min-height: 52px;
+  padding: 8px 12px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pick + .pick {
+  border-top: 1px solid var(--line);
+}
+.pick .ellipsis {
+  display: block;
+}
+.pick:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.pick:disabled {
+  cursor: default;
+  opacity: 0.65;
+}

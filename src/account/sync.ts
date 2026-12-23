@@ -11,7 +11,7 @@ import { lookElsewhere } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { check, db } from './api'
 import { type Base, decide, type There } from './decide'
-import { useAccount } from './state'
+import { type Offer, useAccount } from './state'
 
 export const FILES = 'files'
 const BASE = 'sync:'
@@ -146,7 +146,7 @@ async function syncPictures(firm: ID): Promise<void> {
   if (sent.size !== before) await kv.set(SENT, [...sent])
 }
 
-const asText = (b: Blob) =>
+export const asText = (b: Blob) =>
   new Promise<string>((resolve, reject) => {
     const r = new FileReader()
     r.onload = () => resolve(r.result as string)
@@ -255,6 +255,20 @@ export async function countAsks(): Promise<void> {
   useAccount.setState({ asks: count ?? 0 })
 }
 
+/** Jobs sent by engineers in other companies. Never in the way of the rest: it is looked at again next time round. */
+export async function lookForOffers(): Promise<void> {
+  const me = useAccount.getState().me
+  if (!me || me.role === 'customer') return
+  const { data, error } = await db.from('handed').select('id,name,by_name,by_firm,by_email,sent_at').eq('to_email', me.email).eq('status', 'waiting').eq('ready', true).order('sent_at', { ascending: false })
+  if (error) return console.warn('Jobs sent here could not be looked for:', error.message)
+  const offers = data as Offer[]
+  const known = useAccount.getState().offers
+  const fresh = offers.filter((x) => !known?.some((y) => y.id === x.id))
+  useAccount.setState({ offers })
+  // on the projects page it is there to be seen
+  if (fresh.length && useStore.getState().project) useStore.getState().toast(fresh.length > 1 ? `You have been sent ${fresh.length} jobs. They are on your Projects page.` : `${fresh[0].by_name || fresh[0].by_firm} has sent you a job: ${fresh[0].name}. It is on your Projects page.`, 8000)
+}
+
 let running: Promise<void> | undefined
 let again = false
 /** Something was changed while it was at it, which may or may not have gone up. */
@@ -282,6 +296,7 @@ export function syncNow(): Promise<void> {
           if (me.may) await syncPictures(me.firm!.id)
         }
         await countAsks()
+        await lookForOffers()
       } while (again)
       useAccount.setState({ sync: 'idle', synced: Date.now() })
     } catch (e) {

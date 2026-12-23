@@ -84,8 +84,11 @@ async function notTooMany(k: Kit, by: Person) {
   if (n >= 40) throw new Fail('That is a lot of invitations for one day. Please carry on tomorrow.', 429)
 }
 
-/** An engineer asking a customer to join, so that they can see what has been shared with them. */
-export async function inviteCustomer(k: Kit, by: Person, body: { email?: unknown; name?: unknown }): Promise<{ already?: boolean }> {
+/**
+ * An engineer asking a customer to join, so that they can see what has been shared with them. `unsent`: the app cannot
+ * email them yet. It can be shared all the same, and is there for them once the creator has given them a link.
+ */
+export async function inviteCustomer(k: Kit, by: Person, body: { email?: unknown; name?: unknown }): Promise<{ already?: boolean; unsent?: boolean }> {
   const email = tidyEmail(body.email)
   if (by.role === 'customer') throw new Fail('Only an electrician can do that.', 403)
   if (by.role === 'engineer') {
@@ -97,11 +100,15 @@ export async function inviteCustomer(k: Kit, by: Person, body: { email?: unknown
   if (there) {
     if (there.role !== 'customer') throw new Fail('That address belongs to an electrician’s account, so it cannot be a customer’s as well.')
     if (there.agreed_at) return { already: true }
-    await sendLink(k, email)
-    return {}
   }
-  await ask(k, by, email, { role: 'customer' }, { name: String(body.name ?? '').slice(0, 200) })
-  return {}
+  try {
+    if (there) await sendLink(k, email)
+    else await ask(k, by, email, { role: 'customer' }, { name: String(body.name ?? '').slice(0, 200) })
+    return {}
+  } catch (e) {
+    if (e instanceof Fail && e.message === NO_EMAILS) return { unsent: true }
+    throw e
+  }
 }
 
 /** Another engineer for the firm. They are paid for from now, whether or not they have opened the email yet. */

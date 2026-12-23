@@ -15,6 +15,8 @@ Allow an afternoon. Nothing here needs any programming: it is opening accounts, 
 | Their own badge and company details on certificates | Yes | Yes, one for the whole company | – |
 | See jobs | Everyone's, with prices, and can change them | Their own company's | Only what is shared with them, without prices |
 | Share a build with a customer | Yes, free or paying | Yes, the customer pays | No |
+| Send a job to an engineer in another company | Yes | Yes, without prices. It waits until they add it | No |
+| Who is in the list to send to | Everybody | Their own customers and clients, their company, and engineers they have sent to or been sent something by | – |
 | Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate |
 | Add people, remove them, let them in free, set prices and packages | Yes | Adds and removes engineers in their own company | No |
 
@@ -90,6 +92,8 @@ Nobody can do this from inside the app, so nobody else can make themselves the c
 2. Send it to them by text, WhatsApp or your own email. They open it, choose a password, and they are in. If they pay, they are asked for a card first, which needs step 5.
 
 A link is only for the person it was made for, and lasts two weeks. **Send their link** by their name makes another, and stops the one before. Once they have joined the button says **New password**: that is for when they have forgotten theirs. It works once, and lasts a day. Only the creator can make links.
+
+If one of your engineers shares a build with somebody who has no account, they are under **People → Customers → Waiting for a link**, for you to make them one.
 
 **With emails that the app sends.** You need this only if you want people to sign themselves up, to get their own new password, or to be asked by your engineers. Until it is done Supabase only sends a few emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp).
 

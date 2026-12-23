@@ -57,7 +57,7 @@ interface All {
 }
 
 type View = 'engineers' | 'customers' | 'jobs' | 'prices'
-type Adding = { role: 'engineer' | 'customer' }
+type Adding = { role: 'engineer' | 'customer'; email?: string }
 
 const load = async (): Promise<All> => {
   const [firms, people, paying, packs, jobs, copies] = await Promise.all([
@@ -181,6 +181,7 @@ export default function PeopleScreen() {
               onAdd={() => setAdding({ role: 'engineer' })}
             />
           )}
+          {view === 'customers' && <Waiting all={all} q={q} onAdd={(email) => setAdding({ role: 'customer', email })} />}
           {view === 'customers' && <Customers all={all} list={buyers.filter((p) => has(q, p.name, p.email))} doing={doing} onLink={onLink} onPack={setPack} onAdd={() => setAdding({ role: 'customer' })} />}
           {view === 'jobs' && <Jobs all={all} q={q} firm={firmJobs} onAll={() => setFirmJobs(undefined)} mine={me.firm?.id} />}
           {view === 'prices' && <PriceList />}
@@ -189,6 +190,7 @@ export default function PeopleScreen() {
       {adding && (
         <Add
           role={adding.role}
+          email={adding.email}
           onClose={() => setAdding(undefined)}
           onDone={again}
           onLink={(to) => {
@@ -338,6 +340,37 @@ function Firms({ all, firms, doing, onLink, onJobs, onAdd }: { all: All; firms: 
                   )}
                 </div>
               ))}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Shared with by an engineer, with no account yet: they need a link from the creator to get in. */
+function Waiting({ all, q, onAdd }: { all: All; q: string; onAdd: (email: string) => void }) {
+  const list = [...new Set(all.copies.map((c) => c.customer_email))].filter((x) => !all.people.some((p) => p.email === x) && has(q, x))
+  if (!list.length) return null
+  return (
+    <div className="card who" data-tour="no-account">
+      <div className="section-title">Waiting for a link</div>
+      <p className="small muted">These have had a build shared with them, and have no account to see it with yet.</p>
+      {list.map((x) => {
+        const theirs = all.copies.filter((c) => c.customer_email === x)
+        const by = [...new Set(theirs.map((c) => all.firms.find((f) => f.id === c.firm_id)?.name).filter(Boolean))].join(', ')
+        return (
+          <div key={x} className="who-line">
+            <UserRound size={17} color="var(--muted)" />
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="bold ellipsis">{x}</div>
+              <div className="tiny muted ellipsis">
+                {theirs.map((c) => c.name).join(', ')}
+                {by ? `, from ${by}` : ''}
+              </div>
+            </div>
+            <button className="btn sm primary" onClick={() => onAdd(x)}>
+              <LinkIcon size={15} /> Make their link
+            </button>
           </div>
         )
       })}
@@ -495,13 +528,13 @@ function Due({ pack, name, onDone }: { pack: Pack; name: string; onDone: (on: st
 }
 
 /** Let somebody in: as what, and whether they pay. */
-function Add({ role: start, onClose, onDone, onLink }: { role: 'engineer' | 'customer'; onClose: () => void; onDone: () => Promise<void>; onLink: (to: LinkTo) => void }) {
+function Add({ role: start, email: whose = '', onClose, onDone, onLink }: { role: 'engineer' | 'customer'; email?: string; onClose: () => void; onDone: () => Promise<void>; onLink: (to: LinkTo) => void }) {
   const prices = useAccount((s) => s.prices)
   const [role, setRole] = useState(start)
   const [free, setFree] = useState<boolean>()
   const [name, setName] = useState('')
   const [company, setCompany] = useState('')
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(whose)
   const [busy, setBusy] = useState(false)
   const price = prices ? pounds(role === 'engineer' ? prices.engineer_first : prices.customer) : ''
   const go = async () => {

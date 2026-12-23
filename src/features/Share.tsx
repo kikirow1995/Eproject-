@@ -76,19 +76,21 @@ export function ShareView() {
 
   return (
     <>
-      <div className="card col gap12">
-        <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
-          <span className="tile-ico" style={{ color: 'var(--accent)', background: 'var(--accent-soft)' }}>
-            <Lock size={20} />
-          </span>
-          <div className="grow">
-            <div className="bold" style={{ fontSize: 15 }}>A copy your client can look round — and cannot change</div>
-            <p className="small muted" style={{ marginTop: 4 }}>
-              They can walk the building in 3D, look anything up and be taken straight to it, read the test results at every point, and open the certificates. Nothing in their copy can be edited{company.name ? `, and it carries ${company.name}’s name${company.logo ? ' and logo' : ''}` : ''}.
-            </p>
+      {!ShareWith && (
+        <div className="card col gap12">
+          <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
+            <span className="tile-ico" style={{ color: 'var(--accent)', background: 'var(--accent-soft)' }}>
+              <Lock size={20} />
+            </span>
+            <div className="grow">
+              <div className="bold" style={{ fontSize: 15 }}>A copy your client can look round — and cannot change</div>
+              <p className="small muted" style={{ marginTop: 4 }}>
+                They can walk the building in 3D, look anything up and be taken straight to it, read the test results at every point, and open the certificates. Nothing in their copy can be edited{company.name ? `, and it carries ${company.name}’s name${company.logo ? ' and logo' : ''}` : ''}.
+              </p>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {ShareWith && (
         <Suspense>
@@ -97,7 +99,7 @@ export function ShareView() {
       )}
 
       <div className="card col gap12">
-        <div className="section-title">What goes in it</div>
+        <div className="section-title">{ShareWith ? 'What a customer sees' : 'What goes in it'}</div>
         <div className="share-row">
           <div className="grow">
             <div className="bold">Certificates</div>
@@ -147,8 +149,8 @@ export function ShareView() {
 
       {others.length > 0 && (
         <div className="card col gap8">
-          <div className="section-title">More than one building for this client?</div>
-          <div className="small muted">{ShareWith ? 'Tick any other builds to share as well.' : 'Tick any other builds to put in the same file.'} The client sees them listed together and can open each one.</div>
+          <div className="section-title">{ShareWith ? 'More than one job to send?' : 'More than one building for this client?'}</div>
+          <div className="small muted">{ShareWith ? 'Tick any others to send as well, then pick who they are for.' : 'Tick any other builds to put in the same file.'} The client sees them listed together and can open each one.</div>
           {[...others]
             .sort((a, b) => Number(sameClient(b.clientName)) - Number(sameClient(a.clientName)))
             .map((m) => (
@@ -178,7 +180,7 @@ export function ShareView() {
       </div>
 
       <div className="card col gap8">
-        <div className="section-title">{ShareWith ? 'Or send them a file' : 'How the client opens it'}</div>
+        <div className="section-title">{ShareWith ? 'Or send a customer a file' : 'How the client opens it'}</div>
         <ol className="steps">
           <li>{phone ? 'Send them the file, by email, message or however suits. The words below go with it.' : 'Send them the file, by email, message or however suits, with the words below.'}</li>
           <li>
