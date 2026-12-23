@@ -86,7 +86,8 @@ describe('a copy for the client', () => {
     p.supply.ze = 0.222
     p.supply.pfc = 1.777
     p.assets[0].pat = [{ date: '2026-01-01', cls: 'I', visual: true, result: 'pass', by: '', note: '', earthOhm: 0.077 }]
-    const text = JSON.stringify(clientCopy(p, by, { ...defaultShare(), readings: false, certs: 'none' }))
+    // without the times in it: a job saved at 20:45:00.222 has 0.222 in it
+    const text = JSON.stringify(clientCopy(p, by, { ...defaultShare(), readings: false, certs: 'none' })).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '')
     for (const n of ['0.311', '1.234', '0.222', '1.777', '0.077']) expect(text).not.toContain(n)
     expect(JSON.stringify(clientCopy(p, by))).toContain('0.311')
   })

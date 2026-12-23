@@ -545,7 +545,7 @@ describe('getting a certificate done', () => {
     Object.assign(c, { kind: 'ring', test: { r1: 2000, rn: 0.5, r2: 2000, r1r2: 2000, r2only: 2000, zs: 2000, rcdMs: 2000, irLL: 2000, irVolts: 250, remarks: 'Zs calculated (Zdb + R1+R2)', zsCalc: true } })
     for (const f of ['eic', 'meiwc']) {
       const x = newCertificate(f, again(p), S, { scope: [c.id] })
-      expect(JSON.stringify(x.data)).not.toContain('2000')
+      expect(JSON.stringify(x.data)).not.toMatch(/(?<![a-z0-9])2000(?![a-z0-9])/i) // on its own, not in the middle of an id
       const say = texts(f, x, p)
       expect(say.some((t) => t.startsWith('error') && /the RCD did not trip/i.test(t))).toBe(true)
       expect(say.some((t) => t.startsWith('error') && t.includes('R1+R2 reads as an open circuit'))).toBe(true)
