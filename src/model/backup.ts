@@ -29,7 +29,7 @@ export interface Backup {
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** A build as it stands: the open one as it is on screen — the job itself, while it is being looked at as the client sees it — or as it is on the device. */
-async function buildOf(id: ID): Promise<Project | undefined> {
+export async function buildOf(id: ID): Promise<Project | undefined> {
   const s = useStore.getState()
   const open = s.own ?? s.project
   if (open?.id === id) return open

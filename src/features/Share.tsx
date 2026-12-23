@@ -2,7 +2,7 @@
 // they will, and save it as one file to send them.
 
 import { Check, Copy, Eye, FileCheck2, Lock, Send } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { safeName } from '../model/actions'
 import { clientFile } from '../model/backup'
 import { defaultShare, shareCounts, type ShareOpts } from '../model/share'
@@ -10,6 +10,8 @@ import { useProject, useStore } from '../model/store'
 import { APP_URL } from '../platform/install'
 import { canSend, sendFile } from '../platform/send'
 import { Seg, Toggle } from '../ui/kit'
+
+const ShareWith = __ACCOUNTS__ ? lazy(() => import('../account/ShareWith')) : undefined
 
 /** What was chosen for the job last looked at, so that going to see it as the client will and coming back does not change what is sent. */
 let chosen: { id: string; o: ShareOpts; also: Record<string, boolean> } | undefined
@@ -88,6 +90,12 @@ export function ShareView() {
         </div>
       </div>
 
+      {ShareWith && (
+        <Suspense>
+          <ShareWith o={o} also={picked.map((m) => m.id)} />
+        </Suspense>
+      )}
+
       <div className="card col gap12">
         <div className="section-title">What goes in it</div>
         <div className="share-row">
@@ -140,7 +148,7 @@ export function ShareView() {
       {others.length > 0 && (
         <div className="card col gap8">
           <div className="section-title">More than one building for this client?</div>
-          <div className="small muted">Tick any other builds to put in the same file. The client sees them listed together and can open each one.</div>
+          <div className="small muted">{ShareWith ? 'Tick any other builds to share as well.' : 'Tick any other builds to put in the same file.'} The client sees them listed together and can open each one.</div>
           {[...others]
             .sort((a, b) => Number(sameClient(b.clientName)) - Number(sameClient(a.clientName)))
             .map((m) => (
@@ -164,13 +172,13 @@ export function ShareView() {
         <button className="btn lg" onClick={() => void useStore.getState().viewAsClient(true, o)} data-tour="share-preview">
           <Eye size={18} /> See it as the client will
         </button>
-        <button className="btn primary lg" onClick={() => void send()} disabled={busy} data-tour="share-download">
+        <button className={`btn lg ${ShareWith ? '' : 'primary'}`} onClick={() => void send()} disabled={busy} data-tour="share-download">
           <Send size={18} /> {busy ? 'Making…' : `${phone ? 'Send' : 'Save'} the client’s copy${picked.length ? ` (${picked.length + 1} builds)` : ''}`}
         </button>
       </div>
 
       <div className="card col gap8">
-        <div className="section-title">How the client opens it</div>
+        <div className="section-title">{ShareWith ? 'Or send them a file' : 'How the client opens it'}</div>
         <ol className="steps">
           <li>{phone ? 'Send them the file, by email, message or however suits. The words below go with it.' : 'Send them the file, by email, message or however suits, with the words below.'}</li>
           <li>
@@ -185,7 +193,7 @@ export function ShareView() {
           {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy the message'}
         </button>
         <div className="tiny faint">
-          <FileCheck2 size={12} style={{ verticalAlign: -2 }} /> Everything is kept on the device it is used on — there is no online account. A copy does not update itself: when the job has moved on, or circuits have been added, save and send a new file and it takes the place of the old one.
+          <FileCheck2 size={12} style={{ verticalAlign: -2 }} /> {ShareWith ? 'For somebody who is not going to sign in. ' : 'Everything is kept on the device it is used on — there is no online account. '}A copy does not update itself: when the job has moved on, or circuits have been added, save and send a new file and it takes the place of the old one.
         </div>
       </div>
     </>

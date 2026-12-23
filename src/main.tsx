@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import App from './App'
@@ -6,10 +6,15 @@ import { ErrorBoundary } from './ui/ErrorBoundary'
 // listens for the browser's offer to install from the very start, before any screen asks
 import './platform/install'
 
+// where there are accounts there is a door to come in by; where there are none, straight in
+const Start = __ACCOUNTS__ ? lazy(() => import('./account/Gate')) : App
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <Suspense fallback={<div className="row center muted" style={{ height: '100%' }}>Loading…</div>}>
+        <Start />
+      </Suspense>
     </ErrorBoundary>
   </StrictMode>,
 )

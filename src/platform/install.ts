@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from 'react'
 
 /** Where the installable copy of the app lives (built and put up from this repository). */
-export const APP_URL = 'https://kikirow1995.github.io/Eproject-/'
+export const APP_URL: string = import.meta.env?.VITE_APP_URL || 'https://kikirow1995.github.io/Eproject-/'
 
 interface InstallPrompt extends Event {
   prompt(): Promise<void>

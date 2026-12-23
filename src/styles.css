@@ -4063,6 +4063,15 @@ kbd {
   font-weight: 600;
   flex: 0 0 auto;
 }
+fieldset.bare {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .ro-bar > svg {
   color: var(--blue);
   flex: 0 0 auto;

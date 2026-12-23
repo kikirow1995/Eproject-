@@ -31,7 +31,7 @@ export function useImport(): { pick: () => void; box: ReactNode } {
 }
 
 /** Keeping the app and the builds on this phone: install it, back every build up, restore a backup. */
-export function OnThisDevice({ compact }: { compact?: boolean }) {
+export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only there to look: nothing of theirs to back up. */ look?: boolean }) {
   const how = useInstall()
   // a backup holds every build here, copies that were sent to this device among them
   const count = useStore((s) => s.index.length)
@@ -73,7 +73,9 @@ export function OnThisDevice({ compact }: { compact?: boolean }) {
           <div className="small muted">
             {storageKind === 'memory'
               ? 'This browser is not letting the app save — back up before you close it.'
-              : 'Every build saves on this device by itself as you work, and works with no signal.'}
+              : look
+                ? 'Put the app on your home screen. Your builds stay on this device, and open with no signal.'
+                : 'Every build saves on this device by itself as you work, and works with no signal.'}
           </div>
         </div>
       </div>
@@ -114,7 +116,7 @@ export function OnThisDevice({ compact }: { compact?: boolean }) {
       )}
 
       {/* the builds themselves */}
-      <div className="row wrap" style={{ gap: 8 }}>
+      {!look && <div className="row wrap" style={{ gap: 8 }}>
         <button className={`btn ${stale ? 'primary' : ''}`} onClick={backup} disabled={busy || count === 0}>
           <HardDriveDownload size={16} /> {busy ? 'Making…' : `Back up all builds${count ? ` (${count})` : ''}`}
         </button>
@@ -129,7 +131,7 @@ export function OnThisDevice({ compact }: { compact?: boolean }) {
               ? `Last backup ${fmtDate(last)}${stale ? `. ${since === 1 ? '1 build has' : `${since} builds have`} changed since: time for a new one` : since ? '' : '. Nothing has changed since'}`
               : 'Not backed up yet — save a copy to Files, iCloud or Google Drive'}
         </span>
-      </div>
+      </div>}
     </div>
   )
 }

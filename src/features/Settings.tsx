@@ -13,6 +13,8 @@ import { readLogo } from '../platform/logo'
 import { sendFile } from '../platform/send'
 import { SignaturePad } from '../ui/Signature'
 import { DeviceSettings } from './OnThisDevice'
+import { accountsOn } from '../account/config'
+import { useAccount } from '../account/state'
 
 /** The company's details in a file, for someone else's copy of the app. */
 async function giveCompany(co: Company) {
@@ -29,6 +31,8 @@ export function SettingsScreen() {
   const { setSettings, toast } = useStore.getState()
   const logo = useRef<HTMLInputElement>(null)
   const co = s.company
+  // in a firm with an account, whoever set it up keeps the badge and details, and everybody else has the same
+  const kept = useAccount((x) => !!x.me?.firm && !x.me.firm.owner)
   const setCo = (k: keyof typeof co, v: string) => setSettings((d) => void (d.company[k] = v))
   const removeEngineer = async (e: Engineer) => {
     // one added by mistake has nothing to lose
@@ -53,6 +57,8 @@ export function SettingsScreen() {
         <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
           <div className="card col gap12">
             <div className="section-title">Your company — on every page, certificate and printout</div>
+            {kept && <p className="small muted">These are kept by whoever set up your company’s account, and are the same for everyone in it.</p>}
+            <fieldset className="bare" disabled={kept}>
             <div className="row" style={{ alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
               <button className="logo-drop" onClick={() => logo.current?.click()} title="Upload a logo">
                 {co.logo ? <img src={co.logo} alt="Company logo" /> : <ImagePlus size={22} />}
@@ -88,13 +94,14 @@ export function SettingsScreen() {
                   Remove logo
                 </button>
               )}
-              {(co.logo || co.name.trim()) && (
+              {!accountsOn && (co.logo || co.name.trim()) && (
                 <button className="btn sm" onClick={() => void giveCompany(co)}>
                   <Send size={15} /> Give these to someone in the firm
                 </button>
               )}
             </div>
-            {(co.logo || co.name.trim()) && <div className="tiny muted">That makes a small file with only what is in this box. They open the app, press Import, and choose it.</div>}
+            </fieldset>
+            {!accountsOn && (co.logo || co.name.trim()) && <div className="tiny muted">That makes a small file with only what is in this box. They open the app, press Import, and choose it.</div>}
           </div>
 
           <div className="card col gap12">

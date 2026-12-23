@@ -4,6 +4,7 @@
 
 import { today as localToday, uid } from '../model/ops'
 import type { Certificate, CertSnapshot, ID, Project, Settings } from '../model/types'
+import { settingsOn } from '../model/company'
 import { photosOn } from '../model/photos'
 import { differences } from './changes'
 import { settleCovers, takesCircuits } from './covers'
@@ -19,10 +20,10 @@ const NO_COMPANY: Settings['company'] = { name: '', address: '', postcode: '', p
  * certificate was issued; in a copy handed to a client, whoever handed it
  * over; otherwise Settings as they stand now.
  */
-export function issuer(cert: Pick<Certificate, 'snapshot'>, p: Pick<Project, 'shared'>, s: Settings): Settings['company'] {
+export function issuer(cert: Pick<Certificate, 'snapshot'>, p: Pick<Project, 'shared' | 'from'>, s: Settings): Settings['company'] {
   if (cert.snapshot) return { ...NO_COMPANY, ...cert.snapshot.company }
   if (p.shared) return { ...NO_COMPANY, ...p.shared.by }
-  return s.company
+  return settingsOn(p, s).company
 }
 
 /** The company block, logo and engineer as they stand in Settings, to keep with an issued certificate. */

@@ -834,6 +834,8 @@ export interface Project {
   kind?: 'house' | 'site'
   /** Nothing is drawn on this job: it is only here for its certificates. Taken off when a build is wanted. */
   only?: 'certs'
+  /** Another firm's job, opened by the creator from their account: whose it is, and what they know it as. */
+  from?: { firm: ID; id: ID; name: string; company?: Partial<Settings['company']> }
   created: string
   updated: string
   supply: Supply
@@ -1007,6 +1009,8 @@ export interface ProjectMeta {
   open?: number
   dues?: string[]
   status?: JobStatus
+  /** Another firm's job, opened from their account. */
+  from?: { firm: ID; id: ID; name: string }
   /** A read-only copy handed over by someone else: who it came from. */
   sharedBy?: string
   sharedAt?: string

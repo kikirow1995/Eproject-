@@ -1,5 +1,6 @@
 import { produce } from 'immer'
 import { draftsForCopy, keepIssued } from '../certs/life'
+import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
 import { merged, tookIn } from './settle'
 import { settleAttics } from './attic'
@@ -62,7 +63,7 @@ export interface Target {
 }
 
 export interface UI {
-  screen: 'home' | 'project' | 'settings' | 'tools' | 'library'
+  screen: 'home' | 'project' | 'settings' | 'tools' | 'library' | 'people' | 'requests' | 'account'
   tab: Tab
   mode: Mode
   buildingId: ID
@@ -214,6 +215,8 @@ interface State {
   settings: Settings
   ui: UI
   dirty: boolean
+  /** The membership has stopped: everything can be looked at and printed, and nothing changed. Never so without accounts. */
+  locked: boolean
   init(): Promise<void>
   /** `demo` opens an example instead of an empty job; `kind` says whether a new job is one building or a site. */
   createProject(name: string, demo?: boolean | 'site', kind?: 'house' | 'site' | 'certs'): Promise<void>
@@ -270,6 +273,7 @@ function metaOf(p: Project): ProjectMeta {
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
     ...(p.only ? { only: p.only } : {}),
+    ...(p.from ? { from: { firm: p.from.firm, id: p.from.id, name: p.from.name } } : {}),
     progress: p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined,
     open: openCount(p) || undefined,
     dues: (p.notebook ?? []).flatMap((n) => (isOpen(n) && n.due ? [n.due] : [])).sort(),
@@ -281,7 +285,7 @@ function metaOf(p: Project): ProjectMeta {
 }
 
 /** A copy handed to a client, or the job looked at the way the client will see it: nothing in it can be changed. */
-export const readOnly = (s: { project: Project | null; ui: { viewAs?: boolean } }): boolean => !!s.project?.shared || !!s.ui.viewAs
+export const readOnly = (s: { project: Project | null; ui: { viewAs?: boolean }; locked?: boolean }): boolean => !!s.project?.shared || !!s.ui.viewAs || (!!s.locked && s.project?.id !== DEMO_ID)
 
 const baseUi = (): UI => ({
   screen: 'home',
@@ -680,6 +684,36 @@ function show(p: Project) {
   })
 }
 
+const STOPPED = 'Your membership is not running, so nothing can be added or changed. Start it on the Account page.'
+
+/** Nothing new without a membership. Says so, and gives back true. */
+function barred(): boolean {
+  const { locked, toast } = useStore.getState()
+  if (locked) toast(STOPPED, 6000)
+  return locked
+}
+
+/**
+ * A build from the account, brought up to date on this device. It is not a change made here, so it is
+ * put in as it is. Not while the same build has something typed in it that is not saved yet: false.
+ */
+export async function takeFromAccount(p: Project): Promise<boolean> {
+  const { getState: get, setState: set } = useStore
+  const open = () => (get().own ?? get().project)?.id === p.id
+  if (open() && get().dirty) return false
+  const kv = await storage()
+  const q = migrate(p)
+  await put(kv, q)
+  passNumbers([q])
+  if (open() && !get().dirty) {
+    known.clear()
+    known.add(q.updated)
+    set((s) => (s.own ? { own: q } : { project: q, past: [], future: [], coalesceKey: undefined, ui: keepUi(s.ui, q) }))
+  }
+  tellOthers()
+  return true
+}
+
 /** Back from the client's view to the job itself. */
 function leaveClientView() {
   const own = useStore.getState().own
@@ -699,6 +733,7 @@ export const useStore = create<State>((set, get) => ({
   settings: defaultSettings(),
   ui: baseUi(),
   dirty: false,
+  locked: false,
 
   async init() {
     onStorageProblem(() => {
@@ -740,6 +775,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async createProject(name, demo, kind) {
+    if (barred()) return
     const p = demo === 'site' ? buildSiteDemo() : demo ? buildDemo() : newProject(name || 'Untitled project')
     if (demo && name) p.name = name
     if (!demo && kind === 'site') {
@@ -758,6 +794,7 @@ export const useStore = create<State>((set, get) => ({
     leaveClientView()
     const kv = await storage()
     let proj = migrate({ ...p, id: file ? idFor(p) : get().index.some((m) => m.id === p.id) ? uid() : p.id })
+    delete proj.from
     let how: 'added' | 'replaced' | 'same' | 'beside' = 'added'
     const lost = file ? await putPictures(file.pictures) : 0
     const have = file && get().index.find((m) => m.id === proj.id)
@@ -901,6 +938,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async duplicateProject(id) {
+    if (barred()) return
     // what has just been typed goes into the copy too
     await get().save()
     const kv = await storage()
@@ -912,8 +950,9 @@ export const useStore = create<State>((set, get) => ({
     // the certificates issued for the first job belong to it alone; drafts go along, with numbers of their own
     const { certs, seq } = draftsForCopy(raw.certificates ?? [], Math.max(get().settings.certSeq, highestAny(raw.certificates ?? []) + 1))
     const copy: Project = { ...raw, id: uid(), name: `${raw.name} (copy)`, created: nowIso(), updated: nowIso(), certificates: certs }
-    // a new job: not booked, agreed or paid for because the first one was
+    // a new job: not booked, agreed or paid for because the first one was, and one's own whoever's that was
     delete copy.status
+    delete copy.from
     if (raw.quote) {
       const trade = tradeOf(get().settings)
       const { number, date } = newQuote(trade)
@@ -933,7 +972,7 @@ export const useStore = create<State>((set, get) => ({
     const from = onScreen() ? (get().own ?? get().project) : await kv.get<Project>(`project:${id}`).catch(() => undefined)
     if (!from) return undefined
     const to = uid()
-    const as = (q: Project): Project => (q.id === id ? { ...q, id: to, name: name ?? q.name } : q)
+    const as = (q: Project): Project => (q.id === id ? { ...q, id: to, name: name ?? q.name, ...(q.from ? { from: { ...q.from, id: to } } : {}) } : q)
     await put(kv, as(migrate(from)))
     if (onScreen()) {
       set((s) => ({ project: s.project && as(s.project), own: s.own && as(s.own), past: s.past.map(as), future: s.future.map(as), undone: s.undone.map(as) }))
@@ -952,7 +991,7 @@ export const useStore = create<State>((set, get) => ({
       const now = Date.now()
       if (now - lastLockNote > 4000) {
         lastLockNote = now
-        get().toast(at.shared ? 'This is a read-only copy — nothing in it can be changed.' : 'You are looking at this as the client sees it. Leave the client view to make changes.')
+        get().toast(at.shared ? 'This is a read-only copy — nothing in it can be changed.' : get().locked && !get().own ? STOPPED : 'You are looking at this as the client sees it. Leave the client view to make changes.')
       }
       return
     }

@@ -21,8 +21,18 @@ export interface KV {
   giveUp?(): void
 }
 
-const DB_NAME = 'eproject'
+let DB_NAME = 'eproject'
 const STORE = 'kv'
+
+/**
+ * Keep what is saved on this device apart for each person who signs in on it. Said once, before
+ * anything is read: whoever signs in next starts the page again.
+ */
+export function setSpaceOf(who: string): void {
+  DB_NAME = `eproject-${who}`
+  P = `eproject-${who}:`
+  USED = `eproject-database-${who}`
+}
 
 /** Reject if the browser never answers — some mobile browsers leave a storage request hanging. */
 function within<T>(ms: number, work: Promise<T>, what: string): Promise<T> {
@@ -133,7 +143,7 @@ function idbKV(first: IDBDatabase): KV {
   }
 }
 
-const P = 'eproject:'
+let P = 'eproject:'
 
 function localKV(): KV {
   return {
@@ -327,7 +337,7 @@ export function guarded(inner: KV): KV {
 let kvPromise: Promise<KV> | null = null
 
 /** Marks that builds have been kept in the browser's database here before. Outside the prefix the stand-in store uses. */
-const USED = 'eproject-database'
+let USED = 'eproject-database'
 
 /** The database, given a few chances: a phone coming back from sleep often refuses the first time. */
 async function database(): Promise<KV> {

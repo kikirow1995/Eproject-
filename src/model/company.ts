@@ -2,7 +2,7 @@
 // in Settings, or come from a file made there, so that everyone in a firm has the same
 // on their pages and paperwork without typing it again.
 
-import type { Settings } from './types'
+import type { Project, Settings } from './types'
 
 export type Company = Settings['company']
 const KEYS = ['name', 'address', 'postcode', 'phone', 'email', 'website', 'scheme', 'registration', 'logo'] as const satisfies readonly (keyof Company)[]
@@ -51,3 +51,7 @@ export function builtIn(): Partial<Company> | undefined {
     return undefined
   }
 }
+
+/** The settings to work on a job with: one's own, but with the name and badge of the firm whose job it is. */
+export const settingsOn = (p: Pick<Project, 'from'>, s: Settings): Settings =>
+  p.from?.company ? { ...s, company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '', ...p.from.company } } : s

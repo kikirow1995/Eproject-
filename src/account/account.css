@@ -1,0 +1,81 @@
+.front {
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  padding: calc(20px + var(--safe-t)) 16px 40px;
+}
+.front-box {
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.front h2 {
+  font-size: 19px;
+}
+.front .btn.lg {
+  justify-content: center;
+}
+.as-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent-text);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.terms h3 {
+  font-size: 14px;
+  margin: 4px 0 -6px;
+}
+.terms p {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.terms b {
+  color: var(--text);
+}
+.who {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.who-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.who-line + .who-line {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.who .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sums {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.sums .card {
+  padding: 12px 14px;
+}
+.sums b {
+  display: block;
+  font-size: 20px;
+}
+.price-big {
+  font-size: 28px;
+  font-weight: 700;
+}
+.price-big small {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}

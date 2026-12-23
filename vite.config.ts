@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 // Relative base so the build runs from any path (GitHub Pages sub-folder, a
@@ -7,8 +7,17 @@ import { VitePWA } from 'vite-plugin-pwa'
 //
 // `--mode embed` builds the copy that runs inside a hosted viewer frame: no
 // service worker or web manifest (frames cannot use them), output in dist-embed.
+//
+// VITE_SUPABASE_URL and VITE_SUPABASE_KEY switch on signing in (see ACCOUNTS.md). Without them none of
+// that is in the app at all.
+const accounts = (mode: string) => {
+  const env = loadEnv(mode, '.', 'VITE_')
+  return mode !== 'embed' && !!env.VITE_SUPABASE_URL && !!env.VITE_SUPABASE_KEY
+}
+
 export default defineConfig((({ mode }: { mode: string }) => ({
   base: './',
+  define: { __ACCOUNTS__: JSON.stringify(accounts(mode)) },
   plugins: [
     react(),
     mode !== 'embed' && VitePWA({

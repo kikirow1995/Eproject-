@@ -11,6 +11,8 @@ import { ProgressBar } from './ProgressTab'
 import { OnThisDevice, useImport } from './OnThisDevice'
 import { openTourMenu } from '../tour/state'
 import { Logo } from '../ui/Company'
+import { accountsOn } from '../account/config'
+import { useAccount } from '../account/state'
 import { twice } from '../ui/lazy'
 
 const StartCert = lazy(() => twice(() => import('../certs/StartCert')))
@@ -35,11 +37,15 @@ export function Home() {
   const [only, setOnly] = useState<JobStatus | 'late'>()
 
   // the first time the app is opened, offer the demo: watch it, pick a part, or skip it
+  // (signed in on another device, they have been offered it before: that is known once it has been in touch with the account)
+  const known = useAccount((s) => !!s.synced) || !accountsOn
   useEffect(() => {
-    if (!useStore.getState().settings.welcomed) void openTourMenu()
-  }, [])
+    if (known && !useStore.getState().settings.welcomed) void openTourMenu()
+  }, [known])
 
-  const mine = index.filter((m) => !m.sharedBy)
+  const mine = index.filter((m) => !m.sharedBy && !m.from)
+  // another company's, still on its way back to them
+  const theirs = index.filter((m) => m.from)
   const shared = index.filter((m) => m.sharedBy)
   const now = today()
   const late = (m: ProjectMeta) => (m.dues ?? []).filter((d) => d < now).length
@@ -149,7 +155,7 @@ export function Home() {
                     aria-label={`Delete ${m.name}`}
                     onClick={async (e) => {
                       e.stopPropagation()
-                      if (await confirmDialog(`Delete “${m.name}”?`, m.sharedBy ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.' : 'The model, test results and certificates in this project will be removed from this device. This cannot be undone — download a backup first if you may need it.')) run(deleteProject(m.id))
+                      if (await confirmDialog(`Delete “${m.name}”?`, m.sharedBy ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.' : `The model, test results and certificates in this project will be removed from ${accountsOn ? 'your account and every device you use' : 'this device'}. This cannot be undone — download a backup first if you may need it.`)) run(deleteProject(m.id))
                     }}
                   >
                     <Trash2 size={15} />
@@ -211,6 +217,14 @@ export function Home() {
           </button>
         )}
 
+        {theirs.length > 0 && (
+          <>
+            <h2>Other companies’ jobs</h2>
+            <p className="small muted">What you changed is still on its way to them. They go from here once it is there.</p>
+            <div className="grid cards">{theirs.map((m) => card(m))}</div>
+          </>
+        )}
+
         {shared.length > 0 && (
           <>
             <div className="row between">
@@ -223,7 +237,7 @@ export function Home() {
 
         <div className="row between">
           <h2>{shared.length ? 'Your projects' : 'Projects'}</h2>
-          <span className="tiny faint">{mine.length ? `${mine.length} saved on this device` : ''}</span>
+          <span className="tiny faint">{mine.length ? (accountsOn ? `${mine.length} in your account` : `${mine.length} saved on this device`) : ''}</span>
         </div>
 
         {mine.length === 0 ? (
@@ -281,7 +295,9 @@ export function Home() {
         </div>
 
         <p className="tiny faint" style={{ textAlign: 'center' }}>
-          Design checks and forms follow {STANDARD}. Projects are saved on this device ({storageKind === 'indexeddb' ? 'offline storage' : storageKind || 'local'}) — back them up to keep them safe, or to move them to another device.
+          Design checks and forms follow {STANDARD}. {accountsOn
+            ? 'Projects are saved on this device as you work, and to your account whenever there is a signal, so they are on every device you sign in on.'
+            : `Projects are saved on this device (${storageKind === 'indexeddb' ? 'offline storage' : storageKind || 'local'}) — back them up to keep them safe, or to move them to another device.`}
         </p>
       </div>
 

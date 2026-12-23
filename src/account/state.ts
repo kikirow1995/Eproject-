@@ -1,0 +1,54 @@
+// Who is signed in, and where they stand. Small, because every screen may ask: the work of finding
+// out is in api.ts, which is only fetched where there are accounts.
+
+import { create } from 'zustand'
+import type { ID, Settings } from '../model/types'
+
+export type Role = 'creator' | 'engineer' | 'customer'
+
+export interface Standing {
+  id: string
+  role: Role
+  email: string
+  name: string
+  phone: string
+  status: 'active' | 'removed'
+  agreed: boolean
+  /** Has nothing to pay. */
+  free: boolean
+  /** Paid up, or let in free: may work, or for a customer, may look. */
+  may: boolean
+  firm: { id: ID; name: string; owner: boolean; company: Partial<Settings['company']> } | null
+  membership: { status: string; seats: number; monthly: number; until: string | null; ending: boolean } | null
+}
+
+export interface Prices {
+  engineer_first: number
+  engineer_extra: number
+  customer: number
+  request: number
+  trial_days: number
+}
+
+export interface AccountState {
+  /** `new`: here from an email, and has to choose a password. `closed`: the account has been closed. */
+  phase: 'loading' | 'out' | 'new' | 'closed' | 'in'
+  me?: Standing
+  prices?: Prices
+  /** Working from what is on the device, with no way to reach the account just now. */
+  offline: boolean
+  sync: 'idle' | 'busy' | 'waiting'
+  /** Requests that are waiting for the person signed in to do something. */
+  asks?: number
+  /** When everything here was last the same as in the account. */
+  synced?: number
+}
+
+export const useAccount = create<AccountState>(() => ({ phase: 'loading', offline: false, sync: 'idle' }))
+
+export const useRole = (): Role | undefined => useAccount((s) => s.me?.role)
+
+/** Pounds and pence: £10, £12.50. */
+export const pounds = (pence: number) => `£${pence % 100 ? (pence / 100).toFixed(2) : (pence / 100).toLocaleString('en-GB')}`
+
+export const paidUp = (status: string | undefined | null) => status === 'active' || status === 'trialing' || status === 'past_due'

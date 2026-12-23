@@ -6,6 +6,7 @@ import { openCount } from '../model/notes'
 import { JOB_STATUSES, overall } from '../model/progress'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { JobStatus, Party, Project } from '../model/types'
+import { useAccount } from '../account/state'
 import { openTourMenu } from '../tour/state'
 import { Num, Select, Text } from '../ui/kit'
 import { DrawingsView } from './Drawings'
@@ -106,6 +107,7 @@ export function MoreTab() {
   const ui = useUi()
   const ro = useStore(readOnly)
   const theme = useStore((s) => s.settings.theme)
+  const customer = useAccount((s) => s.me?.role) === 'customer'
   const { mutate, setUi, setSettings, closeProject, toastUndo } = useStore.getState()
   const view: View = ro && ui.moreView && OWN.includes(ui.moreView) ? 'menu' : (ui.moreView && ui.moreView in VIEW_TITLE ? ui.moreView : 'menu')
   // nothing is drawn on this job: leave out what only a drawing can answer
@@ -166,11 +168,11 @@ export function MoreTab() {
                 <Tile icon={<DatabaseBackup size={20} />} title={ro ? 'Settings' : 'Backup and settings'} text={ro ? 'Light or dark, and where this copy came from' : 'Keep your builds safe, wiring hints, light or dark'} onClick={() => setView('data')} />
               </Tiles>
               <Tiles title="Tools">
-                <Tile icon={<Calculator size={20} />} title="Calculators" text="Cable size, highest Zs, R1+R2, adiabatic, and kW to amps" onClick={() => setUi({ screen: 'tools' })} />
+                {!customer && <Tile icon={<Calculator size={20} />} title="Calculators" text="Cable size, highest Zs, R1+R2, adiabatic, and kW to amps" onClick={() => setUi({ screen: 'tools' })} />}
                 <Tile icon={<Workflow size={20} />} title="Working diagrams" text="Lighting and control circuits you can switch on and watch" onClick={() => setUi({ tab: 'circuits', labId: 'home' })} tone="#f472b6" tour="tile-lab" />
                 {!ro && <Tile icon={<Library size={20} />} title="Certificate library" text="Every certificate on this device" onClick={() => setUi({ screen: 'library' })} />}
                 {!ro && <Tile icon={<CirclePlay size={20} />} title="Guided demo" text="Watch how everything is done, a part at a time" onClick={() => void openTourMenu()} />}
-                <Tile icon={<FolderOpen size={20} />} title="All projects" text="Close this one and choose another" onClick={() => void closeProject()} />
+                <Tile icon={<FolderOpen size={20} />} title={customer ? 'My builds' : 'All projects'} text="Close this one and choose another" onClick={() => void closeProject()} />
               </Tiles>
             </>
           )}
@@ -264,7 +266,7 @@ export function MoreTab() {
                 <div className="card col gap8">
                   <div className="section-title">This copy</div>
                   <p className="small muted">
-                    A read-only copy{p.shared.by.name ? ` from ${p.shared.by.name}` : ''}. It shows the job as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.
+                    A read-only copy{p.shared.by.name ? ` from ${p.shared.by.name}` : ''}. {customer ? 'It is brought up to date whenever they share it again.' : 'It shows the job as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.'}
                   </p>
                 </div>
               )}

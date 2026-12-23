@@ -1,5 +1,5 @@
-import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, FolderOpen, Home as HomeIcon, Library, NotebookText, Package, Search, Settings as SettingsIcon, Undo2, Wrench, Zap } from 'lucide-react'
-import { lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, FolderOpen, Home as HomeIcon, Inbox, Library, Lock, NotebookText, Package, Search, Settings as SettingsIcon, Undo2, UserRound, Users, Wrench, Zap } from 'lucide-react'
+import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'react'
 import { AssetsTab } from './features/AssetsTab'
 import { CircuitsTab } from './features/CircuitsTab'
 import { Find } from './features/Find'
@@ -19,9 +19,16 @@ import { ConfirmHost, dialogOpen, fmtDate } from './ui/kit'
 import { TourHost, openTourMenu } from './tour/state'
 import { twice } from './ui/lazy'
 import { Logo, useCompany } from './ui/Company'
+import { useAccount, type Role } from './account/state'
 
 const CertsTab = lazy(() => twice(() => import('./certs/CertsTab')).then((m) => ({ default: m.CertsTab })))
 const LibraryScreen = lazy(() => twice(() => import('./certs/Library')).then((m) => ({ default: m.LibraryScreen })))
+// only in the app at all where people sign in
+const nothing = (): Promise<{ default: ComponentType }> => Promise.resolve({ default: () => null })
+const AccountScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Account')).then((m) => ({ default: m.AccountScreen })) : nothing)
+const PeopleScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/People')) : nothing)
+const RequestsScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Requests')) : nothing)
+const CustomerHome = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/CustomerHome')) : nothing)
 const Lab = lazy(() => twice(() => import('./features/Lab')))
 
 let started = false
@@ -41,11 +48,15 @@ const TABS: { id: Tab; label: string; client?: string; icon: ReactNode; phone?: 
   { id: 'more', label: 'More', icon: <Ellipsis size={20} />, phone: true },
 ]
 
-const SCREENS: { id: UI['screen']; label: string; icon: ReactNode }[] = [
-  { id: 'home', label: 'Projects', icon: <FolderOpen size={20} /> },
-  { id: 'library', label: 'Certs', icon: <Library size={20} /> },
-  { id: 'tools', label: 'Tools', icon: <Wrench size={20} /> },
-  { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} /> },
+/** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
+const SCREENS: { id: UI['screen']; label: string; theirs?: string; icon: ReactNode; who?: Role[]; not?: Role[] }[] = [
+  { id: 'home', label: 'Projects', theirs: 'My builds', icon: <FolderOpen size={20} /> },
+  { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'] },
+  { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'] },
+  { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'] },
+  { id: 'tools', label: 'Tools', icon: <Wrench size={20} />, not: ['customer'] },
+  { id: 'account', label: 'Account', icon: <UserRound size={20} />, who: ['creator', 'engineer', 'customer'] },
+  { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} />, not: ['customer'] },
 ]
 
 const openFind = (focus = true) => useStore.getState().setUi({ explorer: true, findFocus: focus })
@@ -64,6 +75,12 @@ export default function App() {
   const viewAs = useStore((s) => !!s.own)
   const company = useCompany()
   const lab = useStore((s) => !!s.ui.labId)
+  const locked = useStore((s) => s.locked)
+  const from = useStore((s) => s.project?.from?.name)
+  const role = useAccount((s) => s.me?.role)
+  const asks = useAccount((s) => s.asks)
+  const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
+  const customer = role === 'customer'
   const { setUi } = useStore.getState()
 
   useEffect(() => {
@@ -154,7 +171,7 @@ export default function App() {
             )}
             <button className="nav-item desk-only" onClick={() => void useStore.getState().closeProject()}>
               <HomeIcon size={20} />
-              Projects
+              {customer ? 'My builds' : 'Projects'}
             </button>
           </>
         ) : (
@@ -165,10 +182,11 @@ export default function App() {
                 Project
               </button>
             )}
-            {SCREENS.map((t) => (
-              <button key={t.id} className={`nav-item ${(screen === 'project' ? 'home' : screen) === t.id ? 'on' : ''}`} onClick={() => setUi({ screen: t.id })}>
+            {SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who)).map((t) => (
+              <button key={t.id} className={`nav-item ${(screen === 'project' ? 'home' : screen) === t.id ? 'on' : ''}`} onClick={() => setUi({ screen: t.id })} data-tour={t.who && `nav-${t.id}`}>
                 {t.icon}
-                {t.label}
+                {(customer && t.theirs) || t.label}
+                {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
               </button>
             ))}
             <button className="nav-item phone-only" onClick={() => openFind()}>
@@ -179,7 +197,28 @@ export default function App() {
         )}
       </nav>
       <main className="main">
-        {ro && inProject && (
+        {locked && !viewAs && !(inProject && !ro) && screen !== 'account' && (
+          <div className="ro-bar" role="status">
+            <Lock size={15} />
+            <span className="grow">{fresh ? 'Start your membership to draw, wire and certify. Until then, look round and try the demo.' : 'Your membership has stopped: you can look and print, but not change anything.'}</span>
+            <button className="btn sm" onClick={() => setUi({ screen: 'account' })}>
+              Account
+            </button>
+          </div>
+        )}
+        {from && inProject && !viewAs && (
+          <div className="ro-bar" role="status" data-tour="theirs">
+            <Users size={15} />
+            <span className="grow ellipsis">
+              {from}
+              <span className="desk-only">’s job. What you change is saved to it</span>
+            </span>
+            <button className="btn sm" onClick={() => void useStore.getState().closeProject().then(() => setUi({ screen: 'people' }))}>
+              Close it
+            </button>
+          </div>
+        )}
+        {ro && inProject && (shared || viewAs) && (
           <div className="ro-bar" role="status">
             {shared?.by.logo ? <Logo src={shared.by.logo} name={shared.by.name} /> : <Eye size={15} />}
             {!viewAs ? (
@@ -220,6 +259,14 @@ export default function App() {
               <ToolsScreen />
             ) : screen === 'library' ? (
               <LibraryScreen />
+            ) : screen === 'account' ? (
+              <AccountScreen />
+            ) : screen === 'people' && role === 'creator' ? (
+              <PeopleScreen />
+            ) : screen === 'requests' && role ? (
+              <RequestsScreen />
+            ) : customer ? (
+              <CustomerHome />
             ) : (
               <Home />
             )}

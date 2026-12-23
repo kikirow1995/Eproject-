@@ -79,6 +79,19 @@ export async function putPicture(id: string, data: string): Promise<void> {
   recent.delete(THUMB + id)
 }
 
+/** Where to look for a picture that is not on this device: the account, when there is one. */
+let elsewhere: ((id: string) => Promise<string | undefined>) | undefined
+export const lookElsewhere = (fn: typeof elsewhere) => void (elsewhere = fn)
+
+async function fetchIn(kv: KV, id: string): Promise<string | undefined> {
+  const data = await elsewhere?.(id).catch(() => undefined)
+  if (!data) return undefined
+  keep(FULL + id, data)
+  // no room for it: it is fetched again next time
+  void write(kv, FULL + id, data).catch(() => {})
+  return data
+}
+
 /** The picture itself. Undefined: it is not on this device. */
 export async function getPicture(id: string): Promise<string | undefined> {
   const had = recent.get(FULL + id)
@@ -86,7 +99,7 @@ export async function getPicture(id: string): Promise<string | undefined> {
   const kv = await storage()
   const data = await kv.get<string>(FULL + id).catch(() => undefined)
   if (data) keep(FULL + id, data)
-  return data
+  return data ?? fetchIn(kv, id)
 }
 
 /** A small copy for lists, made the first time it is wanted. */
@@ -113,7 +126,7 @@ export async function gatherPictures(ids: Iterable<string>): Promise<Record<stri
   const kv = await storage()
   const out: Record<string, string> = {}
   for (const id of new Set(ids)) {
-    const data = recent.get(FULL + id) ?? (await kv.get<string>(FULL + id).catch(() => undefined))
+    const data = recent.get(FULL + id) ?? (await kv.get<string>(FULL + id).catch(() => undefined)) ?? (await fetchIn(kv, id))
     if (data) out[id] = data
   }
   return out

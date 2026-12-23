@@ -5,6 +5,7 @@
 import { ArrowLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Eraser, FileDown, LayoutTemplate, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
+import { settingsOn } from '../model/company'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
 import { canSend } from '../platform/send'
@@ -194,7 +195,8 @@ export function CertEditor({ id }: { id: ID }) {
 function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const p = useProject()
   const id = cert.id
-  const settings = useStore((x) => x.settings)
+  const own = useStore((x) => x.settings)
+  const settings = useMemo(() => settingsOn(p, own), [p, own])
   const viewer = useStore((s) => readOnly(s))
   const { mutate, setUi, toast } = useStore.getState()
   const phone = useIsPhone()
@@ -286,7 +288,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     setBusy(false)
   }
   const issue = (accepted: string[]) => {
-    const s = useStore.getState().settings
+    const s = settingsOn(p, useStore.getState().settings)
     mutate((d) => issueCert(d, id, s, form, accepted))
     setSheet('issued')
     document.querySelector('.cert-main')?.scrollTo({ top: 0 })

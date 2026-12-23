@@ -3,6 +3,7 @@
 import { FileText, PanelTop, Printer } from 'lucide-react'
 import { useState } from 'react'
 import { safeName } from '../model/actions'
+import { settingsOn } from '../model/company'
 import { useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { sendFile } from '../platform/send'
@@ -51,7 +52,7 @@ export function DrawingsView() {
   const make = async (what: 'plan' | 'chart') => {
     const { settings: own, toast } = useStore.getState()
     // on a copy that was handed over, the drawings carry the name of whoever drew them
-    const settings = p.shared ? { ...own, company: { ...own.company, address: '', postcode: '', ...p.shared.by } } : own
+    const settings = p.shared ? { ...own, company: { ...own.company, address: '', postcode: '', ...p.shared.by } } : settingsOn(p, own)
     setBusy(what)
     try {
       const doc = what === 'plan' ? await twice(() => import('../print/planPdf')).then((m) => m.buildPlanPdf(p, settings, { ...plan, levels })) : await twice(() => import('../print/chartPdf')).then((m) => m.buildChartPdf(p, settings, { ...chart, boards: doors }))

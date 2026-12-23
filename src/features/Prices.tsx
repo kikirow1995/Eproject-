@@ -4,6 +4,7 @@
 import { Check, ChevronDown, Download, FileText, Plus, ReceiptText, Send, Trash2, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { safeName, saveCsv } from '../model/actions'
+import { settingsOn } from '../model/company'
 import { MAT_GROUPS, orderText, type MatRow } from '../model/materials'
 import { circuitRef } from '../model/ops'
 import { fmtDate, localToday, moveOn } from '../model/progress'
@@ -12,6 +13,7 @@ import { useProject, useStore, useUi } from '../model/store'
 import type { Project, Quote, Trade } from '../model/types'
 import { sendFile } from '../platform/send'
 import { twice } from '../ui/lazy'
+import { useCompany } from '../ui/Company'
 import { Empty, Field, Num, NumInput, Seg, Select, Text, Toggle, confirmDialog } from '../ui/kit'
 import './work.css'
 
@@ -161,7 +163,7 @@ async function give(kind: 'quote' | 'invoice') {
   if (!p || !q) return
   try {
     const m = await twice(() => import('../print/quotePdf'))
-    const doc = await m.buildQuotePdf(p, q, settings, kind)
+    const doc = await m.buildQuotePdf(p, q, settingsOn(p, settings), kind)
     const no = kind === 'invoice' ? q.invoice?.number : q.number
     await sendFile(doc.output('blob'), m.quoteFile(p, q, kind), `${kind === 'invoice' ? 'Invoice' : 'Quote'} ${no ?? ''} — ${p.name}`)
   } catch {
@@ -172,7 +174,7 @@ async function give(kind: 'quote' | 'invoice') {
 function QuotePage({ q, sum, t }: { q: Quote; sum: Sums; t: Trade }) {
   const p = useProject()
   const [open, setOpen] = useState(false)
-  const company = useStore((s) => s.settings.company.name.trim())
+  const company = useCompany().name.trim()
   const moved = q.sent && Math.abs(q.sent.total - sum.total) >= 0.01
   /** A choice about how work is priced carries on to the next quote as well. */
   const both = <K extends 'rate' | 'markup' | 'detail' | 'terms' | 'validDays'>(k: K, v: (Quote & Trade)[K]) => {

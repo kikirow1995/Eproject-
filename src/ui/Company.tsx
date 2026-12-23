@@ -5,7 +5,14 @@ import { ImagePlus } from 'lucide-react'
 import { useStore } from '../model/store'
 import './company.css'
 
-export const useCompany = () => useStore((s) => (s.ui.screen === 'project' && s.project?.shared ? s.project.shared.by : s.settings.company))
+const none = { name: '', address: '', postcode: '', phone: '', email: '', website: '', logo: '' }
+
+export function useCompany() {
+  const shown = useStore((s) => (s.ui.screen === 'project' ? s.project : null))
+  const own = useStore((s) => s.settings.company)
+  if (shown?.shared) return shown.shared.by
+  return shown?.from?.company ? { ...none, ...shown.from.company } : own
+}
 
 /** The logo on white, which is what nearly all of them are drawn for. */
 export function Logo({ src, name, className = '' }: { src: string; name: string; className?: string }) {

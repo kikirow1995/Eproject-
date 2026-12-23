@@ -1,0 +1,268 @@
+// Everybody the app has, played against the real account system running on this computer: what each can
+// see and do, and what happens when they try for more. See ACCOUNTS.md for how to start it.
+//   node supabase/tests/rules.mjs
+import { execFileSync } from 'node:child_process'
+
+const API = process.env.API ?? 'http://127.0.0.1:54321'
+const { ANON, SERVICE, DB = 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', CARDS = 'http://127.0.0.1:5199' } = process.env
+const run = Date.now().toString(36)
+const mail = (x) => `${x}-${run}@example.com`
+let ok = 0
+const bad = []
+const is = (what, got, want = true) => (JSON.stringify(got) === JSON.stringify(want) ? ok++ : bad.push(`${what}: got ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`))
+
+const call = async (path, { token = ANON, key = ANON, method = 'GET', body, headers = {} } = {}) => {
+  const r = await fetch(API + path, { method, headers: { apikey: key, authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
+  const text = await r.text()
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    data = text
+  }
+  return { status: r.status, ok: r.ok, data, rows: Array.isArray(data) ? data.length : -1 }
+}
+const sql = (q) => execFileSync('psql', [DB, '-qtAc', q], { encoding: 'utf8' }).trim()
+const PASS = 'a long password 1'
+
+/** Someone who has signed up and confirmed their address, with ways to do things as them. */
+async function join(name, meta = {}) {
+  const email = mail(name)
+  const made = await call('/auth/v1/admin/users', { token: SERVICE, key: SERVICE, method: 'POST', body: { email, password: PASS, email_confirm: true, user_metadata: { name, agreed: 'true', ...meta } } })
+  if (!made.ok) throw new Error(`${name}: ${JSON.stringify(made.data)}`)
+  return as(email, made.data.id)
+}
+async function as(email, id) {
+  const { data } = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: PASS } })
+  const token = data.access_token
+  const rest = (path, method, body) => call(`/rest/v1/${path}`, { token, method, body, headers: { prefer: 'return=representation' } })
+  return {
+    email, id: id ?? data.user?.id, token, signedIn: !!token,
+    get: (path) => rest(path),
+    add: (path, body) => rest(path, 'POST', body),
+    set: (path, body) => rest(path, 'PATCH', body),
+    del: (path) => rest(path, 'DELETE'),
+    rpc: (fn, body = {}) => rest(`rpc/${fn}`, 'POST', body),
+    fn: (name, body) => call(`/functions/v1/${name}`, { token, method: 'POST', body, headers: { origin: 'http://localhost:5190' } }),
+    put: (path, type = 'image/png') => call(`/storage/v1/object/files/${path}`, { token, method: 'POST', body: 'picture', headers: { 'content-type': type } }),
+    file: (path) => call(`/storage/v1/object/authenticated/files/${path}`, { token }),
+    async stand() {
+      return (await rest('rpc/standing', 'POST', {})).data
+    },
+  }
+}
+const cards = async (path) => (await fetch(CARDS + path)).json()
+/** Pay on the card company's page. */
+const pay = async (r) => {
+  if (!r.data.url) throw new Error(`no page to pay on: ${JSON.stringify(r.data)}`)
+  return cards(`${new URL(r.data.url).pathname}?quiet`)
+}
+const job = (firm_id, id, more = {}) => ({ firm_id, id, meta: { name: id }, data: { id, name: id, quote: { total: 999 } }, updated: '2026-01-01', ...more })
+
+// ── signing up ──
+const boss = await join('boss', { role: 'engineer', company: 'Boss Electrical' })
+const [anna, bob, carol, dave] = await Promise.all([join('anna', { role: 'engineer', company: 'Anna Ltd' }), join('bob', { role: 'engineer', company: 'Bob Ltd' }), join('carol', { role: 'customer' }), join('dave', { role: 'customer' })])
+const sneak = await join('sneak', { role: 'creator' })
+is('nobody can sign up as the creator', (await sneak.stand()).role, 'customer')
+is('the creator is made from the database page', sql(`select private.make_creator('${boss.email.toUpperCase()}')`), `${boss.email} is now the creator.`)
+is('and nobody else can do that', (await sneak.rpc('make_creator', { who: sneak.email })).ok, false)
+is('the creator is in', [(await boss.stand()).role, (await boss.stand()).may, (await boss.stand()).free], ['creator', true, true])
+is('a new engineer has a firm and has not paid', [(await anna.stand()).role, (await anna.stand()).firm.owner, (await anna.stand()).may], ['engineer', true, false])
+is('a new customer has not paid', [(await carol.stand()).role, (await carol.stand()).may], ['customer', false])
+const firmA = (await anna.stand()).firm.id
+const firmB = (await bob.stand()).firm.id
+
+// ── helping yourself ──
+for (const [what, body] of Object.entries({ role: { role: 'creator' }, free: { free: true }, status: { status: 'active' }, firm: { firm_id: firmB }, email: { email: 'x@example.com' } })) is(`cannot change your own ${what}`, (await anna.set(`profiles?id=eq.${anna.id}`, body)).ok, false)
+is('can change your own name', (await anna.set(`profiles?id=eq.${anna.id}`, { name: 'Anna A' })).data[0].name, 'Anna A')
+is('cannot change somebody else’s', (await anna.set(`profiles?id=eq.${bob.id}`, { name: 'x' })).rows, 0)
+is('cannot make your firm free', (await anna.set(`firms?id=eq.${firmA}`, { free: true })).ok, false)
+is('cannot write a membership', (await anna.add('memberships', { firm_id: firmA, status: 'active' })).ok, false)
+is('cannot write an invitation', (await anna.add('invites', { email: 'x@example.com', role: 'engineer', firm_id: firmB })).ok, false)
+is('cannot change the prices', (await anna.set('prices?only_row=eq.true', { customer: 1 })).rows, 0)
+is('sees only their own firm', (await anna.get('firms?select=id')).data, [{ id: firmA }])
+is('sees only their own people', (await anna.get('profiles?select=id')).rows, 1)
+is('somebody signed out sees the prices', (await call('/rest/v1/prices?select=customer')).data, [{ customer: 1000 }])
+for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
+is('nor can they ask where they stand', (await call('/rest/v1/rpc/standing', { method: 'POST', body: {} })).ok, false)
+
+// ── an engineer pays ──
+is('no jobs before paying', (await anna.add('jobs', job(firmA, 'j1'))).ok, false)
+const r1 = await anna.fn('billing', { do: 'start' })
+await pay(r1)
+const m1 = (await anna.stand()).membership
+is('£15 for the first engineer', [m1.status, m1.monthly, m1.seats, (await anna.stand()).may], ['active', 1500, 1, true])
+is('paying twice is not possible', (await anna.fn('billing', { do: 'start' })).data, { done: true })
+is('they can manage it', /portal/.test((await anna.fn('billing', { do: 'portal' })).data.url))
+is('a made-up message is turned away', (await cards('/forge')).told, 400)
+await pay(await bob.fn('billing', { do: 'start' }))
+
+// ── jobs ──
+is('a job is saved', (await anna.add('jobs', job(firmA, 'j1'))).data[0].rev, 1)
+is('a save on top of the version it was made from', (await anna.set(`jobs?firm_id=eq.${firmA}&id=eq.j1&rev=eq.1`, { updated: '2026-01-02' })).data[0].rev, 2)
+is('one made from an older version is not taken', (await anna.set(`jobs?firm_id=eq.${firmA}&id=eq.j1&rev=eq.1`, { updated: '2026-01-03' })).rows, 0)
+is('another firm cannot see it', (await bob.get('jobs?select=id')).rows, 0)
+is('or change it', (await bob.set(`jobs?firm_id=eq.${firmA}&id=eq.j1`, { data: {} })).rows, 0)
+is('or add to that firm', (await bob.add('jobs', job(firmA, 'j2'))).ok, false)
+is('or move theirs into it', ((await bob.add('jobs', job(firmB, 'b1'))).ok, (await bob.set(`jobs?id=eq.b1`, { firm_id: firmA })).ok), false)
+is('nothing is wiped from the database', (await anna.del(`jobs?id=eq.j1`)).ok, false)
+is('the creator sees every job, prices and all', (await boss.get(`jobs?firm_id=in.(${firmA},${firmB})&id=in.(j1,b1)&select=id,data->quote`)).data.map((x) => x.quote?.total), [999, 999])
+is('and can change one', (await boss.set(`jobs?firm_id=eq.${firmA}&id=eq.j1&rev=eq.2`, { updated: '2026-01-04' })).data[0].rev, 3)
+const pic = `jobs/${firmA}/pic1`
+is('a photo is kept', (await anna.put(pic)).ok)
+is('another firm cannot open it', (await bob.file(pic)).ok, false)
+is('or put one there', (await bob.put(`jobs/${firmA}/pic2`)).ok, false)
+is('the creator can', (await boss.file(pic)).ok)
+is('nobody signed out can', (await call(`/storage/v1/object/public/files/${pic}`)).ok, false)
+is('only pictures and PDFs are taken', (await anna.put(`jobs/${firmA}/page`, 'text/html')).ok, false)
+
+// ── sharing with a customer ──
+const copy = (to, more = {}) => ({ firm_id: firmA, job_id: 'j1', customer_email: to, name: 'Job one', by_name: 'Anna Ltd', data: { id: 'j1' }, ...more })
+is('a copy with prices in it is turned away', (await anna.add('copies', copy(carol.email, { data: { quote: {} } }))).ok, false)
+const c1 = (await anna.add('copies', copy(carol.email))).data[0]
+is('a copy is shared', !!c1?.id)
+is('not a job that is not there', (await anna.add('copies', copy(carol.email, { job_id: 'nope' }))).ok, false)
+is('nor somebody else’s job', (await bob.add('copies', copy(carol.email, { job_id: 'j1' }))).ok, false)
+await anna.put(`copies/${c1.id}/pic1`)
+is('before paying a customer sees nothing in it', [(await carol.get('copies?select=*')).rows, (await carol.file(`copies/${c1.id}/pic1`)).ok], [0, false])
+is('only that it is waiting', (await carol.rpc('waiting')).data.map((x) => [x.name, x.by_name]), [['Job one', 'Anna Ltd']])
+is('the engineer can see they have joined and not paid', (await anna.rpc('my_customers')).data.map((x) => [x.joined, x.can_see]), [[true, false]])
+is('and cannot look up anybody else', (await bob.rpc('my_customers')).rows, 0)
+await pay(await carol.fn('billing', { do: 'start' }))
+is('£10 for a customer', [(await carol.stand()).membership.monthly, (await carol.stand()).may], [1000, true])
+is('now they see it', (await carol.get('copies?select=id')).data, [{ id: c1.id }])
+is('and its photos', (await carol.file(`copies/${c1.id}/pic1`)).ok)
+is('but never the job itself', [(await carol.get('jobs?select=id')).rows, (await carol.file(pic)).ok], [0, false])
+is('and cannot change the copy', (await carol.set(`copies?id=eq.${c1.id}`, { data: {} })).rows, 0)
+is('or add a photo to it', (await carol.put(`copies/${c1.id}/mine`)).ok, false)
+await pay(await dave.fn('billing', { do: 'start' }))
+is('another customer who pays sees none of it', [(await dave.get('copies?select=id')).rows, (await dave.file(`copies/${c1.id}/pic1`)).ok], [0, false])
+
+// ── add-on requests ──
+const ask = { copy_id: c1.id, title: 'EV charger', done_by: 'Somebody Else' }
+is('not about a build that is not theirs', (await dave.add('requests', ask)).ok, false)
+is('and not already paid for', (await carol.add('requests', { ...ask, status: 'sent' })).ok, false)
+const q1 = (await carol.add('requests', ask)).data[0]
+is('a request costs £5', [q1.status, q1.fee_pence, q1.firm_id], ['draft', 500, firmA])
+is('they cannot mark it paid', [(await carol.set(`requests?id=eq.${q1.id}`, { status: 'sent' })).ok, (await carol.set(`requests?id=eq.${q1.id}`, { fee_pence: 0 })).ok], [false, false])
+is('it does not reach the engineer until it is paid for', (await anna.get('requests?select=id')).rows, 0)
+await pay(await carol.fn('billing', { do: 'request', id: q1.id }))
+is('then it does', (await anna.get('requests?select=status')).data, [{ status: 'sent' }])
+is('and no other engineer', (await bob.get('requests?select=id')).rows, 0)
+is('who asked is told to the engineer it went to, and nobody else', [(await anna.rpc('asking')).data.map((x) => x.email), (await bob.rpc('asking')).rows, (await dave.rpc('asking')).rows], [[carol.email], 0, 0])
+is('it cannot be changed once sent', (await carol.set(`requests?id=eq.${q1.id}`, { title: 'x' })).rows, 0)
+is('it is not accepted without a certificate', (await anna.rpc('answer_request', { request: q1.id, outcome: 'accepted' })).ok, false)
+is('another engineer cannot answer it', (await bob.rpc('answer_request', { request: q1.id, outcome: 'declined' })).ok, false)
+is('nor can the customer', (await carol.rpc('answer_request', { request: q1.id, outcome: 'accepted', visited: '2026-01-01' })).ok, false)
+is('a visit is asked for, at a price', (await anna.rpc('answer_request', { request: q1.id, outcome: 'visit', words: 'I need to look', visit: 6000 })).ok)
+is('and once checked it can be accepted', (await anna.rpc('answer_request', { request: q1.id, outcome: 'accepted', visited: '2026-02-01' })).ok)
+is('the customer sees the answer', (await carol.get(`requests?id=eq.${q1.id}&select=status,visit_pence`)).data, [{ status: 'accepted', visit_pence: 6000 }])
+const q2 = (await carol.add('requests', { ...ask, title: 'Garden lights' })).data[0]
+const cert = `requests/${q2.id}/cert.pdf`
+is('a certificate goes with one', (await carol.put(cert, 'application/pdf')).ok)
+await carol.set(`requests?id=eq.${q2.id}`, { files: [{ path: cert, name: 'cert.pdf' }] })
+is('not seen before it is sent', (await anna.file(cert)).ok, false)
+is('or put on somebody else’s', (await dave.put(`requests/${q2.id}/x.pdf`, 'application/pdf')).ok, false)
+await boss.fn('people', { do: 'waive', request: q2.id })
+is('the creator can let one off the fee', (await anna.get(`requests?id=eq.${q2.id}&select=status,fee_pence`)).data, [{ status: 'sent', fee_pence: 0 }])
+is('the engineer opens the certificate', (await anna.file(cert)).ok)
+is('and can accept it straight away', (await anna.rpc('answer_request', { request: q2.id, outcome: 'accepted' })).ok)
+is('another £5 every time', (await carol.add('requests', ask)).data[0].fee_pence, 500)
+
+// ── more engineers ──
+is('another engineer is asked to join', (await anna.fn('billing', { do: 'add-engineer', email: mail('erin'), name: 'Erin' })).ok)
+await new Promise((r) => setTimeout(r, 400))
+is('£5 for them', [(await anna.stand()).membership.monthly, (await anna.stand()).membership.seats], [2000, 2])
+const erinId = sql(`select id from profiles where email='${mail('erin')}'`)
+await call(`/auth/v1/admin/users/${erinId}`, { token: SERVICE, key: SERVICE, method: 'PUT', body: { password: PASS, email_confirm: true } })
+const erin = await as(mail('erin'), erinId)
+is('they are in the same firm, and are not its owner', [(await erin.stand()).firm.id, (await erin.stand()).firm.owner, (await erin.stand()).may], [firmA, false, true])
+is('they see its jobs', (await erin.get('jobs?select=id')).rows, 1)
+is('they cannot add engineers', (await erin.fn('billing', { do: 'add-engineer', email: mail('x1') })).ok, false)
+is('or see what is paid', (await erin.get('memberships?select=id')).rows, 0)
+is('or change the badge', (await erin.set(`firms?id=eq.${firmA}`, { name: 'x' })).rows, 0)
+is('an address already in use is refused', (await anna.fn('billing', { do: 'add-engineer', email: bob.email })).status, 400)
+is('nor can they be taken from another firm', (await bob.fn('billing', { do: 'engineer', id: erin.id, on: false })).ok, false)
+await anna.fn('billing', { do: 'engineer', id: erin.id, on: false })
+is('taken off, they see nothing at once', [(await erin.get('jobs?select=id')).rows, (await erin.add('jobs', job(firmA, 'e1'))).ok, (await erin.file(pic)).ok], [0, false, false])
+is('and cannot sign in', (await as(erin.email)).signedIn, false)
+is('and are not paid for', (await anna.stand()).membership.monthly, 1500)
+
+// ── when a payment stops ──
+const cus = sql(`select stripe_customer from memberships where firm_id='${firmB}'`)
+await cards(`/fail/${cus}?as=past_due`)
+is('a card that has failed is given time', (await bob.stand()).may, true)
+await cards(`/fail/${cus}?as=canceled`)
+is('then they can read their jobs but not change them', [(await bob.get('jobs?select=id')).rows, (await bob.set('jobs?id=eq.b1', { updated: 'x' })).rows, (await bob.add('jobs', job(firmB, 'b2'))).ok, (await bob.stand()).may], [1, 0, false, false])
+is('they can start again', !!(await bob.fn('billing', { do: 'start' })).data.url)
+
+// ── the creator ──
+is('nobody else has the creator’s controls', [(await anna.fn('people', { do: 'free', firm: firmA, free: true })).status, (await carol.fn('people', { do: 'invite', email: mail('y'), role: 'engineer', free: true })).status], [403, 403])
+is('a customer let in free', (await boss.fn('people', { do: 'invite', email: mail('fay'), role: 'customer', free: true, name: 'Fay' })).ok)
+is('has nothing to pay', sql(`select role||free from profiles where email='${mail('fay')}'`), 'customertrue')
+// the creator's choice, for engineers and customers alike: free or paying when they are added, and changed either way later
+for (const role of ['engineer', 'customer'])
+  for (const free of [true, false]) {
+    const email = mail(`${role}-${free ? 'free' : 'pays'}`)
+    const what = `${role} added ${free ? 'free' : 'to pay'}`
+    is(`${what}: asked to join`, (await boss.fn('people', { do: 'invite', email, role, free, name: 'New', company: 'New Ltd' })).ok)
+    const id = sql(`select id from profiles where email='${email}'`)
+    await call(`/auth/v1/admin/users/${id}`, { token: SERVICE, key: SERVICE, method: 'PUT', body: { password: PASS, email_confirm: true } })
+    const who = await as(email, id)
+    const at = await who.stand()
+    is(`${what}: ${free ? 'gets straight in' : 'has to pay first'}`, [at.role, at.free, at.may], [role, free, free])
+    const target = role === 'engineer' ? { firm: at.firm.id } : { id }
+    if (!free) {
+      await pay(await who.fn('billing', { do: 'start' }))
+      is(`${what}: and then gets in`, (await who.stand()).may)
+    }
+    await boss.fn('people', { do: 'free', ...target, free: !free })
+    const now = await who.stand()
+    is(`${what}: changed to ${free ? 'paying' : 'free'}`, [now.free, now.may, now.membership?.status ?? 'none'], free ? [false, false, 'none'] : [true, true, 'canceled'])
+    if (free) {
+      await pay(await who.fn('billing', { do: 'start' }))
+      is(`${what}: then pays, and is back in`, [(await who.stand()).may, (await who.stand()).membership.monthly], [true, role === 'engineer' ? 1500 : 1000])
+    }
+  }
+// asked, and asked again before they have joined: free or paying can still be changed
+const ivy = mail('ivy')
+await boss.fn('people', { do: 'invite', email: ivy, role: 'customer', free: false, name: 'Ivy' })
+const invited = async () => (await boss.rpc('my_customers')).data.find((x) => x.email === ivy)
+is('somebody asked has not joined', sql(`select free||(agreed_at is null)::text from profiles where email='${ivy}'`), 'falsetrue')
+is('asked again, free this time', [(await boss.fn('people', { do: 'invite', email: ivy, role: 'customer', free: true, name: 'Ivy' })).ok, sql(`select free from profiles where email='${ivy}'`)], [true, 't'])
+is('and is still one person', sql(`select count(*) from profiles where email='${ivy}'`), '1')
+is('and has still not joined', (await invited())?.joined ?? false, false)
+await boss.fn('people', { do: 'free', firm: firmB, free: true })
+is('an engineer let in free', [(await bob.stand()).may, (await bob.stand()).free], [true, true])
+is('who then has nothing to pay', (await bob.fn('billing', { do: 'start' })).status, 400)
+await boss.fn('people', { do: 'free', id: dave.id, free: true })
+is('somebody paying who is let in free stops being charged', [(await dave.stand()).may, (await dave.stand()).membership.status], [true, 'canceled'])
+is('a package is offered', (await boss.fn('people', { do: 'package', email: carol.email, name: 'Five-yearly testing', pence: 1500, months: 60, next: '2031-01-01' })).ok)
+is('only they see it', [(await carol.get('packages?select=monthly_pence,status')).data, (await dave.get('packages?select=id')).rows, (await anna.get('packages?select=id')).rows], [[{ monthly_pence: 1500, status: 'offered' }], 0, 0])
+is('and nothing is charged until they say yes', (await carol.stand()).membership.monthly, 1000)
+await carol.fn('billing', { do: 'package' })
+is('then it is on top of the £10', [(await carol.stand()).membership.monthly, (await carol.get('packages?select=status')).data[0].status], [2500, 'active'])
+const packId = sql(`select id from packages where customer_email='${carol.email}' and status='active'`)
+await boss.fn('people', { do: 'tested', id: packId, on: '2026-08-31' })
+is('the next test moves on five years', sql(`select next_test from packages where id='${packId}'`), '2031-08-31')
+await boss.fn('people', { do: 'end-package', id: packId })
+is('ended, they are back to £10', [(await carol.stand()).membership.monthly, (await carol.stand()).may], [1000, true])
+await boss.fn('people', { do: 'package', email: dave.email, name: 'All in', pence: 2000, includes: true })
+await pay(await dave.fn('billing', { do: 'package' }))
+is('a customer in free pays for the package alone', (await dave.stand()).membership.monthly, 2000)
+await boss.fn('people', { do: 'remove', id: carol.id })
+is('a customer who is removed sees nothing, and is not charged', [(await carol.get('copies?select=id')).rows, (await carol.file(`copies/${c1.id}/pic1`)).ok, sql(`select status from memberships where customer_id='${carol.id}'`)], [0, false, 'canceled'])
+is('and cannot sign in', (await as(carol.email)).signedIn, false)
+await boss.fn('people', { do: 'restore', id: carol.id })
+is('until they are let back', (await as(carol.email)).signedIn, true)
+await boss.fn('people', { do: 'remove', firm: firmA })
+is('a whole firm is removed', [(await anna.get('jobs?select=id')).rows, (await anna.stand()).status, sql(`select status from memberships where firm_id='${firmA}'`)], [0, 'removed', 'canceled'])
+is('the creator still has its jobs', (await boss.get(`jobs?firm_id=eq.${firmA}&select=id`)).rows, 1)
+is('the creator cannot lock themselves out', (await boss.fn('people', { do: 'remove', id: boss.id })).ok, false)
+is('a new price is for the next people', [(await boss.set('prices?only_row=eq.true', { customer: 1200 })).rows, (await dave.stand()).membership.monthly], [1, 2000])
+await boss.set('prices?only_row=eq.true', { customer: 1000 })
+is('another website cannot call the server', (await call('/functions/v1/billing', { method: 'OPTIONS', headers: { origin: 'https://elsewhere.example' } })).status < 500)
+
+console.log(`${ok} right, ${bad.length} wrong`)
+for (const b of bad) console.log(' ✗', b)
+process.exit(bad.length ? 1 : 0)

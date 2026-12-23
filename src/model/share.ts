@@ -96,6 +96,7 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   // what the job is priced at, and how the electrician keeps track of it, are never handed over
   delete d.quote
   delete d.status
+  delete d.from
   // the drawing a floor was traced from is usually someone else's, and has done its job
   for (const b of d.buildings) for (const l of b.levels) delete l.underlay
   // only what was marked for the client to see

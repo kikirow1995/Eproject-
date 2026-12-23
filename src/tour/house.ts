@@ -2,11 +2,12 @@
 // built again. This is how that house is told from one somebody has kept: theirs is given an id of
 // its own before the demo goes near it, so nothing the demo does can ever reach it.
 
+import { DEMO_ID } from '../model/demoid'
 import { useStore, type UI } from '../model/store'
 import type { ID, Project } from '../model/types'
 import { storage } from '../platform/storage'
 
-export const DEMO_ID = 'guided-demo'
+export { DEMO_ID }
 export const DEMO_NAME = 'Guided demo — three-bed house'
 /** What a demo house is called once it is kept. */
 export const KEPT_NAME = 'Demo house'

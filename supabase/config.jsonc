@@ -1,0 +1,31 @@
+{
+  // Used only when the account system is run on a computer for testing. The live one is set up as in ACCOUNTS.md.
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "eproject",
+  "api": { "enabled": true, "port": 54321, "schemas": ["public"], "extra_search_path": ["public", "extensions"], "max_rows": 1000 },
+  "db": { "port": 54322, "shadow_port": 54320, "health_timeout": "2m", "major_version": 17, "seed": { "enabled": false } },
+  "realtime": { "enabled": false },
+  "studio": { "enabled": false },
+  "local_smtp": { "enabled": true, "port": 54324 },
+  "storage": { "enabled": true, "file_size_limit": "20MiB" },
+  "auth": {
+    "enabled": true,
+    "site_url": "http://localhost:5190",
+    "additional_redirect_urls": ["http://localhost:5190/**"],
+    "jwt_expiry": 3600,
+    "enable_refresh_token_rotation": true,
+    "enable_signup": true,
+    "enable_anonymous_sign_ins": false,
+    "minimum_password_length": 8,
+    "rate_limit": { "email_sent": 1000, "sign_in_sign_ups": 1000, "token_refresh": 1000, "token_verifications": 1000 },
+    "email": { "enabled": true, "double_confirm_changes": true, "enable_confirmations": true, "max_frequency": "1s", "otp_expiry": 86400 }
+  },
+  "functions": {
+    // each one checks for itself who is calling
+    "billing": { "verify_jwt": false },
+    "people": { "verify_jwt": false },
+    "stripe": { "verify_jwt": false }
+  },
+  "edge_runtime": { "enabled": true, "policy": "per_worker", "deno_version": 2 },
+  "analytics": { "enabled": false }
+}

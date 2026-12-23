@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "immer": "^11.2.14",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
