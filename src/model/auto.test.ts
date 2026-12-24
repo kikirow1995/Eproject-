@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { calcAll } from '../elec/calc'
 import { rectPoly, v } from '../geom/geom'
-import { addGrid, familyOf, loosePoints, placeAuto, planFor, wireLoose } from './auto'
+import { addGrid, assignCircuit, boardFor, familyOf, loosePoints, placeAuto, planFor, wireLoose } from './auto'
 import { POINT_KINDS } from './catalog'
-import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, assignCircuit, closeRing, connect, isRingClosed, joinRingGap, newProject, removePoint, ringGap, ringTail } from './ops'
-import { placedIn3D } from './place'
+import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, closeRing, connect, isRingClosed, joinRingGap, newProject, removePoint, ringGap, ringTail } from './ops'
+import { placedIn3D, swapKind } from './place'
 import type { ID, Placed, Project } from './types'
 
 /** A 6 × 4 m room on the ground floor, with or without a consumer unit on its left wall. */
@@ -136,6 +136,36 @@ describe('which circuit an item goes on', () => {
     const far = placeAuto(p, 'socket2', inGarage)
     expect(far.circuitName).toBe('Sockets, garage')
     expect(p.circuits.find((c) => c.id === far.circuitId)?.boardId).toBe(p.boards[0].id)
+  })
+
+  it('starts nothing at a meter or an isolator while there is a board', () => {
+    const { p, b, g, at } = house(false)
+    const up = addLevel(p, b.id, 'above')!
+    addBoard(p, at(0, 1), { kind: 'meter', name: 'Meter' })
+    // with nothing else to start from, it is that or nothing
+    expect(boardFor(p, at(2, 0))?.name).toBe('Meter')
+    addBoard(p, at(0, 2), { kind: 'isolator', name: 'Isolator' })
+    addBoard(p, at(0, 3), { kind: 'switch-fuse', name: 'Switch-fuse' })
+    const cu = addBoard(p, at(0, 1, 1.6, up.id), { name: 'Consumer unit' })
+    expect(boardFor(p, at(2, 0))?.id).toBe(cu.id)
+    const r = placeAuto(p, 'socket2', at(2, 0))
+    expect(p.circuits.find((c) => c.id === r.circuitId)?.boardId).toBe(cu.id)
+    // one on the storey itself comes before one upstairs
+    const near = addBoard(p, at(5, 0), { kind: 'distribution-board', name: 'Kitchen board' })
+    expect(boardFor(p, { buildingId: b.id, levelId: g.id })?.id).toBe(near.id)
+  })
+
+  it('does not take an empty circuit set up in another building', () => {
+    const { p, at } = house()
+    const garage = addBuilding(p, 'Garage')
+    addRoom(p, garage.id, garage.levels[0].id, rectPoly(v(0, 0), v(3, 5)), 'garage', 'Garage')
+    const there = { buildingId: garage.id, levelId: garage.levels[0].id, x: 0, y: 2, h: 0.45, angle: 0 }
+    const db = addBoard(p, there)
+    const spare = addCircuit(p, db.id, 'ring', { name: 'Garage sockets' })
+    const r = placeAuto(p, 'socket2', at(2, 0))
+    expect(r.circuitId).not.toBe(spare.id)
+    expect(p.circuits.find((c) => c.id === r.circuitId)?.boardId).toBe(p.boards[0].id)
+    expect(placeAuto(p, 'socket2', there).circuitId).toBe(spare.id)
   })
 })
 
@@ -270,6 +300,23 @@ describe('tapping an item into the 3D view', () => {
   })
 })
 
+describe('an item changed for another sort', () => {
+  it('goes to the usual height of what it is now, unless its height was chosen', () => {
+    const { p, at } = house(false)
+    const pt = addPoint(p, 'switch1', at(0, 1, 1.2))
+    swapKind(p, pt, 'downlight')
+    expect([pt.kind, pt.h]).toEqual(['downlight', p.buildings[0].levels[0].height])
+    swapKind(p, pt, 'socket2')
+    expect(pt.h).toBeCloseTo(0.45)
+    // from one thing on the wall to another
+    swapKind(p, pt, 'switch2')
+    expect(pt.h).toBeCloseTo(1.2)
+    pt.h = 1.05
+    swapKind(p, pt, 'socket2')
+    expect(pt.h).toBe(1.05)
+  })
+})
+
 describe('a ring that something is taken out of', () => {
   /** Five sockets round the room and back, the third with a spur off it. */
   function ring() {
@@ -300,6 +347,33 @@ describe('a ring that something is taken out of', () => {
     assignCircuit(p, s[2].id, other.id)
     expect(isRingClosed(p, c.id)).toBe(true)
     expect(p.cables.some((k) => k.circuitId === c.id && (k.a.id === spur.id || k.b.id === spur.id))).toBe(true)
+  })
+
+  it('takes one from another circuit into the leg it lies along, not on the end of a cable of its own', () => {
+    const { p, at, c, s } = ring()
+    const other = addCircuit(p, p.boards[0].id, 'radial20')
+    const pt = addPoint(p, 'socket2', at(2, 0), other.id)
+    assignCircuit(p, pt.id, c.id)
+    expect([isRingClosed(p, c.id), joined(p, s[0].id, pt.id).length, joined(p, pt.id, s[1].id).length, joined(p, s[0].id, s[1].id).length]).toEqual([true, 1, 1, 0])
+    expect(boardLegs(p, c.id)).toBe(2)
+  })
+
+  it('keeps how a leg was run when a socket is put into it: its size, its place and its corners', () => {
+    const { p, at, c, s } = ring()
+    const leg = joined(p, s[0].id, s[1].id)[0]
+    Object.assign(leg, { route: 'floor', spec: { type: 'te', csa: 4, cpc: 1.5 }, outside: 'duct', outsideAt: 0.6 })
+    const back = joined(p, s[3].id, s[4].id)[0]
+    Object.assign(back, { manual: true, via: [v(3.5, 3), v(1.5, 3)], legs: [{ in: 'floor' }, { in: 'ceiling' }, { in: 'wall', h: 1 }] })
+    const a = placeAuto(p, 'socket2', at(2, 0)).pointId
+    for (const k of [...joined(p, s[0].id, a), ...joined(p, a, s[1].id)]) expect(k).toMatchObject({ route: 'floor', spec: { csa: 4, cpc: 1.5 }, outside: 'duct', outsideAt: 0.6 })
+    const b = placeAuto(p, 'socket2', at(2.5, 3.1)).pointId
+    const [one, two] = [joined(p, s[3].id, b)[0], joined(p, b, s[4].id)[0]]
+    expect([one.via, two.via]).toEqual([[v(3.5, 3)], [v(1.5, 3)]])
+    expect([one.legs!.map((x) => x!.in), two.legs!.map((x) => x!.in)]).toEqual([
+      ['floor', 'ceiling'],
+      ['ceiling', 'wall'],
+    ])
+    expect([one.manual, two.manual, isRingClosed(p, c.id)]).toEqual([true, true, true])
   })
 
   it('leaves the last socket with both its legs', () => {

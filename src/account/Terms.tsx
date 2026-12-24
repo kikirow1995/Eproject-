@@ -38,10 +38,10 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
         ) : (
           <>
             <h3>What is kept</h3>
-            <p>Your name, email address and phone number; for engineers, your company’s details, your jobs, the photos on them and your certificates; for customers, what you have asked for and the certificates you have sent in.</p>
+            <p>Your name, email address and phone number; for engineers, your company’s details, your jobs, the photos on them and your certificates; for customers, what you have asked for and the certificates you have sent in. If you tell us something about the app, what you write, the pictures you add, the page you were on, and the kind of phone or computer you were using.</p>
             <h3>Who can see it</h3>
             <p>
-              <b>The creator of the app can see every job engineers make, with everything in it</b>, including the names and addresses of the people the work is for. Engineers: tell your customers this. Otherwise a job is seen only by the engineers in the company that made it, the customers it is shared with, who see a copy, and any engineer in another company that it is sent to, who gets a job of their own. Prices are left out of both. Whoever is sent a job sees the name, company and email address of whoever sent it.
+              <b>The creator of the app can see every job engineers make, with everything in it</b>, including the names and addresses of the people the work is for. Engineers: tell your customers this. Otherwise a job is seen only by the engineers in the company that made it, the customers it is shared with, who see a copy, and any engineer in another company that it is sent to, who gets a job of their own. Prices are left out of both. What you say about the app is seen only by you and the creator. Whoever is sent a job sees the name, company and email address of whoever sent it.
             </p>
             <h3>Who else handles it</h3>
             <p>It is stored for us by Supabase. Payments are taken by Stripe: your card number goes straight to them and never comes to us.</p>

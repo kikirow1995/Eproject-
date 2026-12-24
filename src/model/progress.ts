@@ -199,8 +199,8 @@ export function forecast(pr: JobProgress | undefined, now = today()): Forecast {
   const out: Forecast = { done, left: 100 - done, daysWorked: dates.size, hours, rate: 0 }
   if (!pr || !dates.size) return out
   // what the logged days added between them: from where the job stood before the first of them
-  const first = days[0]
-  const before = Math.max(0, Math.min(first.overall, first.overall - (first.gain ?? first.overall)))
+  // — a day written up late may say it began from further on than one that is dated after it
+  const before = Math.max(0, Math.min(...days.map((d) => Math.min(d.overall, d.overall - (d.gain ?? d.overall)))))
   const gained = done - before
   out.rate = gained > 0 ? gained / dates.size : 0
   if (out.left <= 0.05) {

@@ -33,7 +33,8 @@ import {
   tempFactor,
 } from './bs7671'
 import { cableSize, ownSize, usualCpc } from './cables'
-import { buildGraph, effectiveLength, lengthsFrom, pathEdges, pathsFrom, ringInfo, weighted, type CircuitGraph } from './network'
+import { buildGraph, effectiveLength, lengthsFrom, pathEdges, pathsFrom, ringInfo, weighted, type CircuitGraph, type RingInfo } from './network'
+import { ringChecks, ringLoad, ringSum, spurDraw, SPUR_A, type RingCheck } from './ring'
 import { cableLength, findLevel, nodeKey, nodeName } from './routes'
 import { lampRuns, type LampRun } from './switched'
 
@@ -108,7 +109,10 @@ export interface CircuitResult {
   zsMax?: number
   zsMaxMeasured?: number
   zsByRcd: boolean
-  ring?: { loop: number; r1: number; rn: number; r2: number; crossLN: number; crossLE: number }
+  /** A ring: metres round it, what it reads end to end, and at every socket on it once the ends are joined across. */
+  ring?: { loop: number; r1: number; rn: number; r2: number; crossLN: number; crossLE: number; spur?: RingSpur }
+  /** Set as a radial, but it goes out from the board and back to it, and is worked out as the ring it is. */
+  looped?: boolean
   cpcMin?: number
   /** Lighting: what the line goes through on its way to each lamp, by its place in the network. */
   lamps?: Map<number, LampRun>
@@ -123,6 +127,14 @@ export interface CircuitResult {
   status: 'pass' | 'warn' | 'fail' | 'open'
 }
 
+/** The spur off a ring that its volt drop depends on: how long it is, what it carries, and what is read at the end of it with the ring joined across. */
+export interface RingSpur {
+  m: number
+  amps: number
+  ln: number
+  le: number
+}
+
 /** 'away': it does not come out, and that has been put away. */
 export type Verdict = 'pass' | 'fail' | 'warn' | 'open' | 'away'
 
@@ -134,13 +146,36 @@ export interface RcdOf {
   board: boolean
   /** Time-delayed (type S). */
   delayed: boolean
+  /** It is further up the supply: on the circuit that feeds the board, or the main switch of the board before it. */
+  up?: { board?: Board; circuit?: Circuit }
 }
 
-/** The RCD a circuit is protected by, if it is: one of its own, or the main switch of its board. */
-export function rcdOf(c: Circuit, board: Board | undefined): RcdOf | undefined {
-  if (c.rcd) return { idn: c.rcdIdn, type: c.rcdType, board: false, delayed: false }
-  if (board?.mainType !== 'rcd') return undefined
-  return { idn: board.mainIdn, type: board.mainRcdType, board: true, delayed: !!board.mainDelay }
+const ownRcd = (c: Circuit): RcdOf | undefined => (c.rcd ? { idn: c.rcdIdn, type: c.rcdType, board: false, delayed: false } : undefined)
+const mainRcd = (b: Board | undefined): RcdOf | undefined => (b?.mainType === 'rcd' ? { idn: b.mainIdn, type: b.mainRcdType, board: true, delayed: !!b.mainDelay } : undefined)
+
+/**
+ * The RCD a circuit is protected by, if it is: one of its own, or the main
+ * switch of its board. Given the job, it looks on up the supply where there is
+ * neither: an RCD in the house covers a board in the garage fed through it.
+ */
+export function rcdOf(c: Circuit, board: Board | undefined, p?: Pick<Project, 'boards' | 'circuits'>): RcdOf | undefined {
+  const here = ownRcd(c) ?? mainRcd(board)
+  if (here || !p) return here
+  const been = new Set<ID>()
+  let at = board
+  while (at && at.fedBy !== 'origin' && !been.has(at.id)) {
+    been.add(at.id)
+    const by = at.fedBy
+    const feeder = p.circuits.find((x) => x.id === by)
+    const before = feeder && p.boards.find((x) => x.id === feeder.boardId)
+    if (!feeder) return undefined
+    const own = ownRcd(feeder)
+    if (own) return { ...own, up: { circuit: feeder, board: before } }
+    const main = mainRcd(before)
+    if (main) return { ...main, board: false, up: { board: before } }
+    at = before
+  }
+  return undefined
 }
 
 const isSocket = (kind: string) => kind.startsWith('socket') || kind === 'commando'
@@ -321,7 +356,7 @@ function loadOf(p: Project, j: Job, c: Circuit, trail: ID[] = []): { ib: number;
   if (!fed.length || (c.kind === 'ring' && c.ocpd.rating > 20 && !typed)) {
     // Ring finals: 20 A at the far point with the balance evenly distributed
     // (IET On-Site Guide convention), i.e. 26 A equivalent for a 32 A device.
-    const ib = typed ?? (c.kind === 'ring' && c.ocpd.rating > 20 ? 20 + (c.ocpd.rating - 20) / 2 : c.ocpd.rating)
+    const ib = typed ?? (c.kind === 'ring' ? ringLoad(c.ocpd.rating) : c.ocpd.rating)
     const ev = c.kind === 'ev'
     return { ib, managed: ev && c.loadManaged ? [{ amps: ib, full: ib, on: c.phase === '3P' ? PHASES : [c.phase] }] : NONE, plainEv: ev && !c.loadManaged }
   }
@@ -391,6 +426,39 @@ const POWER = new Set<Circuit['kind']>(['radial', 'cooker', 'shower', 'immersion
 
 const putBy = (p: Project, c: Circuit, i: Issue) => isAway(p, issueKey(c.id, i), issueKind(i), i.measured)
 
+/**
+ * What each spur off a ring carries, for every point on it: the things on that
+ * spur and no more, where the ring itself is worked out with the whole load.
+ * With it, how far each point is from the ring as it counts for volt drop.
+ */
+function spurLoads(g: CircuitGraph, ring: RingInfo, pts: readonly Point[], Ib: number): { amps: number[]; along: number[] } {
+  const amps = new Array<number>(g.keys.length).fill(Ib)
+  const kinds = new Map(pts.map((pt) => [nodeKey({ t: 'p', id: pt.id }), pt.kind]))
+  const seen = new Set(ring.ringNodes)
+  for (const from of ring.ringNodes) {
+    for (const ei of g.adj[from]) {
+      const first = g.edges[ei].a === from ? g.edges[ei].b : g.edges[ei].a
+      if (seen.has(first)) continue
+      const branch = [first]
+      seen.add(first)
+      let draw = 0
+      for (let k = 0; k < branch.length; k++) {
+        const kind = kinds.get(g.keys[branch[k]])
+        if (kind) draw += spurDraw(kind)
+        for (const ej of g.adj[branch[k]]) {
+          const w = g.edges[ej].a === branch[k] ? g.edges[ej].b : g.edges[ej].a
+          if (seen.has(w)) continue
+          seen.add(w)
+          branch.push(w)
+        }
+      }
+      for (const i of branch) amps[i] = Math.min(Ib, draw || Ib)
+    }
+  }
+  // things no cable reaches are left out by whoever asks
+  return { amps, along: (g.mixed ? (ringInfo(weighted(g, 'drop')) ?? ring) : ring).spur }
+}
+
 /** What so many checks come to between them. */
 function verdict(p: Project, c: Circuit, issues: Issue[]): Verdict {
   const bad = issues.filter((i) => i.level === 'fail')
@@ -408,8 +476,12 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const Ib = currentOf(p, j, c)
   const buried = isBuried(c)
   const around = aroundTemp(c)
+  // out from the board and back to it is a ring, whatever it was put in as
+  const round = c.kind === 'ring' || c.kind === 'radial' ? ringInfo(g) : null
+  const looped = c.kind === 'radial' && !!round
+  const asRing = c.kind === 'ring' || looped
 
-  const smallest = c.kind === 'ring' ? MIN_RING : POWER.has(c.kind) && c.cable !== 'flex' ? MIN_POWER : 0
+  const smallest = asRing ? MIN_RING : POWER.has(c.kind) && c.cable !== 'flex' ? MIN_POWER : 0
 
   // ── Current-carrying capacity ──
   const It = tabulatedIt(c.cable, c.method, c.csa, phases)
@@ -417,8 +489,8 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const Cg = factorCg(c.method, c.grouped)
   const Ci = factorCi(c.insulationMm)
   // the 20 A a ring needs of its cable is of the cable alone (433.1.204): the rewireable fuse factor sizes a cable against its own fuse
-  const Cf = c.ocpd.type === 'BS3036' && c.kind !== 'ring' ? CF_BS3036 : 1
-  const Cc = buried && c.kind !== 'ring' ? CC_BURIED : 1
+  const Cf = c.ocpd.type === 'BS3036' && !asRing ? CF_BS3036 : 1
+  const Cc = buried && !asRing ? CC_BURIED : 1
   const Iz = It === undefined ? undefined : It * Ca * Cg * Ci * Cf * Cc
   if (It === undefined) {
     issues.push({
@@ -427,7 +499,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       reg: `Table ${cable.table}`,
     })
   } else if (Iz !== undefined) {
-    if (c.kind === 'ring') {
+    if (asRing) {
       if (Iz < 20) issues.push({ code: 'ring-20', level: 'fail', text: `Ring final cable capacity Iz ${Iz.toFixed(1)} A is below the 20 A minimum.`, reg: '433.1.204' })
       if (In > 32) issues.push({ code: 'ring-32', level: 'fail', text: 'A ring final circuit must be protected by a 30 A or 32 A device.', reg: '433.1.204' })
     } else if (Iz < In) {
@@ -444,16 +516,16 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       const it = tabulatedIt(z.type, t.methods.includes(c.method) ? c.method : t.methods[0], z.csa, phases)
       if (it === undefined) continue
       const iz = it * factorCa(t.temp, around, buried) * Cg * Ci * Cf * Cc
-      if (iz < (c.kind === 'ring' ? 20 : In)) least.set(`${t.short} ${z.csa} mm²`, iz)
+      if (iz < (asRing ? 20 : In)) least.set(`${t.short} ${z.csa} mm²`, iz)
     }
-    for (const [what, iz] of least) issues.push({ code: 'leg-capacity', sub: what, level: 'warn', text: `The ${what} cable on this circuit carries ${iz.toFixed(1)} A, less than the ${c.kind === 'ring' ? '20 A a ring needs' : `device rating of ${In} A`}.`, reg: '433.1.1' })
-    for (const what of thin) issues.push({ code: 'leg-size', sub: what, level: 'warn', text: `The ${what} cable on this circuit is smaller than the ${smallest} mm² ${c.kind === 'ring' ? 'a ring final needs' : 'a power circuit needs'}.`, reg: c.kind === 'ring' ? '433.1.204' : 'Table 52.3' })
+    for (const [what, iz] of least) issues.push({ code: 'leg-capacity', sub: what, level: 'warn', text: `The ${what} cable on this circuit carries ${iz.toFixed(1)} A, less than the ${asRing ? '20 A a ring needs' : `device rating of ${In} A`}.`, reg: '433.1.1' })
+    for (const what of thin) issues.push({ code: 'leg-size', sub: what, level: 'warn', text: `The ${what} cable on this circuit is smaller than the ${smallest} mm² ${asRing ? 'a ring final needs' : 'a power circuit needs'}.`, reg: asRing ? '433.1.204' : 'Table 52.3' })
     if (Ib > In) issues.push({ code: 'design-current', level: 'fail', text: `Design current Ib ${Ib.toFixed(1)} A exceeds the device rating In ${In} A.`, reg: '433.1.1' })
   }
 
   if (c.csa < smallest) {
     issues.push(
-      c.kind === 'ring'
+      asRing
         ? { code: 'size', level: 'fail', text: `A ring final needs at least ${MIN_RING} mm² live conductors in this cable; this one is ${c.csa} mm².`, reg: '433.1.204' }
         : { code: 'size', level: 'fail', text: `A power circuit needs at least ${MIN_POWER} mm² live conductors; ${c.csa} mm² is for lighting.`, reg: 'Table 52.3' },
     )
@@ -463,13 +535,15 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   // ── Lengths ──
   const r1m = R20[c.csa] ?? 0
   const r2m = R20[c.cpc] ?? 0
-  const ring = c.kind === 'ring' ? ringInfo(g) : null
+  const ring = round
+  const spurs = ring && spurLoads(g, ring, pts, Ib)
   // lighting: the line goes down to the switch and back before it gets to the lamp
   const lamps = c.kind === 'lighting' ? lampRuns(p, g, j.cables.get(c.id) ?? NONE, c, measured(p, j, c)) : undefined
   let designLength = 0
   // the same length as it counts for volt drop, and R1+R2 at the furthest point in terms of it
   let dropLength = 0
   let far = 0
+  let spur: { m: number; amps: number } | undefined
   let lengthSource: CircuitResult['lengthSource'] = 'none'
   let totalLength = g.total
   let stretch = 1
@@ -482,21 +556,40 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     lengthSource = 'model'
     const lamp = lamps?.get(i)
     if (reach[i] > designLength) designLength = reach[i]
-    dropLength = Math.max(dropLength, drop[i] + (lamp?.drop ?? 0))
+    // what is on a spur is all that its own length carries
+    const lost = drop[i] + (lamp?.drop ?? 0) - (spurs ? spurs.along[i] * (1 - spurs.amps[i] / Ib) : 0)
+    if (lost > dropLength) {
+      dropLength = lost
+      spur = ring && ring.spur[i] > 0.05 ? { m: ring.spur[i], amps: spurs!.amps[i] } : undefined
+    }
     far = Math.max(far, ((line[i] + (lamp?.extra ?? 0)) * r1m + earth[i] * r2m) / 1000)
   }
   if (c.lengthOverride !== undefined && c.lengthOverride > 0) {
-    const drawn = far
+    const was = { designLength, dropLength, far, spur }
     lengthSource = 'manual'
-    totalLength = c.lengthOverride
-    // round a ring and back; to the furthest point of anything else
-    designLength = c.kind === 'ring' ? c.lengthOverride / 4 : c.lengthOverride
+    // round a ring and back, with its longest spur on its own; to the furthest point of anything else
+    const off = c.kind === 'ring' ? (c.spurLength ?? 0) : 0
+    totalLength = c.lengthOverride + off
+    designLength = c.kind === 'ring' ? c.lengthOverride / 4 + off : c.lengthOverride
     dropLength = designLength
     far = (designLength * (r1m + r2m)) / 1000
+    spur = undefined
     // what is expected at each point along the way is stretched to match
-    if (ring) stretch = c.lengthOverride / ring.loop
-    else if (c.kind === 'ring') stretch = g.total > 0 ? c.lengthOverride / g.total : 1
-    else if (drawn > 0) stretch = far / drawn
+    if (c.kind === 'ring') {
+      stretch = ring ? c.lengthOverride / ring.loop : g.total > 0 ? c.lengthOverride / g.total : 1
+      if (off > 0) {
+        spur = { m: off, amps: Math.min(Ib, SPUR_A) }
+        dropLength -= off * (1 - spur.amps / Ib)
+      } else if (ring) {
+        // the spurs that are drawn are as much longer as the ring is
+        designLength = Math.max(designLength, was.designLength * stretch)
+        far = Math.max(far, was.far * stretch)
+        if (was.dropLength * stretch > dropLength) {
+          dropLength = was.dropLength * stretch
+          spur = was.spur && { ...was.spur, m: was.spur.m * stretch }
+        }
+      }
+    } else if (was.far > 0) stretch = far / was.far
   }
   if (lengthSource === 'none') {
     issues.push({
@@ -507,6 +600,9 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   if (c.kind === 'ring' && lengthSource === 'model' && !ring) {
     const legs = g.adj[g.board]?.length ?? 0
     issues.push({ code: 'ring-open', level: 'warn', text: legs > 1 ? 'The ring is broken part-way round: both its legs are at the board, but they do not meet.' : 'Ring is not closed: the last point is not connected back to the board.' })
+  }
+  if (looped) {
+    issues.push({ code: 'looped', level: 'warn', text: 'This goes out from the board and comes back to it, so it is worked out as a ring. Its type is still set to radial: make it a ring final, and the ring tests go with it.' })
   }
   if (g.edges.length && lengthSource !== 'none') {
     const off = pts.filter((pt) => !isFinite(reach[g.index.get(`p:${pt.id}`) ?? -1] ?? Infinity)).length
@@ -549,7 +645,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const tt = p.supply.earthing === 'TT'
   const socketCircuit = c.kind === 'ring' || c.kind === 'radial' || pts.some((pt) => isSocket(pt.kind))
   const time: 0.4 | 5 = c.kind === 'distribution' || In > 63 || (In > 32 && !socketCircuit) ? 5 : 0.4
-  const rcd = rcdOf(c, board)
+  const rcd = rcdOf(c, board, p)
   const rcdZs = rcd?.idn ? maxZsRcd(rcd.idn) : undefined
   let zsMax = maxZs(c.ocpd, time, p.supply.u0)
   let zsByRcd = false
@@ -558,7 +654,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       zsMax = rcdZs
       zsByRcd = true
     } else {
-      issues.push({ code: 'tt-rcd', level: 'warn', text: rcd ? `TT system: ${board?.name || 'the board'} has an RCD main switch with no rating set. Enter its IΔn on the board, to check Zs against it.` : 'TT system: fault protection is normally provided by an RCD. Confirm disconnection can be achieved by the overcurrent device.', reg: '411.5.2' })
+      issues.push({ code: 'tt-rcd', level: 'warn', text: rcd ? `TT system: ${(rcd.up ? rcd.up.board : board)?.name || 'the board'} has an RCD main switch with no rating set. Enter its IΔn on the board, to check Zs against it.` : 'TT system: fault protection is normally provided by an RCD. Confirm disconnection can be achieved by the overcurrent device.', reg: '411.5.2' })
     }
     const from = zeOf(p)
     if (from.from === 'none') issues.push({ code: 'tt-ra', level: 'warn', text: 'TT system: no electrode resistance has been entered, so Zs here is not to be relied on. Enter RA, or a measured Ze, under Supply.', reg: '411.5.3' })
@@ -587,19 +683,21 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       issues.push({ code: 'zs', measured: byDrawing, level: 'fail', text: `Zs ${zsDesign.toFixed(2)} Ω exceeds the maximum ${zsMax.toFixed(2)} Ω for ${time} s disconnection.`, reg: '411.4.4' })
     }
   }
-  const zsMaxMeasured = zsMax === undefined ? undefined : zsByRcd ? zsMax : zsMax * MEASURED_ZS_FACTOR
+  // to the two places it is read and shown to: a reading that is the limit is within it
+  const zsMaxMeasured = zsMax === undefined ? undefined : zsByRcd ? zsMax : Math.round(zsMax * MEASURED_ZS_FACTOR * 100) / 100
 
   // ── Protective conductor ──
   let cpcMin: number | undefined
   if (c.cpc < table547(c.csa)) {
-    if (c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO') {
+    // with no Ze there is no saying what the fault current is
+    if ((c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO') && zb.z > 0) {
       // a fault close to the board is the worst of them
-      const ia = zb.z > 0 ? p.supply.u0 / zb.z : Infinity
+      const ia = p.supply.u0 / zb.z
       cpcMin = breakerCpc(c.ocpd, ia, cable.k)
       if (c.cpc < cpcMin - 0.005) {
         issues.push({ code: 'earth-size', level: 'warn', text: `The ${c.cpc} mm² earth may be too small for this breaker: about ${cpcMin.toFixed(1)} mm² is wanted for an earth fault of ${Math.round(ia)} A at the board. Check it against the maker’s let-through energy (I²t).`, reg: '543.1.3' })
       }
-    } else if (zsMax !== undefined && !zsByRcd) {
+    } else if (c.ocpd.type !== 'MCB' && c.ocpd.type !== 'RCBO' && zsMax !== undefined && !zsByRcd) {
       const ia = (p.supply.u0 * CMIN) / zsMax
       // the maker's figure for a moulded-case breaker is for its instantaneous trip
       const t = c.ocpd.type === 'MCCB' ? 0.1 : time
@@ -648,14 +746,15 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
 
   // ── Ring expected values ──
   let ringOut: CircuitResult['ring']
-  if (c.kind === 'ring') {
+  if (asRing) {
     const loop = ring ? ring.loop : c.lengthOverride ?? 0
     if (loop > 0) {
       const mixed = ring && g.mixed
       const k = ring ? stretch : 1
       const r1 = ((mixed ? ringInfo(weighted(g, 'line'))!.loop : loop) * k * r1m) / 1000
       const r2 = ((mixed ? ringInfo(weighted(g, 'earth'))!.loop : loop) * k * r2m) / 1000
-      ringOut = { loop: loop * k, r1, rn: r1, r2, crossLN: (r1 + r1) / 4, crossLE: (r1 + r2) / 4 }
+      const all = ringSum({ r1, rn: r1, r2 }, spur && { m: spur.m, r1m, r2m })
+      ringOut = { loop: loop * k, r1, rn: r1, r2, crossLN: all.ln, crossLE: all.le, ...(spur ? { spur: { ...spur, ln: all.spurLn, le: all.spurLe } } : {}) }
     }
   }
 
@@ -711,6 +810,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     zsMaxMeasured,
     zsByRcd,
     ring: ringOut,
+    ...(looped ? { looped } : {}),
     cpcMin,
     lamps,
     checks,
@@ -801,7 +901,7 @@ export function pointExpectations(_p: Project, res: CircuitResult): Map<string, 
   const gl = weighted(g, 'line')
   const ge = weighted(g, 'earth')
   const out = new Map<string, PointExpectation>()
-  const ring = res.circuit.kind === 'ring' ? ringInfo(g) : null
+  const ring = res.ring ? ringInfo(g) : null
   const ringL = ring && g.mixed ? ringInfo(gl) : ring
   const ringE = ring && g.mixed ? ringInfo(ge) : ring
   const effs = lengthsFrom(g, g.board)
@@ -1026,7 +1126,7 @@ export function locateFault(p: Project, res: CircuitResult): FaultFinding {
     if (res.loose) return { kind: 'ok', text: 'No breaks found. This drawing is not to scale, so the readings are not compared with its lengths.', cableIds: [], pointIds: [] }
     return { kind: 'ok', text: rows.length === 1 ? 'The one reading recorded agrees with the cable lengths.' : `All ${rows.length} readings recorded agree with the cable lengths.`, cableIds: [], pointIds: [] }
   }
-  const ringed = res.circuit.kind === 'ring' ? ringFault(p, res, rows, badRows) : undefined
+  const ringed = res.ring ? ringFault(p, res, rows, badRows) : undefined
   if (ringed) return ringed
   // Edges proven good: every edge on the route to a good reading.
   const good = new Set<Cable>()
@@ -1056,30 +1156,13 @@ export function locateFault(p: Project, res: CircuitResult): FaultFinding {
   }
 }
 
-export interface RingCheck {
-  code: string
-  level: 'pass' | 'warn' | 'fail'
-  text: string
-}
+export type { RingCheck }
 
 /** Interpret ring end-to-end readings (r1, rn, r2). */
 export function checkRing(res: CircuitResult): RingCheck[] {
   const t = res.circuit.test
-  const out: RingCheck[] = []
-  if (t.r1 === undefined || t.rn === undefined) return out
-  if (isOpen(t.r1)) out.push({ code: 'ring-line', level: 'fail', text: 'Line conductor ring is open circuit.' })
-  if (isOpen(t.rn)) out.push({ code: 'ring-neutral', level: 'fail', text: 'Neutral conductor ring is open circuit.' })
-  if (isOpen(t.r2)) out.push({ code: 'ring-earth', level: 'fail', text: 'Protective conductor ring is open circuit.' })
-  if (out.length) return out
-  if (Math.abs(t.r1 - t.rn) > 0.05) out.push({ code: 'ring-differ', level: 'warn', text: `r1 and rn differ by ${Math.abs(t.r1 - t.rn).toFixed(2)} Ω (should be within 0.05 Ω) — check for a loose connection or interconnection.` })
-  else out.push({ code: 'ring-agree', level: 'pass', text: 'r1 and rn agree within 0.05 Ω.' })
-  if (t.r2 !== undefined && res.r1m > 0) {
-    const ratio = res.r2m / res.r1m
-    const expR2 = t.r1 * ratio
-    if (Math.abs(t.r2 - expR2) > Math.max(0.05, expR2 * 0.15)) out.push({ code: 'ring-ratio', level: 'warn', text: `r2 ${t.r2.toFixed(2)} Ω is not ${ratio.toFixed(2)} × r1 (expected about ${expR2.toFixed(2)} Ω for ${res.circuit.csa}/${res.circuit.cpc} mm²).` })
-    else out.push({ code: 'ring-ratio-ok', level: 'pass', text: `r2 is in proportion to r1 for ${res.circuit.csa}/${res.circuit.cpc} mm² cable (× ${ratio.toFixed(2)}).` })
-    out.push({ code: 'ring-expect', level: 'pass', text: `Expect about ${((t.r1 + t.rn) / 4).toFixed(2)} Ω L–N and ${((t.r1 + t.r2) / 4).toFixed(2)} Ω L–cpc at every socket with the ends cross-connected.` })
-  }
+  const out = ringChecks(t, res.circuit.csa, res.circuit.cpc)
+  if (t.r1 === undefined || !out.length || out.some((x) => x.level === 'fail')) return out
   if (res.ring && !res.loose) {
     const d = t.r1 - res.ring.r1
     if (Math.abs(d) > Math.max(0.05, res.ring.r1 * 0.25)) out.push({ code: 'ring-length', level: 'warn', text: `Measured r1 is ${d > 0 ? 'higher' : 'lower'} than the modelled ring (${res.ring.r1.toFixed(2)} Ω for ${res.ring.loop.toFixed(0)} m) — the route may differ from the model.` })

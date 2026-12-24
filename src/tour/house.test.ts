@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { newProject } from '../model/ops'
+import { tradeOf } from '../model/quote'
 import { useStore } from '../model/store'
+import type { Project } from '../model/types'
 import { storage } from '../platform/storage'
 import { DEMO_ID, DEMO_NAME, isDemos, keptName, readMark, writeMark } from './house'
 import { useTour } from './state'
-import { STEPS } from './script'
-import { cameBack, leaveTour, next, pauseTour, startAt, startTour } from './tour'
+import { STEPS, replay } from './script'
+import { cameBack, leaveTour, next, pauseTour, prev, startAt, startTour } from './tour'
 
 const S = () => useStore.getState()
 const names = () => S().index.map((m) => m.name).sort()
@@ -145,6 +147,102 @@ describe('the demo and a house that has been kept', () => {
     expect(S().project?.id).not.toBe(DEMO_ID)
     expect(S().project?.client.name).toBe('Somebody')
     expect(S().index).toHaveLength(1)
+  }, 20000)
+
+  it('makes the house theirs when it gets to the end, and nothing done to it is ever thrown away', async () => {
+    const own = newProject('Own job')
+    await S().importProject(own)
+    const last = STEPS.length - 1
+    await startAt(last)
+    // as the last step says: a job like any other, with a name of its own, still on the screen
+    const mine = S().project!
+    expect(mine.id).not.toBe(DEMO_ID)
+    expect(mine.name).toBe('Demo house')
+    expect(names()).toEqual(['Demo house', 'Own job'])
+    expect(await readMark()).toBeUndefined()
+    // round again without touching it: another would only be in the way
+    await prev()
+    pauseTour()
+    expect(names()).toEqual([DEMO_NAME, 'Own job'])
+    await next()
+    expect(names()).toEqual(['Demo house', 'Own job'])
+    // something is changed, and then the demo is watched again from the start and cleared away
+    S().mutate((d) => void (d.client.name = 'Somebody'))
+    const kept = S().project!.id
+    await S().save()
+    await startAt(0)
+    pauseTour()
+    expect(names()).toEqual([DEMO_NAME, 'Demo house', 'Own job'].sort())
+    await leaveTour(false)
+    expect(names()).toEqual(['Demo house', 'Own job'])
+    expect((await stored(kept))?.name).toBe('Demo house')
+    expect(S().project?.name).toBe('Own job')
+  }, 30000)
+
+  it('can still be cleared away from the end of the demo, and got back if anything had been done to it', async () => {
+    await startAt(STEPS.length - 1)
+    await leaveTour(false)
+    expect(S().index).toHaveLength(0)
+    expect(S().bin).toHaveLength(0)
+    await startAt(STEPS.length - 1)
+    await new Promise((r) => setTimeout(r, 5))
+    S().mutate((d) => void (d.client.name = 'Somebody'))
+    await S().save()
+    await leaveTour(false)
+    expect(S().index).toHaveLength(0)
+    expect(S().bin.map((b) => b.meta.name)).toEqual(['Demo house'])
+    await S().emptyBin()
+    // and kept, it is the one on the screen, with everything on show
+    await startAt(STEPS.length - 1)
+    await leaveTour(true)
+    expect(names()).toEqual(['Demo house'])
+    expect(S().project?.name).toBe('Demo house')
+    expect(S().ui.mode).toBe('2d')
+  }, 30000)
+
+  it('says it is theirs when the app was closed at the very end', async () => {
+    await startAt(STEPS.length - 2)
+    pauseTour()
+    await S().save()
+    // closed in the moment before it had been made a job of its own
+    await writeMark({ step: STEPS.length - 1, updated: S().project!.updated })
+    await opened(DEMO_ID)
+    await cameBack()
+    expect(useTour.getState().back).toBe(false)
+    expect(names()).toEqual(['Demo house'])
+    expect(S().project?.id).not.toBe(DEMO_ID)
+  }, 20000)
+
+  it('numbers papers on from the ones in a house that was kept', async () => {
+    useStore.setState((s) => ({ settings: { ...s.settings, certSeq: 1, trade: undefined } }))
+    await startAt(STEPS.length - 1)
+    await leaveTour(true)
+    const certs = S().project!.certificates
+    expect(certs.length).toBeGreaterThan(0)
+    expect(S().settings.certSeq).toBeGreaterThan(1)
+    expect(tradeOf(S().settings).quoteSeq).toBeGreaterThan(1)
+  }, 20000)
+
+  it('builds as it should when it is started from the client’s view, and builds a step again if it is taken back while it is being shown', async () => {
+    const own = newProject('Own job')
+    await S().importProject(own)
+    await S().viewAsClient(true)
+    await startAt(12)
+    pauseTour()
+    expect(S().own).toBeNull()
+    expect(S().project?.id).toBe(DEMO_ID)
+    const before = S().project!
+    expect(before.buildings[0].levels[0].rooms.length).toBeGreaterThan(0)
+    // the next step is asked for, and Undo is pressed in the moment before it is made
+    const going = next()
+    await new Promise((r) => setTimeout(r, 100))
+    S().undo()
+    await going
+    pauseTour()
+    const want = replay(14, S().settings).p
+    const shape = (p: Project) => JSON.stringify([p.buildings.map((b) => b.levels.map((l) => [l.rooms.length, l.openings.length, l.stairs?.length ?? 0])), p.points.length, p.boards.length])
+    expect(shape(S().project!)).toBe(shape(want))
+    await leaveTour(false)
   }, 20000)
 
   it('is never left stuck by a step that goes wrong', async () => {

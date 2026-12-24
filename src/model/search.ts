@@ -5,7 +5,8 @@
 import { certShort, certTitle } from '../certs/names'
 import { certNo } from '../certs/numbering'
 import { andAttics, storeys } from '../geom/attic'
-import { polyArea, roomForItem } from '../geom/geom'
+import { roomForItem } from '../geom/geom'
+import { floorArea } from '../geom/regions'
 import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
 import { coreLetters } from './lighting'
@@ -116,7 +117,7 @@ export function buildIndex(p: Project): Found[] {
     where: [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', '),
     code: p.ref || undefined,
     // a postcode or a phone number is found however it was spaced
-    words: lower(p.client.address, p.client.postcode, p.client.email, p.client.phone, p.occupier, [p.sitePostcode, p.client.postcode, p.client.phone].map((x) => x.replace(/\s+/g, '')).join(' '), 'client customer address project'),
+    words: lower(p.client.address, p.client.postcode, p.client.email, p.client.phone, p.occupier, [p.sitePostcode, p.client.postcode, p.client.phone].map((x) => x.replace(/\s+/g, '')).join(' '), 'client customer address job project'),
   })
 
   for (const b of p.buildings) {
@@ -134,7 +135,9 @@ export function buildIndex(p: Project): Found[] {
     })
     if (b.grounds) continue
     for (const l of b.levels) {
-      push({ type: 'level', group: 'places', id: l.id, title: l.name, sub: `Storey · ${l.rooms.length} space${l.rooms.length === 1 ? '' : 's'}`, where: placeWords(p, b, undefined), target: { t: 'level', id: l.id }, words: 'level floor storey' })
+      // a label put on part of a room makes no more rooms of it
+      const spaces = l.rooms.filter((r) => r.source !== 'zone').length
+      push({ type: 'level', group: 'places', id: l.id, title: l.name, sub: `Storey · ${spaces} space${spaces === 1 ? '' : 's'}`, where: placeWords(p, b, undefined), target: { t: 'level', id: l.id }, words: 'level floor storey' })
       for (const r of l.rooms) {
         const m = holds.get(r.id)
         const inside = m ? [...m.entries()].map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`.replace('socket or outlets', 'sockets and outlets').replace('switch or controls', 'switches and controls')).join(', ') : ''
@@ -143,7 +146,7 @@ export function buildIndex(p: Project): Found[] {
           group: r.type === 'outdoor' ? 'outside' : 'places',
           id: r.id,
           title: r.name,
-          sub: [ROOM_TYPE[r.type]?.label, `${Math.abs(polyArea(r.poly)).toFixed(1)} m²`, inside].filter(Boolean).join(' · '),
+          sub: [ROOM_TYPE[r.type]?.label, `${floorArea(l, r).toFixed(1)} m²`, inside].filter(Boolean).join(' · '),
           where: placeWords(p, b, l),
           target: { t: 'room', id: r.id },
           color: ROOM_TYPE[r.type]?.color,

@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addBoard, addCircuit, addLevel, addPoint, addRoom, circuitRef, duplicateCircuit, feedBoard, newProject, nextSlot, removeCircuit, sameWay, setBoardPhases, setCable, setCircuitKind, waysUsed } from './ops'
 import { rectPoly, v } from '../geom/geom'
 import { deleteSelection } from './actions'
+import { placeAuto } from './auto'
+import { addCableCorners, cancelCable, finishCable, placeItem, startCable } from './placing'
+import { ensureGrounds, groundsPlace } from './site'
 import { onStepBack, useStore } from './store'
 
 const S = () => useStore.getState()
@@ -41,6 +44,88 @@ describe('a message with a button that undoes', () => {
     S().toastUndo('Deleted')
     S().mutate((d) => void (d.name = 'Something else'))
     expect(S().ui.toast).toBeUndefined()
+  })
+})
+
+describe('Undo in the middle of a run', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    const { p, board, a } = wired()
+    const at = (x: number, y: number) => ({ buildingId: board.buildingId, levelId: board.levelId, x, y, h: 0.45, angle: 0 })
+    for (const [i, [x, y]] of [[1, 0], [3, 0], [4, 3]].entries()) addPoint(p, 'socket2', at(x, y), undefined, undefined, { id: `s${i + 1}`, circuitId: undefined })
+    a.kind = 'radial'
+    const base = S().ui
+    useStore.setState({ project: p, past: [], future: [], own: null, coalesceKey: undefined, ui: { ...base, tool: 'connect', autoWire: true, activeCircuitId: a.id, cableDraft: undefined, chainFrom: undefined, cableRoute: 'auto', buildingId: board.buildingId, levelId: board.levelId } })
+  })
+  const s = (n: number) => ({ t: 'p' as const, id: `s${n}` })
+  const joined = () => S().project!.cables.map((k) => [k.a, k.b].map((n) => (n.t === 'b' ? 'board' : n.id)).join('-'))
+  const from = () => S().ui.cableDraft?.from.id
+  const board = () => ({ t: 'b' as const, id: S().project!.boards[0].id })
+
+  it('goes on from the item before the one tapped by mistake', () => {
+    startCable(board())
+    finishCable(s(1))
+    finishCable(s(3))
+    expect([joined(), from()]).toEqual([['board-s1', 's1-s3'], 's3'])
+    S().undo()
+    expect([joined(), from()]).toEqual([['board-s1'], 's1'])
+    finishCable(s(2))
+    expect(joined()).toEqual(['board-s1', 's1-s2'])
+    S().undo()
+    S().redo()
+    expect([joined(), from()]).toEqual([['board-s1', 's1-s2'], 's2'])
+  })
+
+  it('has the corners back that were put down on the way to it', () => {
+    startCable(board())
+    addCableCorners([v(1, 2), v(1, 1)])
+    finishCable(s(1))
+    S().undo()
+    expect(S().ui.cableDraft?.pts.map((q) => q.at)).toEqual([v(1, 2), v(1, 1)])
+    expect(joined()).toEqual([])
+  })
+
+  it('leaves the pen up once the run has been ended', () => {
+    startCable(board())
+    finishCable(s(1))
+    cancelCable()
+    S().undo()
+    expect([joined(), from()]).toEqual([[], undefined])
+    // and with another tool taken up, there is nothing to go on drawing
+    startCable(board())
+    finishCable(s(1))
+    S().setUi({ tool: 'select', cableDraft: undefined })
+    S().undo()
+    expect([joined(), from()]).toEqual([[], undefined])
+  })
+
+  it('wires the next item from the same place again', () => {
+    startCable(board())
+    finishCable(s(1))
+    finishCable(s(2))
+    S().setUi({ tool: 'point', autoWire: false, cableDraft: undefined, chainFrom: s(1) })
+    const at = { buildingId: board().id && S().ui.buildingId, levelId: S().ui.levelId, x: 0, y: 1, h: 0.45, angle: 0 }
+    placeItem('socket2', at)
+    expect(S().ui.chainFrom).toBeUndefined()
+    S().undo()
+    expect(S().ui.chainFrom).toEqual(s(1))
+    const id = placeItem('socket2', at)!
+    expect(joined()).toEqual(['board-s1', 's1-s2', `s1-${id}`])
+  })
+
+  it('takes back an item put out of doors, and how its cable is run there, in one go', () => {
+    S().mutate((d) => {
+      ensureGrounds(d)
+      placeAuto(d, 'spike-light', groundsPlace(d, v(14, 2), 0.2))
+      d.cables[0].outside = 'duct'
+      d.cables[0].outsideAt = 0.6
+    })
+    const was = JSON.stringify(S().project!.points)
+    S().setUi({ tool: 'point', autoWire: true })
+    placeItem('spike-light', groundsPlace(S().project!, v(18, 6), 0.2))
+    expect(S().project!.cables.at(-1)).toMatchObject({ outside: 'duct', outsideAt: 0.6 })
+    S().undo()
+    expect(JSON.stringify(S().project!.points)).toBe(was)
   })
 })
 

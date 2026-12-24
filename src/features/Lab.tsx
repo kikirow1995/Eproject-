@@ -1,7 +1,6 @@
 import { ArrowLeft, CircuitBoard, Copy, Lightbulb, Maximize, Pencil, Play, Plus, RotateCcw, RotateCw, Trash2, X, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
-import { worked } from '../model/lighting'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Project } from '../model/types'
 import { PointerSet } from '../plan/pointers'
@@ -10,9 +9,9 @@ import { LIVE_V, freshState, isHandWorked, operate, solve, voltsAt } from '../si
 import { allWirePoints } from '../sim/route'
 import { labelPlace, lookOf } from '../sim/look'
 import { PartSymbol } from '../sim/Symbols'
-import { TEMPLATES, blank, fromLighting } from '../sim/templates'
+import { TEMPLATES, blank, fromLighting, lightSets } from '../sim/templates'
 import type { Part, PartKind, Schematic, SimResult, SimState, WireColour } from '../sim/types'
-import { Empty, Seg, confirmDialog, useIsPhone, useSize } from '../ui/kit'
+import { Empty, NumInput, Seg, confirmDialog, useIsPhone, useSize } from '../ui/kit'
 import { UndoRedo } from '../ui/Undo'
 import '../sim/lab.css'
 
@@ -107,8 +106,9 @@ export function LabCanvas({ labId }: { labId: string }) {
   const [probe, setProbe] = useState<{ part: string; term: string } | null>(null)
   const [notes, setNotes] = useState(true)
   const ptrs = useRef(new PointerSet())
-  const gesture = useRef<null | { kind: 'pan'; sx: number; sy: number; v: View; moved: boolean; hit: string } | { kind: 'pinch'; d: number; v: View; mx: number; my: number } | { kind: 'part'; id: string; ox: number; oy: number; moved: boolean; sx: number; sy: number }>(null)
-  const held = useRef<string | null>(null)
+  const gesture = useRef<null | { kind: 'pan'; sx: number; sy: number; v: View; moved: boolean; hit: string } | { kind: 'pinch'; d: number; v: View; mx: number; my: number } | { kind: 'part'; id: string; ox: number; oy: number; moved: boolean; sx: number; sy: number; hit: string }>(null)
+  /** The push button that is held in, and the finger holding it. */
+  const held = useRef<{ id: string; pointer: number } | null>(null)
 
   const paths = useMemo(() => (s ? allWirePoints(s) : new Map<string, { x: number; y: number }[]>()), [s])
   const result: SimResult | undefined = useMemo(() => (s ? solve(s, state ?? freshState(s), now) : undefined), [s, state, now])
@@ -183,6 +183,7 @@ export function LabCanvas({ labId }: { labId: string }) {
     }, key)
 
   const work = step
+  const jointed = (id: string) => s.parts.some((q) => q.id === id && q.kind === 'node')
 
   const hitOf = (e: React.PointerEvent): string => (e.target as Element).closest?.('[data-hit]')?.getAttribute('data-hit') ?? ''
 
@@ -205,17 +206,18 @@ export function LabCanvas({ labId }: { labId: string }) {
     if (!editing && t === 'part') {
       const part = s.parts.find((q) => q.id === id)
       if (part && (part.kind === 'pb' || part.kind === 'pbnc')) {
-        held.current = id
+        held.current = { id, pointer: e.pointerId }
         work(id, 'down')
         gesture.current = null
         return
       }
     }
-    if (editing && t === 'part' && !placing) {
+    // a drag that starts on one of its terminals moves a part too: a joint is nothing but its terminal
+    if (editing && (t === 'part' || t === 'term') && !placing) {
       const part = s.parts.find((q) => q.id === id)
       if (part) {
         const g = toGrid(x, y)
-        gesture.current = { kind: 'part', id, ox: g.x - part.x, oy: g.y - part.y, moved: false, sx: x, sy: y }
+        gesture.current = { kind: 'part', id, ox: g.x - part.x, oy: g.y - part.y, moved: false, sx: x, sy: y, hit }
         return
       }
     }
@@ -279,7 +281,12 @@ export function LabCanvas({ labId }: { labId: string }) {
       }
       if (t === 'term') {
         if (!from) return setFrom([id, term])
-        if (from[0] === id && from[1] === term) return setFrom(null)
+        if (from[0] === id && from[1] === term) {
+          setFrom(null)
+          // there is nowhere else on a joint to tap, so tapped again it is picked, and can be taken off
+          if (jointed(id)) setSel({ t: 'part', id })
+          return
+        }
         const neutral = [from[1], term].some((z) => z === 'N' || z === 'n' || z === 'a2')
         edit((d) => void d.wires.push({ id: uid(), a: from, b: [id, term], colour: neutral ? 'blue' : 'brown' }))
         setFrom(null)
@@ -307,26 +314,28 @@ export function LabCanvas({ labId }: { labId: string }) {
     setProbe(null)
   }
 
+  /** The finger that was on a push button has come off it. Any other lifted leaves it held in. */
+  const letGo = (pointer: number) => {
+    if (held.current?.pointer !== pointer) return
+    work(held.current.id, 'up')
+    held.current = null
+  }
   const onUp = (e: React.PointerEvent) => {
     const { x, y } = local(e)
     ptrs.current.up(e.pointerId)
     if (held.current) {
-      work(held.current, 'up')
-      held.current = null
+      letGo(e.pointerId)
       return
     }
     const g = gesture.current
     gesture.current = null
     if (!g || g.kind === 'pinch') return
     if (g.kind === 'pan' && !g.moved) return tapped(g.hit, x, y)
-    if (g.kind === 'part' && !g.moved) return tapped(`part:${g.id}`, x, y)
+    if (g.kind === 'part' && !g.moved) return tapped(g.hit, x, y)
   }
   const onCancel = (e: React.PointerEvent) => {
     ptrs.current.up(e.pointerId)
-    if (held.current) {
-      work(held.current, 'up')
-      held.current = null
-    }
+    letGo(e.pointerId)
     gesture.current = null
   }
   const onWheel = (e: React.WheelEvent) => {
@@ -338,6 +347,13 @@ export function LabCanvas({ labId }: { labId: string }) {
     setView({ k, cx: g.x - (x - size.w / 2) / k, cy: g.y - (y - size.h / 2) / k })
   }
 
+  /** Every switch back as it was drawn, and nothing yet worked. */
+  const again = () => {
+    setState(null)
+    setEvents([])
+    setProbe(null)
+    setNow(Date.now())
+  }
   const selPart = sel?.t === 'part' ? s.parts.find((q) => q.id === sel.id) : undefined
   const selWire = sel?.t === 'wire' ? s.wires.find((q) => q.id === sel.id) : undefined
   const remove = () => {
@@ -391,6 +407,8 @@ export function LabCanvas({ labId }: { labId: string }) {
             value={mode}
             onChange={(m) => {
               setMode(m)
+              // it starts as it is now drawn, with every switch the way it is set to start out
+              if (m === 'run') again()
               setSel(null)
               setFrom(null)
               setPlacing(null)
@@ -420,7 +438,7 @@ export function LabCanvas({ labId }: { labId: string }) {
           <button
             className="btn"
             data-edit
-            title="Keep a copy in this build that you can change"
+            title="Keep a copy in this job that you can change"
             onClick={() => {
               const copy: Schematic = { ...structuredClone(s), id: uid(), name: s.name, created: new Date().toISOString() }
               // a copy is its own drawing from then on: it no longer follows the building
@@ -428,13 +446,13 @@ export function LabCanvas({ labId }: { labId: string }) {
               act().mutate((d) => void (d.schematics ??= []).push(copy))
               drawFirst = copy.id
               act().setUi({ labId: copy.id })
-              act().toast('Copied into this build — it is yours to change')
+              act().toast('Copied into this job — it is yours to change')
             }}
           >
             <Copy size={16} /> <span className="desk-only">Copy to change</span>
           </button>
         )}
-        <button className="icon-btn" title="Put every switch back as it was drawn" aria-label="Start again" onClick={() => (setState(null), setEvents([]), setProbe(null), setNow(Date.now()))}>
+        <button className="icon-btn" title="Put every switch back as it was drawn" aria-label="Start again" onClick={again}>
           <RotateCcw size={18} />
         </button>
         <button className="icon-btn desk-only" title="Fit the diagram to the screen" aria-label="Fit to the screen" onClick={fit}>
@@ -521,7 +539,7 @@ export function LabCanvas({ labId }: { labId: string }) {
 
           <div className={`float lab-status ${result?.short || result?.chatter || tripped.length ? 'bad' : ''}`} role="status">
             <Zap size={15} />
-            <span className="grow">{editing ? (from ? 'Now tap the terminal the wire goes to' : placing ? `Tap where the ${PART_SPEC[placing].short.toLowerCase()} goes` : 'Tap a terminal, then another, to run a wire. Drag parts to move them.') : status}</span>
+            <span className="grow">{editing ? (from ? (jointed(from[0]) ? 'Now tap where the wire goes, or the joint again to take it off' : 'Now tap the terminal the wire goes to') : placing ? `Tap where the ${PART_SPEC[placing].short.toLowerCase()} goes` : 'Tap a terminal, then another, to run a wire. Drag parts to move them.') : status}</span>
             {!editing && said.length > 0 && !tripped.length && !result?.short && !result?.chatter && <span className="tiny muted desk-only">{said[said.length - 1]}</span>}
           </div>
 
@@ -595,7 +613,7 @@ export function LabCanvas({ labId }: { labId: string }) {
                   {(selPart.kind === 'lamp' || selPart.kind === 'load') && (
                     <label className="lab-field">
                       <span>Watts</span>
-                      <input className="input" type="number" inputMode="decimal" min={1} value={selPart.watts ?? ''} placeholder={selPart.kind === 'lamp' ? '10' : '500'} onChange={(e) => edit((d) => void (d.parts.find((q) => q.id === selPart.id)!.watts = Math.max(1, Number(e.target.value) || 1)), `lab-w-${selPart.id}`)} />
+                      <NumInput key={selPart.id} className="input" min={0.1} value={selPart.watts} placeholder={selPart.kind === 'lamp' ? '10' : '500'} onChange={(n) => edit((d) => void (d.parts.find((q) => q.id === selPart.id)!.watts = n), `lab-w-${selPart.id}`)} />
                     </label>
                   )}
                   {selPart.kind === 'load' && (
@@ -628,7 +646,7 @@ export function LabCanvas({ labId }: { labId: string }) {
                   {(selPart.kind === 'pir' || selPart.kind === 'runon') && (
                     <label className="lab-field">
                       <span>Holds for, s</span>
-                      <input className="input" type="number" inputMode="decimal" min={1} value={selPart.hold ?? ''} onChange={(e) => edit((d) => void (d.parts.find((q) => q.id === selPart.id)!.hold = Math.max(1, Number(e.target.value) || 1)), `lab-h-${selPart.id}`)} />
+                      <NumInput key={selPart.id} className="input" min={1} value={selPart.hold} placeholder={selPart.kind === 'pir' ? '10' : '15'} onChange={(n) => edit((d) => void (d.parts.find((q) => q.id === selPart.id)!.hold = n), `lab-h-${selPart.id}`)} />
                     </label>
                   )}
                   {PART_SPEC[selPart.kind].hand === 'toggle' && selPart.kind !== 'mcb' && (
@@ -673,7 +691,11 @@ export function LabHome() {
   const p = useProject()
   const ro = useStore(readOnly)
   const { setUi, mutate } = act()
-  const lighting = p.circuits.filter((c) => c.kind === 'lighting' && p.points.some((x) => x.circuitId === c.id))
+  // one with only its switches put in so far has nothing to show yet
+  const lighting = p.circuits.filter((c) => c.kind === 'lighting').flatMap((c) => {
+    const sets = lightSets(p, c.id).length
+    return sets ? [{ c, sets }] : []
+  })
   const mine = p.schematics ?? []
   const groups = ['Lighting', 'Control', 'Heating'] as const
   return (
@@ -706,11 +728,10 @@ export function LabHome() {
           {lighting.length > 0 && (
             <div className="col gap8">
               <div className="section-title" style={{ margin: 0 }}>
-                This build’s lighting
+                This job’s lighting
               </div>
               <div className="grid cards">
-                {lighting.map((c) => {
-                  const sets = p.switching.filter((g) => worked(g).some((id) => p.points.find((x) => x.id === id)?.circuitId === c.id)).length
+                {lighting.map(({ c, sets }) => {
                   return (
                     <button key={c.id} className="card click lab-card" onClick={() => setUi({ labId: `live:${c.id}` })}>
                       <span className="swatch" style={{ background: c.color }} />
@@ -731,7 +752,7 @@ export function LabHome() {
           {mine.length > 0 && (
             <div className="col gap8">
               <div className="section-title" style={{ margin: 0 }}>
-                Kept in this build
+                Kept in this job
               </div>
               <div className="grid cards">
                 {mine.map((s) => (
@@ -751,7 +772,7 @@ export function LabHome() {
                       aria-label={`Delete ${s.name}`}
                       onClick={async (e) => {
                         e.stopPropagation()
-                        if (await confirmDialog('Delete this diagram?', `“${s.name}” will be removed from this build. You can undo this.`)) {
+                        if (await confirmDialog('Delete this diagram?', `“${s.name}” will be removed from this job. You can undo this.`)) {
                           mutate((d) => void (d.schematics = (d.schematics ?? []).filter((x) => x.id !== s.id)))
                           useStore.getState().toastUndo(`“${s.name}” deleted`)
                         }

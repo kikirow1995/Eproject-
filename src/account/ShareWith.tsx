@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ShareOpts } from '../model/share'
 import { useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
+import { Some } from '../ui/Arrange'
 import { confirmDialog, fmtDate, Seg } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
@@ -15,9 +16,6 @@ import { SendLink, type LinkTo } from './SendLink'
 import { SendSheet } from './SendSheet'
 import { contacts, copiesOf, customers, give, invite, sendTo, sentOf, stopSharing, takeBack, type CopyLine, type Customer, type SendTo, type SentLine } from './share'
 import { useAccount } from './state'
-
-/** More than this is slow to draw on an old phone: the rest come with a tap, or by typing. */
-const FEW = 300
 
 export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
   const p = useProject()
@@ -108,7 +106,8 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
           <div className="section-title">Who has it</div>
           {copies?.map((c) => {
             const who = people.find((x) => x.email === c.customer_email)
-            const behind = p.updated > c.shared_at
+            // not by the times alone: the clock on this device may be wrong
+            const behind = c.was ? c.was !== p.updated : p.updated > c.shared_at
             return (
               <div key={c.id} className="who-line" style={{ flexWrap: 'wrap' }}>
                 <UserRound size={17} color="var(--muted)" />
@@ -185,9 +184,7 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
 function Pick({ list, client, creator, hasIt, off, onPick, onNew }: { list: Contact[]; client: string; creator: boolean; hasIt: (email: string) => string | undefined; off: boolean; onPick: (c: Contact) => void; onNew: (typed: string) => void }) {
   const [q, setQ] = useState('')
   const [which, setWhich] = useState<Which>('all')
-  const [more, setMore] = useState(false)
   const found = findPeople(list, q, which, client)
-  const shown = more ? found : found.slice(0, FEW)
   const both = list.some((c) => c.kind === 'engineer') && list.some((c) => c.kind === 'customer')
   return (
     <>
@@ -206,25 +203,24 @@ function Pick({ list, client, creator, hasIt, off, onPick, onNew }: { list: Cont
           ]}
         />
       )}
-      {shown.length > 0 && (
+      {found.length > 0 && (
         <div className="pick-list" role="list" aria-label="People to send it to">
-          {shown.map((c) => (
-            <button key={c.email} role="listitem" className="pick" disabled={off || c.ours} onClick={() => onPick(c)}>
-              {c.kind === 'engineer' ? <HardHat size={18} color="var(--muted)" /> : <UserRound size={18} color="var(--muted)" />}
-              <span className="grow" style={{ minWidth: 0 }}>
-                <span className="bold ellipsis">{c.name || c.email}</span>
-                <span className="tiny muted ellipsis">{[c.name && c.email, c.company].filter(Boolean).join(' · ') || (c.kind === 'engineer' ? 'Engineer' : 'Customer')}</span>
-              </span>
-              {c.ours ? <span className="chip">Has all your jobs</span> : hasIt(c.email) ? <span className="chip ok">{hasIt(c.email)}</span> : c.email === tidy(client) ? <span className="chip accent">This job’s client</span> : c.joined === false ? <span className="chip warn">Not joined yet</span> : null}
-              {!c.ours && <ChevronRight size={17} color="var(--muted)" />}
-            </button>
-          ))}
+          <Some rows={found} first={12} every={`${which}:${q}`}>
+            {(rows) =>
+              rows.map((c) => (
+                <button key={c.email} role="listitem" className="who-row" disabled={off || c.ours} onClick={() => onPick(c)}>
+                  {c.kind === 'engineer' ? <HardHat size={18} color="var(--muted)" /> : <UserRound size={18} color="var(--muted)" />}
+                  <span className="grow" style={{ minWidth: 0 }}>
+                    <span className="bold ellipsis">{c.name || c.email}</span>
+                    <span className="tiny muted ellipsis">{[c.name && c.email, c.company].filter(Boolean).join(' · ') || (c.kind === 'engineer' ? 'Engineer' : 'Customer')}</span>
+                  </span>
+                  {c.ours ? <span className="chip">Has all your jobs</span> : hasIt(c.email) ? <span className="chip ok">{hasIt(c.email)}</span> : c.email === tidy(client) ? <span className="chip accent">This job’s client</span> : c.joined === false ? <span className="chip warn">Not joined yet</span> : null}
+                  {!c.ours && <ChevronRight size={17} color="var(--muted)" />}
+                </button>
+              ))
+            }
+          </Some>
         </div>
-      )}
-      {found.length > shown.length && (
-        <button className="btn sm ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setMore(true)}>
-          Show the other {found.length - shown.length}
-        </button>
       )}
       {!found.length && <p className="small muted">{q.trim() ? `Nobody in your list matches “${q.trim()}”.` : creator ? 'There is nobody in your list yet.' : 'There is nobody in your list yet. Customers you share with, and clients whose email is on a job, are kept here for next time.'}</p>}
       <button className="btn sm" style={{ alignSelf: 'flex-start' }} disabled={off} onClick={() => onNew(q)} data-tour="pick-new">

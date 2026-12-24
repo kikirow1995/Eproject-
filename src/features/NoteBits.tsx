@@ -45,7 +45,7 @@ export function PinPicker({ onPick, onClose }: { onPick: (on: { t: NoteOn; id?: 
             <div className="tiny muted">Not about any one place</div>
           </div>
         </button>
-        <div className="col" style={{ maxHeight: '46vh', overflow: 'auto' }}>
+        <div className="col">
           {list.map((f) => (
             <button key={f.key} className="list-item" onClick={() => onPick({ t: NOTE_ON[f.type]!, id: f.id })}>
               <span className="swatch" style={{ background: f.color ?? 'var(--line-2)' }} />

@@ -44,7 +44,11 @@ function refit() {
 
 /** The parts of the screen's state that a step relies on. */
 function viewOf(ui: UI): string {
-  return JSON.stringify([ui.screen, ui.tab, ui.mode, ui.tool, ui.buildingId, ui.levelId, ui.face, ui.panel, ui.selection, ui.explorer, ui.diagram, ui.certId, ui.circuitDetail, ui.testView, ui.moreView, ui.dockShut])
+  return JSON.stringify([
+    ...[ui.screen, ui.tab, ui.mode, ui.tool, ui.buildingId, ui.levelId, ui.face, ui.elev, ui.panel, ui.selection, ui.explorer, ui.diagram, ui.certId, ui.circuitDetail, ui.testView, ui.moreView, ui.labId, ui.dockShut],
+    // what is shown and what is hidden, how items are wired as they go in, and the switches
+    ...[ui.layers, ui.hidden, ui.solo, ui.autoWire, ui.operate, ui.sw, ui.off, ui.day, ui.viewAs],
+  ])
 }
 const mark = () => {
   const st = useStore.getState()
@@ -55,8 +59,33 @@ function note() {
   const p = useStore.getState().project
   const step = get().step
   if (p?.id !== DEMO_ID) return
-  // seen to the end: nothing left to carry on with
-  void writeMark({ step: step >= STEPS.length - 1 ? 0 : step, updated: p.updated, origin, view })
+  void writeMark({ step, updated: p.updated, origin, view })
+}
+
+/** The house once the demo has got to its end: a job of theirs, as the last step says, and out of the demo's reach. */
+let given: { id: ID; name: string; updated: string } | undefined
+/** Making it so, while that is going on. */
+let handing: Promise<void> = Promise.resolve()
+
+function handOver() {
+  handing = (async () => {
+    if (!demoJob()) return
+    const name = await makeTheirs()
+    const p = useStore.getState().project
+    given = name && p ? { id: p.id, name, updated: p.updated } : undefined
+    // there is nothing left to carry on with
+    await writeMark(undefined)
+  })()
+  return handing
+}
+
+/** The demo goes round again: the house from the last time goes too, if nobody has touched it. */
+async function clearGiven() {
+  const was = given
+  given = undefined
+  const st = useStore.getState()
+  const m = was && ((st.own ?? st.project)?.id === was.id ? (st.own ?? st.project)! : st.index.find((x) => x.id === was.id))
+  if (was && m && m.name === was.name && m.updated === was.updated && !st.settings.filing?.jobs[was.id]) await st.deleteProject(was.id)
 }
 /** What of the screen is worth going back to in the user's own job. */
 function screenOf(ui: UI): Partial<UI> {
@@ -89,6 +118,10 @@ function schedule() {
 
 /** Put the job on screen as it stands at the start of a step, every earlier step made. */
 async function rebuild(i: number) {
+  // looked at as the client sees it, nothing could be built
+  await useStore.getState().viewAsClient(false)
+  await handing.catch(() => undefined)
+  await clearGiven()
   const st = useStore.getState()
   // given a name of its own while the demo was stopped: somebody wants to keep it
   if (demoJob() && demoJob()!.name !== DEMO_NAME) await setAside()
@@ -111,7 +144,7 @@ async function setAside() {
   const name = await makeTheirs()
   // no room for a second copy just now: better no demo than to build over theirs
   if (demoJob()) throw new Error('The house that is there could not be moved out of the way')
-  if (name) useStore.getState().toast(`Your own demo house is safe: it is in Projects as “${name}”.`, 6000)
+  if (name) useStore.getState().toast(`Your own demo house is safe: it is in Jobs as “${name}”.`, 6000)
 }
 
 async function enter(i: number, how: 'forward' | 'jump') {
@@ -147,6 +180,10 @@ async function take(step: Step, i: number, how: 'forward' | 'jump', my: number) 
   if (step.run) {
     await wait(LEAD / get().speed)
     if (my !== token) return
+    // something was changed, or taken back with Undo, in the moment before: it is built again rather than built on
+    if (st().project !== p0 && how === 'forward') return take(step, i, 'jump', my)
+    // another job was opened in that moment: the demo's walls and sockets are not to go on it
+    if (st().project?.id !== DEMO_ID) return set({ busy: false, playing: false })
     st().mutate((d) => step.run!(d, c))
   }
   note()
@@ -159,6 +196,10 @@ async function take(step: Step, i: number, how: 'forward' | 'jump', my: number) 
   if (step.go) {
     st().goTo(step.go(c), true)
     st().select(null)
+  }
+  if (i === STEPS.length - 1) {
+    await handOver()
+    if (my !== token) return
   }
   set({ busy: false, ring: sel(step.then ?? step.at, c) })
   // the view has to settle (a 3D view to open, a level to change) before what it reports is taken as the demo's own doing
@@ -283,12 +324,21 @@ export async function leaveTour(keep: boolean) {
   left = undefined
   const step = get().step
   try {
+    await handing.catch(() => undefined)
+    // seen to the end, it is theirs already
+    const mine = given
+    given = undefined
     // one with a new name is somebody's, whatever was pressed
     const theirs = keep || (demoJob()?.name ?? DEMO_NAME) !== DEMO_NAME
     const st = useStore.getState()
-    const open = st.project?.id === DEMO_ID
+    const open = st.project?.id === DEMO_ID || (!!mine && st.project?.id === mine.id)
+    if (mine && !keep) {
+      const now = st.index.find((m) => m.id === mine.id)
+      // kept for a while in case it is wanted after all, if anything was done to it
+      if (now?.name === mine.name) await (now.updated === mine.updated ? st.deleteProject(mine.id) : st.binProject(mine.id))
+    }
     if (theirs) {
-      const name = await makeTheirs()
+      const name = (await makeTheirs()) ?? mine?.name
       const p = useStore.getState().project
       if (keep && open && p) {
         // tidy the screen: no half-open tool, everything on show, the plan of the ground floor
@@ -296,7 +346,7 @@ export async function leaveTour(keep: boolean) {
         const l = b?.levels.reduce((m, x) => (Math.abs(x.elevation) < Math.abs(m.elevation) ? x : m), b.levels[0])
         useStore.getState().setUi({ ...CLEAR, layers: { ...defaultLayers }, buildingId: b?.id ?? '', levelId: l?.id ?? '', fitNonce: Date.now() })
       }
-      if (name) useStore.getState().toast(`Kept in Projects as “${name}”. It is yours: the demo will not touch it.`, 5000)
+      if (name) useStore.getState().toast(`Kept in Jobs as “${name}”. It is yours: the demo will not touch it.`, 5000)
     } else if (demoJob()) await st.deleteProject(DEMO_ID)
     // the demo can still be picked up from here another day; it builds a new house to do it
     await writeMark(step > 0 && step < STEPS.length - 1 ? { step } : undefined)
@@ -307,7 +357,7 @@ export async function leaveTour(keep: boolean) {
     }
   } catch (e) {
     console.error(e)
-    useStore.getState().toast('The demo house could not be moved, so it has been left as it is in Projects.')
+    useStore.getState().toast('The demo house could not be moved, so it has been left as it is in Jobs.')
   }
   origin = undefined
   view = undefined
@@ -325,8 +375,11 @@ export async function cameBack() {
     const had: Mark | undefined = await readMark()
     const job = demoJob()
     if (!job || get().on || get().menu || get().back) return
-    if (!isDemos(job, had)) {
-      await makeTheirs(false)
+    const done = !!had && had.step >= STEPS.length - 1
+    if (done || !isDemos(job, had)) {
+      // seen to the end, it had been said to be theirs
+      await makeTheirs(done)
+      if (done) await writeMark(undefined)
       return
     }
     origin = had?.origin

@@ -3,6 +3,7 @@ import { defaultSettings } from '../model/store'
 import { buildDemo, buildSiteDemo } from '../model/demo'
 import { POINT_KINDS } from '../model/catalog'
 import { newQuote, makeInvoice, tradeOf } from '../model/quote'
+import type { Certificate } from '../model/types'
 import { PointSymbol } from '../plan/symbols'
 import { buildChartPdf, lastInspection, roomsServed } from './chartPdf'
 import { grow, readPath, ring } from './draw'
@@ -62,6 +63,25 @@ describe('the chart for the board door', () => {
     const kitchen = p.circuits.find((c) => c.kind === 'cooker')!
     expect(roomsServed(p, kitchen)).toEqual([expect.stringMatching(/Kitchen/)])
     expect(lastInspection(p)).toEqual({})
+  })
+})
+
+describe('the dates on the door chart', () => {
+  const cert = (more: object) => ({ id: Math.random().toString(36), formId: 'eicr', number: 'X', status: 'issued', created: '', updated: '', data: {}, ...more }) as unknown as Certificate
+
+  it('are those of the last inspection of all of it, not the day the paper went out or an extra circuit went in', () => {
+    const p = buildDemo()
+    p.certificates = [
+      cert({ issued: '2026-03-20', firstIssued: '2026-03-20', whole: true, covers: [], data: { inspDateFrom: '2026-03-02', inspDateTo: '2026-03-03', nextInspectionDate: '2031-03-03' } }),
+      cert({ formId: 'eic', issued: '2026-09-01', covers: [p.circuits[0].id], data: { nextInspection: '10 years' } }),
+    ]
+    expect(lastInspection(p)).toEqual({ last: '2026-03-03', next: '2031-03-03' })
+    // with nothing but the extra circuit there is nothing to say
+    p.certificates.shift()
+    expect(lastInspection(p)).toEqual({})
+    // a report brought in from outside counts, and one that does not say what it is for where there is nothing better
+    p.certificates.push(cert({ issued: '2020-05-01', file: { due: '2030-05-01' } }))
+    expect(lastInspection(p)).toEqual({ last: '2020-05-01', next: '2030-05-01' })
   })
 })
 

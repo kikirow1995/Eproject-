@@ -29,7 +29,7 @@ export async function deleteSelection(of?: Selection) {
       return
     }
     if (!b?.grounds && p.buildings.filter((x) => !x.grounds).length <= 1) {
-      toast('A project needs at least one building.')
+      toast('A job needs at least one building.')
       return
     }
     if (!(await confirmDialog('Delete this building?', 'All of its levels, rooms, boards, points and assets will be removed. You can undo this.'))) return

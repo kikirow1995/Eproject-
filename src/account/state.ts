@@ -47,8 +47,12 @@ export interface AccountState {
   /** Working from what is on the device, with no way to reach the account just now. */
   offline: boolean
   sync: 'idle' | 'busy' | 'waiting'
+  /** What the account would not take the last time, by name, though there is a connection. */
+  stuck?: string[]
   /** Requests that are waiting for the person signed in to do something. */
   asks?: number
+  /** Things said about the app with something on them that the person signed in has not seen. */
+  told?: number
   /** Jobs that engineers in other companies have sent, waiting to be added or turned down. */
   offers?: Offer[]
   /** When everything here was last the same as in the account. */

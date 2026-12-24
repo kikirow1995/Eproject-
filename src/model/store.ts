@@ -2,22 +2,24 @@ import { produce } from 'immer'
 import { draftsForCopy, keepIssued } from '../certs/life'
 import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
-import { merged, tookIn } from './settle'
+import { merged, threeWays, tookIn } from './settle'
 import { settleAttics } from './attic'
 import { create } from 'zustand'
-import { putPictures, sweepPictures } from '../platform/pictures'
+import { borrow, putPictures, sweepPictures } from '../platform/pictures'
 import { leftBehind, onStorageProblem, requestPersistence, storage, type KV } from '../platform/storage'
 import { onOthers, tellOthers } from '../platform/windows'
-import { builtIn, takeCompany } from './company'
+import type { JobsShow } from './arrange'
+import { builtIn, settingsOn, takeCompany } from './company'
 import { buildDemo, buildSiteDemo } from './demo'
 import { stairLayout, stairCount, stairRise } from '../geom/geom'
 import type { Face, WallFace } from './faces'
+import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './filing'
 import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
 import { isOpen, keepNotes, openCount } from './notes'
 import { keepPhotos, pictureIds } from './photos'
 import { overall } from './progress'
-import { copyPaper, linesOf, paperId } from './papers'
+import { copyPaper, keepPrices, linesOf, paperId, papersOf } from './papers'
 import { tradeOf } from './quote'
 import { clientCopy, sharedBy, type ShareOpts } from './share'
 import { ensureGrounds, groundsOf, keepRegister } from './site'
@@ -70,7 +72,7 @@ export interface ToastMore {
 }
 
 export interface UI {
-  screen: 'home' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'account'
+  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'feedback' | 'account'
   tab: Tab
   mode: Mode
   buildingId: ID
@@ -99,6 +101,9 @@ export interface UI {
   highlightCables: ID[]
   circuitDetail?: ID
   certId?: ID
+  /** Which folder the list of jobs is showing, or the archive; and which of the jobs in it. */
+  jobsAt?: ID | 'away'
+  jobsShow?: JobsShow
   /** Which page of the certificate library is showing, and the template being written. */
   libView?: 'certs' | 'templates'
   /** A certificate asked for before its job was open: which form, and which template. */
@@ -160,7 +165,7 @@ export interface UI {
   testView?: 'schedule' | 'points' | 'legs' | 'p2p'
   /** The board being tested one reading at a time. */
   guideBoard?: ID
-  moreView?: 'menu' | 'project' | 'materials' | 'data' | 'share' | 'photos' | 'prices' | 'drawings'
+  moreView?: 'menu' | 'project' | 'materials' | 'data' | 'share' | 'photos' | 'prices' | 'drawings' | 'files'
   /** Which page of Materials and prices is showing. */
   pricePage?: 'materials' | 'quote' | 'invoice'
   /** Which of the job's quotes and invoices it shows. */
@@ -200,6 +205,11 @@ export const defaultSettings = (): Settings => ({
 })
 
 const HISTORY = 80
+
+/** Light or dark, on the page itself. There is no page while the app is being tested. */
+const wear = (theme: Settings['theme']) => {
+  if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme
+}
 
 /** What became of the builds in a file: new here, newer than the one here, no newer than the one here, or not readable; and photos there was no room for. */
 export interface TakenIn {
@@ -309,7 +319,9 @@ function metaOf(p: Project): ProjectMeta {
     name: p.name,
     ref: p.ref,
     siteAddress: p.siteAddress,
+    postcode: p.sitePostcode,
     clientName: p.client.name,
+    created: p.created ?? '',
     updated: p.updated,
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
@@ -495,7 +507,7 @@ async function readList(kv: KV): Promise<Listed> {
       const shared = was.get(id)
       was.delete(id)
       const row = own && shared ? ((shared.updated ?? '') > (own.updated ?? '') ? shared : own) : (own ?? shared)
-      if (row !== own || !row?.pictures || !row.papers) old.push(id)
+      if (row !== own || !row?.pictures || !row.papers || row.created === undefined) old.push(id)
       return row ?? kv.get<Project>(key).then((p) => metaOf(migrate(p!))).catch(() => undefined)
     }),
   )
@@ -503,7 +515,8 @@ async function readList(kv: KV): Promise<Listed> {
 }
 
 /** Put a build and its line in the list on the device, both or neither. The list on screen changes in the same step, so the two are never seen apart. */
-function put(kv: KV, p: Project): Promise<void> {
+function put(kv: KV, as: Project): Promise<void> {
+  const p = keepPrices(as, tradeOf(useStore.getState().settings))
   const row = metaOf(p)
   useStore.setState((s) => ({ index: [row, ...s.index.filter((m) => m.id !== p.id)] }))
   return kv.setMany([
@@ -519,10 +532,21 @@ function idFor(p: Project): ID {
   return `${p.id}-${p.shared ? 'copy' : 'own'}`
 }
 
-/** Numbers already given out on a build that has come in are not given out again. */
+/** The highest of the app's own numbers among these, Q0012 and the like. One somebody has made up for themselves is not one of a run. */
+const highestOf = (what: 'Q' | 'INV', numbers: (string | undefined)[]): number => Math.max(0, ...numbers.map((x) => Number(new RegExp(`^${what}(\\d{4,6})$`).exec(x?.trim() ?? '')?.[1] ?? 0)))
+
+/** Numbers already given out on a build that has come in are not given out again: certificates, quotes and invoices. Another company's go by numbers of their own. */
 function passNumbers(projects: Project[]) {
-  const top = Math.max(0, ...projects.filter((p) => !p.shared).map((p) => highestAny(p.certificates)))
-  if (top >= useStore.getState().settings.certSeq) useStore.getState().setSettings((s) => void (s.certSeq = Math.max(s.certSeq, top + 1)))
+  const ours = projects.filter((p) => !p.shared && !p.from)
+  const papers = ours.flatMap(papersOf)
+  const top = { cert: Math.max(0, ...ours.map((p) => highestAny(p.certificates))), quote: highestOf('Q', papers.map((q) => q.number)), invoice: highestOf('INV', papers.map((q) => q.invoice?.number)) }
+  const { settings } = useStore.getState()
+  const t = tradeOf(settings)
+  if (top.cert < settings.certSeq && top.quote < t.quoteSeq && top.invoice < t.invoiceSeq) return
+  useStore.getState().setSettings((s) => {
+    s.certSeq = Math.max(s.certSeq, top.cert + 1)
+    if (top.quote >= t.quoteSeq || top.invoice >= t.invoiceSeq) s.trade = { ...tradeOf(s), quoteSeq: Math.max(t.quoteSeq, top.quote + 1), invoiceSeq: Math.max(t.invoiceSeq, top.invoice + 1) }
+  })
 }
 
 /** Builds saved in the stand-in store, on a day the device's own would not open, brought in beside the rest. Nothing is written over. */
@@ -640,7 +664,7 @@ async function lookAgain(): Promise<void> {
   set({ index: list.index })
   if (saved && !settingsFrom && JSON.stringify(whole(saved)) !== JSON.stringify(get().settings)) {
     set({ settings: whole(saved) })
-    document.documentElement.dataset.theme = get().settings.theme
+    wear(get().settings.theme)
   }
   const cur = get().own ?? get().project
   if (!cur) return
@@ -673,6 +697,24 @@ function keepBoth() {
   known.clear()
   useStore.setState((s) => ({ project: s.project && apart(s.project), past: s.past.map(apart), future: s.future.map(apart) }))
   useStore.getState().toast('This job was changed in another window at the same time. Both are kept: this one now has “(second version)” after its name.', 9000)
+}
+
+/**
+ * Where a run of cables, or a circuit being wired on from, had got to before each change. Undo takes the pen back there
+ * along with the cable: the next one is not drawn from the item that was tapped by mistake.
+ */
+type Pen = Pick<UI, 'cableDraft' | 'cableRoute' | 'cableH' | 'chainFrom'>
+let pens = new WeakMap<Project, Pen>()
+const penOf = ({ cableDraft, cableRoute, cableH, chainFrom }: UI): Pen => ({ cableDraft, cableRoute, cableH, chainFrom })
+/** That run is done with: Undo from here on leaves the pen alone. */
+export function dropPens() {
+  pens = new WeakMap()
+}
+function withPen(ui: UI, pen: Pen | undefined): UI {
+  if (!pen) return ui
+  if (ui.tool === 'connect') return { ...ui, ...(pen.cableDraft ? pen : {}), cableDraft: pen.cableDraft, chainFrom: ui.chainFrom }
+  if (ui.tool === 'point' && !ui.autoWire) return { ...ui, chainFrom: pen.chainFrom }
+  return ui
 }
 
 /** What Undo does first, while a run of walls or a shape is being drawn. True: that was all there was to do. */
@@ -762,7 +804,7 @@ function show(p: Project) {
     // typing on in the next job is not part of what was being typed in the last one
     coalesceKey: undefined,
     // a site opens on the whole site, a house on its ground floor
-    ui: { ...baseUi(), screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : p.only === 'paper' ? { tab: 'more' as const, moreView: 'prices' as const, pricePage: p.quote?.direct ? ('invoice' as const) : ('quote' as const) } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
+    ui: { ...baseUi(), jobsAt: useStore.getState().ui.jobsAt, screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : p.only === 'paper' ? { tab: 'more' as const, moreView: 'prices' as const, pricePage: p.quote?.direct ? ('invoice' as const) : ('quote' as const) } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
   })
 }
 
@@ -772,10 +814,10 @@ const PAGE: Record<Tab, string> = { model: 'the plan', circuits: 'Circuits', tes
 /** The page that is showing, to come straight back to. */
 export function wayBack(s: { ui: UI; project: Project | null; own: Project | null }): NonNullable<UI['from']> {
   const u = s.ui
-  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView } = u
+  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow } = u
   const label =
-    screen === 'home' ? 'Home' : screen === 'papers' ? 'Quotes and invoices' : screen === 'library' ? 'the certificate library' : tab === 'certs' && certId ? 'the certificate' : tab === 'more' && moreView === 'prices' ? (pricePage === 'invoice' ? 'the invoice' : pricePage === 'materials' ? 'the materials' : 'the quote') : tab === 'more' && moreView === 'photos' ? 'the photos' : PAGE[tab]
-  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView } }
+    screen === 'home' ? 'Home' : screen === 'jobs' ? 'your jobs' : screen === 'papers' ? 'Quotes and invoices' : screen === 'library' ? 'the certificate library' : tab === 'certs' && certId ? 'the certificate' : tab === 'more' && moreView === 'prices' ? (pricePage === 'invoice' ? 'the invoice' : pricePage === 'materials' ? 'the materials' : 'the quote') : tab === 'more' && moreView === 'photos' ? 'the photos' : tab === 'more' && moreView === 'files' ? 'the files' : PAGE[tab]
+  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow } }
 }
 
 const STOPPED = 'Your membership is not running, so nothing can be added or changed. Start it on the Account page.'
@@ -812,6 +854,32 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
 export async function addQuietly(p: Project): Promise<boolean> {
   if (barred()) return false
   await put(await storage(), migrate(p))
+  tellOthers()
+  return true
+}
+
+/**
+ * Change a job wherever it is: the one that is open, one that is being looked at as the client sees it, or one that is
+ * not open at all. It is not one for Undo. For what comes from the account, and for work that was still being got ready
+ * when whoever was doing it moved on. False: it is not on the device any more.
+ */
+export async function putIn(id: ID, fn: (p: Project) => void, stamp: (updated: string) => string = nowIso): Promise<boolean> {
+  const { getState: get, setState: set } = useStore
+  const kv = await storage()
+  const as = (p: Project): Project => keepPrices(produce(p, (d) => (fn(d), void (d.updated = stamp(p.updated)))), tradeOf(get().settings))
+  const open = get().own ?? get().project
+  if (open?.id === id) {
+    const next = as(open)
+    known.add(next.updated)
+    // it was no step of theirs, so stepping back does not take it out again
+    const too = (p: Project): Project => produce(p, (d) => void fn(d))
+    set((s) => (s.own ? { own: next } : { project: next, past: s.past.map(too), future: s.future.map(too), undone: s.undone.map(too), ui: keepUi(s.ui, next) }))
+    await put(kv, next)
+  } else {
+    const raw = await kv.get<Project>(`project:${id}`).catch(() => undefined)
+    if (!raw) return false
+    await put(kv, as(migrate(raw)))
+  }
   tellOthers()
   return true
 }
@@ -860,11 +928,11 @@ export const useStore = create<State>((set, get) => ({
       list = { index: [], old: [], gone: 1 }
       saved = undefined
       last = undefined
-      setTimeout(() => get().toast('Saved projects could not be read on this device, so nothing will be kept after you leave. Reload the page to try again.', 9000), 300)
+      setTimeout(() => get().toast('Saved jobs could not be read on this device, so nothing will be kept after you leave. Reload the page to try again.', 9000), 300)
     }
     const settings = whole(saved)
     set({ ready: true, index: list.index, settings, storageKind: kv.kind })
-    document.documentElement.dataset.theme = settings.theme
+    wear(settings.theme)
     const own = settings.builtIn ? undefined : builtIn()
     if (own)
       get().setSettings((s) => {
@@ -880,7 +948,7 @@ export const useStore = create<State>((set, get) => ({
 
   async createProject(name, demo, kind, first) {
     if (barred()) return
-    const p = demo === 'site' ? buildSiteDemo() : demo ? buildDemo() : newProject(name || 'Untitled project')
+    const p = demo === 'site' ? buildSiteDemo() : demo ? buildDemo() : newProject(name || 'Untitled job')
     if (demo && name) p.name = name
     if (!demo && kind === 'site') {
       p.kind = 'site'
@@ -898,8 +966,9 @@ export const useStore = create<State>((set, get) => ({
     await get().save()
     leaveClientView()
     const kv = await storage()
-    let proj = migrate({ ...p, id: file ? idFor(p) : get().index.some((m) => m.id === p.id) ? uid() : p.id })
-    delete proj.from
+    // whoever's it was, it is one's own from here on
+    const { from: _from, ...mine } = p
+    let proj = migrate({ ...mine, id: file ? idFor(p) : get().index.some((m) => m.id === p.id) ? uid() : p.id })
     let how: 'added' | 'replaced' | 'same' | 'beside' = 'added'
     const lost = file ? await putPictures(file.pictures) : 0
     const have = file && get().index.find((m) => m.id === proj.id)
@@ -933,9 +1002,10 @@ export const useStore = create<State>((set, get) => ({
     const kv = await storage()
     const got: TakenIn = { added: 0, replaced: 0, kept: 0, bad: 0, lost: await putPictures(pictures) }
     const inNow: Project[] = []
-    for (const raw of list) {
+    for (const was of list) {
       // one that is damaged must not stop the rest from coming back
       try {
+        const { from: _from, ...raw } = was
         const proj = migrate({ ...raw, id: idFor(raw) })
         if (!proj.id) throw new Error('no build')
         const have = get().index.find((m) => m.id === proj.id)
@@ -1004,7 +1074,7 @@ export const useStore = create<State>((set, get) => ({
     if (!cur) return
     set((s) => ({
       own: cur,
-      project: clientCopy(cur, sharedBy(s.settings), opts),
+      project: clientCopy(cur, sharedBy(settingsOn(cur, s.settings)), opts),
       ui: { ...s.ui, viewAs: true, tool: 'select', selection: null, panel: 'none', pickGroup: undefined, pickWall: false, cableDraft: undefined, chainFrom: undefined, tab: s.ui.tab === 'more' ? 'model' : s.ui.tab },
     }))
   },
@@ -1020,7 +1090,7 @@ export const useStore = create<State>((set, get) => ({
       raw = undefined
     }
     if (!raw) {
-      get().toast('That project could not be loaded.')
+      get().toast('That job could not be loaded.')
       return
     }
     try {
@@ -1035,7 +1105,8 @@ export const useStore = create<State>((set, get) => ({
   async closeProject() {
     await get().save()
     leaveClientView()
-    set({ project: null, past: [], future: [], ui: { ...baseUi(), screen: 'home' } })
+    // the folder it was picked from is the one that is open when the list is gone back to
+    set((s) => ({ project: null, past: [], future: [], ui: { ...baseUi(), jobsAt: s.ui.jobsAt, screen: 'home' } }))
     const kv = await storage()
     await kv.del('last')
   },
@@ -1089,7 +1160,7 @@ export const useStore = create<State>((set, get) => ({
     const kv = await storage()
     const raw = await kv.get<Project>(`project:${id}`).catch(() => undefined)
     if (!raw) {
-      get().toast('That project could not be loaded.')
+      get().toast('That job could not be loaded.')
       return
     }
     // the certificates issued for the first job belong to it alone; drafts go along, with numbers of their own
@@ -1109,6 +1180,11 @@ export const useStore = create<State>((set, get) => ({
       get().setSettings((s) => void (s.trade = { ...tradeOf(s), quoteSeq: trade.quoteSeq + 1 }))
     }
     if (certs.length) get().setSettings((s) => void (s.certSeq = seq))
+    // beside the one it was made from, in the same folder
+    const folder = folderOf(filingOf(get().settings), id)
+    if (folder) get().setSettings((s) => fileJobs(s, [copy.id], folder))
+    // another company's photos are with that company, and the job they are on goes back to them
+    if (raw.from) await borrow(pictureIds(raw), raw.from.firm)
     await put(kv, copy)
     tellOthers()
   },
@@ -1132,6 +1208,9 @@ export const useStore = create<State>((set, get) => ({
     const to = uid()
     const as = (q: Project): Project => (q.id === id ? { ...q, id: to, name: name ?? q.name, ...(q.from ? { from: { ...q.from, id: to } } : {}) } : q)
     await put(kv, as(migrate(from)))
+    // the guided demo numbers its papers as it goes: once its house is a job like any other, the next one follows on
+    passNumbers([as(migrate(from))])
+    if (get().settings.filing?.jobs[id]) get().setSettings((s) => carryFiling(s, id, to))
     if (onScreen()) {
       set((s) => ({ project: s.project && as(s.project), own: s.own && as(s.own), past: s.past.map(as), future: s.future.map(as), undone: s.undone.map(as) }))
       await kv.set('last', to)
@@ -1173,6 +1252,7 @@ export const useStore = create<State>((set, get) => ({
     }
     // the attic goes up and down with the roof
     const next = produce(settleAttics(changed, cur), (d) => void (d.updated = nowIso()))
+    if (!merge) pens.set(cur, penOf(get().ui))
     set((s) => ({
       project: next,
       past: merge ? s.past : [...s.past.slice(-HISTORY + 1), cur],
@@ -1207,7 +1287,8 @@ export const useStore = create<State>((set, get) => ({
     const before = kept === was ? past.slice(0, -1) : past.slice(0, -1).map((x) => keepIssued(project, x, true))
     // a time of its own, so that this is not taken for the older version it was
     const back = produce(kept, (d) => void (d.updated = nowIso()))
-    set((s) => ({ project: back, past: before, future: [project, ...future], coalesceKey: undefined, dirty: true, ui: keepUi(s.ui, back) }))
+    pens.set(project, penOf(get().ui))
+    set((s) => ({ project: back, past: before, future: [project, ...future], coalesceKey: undefined, dirty: true, ui: keepUi(withPen(s.ui, pens.get(was)), back) }))
     if (kept !== was) get().toast('An issued certificate stays issued. To change it, open it and press Amend.', 6000)
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
@@ -1217,12 +1298,14 @@ export const useStore = create<State>((set, get) => ({
     const { past, project, future } = get()
     if (!project || future.length === 0 || readOnly(get())) return
     const on = produce(keepIssued(project, future[0], false), (d) => void (d.updated = nowIso()))
-    set((s) => ({ project: on, past: [...past, project], future: future.slice(1), coalesceKey: undefined, dirty: true, ui: keepUi(s.ui, on) }))
+    pens.set(project, penOf(get().ui))
+    set((s) => ({ project: on, past: [...past, project], future: future.slice(1), coalesceKey: undefined, dirty: true, ui: keepUi(withPen(s.ui, pens.get(future[0])), on) }))
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
   },
 
   setUi(patch) {
+    if (patch.tool && patch.tool !== get().ui.tool) dropPens()
     set((s) => ({
       ui: {
         ...s.ui,
@@ -1252,7 +1335,7 @@ export const useStore = create<State>((set, get) => ({
     const next = produce(before, fn)
     if (next === before) return
     set({ settings: next })
-    document.documentElement.dataset.theme = next.theme
+    wear(next.theme)
     settingsFrom ??= before
     settingsQueue = settingsQueue.then(writeSettings)
   },
@@ -1279,13 +1362,18 @@ export const useStore = create<State>((set, get) => ({
   changeSettings(text, fn) {
     const before = get().settings
     get().setSettings(fn)
-    if (get().settings === before) return
+    const after = get().settings
+    if (after === before) return
     get().toastWith(text, {
       label: 'Undo',
       run: () => {
+        // only what this did: anything typed while the message was up stays, and so does a number given out meanwhile
+        const now = get().settings
+        const back = threeWays(after, now, before)
+        const filing = putBackFiling(now.filing, back.filing)
         get().setSettings((s) => {
-          for (const k of Object.keys(s)) if (!(k in before)) delete (s as unknown as Record<string, unknown>)[k]
-          Object.assign(s, before)
+          for (const k of Object.keys(s)) if (!(k in back)) delete (s as unknown as Record<string, unknown>)[k]
+          Object.assign(s, back, filing ? { filing } : {})
         })
         get().toast('Put back')
       },
@@ -1414,10 +1502,10 @@ export const useStore = create<State>((set, get) => ({
     // as it stands now, with anything typed while looking
     if (!get().project || !get().dirty || get().own) return
     if (clash) keepBoth()
-    const project = get().project!
+    const project = keepPrices(get().project!, tradeOf(get().settings))
     known.add(project.updated)
     // Cleared first: an edit made while this is being written marks it dirty again.
-    set({ dirty: false })
+    set({ dirty: false, project })
     // in one go, so that both are kept if the page is on its way out. What the device will not take is held and tried again.
     await put(kv, project)
     tellOthers()

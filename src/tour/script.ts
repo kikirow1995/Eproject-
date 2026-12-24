@@ -4,6 +4,7 @@
 // which tool to pick up, and the change to make to the job — so the same list
 // plays forwards on screen, rebuilds the job to any step, and is run by a test.
 
+import { produce } from 'immer'
 import { faceAt } from '../model/faces'
 import { atticOf } from '../geom/attic'
 import { defaultRoof, roofOver, setPartRoof } from '../geom/roof'
@@ -13,7 +14,7 @@ import { pointKind } from '../model/catalog'
 import { fillReadings } from '../model/demo'
 import { addGround } from '../model/ground'
 import { addGang, setLightGroup } from '../model/lighting'
-import { addRoofWindow } from '../model/attic'
+import { addRoofWindow, settleAttics } from '../model/attic'
 import { addNote } from '../model/notes'
 import { allTo, gangKey } from '../model/operate'
 import { addAsset, addBoard, addCircuit, addLevel, addObservation, addOpening, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
@@ -918,7 +919,7 @@ export const SECTIONS: Section[] = [
         run: (p, c) => {
           const sh = addCircuit(p, c.id.cu, 'shower', { name: 'Electric shower', ib: 39.1 })
           c.id.shower = sh.id
-          const iso = addPoint(p, 'isolator', F(c, 7.4, 2.6, 2.1, S), undefined, undefined, { label: '45 A shower isolator' })
+          const iso = addPoint(p, 'isolator', F(c, 6.3, 2.35, 2.1, W), undefined, undefined, { label: '45 A shower isolator' })
           iso.circuitId = sh.id
           c.id.showerIso = iso.id
           connect(p, sh.id, { t: 'b', id: c.id.cu }, { t: 'p', id: iso.id }, 'feed')
@@ -1308,6 +1309,12 @@ export const SECTIONS: Section[] = [
         ui: { moreView: 'drawings' },
       },
       {
+        title: 'Everything on the job in one place',
+        say: 'Files has the certificates, quotes, photos, drawings and asset register of this job, each a tap away. Every job is on the Jobs page: keep them in folders, pin the ones you are on, and archive the old ones.',
+        at: '.job-line',
+        ui: { moreView: 'files' },
+      },
+      {
         title: 'Backups and settings',
         say: 'Also under More: a backup of the job to download, and settings for your engineers, test instruments and company. Put your name, address, registration number and logo in once and they go on every certificate and printout.',
         ui: { moreView: 'data' },
@@ -1337,7 +1344,7 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'That is the tour',
-        say: 'This house is now a job of your own: change anything, or start a new project from the home screen. The demo is always here, from the play button at the top of the Model tab.',
+        say: 'This house is now a job of your own: change anything, or start a new job from Home. The demo is always there, on Home and under More. Something wrong with the app, or an idea for it? Say so under More, in Feedback.',
         ui: scene('g', { mode: '3d', layers: { ...defaultLayers, allLevels: true } }),
         shot: { from: [-9, 11, -15], to: [5.5, 1.6, 6] },
       },
@@ -1373,16 +1380,17 @@ export const patchOf = resolve
  * made — with how the screen had been left. Nothing here touches the app.
  */
 export function replay(upTo: number, settings: Settings): { p: Project; c: Ctx; ui: Partial<UI> } {
-  const { p, c } = fresh(settings)
+  const { p: first, c } = fresh(settings)
+  let p = first
   let ui: Partial<UI> = {}
   for (let i = 0; i < Math.min(upTo, STEPS.length); i++) {
     const s = STEPS[i]
     ui = { ...ui, ...resolve(s.ui, c, p) }
-    s.run?.(p, c)
+    // as each change is made in the app: the attic is there, under the roof, for the steps that put windows in it
+    if (s.run) p = settleAttics(produce(p, (d) => s.run!(d, c)), p)
     ui = { ...ui, ...resolve(s.after, c, p) }
   }
-  keepRegister(p)
-  return { p, c, ui }
+  return { p: produce(p, (d) => keepRegister(d)), c, ui }
 }
 
 /** How long a step is left on screen for reading, in milliseconds. */

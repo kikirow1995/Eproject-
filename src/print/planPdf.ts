@@ -3,8 +3,10 @@
 
 import { jsPDF } from 'jspdf'
 import { routeOf } from '../elec/routes'
-import { atticLines } from '../geom/attic'
-import { bbox, centroid, closestOnSeg, fromSite, levelBelow, levelPoints, levelWalls, polyArea, sideAttic, stairCount, stairLayout, stairRise, toSite } from '../geom/geom'
+import { atticLines, headTags } from '../geom/attic'
+import { bbox, centroid, closestOnSeg, fromSite, levelBelow, levelPoints, levelWalls, polyArea, sideAttic, stairCount, stairLayout, stairRise, toSite, throughWall } from '../geom/geom'
+import { floorArea } from '../geom/regions'
+import { roofForm } from '../geom/roof'
 import { FAN_SWEEP, POINT_GROUPS, pointKind } from '../model/catalog'
 import { cableMakeup, isCeilingFan, switchLetters } from '../model/lighting'
 import { deviceName } from '../model/materials'
@@ -86,16 +88,34 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
       const lines = atticLines(b, l, 1.5)
       for (const [a, c] of lines.ridges) draw.poly(all([a, c]), { stroke: FAINT, width: 0.25, dash: [3, 1, 0.6, 1] }, false)
       for (const [a, c] of lines.head) draw.poly(all([a, c]), { stroke: FAINT, width: 0.2, dash: [1, 1] }, false)
+      const inWay = roofForm(b)?.holes.filter((h) => l.roofWindows?.some((w) => w.id === h.id)).map((h) => h.foot)
+      for (const x of headTags(lines.head, 18 / k, 2.4 / k, inWay)) draw.text('1.5 m headroom', at(x.at).x, at(x.at).y, { size: 5.6, colour: MUTED, align: 'center', up: x.up })
+      // windows in the slopes, and dormers with their fronts and their ridges
+      for (const w of l.roofWindows ?? []) {
+        const h = roofForm(b)?.holes.find((x) => x.id === w.id)
+        if (!h) continue
+        const [q0, q1, q2, q3] = h.foot
+        const half = (p: Vec2, q: Vec2) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 })
+        draw.poly(all(h.foot), { stroke: WALL, width: 0.25, fill: [255, 255, 255] })
+        if (w.kind === 'dormer') {
+          draw.poly(all([q0, q1]), { stroke: WALL, width: 0.7 }, false)
+          if (h.ridge > h.eaves + 0.01) draw.poly(all([h.at, q3]), { stroke: FAINT, width: 0.25, dash: [3, 1, 0.6, 1] }, false)
+          const c = at(centroid(h.foot))
+          draw.text('Dormer', c.x, c.y + 0.7, { size: 5.6, colour: MUTED, align: 'center', halo: true })
+        } else draw.poly(all([half(q0, q3), half(q1, q2)]), { stroke: WALL, width: 0.15 }, false)
+      }
     }
     doc.setLineCap('square')
-    for (const w of levelWalls(l)) draw.poly(all([w.a, w.b]), { stroke: WALL, width: Math.max(0.35, w.thickness * k) }, false)
+    const walls = levelWalls(l)
+    for (const w of walls) draw.poly(all([w.a, w.b]), { stroke: WALL, width: Math.max(0.35, w.thickness * k) }, false)
     doc.setLineCap('butt')
     for (const op of l.openings) {
       const dir = { x: Math.cos(op.angle), y: Math.sin(op.angle) }
       const nor = { x: -dir.y, y: dir.x }
       const q = (u: number, w: number) => at({ x: op.x + dir.x * u + nor.x * w, y: op.y + dir.y * u + nor.y * w })
       const h = op.width / 2
-      draw.poly([q(-h, -0.14), q(h, -0.14), q(h, 0.14), q(-h, 0.14)], { fill: [255, 255, 255] })
+      const t = Math.max(0.14, throughWall(walls, op) / 2 + 0.01)
+      draw.poly([q(-h, -t), q(h, -t), q(h, t), q(-h, t)], { fill: [255, 255, 255] })
       if (op.kind === 'window') {
         draw.poly([q(-h, -0.07), q(h, -0.07), q(h, 0.07), q(-h, 0.07)], { stroke: WALL, width: 0.2 })
         draw.poly([q(-h, 0), q(h, 0)], { stroke: WALL, width: 0.15 }, false)
@@ -149,8 +169,9 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
         const size = Math.max(5.5, Math.min(9, narrow * 0.32))
         draw.text(T(r.name), c.x, c.y, { size, bold: true, align: 'center', halo: true })
         if (o.sizes && narrow > 14) {
-          const square = r.poly.length === 4
-          const words = square ? `${(rb.maxX - rb.minX).toFixed(2)} × ${(rb.maxY - rb.minY).toFixed(2)} m` : `${Math.abs(polyArea(r.poly)).toFixed(1)} m²`
+          const area = Math.abs(polyArea(r.poly))
+          const square = area > (rb.maxX - rb.minX) * (rb.maxY - rb.minY) * 0.995
+          const words = square ? `${(rb.maxX - rb.minX).toFixed(2)} × ${(rb.maxY - rb.minY).toFixed(2)} m` : `${floorArea(l, r).toFixed(1)} m²`
           draw.text(T(words), c.x, c.y + size * 0.42, { size: size * 0.72, colour: MUTED, align: 'center', halo: true })
         }
       }

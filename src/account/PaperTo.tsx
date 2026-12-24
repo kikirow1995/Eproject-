@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { doneSending, type PaperAt } from '../features/papers'
 import { markSent } from '../features/SendPaper'
 import type { Project, Quote } from '../model/types'
+import { Some } from '../ui/Arrange'
 import { tryTo } from './Account'
 import './account.css'
 import { type Contact, findPeople, goodEmail, tidy } from './contacts'
@@ -19,13 +20,12 @@ type Props = {
   q: Quote
   total: number
   email: string
+  /** Once it is ready, with who it is for on it. */
   file?: { blob: Blob; name: string }
   onPick: (c: { name: string; email: string }) => void
-  /** Put who it is for on the job, so that the PDF says so. */
-  onKeep: () => Promise<void>
 }
 
-export default function PaperTo({ at, p, q, total, email, file, onPick, onKeep }: Props) {
+export default function PaperTo({ at, p, q, total, email, file, onPick }: Props) {
   const me = useAccount((s) => s.me)
   const offline = useAccount((s) => s.offline)
   const sent = usePapers((s) => s.list)
@@ -53,7 +53,6 @@ export default function PaperTo({ at, p, q, total, email, file, onPick, onKeep }
   const put = async () => {
     if (!file) return
     setBusy(true)
-    await onKeep()
     const ok = await tryTo(() => putPaper(p, q, at.kind, total, to, file.blob))
     setBusy(false)
     if (!ok) return
@@ -93,24 +92,28 @@ export default function PaperTo({ at, p, q, total, email, file, onPick, onKeep }
               <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="A name or an email" aria-label="Find a customer" />
             </label>
           )}
-          <div className="pick-jobs short">
-            {found.slice(0, 100).map((c) => (
-              <button
-                key={c.email}
-                className={`pick-job ${c.email === to ? 'on' : ''}`}
-                onClick={() => {
-                  onPick({ name: c.name || c.email, email: c.email })
-                  setOpen(false)
-                }}
-              >
-                <UserRound size={16} />
-                <span className="paper-words">
-                  <span className="bold ellipsis">{c.name || c.email}</span>
-                  {c.name && <span className="tiny muted ellipsis">{c.email}</span>}
-                </span>
-                {c.email === to && <Check size={15} />}
-              </button>
-            ))}
+          <div className="pick-jobs">
+            <Some rows={found} first={8} every={typed}>
+              {(rows) =>
+                rows.map((c) => (
+                  <button
+                    key={c.email}
+                    className={`pick-job ${c.email === to ? 'on' : ''}`}
+                    onClick={() => {
+                      onPick({ name: c.name || c.email, email: c.email })
+                      setOpen(false)
+                    }}
+                  >
+                    <UserRound size={16} />
+                    <span className="paper-words">
+                      <span className="bold ellipsis">{c.name || c.email}</span>
+                      {c.name && <span className="tiny muted ellipsis">{c.email}</span>}
+                    </span>
+                    {c.email === to && <Check size={15} />}
+                  </button>
+                ))
+              }
+            </Some>
             {!found.length && <p className="small muted">Nobody matches that.</p>}
           </div>
         </>

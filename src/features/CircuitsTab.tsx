@@ -1,8 +1,9 @@
 import { CircuitBoard, Play, Plus, Zap } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { CABLE_TYPE, STANDARD } from '../elec/bs7671'
 import { boardDemand, boardZdb, calcAll, incomingRating, turnedDown, zeOf, type Demand } from '../elec/calc'
-import { circuitRef, sameWay, waysUsed } from '../model/ops'
+import { reworkZs } from '../elec/readings'
+import { circuitRef, defaultSupply, sameWay, waysUsed } from '../model/ops'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Earthing, ID, Supply } from '../model/types'
 import { Empty, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle, useIsPhone } from '../ui/kit'
@@ -19,11 +20,28 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
   const p = useProject()
   const s = p.supply
   const set = (fn: (x: Supply) => void, key?: string) => useStore.getState().mutate((d) => fn(d.supply), key)
+  /** The Ze there was on the supplier's earth, and on an electrode, for as long as this is open: changed over and back again, it is there still. */
+  const was = useRef<{ rod?: number; theirs?: number }>({})
+  const setEarthing = (v: Earthing) => {
+    const now = s.earthing === 'TT' ? 'rod' : 'theirs'
+    const next = v === 'TT' ? 'rod' : 'theirs'
+    if (now === next) return set((x) => void (x.earthing = v))
+    was.current[now] = s.ze
+    // one says nothing about the other: it is a different way back for a fault
+    const start = defaultSupply().ze
+    const ze = was.current[next] ?? start
+    useStore.getState().mutate((d) => {
+      d.supply.earthing = v
+      d.supply.ze = ze
+      reworkZs(d)
+    })
+    if (s.ze !== start && s.ze !== ze) useStore.getState().toastUndo(`The Ze of ${fmtOhm(s.ze)} Ω was for ${now === 'rod' ? 'your own electrode' : 'the supplier’s earth'}, so it has been ${ze === start ? 'taken off. Put in the one you measure now' : 'changed back'}`)
+  }
   return (
     <Modal title="Supply characteristics and earthing" wide onClose={onClose}>
       <div className="col gap12">
         <div className="grid c3">
-          <Select label="Earthing arrangement" value={s.earthing} onChange={(v) => set((x) => void (x.earthing = v))} options={EARTHING} />
+          <Select label="Earthing arrangement" value={s.earthing} onChange={setEarthing} options={EARTHING} />
           <Select
             label="Phases"
             value={s.phases}
@@ -34,7 +52,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
             ]}
           />
           <Num label="Nominal voltage U0" unit="V" value={s.u0} required onChange={(v) => set((x) => void (x.u0 = v!), 'su0')} />
-          <Num label="External loop impedance Ze" unit="Ω" value={s.ze} dp={2} min={0} required onChange={(v) => set((x) => void (x.ze = v!), 'sze')} />
+          <Num label="External loop impedance Ze" unit="Ω" value={s.ze} dp={2} min={0} required onChange={(v) => useStore.getState().mutate((d) => (void (d.supply.ze = v!), reworkZs(d)), 'sze')} />
           <Num label="Prospective fault current Ipf" unit="kA" value={s.pfc} dp={2} min={0} required onChange={(v) => set((x) => void (x.pfc = v!), 'spfc')} />
           <Num label="Frequency" unit="Hz" value={s.frequency} required onChange={(v) => set((x) => void (x.frequency = v!), 'sf')} />
         </div>
@@ -60,7 +78,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
         {(s.earthing === 'TT' || s.earthing === 'IT') && (
           <div className="grid c2">
             <Text label="Earth electrode type" value={s.electrodeType} placeholder="e.g. Rod" onChange={(v) => set((x) => void (x.electrodeType = v), 'set')} />
-            <Num label="Electrode resistance RA" unit="Ω" value={s.electrodeRa} dp={1} min={0} onChange={(v) => set((x) => void (x.electrodeRa = v), 'sra')} />
+            <Num label="Electrode resistance RA" unit="Ω" value={s.electrodeRa} dp={1} min={0} onChange={(v) => useStore.getState().mutate((d) => (void (d.supply.electrodeRa = v), reworkZs(d)), 'sra')} />
           </div>
         )}
         {s.earthing === 'TT' && (
@@ -78,7 +96,7 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
           <Text label="MPAN" value={s.mpan} onChange={(v) => set((x) => void (x.mpan = v), 'smpan')} />
         </div>
         <Toggle label="Supply polarity confirmed" checked={s.polarityConfirmed} onChange={(v) => set((x) => void (x.polarityConfirmed = v))} />
-        <p className="tiny faint">Ze and Ipf feed every Zs and fault-current check in the project, and are carried onto certificates.</p>
+        <p className="tiny faint">Ze and Ipf feed every Zs and fault-current check in the job, and are carried onto certificates.</p>
       </div>
     </Modal>
   )

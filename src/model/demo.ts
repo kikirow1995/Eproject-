@@ -103,7 +103,7 @@ export function buildDemo(): Project {
   p.sitePostcode = 'BA13 4XX'
   p.occupier = 'Owner-occupier'
   p.supply.dno = 'Local DNO'
-  p.notes = 'Example project. Explore it, then create your own from the home screen.'
+  p.notes = 'Example job. Explore it, then create your own from the home screen.'
 
   // ── House ──
   const house = p.buildings[0]

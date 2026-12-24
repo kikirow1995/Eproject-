@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { v } from '../geom/geom'
+import { levelWalls, v } from '../geom/geom'
+import { faceAt, faceLooks, frame } from '../model/faces'
 import { addAsset, addLevel, addOpening, addPoint, addRoom, newProject } from '../model/ops'
 import { addBasement } from '../model/storeys'
 import type { Vec2 } from '../model/types'
-import { facingWall, placeOf, roomAt, roundOf, sayWhat, whatIsIn } from './where'
+import { facingWall, placeOf, roomAt, roundOf, sayWhat, wallAt, whatIsIn } from './where'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 
@@ -69,14 +70,14 @@ describe('the wall in front', () => {
   it('is the one of the room stood in, just this side of it', () => {
     const { b, g } = house()
     // up the plan, down it and across it
-    expect(facingWall(b, g, { x: 2, z: 2 }, Math.PI)!.y).toBeCloseTo(0.3)
-    expect(facingWall(b, g, { x: 2, z: 2 }, 0)!.y).toBeCloseTo(3.7)
-    expect(facingWall(b, g, { x: 2, z: 2 }, Math.PI / 2)!.x).toBeCloseTo(3.7)
+    expect(facingWall(b, g, { x: 2, z: 2 }, Math.PI)!.at.y).toBeCloseTo(0.3)
+    expect(facingWall(b, g, { x: 2, z: 2 }, 0)!.at.y).toBeCloseTo(3.7)
+    expect(facingWall(b, g, { x: 2, z: 2 }, Math.PI / 2)!.at.x).toBeCloseTo(3.7)
   })
   it('is the wall a doorway is in, not whatever is seen through it', () => {
     const { p, b, g } = house()
     addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 2, angle: Math.PI / 2, width: 0.8, height: 2, sill: 0 })
-    expect(facingWall(b, g, { x: 2, z: 2 }, Math.PI / 2)!.x).toBeCloseTo(3.7)
+    expect(facingWall(b, g, { x: 2, z: 2 }, Math.PI / 2)!.at.x).toBeCloseTo(3.7)
   })
   it('is found in a building that has been turned round', () => {
     const { b, g } = house()
@@ -84,13 +85,44 @@ describe('the wall in front', () => {
     b.rotation = 90
     // the room's own middle is at (2, 2): turned a quarter round it is at (18, 12) on the site
     expect(roomAt(b, g, { x: 18, z: 12 })?.name).toBe('Living room')
-    const q = facingWall(b, g, { x: 18, z: 12 }, 0)!
+    const q = facingWall(b, g, { x: 18, z: 12 }, 0)!.at
     expect(q.x).toBeCloseTo(3.7)
     expect(q.y).toBeCloseTo(2)
   })
   it('is none too far off to be the one meant', () => {
     const { b, g } = house()
     expect(facingWall(b, g, { x: -30, z: 2 }, Math.PI / 2)).toBeUndefined()
+  })
+})
+
+describe('the wall that was tapped', () => {
+  it('is the one the tap is on, however close to the corner', () => {
+    const { b, g } = house()
+    const [across, along] = [levelWalls(g).find((w) => Math.abs(w.a.x - 4) < 0.01 && Math.abs(w.b.x - 4) < 0.01)!, levelWalls(g).find((w) => Math.abs(w.a.y) < 0.01 && Math.abs(w.b.y) < 0.01)!]
+    const eye = v(2, 2)
+    for (const near of [0.01, 0.04, 0.2, 1]) {
+      // on the wall across, a hand's breadth or less from the other
+      const q = wallAt(g, v(4 - across.thickness / 2, along.thickness / 2 + near), v(-1, 0), eye)
+      expect(q.out.x).toBeCloseTo(-1)
+      expect(q.at.x).toBeCloseTo(4 - across.thickness / 2 - 0.05)
+      const face = faceAt(g, q.at, 1, q.out)!
+      expect(faceLooks(frame(face)), `${near}`).toBe('east')
+      // and on the other, as near the one across
+      const r = wallAt(g, v(4 - across.thickness / 2 - near, along.thickness / 2), v(0, 1), eye)
+      expect(faceLooks(frame(faceAt(g, r.at, 1, r.out)!)), `${near}`).toBe('north')
+    }
+    expect(b.levels).toHaveLength(2)
+  })
+
+  it('is the wall a doorway goes through when the side of the doorway is tapped, on the side it is seen from', () => {
+    const { g } = house()
+    // the reveal of a doorway in the wall across, which looks along the wall: tapped past the middle of it
+    for (const x of [3.98, 4, 4.02])
+      for (const eye of [v(2, 2.3), v(6, 2.3)]) {
+        const q = wallAt(g, v(x, 1.6), v(0, 1), eye)
+        expect(Math.sign(q.out.x)).toBe(eye.x < 4 ? -1 : 1)
+        expect(Math.sign(q.at.x - 4)).toBe(eye.x < 4 ? -1 : 1)
+      }
   })
 })
 

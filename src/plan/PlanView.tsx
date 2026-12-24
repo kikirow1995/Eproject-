@@ -1,6 +1,6 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { guardTap, hitUnder, itemNear } from './hit'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, ownSize } from '../elec/cables'
 import { nodeName, routeCorners, routeIssues, routeOf, tailPath, voidBand } from '../elec/routes'
@@ -36,22 +36,22 @@ import {
   toSite,
   v,
   type WallSeg,
+  throughWall,
 } from '../geom/geom'
-import { enclosedRooms } from '../geom/regions'
+import { enclosedRooms, floorArea } from '../geom/regions'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
-import { atticLines } from '../geom/attic'
+import { atticLines, headTags } from '../geom/attic'
 import { roofForm } from '../geom/roof'
 import { addRoofWindow, placeInSlope } from '../model/attic'
 import { headOver } from '../model/place'
 import { traceCorners } from '../model/trace'
 import { ASSET_CATEGORY, FAN_SWEEP, ROOM_TYPE, pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
-import { insertCorner, legsOf, removeCorner } from '../model/legs'
-import { carriedBy, carryAll, carryEdges, holdWalls, moveWalls, type Carried, type Held } from '../model/carry'
+import { insertCorner, legsOf, removeCorner, sameRun } from '../model/legs'
+import { carryAll, goesWith, holdWalls, moveWalls, reshapeRoom, takeHold, type Carried, type Grasp, type Held } from '../model/carry'
 import { clearOfOpenings, fitOpening, openingAt } from '../model/openings'
 import { addSwitchTo, cableMakeup, canSwitch, canTakeGang, groupLetter, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, isSwitch, removeSwitchFrom, switchLetters, toggleLight, worked } from '../model/lighting'
 import {
-  assignCircuit,
   addObservation,
   addOpening,
   addRoom,
@@ -71,29 +71,25 @@ import { readOnly, useHints, useProject, useStore, useUi } from '../model/store'
 import type { Board, Building, Cable, Ground, ID, Leg, Level, NodeRef, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
 import { operateAt, setIsOn, workingOf } from '../model/operate'
+import { assignCircuit } from '../model/auto'
 import { addCableCorners, cancelCable, finishCable, joinTail, leaveCable, nextLeg, openRingAt, placeBoard, placeItem, resumeTail, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
 import { ROAD_KIND, addAssetOfType, addRoad, isLinked } from '../model/site'
 import { GROUND_KIND, addGround, groundSize } from '../model/ground'
 import { GardenDefs, GardenDraft, GardenHandles, GardenLayer } from './GardenLayer'
 import { NextWall, typedLength } from './NextWall'
+import { clearPlace, glide, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
 import { PointerSet, isMouseWheel } from './pointers'
 import { useStepBack } from './stepBack'
 import { Drawing, TraceBar } from './Tracing'
 import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
-
-interface View {
-  cx: number
-  cy: number
-  k: number
-}
 
 type Gesture =
   | { kind: 'pan'; sx: number; sy: number; view: View; moved: boolean; tapHit?: string | null }
   | { kind: 'pinch'; ids: [number, number]; d0: number; mx: number; my: number; view: View }
   | { kind: 'rect'; a: Vec2 }
   | { kind: 'measure'; a: Vec2 }
-  | { kind: 'vertex'; roomId: ID; i: number; grab: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
-  | { kind: 'edge'; roomId: ID; i: number; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
+  | { kind: 'vertex'; roomId: ID; i: number; grab: Vec2; held: Grasp; sx: number; sy: number; moved: boolean }
+  | { kind: 'edge'; roomId: ID; i: number; start: Vec2; held: Grasp; sx: number; sy: number; moved: boolean }
   | { kind: 'room'; roomId: ID; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
   | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'opening' | 'stair' | 'roofwin'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2 }
   | { kind: 'wall'; a: Vec2; fresh: boolean; sx: number; sy: number; moved: boolean }
@@ -129,10 +125,14 @@ interface DrawnCable {
   mid: Vec2
 }
 
+/** Walls in hand, and the rooms that go with them. */
+const movingWith = (h: Held) => new Set([...h.walls, ...h.beside].map((x) => x.id))
+
 interface SnapOpt {
-  exceptRoom?: ID
-  /** Walls being moved: do not snap to themselves. */
-  exceptWalls?: Set<ID>
+  /** Rooms and walls that are on the move themselves, and so are no guide. */
+  except?: Set<ID>
+  /** Drawn walls are among them: the outlines of the spaces that follow those are no guide either. */
+  walls?: boolean
   /** Line up square with these when nothing closer is found. */
   anchors?: Vec2[]
 }
@@ -267,7 +267,12 @@ export function PlanView() {
   const [view, setViewState] = useState<View>({ cx: 4.5, cy: 3.5, k: 60 })
   /** The view as it will be once this frame is drawn: several moves can arrive between two frames. */
   const viewRef = useRef<View>(view)
+  /** The drawing is gliding from one place to another: anything else that moves it takes over. */
+  const glideRef = useRef(0)
+  /** Moved to make room for the details of something: once they are put away it goes back, unless a hand has moved it since. */
+  const madeRoom = useRef<MadeRoom | null>(null)
   const setView = useCallback((next: View | ((vw: View) => View)) => {
+    cancelAnimationFrame(glideRef.current)
     const nv = typeof next === 'function' ? next(viewRef.current) : next
     viewRef.current = nv
     setViewState(nv)
@@ -280,6 +285,7 @@ export function PlanView() {
   const gridRef = useRef<SVGRectElement>(null)
   const slideTimer = useRef(0)
   const landView = useCallback(() => {
+    cancelAnimationFrame(glideRef.current)
     window.clearTimeout(slideTimer.current)
     slideTimer.current = 0
     setViewState(viewRef.current)
@@ -302,7 +308,13 @@ export function PlanView() {
   }, [])
   /** Zooming slides the drawing in the same way: lettering and symbols come back to their proper size a few times a second. */
   const zoomTo = useCallback((nv: View) => slide(nv, 90, true), [slide])
-  useEffect(() => () => window.clearTimeout(slideTimer.current), [])
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(glideRef.current)
+      window.clearTimeout(slideTimer.current)
+    },
+    [],
+  )
   const [draft, setDraft] = useState<{ t: 'rect' | 'measure' | 'wall' | 'stairs' | 'zone'; a: Vec2; b: Vec2 } | null>(null)
   const [poly, setPoly] = useState<Vec2[]>([])
   /** Places tapped on the drawing being traced over, to set its size by; and whether its size is being set again. */
@@ -573,16 +585,16 @@ export function PlanView() {
       const corners: Vec2[] = []
       for (const l of levels) {
         for (const r of l.rooms) {
-          if (r.id === o.exceptRoom) continue
+          if (o.except?.has(r.id)) continue
           // the outline of a space follows its walls: with some of those on the move it is no guide
-          if (o.exceptWalls && l === level && r.source === 'walls') continue
+          if (o.walls && l === level && r.source === 'walls') continue
           for (let i = 0; i < r.poly.length; i++) {
             corners.push(r.poly[i])
             segs.push({ a: r.poly[i], b: r.poly[(i + 1) % r.poly.length] })
           }
         }
         for (const w of l.walls ?? []) {
-          if (o.exceptWalls?.has(w.id)) continue
+          if (o.except?.has(w.id)) continue
           corners.push(w.a, w.b)
           segs.push({ a: w.a, b: w.b })
         }
@@ -655,6 +667,8 @@ export function PlanView() {
   // ── Undo, part-way through drawing something ──
   /** Corners put down of what is being drawn. */
   const corners = ui.tool === 'wall' || ui.tool === 'poly' ? poly.length : ui.tool === 'road' || ui.tool === 'ground' ? roadPts.length : ui.tool === 'connect' && cd ? cd.pts.length || (cd.joined ? 0 : 1) : 0
+  /** Of the run of walls being drawn, which of its corners put a wall in. One tapped along a wall that was there already did not. */
+  const laid = useRef<boolean[]>([])
   // with a run of walls the last corner is the last wall too: there Undo goes on to do its usual work
   useStepBack(corners, () => {
     if (ui.tool === 'connect') undoCableCorner()
@@ -664,8 +678,8 @@ export function PlanView() {
       if (ui.tool === 'wall' && poly.length > 1) {
         const { past, project } = useStore.getState()
         const at = (d?: Project | null) => d?.buildings.find((b) => b.id === building.id)?.levels.find((l) => l.id === level.id)?.walls
-        // the last thing done was not that wall: it is only the corner that goes
-        return at(past[past.length - 1]) === at(project)
+        // no wall went in with it, or the last thing done was not that wall: it is only the corner that goes
+        return !laid.current[poly.length - 2] || at(past[past.length - 1]) === at(project)
       }
     }
     return true
@@ -682,8 +696,10 @@ export function PlanView() {
       return
     }
     const before = level.rooms.length
+    const was = useStore.getState().project
     mutate((d) => void addWall(d, building.id, level.id, a, b, ui.wallThickness || undefined))
     const run = chain.length ? chain : [a]
+    laid.current = [...laid.current.slice(0, run.length - 1), useStore.getState().project !== was]
     const closes = run.length >= 2 && dist(b, run[0]) < 0.012
     const after = useStore.getState().project?.buildings.find((x) => x.id === building.id)?.levels.find((x) => x.id === level.id)?.rooms.length ?? before
     setNextLen('')
@@ -713,6 +729,7 @@ export function PlanView() {
   }
 
   const placeStair = (a: Vec2, b?: Vec2) => {
+    if (level.attic) return toast('There is only the roof above an attic. To bring stairs up to it, put them in on the storey below.')
     const above = !!levelAbove(building, level)
     mutate((d) => {
       // stairs have to lead somewhere: with nothing above yet, the next storey goes on with them
@@ -766,8 +783,11 @@ export function PlanView() {
   }
 
   // ── Actions on tap ──
+  /** The last place tapped, on the site, and when. */
+  const tapped = useRef<{ at: Vec2; when: number } | null>(null)
   const tapAt = (sx: number, sy: number, hit: string | null) => {
     const local = toLocal(sx, sy)
+    tapped.current = { at: toSiteXY(sx, sy), when: performance.now() }
     const [ht, hid] = (hit ?? '').split(':')
     if (ui.operate) return operateAt(ht ? { t: ht, id: hid } : null)
     if (ui.pickWall) {
@@ -1066,6 +1086,8 @@ export function PlanView() {
     } catch {
       // the pointer has already gone: carry on without holding it
     }
+    // a hand on the drawing stops it where it is
+    landView()
     const { x, y } = evXY(e)
     ptrs.current.down(e.pointerId, e.pointerType, e.isPrimary, x, y, performance.now())
     const fingers = ptrs.current.touches()
@@ -1163,7 +1185,7 @@ export function PlanView() {
       if (ht === 'vertex') {
         const r = level.rooms.find((q) => q.id === hid)
         const q = r?.poly[Number(hx)]
-        if (r && q) gesture.current = { kind: 'vertex', roomId: hid, i: Number(hx), grab: sub(local, q), carried: carriedBy(p, building, level, r), sx: x, sy: y, moved: false }
+        if (r && q) gesture.current = { kind: 'vertex', roomId: hid, i: Number(hx), grab: sub(local, q), held: takeHold(p, building, level, r, [(Number(hx) + r.poly.length - 1) % r.poly.length, Number(hx)], Number(hx)), sx: x, sy: y, moved: false }
         return
       }
       if (ht === 'gv' || ht === 'gm' || ht === 'rv' || ht === 'rm') {
@@ -1199,7 +1221,7 @@ export function PlanView() {
         }
         lastTap.current = { hit: hit!, at: now }
         const r = level.rooms.find((q) => q.id === hid)
-        if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, carried: carriedBy(p, building, level, r), sx: x, sy: y, moved: false }
+        if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, held: takeHold(p, building, level, r, [Number(hx)]), sx: x, sy: y, moved: false }
         return
       }
       if (ht === 'wend') {
@@ -1223,7 +1245,7 @@ export function PlanView() {
       if (ht === 'wall' && ui.selection?.t === 'wall' && ui.selection.id === hid) {
         const w = (level.walls ?? []).find((q) => q.id === hid)
         if (w) {
-          gesture.current = { kind: 'wallmove', id: hid, start: local, a: w.a, b: w.b, held: holdWalls(p, level, [w.a, w.b]), sx: x, sy: y, moved: false }
+          gesture.current = { kind: 'wallmove', id: hid, start: local, a: w.a, b: w.b, held: holdWalls(p, level, [w.a, w.b], true), sx: x, sy: y, moved: false }
           return
         }
       }
@@ -1258,7 +1280,7 @@ export function PlanView() {
         const r = level.rooms.find((q) => q.id === hid)
         // a space traced from its walls is moved by moving the walls
         if (r && r.source !== 'walls') {
-          gesture.current = { kind: 'room', roomId: hid, start: local, carried: carriedBy(p, building, level, r), moved: false, sx: x, sy: y }
+          gesture.current = { kind: 'room', roomId: hid, start: local, carried: goesWith(p, building, level, r), moved: false, sx: x, sy: y }
           return
         }
       }
@@ -1323,15 +1345,14 @@ export function PlanView() {
         setDraft({ t: 'zone', a: g.a, b: snap(local) })
         return
       case 'wend': {
-        const np = snap(sub(local, g.grab), { exceptWalls: new Set(g.held.walls.map((w) => w.id)), anchors: g.anchors })
+        const np = snap(sub(local, g.grab), { except: movingWith(g.held), walls: true, anchors: g.anchors })
         // pushed right up to its other end there would be no wall left
         if (g.anchors.some((q) => dist(q, np) < 0.05)) return
         mutate(
           (d) => {
             const l = lvOf(d)
             if (!l) return
-            moveWalls(d, l, g.held, [np])
-            syncSpaces(l)
+            syncSpaces(l, moveWalls(d, l, g.held, [np]))
           },
           dragKey.current,
           true,
@@ -1339,14 +1360,13 @@ export function PlanView() {
         return
       }
       case 'wallmove': {
-        const first = snap(add(g.a, sub(local, g.start)), { exceptWalls: new Set(g.held.walls.map((w) => w.id)) })
+        const first = snap(add(g.a, sub(local, g.start)), { except: movingWith(g.held), walls: true })
         const delta = sub(first, g.a)
         mutate(
           (d) => {
             const l = lvOf(d)
             if (!l) return
-            moveWalls(d, l, g.held, [first, add(g.b, delta)], true)
-            syncSpaces(l)
+            syncSpaces(l, moveWalls(d, l, g.held, [first, add(g.b, delta)], true))
           },
           dragKey.current,
           true,
@@ -1354,8 +1374,8 @@ export function PlanView() {
         return
       }
       case 'vertex': {
-        const np = snap(sub(local, g.grab), { exceptRoom: g.roomId })
-        const was = g.carried.poly
+        const np = snap(sub(local, g.grab), { except: g.held.moving, walls: g.held.walls.walls.length > 0 })
+        const was = g.held.c.poly
         const poly = was.map((q, i) => (i === g.i ? np : q))
         // not turned inside out, nor flattened to nothing: it stops at the last place it was still a room
         if (!soundOutline(poly, was) && soundOutline(was, was)) return
@@ -1364,9 +1384,8 @@ export function PlanView() {
             const l = lvOf(d)
             const r = l?.rooms.find((q) => q.id === g.roomId)
             if (!l || !r) return
-            r.poly[g.i] = np
-            carryEdges(d, l, g.carried, r.poly)
-            if (!r.source) syncSpaces(l)
+            const went = reshapeRoom(d, l, g.held, poly)
+            if (!r.source) syncSpaces(l, went)
           },
           dragKey.current,
           true,
@@ -1374,14 +1393,14 @@ export function PlanView() {
         return
       }
       case 'edge': {
-        const was = g.carried.poly
+        const was = g.held.c.poly
         const a = was[g.i]
         const b = was[(g.i + 1) % was.length]
         const dir = norm(sub(b, a))
         const n = v(-dir.y, dir.x)
         const raw = (local.x - g.start.x) * n.x + (local.y - g.start.y) * n.y
         // snap the moved edge to nearby parallel geometry via its first vertex
-        const target = snap(add(a, mul(n, raw)), { exceptRoom: g.roomId })
+        const target = snap(add(a, mul(n, raw)), { except: g.held.moving, walls: g.held.walls.walls.length > 0 })
         const off = round((target.x - a.x) * n.x + (target.y - a.y) * n.y, 0.01)
         const poly = was.map((q, i) => (i === g.i || i === (g.i + 1) % was.length ? add(q, mul(n, off)) : q))
         if (!soundOutline(poly, was) && soundOutline(was, was)) return
@@ -1390,9 +1409,8 @@ export function PlanView() {
             const l = lvOf(d)
             const r = l?.rooms.find((q) => q.id === g.roomId)
             if (!l || !r) return
-            r.poly = poly
-            carryEdges(d, l, g.carried, poly)
-            if (!r.source) syncSpaces(l)
+            const went = reshapeRoom(d, l, g.held, poly)
+            if (!r.source) syncSpaces(l, went)
           },
           dragKey.current,
           true,
@@ -1403,7 +1421,7 @@ export function PlanView() {
         const raw = sub(local, g.start)
         // snap by the first vertex
         const was = g.carried.poly
-        const first = snap(add(was[0], raw), { exceptRoom: g.roomId })
+        const first = snap(add(was[0], raw), { except: new Set([g.roomId, ...g.carried.inside.map((x) => x.id)]) })
         const delta = sub(first, was[0])
         mutate(
           (d) => {
@@ -1640,10 +1658,11 @@ export function PlanView() {
         }
         return
       }
-      // a corner pulled back into line with its neighbours is no longer a corner
+      // a corner pulled back into line with its neighbours is no longer a corner — unless it is where the cable goes from one place or height to another
       const all = [ends.a, ...cb.via, ends.b]
       const q = cb.via[g.i]
-      if (q && closestOnSeg(q, all[g.i], all[g.i + 2]).d < 0.08)
+      const legs = legsOf(cb)
+      if (q && closestOnSeg(q, all[g.i], all[g.i + 2]).d < 0.08 && sameRun(legs[g.i], legs[g.i + 1]))
         mutate(
           (d) => {
             g.last?.(d)
@@ -1653,7 +1672,7 @@ export function PlanView() {
           dragKey.current,
           true,
         )
-      settleOutside(g.cableId)
+      settleOutside(g.cableId, dragKey.current)
       return
     }
     if (g.kind === 'rect') {
@@ -1739,6 +1758,7 @@ export function PlanView() {
     }
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
+      cancelAnimationFrame(glideRef.current)
       const { x, y } = at(e)
       const unit = e.deltaMode === 1 ? 33 : 1
       const mouse = isMouseWheel(e as WheelEvent & { wheelDeltaY?: number })
@@ -2079,7 +2099,7 @@ export function PlanView() {
       {lv.openings.map((o) => {
         const isSel = sel?.t === 'opening' && sel.id === o.id
         const hw = o.width / 2
-        const t = Math.max(0.26, px(4))
+        const t = Math.max(0.26, px(4), throughWall(ws, o) + 0.01)
         return (
           <g key={o.id} transform={`translate(${o.x} ${o.y}) rotate(${deg(o.angle)})`} data-hit={`opening:${o.id}`} style={{ cursor: 'pointer' }}>
             <rect x={-hw} y={-t / 2} width={o.width} height={t} fill="var(--plan-bg)" />
@@ -2172,6 +2192,47 @@ export function PlanView() {
 
   const selWall = sel?.t === 'wall' ? (level.walls ?? []).find((w) => w.id === sel.id) : undefined
   const chainEnd = ui.tool === 'wall' ? poly[poly.length - 1] : undefined
+  /** Slides the drawing, if it has to be, for a place on the site to be clear of whatever lies over it. */
+  const bringClear = (q: Vec2 | undefined, forNow = false) => {
+    const svg = svgRef.current
+    if (!q || !svg || gesture.current) return
+    const box = svg.getBoundingClientRect()
+    const vw = viewRef.current
+    const at = { x: (q.x - vw.cx) * vw.k + box.width / 2, y: (q.y - vw.cy) * vw.k + box.height / 2 }
+    const to = clearPlace(at, box.width, box.height, whatIsOver(svg))
+    if (!to) return
+    const nv = shifted(vw, at, to)
+    if (forNow) madeRoom.current = { from: madeRoom.current?.to === vw ? madeRoom.current.from : vw, to: nv }
+    glide(glideRef, vw, nv, slide, landView)
+  }
+  // The bar that comes up when a drawing is begun must not lie over the corner that began it, which is the one to come
+  // back to. Nor is a wall whose length was typed to end where it cannot be seen.
+  const newest = chainEnd ?? (ui.tool === 'poly' ? poly[poly.length - 1] : undefined)
+  const lastDown = newest ? toSite(building, newest) : ui.tool === 'road' || ui.tool === 'ground' ? roadPts[roadPts.length - 1] : cd?.pts.length ? tipOf() : undefined
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => bringClear(lastDown), [lastDown?.x, lastDown?.y])
+  // nor do the details of something that has been picked lie over the thing itself
+  const pickedId = sel && 'id' in sel ? `${sel.t}:${sel.id}` : ''
+  useEffect(() => {
+    if (!pickedId || !sel) {
+      const was = madeRoom.current
+      madeRoom.current = null
+      if (was && viewRef.current === was.to && !gesture.current) glide(glideRef, was.to, was.from, slide, landView)
+      return
+    }
+    return whenSettled(() => {
+      const now = useStore.getState().project
+      const id = pickedId.slice(sel.t.length + 1)
+      const it = now && (sel.t === 'point' ? now.points : sel.t === 'board' ? now.boards : sel.t === 'asset' ? now.assets : sel.t === 'obs' ? now.observations : []).find((x) => x.id === id)
+      if (it?.x !== undefined && it.y !== undefined && it.levelId === level.id) return bringClear(toSite(building, v(it.x, it.y)), true)
+      const on = sel.t === 'opening' ? level.openings.find((x) => x.id === id) : sel.t === 'stair' ? (level.stairs ?? []).find((x) => x.id === id) : undefined
+      if (on) return bringClear(toSite(building, v(on.x, on.y)), true)
+      // a cable, a wall or a room is not in any one place: where it was tapped is the part being looked at
+      const tap = tapped.current
+      if (tap && performance.now() - tap.when < 700) bringClear(tap.at, true)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedId])
   const rubber = chainEnd && !draft && hover ? wallEnd(chainEnd, snap(hover, { anchors: [chainEnd] })) : undefined
   const lenTag = (a: Vec2, b: Vec2, color = 'var(--accent)') => {
     const L = dist(a, b)
@@ -2371,23 +2432,16 @@ export function PlanView() {
               })()}
             {!siteMode && below && (below.stairs ?? []).map((st) => drawStair(st, below, true))}
             {drawWalls(walls, level)}
-            {/* once along the top and once along the bottom is enough to read it by */}
             {attic &&
-              k > 34 &&
-              attic.head
-                .filter(([a, b]) => Math.abs(a.x - b.x) > 2 && Math.abs(a.y - b.y) < 0.01)
-                // where dormers break it up, on its longest stretch
-                .filter(([a, b], _, all) => !all.some(([c, e]) => Math.abs(c.y - a.y) < 0.01 && (Math.abs(c.x - e.x) > Math.abs(a.x - b.x) + 0.01 || (Math.abs(c.x - e.x) > Math.abs(a.x - b.x) - 0.01 && Math.min(c.x, e.x) < Math.min(a.x, b.x) - 0.01))))
-                .map(([a, b], i) => (
-                  <text key={`ht${i}`} x={Math.min(a.x, b.x) + Math.abs(a.x - b.x) / 4} y={a.y - px(4)} textAnchor="middle" fontSize={px(9.5)} className="plan-headroom-tag" pointerEvents="none">
-                    1.5 m headroom
-                  </text>
-                ))}
+              headTags(attic.head, px(84), px(11), roofForm(building)?.holes.filter((h) => level.roofWindows?.some((w) => w.id === h.id)).map((h) => h.foot)).map(({ at: q, up }, i) => (
+                <text key={`ht${i}`} transform={`translate(${q.x} ${q.y})${up ? ' rotate(-90)' : ''}`} textAnchor="middle" fontSize={px(9.5)} className="plan-headroom-tag" pointerEvents="none">
+                  1.5 m headroom
+                </text>
+              ))}
             {(level.stairs ?? []).map((st) => drawStair(st, level))}
             {ui.layers.labels &&
               level.rooms.map((r) => {
                 const c0 = middles.get(r.id)?.c ?? centroid(r.poly)
-                const area = Math.abs(polyArea(r.poly))
                 // A ceiling light usually sits dead centre: lift the name clear of it.
                 const crowded = (middles.get(r.id)?.near ?? Infinity) < Math.max(0.45, fontRoom * 1.6)
                 const c = crowded ? { x: c0.x, y: c0.y - Math.max(0.55, fontRoom * 2.7) } : c0
@@ -2398,7 +2452,7 @@ export function PlanView() {
                     </text>
                     {k > 26 && (
                       <text x={c.x} y={c.y + fontRoom * 1.25} textAnchor="middle" fontSize={fontRoom * 0.8} className="plan-room-sub">
-                        {area.toFixed(1)} m²
+                        {floorArea(level, r).toFixed(1)} m²
                       </text>
                     )}
                   </g>
@@ -2944,9 +2998,9 @@ export function PlanView() {
       </svg>
 
       {ui.tool === 'connect' && cd && !ui.pickWall && (
-        <div className="float pick-bar draw-bar" role="group" aria-label="The cable being drawn">
+        <div className="float pick-bar draw-bar cable-bar" role="group" aria-label="The cable being drawn">
           <span>
-            {cd.pts.length ? `${cd.pts.length} corner${cd.pts.length === 1 ? '' : 's'} — tap where it ends` : cd.joined ? `Connected to ${nodeName(p, cd.from)}. To carry on from there, tap the next item.` : 'Tap each corner, or drag from the dot. Tap where it ends.'}
+            {cd.pts.length ? 'Tap on, or where it ends.' : cd.joined ? `Connected to ${nodeName(p, cd.from)}. To carry on from there, tap the next item.` : 'Tap each corner, or drag from the dot. Tap where it ends.'}
           </span>
           {(() => {
             const ring = openRingAt(p, cd.from)
@@ -2971,12 +3025,13 @@ export function PlanView() {
           {/* with nothing drawn since the last item there is no end to leave: that cable is in */}
           {cd.pts.length > 0 && (
             <button className="btn sm" onClick={() => leaveCable()} title="Leave the run where it has got to. It stays on the drawing as a loose end, to carry on or to join to another.">
-              Leave as a loose end
+              <span className="long">Leave as a loose end</span>
+              <span className="short">Loose end</span>
             </button>
           )}
           {cd.pts.length > 0 && (
             <button className="btn sm" onClick={undoCableCorner}>
-              Undo corner
+              Undo<span className="long"> corner</span>
             </button>
           )}
           <button className={`btn sm ${cd.joined && !cd.pts.length ? 'primary' : ''}`} onClick={cancelCable}>

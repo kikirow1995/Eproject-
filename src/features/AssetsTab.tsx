@@ -1,7 +1,7 @@
 import { CalendarPlus, Download, Eye, Footprints, Hash, LandPlot, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { deleteSelection, downloadText, safeName, saveCsv } from '../model/actions'
-import { addTest, assetRows, assetWhere, dueState, needsAttention, removeTest, setAssetType, typeName } from '../model/assets'
+import { addTest, assetRows, assetWhere, correctTest, dueState, monthsOf, needsAttention, removeTest, setAssetType, typeName } from '../model/assets'
 import { ASSET_CATEGORIES, ASSET_CATEGORY } from '../model/catalog'
 import { assetDates } from '../model/dates'
 import { today } from '../model/ops'
@@ -36,6 +36,12 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
   const [again, setAgain] = useState(12)
   if (!a) return null
   const { mutate, goTo, toastUndo } = useStore.getState()
+  /** Put the test being written away. */
+  const shut = () => {
+    setRec(null)
+    setFix(undefined)
+    setAgain(12)
+  }
   // gone to on the plan: this is done with, and is not to be found open again on coming back
   const go = async (walk?: boolean) => {
     if (unsaved && !(await confirmDialog('Leave this test?', 'What you have put in has not been saved to the record yet.', 'Leave it', false))) return
@@ -155,7 +161,15 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
             <div className="section-title" style={{ margin: 0 }}>
               Inspection and test history
             </div>
-            <button className="btn sm" data-edit onClick={() => setRec({ date: today(), cls: 'I', visual: true, result: 'pass', by: '', note: '' })}>
+            <button
+              className="btn sm"
+              data-edit
+              onClick={() => {
+                // a new one, whatever was being corrected before it
+                shut()
+                setRec({ date: today(), cls: 'I', visual: true, result: 'pass', by: '', note: '' })
+              }}
+            >
               <Plus size={14} /> Add test
             </button>
           </div>
@@ -205,19 +219,15 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
               <Text label="Note" value={rec.note} onChange={(v) => setRec({ ...rec, note: v })} />
               <div className="row">
                 <span className="grow" />
-                <button className="btn sm" onClick={() => (setRec(null), setFix(undefined))}>
+                <button className="btn sm" onClick={shut}>
                   Cancel
                 </button>
                 <button
                   className="btn sm primary"
                   onClick={() => {
-                    set((x) => {
-                      if (fix !== undefined) removeTest(x, fix)
-                      addTest(x, rec, again)
-                    })
+                    set((x) => (fix !== undefined ? correctTest(x, fix, rec, again) : addTest(x, rec, again)))
                     toastUndo(fix !== undefined ? 'Test corrected' : 'Test saved')
-                    setRec(null)
-                    setFix(undefined)
+                    shut()
                   }}
                 >
                   Save test
@@ -245,15 +255,15 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                 aria-label={`Correct the test of ${fmtDate(r.date)}`}
                 title="Correct it"
                 onClick={() => {
-                  const { was: _was, ...as } = r
+                  const { was: _was, before: _before, months: _months, ...as } = r
                   setRec(as)
-                  setAgain(0)
+                  setAgain(monthsOf(a, i))
                   setFix(i)
                 }}
               >
                 <Pencil size={14} />
               </button>
-              <button className="icon-btn sm" data-edit aria-label="Remove test" onClick={() => (set((x) => removeTest(x, i)), toastUndo('Test removed'))}>
+              <button className="icon-btn sm" data-edit aria-label="Remove test" onClick={() => (shut(), set((x) => removeTest(x, i)), toastUndo('Test removed'))}>
                 <Trash2 size={14} />
               </button>
             </div>

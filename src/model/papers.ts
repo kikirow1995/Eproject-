@@ -4,7 +4,9 @@
 
 import { uid } from './ops'
 import { localToday, moveOn } from './progress'
-import { addDays, makeInvoice, newQuote, priceUp } from './quote'
+import { who } from '../platform/who'
+import { produce } from 'immer'
+import { addDays, byOthers, heldOf, hold, isOut, makeInvoice, newQuote, priceUp, type Sums } from './quote'
 import type { ID, Party, PaperLine, Project, ProjectMeta, Quote, Trade } from './types'
 
 export type PaperKind = 'quote' | 'invoice'
@@ -39,16 +41,28 @@ export function addPaper(p: Project, kind: PaperKind, t: Trade, title = ''): Quo
 }
 
 export function dropPaper(p: Project, id: ID): void {
+  const q = papersOf(p).find((x) => paperId(x) === id)
+  if (!q) return
+  dropInvoice(p, q)
+  if (p.status === 'quoted' && q.sent && !another(p, q, (x) => !!x.sent)) delete p.status
   if (p.quote && paperId(p.quote) === id) delete p.quote
   p.quotes = p.quotes?.filter((q) => paperId(q) !== id)
   if (!p.quotes?.length) delete p.quotes
+}
+
+/** Take off the invoice alone. The job is no longer invoiced, or paid for, unless another says so. */
+export function dropInvoice(p: Project, q: Quote): void {
+  const i = q.invoice
+  if (!i) return
+  if ((i.sent || i.paid !== undefined) && (p.status === 'invoiced' || p.status === 'paid')) p.status = another(p, q, (x) => !!x.invoice?.sent) ? 'invoiced' : 'finished'
+  delete q.invoice
 }
 
 /** The same again under a new number: not sent, not answered, not paid. */
 export function copyPaper(p: Project, id: ID, t: Trade): Quote | undefined {
   const was = papersOf(p).find((q) => paperId(q) === id)
   if (!was) return undefined
-  const { sent: _s, accepted: _a, declined: _d, invoice: _i, answered: _n, ...rest } = JSON.parse(JSON.stringify(was)) as Quote
+  const { sent: _s, accepted: _a, declined: _d, invoice: _i, answered: _n, held: _h, ...rest } = JSON.parse(JSON.stringify(was)) as Quote
   const { id: own, number, date } = newQuote(t)
   const q: Quote = { ...rest, id: own, number: was.direct ? '' : number, date, lines: rest.lines.map((l) => ({ ...l, id: uid() })) }
   if (was.direct) makeInvoice(q, t)
@@ -73,11 +87,24 @@ export const quoteStep = (q: Pick<Quote, 'sent' | 'accepted' | 'declined'>): Quo
 export const invoiceStep = (q: Quote, total: number): InvoiceStep => (q.invoice && isPaid(q.invoice, total) ? 'paid' : q.invoice?.sent ? 'sent' : 'draft')
 export const isPaid = (i: { paid?: number }, total: number): boolean => i.paid !== undefined && i.paid >= total - 0.004
 
-/** Say where a quote has got to. Any of them can be gone to from any other, so a wrong tap is put right with another tap. */
-export function setQuoteStep(p: Project, q: Quote, to: QuoteStep, total: number, today = localToday()): void {
+/** Whether another quote or invoice on the job is one of these. */
+const another = (p: Project, q: Quote, is: (x: Quote) => boolean): boolean => papersOf(p).some((x) => paperId(x) !== paperId(q) && is(x))
+const paidUp = (q: Quote): boolean => !!q.invoice && isPaid(q.invoice, q.invoice.total ?? 0)
+
+/** What it came to is kept from when it first goes out, so that nothing changed on the drawing or in the price list after that changes it. */
+function out(p: Project, q: Quote, now: Sums, t: Trade, had: boolean): void {
+  if (!isOut(q)) {
+    // with nobody else to open it, one that has not been sent has nothing to keep
+    if (!who()) delete q.held
+  } else if (!had || !q.held) hold(p, q, now, t)
+}
+
+/** Say where a quote has got to. Any of them can be gone to from any other, so a wrong tap is put right with another tap. `now` is what it comes to. */
+export function setQuoteStep(p: Project, q: Quote, to: QuoteStep, now: Sums, t: Trade, today = localToday()): void {
   const had = quoteStep(q)
+  const gone = isOut(q)
   if (to === 'draft') delete q.sent
-  else q.sent ??= { at: today, total }
+  else q.sent ??= { at: today, total: now.total }
   if (to === 'accepted') q.accepted ??= today
   else delete q.accepted
   if (to === 'declined') q.declined ??= today
@@ -87,30 +114,77 @@ export function setQuoteStep(p: Project, q: Quote, to: QuoteStep, total: number,
   else if (to !== 'draft') {
     if (had === 'accepted' && p.status === 'booked') p.status = 'quoted'
     moveOn(p, 'quoted')
-  } else if (p.status === 'quoted' || (had === 'accepted' && p.status === 'booked')) delete p.status
+  } else if ((p.status === 'quoted' || (had === 'accepted' && p.status === 'booked')) && !another(p, q, (x) => !!x.sent)) delete p.status
+  out(p, q, now, t, gone)
 }
 
-export function setInvoiceStep(p: Project, q: Quote, to: InvoiceStep, total: number, today = localToday()): void {
+/** The same for an invoice. */
+export function setInvoiceStep(p: Project, q: Quote, to: InvoiceStep, now: Sums, t: Trade, today = localToday()): void {
   const i = q.invoice
   if (!i) return
-  const was = invoiceStep(q, total)
+  const was = invoiceStep(q, now.total)
+  const gone = isOut(q)
   if (to === 'paid' && was !== 'paid') {
     // what had been paid already is kept, in case this was a slip
     if (i.paid) i.before = i.paid
-    i.paid = total
+    i.paid = now.total
   } else if (to !== 'paid' && was === 'paid') {
     if (i.before) i.paid = i.before
     else delete i.paid
     delete i.before
   }
-  if (to === 'draft') delete i.sent
-  else i.sent ??= today
-  if (to === 'paid') moveOn(p, 'paid')
-  else {
-    if (p.status === 'paid') p.status = 'invoiced'
-    if (to === 'sent') moveOn(p, 'invoiced')
-    else if (p.status === 'invoiced') p.status = 'finished'
+  if (to === 'draft') {
+    delete i.sent
+    delete i.total
+  } else {
+    i.sent ??= today
+    i.total ??= now.total
   }
+  jobGoes(p, q, to)
+  out(p, q, now, t, gone)
+}
+
+/** The job goes along with its invoices: paid for once they all are. */
+function jobGoes(p: Project, q: Quote, to: InvoiceStep): void {
+  if (to === 'paid' && !another(p, q, (x) => !!x.invoice?.sent && !paidUp(x))) return moveOn(p, 'paid')
+  if (p.status === 'paid') p.status = 'invoiced'
+  if (to !== 'draft') moveOn(p, 'invoiced')
+  else if (p.status === 'invoiced' && !another(p, q, (x) => !!x.invoice?.sent)) p.status = 'finished'
+}
+
+/** What has been paid so far, typed in. Once that is all of it, it is paid, and it stops being if the figure is put right. */
+export function setPaid(p: Project, q: Quote, paid: number | undefined, now: Sums, t: Trade): void {
+  const i = q.invoice
+  if (!i) return
+  const was = invoiceStep(q, now.total)
+  const gone = isOut(q)
+  if (paid) i.paid = paid
+  else delete i.paid
+  delete i.before
+  const is = invoiceStep(q, now.total)
+  if (is === 'paid') i.total ??= now.total
+  else if (!i.sent) delete i.total
+  if (is !== was) jobGoes(p, q, is)
+  out(p, q, now, t, gone)
+}
+
+/**
+ * What each quote goes by is kept on it, so that it comes to the same for a colleague who opens the job as it
+ * does for whoever made it. Gives back the job as it is if there is nothing to bring up to date.
+ */
+export function keepPrices(p: Project, t: Trade): Project {
+  if (p.shared) return p
+  const next = papersOf(p).map((q) => {
+    // with no accounts there is nobody else, and only what has been sent needs keeping
+    if (byOthers(p, q) || (isOut(q) ? !!q.held : !who())) return undefined
+    const now = priceUp(p, q, t.prices)
+    // one from before this was kept may be a colleague's: it is one's own if there is a price of one's own in it
+    if (!q.held && who() && !now.rows.some((r) => r.cost !== undefined)) return undefined
+    const held = heldOf(now, t)
+    return JSON.stringify(held) === JSON.stringify(q.held) ? undefined : held
+  })
+  if (!next.some((x) => x)) return p
+  return produce(p, (d) => papersOf(d).forEach((q, i) => next[i] && (q.held = next[i])))
 }
 
 // ───────────────────────── all of them, in one list ─────────────────────────

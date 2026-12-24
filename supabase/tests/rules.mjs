@@ -83,7 +83,7 @@ is('cannot change the prices', (await anna.set('prices?only_row=eq.true', { cust
 is('sees only their own firm', (await anna.get('firms?select=id')).data, [{ id: firmA }])
 is('sees only their own people', (await anna.get('profiles?select=id')).rows, 1)
 is('somebody signed out sees the prices', (await call('/rest/v1/prices?select=customer')).data, [{ customer: 1000 }])
-for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'links']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
+for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'links', 'feedback']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
 is('nor can they ask where they stand', (await call('/rest/v1/rpc/standing', { method: 'POST', body: {} })).ok, false)
 
 // ── an engineer pays ──
@@ -397,6 +397,41 @@ is('one cannot be sent for somebody else’s job', [(await bob.add('papers', new
 is('prices are still never in a copy, under either name', (await anna.add('copies', { firm_id: firmA, job_id: 'j1', customer_email: mail('nobody'), name: 'x', by_name: 'x', data: { quotes: [] } })).ok, false)
 is('it can be taken back', [(await anna.del(`papers?id=eq.${pq.id}`)).rows, (await dave.get('papers?kind=eq.quote&select=id')).rows], [1, 0])
 
+// ── what people say about the app itself ──
+const say = (words, more = {}) => ({ id: crypto.randomUUID(), kind: 'problem', words, place: 'Test', device: 'iPhone', pictures: 1, ...more })
+const one = say('The button is off the bottom')
+const told = (await carol.add('feedback', one)).data[0]
+is('a customer says something is wrong', [told?.status, told?.user_id, told?.new_to_creator], ['new', carol.id, true])
+is('sent twice, it is still only one', [(await carol.add('feedback', one)).data.code, (await carol.get('feedback?select=id')).rows], ['23505', 1])
+const pic1 = `feedback/${one.id}/1.jpg`
+is('with a picture of it', (await carol.put(pic1, 'image/jpeg')).ok)
+is('somebody who has not paid can as well', (await fay.add('feedback', say('I cannot pay'))).ok)
+is('the creator sees them all, and the picture', [(await boss.get(`feedback?user_id=in.(${carol.id},${fay.id})&select=words&order=words`)).data.map((x) => x.words), (await boss.file(pic1)).ok], [['I cannot pay', 'The button is off the bottom'], true])
+is('nobody else sees any of it', [(await anna.get('feedback?select=id')).rows, (await dave.get('feedback?select=id')).rows, (await anna.file(pic1)).ok, (await dave.put(`feedback/${one.id}/2.jpg`, 'image/jpeg')).ok], [0, 0, false, false])
+is('it cannot be put down to somebody else, or marked as dealt with by whoever sends it', [(await anna.add('feedback', say('x', { user_id: carol.id }))).ok, (await anna.add('feedback', say('x', { status: 'done' }))).ok], [false, false])
+is('or be sent with nothing in it', (await anna.add('feedback', say('  '))).ok, false)
+is('they can put it right while it is new', (await carol.set(`feedback?id=eq.${one.id}`, { words: 'The button is off the bottom of the page' })).rows, 1)
+is('and say nothing about where it has got to', [(await carol.set(`feedback?id=eq.${one.id}`, { status: 'done' })).ok, (await carol.rpc('mark_feedback', { item: one.id, step: 'done' })).ok, (await carol.set(`feedback?id=eq.${one.id}`, { talk: [] })).ok], [false, false, false])
+await boss.rpc('seen_feedback', { item: one.id })
+is('the creator has seen it', (await boss.get(`feedback?id=eq.${one.id}&select=new_to_creator,new_to_them`)).data, [{ new_to_creator: false, new_to_them: false }])
+is('and answers', (await boss.rpc('say_feedback', { item: one.id, said: ' Which phone is it on? ' })).ok)
+is('which is new to whoever sent it', (await carol.get(`feedback?id=eq.${one.id}&select=new_to_them,talk`)).data.map((x) => [x.new_to_them, x.talk.length, x.talk[0].by, x.talk[0].words]), [[true, 1, 'creator', 'Which phone is it on?']])
+await carol.rpc('seen_feedback', { item: one.id })
+is('they say more', (await carol.rpc('say_feedback', { item: one.id, said: 'The one that folds' })).ok)
+is('which is new to the creator', (await boss.get(`feedback?id=eq.${one.id}&select=new_to_creator,new_to_them,talk`)).data.map((x) => [x.new_to_creator, x.new_to_them, x.talk.map((t) => t.by)]), [[true, false, ['creator', 'them']]])
+is('nobody else can join in', [(await anna.rpc('say_feedback', { item: one.id, said: 'me too' })).ok, (await anna.rpc('seen_feedback', { item: one.id })).ok, (await boss.get(`feedback?id=eq.${one.id}&select=new_to_creator`)).data[0].new_to_creator], [false, true, true])
+is('each takes back only what they said', [(await carol.rpc('unsay_feedback', { item: one.id, nth: 0 })).ok, (await boss.rpc('unsay_feedback', { item: one.id, nth: 1 })).ok, (await carol.rpc('unsay_feedback', { item: one.id, nth: 1 })).ok, (await carol.get(`feedback?id=eq.${one.id}&select=talk`)).data[0].talk.length], [false, false, true, 1])
+is('the creator says it is done, and they are told', [(await boss.rpc('mark_feedback', { item: one.id, step: 'done' })).ok, (await carol.get(`feedback?id=eq.${one.id}&select=status,new_to_them`)).data], [true, [{ status: 'done', new_to_them: true }]])
+is('it cannot be changed by them after that', (await carol.set(`feedback?id=eq.${one.id}`, { words: 'x' })).rows > 0, false)
+is('there is no such step', (await boss.rpc('mark_feedback', { item: one.id, step: 'gone' })).ok, false)
+const own = (await boss.add('feedback', say('Remember to fix the lights'))).data[0]
+is('one of the creator’s own is not new to them', [own.new_to_creator, own.new_to_them], [false, false])
+is('nobody but the creator sees that either', (await carol.get(`feedback?id=eq.${own.id}`)).rows, 0)
+is('it can be taken away, picture and all', [(await call('/storage/v1/object/files', { token: carol.token, method: 'DELETE', body: { prefixes: [pic1] } })).rows, (await carol.del(`feedback?id=eq.${one.id}`)).rows, (await boss.get(`feedback?id=eq.${one.id}`)).rows], [1, 1, 0])
+is('not by anybody else', (await anna.del(`feedback?id=eq.${own.id}`)).rows, 0)
+for (let i = 0; i < 40; i++) await fay.add('feedback', say(`again ${i}`))
+is('a flood of them is held back', (await fay.add('feedback', say('and again'))).ok, false)
+
 // ── changing things afterwards ──
 const change = (body) => boss.fn('people', { do: 'change', ...body })
 const oops = mail('typo'), right = mail('typed-right')
@@ -404,11 +439,32 @@ await boss.fn('people', { do: 'invite', role: 'customer', free: true, name: 'Zed
 const zed = (await boss.get(`profiles?email=eq.${oops}&select=id`)).data[0].id
 await anna.add('copies', { firm_id: firmA, job_id: 'j1', customer_email: oops, name: 'Shared by mistake', by_name: 'Anna Ltd', data: {} })
 is('an address typed wrongly is put right, and what was shared goes with it', [(await change({ id: zed, name: 'Zed Right', phone: '1', email: right })).status, (await boss.get(`profiles?id=eq.${zed}&select=email,name,phone`)).data, sql(`select count(*) from copies where customer_email='${right}'`), sql(`select email from auth.users where id='${zed}'`)], [200, [{ email: right, name: 'Zed Right', phone: '1' }], '1', right])
+const late = mail('late'), later = mail('later')
+await boss.fn('people', { do: 'invite', role: 'engineer', free: true, name: 'Lee', email: late, link: true })
+const lateId = (await boss.get(`profiles?email=eq.${late}&select=id`)).data[0].id
+await anna.add('handed', { from_firm: firmA, job_id: 'j1', to_email: late, name: 'Sent by mistake', data: {} })
+is('and a job that was sent to them', [(await change({ id: lateId, name: 'Lee', email: later })).status, sql(`select count(*) from handed where to_email='${later}' and status='waiting'`), sql(`select count(*) from handed where to_email='${late}'`)], [200, '1', '0'])
 is('not to one that is taken', (await change({ id: zed, name: 'Zed', email: carol.email })).ok, false)
 is('and not once they have joined', (await change({ id: carol.id, name: 'Carol', email: mail('elsewhere') })).ok, false)
 is('only the creator can', (await anna.fn('people', { do: 'change', id: zed, name: 'x', email: right })).ok, false)
 is('a customer is made an engineer', [(await change({ id: zed, name: 'Zed', email: right, role: 'engineer', company: 'Zed Ltd' })).status, sql(`select role || ' ' || (select name || ' ' || free from firms f where f.id = p.firm_id) from profiles p where id='${zed}'`)], [200, 'engineer Zed Ltd true'])
 is('and back', [(await change({ id: zed, name: 'Zed', email: right, role: 'customer' })).status, sql(`select role || ' ' || free || ' ' || coalesce(firm_id::text, 'no company') from profiles where id='${zed}'`)], [200, 'customer true no company'])
+// what their company has sent outlasts the job it was about
+await change({ id: zed, name: 'Zed', email: right, role: 'engineer', company: 'Zed Ltd' })
+const firmZ = sql(`select firm_id from profiles where id='${zed}'`)
+const stays = async (what, row) => {
+  // straight in, past the checks on who may: it is only what is left there that matters
+  sql(`set session_replication_role = replica; insert into ${what} (${Object.keys(row).join(', ')}) values (${Object.values(row).map((x) => `'${x}'`).join(', ')})`)
+  const got = await change({ id: zed, name: 'Zed', email: right, role: 'customer' })
+  const left = sql(`select count(*) from ${what} where ${what === 'handed' ? 'from_firm' : 'firm_id'} = '${firmZ}'`)
+  sql(`delete from ${what} where ${what === 'handed' ? 'from_firm' : 'firm_id'} = '${firmZ}'`)
+  return [got.ok, left]
+}
+is('one who has shared a build cannot be made a customer', await stays('copies', { firm_id: firmZ, job_id: 'gone', customer_email: carol.email, name: 'A build', by_name: 'Zed Ltd', data: '{}' }), [false, '1'])
+is('nor one who has sent an invoice', await stays('papers', { firm_id: firmZ, job_id: 'gone', paper_id: 'x', kind: 'invoice', customer_email: carol.email }), [false, '1'])
+is('nor one who has been asked for work', await stays('requests', { firm_id: firmZ, job_id: 'gone', customer_id: carol.id, title: 'A light', status: 'draft' }), [false, '1'])
+is('nor one whose job is waiting for another engineer', await stays('handed', { from_firm: firmZ, job_id: 'j', to_email: bob.email, data: '{}' }), [false, '1'])
+is('with none of those, they can', [(await change({ id: zed, name: 'Zed', email: right, role: 'customer' })).status, sql(`select count(*) from firms where id='${firmZ}'`)], [200, '0'])
 is('one with jobs cannot be made a customer', (await change({ id: anna.id, name: 'Anna', email: anna.email, role: 'customer' })).ok, false)
 is('nor the creator anything', (await change({ id: boss.id, name: 'Boss', email: boss.email, role: 'customer' })).ok, false)
 is('nobody can do it except through the server', [(await zedless()).ok, (await anna.rpc('address_moved', { was: carol.email, now_is: anna.email })).ok], [false, false])

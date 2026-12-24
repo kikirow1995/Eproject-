@@ -1,14 +1,30 @@
 // What a certificate from outside goes by in the lists: the same boxes while it is being brought in and afterwards.
 
+import type { ReactNode } from 'react'
 import type { Details } from './bring'
 import { FORM_CATEGORIES, FORMS } from './forms'
 import { OTHER } from './names'
+
+/** A set of boxes to fill in, as many side by side as there is room for where they are. `locked`: to read, not to change. */
+export function Boxes({ children, locked }: { children: ReactNode; locked?: boolean }) {
+  return (
+    <div className="cert-room">
+      {locked === undefined ? (
+        <div className="cert-fields">{children}</div>
+      ) : (
+        <fieldset className="cx-lock cert-fields" disabled={locked}>
+          {children}
+        </fieldset>
+      )}
+    </div>
+  )
+}
 
 export function DetailBoxes({ d, set, id }: { d: Details; set: (d: Details, key?: string) => void; id: string }) {
   const on = (k: keyof Details) => ({ id: `in-${k}-${id}`, value: d[k], onChange: (e: { target: { value: string } }) => set({ ...d, [k]: e.target.value }, k) })
   const other = d.formId === OTHER || !d.formId
   return (
-    <div className="cert-fields">
+    <Boxes>
       <div className={`${other ? 'w6' : 'w12'} field`}>
         <label htmlFor={`in-formId-${id}`}>What it is</label>
         <select {...on('formId')} value={d.formId || OTHER}>
@@ -62,6 +78,6 @@ export function DetailBoxes({ d, set, id }: { d: Details; set: (d: Details, key?
         <label htmlFor={`in-address-${id}`}>Address it is for</label>
         <textarea rows={3} {...on('address')} />
       </div>
-    </div>
+    </Boxes>
   )
 }

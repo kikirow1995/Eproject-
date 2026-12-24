@@ -105,7 +105,7 @@ const BOARDS: SectionDef = {
   kind: 'boards',
   id: 'boards',
   title: 'Schedule of circuit details and test results',
-  screenNote: 'One schedule for each consumer unit or distribution board. Pull the circuits and your recorded readings straight from the project, or add the usual circuits, then adjust anything by hand.',
+  screenNote: 'One schedule for each consumer unit or distribution board. Pull the circuits and your recorded readings straight from the job, or add the usual circuits, then adjust anything by hand.',
 }
 
 const sign = (id: string, label: string, declaration: string) => ({ id, label, declaration })
@@ -364,7 +364,7 @@ const MEIWC: FormDef = {
       kind: 'fields',
       id: 'circuit',
       title: 'D. Circuit details and test results',
-      screenNote: 'Choose the circuit under “Pull from project” to fill this section from the model and your recorded readings.',
+      screenNote: 'Choose the circuit under “Pull from job” to fill this section from the model and your recorded readings.',
       fields: [
         t('dbRef', 'Distribution board reference and location', 6),
         t('circuitRef', 'Circuit number and description', 6),

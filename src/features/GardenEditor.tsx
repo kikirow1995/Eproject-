@@ -78,7 +78,7 @@ export function GardenEditor({ id }: { id: ID }) {
             {(sloping || steps) && <Num label="Height at the top" unit="mm" value={Math.round((g.to ?? g.level) * 1000)} dp={0} required onChange={(v) => set((x) => void (x.to = v! / 1000), `gt${id}`)} />}
           </div>
           {!sloping && !steps && (
-            <div className="chips" role="group" aria-label="Usual heights">
+            <div className="row wrap" role="group" aria-label="Usual heights">
               {QUICK.map((h) => (
                 <button key={h} className={`chip ${Math.abs(g.level - h) < 0.0005 ? 'on' : ''}`} onClick={() => set((x) => void (x.level = h))}>
                   {h === 0 ? 'Ground level' : `${h > 0 ? '+' : '−'}${Math.abs(h) >= 1 ? `${Math.abs(h)} m` : `${Math.abs(h) * 1000} mm`}`}

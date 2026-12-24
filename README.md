@@ -30,7 +30,7 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - The attic is a storey of its own. A pitched roof with room to get into brings an **A** button with it: the space under the slopes, on the plan with its ridge and its 1.5 m headroom line. Name it, divide it with walls, put doors and gable windows in it, run stairs up to it, and wire it like any other room — lights hang from the slope, and cables come up at the eaves and along the rafters. Walk about in it in 3D, among the rafters. Change the roof and it changes too; take it out, or turn a loft drawn as a storey into it, from the Roof button or the list of levels. A pitched roof over a garage, a porch or an extension has an attic of its own.
 - Roof windows and dormers. In an attic the tools have **Skylight** and **Dormer**: tap the slope, drag it to move it, and set its size. They are drawn on the plan and built in 3D, and a dormer gives the headroom it would.
 - Doors and windows, buildings with any number of levels (a new level can start with the walls of the one below), and several buildings on one site, each positioned, rotated and named.
-- Whole sites as well as single buildings. Start a project as a site and it has grounds as well as buildings: draw roads, footpaths, car parks and yards, stand lamp posts, bollard lights, floodlight masts, EV charge posts, lit signs, gates and feeder pillars on them, and place each building where it sits. From the grounds you can see every building's boards, and from inside a building the columns and pillars outside, so a supply can be taken from one to the other.
+- Whole sites as well as single buildings. Start a job as a site and it has grounds as well as buildings: draw roads, footpaths, car parks and yards, stand lamp posts, bollard lights, floodlight masts, EV charge posts, lit signs, gates and feeder pillars on them, and place each building where it sits. From the grounds you can see every building's boards, and from inside a building the columns and pillars outside, so a supply can be taken from one to the other.
 - Floors and ceilings with something in them: each storey has a timber floor on joists or a solid one, and you choose which way the joists run — for the whole floor, or room by room. In 3D there are boards on joists with the ceiling below, and solid ceilings you cannot see through. Switch ceilings off to look up into the joists, or turn on the Joists layer to lift the boards and see the cables among them.
 - A drawing of every surface, not just the floor. The **Look at** switch over the plan turns from the floor plan to the ceiling, to the space under the floor, or to any wall seen square-on — tap the wall on the plan, or press *See it on the wall* on a socket or a board, or *Look at its walls* on a room. On a wall, step round the room wall by wall with the arrows, or flip to see the same wall from the room next door or from outside. Doors and windows are drawn where they are, with lines at socket and switch height.
 - Put things at the height you want. In the wall view, tap where a socket, switch, board or asset goes and it is fitted at exactly that height; drag it afterwards and its height off the floor is shown as it moves. An asset's height off the floor can also be typed in.
@@ -63,6 +63,7 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Take a cable out of doors and the app asks how it is run — buried, in a duct, overhead on a catenary wire or clipped to an outside wall — with a depth or height. With wiring opinions turned on it warns about twin & earth in the ground, shallow trenches, low spans, and a run that goes under or over a road without the depth or height a road needs.
 - Every installation reference method from Appendix 4 (A, B, C, D1/D2, E, F, G and the insulation methods 100–103).
 - Live checks on every circuit: Ib ≤ In ≤ Iz with correction factors, voltage drop from the origin (sub-mains included), earth fault loop impedance against the device, adiabatic check on the cpc, and RCD requirements — with the working shown — and a reminder where an AFDD or surge protection is called for. Three-phase boards go by their busiest phase. A circuit with nothing back to its board says *Not wired* rather than passing.
+- Ring mains are worked out as rings: fed both ways round, so half the current in each leg and a quarter of r1 + r2 at the sockets, with the usual 20 A at the far socket and the rest spread round, the 20 A that regulation 433.1.204 asks of the cable, and the longest spur added on. That goes for the design checks, the calculators, the fault finder, the expected readings and the certificates. A ring that is broken, or not yet closed, is worked out as what it is.
 - Show, hide or solo any circuit; cable runs on or off; a wiring diagram for each circuit that you can keep open while you walk round.
 
 **Test and fault-find**
@@ -77,14 +78,14 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - **Just a certificate.** No need to draw anything: choose the form, say who and where, and fill it in. The job then has only its certificates and notes, and a build can be added to it at any time.
 - **Templates.** Keep a part-filled certificate — wording, a usual board and its circuits, inspection outcomes, observations — and start others from it, or put it on one already begun. The client, dates, readings and signatures are never kept in one. Templates go in your backup, and can be sent to others in the firm.
 - Your company's name, address and registration number are at the top of every certificate, on screen and in print. They are typed once, and the check before issue says if one is missing.
-- Each certificate starts filled in from the project: client, supply and earthing, boards, circuits and the test results you recorded. Inspection schedules tick through quickly and coded items become observations automatically.
+- Each certificate starts filled in from the job: client, supply and earthing, boards, circuits and the test results you recorded. Inspection schedules tick through quickly and coded items become observations automatically.
 - **Check and issue.** The check lists anything missing or that does not agree, takes you to the box, and offers one-tap fixes. Once issued a certificate is locked, with your details as they were that day; a change is an amendment (Rev A, B…) that replaces the one before.
 - Cover the whole installation, only what has been added since the last certificate, or circuits you choose. The list points out circuits that are on no certificate.
 - No drawing? Start from the usual circuits and change them to suit.
 - After it is issued: send the PDF, put the next inspection in your calendar, note whether building control has to be told, and start a confirmation of remedial work from what a condition report found.
-- Quick schedules: usual values to tap, fill down, Enter moves down, and LIM, N/A and >999 anywhere. Pulling from the project fills blanks and asks before changing anything you typed.
+- Quick schedules: usual values to tap, fill down, Enter moves down, and LIM, N/A and >999 anywhere. Pulling from the job fills blanks and asks before changing anything you typed.
 - Saved wording, a library of coded observations, next inspection dates, and a register of every certificate with what is due, as a spreadsheet if you want it.
-- Sign on screen, save as a PDF with your logo on it, and find any certificate from any project in the library.
+- Sign on screen, save as a PDF with your logo on it, and find any certificate from any job in the library.
 - **Import certificates.** Press **Import** on the home screen, in the certificate library or on a job, and choose PDFs from other software, photos of paper certificates, or several at once. The app reads what it can (what it is, its number, date, next due date, client, address, who issued it and the result) for you to check, says if one is here already, and puts each on the job at that address or on a new one. The original PDF is kept as it was written (one over 14 MB is made smaller); what it is listed by can be changed at any time, and one Undo takes the lot back off. Photos and scans have no words to read, so you type in what you want to find them by.
 - Imported certificates are listed, searched, put in the spreadsheet and the calendar, backed up and shared with the rest, marked **Imported**. Remedial work can be started from an unsatisfactory one.
 - **Save as a file**, on any certificate made in the app, keeps it on its own. **Import** brings it back, here or on somebody else's device, and a draft can be carried on with.
@@ -104,17 +105,26 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - At the end of each working day the engineer fills in one sheet: who, hours, how far each stage has got, what was done and anything holding the job up. The bar moves, the day is added to the log, and the app works out the rate of progress, the working days left and the likely finish against the date the job is due.
 - A timesheet for each engineer, week by week, from the daily log, as a spreadsheet.
 - Say where each job has got to — quoted, booked in, on the go, finished, invoiced, paid — and pick out the ones you want on the home screen.
-- The bar is on the project's card on the home screen and in the menu, and the whole thing can be sent as a PDF report or a spreadsheet.
+- The bar is beside the job on the home screen and in the menu, and the whole thing can be sent as a PDF report or a spreadsheet.
 
 **Photos**
 - Take a photo of anything: a room, an item, a board, a cable, a note, a defect or a day's work. Say what it shows and draw an arrow, a ring or a line on it. **More → Photos** has every photo of the job by date or by what it shows, and takes you to where it was taken.
 - Photos are made smaller as they come in, kept on the device with the job, and go with it into a backup. Photos of defects can be printed with a condition report. A client's copy has the photos unless you leave them out, and any one photo can be kept out of it.
+
+**Keeping jobs and files in order**
+- **Jobs**, in the main menu, has every job. Keep them in folders (and folders inside folders), pin the ones you are on to the top, and put the finished ones in the archive, out of the way but never deleted. The three dots by a job move it, pin it, rename it, copy it, send it, save it to a file or delete it; with a mouse it can be dragged onto a folder.
+- **New folder** can also make them for you: one for each customer, each year or each stage, from what the app already knows about the jobs that are in none. **Choose** picks several jobs, to do something with all of them. All of it can be undone.
+- Find a job by any part of its name, customer, address or postcode, in every folder and the archive at once. Group them by folder, customer, stage, date or type of job, put them in the order you like, and look at them as lines or as cards. The app remembers how you like it.
+- The home screen has your folders, what is pinned and the few jobs you were last on, and not a pile of everything.
+- **More → Files** on a job has everything that belongs to it in one place, a tap away: certificates, quotes and invoices, photos, the drawings and board charts to print, the plan you traced over, the register of assets, and the whole job as one file.
+- Quotes and invoices, the certificate library and the photos can be searched, grouped and put in order the same way.
 
 **Finding your way, and changing your mind**
 - **Home** is always first in the menu, on every page of every job. When something takes you off to another page, a strip along the top takes you straight back to where you were.
 - Every change has Undo, and every choice can be changed later: the kind of job in Progress, the form a certificate is on or the job it belongs to, the board a circuit starts from, a house into a site and back. A deleted job is under **Recently deleted** on the home screen for 30 days.
 - Anything the app points out by itself (a check, a fault, a warning, a reminder) has a **×**. Get rid of one, all of that kind, or every check that goes by length when the drawing is not to scale. What you have put away is listed, and can be brought back.
 - Panels over the drawing can be dragged by the heading, sized from the corner and folded away. They stay where you put them.
+- What you tap is never left underneath its own details: the drawing slides over to keep it in sight, and back again when you are done.
 
 **Prices, quotes and invoices**
 - **Quotes** in the main menu has every quote and invoice, what is waiting for an answer, what is owed and what is overdue. Start one from there or from the home screen, for a job picked from a list or straight to a client with no job and no account.
@@ -136,7 +146,10 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Quotes and invoices can be put in a customer's account, whether or not they pay for a membership. You see when they have opened one and what they said.
 - Memberships and requests are paid by card on Stripe's own page.
 
-Also: observations pinned to the plan, calculators (cable size, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo with an Undo button on every deletion, project backup and import, light and dark themes.
+**Something wrong with the app, or an idea for it?**
+- **More → Feedback** (or **Feedback** in the main menu, with accounts on): say what it is and which page it is about, and add a screenshot. With accounts on it goes to the creator, whose menu shows how many are new; the answer comes back to the same page. With no signal it is kept and goes by itself later. Without accounts, it is put together for you to copy and send to whoever gave you the app. Nothing from your jobs goes with it.
+
+Also: observations pinned to the plan, calculators (cable size, ring main, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo with an Undo button on every deletion, job backup and import, light and dark themes.
 
 ## Running it
 
@@ -163,11 +176,11 @@ Once installed it opens full-screen and works with no signal.
 
 ## Where the data lives
 
-Builds, certificates and settings save automatically, as you work and again as you leave, in the browser's storage on the device you are using (IndexedDB). A save the device refuses is tried again until it is taken, and you are told while it is failing; the app asks the browser to keep that storage so it is not cleared to free space. Each website address has its own storage, so builds made in one place (for example the preview inside Claude) are not seen by the installed app.
+Jobs, certificates and settings save automatically, as you work and again as you leave, in the browser's storage on the device you are using (IndexedDB). A save the device refuses is tried again until it is taken, and you are told while it is failing; the app asks the browser to keep that storage so it is not cleared to free space. Each website address has its own storage, so jobs made in one place (for example the preview inside Claude) are not seen by the installed app.
 
-- **Home → Keep it on this phone → Back up all builds** saves one file with every build and your company details. On a phone it opens the Share sheet, so you can save it to Files, iCloud Drive or Google Drive. Photos go in it too. The card turns amber when something has changed and the last backup is more than a week old.
-- **Restore or import** reads that file back: builds that aren't on the device are added, and one that is already here is replaced only if the backup copy is newer. If the copy here has changes of its own since, both are kept, side by side. Use it to move everything onto a new phone or into the installed app.
-- **More → Data → Back up this build** saves a single build.
+- **Home → Keep it on this phone** (or tablet, or computer) **→ Back up all jobs** saves one file with every job and your company details. On a phone it opens the Share sheet, so you can save it to Files, iCloud Drive or Google Drive. Photos go in it too. The card turns amber when something has changed and the last backup is more than a week old.
+- **Restore or import** reads that file back: jobs that aren't on the device are added, and one that is already here is replaced only if the backup copy is newer. If the copy here has changes of its own since, both are kept, side by side. Use it to move everything onto a new phone or into the installed app.
+- **More → Data → Back up this job** saves a single job.
 
 Clearing the browser's site data, or deleting the home-screen app on an iPhone, removes everything that has not been backed up.
 
@@ -187,7 +200,7 @@ The app is an aid to a competent person, not a replacement for one. The tabulate
 | `src/features` | Screens: model, circuits, test, assets, progress, notes, Find, sharing, settings, calculators |
 | `src/sim` | The simulator behind the working diagrams |
 | `src/tour` | The guided demo: its steps as plain data, the player, and the bar, ring and section menu it puts on screen |
-| `src/certs` | Certificate definitions, autofill from the project, editor, library and PDF export |
+| `src/certs` | Certificate definitions, autofill from the job, editor, library and PDF export |
 | `src/print` | Everything else that goes on paper: floor plans to scale, circuit charts, quotes and invoices, and the parts all the PDFs share |
 | `src/ui`, `src/platform` | Shared interface pieces, device storage, pictures, and sending files |
 

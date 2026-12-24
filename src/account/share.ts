@@ -6,13 +6,14 @@ import { buildOf } from '../model/backup'
 import { settingsOn } from '../model/company'
 import { pictureIds } from '../model/photos'
 import { clientCopy, sharedBy, type ShareOpts } from '../model/share'
-import { migrate, useStore } from '../model/store'
-import type { ID } from '../model/types'
+import { migrate, takeFromAccount, useStore } from '../model/store'
+import type { ID, Project } from '../model/types'
 import { gatherPictures } from '../platform/pictures'
 import { ask, db } from './api'
 import { type Contact, tidy } from './contacts'
+import { clean } from './decide'
 import type { Handed, LinkTo } from './SendLink'
-import { paidUp, useAccount } from './state'
+import { type Offer, paidUp, useAccount } from './state'
 import { addressOf, blobOf, everything, FILES, syncNow, unsentIds } from './sync'
 
 export interface CopyLine {
@@ -22,6 +23,8 @@ export interface CopyLine {
   customer_email: string
   name: string
   shared_at: string
+  /** How the job stood when the copy was made, going by the clock of whoever changed it last. */
+  was: string | null
 }
 /** A job sent to an engineer in another company, and what they said to it. */
 export interface SentLine {
@@ -49,14 +52,14 @@ const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
 export const placeOf = (id: ID) => {
   const m = useStore.getState().index.find((x) => x.id === id)
   const firm = useAccount.getState().me?.firm?.id
-  if (!m || !firm) throw new Error('That build could not be found.')
+  if (!m || !firm) throw new Error('That job could not be found.')
   return addressOf(m, firm)
 }
 
 /** Who has a copy of this build. */
 export async function copiesOf(id: ID): Promise<CopyLine[]> {
   const at = placeOf(id)
-  return fine(await db.from('copies').select('id,firm_id,job_id,customer_email,name,shared_at').eq('firm_id', at.firm).eq('job_id', at.id).order('customer_email')) as CopyLine[]
+  return fine(await db.from('copies').select('id,firm_id,job_id,customer_email,name,shared_at,was:data->>updated').eq('firm_id', at.firm).eq('job_id', at.id).order('customer_email')) as CopyLine[]
 }
 
 /** The other engineers it has been sent to, the last time for each. */
@@ -109,10 +112,10 @@ export async function give(ids: ID[], email: string, o: ShareOpts): Promise<void
   const to = tidy(email)
   for (const id of ids) {
     const p = await buildOf(id)
-    if (!p) throw new Error('One of the builds could not be read.')
+    if (!p) throw new Error('One of the jobs could not be read.')
     const at = placeOf(id)
     const by = sharedBy(settingsOn(p, useStore.getState().settings))
-    const data = { ...clientCopy(migrate(p), by, o), id: at.id }
+    const data = clean({ ...clientCopy(migrate(p), by, o), id: at.id })
     const row = { name: p.name, by_name: by.name || useAccount.getState().me?.name || '', data }
     const had = fine(await db.from('copies').select('id').eq('firm_id', at.firm).eq('job_id', at.id).eq('customer_email', to).maybeSingle()) as { id: ID } | null
     // the pictures first: whoever is looking is told of the copy the moment it changes
@@ -136,10 +139,10 @@ export async function hand(ids: ID[], to: { email: string; name: string }): Prom
   const email = tidy(to.email)
   for (const id of ids) {
     const p = await buildOf(id)
-    if (!p) throw new Error('One of the builds could not be read.')
+    if (!p) throw new Error('One of the jobs could not be read.')
     const at = placeOf(id)
     const { quote: _quote, quotes: _quotes, from: _from, shared: _shared, ...job } = migrate(p)
-    const data = { ...job, id: at.id }
+    const data = clean({ ...job, id: at.id })
     // one still waiting for them gives way to this one
     for (const x of fine(await db.from('handed').select('id').eq('from_firm', at.firm).eq('job_id', at.id).eq('to_email', email).eq('status', 'waiting')) as { id: ID }[]) await takeBack(x.id)
     const made = fine(await db.from('handed').insert({ from_firm: at.firm, job_id: at.id, to_email: email, to_name: to.name.trim().slice(0, 200), name: p.name.slice(0, 300), data }).select('id').single()) as { id: ID }
@@ -151,6 +154,28 @@ export async function hand(ids: ID[], to: { email: string; name: string }): Prom
 export async function takeBack(id: ID): Promise<void> {
   await clearBeside(`handed/${id}`)
   fine(await db.from('handed').delete().eq('id', id))
+}
+
+/** A job that was sent becomes one of one's own, under the number it was sent with: added on two devices at once, it is still one job. */
+export async function takeOffer(o: Pick<Offer, 'id'>): Promise<void> {
+  if (!useStore.getState().index.some((m) => m.id === o.id)) {
+    const job = (fine(await db.from('handed').select('data').eq('id', o.id).eq('status', 'waiting').maybeSingle()) as { data: Project | null } | null)?.data
+    if (!job) throw new Error('That job has been taken back, or added already.')
+    // straight to where the photos of one's own jobs are kept: a full phone loses none of them, and they are fetched as they are looked at
+    const firm = useAccount.getState().me!.firm!.id
+    for (const f of fine(await db.storage.from(FILES).list(`handed/${o.id}`, { limit: 1000 })) ?? []) {
+      const { error } = await db.storage.from(FILES).copy(`handed/${o.id}/${f.name}`, `jobs/${firm}/${f.name}`)
+      // there from the last go, or from another device
+      if (error && !/exist/i.test(error.message)) throw new Error('Its photos did not all come through. Try again when you have a better signal.')
+    }
+    await takeFromAccount({ ...job, id: o.id })
+  }
+  await answerOffer(o, true)
+  void syncNow()
+}
+export async function answerOffer(o: Pick<Offer, 'id'>, take: boolean): Promise<void> {
+  fine(await db.rpc('answer_handed', { sent: o.id, take }))
+  await clearBeside(`handed/${o.id}`).catch((e: unknown) => console.warn('Its photos are still to be cleared away:', e))
 }
 
 /** Who it is to go to. `free` and `company` are for somebody new that the creator is adding. */
@@ -168,7 +193,7 @@ export async function sendTo(ids: ID[], to: SendTo, o: ShareOpts): Promise<{ sai
     // somebody new is added first: an address that will not do is found out before anything is sent to it
     const link = creator && !to.joined ? await linkOf(to) : undefined
     await hand(ids, to)
-    return { said: to.joined ? `Sent. ${who} will find ${it} at the top of their Projects page.` : `Sent. If ${who} has an engineer’s account with that address, ${it} will be at the top of their Projects page. Let them know to look.`, link }
+    return { said: to.joined ? `Sent. ${who} will find ${it} at the top of their Jobs page.` : `Sent. If ${who} has an engineer’s account with that address, ${it} will be at the top of their Jobs page. Let them know to look.`, link }
   }
   if (creator && to.joined) {
     await give(ids, to.email, o)

@@ -1,4 +1,6 @@
 :root {
+  /* how tall the screen is, as far as it can be seen: measured as the app runs, in src/platform/keyboard.ts */
+  --app-h: 100dvh;
   --bg: #0b0f14;
   --bg-2: #111720;
   --panel: #151c27;
@@ -95,19 +97,30 @@ html,
 body {
   overflow: hidden;
   overflow: clip;
+  /* said of the page itself as well, or an iPhone lets the whole of it be pulled about */
+  overscroll-behavior: none;
 }
 body {
   position: fixed;
   inset: 0;
   width: 100%;
 }
-/* the keyboard of a phone is up: everything fits in what is left above it, and the menu makes way */
-.kb body,
-.kb .scrim,
-.kb .find-scrim {
+/* less can be seen than the page thinks: a phone's keyboard is up, the bar of its browser is over the bottom of it,
+   or the phone has got it wrong. Everything fits in what is left. */
+.fit body {
   top: var(--seen-t, 0);
   bottom: auto;
   height: var(--seen-h, 100%);
+}
+.fit :is(.scrim:not(.within), .find-scrim, .find, .pdf-view, .photo-view) {
+  top: var(--seen-t, 0);
+  bottom: calc(100% - var(--seen-t, 0px) - var(--seen-h, 100%));
+}
+.fit .tourbar {
+  top: var(--seen-t, 0);
+}
+html.touring.fit :is(.find, .find-scrim) {
+  top: calc(var(--seen-t, 0px) + var(--tour-h, 0px));
 }
 #root,
 .app,
@@ -518,6 +531,20 @@ a.btn {
 .btn.block {
   width: 100%;
 }
+/* as wide as the column it is in: what will not go on one line there goes on to a second, not out of the sides of the button */
+:where(.modal, .drawer, .page, .inspector) .col > .btn {
+  height: auto;
+  min-height: 38px;
+  padding-block: 4px;
+  line-height: 1.25;
+  white-space: normal;
+}
+:where(.modal, .drawer, .page, .inspector) .col > .btn.sm {
+  min-height: 30px;
+}
+:where(.modal, .drawer, .page, .inspector) .col > .btn.lg {
+  min-height: 46px;
+}
 .icon-btn {
   width: 38px;
   height: 38px;
@@ -555,6 +582,9 @@ a.btn {
   padding: 3px;
   gap: 2px;
   flex: 0 0 auto;
+  /* more to choose from than there is room for side by side: the rest go underneath */
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .seg button {
   height: 30px;
@@ -568,6 +598,7 @@ a.btn {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   white-space: nowrap;
 }
@@ -907,7 +938,7 @@ input.cell.ok {
   border-radius: 16px;
   box-shadow: var(--shadow);
   width: min(560px, 100%);
-  max-height: min(88vh, 100%);
+  max-height: min(100%, calc(var(--app-h) * 0.88));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -927,8 +958,11 @@ input.cell.ok {
 .modal-body {
   padding: 16px 18px;
   overflow: auto;
+  /* at the end of it a finger goes no further: what is behind stays where it is */
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   flex: 1 1 auto;
+  min-height: 0;
 }
 .modal-foot {
   display: flex;
@@ -949,9 +983,20 @@ input.cell.ok {
     max-height: 92%;
     border-radius: 18px 18px 0 0;
     border-bottom: 0;
-    padding-bottom: var(--safe-b);
+    /* the last button stands clear of the very edge, where a thumb misses it and a browser puts its own bar */
+    padding-bottom: max(12px, var(--safe-b));
     animation: rise 0.2s ease-out;
   }
+}
+/* a finger on a dialog, or beside it, moves nothing but what scrolls inside it */
+.scrim {
+  touch-action: none;
+}
+/* over the drawing only, behind a panel at the side of it */
+.scrim.within {
+  position: absolute;
+  z-index: 39;
+  background: rgba(3, 6, 10, 0.35);
 }
 .drawer {
   position: absolute;
@@ -985,7 +1030,9 @@ input.cell.ok {
 }
 .drawer-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 10px;
   -webkit-overflow-scrolling: touch;
   padding-bottom: calc(16px + var(--safe-b));
@@ -1004,6 +1051,9 @@ input.cell.ok {
   box-shadow: var(--shadow);
   max-width: min(520px, 92vw);
   text-align: center;
+  text-wrap: balance;
+  /* what is under it can be pressed all the same: only a button of its own is there to be pressed */
+  pointer-events: none;
   animation: say 0.16s ease-out;
 }
 @media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
@@ -1011,7 +1061,6 @@ input.cell.ok {
   .toast {
     bottom: auto;
     top: calc(62px + var(--safe-t));
-    pointer-events: none;
   }
 }
 @media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
@@ -1022,6 +1071,12 @@ input.cell.ok {
 @keyframes fade {
   from {
     opacity: 0;
+  }
+}
+/* with no tools along the bottom to keep clear of, it goes low, where there is no height to spare */
+@media (max-height: 520px) and (min-width: 600px) {
+  body:not(:has(.workspace)) .toast {
+    bottom: calc(14px + var(--safe-b));
   }
 }
 /* over a dialog it goes to the top, off the buttons along the bottom of it */
@@ -1101,6 +1156,21 @@ body:has(.scrim) .toast {
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
 }
+/* where to begin, in the middle of what the tools leave of a drawing with nothing on it yet */
+.start-card {
+  --start-r: max(62px, var(--clear-r));
+  left: var(--clear-l);
+  right: var(--start-r);
+  top: 8px;
+  bottom: calc(var(--dock-b, 0px) + 8px);
+  width: min(330px, calc(100% - var(--clear-l) - var(--start-r)));
+  height: fit-content;
+  max-height: calc(100% - var(--dock-b, 0px) - 16px);
+  margin: auto;
+  padding: 18px;
+  overflow: auto;
+  text-align: center;
+}
 .toolbar {
   left: calc(10px + var(--safe-l, 0px));
   top: 10px;
@@ -1154,6 +1224,7 @@ body:has(.scrim) .toast {
   align-items: center;
   justify-content: center;
   gap: 1px;
+  padding: 0 2px;
   font-size: 9px;
   font-weight: 700;
   cursor: pointer;
@@ -1197,14 +1268,39 @@ body:has(.scrim) .toast {
 .inspector .body {
   padding: 12px 14px 14px;
   overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
   -webkit-overflow-scrolling: touch;
 }
+/* What comes up over the plan starts where the tools and the buttons for the storeys end, and never lies over or under them.
+   With the width for it, it stands in the middle of the screen rather than of what they leave. */
+.workspace {
+  --clear-l: var(--dock-l, 10px);
+  --clear-r: 10px;
+}
+.workspace:has(> .levelpills) {
+  --clear-l: calc(var(--dock-l, 10px) + 52px);
+}
+@media (min-width: 1100px) {
+  .workspace {
+    --clear-r: var(--clear-l);
+  }
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .workspace {
+    --clear-l: 8px;
+    --clear-r: 8px;
+  }
+  .workspace:has(> .levelpills) {
+    --clear-l: 56px;
+  }
+}
 .wirebar {
-  left: 10px;
-  right: 10px;
+  left: var(--dock-l, 10px);
+  right: 62px;
   width: fit-content;
   margin-inline: auto;
   bottom: 12px;
@@ -1212,7 +1308,7 @@ body:has(.scrim) .toast {
   align-items: center;
   gap: 6px;
   padding: 6px;
-  max-width: calc(100% - 20px);
+  max-width: calc(100% - var(--dock-l, 10px) - 62px);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1222,11 +1318,11 @@ body:has(.scrim) .toast {
 /* The tray of electrical items, on the plan and in 3D */
 .tray {
   left: var(--dock-l, 80px);
-  right: 76px;
+  right: calc(var(--acts, 68px) + 8px);
   bottom: 12px;
   margin: 0 auto;
   width: fit-content;
-  max-width: calc(100% - 76px - var(--dock-l, 80px));
+  max-width: calc(100% - 8px - var(--acts, 68px) - var(--dock-l, 80px));
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1234,7 +1330,7 @@ body:has(.scrim) .toast {
 }
 .walking .tray {
   left: 150px;
-  max-width: calc(100% - 226px);
+  max-width: calc(100% - 158px - var(--acts, 68px));
 }
 .tray-hint {
   font-size: 12.5px;
@@ -1327,20 +1423,23 @@ body:has(.scrim) .toast {
   flex: 1 1 auto;
 }
 .hint {
-  left: 50%;
+  left: var(--clear-l, 10px);
+  right: var(--clear-r, 10px);
   top: 10px;
-  transform: translateX(-50%);
+  width: fit-content;
+  margin-inline: auto;
   padding: 7px 12px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text);
-  max-width: calc(100% - 140px);
+  max-width: 560px;
   text-align: center;
+  text-wrap: balance;
   pointer-events: none;
   border-radius: 10px;
 }
 .levelpills {
-  left: var(--dock-l, 80px);
+  left: var(--dock-l, 10px);
   top: 10px;
   display: flex;
   flex-direction: column;
@@ -1446,6 +1545,9 @@ body:has(.scrim) .toast {
     animation: arrive 0.4s;
   }
   .wirebar {
+    left: 10px;
+    right: 10px;
+    max-width: calc(100% - 20px);
     bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
   }
   .zoombar {
@@ -1606,7 +1708,7 @@ body:has(.scrim) .toast {
 }
 .walk .diagram-hud {
   left: calc(150px + var(--safe-l));
-  width: min(380px, calc(100% - 220px));
+  width: min(380px, calc(100% - 156px - var(--acts, 68px)));
 }
 /* a panel over the drawing: dragged by its heading, sized from its corner (see ui/floating.tsx) */
 .float-head {
@@ -1710,7 +1812,24 @@ body:has(.scrim) .toast {
     bottom: calc(var(--dock-b, 70px) + 80px + var(--sheet, 0px));
     max-height: 42%;
   }
-  .hud-actions {
+  /* on the plan, beside the buttons for the storeys and in the place of the ones that zoom: two fingers do that */
+  .plan2d .diagram-hud {
+    left: var(--clear-l);
+    bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
+  }
+  .plan2d.has-wirebar .diagram-hud {
+    bottom: calc(var(--dock-b, 70px) + 58px + var(--sheet, 0px));
+  }
+  .plan2d.has-tray .diagram-hud {
+    bottom: calc(var(--dock-b, 70px) + 152px + var(--sheet, 0px));
+    max-height: min(42%, calc(100% - var(--dock-b, 70px) - 260px));
+  }
+  .plan2d:has(> .diagram-hud:not([data-moved])) .zoombar,
+  .plan2d:has(> .diagram-hud:not([data-moved])) .diagram-fab {
+    display: none;
+  }
+  .hud-actions,
+  .joystick {
     bottom: calc(22px + var(--sheet, 0px));
   }
 }
@@ -1820,6 +1939,14 @@ body:has(.scrim) .toast {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+/* sums: the words give way to the figures, never the other way about */
+.kv.figs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.kv.figs dd {
+  white-space: nowrap;
+}
 .issue {
   display: flex;
   gap: 8px;
@@ -1906,6 +2033,28 @@ body:has(.scrim) .toast {
     flex: 0 0 auto;
   }
 }
+.hero.in-use {
+  padding: 18px 20px;
+}
+.hero.in-use h1 {
+  font-size: 22px;
+}
+@media (max-width: 700px) {
+  .hero.in-use {
+    padding: 14px;
+  }
+  .hero.in-use h1 {
+    font-size: 18px;
+  }
+  .hero.in-use .brand-mark {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+  }
+  .hero.in-use .hero-acts {
+    margin-top: 12px;
+  }
+}
 .stat {
   display: flex;
   flex-direction: column;
@@ -1972,6 +2121,10 @@ body:has(.scrim) .toast {
 }
 
 /* Certificate editor */
+/* what a set of boxes has to itself: they go by this, not by the size of the screen, most of which may be taken up by something else */
+.cert-room {
+  container: room / inline-size;
+}
 .cert-layout {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
@@ -2011,41 +2164,43 @@ body:has(.scrim) .toast {
   gap: 10px;
 }
 .cert-fields > * {
-  grid-column: span 6;
-}
-.cert-fields > .w12 {
   grid-column: span 12;
 }
-.cert-fields > .w4 {
-  grid-column: span 4;
+.cert-fields > :is(.w3, .w2) {
+  grid-column: span 6;
 }
-.cert-fields > .w3 {
-  grid-column: span 3;
+/* two to a line, so that their edges line up */
+@container room (min-width: 420px) {
+  .cert-fields > :not(.w12, .w8) {
+    grid-column: span 6;
+  }
+  .cert-fields > .w2 {
+    grid-column: span 4;
+  }
 }
-.cert-fields > .w8 {
-  grid-column: span 8;
-}
-.cert-fields > .w2 {
-  grid-column: span 2;
+@container room (min-width: 640px) {
+  .cert-fields > .w8 {
+    grid-column: span 8;
+  }
+  .cert-fields > .w4 {
+    grid-column: span 4;
+  }
+  .cert-fields > .w3 {
+    grid-column: span 3;
+  }
+  .cert-fields > .w2 {
+    grid-column: span 2;
+  }
 }
 @media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
-  .cert-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .cert-nav {
-    display: none;
-  }
   .cert-main {
     padding: 12px;
   }
-  .cert-fields > *,
-  .cert-fields > .w4,
-  .cert-fields > .w8 {
-    grid-column: span 12;
-  }
-  .cert-fields > .w3,
-  .cert-fields > .w2 {
-    grid-column: span 6;
+}
+/* a phone, whichever way it is held, has no list of the parts beside the form (TIGHT in CertEditor) */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px), (max-height: 520px) and (max-width: 1000px) {
+  .cert-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .outcomes {
@@ -2195,6 +2350,26 @@ button.card {
   }
   .tray-open .diagram-hud {
     bottom: calc(150px + var(--safe-b));
+    max-height: min(56%, 460px, calc(100% - 276px));
+  }
+  /* above the bar that says how a cable is run */
+  .plan2d.has-wirebar .diagram-hud {
+    bottom: 64px;
+  }
+}
+/* The wiring diagram over the plan of a phone, with what is being put in or wired along the bottom as well. It is made
+   shorter for that; with no height left for it, it waits until that is done. One put somewhere by hand stays there. */
+@media (min-width: 600px) and (max-height: 520px) {
+  .plan2d .diagram-hud {
+    left: var(--clear-l);
+    max-height: min(56%, calc(100% - 136px));
+  }
+  .plan2d.has-wirebar .diagram-hud {
+    max-height: min(56%, calc(100% - 118px));
+  }
+  .plan2d.has-tray .diagram-hud:not([data-moved]),
+  .plan2d.has-wirebar:has(> .diagram-hud:not([data-moved])) > .hint {
+    display: none;
   }
 }
 
@@ -2299,15 +2474,14 @@ button.card {
 /* ───────── Small-screen refinements ───────── */
 @media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .topbar .title {
-    flex: 0 1 auto;
     min-width: 0;
   }
-  .topbar > div.grow {
+  .topbar > div.grow:not(.title) {
     min-width: 96px;
   }
   .modal-foot {
     flex-wrap: wrap;
-    padding: 10px 12px calc(10px + var(--safe-b));
+    padding: 10px 12px;
   }
   .modal-foot > .btn {
     flex: 1 1 auto;
@@ -2399,6 +2573,16 @@ button.card {
     display: none;
   }
   .topbar .seg button {
+    padding: 0 6px;
+  }
+  .seg button {
+    padding: 0 9px;
+  }
+  .topbar:has(.undo-redo button:last-child:not(:disabled)) .seg button {
+    padding: 0 3px;
+  }
+  .topbar:has(.undo-redo button:last-child:not(:disabled)) .btn {
+    gap: 4px;
     padding: 0 6px;
   }
 }
@@ -2521,8 +2705,8 @@ claude-share {
   stroke-linejoin: round;
 }
 .pick-bar {
-  left: 10px;
-  right: 10px;
+  left: var(--clear-l);
+  right: var(--clear-r);
   top: 54px;
   width: fit-content;
   margin-inline: auto;
@@ -2541,8 +2725,8 @@ claude-share {
   font-size: 15px;
 }
 .joist-bar {
-  left: 10px;
-  right: 10px;
+  left: var(--dock-l, 10px);
+  right: 62px;
   bottom: 12px;
   width: fit-content;
   margin-inline: auto;
@@ -2678,14 +2862,34 @@ button.chip.on {
   align-items: center;
   gap: 5px;
 }
+/* on an upright phone: its name and what can be done with it on one line, the figures on the next */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .level-row > .level-tag {
+    order: -2;
+  }
+  .level-row > .input {
+    order: -2;
+    min-width: calc(100% - 130px) !important;
+  }
+  .level-row > .icon-btn {
+    order: -1;
+  }
+  /* in line with the name above them */
+  .level-row > .input + * {
+    margin-left: 40px;
+  }
+  .level-row > .level-fabric {
+    padding-left: 40px;
+  }
+}
 @media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .joist-bar {
     bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
     right: 62px;
+    flex-wrap: wrap;
   }
   .pick-bar {
     top: 8px;
-    left: 64px;
   }
   /* clear of the zoom buttons, which sit above the tool strip on a phone */
   .diagram-fab {
@@ -2696,6 +2900,19 @@ button.chip.on {
   }
   .out-choices {
     grid-template-columns: 1fr;
+  }
+}
+/* a small phone with a strip along the top of the page as well: what is being drawn has all there is above the tools,
+   and its bar slides inside itself if that is not enough */
+@media (max-width: 599px) and (max-height: 600px) {
+  .plan2d[data-low]:has(.draw-bar) :is(.wirebar, .facebar) {
+    display: none;
+  }
+  .plan2d[data-low] .draw-bar {
+    top: 8px;
+    max-height: calc(100% - 16px - var(--dock-b, 70px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 
@@ -3224,11 +3441,10 @@ button.chip.on {
 
 /* ───────── Looking at a storey another way: its ceiling, under its floor, or one wall ───────── */
 .facebar {
-  left: 10px;
-  right: 10px;
+  left: var(--clear-l);
+  right: var(--clear-r);
   top: 10px;
   width: fit-content;
-  max-width: calc(100% - 20px);
   margin-inline: auto;
   padding: 4px;
   display: flex;
@@ -3255,18 +3471,28 @@ button.chip.on {
 .has-faces .pick-bar {
   top: var(--under-faces);
 }
-.under-hint {
-  left: 50%;
-  top: 54px;
-  transform: translateX(-50%);
-}
-.has-faces .under-hint {
-  top: calc(var(--under-faces) + 44px);
-}
 .draw-bar {
   flex-wrap: wrap;
   row-gap: 6px;
-  max-width: min(900px, calc(100% - 20px));
+  max-width: 900px;
+}
+:is(.cable-bar, .elev-bar) .short {
+  display: none;
+}
+/* beside the details of an item there is no room for which joists to show */
+@media (max-width: 1099px) {
+  .workspace:has(> .inspector) .joist-bar {
+    display: none;
+  }
+}
+/* three buttons in one row, where there is the room for no more than one */
+@media (max-width: 760px), (max-height: 520px) {
+  :is(.cable-bar, .elev-bar) .long {
+    display: none;
+  }
+  :is(.cable-bar, .elev-bar) .short {
+    display: inline;
+  }
 }
 @media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .draw-bar {
@@ -3291,9 +3517,8 @@ button.chip.on {
 }
 /* a tablet with the details panel open: the switch makes room for it */
 @media (min-width: 761px) and (max-width: 1180px), (min-width: 600px) and (max-width: 760px) and (max-height: 520px) {
-  .workspace:has(> .inspector) .facebar {
-    left: calc(var(--dock-l, 80px) + 50px);
-    right: 320px;
+  .workspace:has(> .inspector) {
+    --clear-r: 320px;
   }
 }
 @media (min-width: 761px) and (max-width: 999px), (min-width: 600px) and (max-width: 760px) and (max-height: 520px) {
@@ -3315,11 +3540,20 @@ button.chip.on {
   .has-faces .levelpills {
     top: 58px;
   }
-  .has-faces .pick-bar {
-    left: 8px;
+  /* however short the screen, the boxes for where something is on the wall are never under its details */
+  .face-wall > .inspector {
+    max-height: min(62%, calc(100% - 182px));
   }
-  .has-faces:not(.face-wall):has(> .levelpills) .pick-bar {
-    left: 56px;
+  /* the diagram is for when nothing is being drawn, and there is not the height for its button and the bar as well */
+  .plan2d:has(.pick-bar) .diagram-fab {
+    display: none;
+  }
+  /* the arrows and the length in one row, so that the bar takes up as little of the drawing as it can */
+  .next-wall .next-word {
+    display: none;
+  }
+  .next-wall .next-len .with-unit {
+    width: 88px;
   }
   .void-note {
     white-space: normal;
@@ -3534,8 +3768,11 @@ button.chip.on {
     gap: 6px;
     padding: 6px 6px 6px 10px;
   }
-  .elev-bar > span {
+  .elev-bar > span:first-child {
     flex-basis: 100%;
+  }
+  .elev-bar .btn.sm {
+    padding-inline: 10px;
   }
 }
 
@@ -3560,13 +3797,6 @@ button.chip.on {
 }
 .stair-shapes.part-kinds .stair-shape {
   padding: 6px 2px 5px;
-}
-
-/* on a phone the hint runs to two lines, so a button that sits under it goes lower */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
-  .has-faces .under-hint {
-    top: calc(var(--under-faces) + 80px);
-  }
 }
 
 
@@ -3637,32 +3867,137 @@ button.chip.on {
   .workspace.has-faces {
     --under-faces: 52px;
   }
-  /* the line of help sits between the storey buttons and the zoom buttons, not over them */
-  .plan2d .hint {
-    left: calc(var(--dock-l, 80px) + 52px);
-    right: 66px;
-    transform: none;
-    width: fit-content;
-    max-width: none;
-    margin-inline: auto;
-  }
   /* with a tool in hand the switch between plan, ceiling, floor and wall is its icons alone, and the line of help
      goes beside it rather than under it: one row of the drawing instead of two */
-  .workspace.has-faces:not(.face-wall):has(> .hint) .facebar {
-    left: calc(var(--dock-l, 80px) + 52px);
+  .workspace.has-faces:is(.tool-out, :has(> .hint)):not(.face-wall) .facebar {
     right: auto;
     margin: 0;
     padding: 2px;
   }
-  .workspace.has-faces:not(.face-wall):has(> .hint) .facebar .seg span {
+  .workspace.has-faces:is(.tool-out, :has(> .hint)):not(.face-wall) .facebar .seg span {
     display: none;
   }
-  .workspace.has-faces:not(.face-wall):has(> .facebar) > .hint {
+  /* what is being drawn is on this storey, whichever way it is looked at: until it is finished its bar has the top to itself.
+     A cable is the one thing that goes from the floor to the ceiling to a wall on the way */
+  .workspace.has-faces:has(.draw-bar:not(.cable-bar, .trace-bar)) .facebar {
+    display: none;
+  }
+  /* with too little room for its words (see ui/room.ts), its pictures */
+  .workspace[data-tight]:not(.face-wall) .facebar .seg span {
+    display: none;
+  }
+  /* and with none for those either, between the tools and the details of something, it waits until they are shut */
+  .workspace[data-cramped]:not(.face-wall):has(> .inspector) .facebar,
+  .workspace[data-jammed]:has(> .inspector) .levelpills {
+    display: none;
+  }
+  /* beside the buttons for the storeys, not up against them */
+  .plan2d:has(> .levelpills) .op-hud {
+    left: calc(62px + var(--safe-l, 0px));
+  }
+  .workspace[data-low]:not(.walking) .diagram-hud,
+  .workspace[data-low]:not(.walking) .tray {
+    left: var(--clear-l);
+  }
+  .workspace[data-low]:not(.walking) .tray {
+    max-width: calc(100% - 8px - var(--acts, 68px) - var(--clear-l));
+  }
+  /* nor is there room for it between a drawer of tools and the details of something, with both of them open */
+  .workspace:has(> .dock .dock-div):has(> .inspector) .facebar {
+    display: none;
+  }
+  .workspace .draw-bar:not(.cable-bar, .trace-bar) {
     top: 10px;
-    left: calc(var(--dock-l, 80px) + 232px);
-    padding-block: 7px;
+  }
+  /* wider and shorter, so that every button on it is there without scrolling */
+  .start-card {
+    width: min(400px, calc(100% - var(--clear-l) - var(--start-r)));
+    padding: 12px 14px;
+  }
+  .plan2d:has(.pick-bar) .diagram-fab {
+    display: none;
+  }
+  /* with a strip along the top of the page as well there is not the height for the zoom buttons beside a bar, and two
+     fingers do that; nor for how thick a wall is under the length of the next one */
+  .plan2d[data-low]:has(.pick-bar, .joist-bar) :is(.zoombar, .diagram-fab),
+  .plan2d[data-low]:has(.next-wall) .wirebar {
+    display: none;
+  }
+  /* and what is still too tall slides inside itself: --bar-t is where it starts, --bar-b what is under it */
+  .plan2d[data-low] .draw-bar {
+    --bar-t: 10px;
+    --bar-b: 10px;
+    max-height: calc(100% - var(--bar-t) - var(--bar-b));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .plan2d[data-low] :is(.cable-bar, .trace-bar) {
+    --bar-t: var(--under-faces, 52px);
+  }
+  .plan2d[data-low].has-wirebar .draw-bar:not(.next-wall) {
+    --bar-b: 64px;
+  }
+  .plan2d[data-low] .trace-bar .btn {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  /* a wall looked at square-on: its heading goes beside the switch, not under it */
+  .workspace.has-faces.face-wall {
+    --under-faces: 56px;
+  }
+  .workspace.face-wall .facebar {
+    flex-direction: row;
+    align-items: center;
+    padding: 2px 4px;
+  }
+  .workspace.face-wall .facebar .seg span {
+    display: none;
+  }
+  .workspace.face-wall .facebar {
+    max-width: calc(100% - var(--clear-l) - var(--clear-r));
+  }
+  .workspace.face-wall .elev-head {
+    flex: 1 1 auto;
+    padding: 0;
+  }
+  /* with the details of something open there is only the width for the heading */
+  .workspace.face-wall:has(> .inspector) .facebar .seg {
+    display: none;
+  }
+  .workspace:has(> .inspector) {
+    --clear-r: 292px;
+  }
+  .workspace.face-wall .elev-thumb {
+    width: 34px;
+    height: 34px;
+  }
+  .elev-bar {
+    max-width: none;
+    right: 58px;
+    bottom: 8px;
+    gap: 6px;
+    row-gap: 5px;
+    padding: 5px 5px 5px 10px;
     font-size: 12.5px;
-    margin-inline: 0 auto;
+  }
+  .elev-bar .btn.sm {
+    padding-inline: 10px;
+  }
+  .elev-bar > span:first-child {
+    flex-basis: 100%;
+  }
+  .draw-bar {
+    gap: 6px;
+    row-gap: 5px;
+    padding: 5px 5px 5px 10px;
+    font-size: 12.5px;
+  }
+  .next-wall .next-word,
+  .next-wall .next-say {
+    display: none;
+  }
+  .next-wall .next-len .with-unit {
+    width: 88px;
   }
   /* the items in one row, how they are wired at the end of it */
   .tray {
@@ -3717,7 +4052,26 @@ button.chip.on {
   .minimap {
     width: 128px;
     height: 128px;
-    right: 76px;
+    right: calc(var(--acts, 68px) + 8px);
+  }
+}
+/* the shortest of them: the switch is made narrower still beside the details of something */
+@media (max-height: 520px) and (min-width: 600px) and (max-width: 677px) {
+  .workspace:has(> .inspector) .facebar .seg button {
+    padding: 0 6px;
+  }
+}
+@media (max-height: 520px) and (min-width: 600px) {
+  /* beside the buttons down the right-hand side, not under them */
+  .plan2d > .hint {
+    right: calc(var(--clear-r) + 52px);
+  }
+}
+@media (max-height: 520px) and (min-width: 760px) {
+  .workspace.has-faces:not(.face-wall):has(> .facebar) > .hint {
+    top: 10px;
+    left: calc(var(--clear-l) + 180px);
+    margin-inline: 0 auto;
   }
 }
 @media (max-height: 520px) {
@@ -3768,8 +4122,12 @@ button.chip.on {
 html.touring #root {
   padding-top: var(--tour-h, 0px);
 }
-html.touring .scrim {
+html.touring .scrim:not(.tour-own) {
   padding-top: calc(var(--tour-h, 0px) + 12px);
+}
+/* the demo's own questions stop it, so they have the whole screen, its bar with it: on a phone on its side there is little else */
+.scrim.tour-own {
+  z-index: 310;
 }
 .tourbar {
   position: fixed;
@@ -3976,6 +4334,21 @@ html.touring .scrim {
   }
   html.tour-nonav .main {
     padding-bottom: var(--safe-b);
+  }
+}
+/* the smallest phones: the way out of the demo is the last button of the row, and has to be on it */
+@media (max-width: 350px) {
+  .tour-ctl {
+    gap: 2px;
+  }
+  .tour-ctl .icon-btn {
+    width: 36px;
+  }
+  .tour-ctl .btn {
+    padding-inline: 9px;
+  }
+  .tour-play {
+    min-width: 0;
   }
 }
 /* a phone on its side: every line of height counts */
@@ -4248,6 +4621,24 @@ kbd {
   background: var(--bg-2);
   color: var(--muted);
   font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+/* a key to press is no use to a finger */
+@media (hover: none) {
+  kbd {
+    display: none;
+  }
+}
+.price-big {
+  font-size: 28px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.price-big small {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
 }
 .link {
   background: none;
@@ -4973,6 +5364,11 @@ fieldset.bare {
   text-align: left;
   width: max-content;
 }
+/* beside its button for as long as there is room for a few words, or for all of them where there are fewer */
+.toast:has(.toast-undo) > span {
+  flex: 1 1 170px;
+  max-width: max-content;
+}
 .toast-undo {
   display: inline-flex;
   align-items: center;
@@ -4996,6 +5392,32 @@ fieldset.bare {
   flex-direction: column;
   gap: 2px;
 }
+/* no height for it over the zoom buttons: beside them, for as long as nothing else is along the bottom */
+@media (max-height: 520px) and (min-width: 600px) {
+  .workspace[data-low] .diagram-fab {
+    flex-direction: row;
+    right: 62px !important;
+    bottom: 12px !important;
+  }
+  .workspace[data-low]:is(.has-tray, .has-wirebar, .tool-out, .face-wall, :has(.draw-bar)) .diagram-fab {
+    display: none;
+  }
+}
+/* upright, with the height to be clear of the zoom buttons: in the middle */
+@media (max-width: 760px) and (min-height: 601px) {
+  .start-card {
+    left: 62px;
+    right: 62px;
+    width: min(330px, calc(100% - 124px));
+  }
+}
+/* the buttons are what matters on the card in the middle of an empty floor */
+.workspace[data-low] .start-card {
+  padding: 12px;
+}
+.workspace[data-low] .start-card .muted {
+  display: none;
+}
 .op-hud {
   left: calc(10px + var(--safe-l, 0px));
   bottom: 12px;
@@ -5008,7 +5430,7 @@ fieldset.bare {
 }
 .walk .op-hud {
   left: calc(150px + var(--safe-l, 0px));
-  width: min(370px, calc(100% - 226px));
+  width: min(370px, calc(100% - 158px - var(--acts, 68px)));
 }
 .op-head {
   display: flex;
@@ -5320,10 +5742,17 @@ td .exp-mark,
   pointer-events: none;
 }
 .guide-quick,
-.guide-ticks,
-.guide-foot {
+.guide-ticks {
   display: flex;
   gap: 8px;
+}
+.guide-read {
+  display: grid;
+  gap: 12px;
+}
+.guide-read,
+.guide-ticks {
+  scroll-margin: 10px;
 }
 .guide-quick .btn,
 .guide-ticks .btn {
@@ -5352,12 +5781,30 @@ td .exp-mark,
   min-height: 40px;
   font-size: 13.5px;
 }
-.guide-foot .btn {
+.guide .modal-foot .btn {
+  flex: 1 1 0;
   height: 48px;
   justify-content: center;
 }
-.guide-foot .btn.grow {
-  flex: 1 1 0;
+.guide .modal-foot .guide-back {
+  flex: 0 0 auto;
+}
+/* on its side the phone has the width for the reading and the buttons that go with it in one row */
+@media (max-height: 520px) and (min-width: 600px) {
+  .guide .modal {
+    width: min(620px, 100%);
+  }
+  .guide-read {
+    grid-template-columns: 1.2fr 1fr;
+    align-items: center;
+  }
+  .guide-box input {
+    height: 52px;
+    font-size: 26px;
+  }
+  .guide .modal-foot .btn {
+    height: 40px;
+  }
 }
 .phase-load {
   display: grid;
@@ -5383,14 +5830,14 @@ td .exp-mark,
     height: 40px;
   }
   /* the whole screen, from the top, so that the box and the buttons stay clear of the keyboard */
-  .guide .scrim {
+  .scrim.guide {
     align-items: flex-start;
     padding: 0;
   }
   .guide .modal {
     width: 100%;
     max-width: none;
-    height: var(--room, 100%);
+    height: 100%;
     max-height: none;
     border-radius: 0;
   }
@@ -5521,11 +5968,16 @@ td .exp-mark,
 .trace-turn .icon-btn {
   border-color: var(--line);
 }
+/* a length has been typed: one of these is what to press next */
+.next-ways.ready .icon-btn {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 
 /* ───────── Where something is on a wall ───────── */
 .wall-place {
-  left: 0;
-  right: 0;
+  left: var(--clear-l);
+  right: var(--clear-r);
   top: 112px;
   width: fit-content;
   margin-inline: auto;
@@ -5550,7 +6002,7 @@ td .exp-mark,
 
 /* ───────── Tracing over a drawing ───────── */
 .trace-bar {
-  max-width: min(720px, calc(100% - 20px));
+  max-width: 720px;
 }
 .trace-bar > span:first-child {
   flex: 1 1 100%;
@@ -5591,7 +6043,7 @@ td .exp-mark,
 .pdf-page img {
   display: block;
   max-width: 100%;
-  max-height: 52vh;
+  max-height: calc(var(--app-h) * 0.52);
   background: #fff;
 }
 /* fingers: the buttons of the bars that are worked while drawing are a fingertip high */
@@ -5715,16 +6167,48 @@ td .exp-mark,
     gap: 4px;
     padding-inline: 8px;
   }
-  .topbar > div.grow {
+  .topbar > div.grow:not(.title) {
     min-width: 0;
   }
   .topbar .title {
-    min-width: 0;
-    flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .topbar .btn.sm {
     padding-inline: 9px;
+  }
+}
+
+/* ───────── An upright phone with little height left: a small one, one with the text made large, and any with the demo over the page ─────────
+   Two fingers zoom the plan: its buttons give way to whatever is being drawn. (See ui/room.ts for what counts as little.) */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .plan2d[data-short]:has(.pick-bar) .zoombar,
+  .plan2d[data-short].tool-out .zoombar,
+  .plan2d[data-short].tool-out .diagram-fab,
+  .plan2d[data-short].face-wall .diagram-fab,
+  .plan2d[data-low] .zoombar,
+  .plan2d[data-low] .diagram-fab {
+    display: none;
+  }
+  /* with a tray of items open it says for itself what to do */
+  .plan2d[data-short].has-tray > .hint,
+  .plan2d[data-short]:has(> .diagram-hud) > .hint,
+  .plan2d[data-short].has-tray .diagram-hud:not([data-moved]) {
+    display: none;
+  }
+  /* down to a strip of the plan: the storeys are in the heading as well */
+  .plan2d[data-short]:is(.has-tray, :has(> .inspector:not(.shut))) .levelpills,
+  .plan2d[data-low]:is(.has-wirebar, .operating, :has(> .inspector)) .levelpills,
+  .plan2d[data-low].has-tray .facebar {
+    display: none;
+  }
+  .workspace[data-short] .levelpills button {
+    height: 25px;
+  }
+  .workspace[data-short] .facebar .seg button {
+    padding: 0 8px;
+  }
+  .workspace[data-short] .facebar .seg svg {
+    display: none;
   }
 }

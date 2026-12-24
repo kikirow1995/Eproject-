@@ -1,8 +1,9 @@
 import { produce } from 'immer'
 import { describe, expect, it } from 'vitest'
 import { routeOf, worldPos } from '../elec/routes'
-import { atticLines, atticOf, headAt, storeys, toEaves } from '../geom/attic'
+import { atticLines, atticOf, headAt, storeys, toEaves, underTiles } from '../geom/attic'
 import { levelAbove, levelBelow, levelTags, rectPoly, stairTo, v } from '../geom/geom'
+import { cutOut, inRegions, regionArea, subtract, uncovered } from '../geom/regions'
 import { defaultRoof, roofForm, roofLevel } from '../geom/roof'
 import { addRoofWindow, addSideAttic, canHaveAttic, canHaveSideAttic, makeAttic, settleAttics } from './attic'
 import { placeAuto } from './auto'
@@ -48,6 +49,43 @@ describe('an attic', () => {
     const low = bungalow(15)
     expect(atticOf(low.buildings[0])).toBeUndefined()
     expect(canHaveAttic(low.buildings[0])).toBe(true)
+  })
+
+  it('has a floor under a hipped roof, in from the eaves all the way round', () => {
+    for (const [w, d, pitch] of [[8, 6, 35], [6, 6, 45], [15, 9, 30], [7.43, 5.21, 38], [9.1, 6.37, 33.3]]) {
+      const p = newProject('Hipped')
+      addRoom(p, p.buildings[0].id, p.buildings[0].levels[0].id, rectPoly(v(0, 0), v(w, d)), 'living', 'Living')
+      const b = change(p, (x) => void (x.buildings[0].roof = { ...defaultRoof('hip'), pitch })).buildings[0]
+      const l = atticOf(b)!
+      const floor = subtract(cutOut(l.rooms[0].poly, []), underTiles(b, l))
+      expect(regionArea(floor)).toBeGreaterThan(w * d * 0.7)
+      expect(inRegions(v(w / 2, d / 2), floor)).toBe(true)
+      for (const q of [v(0.02, d / 2), v(w - 0.02, d / 2), v(w / 2, 0.02), v(w / 2, d - 0.02)]) expect(inRegions(q, floor)).toBe(false)
+    }
+  })
+
+  it('goes round a courtyard, not over it', () => {
+    const p = newProject('Courtyard')
+    const b0 = p.buildings[0]
+    for (const [x0, y0, x1, y1] of [[0, 0, 15, 5], [0, 5, 5, 10], [10, 5, 15, 10], [0, 10, 15, 15]]) addRoom(p, b0.id, b0.levels[0].id, rectPoly(v(x0, y0), v(x1, y1)), 'office')
+    const b = change(p, (x) => void (x.buildings[0].roof = { ...defaultRoof('gable'), pitch: 40 })).buildings[0]
+    const l = atticOf(b)!
+    const areas = l.rooms.map((r) => [r.poly])
+    expect(regionArea(areas)).toBeCloseTo(200, 0)
+    expect(inRegions(v(7.5, 7.5), areas)).toBe(false)
+    for (const q of [v(7, 2), v(2, 7), v(13, 7), v(8, 13)]) expect(inRegions(q, areas)).toBe(true)
+  })
+
+  it('leaves the foot of a lightwell open to the sky, with a roof of its own to have', () => {
+    const p = newProject('Lightwell')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(12, 12)), 'office')
+    const up = addLevel(p, b.id, 'First')!
+    for (const [x0, y0, x1, y1] of [[0, 0, 12, 4], [0, 4, 4, 8], [8, 4, 12, 8], [0, 8, 12, 12]]) addRoom(p, b.id, up.id, rectPoly(v(x0, y0), v(x1, y1)), 'office')
+    const open = uncovered(b, g)
+    expect(regionArea(open)).toBeCloseTo(3.88 * 3.88, 1)
+    expect(inRegions(v(6, 6), open)).toBe(true)
   })
 
   it('has headroom that follows the slope', () => {

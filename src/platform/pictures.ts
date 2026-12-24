@@ -102,6 +102,13 @@ export async function getPdf(id: string): Promise<Blob | undefined> {
   return new Blob([Uint8Array.from(atob(data.slice(at + 1)), (c) => c.charCodeAt(0))], { type: 'application/pdf' })
 }
 
+/** Pictures on a job of one's own that are with another company, each with which: a copy was made of a job of theirs. */
+export const LENT = 'sync-lent'
+export async function borrow(ids: readonly string[], firm: string): Promise<void> {
+  const kv = await storage()
+  await kv.set(LENT, { ...(await kv.get<Record<string, string>>(LENT)), ...Object.fromEntries(ids.map((id) => [id, firm])) })
+}
+
 /** Where to look for a picture that is not on this device: the account, when there is one. */
 let elsewhere: ((id: string) => Promise<string | undefined>) | undefined
 export const lookElsewhere = (fn: typeof elsewhere) => void (elsewhere = fn)

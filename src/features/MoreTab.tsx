@@ -1,4 +1,4 @@
-import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Copy, DatabaseBackup, Download, DraftingCompass, FolderOpen, Images, Library, ListChecks, Mail, Moon, Navigation, NotebookText, Package, Phone, PoundSterling, Printer, Search, Send, SlidersHorizontal, Sun, Workflow } from 'lucide-react'
+import { Calculator, ChevronLeft, CirclePlay, ClipboardList, Copy, DatabaseBackup, Download, DraftingCompass, FolderOpen, Folders, Images, Library, ListChecks, Mail, MessageSquareWarning, Moon, Navigation, NotebookText, Package, Phone, PoundSterling, Printer, Search, Send, SlidersHorizontal, Sun, Workflow } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { STANDARD_LONG } from '../elec/bs7671'
 import { exportProject } from '../model/backup'
@@ -11,6 +11,8 @@ import { accountsOn } from '../account/config'
 import { openTourMenu } from '../tour/state'
 import { Num, Select, Text } from '../ui/kit'
 import { DrawingsView } from './Drawings'
+import { FilesView } from './Files'
+import { tellUs } from './feedback'
 import { DeviceSettings } from './OnThisDevice'
 import { PhotosView } from './Photos'
 import { PricesView } from './Prices'
@@ -23,7 +25,8 @@ type View = NonNullable<ReturnType<typeof useUi>['moreView']>
 
 const VIEW_TITLE: Record<View, string> = {
   menu: 'More',
-  project: 'Project details',
+  project: 'Job details',
+  files: 'Files on this job',
   photos: 'Photos',
   prices: 'Materials and prices',
   // the name this page went by before prices were on it
@@ -157,6 +160,7 @@ export function MoreTab() {
                 <Tile icon={<Search size={20} />} title="Find anything" text="Rooms, circuits, items, assets, notes — and go straight to them" onClick={() => setUi({ explorer: true, findFocus: true })} tone="var(--accent)" />
                 <Tile icon={<NotebookText size={20} />} title={ro || bare ? 'Notes and observations' : 'Notes, observations and faults'} text={ro ? 'What your electrician has noted for you' : bare ? 'To do, waiting on, snags, and what was found' : 'All in one list, each with the way to where it is'} onClick={() => jump({ tab: 'notes', noteShow: undefined })} badge={todo} tone="#a78bfa" tour="tile-notes" />
                 {!bare && <Tile icon={<ClipboardList size={20} />} title="Progress" text={pct === undefined ? 'Stages of the job and the daily log' : `${pct}% of the job done`} onClick={() => jump({ tab: 'progress' })} tone="var(--ok)" tour="tile-progress" />}
+                <Tile icon={<FolderOpen size={20} />} title="Files" text={ro ? 'Certificates, photos and drawings, all in one place' : 'Certificates, quotes, photos and drawings, all in one place'} onClick={() => setView('files')} tone="var(--accent)" tour="tile-files" />
                 <Tile icon={<Images size={20} />} title="Photos" text={p.photos?.length ? `${p.photos.length} on this job, each with what it is of` : 'Boards, cable runs and faults, kept with what they are of'} onClick={() => setView('photos')} tone="#38bdf8" />
                 {!bare && <Tile icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => jump({ tab: 'assets' })} badge={p.assets.length} tone="var(--blue)" tour="tile-assets" />}
                 {bare && !ro && <Tile icon={<DraftingCompass size={20} />} title="Add a build" text="Draw the building, wire it and walk round it. The certificates stay as they are" onClick={addBuild} tone="var(--accent)" tour="tile-build" />}
@@ -167,16 +171,17 @@ export function MoreTab() {
                 {!ro && <Tile icon={<Send size={20} />} title={VIEW_TITLE.share} text={accountsOn ? 'Pick them from your list, and see who has it' : 'A read-only copy they can walk round and search'} onClick={() => setView('share')} tone="var(--accent)" tour="tile-share" />}
               </Tiles>}
               <Tiles title="Set-up">
-                <Tile icon={<ListChecks size={20} />} title="Project details" text={ro ? 'The address and who the work is for' : 'Address, client, and where the job has got to'} onClick={() => setView('project')} />
+                <Tile icon={<ListChecks size={20} />} title="Job details" text={ro ? 'The address and who the work is for' : 'Address, client, and where the job has got to'} onClick={() => setView('project')} />
                 {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Company and engineers" text="Your details, logo and test instruments" onClick={() => jump({ screen: 'settings' })} />}
-                <Tile icon={<DatabaseBackup size={20} />} title={ro ? 'Settings' : 'Backup and settings'} text={ro ? 'Light or dark, and where this copy came from' : 'Keep your builds safe, wiring hints, light or dark'} onClick={() => setView('data')} />
+                <Tile icon={<DatabaseBackup size={20} />} title={ro ? 'Settings' : 'Backup and settings'} text={ro ? 'Light or dark, and where this copy came from' : 'Keep your jobs safe, wiring hints, light or dark'} onClick={() => setView('data')} />
               </Tiles>
               <Tiles title="Tools">
                 {!customer && <Tile icon={<Calculator size={20} />} title="Calculators" text="Cable size, highest Zs, R1+R2, adiabatic, and kW to amps" onClick={() => jump({ screen: 'tools' })} />}
                 <Tile icon={<Workflow size={20} />} title="Working diagrams" text="Lighting and control circuits you can switch on and watch" onClick={() => jump({ tab: 'circuits', labId: 'home' })} tone="#f472b6" tour="tile-lab" />
                 {!ro && <Tile icon={<Library size={20} />} title="Certificate library" text="Every certificate on this device" onClick={() => jump({ screen: 'library' })} />}
                 {!ro && <Tile icon={<CirclePlay size={20} />} title="Guided demo" text="Watch how everything is done, a part at a time" onClick={() => void openTourMenu()} />}
-                <Tile icon={<FolderOpen size={20} />} title={customer ? 'My builds' : 'All projects'} text="Close this one and choose another" onClick={() => void closeProject()} />
+                <Tile icon={<MessageSquareWarning size={20} />} title="Feedback" text="Something wrong with the app, or an idea for it? Say so" onClick={() => tellUs()} tone="var(--bad)" tour="tile-feedback" />
+                <Tile icon={<Folders size={20} />} title={customer ? 'My builds' : 'All jobs'} text="Close this one and choose another" onClick={() => void closeProject().then(() => customer || setUi({ screen: 'jobs' }))} />
               </Tiles>
             </>
           )}
@@ -185,9 +190,9 @@ export function MoreTab() {
           {view === 'project' && !ro && (
             <>
               <div className="card col gap12">
-                <div className="section-title">Project</div>
+                <div className="section-title">Job</div>
                 <div className="grid c2">
-                  <Text label="Project name" value={p.name} onChange={(v) => mutate((d) => void (d.name = v), 'pn')} />
+                  <Text label="Job name" value={p.name} onChange={(v) => mutate((d) => void (d.name = v), 'pn')} />
                   <Text label="Job reference" value={p.ref} onChange={(v) => mutate((d) => void (d.ref = v), 'pr')} />
                   <Select
                     label="Type of premises"
@@ -211,7 +216,7 @@ export function MoreTab() {
                     value={p.only ?? ''}
                     onChange={(v) => mutate((d) => void (v ? (d.only = v) : delete d.only))}
                     options={[
-                      { value: '', label: 'A build, with its certificates' },
+                      { value: '', label: 'A drawing to build and wire, with its certificates' },
                       { value: 'certs', label: 'Certificates only' },
                       { value: 'paper', label: 'Only a quote or an invoice' },
                     ]}
@@ -260,11 +265,12 @@ export function MoreTab() {
                 )}
               </div>
               <div className="card col gap12">
-                <Text label="Project notes" value={p.notes} area rows={4} onChange={(v) => mutate((d) => void (d.notes = v), 'pnotes')} />
+                <Text label="Job notes" value={p.notes} area rows={4} onChange={(v) => mutate((d) => void (d.notes = v), 'pnotes')} />
               </div>
             </>
           )}
 
+          {view === 'files' && <FilesView />}
           {view === 'photos' && <PhotosView />}
           {(view === 'prices' || view === 'materials') && <PricesView />}
           {view === 'drawings' && <DrawingsView />}
@@ -277,7 +283,7 @@ export function MoreTab() {
                   <div className="section-title">This build</div>
                   <p className="small muted">It is saved on this device as you work. Make a file of just this one, with its photos, to send to a colleague or to keep.</p>
                   <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => void exportProject(p.id).catch(failed)}>
-                    <Download size={16} /> Back up this build
+                    <Download size={16} /> Back up this job
                   </button>
                 </div>
               )}

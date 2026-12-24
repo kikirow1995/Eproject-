@@ -301,7 +301,9 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
   // an expected figure is marked as one wherever it is put, and one measured since is not
   const filled = new Set([...plan.fills, ...plan.diffs.filter((_, i) => take.diffs.has(i))].map((ch) => JSON.stringify(ch.at)))
   const mark = (to: Record<string, unknown>, from: Record<string, unknown>, id: string, at: Place) => {
-    if (blank(to[id]) || !same(to[id], from[id])) return
+    // nothing there is nothing expected either
+    if (blank(to[id])) return markExpected(to, id, false)
+    if (!same(to[id], from[id])) return
     if (!isExpectedIn(from, id)) markExpected(to, id, false)
     else if (filled.has(JSON.stringify(at))) markExpected(to, id, true)
   }
@@ -332,6 +334,15 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
     }
     // a board with nothing left on it, and no longer in the project, goes too
     data.boards = boards(data).filter((b) => b.circuits.length || !drop.has(b.id) || p.boards.some((x) => x.id === b.id))
+  }
+  // circuits that have changed ways are listed in the order they are in now; rows typed by hand stay where they are
+  const renumbered = new Set(plan.diffs.flatMap((ch, i) => (take.diffs.has(i) && ch.at.kind === 'cell' && ch.at.col === 'no' ? [ch.at.board] : [])))
+  for (const b of boards(data)) {
+    if (!renumbered.has(b.id)) continue
+    const on = new Map(p.circuits.filter((c) => c.boardId === b.id).map((c) => [c.id, c]))
+    const at = b.circuits.flatMap((r, i) => (r.cid && on.has(r.cid) ? [i] : []))
+    const list = at.map((i) => b.circuits[i]).sort((x, y) => on.get(x.cid)!.way - on.get(y.cid)!.way || on.get(x.cid)!.phase.localeCompare(on.get(y.cid)!.phase))
+    at.forEach((i, n) => (b.circuits[i] = list[n]))
   }
   if (take.added) {
     const list = boards(data)

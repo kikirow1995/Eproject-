@@ -48,7 +48,7 @@ describe('backups', () => {
 
     d = fakeDevice()
     const b = await app()
-    expect(await b.takeIn(text)).toBe('Backup restored: 1 build added.')
+    expect(await b.takeIn(text)).toBe('Backup restored: 1 job added.')
     expect(await b.getPicture('one')).toBe(jpg('one'))
     expect(await b.getPicture('plan')).toBe(jpg('plan'))
     expect(b.S().settings.company.name).toBe('Example Electrical')
@@ -64,7 +64,7 @@ describe('backups', () => {
     const text = await sent[0].blob.text()
     d = fakeDevice()
     const b = await app()
-    expect(await b.takeIn(text)).toBe('Project imported.')
+    expect(await b.takeIn(text)).toBe('Job imported.')
     expect(b.S().project?.name).toBe('Job')
     expect(await b.getPicture('mine')).toBe(jpg('mine'))
     await a.exportProject(a.S().project!.id)
@@ -94,11 +94,11 @@ describe('backups', () => {
     const { photos: _none, ...old } = a.S().project!
     const file = JSON.stringify({ app: 'eproject', version: 1, project: old }, null, 1)
     await a.S().deleteProject(old.id)
-    expect(await a.takeIn(file)).toBe('Project imported.')
+    expect(await a.takeIn(file)).toBe('Job imported.')
     expect(await a.takeIn(file)).toContain('already here')
     expect(await a.takeIn('{"app":"eproject","projects":[{"id"')).toContain('damaged')
     expect(await a.takeIn('hello')).toContain('not an EProject backup')
-    expect(await a.takeIn(JSON.stringify({ kind: 'backup', projects: [{ id: 'x' }, { ...old, id: 'y' }] }))).toBe('Backup restored: 1 build added. 1 build in the file is damaged and could not be brought in.')
+    expect(await a.takeIn(JSON.stringify({ kind: 'backup', projects: [{ id: 'x' }, { ...old, id: 'y' }] }))).toBe('Backup restored: 1 job added. 1 job in the file is damaged and could not be brought in.')
   })
 })
 

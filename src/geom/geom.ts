@@ -215,6 +215,9 @@ export function nearestWall(
   return best
 }
 
+/** How thick the wall is that a door or a window is in: the gap for it goes right through. */
+export const throughWall = (walls: WallSeg[], o: Vec2): number => walls.reduce((t, w) => (w.thickness > t && closestOnSeg(o, w.a, w.b).d < 0.06 ? w.thickness : t), 0)
+
 export function roomAt(level: Level | undefined, p: Vec2): Room | undefined {
   if (!level) return undefined
   // Prefer enclosed rooms over open zones, and smaller rooms over larger.

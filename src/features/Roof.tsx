@@ -58,6 +58,14 @@ export function seeRoof(buildingId: ID) {
   setUi({ mode: '3d', tool: 'select', panel: 'none', selection: null, buildingId })
 }
 
+export function SeeRoof({ buildingId }: { buildingId: ID }) {
+  return (
+    <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => seeRoof(buildingId)}>
+      <Box size={16} /> See the whole building in 3D
+    </button>
+  )
+}
+
 /** The attic under a roof: go to it, or put one there. */
 export function AtticRow({ buildingId }: { buildingId: ID }) {
   const p = useProject()
@@ -210,7 +218,7 @@ export function PartRoof({ buildingId, part, named = true }: { buildingId: ID; p
   )
 }
 
-export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: () => void }) {
+export function RoofControls({ buildingId }: { buildingId: ID }) {
   const p = useProject()
   const b = p.buildings.find((x) => x.id === buildingId)
   if (!b) return null
@@ -237,10 +245,6 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
         toast(!on ? 'Roof chosen — it will appear once walls are drawn' : made && atticOf(made) ? `Roof added over ${on.name}, with an attic under it — A on the level buttons` : `Roof added over ${on.name} — look at it in 3D or Walk`, 4200)
       }
     }
-  }
-  const see = () => {
-    seeRoof(buildingId)
-    onSee?.()
   }
   const others = form?.parts.filter((x) => !x.main && !x.fixed) ?? []
   return (
@@ -307,9 +311,6 @@ export function RoofControls({ buildingId, onSee }: { buildingId: ID; onSee?: ()
         </div>
       )}
       {roof && <AtticRow buildingId={buildingId} />}
-      <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={see}>
-        <Box size={16} /> See the whole building in 3D
-      </button>
     </div>
   )
 }
@@ -321,7 +322,7 @@ export function RoofSheet({ buildingId }: { buildingId: ID }) {
   const close = () => useStore.getState().setUi({ panel: 'none' })
   if (!b) return null
   return (
-    <Modal title={p.buildings.length > 1 ? `Roof — ${b.name}` : 'Roof'} onClose={close}>
+    <Modal title={p.buildings.length > 1 ? `Roof — ${b.name}` : 'Roof'} onClose={close} footer={<SeeRoof buildingId={buildingId} />}>
       <RoofControls buildingId={buildingId} />
     </Modal>
   )

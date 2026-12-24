@@ -110,7 +110,7 @@ function Money({ me }: { me: Standing }) {
           </div>
           <p className="small muted">
             {me.role === 'engineer'
-              ? `Unlimited builds and certificates, with your own badge on them.${prices ? ` Each other engineer in your company is ${pounds(prices.engineer_extra)} a month.` : ''} Until you start, you can look at and print anything you have, but not add to it.`
+              ? `Unlimited jobs and certificates, with your own badge on them.${prices ? ` Each other engineer in your company is ${pounds(prices.engineer_extra)} a month.` : ''} Until you start, you can look at and print anything you have, but not add to it.`
               : 'Look round your builds, and see your certificates.'}
             {me.role === 'engineer' && !m && prices?.trial_days ? ` The first ${prices.trial_days} days are free.` : ''}
           </p>
@@ -302,19 +302,22 @@ function You({ me }: { me: Standing }) {
 
 /** Whether what is here is in the account too. */
 function InStep() {
-  const { sync, offline, synced, me } = useAccount()
+  const { sync, offline, synced, me, stuck } = useAccount()
   const customer = me?.role === 'customer'
+  const held = !offline && sync === 'waiting' && stuck?.map((x, i) => (i ? x : x[0].toUpperCase() + x.slice(1)))
   return (
     <div className="card row" style={{ gap: 12 }}>
       {offline || sync === 'waiting' ? <CloudOff size={20} color="var(--warn)" /> : <RefreshCw size={20} color="var(--ok)" />}
       <div className="grow small">
-        {offline || sync === 'waiting'
-          ? `No connection to your account just now. ${customer ? 'You can carry on looking at the builds already on this device.' : 'Carry on: your work is saved on this device, and goes up when there is one.'}`
-          : sync === 'busy'
-            ? 'Bringing everything up to date…'
-            : customer
-              ? 'Your builds are up to date.'
-              : `Everything here is in your account, and on every device you sign in on${synced ? '' : ', once it has been checked'}.`}
+        {held
+          ? `${held.slice(0, 3).join(', ')}${held.length > 3 ? ` and ${held.length - 3} more` : ''} could not be brought up to date with your account, though everything else has been. ${customer ? '' : 'Your work is safe on this device. '}It is tried again every minute. If it goes on, tell us on the Feedback page.`
+          : offline || sync === 'waiting'
+            ? `No connection to your account just now. ${customer ? 'You can carry on looking at the builds already on this device.' : 'Carry on: your work is saved on this device, and goes up when there is one.'}`
+            : sync === 'busy'
+              ? 'Bringing everything up to date…'
+              : customer
+                ? 'Your builds are up to date.'
+                : `Everything here is in your account, and on every device you sign in on${synced ? '' : ', once it has been checked'}.`}
       </div>
       <button className="btn sm" disabled={sync === 'busy'} onClick={() => void syncNow()}>
         Check now

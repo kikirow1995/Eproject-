@@ -2,7 +2,7 @@
 // each on the way past. Shared by the 3D view, the map in its corner and whatever else asks.
 
 import { cablePath, worldPos } from '../elec/routes'
-import { bbox, centroid, dist, fromSite, interiorPoint, levelPoints, levelWalls, pointInPoly, polyArea, roomForItem, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
+import { bbox, centroid, closestOnSeg, dist, dot, fromSite, interiorPoint, levelPoints, levelWalls, norm, pointInPoly, polyArea, roomForItem, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
 import type { Target } from '../model/store'
@@ -211,15 +211,45 @@ export function roomAt(b: Building, l: Level | undefined, at: { x: number; z: nu
   return l?.rooms.find((r) => pointInPoly(q, r.poly))
 }
 
+/** A place by a wall, and the way the side of the wall it is on looks. In the building's own plan. */
+export interface ByWall {
+  at: Vec2
+  out: Vec2
+}
+
+/**
+ * The wall that something tapped is part of, and the side of it that is seen: `n` is the way the surface tapped looks.
+ * A wall is told from the one it meets at a corner by that, however close to the corner the tap is. The side of a
+ * doorway is part of the wall the doorway is in, on whichever side of it the onlooker is.
+ */
+export function wallAt(l: Level, hit: Vec2, n: Vec2, eye: Vec2): ByWall {
+  const near = levelWalls(l)
+    .map((w) => {
+      const d = norm(sub(w.b, w.a))
+      const c = closestOnSeg(hit, w.a, w.b)
+      return { half: w.thickness / 2, c, n: v(-d.y, d.x) }
+    })
+    .filter((w) => w.c.d < w.half + 0.15)
+  const off = (w: (typeof near)[number]) => Math.abs(w.c.d - w.half)
+  const like = near.filter((w) => Math.abs(dot(w.n, n)) > 0.7).sort((a, b) => off(a) - off(b))[0]
+  const own = like ?? near.sort((a, b) => a.c.d - b.c.d)[0]
+  const way = own?.n ?? n
+  const out = dot(sub(eye, hit), way) >= 0 ? way : v(-way.x, -way.y)
+  // just off its face, on the side it is seen from
+  const by = own ? own.half + 0.05 - dot(sub(hit, own.c.pt), out) : 0.05
+  return { at: v(hit.x + out.x * by, hit.y + out.y * by), out }
+}
+
 /**
  * A place just this side of the wall somebody indoors is facing. A doorway or a window is part of the
  * wall it is in: the wall seen through it is not the one in front of them.
  */
-export function facingWall(b: Building, l: Level, at: { x: number; z: number }, yaw: number, far = 12): Vec2 | undefined {
+export function facingWall(b: Building, l: Level, at: { x: number; z: number }, yaw: number, far = 12): ByWall | undefined {
   const from = fromSite(b, v(at.x, at.z))
   const to = fromSite(b, v(at.x + Math.sin(yaw) * far, at.z + Math.cos(yaw) * far))
   const r = sub(to, from)
   let near = 1
+  let out = v(0, 0)
   for (const w of levelWalls(l)) {
     const q = sub(w.b, w.a)
     const den = r.x * q.y - r.y * q.x
@@ -227,9 +257,12 @@ export function facingWall(b: Building, l: Level, at: { x: number; z: number }, 
     const c = sub(w.a, from)
     const t = (c.x * q.y - c.y * q.x) / den
     const u = (c.x * r.y - c.y * r.x) / den
-    if (t > 0 && t < near && u > -0.01 && u < 1.01) near = t
+    if (t <= 0 || t >= near || u <= -0.01 || u >= 1.01) continue
+    near = t
+    const d = norm(q)
+    out = dot(r, v(-d.y, d.x)) < 0 ? v(-d.y, d.x) : v(d.y, -d.x)
   }
   if (near === 1) return undefined
   const back = Math.max(near / 2, near - 0.3 / far)
-  return v(from.x + r.x * back, from.y + r.y * back)
+  return { at: v(from.x + r.x * back, from.y + r.y * back), out }
 }

@@ -6,7 +6,7 @@ import { addGround } from '../model/ground'
 import { addBoard, addBuilding, addPoint, addRoom, connect, newProject } from '../model/ops'
 import { ensureGrounds, groundsPlace } from '../model/site'
 import type { Placed, Project } from '../model/types'
-import { cableLength, routeOf, worldPos } from './routes'
+import { cableLength, routeCorners, routeOf, worldPos } from './routes'
 
 /** One room, 8 × 6 m. */
 function mk() {
@@ -52,6 +52,25 @@ describe('routes that are remembered', () => {
     })
     expect(routeOf(cur, cur.cables[1])).not.toBe(first)
     expect(cableLength(cur, cur.cables[1])).toBeLessThan(length)
+  })
+
+  it('is still out of doors in the garden once its route has been taken up by hand', () => {
+    const { p, at } = mk()
+    addBoard(p, at(8, 2, 1.6))
+    ensureGrounds(p)
+    placeAuto(p, 'spike-light', groundsPlace(p, v(14, 2), 0.2))
+    placeAuto(p, 'spike-light', groundsPlace(p, v(20, 8), 0.2))
+    expect(p.cables).toHaveLength(2)
+    for (const k of p.cables) {
+      const c = p.circuits.find((x) => x.id === k.circuitId)
+      const auto = routeOf(p, k, c)
+      expect(auto.outdoor).toBeGreaterThan(5.5)
+      const by = { ...k, via: routeCorners(p, k, c), manual: true }
+      const hand = routeOf({ ...p, cables: p.cables.map((x) => (x.id === k.id ? by : x)) }, by, c)
+      expect([hand.outside, Math.abs(hand.outdoor - auto.outdoor) < 0.3]).toEqual([auto.outside, true])
+      // in the ground between the two of them, not overhead
+      if (k.a.t === 'p') expect(hand.where).toEqual(['drop', 'buried', 'drop'])
+    }
   })
 
   it('runs the cable again to something standing on a deck when the deck is raised', () => {

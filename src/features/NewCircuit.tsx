@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { boardFor } from '../model/auto'
 import { CIRCUIT_TEMPLATES } from '../model/catalog'
 import { addCircuit } from '../model/ops'
 import { useProject, useStore } from '../model/store'
@@ -8,7 +9,11 @@ import { Modal, Select } from '../ui/kit'
 /** Pick a circuit type from the templates; the new circuit becomes the active one. */
 export function NewCircuitModal(props: { boardId?: ID; onClose: () => void; onCreated?: (id: ID) => void }) {
   const p = useProject()
-  const [boardId, setBoardId] = useState(props.boardId ?? p.boards[0]?.id ?? '')
+  // the one for the storey that is being worked on, unless it was asked for from a board
+  const [boardId, setBoardId] = useState(() => {
+    const { buildingId = '', levelId = '' } = useStore.getState().ui
+    return props.boardId ?? boardFor(p, { buildingId, levelId })?.id ?? ''
+  })
   if (p.boards.length === 0)
     return (
       <Modal title="Add a board first" onClose={props.onClose}>

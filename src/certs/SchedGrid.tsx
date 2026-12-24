@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent } fr
 import { useStore } from '../model/store'
 import { useIsPhone } from '../ui/kit'
 import { colKey, remember, saved } from './phrases'
-import { blanksBelow, blanksIn, fillBlanks, fillDown, KEPT_COLS, nextTick, offered, tickKey, tidy } from './quick'
+import { blanksBelow, blanksIn, fillBlanks, fillDown, KEPT_COLS, nextTick, offered, tickKey, tidy, type Worked } from './quick'
 import { blank, isExpectedIn, typed, type ColumnDef, type Row } from './schema'
 import { said } from './said'
 
@@ -89,6 +89,8 @@ export function SchedGrid(props: {
   mark: string
   /** Column where a second group begins, given a heavier line. */
   split?: number
+  /** What a box comes to from the others on its row, where it can be worked out. */
+  work?: (r: Row, col: string) => Worked | undefined
   /** Boxes still to fill in on a row, for its heading on a phone. */
   gaps?: (r: Row) => number
   locked?: boolean
@@ -189,8 +191,28 @@ export function SchedGrid(props: {
     const below = blank(value) ? 0 : blanksBelow(props.rows, at.r, col.id)
     const empty = blanksIn(props.rows, col.id)
     const keep = (e: { preventDefault: () => void }) => e.preventDefault()
+    const sum = props.work?.(props.rows[at.r], col.id)
     return (
       <>
+        {sum && sum.v !== value && (
+          <button
+            type="button"
+            className="cx-chip cx-act"
+            title={`Worked out: ${sum.how}. The remarks say so.`}
+            onPointerDown={keep}
+            onClick={() =>
+              props.onChange(
+                props.rows.map((x, n) => {
+                  if (n !== at.r) return x
+                  const said = x.remarks ?? ''
+                  return typed({ ...x, remarks: said.includes(sum.remark) ? said : [said.trim(), sum.remark].filter(Boolean).join('; ') }, col.id, sum.v)
+                }),
+              )
+            }
+          >
+            = {sum.v} <span className="tiny">{sum.how}</span>
+          </button>
+        )}
         {options.map((o) => (
           <button
             key={o}

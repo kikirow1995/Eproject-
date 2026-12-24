@@ -76,7 +76,7 @@ export function attention(p: Project, c: Certificate, today = localToday(), dup 
   // in a client's copy only the dates matter: the rest is for whoever wrote it
   if (!p.shared) {
     if (isDuplicate(c, dup)) out.push(`Number ${c.number} is used twice`)
-    if (c.status !== 'issued' && isStale(p, c)) out.push('The project has changed since this was filled in')
+    if (c.status !== 'issued' && isStale(p, c)) out.push('The job has changed since this was filled in')
     if (c.status === 'complete' && FORM[c.formId]) {
       const n = checkCounts(checkCertificate(FORM[c.formId], c, p, today)).errors
       if (n) out.push(`Marked complete, but ${n} thing${n === 1 ? ' has' : 's have'} to be put right before it can be issued`)
@@ -178,7 +178,7 @@ export function registerCsv(list: readonly RegisterRow[]): string {
 
 /** A calendar entry for each certificate with something next due. The entry keeps its name through every amendment, so adding it again moves it. */
 export function dueEvents(list: readonly RegisterRow[]): { uid: string; date: string; title: string; note?: string }[] {
-  return list.flatMap(({ p, c, no, form, due }) => {
+  return list.flatMap(({ p, c, form, due }) => {
     if (!due || c.status !== 'issued') return []
     const address = (str(c.data.siteAddress) || [p.siteAddress, p.sitePostcode].filter(Boolean).join('\n')).replace(/\s*\n\s*/g, ', ')
     const client = str(c.data.clientName) || p.client.name

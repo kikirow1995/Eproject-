@@ -99,11 +99,11 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   // a job with no build has nothing to offer: the figures it starts with are for calculations nobody has asked for
   const bare = !!p.only && !st.known
   const orUse = (fix: CheckRow['fix']): Partial<CheckRow> => (bare ? {} : { fix })
-  const unconfirmed = st.known || bare ? '' : ' The project still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
+  const unconfirmed = st.known || bare ? '' : ' The job still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
   const reading2 = (id: 'ze' | 'ipf', name: string, unit: string, known: boolean) => {
     if (!ids.has(id)) return
-    const startOnly = `The project only holds the figure a new job starts with (${offer[id]} ${unit}); use it only if it is what you measured or were told.`
-    if (blank(data[id])) add('warn', `${name} is empty.${bare ? '' : known ? ` The project has ${offer[id]} ${unit}.` : ` ${startOnly}`}`, sec(id), id, orUse({ label: `Use ${offer[id]} ${unit}`, values: { [id]: offer[id] }, alone: true }))
+    const startOnly = `The job only holds the figure a new job starts with (${offer[id]} ${unit}); use it only if it is what you measured or were told.`
+    if (blank(data[id])) add('warn', `${name} is empty.${bare ? '' : known ? ` The job has ${offer[id]} ${unit}.` : ` ${startOnly}`}`, sec(id), id, orUse({ label: `Use ${offer[id]} ${unit}`, values: { [id]: offer[id] }, alone: true }))
     // a certificate from before unconfirmed figures were held back may be carrying one
     else if (!known && !cert.pulled && takesCircuits(form.id) && str(data[id]) === offer[id]) add('warn', `${name} ${offer[id]} ${unit} is the figure a new job starts with. Check it is what you measured or were told.`, sec(id), id)
   }
@@ -114,18 +114,18 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   if (empty('polaritySupply')) add('warn', 'Supply polarity is not confirmed.', sec('polaritySupply'), 'polaritySupply', { fix: { label: 'Confirmed', values: { polaritySupply: 'Yes' }, alone: true } })
   if (empty('supplyBs') || empty('supplyRating'))
     add('warn', `The supply protective device is not filled in.${unconfirmed}`, sec('supplyBs'), empty('supplyBs') ? 'supplyBs' : 'supplyRating',
-      orUse({ label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating }, alone: !st.known, says: 'The supply protective device, as in the project' }),
+      orUse({ label: `Use ${[offer.supplyBs, offer.supplyType, `${offer.supplyRating} A`].filter(Boolean).join(' ')}`, values: { supplyBs: offer.supplyBs, supplyType: offer.supplyType, supplyRating: offer.supplyRating }, alone: !st.known, says: 'The supply protective device, as in the job' }),
     )
   if (empty('earthCsa') || empty('bondCsa'))
     add('warn', `The earthing and main bonding conductor sizes are not filled in.${unconfirmed}`, sec('earthCsa'), empty('earthCsa') ? 'earthCsa' : 'bondCsa',
-      orUse({ label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) }, alone: !st.known, says: 'Earthing and bonding conductor sizes, as in the project' }),
+      orUse({ label: `Use ${offer.earthCsa} mm² and ${offer.bondCsa} mm² copper`, values: { earthCsa: offer.earthCsa, bondCsa: offer.bondCsa, ...(ids.has('earthMaterial') ? { earthMaterial: offer.earthMaterial, bondMaterial: offer.bondMaterial } : {}) }, alone: !st.known, says: 'Earthing and bonding conductor sizes, as in the job' }),
     )
   if (ids.has('bondWater')) {
     const ticks = ['bondWater', 'bondGas', 'bondOil', 'bondSteel', 'bondLightning'].filter((k) => ids.has(k))
     if (!ticks.some((k) => data[k] === true || data[k] === 'Yes') && blank(data.bondOther)) {
       const mine = ticks.filter((k) => offer[k] === true)
       const names: Record<string, string> = { bondWater: 'water', bondGas: 'gas', bondOil: 'oil', bondSteel: 'structural steel' }
-      add('warn', 'No main protective bonding is ticked. Tick what is bonded, or write under “other” that there is nothing to bond.', sec('bondWater'), 'bondWater', mine.length ? { fix: { label: `Tick ${list(mine.map((k) => names[k]))}, as in the project`, values: Object.fromEntries(mine.map((k) => [k, true])), says: `Bonded: ${list(mine.map((k) => names[k]))}, as in the project` } } : {})
+      add('warn', 'No main protective bonding is ticked. Tick what is bonded, or write under “other” that there is nothing to bond.', sec('bondWater'), 'bondWater', mine.length ? { fix: { label: `Tick ${list(mine.map((k) => names[k]))}, as in the job`, values: Object.fromEntries(mine.map((k) => [k, true])), says: `Bonded: ${list(mine.map((k) => names[k]))}, as in the job` } } : {})
     }
   }
 
@@ -255,7 +255,10 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
           } else miss(['irV'], 'insulation test voltage')
           miss(['pol'], 'polarity')
           miss(['zs'], 'Zs')
-          if (!blank(r.rcdIdn) && r.rcdIdn !== 'N/A') {
+          const board = c && p.boards.find((x) => x.id === c.boardId)
+          const rcd = c && rcdOf(c, board, p)
+          // one further up the supply is tested where it is
+          if (!blank(r.rcdIdn) && r.rcdIdn !== 'N/A' && !rcd?.up) {
             miss(['rcdMs'], 'RCD time')
             miss(['rcdBtn'], 'RCD test button')
           }
@@ -263,9 +266,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
           // "N/A" against something the circuit has, left from before it had it
           // one put down as not applicable in the project was meant
           const na = (cols: string[]) => cols.find((k) => (r[k] ?? '').trim() === 'N/A' && c?.test?.marks?.[k as ReadingKey] !== 'N/A')
-          const board = c && p.boards.find((x) => x.id === c.boardId)
-          const rcd = c && rcdOf(c, board)
-          const hasRcd = c ? !!rcd : reading(r.rcdIdn) !== undefined
+          const hasRcd = c ? !!rcd && !rcd.up : reading(r.rcdIdn) !== undefined
           const wrong: [boolean, string[], string][] = [
             [hasRcd, ['rcdIdn', 'rcdMs', 'rcdBtn'], 'the RCD test is marked N/A, but the circuit has an RCD'],
             [c?.kind === 'ring', ['r1', 'rn', 'r2'], 'the ring readings are marked N/A, but the circuit is a ring'],
@@ -335,7 +336,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
 
   // ── the project has moved on since the certificate was filled from it ──
   if (movedOn(p, cert))
-    add('warn', 'Something in the project has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true })
+    add('warn', 'Something in the job has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true })
 
   return [...out.filter((r) => r.level === 'error'), ...out.filter((r) => r.level === 'warn' && !cert.away?.includes(r.text))]
 }

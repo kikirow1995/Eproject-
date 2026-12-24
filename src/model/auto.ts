@@ -4,14 +4,15 @@
 // so placing an item is one tap, with nothing to set up first.
 
 import { graphOf, ringInfo } from '../elec/network'
-import { findLevel, worldPos } from '../elec/routes'
+import { findLevel, nodeItem, worldPos } from '../elec/routes'
 import { storeys } from '../geom/attic'
-import { bbox, dist3, levelBelow, pointInPoly, roomForItem, round } from '../geom/geom'
+import { bbox, closestOnSeg, dist3, fromSite, levelBelow, pointInPoly, roomForItem, round, toSite } from '../geom/geom'
 import { POINT_KIND, pointKind } from './catalog'
-import { autoSwitch, isLighting, rewireLighting } from './lighting'
+import { legsOf } from './legs'
+import { autoSwitch, isLighting, isSwitch, rewireLighting, setSize, tidySwitching } from './lighting'
 import { headOver } from './place'
-import { addCircuit, addPoint, chainTail, connect, ringGap, uid } from './ops'
-import type { Board, Cable, Circuit, CircuitKind, ID, NodeRef, Placed, Point, Project, Vec2 } from './types'
+import { addCircuit, addPoint, chainTail, connect, isRingClosed, ringGap, takeOut, uid } from './ops'
+import type { Board, Cable, Circuit, CircuitKind, ID, Leg, NodeRef, Placed, Point, Project, Vec2 } from './types'
 
 export interface Family {
   id: string
@@ -72,10 +73,17 @@ export interface AutoPlan {
   none?: 'elv' | 'no-board'
 }
 
-/** The board a new circuit for something at `at` comes from: one on the same storey, else in the same building, else the first. */
-export function boardFor(p: Project, at: Where): Board | undefined {
-  const here = p.boards.filter((b) => b.buildingId === at.buildingId)
-  return here.find((b) => b.levelId === at.levelId) ?? here[0] ?? p.boards[0]
+/** What circuits start at. A switch-fuse has a way or two, for a sub-main; a meter and an isolator only stand on the way to a board. */
+const LESS: Partial<Record<Board['kind'], number>> = { 'switch-fuse': 1, isolator: 2, meter: 2 }
+
+/** The board a new circuit for something at `at` comes from: one made to hold circuits in the same building, on the same storey for choice, else the first there is anywhere. */
+export function boardFor(p: Project, at: Pick<Where, 'buildingId' | 'levelId'>): Board | undefined {
+  const less = (b: Board) => LESS[b.kind] ?? 0
+  const real = p.boards.filter((b) => less(b) < 2)
+  const all = real.length ? real : p.boards
+  const here = all.filter((b) => b.buildingId === at.buildingId)
+  const off = (b: Board) => less(b) * 2 + (b.levelId === at.levelId ? 0 : 1)
+  return [...(here.length ? here : all)].sort((a, b) => off(a) - off(b))[0]
 }
 
 const lowerFirst = (s: string) => s.replace(/^./, (m) => m.toLowerCase())
@@ -120,8 +128,10 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
     .map((c) => ({ c, pts: pointsOf(c) }))
     .filter((x) => x.pts.every((o) => familyOf(o.kind) === family || (garden && isGardenLight(kind) && isGardenLight(o.kind) && o.buildingId === at.buildingId)))
   const byWay = (a: { c: Circuit }, b: { c: Circuit }) => a.c.way - b.c.way
+  // one set up beforehand and still empty: on this board, or on another in the same building, never on somebody else's
+  const near = new Set(p.boards.filter((b) => b.buildingId === board.buildingId).map((b) => b.id))
   const empty = () => {
-    const free = cands.filter((x) => x.pts.length === 0).sort(byWay)
+    const free = cands.filter((x) => x.pts.length === 0 && near.has(x.c.boardId)).sort(byWay)
     return free.find((x) => x.c.boardId === board.id) ?? free[0]
   }
 
@@ -131,8 +141,8 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
       .map((x) => {
         const here = x.pts.filter((o) => o.levelId === at.levelId)
         const inRoom = room ? here.filter((o) => roomForItem(level, o)?.id === room.id).length : 0
-        const near = !here.length && next ? x.pts.filter((o) => o.levelId === next).length : 0
-        return { ...x, score: here.length ? (inRoom ? 2 : 1) : near ? 0.5 : 0, n: here.length || near }
+        const under = !here.length && next ? x.pts.filter((o) => o.levelId === next).length : 0
+        return { ...x, score: here.length ? (inRoom ? 2 : 1) : under ? 0.5 : 0, n: here.length || under }
       })
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score || b.n - a.n || byWay(a, b))
@@ -194,8 +204,65 @@ function joinRing(p: Project, c: Circuit, pt: Point) {
       best = x
     }
   }
-  const mk = (a: NodeRef, b: NodeRef): Cable => ({ id: uid(), circuitId: c.id, a, b, route: 'auto', via: [], role: 'feed' })
-  p.cables.splice(p.cables.indexOf(best), 1, mk(best.a, me), mk(me, best.b))
+  p.cables.splice(p.cables.indexOf(best), 1, ...cutInto(p, best, me))
+}
+
+/**
+ * The two cables there are in place of one that something has been put into: each of the same sort as it was, and run
+ * the same way. A route drawn by hand keeps its corners, those before the item on one of them and the rest on the other.
+ */
+function cutInto(p: Project, k: Cable, me: NodeRef): [Cable, Cable] {
+  const { lengthOverride: _length, measured: _measured, test: _test, legs: _legs, ...rest } = k
+  const first: Cable = { ...rest, id: uid(), b: me, via: [] }
+  const second: Cable = { ...rest, id: uid(), a: me, via: [] }
+  const home = (n: NodeRef) => p.buildings.find((b) => b.id === nodeItem(p, n)?.buildingId)
+  const [from, mine] = [home(k.a), home(me)]
+  if (!k.manual || !k.via.length || !from || !mine) {
+    delete first.manual
+    delete second.manual
+    return [first, second]
+  }
+  // the corners are in the plan of the building that the cable starts in
+  const at = (n: NodeRef) => fromSite(from, toSite(home(n) ?? from, nodeItem(p, n)!))
+  const line = [at(k.a), ...k.via, at(k.b)]
+  const here = at(me)
+  let i = 0
+  for (let n = 1; n < line.length - 1; n++) if (closestOnSeg(here, line[n], line[n + 1]).d < closestOnSeg(here, line[i], line[i + 1]).d) i = n
+  const legs = legsOf(k)
+  const own = nodeItem(p, k.a)!.levelId
+  const keep = (list: (Leg | null)[]) => (list.some(Boolean) ? { legs: list.map((l) => l && { ...l, levelId: l.levelId ?? own }) } : {})
+  Object.assign(first, { via: k.via.slice(0, i).map((q) => ({ ...q })) }, keep(legs.slice(0, i + 1)))
+  Object.assign(second, { via: k.via.slice(i).map((q) => fromSite(mine, toSite(from, q))) }, keep(legs.slice(i)))
+  return [first, second]
+}
+
+/**
+ * Move a point onto another circuit, or off all of them. It is wired on from the end of that circuit, or put into a
+ * ring that is whole — unless `wire` is false, when there is a cable being drawn to it.
+ */
+export function assignCircuit(p: Project, pointId: ID, circuitId: ID | undefined, wire = true) {
+  const pt = p.points.find((x) => x.id === pointId)
+  if (!pt || pt.circuitId === circuitId) return
+  const me: NodeRef = { t: 'p', id: pointId }
+  const old = p.circuits.find((c) => c.id === pt.circuitId)
+  takeOut(p, me, !isLighting(old))
+  pt.circuitId = circuitId
+  tidySwitching(p)
+  // a switch whose lights have stayed behind is free to work whatever is waiting for one where it has come to
+  if (isSwitch(pt.kind)) p.switching = p.switching.filter((g) => setSize(g) || g.switches.length > 1 || g.switches[0] !== pt.id)
+  if (old && isLighting(old)) rewireLighting(p, old.id)
+  const next = p.circuits.find((c) => c.id === circuitId)
+  if (!next) return
+  if (isLighting(next)) {
+    autoSwitch(p, pt)
+    rewireLighting(p, next.id)
+    return
+  }
+  if (!wire) return
+  const control = pointKind(pt.kind).control
+  if (next.kind === 'ring' && !control && (isRingClosed(p, next.id) || ringGap(p, next.id))) return joinRing(p, next, pt)
+  const tail = chainTail(p, next.id)
+  if (tail) connect(p, next.id, tail, me, control ? 'switch' : 'feed')
 }
 
 /** Connect a point into a circuit the way an electrician would run it. */

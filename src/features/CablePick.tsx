@@ -1,6 +1,5 @@
 import { Cable as CableIcon, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { CABLE_TYPE, CABLE_TYPES } from '../elec/bs7671'
 import { cableSize, mergeSpec, ownSize, usualCpc } from '../elec/cables'
 import { CORE_COUNTS, cableMakeup, coreName, setCores } from '../model/lighting'
@@ -168,7 +167,7 @@ export function CablePen() {
       <button className={`chip leg-chip ${pen ? 'on' : ''}`} onClick={() => setOpen(true)} title="Choose the type, size and cores of the cable you are about to draw">
         <CableIcon size={13} /> {words}
       </button>
-      {open && createPortal(
+      {open && (
         <Modal
           title="The cable you are drawing"
           onClose={() => setOpen(false)}
@@ -197,9 +196,7 @@ export function CablePen() {
             <CableFields type={z.type} csa={z.csa} cpc={pen?.cpc ?? (pen?.type || pen?.csa ? usualCpc(z.type, z.csa) : z.cpc)} cores={pen?.cores ?? 0} name={pen?.name} onChange={(patch) => set(patch.cores && patch.cores === pen?.cores ? { cores: undefined } : patch)} />
             <div className="tiny muted">{pen?.cores ? 'Tap the number of cores again to leave it to the app.' : 'Cores: left to the app. It gives each cable as many as it needs; you can change them, and what each core is, once it is in.'}</div>
           </div>
-        </Modal>,
-        // the bar scrolls and clips what is in it: the window belongs to the page
-        document.body,
+        </Modal>
       )}
     </>
   )

@@ -11,10 +11,10 @@ import type { ID, Vec2 } from '../model/types'
 let from: { project: ID; buildingId: ID; levelId: ID } | undefined
 
 /** Open the wall at a place as a drawing of its own, with everything that is on it and in it. */
-export function openWall(w: { buildingId: ID; levelId: ID; at: Vec2 }): boolean {
+export function openWall(w: { buildingId: ID; levelId: ID; at: Vec2; out?: Vec2 }): boolean {
   const { project: p, ui, setUi } = useStore.getState()
   const level = p?.buildings.find((b) => b.id === w.buildingId)?.levels.find((l) => l.id === w.levelId)
-  const face = level && faceAt(level, w.at, 1)
+  const face = level && (faceAt(level, w.at, 1, w.out) ?? faceAt(level, w.at, 1))
   if (!p || !face) return false
   from = ui.mode === 'walk' ? { project: p.id, buildingId: ui.buildingId, levelId: ui.levelId } : undefined
   setUi({

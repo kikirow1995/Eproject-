@@ -6,10 +6,10 @@ import { findLevel } from '../elec/routes'
 import { bbox, v } from '../geom/geom'
 import { overlap, regionArea } from '../geom/regions'
 import { familyOf, joinCircuit, wireAuto } from './auto'
-import { carriedBy } from './carry'
-import { isLighting, rewireLighting } from './lighting'
+import { carriedBy, isWithin } from './carry'
+import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
 import { openingAt } from './openings'
-import { addBoard, addLevel, connect, duplicateCircuit, findRoom, syncSpaces, uid, uniqueRoomName } from './ops'
+import { addBoard, addLevel, connect, duplicateCircuit, findRoom, roundRing, syncSpaces, uid, uniqueRoomName } from './ops'
 import { ASSET_TYPE, isLinked, nextAssetCode, typeCode } from './site'
 import type { Building, Cable, Circuit, ID, Level, NodeRef, Project, Room, Vec2 } from './types'
 
@@ -80,41 +80,54 @@ function copyThings(p: Project, from: { b: Building; l: Level }, to: { b: Buildi
     now.set(x.id, c.id)
     p.points.push(c)
   }
-  // what works what, as far as both the switch and the light came
-  const sets = new Map<ID, ID>()
-  for (const g of [...p.switching]) {
-    const lights = g.lights.flatMap((id) => now.get(id) ?? [])
-    const switches = g.switches.flatMap((id) => now.get(id) ?? [])
-    const fans = g.fans?.flatMap((id) => now.get(id) ?? [])
-    if (!switches.length || !(lights.length || fans?.length)) continue
-    const c = { id: uid(), lights, switches, ...(fans?.length ? { fans } : {}) }
-    sets.set(g.id, c.id)
-    p.switching.push(c)
-  }
   const live = (id: ID) => p.points.find((x) => x.id === now.get(id))!
+  /** What works what, as far as both the switch and the light came. Done once they are on their circuits: a set is only kept for things that are on one. */
+  const sets = new Map<ID, ID>()
+  const copySets = () => {
+    for (const g of [...p.switching]) {
+      const lights = g.lights.flatMap((id) => now.get(id) ?? [])
+      const switches = g.switches.flatMap((id) => now.get(id) ?? [])
+      const fans = g.fans?.flatMap((id) => now.get(id) ?? [])
+      if (!switches.length || !(lights.length || fans?.length)) continue
+      const c = { id: uid(), lights, switches, ...(fans?.length ? { fans } : {}) }
+      sets.set(g.id, c.id)
+      p.switching.push(c)
+    }
+  }
+  const circuitOf = (id: ID | undefined) => p.circuits.find((q) => q.id === id)
 
   if (wiring === 'same') {
+    const lit = points.filter((x) => isLighting(circuitOf(x.circuitId)))
+    for (const x of lit) live(x.id).circuitId = x.circuitId
     for (const x of points) {
-      const c = p.circuits.find((q) => q.id === x.circuitId)
-      if (!c) continue
+      const c = circuitOf(x.circuitId)
+      if (!c || isLighting(c)) continue
       // a second cooker or shower wants a circuit of its own
       if (familyOf(x.kind)?.share === 'each') wireAuto(p, live(x.id))
       else joinCircuit(p, live(x.id), c)
     }
+    copySets()
+    // anything whose switch or light did not come finds itself one where it is
+    for (const x of lit) autoSwitch(p, live(x.id))
+    tidySwitching(p)
+    for (const id of new Set(lit.map((x) => x.circuitId!))) rewireLighting(p, id)
     return
   }
   const wanted = new Set(points.flatMap((x) => x.circuitId ?? []))
   for (const b of p.boards) if (now.has(b.id) && b.fedBy !== 'origin') wanted.add(b.fedBy)
-  for (const id of wanted) {
-    const c = p.circuits.find((x) => x.id === id)
-    if (c) copyCircuit(p, c, now, sets, points, from.l.id, to.l.id, s, place)
-  }
+  const made = [...wanted].flatMap((id) => {
+    const c = circuitOf(id)
+    const nc = c && startCopy(p, c, now, points, place)
+    return nc ? [{ c, nc }] : []
+  })
+  copySets()
+  for (const x of made) copyCables(p, x.c, x.nc, now, sets, points, from.l.id, to.l.id, s)
 }
 
-/** A circuit of its own for the copy, with the same cables between the same things. */
-function copyCircuit(p: Project, c: Circuit, now: Map<ID, ID>, sets: Map<ID, ID>, points: Project['points'], fromLevel: ID, toLevel: ID, s: Shift, place: string) {
+/** A circuit of its own for the copy, with the things on it but none of its cables yet. */
+function startCopy(p: Project, c: Circuit, now: Map<ID, ID>, points: Project['points'], place: string): Circuit | undefined {
   const made = duplicateCircuit(p, c.id)
-  if (!made) return
+  if (!made) return undefined
   const nc = p.circuits.find((x) => x.id === made.id)!
   const board = now.get(c.boardId)
   if (board) Object.assign(nc, { boardId: board, way: c.way, phase: c.phase, name: c.name })
@@ -126,7 +139,11 @@ function copyCircuit(p: Project, c: Circuit, now: Map<ID, ID>, sets: Map<ID, ID>
   }
   for (const b of p.boards) if (now.get(b.id) && b.fedBy === c.id) p.boards.find((x) => x.id === now.get(b.id))!.fedBy = nc.id
   for (const x of points) if (x.circuitId === c.id) p.points.find((q) => q.id === now.get(x.id))!.circuitId = nc.id
+  return nc
+}
 
+/** The same cables between the same things as on the circuit it is a copy of. */
+function copyCables(p: Project, c: Circuit, nc: Circuit, now: Map<ID, ID>, sets: Map<ID, ID>, points: Project['points'], fromLevel: ID, toLevel: ID, s: Shift) {
   const home: NodeRef = { t: 'b', id: nc.boardId }
   const isBoard = (n: NodeRef) => n.t === 'b' && n.id === c.boardId
   const to = (n: NodeRef): NodeRef | undefined => (now.has(n.id) ? { t: n.t, id: now.get(n.id)! } : undefined)
@@ -163,10 +180,47 @@ function copyCircuit(p: Project, c: Circuit, now: Map<ID, ID>, sets: Map<ID, ID>
     }
     return seen
   }
+  joinRound(p, c, nc, to)
   for (let guard = mine.length; guard >= 0; guard--) {
     const seen = reached()
     const next = entries.find((n) => !seen.has(n.id)) ?? mine.find((n) => !seen.has(n.id))
     if (!next || !connect(p, nc.id, home, next)) break
+  }
+}
+
+/** Make a ring of what was copied from one: the same things in the same order, past whatever was not copied, and back to the board. */
+function joinRound(p: Project, c: Circuit, nc: Circuit, to: (n: NodeRef) => NodeRef | undefined) {
+  const round = roundRing(p, c.id)
+  if (!round.length) return
+  const old = p.cables.filter((x) => x.circuitId === c.id)
+  const on = new Set(round.map((n) => n.id).concat(c.boardId))
+  // in place of a socket that did not come: whatever was fed off it that did
+  const off = (n: NodeRef) => {
+    const out: NodeRef[] = []
+    const queue = [n]
+    const seen = new Set(on)
+    while (queue.length) {
+      const at = queue.shift()!
+      for (const k of old) {
+        const next = k.a.id === at.id ? k.b : k.b.id === at.id ? k.a : undefined
+        if (!next || seen.has(next.id)) continue
+        seen.add(next.id)
+        const made = to(next)
+        if (made) out.push(made)
+        else queue.push(next)
+      }
+    }
+    return out
+  }
+  const list = round.flatMap((n) => to(n) ?? off(n))
+  if (!list.length) return
+  const home: NodeRef = { t: 'b', id: nc.boardId }
+  const used = new Set<ID>()
+  const stops = [home, ...list, home]
+  for (let i = 1; i < stops.length; i++) {
+    const [a, b] = [stops[i - 1], stops[i]]
+    const k = p.cables.find((x) => x.circuitId === nc.id && !used.has(x.id) && ((x.a.id === a.id && x.b.id === b.id) || (x.a.id === b.id && x.b.id === a.id))) ?? connect(p, nc.id, a, b, 'feed', true)
+    if (k) used.add(k.id)
   }
 }
 
@@ -185,10 +239,11 @@ function copyCable(k: Cable, circuitId: ID, a: NodeRef, b: NodeRef, sets: Map<ID
 }
 
 /** Everything that belongs to a room, whichever way its walls are kept. */
-function ofRoom(p: Project, b: Building, l: Level, r: Room): { openings: Set<ID>; things: Set<ID> } {
+function ofRoom(p: Project, b: Building, l: Level, r: Room) {
   const c = carriedBy(p, b, l, r.source === 'walls' ? { ...r, source: undefined } : r)
   const all = [...c.edges, ...c.inside]
-  return { openings: new Set(all.filter((x) => x.t === 'opening').map((x) => x.id)), things: new Set(all.filter((x) => x.t === 'point' || x.t === 'board' || x.t === 'asset').map((x) => x.id)) }
+  const ids = (...t: string[]) => new Set(all.filter((x) => t.includes(x.t)).map((x) => x.id))
+  return { openings: ids('opening'), things: ids('point', 'board', 'asset'), walls: ids('wall'), roofs: c.roofs.map((x) => x.i) }
 }
 
 /** Beside the room if there is space there — to the right for choice — and clear of the whole storey if there is not. */
@@ -215,10 +270,22 @@ export function copyRoom(p: Project, id: ID, o: CopyOptions): ID | undefined {
   const mine = ofRoom(p, b, l, r)
   const poly = r.poly.map(s.at)
   if (o.mirror) poly.reverse()
-  const { id: _id, notes: _notes, ...rest } = r
+  const again = (x: Room): Room => {
+    const { id: _id, notes: _notes, unwalled: _unwalled, ...rest } = x
+    const outline = x.poly.map(s.at)
+    return { ...rest, id: uid(), name: uniqueRoomName(l, x.name.replace(/ \d+$/, '')), poly: o.mirror ? outline.reverse() : outline }
+  }
   // it stands on walls of its own, so that it can be dragged to where it is wanted
-  const room: Room = { ...rest, id: uid(), name: uniqueRoomName(l, r.name.replace(/ \d+$/, '')), poly, source: r.source === 'zone' ? 'zone' : undefined }
+  const room: Room = { ...again(r), poly, source: r.source === 'zone' ? 'zone' : undefined }
+  const within = l.rooms.filter((x) => x.id !== r.id && isWithin(r.poly, x.poly))
   l.rooms.push(room)
+  // a cupboard or a bathroom inside it, the names of parts of it, and any walls that stand in it
+  for (const x of within) l.rooms.push(again(x))
+  for (const w of l.walls.filter((x) => mine.walls.has(x.id))) l.walls.push({ ...w, id: uid(), a: s.at(w.a), b: s.at(w.b) })
+  for (const i of mine.roofs) {
+    const x = b.roofParts![i]
+    b.roofParts!.push({ ...x, at: s.at(x.at), roof: { ...x.roof, ...(o.mirror && x.roof.turn ? { turn: 4 - (x.roof.turn % 4) } : {}) } })
+  }
   copyOpenings(l, l, mine.openings, s, !!o.mirror)
   copyThings(p, f, f, mine.things, s, o.wiring, room.name)
   if (room.source !== 'zone') syncSpaces(l)

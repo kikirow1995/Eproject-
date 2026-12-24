@@ -232,6 +232,8 @@ export function View3D() {
     setKnob({ x: 0, y: 0 })
     if (viewer.current) viewer.current.joy = { x: 0, y: 0 }
   }
+  // the walk was left with a thumb still on the stick: it is not to be found pushed over the next time
+  useEffect(() => setKnob({ x: 0, y: 0 }), [walk])
 
   const tw = ui.target ? placeOf(p, ui.target)?.pos : undefined
   const seen = walk && !placing && !measuring ? sayWhat(p, look) : undefined
@@ -382,7 +384,7 @@ export function View3D() {
       {ui.diagram && <DiagramHud pose={walk ? pose : null} />}
       {ui.operate && <OperateHud />}
 
-      {walk && hint && !more && !ui.target && !here && !ui.diagram && !placing && !ui.operate && !measuring && !round && (
+      {walk && hint && !more && !ui.target && !ui.selection && !here && !ui.diagram && !placing && !ui.operate && !measuring && !round && (
         <div className="float hint walk-hint">{coarse() ? 'Drag to look round. Push the stick to walk, or tap the floor and then the ring to go there.' : 'Arrow keys to walk. Drag to look round. Click the floor, then the ring, to go there. Walk onto stairs to climb them.'}</div>
       )}
       {walk && aiming && !hint && <div className="float hint walk-hint">Tap the ring to go there</div>}

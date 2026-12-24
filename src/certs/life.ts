@@ -83,7 +83,8 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
   c.issued = today
   c.firstIssued ??= today
   c.snapshot = snapshotOf(s, c, form, new Date().toISOString())
-  if (takesCircuits(c.formId) && !c.covers) c.whole = true
+  // a Minor Works is for the one circuit it names, never for all of them
+  if (takesCircuits(c.formId) && c.formId !== 'meiwc' && !c.covers) c.whole = true
   const covers = settleCovers(d, c)
   if (covers) c.covers = covers
   if (accepted.length) c.accepted = accepted
@@ -93,12 +94,26 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
   if (old) old.replacedBy = c.id
   // what the confirmation says is done is done in the job too
   if (c.formId === 'remedial') {
-    const done = new Set(rows(c.data, 'works').flatMap((r) => (r.rid && r.done === '✓' ? [r.rid] : [])))
+    const ticked = rows(c.data, 'works').filter((r) => r.done === '✓')
+    const done = new Set(ticked.flatMap((r) => (r.rid ? [r.rid] : [])))
     const now = d.observations.filter((o) => done.has(o.id) && !o.resolved)
     for (const o of now) o.resolved = true
-    if (now.length) c.settled = now.map((o) => o.id)
+    // an amendment stands in for the one before it: what that settled it settles too, or says after all was not done
+    const before = new Set(old?.settled)
+    for (const o of d.observations) if (before.has(o.id) && !done.has(o.id)) o.resolved = false
+    const all = [...now.map((o) => o.id), ...[...before].filter((x) => done.has(x))]
+    if (all.length) c.settled = all
+    // one that was opened again since is done again, now that this says so
+    for (const x of d.certificates) {
+      const rest = x.reopened?.filter((t) => !ticked.some((r) => r.fault === t || r.fault?.startsWith(`${t} — `)))
+      if (rest?.length) x.reopened = rest
+      else delete x.reopened
+    }
   }
 }
+
+/** Observations that a confirmation of remedial work says are done, on the certificates given. */
+const settledBy = (certs: readonly Certificate[]) => new Set(certs.flatMap((c) => (c.formId === 'remedial' && c.status === 'issued' && !c.replacedBy ? (c.settled ?? []) : [])))
 
 /**
  * Stepping back or forward through the changes to a job never takes back an
@@ -120,16 +135,32 @@ export function keepIssued(from: Project, to: Project, missing: boolean): Projec
   for (const c of lost) if (!to.certificates.some((x) => x.id === c.id)) certificates.unshift(c)
   // an amendment that stays keeps the mark it put on the one it replaced
   const by = new Map(certificates.flatMap((c) => (c.status === 'issued' && c.replaces ? [[c.replaces, c.id] as const] : [])))
-  return { ...to, certificates: certificates.map((c) => (by.has(c.id) && c.replacedBy !== by.get(c.id) ? { ...c, replacedBy: by.get(c.id) } : c)) }
+  // and what a confirmation says has been put right stays put right
+  const done = settledBy(lost)
+  const observations = done.size && to.observations.some((o) => done.has(o.id) && !o.resolved) ? to.observations.map((o) => (done.has(o.id) && !o.resolved ? { ...o, resolved: true } : o)) : to.observations
+  return { ...to, observations, certificates: certificates.map((c) => (by.has(c.id) && c.replacedBy !== by.get(c.id) ? { ...c, replacedBy: by.get(c.id) } : c)) }
 }
 
-/** Take a certificate out of the job. The one it replaced, if any, stands again. */
+/** Take a certificate out of the job. The one it replaced, if any, stands again — or passes to whatever replaced this one, where something has. */
 export function dropCert(d: Project, id: ID): void {
-  // what it said had been put right has nothing to say so any more
-  const back = new Set(d.certificates.find((c) => c.id === id)?.settled)
-  for (const o of d.observations) if (back.has(o.id)) o.resolved = false
+  const gone = d.certificates.find((c) => c.id === id)
+  if (!gone) return
   d.certificates = d.certificates.filter((c) => c.id !== id)
-  for (const c of d.certificates) if (c.replacedBy === id) delete c.replacedBy
+  const before = d.certificates.find((c) => c.id === gone.replaces)
+  const after = d.certificates.filter((c) => c.replaces === id)
+  for (const c of after)
+    if (before) c.replaces = before.id
+    else delete c.replaces
+  const next = after.find((c) => c.status === 'issued')
+  for (const c of d.certificates)
+    if (c.replacedBy === id) {
+      if (next) c.replacedBy = next.id
+      else delete c.replacedBy
+    }
+  // what it alone said had been put right has nothing to say so any more
+  const still = settledBy(d.certificates)
+  const back = new Set((gone.settled ?? []).filter((x) => !still.has(x)))
+  for (const o of d.observations) if (back.has(o.id)) o.resolved = false
 }
 
 /** The amendment being written for an issued certificate, if there is one. */

@@ -9,7 +9,7 @@
 
 import { guardTap, hitUnder, itemNear } from './hit'
 import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, FlipHorizontal2, Maximize, Minus, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { nodeItem, nodeName, routeOf, tailPath } from '../elec/routes'
 import { headAt, slopeBreaks } from '../geom/attic'
 import { fromSite, toSite, v } from '../geom/geom'
@@ -24,14 +24,9 @@ import { useSize } from '../ui/kit'
 import { clearOfOpenings, fitOpening } from '../model/openings'
 import { PointerSet, isMouseWheel } from './pointers'
 import { useStepBack } from './stepBack'
+import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
 import { WallPlace, type Along } from './WallPlace'
 import { AssetSymbol, BoardSymbol, PointSymbol } from './symbols'
-
-interface View {
-  cx: number
-  cy: number
-  k: number
-}
 
 /** Heights worth a line across the wall: where sockets and switches usually go. */
 const GUIDES = [
@@ -76,6 +71,11 @@ export function ElevationView() {
   const [view, setView] = useState<View>({ cx: 2, cy: -1.2, k: 80 })
   const viewRef = useRef(view)
   viewRef.current = view
+  /** The wall is gliding from one place to another: a hand on it stops it where it is. */
+  const glideRef = useRef(0)
+  /** Moved to make room for the details of something: once they are put away it goes back, unless a hand has moved it since. */
+  const madeRoom = useRef<MadeRoom | null>(null)
+  useEffect(() => () => cancelAnimationFrame(glideRef.current), [])
   const sizeRef = useRef(size)
   sizeRef.current = size
   const [hover, setHover] = useState<{ s: number; z: number } | null>(null)
@@ -89,23 +89,43 @@ export function ElevationView() {
 
   // Fit the wall to the screen whenever a different wall is looked at.
   const faceKey = wf ? `${wf.roomId ?? ''}:${wf.side ?? ''}:${wf.out ? 'o' : ''}:${wf.a.x.toFixed(2)},${wf.a.y.toFixed(2)},${wf.b.x.toFixed(2)},${wf.b.y.toFixed(2)}` : ''
+  /** The view as Fit left it. Moved by hand since, the wall stays where it was put. */
+  const asFitted = useRef<View | null>(null)
   const fit = () => {
-    if (!size.w || !size.h) return
-    // clear of the switch and the wall's heading at the top, and of the tools and the cable bar at the bottom
-    const phone = size.w < 760
-    const padX = phone ? 30 : 150
-    const top = phone ? 168 : 158
-    const bottom = phone ? 196 : 112
-    const k = Math.max(18, Math.min(260, Math.min((size.w - padX) / (L + 0.5), (size.h - top - bottom) / (H + VOID * 2 + 0.25))))
-    setView({ cx: L / 2, cy: -H / 2 - (top - bottom) / 2 / k, k })
+    if (!size.w || !size.h || !svgRef.current) return
+    // in what the tools, the wall's heading and the bar along the bottom leave of the screen, with room for the words above and below it
+    const cabling = useStore.getState().ui.tool === 'connect'
+    // the line of help goes once a cable is begun, and a bar comes up: the wall does not move under the finger that began it
+    const r = roomLeft(size.w, size.h, whatIsOver(svgRef.current, cabling ? '.float:not(.hint)' : '.float'))
+    if (cabling && !useStore.getState().ui.cableDraft) r.bottom += size.h < 420 ? 84 : size.w < 700 ? 118 : 64
+    const above = 24
+    const under = 38
+    const side = 16
+    const k = Math.max(6, Math.min(260, Math.min((size.w - r.left - r.right - side * 2) / (L + 0.2), (size.h - r.top - r.bottom - above - under) / (H + VOID * 2))))
+    const nv = { cx: L / 2 + (r.right - r.left) / 2 / k, cy: -H / 2 + (r.bottom + under - r.top - above) / 2 / k, k }
+    const was = viewRef.current
+    // what makes next to no difference is not worth moving everything for
+    if (asFitted.current === was && Math.abs(nv.k / was.k - 1) < 0.05 && Math.hypot(nv.cx - was.cx, nv.cy - was.cy) * k < 12) return
+    asFitted.current = nv
+    setView(nv)
   }
   const fitted = useRef('')
-  useEffect(() => {
-    if (!size.w || !size.h || fitted.current === faceKey) return
-    fitted.current = faceKey
-    fit()
+  const fitNow = useRef(fit)
+  fitNow.current = fit
+  useLayoutEffect(() => {
+    if (!size.w || !size.h) return
+    if (fitted.current !== faceKey) {
+      fitted.current = faceKey
+      asFitted.current = null
+      fit()
+    }
+    // another tool brings other bars with it, and a phone can be turned: until it is moved by hand the wall keeps to what is left.
+    // Not while something is typed, with the keyboard over half of the screen
+    return whenSettled(() => {
+      if (asFitted.current === viewRef.current && !gesture.current && !document.activeElement?.matches('input, textarea')) fitNow.current()
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceKey, size.w, size.h, L, H])
+  }, [faceKey, size.w, size.h, L, H, ui.tool, !!ui.cableDraft])
 
   // ── Screen ↔ wall ──
   const toWall = (sx: number, sy: number) => {
@@ -236,8 +256,11 @@ export function ElevationView() {
     setUi({ cableRoute: 'wall', cableH: z })
   }
 
+  /** The last place tapped on the wall, and when. */
+  const tapped = useRef<{ s: number; z: number; when: number } | null>(null)
   const tapAt = (x: number, y: number, on: string | null) => {
     const w = toWall(x, y)
+    tapped.current = { ...w, when: performance.now() }
     let hit = on
     if (ui.tool === 'connect' && !/^(point|board|tail):/.test(on ?? '')) {
       // a tap right beside an item means the item: a cable taken to it ends there, not at a corner next to it
@@ -373,6 +396,7 @@ export function ElevationView() {
     } catch {
       /* a pointer that has already gone */
     }
+    cancelAnimationFrame(glideRef.current)
     const { x, y } = evXY(e)
     ptrs.current.down(e.pointerId, e.pointerType, e.isPrimary, x, y, performance.now())
     const fingers = ptrs.current.all()
@@ -493,6 +517,34 @@ export function ElevationView() {
     }
   }, [])
 
+  const sel = ui.selection
+  const selItem = sel?.t === 'point' ? points.find((q) => q.it.id === sel.id) : sel?.t === 'board' ? boards.find((q) => q.it.id === sel.id) : undefined
+  const selOpening = sel?.t === 'opening' ? openings.find((q) => q.o.id === sel.id) : undefined
+  // the details of what has been picked, and the boxes for where it is, do not lie over the thing itself
+  const pickedId = sel && 'id' in sel ? `${sel.t}:${sel.id}` : ''
+  useEffect(() => {
+    if (!pickedId) {
+      const was = madeRoom.current
+      madeRoom.current = null
+      if (was && viewRef.current === was.to && !gesture.current) glide(glideRef, was.to, was.from, setView)
+      return
+    }
+    return whenSettled(() => {
+      const svg = svgRef.current
+      const as = sel?.t === 'asset' ? assets.find((q) => q.it.id === sel.id) : undefined
+      const q = selItem ? { s: selItem.s, z: selItem.it.h } : selOpening ? { s: selOpening.s, z: selOpening.o.sill + selOpening.o.height / 2 } : as ? { s: as.s, z: as.it.h + as.it.ht / 2 } : tapped.current && performance.now() - tapped.current.when < 700 ? tapped.current : undefined
+      if (!q || !svg || gesture.current) return
+      const vw = viewRef.current
+      const at = { x: (q.s - vw.cx) * vw.k + size.w / 2, y: (-q.z - vw.cy) * vw.k + size.h / 2 }
+      const to = clearPlace(at, size.w, size.h, whatIsOver(svg))
+      if (!to) return
+      const nv = shifted(vw, at, to)
+      madeRoom.current = { from: madeRoom.current?.to === vw ? madeRoom.current.from : vw, to: nv }
+      glide(glideRef, vw, nv, setView)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedId])
+
   if (!wf)
     return (
       <div className="canvas-fill row center">
@@ -506,7 +558,6 @@ export function ElevationView() {
       </div>
     )
 
-  const sel = ui.selection
   const Y = (z: number) => -z
   // on a narrow screen the wall fills the width: the heights are written just inside it rather than beside it
   const narrow = size.w < 760
@@ -523,8 +574,6 @@ export function ElevationView() {
       </g>
     )
   }
-  const selItem = sel?.t === 'point' ? points.find((q) => q.it.id === sel.id) : sel?.t === 'board' ? boards.find((q) => q.it.id === sel.id) : undefined
-  const selOpening = sel?.t === 'opening' ? openings.find((q) => q.o.id === sel.id) : undefined
   /** Which side of a door its handle is, seen from here: the other one from its hinges. */
   const handleRight = (o: Opening) => Math.cos(o.angle) * f.d.x + Math.sin(o.angle) * f.d.y >= 0 !== !!o.hinge
   const placeTyped = (what: Along, n: number, visit: number) => {
@@ -865,12 +914,14 @@ export function ElevationView() {
           </span>
           {draft && draft.pen?.in !== 'ceiling' && draft.pen && (
             <button className="btn primary sm" onClick={() => setUi({ cableRoute: 'ceiling', cableH: undefined })}>
-              <ArrowUpToLine size={15} /> Up to the ceiling
+              <ArrowUpToLine size={15} /> <span className="long">Up to the ceiling</span>
+              <span className="short">Ceiling</span>
             </button>
           )}
           {draft && draft.pen?.in !== 'floor' && !solidFloor && (
             <button className="btn sm" onClick={() => setUi({ cableRoute: 'floor', cableH: undefined })}>
-              <ArrowDownToLine size={15} /> Under the floor
+              <ArrowDownToLine size={15} /> <span className="long">Under the floor</span>
+              <span className="short">Floor</span>
             </button>
           )}
           {(draft?.pen?.in === 'ceiling' || draft?.pen?.in === 'floor' || !draft?.pen) && (
@@ -880,12 +931,13 @@ export function ElevationView() {
           )}
           {(cd.pts.length > 0 || risen) && (
             <button className="btn sm" onClick={() => leaveCable()} title="Leave the run where it has got to. It stays on the drawing as a loose end, to carry on or to join to another.">
-              Leave as a loose end
+              <span className="long">Leave as a loose end</span>
+              <span className="short">Loose end</span>
             </button>
           )}
           {cd.pts.length > 0 && (
             <button className="btn sm" onClick={undoCableCorner}>
-              Undo corner
+              Undo<span className="long"> corner</span>
             </button>
           )}
           <button className={`btn sm ${landed ? 'primary' : 'ghost'}`} onClick={cancelCable}>

@@ -159,9 +159,11 @@ export interface Pack {
 }
 
 /** One file holding the client's copy of one build, or of several. */
-export function makePack(projects: Project[], by: SharedCopy['by'], o: ShareOpts = defaultShare()): Pack {
+export function makePack(projects: Project[], by: SharedCopy['by'] | ((p: Project) => SharedCopy['by']), o: ShareOpts = defaultShare()): Pack {
   const id = uid()
-  return { app: 'eproject', kind: 'client-pack', version: 1, id, made: nowIso(), by: { ...by }, projects: projects.map((p) => clientCopy(p, by, o, id)) }
+  // each comes from whoever's job it is
+  const of = (p: Project) => (typeof by === 'function' ? by(p) : by)
+  return { app: 'eproject', kind: 'client-pack', version: 1, id, made: nowIso(), by: { ...(projects.length ? of(projects[0]) : { name: '', phone: '', email: '', website: '', logo: '' }) }, projects: projects.map((p) => clientCopy(p, of(p), o, id)) }
 }
 
 const isProject = (x: unknown): x is Project => !!x && typeof x === 'object' && Array.isArray((x as Project).buildings) && Array.isArray((x as Project).circuits)

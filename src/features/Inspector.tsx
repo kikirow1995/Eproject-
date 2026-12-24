@@ -1,32 +1,35 @@
 import { isStartingBs, MAIN_BS, mainBsOf } from '../certs/mainDevice'
 import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, Copy, Ellipsis, FlipHorizontal2, FlipVertical2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
-import { PartRoof, RoofControls, seeRoof } from './Roof'
+import { PartRoof, RoofControls, seeRoof, SeeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
 import { andAttics, storeys } from '../geom/attic'
 import { newRoofWindow } from '../geom/roofwindows'
 import { findRoofWindow, placeInSlope } from '../model/attic'
 import { roofForm, roofOver } from '../geom/roof'
 import { limitOhm, ReadingInput } from './Reading'
-import { CableCores, CableWiring, CorePick, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
-import { useState, type ReactNode } from 'react'
+import { CableCores, CableWiring, CorePick, LightCard, RingOffer, RingOpen, SwitchCard, Terminals } from './Wiring'
+import { useEffect, useState, type ReactNode } from 'react'
+import { holdStill } from '../platform/keyboard'
 import { CableCard } from './CablePick'
 import { MEASURED_ZS_FACTOR, R20, REF_METHOD, isOpen } from '../elec/bs7671'
 import { cableSize, ownSize, sizeText } from '../elec/cables'
 import { boardDemand, boardZdb, calcAll, feedsItself, judgeZs, pointExpectations } from '../elec/calc'
-import { isExpected, over, putReading } from '../elec/readings'
+import { isExpected, over, putReading, reworkZs } from '../elec/readings'
 import { cableLength, nodeName } from '../elec/routes'
 import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, v, type StairShape } from '../geom/geom'
+import { floorArea } from '../geom/regions'
 import { deleteSelection } from '../model/actions'
 import { setAssetType } from '../model/assets'
-import { addGrid, familyOf, wireAuto } from '../model/auto'
+import { addGrid, assignCircuit, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
 import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
 import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
 import { legLabel } from '../model/legs'
 import { cableMakeup, relay } from '../model/lighting'
 import { landTail, removeTail, resumeTail, tailNear } from '../model/placing'
-import { addLevelLike, assignCircuit, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces, today } from '../model/ops'
+import { addLevelLike, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces, today } from '../model/ops'
 import { ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isLinked, setBuildingCode } from '../model/site'
+import { swapKind } from '../model/place'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
@@ -44,7 +47,7 @@ import { copyRoom } from '../model/copying'
 import { CopyCard, RepeatCard } from './CopyBits'
 import { WALL_THICKNESS, roomSize, setRoomSize } from '../model/rooms'
 import { turnBuilding } from '../model/storeys'
-import { BIG_WALL, Size, Turn } from '../ui/size'
+import { BIG_UP, BIG_WALL, Size, Turn } from '../ui/size'
 import { Heed } from '../ui/Heed'
 import { useFloating } from '../ui/floating'
 
@@ -157,6 +160,8 @@ export function CircuitSelect(props: { p: Project; value: ID | undefined; onChan
 function RoomEditor({ id }: { id: ID }) {
   const p = useProject()
   const [copying, setCopying] = useState(false)
+  /** The size last typed that could not be had: the wall would have gone past the next one. */
+  const [stopped, setStopped] = useState<'x' | 'y'>()
   const f = findRoom(p, id)
   if (!f) return null
   const { r, l } = f
@@ -174,15 +179,20 @@ function RoomEditor({ id }: { id: ID }) {
       })
     }, key)
   const size = roomSize(r)
-  const resize = (axis: 'x' | 'y') => (n: number, visit: number) =>
+  const resize = (axis: 'x' | 'y') => (n: number, visit: number) => {
+    let went = true
     act().mutate(
       (d) => {
         const x = findRoom(d, id)
-        if (x) setRoomSize(d, x.b, x.l, x.r, axis, n)
+        const now = x && roomSize(x.r)[axis === 'x' ? 'width' : 'depth']
+        if (x) went = setRoomSize(d, x.b, x.l, x.r, axis, n) || Math.abs((now ?? n) - n) < 0.001
       },
       `rs${axis}${id}:${visit}`,
       true,
     )
+    setStopped(went ? undefined : axis)
+  }
+  const past = 'That would go past the next wall'
   const per = r.poly.reduce((a, q, i) => a + Math.hypot(q.x - r.poly[(i + 1) % r.poly.length].x, q.y - r.poly[(i + 1) % r.poly.length].y), 0)
   const inside = roomContents(p, l.id, l, r.id)
   // a porch, an extension or a wing has a roof of its own to choose
@@ -216,13 +226,13 @@ function RoomEditor({ id }: { id: ID }) {
       />
       {(size.width !== undefined || size.depth !== undefined) && (
         <div className="grid c2">
-          {size.width !== undefined && <Size label="Width" value={size.width} min={0.3} big={BIG_WALL} hint="Moves its right-hand wall" onChange={resize('x')} />}
-          {size.depth !== undefined && <Size label="Depth" value={size.depth} min={0.3} big={BIG_WALL} hint="Moves its bottom wall" onChange={resize('y')} />}
+          {size.width !== undefined && <Size label="Width" value={size.width} min={0.3} big={BIG_WALL} hint={stopped === 'x' ? past : 'Moves its right-hand wall'} onChange={resize('x')} />}
+          {size.depth !== undefined && <Size label="Depth" value={size.depth} min={0.3} big={BIG_WALL} hint={stopped === 'y' ? past : 'Moves its bottom wall'} onChange={resize('y')} />}
         </div>
       )}
       <dl className="kv">
         <dt>Floor area</dt>
-        <dd>{polyArea(r.poly).toFixed(1)} m²</dd>
+        <dd>{floorArea(l, r).toFixed(1)} m²</dd>
         <dt>{r.open || r.source === 'zone' ? 'Boundary' : 'Wall length'}</dt>
         <dd>{fmtM(per, 1)}</dd>
         <dt>In this room</dt>
@@ -408,8 +418,7 @@ function WallEditor({ id }: { id: ID }) {
         if (!x || len < 0.1) return
         // stretch from the first end; whatever is joined to the far end goes with it
         const to = add(x.w.a, mul(norm(sub(x.w.b, x.w.a)), len))
-        moveWalls(d, x.l, holdWalls(d, x.l, [x.w.b]), [v(round(to.x, 0.001), round(to.y, 0.001))])
-        syncSpaces(x.l)
+        syncSpaces(x.l, moveWalls(d, x.l, holdWalls(d, x.l, [x.w.b]), [v(round(to.x, 0.001), round(to.y, 0.001))]))
       },
       `wlen${id}:${visit}`,
       true,
@@ -460,14 +469,21 @@ function StairEditor({ id }: { id: ID }) {
   const rise = stairRise(b, l, s)
   const n = stairCount(s, rise)
   const lay = stairLayout(s, n)
-  /** `seat` slides the staircase back against the wall beside its bottom steps after a change of shape or width. */
-  const set = (fn: (x: Stair) => void, key?: string, seat = false) =>
-    act().mutate((d) => {
-      const x = findStair(d, id)
-      if (!x) return
-      fn(x.s)
-      if (seat) seatStair(x.l, x.s, stairCount(x.s, stairRise(x.b, x.l, x.s)))
-    }, key)
+  /**
+   * `seat` slides the staircase back against the wall beside its bottom steps after a change of shape or width. `over`:
+   * a number still being typed, worked out from where the stairs were before the first figure of it.
+   */
+  const set = (fn: (x: Stair) => void, key?: string, seat = false, over = false) =>
+    act().mutate(
+      (d) => {
+        const x = findStair(d, id)
+        if (!x) return
+        fn(x.s)
+        if (seat) seatStair(x.l, x.s, stairCount(x.s, stairRise(x.b, x.l, x.s)))
+      },
+      key,
+      over,
+    )
   const shape = stairShape(s)
   const setShape = (sh: Exclude<StairShape, 'custom'>) =>
     set(
@@ -585,7 +601,7 @@ function StairEditor({ id }: { id: ID }) {
           hint="Every step up, counting the last one onto the floor above. Empty: worked out from the storey height."
           onChange={(v) => set((x) => void (x.steps = v === undefined ? undefined : Math.max(2, Math.min(STAIR_MAX_STEPS, Math.round(v)))), `stc${id}`)}
         />
-        <Size label="Width" value={s.width} min={0.3} onChange={(v) => set((x) => void (x.width = Math.max(0.3, v)), `stw${id}`, true)} />
+        <Size label="Width" value={s.width} min={0.3} onChange={(v, visit) => set((x) => void (x.width = v), `stw${id}:${visit}`, true, true)} />
         <Num
           label="Depth of each step"
           unit="mm"
@@ -827,7 +843,7 @@ function PointEditor({ id }: { id: ID }) {
               act().mutate((d) => {
                 const x = d.points.find((q) => q.id === id)
                 if (!x) return
-                x.kind = e.target.value
+                swapKind(d, x, e.target.value)
                 // a switch changed for a light, or a plate with fewer gangs, changes what the circuit needs
                 relay(d)
               })
@@ -844,7 +860,7 @@ function PointEditor({ id }: { id: ID }) {
             ))}
           </select>
         </Field>
-        <Num label="Height" unit="m" value={pt.h} dp={2} min={0} required onChange={(v) => set((x) => void (x.h = v!), `ph${id}`)} />
+        <Size label="Height" value={pt.h} big={BIG_UP} min={0} onChange={(v, visit) => set((x) => void (x.h = v), `ph${id}:${visit}`)} />
       </div>
       <CircuitSelect p={p} value={pt.circuitId} onChange={(cid) => act().mutate((d) => assignCircuit(d, id, cid))} />
       {!pt.circuitId && familyOf(pt.kind) && p.boards.length > 0 && (
@@ -870,6 +886,7 @@ function PointEditor({ id }: { id: ID }) {
       <SwitchCard id={id} />
       <LightCard id={id} />
       <RingOpen circuitId={c?.kind === 'ring' ? c.id : undefined} />
+      <RingOffer circuitId={c?.id} />
       {cables.length > 0 && (
         <div className="col gap4">
           <div className="section-title">Cables here, and what each core is</div>
@@ -1049,8 +1066,8 @@ function BoardEditor({ id }: { id: ID }) {
             { value: 3, label: 'Three phase' },
           ]}
         />
-        <Num label="Ways" value={b.ways} min={1} required onChange={(v) => set((x) => void (x.ways = Math.round(v!)))} />
-        <Num label="Mounting height" unit="m" value={b.h} dp={2} min={0} required onChange={(v) => set((x) => void (x.h = v!), `bh${id}`)} />
+        <Num label="Ways" value={b.ways} min={1} required onChange={(v) => set((x) => void (x.ways = Math.round(v!)), `bw${id}`)} />
+        <Size label="Mounting height" value={b.h} big={BIG_UP} min={0} onChange={(v, visit) => set((x) => void (x.h = v), `bh${id}:${visit}`)} />
         <Select
           label="Main device"
           value={b.mainType}
@@ -1069,13 +1086,13 @@ function BoardEditor({ id }: { id: ID }) {
             { value: 'fuse', label: 'Fuse' },
           ]}
         />
-        <Num label="Rating" unit="A" value={b.mainRating} min={1} required onChange={(v) => set((x) => void (x.mainRating = v!))} />
+        <Num label="Rating" unit="A" value={b.mainRating} min={1} required onChange={(v) => set((x) => void (x.mainRating = v!), `br${id}`)} />
         <Text label="Main device BS (EN)" value={mainBsOf(b)} onChange={(v) => set((x) => void (x.mainBs = v), `bbs${id}`)} />
         {b.mainType === 'rcd' && (
           <>
-            <Num label="RCD IΔn" unit="mA" value={b.mainIdn} min={1} onChange={(v) => set((x) => void (x.mainIdn = v))} />
+            <Num label="RCD IΔn" unit="mA" value={b.mainIdn} min={1} onChange={(v) => set((x) => void (x.mainIdn = v), `bid${id}`)} />
             <Select label="RCD type" value={b.mainRcdType ?? ''} onChange={(v) => set((x) => void (x.mainRcdType = v || undefined))} options={[{ value: '', label: '—' }, 'AC', 'A', 'F', 'B']} />
-            <Num label="RCD time delay" unit="ms" value={b.mainDelay} min={0} placeholder="None" onChange={(v) => set((x) => void (x.mainDelay = v))} />
+            <Num label="RCD time delay" unit="ms" value={b.mainDelay} min={0} placeholder="None" onChange={(v) => set((x) => void (x.mainDelay = v), `bdl${id}`)} />
           </>
         )}
       </div>
@@ -1090,7 +1107,11 @@ function BoardEditor({ id }: { id: ID }) {
         </select>
       </Field>
       <div className="grid c2">
-        <Num label="Measured Zdb" unit="Ω" value={b.zdb} dp={2} min={0} placeholder={z.missing ? '' : z.z.toFixed(2)} hint={z.missing ? 'The sub-main is not wired yet' : `Model: ${z.z.toFixed(2)} Ω`} onChange={(v) => set((x) => void (x.zdb = v), `bz${id}`)} />
+        <Num label="Measured Zdb" unit="Ω" value={b.zdb} dp={2} min={0} placeholder={z.missing ? '' : z.z.toFixed(2)} hint={z.missing ? 'The sub-main is not wired yet' : `Model: ${z.z.toFixed(2)} Ω`} onChange={(v) => act().mutate((d) => {
+          const x = d.boards.find((q) => q.id === id)
+          if (x) x.zdb = v
+          reworkZs(d, id)
+        }, `bz${id}`)} />
         <Num label="Measured Ipf" unit="kA" value={b.ipf} dp={2} min={0} onChange={(v) => set((x) => void (x.ipf = v), `bi${id}`)} />
       </div>
       <div className="row between">
@@ -1194,11 +1215,11 @@ function AssetEditor({ id }: { id: ID }) {
         <>
           <CircuitSelect p={p} value={a.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Supplied by" none="Not recorded" />
           <div className="grid c3">
-            <Num label="Width" unit="m" value={a.w} dp={2} min={0.05} required onChange={(v) => set((x) => void (x.w = v!), `aw${id}`)} />
-            <Num label="Depth" unit="m" value={a.d} dp={2} min={0.05} required onChange={(v) => set((x) => void (x.d = v!), `ad${id}`)} />
-            <Num label="Height" unit="m" value={a.ht} dp={2} min={0.05} required onChange={(v) => set((x) => void (x.ht = v!), `aht${id}`)} />
+            <Size label="Width" value={a.w} min={0.05} onChange={(v, visit) => set((x) => void (x.w = v), `aw${id}:${visit}`)} />
+            <Size label="Depth" value={a.d} min={0.05} onChange={(v, visit) => set((x) => void (x.d = v), `ad${id}:${visit}`)} />
+            <Size label="Height" value={a.ht} min={0.05} onChange={(v, visit) => set((x) => void (x.ht = v), `aht${id}:${visit}`)} />
           </div>
-          <Num label="Off the floor (to its underside)" unit="m" value={a.h} dp={2} min={0} required onChange={(v) => set((x) => void (x.h = v!), `ah${id}`)} />
+          <Size label="Off the floor (to its underside)" value={a.h} big={BIG_UP} min={0} onChange={(v, visit) => set((x) => void (x.h = v), `ah${id}:${visit}`)} />
         </>
       )}
       <div className="tiny muted">
@@ -1387,6 +1408,7 @@ function BuildingEditor({ id }: { id: ID }) {
       </dl>
       <div className="section-title">Roof and outside walls</div>
       <RoofControls buildingId={id} />
+      <SeeRoof buildingId={id} />
       <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
       <div className="tiny faint">In Site mode, drag a building to position it on the site.</div>
       <NotesOn on={{ t: 'building', id }} />
@@ -1431,7 +1453,7 @@ function RoadEditor({ id }: { id: ID }) {
           options={ROAD_KINDS.map((k) => ({ value: k.id, label: k.label }))}
         />
         <Text label="Code" value={r.code ?? ''} onChange={(v) => set((x) => void (x.code = v.toUpperCase().slice(0, 6)), `rc${id}`)} />
-        {!area && <Num label="Width" unit="m" value={r.width} dp={1} min={0.5} required onChange={(v) => set((x) => void (x.width = v!), `rw${id}`)} />}
+        {!area && <Size label="Width" value={r.width} min={0.5} onChange={(v, visit) => set((x) => void (x.width = v), `rw${id}:${visit}`)} />}
       </div>
       <dl className="kv">
         <dt>{area ? 'Area' : 'Length'}</dt>
@@ -1599,6 +1621,8 @@ function Sheet({ title, icon, startShut, children }: { title: string; icon: Reac
   // on a phone it is a sheet along the bottom; anywhere else it can be put where it is wanted
   const f = useFloating('details', { off: phone })
   const folded = phone ? shut : f.shut
+  const panel = f.ref
+  useEffect(() => (panel.current ? holdStill(panel.current) : undefined), [panel])
   return (
     <div className={`float inspector ${folded ? 'shut' : ''}`} ref={f.ref}>
       <div className="head" {...f.head}>

@@ -414,6 +414,8 @@ function legZones(p: Project, cable: Cable, a: End): (i: number) => Zone | undef
 }
 
 const near = (z: Zone, b: Building, site: Vec2): boolean => {
+  // the grounds have no ceiling or floor to run a cable in: all of them is out of doors
+  if (b.grounds) return false
   const q = fromSite(b, site)
   if (z.space) return !z.space.region.length || gapTo(z.space.region, q) <= 0.2
   return false

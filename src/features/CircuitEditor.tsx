@@ -8,7 +8,7 @@ import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
 import { circuitRef, duplicateCircuit, joinRingGap, moveCircuit, nextSlot, removeCircuit, ringGap, sameWay, setCable, setCircuitKind } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import { limitOhm } from './Reading'
-import { LightingMethod, RingOpen } from './Wiring'
+import { LightingMethod, RingOffer, RingOpen } from './Wiring'
 import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, RefMethod, RouteMode } from '../model/types'
 import { Heed, setNotToScale } from '../ui/Heed'
 import { confirmDialog, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle } from '../ui/kit'
@@ -20,7 +20,7 @@ export function Working({ r }: { r: CircuitResult }) {
   const c = r.circuit
   const cable = CABLE_TYPE[c.cable]
   // a ring shares its load between two legs: each needs 20 A of its cable, not the rating of the device
-  const ring = c.kind === 'ring'
+  const ring = c.kind === 'ring' || !!r.looped
   const need = ring ? 20 : r.In
   const capOk = r.checks.capacity === 'pass'
   const vdOk = r.checks.vd !== 'fail'
@@ -63,7 +63,8 @@ export function Working({ r }: { r: CircuitResult }) {
         </div>
         <div className="tiny muted">
           {f1(r.mv, 2)} mV/A/m × I<sub>b</sub> {f1(r.Ib)} A × {f1(r.dropLength)} m ÷ 1000
-          {c.kind === 'ring' ? ' — ring: effective length to the midpoint (quarter of the loop)' : ''}
+          {ring ? ' — a ring is fed both ways, so its furthest point counts as a quarter of the way round' : ''}
+          {r.ring?.spur ? `, with ${f1(r.ring.spur.m)} m of spur carrying ${f1(Math.min(r.ring.spur.amps, r.Ib), 0)} A` : ''}
           {r.dropLength > r.designLength + 0.05 && c.kind === 'lighting' ? ` — ${f1(r.designLength)} m to the furthest light, and its share of the way down to the switch and back` : ''} · length from {r.lengthSource === 'manual' ? 'your measurement' : r.lengthSource === 'model' ? 'the model' : 'nothing yet'}
           {r.upMissing?.drop ? '. The sub-main to this board is not wired yet, so its share is left out' : ''}
         </div>
@@ -84,7 +85,7 @@ export function Working({ r }: { r: CircuitResult }) {
           Z<sub>db</sub> {fmtOhm(r.zdbHot)} Ω ({r.zdbSource}{r.zdbHot > r.zdb + 0.005 ? `; ${fmtOhm(r.zdb)} Ω cold` : ''}) + (R1+R2) {fmtOhm(r.r1r2)} Ω × {cable.temp === 90 ? '1.28' : '1.20'} at {cable.temp} °C. Conductors {r.r1m.toFixed(2)} + {r.r2m.toFixed(2)} mΩ/m.
           {r.upMissing?.z ? ' The sub-main to this board is not wired yet, so its part of Zdb is left out.' : ''}
         </div>
-        <dl className="kv" style={{ marginTop: 4 }}>
+        <dl className="kv figs" style={{ marginTop: 4 }}>
           <dt>Expect to measure R1+R2</dt>
           <dd>{none ? '—' : fmtOhm(r.r1r2)} Ω</dd>
           <dt>Expect to measure Zs</dt>
@@ -107,7 +108,7 @@ export function Working({ r }: { r: CircuitResult }) {
       {r.ring && (
         <div className="work">
           <b>Ring final continuity (expected)</b>
-          <dl className="kv" style={{ marginTop: 4 }}>
+          <dl className="kv figs" style={{ marginTop: 4 }}>
             <dt>Loop length</dt>
             <dd>{r.ring.loop.toFixed(1)} m</dd>
             <dt>r1 / rn end to end</dt>
@@ -118,6 +119,14 @@ export function Working({ r }: { r: CircuitResult }) {
             <dd>{fmtOhm(r.ring.crossLN)} Ω</dd>
             <dt>L–cpc cross-connected (R1+R2)</dt>
             <dd>{fmtOhm(r.ring.crossLE)} Ω</dd>
+            {r.ring.spur && (
+              <>
+                <dt>The same at the end of its {f1(r.ring.spur.m)} m spur: L–N, L–cpc</dt>
+                <dd>
+                  {fmtOhm(r.ring.spur.ln)} Ω, {fmtOhm(r.ring.spur.le)} Ω
+                </dd>
+              </>
+            )}
           </dl>
           {checkRing(r).map((x, i) => (
             <div key={i} className={`issue ${x.level === 'pass' ? 'info' : x.level}`} style={{ marginTop: 6 }}>
@@ -136,7 +145,7 @@ export function Issues({ r, plain }: { r: CircuitResult; plain?: boolean }) {
   if (r.issues.length === 0 && r.status === 'pass') return <div className="issue info">{r.away.length ? `Nothing left to look at: ${r.away.length} thing${r.away.length === 1 ? '' : 's'} put away. ${r.away.length === 1 ? 'It is' : 'They are'} listed at the end of Notes.` : 'All design checks pass for this circuit.'}</div>
   return (
     <div className="col gap4">
-      {r.issues.map((i) => plain || !p ? (
+      {r.issues.filter((i) => plain || i.code !== 'looped').map((i) => plain || !p ? (
         <div key={issueKey('', i)} className={`issue ${i.level}`}>
           <div className="grow">{i.text}</div>
           {i.reg && <span className="reg">{i.reg}</span>}
@@ -376,6 +385,12 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           </div>
           {c.kind === 'ev' && <p className="tiny faint">Load management: the charger turns itself down when the house is busy, so it does not add to the demand above the supply. Its own cable and device are still sized for full power.</p>}
           {!c.rcd && r.rcd?.board && <p className="tiny faint">Covered by the RCD main switch of {board?.name}{r.rcd.idn ? ` (${r.rcd.idn} mA)` : ', which has no IΔn set yet'}.</p>}
+          {r.rcd?.up && (
+            <p className="tiny faint">
+              Covered further up the supply, by {r.rcd.up.circuit ? `the RCD on ${r.rcd.up.board?.name ?? 'the board before'}, circuit ${circuitRef(p, r.rcd.up.circuit)}` : `the RCD main switch of ${r.rcd.up.board?.name ?? 'the board before'}`}
+              {r.rcd.idn ? ` (${r.rcd.idn} mA)` : ', which has no IΔn set yet'}.
+            </p>
+          )}
           {sockets && !c.afdd && r.phases === 1 && r.In <= 32 && <p className="tiny faint">AFDDs are required for socket circuits like this one in high-rise homes, shared houses (HMOs), student blocks and care homes, and recommended anywhere else (421.1.7).</p>}
           {c.rcd && (
             <div className="grid c2">
@@ -463,6 +478,9 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             <Num label="In thermal insulation" unit="mm" value={c.insulationMm} min={0} required hint="Length surrounded by insulation (0 = none)" onChange={(v) => set((x) => void (x.insulationMm = v!), `ins${id}`)} />
             <Select label="Cable route in model" value={c.route} onChange={(v) => set((x) => void (x.route = v))} options={ROUTES} />
             <Num label="Circuit length" unit="m" value={c.lengthOverride} dp={1} min={0} placeholder={`${r.totalLength.toFixed(1)} (model)`} hint={c.kind === 'ring' ? 'Once round the ring and back, without spurs. Empty: as drawn' : 'Leave empty to use the modelled route'} onChange={(v) => set((x) => void (x.lengthOverride = v), `len${id}`)} />
+            {c.kind === 'ring' && c.lengthOverride !== undefined && (
+              <Num label="Longest spur" unit="m" value={c.spurLength} dp={1} min={0} placeholder={r.ring?.spur && c.spurLength === undefined ? `${f1(r.ring.spur.m)} (model)` : 'none'} hint="Off the ring, on its own" onChange={(v) => set((x) => (v ? void (x.spurLength = v) : void delete x.spurLength), `spr${id}`)} />
+            )}
             <Num label="Voltage drop limit" unit="%" value={c.maxVd} dp={1} min={0.5} placeholder={`${r.vdLimit} (default)`} onChange={(v) => set((x) => void (x.maxVd = v), `mvd${id}`)} />
           </div>
           <button className={`btn sm ${fromReading ? 'on' : ''}`} style={{ alignSelf: 'flex-start' }} data-edit aria-expanded={fromReading} onClick={() => setFromReading(!fromReading)}>
@@ -484,6 +502,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
         <div className="col gap12">
           <div className="section-title">Checks</div>
           <RingOpen circuitId={id} />
+          <RingOffer circuitId={id} />
           {gap && (
             <div className="card tight tie-card col gap6">
               <div className="small">

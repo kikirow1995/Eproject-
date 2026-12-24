@@ -1,0 +1,539 @@
+/* ───────── Lists that can be searched, ordered, grouped and filed ───────── */
+.find-in {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--muted);
+  min-width: 0;
+}
+.find-in:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.find-in > svg {
+  flex: 0 0 auto;
+}
+.find-in input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 38px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+}
+.topbar .find-in {
+  flex: 1 1 150px;
+  max-width: 420px;
+  min-height: 36px;
+}
+.topbar .find-in input {
+  height: 34px;
+}
+.arr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.arr-by {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--muted);
+  min-width: 0;
+  max-width: 100%;
+}
+.arr-by:hover {
+  background: var(--panel-2);
+}
+.arr-by:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.arr-by-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.arr-by-in small {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.arr-by-in b {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.arr-by > svg {
+  flex: 0 0 auto;
+}
+.arr-by select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+.arr-by option {
+  background: var(--panel);
+  color: var(--text);
+}
+.arr.wide .find-in {
+  flex: 1 1 220px;
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.under {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.under-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.under-head > button:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.under-head svg {
+  flex: 0 0 auto;
+}
+.under-head h3 {
+  font-size: 14px;
+  color: var(--text);
+}
+.under-n {
+  flex: 0 0 auto;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.more-of {
+  align-self: center;
+}
+
+/* folders */
+.folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 8px;
+}
+.folder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  min-width: 0;
+}
+.folder:hover {
+  border-color: var(--line-2);
+}
+.folder.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.folder-main {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.folder-main > svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.folder.away .folder-main > svg {
+  color: var(--faint);
+}
+.folder-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 650;
+  font-size: 13.5px;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.folder .under-n {
+  margin-left: auto;
+}
+.folder > .icon-btn {
+  flex: 0 0 auto;
+  margin-right: 4px;
+}
+.folder.new {
+  border-style: dashed;
+  background: none;
+}
+.folder.new .folder-main,
+.folder.new .folder-main > svg {
+  color: var(--muted);
+}
+.trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  color: var(--faint);
+  font-size: 13.5px;
+}
+.trail button {
+  min-height: 34px;
+  max-width: 100%;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trail button:hover {
+  background: var(--panel-2);
+}
+.trail button.over {
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent);
+}
+.trail b {
+  padding: 0 7px;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* a job as one line of a list */
+.job-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.job-line:hover {
+  border-color: var(--line-2);
+}
+.job-line.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.job-line.drag,
+.card.drag {
+  opacity: 0.5;
+}
+.job-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 11px;
+  padding: 9px 4px 9px 11px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.job-line.picking .job-main {
+  padding-right: 13px;
+}
+.job-words {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.job-words > span {
+  display: block;
+}
+/* what stage it is at goes under the name on a phone, and in line with it where there is room */
+.job-chips {
+  grid-area: 2 / 2;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 5px;
+}
+.job-main > .proj-ico,
+.job-main > .job-tick {
+  grid-area: 1 / 1 / span 2;
+}
+.job-side {
+  grid-area: 1 / 3 / span 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* a phone gives the name the whole width, and the date goes under it */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .job-words {
+    grid-column: 2 / 4;
+  }
+  .job-side {
+    grid-area: 2 / 3;
+    align-self: end;
+    padding: 4px 0 2px;
+  }
+}
+@media (min-width: 900px) {
+  .job-main {
+    grid-template-columns: auto minmax(180px, 1fr) minmax(0, auto) 84px;
+  }
+  .job-chips {
+    grid-area: 1 / 3;
+    margin-top: 0;
+    justify-content: flex-end;
+  }
+  .job-main > .proj-ico,
+  .job-main > .job-tick {
+    grid-area: 1 / 1;
+  }
+  .job-side {
+    grid-area: 1 / 4;
+    justify-content: flex-end;
+  }
+}
+.job-line > .icon-btn {
+  flex: 0 0 auto;
+  margin-right: 5px;
+}
+.job-pin {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+.job-tick {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--line-2);
+  border-radius: 7px;
+  color: transparent;
+}
+.on > .job-main .job-tick,
+.job-tick.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.job-in {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* several chosen at once: what can be done with them stays at the foot of the page */
+.chosen-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line-2);
+  background: var(--bg-2);
+}
+.chosen-bar b {
+  margin-right: auto;
+}
+
+/* what can be done with something, a line for each */
+.do-list {
+  display: grid;
+  gap: 6px;
+}
+.do-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.do-item:hover {
+  border-color: var(--line-2);
+}
+.do-item.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.do-item > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.do-item > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.do-item small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.do-item.bad,
+.do-item.bad > svg {
+  color: var(--bad);
+}
+.do-item select {
+  max-width: 48%;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.new-in {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.new-in > .field {
+  flex: 1 1 auto;
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .folders {
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  }
+  .arr:not(.wide) {
+    flex-wrap: nowrap;
+  }
+  .arr > .arr-by {
+    flex: 1 1 0;
+    min-height: 46px;
+  }
+  /* beside the box to search in, it is as wide as what it says */
+  .arr.wide > .arr-by {
+    flex: 0 0 auto;
+  }
+  .arr.wide .find-in {
+    flex-basis: 140px;
+  }
+  .arr-by-in {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .arr-by-in small {
+    font-size: 11px;
+    line-height: 1.3;
+  }
+  /* one line of them, to be pushed along with a finger, so that the list is not pushed off the screen */
+  .chip-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    margin: 0 -12px;
+    padding: 0 12px;
+  }
+  .chip-row::-webkit-scrollbar {
+    display: none;
+  }
+  .chip-row > * {
+    flex: 0 0 auto;
+  }
+  .job-line > .icon-btn {
+    width: 42px;
+    height: 42px;
+  }
+}
+@media (pointer: coarse) {
+  .do-item select {
+    font-size: 16px;
+  }
+}
+@media (min-width: 600px) and (max-height: 520px) {
+  .do-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .do-list.one {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

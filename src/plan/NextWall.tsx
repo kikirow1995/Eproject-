@@ -35,7 +35,7 @@ export function NextWall(props: {
   return (
     <div className="float pick-bar draw-bar next-wall" role="group" aria-label="The next wall">
       <label className="next-len">
-        Next wall
+        <span className="next-word">Next wall</span>
         <span className="with-unit">
           <input
             className="input"
@@ -51,7 +51,7 @@ export function NextWall(props: {
           <span className="unit">m</span>
         </span>
       </label>
-      <div className="row next-ways" role="group" aria-label="Which way it goes">
+      <div className={`row next-ways ${len ? 'ready' : ''}`} role="group" aria-label="Which way it goes">
         {WAYS.map((w) => (
           <button key={w.label} className="icon-btn" aria-label={`Draw it going ${w.label}`} title={`Draw it going ${w.label}`} onClick={() => (len ? props.onGo({ x: w.d.x * len, y: w.d.y * len }) : setAsked(true))}>
             <w.icon size={18} style={{ transform: props.turned ? `rotate(${props.turned}deg)` : undefined }} />
@@ -59,7 +59,7 @@ export function NextWall(props: {
         ))}
       </div>
       {asked && !len && <span className="tiny">Type how long it is first.</span>}
-      {len !== undefined && <span className="tiny">{said > BIG_WALL ? `${Number(len.toFixed(3))} m. ` : ''}Press the way it goes, or tap on the plan.</span>}
+      {len !== undefined && <span className="tiny next-say">{said > BIG_WALL ? `${Number(len.toFixed(3))} m. ` : ''}Press the way it goes, or tap on the plan.</span>}
       <button className="btn sm" onClick={props.onBack}>
         Undo corner
       </button>

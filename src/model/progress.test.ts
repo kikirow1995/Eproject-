@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILDING_STAGES, changeKind, kindOf, startProgress } from './progress'
+import { BUILDING_STAGES, changeKind, forecast, kindOf, logDay, startProgress } from './progress'
 import { buildDemo } from './demo'
 import type { Project } from './types'
 
@@ -33,5 +33,22 @@ describe('changing the kind of job', () => {
     expect(kindOf(pr)).toBe('inspection')
     pr.stages = []
     expect(kindOf(pr)).toBeUndefined()
+  })
+})
+
+describe('the forecast', () => {
+  it('goes at the same rate when a day is written up late', () => {
+    const p = job()
+    const pr = startProgress(p, 'install')
+    const all = (pc: number) => Object.fromEntries(pr.stages.map((s) => [s.id, pc]))
+    const day = (date: string, pc: number) => logDay(p, { date, engineer: 'A', hours: 8, people: 1, notes: '', holdUps: '', stages: all(pc) })
+    day('2026-01-06', 10)
+    day('2026-01-07', 20)
+    // Monday had been forgotten: it is written up last, and the job had got to 30 by then
+    day('2026-01-05', 30)
+    const f = forecast(p.progress, '2026-01-07')
+    expect(f.daysWorked).toBe(3)
+    expect(f.rate).toBeCloseTo(10, 6)
+    expect(f.daysLeft).toBe(7)
   })
 })

@@ -1,6 +1,7 @@
 // The way to the account system: signing in and out, and asking the server for things.
 
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
+import { whatWentWrong } from '../features/feedback'
 import { useStore } from '../model/store'
 import { SERVER } from './config'
 import { type Prices, type Standing, useAccount } from './state'
@@ -44,15 +45,19 @@ export function sorry(e: unknown): string {
   if (/rate limit|too many|security purposes/i.test(said)) return 'That has been tried a few times. Wait a minute, then try again.'
   if (/password/i.test(said) && /weak|short|least|characters/i.test(said)) return 'Choose a longer password: at least 8 characters.'
   if (/different from the old/i.test(said)) return 'That is the password you had before. Choose a new one.'
-  return said
+  return whatWentWrong(e)
 }
 
-/** What the database says about where they stand. Undefined: it could not be reached. */
-async function standingNow(): Promise<Standing | null | undefined> {
-  const { data, error } = await db.rpc('standing')
-  if (!error) return (data as Standing | null) ?? null
-  // turned away rather than out of reach: the sign-in is no longer good
-  return error.code === 'PGRST301' || error.code === 'PGRST303' ? null : undefined
+/** What the database says about where they stand. Undefined: it could not be reached. `out`: the sign-in is no longer good. */
+async function standingNow(): Promise<Standing | null | undefined | 'out'> {
+  for (let go = 1; ; go++) {
+    const { data, error } = await db.rpc('standing')
+    if (!error) return (data as Standing | null) ?? null
+    if ((error.code !== 'PGRST301' && error.code !== 'PGRST303') || go === 2) return undefined
+    // turned away. Where the clock is slow, a pass that has run out still looks good to the device: it gets a new one, and asks again
+    const { error: no } = await db.auth.refreshSession()
+    if (no) return isAuthRetryableFetchError(no) ? undefined : 'out'
+  }
 }
 
 /** Who was signed in here last. With no signal the sign-in cannot be renewed, and it says nobody is: they still are. */
@@ -64,16 +69,31 @@ const signedInHere = (): string | undefined => {
   }
 }
 
+/**
+ * Somebody else has signed in on this device, in another tab: what is on this page belongs to whoever was here
+ * before, and none of it may go to theirs. It starts again from the top, as the other person's.
+ */
+function notTheirs(id: string | undefined): boolean {
+  const was = useAccount.getState().me?.id
+  if (!id || !was || was === id) return false
+  location.reload()
+  return true
+}
+
 /** Find out again where they stand, and show the right screens for it. */
 export async function check(): Promise<Standing | undefined> {
   const { data } = await db.auth.getSession()
   const id = data.session?.user.id ?? signedInHere()
-  if (!id) {
+  if (notTheirs(id)) return undefined
+  const signIn = () => {
     chosen()
     useAccount.setState({ phase: 'out', me: undefined })
     return undefined
   }
+  if (!id) return signIn()
   const now = data.session ? await standingNow() : undefined
+  if (now === 'out') return signIn()
+  if (now && now.id !== id && notTheirs(now.id)) return undefined
   if (now === null || now?.status === 'removed') {
     useAccount.setState({ phase: 'closed', me: undefined })
     return undefined
@@ -102,8 +122,9 @@ export async function begin(): Promise<void> {
     .then(({ data: p }) => p && useAccount.setState({ prices: p as Prices }))
   if (code) return useAccount.setState({ phase: 'link' })
   if (fromEmail || localStorage.getItem(CHOOSE)) useAccount.setState({ phase: 'new' })
-  db.auth.onAuthStateChange((event) => {
+  db.auth.onAuthStateChange((event, session) => {
     // nothing more may be asked of the library from in here, so it is left until it has finished
+    if (session) setTimeout(() => notTheirs(session.user.id), 0)
     if (event === 'PASSWORD_RECOVERY') useAccount.setState({ phase: 'new' })
     if (event === 'SIGNED_OUT') setTimeout(() => useAccount.getState().phase === 'in' && location.reload(), 0)
   })

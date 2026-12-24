@@ -54,6 +54,15 @@ export function installState(): InstallState {
   return 'manual'
 }
 
+/** What they would call the thing in front of them, for the words around installing and saving. */
+export function thisDevice(): 'phone' | 'tablet' | 'computer' {
+  if (typeof window === 'undefined') return 'computer'
+  // said first: a folding phone opened out is as wide as a tablet, and still a phone
+  if (/iPhone|iPod|Android.+Mobile/.test(navigator.userAgent)) return 'phone'
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return 'computer'
+  return Math.min(window.screen.width, window.screen.height) < 600 ? 'phone' : 'tablet'
+}
+
 /** Ask the browser to install the app. True if it was installed. */
 export async function install(): Promise<boolean> {
   const o = offer

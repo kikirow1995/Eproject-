@@ -55,6 +55,8 @@ export function addTest(a: Asset, rec: PatRecord, months = 0) {
     return
   }
   const before = a.pat[0]
+  r.before = { last: a.lastService, next: a.nextDue }
+  delete r.months
   if (r.result === 'fail') {
     if (a.condition !== 'defective') r.was = a.condition
     else if (before?.result === 'fail' && before.was) r.was = before.was
@@ -62,17 +64,42 @@ export function addTest(a: Asset, rec: PatRecord, months = 0) {
   } else {
     // it failed, was put right and has now passed
     if (a.condition === 'defective' && before?.result === 'fail') a.condition = before.was ?? 'good'
-    if (months && r.date >= a.lastService) a.nextDue = addMonths(r.date, months)
+    if (months && r.date >= a.lastService) {
+      a.nextDue = addMonths(r.date, months)
+      r.months = months
+    }
   }
   a.pat.unshift(r)
   // a service noted since then still stands
   if (r.date > a.lastService) a.lastService = r.date
 }
 
-/** Take a test off the record. Taking off the failure that made it defective puts it back to how it was. */
+/** Take a test off the record. Taking off the latest puts the asset back to how it was before it: the condition a failure gave it, and the dates it set, unless they have been changed since. */
 export function removeTest(a: Asset, i: number) {
+  const gave = monthsOf(a, i)
   const [r] = a.pat.splice(i, 1)
-  if (i === 0 && r?.result === 'fail' && a.condition === 'defective' && r.was) a.condition = r.was
+  if (i !== 0 || !r) return
+  if (r.result === 'fail' && a.condition === 'defective' && r.was) a.condition = r.was
+  if (a.lastService === r.date) a.lastService = r.before ? r.before.last : (a.pat[0]?.date ?? a.lastService)
+  if (gave && r.before) a.nextDue = r.before.next
+}
+
+/** How long the latest test gave until the next, months: none where it set no date, or where the date has been changed by hand since. */
+export function monthsOf(a: Asset, i: number): number {
+  const r = a.pat[i]
+  if (i !== 0 || !r || r.result !== 'pass' || !a.nextDue) return 0
+  // one put down before this was kept is known by the date it gave
+  return (r.months ? [r.months] : r.before ? [] : [3, 6, 12, 24, 48]).find((m) => addMonths(r.date, m) === a.nextDue) ?? 0
+}
+
+/** Put one right: off the record as it was, and back on it as it should have been, with the dates that go by it. */
+export function correctTest(a: Asset, i: number, rec: PatRecord, months = 0) {
+  const old = a.pat[i]
+  if (!old) return addTest(a, rec, months)
+  const set = i === 0 && !old.before && a.lastService === old.date
+  removeTest(a, i)
+  if (set && a.lastService === old.date) a.lastService = ''
+  addTest(a, rec, months)
 }
 
 /** Where an asset is, given as a list from the room outwards. The room is worked out by the caller. */

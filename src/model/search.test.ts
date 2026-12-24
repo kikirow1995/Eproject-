@@ -50,6 +50,15 @@ describe('finding things', () => {
     for (const q of ['extension', 'J-2207', 'example', 'acacia', 'LS6', 'ls62ab', '01632960101']) expect(find(list, q).some((f) => f.type === 'job')).toBe(true)
   })
 
+  it('does not count a label put on part of a room as another room', () => {
+    const q = buildDemo()
+    const l = q.buildings[0].levels[0]
+    const sub = () => buildIndex(q).find((f) => f.type === 'level' && f.id === l.id)!.sub
+    const was = sub()
+    l.rooms.push({ ...l.rooms[0], id: 'label', name: 'Dining end', source: 'zone' })
+    expect(sub()).toBe(was)
+  })
+
   it('finds a word by its plural', () => {
     expect(find(index, 'dimmers').some((f) => f.type === 'point')).toBe(true)
   })

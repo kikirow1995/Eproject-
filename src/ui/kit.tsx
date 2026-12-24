@@ -1,6 +1,8 @@
 import { X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { create } from 'zustand'
+import { holdStill, lookAgain } from '../platform/keyboard'
 
 /** The dialogs open now, the topmost last. */
 const layers: symbol[] = []
@@ -20,6 +22,14 @@ const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:
 const isTyping = (el: Element | null) => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button', 'color'].includes(el.type))
 
 /**
+ * Dialogs go at the very end of the app, not inside whatever opened them: there, a list that scrolls, a panel that
+ * cuts off what sticks out of it or one drawn over something else would take the dialog along with it.
+ */
+const dialogHome = () => document.querySelector('.app') ?? document.body
+/** The dialog that this one was opened from, which it goes on top of. */
+const Outer = createContext<{ id: symbol; scrim: RefObject<HTMLDivElement | null> } | undefined>(undefined)
+
+/**
  * A dialog. Escape closes the topmost one only, and Tab stays inside it.
  *
  * `draft` is for a dialog whose contents are lost unless its own button saves
@@ -27,8 +37,12 @@ const isTyping = (el: Element | null) => el instanceof HTMLTextAreaElement || (e
  * changed, closing it asks first. Most dialogs save as they are typed in and
  * need neither.
  */
-export function Modal(props: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; draft?: boolean; dirty?: boolean }) {
+export function Modal(props: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; draft?: boolean; dirty?: boolean; className?: string }) {
   const box = useRef<HTMLDivElement>(null)
+  const scrim = useRef<HTMLDivElement>(null)
+  const [home] = useState(dialogHome)
+  const [self] = useState(() => ({ id: Symbol(), scrim }))
+  const outer = useContext(Outer)
   const typed = useRef(false)
   const [asking, setAsking] = useState(false)
   const title = useId()
@@ -42,10 +56,13 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
 
   useEffect(() => {
     const el = box.current
-    const me = Symbol()
+    const me = self.id
     const from = document.activeElement
-    layers.push(me)
-    if (el && !el.contains(from)) el.focus({ preventScroll: true })
+    // where both come up in the same moment, the one inside is told first
+    for (const x of [outer?.id, me]) if (x && !layers.includes(x)) layers.push(x)
+    const under = outer?.scrim.current
+    if (under && scrim.current && scrim.current.compareDocumentPosition(under) & Node.DOCUMENT_POSITION_FOLLOWING) under.after(scrim.current)
+    if (el && !el.contains(from) && layers[layers.length - 1] === me) el.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => {
       if (layers[layers.length - 1] !== me) return
       if (e.key === 'Escape') {
@@ -64,17 +81,21 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
       }
     }
     window.addEventListener('keydown', onKey, true)
+    const free = scrim.current ? holdStill(scrim.current) : undefined
+    lookAgain()
     return () => {
+      free?.()
       window.removeEventListener('keydown', onKey, true)
-      layers.splice(layers.indexOf(me), 1)
+      if (layers.includes(me)) layers.splice(layers.indexOf(me), 1)
       // back to the button that opened it, for whoever is working from the keyboard
       if (from instanceof HTMLElement && from.isConnected && !el?.isConnected && !isTyping(from) && document.activeElement === document.body) from.focus({ preventScroll: true })
     }
-  }, [])
+  }, [self, outer])
 
-  return (
+  return createPortal(
     <div
-      className="scrim"
+      ref={scrim}
+      className={`scrim ${props.className ?? ''}`}
       onPointerDown={(e) => {
         if (e.target !== e.currentTarget) return
         // with the keyboard up on a phone, a tap outside puts that away and nothing else
@@ -93,7 +114,7 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
           </button>
         </div>
         <div className="modal-body" onInput={() => (typed.current = true)}>
-          {props.children}
+          <Outer.Provider value={self}>{props.children}</Outer.Provider>
         </div>
         {asking ? (
           <div className="modal-foot asking" role="alert">
@@ -106,18 +127,25 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
             </button>
           </div>
         ) : (
-          props.footer && <div className="modal-foot">{props.footer}</div>
+          props.footer && (
+            <div className="modal-foot">
+              <Outer.Provider value={self}>{props.footer}</Outer.Provider>
+            </div>
+          )
         )}
       </div>
-    </div>
+    </div>,
+    home,
   )
 }
 
 export function Drawer(props: { title: ReactNode; onClose: () => void; children: ReactNode; side?: 'left' | 'right'; head?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => box.current ? holdStill(box.current) : undefined, [])
   return (
     <>
-      <div className="scrim" style={{ position: 'absolute', zIndex: 39, background: 'rgba(3,6,10,.35)' }} onPointerDown={props.onClose} />
-      <div className={`drawer ${props.side === 'right' ? 'right' : ''}`}>
+      <div className="scrim within" onPointerDown={props.onClose} />
+      <div ref={box} className={`drawer ${props.side === 'right' ? 'right' : ''}`}>
         <div className="drawer-head">
           <h2 className="grow ellipsis">{props.title}</h2>
           <button className="icon-btn" onClick={props.onClose} aria-label="Close">
@@ -367,15 +395,21 @@ export function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { 
 /** A screen laid out for one hand. A phone on its side has the width for the menu down the side, and no height to spare for it along the bottom. The same as in the styles. */
 export const PHONE = '(max-width: 760px) and (min-height: 521px), (max-width: 599px)'
 
-export function useIsPhone(): boolean {
-  const [phone, setPhone] = useState(() => (typeof window !== 'undefined' ? window.matchMedia(PHONE).matches : false))
+/** Whether the screen is like that, now and whenever the phone is turned or the window pulled about. */
+export function useScreen(like: string): boolean {
+  const [yes, setYes] = useState(() => (typeof window !== 'undefined' ? window.matchMedia(like).matches : false))
   useEffect(() => {
-    const mq = window.matchMedia(PHONE)
-    const on = () => setPhone(mq.matches)
+    const mq = window.matchMedia(like)
+    const on = () => setYes(mq.matches)
+    on()
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)
-  }, [])
-  return phone
+  }, [like])
+  return yes
+}
+
+export function useIsPhone(): boolean {
+  return useScreen(PHONE)
 }
 
 export const fmtOhm = (n: number | undefined, dp = 2) => (n === undefined ? '—' : !isFinite(n) ? '∞' : n.toFixed(dp))

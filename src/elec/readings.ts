@@ -15,6 +15,7 @@ import type { Cable, Circuit, CircuitTest, ID, NodeRef, PointTest, Project, Read
 import { IR_MIN_MOHM, RCD_MAX_MS, RCD_S_MAX_MS, high, isOpen, readingText, type ReadingKind } from './bs7671'
 import { calcAll, checkRing, issueKey, issueKind, judgeZs, locateFault, measuredZdb, pointExpectations, type CircuitResult } from './calc'
 import { lengthsFrom, orderedNodes, weighted } from './network'
+import { ringApart, ringR1R2 } from './ring'
 import { nodeKey, nodeName } from './routes'
 
 export { high }
@@ -177,8 +178,12 @@ export function expectedReadings(r: CircuitResult): Partial<Record<ReadingKey, n
 export function lengthFor(r: CircuitResult, r1r2: number): number | undefined {
   const perM = r.r1m + r.r2m
   if (!(perM > 0) || !(r1r2 > 0) || isOpen(r1r2)) return undefined
-  // round a ring and back, where the reading is a quarter of the way
-  return Math.round(((r1r2 * 1000) / perM) * (r.circuit.kind === 'ring' ? 4 : 1) * 10) / 10
+  const m = (r1r2 * 1000) / perM
+  if (r.circuit.kind !== 'ring') return Math.round(m * 10) / 10
+  // round a ring and back: the reading is a quarter of the way, and then along its longest spur
+  const spur = r.circuit.spurLength ?? 0
+  const share = Math.max(0.25, r.ring ? (r.designLength - spur) / r.ring.loop : 0)
+  return m > spur ? Math.round(((m - spur) / share) * 10) / 10 : undefined
 }
 
 /** The expected figures on a circuit, or at a point, are what was measured after all. */
@@ -200,6 +205,45 @@ export function confirmCircuits(d: Project, ids: readonly ID[]): void {
 }
 
 const CALC_NOTE = 'Zs calculated (Zdb + R1+R2)'
+const RING_NOTE = 'R1+R2 calculated from the ring, (r1 + r2) ÷ 4'
+const withNote = (t: CircuitTest, note: string) => {
+  if (!t.remarks?.includes(note)) t.remarks = [t.remarks?.trim(), note].filter(Boolean).join('; ')
+}
+const withoutNote = (t: CircuitTest, note: string) => {
+  const rest = t.remarks?.replace(note, '').replace(/^[;\s]+|[;\s]+$/g, '').replace(/;\s*;/g, ';')
+  if (rest) t.remarks = rest
+  else delete t.remarks
+}
+
+/** R1+R2 at the sockets of a ring from r1 and r2 as they were read, where there are both. */
+export const calcR1R2 = (c: Circuit): number | undefined => (c.kind === 'ring' ? ringR1R2(c.test.r1, c.test.r2) : undefined)
+
+/** The same as `putExpected` for a circuit, where a figure that was worked out may have been there before it. */
+export function expectReading(t: CircuitTest, key: ReadingKey, v: number) {
+  if (key === 'r1r2') ringRead(t)
+  if (key === 'zs') noLongerCalc(t)
+  putExpected(t, key, v)
+}
+
+/** Put it in the circuit's results, marked as that there and in its remarks. A Zs that was worked out follows it. */
+export function takeCalcR1R2(p: Project, c: Circuit): boolean {
+  const rr = calcR1R2(c)
+  if (rr === undefined) return false
+  // worked out from expected figures, it is no more than expected itself
+  if (isExpected(c.test, 'r1') || isExpected(c.test, 'r2')) putExpected(c.test, 'r1r2', rr)
+  else putReading(c.test, 'r1r2', rr)
+  c.test.rrCalc = true
+  withNote(c.test, RING_NOTE)
+  if (c.test.zsCalc) takeCalcZs(p, c)
+  dateTest(c.test)
+  return true
+}
+
+function ringRead(t: CircuitTest) {
+  if (!t.rrCalc) return
+  delete t.rrCalc
+  withoutNote(t, RING_NOTE)
+}
 
 /** Zs from the measured Zdb and the measured R1+R2, where there are both. */
 export function calcZs(p: Project, c: Circuit): number | undefined {
@@ -216,24 +260,44 @@ export function takeCalcZs(p: Project, c: Circuit): boolean {
   if (isExpected(c.test, 'r1r2')) putExpected(c.test, 'zs', zs)
   else putReading(c.test, 'zs', zs)
   c.test.zsCalc = true
-  if (!c.test.remarks?.includes(CALC_NOTE)) c.test.remarks = [c.test.remarks?.trim(), CALC_NOTE].filter(Boolean).join('; ')
+  withNote(c.test, CALC_NOTE)
   return true
+}
+
+/** Work every Zs that was worked out, out again: the Ze or a Zdb has changed. Only those on one board, where one is given. */
+export function reworkZs(p: Project, boardId?: ID) {
+  for (const c of p.circuits) if (c.test.zsCalc && (!boardId || c.boardId === boardId)) takeCalcZs(p, c)
+}
+
+/** A Zs that was worked out, and would come to something else now. */
+export function zsStale(p: Project, c: Circuit): boolean {
+  if (!c.test.zsCalc || c.test.zs === undefined) return false
+  const now = calcZs(p, c)
+  return now === undefined || Math.abs(now - c.test.zs) > 0.015
 }
 
 function noLongerCalc(t: CircuitTest) {
   if (!t.zsCalc) return
   delete t.zsCalc
-  const rest = t.remarks?.replace(CALC_NOTE, '').replace(/^[;\s]+|[;\s]+$/g, '').replace(/;\s*;/g, ';')
-  if (rest) t.remarks = rest
-  else delete t.remarks
+  withoutNote(t, CALC_NOTE)
 }
 
-const WORDS = new Set(['remarks', 'date', 'irVolts', 'zsCalc', 'expected'])
+const WORDS = new Set(['remarks', 'date', 'irVolts', 'zsCalc', 'rrCalc', 'expected'])
 
 /** Put today's date against a circuit that has just been tested, so that a certificate can tell a reading of today from an old one. */
 export function dateTest(t: CircuitTest) {
   if (Object.entries(t).some(([k, v]) => v !== undefined && !WORDS.has(k) && !isExpected(t, k))) t.date = todayHere()
   else delete t.date
+}
+
+/** Give a circuit the reading another has, where the two are the same device: a main switch RCD is tested once, for everything behind it. */
+export function sameReading(from: CircuitTest, to: CircuitTest, key: TestKey) {
+  const v = from[key]
+  if (key === 'polarity' || key === 'rcdButton' || key === 'afddButton') {
+    if (typeof v === 'boolean') to[key] = v
+  } else if (from.marks?.[key]) putReading(to, key, from.marks[key])
+  else if (typeof v === 'number' && !isExpected(from, key)) putReading(to, key, v)
+  dateTest(to)
 }
 
 /** Record a reading for a circuit. A Zs that was worked out follows the R1+R2 it came from, until one is measured. */
@@ -242,7 +306,14 @@ export function recordReading(p: Project, circuitId: ID, key: ReadingKey, v: num
   if (!c) return
   putReading(c.test, key, v)
   if (key === 'zs') noLongerCalc(c.test)
-  if (key === 'r1r2' && c.test.zsCalc && !takeCalcZs(p, c)) {
+  if (key === 'r1r2') ringRead(c.test)
+  // an R1+R2 that was worked out goes with the readings it came from
+  const follow = (key === 'r1' || key === 'r2') && c.test.rrCalc
+  if (follow && !takeCalcR1R2(p, c)) {
+    putReading(c.test, 'r1r2', undefined)
+    ringRead(c.test)
+  }
+  if ((key === 'r1r2' || follow) && c.test.zsCalc && !takeCalcZs(p, c)) {
     delete c.test.zs
     noLongerCalc(c.test)
   }
@@ -285,7 +356,7 @@ export function testSteps(r: CircuitResult): TestStep[] {
   if (c.kind === 'ring') {
     add('r1', 'ohm', 'Ring r1 (line)', 'r1', far('r1', r.ring?.r1))
     const rn = far('rn', r.ring?.rn)
-    add('rn', 'ohm', 'Ring rn (neutral)', 'rn', { ...rn, bad: rn.bad || (t.r1 !== undefined && t.rn !== undefined && Math.abs(t.r1 - t.rn) > 0.05) })
+    add('rn', 'ohm', 'Ring rn (neutral)', 'rn', { ...rn, bad: rn.bad || (t.r1 !== undefined && t.rn !== undefined && ringApart(t.r1, t.rn)) })
     add('r2', 'ohm', 'Ring r2 (cpc)', 'r2', far('r2', r.ring?.r2))
   }
   add('r1r2', 'ohm', 'R1+R2', 'R1+R2 Ω', far('r1r2', wired ? r.r1r2 : undefined))
@@ -296,8 +367,10 @@ export function testSteps(r: CircuitResult): TestStep[] {
   add('zs', 'ohm', 'Zs', 'Zs Ω', { live: true, expected: wired ? r.zsExpected : undefined, limit: r.zsMaxMeasured, bad: isOpen(t.zs) || judgeZs(r, t.zs)?.level === 'fail' })
   if (r.rcd) {
     const limit = rcdMaxMs(r)
-    add('rcdMs', 'ms', 'RCD time', 'RCD ms', { live: true, limit, bad: t.rcdMs !== undefined && t.rcdMs > limit })
-    add('rcdButton', 'tick', 'RCD test button', 'Btn', { live: true })
+    // one further up the supply is tested where it is: a reading here is welcome, and never missing
+    const extra = !!r.rcd.up
+    add('rcdMs', 'ms', 'RCD time', 'RCD ms', { live: true, extra, limit, bad: t.rcdMs !== undefined && t.rcdMs > limit })
+    add('rcdButton', 'tick', 'RCD test button', 'Btn', { live: true, extra })
   }
   if (c.afdd) add('afddButton', 'tick', 'AFDD test button', 'AFDD', { live: true })
   // R2 on its own is instead of R1+R2, so either will do
@@ -328,10 +401,7 @@ export function findings(p: Project, r: CircuitResult): Finding[] {
   if (isOpen(t.r2only)) out.push({ code: 'r2-open', level: 'fail', text: 'R2 reads open circuit: the cpc is broken somewhere.' })
   const zs = judgeZs(r, t.zs)
   if (zs) out.push(zs)
-  if (t.zsCalc && t.zs !== undefined) {
-    const now = calcZs(p, r.circuit)
-    if (now === undefined || Math.abs(now - t.zs) > 0.015) out.push({ code: 'zs-old', level: 'warn', text: `Zs was worked out as ${fmt(t.zs)} Ω, but the Zdb it came from has changed since. Work it out again.` })
-  }
+  if (t.zs !== undefined && zsStale(p, r.circuit)) out.push({ code: 'zs-old', level: 'warn', text: `Zs was worked out as ${fmt(t.zs)} Ω, but the Zdb it came from has changed since. Work it out again.` })
   for (const [k, lbl] of [
     ['irLL', 'live–live'],
     ['irLE', 'live–earth'],

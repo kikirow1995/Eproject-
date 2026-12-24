@@ -456,7 +456,7 @@ function Customers({ all, list, doing, onLink, onEdit, onPack, onAdd }: { all: A
   const prices = useAccount((s) => s.prices)
   if (!list.length)
     return (
-      <Empty icon={<UserRound size={28} />} title="No customers here" text="Customers can sign themselves up, or you can add them. You can also share a build with somebody from More, and get their link there.">
+      <Empty icon={<UserRound size={28} />} title="No customers here" text="Customers can sign themselves up, or you can add them. You can also share a job with somebody from More, and get their link there.">
         <button className="btn primary" onClick={onAdd}>
           <UserPlus size={16} /> Add a customer
         </button>

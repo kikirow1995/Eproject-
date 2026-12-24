@@ -1,4 +1,4 @@
-import { ImagePlus, Moon, Plus, Send, Sun, Trash2, X } from 'lucide-react'
+import { ImagePlus, MessageSquareWarning, Moon, Plus, Send, Sun, Trash2, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { formShort } from '../certs/names'
 import { forget, keyLabel } from '../certs/phrases'
@@ -13,6 +13,7 @@ import { readLogo } from '../platform/logo'
 import { sendFile } from '../platform/send'
 import { SignaturePad } from '../ui/Signature'
 import { DeviceSettings } from './OnThisDevice'
+import { madeAt, tellUs } from './feedback'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
 
@@ -143,13 +144,21 @@ export function SettingsScreen() {
           <div className="card col gap12">
             <div className="section-title">Storage</div>
             <p className="small muted">
-              Everything is stored on this device ({storageKind === 'indexeddb' ? 'browser database' : storageKind === 'localstorage' ? 'browser local storage' : 'this session only — downloads are the only way to keep work here'}). Nothing is uploaded.
+              Everything is stored on this device ({storageKind === 'indexeddb' ? 'browser database' : storageKind === 'localstorage' ? 'browser local storage' : 'this session only — downloads are the only way to keep work here'}). {accountsOn ? 'It is saved to your account as well whenever there is a signal.' : 'Nothing is uploaded.'}
             </p>
             <div className="row wrap">
               <button className="btn" onClick={() => void requestPersistence().then((ok) => toast(ok ? 'This device will keep the data unless you clear it yourself' : 'The browser did not grant protected storage — keep backups'))}>
                 Protect storage from clean-up
               </button>
             </div>
+          </div>
+
+          <div className="card col gap12">
+            <div className="section-title">The app</div>
+            <p className="small muted">Something not working, or an idea for making it better? Say so from here or from any job, under More.{madeAt() && ` This copy was made on ${madeAt()}.`}</p>
+            <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => tellUs()}>
+              <MessageSquareWarning size={16} /> Say something about the app
+            </button>
           </div>
         </div>
       </div>

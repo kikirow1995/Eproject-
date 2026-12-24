@@ -4,10 +4,11 @@
 import { jsPDF } from 'jspdf'
 import autoTable, { type RowInput } from 'jspdf-autotable'
 import { nextDue } from '../certs/due'
+import { rcdOf } from '../elec/calc'
 import { roomForItem } from '../geom/geom'
 import { fmtDate } from '../model/progress'
-import type { Board, Circuit, Project, Settings } from '../model/types'
-import { ACCENT, BAR, INK, LINE, MUTED, appFont, loadImage, penFor, type RGB } from './kit'
+import type { Board, Certificate, Circuit, Project, Settings } from '../model/types'
+import { ACCENT, BAR, clip, INK, LINE, MUTED, appFont, loadImage, penFor, type RGB } from './kit'
 import type { ChartOpts } from './sheets'
 
 /** The rooms a circuit has something in, the fullest first. */
@@ -27,10 +28,22 @@ const wayName = (b: Board, c: Circuit) => (b.phases === 3 && c.phase !== '3P' ? 
 
 const MAIN: Record<Board['mainType'], string> = { switch: 'main switch', rcd: 'RCD main switch', mcb: 'MCB main', mccb: 'MCCB main', fuse: 'fused main' }
 
-/** The dates off the latest certificate for the installation: when it was last inspected, and when it is next due. */
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+
+/** The day a certificate says the installation was looked at, or failing that the day it went out. */
+const lookedAt = (c: Certificate): string | undefined => [c.data.inspDateTo, c.data.inspDateFrom, c.firstIssued, c.issued].find(isDate)
+
+/**
+ * The dates off the latest certificate for the whole installation: when it was
+ * last inspected, and when it is next due. One for an extra circuit says
+ * nothing about when the rest was looked at.
+ */
 export function lastInspection(p: Project): { last?: string; next?: string } {
-  const c = p.certificates.filter((x) => (x.formId === 'eicr' || x.formId === 'eic') && x.status === 'issued' && !x.replacedBy && x.issued).sort((a, b) => b.issued!.localeCompare(a.issued!))[0]
-  return c ? { last: c.firstIssued ?? c.issued, next: nextDue(c) } : {}
+  const whole = (c: Certificate) => !!c.whole || (!!c.covers && p.circuits.length > 0 && p.circuits.every((x) => c.covers!.includes(x.id)))
+  const all = p.certificates.filter((c) => (c.formId === 'eicr' || c.formId === 'eic') && c.status === 'issued' && !c.replacedBy && lookedAt(c)).sort((a, b) => lookedAt(b)!.localeCompare(lookedAt(a)!))
+  // a report brought in is taken to be for all of it, unless somebody has said otherwise; so is anything that does not say, where there is nothing better
+  const c = all.find((x) => whole(x) || (x.formId === 'eicr' && !x.covers)) ?? all.find((x) => !x.covers)
+  return c ? { last: lookedAt(c), next: nextDue(c) } : {}
 }
 
 export async function buildChartPdf(p: Project, s: Settings, o: ChartOpts): Promise<jsPDF> {
@@ -77,12 +90,14 @@ export async function buildChartPdf(p: Project, s: Settings, o: ChartOpts): Prom
       const rooms = c && o.rooms && !spare ? roomsServed(p, c).filter((r) => !c.name.toLowerCase().includes(r.toLowerCase())) : []
       const where = rooms.length > 5 ? `${rooms.slice(0, 5).join(', ')} and ${rooms.length - 5} more` : rooms.join(', ')
       const grey = { textColor: MUTED }
+      const rcd = c && rcdOf(c, b, p)
       body.push([
         { content: way, styles: { fontStyle: 'bold', halign: 'center' } },
         { content: T(c ? c.name + (where ? `\n${where}` : '') : 'Spare'), styles: spare ? grey : {} },
         c && !(spare && !c.ocpd.rating) ? { content: T(`${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} A`), styles: { halign: 'center', fontStyle: 'bold' } } : '',
         c ? T(c.ocpd.type) : '',
-        c && (c.rcd || b.mainType === 'rcd') ? { content: T(`${c.rcd ? c.rcdIdn : (b.mainIdn ?? 30)} mA`), styles: { halign: 'center' } } : { content: c ? T('–') : '', styles: { halign: 'center', ...grey } },
+        // nobody has said what it is set to: it is an RCD, and no more than that
+        rcd ? { content: T(rcd.idn ? `${rcd.idn} mA` : 'RCD'), styles: { halign: 'center' } } : { content: c ? T('–') : '', styles: { halign: 'center', ...grey } },
         c && !spare ? { content: T(`${c.csa} mm²`), styles: { halign: 'center' } } : '',
       ])
     }
@@ -171,8 +186,10 @@ export async function buildChartPdf(p: Project, s: Settings, o: ChartOpts): Prom
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     font(7.4 * k, false, MUTED)
-    doc.text(T(place), M, H - M + 1)
-    if (who) doc.text(T(who), W - M, H - M + 1, { align: 'right' })
+    // the job and the company share the line: neither runs into the other
+    const theirs = clip(doc, T(who), (W - 2 * M) * 0.5, T('…'))
+    if (who) doc.text(theirs, W - M, H - M + 1, { align: 'right' })
+    doc.text(clip(doc, T(place), W - 2 * M - (who ? doc.getTextWidth(theirs) + 5 : 0), T('…')), M, H - M + 1)
   }
   doc.setProperties({ title: `Circuit chart — ${p.name}`, creator: 'EProject' })
   return doc

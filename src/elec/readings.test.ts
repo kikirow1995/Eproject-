@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { buildDemo, fillReadings } from '../model/demo'
 import { today } from '../model/ops'
-import type { Project } from '../model/types'
+import type { CircuitTest, Project } from '../model/types'
 import { calcAll } from './calc'
-import { calcZs, dateTest, faultCounts, findings, high, ifBroken, legRows, putReading, recordReading, siteFaults, takeCalcZs, testSteps } from './readings'
+import { calcZs, dateTest, faultCounts, findings, high, ifBroken, legRows, putReading, recordReading, reworkZs, sameReading, siteFaults, takeCalcZs, testSteps, zsStale } from './readings'
 
 /** The demo with sound readings everywhere, before one of them is made wrong. */
 function sound(): Project {
@@ -128,6 +128,32 @@ describe('writing readings down', () => {
     expect(findings(p, resOf(p, c.id)).some((f) => /worked out as 0.61/.test(f.text))).toBe(true)
     recordReading(p, c.id, 'zs', 0.66)
     expect(c.test).toEqual({ r1r2: 0.3, zs: 0.66, remarks: 'Hob isolated', date: today() })
+  })
+
+  it('works every one that was worked out, out again when the Zdb or the Ze changes', () => {
+    const p = sound()
+    const [a, b] = p.circuits.filter((x) => x.boardId === p.boards[0].id)
+    p.boards[0].zdb = 0.3
+    a.test = { r1r2: 0.2 }
+    b.test = { r1r2: 0.4, zs: 0.66 }
+    takeCalcZs(p, a)
+    p.boards[0].zdb = 0.5
+    expect([zsStale(p, a), zsStale(p, b)]).toEqual([true, false])
+    reworkZs(p, p.boards[0].id)
+    // one that was measured is what it was
+    expect([a.test.zs, b.test.zs]).toEqual([0.7, 0.66])
+    expect(zsStale(p, a)).toBe(false)
+  })
+
+  it('gives one RCD’s reading to everything behind it', () => {
+    const from = { rcdMs: 24, rcdButton: true, zs: 0.4 }
+    const to: CircuitTest = { r1r2: 0.2 }
+    sameReading(from, to, 'rcdMs')
+    sameReading(from, to, 'rcdButton')
+    expect(to).toEqual({ r1r2: 0.2, rcdMs: 24, rcdButton: true, date: today() })
+    const na: CircuitTest = {}
+    sameReading({ marks: { rcdMs: 'LIM' } }, na, 'rcdMs')
+    expect(na).toEqual({ marks: { rcdMs: 'LIM' }, date: today() })
   })
 
   it('asks for the RCD tests where the main switch is the RCD, and counts a word as done', () => {

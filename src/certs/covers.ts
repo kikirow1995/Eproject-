@@ -101,9 +101,15 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** A line for the list and the editor: "3 circuits: 7 Garage sockets, 8 Car charger…". */
 export function coverSummary(p: Project, c: Certificate): string {
   if (!takesCircuits(c.formId) || unsaid(c)) return ''
-  if (!c.covers) return 'Whole installation'
+  const minor = c.formId === 'meiwc'
+  if (!c.covers && !minor) return 'Whole installation'
   const ids = coveredBy(p, c)
-  if (c.whole) return `Whole installation (${plural(c.covers.length, 'circuit')})`
+  // a Minor Works is for one circuit: the one on the job, or the one that was typed on it
+  if (minor && !ids.length) {
+    const typed = String(c.data.circuitRef ?? '').trim()
+    return typed ? `1 circuit: ${typed}` : ''
+  }
+  if (c.whole && c.covers && !minor) return `Whole installation (${plural(c.covers.length, 'circuit')})`
   if (!ids.length) return 'No circuits chosen'
   if (ids.length > 1 && ids.length === p.circuits.length) return `Every circuit (${ids.length})`
   const names = ids

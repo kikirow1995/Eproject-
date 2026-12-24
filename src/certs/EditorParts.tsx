@@ -13,6 +13,7 @@ import { Modal, Toggle } from '../ui/kit'
 import { SignaturePad } from '../ui/Signature'
 import { mayBeAbsent, type Absent } from './absent'
 import './certs.css'
+import { Boxes } from './DetailBoxes'
 import { addMonths } from './due'
 import { codedSchedule, keepCode, newObservations } from './merge'
 import { libraryText, OBS_KEY, phraseKey, remember, saved, searchLibrary, suggest } from './phrases'
@@ -161,7 +162,7 @@ export function Fields({ fields, data, set, formId, issued }: { fields: FieldDef
   const visit = /^\d{4}-\d{2}-\d{2}$/.test(str(data.visitDate)) ? str(data.visitDate) : today()
   const months: [string, number][] = [['1 month', 1], ['6 months', 6], ['1 year', 12]]
   return (
-    <div className="cert-fields">
+    <Boxes>
       {fields.map((f) => (
         <div key={f.id} className={f.w ? `w${f.w}` : ''}>
           {f.auto && counted(f.id, data) !== undefined ? (
@@ -198,7 +199,7 @@ export function Fields({ fields, data, set, formId, issued }: { fields: FieldDef
           )}
         </div>
       ))}
-    </div>
+    </Boxes>
   )
 }
 
@@ -393,7 +394,7 @@ function AbsentModal({ list, onClose, onDone }: { list: Absent[]; onClose: () =>
       }
     >
       <div className="cx-root col gap4">
-        <p className="small muted">Ticked ones are not in this project. Untick anything that is really there. Items already recorded are left alone.</p>
+        <p className="small muted">Ticked ones are not in this job. Untick anything that is really there. Items already recorded are left alone.</p>
         {list.map((x) => (
           <label key={x.what} className="cx-tickrow">
             <input
@@ -411,7 +412,7 @@ function AbsentModal({ list, onClose, onDone }: { list: Absent[]; onClose: () =>
               No {x.what}
               <span className="tiny faint" style={{ display: 'block' }}>
                 {x.items.length === 1 ? 'Item' : 'Items'} {x.items.join(', ')}
-                {x.sure ? '' : ' · the project does not say'}
+                {x.sure ? '' : ' · the job does not say'}
               </span>
             </span>
           </label>
@@ -592,7 +593,7 @@ export function Observations({ form, cert, set, bare }: { form: FormDef; cert: C
         </button>
         {waiting.length > 0 && (
           <button type="button" className="btn sm" onClick={() => set((d) => void (d.obs = [...observations(d), ...newObservations(p, d)]))}>
-            <DatabaseZap size={14} /> Bring in {waiting.length} from the project
+            <DatabaseZap size={14} /> Bring in {waiting.length} from the job
           </button>
         )}
       </div>
@@ -669,7 +670,7 @@ export function Signatures({ sec, data, set, locked, company }: { sec: Extract<S
               )}
             </div>
             {r.declaration && <p className="small muted">{r.declaration}</p>}
-            <div className="cert-fields">
+            <Boxes>
               <div className="w4">
                 <FieldInput f={{ id: 'n', label: 'Name (capitals)', type: 'text' }} mark={k('name')} value={data[k('name')]} onChange={(v) => set((d) => void (d[k('name')] = v), k('name'))} />
               </div>
@@ -684,7 +685,7 @@ export function Signatures({ sec, data, set, locked, company }: { sec: Extract<S
                   <FieldInput f={{ id: 'c', label: 'For and on behalf of', type: 'text', placeholder: company }} mark={k('company')} value={data[k('company')]} onChange={(v) => set((d) => void (d[k('company')] = v), k('company'))} />
                 </div>
               )}
-            </div>
+            </Boxes>
             <SignaturePad
               locked={locked}
               value={str(data[k('signature')]) || undefined}

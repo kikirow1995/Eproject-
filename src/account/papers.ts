@@ -2,14 +2,16 @@
 // said to them, and the same list as the customer has it.
 
 import { create } from 'zustand'
-import { paperId, type PaperKind } from '../model/papers'
+import { paperId, papersOf, quoteStep, setQuoteStep, type PaperKind } from '../model/papers'
 import { settingsOn } from '../model/company'
 import { sharedBy } from '../model/share'
-import { useStore } from '../model/store'
+import { putIn, useStore } from '../model/store'
 import type { ID, Project, Quote } from '../model/types'
 import { addDays } from '../model/quote'
 import { db } from './api'
+import type { PaperAt } from '../features/papers'
 import { tidy } from './contacts'
+import { stampOf } from './decide'
 import { allUp, placeOf } from './share'
 import { useAccount } from './state'
 import { FILES } from './sync'
@@ -92,6 +94,44 @@ export async function answerPaper(x: PaperSent, said: 'yes' | 'no' | null): Prom
 }
 
 /**
+ * A customer has answered a quote in their own account. It is taken in once: what is said here after that stands.
+ * Each of the firm's devices takes it in for itself, all in the same way, so that they are the same afterwards.
+ */
+async function answered(at: PaperAt, said: 'yes' | 'no' | null, when: string, by: string): Promise<void> {
+  const { readPaper, sumOf, trade } = await import('../features/papers')
+  const { toast } = useStore.getState()
+  const got = await readPaper(at)
+  if (!got || (said && (got.q.answered ?? '') >= when)) return
+  const who = got.p.client.name.trim() || by
+  const now = sumOf(got.p, got.q)
+  const put = (fn: (q: Quote, job: Project) => void) =>
+    putIn(
+      at.job,
+      (d) => {
+        const q = papersOf(d).find((x) => paperId(x) === at.paper)
+        if (q) fn(q, d)
+      },
+      (was) => stampOf(was, when),
+    )
+  if (!said) {
+    const mine = got.q.answered && ['accepted', 'declined'].includes(quoteStep(got.q))
+    await put((q, job) => {
+      delete q.answered
+      if (mine) setQuoteStep(job, q, 'sent', now, trade())
+    })
+    if (mine) toast(`${who} has taken back their answer to quote ${got.q.number}.`, 8000)
+    return
+  }
+  const to = said === 'yes' ? 'accepted' : 'declined'
+  const already = quoteStep(got.q) === to
+  await put((q, job) => {
+    q.answered = when
+    if (!already) setQuoteStep(job, q, to, now, trade(), when.slice(0, 10))
+  })
+  if (!already) toast(`${who} ${said === 'yes' ? 'has accepted' : 'has said no to'} quote ${got.q.number}.`, 8000)
+}
+
+/**
  * Look again. For an electrician, an answer that has come in is put on the quote it is to — once: if they
  * then say otherwise themselves, that stands. And what has been paid since is said on the customer's.
  */
@@ -104,8 +144,8 @@ export async function lookForPapers(): Promise<void> {
   if (error) return console.warn('Quotes and invoices could not be looked for:', error.message)
   const list = data as PaperSent[]
   usePapers.setState({ list })
-  if (me.role === 'customer') return
-  const { answered } = await import('../features/papers')
+  // with no membership running nothing here can be changed, by this or by anybody
+  if (me.role === 'customer' || !me.may) return
   for (const x of list) {
     const m = useStore.getState().index.find((y) => (y.from?.id ?? y.id) === x.job_id)
     const line = m?.papers?.find((y) => y.id === x.paper_id)
@@ -115,7 +155,7 @@ export async function lookForPapers(): Promise<void> {
     // they took it back, and nobody else they were sent it has answered
     else if (x.kind === 'quote' && !x.answer && line.answered && !list.some((y) => y.job_id === x.job_id && y.paper_id === x.paper_id && y.answer)) await answered(at, null, '', x.customer_email)
     const paid = line.invoice?.step === 'paid'
-    if (x.kind === 'invoice' && line.invoice && paid !== x.paid && me.may) await db.from('papers').update({ paid }).eq('id', x.id)
+    if (x.kind === 'invoice' && line.invoice && paid !== x.paid) await db.from('papers').update({ paid }).eq('id', x.id)
   }
 }
 

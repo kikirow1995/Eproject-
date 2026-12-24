@@ -4,6 +4,7 @@
 import { Check, Copy, Eye, FileCheck2, Lock, Send } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { safeName } from '../model/actions'
+import { onlyPaper } from '../model/arrange'
 import { clientFile } from '../model/backup'
 import { defaultShare, shareCounts, type ShareOpts } from '../model/share'
 import { useProject, useStore } from '../model/store'
@@ -40,7 +41,7 @@ export function ShareView() {
   const [busy, setBusy] = useState(false)
   const n = useMemo(() => shareCounts(p, o), [p, o])
   // other jobs of one's own: a client with several buildings can be given them all in one file
-  const others = index.filter((m) => m.id !== p.id && !m.sharedBy && !(m.only === 'paper' && !m.counts.certificates))
+  const others = index.filter((m) => m.id !== p.id && !m.sharedBy && !onlyPaper(m))
   const sameClient = (name: string) => !!name.trim() && name.trim().toLowerCase() === p.client.name.trim().toLowerCase()
   const picked = others.filter((m) => also[m.id])
   const set = (patch: Partial<ShareOpts>) => setO((x) => ({ ...x, ...patch }))
@@ -55,8 +56,8 @@ export function ShareView() {
       const { blob, builds, missed } = await clientFile([p.id, ...picked.map((m) => m.id)], o)
       const how = await sendFile(blob, `${safeName(p.client.name || p.name)}-for-the-client.eproject.json`, `${p.name} — your copy`, words)
       if (how === 'cancelled') return
-      const left = missed ? ` ${missed === 1 ? 'One of the builds you ticked' : `${missed} of the builds you ticked`} could not be read, so it is not in the file.` : ''
-      if (how === 'saved') toast(`${builds > 1 ? `${builds} builds have been saved into one file for the client.` : 'The client’s copy has been saved as a file.'}${left}`, left ? 9000 : undefined)
+      const left = missed ? ` ${missed === 1 ? 'One of the jobs you ticked' : `${missed} of the jobs you ticked`} could not be read, so it is not in the file.` : ''
+      if (how === 'saved') toast(`${builds > 1 ? `${builds} jobs have been saved into one file for the client.` : 'The client’s copy has been saved as a file.'}${left}`, left ? 9000 : undefined)
       else if (left) toast(`Sent.${left}`, 9000)
     } catch (e) {
       console.error(e)
@@ -175,7 +176,7 @@ export function ShareView() {
           <Eye size={18} /> See it as the client will
         </button>
         <button className={`btn lg ${ShareWith ? '' : 'primary'}`} onClick={() => void send()} disabled={busy} data-tour="share-download">
-          <Send size={18} /> {busy ? 'Making…' : `${phone ? 'Send' : 'Save'} the client’s copy${picked.length ? ` (${picked.length + 1} builds)` : ''}`}
+          <Send size={18} /> {busy ? 'Making…' : `${phone ? 'Send' : 'Save'} the client’s copy${picked.length ? ` (${picked.length + 1} jobs)` : ''}`}
         </button>
       </div>
 

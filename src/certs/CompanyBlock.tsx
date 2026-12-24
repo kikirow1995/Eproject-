@@ -2,7 +2,8 @@
 // number, at the head of every form. They are kept in Settings, so they are typed
 // once; an issued certificate keeps them as they were that day.
 
-import { useStore } from '../model/store'
+import { useAccount } from '../account/state'
+import { useProject, useStore } from '../model/store'
 import type { Settings } from '../model/types'
 import { Logo } from '../ui/Company'
 import { str } from './schema'
@@ -21,6 +22,10 @@ const BOXES: { k: keyof Company; label: string; wide?: boolean; area?: boolean; 
 
 export function CompanyBlock({ co, locked, viewer }: { co: Company; locked: boolean; viewer: boolean }) {
   const set = (k: keyof Company, v: string) => useStore.getState().setSettings((s) => void (s.company[k] = v))
+  // a job that belongs to another firm goes out in that firm's name; in a firm with an account, whoever set it up keeps the details
+  const theirs = useProject().from?.company
+  const kept = useAccount((x) => !!x.me?.firm && !x.me.firm.owner)
+  const shut = locked || !!theirs || kept
   return (
     <section id="sec-company" className="cert-section card" data-tour="cert-company">
       <header>
@@ -28,8 +33,16 @@ export function CompanyBlock({ co, locked, viewer }: { co: Company; locked: bool
         <span className="grow" />
         {co.logo && <Logo src={co.logo} name={co.name} />}
       </header>
-      {!locked && <p className="small muted cx-edit" style={{ marginBottom: 10 }}>These print at the top of every certificate. They are kept in Settings, so you only type them once: a change here is a change for every certificate not issued yet.</p>}
-      {locked ? (
+      {!locked && (
+        <p className="small muted cx-edit" style={{ marginBottom: 10 }}>
+          {theirs
+            ? `This job belongs to ${theirs.name?.trim() || 'another company'}, so the certificate goes out with their details on it, not yours.`
+            : kept
+              ? 'These print at the top of every certificate. They are kept by whoever set up your company’s account, and are the same for everyone in it.'
+              : 'These print at the top of every certificate. They are kept in Settings, so you only type them once: a change here is a change for every certificate not issued yet.'}
+        </p>
+      )}
+      {shut ? (
         <dl className="kv">
           {BOXES.map((b) => (
             <div key={b.k} style={{ display: 'contents' }}>

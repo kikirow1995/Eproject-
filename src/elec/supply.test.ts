@@ -5,7 +5,7 @@ import { addBoard, addCircuit, addPoint, closeRing, connect, feedBoard, newProje
 import type { Placed, Project } from '../model/types'
 import { mvPerAm, R20, tempFactor } from './bs7671'
 import { boardDemand, boardZdb, calcAll, calcCircuit, designCurrent, incomingRating, judgeZs, locateFault, measuredZdb, pointExpectations, pointToPoint, suggestSize, turnedDown } from './calc'
-import { ifBroken } from './readings'
+import { ifBroken, testSteps } from './readings'
 
 function mk() {
   const p = newProject('t')
@@ -233,6 +233,65 @@ describe('the RCD that covers a circuit', () => {
     cu.mainIdn = undefined
     expect(calcCircuit(p, c).rcd).toMatchObject({ board: true })
     expect(calcCircuit(p, c).issues.some((i) => i.reg === '411.3.3')).toBe(true)
+  })
+})
+
+describe('an RCD further up the supply', () => {
+  it('covers a board that is fed through it, by the device on its circuit or by a main switch', () => {
+    const { p, at, cu, db, sub } = twoBoards()
+    Object.assign(sub, { rcd: true, rcdIdn: 30, rcdType: 'A' })
+    const c = addCircuit(p, db.id, 'radial20', { rcd: false, route: 'direct' })
+    addPoint(p, 'socket2', at(50, 0), c.id)
+    expect(calcCircuit(p, c).rcd).toEqual({ idn: 30, type: 'A', board: false, delayed: false, up: { circuit: sub, board: cu } })
+    expect(calcCircuit(p, c).issues.some((i) => i.reg === '411.3.3')).toBe(false)
+    // tested where it is: nothing is missing here for want of it
+    const steps = testSteps(calcCircuit(p, c))
+    expect(steps.filter((s) => s.key === 'rcdMs' || s.key === 'rcdButton').map((s) => s.extra)).toEqual([true, true])
+    sub.rcd = false
+    expect(calcCircuit(p, c).rcd).toBeUndefined()
+    Object.assign(cu, { mainType: 'rcd', mainIdn: 100, mainRcdType: 'A', mainDelay: 100 })
+    expect(calcCircuit(p, c).rcd).toEqual({ idn: 100, type: 'A', board: false, delayed: true, up: { board: cu } })
+    // 100 mA is no protection for somebody using a socket
+    expect(calcCircuit(p, c).issues.some((i) => i.reg === '411.3.3')).toBe(true)
+    // the board's own comes first, and the circuit's own before that
+    Object.assign(db, { mainType: 'rcd', mainIdn: 30 })
+    expect(calcCircuit(p, c).rcd).toMatchObject({ idn: 30, board: true })
+  })
+
+  it('does what is wanted of one on a TT supply, and is not looked for round in a circle', () => {
+    const { p, cu, db, sub } = twoBoards()
+    p.supply.earthing = 'TT'
+    p.supply.electrodeRa = 80
+    const c = addCircuit(p, db.id, 'radial20', { rcd: false, lengthOverride: 10 })
+    const said = () => calcCircuit(p, c).issues.some((i) => i.code === 'tt-rcd')
+    expect(said()).toBe(true)
+    Object.assign(sub, { rcd: true, rcdIdn: 100 })
+    expect(said()).toBe(false)
+    expect(calcCircuit(p, c).zsMax).toBe(500)
+    sub.rcd = false
+    cu.fedBy = c.id
+    expect(calcCircuit(p, c).rcd).toBeUndefined()
+  })
+})
+
+describe('at the edge of the limits', () => {
+  it('passes a reading that is the limit it is shown', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'ring', { rcd: false, lengthOverride: 40 })
+    const r = calcCircuit(p, c)
+    // 1.37 × 0.8 = 1.096, which is shown, and read, as 1.10
+    expect(r.zsMaxMeasured).toBe(1.1)
+    expect(judgeZs(r, 1.1)).toBeUndefined()
+    expect(judgeZs(r, 1.11)?.level).toBe('fail')
+  })
+
+  it('has nothing to say about fault currents where Ze is down as nothing', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const c = addCircuit(p, cu.id, 'radial20', { lengthOverride: 10 })
+    p.supply.ze = 0
+    expect(JSON.stringify(calcCircuit(p, c).issues)).not.toMatch(/Infinity|NaN/)
   })
 })
 

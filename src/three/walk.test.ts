@@ -4,7 +4,7 @@ import { addAsset, addLevel, addOpening, addPoint, addRoom, addStair, newProject
 import { addGround } from '../model/ground'
 import { ensureGrounds } from '../model/site'
 import type { Building, Project, Vec2 } from '../model/types'
-import { STEP, fenceBays, fencesOf, inTheWay, nearest, outsideOf, solidsOf, standingAt, startOnGrounds, stepTo, wallsOf, type Barrier, type Walker } from './walk'
+import { CRAWL, STEP, fenceBays, fencesOf, inTheWay, nearest, outsideOf, solidsOf, standingAt, startOnGrounds, stepTo, underFlight, wallsOf, type Barrier, type Walker } from './walk'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 /** One room with a door in its bottom side, and another over it. */
@@ -53,6 +53,25 @@ describe('stairs', () => {
       expect(down.x).toBeCloseTo(0.5, 1)
     })
 
+  it('can be gone in under, stooping, as far as there is room to crawl', () => {
+    const { p, b, g } = house()
+    const st = addStair(p, b.id, g.id, { x: 1, y: 3, angle: 0 })!
+    const lay = stairLayout(st, stairCount(st, stairRise(b, g, st)))
+    // in from beyond the top of the flight, back towards its foot
+    const w = walk(p, outdoors(b, lay.head.x + 0.8, 3), v(1.1, 3))
+    expect(w.levelId).toBe(g.id)
+    expect(w.y).toBe(0)
+    const head = underFlight(b, g, v(w.x, w.z))
+    expect(head).toBeGreaterThanOrEqual(CRAWL)
+    expect(head).toBeLessThan(CRAWL + 0.3)
+    // stood there, it is known to be low; out in the room it is not
+    expect(standingAt(p, w.x, w.z, b.id).find((c) => c.y === 0)?.head).toBeCloseTo(head)
+    expect(standingAt(p, 6, 1, b.id).find((c) => c.y === 0)?.head).toBeUndefined()
+    // no way in at the low end, where there is no room at all: but there is a floor there to measure from
+    expect(standingAt(p, 1.3, 3, b.id).some((c) => c.y === 0)).toBe(false)
+    expect(standingAt(p, 1.3, 3, b.id, true).some((c) => c.y === 0)).toBe(true)
+  })
+
   it('does not step off the edge of an upper floor', () => {
     const { p, b, g, up } = house()
     addStair(p, b.id, g.id, { x: 1, y: 3, angle: 0 })
@@ -69,6 +88,26 @@ describe('what is in the way', () => {
     expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z).toBeLessThan(6)
     addOpening(p, b.id, g.id, { kind: 'door', x: 4, y: 6, angle: 0, width: 0.9, height: 2, sill: 0 })
     expect(walk(p, outdoors(b, 4, 3), v(4, 9)).z).toBeCloseTo(9, 1)
+  })
+
+  it('does not let anyone squeezed between a wall and something stood askew by it out through the wall', () => {
+    // each of these went through: a machine by the wall at y = 6, and somebody making for the gap behind it
+    for (const [w, d, y, angle, turn, x, z] of [
+      [1.867, 0.597, 5.544, 0.268, 0.504, 2.17, 5.643],
+      [1.849, 0.747, 5.299, 0.184, 0.949, 2.617, 5.741],
+      [1.309, 0.572, 5.45, 0.216, 0.368, 2.564, 5.722],
+      [2.112, 1.79, 4.828, 0.157, 0.5, 2.781, 5.715],
+      [2.227, 1.091, 5.181, 0.068, 0.909, 2.346, 5.685],
+      [1.76, 1.737, 4.889, 0.32, 0.563, 2.739, 5.265],
+    ]) {
+      const { p, b, g } = house()
+      addAsset(p, { buildingId: b.id, levelId: g.id, x: 4, y, h: 0, angle }, 'Machine', 'other', { w, d, ht: 1.5 })
+      const all = barriers(p)
+      let at = outdoors(b, x, z)
+      // the longest paces a walk is ever taken in
+      for (let i = 0; i < 50; i++) at = stepTo(p, at, at.x + Math.cos(turn) * 0.12, at.z + Math.sin(turn) * 0.12, all) ?? at
+      expect(at.z).toBeLessThan(6)
+    }
   })
 
   it('stops at a fence, a hedge and a garden wall, and steps over an edging', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calendarFile } from '../platform/calendar'
-import { addTest, assetRows, dueState, needsAttention, removeTest, setAssetType } from './assets'
+import { addTest, assetRows, correctTest, dueState, monthsOf, needsAttention, removeTest, setAssetType } from './assets'
 import { assetDates, noteDates } from './dates'
 import { buildDemo } from './demo'
 import { addNote } from './notes'
@@ -61,6 +61,39 @@ describe('tests on an asset', () => {
     removeTest(a, 0)
     expect(a.pat).toHaveLength(0)
     expect(a.condition).toBe('good')
+  })
+})
+
+describe('a test that was put in wrong', () => {
+  it('takes its dates with it when it is corrected or taken off', () => {
+    const a = asset({ lastService: '2025-06-01', nextDue: '2026-06-01' })
+    addTest(a, test('2027-06-10'), 12) // meant for 2026
+    expect([a.lastService, a.nextDue, monthsOf(a, 0)]).toEqual(['2027-06-10', '2028-06-10', 12])
+    correctTest(a, 0, test('2026-06-10'), monthsOf(a, 0))
+    expect([a.lastService, a.nextDue]).toEqual(['2026-06-10', '2027-06-10'])
+    removeTest(a, 0)
+    expect([a.lastService, a.nextDue, a.pat.length]).toEqual(['2025-06-01', '2026-06-01', 0])
+  })
+
+  it('leaves a date that has been typed in since', () => {
+    const a = asset()
+    addTest(a, test('2026-06-10'), 12)
+    a.nextDue = '2026-12-01'
+    expect(monthsOf(a, 0)).toBe(0)
+    correctTest(a, 0, { ...test('2026-06-11'), by: 'JS' }, monthsOf(a, 0))
+    expect([a.lastService, a.nextDue]).toEqual(['2026-06-11', '2026-12-01'])
+  })
+
+  it('works for one that was saved before the app kept what it changed', () => {
+    const a = asset({ lastService: '2027-06-10', nextDue: '2028-06-10', pat: [test('2027-06-10')] })
+    expect(monthsOf(a, 0)).toBe(12)
+    correctTest(a, 0, test('2026-06-10'), 12)
+    expect([a.lastService, a.nextDue]).toEqual(['2026-06-10', '2027-06-10'])
+    // an old one is history: it says nothing about today
+    addTest(a, test('2024-01-01'))
+    expect(monthsOf(a, 1)).toBe(0)
+    removeTest(a, 1)
+    expect([a.lastService, a.nextDue]).toEqual(['2026-06-10', '2027-06-10'])
   })
 })
 

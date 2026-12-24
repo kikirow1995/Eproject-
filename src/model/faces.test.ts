@@ -76,6 +76,18 @@ describe('choosing a wall to look at', () => {
     expect(fromLeft.b).toEqual(fromRight.a)
   })
 
+  it('takes the wall that was tapped in a corner, not the one it meets, when told which way it looks', () => {
+    const { g, left } = house()
+    // hard up in the corner of the left-hand room, nearer the north wall than the party wall that was tapped
+    const party = faceAt(g, v(3.9, 0.06), 1, v(-1, 0))!
+    expect(party.roomId).toBe(left.id)
+    expect(faceLooks(frame(party))).toBe('east')
+    const north = faceAt(g, v(3.96, 0.2), 1, v(0, 1))!
+    expect(faceLooks(frame(north))).toBe('north')
+    // and from outside
+    expect(faceLooks(frame(faceAt(g, v(0.02, -0.06), 1, v(0, -1))!))).toBe('south')
+  })
+
   it('sees an outside wall from outside when tapped from outside', () => {
     const { g, left } = house()
     const w = faceAt(g, v(1.5, -0.3))!

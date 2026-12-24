@@ -7,7 +7,7 @@ import autoTable, { type CellDef, type RowInput, type UserOptions } from 'jspdf-
 import { safeName } from '../model/actions'
 import type { Certificate, Project, Settings } from '../model/types'
 import { getPicture } from '../platform/pictures'
-import { ACCENT, AMBER, BAR, GREEN, INK, LINE, MUTED, RED, appFont, loadImage, penFor, type RGB } from '../print/kit'
+import { ACCENT, AMBER, BAR, clip as clipTo, GREEN, INK, LINE, MUTED, RED, appFont, loadImage, penFor, type RGB } from '../print/kit'
 import { certPhotos, changesIn, issuer } from './life'
 import { certNo, revLabel } from './numbering'
 import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, CIRCUIT_COLS, EXPECTED_MARK, EXPECTED_NOTE, FIRST_RESULT, isExpectedIn, itemLabel, numbered, observations, rows, sigKey, str, WIRING_CODES, type FieldDef, type FormDef } from './schema'
@@ -36,6 +36,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
 
   const font = penFor(doc, FONT)
   const lineH = (size: number) => size * 0.3528 * 1.22
+  const clip = (text: string, width: number) => clipTo(doc, text, width, T('…'))
   const wrap = (text: string, width: number): string[] => doc.splitTextToSize(text || ' ', Math.max(4, width)) as string[]
   const newPage = (wantLandscape = landscape) => {
     doc.addPage('a4', wantLandscape ? 'landscape' : 'portrait')
@@ -56,7 +57,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     doc.setFillColor(...ACCENT)
     doc.rect(M, y, 1.2, 6.4, 'F')
     font(9.5, true)
-    doc.text(T(title.toUpperCase()), M + 3.2, y + 4.4)
+    doc.text(clip(T(title.toUpperCase()), W() - 2 * M - 5), M + 3.2, y + 4.4)
     y += 8.2
   }
   const paragraph = (text: string, size = 7.6, colour: RGB = MUTED, gap = 1.6) => {
@@ -486,14 +487,6 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
       : cert.status === 'draft'
         ? 'DRAFT — not for issue'
         : 'Not yet issued'
-  /** Cut a line short, with a mark to say so, where it would run into what is printed beside it. */
-  const clip = (text: string, width: number) => {
-    if (doc.getTextWidth(text) <= width) return text
-    const dots = T('…')
-    let t = text
-    while (t.length > 1 && doc.getTextWidth(t + dots) > width) t = t.slice(0, -1)
-    return t.trimEnd() + dots
-  }
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     const w = W()

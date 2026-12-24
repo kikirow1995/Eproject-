@@ -1,6 +1,8 @@
 // Small async key-value store. IndexedDB where available, falling back to
 // localStorage and finally to memory so the app always runs.
 
+import { setWho } from './who'
+
 export interface KV {
   kind: string
   get<T>(key: string): Promise<T | undefined>
@@ -29,6 +31,7 @@ const STORE = 'kv'
  * anything is read: whoever signs in next starts the page again.
  */
 export function setSpaceOf(who: string): void {
+  setWho(who)
   DB_NAME = `eproject-${who}`
   P = `eproject-${who}:`
   USED = `eproject-database-${who}`

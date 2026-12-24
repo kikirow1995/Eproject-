@@ -1,0 +1,398 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Project, Settings } from '../model/types'
+import { settle } from '../platform/fakeDevice'
+import { A, addPicture, B, type Device, newDevice, page, signIn } from './devices'
+import { browser, fakeServer, person } from './fakeServer'
+
+let s: ReturnType<typeof fakeServer>
+let d: Device
+beforeEach(() => {
+  vi.stubEnv('VITE_SUPABASE_URL', 'http://server.test')
+  vi.stubEnv('VITE_SUPABASE_KEY', 'anon-key')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  s = fakeServer()
+  d = newDevice()
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
+const jobsOf = (firm: string) =>
+  [...s.jobs.values()]
+    .filter((r) => r.firm_id === firm && !r.deleted_at)
+    .map((r) => r.data.name as string)
+    .sort()
+const engineer = (id: string, name: string) => ({ id, name, position: '', signature: `sig-${id}` }) as unknown as Settings['engineers'][number]
+const names = (x: { engineers: { name: string }[] }) => x.engineers.map((e) => e.name).sort()
+
+describe('two people on one device', () => {
+  it('has nothing of the first one’s go to the second, who signs in in another tab', async () => {
+    const a = person(s, A, 'engineer', 'Alan')
+    const b = person(s, B, 'engineer', 'Bob', { agreed: false })
+    signIn(s, A, d)
+    const one = await page()
+    await one.st().createProject('12 High Street')
+    one.st().setSettings((x) => void x.engineers.push(engineer('e1', 'Alan')))
+    await one.sync.syncNow()
+    expect(jobsOf(a.firm)).toEqual(['12 High Street'])
+
+    // Bob's link is opened in a second tab, and he chooses a password
+    s.links.set('code', { id: B, type: 'invite' })
+    browser('#join=code')
+    const two = await page()
+    expect((await two.api.whoseLink()).instead).toBe('alan@example.com')
+    await two.api.followLink()
+    const loc = browser()
+    s.users.get(B)!.agreed = true
+    // a minute goes by on the first
+    await one.sync.syncNow()
+    expect(loc.reload).toHaveBeenCalled()
+    expect(one.who().me?.name).toBe('Alan')
+    expect(jobsOf(b.firm)).toEqual([])
+    expect(s.settings.has(B)).toBe(false)
+  })
+
+  it('has none of an electrician’s jobs cleared away when a customer signs in', async () => {
+    person(s, A, 'creator', 'Alan')
+    person(s, B, 'customer', 'Carol')
+    signIn(s, A, d)
+    const one = await page()
+    await one.st().createProject('Made in a cellar')
+    await one.st().closeProject()
+    signIn(s, B, d)
+    const loc = browser()
+    await one.sync.syncNow()
+    expect(loc.reload).toHaveBeenCalled()
+    expect(one.st().index.map((m) => m.name)).toEqual(['Made in a cellar'])
+    signIn(s, A, d)
+    const again = await page()
+    expect(again.st().index.map((m) => m.name)).toEqual(['Made in a cellar'])
+  })
+})
+
+describe('a clock that is slow', () => {
+  it('gets a new pass for one that has run out, and does not say that the account is closed', async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    s.stale.add(`tok-${A}`)
+    const one = await page()
+    expect(one.who()).toMatchObject({ phase: 'in', offline: false, me: { name: 'Alan' } })
+  })
+})
+
+describe('settings on two devices', () => {
+  const two = async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const laptop = await page()
+    laptop.st().setSettings((x) => {
+      x.engineers.push(engineer('e1', 'Alan'))
+      x.company.name = 'Alan Ltd'
+    })
+    await laptop.sync.syncNow()
+    signIn(s, A, newDevice())
+    const phone = await page()
+    await phone.sync.syncNow()
+    expect(names(phone.st().settings)).toEqual(['Alan'])
+    return { laptop, phone }
+  }
+
+  it('keeps what was changed on both', async () => {
+    const { laptop, phone } = await two()
+    // the phone, with no signal: a certificate is started, and somebody is taken on
+    phone.st().setSettings((x) => {
+      x.certSeq = 9
+      x.engineers.push(engineer('e3', 'Cat'))
+    })
+    laptop.st().setSettings((x) => {
+      x.engineers.push(engineer('e2', 'Beth'))
+      x.engineers[0].position = 'Owner'
+      x.company.phone = '0113 000 0000'
+      x.theme = 'light'
+    })
+    await laptop.sync.syncNow()
+    await phone.sync.syncNow()
+    await laptop.sync.syncNow()
+    for (const x of [laptop.st().settings, phone.st().settings, s.settings.get(A)!.data as Settings]) {
+      expect(names(x)).toEqual(['Alan', 'Beth', 'Cat'])
+      expect(x).toMatchObject({ certSeq: 9, theme: 'light', company: { name: 'Alan Ltd', phone: '0113 000 0000' } })
+      expect(x.engineers.find((e) => e.id === 'e1')?.position).toBe('Owner')
+    }
+  })
+
+  it('loses nothing when both are sent at the same moment', async () => {
+    const { laptop, phone } = await two()
+    phone.st().setSettings((x) => void x.engineers.push(engineer('e3', 'Cat')))
+    laptop.st().setSettings((x) => void x.engineers.push(engineer('e2', 'Beth')))
+    // the laptop gets its in after the phone has looked, and before the phone has sent
+    let done = false
+    s.refuse = (m, p, _q, _b, who) => {
+      if (done || m !== 'PATCH' || p !== '/rest/v1/settings' || who !== A) return undefined
+      done = true
+      const row = s.settings.get(A)!
+      s.settings.set(A, { ...row, data: { ...row.data, engineers: [...row.data.engineers, engineer('e2', 'Beth')] }, updated_at: s.stamp() })
+      return undefined
+    }
+    await phone.sync.syncNow()
+    expect(done).toBe(true)
+    expect(names(s.settings.get(A)!.data)).toEqual(['Alan', 'Beth', 'Cat'])
+  })
+
+  it('keeps a change that could not be sent, and sends it next time', async () => {
+    const { laptop } = await two()
+    laptop.st().setSettings((x) => void x.engineers.push(engineer('e2', 'Beth')))
+    for (const how of ['drop', { status: 500, body: { code: '57014', message: 'canceling statement due to statement timeout' } }] as const) {
+      s.refuse = (m, p) => (m === 'PATCH' && p === '/rest/v1/settings' ? how : undefined)
+      await laptop.sync.syncNow()
+      expect(laptop.who().sync).toBe('waiting')
+      expect(names(laptop.st().settings)).toEqual(['Alan', 'Beth'])
+    }
+    s.refuse = undefined
+    await laptop.sync.syncNow()
+    expect(laptop.who().sync).toBe('idle')
+    expect(names(s.settings.get(A)!.data)).toEqual(['Alan', 'Beth'])
+  })
+
+  it('does not write a new phone’s blank ones over the account’s when those cannot be read', async () => {
+    await two()
+    signIn(s, A, newDevice())
+    const phone = await page()
+    s.refuse = (m, p) => (m === 'GET' && p === '/rest/v1/settings' ? { status: 500, body: { code: '57014', message: 'canceling statement due to statement timeout' } } : undefined)
+    await phone.sync.syncNow()
+    expect(names(s.settings.get(A)!.data)).toEqual(['Alan'])
+    expect(phone.who()).toMatchObject({ sync: 'waiting', stuck: ['your settings'] })
+  })
+
+  it('takes up company details that the creator has put right, and leaves out what has been cleared here', async () => {
+    const { laptop } = await two()
+    const firm = [...s.firms.values()][0]
+    expect(firm.company).toMatchObject({ name: 'Alan Ltd' })
+    firm.company = { ...firm.company, name: 'Alan Limited' }
+    laptop.st().setSettings((x) => void (x.company.phone = '0113 111 1111'))
+    await laptop.sync.syncNow()
+    expect(laptop.st().settings.company).toMatchObject({ name: 'Alan Limited', phone: '0113 111 1111' })
+    expect(firm.company).toMatchObject({ name: 'Alan Limited', phone: '0113 111 1111' })
+    laptop.st().setSettings((x) => void (x.company.name = ''))
+    await laptop.sync.syncNow()
+    expect([laptop.st().settings.company.name, firm.company.name]).toEqual(['', ''])
+  })
+})
+
+describe('what the account will not take', () => {
+  it('holds nothing else up, and is named', async () => {
+    const a = person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    for (const name of ['First', 'Bad', 'Last']) {
+      await one.st().createProject(name)
+      await addPicture(one, `pic-${name}`)
+      await one.st().closeProject()
+    }
+    s.refuse = (m, p, _q, body) =>
+      m === 'POST' && p === '/rest/v1/jobs' && body.data.name === 'Bad' ? { status: 400, body: { code: '22P02', message: 'invalid input syntax for type json' } } : p.endsWith('/pic-First') ? { status: 413, body: { statusCode: '413', error: 'Payload too large', message: 'The object exceeded the maximum allowed size' } } : undefined
+    await one.sync.syncNow()
+    expect(jobsOf(a.firm)).toEqual(['First', 'Last'])
+    expect([...s.files.keys()].sort()).toEqual([`jobs/${a.firm}/pic-Bad`, `jobs/${a.firm}/pic-Last`])
+    expect(one.who()).toMatchObject({ sync: 'waiting', stuck: ['Bad', 'First'] })
+    // the rest was still looked for
+    expect(s.log.some((x) => x.includes('/rest/v1/papers'))).toBe(true)
+    s.refuse = undefined
+    await one.sync.syncNow()
+    expect(jobsOf(a.firm)).toEqual(['Bad', 'First', 'Last'])
+    expect(one.who()).toMatchObject({ sync: 'idle', stuck: undefined })
+  })
+
+  it('is sent without the characters its database cannot keep', async () => {
+    const a = person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    await one.st().createProject('Odd')
+    one.st().mutate((p) => void (p.notes = 'From a PDF\0, half an emoji \ud83d, a whole one 😀'))
+    await one.sync.syncNow()
+    expect(one.who().sync).toBe('idle')
+    expect([...s.jobs.values()].find((r) => r.firm_id === a.firm)!.data.notes).toBe('From a PDF, half an emoji \ufffd, a whole one 😀')
+  })
+})
+
+describe('another company’s job, opened by the creator', () => {
+  /** Bob has a job in the account, and Alan, who runs the app, is signed in on this device. */
+  const theirs = async () => {
+    const b = person(s, B, 'engineer', 'Bob')
+    signIn(s, B, newDevice())
+    const bob = await page()
+    await bob.st().createProject('Bob’s job')
+    await addPicture(bob, 'pic-bob')
+    const id = bob.st().project!.id
+    await bob.sync.syncNow()
+    const a = person(s, A, 'creator', 'Alan')
+    d = newDevice()
+    signIn(s, A, d)
+    const alan = await page()
+    await alan.sync.syncNow()
+    alan.sync.startSync()
+    const open = () => alan.sync.openTheirs({ id: b.firm, name: 'Bob Ltd' }, id)
+    return { a, b, bob, alan, id, open }
+  }
+
+  it('gets a photo that was added to it, before it is cleared from here', async () => {
+    const { b, alan, id, open } = await theirs()
+    await open()
+    expect(alan.st().project?.name).toBe('Bob’s job')
+    await addPicture(alan, 'pic-alan')
+    await alan.st().closeProject()
+    // no room for it the first time: the job is not cleared away without it
+    s.refuse = (_m, p) => (p.endsWith('/pic-alan') ? { status: 500, body: { message: 'no' } } : undefined)
+    await alan.sync.syncNow()
+    expect(alan.st().index).toHaveLength(1)
+    s.refuse = undefined
+    await alan.sync.syncNow()
+    expect(s.jobs.get(`${b.firm}/${id}`)!.data.photos.map((x: { id: string }) => x.id)).toEqual(['pic-bob', 'pic-alan'])
+    expect([...s.files.keys()].sort()).toEqual([`jobs/${b.firm}/pic-alan`, `jobs/${b.firm}/pic-bob`])
+    expect(alan.st().index).toEqual([])
+  })
+
+  it('is left alone by a second window while it is open in the first', async () => {
+    const { b, alan, open } = await theirs()
+    const second = await page()
+    await open()
+    await settle()
+    await second.sync.syncNow()
+    await settle()
+    expect(alan.st().project?.name).toBe('Bob’s job')
+    expect(second.st().index).toHaveLength(1)
+    await alan.st().closeProject()
+    await second.sync.syncNow()
+    expect(second.st().index).toEqual([])
+    expect(jobsOf(b.firm)).toEqual(['Bob’s job'])
+  })
+
+  it('keeps its photos in a copy that is made of it', async () => {
+    const { a, alan, open } = await theirs()
+    await open()
+    await alan.st().duplicateProject(alan.st().project!.id)
+    await alan.st().closeProject()
+    await alan.sync.syncNow()
+    await alan.sync.syncNow()
+    expect(jobsOf(a.firm)).toEqual(['Bob’s job (copy)'])
+    expect(s.files.has(`jobs/${a.firm}/pic-bob`)).toBe(true)
+    const { getPicture } = await import('../platform/pictures')
+    expect(await getPicture('pic-bob')).toMatch(/^data:image/)
+  })
+
+  it('is not in a backup of one’s own, comes out of a file as one’s own, and uses up none of one’s numbers', async () => {
+    const { a, bob, alan, open } = await theirs()
+    const { tradeOf, newQuote } = await import('../model/quote')
+    bob.st().mutate((p) => void (p.quote = { ...newQuote(tradeOf(bob.st().settings)), number: 'Q0070' }))
+    await bob.sync.syncNow()
+    await alan.st().createProject('Alan’s job')
+    await open()
+    expect(tradeOf(alan.st().settings).quoteSeq).toBeLessThan(70)
+    const { backupFile } = await import('../model/backup')
+    const kept = JSON.parse(await (await backupFile()).blob.text()) as { projects: Project[] }
+    expect(kept.projects.map((p) => p.name)).toEqual(['Alan’s job'])
+    // one saved on its own, by an earlier version, still says whose it was
+    const file = Object.freeze({ ...alan.st().project!, id: 'another' })
+    expect(file.from).toBeDefined()
+    await alan.st().importProject(file)
+    expect(alan.st().project!.from).toBeUndefined()
+    await alan.st().restoreBackup([{ ...file, id: 'a-third' }])
+    await alan.sync.syncNow()
+    expect(jobsOf(a.firm)).toEqual(['Alan’s job', 'Bob’s job', 'Bob’s job'])
+  })
+
+  it('that has been deleted is not taken for the one that is open', async () => {
+    const { b, alan, id, open } = await theirs()
+    await alan.st().createProject('Alan’s job')
+    s.jobs.get(`${b.firm}/${id}`)!.deleted_at = s.stamp()
+    await expect(open()).rejects.toThrow(/could not be found/)
+    await expect(alan.sync.openTheirs({ id: alan.who().me!.firm!.id, name: '' }, 'gone')).rejects.toThrow(/could not be found/)
+    expect(alan.st().project?.name).toBe('Alan’s job')
+  })
+})
+
+describe('a job sent by another engineer', () => {
+  it('comes with its photos, even where there is no room on the device', async () => {
+    const a = person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    await one.st().createProject('Sent')
+    const { from: _f, ...job } = one.st().project!
+    s.handed.push({ id: 'cccccccc-0000-4000-8000-00000000000c', to_email: 'alan@example.com', status: 'waiting', ready: true, data: { ...job, id: 'x', name: 'From Bob', photos: [{ id: 'pic', w: 1, h: 1, on: { t: 'job' } }] }, sent_at: s.stamp() })
+    s.files.set('handed/cccccccc-0000-4000-8000-00000000000c/pic', 'kept')
+    const { takeOffer } = await import('./share')
+    d.room = 0
+    await takeOffer({ id: 'cccccccc-0000-4000-8000-00000000000c' })
+    d.room = Infinity
+    expect([...s.files.keys()]).toEqual([`jobs/${a.firm}/pic`])
+    expect(one.st().index.map((m) => m.name)).toContain('From Bob')
+  })
+})
+
+describe('a customer’s answer to a quote', () => {
+  /** A quote sent from the phone, and the laptop in step with it. Each is opened again to be used: `on` brings one up, in step. */
+  const sent = async () => {
+    const a = person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const phone = await page()
+    await phone.st().createProject('Rewire, 12 High Street')
+    const { newQuote, tradeOf } = await import('../model/quote')
+    phone.st().mutate((p) => void (p.quote = { ...newQuote(tradeOf(phone.st().settings)), id: 'q1', number: 'Q0041', sent: { at: '2026-12-20', total: 0 } }))
+    const id = phone.st().project!.id
+    await phone.st().closeProject()
+    await phone.sync.syncNow()
+    const on = async (x: Device) => {
+      x.pick()
+      const app = await page()
+      await app.sync.syncNow()
+      return app
+    }
+    const other = newDevice()
+    signIn(s, A, other)
+    const laptop = await on(other)
+    // a number given out on one is not given out again on the other
+    expect(tradeOf(laptop.st().settings).quoteSeq).toBe(42)
+    const yes = () => s.papers.push({ id: 'pp', firm_id: a.firm, job_id: id, paper_id: 'q1', kind: 'quote', number: 'Q0041', title: '', total_pence: 0, until: null, paid: false, customer_email: 'mrs@example.com', by_name: '', ready: true, sent_at: s.stamp(), seen_at: s.stamp(), answer: 'yes', answered_at: s.stamp() })
+    return { a, id, on, phone: d, laptop: other, yes }
+  }
+  const inAccount = (id: string) => [...s.jobs.values()].find((r) => r.id === id)!.data as Project
+
+  it('is taken in by every device, and the job stays one job', async () => {
+    const { a, id, on, phone, laptop, yes } = await sent()
+    yes()
+    // each has taken it in before the other has sent it on
+    for (const x of [laptop, phone]) expect((await on(x)).st().ui.toast?.text).toMatch(/has accepted quote Q0041/)
+    for (const x of [laptop, phone, laptop, phone]) expect((await on(x)).st().index.map((m) => [m.name, m.status])).toEqual([['Rewire, 12 High Street', 'booked']])
+    expect(jobsOf(a.firm)).toEqual(['Rewire, 12 High Street'])
+    expect(inAccount(id)).toMatchObject({ status: 'booked', quote: { accepted: expect.any(String) } })
+    // and taken back
+    Object.assign(s.papers[0], { answer: null, answered_at: null })
+    for (const x of [laptop, phone, laptop, phone]) await on(x)
+    expect(jobsOf(a.firm)).toEqual(['Rewire, 12 High Street'])
+    expect(inAccount(id).quote).not.toHaveProperty('accepted')
+  })
+
+  it('goes with work that had not been sent yet, and is not taken out again by Undo', async () => {
+    const { a, id, on, phone, laptop, yes } = await sent()
+    const cellar = await on(phone)
+    await cellar.st().openProject(id)
+    cellar.st().mutate((p) => void (p.notes = 'Typed in a cellar'))
+    await cellar.st().closeProject()
+    yes()
+    // the laptop, left on at home, takes it in first and sends it
+    await on(laptop)
+    await on(laptop)
+    expect(inAccount(id).status).toBe('booked')
+    await on(phone)
+    const app = await on(phone)
+    expect(jobsOf(a.firm)).toEqual(['Rewire, 12 High Street'])
+    expect(inAccount(id)).toMatchObject({ status: 'booked', notes: 'Typed in a cellar' })
+    Object.assign(s.papers[0], { answer: 'no', answered_at: s.stamp() })
+    await app.st().openProject(id)
+    app.st().mutate((p) => void (p.notes = 'One more thing'))
+    await app.sync.syncNow()
+    expect(app.st().project).toMatchObject({ quote: { declined: expect.any(String) }, notes: 'One more thing' })
+    app.st().undo()
+    expect(app.st().project).toMatchObject({ quote: { declined: expect.any(String) }, notes: 'Typed in a cellar' })
+  })
+})

@@ -5,14 +5,14 @@ import { Check, Download, Eye, Mail, Send } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { downloadBlob } from '../model/actions'
 import { invoiceStep, quoteStep, setInvoiceStep, setQuoteStep } from '../model/papers'
-import { money } from '../model/quote'
+import { hold, money } from '../model/quote'
 import { useStore } from '../model/store'
 import type { Project, Quote } from '../model/types'
 import { canSend, sendFile } from '../platform/send'
 import { twice } from '../ui/lazy'
 import { closePdf, showPdf } from '../ui/pdf'
 import { Field, Modal, Text } from '../ui/kit'
-import { changePaper, coverOf, doneSending, makePaper, paperNo, readPaper, totalOf, useSending, type PaperAt } from './papers'
+import { changePaper, coverOf, doneSending, makePaper, paperNo, readPaper, sumOf, trade, useSending, type PaperAt } from './papers'
 
 const ToAccount = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/PaperTo'))) : undefined
 
@@ -21,13 +21,20 @@ export async function markSent(at: PaperAt, how: string): Promise<void> {
   const st = useStore.getState()
   const got = await readPaper(at)
   if (!got) return
-  const total = totalOf(got.p, got.q)
-  const was = at.kind === 'invoice' ? invoiceStep(got.q, total) : quoteStep(got.q)
-  if (was === 'draft') await changePaper(at, (q, job) => (at.kind === 'invoice' ? setInvoiceStep(job, q, 'sent', total) : setQuoteStep(job, q, 'sent', total)))
-  // sent again after a change: what it came to is what they have been told now
-  else if (at.kind === 'quote' && was === 'sent') await changePaper(at, (q) => void (q.sent && (q.sent.total = total)))
-  if (was === 'draft') st.toastWith(how, { label: 'It has not been sent', run: () => void changePaper(at, (q, job) => (at.kind === 'invoice' ? setInvoiceStep(job, q, 'draft', total) : setQuoteStep(job, q, 'draft', total))) })
-  else st.toast(how)
+  const now = sumOf(got.p, got.q)
+  const was = at.kind === 'invoice' ? invoiceStep(got.q, now.total) : quoteStep(got.q)
+  const step = (to: 'sent' | 'draft') => changePaper(at, (q, job) => (at.kind === 'invoice' ? setInvoiceStep(job, q, to, now, trade()) : setQuoteStep(job, q, to, now, trade())))
+  if (was !== 'draft') {
+    // sent again after a change: what it comes to is what they have been told now
+    await changePaper(at, (q, job) => {
+      if (at.kind === 'invoice') q.invoice!.total = now.total
+      else if (q.sent) q.sent.total = now.total
+      hold(job, q, now, trade())
+    })
+    return st.toast(how)
+  }
+  await step('sent')
+  st.toastWith(how, { label: 'It has not been sent', run: () => void step('draft') })
 }
 
 function Sheet({ at }: { at: PaperAt }) {
@@ -39,9 +46,12 @@ function Sheet({ at }: { at: PaperAt }) {
   const kept = useRef({ name: '', email: '' })
   const word = at.kind === 'invoice' ? 'invoice' : 'quote'
   const share = canSend()
+  const turn = useRef(0)
 
   // made while the sheet is being read: a phone will only open its own Share sheet straight after a tap
   const load = async (first: boolean) => {
+    const mine = ++turn.current
+    setFile(undefined)
     const x = await readPaper(at)
     if (!x) return doneSending()
     if (first) {
@@ -50,7 +60,9 @@ function Sheet({ at }: { at: PaperAt }) {
     }
     if (!own.current) setText(coverOf(x.p, x.q, at.kind).text)
     setGot(x)
-    setFile(await makePaper(x.p, x.q, at.kind))
+    const made = await makePaper(x.p, x.q, at.kind)
+    // changed again while it was being made: there is another on the way
+    if (mine === turn.current) setFile(made)
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => void load(true), [])
@@ -72,14 +84,14 @@ function Sheet({ at }: { at: PaperAt }) {
   }, [who])
   if (!got) return null
   const { p, q } = got
-  const total = totalOf(p, q)
+  const { total } = sumOf(p, q)
   const title = coverOf(p, q, at.kind).title
   const step = at.kind === 'invoice' ? invoiceStep(q, total) : quoteStep(q)
-  const wait = !file
+  // a name typed and not on the PDF yet: it is not to be sent until it is
+  const wait = !file || who.name.trim() !== p.client.name.trim() || who.email.trim() !== p.client.email.trim()
 
   const pass = async () => {
-    if (!file) return
-    await keep()
+    if (!file || wait) return
     const how = await sendFile(file.blob, file.name, title, text)
     // put away without choosing anywhere: it has not gone
     if (how === 'cancelled') return
@@ -87,8 +99,7 @@ function Sheet({ at }: { at: PaperAt }) {
     doneSending()
   }
   const email = async () => {
-    if (!file) return
-    await keep()
+    if (!file || wait) return
     await downloadBlob(file.blob, file.name)
     const a = document.createElement('a')
     a.href = `mailto:${encodeURIComponent(who.email.trim()).replace(/%40/g, '@')}?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(text)}`
@@ -131,7 +142,7 @@ function Sheet({ at }: { at: PaperAt }) {
         </div>
         {ToAccount && (
           <Suspense fallback={<p className="small muted">One moment…</p>}>
-            <ToAccount at={at} p={p} q={q} total={total} email={who.email} file={file} onPick={(c) => setWho(c)} onKeep={keep} />
+            <ToAccount at={at} p={p} q={q} total={total} email={who.email} file={wait ? undefined : file} onPick={(c) => setWho(c)} />
           </Suspense>
         )}
         <div className="card tight col gap8">

@@ -388,7 +388,8 @@ export function NotesTab() {
         </div>
       </div>
       {cur?.source === 'notebook' && <NoteEditor id={cur.id} onClose={() => setEditing(undefined)} />}
-      {cur?.source === 'remark' && <RemarkEditor v={cur} onClose={() => setEditing(undefined)} />}
+      {/* a remark with nothing in it is not in the list: its box stays open while another is typed */}
+      {editing?.source === 'remark' && <RemarkEditor key={editing.key} v={cur ?? editing} onClose={() => setEditing(undefined)} />}
       {cur?.source === 'issue' && (
         <Modal title="Observation" onClose={() => (dropBlank(cur.id), setEditing(undefined))}>
           <div className="col gap12">

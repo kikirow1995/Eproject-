@@ -4,7 +4,7 @@
 import { create } from 'zustand'
 import { buildOf } from '../model/backup'
 import { settingsOn } from '../model/company'
-import { dropPaper, paperId, papersOf, quoteStep, setQuoteStep, type PaperKind } from '../model/papers'
+import { dropInvoice, dropPaper, paperId, papersOf, type PaperKind } from '../model/papers'
 import { fmtDate } from '../model/progress'
 import { addDays, money, priceUp, tradeOf } from '../model/quote'
 import { migrate, useStore, wayBack } from '../model/store'
@@ -28,7 +28,8 @@ export async function readPaper(at: Pick<PaperAt, 'job' | 'paper'>): Promise<{ p
 }
 
 export const paperNo = (q: Quote, kind: PaperKind) => (kind === 'invoice' ? (q.invoice?.number ?? '') : q.number)
-export const totalOf = (p: Project, q: Quote) => priceUp(p, q, tradeOf(st().settings).prices).total
+export const trade = () => tradeOf(st().settings)
+export const sumOf = (p: Project, q: Quote) => priceUp(p, q, trade().prices)
 
 /** The PDF of it, as it would be sent now. */
 export async function makePaper(p: Project, q: Quote, kind: PaperKind): Promise<{ blob: Blob; name: string } | undefined> {
@@ -46,7 +47,7 @@ export async function makePaper(p: Project, q: Quote, kind: PaperKind): Promise<
 /** What it is called, and the few words that go with it. */
 export function coverOf(p: Project, q: Quote, kind: PaperKind): { title: string; text: string } {
   const company = settingsOn(p, st().settings).company.name.trim()
-  const total = totalOf(p, q)
+  const { total } = sumOf(p, q)
   const what = q.title?.trim() || p.name
   const hello = p.client.name.trim() ? `Hello ${p.client.name.trim()},\n\n` : ''
   const end = company ? `\n\n${company}` : ''
@@ -100,10 +101,8 @@ export async function deletePaper(at: PaperAt): Promise<void> {
   const whole = at.kind === 'quote' || got.q.direct
   const what = `${at.kind === 'invoice' ? 'Invoice' : 'Quote'} ${paperNo(got.q, at.kind)}`.trim()
   const was = JSON.stringify(got.q)
-  const drop = (q: Quote, d: Project) => {
-    if (whole) dropPaper(d, at.paper)
-    else delete q.invoice
-  }
+  const { status } = got.p
+  const drop = (q: Quote, d: Project) => (whole ? dropPaper(d, at.paper) : dropInvoice(d, q))
   if (openId() === at.job) {
     await changePaper(at, drop)
     return st().toastUndo(`${what} deleted`)
@@ -125,37 +124,13 @@ export async function deletePaper(at: PaperAt): Promise<void> {
           else if (d.quotes?.some((q) => paperId(q) === at.paper)) d.quotes = d.quotes.map((q) => (paperId(q) === at.paper ? back : q))
           else if (d.quote) (d.quotes ??= []).push(back)
           else d.quote = back
+          if (status) d.status = status
+          else delete d.status
         }
         if (openId() === at.job) st().mutate(put)
         else await st().changeOther(at.job, put)
       })(),
   })
-}
-
-/** A customer has answered a quote in their own account. It is taken in once: what is said here after that stands. */
-export async function answered(at: PaperAt, said: 'yes' | 'no' | null, when: string, by: string): Promise<void> {
-  const got = await readPaper(at)
-  if (!got) return
-  const who = got.p.client.name.trim() || by
-  if (!said) {
-    const mine = got.q.answered && ['accepted', 'declined'].includes(quoteStep(got.q))
-    await changePaper(at, (q, job) => {
-      delete q.answered
-      if (mine) setQuoteStep(job, q, 'sent', totalOf(got.p, got.q))
-    })
-    if (mine) st().toast(`${who} has taken back their answer to quote ${got.q.number}.`, 8000)
-    return
-  }
-  if ((got.q.answered ?? '') >= when) return
-  const day = when.slice(0, 10)
-  const total = totalOf(got.p, got.q)
-  const to = said === 'yes' ? 'accepted' : 'declined'
-  const already = quoteStep(got.q) === to
-  if (!(await changePaper(at, (q, job) => {
-    q.answered = when
-    if (!already) setQuoteStep(job, q, to, total, day)
-  }))) return
-  if (!already) st().toast(`${who} ${said === 'yes' ? 'has accepted' : 'has said no to'} quote ${got.q.number}.`, 8000)
 }
 
 /** The one being sent: its sheet opens over whatever is on the screen. */

@@ -1,0 +1,43 @@
+// How much room there is over a drawing once the tools have had theirs. It is said on the element that holds the
+// drawing, for everything else that lies over it to go by: where the tools end, how tall it is, and a mark for each
+// thing there is not the room for (see styles.css).
+
+import { PHONE } from './kit'
+
+/** Left of what comes next to them, px: a gap, the buttons for the storeys, and the panel of details at the right. */
+const GAP = 10
+const STOREYS = 52
+const DETAILS = 292
+/** How wide the switch along the top is (plan, ceiling, floor, wall), with its words and with only its pictures. */
+const WORDS = 395
+const PICTURES = 165
+/** Less height than this, and the buttons down the right-hand side do not fit one over the other. */
+const LOW = 272
+/** On an upright phone in 3D, the same of the heading, the small map and the buttons: with those in one column, and in two. */
+const SHORT = 472
+const MAP = 356
+/** The wiring diagram and the small map one over the other: on an upright phone, with a heading over the map, and anywhere else. */
+const BOTH = 600
+const PAIR = 350
+
+/** Say it again. `gone`: tools that are on their way off the screen, and are not to be counted. */
+export function sayRoom(ws: HTMLElement, gone?: Element): void {
+  const dock = [...ws.children].find((e) => e !== gone && e.classList.contains('dock')) as HTMLElement | undefined
+  /** Along the bottom, on a phone; or down the side. */
+  const bar = !!dock?.classList.contains('dk-bar')
+  const put = (name: string, px?: number) => (px === undefined ? ws.style.removeProperty(name) : ws.style.setProperty(name, `${px}px`))
+  const [across, down] = [dock && !bar ? dock.offsetWidth + 2 * GAP : undefined, dock && bar ? dock.offsetHeight + 8 : undefined]
+  put('--dock-l', across)
+  put('--dock-b', down)
+  put('--room-h', ws.clientHeight)
+  const left = ws.clientWidth - (across ?? GAP)
+  // the words of the switch; the switch itself beside the details of something; and even the storeys beside them
+  ws.toggleAttribute('data-tight', left - STOREYS - GAP < WORDS)
+  ws.toggleAttribute('data-cramped', left - STOREYS - DETAILS < PICTURES)
+  ws.toggleAttribute('data-jammed', left - STOREYS - DETAILS < 0)
+  // a small phone, or any with a strip over the page: the demo, or the way back to where somebody was
+  const upright = window.matchMedia(PHONE).matches
+  ws.toggleAttribute('data-short', ws.clientHeight < SHORT)
+  ws.toggleAttribute('data-snug', ws.clientHeight < (upright ? BOTH : PAIR))
+  ws.toggleAttribute('data-low', ws.clientHeight - (down ?? 0) < (!dock && upright ? MAP : LOW))
+}

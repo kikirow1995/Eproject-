@@ -2,38 +2,71 @@
 // has them, and so does the page of a customer who has not joined yet.
 
 import { Undo2 } from 'lucide-react'
-import { lazy, Suspense } from 'react'
-import { useStore } from '../model/store'
+import { lazy, useLayoutEffect, useRef } from 'react'
+import { useStore, type UI } from '../model/store'
+import { messagePlace, roomLeft, whatIsOver, whenSettled } from '../plan/clear'
+import { PopUp } from './ErrorBoundary'
 import { ConfirmHost } from './kit'
 import { twice } from './lazy'
-import { usePdf } from './pdf'
+import { closePdf, usePdf } from './pdf'
 
 const PdfHost = lazy(() => twice(() => import('./PdfView')))
+
+/** Something said, for a few seconds. Over a drawing it keeps off the buttons that lie on it, as they come and go. */
+function Message({ toast }: { toast: NonNullable<UI['toast']> }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // whatever is picked up, put down or opened can bring a bar with it
+  const ui = useStore((s) => s.ui)
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = ref.current
+      if (!el) return
+      el.removeAttribute('style')
+      const drawing = document.querySelector('.workspace')
+      if (!drawing || document.querySelector('.scrim')) return
+      const box = drawing.getBoundingClientRect()
+      const over = whatIsOver(drawing)
+      const r = el.getBoundingClientRect()
+      const at = { x: r.left + r.width / 2 - box.left, y: r.top - box.top }
+      const fits = (w: number, h: number) => messagePlace({ ...at, w, h }, box.width, box.height, over)
+      if (!fits(el.offsetWidth, el.offsetHeight)) return
+      // no wider than what is left between the tools and the panel, where that is enough for a few words
+      const left = roomLeft(box.width, box.height, over)
+      const room = Math.max(210, box.width - left.left - left.right - 16)
+      Object.assign(el.style, { width: 'max-content', maxWidth: `${Math.min(room, 520, box.width - 16)}px` })
+      const to = fits(el.offsetWidth, el.offsetHeight)
+      if (to) Object.assign(el.style, { left: `${box.left + to.x}px`, top: `${box.top + to.y}px`, bottom: 'auto' })
+    }
+    place()
+    return whenSettled(place)
+  }, [ui])
+  return (
+    <div className="toast" ref={ref} role="status">
+      <span>{toast.text}</span>
+      {toast.more && (
+        <button className="toast-undo" onClick={toast.more.run}>
+          {toast.more.label}
+        </button>
+      )}
+      {toast.undo && (
+        <button className="toast-undo" onClick={() => useStore.getState().undo()}>
+          <Undo2 size={15} /> Undo
+        </button>
+      )}
+    </div>
+  )
+}
 
 export function Hosts() {
   const toast = useStore((s) => s.ui.toast)
   const pdf = usePdf((s) => !!s.shown)
   return (
     <>
-      {toast && (
-        <div className="toast" key={toast.id} role="status">
-          {toast.text}
-          {toast.more && (
-            <button className="toast-undo" onClick={toast.more.run}>
-              {toast.more.label}
-            </button>
-          )}
-          {toast.undo && (
-            <button className="toast-undo" onClick={() => useStore.getState().undo()}>
-              <Undo2 size={15} /> Undo
-            </button>
-          )}
-        </div>
-      )}
+      {toast && <Message key={toast.id} toast={toast} />}
       {pdf && (
-        <Suspense>
+        <PopUp onGone={closePdf}>
           <PdfHost />
-        </Suspense>
+        </PopUp>
       )}
       <ConfirmHost />
     </>

@@ -2,13 +2,13 @@
 // and from those the quote for the customer and the invoice after it.
 
 import { Check, ChevronDown, Copy, Download, Eye, FileText, Plus, ReceiptText, Send, Trash2, TriangleAlert, Undo2 } from 'lucide-react'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { safeName, saveCsv } from '../model/actions'
 import { MAT_GROUPS, orderText, type MatRow } from '../model/materials'
 import { circuitRef } from '../model/ops'
-import { addPaper, copyPaper, invoiceStep, paperId, paperIn, papersOf, quoteStep, setInvoiceStep, setQuoteStep, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
+import { addPaper, copyPaper, invoiceStep, paperId, paperIn, papersOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
 import { fmtDate, localToday } from '../model/progress'
-import { addDays, chargeAgreed, makeInvoice, money, newLine, priceUp, quoteRows, tradeOf, usualMins, type Sums } from '../model/quote'
+import { addDays, byOthers, chargeAgreed, differs, hold, isOut, makeInvoice, money, newLine, paidTo, priceNow, priceUp, quoteRows, recount, tradeOf, usualMins, type Sums } from '../model/quote'
 import { useProject, useStore, useUi } from '../model/store'
 import type { Project, Quote, Trade } from '../model/types'
 import { sendFile } from '../platform/send'
@@ -49,6 +49,8 @@ export function PricesView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const mine = useMemo(() => (plain ? [] : covers ? quoteRows(p, { covers }) : all), [all, covers, plain])
   const sum = useMemo(() => (q ? priceUp(p, q, t.prices, mine) : undefined), [p, q, t.prices, mine])
+  // what it would come to now, where it goes by something else: how things were when it was sent, or somebody else's prices
+  const now = useMemo(() => (q && (isOut(q) || byOthers(p, q)) ? priceNow(p, q, t.prices, mine) : undefined), [p, q, t.prices, mine])
   const shown: PaperKind = q?.direct ? 'invoice' : page === 'invoice' ? 'invoice' : 'quote'
   const names = papers.flatMap((x) => [...(x.direct ? [] : [{ value: `q:${paperId(x)}`, label: `Quote ${x.number}${x.title ? ` — ${x.title}` : ''}` }]), ...(x.invoice ? [{ value: `i:${paperId(x)}`, label: `Invoice ${x.invoice.number}${x.title ? ` — ${x.title}` : ''}` }] : [])])
 
@@ -70,7 +72,7 @@ export function PricesView() {
           </button>
         </div>
       )}
-      {page !== 'materials' && (q && sum ? shown === 'quote' ? <QuotePage key={paperId(q)} q={q} sum={sum} t={t} /> : <InvoicePage key={paperId(q)} q={q} sum={sum} t={t} onQuote={() => go('quote')} /> : <Start t={t} kind={page} />)}
+      {page !== 'materials' && (q && sum ? shown === 'quote' ? <QuotePage key={paperId(q)} q={q} sum={sum} now={now} t={t} /> : <InvoicePage key={paperId(q)} q={q} sum={sum} now={now} t={t} onQuote={() => go('quote')} /> : <Start t={t} kind={page} />)}
       {adding && <NewPaper kind={adding} job={p.only === 'paper' ? undefined : p.id} onClose={() => setAdding(undefined)} />}
     </>
   )
@@ -190,6 +192,12 @@ const edit = (fn: (q: Quote, job: Project) => void, key?: string) => {
     if (q) fn(q, d)
   }, key && `quote:${id ?? ''}:${key}`)
 }
+/** The same, for a change to what is counted in it. */
+const counted = (fn: (q: Quote) => void) =>
+  edit((q) => {
+    fn(q)
+    recount(act().project!, q, tradeOf(act().settings).prices)
+  })
 const spot = (p: Project, q: Quote, kind: PaperKind): PaperAt => ({ job: p.id, paper: paperId(q), kind })
 
 /** The same again, under a new number. */
@@ -221,9 +229,51 @@ function PdfButton({ at }: { at: PaperAt }) {
   )
 }
 
-function QuotePage({ q, sum, t }: { q: Quote; sum: Sums; t: Trade }) {
+/** What they have been told, where the figures have been changed since. */
+function Moved({ sum, told, children, keep, onKeep, onFine }: { sum: Sums; told: number; children: ReactNode; keep: string; onKeep: () => void; onFine: () => void }) {
+  return (
+    <div className="note-line warn">
+      <TriangleAlert size={16} />
+      <span className="grow">{children}</span>
+      <button className="btn sm" onClick={onKeep}>
+        {keep} {money(told)}
+      </button>
+      <button className="btn sm" onClick={onFine}>
+        {money(sum.total)} is right
+      </button>
+    </div>
+  )
+}
+
+/** It stays at what it was sent at, or goes by the prices of whoever made it: what it would come to otherwise, and a way to have it so. */
+function Behind({ q, sum, now, t, kind }: { q: Quote; sum: Sums; now?: Sums; t: Trade; kind: PaperKind }) {
   const p = useProject()
-  const moved = q.sent && Math.abs(q.sent.total - sum.total) >= 0.01
+  if (!now || !differs(now.total, sum.total)) return null
+  const theirs = byOthers(p, q)
+  // without a price of one's own there is nothing to put in the place of theirs
+  if (theirs && !now.rows.some((r) => r.cost !== undefined)) return null
+  return (
+    <div className="note-line soft">
+      <span className="grow">{theirs ? `This goes by the prices of whoever made it. At yours it would come to ${money(now.total)}.` : `It stays at what you ${kind === 'invoice' && q.invoice?.total === undefined ? 'quoted' : 'sent'}. With the drawing and your prices as they are now it would come to ${money(now.total)}.`}</span>
+      <button
+        className="btn sm"
+        onClick={() => {
+          edit((d, job) => {
+            hold(job, d, now, t, true)
+            if (d.sent) d.sent.total = now.total
+            if (d.invoice?.total !== undefined) d.invoice.total = now.total
+          })
+          act().toastUndo(`Changed to ${money(now.total)}`)
+        }}
+      >
+        Change it to {money(now.total)}
+      </button>
+    </div>
+  )
+}
+
+function QuotePage({ q, sum, now, t }: { q: Quote; sum: Sums; now?: Sums; t: Trade }) {
+  const p = useProject()
   const step = quoteStep(q)
   const old = step === 'sent' && addDays(q.date, q.validDays) < localToday()
   const said: Record<QuoteStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', accepted: 'Marked as accepted', declined: 'Marked as turned down' }
@@ -244,27 +294,19 @@ function QuotePage({ q, sum, t }: { q: Quote; sum: Sums; t: Trade }) {
           </button>
         </div>
         <Unpriced sum={sum} />
-        {moved && (
-          <div className="note-line warn">
-            <TriangleAlert size={16} />
-            <span className="grow">
-              This was {money(q.sent!.total)} when you sent it, and now comes to {money(sum.total)}.
-            </span>
-            <button className="btn sm" onClick={() => edit((d) => chargeAgreed(d, sum))}>
-              Keep it at {money(q.sent!.total)}
-            </button>
-            <button className="btn sm" onClick={() => edit((d) => void (d.sent && (d.sent.total = sum.total)))}>
-              {money(sum.total)} is right
-            </button>
-          </div>
+        {q.sent && differs(q.sent.total, sum.total) && (
+          <Moved sum={sum} told={q.sent.total} keep="Keep it at" onKeep={() => edit((d) => chargeAgreed(d, sum))} onFine={() => edit((d) => void (d.sent && (d.sent.total = sum.total)))}>
+            This was {money(q.sent.total)} when you sent it, and now comes to {money(sum.total)}.
+          </Moved>
         )}
+        <Behind q={q} sum={sum} now={now} t={t} kind="quote" />
         <div className="step-line">
           <span className="small muted">Where it has got to</span>
           <Seg<QuoteStep>
             value={step}
             onChange={(v) => {
               if (v === step) return
-              edit((d, job) => setQuoteStep(job, d, v, sum.total))
+              edit((d, job) => setQuoteStep(job, d, v, sum, t))
               act().toastUndo(said[v])
             }}
             options={[
@@ -321,6 +363,9 @@ function Unpriced({ sum }: { sum: Sums }) {
 
 /** What this one does differently from the electrician's usual, and a way to make it the usual, or go back to it. */
 function Usual({ q, t }: { q: Quote; t: Trade }) {
+  const p = useProject()
+  // somebody else's usual is not one's own
+  if (byOthers(p, q)) return null
   const odd = [
     q.rate !== t.rate && `${money(q.rate)} an hour`,
     q.markup !== t.markup && `${q.markup}% mark-up`,
@@ -487,7 +532,7 @@ function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: Pap
             label="Count what is on the drawing"
             checked={!q.plain}
             onChange={(v) => {
-              edit((d) => void (v ? delete d.plain : (d.plain = true)))
+              counted((d) => void (v ? delete d.plain : (d.plain = true)))
               act().toastUndo(v ? 'Priced from the drawing' : 'Only what you type in')
             }}
           />
@@ -544,11 +589,18 @@ function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: Pap
                             value={r.mins}
                             min={0}
                             title={`Minutes to fit one${r.guess ? ' (a guess)' : ''}`}
-                            onChange={(v) =>
-                              setTrade((x) => {
-                                x.prices[r.key] = { ...x.prices[r.key], mins: v ?? usualMins(r) }
-                              })
-                            }
+                            onChange={(v) => {
+                              const mins = v ?? usualMins(r)
+                              setTrade((x) => void (x.prices[r.key] = { ...x.prices[r.key], mins }))
+                              // one that no longer goes by the price list has a figure of its own
+                              edit((d) => {
+                                const own = d.held?.rows.find((x) => x.key === r.key)
+                                if (own) {
+                                  own.mins = mins
+                                  delete own.guess
+                                } else if (d.held && byOthers(p, q)) d.held.rows.push({ key: r.key, group: r.group, label: r.label, ...(r.kind ? { kind: r.kind } : {}), qty: r.counted, mins })
+                              }, `mins${r.key}`)
+                            }}
                           />
                           <span>min</span>
                         </label>
@@ -584,12 +636,12 @@ function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: Pap
           {kind === 'quote' && <Text label="Date" type="date" value={q.date} onChange={(v) => v && edit((d) => void (d.date = v), 'date')} />}
           {kind === 'quote' && <Num label="Good for" unit="days" value={q.validDays} min={1} required onChange={(v) => both('validDays', v ?? 30)} />}
           {kind === 'quote' && <Text label="Quote number" value={q.number} onChange={(v) => edit((d) => void (d.number = v), 'no')} />}
-          {q.vat !== undefined && <Text label="Your VAT number" value={t.vatNo} onChange={(v) => setTrade((d) => void (d.vatNo = v))} />}
+          {q.vat !== undefined && !byOthers(p, q) && <Text label="Your VAT number" value={t.vatNo} onChange={(v) => setTrade((d) => void (d.vatNo = v))} />}
         </div>
         {!company && (
           <div className="tiny muted">
             Your name, address and logo go at the top, and are not filled in yet.{' '}
-            <button className="link" onClick={() => act().jump({ screen: 'settings' })}>
+            <button className="link" style={{ padding: '6px 0' }} onClick={() => act().jump({ screen: 'settings' })}>
               Fill them in
             </button>
           </div>
@@ -645,7 +697,7 @@ function Covers({ q }: { q: Quote }) {
   const on = new Set(q.covers)
   return (
     <div className="col gap8">
-      <Toggle label="The whole job" checked={!q.covers} onChange={(v) => edit((d) => void (v ? delete d.covers : (d.covers = p.circuits.map((c) => c.id))))} />
+      <Toggle label="The whole job" checked={!q.covers} onChange={(v) => counted((d) => void (v ? delete d.covers : (d.covers = p.circuits.map((c) => c.id))))} />
       {q.covers && (
         <div className="cover-list">
           {p.circuits.map((c) => (
@@ -654,7 +706,7 @@ function Covers({ q }: { q: Quote }) {
               className={`cover ${on.has(c.id) ? 'on' : ''}`}
               aria-pressed={on.has(c.id)}
               onClick={() =>
-                edit((d) => {
+                counted((d) => {
                   const s = new Set(d.covers)
                   if (!s.delete(c.id)) s.add(c.id)
                   d.covers = p.circuits.filter((x) => s.has(x.id)).map((x) => x.id)
@@ -675,7 +727,7 @@ function Covers({ q }: { q: Quote }) {
   )
 }
 
-function InvoicePage({ q, sum, t, onQuote }: { q: Quote; sum: Sums; t: Trade; onQuote: () => void }) {
+function InvoicePage({ q, sum, now, t, onQuote }: { q: Quote; sum: Sums; now?: Sums; t: Trade; onQuote: () => void }) {
   const p = useProject()
   const [figures, setFigures] = useState(!!q.direct)
   const inv = q.invoice
@@ -704,7 +756,9 @@ function InvoicePage({ q, sum, t, onQuote }: { q: Quote; sum: Sums; t: Trade; on
   const paid = step === 'paid'
   const late = step === 'sent' && due < localToday()
   const set = (fn: (x: NonNullable<Quote['invoice']>) => void, key?: string) => edit((d) => void (d.invoice && fn(d.invoice)), key)
-  const moved = !q.direct && q.sent && Math.abs(q.sent.total - sum.total) >= 0.01
+  // what they have been told: on the invoice once it has gone, and on the quote until then
+  const told = inv.total ?? q.sent?.total
+  const pay = paidTo(p, q, t).payTo
   const said: Record<InvoiceStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', paid: 'Marked as paid' }
   return (
     <>
@@ -725,27 +779,30 @@ function InvoicePage({ q, sum, t, onQuote }: { q: Quote; sum: Sums; t: Trade; on
           </button>
         </div>
         <Unpriced sum={sum} />
-        {moved && (
-          <div className="note-line warn">
-            <TriangleAlert size={16} />
-            <span className="grow">
-              Your quote was {money(q.sent!.total)}. The job now comes to {money(sum.total)}.
-            </span>
-            <button className="btn sm" onClick={() => edit((d) => chargeAgreed(d, sum))}>
-              Charge {money(q.sent!.total)}
-            </button>
-            <button className="btn sm" onClick={() => edit((d) => void (d.sent && (d.sent.total = sum.total)))}>
-              {money(sum.total)} is right
-            </button>
-          </div>
+        {told !== undefined && differs(told, sum.total) && (
+          <Moved
+            sum={sum}
+            told={told}
+            keep={inv.total === undefined ? 'Charge' : 'Keep it at'}
+            onKeep={() => edit((d) => chargeAgreed(d, sum, told))}
+            onFine={() =>
+              edit((d) => {
+                if (d.sent) d.sent.total = sum.total
+                if (d.invoice?.total !== undefined) d.invoice.total = sum.total
+              })
+            }
+          >
+            {inv.total === undefined ? `Your quote was ${money(told)}. The job now comes to ${money(sum.total)}.` : `This was ${money(told)} when you sent it, and now comes to ${money(sum.total)}.`}
+          </Moved>
         )}
+        <Behind q={q} sum={sum} now={now} t={t} kind="invoice" />
         <div className="step-line">
           <span className="small muted">Where it has got to</span>
           <Seg<InvoiceStep>
             value={step}
             onChange={(v) => {
               if (v === step) return
-              edit((d, job) => setInvoiceStep(job, d, v, sum.total))
+              edit((d, job) => setInvoiceStep(job, d, v, sum, t))
               act().toastUndo(said[v])
             }}
             options={[
@@ -784,7 +841,7 @@ function InvoicePage({ q, sum, t, onQuote }: { q: Quote; sum: Sums; t: Trade; on
           <Text label="Invoice number" value={inv.number} onChange={(v) => set((x) => void (x.number = v), 'ino')} />
           <Text label="Date" type="date" value={inv.date} onChange={(v) => v && set((x) => void (x.date = v), 'idate')} />
           <Num label="To be paid within" unit="days" value={inv.dueDays} min={0} required onChange={(v) => set((x) => void (x.dueDays = v ?? 14), 'idue')} />
-          <Num label="Paid so far" unit="£" value={inv.paid} min={0} hint="A deposit, or a part payment" onChange={(v) => set((x) => void (v ? (x.paid = v) : delete x.paid), 'ipaid')} />
+          <Num label="Paid so far" unit="£" value={inv.paid} min={0} hint="A deposit, or a part payment" onChange={(v) => edit((d, job) => setPaid(job, d, v, sum, t), 'ipaid')} />
         </div>
         {inv.dueDays !== t.dueDays && (
           <div>
@@ -793,9 +850,15 @@ function InvoicePage({ q, sum, t, onQuote }: { q: Quote; sum: Sums; t: Trade; on
             </button>
           </div>
         )}
-        <Field label="How to pay you" hint="Printed on every invoice. Kept with your settings.">
-          <textarea rows={3} value={t.payTo} placeholder={'Bank transfer to:\nAccount name\nSort code and account number'} onChange={(e) => setTrade((x) => void (x.payTo = e.target.value))} />
-        </Field>
+        {byOthers(p, q) ? (
+          <Field label="How to pay" hint="As whoever made the invoice has it. Changed here, it changes on this one alone.">
+            <textarea rows={3} value={pay} onChange={(e) => edit((d) => void (d.held = { rows: [], ...d.held, payTo: e.target.value }), 'payto')} />
+          </Field>
+        ) : (
+          <Field label="How to pay you" hint="Printed on every invoice. Kept with your settings.">
+            <textarea rows={3} value={pay} placeholder={'Bank transfer to:\nAccount name\nSort code and account number'} onChange={(e) => setTrade((x) => void (x.payTo = e.target.value))} />
+          </Field>
+        )}
       </div>
     </>
   )

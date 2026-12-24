@@ -267,7 +267,7 @@ function Theirs({ r, who, mine, onChange }: { r: Request; who?: { name: string; 
       }
       await openTheirs(from, r.job_id)
       const p = useStore.getState().project
-      if (!p) return
+      if (!p || (p.from?.id ?? p.id) !== r.job_id) throw new Error('That job could not be opened.')
       const mark = `Add-on: ${r.title}`
       // a reminder on the job of what is to be drawn on it, once
       if (r.status === 'accepted' && !p.notebook?.some((n) => n.text.startsWith(mark)))

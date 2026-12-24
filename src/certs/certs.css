@@ -110,6 +110,12 @@
   cursor: pointer;
   white-space: nowrap;
 }
+/* one with more to say than there is room for says it on two lines */
+.cx-chips > .cx-chip {
+  padding-block: 3px;
+  line-height: 1.25;
+  white-space: normal;
+}
 .cx-chip:hover {
   border-color: var(--accent);
 }
@@ -543,6 +549,8 @@ select.input.cx-jump {
   z-index: 6;
   margin-bottom: 12px;
   background-color: var(--panel-2);
+  /* what slides under it does not show again in the gap above it */
+  box-shadow: 0 -16px 0 var(--bg);
 }
 
 /* a figure the certificate counts for itself: shown like a box, but not one to type in */
@@ -604,14 +612,14 @@ select.input.cx-jump {
     min-width: 44px;
     font-size: 12.5px;
   }
-  /* clear of the list of sections, which stays at the top */
-  .cx-root .cert-section[id] {
-    scroll-margin-top: 56px;
-  }
   .cx-sum,
   .cx-counted {
     min-height: 40px;
   }
+}
+/* clear of the box to choose a section from, which stays at the top */
+.cert-main:has(> .cx-jump) .cert-section[id] {
+  scroll-margin-top: 60px;
 }
 
 /* ───────── Expected figures, and carrying readings across ───────── */
@@ -695,6 +703,30 @@ select.input.cx-jump {
 /* a bar with little room keeps the pictures on its buttons and leaves off the words, so that the search box has some */
 @media (max-width: 1100px) {
   .cx-top .cx-word {
+    display: none;
+  }
+}
+/* the same on a phone, where they go on the line under the bar, beside the choice of certificates or templates */
+.cx-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cx-acts .cx-word {
+  display: none;
+}
+.cx-acts .seg {
+  flex: 1 1 auto;
+}
+.cx-acts > .btn {
+  width: 42px;
+  padding: 0;
+  justify-content: center;
+}
+/* a phone on its side: the choice of certificates or templates says where this is */
+@media (min-width: 600px) and (max-width: 940px) {
+  .cx-top > .title.desk-only:first-child {
     display: none;
   }
 }

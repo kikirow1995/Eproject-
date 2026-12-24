@@ -4,15 +4,17 @@
 import { cableSize } from '../elec/cables'
 import { OUTSIDE_RUN, nodeItem, nodeName, routeIssues, routeOf } from '../elec/routes'
 import { fromSite, toSite, v } from '../geom/geom'
-import { loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './auto'
+import { assignCircuit, loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './auto'
 import { kindName } from './catalog'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
-import { addBoard, addCircuit, addPoint, assignCircuit, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, ringTail, sameNode, uid } from './ops'
-import { useStore } from './store'
+import { addBoard, addCircuit, addPoint, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, ringTail, sameNode, uid } from './ops'
+import { dropPens, useStore } from './store'
 import type { Board, CableTail, ID, Leg, NodeRef, Placed, Project, Vec2 } from './types'
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+/** A key for one tap: whatever comes of it is taken back with one Undo. */
+const oneTap = () => `tap:${uid()}`
 
 /** Place an item of `kind`; it is wired automatically unless the user chose a circuit or no wiring. */
 export function placeItem(kind: string, at: Placed): ID | undefined {
@@ -20,43 +22,45 @@ export function placeItem(kind: string, at: Placed): ID | undefined {
   const p = st.project
   if (!p) return undefined
   const ui = st.ui
+  const key = oneTap()
   if (ui.autoWire) {
     const waiting = loosePoints(p).length
     let res: (AutoResult & { pointId: ID }) | undefined
     st.mutate((d) => {
       const r = placeAuto(d, kind, at)
       res = { plan: { none: r.plan.none }, circuitId: r.circuitId, circuitName: r.circuitName, created: r.created, note: r.note, pointId: r.pointId }
-    })
+    }, key)
     if (!res) return undefined
     if (res.circuitId && res.circuitId !== ui.activeCircuitId) st.setUi({ activeCircuitId: res.circuitId })
     if (res.created) st.toast(`${kindName(kind)} added on a new circuit: ${res.circuitName}${res.note ? ` · ${res.note}` : ''}`)
     else if (res.note) st.toast(res.note, 3600)
     else if (res.plan.none === 'no-board' && waiting === 0) st.toast('Placed. Add the consumer unit whenever you like and everything is wired to it.', 5200)
-    askOutside(res.pointId)
+    askOutside(res.pointId, key)
     return res.pointId
   }
   const circuitId = ui.activeCircuitId && p.circuits.some((c) => c.id === ui.activeCircuitId) ? ui.activeCircuitId : undefined
   let id: ID | undefined
   st.mutate((d) => {
     id = addPoint(d, kind, at, circuitId, ui.chainFrom).id
-  })
+  }, key)
   if (ui.chainFrom) st.setUi({ chainFrom: undefined })
-  if (id) askOutside(id)
+  if (id) askOutside(id, key)
   return id
 }
 
 /** If wiring an item has taken a cable out of doors, ask how that cable is to be run. */
-function askOutside(pointId: ID) {
+function askOutside(pointId: ID, key: string) {
   const p = useStore.getState().project
   if (!p) return
-  for (const cb of p.cables) if ((cb.a.t === 'p' && cb.a.id === pointId) || (cb.b.t === 'p' && cb.b.id === pointId)) if (settleOutside(cb.id)) return
+  for (const cb of p.cables) if ((cb.a.t === 'p' && cb.a.id === pointId) || (cb.b.t === 'p' && cb.b.id === pointId)) if (settleOutside(cb.id, key)) return
 }
 
 /**
  * A cable that has been taken out of doors with nothing said about how: run it
  * the way the rest of its circuit is run outside, or else ask. Returns whether it asked.
+ * `key` is that of the change that took it there, so that Undo takes back the two together.
  */
-export function settleOutside(cableId: ID): boolean {
+export function settleOutside(cableId: ID, key?: string): boolean {
   const st = useStore.getState()
   const p = st.project
   const cb = p?.cables.find((x) => x.id === cableId)
@@ -70,7 +74,7 @@ export function settleOutside(cableId: ID): boolean {
       if (!x) return
       x.outside = like.outside
       x.outsideAt = like.outsideAt
-    })
+    }, key)
     st.toast(`Run outside the same way as the rest of this circuit: ${OUTSIDE_RUN[like.outside!].short.toLowerCase()}. Select the cable to change it.`, 4200)
     return false
   }
@@ -83,7 +87,7 @@ export function settleOutside(cableId: ID): boolean {
       if (!x) return
       x.outside = 'buried'
       x.outsideAt = run.at
-    })
+    }, key)
     st.toast(`Armoured cable out of doors: taken as buried, ${Math.round(run.at * 1000)} mm down. Select the cable to change it.`, 4200)
     return false
   }
@@ -279,6 +283,7 @@ export function joinTail(id: ID): ID | undefined {
 }
 
 export function cancelCable() {
+  dropPens()
   useStore.getState().setUi({ cableDraft: undefined })
 }
 
@@ -381,8 +386,8 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       move = circuitId === sw.circuitId ? { id: load.id, to: circuitId! } : { id: sw.id, to: circuitId! }
     }
   }
+  const key = oneTap()
   // board to board: a sub-main, whatever circuit happens to be chosen
-  let made = false
   const feed = from.t === 'b' && to.t === 'b' ? whichFeeds(p, from.id, to.id) : undefined
   if (feed) {
     const spare = (c: { id: ID; boardId: ID; kind: string }) => c.kind === 'distribution' && c.boardId === feed.up && !p.boards.some((b) => b.fedBy === c.id) && !p.cables.some((k) => k.circuitId === c.id && (k.b.t === 'b' || k.a.t === 'b'))
@@ -391,8 +396,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       const name = p.boards.find((b) => b.id === feed.down)?.name
       st.mutate((d) => {
         circuitId = addCircuit(d, feed.up, 'submain', { name: `Sub-main to ${name || 'board'}`, ib: undefined }).id
-      }, 'sub-main')
-      made = true
+      }, key)
     }
   }
   // neither is on a circuit yet: the one either of them would have been put on, made if there is none
@@ -403,8 +407,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       const { boardId, template, name } = plan.create
       st.mutate((d) => {
         circuitId = addCircuit(d, boardId, template, { name }).id
-      }, 'sub-main')
-      made = true
+      }, key)
     }
   }
   const circuit = useStore.getState().project!.circuits.find((c) => c.id === circuitId)
@@ -422,10 +425,8 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       if (pt && !pt.circuitId) pt.circuitId = circuitId
     }
     if (move) {
-      const was = new Set(d.cables.map((k) => k.id))
-      assignCircuit(d, move.id, move.to)
       // it is wired by what is being drawn, not by what would have been put in for it
-      if (!isLighting(d.circuits.find((x) => x.id === move!.to))) d.cables = d.cables.filter((k) => was.has(k.id) || !(k.a.id === move!.id || k.b.id === move!.id))
+      assignCircuit(d, move.id, move.to, false)
       note = `${nodeName(d, { t: 'p', id: move.id })} is now on ${d.circuits.find((x) => x.id === move!.to)?.name ?? 'the same circuit'}`
     } else if (pa?.circuitId && pb?.circuitId && pa.circuitId !== pb.circuitId) {
       note = `These two are on different circuits. The cable is part of ${circuit.name}.`
@@ -467,7 +468,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
       else delete c.legs
       drawn = c.id
     } else if (fresh) drawn = c.id
-  }, made ? 'sub-main' : undefined)
+  }, key)
   if (drawn) {
     // say at once if it cannot be run where it was put
     const cur = useStore.getState().project
@@ -477,7 +478,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
     else if (circuit.kind === 'ring' && to.t === 'b' && cur && !note && isRingClosed(cur, circuitId)) note = `${circuit.name}: the ring is back at the board.`
   }
   if (note) st.toast(note, 4200)
-  if (drawn) settleOutside(drawn)
+  if (drawn) settleOutside(drawn, key)
   st.setUi({ cableDraft: carryOn && to.t === 'p' ? { from: to, pts: [], joined: true } : undefined })
   return drawn
 }
@@ -495,14 +496,15 @@ export function ringToBoard(circuitId: ID): boolean {
   const draft = st.ui.cableDraft
   if (draft && openRingAt(p, draft.from) === circuitId) return !!finishCable({ t: 'b', id: c.boardId }, false)
   let id: ID | undefined
+  const key = oneTap()
   st.mutate((d) => {
     id = closeRing(d, circuitId)?.id
-  })
+  }, key)
   if (!id) {
     st.toast('There is nothing on this ring to bring back yet.')
     return false
   }
   st.toast(`${c.name}: the ring is back at the board.`)
-  settleOutside(id)
+  settleOutside(id, key)
   return true
 }

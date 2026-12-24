@@ -193,6 +193,39 @@ describe('faults', () => {
     expect(r.on[lamp.id]).toBe(false)
   })
 
+  it('an overload takes out the smaller of two breakers in line, and leaves the other in', () => {
+    const s = T('one-way')
+    const sw = by(s, 'Switch')
+    const lamp = by(s, 'Light')
+    lamp.watts = 4000 // 17 A: too much for a 6 A breaker and for a 10 A one
+    const big = s.parts.find((p) => p.kind === 'mcb')!
+    big.rating = 10
+    s.parts.push({ id: 'small', kind: 'mcb', x: 10, y: 5, rating: 6 })
+    s.wires = s.wires.filter((w) => !(w.a[0] === sw.id && w.b[0] === lamp.id))
+    s.wires.push({ id: 'x1', a: [sw.id, 'l1'], b: ['small', 'in'] }, { id: 'x2', a: ['small', 'out'], b: [lamp.id, 'l'] })
+    let r = tap(s, start(s), 'Switch', 1000)
+    r = solve(s, r.state, r.wake!)
+    expect(r.state.tripped.small).toBe(true)
+    expect(r.state.tripped[big.id]).toBeUndefined()
+    // and nothing more happens to the one left in
+    expect(r.wake).toBeUndefined()
+  })
+
+  it('two breakers side by side, each with too much on it, both go', () => {
+    const s = blank()
+    const sup = s.parts.find((p) => p.kind === 'supply')!
+    s.parts = [sup]
+    s.wires = []
+    for (const [n, rating] of [['a', 6], ['b', 10]] as const) {
+      s.parts.push({ id: `m${n}`, kind: 'mcb', x: 5, y: 2, rating }, { id: `l${n}`, kind: 'load', x: 9, y: 2, watts: 4000 })
+      s.wires.push({ id: `${n}1`, a: [sup.id, 'L'], b: [`m${n}`, 'in'] }, { id: `${n}2`, a: [`m${n}`, 'out'], b: [`l${n}`, 'l'] }, { id: `${n}3`, a: [`l${n}`, 'n'], b: [sup.id, 'N'] })
+    }
+    let r = start(s, 1000)
+    r = solve(s, r.state, r.wake!)
+    expect(r.state.tripped).toEqual({ ma: true, mb: true })
+    expect(r.events).toHaveLength(2)
+  })
+
   it('a relay fed through its own closed contact is reported as chattering', () => {
     const s = blank()
     const sup = s.parts.find((p) => p.kind === 'supply')!
@@ -322,6 +355,18 @@ describe('control circuits', () => {
     expect(r.on[boiler]).toBe(true)
     expect(r.on[by(s, 'Heating valve').id]).toBe(false)
   })
+
+  it('heating: two valves driven at the same moment open at the same moment', () => {
+    const s = T('s-plan')
+    // both stats already calling when the supply comes on
+    for (const l of ['Room stat', 'Cylinder stat']) by(s, l).on = true
+    let r = start(s, 1000)
+    expect(r.on[by(s, 'Boiler').id]).toBe(false)
+    r = solve(s, r.state, r.wake!)
+    expect(r.on[by(s, 'Heating valve').id]).toBe(true)
+    expect(r.on[by(s, 'Hot water valve').id]).toBe(true)
+    expect(r.wake).toBeUndefined()
+  })
 })
 
 describe('working parts by hand', () => {
@@ -399,6 +444,25 @@ describe('a lighting circuit taken from the building', () => {
     expect(r.on[lamp]).toBe(true)
     // and it lets go by itself
     expect(solve(s, r.state, 20000).on[lamp]).toBe(false)
+  })
+
+  it('is only offered for a circuit with something on it to light', async () => {
+    const { fromLighting, lightSets } = await import('./templates')
+    const { addBoard, addCircuit, addPoint, addRoom, newProject } = await import('../model/ops')
+    const p = newProject('Test')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }], 'living')
+    const at = (x: number, y: number) => ({ buildingId: b.id, levelId: g.id, x, y, h: 1.2, angle: 0 })
+    const c = addCircuit(p, addBoard(p, at(0, 1)).id, 'lighting')
+    const sw = addPoint(p, 'switch1', at(0, 2))
+    sw.circuitId = c.id
+    // only its switch in so far: there is nothing to show, and it is not in the list
+    expect([lightSets(p, c.id).length, fromLighting(p, c.id)]).toEqual([0, undefined])
+    addPoint(p, 'light', at(2, 2)).circuitId = c.id
+    // a light with no switch yet is a set by itself
+    expect(lightSets(p, c.id)).toHaveLength(1)
+    expect(fromLighting(p, c.id)!.parts.filter((x) => x.kind === 'lamp')).toHaveLength(1)
   })
 
   it('leaves dark what no cable reaches', async () => {

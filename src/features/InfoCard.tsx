@@ -9,6 +9,7 @@ import { cableLength, findLevel, nodeName } from '../elec/routes'
 import { andAttics, headAt, storeys } from '../geom/attic'
 import { findRoofWindow } from '../model/attic'
 import { bbox, fmtM, polyArea, roomForItem, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
+import { enclosedRooms, floorArea, levelFootprint, regionArea } from '../geom/regions'
 import { ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
@@ -265,7 +266,7 @@ function PointInfo({ pt }: { pt: Point }) {
             <Reading label="R1+R2" value={mR} only={isExpected(pt.test, 'r1r2')} unit="Ω" expect={exp.r1r2} bad={isOpen(mR) || (!!res && over(res, mR, exp.r1r2))} />
             <Reading label="Earth loop, Zs" value={mZ} only={isExpected(pt.test, 'zs')} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={zs?.level === 'fail'} />
           </div>
-          {zs?.level === 'warn' && <div className="tiny muted">Above the limit for the breaker, so it is the {c.rcdIdn} mA RCD that disconnects.</div>}
+          {zs?.level === 'warn' && <div className="tiny muted">Above the limit for the breaker, so it is the {res?.rcd?.idn} mA RCD that disconnects.</div>}
           {exp.viaSwitch !== undefined && <div className="tiny muted">R1+R2 here includes {exp.viaSwitch.toFixed(1)} m of line to the switch and back.</div>}
           {pt.test.polarity !== undefined && (
             <div className={`small ${pt.test.polarity ? '' : 'bad-text'}`}>
@@ -379,7 +380,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
           <Facts
             rows={[
               ['Kind of room', ROOM_TYPE[f.r.type]?.label],
-              ['Floor area', `${polyArea(f.r.poly).toFixed(1)} m²`],
+              ['Floor area', `${floorArea(f.l, f.r).toFixed(1)} m²`],
               ['Size', `${fmtM(bb.maxX - bb.minX)} × ${fmtM(bb.maxY - bb.minY)}`],
               f.l.attic ? ['Headroom', `${fmtM(Math.max(...spotsIn(f.r.poly, 14).map((q) => headAt(f.b, f.l, q))))} at the most, under the slope`] : ['Ceiling height', fmtM(f.l.height)],
             ]}
@@ -570,7 +571,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
     case 'building': {
       const b = p.buildings.find((x) => x.id === sel.id)
       if (!b) return null
-      const rooms = b.levels.flatMap((l) => l.rooms)
+      const rooms = b.levels.flatMap(enclosedRooms)
       const boards = p.boards.filter((x) => x.buildingId === b.id)
       const circuits = p.circuits.filter((c) => boards.some((x) => x.id === c.boardId))
       return (
@@ -580,7 +581,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               ['Code', p.kind === 'site' && !b.grounds ? <span className="mono bold">{buildingCode(p, b)}</span> : ''],
               ['Storeys', b.grounds ? '' : storeys(b).length + andAttics(b)],
               ['Rooms', rooms.length ? String(rooms.length) : ''],
-              ['Floor area', rooms.length ? `${rooms.reduce((s, r) => s + polyArea(r.poly), 0).toFixed(0)} m²` : ''],
+              ['Floor area', rooms.length ? `${b.levels.reduce((s, l) => s + regionArea(levelFootprint(l)), 0).toFixed(0)} m²` : ''],
               ['Outside walls', b.finish ? WALL_FINISH[b.finish]?.label : ''],
               ['Boards', boards.length ? boards.map((x) => x.name).join(', ') : ''],
               ['Circuits', circuits.length ? String(circuits.length) : ''],

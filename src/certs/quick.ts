@@ -1,6 +1,8 @@
 // Quick scheduling: what is offered for a column, and filling a run of boxes in
 // one go. No screen code, so it can be tested.
 
+import { OPEN_OHMS, parseReading } from '../elec/bs7671'
+import { ringR1R2 } from '../elec/ring'
 import { blank, FIRST_RESULT, CIRCUIT_COLS, isExpectedIn, isSpare, markExpected, type ColumnDef, type Row } from './schema'
 
 const OHMS = ['LIM', 'N/A']
@@ -58,6 +60,34 @@ export function offered(col: ColumnDef, rows: readonly Row[], remembered: readon
     for (const v of remembered) add(v)
   }
   return out.slice(0, Math.max(max, base.length))
+}
+
+export interface Worked {
+  v: string
+  /** How it was arrived at, for the button, and what goes in the remarks. */
+  how: string
+  remark: string
+}
+/**
+ * What a result can be worked out from, out of what is on the row already: the
+ * R1+R2 of a ring from r1 and r2, and Zs from R1+R2 and the Zdb of its board.
+ */
+export function workedOut(r: Row, col: string, board?: Row): Worked | undefined {
+  const ohms = (v: string | undefined) => {
+    const n = blank(v) ? undefined : parseReading('ohm', v!)
+    return typeof n === 'number' ? n : undefined
+  }
+  if (col === 'r1r2') {
+    const rr = ringR1R2(ohms(r.r1), ohms(r.r2))
+    return rr === undefined ? undefined : { v: rr.toFixed(2), how: '(r1 + r2) ÷ 4', remark: 'R1+R2 calculated from the ring, (r1 + r2) ÷ 4' }
+  }
+  if (col === 'zs') {
+    const zdb = ohms(board?.zdb)
+    const rr = ohms(r.r1r2)
+    if (zdb === undefined || rr === undefined || zdb + rr > OPEN_OHMS) return undefined
+    return { v: (zdb + rr).toFixed(2), how: 'Zdb + R1+R2', remark: 'Zs calculated (Zdb + R1+R2)' }
+  }
+  return undefined
 }
 
 /** Next mark when a tick box is tapped: ✓, ✗, N/A, LIM, then empty again. */

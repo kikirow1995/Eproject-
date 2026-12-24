@@ -263,21 +263,27 @@ export function solve(s: Schematic, state: SimState, now: number): SimResult {
   let chatter = false
   const sig = () => JSON.stringify([Object.keys(st.active).filter((k) => st.active[k]).sort(), Object.keys(st.tripped).filter((k) => st.tripped[k]).sort()])
   const seen = new Set<string>([sig()])
+  /** One of a few breakers goes: the smallest, and of two the same the one nearer the load. */
+  const trip = (from: Part[], why: string) => {
+    const least = Math.min(...from.map((p) => p.rating ?? 6))
+    const go = from.filter((p) => (p.rating ?? 6) === least).pop()!
+    st.tripped[go.id] = true
+    delete st.until[go.id]
+    events.push(`${go.label || `The ${go.rating ?? 6} A breaker`} tripped on ${why}`)
+  }
   let sol = network(s, st)
   for (let pass = 0; pass < 60; pass++) {
     // 1. anything carrying a fault goes first: the smallest breaker in its way
     const faulted = s.parts.filter((p) => p.kind === 'mcb' && (sol.through.get(p.id) ?? 0) > INSTANT * (p.rating ?? 6))
     if (faulted.length) {
-      const least = Math.min(...faulted.map((p) => p.rating ?? 6))
-      const go = faulted.filter((p) => (p.rating ?? 6) === least).pop()!
-      st.tripped[go.id] = true
-      delete st.until[go.id]
-      events.push(`${go.label || `The ${go.rating ?? 6} A breaker`} tripped on a short circuit`)
+      trip(faulted, 'a short circuit')
       sol = network(s, st)
       continue
     }
     // 2. what every coil, detector and timer should now be doing
     const want: Record<string, boolean> = {}
+    /** Breakers that have carried too much for long enough. */
+    const spent: Part[] = []
     for (const p of s.parts) {
       const was = !!st.active[p.id]
       switch (p.kind) {
@@ -317,7 +323,6 @@ export function solve(s: Schematic, state: SimState, now: number): SimResult {
           else {
             if (st.until[p.id] === undefined) st.until[p.id] = now + VALVE_MS
             want[p.id] = now >= st.until[p.id]
-            if (want[p.id]) delete st.until[p.id]
           }
           break
         }
@@ -326,30 +331,28 @@ export function solve(s: Schematic, state: SimState, now: number): SimResult {
           const over = !st.tripped[p.id] && (sol.through.get(p.id) ?? 0) > OVERLOAD * (p.rating ?? 6)
           if (!over) delete st.until[p.id]
           else if (st.until[p.id] === undefined) st.until[p.id] = now + OVERLOAD_MS
-          else if (now >= st.until[p.id]) {
-            st.tripped[p.id] = true
-            delete st.until[p.id]
-            events.push(`${p.label || `The ${p.rating ?? 6} A breaker`} tripped on overload`)
-          }
+          else if (now >= st.until[p.id]) spent.push(p)
           break
         }
       }
     }
-    const changes = Object.keys(want).filter((id) => want[id] !== !!st.active[id])
-    const trippedNow = sig()
-    if (!changes.length) {
-      // a breaker that has just gone on overload changes the network once more
-      if (!seen.has(trippedNow)) {
-        seen.add(trippedNow)
-        sol = network(s, st)
-        continue
-      }
-      break
+    if (spent.length) {
+      // with two in line it is the smaller that goes, and that takes the load off the other
+      trip(spent, 'overload')
+      seen.add(sig())
+      sol = network(s, st)
+      continue
     }
+    const changes = Object.keys(want).filter((id) => want[id] !== !!st.active[id])
+    if (!changes.length) break
     // contacts break before they make: everything letting go does so first, then one thing pulls in at a time
     const drops = changes.filter((id) => !want[id])
     if (drops.length) for (const id of drops) delete st.active[id]
-    else st.active[changes[0]] = true
+    else {
+      st.active[changes[0]] = true
+      // a valve that has got there has no more time to run. One driven along with it has its own turn next, and does not start again
+      if (s.parts.some((p) => p.id === changes[0] && p.kind === 'valve')) delete st.until[changes[0]]
+    }
     const next = sig()
     if (seen.has(next)) {
       chatter = true

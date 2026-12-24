@@ -155,7 +155,7 @@ export function MiniMap({ p, b, l, pose, target, low, onGo }: { p: Project; b: B
   }, [big])
 
   return (
-    <div className={`float minimap ${big ? 'big' : ''}`} ref={f.ref} style={!big && low && !f.moved ? { top: 64 } : undefined} {...f.head}>
+    <div className={`float minimap ${big ? 'big' : low ? 'low' : ''}`} ref={f.ref} {...f.head}>
       <svg
         viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
         preserveAspectRatio="xMidYMid meet"

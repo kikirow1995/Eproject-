@@ -15,6 +15,9 @@ function store(c: Cable, legs: (Leg | null)[]) {
   else delete c.legs
 }
 
+/** Two stretches are run in the same place, at the same height. */
+export const sameRun = (a: Leg | null | undefined, b: Leg | null | undefined): boolean => a?.in === b?.in && a?.levelId === b?.levelId && a?.h === b?.h
+
 /** Put a corner into stretch `i`: both halves stay where the stretch was run. */
 export function insertCorner(c: Cable, i: number, at: Vec2) {
   const legs = legsOf(c)

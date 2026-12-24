@@ -3,14 +3,14 @@ import { lazy, Suspense, useMemo, useState } from 'react'
 import { IR_MIN_MOHM, isOpen, low } from '../elec/bs7671'
 import { calcAll, judgeZs, locateFault, measuredZdb, pointToPoint, type CircuitResult, type PointExpectation } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
-import { FAULT_GROUP, calcZs, confirmCircuits, expectations, expectedCount, faultCounts, findingKey, findings, ifBroken, isExpected, legRows, over, putReading, siteFaults, takeCalcZs, testSteps, type Fault, type FaultGroup, type TestStep } from '../elec/readings'
+import { calcR1R2, calcZs, confirmCircuits, expectations, expectedCount, findingKey, findings, ifBroken, isExpected, legRows, over, putReading, reworkZs, takeCalcR1R2, takeCalcZs, testSteps, zsStale, type TestStep } from '../elec/readings'
 import { nodeKey, nodeName } from '../elec/routes'
 import { pointKind } from '../model/catalog'
 import { coreLetters } from '../model/lighting'
 import { circuitRef } from '../model/ops'
-import { useHints, readOnly, useProject, useStore, useUi } from '../model/store'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Board, Cable, Circuit, ID, LegTest, NodeRef, Point, PointTest, Project, ReadingKey } from '../model/types'
-import { KindIcon, OBS_COLOR } from '../plan/symbols'
+import { KindIcon } from '../plan/symbols'
 import { Empty, fmtOhm, Seg, useIsPhone } from '../ui/kit'
 import { CircuitOptions, roomNameOf } from './Diagram'
 import { GuidedTest } from './GuidedTest'
@@ -88,7 +88,7 @@ function StepBox({ r, step }: { r: CircuitResult; step: TestStep }) {
     <>
       <Cell kind={kind} label={`${step.label}, ${c.name}`} value={t[key]} mark={t.marks?.[key]} placeholder={want} title={title} expected={step.carried} state={step.bad ? 'bad' : 'ok'} onChange={(v) => setReading(c.id, key, v)} />
       {step.carried && <ExpectedTag />}
-      {key === 'zs' && t.zsCalc && !step.carried && <span className="tiny calc-mark">worked out</span>}
+      {((key === 'zs' && t.zsCalc) || (key === 'r1r2' && t.rrCalc)) && !step.carried && <span className="tiny calc-mark">worked out</span>}
     </>
   )
 }
@@ -103,7 +103,10 @@ function BoardTests({ b, cs, onGuide, onAcross }: { b: Board; cs: Circuit[]; onG
   const steps = cs.flatMap((c) => testSteps(res.get(c.id)!).filter((s) => !s.extra))
   const done = steps.filter((s) => s.done).length
   const volts = new Set(cs.map((c) => c.test.irVolts))
-  const want = cs.filter((c) => c.test.zs === undefined && !c.test.marks?.zs && c.test.r1r2 !== undefined && !isOpen(c.test.r1r2))
+  // none yet, or one that was worked out from a Zdb that has changed since
+  const want = cs.filter((c) => zsStale(p, c) || (c.test.zs === undefined && !c.test.marks?.zs && c.test.r1r2 !== undefined && !isOpen(c.test.r1r2)))
+  const old = want.filter((c) => c.test.zs !== undefined).length
+  const rings = cs.filter((c) => c.test.r1r2 === undefined && !c.test.marks?.r1r2 && c.test.r2only === undefined && calcR1R2(c) !== undefined)
   const zdb = measuredZdb(p, b)
   const carried = expectedCount(p, cs)
   return (
@@ -133,7 +136,7 @@ function BoardTests({ b, cs, onGuide, onAcross }: { b: Board; cs: Circuit[]; onG
                 const x = d.boards.find((q) => q.id === b.id)
                 if (!x) return
                 x.zdb = figure(v)
-                for (const c of d.circuits) if (c.boardId === b.id && c.test.zsCalc) takeCalcZs(d, c)
+                reworkZs(d, b.id)
               }, `bz${b.id}`)
             }
           />
@@ -151,6 +154,19 @@ function BoardTests({ b, cs, onGuide, onAcross }: { b: Board; cs: Circuit[]; onG
             }
           />
         </label>
+        {rings.length > 0 && (
+          <button
+            className="btn sm"
+            data-edit
+            title="R1+R2 = (r1 + r2) ÷ 4, for every ring that has r1 and r2 and no R1+R2 yet"
+            onClick={() => {
+              mutate((d) => rings.forEach((c) => takeCalcR1R2(d, d.circuits.find((x) => x.id === c.id)!)))
+              toast(`R1+R2 worked out for ${rings.length === 1 ? rings[0].name : `${rings.length} rings`}. ${rings.length === 1 ? 'It' : 'Each one'} says so in its remarks.`)
+            }}
+          >
+            <Calculator size={15} /> R1+R2 from the ring{rings.length === 1 ? '' : 's'}
+          </button>
+        )}
         {want.length > 0 && (
           <button
             className="btn sm"
@@ -162,7 +178,7 @@ function BoardTests({ b, cs, onGuide, onAcross }: { b: Board; cs: Circuit[]; onG
               toast(`Zs worked out for ${want.length} circuit${want.length === 1 ? '' : 's'}. Each one says so in its remarks.`)
             }}
           >
-            <Calculator size={15} /> Work out {want.length} missing Zs
+            <Calculator size={15} /> Work out {want.length} {old === want.length ? 'Zs again' : old ? 'Zs' : 'missing Zs'}
           </button>
         )}
         <button className="btn sm" data-edit data-tour="across" onClick={onAcross} title="Expected figures to test results, test results to a certificate, or back the other way">
@@ -232,7 +248,8 @@ function Schedule({ onAcross }: { onAcross: (s: AcrossStart) => void }) {
                   const total = mine.filter((x) => !x.extra)
                   const done = total.filter((x) => x.done).length
                   const bad = findings(p, r).some((f) => f.level === 'fail')
-                  const zs = c.test.zs === undefined && !c.test.marks?.zs ? calcZs(p, c) : undefined
+                  const zs = (c.test.zs === undefined && !c.test.marks?.zs) || zsStale(p, c) ? calcZs(p, c) : undefined
+                  const rr = c.test.r1r2 === undefined && !c.test.marks?.r1r2 && c.test.r2only === undefined ? calcR1R2(c) : undefined
                   return (
                     <div key={c.id} className="card tight" style={{ borderLeft: `3px solid ${c.color}` }}>
                       <button className="row" style={{ width: '100%', background: 'none', border: 0, color: 'inherit', padding: 0, textAlign: 'left', minHeight: 40 }} onClick={() => setOpen(isShown ? null : c.id)} aria-expanded={isShown}>
@@ -270,6 +287,11 @@ function Schedule({ onAcross }: { onAcross: (s: AcrossStart) => void }) {
                             <Remark c={c} />
                           </div>
                           <div className="row wrap" style={{ marginTop: 8 }}>
+                            {rr !== undefined && (
+                              <button className="btn" data-edit onClick={() => mutate((d) => void takeCalcR1R2(d, d.circuits.find((x) => x.id === c.id)!))}>
+                                <Calculator size={15} /> R1+R2 from (r1 + r2) ÷ 4: {fmtOhm(rr)} Ω
+                              </button>
+                            )}
                             {zs !== undefined && (
                               <button className="btn" data-edit onClick={() => mutate((d) => void takeCalcZs(d, d.circuits.find((x) => x.id === c.id)!))}>
                                 <Calculator size={15} /> Zs from Zdb + R1+R2: {fmtOhm(zs)} Ω
@@ -862,7 +884,6 @@ export function TestTab() {
   const view: View = ui.testView ?? 'schedule'
   const setView = (v: View) => setUi({ testView: v })
   const cid = p.circuits.some((c) => c.id === ui.activeCircuitId) ? ui.activeCircuitId! : p.circuits[0]?.id
-  const hints = useHints()
   const [across, setAcross] = useState<AcrossStart>()
   const none = p.circuits.length === 0
   return (

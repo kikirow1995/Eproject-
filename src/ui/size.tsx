@@ -6,6 +6,8 @@ import { Field, NumInput } from './kit'
 
 /** Bigger than any door, window or ceiling height in metres. */
 export const BIG = 20
+/** The same for how high something is fixed, which can be on a mast or the roof of a warehouse. */
+export const BIG_UP = 40
 /** The same for the length of a wall or the size of a room. */
 export const BIG_WALL = 300
 

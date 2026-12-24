@@ -209,6 +209,30 @@ describe('what a pull does when the job has changed (bugs 3, 4, 5, 8, 9, 14 and 
     expect(String(c.data.extent)).not.toContain(`${a.name} (`)
   })
 
+  it('lists circuits in the order of their ways after they have been changed round, and blanks an expected figure with its mark', () => {
+    const p = job()
+    const [b] = p.boards
+    const c = newCertificate('eic', p, s)
+    const order = () => boards(c.data).find((x) => x.id === b.id)!.circuits.map((r) => r.cid)
+    const [first, second] = p.circuits.filter((x) => x.boardId === b.id).sort((x, y) => x.way - y.way)
+    const mine = boards(c.data).find((x) => x.id === b.id)!.circuits
+    mine.splice(1, 0, { no: 'Spare', desc: 'By hand' })
+    const at = order()
+    expect(at.slice(0, 3)).toEqual([first.id, undefined, second.id])
+    row(c, first.id).zs = '0.51'
+    row(c, first.id).exp = 'zs'
+    c.pulled!.got = structuredClone(c.data)
+    const q = change(p, (z) => {
+      const [x, y] = [first.id, second.id].map((id) => z.circuits.find((k) => k.id === id)!)
+      ;[x.way, y.way] = [y.way, x.way]
+      x.test = {}
+    })
+    const plan = planPull(FORM.eic, c, q, s)
+    applyPull(c, FORM.eic, plan, { diffs: new Set(plan.diffs.map((_, i) => i)), added: true, gone: true, tables: true, obs: true }, q, s)
+    expect(order().slice(0, 3)).toEqual([second.id, undefined, first.id])
+    expect([row(c, first.id).zs, row(c, first.id).exp]).toEqual(['', undefined])
+  })
+
   it('14: a circuit moved to another board leaves the first, and takes its readings with it', () => {
     const p = job()
     const [x, y] = p.boards

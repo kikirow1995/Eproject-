@@ -55,6 +55,8 @@ export interface Room {
   source?: 'walls' | 'zone'
   /** Named by the user, so the label is kept even if its walls are taken away. */
   named?: boolean
+  /** They have been: it was closed in once and no longer is. Closed in again, it is the space it was. */
+  unwalled?: boolean
   /** Which way the joists under this room run, where that differs from the rest of the storey. */
   joists?: JoistDir
   notes?: string
@@ -449,6 +451,8 @@ export interface CircuitTest {
   marks?: Partial<Record<ReadingKey, ReadingMark>>
   /** `zs` was worked out from Zdb and the measured R1+R2, not read. */
   zsCalc?: boolean
+  /** `r1r2` of a ring was worked out from r1 and r2 as they were read, not read at a socket. */
+  rrCalc?: boolean
   /** Readings here that are the expected figures carried over, until somebody measures them or says that they did. */
   expected?: ReadingKey[]
 }
@@ -485,8 +489,10 @@ export interface Circuit {
   grouped: number
   /** Length of run enclosed in thermal insulation, mm (0 = none). */
   insulationMm: number
-  /** Manual circuit length in metres; when undefined the modelled route is used. */
+  /** Manual circuit length in metres; when undefined the modelled route is used. A ring: once round it and back, without its spurs. */
   lengthOverride?: number
+  /** The longest spur off a ring whose length is typed in, metres. */
+  spurLength?: number
   route: RouteMode
   /**
    * Lighting circuits: where the supply loops in. 'light' is loop-in at each
@@ -659,6 +665,10 @@ export interface PatRecord {
   note: string
   /** On a failure, the condition the asset was in before it, to go back to when it is put right. */
   was?: Asset['condition']
+  /** How many months it gave until the next. */
+  months?: number
+  /** The asset's dates as they stood before it, to go back to when it is corrected or taken off. */
+  before?: { last: string; next: string }
 }
 
 export interface Asset extends Placed {
@@ -775,6 +785,8 @@ export interface Certificate {
   notice?: { needed: boolean; sent?: string; ref?: string }
   /** Observations written only on this certificate that have since been dealt with, by their words. Kept beside it, not printed on it. */
   dealt?: string[]
+  /** And those brought back by hand after a confirmation of remedial work said that they were done. */
+  reopened?: string[]
   /** Brought in from outside: the certificate itself is this PDF, and `data` has only who and where it is for. */
   file?: CertFile
 }
@@ -978,6 +990,18 @@ export interface PaperLine {
   invoice?: { no: string; date: string; due: string; step: 'draft' | 'sent' | 'paid'; paid: number }
 }
 
+/** One line of what was counted for a quote, with what it cost and how long it took then (see quote.ts). */
+export interface HeldRow {
+  key: string
+  group: 'cable' | 'item' | 'device' | 'board' | 'connector'
+  label: string
+  kind?: string
+  qty: number
+  cost?: number
+  mins: number
+  guess?: true
+}
+
 /** A price for this job, or for some of it, and the invoice made from it. */
 export interface Quote {
   /** Missing on one made before a job could have several. */
@@ -1013,6 +1037,11 @@ export interface Quote {
   terms: string
   /** When it was sent, and what it came to then. */
   sent?: { at: string; total: number }
+  /**
+   * What it was worked out from, and by whom. Once it or its invoice has been sent this is what it goes by, so that
+   * changing the drawing or the price list does not change it; and it is what anybody else who opens the job has to go by.
+   */
+  held?: { by?: string; rows: HeldRow[]; payTo?: string; vatNo?: string }
   /** yyyy-mm-dd it was accepted, or turned down. */
   accepted?: string
   declined?: string
@@ -1024,6 +1053,8 @@ export interface Quote {
     dueDays: number
     /** yyyy-mm-dd it was sent. */
     sent?: string
+    /** What it came to when it was sent, or paid. */
+    total?: number
     /** Paid so far, a deposit included, £. */
     paid?: number
     /** What had been paid before it was marked as paid in full. */
@@ -1070,7 +1101,9 @@ export interface ProjectMeta {
   name: string
   ref: string
   siteAddress: string
+  postcode?: string
   clientName: string
+  created?: string
   updated: string
   counts: { buildings: number; circuits: number; points: number; certificates: number }
   kind?: 'house' | 'site'
@@ -1139,6 +1172,31 @@ export interface Settings {
   trade?: Trade
   /** Certificates part-filled, to start others from. */
   templates?: CertTemplate[]
+  /** Which folder each job is kept in, what is pinned, and what has been put in the archive. */
+  filing?: Filing
+}
+
+/** A folder for jobs. One that has been taken away is kept as a line that says so, so that another device does not bring it back. */
+export interface Folder {
+  name: string
+  /** The folder that it is in itself. */
+  in?: ID
+  /** When it was last changed: between two devices the later one counts. */
+  at: string
+  gone?: boolean
+}
+/** Where one job is kept. */
+export interface Filed {
+  in?: ID
+  pin?: boolean
+  /** Put in the archive. */
+  away?: boolean
+  at: string
+}
+/** How somebody likes to keep their jobs. It is no part of any job, so none of it goes to a client or to another engineer. */
+export interface Filing {
+  folders: Record<ID, Folder>
+  jobs: Record<ID, Filed>
 }
 
 /** How a form is filled in before a job starts: wording, usual circuits, outcomes. Nothing about any one job. */

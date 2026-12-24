@@ -96,8 +96,10 @@ export function circuitRow(p: Project, c: Circuit): Row {
   const dev = OCPD_TYPE[c.ocpd.type]
   const board = p.boards.find((b) => b.id === c.boardId)
   const ring = c.kind === 'ring'
-  // one of its own, or the board's where it has none
-  const rcd = rcdOf(c, board)
+  // one of its own, or the board's where it has none, or one further up the supply
+  const rcd = rcdOf(c, board, p)
+  const main = rcd?.board ? board : rcd?.up && !rcd.up.circuit ? rcd.up.board : undefined
+  const device = (rcd?.up?.circuit ?? c).ocpd
   // which of them are only the expected figures carried over: the boxes go by the same names here
   const exp = (t.expected ?? []).filter((k) => ring || (k !== 'r1' && k !== 'rn' && k !== 'r2')).join(',')
   /** A reading, or what was written down in place of one: N/A, or LIM for a limitation. */
@@ -118,10 +120,10 @@ export function circuitRow(p: Project, c: Circuit): Row {
     rating: String(c.ocpd.rating),
     ka: String(c.ocpd.ka),
     maxZs: num(r?.zsMax),
-    rcdBs: !rcd ? 'N/A' : rcd.board && board ? mainBsOf(board) : c.ocpd.type === 'RCBO' ? 'BS EN 61009' : 'BS EN 61008',
+    rcdBs: !rcd ? 'N/A' : main ? mainBsOf(main) : device.type === 'RCBO' ? 'BS EN 61009' : 'BS EN 61008',
     rcdType: !rcd ? 'N/A' : (rcd.type ?? ''),
     rcdIdn: !rcd ? 'N/A' : String(rcd.idn ?? ''),
-    rcdRating: !rcd ? 'N/A' : rcd.board ? String(board?.mainRating ?? '') : c.ocpd.type === 'RCBO' ? String(c.ocpd.rating) : '',
+    rcdRating: !rcd ? 'N/A' : main ? String(main.mainRating ?? '') : device.type === 'RCBO' ? String(device.rating) : '',
     // ring readings belong to ring circuits only; anything left behind on another kind of circuit is not a result
     r1: ring ? read('r1', t.r1) : 'N/A',
     rn: ring ? read('rn', t.rn) : 'N/A',
@@ -297,7 +299,7 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
   const z = boardZdb(p, b)
   const st = supplyState(p)
   const yes = (v: boolean | undefined) => (v === undefined ? '' : v ? 'Yes' : 'No')
-  const rcd = rcdOf(c, b)
+  const rcd = rcdOf(c, b, p)
   return {
     dbRef: b ? `${b.name} — ${locationOf(p, b)}` : '',
     circuitRef: `${row.no}. ${c.name}`,
@@ -308,7 +310,7 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
     rcdBs: row.rcdBs === 'N/A' ? '' : row.rcdBs,
     rcdType: row.rcdType,
     rcdIdn: row.rcdIdn === 'N/A' ? '' : row.rcdIdn,
-    rcdDelay: rcd?.delayed ? String(b?.mainDelay ?? '') : '',
+    rcdDelay: rcd?.delayed ? String((rcd.up ? rcd.up.board : b)?.mainDelay ?? '') : '',
     afddFitted: c.afdd ? 'Yes' : 'No',
     spdFitted: b?.spd ? 'Yes' : 'No',
     refMethod: c.method,

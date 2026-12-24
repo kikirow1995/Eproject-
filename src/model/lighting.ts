@@ -150,7 +150,11 @@ export function tidySwitching(p: Project) {
     let lights = [...new Set(g.lights)].filter(lamp)
     let switches = [...new Set(g.switches)].filter(sw)
     const fanParts = [...new Set(g.fans ?? [])].filter((id) => lamp(id) && pts.get(id)!.kind === 'ceiling-fan-light')
-    const cid = pts.get(lights[0] ?? fanParts[0] ?? switches[0])?.circuitId
+    // the circuit that most of it is on: one light put on another circuit leaves the set, and does not break it up
+    const count = new Map<ID, number>()
+    for (const id of [...switches, ...lights, ...fanParts]) count.set(pts.get(id)!.circuitId!, (count.get(pts.get(id)!.circuitId!) ?? 0) + 1)
+    let cid: ID | undefined
+    for (const [id, n] of count) if (!cid || n > count.get(cid)!) cid = id
     lights = lights.filter((id) => pts.get(id)!.circuitId === cid && !taken.has(id))
     switches = switches.filter((id) => pts.get(id)!.circuitId === cid)
     lights.forEach((id) => taken.add(id))
@@ -625,13 +629,18 @@ export function layAgain(p: Project, circuitId: ID) {
   if (!c || !isLighting(c)) return
   delete c.cut
   if (c.lightWiring === 'hand') delete c.lightWiring
+  const bent = new Set<ID>()
   for (const k of p.cables) {
     if (k.circuitId !== circuitId) continue
     delete k.drawn
     delete k.roleSet
     delete k.uses
+    // a route that was drawn does not keep a cable that nothing needs
+    if (k.manual) bent.add(k.id)
+    delete k.manual
   }
   rewireLighting(p, circuitId)
+  for (const k of p.cables) if (bent.has(k.id)) k.manual = true
 }
 
 /** Remember that two things were unjoined by hand, so that they are not joined again unasked. */

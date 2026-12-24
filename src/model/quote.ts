@@ -5,7 +5,8 @@ import { pointKind } from './catalog'
 import { takeOff, type MatRow } from './materials'
 import { uid } from './ops'
 import { localToday } from './progress'
-import type { Price, Project, Quote, Settings, Trade } from './types'
+import { who } from '../platform/who'
+import type { HeldRow, Price, Project, Quote, Settings, Trade } from './types'
 
 export const defaultTrade = (): Trade => ({ prices: {}, rate: 45, markup: 15, validDays: 30, dueDays: 14, detail: 'sections', terms: '', payTo: '', quoteSeq: 1, invoiceSeq: 1 })
 
@@ -58,18 +59,55 @@ export interface Sums {
   margin: number
 }
 
+const counts = new WeakMap<Project, Map<string, MatRow[]>>()
 /** What a quote is for, counted: everything on the drawing, or its circuits alone. */
-export const quoteRows = (p: Project, q: Pick<Quote, 'covers' | 'plain'>): MatRow[] => (q.plain ? [] : takeOff(p, q.covers ? new Set(q.covers) : undefined))
+export function quoteRows(p: Project, q: Pick<Quote, 'covers' | 'plain'>): MatRow[] {
+  if (q.plain) return []
+  const count = () => takeOff(p, q.covers ? new Set(q.covers) : undefined)
+  // one that can still be changed is counted afresh each time
+  if (!Object.isFrozen(p)) return count()
+  let mine = counts.get(p)
+  if (!mine) counts.set(p, (mine = new Map()))
+  const key = q.covers ? `:${q.covers.join()}` : ''
+  let rows = mine.get(key)
+  if (!rows) mine.set(key, (rows = count()))
+  return rows
+}
 
-/** Counting takes longer than adding up, so what has been counted already can be handed in. */
-export function priceUp(p: Project, q: Quote, prices: Record<string, Price>, counted = quoteRows(p, q)): Sums {
-  const skip = new Set(q.skip)
-  const rows: PricedRow[] = counted.map((r) => {
+type Prices = Record<string, Price>
+
+/** What was counted, with the price of each and the time to fit it. */
+const withPrice = (counted: readonly MatRow[], prices: Prices): HeldRow[] =>
+  counted.map((r) => {
     const own = prices[r.key]
+    return { ...r, ...(own?.cost !== undefined ? { cost: own.cost } : {}), mins: own?.mins ?? usualMins(r), ...(own?.mins === undefined ? { guess: true as const } : {}) }
+  })
+
+/** Whether it, or its invoice, has gone out to somebody. */
+export const isOut = (q: Pick<Quote, 'sent' | 'invoice'>): boolean => !!(q.sent || q.invoice?.sent || q.invoice?.total !== undefined)
+
+/** Worked out by somebody else: a colleague, or another company whose job it is. It goes by their prices, and is paid to them. */
+export const byOthers = (p: Pick<Project, 'from'>, q: Pick<Quote, 'held'>): boolean => (q.held?.by || (p.from ? 'them' : who())) !== who()
+
+const theirPrices = (q: Quote): Prices => Object.fromEntries((q.held?.rows ?? []).map((r) => [r.key, { cost: r.cost, ...(r.guess ? {} : { mins: r.mins }) }]))
+
+/**
+ * What it comes to. One that has been sent goes by what was counted then; anything else by the drawing as it
+ * is, at the prices of whoever made it. Counting takes longer than adding up, so what has been counted already
+ * can be handed in.
+ */
+export const priceUp = (p: Project, q: Quote, prices: Prices, counted?: readonly MatRow[]): Sums =>
+  addUp(q, isOut(q) && q.held ? q.held.rows : withPrice(counted ?? quoteRows(p, q), byOthers(p, q) ? theirPrices(q) : prices))
+
+/** What it would come to from the drawing as it is now and these prices, whatever it was sent at and whoever made it. */
+export const priceNow = (p: Project, q: Quote, prices: Prices, counted?: readonly MatRow[]): Sums => addUp(q, withPrice(counted ?? quoteRows(p, q), prices))
+
+function addUp(q: Quote, all: readonly HeldRow[]): Sums {
+  const skip = new Set(q.skip)
+  const rows: PricedRow[] = all.map(({ guess, ...r }) => {
     const qty = q.qty?.[r.key] ?? r.qty
     const off = skip.has(r.key)
-    const mins = own?.mins ?? usualMins(r)
-    return { ...r, counted: r.qty, qty, off, cost: own?.cost, mins, guess: own?.mins === undefined, materials: off ? 0 : pence(qty * (own?.cost ?? 0) * (1 + q.markup / 100)), labour: off ? 0 : (qty * mins) / 60 }
+    return { ...r, counted: r.qty, qty, off, guess: !!guess, materials: off ? 0 : pence(qty * (r.cost ?? 0) * (1 + q.markup / 100)), labour: off ? 0 : (qty * r.mins) / 60 }
   })
   const on = rows.filter((r) => !r.off)
   const autoHours = on.reduce((a, r) => a + r.labour, 0)
@@ -86,6 +124,29 @@ export function priceUp(p: Project, q: Quote, prices: Record<string, Price>, cou
   const vat = pence((net * (q.vat ?? 0)) / 100)
   return { rows, autoHours, hours, cost, materials, labour, extras, discount, net, vat, total: pence(net + (q.reverse ? 0 : vat)), unpriced: on.filter((r) => r.cost === undefined && r.group !== 'connector').length, margin: pence(net - cost) }
 }
+
+/** What these sums were worked from, to be kept with the quote. */
+export const heldOf = (as: Sums, t: Trade): NonNullable<Quote['held']> => ({
+  ...(who() ? { by: who() } : {}),
+  rows: as.rows.map((r) => ({ key: r.key, group: r.group, label: r.label, ...(r.kind ? { kind: r.kind } : {}), qty: r.counted, ...(r.cost !== undefined ? { cost: r.cost } : {}), mins: r.mins, ...(r.guess ? { guess: true as const } : {}) })),
+  ...(t.payTo ? { payTo: t.payTo } : {}),
+  ...(t.vatNo ? { vatNo: t.vatNo } : {}),
+})
+
+/** Keep it at what these came to. One that somebody else made stays theirs, unless it is taken over. */
+export function hold(p: Pick<Project, 'from'>, q: Quote, as: Sums, t: Trade, takeOver = false): void {
+  const mine = heldOf(as, t)
+  q.held = takeOver || !byOthers(p, q) ? mine : { ...q.held, rows: mine.rows }
+}
+
+/** What it is of has been changed by hand, after it was sent: it is counted again, at the prices it had. */
+export function recount(p: Project, q: Quote, prices: Prices): void {
+  if (!isOut(q) || !q.held) return
+  q.held.rows = withPrice(quoteRows(p, q), { ...(byOthers(p, q) ? {} : prices), ...theirPrices(q) })
+}
+
+/** Where it is to be paid, and the VAT number on it: one's own, or those of whoever made it. */
+export const paidTo = (p: Pick<Project, 'from'>, q: Quote, t: Trade): { payTo: string; vatNo?: string } => (byOthers(p, q) ? { payTo: q.held?.payTo ?? '', vatNo: q.held?.vatNo } : { payTo: t.payTo, vatNo: t.vatNo })
 
 const four = (n: number) => String(n).padStart(4, '0')
 
@@ -107,19 +168,27 @@ export function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+/** Whether two sums of money are different ones. */
+export const differs = (a: number, b: number): boolean => Math.abs(a - b) > 0.004
+
 /**
- * Bring the price to the one that was agreed, when the drawing has moved on since: one line of its
+ * Bring the price to the one that was agreed, when its figures have been changed since: one line of its
  * own, so that nothing else on the quote changes.
  */
-export function chargeAgreed(q: Quote, now: Sums): void {
-  if (!q.sent) return
+export function chargeAgreed(q: Quote, now: Sums, agreed = q.sent?.total): void {
+  if (agreed === undefined) return
   const id = 'agreed'
   const old = q.lines.find((l) => l.id === id)
-  const gap = q.sent.total - now.total
-  const net = q.vat !== undefined && !q.reverse ? gap / (1 + q.vat / 100) : gap
-  const price = pence((old?.price ?? 0) + net)
+  // from the sum before VAT that comes to exactly that: worked from the difference it can be a penny out
+  const net = q.vat !== undefined && !q.reverse ? pence(agreed / (1 + q.vat / 100)) : agreed
+  const price = pence((old?.price ?? 0) + net - now.net)
   q.lines = q.lines.filter((l) => l.id !== id)
   if (price) q.lines.push({ id, text: 'Adjustment to the agreed price', qty: 1, price })
+  // with VAT put on since, there may be no sum that comes to it to the penny: the nearest is what was agreed
+  const comes = pence(net + (q.reverse ? 0 : pence((net * (q.vat ?? 0)) / 100)))
+  if (!differs(comes, agreed)) return
+  if (q.sent?.total === agreed) q.sent.total = comes
+  if (q.invoice?.total === agreed) q.invoice.total = comes
 }
 
 /** The electrician's own way of pricing, with anything never set filled in. */

@@ -4,6 +4,7 @@
 
 import { Building2, Cable, ChevronDown, ChevronRight, CornerDownLeft, FileText, FolderOpen, Footprints, LandPlot, Layers, NotebookText, Package, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useAccount } from '../account/state'
 import { roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
 import { circuitRef } from '../model/ops'
@@ -165,7 +166,7 @@ function FoundRow({ f, words, on, onGo, showBuild }: { f: Found; words: string[]
           aria-label="Open the note"
           onClick={(e) => {
             e.stopPropagation()
-            useStore.getState().jump({ screen: 'project', tab: 'notes', noteId: f.id, explorer: false })
+            onGo({ ...f, target: undefined }, false)
           }}
         >
           <NotebookText size={15} />
@@ -200,6 +201,8 @@ function FindPanel() {
   const screen = useStore((s) => s.ui.screen)
   const first = useStore.getState().ui
   const { setUi } = useStore.getState()
+  // what a customer has is called a build on every page of theirs
+  const job = useAccount((s) => s.me?.role === 'customer') ? 'build' : 'job'
   const inProject = !!p && screen === 'project'
   const [q, setQ] = useState(first.findQuery ?? '')
   const [group, setGroup] = useState<Group>('all')
@@ -268,7 +271,7 @@ function FindPanel() {
             <input
               ref={input}
               className="input"
-              placeholder={everywhere && !inProject ? 'Search every build…' : 'Find a room, circuit, socket, asset, note…'}
+              placeholder={everywhere && !inProject ? `Search every ${job}…` : 'Find a room, circuit, socket, asset, note…'}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label="Find anything"
@@ -304,10 +307,10 @@ function FindPanel() {
         {several && inProject && (
           <div className="find-scope">
             <button className={everywhere ? '' : 'on'} onClick={() => setEverywhere(false)}>
-              This build
+              This {job}
             </button>
             <button className={everywhere ? 'on' : ''} onClick={() => setEverywhere(true)}>
-              Every build
+              Every {job}
             </button>
           </div>
         )}
@@ -338,7 +341,7 @@ function FindPanel() {
                     <>
                       {' '}
                       <button className="link" onClick={() => setEverywhere(true)}>
-                        Look in every build
+                        Look in every {job}
                       </button>
                     </>
                   )}
@@ -361,7 +364,7 @@ function FindPanel() {
               ) : (
                 <div className="find-empty">
                   <Search size={22} />
-                  <div className="bold">Search every build on this device</div>
+                  <div className="bold">Search every {job} on this device</div>
                   <div className="small muted">A job, a client, an address, a room, a circuit, an asset tag, a serial number, a note, a certificate number — type any part of it.</div>
                 </div>
               )}

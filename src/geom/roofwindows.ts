@@ -58,14 +58,18 @@ const DORMER_PITCH = Math.tan((35 * Math.PI) / 180)
 /** The least a dormer can stand up from the slope and be worth building. */
 const LEAST = 0.3
 
-/** The slope over a place, the highest where there is more than one. */
-function slopeOver(faces: RoofFace[], over: ID, q: Vec2): { face: number; plane: Plane } | null {
-  let best: { face: number; plane: Plane } | null = null
-  faces.forEach((f, face) => {
-    if (f.kind !== 'slope' || f.levelId !== over || !pointInPoly(q, f.pts)) return
+/** The slope over a place, the highest where there is more than one: an overhang only where no roof has its own walls under there. */
+export function slopeOver(faces: RoofFace[], over: ID, q: Vec2): { face: number; plane: Plane; h: number } | null {
+  let best: { face: number; plane: Plane; h: number; own: boolean } | null = null
+  for (const [face, f] of faces.entries()) {
+    if (f.kind !== 'slope' || f.levelId !== over || !pointInPoly(q, f.pts)) continue
     const plane = planeOf(f)
-    if (plane && (!best || plane.at(q) > best.plane.at(q))) best = { face, plane }
-  })
+    if (!plane) continue
+    const h = plane.at(q)
+    const { x0, y0, x1, y1 } = f.within
+    const own = q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1
+    if (!best || (own === best.own ? h > best.h : own)) best = { face, plane, h, own }
+  }
   return best
 }
 
@@ -133,7 +137,8 @@ export function fitRoofWindow(faces: RoofFace[], l: Level, over: ID, w: RoofWind
     const mid = v(h.foot.reduce((s, c) => s + c.x, 0) / h.foot.length, h.foot.reduce((s, c) => s + c.y, 0) / h.foot.length)
     return h.foot.every((c) => {
       const k = v(mid.x + (c.x - mid.x) * 1.04, mid.y + (c.y - mid.y) * 1.04)
-      return pointInPoly(k, pts) && inside(v(mid.x + (c.x - mid.x) * 0.98, mid.y + (c.y - mid.y) * 0.98))
+      // all of it in the one slope, and none of it under another roof that runs into this one
+      return pointInPoly(k, pts) && slopeOver(faces, over, k)?.face === on.face && inside(v(mid.x + (c.x - mid.x) * 0.98, mid.y + (c.y - mid.y) * 0.98))
     })
   }
   for (let r = 0; r < 5; r += 0.05) {

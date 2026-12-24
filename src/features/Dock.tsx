@@ -5,10 +5,12 @@
 
 import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { isLuminaire } from '../model/catalog'
 import { ensureGrounds } from '../model/site'
 import { useProject, useStore, useUi, type Tool } from '../model/store'
 import { openTourMenu } from '../tour/state'
 import { useIsPhone } from '../ui/kit'
+import { sayRoom } from '../ui/room'
 import { RoofIcon } from './Roof'
 
 const StairsIcon = ({ size = 19 }: { size?: number }) => (
@@ -129,10 +131,12 @@ interface Btn {
   act: () => void
 }
 
-/** Buttons in a column that takes a second column, and a third, when there is not the height for one. */
-function Column({ items, rows, seps }: { items: Btn[]; rows: number; seps?: boolean }) {
-  const one = items.length <= rows
-  const cols = Math.max(1, Math.ceil(items.length / rows))
+/** Buttons in a column that takes a second column, and a third, when there is not the height for one. `fits`: how many go in a column. */
+function Column({ items, fits, seps }: { items: Btn[]; fits: number; seps?: boolean }) {
+  // each line between two groups takes up a little of the height as well
+  const lines = seps ? items.filter((b) => b.sep).length * 0.2 : 0
+  const one = items.length + lines <= fits
+  const cols = Math.max(one ? 1 : 2, Math.ceil(items.length / Math.floor(fits)))
   const each = Math.ceil(items.length / cols)
   return (
     <div className={`dock-col ${one ? 'one' : ''}`} style={one ? undefined : { gridTemplateRows: `repeat(${each}, auto)` }}>
@@ -181,13 +185,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     const ws = el?.closest('.workspace') as HTMLElement | null
     if (!el || !ws) return
     const tell = () => {
-      if (bar) {
-        ws.style.setProperty('--dock-b', `${el.offsetHeight + 8}px`)
-        ws.style.removeProperty('--dock-l')
-      } else {
-        ws.style.setProperty('--dock-l', `${el.offsetWidth + 20}px`)
-        ws.style.removeProperty('--dock-b')
-      }
+      sayRoom(ws)
       setRoom(ws.clientHeight)
     }
     tell()
@@ -196,8 +194,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     ro.observe(ws)
     return () => {
       ro.disconnect()
-      ws.style.removeProperty('--dock-b')
-      ws.style.removeProperty('--dock-l')
+      sayRoom(ws, el)
     }
   }, [bar])
 
@@ -207,14 +204,18 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   const active = TOOLS.find((t) => t.id === ui.tool) ?? TOOLS[0]
   const pick = (t: Tool) => setUi({ tool: t, chainFrom: undefined })
   const gardenName = isSite ? 'Grounds' : 'Garden'
+  /** Out of doors the lights have a button of their own, and it is that one that is lit with a light in hand. */
+  const lights = onGrounds && ui.tool === 'point' && isLuminaire(ui.placeKind)
   const houseName = isSite ? 'Buildings' : 'House'
 
   const btn = (t: ToolDef): Btn => {
     const pillar = onGrounds && t.id === 'board'
-    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && isSite ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof'), title: pillar ? 'Feeder pillar' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.label, tour: `tool-${t.id}`, act: () => pick(t.id) }
+    // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
+    const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : () => pick(t.id)
+    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && isSite ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point'), title: pillar ? 'Feeder pillar' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.label, tour: `tool-${t.id}`, act }
   }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }
-  const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: ui.tool === 'point' && onGrounds, title: 'Garden lights and outdoor power', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
+  const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: lights, title: 'Garden lights', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
   const outBtn: Btn = { key: 'out', label: gardenName, icon: <Trees size={19} />, title: `Go out to the ${gardenName.toLowerCase()}: lawns, patios, decking, fences and outdoor lights`, tour: 'tab-garden', sep: true, act: () => goOutdoors() }
   const inBtn: Btn = { key: 'in', label: houseName, icon: <House size={19} />, title: 'Back indoors', tour: 'tab-house', sep: true, act: goIndoors }
   const foldBtn: Btn = {
@@ -238,7 +239,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     return list
   }
 
-  const rows = Math.max(3, Math.floor((room - 30) / 46))
+  const fits = Math.max(3, (room - 30) / 46)
 
   if (shut)
     return (
@@ -273,11 +274,12 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
       flat.push(b)
       if (t.id === (attic ? 'dormer' : 'stairs') && !onWall) flat.push(roofBtn)
     }
+    if (onGrounds) flat.push(lightsBtn)
     if (!onWall) flat.push(onGrounds ? inBtn : outBtn)
     flat.push({ ...foldBtn, sep: true })
     return (
       <div ref={ref} className="float toolbar dock dk-side dk-flat" data-tour="dock">
-        <Column items={flat} rows={rows} seps />
+        <Column items={flat} fits={fits} seps />
       </div>
     )
   }
@@ -322,11 +324,11 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     )
   return (
     <div ref={ref} className="float toolbar dock dk-side dk-grouped" data-tour="dock">
-      <Column items={tabs} rows={rows} />
+      <Column items={tabs} fits={fits} />
       {row.length > 0 && (
         <>
           <div className="dock-div" />
-          <Column items={row} rows={rows} />
+          <Column items={row} fits={fits} />
         </>
       )}
     </div>

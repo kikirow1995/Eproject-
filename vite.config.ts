@@ -26,7 +26,11 @@ const headers = {
 
 export default defineConfig((({ mode }: { mode: string }) => ({
   base: './',
-  define: { __ACCOUNTS__: JSON.stringify(accounts(mode)) },
+  define: {
+    __ACCOUNTS__: JSON.stringify(accounts(mode)),
+    // which copy of the app somebody has, for when they say that something is wrong with it
+    __BUILD__: JSON.stringify(new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })),
+  },
   plugins: [
     react(),
     accounts(mode) && headers,

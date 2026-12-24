@@ -93,6 +93,19 @@
 p.pdf-wait {
   color: #cdd6e1;
 }
+/* the narrowest phones: the words say it, so that all three fit side by side */
+@media (max-width: 379px) {
+  .pdf-acts {
+    gap: 6px;
+  }
+  .pdf-acts .btn {
+    flex: 1 1 auto;
+    padding: 0 10px;
+  }
+  .pdf-acts .btn svg {
+    display: none;
+  }
+}
 @media (max-height: 520px) {
   .pdf-bar {
     padding-top: calc(3px + var(--safe-t));

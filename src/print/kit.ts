@@ -106,6 +106,14 @@ export const penFor =
     doc.setTextColor(...colour)
   }
 
+/** Cut a line short, with a mark to say so, where it would run into what is printed beside it, or off the page. */
+export function clip(doc: jsPDF, text: string, width: number, dots = '…'): string {
+  if (doc.getTextWidth(text) <= width) return text
+  let t = text
+  while (t.length > 1 && doc.getTextWidth(t + dots) > width) t = t.slice(0, -1)
+  return t.trimEnd() + dots
+}
+
 /** The head of a page that goes to a customer: whose it is on the left, what it is on the right. Gives back how far down it came. */
 export async function letterhead(
   doc: jsPDF,

@@ -1,9 +1,11 @@
-import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Home as HomeIcon, Inbox, Library, Lock, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { AssetsTab } from './features/AssetsTab'
 import { CircuitsTab } from './features/CircuitsTab'
 import { Find } from './features/Find'
 import { Home } from './features/Home'
+import { JobMenuHost } from './features/JobMenu'
+import { JobsScreen } from './features/Jobs'
 import { ModelTab } from './features/ModelTab'
 import { MoreTab } from './features/MoreTab'
 import { NotesTab } from './features/NotesTab'
@@ -14,14 +16,17 @@ import { ToolsScreen } from './features/Tools'
 import { openCount } from './model/notes'
 import { overall } from './model/progress'
 import { readOnly, useStore, type Tab, type UI } from './model/store'
-import { ErrorBoundary } from './ui/ErrorBoundary'
+import { ErrorBoundary, PopUp } from './ui/ErrorBoundary'
 import { Hosts } from './ui/Hosts'
 import { dialogOpen, fmtDate, Modal } from './ui/kit'
 import { goToPlace, startBack } from './platform/back'
 import { TourHost, openTourMenu } from './tour/state'
 import { twice } from './ui/lazy'
-import { useImporting } from './certs/importing'
-import { useSending } from './features/papers'
+import { doneImporting, useImporting } from './certs/importing'
+import { tellUs, useTelling } from './features/feedback'
+// always to hand: it is wanted most when something will not load
+import FeedbackSheet from './features/FeedbackSheet'
+import { doneSending, useSending } from './features/papers'
 import { Logo, useCompany } from './ui/Company'
 import { useAccount, type Role } from './account/state'
 
@@ -33,6 +38,7 @@ const AccountScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => impor
 const PeopleScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/People')) : nothing)
 const RequestsScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Requests')) : nothing)
 const CustomerHome = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/CustomerHome')) : nothing)
+const FeedbackScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Feedback')) : nothing)
 const PapersScreen = lazy(() => twice(() => import('./features/Papers')).then((m) => ({ default: m.PapersScreen })))
 const ImportHost = lazy(() => twice(() => import('./certs/ImportCerts')))
 const SendPaperHost = lazy(() => twice(() => import('./features/SendPaper')))
@@ -44,8 +50,9 @@ let started = false
 const CERTS_ONLY: Tab[] = ['certs', 'notes', 'more']
 
 /** The tabs of a job. On a phone some are along the bottom; the rest are reached from More. */
-const TABS: { id: Tab; label: string; client?: string; icon: ReactNode; phone?: boolean }[] = [
-  { id: 'model', label: 'Model', client: 'Look round', icon: <DraftingCompass size={20} />, phone: true },
+const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. */ client?: ReactNode; icon: ReactNode; phone?: boolean }[] = [
+  // both words do not fit along the bottom of a phone
+  { id: 'model', label: 'Model', client: <span>Look<span className="desk-only"> round</span></span>, icon: <DraftingCompass size={20} />, phone: true },
   { id: 'circuits', label: 'Circuits', icon: <CircuitBoard size={20} />, phone: true },
   { id: 'test', label: 'Test', client: 'Readings', icon: <Activity size={20} />, phone: true },
   { id: 'certs', label: 'Certs', icon: <FileText size={20} />, phone: true },
@@ -57,11 +64,13 @@ const TABS: { id: Tab; label: string; client?: string; icon: ReactNode; phone?: 
 
 /** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
 const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
+  { id: 'jobs', label: 'Jobs', icon: <Folders size={20} />, not: ['customer'], phone: true },
   { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
   { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
   { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'], phone: true },
   { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
   { id: 'tools', label: 'Tools', icon: <Wrench size={20} />, not: ['customer'] },
+  { id: 'feedback', label: 'Feedback', icon: <MessageSquareWarning size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'account', label: 'Account', icon: <UserRound size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} />, not: ['customer'] },
 ]
@@ -112,12 +121,14 @@ export default function App() {
   const from = useStore((s) => s.project?.from?.name)
   const role = useAccount((s) => s.me?.role)
   const asks = useAccount((s) => s.asks)
+  const told = useAccount((s) => s.told)
   const offers = useAccount((s) => s.offers?.length)
   const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
   const customer = role === 'customer'
   const [menu, setMenu] = useState(false)
   const sending = useSending((s) => !!s.at)
   const importing = useImporting((s) => !!s.at)
+  const telling = useTelling((s) => s.up)
   const { setUi } = useStore.getState()
 
   useEffect(() => {
@@ -168,7 +179,7 @@ export default function App() {
   const fallback = <div className="page muted">Loading…</div>
   const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who))
   // on a phone there is room for so many along the bottom
-  const few = screens.length + (hasProject ? 1 : 0) <= 5
+  const few = screens.length <= 5
   const leave = () => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))
   // on a phone, what is reached through More lights More up
   const underMore = tab === 'assets' || tab === 'progress'
@@ -226,17 +237,12 @@ export default function App() {
           </>
         ) : (
           <>
-            {hasProject && (
-              <button className="nav-item" onClick={() => setUi({ screen: 'project' })} title="Back to the open job">
-                <DraftingCompass size={20} />
-                Job
-              </button>
-            )}
             {screens.map((t) => (
-              <button key={t.id} className={`nav-item ${screen === t.id ? 'on' : ''} ${t.phone || few ? '' : 'desk-only'}`} onClick={() => setUi({ screen: t.id })} data-tour={t.who && `nav-${t.id}`}>
+              <button key={t.id} className={`nav-item ${screen === t.id ? 'on' : ''} ${t.phone || few ? '' : 'desk-only'}`} onClick={() => setUi({ screen: t.id })} data-tour={(t.who || t.id === 'jobs') && `nav-${t.id}`}>
                 {t.icon}
                 {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
+                {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
               </button>
             ))}
             {few ? (
@@ -248,6 +254,7 @@ export default function App() {
               <button className={`nav-item phone-only ${screens.some((t) => t.id === screen && !t.phone) ? 'on' : ''}`} onClick={() => setMenu(true)} aria-haspopup="dialog">
                 <Ellipsis size={20} />
                 More
+                {!!told && <span className="badge">{told}</span>}
               </button>
             )}
           </>
@@ -298,7 +305,7 @@ export default function App() {
             )}
           </div>
         )}
-        <ErrorBoundary key={`${screen}:${inProject ? tab : ''}`} leaveLabel="Home" onLeave={leave}>
+        <ErrorBoundary key={`${screen}:${inProject ? tab : ''}`} leaveLabel="Home" onLeave={leave} onTell={tellUs}>
           <Suspense fallback={fallback}>
             {inProject ? (
               <>
@@ -311,6 +318,8 @@ export default function App() {
                 {tab === 'notes' && <NotesTab />}
                 {tab === 'more' && <MoreTab />}
               </>
+            ) : screen === 'jobs' && !customer ? (
+              <JobsScreen />
             ) : screen === 'settings' ? (
               <SettingsScreen />
             ) : screen === 'tools' ? (
@@ -327,6 +336,8 @@ export default function App() {
               <PeopleScreen />
             ) : screen === 'requests' && role ? (
               <RequestsScreen />
+            ) : screen === 'feedback' && role ? (
+              <FeedbackScreen />
             ) : customer ? (
               <CustomerHome />
             ) : (
@@ -336,6 +347,7 @@ export default function App() {
         </ErrorBoundary>
       </main>
       <Find />
+      <JobMenuHost />
       {menu && (
         <Modal title="Go to" onClose={() => setMenu(false)}>
           <div className="go-list">
@@ -347,24 +359,31 @@ export default function App() {
               .map((t) => (
                 <button key={t.id} className={`go-item ${screen === t.id ? 'on' : ''}`} onClick={() => (setMenu(false), setUi({ screen: t.id }))}>
                   {t.icon} {t.label}
+                  {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
                 </button>
               ))}
             <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>
               <CirclePlay size={20} /> Guided demo
             </button>
+            {!role && (
+              <button className="go-item" onClick={() => (setMenu(false), tellUs())}>
+                <MessageSquareWarning size={20} /> Something wrong with the app?
+              </button>
+            )}
           </div>
         </Modal>
       )}
       {sending && (
-        <Suspense>
+        <PopUp onGone={doneSending}>
           <SendPaperHost />
-        </Suspense>
+        </PopUp>
       )}
       {importing && (
-        <Suspense>
+        <PopUp onGone={doneImporting}>
           <ImportHost />
-        </Suspense>
+        </PopUp>
       )}
+      {telling && <FeedbackSheet />}
       <Hosts />
       <TourHost />
     </div>

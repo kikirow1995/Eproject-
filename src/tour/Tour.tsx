@@ -176,7 +176,7 @@ function Menu() {
   const t = useTour()
   const cur = t.on ? STEPS[t.step].section : -1
   return (
-    <Modal title="Guided demo" onClose={closeTourMenu} wide>
+    <Modal title="Guided demo" onClose={closeTourMenu} wide className="tour-own">
       <div className="col gap12">
         <div className="muted">
           Watch a three-bedroom house with a garage and a garden being built, wired, tested and certified — one action at a time, each one explained. Sit through it all, pick the part you want, or leave it for now: it is always one tap away — the play button at the top of the Model and More tabs (on a phone, under More in the tools), the side bar, and the home screen.
@@ -228,7 +228,7 @@ function Menu() {
 function Leave() {
   const back = hasOrigin()
   return (
-    <Modal title="Leave the demo?" onClose={cancelLeave}>
+    <Modal title="Leave the demo?" onClose={cancelLeave} className="tour-own">
       <div className="col gap12">
         <div className="muted">The house the demo has built so far is a real job. Keep it to explore and change, and it is yours for good. Or clear it away: the demo can always build another.</div>
         <div className="col gap8">
@@ -236,7 +236,7 @@ function Leave() {
             Keep the demo house and explore it
           </button>
           <button className="btn lg" onClick={() => void leaveTour(false)}>
-            {back ? 'Clear it away and go back to my project' : 'Clear it away and go to the home screen'}
+            {back ? 'Clear it away and go back to my job' : 'Clear it away and go to the home screen'}
           </button>
           <button className="btn lg ghost" onClick={cancelLeave}>
             Carry on with the demo
@@ -252,7 +252,7 @@ function Back() {
   const step = STEPS[useTour((s) => s.step)]
   const back = hasOrigin()
   return (
-    <Modal title="Carry on with the demo?" onClose={() => void leaveTour(true)}>
+    <Modal title="Carry on with the demo?" onClose={() => void leaveTour(true)} className="tour-own">
       <div className="col gap12">
         <div className="muted">
           The app was closed part-way through the guided demo, at “{step.title}” in part {step.section + 1}: {SECTIONS[step.section].title}. This is the house it had built.
@@ -265,7 +265,7 @@ function Back() {
             Keep the house as it is and explore it
           </button>
           <button className="btn lg" onClick={() => void leaveTour(false)}>
-            {back ? 'Clear it away and go back to my project' : 'Clear it away and go to the home screen'}
+            {back ? 'Clear it away and go back to my job' : 'Clear it away and go to the home screen'}
           </button>
         </div>
       </div>

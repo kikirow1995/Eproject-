@@ -108,8 +108,10 @@ export function faceOf(level: Level, w: WallFace | undefined): WallFace | undefi
 /**
  * The wall nearest a place on the plan, seen from the side that place is on —
  * so tapping just inside a room's wall looks at that wall from inside the room.
+ * `out` says which way the side wanted looks, where that is known: in a corner two walls are as near as each other.
  */
-export function faceAt(level: Level, at: Vec2, max = 0.8): WallFace | undefined {
+export function faceAt(level: Level, at: Vec2, max = 0.8, out?: Vec2): WallFace | undefined {
+  const looks = (w: { a: Vec2; b: Vec2 }) => !out || dot(frame(w).n, out) > 0.7
   let best: { w: WallFace; d: number } | undefined
   const rooms = level.rooms.filter(walled)
   // the room the place is in comes first, so a party wall is seen from the side that was tapped
@@ -119,7 +121,8 @@ export function faceAt(level: Level, at: Vec2, max = 0.8): WallFace | undefined 
       const c = closestOnSeg(at, sd.a, sd.b)
       if (c.d > max || (best && c.d >= best.d - 1e-6)) return
       // from in no room at all, it is the outside of the wall that is seen
-      best = { w: inside.length ? { ...sd, roomId: r.id, side: i } : { a: sd.b, b: sd.a, roomId: r.id, side: i, out: true }, d: c.d }
+      const w: WallFace = inside.length ? { ...sd, roomId: r.id, side: i } : { a: sd.b, b: sd.a, roomId: r.id, side: i, out: true }
+      if (looks(w)) best = { w, d: c.d }
     })
   }
   if (best) return best.w
@@ -129,7 +132,8 @@ export function faceAt(level: Level, at: Vec2, max = 0.8): WallFace | undefined 
     if (c.d > max || (best && c.d >= best.d)) continue
     const f = frame(w)
     const front = dot(sub(at, c.pt), f.n) >= 0
-    best = { w: front ? { a: w.a, b: w.b } : { a: w.b, b: w.a }, d: c.d }
+    const side = front ? { a: w.a, b: w.b } : { a: w.b, b: w.a }
+    if (looks(side)) best = { w: side, d: c.d }
   }
   return best?.w
 }

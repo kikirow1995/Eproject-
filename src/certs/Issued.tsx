@@ -12,6 +12,7 @@ import { canSend } from '../platform/send'
 import { fmtDate, Modal, Toggle } from '../ui/kit'
 import { covering, makePdf, sendPdf, startRemedial, toCalendar } from './actions'
 import './certs.css'
+import { Boxes } from './DetailBoxes'
 import { called } from './names'
 import { mayNotify, registerRow, remedialsFor, unsettled } from './register'
 
@@ -34,7 +35,7 @@ export function Notice({ cert }: { cert: Certificate }) {
       <Toggle label="This work has to be notified to building control" checked={!!n?.needed} onChange={(v) => set({ needed: v })} />
       {n?.needed && (
         <>
-          <div className="cert-fields">
+          <Boxes>
             <div className="w6 field">
               <label>Notified on</label>
               <input type="date" value={n.sent ?? ''} onChange={(e) => set({ sent: e.target.value }, 'sent')} />
@@ -50,7 +51,7 @@ export function Notice({ cert }: { cert: Certificate }) {
               <label>Reference they gave you</label>
               <input value={n.ref ?? ''} onChange={(e) => set({ ref: e.target.value }, 'ref')} />
             </div>
-          </div>
+          </Boxes>
           <span className="tiny muted">{n.sent ? '' : 'Until it has a date it stays under “To notify” in the certificate library. '}If you are in a scheme, notify through it: check there what counts and how long you have. It is usually 30 days from finishing the work.</span>
         </>
       )}

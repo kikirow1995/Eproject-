@@ -77,7 +77,7 @@ export function toCalendar(list: readonly RegisterRow[], name: string): void {
 /** Ask, then take a certificate out of the open job. True when it went. */
 export async function deleteCertificate(c: Certificate): Promise<boolean> {
   const no = called(c)
-  const text = c.file ? `${no} and its PDF will be taken off this project. You can undo this.` : c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${no} will be removed from this project. You can undo this.`
+  const text = c.file ? `${no} and its PDF will be taken off this job. You can undo this.` : c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this job. You can undo this.` : `${no} will be removed from this job. You can undo this.`
   if (!(await confirmDialog('Delete this certificate?', text))) return false
   const { mutate, setUi, ui, toastUndo } = useStore.getState()
   if (ui.certId === c.id) setUi({ certId: undefined })

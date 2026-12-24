@@ -213,6 +213,31 @@ describe('observations written only on a certificate', () => {
     expect(openCount(p)).toBe(1)
   })
 
+  it('can be opened again after a confirmation said that they were done, until another says so', async () => {
+    const { issueCert } = await import('./life')
+    const p = bare()
+    const c = newCertificate('eicr', p, settings())
+    c.data.obs = [{ code: 'C2', text: 'Broken socket', where: 'Kitchen', item: '' }]
+    c.data.overall = 'UNSATISFACTORY'
+    p.certificates.push(c)
+    issueCert(p, c.id, settings(), FORM.eicr, [], '2026-01-10')
+    const confirm = (day: string) => {
+      const r = newCertificate('remedial', p, settings(), { about: c })
+      for (const x of r.data['tbl:works'] as Record<string, string>[]) x.done = '✓'
+      p.certificates.push(r)
+      issueCert(p, r.id, settings(), FORM.remedial, [], day)
+    }
+    confirm('2026-01-20')
+    expect(openCount(p)).toBe(0)
+    setDealt(p, c.id, 'Broken socket', false)
+    expect(openCount(p)).toBe(1)
+    setDealt(p, c.id, 'Broken socket', true)
+    expect([openCount(p), c.reopened, c.dealt]).toEqual([0, undefined, ['Broken socket']])
+    setDealt(p, c.id, 'Broken socket', false)
+    confirm('2026-02-20')
+    expect([openCount(p), c.reopened]).toEqual([0, undefined])
+  })
+
   it('are not listed twice where the job has them already', () => {
     const p = buildDemo()
     p.observations = [{ id: 'o1', code: 'C2', text: 'Loose', where: 'Hall', created: '', resolved: false }]

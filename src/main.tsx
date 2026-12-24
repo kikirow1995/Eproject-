@@ -6,6 +6,8 @@ import { ErrorBoundary } from './ui/ErrorBoundary'
 // listens for the browser's offer to install from the very start, before any screen asks
 import './platform/install'
 import { watchKeyboard } from './platform/keyboard'
+import { watchForOpening } from './platform/opening'
+import { watchForFeedback } from './features/feedback'
 
 // where there are accounts there is a door to come in by; where there are none, straight in
 const Start = __ACCOUNTS__ ? lazy(() => import('./account/Gate')) : App
@@ -37,6 +39,8 @@ window.addEventListener('orientationchange', () => window.setTimeout(settle, 250
 window.visualViewport?.addEventListener('resize', () => window.setTimeout(settle, 60))
 
 watchKeyboard()
+watchForOpening()
+watchForFeedback()
 
 // Offline support. Skipped inside sandboxed embeds, where service workers are unavailable.
 if ('serviceWorker' in navigator && import.meta.env.PROD && import.meta.env.MODE !== 'embed' && window.top === window.self) {

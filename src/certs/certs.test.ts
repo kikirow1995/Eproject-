@@ -518,6 +518,71 @@ describe('getting a certificate done', () => {
     expect(c.replacedBy).toBeUndefined()
   })
 
+  it('keeps a chain of amendments whole when one in the middle is deleted', () => {
+    const p = job()
+    const first = newCertificate('eic', p, S)
+    p.certificates = [first]
+    const issue = (c: Certificate, day: string) => issueCert(p, c.id, S, FORM.eic, [], day)
+    issue(first, '2026-01-10')
+    const a = amendCert(p, first.id)!
+    issue(a, '2026-02-10')
+    const b = amendCert(p, a.id)!
+    // one still being written follows on from what is left
+    dropCert(p, a.id)
+    expect([first.replacedBy, b.replaces]).toEqual([undefined, first.id])
+    issue(b, '2026-03-10')
+    const c = amendCert(p, b.id)!
+    issue(c, '2026-04-10')
+    dropCert(p, b.id)
+    expect([first.replacedBy, c.replaces, c.replacedBy]).toEqual([c.id, first.id, undefined])
+    dropCert(p, first.id)
+    expect([c.replaces, p.certificates.length]).toEqual([undefined, 1])
+  })
+
+  it('keeps what a confirmation of remedial work settled, through an amendment, a deletion and an undo', () => {
+    const p = job()
+    p.observations = ['o1', 'o2'].map((id) => ({ id, code: 'C2' as const, text: `Fault ${id}`, where: 'Hall', created: '', resolved: false }))
+    const c = newCertificate('eicr', p, S)
+    c.data.overall = 'UNSATISFACTORY'
+    p.certificates = [c]
+    issueCert(p, c.id, S, FORM.eicr, [], '2026-01-10')
+    const r = newCertificate('remedial', p, S, { about: c })
+    p.certificates.unshift(r)
+    for (const x of rows(r.data, 'works')) x.done = '✓'
+    const before = structuredClone(p)
+    issueCert(p, r.id, S, FORM.remedial, [], '2026-01-20')
+    const done = () => p.observations.map((o) => o.resolved)
+    expect(done()).toEqual([true, true])
+    // stepping back leaves it issued, and leaves done what it says is done
+    const back = keepIssued(p, before, true)
+    expect(back.certificates.find((x) => x.id === r.id)?.status).toBe('issued')
+    expect(back.observations.map((o) => o.resolved)).toEqual([true, true])
+    // amended to say that one of them was not done after all
+    const rev = amendCert(p, r.id)!
+    rows(rev.data, 'works').find((x) => x.rid === 'o2')!.done = ''
+    issueCert(p, rev.id, S, FORM.remedial, [], '2026-02-01')
+    expect(done()).toEqual([true, false])
+    // the first goes: the amendment says the same of the other
+    dropCert(p, r.id)
+    expect(done()).toEqual([true, false])
+    dropCert(p, rev.id)
+    expect(done()).toEqual([false, false])
+  })
+
+  it('says which circuit a Minor Works is for, never the whole installation', () => {
+    const p = job()
+    const c = newCertificate('meiwc', p, S)
+    c.data.circuitRef = ''
+    delete c.covers
+    p.certificates = [c]
+    expect(coverSummary(p, c)).toBe('')
+    c.data.circuitRef = '9. Outside light'
+    expect(coverSummary(p, c)).toBe('1 circuit: 9. Outside light')
+    issueCert(p, c.id, S, FORM.meiwc, [], '2026-01-10')
+    expect(c.whole).toBeUndefined()
+    expect(coverSummary(p, c)).toBe('1 circuit: 9. Outside light')
+  })
+
   it('keeps N/A in a copy, so that it is not full of gaps', () => {
     const p = job()
     const c = newCertificate('eic', p, S)

@@ -8,7 +8,7 @@ import { storage } from '../platform/storage'
 import { safeName } from './actions'
 import { pictureIds } from './photos'
 import { localToday } from './progress'
-import { isCompanyFile, takeCompany } from './company'
+import { isCompanyFile, settingsOn, takeCompany } from './company'
 import { makePack, readPack, sharedBy, type ShareOpts } from './share'
 import { migrate, useStore, type TakenIn } from './store'
 import { isTemplateFile, takeTemplates } from './templates'
@@ -67,7 +67,9 @@ export async function packFile(head: object, projects: Project[], one = false): 
 /** Every build on this device in one file, with how many are in it and how many could not be read. */
 export async function backupFile(): Promise<{ blob: Blob; builds: number; missed: number }> {
   await useStore.getState().save()
-  const { index, settings } = useStore.getState()
+  const { settings } = useStore.getState()
+  // another company's job is only being looked at: it is in their account, and is theirs to keep
+  const index = useStore.getState().index.filter((m) => !m.from)
   const got = await Promise.all(index.map((m) => buildOf(m.id)))
   const projects = got.filter((p) => !!p)
   const head: Omit<Backup, 'projects'> = { app: 'eproject', kind: 'backup', version: 1, made: new Date().toISOString(), settings }
@@ -81,18 +83,28 @@ export async function backupFile(): Promise<{ blob: Blob; builds: number; missed
 export async function backupAll(): Promise<void> {
   const { toast, setSettings } = useStore.getState()
   const { blob, builds, missed } = await backupFile()
-  if (!builds) return toast('There are no builds on this device to back up yet.')
+  if (!builds) return toast('There are no jobs on this device to back up yet.')
   const how = await sendFile(blob, `EProject-backup-${localToday()}.eproject.json`, 'EProject backup')
   // put away without choosing anywhere: nothing was saved
   if (how === 'cancelled') return
   setSettings((s) => void (s.lastBackup = new Date().toISOString()))
-  toast(`Backup of ${count(builds, 'build')} made — keep the file somewhere safe${missed ? `. ${count(missed, 'build')} could not be read and ${missed === 1 ? 'is' : 'are'} not in it.` : ''}`, missed ? 8000 : undefined)
+  toast(`Backup of ${count(builds, 'job')} made — keep the file somewhere safe${missed ? `. ${count(missed, 'job')} could not be read and ${missed === 1 ? 'is' : 'are'} not in it.` : ''}`, missed ? 8000 : undefined)
+}
+
+/** Save some of the builds in one file: the same as a whole backup, without what is set for the app itself. */
+export async function backupSome(ids: ID[]): Promise<void> {
+  await useStore.getState().save()
+  const got = (await Promise.all(ids.map(buildOf))).filter((p) => !!p)
+  if (!got.length) return useStore.getState().toast('Those could not be read.')
+  const head: Omit<Backup, 'projects'> = { app: 'eproject', kind: 'backup', version: 1, made: new Date().toISOString() }
+  const how = await sendFile(await packFile(head, got), `EProject-${count(got.length, 'job').replace(' ', '-')}-${localToday()}.eproject.json`, 'EProject backup')
+  if (how !== 'cancelled') useStore.getState().toast(`${count(got.length, 'job')} saved in one file`)
 }
 
 /** Save one build to a file, to keep or to pass to a colleague. */
 export async function exportProject(id: ID): Promise<void> {
   const p = await buildOf(id)
-  if (!p) return useStore.getState().toast('That project could not be loaded.')
+  if (!p) return useStore.getState().toast('That job could not be loaded.')
   await sendFile(await packFile({ app: 'eproject', version: 1 }, [p], true), `${safeName(p.name)}.eproject.json`, p.name)
 }
 
@@ -101,7 +113,8 @@ export async function clientFile(ids: ID[], o: ShareOpts): Promise<{ blob: Blob;
   await useStore.getState().save()
   const got = await Promise.all(ids.map((id) => buildOf(id).then((p) => p && migrate(p)).catch(() => undefined)))
   const list = got.filter((p) => !!p)
-  const { projects, ...head } = makePack(list, sharedBy(useStore.getState().settings), o)
+  const { settings } = useStore.getState()
+  const { projects, ...head } = makePack(list, (p) => sharedBy(settingsOn(p, settings)), o)
   return { blob: await packFile(head, projects), builds: list.length, missed: ids.length - list.length }
 }
 
@@ -109,7 +122,7 @@ export async function clientFile(ids: ID[], o: ShareOpts): Promise<{ blob: Blob;
 export const isBackup = (raw: unknown): raw is Backup => !!raw && typeof raw === 'object' && (raw as Backup).kind === 'backup' && Array.isArray((raw as Backup).projects)
 
 const trouble = (got: Pick<TakenIn, 'lost'> & { bad?: number }): string =>
-  [got.bad && `${count(got.bad, 'build')} in the file ${got.bad === 1 ? 'is' : 'are'} damaged and could not be brought in.`, got.lost && `There was no room on this device for ${count(got.lost, 'photo')}.`].filter(Boolean).join(' ')
+  [got.bad && `${count(got.bad, 'job')} in the file ${got.bad === 1 ? 'is' : 'are'} damaged and could not be brought in.`, got.lost && `There was no room on this device for ${count(got.lost, 'photo')}.`].filter(Boolean).join(' ')
 
 /** Bring in whatever a file holds, and say in words what came of it. */
 export async function takeIn(text: string): Promise<string> {
@@ -133,7 +146,7 @@ export async function takeIn(text: string): Promise<string> {
   }
   if (isBackup(raw)) {
     const got = await restoreBackup(raw.projects, raw.settings, raw.pictures)
-    const said = [got.added && `${count(got.added, 'build')} added`, got.replaced && `${got.replaced} brought up to date`, got.kept && `${got.kept} already here as up to date as the backup, so left as ${got.kept === 1 ? 'it is' : 'they are'}`].filter(Boolean).join(', ')
+    const said = [got.added && `${count(got.added, 'job')} added`, got.replaced && `${got.replaced} brought up to date`, got.kept && `${got.kept} already here as up to date as the backup, so left as ${got.kept === 1 ? 'it is' : 'they are'}`].filter(Boolean).join(', ')
     return [`Backup restored: ${said || 'nothing to change'}.`, trouble(got)].filter(Boolean).join(' ')
   }
   const got = readPack(raw)
@@ -153,10 +166,10 @@ export async function takeIn(text: string): Promise<string> {
   }
   const { how, lost } = await importProject(got.projects[0], { pictures: got.pictures })
   const said = {
-    added: 'Project imported.',
-    replaced: 'The build in that file was newer than the one here, so it has taken its place.',
-    same: 'That build was already here, just as it is in the file.',
-    beside: 'The build here has been worked on since that file was made. Both are kept: the one from the file has “(older version)” after its name.',
+    added: 'Job imported.',
+    replaced: 'The job in that file was newer than the one here, so it has taken its place.',
+    same: 'That job was already here, just as it is in the file.',
+    beside: 'The job here has been worked on since that file was made. Both are kept: the one from the file has “(older version)” after its name.',
   }[how]
   return [said, trouble({ lost })].filter(Boolean).join(' ')
 }

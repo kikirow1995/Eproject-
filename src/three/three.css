@@ -33,9 +33,27 @@
   right: calc(100% + 8px);
   bottom: 0;
   width: 232px;
+  max-height: calc(var(--room-h, 100vh) - 28px);
   padding: 4px;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* No height for one column of them. How much they take of the right-hand side is said for all that goes beside them. */
+.workspace[data-low]:not(.plan2d) {
+  --acts: 118px;
+}
+[data-low] .hud-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, auto);
+  justify-items: center;
+}
+/* nor for the map as well as whatever else has been opened */
+.workspace[data-low]:is(.has-tray, .operating) .minimap:not(.big),
+.workspace[data-low]:has(.diagram-hud, .show-round) .minimap:not(.big) {
+  display: none;
 }
 .hud-row {
   display: flex;
@@ -61,8 +79,46 @@
   color: var(--accent-text);
 }
 
+/* over the map if that has been put there: it has the way to go, and to stop going */
+.hud-top {
+  z-index: 27;
+}
 .walk .hud-top {
   min-width: 230px;
+}
+@media (min-width: 761px) and (min-height: 521px) {
+  .walk .hud-top {
+    max-width: calc(100% - 420px);
+  }
+  /* between the stick and the buttons */
+  .walk .walk-hint {
+    left: calc(150px + var(--safe-l));
+    right: 82px;
+  }
+}
+/* With the width for it, the details of what was tapped open beside the buttons down the right-hand side, not over them.
+   What is there otherwise moves along, or waits until they are shut. A panel put somewhere by hand is left where it was put. */
+@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
+  .workspace:not(.plan2d) > .inspector {
+    right: calc(var(--acts, 68px) + 10px);
+  }
+  .workspace:has(> .inspector:not([data-moved])) .minimap:not(.big, [data-moved]) {
+    display: none;
+  }
+  .workspace:has(> .inspector:not([data-moved])) .walk .hud-top {
+    left: 10px;
+    max-width: calc(100% - 330px - var(--acts, 68px));
+    transform: none;
+  }
+}
+@media (min-width: 1100px) and (min-height: 521px) {
+  .workspace:has(> .inspector:not([data-moved])) .minimap:not(.big, [data-moved]) {
+    display: block;
+    right: 386px;
+  }
+  .workspace:has(> .inspector:not([data-moved])) .walk .hud-top {
+    max-width: calc(100% - 596px);
+  }
 }
 .hud-top.tape {
   width: max-content;
@@ -133,7 +189,7 @@
 }
 .back-walk {
   left: 50%;
-  bottom: calc(var(--dock-b, 8px) + 10px);
+  bottom: calc(var(--dock-b, 8px) + 10px + var(--sheet, 0px));
   transform: translateX(-50%);
   white-space: nowrap;
   z-index: 21;
@@ -142,7 +198,7 @@
 /* showing somebody round */
 .show-round {
   left: calc(152px + var(--safe-l));
-  right: 74px;
+  right: calc(var(--acts, 68px) + 6px);
   bottom: 14px;
   max-width: 520px;
   margin-inline: auto;
@@ -165,7 +221,7 @@
 }
 .shot-pic {
   width: 100%;
-  max-height: 46vh;
+  max-height: calc(var(--app-h) * 0.46);
   object-fit: contain;
   border-radius: 10px;
   background: var(--panel-2);
@@ -182,7 +238,7 @@
   .show-round {
     left: 8px;
     right: 74px;
-    bottom: 152px;
+    bottom: calc(152px + var(--sheet, 0px));
   }
   .round-what {
     max-height: 9em;
@@ -200,7 +256,7 @@
     right: 138px;
     top: 10px;
     bottom: auto;
-    transform: none;
+    margin-inline: 0 auto;
     max-width: none;
     text-align: left;
   }
@@ -208,26 +264,106 @@
     min-width: 0;
     width: calc(100% - 20px);
   }
+  /* it takes the whole width: the map goes under it */
+  .minimap.low {
+    top: 68px;
+  }
 }
-@media (max-height: 520px) {
+/* the wiring diagram and the map, where there is not the height for both (see ui/room.ts) */
+[data-snug] .view3d:has(> .diagram-hud) .minimap.low {
+  display: none;
+}
+@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
+  [data-snug] .view3d:has(> .diagram-hud) .minimap:not(.big) {
+    display: none;
+  }
+}
+/* little height on an upright phone (see ui/room.ts): the buttons in two columns, with everything else above them */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  [data-short] .hud-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(3, auto);
+    justify-items: center;
+  }
+  [data-short] .hud-more {
+    right: 0;
+    bottom: calc(100% + 8px);
+    max-height: calc(var(--room-h, 100vh) - 176px);
+  }
+  [data-short] .hud-row {
+    min-height: 38px;
+  }
+  [data-short] .show-round,
+  [data-short] .view3d .diagram-hud {
+    right: 8px;
+    bottom: calc(170px + var(--sheet, 0px));
+  }
+  [data-short]:not(.plan2d) .tray {
+    top: 8px;
+    bottom: auto;
+    right: 8px;
+  }
+  [data-short] .round-what {
+    max-height: 4.2em;
+  }
+  [data-short] .view3d:has(> .diagram-hud) .minimap,
+  [data-low] .minimap:not(.big) {
+    display: none;
+  }
+  /* the smallest of them with a strip along the top of the page as well: there is the room for one thing at a time */
+  [data-low].has-tray .hud-actions,
+  [data-low].has-tray .tray-hint,
+  [data-low].has-tray .tray-status,
+  [data-low] .view3d:has(> .diagram-hud:not(.folded, [data-moved])) :is(.hud-actions, .joystick) {
+    display: none;
+  }
+  [data-low]:not(.plan2d) .joystick {
+    bottom: calc(8px + var(--sheet, 0px));
+  }
+  [data-low] .view3d .diagram-hud:not(.folded) {
+    bottom: calc(8px + var(--sheet, 0px));
+    max-height: calc(100% - 16px);
+  }
+  [data-low] .view3d:has(> .hud-top) .diagram-hud:not(.folded) {
+    max-height: calc(100% - 76px);
+  }
+}
+@media (max-height: 520px) and (min-width: 600px) {
+  /* what is said along the top comes down to it */
+  [data-low] .joystick {
+    bottom: 8px;
+  }
+  /* beside the map */
   .walk-hint {
     left: 10px;
-    right: 220px;
+    right: calc(var(--acts, 68px) + 152px);
     top: 10px;
     bottom: auto;
-    transform: none;
-    width: fit-content;
+    margin-inline: 0 auto;
     max-width: none;
     text-align: left;
   }
   .walk .hud-top {
-    max-width: calc(100% - 240px);
+    max-width: calc(100% - 172px - var(--acts, 68px));
     left: 10px;
     transform: none;
   }
   .minimap.big {
     width: min(560px, calc(100% - 20px));
     height: calc(100% - 20px);
+  }
+}
+/* a tablet or a laptop with a strip along the top of the page, or a short window: not the height for the map over the
+   buttons, so it goes beside them, and what is said along the top makes way for it */
+@media (min-width: 761px) and (min-height: 521px) {
+  [data-short] .minimap:not(.big) {
+    right: calc(var(--acts, 68px) + 10px);
+  }
+  [data-short] .walk .hud-top {
+    left: 10px;
+    max-width: calc(100% - 220px - var(--acts, 68px));
+    transform: none;
   }
 }
 .minimap .mini-corner svg {

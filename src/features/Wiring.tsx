@@ -1,5 +1,6 @@
 import { AlertTriangle, Check, CircleHelp, Fan, Hand, Lightbulb, Minus, MousePointerClick, Pencil, Plus, RefreshCw, Route as RouteIcon, ShieldCheck, Sparkles, ToggleLeft, TreePine, Undo2, X } from 'lucide-react'
 import { workFrom } from '../model/operate'
+import { calcAll } from '../elec/calc'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, mergeSpec } from '../elec/cables'
 import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeKey, routeKind, routeOf, type Route, type RouteIssue, type Where } from '../elec/routes'
@@ -47,12 +48,13 @@ import {
 } from '../model/lighting'
 import { pointKind } from '../model/catalog'
 import { clearRoute, legsOf, setLeg } from '../model/legs'
-import { ringTail, setCable } from '../model/ops'
+import { ringIfRound, ringTail, setCable } from '../model/ops'
 import { ringToBoard, startCable } from '../model/placing'
 import { useHints, useProject, useStore } from '../model/store'
 import type { Cable, Circuit, ID, JoinType, Leg, OutsideRun, Project, RouteMode } from '../model/types'
 import { useState } from 'react'
-import { Field, Modal, Num, NumInput, Seg, Select, Toggle } from '../ui/kit'
+import { Field, Modal, Seg, Select, Toggle } from '../ui/kit'
+import { Size, SizeInput } from '../ui/size'
 import { isAway } from '../model/away'
 import { Heed, RidButton, type What } from '../ui/Heed'
 
@@ -224,14 +226,11 @@ function OutsideControls({ cb, c, r }: { cb: Cable; c: Circuit | undefined; r: R
       </div>
       {cb.outside && (
         <>
-          <Num
+          <Size
             label={`${info.atLabel} ${r.outside === 'buried' || r.outside === 'duct' ? 'below ground' : 'above ground'}`}
-            unit="m"
-            dp={2}
             min={info.min}
-            required
             value={cb.outsideAt ?? info.at}
-            onChange={(v) => set((x) => void (x.outsideAt = v ?? info.at), `oa${cb.id}`)}
+            onChange={(v, visit) => set((x) => void (x.outsideAt = v), `oa${cb.id}:${visit}`)}
           />
           <div className="tiny muted">{info.advice}</div>
         </>
@@ -461,7 +460,7 @@ function Stretches({ cb }: { cb: Cable }) {
                 )}
                 {leg && onWall && (
                   <span className="with-unit" style={{ flex: '0 0 104px' }}>
-                    <NumInput className="input sm" value={leg.h ?? WALL_H} onChange={(h) => put(i, { ...leg, h: Math.max(0, h ?? WALL_H) })} step={0.05} min={0} dp={2} title={`Height of stretch ${i + 1} above the floor`} />
+                    <SizeInput className="input sm" value={leg.h ?? WALL_H} onChange={(h) => put(i, { ...leg, h: Math.max(0, h) })} min={0} title={`Height of stretch ${i + 1} above the floor`} />
                     <span className="unit">m up</span>
                   </span>
                 )}
@@ -541,7 +540,8 @@ function pick(groupId: ID) {
   const st = act()
   const g = st.project?.switching.find((x) => x.id === groupId)
   const sw = st.project?.points.find((x) => x.id === g?.switches[0])
-  st.setUi({ pickGroup: groupId, mode: '2d', tool: 'select', diagram: false, ...(sw ? { buildingId: sw.buildingId, levelId: sw.levelId } : {}) })
+  // on the plan: looking at one wall there may be no light to tap
+  st.setUi({ pickGroup: groupId, mode: '2d', tool: 'select', face: 'plan', pickWall: false, diagram: false, ...(sw ? { buildingId: sw.buildingId, levelId: sw.levelId } : {}) })
 }
 
 /** A switch plate: each gang, what it works and with which other switches. */
@@ -854,6 +854,36 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
 }
 
 // ───────── Ring finals ─────────
+
+/** A circuit put in as a radial that goes out from its board and back to it: one press makes it the ring it is. */
+export function RingOffer({ circuitId }: { circuitId: ID | undefined }) {
+  const p = useProject()
+  const c = p.circuits.find((x) => x.id === circuitId)
+  const r = c && calcAll(p).get(c.id)
+  if (!c || !r?.looped || isAway(p, `d:${c.id}:looped`, 'd:looped')) return null
+  const said = 'It goes out from the board and comes back to it, so it is worked out as a ring. Make it a ring final, and r1, rn and r2 go on its tests and its certificate.'
+  return (
+    <div className="tie-card col gap6">
+      <div className="small row" style={{ alignItems: 'flex-start' }}>
+        <div className="grow">
+          <b>This radial is wired as a ring.</b> {said}
+        </div>
+        <RidButton k={`d:${c.id}:looped`} kind="d:looped" title={c.name} text={`This radial is wired as a ring. ${said}`} />
+      </div>
+      <div className="row gap6 wrap">
+        <button
+          className="btn sm primary"
+          onClick={() => {
+            act().mutate((d) => void ringIfRound(d, c.id))
+            act().toastUndo(`${c.name} is a ring final now`)
+          }}
+        >
+          <Undo2 size={15} /> Make it a ring final
+        </button>
+      </div>
+    </div>
+  )
+}
 
 /** Shown wherever a ring final has not yet been brought back to its board, with the two ways of doing it. */
 export function RingOpen({ circuitId }: { circuitId: ID | undefined }) {

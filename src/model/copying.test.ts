@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { bbox, dist, rectPoly, v } from '../geom/geom'
+import { floorArea } from '../geom/regions'
 import { placeAuto } from './auto'
 import { copyFloor, copyRoom } from './copying'
-import { addBoard, addOpening, addRoom, addWall, connect, newProject, syncSpaces } from './ops'
+import { groupLetter, groupOfLight } from './lighting'
+import { addBoard, addCircuit, addOpening, addPoint, addRoom, addWall, closeRing, connect, isRingClosed, newProject, syncSpaces } from './ops'
 import type { Building, Level, Project } from './types'
 
 const S = Math.PI / 2
@@ -106,6 +108,132 @@ describe('copying a room', () => {
     expect(bbox(made.poly)).toMatchObject({ minX: 4, maxX: 8 })
     expect(l.openings.map((o) => o.x)).toEqual([2, 6])
     expect(l.rooms).toHaveLength(2)
+  })
+})
+
+describe('what comes with a room that is copied', () => {
+  /** Two lights on a gang each of the one plate, in a bedroom, and a ring of eight sockets of which three are in it. */
+  function two() {
+    const f = flat()
+    const { p, b, l } = f
+    const at = { buildingId: b.id, levelId: l.id }
+    const c = p.circuits.find((x) => x.id === p.points.find((q) => q.id === f.ids.lamp)!.circuitId)!
+    const other = placeAuto(p, 'light', { ...at, x: 1, y: 1.5, angle: 0, h: 2.4 }).pointId
+    // the second light on a gang of its own
+    for (const g of p.switching) g.lights = g.lights.filter((id) => id !== other)
+    p.switching.push({ id: 'second', lights: [other], switches: [f.ids.sw] })
+    p.points.find((x) => x.id === f.ids.sw)!.kind = 'switch2'
+    return { ...f, c, other }
+  }
+
+  it('is which gang works which light, on the same circuit or on a new one', () => {
+    for (const wiring of ['same', 'new'] as const) {
+      const { p, bed, ids, other } = two()
+      const was = p.switching.map((g) => [...g.lights, ...g.switches])
+      const had = new Set(p.points.map((x) => x.id))
+      copyRoom(p, bed.id, { wiring })
+      const made = p.points.filter((x) => !had.has(x.id))
+      const lamps = made.filter((x) => x.kind === 'light')
+      expect(lamps).toHaveLength(2)
+      const letters = lamps.map((x) => groupLetter(p, groupOfLight(p, x.id)!))
+      expect(new Set(letters).size).toBe(2)
+      const plate = made.find((x) => x.kind === 'switch2')!
+      expect(lamps.map((x) => groupOfLight(p, x.id)!.switches)).toEqual([[plate.id], [plate.id]])
+      // and the ones that were there are as they were
+      expect(p.switching.slice(0, 2).map((g) => [...g.lights, ...g.switches])).toEqual(was)
+      expect(groupOfLight(p, ids.lamp)).not.toBe(groupOfLight(p, other))
+      for (const x of made) expect(reaches(p, x.id, p.boards[0].id)).toBe(true)
+    }
+  })
+
+  it('is switching on every circuit, where the lights are on two of them', () => {
+    const { p, bed, b, l } = flat()
+    const c2 = addCircuit(p, p.boards[0].id, 'lights', { name: 'Lights 2' })
+    const at = { buildingId: b.id, levelId: l.id }
+    const lamp = addPoint(p, 'light', { ...at, x: 1, y: 1, angle: 0, h: 2.4 }, c2.id)
+    const sw = addPoint(p, 'switch1', { ...at, x: 2.6, y: 3, angle: -S, h: 1.2 }, c2.id)
+    expect(groupOfLight(p, lamp.id)!.switches).toEqual([sw.id])
+    const had = new Set(p.points.map((x) => x.id))
+    copyRoom(p, bed.id, { wiring: 'new' })
+    const lamps = p.points.filter((x) => !had.has(x.id) && x.kind === 'light')
+    expect(lamps.map((x) => groupOfLight(p, x.id)?.switches.length)).toEqual([1, 1])
+    expect(new Set(lamps.map((x) => x.circuitId)).size).toBe(2)
+  })
+
+  it('is a ring that comes back to the board, though only part of it was in the room', () => {
+    const { p, b, l, bed } = flat()
+    const at = { buildingId: b.id, levelId: l.id, h: 0.45 }
+    const ring = addCircuit(p, p.boards[0].id, 'ring', { name: 'Ring' })
+    // out through the hall, round the bedroom, back through the hall, into the bedroom once more and home
+    const spots = [[0, 4.5, 0], [0, 2, 0], [0, 1, 0], [2, 0, S], [4, 4.5, Math.PI], [4, 1, Math.PI], [3, 5, -S]]
+    for (const [x, y, angle] of spots) addPoint(p, 'socket2', { ...at, x, y, angle }, ring.id)
+    closeRing(p, ring.id)
+    expect(isRingClosed(p, ring.id)).toBe(true)
+    copyRoom(p, bed.id, { wiring: 'new' })
+    const made = p.circuits.at(-1)!
+    expect(made.kind).toBe('ring')
+    expect(p.points.filter((x) => x.circuitId === made.id)).toHaveLength(4)
+    expect(isRingClosed(p, made.id)).toBe(true)
+    // every socket on it has a leg in and a leg out: none is on the end of a spur
+    for (const x of p.points.filter((q) => q.circuitId === made.id)) expect(p.cables.filter((k) => k.circuitId === made.id && (k.a.id === x.id || k.b.id === x.id))).toHaveLength(2)
+  })
+
+  it('is a whole ring too where both ends of it at the board were in the room, or it has a spur', () => {
+    const { p, b, l, bed } = flat()
+    const at = { buildingId: b.id, levelId: l.id, h: 0.45 }
+    const ring = addCircuit(p, p.boards[0].id, 'ring', { name: 'Ring' })
+    const spots = [[0, 1, 0], [2, 0, S], [4, 4.5, Math.PI], [0, 4.5, 0], [4, 1, Math.PI]]
+    const s = spots.map(([x, y, angle]) => addPoint(p, 'socket2', { ...at, x, y, angle }, ring.id))
+    closeRing(p, ring.id)
+    // off the second one, and the last to be wired
+    addPoint(p, 'socket1', { ...at, x: 3, y: 0, angle: S }, ring.id, { t: 'p', id: s[1].id })
+    copyRoom(p, bed.id, { wiring: 'new' })
+    const made = p.circuits.at(-1)!
+    const mine = p.points.filter((x) => x.circuitId === made.id)
+    expect(mine).toHaveLength(4)
+    expect(isRingClosed(p, made.id)).toBe(true)
+    const legs = (id: string) => p.cables.filter((k) => k.circuitId === made.id && (k.a.id === id || k.b.id === id)).length
+    expect(legs(p.boards[0].id)).toBe(2)
+    // the spur is still a spur, off the one it came off
+    expect(mine.map((x) => legs(x.id)).sort()).toEqual([1, 2, 2, 3])
+    expect(legs(mine.find((x) => x.kind === 'socket1')!.id)).toBe(1)
+  })
+
+  it('takes what was a spur off a socket outside the room into the ring in its place', () => {
+    const { p, b, l, bed } = flat()
+    const at = { buildingId: b.id, levelId: l.id, h: 0.45 }
+    const ring = addCircuit(p, p.boards[0].id, 'ring', { name: 'Ring' })
+    const s = [[0, 4.5, 0], [4, 4.5, Math.PI]].map(([x, y, angle]) => addPoint(p, 'socket2', { ...at, x, y, angle }, ring.id))
+    closeRing(p, ring.id)
+    addPoint(p, 'socket2', { ...at, x: 4, y: 1, angle: Math.PI }, ring.id, { t: 'p', id: s[1].id })
+    copyRoom(p, bed.id, { wiring: 'new' })
+    const made = p.circuits.at(-1)!
+    const only = p.points.filter((x) => x.circuitId === made.id)
+    expect(only).toHaveLength(1)
+    // out to it and back
+    expect(p.cables.filter((k) => k.circuitId === made.id && [k.a.id, k.b.id].includes(only[0].id))).toHaveLength(2)
+    expect(isRingClosed(p, made.id)).toBe(true)
+  })
+
+  it('is the wall that stands in it, a cupboard, a bathroom and the name of a part of it', () => {
+    const { p, b, l, bed } = flat()
+    addWall(p, b.id, l.id, v(2, 0), v(2, 1))
+    addOpening(p, b.id, l.id, { kind: 'gap', x: 2, y: 0.5, angle: S, width: 0.6, height: 2, sill: 0 })
+    addRoom(p, b.id, l.id, rectPoly(v(3, 0), v(4, 1.5)), 'bathroom', 'Shower room')
+    l.rooms.push({ id: 'z', name: 'Dressing area', type: 'other', poly: rectPoly(v(0, 2), v(1, 3)), source: 'zone' })
+    const walls = l.walls.length
+    const n = l.rooms.length
+    const nid = copyRoom(p, bed.id, { mirror: true, wiring: 'none' })!
+    expect(l.walls).toHaveLength(walls + 1)
+    const nib = l.walls.at(-1)!
+    expect([nib.a.x, nib.b.x]).toEqual([6, 6])
+    expect(l.openings.filter((o) => o.kind === 'gap').map((o) => o.x)).toEqual([2, 6])
+    expect(l.rooms.slice(n).map((r) => [r.name, r.source, bbox(r.poly).minX, Math.round(floorArea(l, r) * 10) / 10])).toEqual([
+      ['Bedroom 2', undefined, 4, 10.5],
+      ['Shower room 2', undefined, 4, 1.5],
+      ['Dressing area 2', 'zone', 7, 1],
+    ])
+    expect(l.rooms[n].id).toBe(nid)
   })
 })
 

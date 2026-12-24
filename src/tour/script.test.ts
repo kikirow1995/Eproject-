@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { calcCircuit } from '../elec/calc'
 import { routeOf } from '../elec/routes'
+import { pointInPoly } from '../geom/geom'
 import { roofForm } from '../geom/roof'
 import { groundHeight } from '../model/ground'
 import { isRingClosed } from '../model/ops'
@@ -32,7 +33,9 @@ describe('the guided demo', () => {
 
   it('builds a three-bedroom house with a garage, on two floors, with stairs and a roof', () => {
     const house = p.buildings.find((b) => !b.grounds)!
-    expect(house.levels).toHaveLength(2)
+    // and the attic that comes with the roof, with a window or two in it however the step after was come to
+    expect(house.levels.map((l) => !!l.attic)).toEqual([false, false, true])
+    expect(house.levels[2].roofWindows?.map((w) => w.kind).sort()).toEqual(['dormer', 'window'])
     const [g, f] = house.levels
     expect(g.rooms.map((r) => r.name).sort()).toEqual(['Cloakroom', 'Garage', 'Hall', 'Kitchen / diner', 'Living room', 'Utility'])
     expect(g.rooms.find((r) => r.name === 'Garage')?.type).toBe('garage')
@@ -44,6 +47,14 @@ describe('the guided demo', () => {
     const form = roofForm(house)
     expect(form?.parts.length).toBeGreaterThanOrEqual(2)
     expect(house.roofParts?.[0]?.roof.kind).toBe('mono')
+  })
+
+  it('puts the switch for the shower on the landing, outside the bathroom', () => {
+    const f = p.buildings.find((b) => !b.grounds)!.levels[1]
+    const iso = p.points.find((x) => x.kind === 'isolator')!
+    // on the wall between the two, so it is the side it faces that counts
+    const at = { x: iso.x + Math.cos(iso.angle) * 0.3, y: iso.y + Math.sin(iso.angle) * 0.3 }
+    expect(f.rooms.filter((r) => pointInPoly(at, r.poly)).map((r) => r.type)).toEqual(['landing'])
   })
 
   it('lays a garden at several heights', () => {

@@ -147,7 +147,7 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
           <ScopePicker value={scope} onChange={setScope} one={one} />
           {repeat && (
             <div className="card tight">
-              <Toggle label="Leave off the readings already in the project" checked={afresh} onChange={setAfresh} />
+              <Toggle label="Leave off the readings already in the job" checked={afresh} onChange={setAfresh} />
               <span className="tiny muted">There {tested.length === 1 ? 'is 1 circuit' : `are ${tested.length} circuits`} with readings, and this job has been certified before. Leave them off for a new inspection; anything you type on the Test tab from now on can still be pulled in.</span>
             </div>
           )}

@@ -396,6 +396,23 @@ export function blank(name = 'New diagram'): Schematic {
   return b.done(name, '')
 }
 
+/** Some lights or fans, and the switches that work them. */
+interface LightSet {
+  switches: string[]
+  lights: string[]
+  fanOnly?: boolean
+  dead?: boolean
+}
+
+/** Every set of lights and fans on a circuit, one with no switch counted by itself. With none there is nothing to draw. */
+export function lightSets(p: Project, circuitId: string): LightSet[] {
+  const pts = new Map(p.points.map((x) => [x.id, x]))
+  const groups = p.switching.filter((g) => worked(g).some((id) => pts.get(id)?.circuitId === circuitId))
+  const grouped = new Set(groups.flatMap(worked))
+  const loose = p.points.filter((x) => x.circuitId === circuitId && isLamp(x.kind) && !grouped.has(x.id))
+  return [...groups.map((g) => ({ switches: g.switches.filter((id) => pts.has(id)), lights: worked(g).filter((id) => pts.has(id)), fanOnly: !g.lights.length })), ...loose.map((x) => ({ switches: [], lights: [x.id] }))].filter((r) => r.lights.length)
+}
+
 /**
  * A lighting circuit of the building, drawn so that it can be switched: each set of lights with the
  * switches that work it — one-way, two-way, with intermediates, or a detector — fed from the circuit's own
@@ -425,15 +442,12 @@ export function fromLighting(p: Project, circuitId: string, perColumn = 4): Sche
     const kind = pointKind(pt.kind).label
     return room ? `${room} ${kind.toLowerCase()}` : kind
   }
-  const groups = p.switching.filter((g) => worked(g).some((id) => pts.get(id)?.circuitId === c.id))
-  const grouped = new Set(groups.flatMap(worked))
-  const loose = p.points.filter((x) => x.circuitId === c.id && isLamp(x.kind) && !grouped.has(x.id))
   const exp = pointExpectations(p, resultFor(p, c))
   // with no cables at all there is nothing to follow, and it is drawn as it is meant to be
   const cabled = [...exp.values()].some((e) => e.connected)
   const reached = (id: string) => !cabled || !!exp.get(`p:${id}`)?.connected
   const wired = (r: { switches: string[] }, id: string) => reached(id) && (!r.switches.length || r.switches.some(reached))
-  const all: { switches: string[]; lights: string[]; fanOnly?: boolean; dead?: boolean }[] = [...groups.map((g) => ({ switches: g.switches.filter((id) => pts.has(id)), lights: worked(g).filter((id) => pts.has(id)), fanOnly: !g.lights.length })), ...loose.map((x) => ({ switches: [], lights: [x.id] }))].filter((r) => r.lights.length)
+  const all: LightSet[] = lightSets(p, circuitId)
   if (!all.length) return undefined
   const dark: string[] = []
   const rows = all.map((r) => {

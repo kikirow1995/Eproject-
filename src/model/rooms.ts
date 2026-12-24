@@ -1,7 +1,7 @@
 // Giving a room a size by typing it.
 
-import { bbox, dist, polyArea, soundOutline, v } from '../geom/geom'
-import { carriedBy, carryEdges, holdWalls, moveWalls } from './carry'
+import { bbox, dist, soundOutline, v } from '../geom/geom'
+import { holdWalls, moveWalls, reshapeRoom, takeHold } from './carry'
 import { syncSpaces } from './ops'
 import type { Building, Level, Project, Room, Vec2 } from './types'
 
@@ -35,7 +35,7 @@ export function roomSize(r: Room): { width?: number; depth?: number } {
   return { width: farSide(r, 'x') && bb.maxX - bb.minX, depth: farSide(r, 'y') && bb.maxY - bb.minY }
 }
 
-/** Give a room a width or a depth: its right-hand or its bottom wall is moved, and all that is on it. */
+/** Give a room a width or a depth: its right-hand or its bottom wall is moved, and all that is on it. False when it cannot be, and nothing has been. */
 export function setRoomSize(p: Project, b: Building, l: Level, r: Room, axis: Axis, size: number): boolean {
   const side = farSide(r, axis)
   if (!side || size < 0.3) return false
@@ -47,10 +47,10 @@ export function setRoomSize(p: Project, b: Building, l: Level, r: Room, axis: Ax
   if (r.source !== 'walls') {
     const poly = r.poly.map((q) => (Math.abs(q[axis] - side.at) < NEAR ? shift(q) : { ...q }))
     if (!soundOutline(poly, r.poly)) return false
-    const held = carriedBy(p, b, l, { ...r, poly: r.poly.map((q) => ({ ...q })) })
-    r.poly = poly
-    carryEdges(p, l, held, poly)
-    if (!r.source) syncSpaces(l)
+    const on = (q: Vec2) => Math.abs(q[axis] - side.at) < NEAR
+    const sides = r.poly.flatMap((q, i) => (on(q) && on(r.poly[(i + 1) % r.poly.length]) ? [i] : []))
+    const went = reshapeRoom(p, l, takeHold(p, b, l, r, sides), poly)
+    if (!r.source) syncSpaces(l, went)
     return true
   }
   // a space traced from its walls: the drawn walls along that side are what moves
@@ -62,8 +62,27 @@ export function setRoomSize(p: Project, b: Building, l: Level, r: Room, axis: Ax
     for (const q of [w.a, w.b]) if (!ends.some((e) => dist(e, q) < NEAR)) ends.push({ ...q })
   }
   if (!ends.length) return false
-  const held = holdWalls(p, l, ends)
-  moveWalls(p, l, held, ends.map(shift), true)
-  syncSpaces(l)
-  return Math.abs(polyArea(r.poly)) > 0
+  const move = (p: Project, l: Level) => syncSpaces(l, moveWalls(p, l, holdWalls(p, l, ends, true), ends.map(shift), true))
+  // tried first on the walls alone: one that would go past the wall it stops against, or right across the space on its
+  // other side, stays where it is. On the way to 2400 mm there is a "24", which is no reason to lose the room
+  const closed = (l: Level) => l.rooms.filter((x) => x.source === 'walls' && !x.unwalled).length
+  const bare = bareOf(l)
+  const had = closed(bare)
+  move({ ...p, points: [], boards: [], cables: [], tails: [], assets: [], buildings: [{ ...b, levels: [bare] }] }, bare)
+  const now = bare.rooms.find((x) => x.id === r.id)
+  if (!now || now.unwalled || closed(bare) < had) return false
+  move(p, l)
+  return true
 }
+
+/** The walls and rooms of a level by themselves, to try something out on. */
+const bareOf = (l: Level): Level => ({
+  id: l.id,
+  name: l.name,
+  elevation: l.elevation,
+  height: l.height,
+  walls: (l.walls ?? []).map((w) => ({ ...w, a: v(w.a.x, w.a.y), b: v(w.b.x, w.b.y) })),
+  rooms: l.rooms.map((x) => ({ ...x, poly: x.poly.map((q) => v(q.x, q.y)) })),
+  openings: [],
+  stairs: [],
+})

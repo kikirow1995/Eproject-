@@ -3,6 +3,7 @@
 
 import { Download, Printer, Send, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { whatWentWrong } from '../features/feedback'
 import { downloadBlob } from '../model/actions'
 import { useStore } from '../model/store'
 import { openPdf, type Pdf } from '../platform/pdf'
@@ -72,7 +73,7 @@ function View({ shown, over }: { shown: Shown; over: boolean }) {
         if (live) setPdf(x)
         else x.close()
       })
-      .catch((e: Error) => live && setBad(e.message))
+      .catch((e: unknown) => live && setBad(whatWentWrong(e, 'This PDF could not be shown. Save it to open it.')))
     return () => {
       live = false
       got?.close()

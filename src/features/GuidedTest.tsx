@@ -5,7 +5,8 @@ import { Calculator, Check, ChevronLeft, ChevronRight, Power, X } from 'lucide-r
 import { useEffect, useRef, useState } from 'react'
 import { isOpen } from '../elec/bs7671'
 import { calcAll, judgeZs, measuredZdb, type CircuitResult } from '../elec/calc'
-import { calcZs, dateTest, findingKey, findings, recordReading, takeCalcZs, testSteps, type TestKey, type TestStep } from '../elec/readings'
+import { calcR1R2, calcZs, dateTest, findingKey, findings, recordReading, sameReading, takeCalcR1R2, takeCalcZs, testSteps, zsStale, type TestKey, type TestStep } from '../elec/readings'
+import { ringApart } from '../elec/ring'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import type { ID, Project } from '../model/types'
@@ -32,7 +33,8 @@ function plan(p: Project, boardId: ID, missing: boolean): Stop[] {
       if (shared.has(s.key)) continue
       shared.add(s.key)
       const all = steps.filter((x) => x.s.key === s.key && res.get(x.c.id)!.rcd?.board)
-      ids = all.map((x) => x.c.id)
+      // one that has it already comes first: it is what the box shows
+      ids = [...all.filter((x) => x.s.done), ...all.filter((x) => !x.s.done)].map((x) => x.c.id)
       done = all.every((x) => x.s.done)
     }
     if (!(missing && done)) (s.live ? live : dead).push({ t: 'test', key: s.key, ids })
@@ -94,7 +96,7 @@ function verdict(r: CircuitResult, s: TestStep): { ok: boolean; warn?: boolean; 
     const z = judgeZs(r, v)
     return z ? { ok: false, warn: z.level === 'warn', text: z.text } : { ok: true, text: s.limit === undefined ? 'Written down. There is no limit to check it against: the maker gives it.' : 'Passes' }
   }
-  if (s.key === 'rn' && t.r1 !== undefined && Math.abs(t.r1 - v) > 0.05) return { ok: false, text: `${Math.abs(t.r1 - v).toFixed(2)} Ω away from r1. Look for a loose connection.` }
+  if (s.key === 'rn' && t.r1 !== undefined && ringApart(t.r1, v)) return { ok: false, text: `${Math.abs(t.r1 - v).toFixed(2)} Ω away from r1. Look for a loose connection.` }
   if (s.bad) return { ok: false, text: `${(v - (s.expected ?? 0)).toFixed(2)} Ω more than the cable length gives. Check the joints.` }
   return { ok: true, text: s.expected === undefined ? 'Written down' : 'Agrees with the cable length' }
 }
@@ -122,16 +124,8 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
   const go = (by: number) => setI(Math.max(0, Math.min(stops.length - 1, at + by)))
 
   useEffect(() => {
-    const el = wrap.current
-    const vv = window.visualViewport
-    if (!el || !vv) return
-    // with the keyboard up, what is left of the screen is what there is to fill
-    const fit = () => el.style.setProperty('--room', `${Math.round(vv.height)}px`)
-    fit()
-    vv.addEventListener('resize', fit)
-    return () => vv.removeEventListener('resize', fit)
-  }, [])
-  useEffect(() => {
+    // on a small phone on its side what there is to read can be as tall as the dialog: the box to write in comes first
+    wrap.current?.querySelector('.guide-read, .guide-ticks')?.scrollIntoView({ block: 'nearest' })
     wrap.current?.querySelector<HTMLInputElement>('.guide-box input')?.focus({ preventScroll: true })
   }, [at, stops])
 
@@ -153,6 +147,12 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
   )
 
   let body
+  let foot
+  const back = (
+    <button className="btn guide-back" onClick={() => go(-1)} disabled={at === 0} aria-label="Back">
+      <ChevronLeft size={18} />
+    </button>
+  )
   if (stop.t === 'live') {
     const still = plan(p, boardId, true)
     const cut = still.findIndex((x) => x.t !== 'test')
@@ -168,15 +168,12 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
         <p className="small">
           The rest are live tests. Before the supply goes on: put right anything above, put back every cover and blank, reconnect what was taken out, and make sure nobody is working on these circuits.
         </p>
-        <div className="guide-foot">
-          <button className="btn" onClick={() => go(-1)} disabled={at === 0} aria-label="Back">
-            <ChevronLeft size={18} />
-          </button>
-          <button className="btn primary grow" onClick={() => go(1)}>
-            <Power size={17} /> The supply is on
-          </button>
-        </div>
       </>
+    )
+    foot = (
+      <button className="btn primary" onClick={() => go(1)}>
+        <Power size={17} /> The supply is on
+      </button>
     )
   } else if (stop.t === 'end') {
     const left = plan(p, boardId, true).filter((x) => x.t === 'test').length
@@ -185,53 +182,85 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
         <h3>{left ? 'That is the end of the list' : `Everything on ${board.name} is recorded`}</h3>
         <p className="small">{left ? `${left} test${left === 1 ? ' has' : 's have'} nothing written down yet.` : 'The readings are on the schedule, ready for the certificate.'}</p>
         {trouble}
-        <div className="guide-foot">
-          <button className="btn" onClick={() => go(-1)} disabled={at === 0} aria-label="Back">
-            <ChevronLeft size={18} />
-          </button>
-          {left > 0 && (
-            <button className="btn grow" onClick={() => over(boardId, true)}>
-              Do those now
-            </button>
-          )}
-          <button className="btn primary grow" onClick={props.onClose}>
-            Done
-          </button>
-        </div>
       </>
     )
-  } else body = <Test key={at} p={p} stop={stop} live={stops.slice(0, at).some((x) => x.t === 'live')} onBack={at > 0 ? () => go(-1) : undefined} onNext={() => go(1)} set={(fn) => mutate((d) => stop.ids.forEach((id) => fn(d, id)), `g${stop.key}${stop.ids[0]}`)} />
+    foot = (
+      <>
+        {left > 0 && (
+          <button className="btn" onClick={() => over(boardId, true)}>
+            Do those now
+          </button>
+        )}
+        <button className="btn primary" onClick={props.onClose}>
+          Done
+        </button>
+      </>
+    )
+  } else {
+    // one device for them all: a reading that was there already for one of them is the reading for the rest
+    const next = () => {
+      const [first, ...rest] = stop.ids
+      const from = p.circuits.find((c) => c.id === first)
+      const bare = rest.filter((id) => {
+        const on = calcAll(p).get(id)
+        return on && !testSteps(on).find((x) => x.key === stop.key)?.done
+      })
+      if (from && bare.length) mutate((d) => bare.forEach((id) => sameReading(from.test, d.circuits.find((c) => c.id === id)!.test, stop.key)))
+      go(1)
+    }
+    body = <Test key={at} p={p} stop={stop} live={stops.slice(0, at).some((x) => x.t === 'live')} onNext={next} set={(fn) => mutate((d) => stop.ids.forEach((id) => fn(d, id)), `g${stop.key}${stop.ids[0]}`)} />
+    const on = res.get(stop.ids[0])
+    const done = !!on && !!testSteps(on).find((x) => x.key === stop.key)?.done
+    foot = (
+      <>
+        <button className="btn" onClick={() => go(1)}>
+          Skip
+        </button>
+        <button className="btn primary" disabled={!done} onClick={next}>
+          Next <ChevronRight size={18} />
+        </button>
+      </>
+    )
+  }
 
   return (
-    <div className="guide" ref={wrap}>
-      <Modal title={`Testing ${board.name}`} onClose={props.onClose}>
-        <div className="col gap12">
-          <div className="col" style={{ gap: 6 }}>
-            <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={tests.length} aria-valuenow={n} aria-label="How far through the tests">
-              <i style={{ width: `${stop.t === 'end' ? 100 : (Math.max(0, n - (stop.t === 'test' ? 1 : 0)) / Math.max(1, tests.length)) * 100}%` }} />
-            </div>
-            <div className="row small muted">
-              <span className="grow">{stop.t === 'test' ? `Test ${n} of ${tests.length}` : ''}</span>
-              <Toggle label="Only what is missing" checked={missing} onChange={(v) => over(boardId, v)} />
-            </div>
+    <Modal
+      className="guide"
+      title={`Testing ${board.name}`}
+      onClose={props.onClose}
+      footer={
+        <>
+          {back}
+          {foot}
+        </>
+      }
+    >
+      <div ref={wrap} className="col gap12">
+        <div className="col" style={{ gap: 6 }}>
+          <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={tests.length} aria-valuenow={n} aria-label="How far through the tests">
+            <i style={{ width: `${stop.t === 'end' ? 100 : (Math.max(0, n - (stop.t === 'test' ? 1 : 0)) / Math.max(1, tests.length)) * 100}%` }} />
           </div>
-          {boards.length > 1 && at === 0 && (
-            <select className="input" value={boardId} aria-label="Board" onChange={(e) => over(e.target.value, plan(p, e.target.value, true).some((x) => x.t === 'test'))}>
-              {boards.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {body}
+          <div className="row small muted">
+            <span className="grow">{stop.t === 'test' ? `Test ${n} of ${tests.length}` : ''}</span>
+            <Toggle label="Only what is missing" checked={missing} onChange={(v) => over(boardId, v)} />
+          </div>
         </div>
-      </Modal>
-    </div>
+        {boards.length > 1 && at === 0 && (
+          <select className="input" value={boardId} aria-label="Board" onChange={(e) => over(e.target.value, plan(p, e.target.value, true).some((x) => x.t === 'test'))}>
+            {boards.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {body}
+      </div>
+    </Modal>
   )
 }
 
-function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boolean; onBack?: () => void; onNext: () => void; set: (fn: (d: Project, id: ID) => void) => void }) {
+function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boolean; onNext: () => void; set: (fn: (d: Project, id: ID) => void) => void }) {
   const { p, stop, set } = props
   const r = calcAll(p).get(stop.ids[0])
   const s = r && testSteps(r).find((x) => x.key === stop.key)
@@ -260,7 +289,8 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
       dateTest(on)
     })
   const mark = tick ? undefined : t.marks?.[key as keyof NonNullable<typeof t.marks>]
-  const zs = key === 'zs' && !t.zsCalc ? calcZs(p, c) : undefined
+  const zs = key === 'zs' && (!t.zsCalc || zsStale(p, c)) ? calcZs(p, c) : undefined
+  const rr = key === 'r1r2' && !t.rrCalc ? calcR1R2(c) : undefined
   const zdb = measuredZdb(p, r.board)
   return (
     <>
@@ -299,7 +329,7 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
         </div>
       ) : (
         kind && (
-          <>
+          <div className="guide-read">
             <div className={`guide-box ${v ? (v.ok ? 'ok' : v.warn ? 'warn' : 'bad') : ''}`}>
               <ReadingInput kind={kind} plain label={`${TITLE[key] ?? s.label}, ${c.name}`} value={t[key as 'r1']} mark={mark} onChange={write} onEnter={() => s.done && props.onNext()} />
               <span className="unit">{kind === 'ir' ? 'MΩ' : kind === 'ms' ? 'ms' : 'Ω'}</span>
@@ -311,7 +341,7 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
                 </button>
               ))}
             </div>
-          </>
+          </div>
         )
       )}
       <div className="guide-say" aria-live="polite">
@@ -333,6 +363,11 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
         </span>
         {v ? <b style={{ color: `var(--${v.ok ? 'ok' : v.warn ? 'warn' : 'bad'})` }}>{v.text}</b> : mark ? <b>{mark === 'LIM' ? 'Down as a limitation. Say why in the remarks.' : 'Down as not applicable'}</b> : s.carried ? <b style={{ color: 'var(--warn)' }}>This is the expected figure. Type what you read.</b> : null}
       </div>
+      {rr !== undefined && (
+        <button className="btn" onClick={() => set((d, id) => void takeCalcR1R2(d, d.circuits.find((q) => q.id === id)!))}>
+          <Calculator size={16} /> Use (r1 {fmtOhm(t.r1)} + r2 {fmtOhm(t.r2)}) ÷ 4 = {fmtOhm(rr)} Ω
+        </button>
+      )}
       {zs !== undefined && (
         <button className="btn" onClick={() => set((d, id) => void takeCalcZs(d, d.circuits.find((q) => q.id === id)!))}>
           <Calculator size={16} /> Use Zdb {fmtOhm(zdb)} + R1+R2 {fmtOhm(t.r1r2)} = {fmtOhm(zs)} Ω
@@ -343,17 +378,6 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
           <Check size={16} /> It reads that: I measured it
         </button>
       )}
-      <div className="guide-foot">
-        <button className="btn" onClick={props.onBack} disabled={!props.onBack} aria-label="Back">
-          <ChevronLeft size={18} />
-        </button>
-        <button className="btn grow" onClick={props.onNext}>
-          Skip
-        </button>
-        <button className="btn primary grow" disabled={!s.done} onClick={props.onNext}>
-          Next <ChevronRight size={18} />
-        </button>
-      </div>
       {stop.ids.length === 1 && (
         <div className="field">
           <label>Remarks on this circuit, for the certificate</label>

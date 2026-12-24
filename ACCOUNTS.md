@@ -137,7 +137,7 @@ Do this when everything above works.
 
 ## 8. Bring your jobs across
 
-Jobs made at the old address stay on the device they were made on. There, press **Back up all builds**. At the new address, signed in, press **Restore or import** and choose the file. They then go into your account and on to every device you sign in on.
+Jobs made at the old address stay on the device they were made on. There, press **Back up all jobs**. At the new address, signed in, press **Restore or import** and choose the file. They then go into your account and on to every device you sign in on.
 
 ## 9. Make it private
 
@@ -166,12 +166,16 @@ Making it private does not take back copies that somebody may have made while it
 - **Answers to requests** can be changed or taken back, and the customer can put a request right, or add a certificate they have found, until it is answered.
 - **A £5 request** pays for it to be looked at, so it is not given back by itself if the answer is no. You can refund it in Stripe, or let somebody off paying it under **Requests**.
 - **When a membership stops**, an engineer can still open and print everything, but not change it. A customer cannot see their builds until they start it again. Nothing is deleted.
+- **Feedback.** Anybody signed in can say that something is wrong with the app, or has an idea for it, under **Feedback** in the menu. It comes to you, and the number on **Feedback** in your menu is how many have something on them that you have not seen. Answer it there, set how far it has got, or delete it: they see the answer and how far it has got on their own Feedback page. Only you and whoever sent it can see it. It comes with the page they were on, the kind of phone or computer, and any trouble the app noticed, but nothing from their jobs.
+- **Folders** are each person's own. How you keep your jobs is on all your devices, and does not move anything for anybody else in your company.
 - **No signal.** Everybody can carry on with no signal, for up to three weeks since they were last online. It all catches up afterwards. If the same job was changed on two devices meanwhile, both are kept and the second is named so.
 - **Emails** go out when somebody is asked to join, signs up or forgets their password. Nobody is emailed when a request is answered or another build is shared: it shows in the app.
 
 ## For whoever works on the code
 
 Accounts are compiled in only when `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` are set. The app side is `src/account/`, the database `supabase/migrations/`, the server `supabase/functions/`. Every rule about who can see what is in the database, not the app.
+
+A push puts up a new copy of the app, but does not touch the database. When something under `supabase/` has changed, run **Actions → Set up accounts** as well: it puts in only what is new, and nothing that is there is lost.
 
 To run all of it on one computer (needs Docker):
 

@@ -6,7 +6,7 @@
 
 import { parseReading } from '../elec/bs7671'
 import { calcAll } from '../elec/calc'
-import { dateTest, expectations, expectedReadings, isExpected, lengthFor, putExpected, recordReading } from '../elec/readings'
+import { dateTest, expectations, expectedReadings, isExpected, lengthFor, putExpected, expectReading, recordReading, reworkZs } from '../elec/readings'
 import { circuitRef } from '../model/ops'
 import type { Certificate, Circuit, ID, Project, ReadingKey, Settings } from '../model/types'
 import { circuitRow, MW_BOX } from './autofill'
@@ -280,7 +280,7 @@ export function applyMove(d: Project, from: Side, to: Side, moves: readonly Move
     } else if (isReading(m.key)) {
       const v = parseReading(kindOf(m.key), m.to)
       if (v === null || v === undefined) continue
-      if (m.expected && typeof v === 'number') putExpected(c.test, m.key, v)
+      if (m.expected && typeof v === 'number') expectReading(c.test, m.key, v)
       else {
         const day = c.test.date
         recordReading(d, c.id, m.key, v)
@@ -291,6 +291,7 @@ export function applyMove(d: Project, from: Side, to: Side, moves: readonly Move
       }
     }
   }
+  if (moves.some((m) => m.key === 'ze' || m.key === 'zdb')) reworkZs(d)
   for (const c of dated) if (!c.test.date) dateTest(c.test)
   if (cert) {
     if (from.t === 'tests')

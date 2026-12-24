@@ -71,9 +71,11 @@ export function useFloating(key: string, o: { off?: boolean; whole?: boolean } =
     if (!el || !(room instanceof HTMLElement)) return
     const p = now.current
     const st = el.style
-    const moved = p && (p.x >= 0 || p.w)
     // the guided demo says where to look, so there everything is where it always was
-    if (off || !moved || document.documentElement.classList.contains('touring')) {
+    const moved = !off && !!p && (p.x >= 0 || !!p.w) && !document.documentElement.classList.contains('touring')
+    // for whatever makes room for it in its usual place
+    el.toggleAttribute('data-moved', moved)
+    if (!moved) {
       for (const k of ['left', 'top', 'right', 'bottom', 'width', 'height', 'max-height', 'min-width', 'transform', 'z-index'] as const) st.removeProperty(k)
     } else {
       const [W, H] = [room.clientWidth, room.clientHeight]

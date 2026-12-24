@@ -20,6 +20,16 @@ export function SignaturePad(props: { value: string | undefined; onChange: (v: s
   const h = props.height ?? 130
 
   const seen = useRef(props.value || '')
+  const wipe = () => {
+    const c = ref.current
+    const g = c?.getContext('2d')
+    dirty.current = false
+    if (!c || !g) return
+    g.save()
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.clearRect(0, 0, c.width, c.height)
+    g.restore()
+  }
 
   // a signature dropped in from elsewhere (a saved engineer's) or taken away closes or opens the pad; our own strokes do not
   useEffect(() => {
@@ -28,7 +38,8 @@ export function SignaturePad(props: { value: string | undefined; onChange: (v: s
     seen.current = v
     if (v === sent.current) return
     sent.current = undefined
-    dirty.current = false
+    // taken away by Undo: what was drawn goes from the pad as well
+    wipe()
     setEditing(!v)
   }, [props.value])
 
@@ -138,13 +149,7 @@ export function SignaturePad(props: { value: string | undefined; onChange: (v: s
           className="btn sm"
           style={{ minHeight: 40 }}
           onClick={() => {
-            const c = ref.current!
-            const g = c.getContext('2d')!
-            g.save()
-            g.setTransform(1, 0, 0, 1, 0, 0)
-            g.clearRect(0, 0, c.width, c.height)
-            g.restore()
-            dirty.current = false
+            wipe()
             if (props.value) setBefore((b) => b ?? props.value)
             send('')
           }}

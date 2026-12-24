@@ -5,11 +5,14 @@ import { ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, Circle, Downloa
 import { useEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
 import { createPortal } from 'react-dom'
 import { downloadBlob, safeName } from '../model/actions'
+import { hasWords } from '../model/arrange'
 import { uid } from '../model/ops'
 import { addPhoto, editPhoto, photoSubject, photosOn, removePhoto } from '../model/photos'
-import { readOnly, useProject, useStore } from '../model/store'
-import type { ID, Photo, PhotoOn } from '../model/types'
+import { putIn, readOnly, useProject, useStore } from '../model/store'
+import type { ID, Photo, PhotoOn, Project } from '../model/types'
+import { useKept } from '../platform/kept'
 import { getPicture, getThumb, putPicture, readPicture } from '../platform/pictures'
+import { FindBox, Pick, Under } from '../ui/Arrange'
 import { Empty, Seg, Text, Toggle } from '../ui/kit'
 import './work.css'
 
@@ -19,11 +22,14 @@ type On = { t: PhotoOn; id?: ID }
 /** Read pictures in, keep them, and pin them to what they are of. */
 async function takeIn(files: FileList | File[] | null, on: On) {
   const all = [...(files ?? [])]
-  if (!all.length) return
+  // the job they are of, wherever the screen has got to by the time they have been read
+  const job = act().project
+  if (!all.length || !job) return
   const { toast } = act()
   if (all.length > 1) toast(`Adding ${all.length} photos…`)
   let bad = 0
   let full = false
+  let gone = false
   let n = 0
   for (const f of all) {
     try {
@@ -35,15 +41,21 @@ async function takeIn(files: FileList | File[] | null, on: On) {
         full = true
         break
       }
-      act().mutate((d) => void addPhoto(d, { id, w: pic.w, h: pic.h, on }))
+      const add = (d: Project) => void addPhoto(d, { id, w: pic.w, h: pic.h, on })
+      if (act().project?.id === job.id && !act().own) act().mutate(add)
+      else if (!(await putIn(job.id, add))) {
+        gone = true
+        break
+      }
       n++
     } catch {
       bad++
     }
   }
   if (full) toast('This device is out of space, so the photo was not kept. Clear some space and try again.')
+  else if (gone) toast(`${job.name} is not on this device any more, so the photos have not been kept.`)
   else if (bad) toast(bad === 1 ? 'One file could not be read as a picture.' : `${bad} files could not be read as pictures.`)
-  else if (n > 1) toast(`${n} photos added`)
+  else if (n > 1 || (n && act().project?.id !== job.id)) toast(`${n === 1 ? 'Photo' : `${n} photos`} added${act().project?.id === job.id ? '' : ` to ${job.name}`}`)
 }
 
 /** The button that takes a photo, or chooses one already taken. */
@@ -68,7 +80,7 @@ export function AddPhoto({ on, label = 'Add photo', className = 'btn' }: { on: O
   )
 }
 
-function Thumb({ x, onClick }: { x: Photo; onClick: () => void }) {
+export function Thumb({ x, onClick }: { x: Photo; onClick: () => void }) {
   const [src, setSrc] = useState<string | null>()
   useEffect(() => {
     let live = true
@@ -408,17 +420,25 @@ function MarkUp({ src, onSave, onClose }: { src: string; onSave: (pic: { data: s
   )
 }
 
+type PhotosBy = 'date' | 'place'
+
 /** Every photo on the job. */
 export function PhotosView() {
   const p = useProject()
   const ro = useStore(readOnly)
-  const [by, setBy] = useState<'date' | 'place'>('date')
+  const [by, setBy] = useKept<PhotosBy>('photos-by', 'date', ['date', 'place'])
+  const [order, setOrder] = useKept<'new' | 'old'>('photos-order', 'new', ['new', 'old'])
+  const [typed, setTyped] = useState('')
   const [open, setOpen] = useState<ID>()
   const all = p.photos ?? []
   const groups = useMemo(() => {
     const m = new Map<string, Photo[]>()
-    const newest = [...(p.photos ?? [])].sort((a, b) => b.created.localeCompare(a.created))
-    for (const x of newest) {
+    const found = (p.photos ?? []).filter((x) => {
+      if (!typed.trim()) return true
+      const s = x.on.t === 'job' ? undefined : photoSubject(p, x.on)
+      return hasWords(typed, [x.caption, s?.name, s?.where, when(x.created)].filter(Boolean).join(' '))
+    })
+    for (const x of found.sort((a, b) => (order === 'new' ? b.created.localeCompare(a.created) : a.created.localeCompare(b.created)))) {
       const s = by === 'place' && x.on.t !== 'job' ? photoSubject(p, x.on) : undefined
       const k = by === 'date' ? when(x.created) : x.on.t === 'job' ? 'The job as a whole' : [s?.where, s?.name].filter(Boolean).join(' · ') || 'The job as a whole'
       if (m.has(k)) m.get(k)!.push(x)
@@ -426,7 +446,7 @@ export function PhotosView() {
     }
     const out = [...m]
     return by === 'place' ? out.sort((a, b) => a[0].localeCompare(b[0], 'en-GB', { numeric: true })) : out
-  }, [p, by])
+  }, [p, by, order, typed])
   return (
     <>
       <div className="row wrap">
@@ -437,24 +457,37 @@ export function PhotosView() {
         <Empty icon={<Images size={30} />} title="No photos yet" text={ro ? 'There are none with this copy.' : 'Add one here for the job as a whole, or from the panel of any room, item, board, cable, note or observation so that it stays with it. Photos of a coded observation are printed with the report.'} />
       ) : (
         <>
-          <Seg
-            value={by}
-            onChange={setBy}
-            options={[
-              { value: 'date', label: 'By date' },
-              { value: 'place', label: 'By what it shows' },
-            ]}
-          />
+          {all.length > 6 && <FindBox value={typed} onChange={setTyped} placeholder="What it shows, a room, a day…" label="Search the photos" />}
+          <div className="arr">
+            <Pick<PhotosBy>
+              label="Show by"
+              value={by}
+              onChange={setBy}
+              options={[
+                { value: 'date', label: 'The day' },
+                { value: 'place', label: 'What it is of' },
+              ]}
+            />
+            <Pick
+              label="Order"
+              value={order}
+              onChange={setOrder}
+              options={[
+                { value: 'new', label: 'Newest first' },
+                { value: 'old', label: 'Oldest first' },
+              ]}
+            />
+          </div>
           {groups.map(([k, list]) => (
-            <div key={k} className="col gap8">
-              <div className="section-title">{k}</div>
+            <Under key={`${by}:${k}`} label={k} n={list.length}>
               <div className="photo-grid">
                 {list.map((x) => (
                   <Thumb key={x.id} x={x} onClick={() => setOpen(x.id)} />
                 ))}
               </div>
-            </div>
+            </Under>
           ))}
+          {!groups.length && <p className="small muted">None of them match that.</p>}
         </>
       )}
       {open && <PhotoViewer ids={groups.flatMap(([, l]) => l.map((x) => x.id))} at={open} onClose={() => setOpen(undefined)} />}

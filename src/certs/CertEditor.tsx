@@ -9,7 +9,7 @@ import { settingsOn } from '../model/company'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
 import { canSend } from '../platform/send'
-import { confirmDialog, fmtDate, useIsPhone } from '../ui/kit'
+import { confirmDialog, fmtDate, PHONE, useIsPhone, useScreen } from '../ui/kit'
 import { Logo } from '../ui/Company'
 import { CheckModal, PullModal, ScopeModal } from './CertDialogs'
 import { NewFrom } from './NewCert'
@@ -20,6 +20,7 @@ import './certs.css'
 import AcrossSheet from './AcrossSheet'
 import { checkCertificate, measuredAll, type CheckRow } from './check'
 import { coverSummary, takesCircuits } from './covers'
+import { Boxes } from './DetailBoxes'
 import { Area, Checklist, FieldInput, Fields, Observations, Signatures, type Data, type SetFn } from './EditorParts'
 import { FileCert } from './FileCert'
 import { FORM } from './forms'
@@ -30,13 +31,16 @@ import { saveCertificate } from './bring'
 import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel } from './numbering'
 import { CompanyBlock } from './CompanyBlock'
 import { followCert } from './jobs'
-import { gapsIn } from './quick'
+import { gapsIn, workedOut } from './quick'
 import { followedBy, isStale, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
 import { SchedGrid, type GoTo } from './SchedGrid'
 import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, observations, RESULT_COLS, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef } from './schema'
 import { SaveTemplate, UseTemplate } from './TemplateSheets'
 import { UsualSheet } from './UsualSheet'
 import { UndoRedo } from '../ui/Undo'
+
+/** A phone, whichever way it is held: the list of the parts beside the form gives its room to the form there, and there is a box to choose one from instead. The same words are in styles.css, by .cert-layout. */
+const TIGHT = `${PHONE}, (max-height: 520px) and (max-width: 1000px)`
 
 // ───────── Schedules of circuit details and test results ─────────
 
@@ -48,7 +52,7 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
   const [usual, setUsual] = useState(false)
   const readings = list.some((b) => b.circuits.some((r) => CIRCUIT_COLS.some((c) => c.id !== 'remarks' && RESULT_COLS.has(c.id) && !blank(r[c.id]) && r[c.id] !== 'N/A')))
   const [shown, setShown] = useState<Record<string, boolean>>({})
-  const phone = useIsPhone()
+  const tight = useScreen(TIGHT)
   // a job with many boards opens on the first, not on every circuit of all of them
   const isOpen = (b: BoardSched, i: number) => shown[b.id] ?? (list.length <= 2 || i === 0)
   const upd = (i: number, fn: (b: BoardSched) => BoardSched, key?: string) => set((d) => void (d.boards = boards(d).map((b, n) => (n === i ? fn(b) : b))), key)
@@ -64,11 +68,11 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
       <div className="row wrap cx-edit" style={{ gap: 6 }}>
         {onPull && (
           <button type="button" className="btn sm" onClick={onPull}>
-            <DatabaseZap size={14} /> Pull from the project
+            <DatabaseZap size={14} /> Pull from the job
           </button>
         )}
         {onAcross && (
-          <button type="button" className="btn sm" onClick={onAcross} data-tour="cert-across" title="Expected figures or test results onto this certificate, or its results back to the project">
+          <button type="button" className="btn sm" onClick={onAcross} data-tour="cert-across" title="Expected figures or test results onto this certificate, or its results back to the job">
             <ArrowLeftRight size={14} /> Carry readings across
           </button>
         )}
@@ -98,7 +102,7 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
       )}
       {list.map((b, i) => {
         const open = isOpen(b, i)
-        const details = shown[`f${b.id}`] ?? !phone
+        const details = shown[`f${b.id}`] ?? !tight
         const gaps = bare ? 0 : b.circuits.reduce((n, r) => n + (gapsIn(r) ? 1 : 0), 0)
         return (
           <div key={b.id} className="card col gap12">
@@ -116,7 +120,7 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
                 title="Take this board off the certificate"
                 onClick={async (e) => {
                   e.stopPropagation()
-                  if (!b.circuits.length || (await confirmDialog('Take this board off the certificate?', `${b.f.name || 'The board'} and its ${b.circuits.length} circuit${b.circuits.length === 1 ? '' : 's'} come off this certificate. The project itself is not changed.`, 'Take it off'))) set((d) => void (d.boards = boards(d).filter((x) => x.id !== b.id)))
+                  if (!b.circuits.length || (await confirmDialog('Take this board off the certificate?', `${b.f.name || 'The board'} and its ${b.circuits.length} circuit${b.circuits.length === 1 ? '' : 's'} come off this certificate. The job itself is not changed.`, 'Take it off'))) set((d) => void (d.boards = boards(d).filter((x) => x.id !== b.id)))
                 }}
               >
                 <Trash2 size={15} />
@@ -124,27 +128,27 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
             </div>
             {open && (
               <>
-                {phone && (
+                {tight && (
                   <button type="button" className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => setShown((s) => ({ ...s, [`f${b.id}`]: !details }))}>
                     {details ? 'Hide the board’s details' : 'The board’s details'}
                   </button>
                 )}
                 {details && (
-                  <fieldset className="cx-lock cert-fields" disabled={locked}>
+                  <Boxes locked={locked}>
                     {(bare ? PLAIN_FIELDS : BOARD_FIELDS).map((f) => (
                       <div key={f.id} className={f.w ? `w${f.w}` : ''}>
                         <FieldInput f={f} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), `b${i}${f.id}`)} />
                       </div>
                     ))}
-                  </fieldset>
+                  </Boxes>
                 )}
-                <SchedGrid columns={bare ? PLAIN_COLS : CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" mark={`b${i}`} split={bare ? undefined : FIRST_RESULT} gaps={bare ? undefined : gapsIn} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
+                <SchedGrid columns={bare ? PLAIN_COLS : CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" mark={`b${i}`} split={bare ? undefined : FIRST_RESULT} gaps={bare ? undefined : gapsIn} work={bare ? undefined : (r, col) => workedOut(r, col, b.f)} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
               </>
             )}
           </div>
         )
       })}
-      {list.length === 0 && <div className="muted small">No schedules yet. {onPull ? 'Pull them from the project to fill in every circuit, its protective device, cable and the readings you have recorded.' : 'Add the usual circuits and change what is different, or add a board and type them in.'}</div>}
+      {list.length === 0 && <div className="muted small">No schedules yet. {onPull ? 'Pull them from the job to fill in every circuit, its protective device, cable and the readings you have recorded.' : 'Add the usual circuits and change what is different, or add a board and type them in.'}</div>}
       <Carried data={data} set={set} />
       <div className="tiny faint">{WIRING_CODES}</div>
     </div>
@@ -204,8 +208,9 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const own = useStore((x) => x.settings)
   const settings = useMemo(() => settingsOn(p, own), [p, own])
   const viewer = useStore((s) => readOnly(s))
-  const { mutate, setUi, toast } = useStore.getState()
+  const { mutate, setUi } = useStore.getState()
   const phone = useIsPhone()
+  const tight = useScreen(TIGHT)
   const [sheet, setSheet] = useState<'form' | 'move' | 'check' | 'pull' | 'scope' | 'from' | 'issued' | 'send' | 'across' | 'template' | 'keep' | null>(null)
   const [pull, setPull] = useState<PullOpts>()
   const [checked, setChecked] = useState(false)
@@ -301,14 +306,14 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   }
   const remove = () => deleteCertificate(cert)
   const afresh = async () => {
-    if (await confirmDialog('Start the readings afresh?', 'Every reading and result on the schedules is taken off, with Ze, Ipf and the main switch time, ready to test again. Circuits, devices and cables stay, and so do the readings kept in the project. You can undo this.', 'Take them off')) {
+    if (await confirmDialog('Start the readings afresh?', 'Every reading and result on the schedules is taken off, with Ze, Ipf and the main switch time, ready to test again. Circuits, devices and cables stay, and so do the readings kept in the job. You can undo this.', 'Take them off')) {
       setCert((c) => startAfresh(c, form, p, settings))
       said('Readings taken off')
     }
   }
 
   const numberBox = (
-    <div className="field" data-f="number" style={{ marginBottom: phone ? 0 : 10 }}>
+    <div className="field" data-f="number" style={{ marginBottom: tight ? 0 : 10 }}>
       <label>Certificate number</label>
       {locked || cert.rev ? (
         <div className="bold" style={{ padding: '6px 0' }}>
@@ -360,8 +365,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
         </div>
         {!locked && <UndoRedo />}
         {!locked && build && (
-          <button className="btn" onClick={() => openPull()} title="Fill from the project" aria-label="Pull from project">
-            <DatabaseZap size={16} /> <span className="desk-only">Pull from project</span>
+          <button className="btn" onClick={() => openPull()} title="Fill from the job" aria-label="Pull from job">
+            <DatabaseZap size={16} /> <span className="desk-only">Pull from job</span>
           </button>
         )}
         <button className={`btn ${viewer ? 'primary' : ''}`} onClick={() => void pdf()} disabled={busy}>
@@ -387,49 +392,51 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
       </div>
 
       <div className="cert-layout cx-root">
-        <div className="cert-nav">
-          {numberBox}
-          <button className="list-item" style={{ minHeight: 38, padding: '6px 8px' }} onClick={() => jump('company')}>
-            <span className="dot" style={{ background: co.name.trim() && co.address.trim() && co.registration.trim() ? 'var(--ok)' : 'var(--line-2)' }} />
-            <span className="grow small" style={{ lineHeight: 1.25 }}>
-              Company details
-            </span>
-          </button>
-          {form.sections.map((s) => {
-            const pr = sectionProgress(s, data)
-            const done = pr.total > 0 && pr.done >= pr.total
-            const l = left.get(s.id)
-            return (
-              <button key={s.id} className="list-item" style={{ minHeight: 38, padding: '6px 8px' }} onClick={() => jump(s.id)}>
-                <span className="dot" style={{ background: done ? 'var(--ok)' : pr.done ? 'var(--warn)' : 'var(--line-2)' }} />
-                <span className="grow small" style={{ lineHeight: 1.25 }}>
-                  {s.title}
-                </span>
-                {l ? (
-                  <span className={`cx-count ${l.bad ? 'cx-bad' : ''}`} title={`${l.n} to look at`}>
-                    {l.n}
+        {!tight && (
+          <div className="cert-nav">
+            {numberBox}
+            <button className="list-item" style={{ minHeight: 38, padding: '6px 8px' }} onClick={() => jump('company')}>
+              <span className="dot" style={{ background: co.name.trim() && co.address.trim() && co.registration.trim() ? 'var(--ok)' : 'var(--line-2)' }} />
+              <span className="grow small" style={{ lineHeight: 1.25 }}>
+                Company details
+              </span>
+            </button>
+            {form.sections.map((s) => {
+              const pr = sectionProgress(s, data)
+              const done = pr.total > 0 && pr.done >= pr.total
+              const l = left.get(s.id)
+              return (
+                <button key={s.id} className="list-item" style={{ minHeight: 38, padding: '6px 8px' }} onClick={() => jump(s.id)}>
+                  <span className="dot" style={{ background: done ? 'var(--ok)' : pr.done ? 'var(--warn)' : 'var(--line-2)' }} />
+                  <span className="grow small" style={{ lineHeight: 1.25 }}>
+                    {s.title}
                   </span>
-                ) : (
-                  s.kind !== 'text' &&
-                  s.kind !== 'observations' &&
-                  pr.total > 1 && (
-                    <span className="tiny faint mono">
-                      {pr.done}/{pr.total}
+                  {l ? (
+                    <span className={`cx-count ${l.bad ? 'cx-bad' : ''}`} title={`${l.n} to look at`}>
+                      {l.n}
                     </span>
-                  )
-                )}
-              </button>
-            )
-          })}
-          {!viewer && (
-            <>
-              <div className="divider" />
-              <button className="btn sm ghost danger" onClick={() => void remove()}>
-                <Trash2 size={14} /> Delete certificate
-              </button>
-            </>
-          )}
-        </div>
+                  ) : (
+                    s.kind !== 'text' &&
+                    s.kind !== 'observations' &&
+                    pr.total > 1 && (
+                      <span className="tiny faint mono">
+                        {pr.done}/{pr.total}
+                      </span>
+                    )
+                  )}
+                </button>
+              )
+            })}
+            {!viewer && (
+              <>
+                <div className="divider" />
+                <button className="btn sm ghost danger" onClick={() => void remove()}>
+                  <Trash2 size={14} /> Delete certificate
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
         <div className="cert-main">
           <div className="cert-section">
@@ -596,7 +603,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               <div className="cx-banner cx-warn">
                 <DatabaseZap size={17} />
                 <div className="cx-grow">
-                  <b>The project has moved on.</b> Something this draws on has changed since it was last filled from the project.
+                  <b>The job has moved on.</b> Something this draws on has changed since it was last filled from the job.
                 </div>
                 <button type="button" className="btn sm" onClick={() => openPull()}>
                   See what is new
@@ -604,7 +611,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               </div>
             )}
 
-            {phone && !cert.rev && !locked && <div style={{ marginTop: 12 }}>{numberBox}</div>}
+            {tight && !cert.rev && !locked && <div style={{ marginTop: 12 }}>{numberBox}</div>}
             {!viewer && (
               <div className="cx-actions">
                 {!issued && (
@@ -643,7 +650,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             )}
           </div>
 
-          {phone && (
+          {tight && (
             <select className="input cx-jump" value="" onChange={(e) => jump(e.target.value)} aria-label="Jump to section">
               <option value="">Jump to a section…</option>
               <option value="company">Company details</option>
@@ -729,7 +736,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               >
                 <ClipboardCheck size={16} /> Check and issue
               </button>
-              {phone && (
+              {tight && (
                 <button className="btn ghost danger" onClick={() => void remove()}>
                   <Trash2 size={15} /> Delete certificate
                 </button>

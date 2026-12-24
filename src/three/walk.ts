@@ -40,6 +40,10 @@ export const CRAWL = 0.75
 export const STEP = 0.55
 /** How near a wall anyone gets. */
 export const BODY = 0.24
+/** How thick a flight of stairs is under each of its steps, as well as the depth of a step. */
+export const FLIGHT = 0.18
+/** With less room than this overhead nobody stands up straight. */
+const UPRIGHT = 1.9
 /** What is lower than a knee is stepped over, and what is above the head is walked under. */
 const KNEE = 0.45
 const HEAD = 1.6
@@ -52,6 +56,8 @@ export interface Standing {
   rise?: number
   /** Out of doors, on the ground itself. */
   out?: boolean
+  /** How much room there is overhead, where there is not enough to stand up in: under the slope of a roof, or a flight of stairs. */
+  head?: number
 }
 
 /** Something that cannot be walked through, along a line on the site. */
@@ -76,14 +82,28 @@ export function nearest(list: Standing[], y: number): Standing | undefined {
   return best
 }
 
+/** How much room there is under the flights of a storey over a place on its floor. Where no flight passes over it, there is no end to it. */
+export function underFlight(b: Building, l: Level, local: Vec2): number {
+  let head = Infinity
+  for (const st of l.stairs ?? []) {
+    const up = stairTo(b, l, st)
+    const rise = up ? up.elevation - l.elevation : l.height
+    const lay = stairLayout(st, stairCount(st, rise))
+    const t = stairAt(lay, local)
+    if (t) head = Math.min(head, (t.i * rise) / lay.n - FLIGHT - rise / lay.n)
+  }
+  return head
+}
+
 /**
  * Every height someone could be standing at for a place on the site: the
  * ground outside, each floor that reaches that far, and any step or landing
  * of a flight that passes over it. A floor is left out where a flight comes
- * up through it, and under a flight where there is not the headroom to walk.
+ * up through it, and where there is not the headroom to get to it even on
+ * hands and knees — unless it is only being asked what floor is down there.
  * The ground outside is reckoned to belong to the building being walked round.
  */
-export function standingAt(p: Project, x: number, z: number, round: ID): Standing[] {
+export function standingAt(p: Project, x: number, z: number, round: ID, anyHead = false): Standing[] {
   const out: Standing[] = []
   // indoors at ground height the building's own floor stands in for the ground
   let indoors = false
@@ -117,12 +137,12 @@ export function standingAt(p: Project, x: number, z: number, round: ID): Standin
         if (!t) continue
         const f = t.i / lay.n
         out.push({ y: l.elevation + f * rise, levelId: f > 0.5 && up ? up.id : l.id, buildingId: b.id, rise: rise / lay.n })
-        if (f * rise < 1.9) plain = false
         if (Math.abs(l.elevation) < 0.6) indoors = true
       }
-      // in an attic, as far out as there is room to crawl
-      if (plain && floor && l.attic && headAt(b, l, local) < CRAWL) floor = false
-      if (plain && floor) out.push({ y: l.elevation, levelId: l.id, buildingId: b.id })
+      if (!plain || !floor) continue
+      // in an attic, and in under the stairs, as far as there is room to crawl
+      const head = Math.min(l.attic ? headAt(b, l, local) : Infinity, underFlight(b, l, local))
+      if (head >= CRAWL || anyHead) out.push({ y: l.elevation, levelId: l.id, buildingId: b.id, ...(head < UPRIGHT ? { head } : {}) })
     }
   }
   if (!indoors) {
@@ -224,6 +244,20 @@ export function inTheWay(s: Barrier, w: Pick<Walker, 'y' | 'buildingId' | 'level
   return s.y0 < w.y + HEAD && s.y1 > w.y + KNEE
 }
 
+/** Whether the way from one place to another goes across a line. */
+export function crosses(px: number, pz: number, qx: number, qz: number, a: Vec2, b: Vec2): boolean {
+  const abx = b.x - a.x
+  const aby = b.y - a.y
+  const s1 = abx * (pz - a.y) - aby * (px - a.x)
+  const s2 = abx * (qz - a.y) - aby * (qx - a.x)
+  if (s1 * s2 >= 0) return false
+  const dx = qx - px
+  const dz = qz - pz
+  const t1 = dx * (a.y - pz) - dz * (a.x - px)
+  const t2 = dx * (b.y - pz) - dz * (b.x - px)
+  return t1 * t2 <= 0
+}
+
 /**
  * One short step to a place, going round whatever is in the way and following what is underfoot.
  * `ghost` walks through everything. Nothing comes back where there is no way to go.
@@ -249,6 +283,8 @@ export function stepTo(p: Project, w: Walker, x: number, z: number, barriers: Ba
         nx = px + ((nx - px) / d) * s.r
         nz = pz + ((nz - pz) / d) * s.r
       }
+  // squeezed between a wall and something stood by it, each pushes the other way: never out through the wall
+  if (!ghost && barriers.some((s) => s.levelId && inTheWay(s, w) && crosses(w.x, w.z, nx, nz, s.a, s.b))) return undefined
   // floors, steps and stairwells: follow whatever is underfoot, and stop at a drop or a climb too big to step
   const here = nearest(standingAt(p, w.x, w.z, w.buildingId), w.y)
   const reach = (qx: number, qz: number) => {

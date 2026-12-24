@@ -6,6 +6,8 @@ const env = (import.meta.env ?? {}) as Record<string, string | undefined>
 declare global {
   /** Put in as the app is built (vite.config.ts), so that a copy without accounts has none of this in it. */
   const __ACCOUNTS__: boolean
+  /** When this copy of the app was made, as it is shown to people. */
+  const __BUILD__: string
 }
 
 export const accountsOn: boolean = typeof __ACCOUNTS__ !== 'undefined' && __ACCOUNTS__

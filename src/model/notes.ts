@@ -227,22 +227,33 @@ export function certObservations(p: Project): { c: Certificate; o: OnCert; i: nu
     for (const r of p.certificates)
       if (r.formId === 'remedial' && r.status === 'issued' && !r.replacedBy && [...line].some((x) => x.id === r.about))
         for (const w of Array.isArray(r.data['tbl:works']) ? (r.data['tbl:works'] as Record<string, string>[]) : []) if (w.done === '✓' && w.fault) dealt.add(w.fault)
+    // brought back by hand since: that is the last word on it
+    const again = new Set([...line].flatMap((x) => x.reopened ?? []))
     return (c.data.obs as OnCert[]).flatMap((o, i) => {
       if (!o.text?.trim() && !o.where?.trim()) return []
       if (o.oid && own.has(o.oid)) return []
-      return [{ c, o, i, done: dealt.has(o.text) || dealt.has([o.text, o.where].filter(Boolean).join(' — ')) }]
+      return [{ c, o, i, done: !again.has(o.text) && (dealt.has(o.text) || dealt.has([o.text, o.where].filter(Boolean).join(' — '))) }]
     })
   })
 }
 
 /** Tick off, or bring back, an observation that is only on a certificate. The certificate itself is not changed. */
 export function setDealt(p: Project, certId: ID, text: string, done: boolean) {
-  for (let c = p.certificates.find((x) => x.id === certId); c; c = p.certificates.find((x) => x.id === c?.replaces)) {
+  const first = p.certificates.find((x) => x.id === certId)
+  const been = new Set<ID>()
+  for (let c = first; c && !been.has(c.id); c = p.certificates.find((x) => x.id === c?.replaces)) {
+    been.add(c.id)
     const rest = (c.dealt ?? []).filter((t) => t !== text)
-    if (done) return void (c.dealt = [...rest, text])
     if (rest.length) c.dealt = rest
     else delete c.dealt
+    const open = (c.reopened ?? []).filter((t) => t !== text)
+    if (open.length) c.reopened = open
+    else delete c.reopened
   }
+  if (!first) return
+  if (done) first.dealt = [...(first.dealt ?? []), text]
+  // where a confirmation of remedial work says it is done, that has to be overruled
+  else if (certObservations(p).some((x) => x.c.id === first.id && x.done && x.o.text === text)) first.reopened = [...(first.reopened ?? []), text]
 }
 
 /** Every note on the job, most pressing first. */

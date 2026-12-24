@@ -91,7 +91,7 @@
 .photo-view {
   position: fixed;
   inset: 0;
-  z-index: 400;
+  z-index: 95;
   display: flex;
   flex-direction: column;
   background: #0a0d11;
@@ -121,8 +121,9 @@
 }
 .photo-stage {
   position: relative;
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
+  overflow: hidden;
   display: grid;
   place-items: center;
   touch-action: pan-y pinch-zoom;
@@ -173,6 +174,10 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
@@ -204,18 +209,25 @@
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
-.photo-view {
-  z-index: 95;
+/* a phone on its side: the picture down the left, as tall as the screen, and what goes with it beside it */
+@media (max-height: 520px) and (min-width: 600px) {
+  .photo-view {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(260px, 38%);
+  }
+  .photo-view > .photo-bar {
+    grid-column: 1 / -1;
+  }
+  .photo-view > .photo-foot.pens {
+    align-content: center;
+  }
+}
+/* with the keyboard up the words matter, and the arrows would lie over them */
+.kb .photo-step {
+  display: none;
 }
 
 /* Prices */
-.price-big {
-  font-size: 28px;
-  font-weight: 750;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-}
 .price-list {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -384,14 +396,6 @@
   color: var(--text);
   border-color: var(--accent);
 }
-.link {
-  padding: 6px 0;
-  border: 0;
-  background: none;
-  color: var(--accent-text);
-  text-decoration: underline;
-  cursor: pointer;
-}
 @media (max-width: 560px) {
   .price-row,
   .price-row.fit {
@@ -535,12 +539,6 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 300px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.pick-jobs.short {
-  max-height: 220px;
 }
 .pick-job {
   flex: 0 0 auto;
@@ -612,4 +610,31 @@
   .kind-two .kind-card {
     padding: 10px;
   }
+}
+
+/* Saying something about the app */
+.trouble {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  user-select: text;
+}
+.pic-off {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(8, 11, 15, 0.72);
+  color: #fff;
+  cursor: pointer;
 }

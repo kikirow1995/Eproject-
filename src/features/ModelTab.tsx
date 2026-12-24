@@ -1,5 +1,5 @@
 import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, Trash2, Trees } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
 import { AtticRow, RoofIcon, RoofSheet } from './Roof'
@@ -27,6 +27,7 @@ import { BackToWalk } from '../three/BackToWalk'
 import { PlanView } from '../plan/PlanView'
 import { DrawingPicker, pickDrawing } from '../plan/Tracing'
 import { confirmDialog, dialogOpen, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
+import { sayRoom } from '../ui/room'
 import { SizeInput } from '../ui/size'
 import { CopyCard, type FloorCopy } from './CopyBits'
 import { DiagramHud } from './Diagram'
@@ -120,9 +121,10 @@ export function ModelTab() {
 
   // out on the grounds there are no walls to draw; indoors there are no roads
   useEffect(() => {
-    if (onGrounds ? STRUCTURE.includes(ui.tool) : OUTDOORS.includes(ui.tool)) setUi({ tool: 'select' })
+    // and above an attic there is only the roof: no stairs go up from it
+    if (onGrounds ? STRUCTURE.includes(ui.tool) : OUTDOORS.includes(ui.tool) || (!!level?.attic && ui.tool === 'stairs')) setUi({ tool: 'select' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onGrounds, ui.tool])
+  }, [onGrounds, !!level?.attic, ui.tool])
   // Choosing lights is done on the plan with the Select tool: any other tool, or leaving the plan, ends it.
   useEffect(() => {
     if (ui.pickGroup && (ui.tool !== 'select' || ui.mode !== '2d')) setUi({ pickGroup: undefined })
@@ -152,12 +154,25 @@ export function ModelTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [level?.id, ui.elev, ui.face])
 
+  // in 3D, and in a copy that is only to look at, there are no tools to say how much room there is
+  const holder = useRef<HTMLDivElement>(null)
+  const there = !!building && !!level
+  useLayoutEffect(() => {
+    const el = holder.current
+    if (!el) return
+    const tell = () => sayRoom(el)
+    tell()
+    const ro = new ResizeObserver(tell)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [there])
+
   if (!building || !level)
     return (
       <div className="page">
         <div className="page-inner">
           <div className="card col" style={{ gap: 10 }}>
-            <div className="bold">This project has no building to show</div>
+            <div className="bold">This job has no building to show</div>
             <button
               className="btn primary"
               style={{ alignSelf: 'flex-start' }}
@@ -295,7 +310,7 @@ export function ModelTab() {
           </button>
         </div>
       )}
-      <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''}`}>
+      <div ref={holder} className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
         {is2d ? (
           onWall ? (
             <ElevationView />
@@ -344,7 +359,7 @@ export function ModelTab() {
         )}
 
         {bareGrounds && !ro && (
-          <div className="float" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', padding: 18, maxWidth: 340, textAlign: 'center' }}>
+          <div className="float start-card">
             <div className="bold" style={{ fontSize: 15, marginBottom: 6 }}>
               {isSite ? 'The grounds of the site' : 'The garden'}
             </div>
@@ -378,7 +393,7 @@ export function ModelTab() {
         )}
 
         {empty && !ro && (
-          <div className="float" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', padding: 18, maxWidth: 320, textAlign: 'center' }}>
+          <div className="float start-card">
             <div className="bold" style={{ fontSize: 15, marginBottom: 6 }}>
               {level.name} is empty
             </div>
@@ -433,7 +448,8 @@ export function ModelTab() {
             {ui.tool === 'connect' && voidFace && (
               <span className="small void-note">
                 <i style={{ background: `var(--leg-${voidFace})` }} />
-                What you draw here runs {voidFace === 'ceiling' ? 'above this ceiling' : 'under this floor'}. For a stretch on a wall, look at the wall.
+                <span className="desk-only">What you draw here runs {voidFace === 'ceiling' ? 'above this ceiling' : 'under this floor'}. For a stretch on a wall, look at the wall.</span>
+                <span className="phone-only">Runs {voidFace === 'ceiling' ? 'above this ceiling' : 'under this floor'}</span>
               </span>
             )}
             {ui.tool === 'connect' && !voidFace && (
@@ -503,7 +519,7 @@ export function ModelTab() {
                   <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>
                     Lay
                   </span>
-                  <select className="input" style={{ height: 36, width: 150 }} value={gk.id} onChange={(e) => setUi({ groundKind: e.target.value as GroundKind, groundLevel: undefined })} aria-label="What to lay" data-tour="garden-kind">
+                  <select className="input" style={{ width: 150 }} value={gk.id} onChange={(e) => setUi({ groundKind: e.target.value as GroundKind, groundLevel: undefined })} aria-label="What to lay" data-tour="garden-kind">
                     {GROUND_KINDS.map((k) => (
                       <option key={k.id} value={k.id}>
                         {k.label}
@@ -514,7 +530,7 @@ export function ModelTab() {
                     {gk.line ? 'Tall' : 'Height'}
                   </span>
                   <span className="with-unit" style={{ width: 96, flex: '0 0 auto' }} data-tour="garden-height">
-                    <NumInput value={Math.round((ui.groundLevel ?? gk.level) * 1000)} dp={0} allowEmpty={false} onChange={(v) => v !== undefined && setUi({ groundLevel: v / 1000 })} title={gk.line ? 'How tall it stands' : 'How far above the ground it is — a minus for below'} />
+                    <NumInput className="input" value={Math.round((ui.groundLevel ?? gk.level) * 1000)} dp={0} allowEmpty={false} onChange={(v) => v !== undefined && setUi({ groundLevel: v / 1000 })} title={gk.line ? 'How tall it stands' : 'How far above the ground it is — a minus for below'} />
                     <span className="unit">mm</span>
                   </span>
                 </>
@@ -877,7 +893,7 @@ function LevelsPanel() {
                     over,
                   )
                 return (
-                  <div key={l.id} className={`tree-row ${on ? 'on' : ''}`} style={{ paddingLeft: 6, gap: 6, flexWrap: 'wrap', height: 'auto', minHeight: 40, paddingTop: 4, paddingBottom: 4 }} onClick={() => setUi({ buildingId: b.id, levelId: l.id, selection: null })}>
+                  <div key={l.id} className={`tree-row level-row ${on ? 'on' : ''}`} style={{ paddingLeft: 6, gap: 6, flexWrap: 'wrap', height: 'auto', minHeight: 40, paddingTop: 4, paddingBottom: 4 }} onClick={() => setUi({ buildingId: b.id, levelId: l.id, selection: null })}>
                     <button className={`level-tag ${on ? 'on' : ''}`} title={on ? 'Showing this level' : 'Show this level'} aria-label={`Show ${l.name}`} aria-pressed={on}>
                       {tag}
                     </button>

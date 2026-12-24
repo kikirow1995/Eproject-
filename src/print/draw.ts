@@ -68,10 +68,21 @@ export class Board2D {
     this.path([...pts.map((q, i): Seg => ({ t: i ? 'L' : 'M', p: q })), ...(closed ? [{ t: 'Z' } as Seg] : [])], p)
   }
 
-  text(s: string, x: number, y: number, o: { size: number; bold?: boolean; colour?: RGB; align?: 'left' | 'center' | 'right'; halo?: boolean }) {
+  text(s: string, x: number, y: number, o: { size: number; bold?: boolean; colour?: RGB; align?: 'left' | 'center' | 'right'; halo?: boolean; /** Written up the page, with its middle here. */ up?: boolean }) {
     const d = this.doc
     d.setFont(this.font, o.bold ? 'bold' : 'normal')
     d.setFontSize(o.size)
+    if (o.up) {
+      const w = d.getTextWidth(s)
+      const h = o.size * 0.3528
+      if (o.halo) {
+        d.setFillColor(255, 255, 255)
+        d.rect(x - h * 0.78, y - w / 2 - 0.3, h, w + 0.6, 'F')
+      }
+      d.setTextColor(...(o.colour ?? INK))
+      d.text(s, x, y + w / 2, { angle: 90 })
+      return
+    }
     if (o.halo) {
       // the paper shows round the letters, so that a line behind them does not run through them
       const w = d.getTextWidth(s)

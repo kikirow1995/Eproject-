@@ -6,9 +6,9 @@ import autoTable from 'jspdf-autotable'
 import { safeName } from '../model/actions'
 import { MAT_GROUPS } from '../model/materials'
 import { fmtDate } from '../model/progress'
-import { addDays, money, priceUp, tradeOf } from '../model/quote'
+import { addDays, money, paidTo, priceUp, tradeOf } from '../model/quote'
 import type { Project, Quote, Settings } from '../model/types'
-import { ACCENT, BAR, INK, LINE, MUTED, appFont, letterhead, penFor } from './kit'
+import { ACCENT, BAR, clip, INK, LINE, MUTED, appFont, letterhead, penFor } from './kit'
 
 const M = 16
 
@@ -45,6 +45,7 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
   const H = doc.internal.pageSize.getHeight()
   const t = tradeOf(s)
   const sum = priceUp(p, q, t.prices)
+  const { payTo, vatNo } = paidTo(p, q, t)
   const inv = kind === 'invoice' ? q.invoice : undefined
   let y = M
   const font = penFor(doc, FONT)
@@ -72,7 +73,7 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
     y,
     title: inv ? 'Invoice' : 'Quote',
     facts: inv ? [inv.number, fmtDate(inv.date), `Pay by ${fmtDate(addDays(inv.date, inv.dueDays))}`] : [q.number, fmtDate(q.date), `Valid until ${fmtDate(addDays(q.date, q.validDays))}`],
-    extra: t.vatNo && q.vat !== undefined ? `VAT number ${t.vatNo}` : undefined,
+    extra: vatNo && q.vat !== undefined ? `VAT number ${vatNo}` : undefined,
   })
   const flat = (x: string) => x.replace(/\s*\n\s*/g, ', ')
 
@@ -132,7 +133,8 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
   totals.push([inv && !inv.paid ? 'Total to pay' : 'Total', money(sum.total), true])
   if (inv?.paid) {
     totals.push(['Paid already', money(-inv.paid)])
-    totals.push(['Left to pay', money(sum.total - inv.paid), true])
+    // paid more than it came to: the difference is theirs to have back
+    totals.push([inv.paid > sum.total + 0.004 ? 'Owed back to you' : 'Left to pay', money(Math.abs(sum.total - inv.paid)), true])
   }
   ensure(totals.length * 6 + 4)
   for (const [name, amount, bold] of totals) {
@@ -159,7 +161,7 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
     para(text.trim(), 9)
     y += 4
   }
-  if (inv) part('How to pay', t.payTo)
+  if (inv) part('How to pay', payTo)
   else part('Not included', q.excludes)
   part('Terms', q.terms)
   if (!inv) {
@@ -178,7 +180,8 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     font(7.4, false, MUTED)
-    doc.text(T([s.company.name, inv ? inv.number : q.number].filter(Boolean).join('  ·  ')), M, H - 9)
+    const said = inv ? inv.number : q.number
+    doc.text([s.company.name && clip(doc, T(s.company.name), W - 2 * M - 26 - doc.getTextWidth(T(said)), T('…')), T(said)].filter(Boolean).join(T('  ·  ')), M, H - 9)
     doc.text(`Page ${i} of ${pages}`, W - M, H - 9, { align: 'right' })
   }
   doc.setProperties({ title: `${inv ? `Invoice ${inv.number}` : `Quote ${q.number}`} — ${workOf(p, q)}`, creator: 'EProject' })

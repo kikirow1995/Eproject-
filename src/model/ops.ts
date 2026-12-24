@@ -1,7 +1,7 @@
 // Pure operations on a (draft) project. Used by the store inside immer
 // producers and by the demo builder.
 
-import { BELOW_GROUND, bbox, detectFaces, dist, hasOwnWalls, interiorPoint, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
+import { BELOW_GROUND, bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
 import { overlap } from '../geom/regions'
 import { keepOpenings } from './openings'
 import { CABLE_TYPE } from '../elec/bs7671'
@@ -307,53 +307,66 @@ export function uniqueRoomName(l: Level, base: string, exceptId?: ID): string {
 const plain = (poly: Vec2[]): Vec2[] => poly.map((q) => ({ x: q.x, y: q.y }))
 const edgesOf = (poly: Vec2[]) => poly.map((a, i) => ({ a, b: poly[(i + 1) % poly.length] }))
 
+const outlinesOf = (rooms: Room[]) => rooms.flatMap((r) => edgesOf(plain(r.poly)))
+
 /** Every area closed in by the walls of a level: the ones drawn one by one, and those of its hand-drawn rooms. */
-const facesOf = (l: Level): Vec2[][] =>
-  detectFaces([...(l.walls ?? []).map((w) => ({ a: { x: w.a.x, y: w.a.y }, b: { x: w.b.x, y: w.b.y } })), ...l.rooms.filter(hasOwnWalls).flatMap((r) => edgesOf(plain(r.poly)))])
+const facesOf = (l: Level): Vec2[][] => detectFaces([...(l.walls ?? []).map((w) => ({ a: { x: w.a.x, y: w.a.y }, b: { x: w.b.x, y: w.b.y } })), ...outlinesOf(l.rooms.filter(hasOwnWalls))])
+
+interface Face {
+  poly: Vec2[]
+  area: number
+  at: Vec2
+  taken: boolean
+}
+
+/** The same shape in the same place, give or take corners that were drawn a touch apart. */
+const sameOutline = (a: Vec2[], b: Vec2[]) => {
+  const on = (q: Vec2, poly: Vec2[]) => edgesOf(poly).some((e) => closestOnSeg(q, e.a, e.b).d < 0.03)
+  return a.every((q) => on(q, b)) && b.every((q) => on(q, a))
+}
 
 /**
  * Keep the spaces of a level in step with its walls. Every area the walls close
  * in becomes a space that can be labelled; a hand-drawn room that walls now
  * divide is turned into walls plus the spaces either side, keeping its name.
+ * `went`: where each space has gone with walls that have just been moved.
  */
-export function syncSpaces(l: Level) {
+export function syncSpaces(l: Level, went?: Map<ID, Vec2[]>) {
   l.walls ??= []
   const traced = l.rooms.filter((r) => r.source === 'walls')
   if (l.walls.length === 0 && traced.length === 0) return
   const solid = l.rooms.filter(hasOwnWalls)
   // a plain copy of every outline: reading them out of an edit in progress again and again is slow
   const shape = new Map(l.rooms.map((r) => [r.id, plain(r.poly)]))
-  const faces = facesOf(l).map((poly) => ({
-    poly,
-    area: Math.abs(polyArea(poly)),
-    at: interiorPoint(poly),
-    taken: false,
-  }))
+  const faces = facesOf(l).map((poly): Face => ({ poly, area: Math.abs(polyArea(poly)), at: interiorPoint(poly), taken: false }))
 
-  // areas that are simply a hand-drawn room need nothing doing
-  const whole = new Set<ID>()
-  for (const f of faces) {
-    const r = solid.find((x) => !whole.has(x.id) && pointInPoly(f.at, shape.get(x.id)!) && Math.abs(Math.abs(polyArea(shape.get(x.id)!)) - f.area) < Math.max(0.05, f.area * 0.04))
-    if (r) {
-      whole.add(r.id)
-      f.taken = true
-    }
-  }
-
-  // a hand-drawn room cut up by walls becomes walls plus spaces
-  const settled = new Set<ID>()
+  // only walls drawn across a hand-drawn room divide it: not another hand-drawn one in its corner, or lapping over it
+  let bare: Vec2[] | undefined
+  const cut: Room[] = []
   for (const r of solid) {
-    if (whole.has(r.id)) continue
-    const inside = faces.filter((f) => !f.taken && pointInPoly(f.at, r.poly))
-    const area = Math.abs(polyArea(r.poly))
-    if (inside.length < 1 || inside.reduce((a, f) => a + f.area, 0) < area * 0.9) continue
-    for (const e of edgesOf(r.poly)) {
+    const poly = shape.get(r.id)!
+    const mine = faces.filter((f) => pointInPoly(f.at, poly))
+    const own = mine.find((f) => sameOutline(f.poly, poly))
+    if (own) {
+      own.taken = true
+      continue
+    }
+    bare ??= detectFaces(outlinesOf(solid)).map(interiorPoint)
+    if (mine.length > bare.filter((q) => pointInPoly(q, poly)).length) cut.push(r)
+    else for (const f of mine) f.taken = true
+  }
+  const settled = new Set<ID>()
+  for (const r of cut) {
+    const poly = shape.get(r.id)!
+    const mine = faces.filter((f) => !f.taken && pointInPoly(f.at, poly))
+    if (!mine.length) continue
+    for (const e of edgesOf(poly)) {
       if (dist(e.a, e.b) < 0.05) continue
       if (l.walls.some((w) => (dist(w.a, e.a) < 0.012 && dist(w.b, e.b) < 0.012) || (dist(w.a, e.b) < 0.012 && dist(w.b, e.a) < 0.012))) continue
       l.walls.push({ id: uid(), a: { ...e.a }, b: { ...e.b } })
     }
-    const at = interiorPoint(r.poly)
-    const heir = inside.find((f) => pointInPoly(at, f.poly)) ?? inside.reduce((m, f) => (f.area > m.area ? f : m), inside[0])
+    const common = new Map(mine.map((f) => [f, overlapArea(poly, f.poly)]))
+    const heir = mine.reduce((m, f) => (common.get(f)! > common.get(m)! + 0.001 ? f : m))
     r.poly = heir.poly
     r.source = 'walls'
     r.named = true
@@ -361,23 +374,28 @@ export function syncSpaces(l: Level) {
     settled.add(r.id)
   }
 
-  // spaces already traced follow their walls; named ones first so they keep their area
-  const followers = l.rooms.filter((r) => r.source === 'walls' && !settled.has(r.id))
-  followers.sort((a, b) => Number(!!b.named) - Number(!!a.named))
-  const inside = followers.map((r) => interiorPoint(shape.get(r.id)!))
-  const holds = (i: number) => faces.filter((x) => !x.taken && pointInPoly(inside[i], x.poly)).sort((a, b) => a.area - b.area)[0]
-  const claims = followers.map((_, i) => holds(i))
-  // a wall that has gone a long way in one step can leave two spaces' middles in the one area, with another
-  // area to spare: then each goes to the area it has most in common with
-  const contested = claims.some((f, i) => f && claims.indexOf(f) !== i) && faces.some((f) => !f.taken && !claims.includes(f))
-  const mostly = contested ? shareOut(followers.map((r) => shape.get(r.id)!), faces.filter((f) => !f.taken)) : undefined
+  // spaces already traced follow their walls
+  const followers = l.rooms.filter((r) => (r.source === 'walls' || r.unwalled) && !settled.has(r.id))
+  const free = faces.filter((f) => !f.taken)
+  const goes = shareOut(
+    followers.map((r) => ({ r, poly: went?.get(r.id) ?? shape.get(r.id)! })),
+    free,
+  )
   const gone = new Set<ID>()
-  for (const [i, r] of followers.entries()) {
-    const f = mostly?.get(i) ?? holds(i)
-    if (f && !f.taken) {
+  for (const r of followers) {
+    const f = goes.get(r.id)
+    if (f) {
       r.poly = f.poly
+      r.source = 'walls'
       f.taken = true
+      delete r.unwalled
     } else if (!r.named) gone.add(r.id)
+    else {
+      // still where it was. If its floor is now part of another space, it is a named part of that, and not a second room on top of it
+      const poly = shape.get(r.id)!
+      if (free.some((x) => overlapArea(poly, x.poly) > Math.abs(polyArea(poly)) / 2)) r.source = 'zone'
+      r.unwalled = true
+    }
   }
   if (gone.size) l.rooms = l.rooms.filter((r) => !gone.has(r.id))
 
@@ -400,17 +418,41 @@ const overlapArea = (a: Vec2[], b: Vec2[]): number => {
   return overlap([[a]], [[b]]).reduce((n, reg) => n + reg.reduce((m, r, i) => m + (i ? -1 : 1) * Math.abs(polyArea(r)), 0), 0)
 }
 
-/** Which area each outline has most in common with, no area going to two. */
-function shareOut<F extends { poly: Vec2[]; area: number }>(outlines: Vec2[][], faces: F[]): Map<number, F> {
-  const pairs = outlines.flatMap((poly, i) => faces.map((f) => ({ i, f, common: overlapArea(poly, f.poly) }))).filter((x) => x.common > 0.01)
-  pairs.sort((a, b) => b.common - a.common)
-  const out = new Map<number, F>()
-  const used = new Set<F>()
+/**
+ * Which of the areas that the walls close in each space has become, no area going to two.
+ * Nearly always it is the one its middle is in. But a wall that has gone a long way in one
+ * step leaves the middle of a space in the one next door, or in none, and an area built in the
+ * middle of a space has the middle of both: then each goes to the area it is most like.
+ */
+function shareOut(spaces: { r: Room; poly: Vec2[] }[], faces: Face[]): Map<ID, Face> {
+  const middle = spaces.map((s) => interiorPoint(s.poly))
+  const over = spaces.map((_, i) => faces.filter((f) => pointInPoly(middle[i], f.poly)))
+  if (spaces.every((s, i) => s.r.source === 'walls' && over[i].length === 1 && over.every((o, j) => j === i || o[0] !== over[i][0]))) return new Map(spaces.map((s, i) => [s.r.id, over[i][0]]))
+  const pairs = spaces.flatMap(({ r, poly }, i) =>
+    faces.flatMap((f) => {
+      const common = overlapArea(poly, f.poly)
+      const area = Math.abs(polyArea(poly))
+      const like = common / (area + f.area - common)
+      // one that has been open since before this has only become an area that is much the same as it was, or that is closed in round it
+      return common > 0.01 && (!r.unwalled || like > 0.6 || (r.source === 'walls' && over[i].includes(f))) ? [{ r, f, like, most: common > area / 2 }] : []
+    }),
+  )
+  pairs.sort((a, b) => b.like - a.like)
+  const out = new Map<ID, Face>()
+  const holder = new Map<Face, Room>()
   for (const x of pairs)
-    if (!out.has(x.i) && !used.has(x.f)) {
-      out.set(x.i, x.f)
-      used.add(x.f)
+    if (!out.has(x.r.id) && !holder.has(x.f)) {
+      out.set(x.r.id, x.f)
+      holder.set(x.f, x.r)
     }
+  // where two have become one, a name that was given counts for more than one that was not
+  for (const x of pairs) {
+    const had = holder.get(x.f)!
+    if (!x.r.named || !x.most || out.has(x.r.id) || had.named) continue
+    out.delete(had.id)
+    out.set(x.r.id, x.f)
+    holder.set(x.f, x.r)
+  }
   return out
 }
 
@@ -645,7 +687,7 @@ export function addCircuit(p: Project, boardId: ID, templateId: string, opts: Pa
 export function duplicateCircuit(p: Project, id: ID): Circuit | undefined {
   const src = p.circuits.find((x) => x.id === id)
   if (!src) return undefined
-  const { lengthOverride: _length, cut: _cut, ...rest } = src
+  const { lengthOverride: _length, spurLength: _spur, cut: _cut, ...rest } = src
   const c: Circuit = {
     ...rest,
     ...nextSlot(p, src.boardId, src.phase === '3P' ? '3P' : undefined),
@@ -707,6 +749,32 @@ export function isRingClosed(p: Project, circuitId: ID): boolean {
   const c = p.circuits.find((x) => x.id === circuitId)
   if (!c) return false
   return !!ringInfo(graphOf(circuitId, c.boardId, p.cables.filter((x) => x.circuitId === circuitId), () => 1, []))
+}
+
+/** What is on a ring, in the order it is come to on the way round from the board and back. Empty if it does not come back. */
+export function roundRing(p: Project, circuitId: ID): NodeRef[] {
+  const c = p.circuits.find((x) => x.id === circuitId)
+  const g = c && graphOf(circuitId, c.boardId, p.cables.filter((x) => x.circuitId === circuitId), () => 1, [])
+  const info = g && ringInfo(g)
+  if (!g || !info) return []
+  const out: NodeRef[] = []
+  const been = new Set<number>()
+  for (let at = g.board; ; ) {
+    const way = g.adj[at].find((e) => info.ringEdges.has(e) && !been.has(e))
+    if (way === undefined) return out
+    been.add(way)
+    at = g.edges[way].a === at ? g.edges[way].b : g.edges[way].a
+    if (at === g.board) return out
+    out.push(g.refs[at])
+  }
+}
+
+/** A radial that goes out from its board and has been brought back to it is a ring, and is worked out and tested as one from then on. Says whether it was changed. */
+export function ringIfRound(p: Project, circuitId: ID | undefined): boolean {
+  const c = p.circuits.find((x) => x.id === circuitId)
+  if (!c || c.kind !== 'radial' || !isRingClosed(p, c.id)) return false
+  setCircuitKind(p, c.id, 'ring')
+  return true
 }
 
 const legsAtBoard = (p: Project, c: Circuit) => p.cables.filter((x) => x.circuitId === c.id && [x.a, x.b].some((n) => sameNode(n, { t: 'b', id: c.boardId }))).length
@@ -853,7 +921,8 @@ export function drawCable(p: Project, circuitId: ID, a: NodeRef, b: NodeRef, opt
   const note = tieDrawn(p, circuitId, a, b)
   if (isLighting(circuit)) rewireLighting(p, circuitId)
   else if (note) tidySwitching(p)
-  return { cable: p.cables.find((k) => k.id === made.id), note }
+  const round = ringIfRound(p, circuitId) ? `${circuit.name} comes back to the board now, so it is a ring final.` : undefined
+  return { cable: p.cables.find((k) => k.id === made.id), note: [note, round].filter(Boolean).join(' · ') || undefined }
 }
 
 /** Keep a cable that was put in automatically just as it is from now on: it has been changed by hand. */
@@ -874,7 +943,7 @@ export function removeCable(p: Project, id: ID) {
  * neighbour that still has the supply. A leg that had a size or a way of being
  * run of its own keeps it.
  */
-function takeOut(p: Project, me: NodeRef, heal: boolean) {
+export function takeOut(p: Project, me: NodeRef, heal: boolean) {
   const mine = p.cables.filter((c) => sameNode(c.a, me) || sameNode(c.b, me))
   p.cables = p.cables.filter((c) => !mine.includes(c))
   if (!heal) return
@@ -1060,27 +1129,6 @@ export function circuitRef(p: Project, c: Circuit): string {
 
 export function itemName(p: Project, pt: Point): string {
   return pt.label || pointKind(pt.kind).label
-}
-
-/** Move a point onto another circuit (or off all circuits), rewiring it from that circuit's tail. */
-export function assignCircuit(p: Project, pointId: ID, circuitId: ID | undefined) {
-  const pt = p.points.find((x) => x.id === pointId)
-  if (!pt || pt.circuitId === circuitId) return
-  const me: NodeRef = { t: 'p', id: pointId }
-  const old = p.circuits.find((c) => c.id === pt.circuitId)
-  takeOut(p, me, !isLighting(old))
-  pt.circuitId = circuitId
-  tidySwitching(p)
-  if (old && isLighting(old)) rewireLighting(p, old.id)
-  if (!circuitId) return
-  const next = p.circuits.find((c) => c.id === circuitId)
-  if (isLighting(next)) {
-    autoSwitch(p, pt)
-    rewireLighting(p, circuitId)
-    return
-  }
-  const tail = chainTail(p, circuitId)
-  if (tail) connect(p, circuitId, tail, me, pointKind(pt.kind).control ? 'switch' : 'feed')
 }
 
 export function findRoom(p: Project, id: ID): { b: Building; l: Level; r: Room } | undefined {

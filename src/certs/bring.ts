@@ -2,6 +2,7 @@
 // certificates saved out of this app to a file. Each is read as far as it can be, shown to be checked,
 // and put on the job it belongs to, or on a new one.
 
+import { whatWentWrong } from '../features/feedback'
 import { safeName } from '../model/actions'
 import { buildOf } from '../model/backup'
 import { newProject, today, uid } from '../model/ops'
@@ -124,7 +125,7 @@ export async function readIn(files: File[]): Promise<Incoming> {
     if (!got.formId) out.said.formId = ''
   } catch (e) {
     console.error(e)
-    out.wrong = e instanceof Error && e.message ? e.message : 'That file could not be opened.'
+    out.wrong = whatWentWrong(e, 'That file could not be opened.')
   } finally {
     pdf?.close()
   }

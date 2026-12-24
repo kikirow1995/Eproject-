@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { buildGraph } from '../elec/network'
 import { rectPoly, v } from '../geom/geom'
-import { placeAuto } from './auto'
+import { assignCircuit, placeAuto } from './auto'
 import { addGang, addSwitchTo, cableMakeup, deriveSwitching, groupLetter, groupOfLight, groupsOfSwitch, lightingIssues, relay, removeSwitchFrom, setLightGroup, switchSummary, terminations, toggleLight, wayOf } from './lighting'
-import { addBoard, addLevel, addRoom, newProject, removePoint } from './ops'
+import { addBoard, addCircuit, addLevel, addRoom, newProject, removePoint } from './ops'
 import type { Cable, ID, Placed, Project } from './types'
 
 /** A lounge and a hall side by side on the ground floor, with a landing above, and a board in the hall. */
@@ -25,6 +25,32 @@ function house() {
 const between = (p: Project, a: ID, b: ID): Cable | undefined => p.cables.find((k) => (k.a.id === a && k.b.id === b) || (k.a.id === b && k.b.id === a))
 const kindOf = (p: Project, id: ID) => p.points.find((x) => x.id === id)!.kind
 const roles = (p: Project) => p.cables.map((k) => k.role).sort()
+
+describe('a light put on another circuit', () => {
+  it('leaves the set it was in, whichever of them it is, and the others stay worked by their switch', () => {
+    for (const n of [0, 1, 2]) {
+      const { p, put } = house()
+      const lamps = [put('light', 1, 2), put('light', 2.5, 2), put('light', 4, 2)]
+      const sw = put('switch1', 5, 3, 1.2)
+      const id = p.switching[0].id
+      const inOrder = [...p.switching[0].lights]
+      const other = addCircuit(p, p.boards[0].id, 'lights', { name: 'Lights 2' })
+      assignCircuit(p, inOrder[n], other.id)
+      const g = p.switching.find((x) => x.id === id)!
+      expect([g.switches, [...g.lights].sort()]).toEqual([[sw], lamps.filter((x) => x !== inOrder[n]).sort()])
+      expect(groupOfLight(p, inOrder[n])).toBeUndefined()
+    }
+  })
+
+  it('is worked by its switch again once that follows it', () => {
+    const { p, put } = house()
+    const lamps = [put('light', 1.5, 2), put('light', 3.5, 2)]
+    const sw = put('switch1', 5, 3, 1.2)
+    const other = addCircuit(p, p.boards[0].id, 'lights', { name: 'Lights 2' })
+    for (const id of [...lamps, sw]) assignCircuit(p, id, other.id)
+    expect(p.switching.map((g) => [g.switches, [...g.lights].sort()])).toEqual([[[sw], [...lamps].sort()]])
+  })
+})
 
 describe('which switch works which light', () => {
   it('gives a switch the lights in its room, and wires them loop-in at the light', () => {

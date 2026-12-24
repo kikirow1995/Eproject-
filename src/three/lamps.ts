@@ -64,24 +64,37 @@ const plain = THREE.Material.prototype.onBeforeCompile
 export class LampLight {
   private lights: THREE.PointLight[] = []
   private lamps: Lamp[] = []
-  private shown = ''
+  /** Which of the lamps are being shown. Something that no list of them comes to, for as long as that is still to be seen to. */
+  private shown = '?'
+  private on = false
   private side = { value: Array.from({ length: SIDES }, () => new THREE.Vector4()) }
   private room = { value: Array.from({ length: MOST }, () => new THREE.Vector4()) }
   private face = { value: Array.from({ length: MOST }, () => new THREE.Vector4(0, 0, 0, -1)) }
   private chunk = lit()
   private dressed = new WeakSet<THREE.Material>()
 
+  /**
+   * One of these for as long as the scene is there: a material keeps the outlines it was first made with, so with a
+   * second one it would go on lighting the rooms of the first.
+   */
   constructor(private scene: THREE.Scene) {
-    // all of them are there from the start, dark: a change in how many there are would have every shader made again
-    for (let i = 0; i < MOST; i++) {
-      const l = new THREE.PointLight(0xffd9a0, 0, 16, 1.15)
-      this.lights.push(l)
-      scene.add(l)
-    }
+    for (let i = 0; i < MOST; i++) this.lights.push(new THREE.PointLight(0xffd9a0, 0, 16, 1.15))
+  }
+
+  /** The switches are no longer being worked: no lamps, and nothing spent on drawing them. */
+  off() {
+    if (!this.on) return
+    this.on = false
+    this.lamps = []
+    this.shown = '?'
+    for (const l of this.lights) this.scene.remove(l)
   }
 
   /** The lamps that are on. A room with several has them drawn as fewer, brighter ones where there would be too many. */
   set(from: LampSource[]) {
+    // all of the lights go in together, dark: a change in how many there are would have every shader made again
+    if (!this.on) for (const l of this.lights) this.scene.add(l)
+    this.on = true
     const rooms = new Map<string, LampSource[]>()
     from.forEach((s, i) => {
       const key = s.room?.id ?? `out${i}`
@@ -101,11 +114,12 @@ export class LampLight {
         this.lamps.push({ ...near, at: near.at.distanceTo(mid) < 1.2 ? mid : near.at, power: whole })
       }
     }
-    this.shown = ''
+    this.shown = '?'
   }
 
   /** Light the ones nearest to where is being looked at. */
   nearest(eye: THREE.Vector3) {
+    if (!this.on) return
     const order = this.lamps.map((_, i) => i)
     if (this.lamps.length > MOST) order.sort((a, b) => this.lamps[a].at.distanceToSquared(eye) - this.lamps[b].at.distanceToSquared(eye))
     const now = order.slice(0, MOST).sort((a, b) => a - b)

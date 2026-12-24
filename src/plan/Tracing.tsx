@@ -4,6 +4,7 @@
 
 import { ChevronDown, ChevronUp, Eye, EyeOff, ImagePlus, Lock, Move, RotateCcw, RotateCw, Ruler, Trash2 } from 'lucide-react'
 import { memo, useEffect, useRef, useState } from 'react'
+import { whatWentWrong } from '../features/feedback'
 import { bbox, levelPoints } from '../geom/geom'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
@@ -51,8 +52,16 @@ let ask: (() => void) | undefined
 /** Ask for a photo or a PDF to trace over. Has to be called from a press. */
 export const pickDrawing = () => ask?.()
 
-/** Put a picture under the storey that is being looked at, and go on to setting its size. */
-async function lay(pic: Picture, name: string) {
+/** The storey on show: where a drawing is to go, whatever is on show once it has been read. */
+const here = () => {
+  const { project, own, ui } = useStore.getState()
+  return own ? undefined : { job: project?.id, b: ui.buildingId, l: ui.levelId }
+}
+
+/** Put a picture under a storey, and go on to setting its size. */
+async function lay(pic: Picture, name: string, on: ReturnType<typeof here>) {
+  const gone = () => !on || useStore.getState().own || useStore.getState().project?.id !== on.job
+  if (gone()) throw new Error('That job was closed before the drawing had been read, so it has not been put in.')
   const id = uid()
   try {
     await putPicture(id, pic.data)
@@ -60,7 +69,7 @@ async function lay(pic: Picture, name: string) {
     throw new Error('There is no room left on this device for the drawing. Clear some space and try again.')
   }
   const st = useStore.getState()
-  const at = st.project && levelOf(st.project, st.ui.buildingId, st.ui.levelId)
+  const at = !gone() && st.project && on ? levelOf(st.project, on.b, on.l) : undefined
   if (!at) return
   const pts = levelPoints(at.l, at.b)
   const bb = pts.length ? bbox(pts) : { minX: 0, minY: 0, maxX: 12, maxY: 8 }
@@ -68,13 +77,13 @@ async function lay(pic: Picture, name: string) {
     const to = levelOf(d, at.b.id, at.l.id)
     if (to) layDrawing(to.l, { id, w: pic.w, h: pic.h, name }, { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }, Math.max(6, bb.maxX - bb.minX, bb.maxY - bb.minY) * 1.2)
   })
-  st.setUi({ mode: '2d', face: 'plan', tool: 'trace', selection: null, pickWall: false, fitNonce: (st.ui.fitNonce ?? 0) + 1 })
+  st.setUi({ buildingId: at.b.id, levelId: at.l.id, mode: '2d', face: 'plan', tool: 'trace', selection: null, pickWall: false, fitNonce: (st.ui.fitNonce ?? 0) + 1 })
 }
 
 /** Stands by, unseen, to take a file and show the pages of a PDF. */
 export function DrawingPicker() {
   const input = useRef<HTMLInputElement>(null)
-  const [pdf, setPdf] = useState<{ doc: Pdf; name: string }>()
+  const [pdf, setPdf] = useState<{ doc: Pdf; name: string; on: ReturnType<typeof here> }>()
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     ask = () => input.current?.click()
@@ -87,18 +96,19 @@ export function DrawingPicker() {
     try {
       await fn()
     } catch (e) {
-      useStore.getState().toast(e instanceof Error && e.message ? e.message : 'That file could not be read.', 6000)
+      useStore.getState().toast(whatWentWrong(e, 'That file could not be read.'), 6000)
     } finally {
       setBusy(false)
     }
   }
   const take = (file: File) =>
     work(async () => {
-      if (!isPdf(file)) return lay(await readPicture(file, SIDE, 0.82), file.name)
+      const on = here()
+      if (!isPdf(file)) return lay(await readPicture(file, SIDE, 0.82), file.name, on)
       const doc = await openPdf(file)
-      if (doc.pages > 1) return setPdf({ doc, name: file.name })
+      if (doc.pages > 1) return setPdf({ doc, name: file.name, on })
       try {
-        await lay(await doc.page(1, SIDE), file.name)
+        await lay(await doc.page(1, SIDE), file.name, on)
       } finally {
         doc.close()
       }
@@ -134,7 +144,7 @@ export function DrawingPicker() {
           onClose={shut}
           onUse={(n) =>
             void work(async () => {
-              await lay(await pdf.doc.page(n, SIDE), `${pdf.name}, page ${n}`)
+              await lay(await pdf.doc.page(n, SIDE), `${pdf.name}, page ${n}`, pdf.on)
               shut()
             })
           }
