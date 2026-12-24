@@ -490,7 +490,7 @@ export function remedialValues(report: Certificate, p: Project): Record<string, 
     siteAddress: d.siteAddress,
     reportNo: certNo(report),
     reportDate: report.issued ?? '',
-    reportBy: [inspector, report.snapshot?.company.name].filter(Boolean).join(', '),
+    reportBy: [inspector, report.snapshot?.company.name, report.file?.by].filter(Boolean).join(', '),
     [tblKey('works')]: observations(d)
       .filter((o) => TO_PUT_RIGHT.has(o.code))
       .map((o) => ({ rid: o.oid ?? '', code: o.code, item: o.item, fault: [o.text, o.where].filter(Boolean).join(' — '), done: o.oid && p.observations.find((x) => x.id === o.oid)?.resolved ? '✓' : '', how: '', date: '', cert: '' })),

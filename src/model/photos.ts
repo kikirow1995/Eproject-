@@ -57,10 +57,14 @@ export function keepPhotos(p: Project) {
   }
 }
 
-/** Every picture a build needs: its photos, those an issued certificate was sent out with, and the drawings put under its plans. */
+/** Every picture and file a build needs: its photos, the certificates brought into it, those an issued certificate was sent out with, and the drawings put under its plans. */
 export function pictureIds(p: Project): ID[] {
   const out = (p.photos ?? []).map((x) => x.id)
-  for (const c of p.certificates as { photos?: { id: ID }[] }[]) for (const x of c.photos ?? []) out.push(x.id)
+  for (const c of p.certificates as { photos?: { id: ID }[]; file?: { id: ID } }[]) {
+    for (const x of c.photos ?? []) out.push(x.id)
+    // one from outside is a PDF, kept in the same way
+    if (c.file) out.push(c.file.id)
+  }
   for (const b of p.buildings) for (const l of b.levels) if (l.underlay) out.push(l.underlay.photoId)
   return [...new Set(out)]
 }

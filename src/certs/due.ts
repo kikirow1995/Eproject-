@@ -40,6 +40,7 @@ export function dueFrom(c: Certificate): string | undefined {
 /** The next inspection, test or visit the certificate recommends, yyyy-mm-dd. */
 export function nextDue(c: Certificate): string | undefined {
   const d = c.data
+  if (c.file) return isDate(c.file.due) ? c.file.due : undefined
   if (c.formId === 'eicr') return isDate(d.nextInspectionDate) ? d.nextInspectionDate : undefined
   if (c.formId === 'eic') {
     const months = intervalMonths(String(d.nextInspection ?? ''))

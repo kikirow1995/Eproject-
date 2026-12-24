@@ -1,7 +1,7 @@
 // The register: every certificate in every job on this device, to find one
 // again, and to see what falls due for its next inspection.
 
-import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderOpen, Plus, Search, Table2 } from 'lucide-react'
+import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderOpen, Plus, Search, Table2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { downloadText } from '../model/actions'
 import { today } from '../model/ops'
@@ -9,9 +9,11 @@ import { migrate, useStore, wayBack } from '../model/store'
 import type { Certificate, CertTemplate, Project } from '../model/types'
 import { storage } from '../platform/storage'
 import { Empty, fmtDate, Seg, useIsPhone } from '../ui/kit'
+import { useImport } from '../features/OnThisDevice'
 import { lookAtPdf, toCalendar } from './actions'
 import './certs.css'
 import { FORMS } from './forms'
+import { OTHER } from './names'
 import { duplicateNumbers, isDuplicate } from './numbering'
 import { registerCsv, registerRow, statusChip, statusLabel, toNotify, type RegisterRow } from './register'
 import { str } from './schema'
@@ -20,7 +22,7 @@ import { TemplateEditor, TemplateList } from './Templates'
 import { CompanyStrip } from '../ui/Company'
 
 type Sort = 'edited' | 'due' | 'number' | 'client'
-type Show = 'all' | 'overdue' | 'soon' | 'notify' | 'twice' | 'old' | Certificate['status']
+type Show = 'all' | 'overdue' | 'soon' | 'notify' | 'twice' | 'old' | 'in' | Certificate['status']
 
 /** Certificates and templates, for every job on the device. */
 export function LibraryScreen() {
@@ -74,6 +76,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
   const [formId, setFormId] = useState('all')
   const [show, setShow] = useState<Show>('all')
   const [sort, setSort] = useState<Sort>('edited')
+  const { pick, box } = useImport()
 
   useEffect(() => {
     let live = true
@@ -105,12 +108,14 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
     if (v === 'notify') return toNotify(r.c)
     if (v === 'twice') return !r.p.shared && isDuplicate(r.c, twice)
     if (v === 'old') return !!r.c.replacedBy
+    if (v === 'in') return !!r.c.file
+    if (v === 'issued' && r.c.file) return false
     return r.c.status === v && !r.c.replacedBy
   }
   const list = useMemo(() => {
     const s = q.trim().toLowerCase()
     const hits = (entries ?? []).filter(
-      (r) => (formId === 'all' || r.c.formId === formId) && is(r, show) && (!s || `${r.no} ${r.form.title} ${r.form.short} ${r.p.name} ${r.p.ref} ${r.p.siteAddress} ${r.p.sitePostcode} ${r.p.client.name} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)}`.toLowerCase().includes(s)),
+      (r) => (formId === 'all' || r.c.formId === formId) && is(r, show) && (!s || `${r.no} ${r.form.title} ${r.form.short} ${r.p.name} ${r.p.ref} ${r.p.siteAddress} ${r.p.sitePostcode} ${r.p.client.name} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)} ${r.c.file?.by ?? ''}`.toLowerCase().includes(s)),
     )
     const by: Record<Sort, (a: RegisterRow, b: RegisterRow) => number> = {
       edited: (a, b) => b.c.updated.localeCompare(a.c.updated),
@@ -133,6 +138,25 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
     setUi({ screen: 'project', tab: 'certs', certId: r.c.id, from })
   }
 
+  // in the bar where there is room for them, and under it on a phone
+  const others = (
+    <>
+      {list.some((r) => r.due && r.c.status === 'issued') && (
+        <button className="btn" title="Put the next inspections in this list in a calendar" aria-label="Put the next inspections in this list in a calendar" onClick={() => toCalendar(list, 'next-inspections')}>
+          <CalendarPlus size={16} /> <span className="cx-word">Calendar</span>
+        </button>
+      )}
+      {!!entries?.length && (
+        <button className="btn" title="Save this list as a spreadsheet" aria-label="Save this list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `certificate-register-${today()}.csv`, 'text/csv')}>
+          <Table2 size={16} /> <span className="cx-word">CSV</span>
+        </button>
+      )}
+      <button className="btn" title="Import certificates: PDFs, or photos of paper ones" aria-label="Import certificates" onClick={pick} data-tour="lib-import">
+        <Upload size={16} /> <span className="cx-word">Import</span>
+      </button>
+    </>
+  )
+
   return (
     <>
       <div className="topbar cx-top">
@@ -143,32 +167,30 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
           <input className="input" style={{ paddingLeft: 32 }} placeholder="Number, client, address, job…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search certificates" />
         </div>
         <span className="desk-only" style={{ flex: 1 }} />
-        {list.some((r) => r.due && r.c.status === 'issued') && (
-          <button className="btn" title="Put the next inspections in this list in a calendar" aria-label="Put the next inspections in this list in a calendar" onClick={() => toCalendar(list, 'next-inspections')}>
-            <CalendarPlus size={16} /> <span className="desk-only">Calendar</span>
-          </button>
-        )}
-        {!!entries?.length && (
-          <button className="btn" title="Save this list as a spreadsheet" aria-label="Save this list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `certificate-register-${today()}.csv`, 'text/csv')}>
-            <Table2 size={16} /> <span className="desk-only">CSV</span>
-          </button>
-        )}
+        {!phone && others}
+        {box}
         <button className="btn primary" onClick={onNew} title="New certificate" aria-label="New certificate" data-tour="lib-new">
-          <Plus size={16} /> <span className="desk-only">New certificate</span>
+          <Plus size={16} /> <span className="desk-only cx-word">New certificate</span>
         </button>
       </div>
       <div className="page cx-root">
         <div className="page-inner col gap12">
           {phone && nav}
+          {phone && <div className="row wrap" style={{ gap: 8 }}>{others}</div>}
           <CompanyStrip ask />
           {entries === null ? (
             <div className="muted">Loading…</div>
           ) : entries.length === 0 ? (
             <div className="card">
               <Empty icon={<FileText size={26} />} title="No certificates stored yet" text="Every certificate you write in any project is kept here, so you can find it by number, client or address and open or download it again. You do not need to draw anything to write one.">
-                <button className="btn primary" onClick={onNew}>
-                  New certificate
-                </button>
+                <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
+                  <button className="btn primary" onClick={onNew}>
+                    New certificate
+                  </button>
+                  <button className="btn" onClick={pick}>
+                    <Upload size={16} /> Import some: PDFs or photos
+                  </button>
+                </div>
               </Empty>
             </div>
           ) : (
@@ -181,6 +203,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
                       {f.short} ({entries.filter((e) => e.c.formId === f.id).length})
                     </option>
                   ))}
+                  {entries.some((e) => e.c.formId === OTHER) && <option value={OTHER}>Something else ({entries.filter((e) => e.c.formId === OTHER).length})</option>}
                 </select>
                 <select className="input" style={{ width: 'auto', height: 34 }} value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Order">
                   <option value="edited">Last edited first</option>
@@ -197,6 +220,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
                     ['draft', 'Draft'],
                     ['complete', 'Complete'],
                     ['issued', 'Issued'],
+                    ['in', 'Imported'],
                     ['old', 'Superseded'],
                   ] as [Show, string][]
                 )
@@ -238,7 +262,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
                             <CalendarClock size={12} /> {r.state === 'overdue' ? 'was due' : 'due'} {fmtDate(r.due)}
                           </span>
                         )}
-                        <span>{r.c.issued ? `issued ${fmtDate(r.c.issued)}` : `edited ${fmtDate(r.c.updated)}`}</span>
+                        <span>{r.c.issued ? `${r.c.file ? 'dated' : 'issued'} ${fmtDate(r.c.issued)}` : `edited ${fmtDate(r.c.updated)}`}</span>
                       </div>
                     </div>
                     <button

@@ -5,10 +5,21 @@
 
 import type { Picture } from './pictures'
 
+/** A few words on a page, and where: across and down from the top left, in points. */
+export interface Bit {
+  s: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export interface Pdf {
   pages: number
   /** One page as a picture, with its longer side this many dots. */
   page(n: number, side: number): Promise<Picture>
+  /** The words on one page, and where each stands, with whatever has been typed into its boxes. None on a scan. */
+  words(n: number): Promise<Bit[]>
   close(): void
 }
 
@@ -86,6 +97,31 @@ export async function openPdf(file: Blob): Promise<Pdf> {
         // phones are slow to give the memory of a canvas back unless it is emptied
         canvas.width = canvas.height = 0
       }
+    },
+    async words(n) {
+      const page = await doc.getPage(n)
+      const view = page.getViewport({ scale: 1 })
+      const out: Bit[] = []
+      for (const it of (await page.getTextContent()).items) {
+        if (!('str' in it) || !it.str.trim()) continue
+        const h = Math.hypot(it.transform[2], it.transform[3]) || it.height || 10
+        const [x, y] = view.convertToViewportPoint(it.transform[4], it.transform[5])
+        // where the letters start is where they stand: the top is a little above
+        out.push({ s: it.str, x, y: y - h * 0.8, w: it.width, h })
+      }
+      // a form filled in on a computer keeps what was typed apart from the page
+      for (const a of (await page.getAnnotations().catch(() => [])) as { fieldValue?: unknown; rect?: number[]; checkBox?: boolean; radioButton?: boolean }[]) {
+        const v = Array.isArray(a.fieldValue) ? a.fieldValue.join(', ') : a.fieldValue
+        if (typeof v !== 'string' || !v.trim() || !a.rect || a.checkBox || a.radioButton) continue
+        const [x1, y1] = view.convertToViewportPoint(a.rect[0], a.rect[1])
+        const [x2, y2] = view.convertToViewportPoint(a.rect[2], a.rect[3])
+        const [top, tall] = [Math.min(y1, y2), Math.abs(y2 - y1)]
+        const lines = v.split(/\r\n?|\n/)
+        const h = Math.min(11, (tall / lines.length) * 0.75)
+        lines.forEach((s, i) => s.trim() && out.push({ s, x: Math.min(x1, x2), y: top + (lines.length > 1 ? 2 + i * h * 1.2 : (tall - h) / 2), w: Math.min(Math.abs(x2 - x1), s.length * h * 0.5), h }))
+      }
+      page.cleanup()
+      return out
     },
     close: () => void task.destroy(),
   }

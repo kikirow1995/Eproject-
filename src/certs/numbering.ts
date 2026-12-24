@@ -4,7 +4,7 @@
 
 import type { Certificate } from '../model/types'
 
-type Numbered = Pick<Certificate, 'number'>
+type Numbered = Pick<Certificate, 'number' | 'file'>
 
 /** "EIC-0012" → its prefix ("EIC-"), its count (12) and how many digits it was written with. */
 export function parseNumber(number: string): { prefix: string; n: number; width: number } | undefined {
@@ -19,6 +19,8 @@ const same = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpp
 export function highestUsed(certs: readonly Numbered[], prefix: string): number {
   let top = 0
   for (const c of certs) {
+    // somebody else's numbers have nothing to do with the ones given out here
+    if (c.file) continue
     const n = parseNumber(c.number)
     if (n && same(n.prefix, `${prefix}-`)) top = Math.max(top, n.n)
   }
@@ -38,7 +40,7 @@ export function nextNumber(prefix: string, certs: readonly Numbered[], seq: numb
 /** The highest count used by any certificate here, whatever its prefix. */
 export function highestAny(certs: readonly Numbered[]): number {
   let top = 0
-  for (const c of certs) top = Math.max(top, parseNumber(c.number)?.n ?? 0)
+  for (const c of certs) if (!c.file) top = Math.max(top, parseNumber(c.number)?.n ?? 0)
   return top
 }
 
@@ -70,7 +72,7 @@ export function duplicateNumbers(certs: readonly Certificate[]): Set<string> {
   const families = new Map<string, Set<string>>()
   for (const c of certs) {
     const key = c.number.trim().toUpperCase()
-    if (!key) continue
+    if (!key || c.file) continue
     const set = families.get(key) ?? new Set<string>()
     set.add(root(c, byId))
     families.set(key, set)
@@ -80,4 +82,4 @@ export function duplicateNumbers(certs: readonly Certificate[]): Set<string> {
   return out
 }
 
-export const isDuplicate = (c: Pick<Certificate, 'number'>, dup: Set<string>): boolean => dup.has(c.number.trim().toUpperCase())
+export const isDuplicate = (c: Pick<Certificate, 'number' | 'file'>, dup: Set<string>): boolean => !c.file && dup.has(c.number.trim().toUpperCase())

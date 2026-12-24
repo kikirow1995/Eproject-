@@ -808,6 +808,14 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
   return true
 }
 
+/** Put a new job on the device without opening it. False: nothing can be added just now. */
+export async function addQuietly(p: Project): Promise<boolean> {
+  if (barred()) return false
+  await put(await storage(), migrate(p))
+  tellOthers()
+  return true
+}
+
 /** Back from the client's view to the job itself. */
 function leaveClientView() {
   const own = useStore.getState().own

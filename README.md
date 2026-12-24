@@ -85,6 +85,9 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Quick schedules: usual values to tap, fill down, Enter moves down, and LIM, N/A and >999 anywhere. Pulling from the project fills blanks and asks before changing anything you typed.
 - Saved wording, a library of coded observations, next inspection dates, and a register of every certificate with what is due, as a spreadsheet if you want it.
 - Sign on screen, save as a PDF with your logo on it, and find any certificate from any project in the library.
+- **Import certificates.** Press **Import** on the home screen, in the certificate library or on a job, and choose PDFs from other software, photos of paper certificates, or several at once. The app reads what it can (what it is, its number, date, next due date, client, address, who issued it and the result) for you to check, says if one is here already, and puts each on the job at that address or on a new one. The original PDF is kept as it was written (one over 14 MB is made smaller); what it is listed by can be changed at any time, and one Undo takes the lot back off. Photos and scans have no words to read, so you type in what you want to find them by.
+- Imported certificates are listed, searched, put in the spreadsheet and the calendar, backed up and shared with the rest, marked **Imported**. Remedial work can be started from an unsatisfactory one.
+- **Save as a file**, on any certificate made in the app, keeps it on its own. **Import** brings it back, here or on somebody else's device, and a draft can be carried on with.
 
 **Find, notes and sharing**
 - **Find** (or press `/`) looks through everything: rooms, circuits, items, cables, assets, notes and certificates. Go to what you find on the plan, or walk straight to it in 3D.
@@ -127,8 +130,8 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 
 **Accounts, when they are switched on**
 - Three kinds of sign-in. The **creator** has everything free, sees every job, adds and removes anybody, and chooses who pays and who does not. **Engineers** draw, certify and share as much as they like under their own company's badge, and add the others in their company. **Customers** look round the builds shared with them, go straight to any circuit and read their certificates, and never see prices or change anything.
-- Jobs, photos, settings and templates are in the account and on every device signed in to it. Everything still works with no signal and catches up afterwards. A job changed in two places at once is kept both ways.
-- A customer can ask for somebody else's work to be added to their build: they pay for each request and send in the certificate, and the engineer accepts it, turns it down, or says what a visit would cost.
+- Jobs, photos, imported certificates, settings and templates are in the account and on every device signed in to it. Everything still works with no signal and catches up afterwards. A job changed in two places at once is kept both ways.
+- A customer can ask for somebody else's work to be added to their build: they pay for each request and send in the certificate, and the engineer accepts it, turns it down, or says what a visit would cost. Once accepted, **Put the certificate on the job** adds what they sent to the job's certificates.
 - The creator can offer a customer a package at its own price, such as testing every five years, and sees which tests are coming up.
 - Quotes and invoices can be put in a customer's account, whether or not they pay for a membership. You see when they have opened one and what they said.
 - Memberships and requests are paid by card on Stripe's own page.

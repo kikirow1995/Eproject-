@@ -4,7 +4,7 @@
 // the plan, and the hold-ups recorded in the daily log.
 
 import { roomForItem } from '../geom/geom'
-import { formShort, formTitle } from '../certs/names'
+import { certShort, certTitle } from '../certs/names'
 import { kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
 import { circuitRef, nowIso, uid } from './ops'
@@ -104,7 +104,7 @@ export function subjectOf(p: Project, on: { t: NoteOn; id?: ID }): Subject | und
     }
     case 'cert': {
       const c = p.certificates.find((x) => x.id === on.id)
-      return c && { name: `${formShort(c.formId)} ${c.number}`.trim(), where: formTitle(c.formId) }
+      return c && { name: `${certShort(c)} ${c.number}`.trim(), where: certTitle(c) }
     }
   }
 }
@@ -325,7 +325,7 @@ export function allNotes(p: Project): NoteView[] {
       client: true,
       on: { t: 'cert', id: c.id },
       about: o.where,
-      where: `${formShort(c.formId)} ${c.number}`.trim(),
+      where: `${certShort(c)} ${c.number}`.trim(),
       when: c.issued ?? c.created,
     })
 

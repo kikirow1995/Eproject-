@@ -108,7 +108,8 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
  * written does not lose it.
  */
 export function keepIssued(from: Project, to: Project, missing: boolean): Project {
-  const out = from.certificates.filter((c) => c.status === 'issued')
+  // one brought in from outside was not issued here: it is put on, changed and taken off like anything else
+  const out = from.certificates.filter((c) => c.status === 'issued' && !c.file)
   const lost = out.filter((c) => {
     const there = to.certificates.find((x) => x.id === c.id)
     return there ? there.status !== 'issued' : missing

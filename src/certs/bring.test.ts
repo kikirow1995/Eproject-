@@ -1,0 +1,186 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeDevice, openApp, settle } from '../platform/fakeDevice'
+import type { Certificate, ProjectMeta } from '../model/types'
+import type { Details, Incoming } from './bring'
+
+const PDF = '%PDF-1.4 made up'
+const job = (id: string, name: string, siteAddress: string, more: Partial<ProjectMeta> = {}) => ({ id, name, siteAddress, counts: {}, pictures: [], ...more }) as unknown as ProjectMeta
+
+/** A browser turns a file into text for the store with this; there is none here. */
+class Reader {
+  result = ''
+  onload = () => {}
+  readAsDataURL(b: Blob) {
+    void b.arrayBuffer().then((x) => {
+      this.result = `data:${b.type};base64,${btoa(String.fromCharCode(...new Uint8Array(x)))}`
+      this.onload()
+    })
+  }
+}
+
+async function app() {
+  const useStore = await openApp()
+  const bring = await import('./bring')
+  const pictures = await import('../platform/pictures')
+  const S = () => useStore.getState()
+  const file = (said: Partial<Details>, to = ''): Incoming => ({
+    key: `${Math.random()}`,
+    name: 'theirs.pdf',
+    pdf: { blob: new Blob([PDF]), pages: 2, mark: `m${said.number}`, read: true },
+    said: { ...bring.noDetails(), ...said },
+    job: to,
+  })
+  return { S, file, ...bring, ...pictures }
+}
+
+beforeEach(() => {
+  fakeDevice()
+  vi.stubGlobal('FileReader', Reader)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const EICR = { formId: 'eicr', number: 'T-100', issued: '2024-03-04', due: '2029-03-04', result: 'bad', client: 'A Client', address: '47 Larch Avenue\nSwindon\nSN2 4ZZ', by: 'Another Firm' } as const
+
+describe('bringing certificates in', () => {
+  it('finds the job at the same address, however it is written', async () => {
+    const { jobAt } = await app()
+    const jobs = [job('a', 'Rewire', '47 Larch Avenue, Swindon'), job('b', 'Flat', 'Flat 3\n9 Mill Lane\nIlkley'), job('c', 'Theirs', '1 Other Road, York', { sharedBy: 'x' } as Partial<ProjectMeta>), job('d', '8 Quarry Bank', '')]
+    expect(jobAt('47 larch avenue\nSwindon\nSN2 4ZZ', jobs)).toBe('a')
+    expect(jobAt('Flat 3, 9 Mill Lane, Ilkley LS29 8AA', jobs)).toBe('b')
+    expect(jobAt('8 Quarry Bank', jobs)).toBe('d')
+    // another town, another flat, a job of somebody else's, and next to nothing to go by
+    for (const x of ['47 Larch Avenue, Leeds', 'Flat 3, 11 Mill Lane, Ilkley', 'Flat 4, 9 Mill Lane, Ilkley', '1 Other Road, York', 'Swindon', '']) expect(jobAt(x, jobs)).toBeUndefined()
+  })
+
+  it('makes one new job for an address, keeps the PDF, and can all be taken back', async () => {
+    const a = await app()
+    const got = await a.bringIn([a.file(EICR), a.file({ ...EICR, formId: 'other', kind: 'Gas safety record', number: 'G1' })])
+    expect(got).toMatchObject({ missed: 0, made: [expect.any(String)] })
+    expect(a.S().index.map((m) => [m.name, m.only, m.counts.certificates, m.pictures?.length])).toEqual([['47 Larch Avenue', 'certs', 2, 2]])
+    expect(a.S().project).toBeNull()
+    await a.S().openProject(got.made[0])
+    const p = a.S().project!
+    expect([p.client.name, p.siteAddress, p.sitePostcode]).toEqual(['A Client', '47 Larch Avenue\nSwindon', 'SN2 4ZZ'])
+    const [c, g] = p.certificates
+    expect(c).toMatchObject({ formId: 'eicr', number: 'T-100', status: 'issued', issued: '2024-03-04', file: { name: 'theirs.pdf', pages: 2, by: 'Another Firm', result: 'bad', due: '2029-03-04' } })
+    expect(c.file!.kind).toBeUndefined()
+    expect(g.file!.kind).toBe('Gas safety record')
+    const kept = await a.getPdf(c.file!.id)
+    expect([kept?.type, await kept?.text()]).toEqual(['application/pdf', PDF])
+    // the same file is known again
+    expect((await a.alreadyHere()).marks.get('mT-100')).toMatchObject({ job: p.id, cert: c.id })
+    await a.takeBack(got)
+    expect(a.S().index).toEqual([])
+  })
+
+  it('goes on the open job, or on one that is not open, and comes off again', async () => {
+    const a = await app()
+    await a.S().createProject('One')
+    const one = a.S().project!.id
+    await a.S().createProject('Two')
+    const two = a.S().project!.id
+    const got = await a.bringIn([a.file(EICR, two), a.file({ ...EICR, number: 'T-101' }, one)])
+    expect(got.made).toEqual([])
+    await settle()
+    const n = () => Object.fromEntries(a.S().index.map((m) => [m.name, m.counts.certificates]))
+    await a.S().save()
+    expect(n()).toEqual({ One: 1, Two: 1 })
+    // one step back takes it off, though it is marked issued: it was not issued here
+    a.S().undo()
+    expect(a.S().project!.certificates).toEqual([])
+    a.S().redo()
+    expect(a.S().project!.certificates).toHaveLength(1)
+    await a.takeBack(got)
+    await a.S().save()
+    expect(n()).toEqual({ One: 0, Two: 0 })
+  })
+
+  it('has its details put right without touching what it says', async () => {
+    const a = await app()
+    await a.S().createProject('One')
+    await a.bringIn([a.file(EICR, a.S().project!.id)])
+    a.S().mutate((d) => a.setDetails(d.certificates[0], { ...a.detailsOf(d.certificates[0]), formId: '', kind: 'Asbestos report', result: '', due: '', issued: '', number: 'A 1' }))
+    const c = a.S().project!.certificates[0]
+    expect(c).toMatchObject({ formId: 'other', number: 'A 1', file: { kind: 'Asbestos report', by: 'Another Firm', name: 'theirs.pdf' } })
+    expect([c.issued, c.file!.result, c.file!.due]).toEqual([undefined, undefined, undefined])
+    a.S().mutate((d) => a.setDetails(d.certificates[0], a.detailsOf(d.certificates[0])))
+    expect(a.S().project!.certificates[0]).toEqual({ ...c, updated: expect.any(String) })
+  })
+
+  it('carries one of the app’s own to another device, still able to be changed', async () => {
+    const a = await app()
+    const { newCertificate } = await import('./autofill')
+    await a.S().createProject('The job')
+    a.S().mutate((d) => {
+      d.client.name = 'A Client'
+      d.siteAddress = '2 Sample Street'
+      d.observations.push({ id: 'o1', code: 'C2', text: 'Cracked socket', where: 'Kitchen', created: '', resolved: false, buildingId: d.buildings[0].id, x: 1, y: 2 } as (typeof d.observations)[number])
+      d.photos = [{ id: 'pic', on: { t: 'obs', id: 'o1' }, created: '', w: 1, h: 1 }]
+    })
+    await a.putPicture('pic', 'data:image/jpeg;base64,abcd')
+    const c: Certificate = newCertificate('eicr', a.S().project!, a.S().settings)
+    c.number = 'EICR-0041'
+    const parcel = JSON.parse(JSON.stringify(await a.parcelOf(c, a.S().project!)))
+    expect(a.isCertParcel(parcel)).toBe(true)
+    expect(a.isCertParcel({ ...parcel, certificate: { id: 'x', formId: 'eicr' } })).toBe(false)
+
+    fakeDevice()
+    const b = await app()
+    const x = b.incomingOf(parcel, 'EICR-0041.json')
+    expect(x.said).toMatchObject({ formId: 'eicr', number: 'EICR-0041', client: 'A Client' })
+    const got = await b.bringIn([x])
+    await b.S().openProject(got.made[0])
+    const p = b.S().project!
+    expect([p.name, p.client.name, p.siteAddress]).toEqual(['The job', 'A Client', '2 Sample Street'])
+    expect(p.certificates[0]).toMatchObject({ id: c.id, status: 'draft', number: 'EICR-0041' })
+    // what it found comes with it, but not where that was on a drawing that is not here
+    expect(p.observations[0]).toMatchObject({ id: 'o1', text: 'Cracked socket' })
+    expect(p.observations[0].buildingId).toBeUndefined()
+    expect(await b.getPicture('pic')).toBe('data:image/jpeg;base64,abcd')
+    // a number somebody else has used is not given out again
+    expect(b.S().settings.certSeq).toBe(42)
+    // brought in again, it is a second one, and the first is left alone
+    await b.bringIn([{ ...x, job: p.id }])
+    expect(new Set(b.S().project!.certificates.map((y) => y.id)).size).toBe(2)
+  })
+
+  it('goes out in a backup with its PDF, and nothing that is neither a picture nor a PDF comes in', async () => {
+    const a = await app()
+    await a.bringIn([a.file(EICR)])
+    const { backupFile } = await import('../model/backup')
+    const raw = JSON.parse(await (await backupFile()).blob.text())
+    expect(Object.values(raw.pictures)).toEqual([`data:application/pdf;base64,${btoa(PDF)}`])
+    expect(await a.putPictures({ bad: 'data:text/html;base64,PGI+' })).toBe(0)
+    expect(await a.getPdf('bad')).toBeUndefined()
+  })
+})
+
+describe('a certificate from outside, with the rest', () => {
+  it('is in the register, sets when the next is due, and is not counted among the app’s own', async () => {
+    const a = await app()
+    await a.S().createProject('One')
+    await a.bringIn([a.file(EICR, a.S().project!.id), a.file({ formId: 'other', kind: '=Gas', number: '', due: '2025-01-01' }, a.S().project!.id)])
+    const p = a.S().project!
+    const { registerRow, registerCsv, dueEvents, outcomeOf } = await import('./register')
+    const { formOf } = await import('./forms')
+    const rows = p.certificates.map((c) => registerRow(p, c, '2026-06-01')!)
+    expect(rows.map((r) => [r.no, r.due, r.state])).toEqual([['T-100', '2029-03-04', 'ok'], ['No number', '2025-01-01', 'overdue']])
+    expect(outcomeOf(formOf(p.certificates[0])!, p.certificates[0])?.label).toMatch(/unsatisfactory/i)
+    const csv = registerCsv(rows)
+    expect(csv).toContain('"Another Firm"')
+    expect(csv).toContain('"Imported"')
+    // what somebody else wrote is never run as a formula
+    expect(csv).toContain(`"'=Gas"`)
+    expect(dueEvents(rows).map((e) => e.note?.split('\n')[0])).toEqual(['Going by T-100, issued 04/03/2024.', 'Going by =Gas.'])
+
+    const { highestAny, duplicateNumbers } = await import('./numbering')
+    expect(highestAny(p.certificates)).toBe(0)
+    expect(duplicateNumbers([...p.certificates, { ...p.certificates[0], id: 'z' }]).size).toBe(0)
+    const { coveredBy } = await import('./covers')
+    expect(coveredBy(p, p.certificates[0])).toEqual([])
+    const { pictureIds } = await import('../model/photos')
+    expect([...pictureIds(p)].sort()).toEqual(p.certificates.map((c) => c.file!.id).sort())
+    const { buildIndex } = await import('../model/search')
+    expect(buildIndex(p).some((h) => /another firm/i.test(JSON.stringify(h)))).toBe(true)
+  })
+})

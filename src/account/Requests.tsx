@@ -10,6 +10,7 @@ import type { ID } from '../model/types'
 import { confirmDialog, Empty, Field, fmtDate, Modal, Num, Select, Text } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
+import { startImport } from '../certs/importing'
 import { ask, db, toPay } from './api'
 import { pounds, useAccount } from './state'
 import { countAsks, FILES, openTheirs } from './sync'
@@ -273,6 +274,22 @@ function Theirs({ r, who, mine, onChange }: { r: Request; who?: { name: string; 
         useStore.getState().mutate((d) => void addNote(d, { kind: 'todo', text: [mark, r.place && `Where: ${r.place}`, r.done_by && `Done by ${r.done_by}${r.done_on ? `, ${fmtDate(r.done_on)}` : ''}`, r.visited_on && `Checked ${fmtDate(r.visited_on)}`, r.details].filter(Boolean).join('\n') }))
       useStore.getState().setUi({ tab: r.status === 'accepted' ? 'notes' : 'model' })
     })
+  /** What they sent in goes on the job, with the rest of its certificates. */
+  const toCerts = async () => {
+    setBusy(true)
+    await tryTo(async () => {
+      const files: File[] = []
+      for (const f of r.files) {
+        const { data, error } = await db.storage.from(FILES).download(f.path)
+        if (error || !data) throw new Error(`${f.name} could not be fetched just now.`)
+        files.push(new File([data], f.name, { type: data.type || (/\.pdf$/i.test(f.path) ? 'application/pdf' : 'image/jpeg') }))
+      }
+      if (!(await toJob())) return
+      const p = useStore.getState().project
+      if (p) startImport({ files, own: [], job: p.id, known: { by: r.done_by, issued: r.done_on ?? undefined, client: p.client.name } })
+    })
+    setBusy(false)
+  }
   return (
     <div className="card who" data-request={r.id}>
       <Head r={r} ours />
@@ -338,6 +355,11 @@ function Theirs({ r, who, mine, onChange }: { r: Request; who?: { name: string; 
         {(open || r.status === 'accepted') && (
           <button className="btn sm" onClick={() => void toJob()}>
             {r.status === 'accepted' ? 'Open the job to add it' : 'Open the job'}
+          </button>
+        )}
+        {r.status === 'accepted' && r.files.length > 0 && (
+          <button className="btn sm" disabled={busy} onClick={() => void toCerts()}>
+            <FileText size={15} /> Put the certificate on the job
           </button>
         )}
       </div>

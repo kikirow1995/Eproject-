@@ -6,6 +6,8 @@
 // follow the model certificates in the standards named on each.
 
 import { STANDARD } from '../elec/bs7671'
+import type { Certificate } from '../model/types'
+import { certShort, certTitle, OTHER } from './names'
 import { EICR_ITEMS, EICR_OUTCOMES, EIC_ITEMS, EIC_OUTCOMES, PASS_FAIL } from './schedules'
 import { chkKey, extraItems, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
 
@@ -817,4 +819,9 @@ const REMEDIAL: FormDef = {
 
 export const FORMS: FormDef[] = [EIC, EICR, MEIWC, REMEDIAL, FIRE_INSTALL, FIRE_COMMISSION, FIRE_SERVICE, FIRE_DOMESTIC, EL_COMPLETION, EL_PERIODIC, EV, PV, DANGER, ISOLATION, RISK, HANDOVER, PAT]
 export const FORM: Record<string, FormDef> = Object.fromEntries(FORMS.map((f) => [f.id, f]))
+/** The form a certificate is on. One from outside may be on none of these: it goes by what was said of it. */
+export function formOf(c: Pick<Certificate, 'formId' | 'file'>): FormDef | undefined {
+  if (!c.file || FORM[c.formId]) return FORM[c.formId]
+  return { id: OTHER, title: certTitle(c), short: certShort(c), prefix: '', standard: '', category: 'Safety and site records', description: '', sections: [] }
+}
 export const FORM_CATEGORIES = [...new Set(FORMS.map((f) => f.category))]

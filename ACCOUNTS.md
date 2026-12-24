@@ -162,6 +162,7 @@ Making it private does not take back copies that somebody may have made while it
 - **Money from every customer comes to you**, whichever engineer they belong to. A visit to check somebody else's work is paid to the engineer direct: the app only passes on the price.
 - **Changing somebody.** **People → Change details** puts right a name, a phone number, a company, an email typed wrongly (until they have joined), or whether they are an engineer or a customer. The words and dates of a package can be changed too. Its price cannot, as they said yes to it: end it and offer another.
 - **Quotes and invoices.** On **Send**, a customer who has an account can be picked from the list and it goes into their account. They can open it and answer it without paying for a membership. Whoever sent it sees the answer under **Quotes**, and can take it back.
+- **A certificate a customer sent in** goes on the job from **Requests**: accept the request, then press **Put the certificate on the job**.
 - **Answers to requests** can be changed or taken back, and the customer can put a request right, or add a certificate they have found, until it is answered.
 - **A £5 request** pays for it to be looked at, so it is not given back by itself if the answer is no. You can refund it in Stripe, or let somebody off paying it under **Requests**.
 - **When a membership stops**, an engineer can still open and print everything, but not change it. A customer cannot see their builds until they start it again. Nothing is deleted.

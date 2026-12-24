@@ -1,0 +1,275 @@
+// Certificates on their way in: what could be read of each, to be put right, and the job it goes on.
+
+import { AlertTriangle, ChevronDown, ChevronUp, FileText, Import, Plus, SplitSquareHorizontal, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { uid } from '../model/ops'
+import { useStore, wayBack } from '../model/store'
+import type { ID } from '../model/types'
+import { fmtDate, Modal } from '../ui/kit'
+import { showPdf } from '../ui/pdf'
+import { alreadyHere, bringIn, incomingOf, isCertificateFile, jobAt, jobFor, kindSaid, newJobKey, readIn, takeBack, type Details, type Incoming, type Placed } from './bring'
+import './certs.css'
+import { DetailBoxes } from './DetailBoxes'
+import { doneImporting, useImporting, type Asked } from './importing'
+import { isPdf } from '../platform/pdf'
+
+/** Choosing files, for anywhere that takes certificates only. */
+export function PickCerts({ onPick, children, className = 'btn', many = true, ...rest }: { onPick: (f: File[]) => void; many?: boolean; className?: string; children: React.ReactNode; disabled?: boolean; title?: string }) {
+  const box = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <button type="button" {...rest} className={className} onClick={() => box.current?.click()}>
+        {children}
+      </button>
+      <input
+        ref={box}
+        type="file"
+        multiple={many}
+        accept=".pdf,application/pdf,image/*"
+        aria-label="Certificates to bring in"
+        className="hide"
+        onChange={(e) => {
+          const f = [...(e.target.files ?? [])].filter(isCertificateFile)
+          if (f.length) onPick(f)
+          e.target.value = ''
+        }}
+      />
+    </>
+  )
+}
+
+function Sheet({ at }: { at: Asked }) {
+  const index = useStore((s) => s.index)
+  const jobs = useMemo(() => index.filter((m) => !m.sharedBy), [index])
+  const { toast, toastWith, openProject, setUi } = useStore.getState()
+  const [list, setList] = useState<Incoming[]>([])
+  const [reading, setReading] = useState<{ n: number; of: number }>()
+  const [open, setOpen] = useState<ID>()
+  const [busy, setBusy] = useState(false)
+  const live = useRef(true)
+  const here = useRef<ReturnType<typeof alreadyHere> | undefined>(undefined)
+
+  const settle = async (x: Incoming): Promise<Incoming> => {
+    const { marks, ids } = await (here.current ??= alreadyHere())
+    const again: Placed | undefined = x.own ? ids.get(x.own.certificate.id) : x.pdf && marks.get(x.pdf.mark)
+    const said = { ...x.said, ...(!x.said.by && at.known?.by ? { by: at.known.by } : {}), ...(!x.said.issued && at.known?.issued ? { issued: at.known.issued } : {}), ...(!x.said.client && at.known?.client ? { client: at.known.client } : {}) }
+    return { ...x, said, job: at.job ?? jobAt(x.said.address, jobs) ?? '', again, out: !!again }
+  }
+  const read = async (files: File[], own: Asked['own'] = []) => {
+    // several photos picked together are most likely the pages of one certificate
+    const photos = files.filter((f) => !isPdf(f))
+    const groups = [...files.filter(isPdf).map((f) => [f]), ...(photos.length ? [photos] : [])]
+    const of = groups.length
+    for (const o of own) {
+      const x = await settle(incomingOf(o.raw, o.name))
+      if (live.current) setList((l) => [...l, x])
+    }
+    for (const [i, g] of groups.entries()) {
+      if (!live.current) return
+      setReading({ n: i + 1, of })
+      const x = await settle(await readIn(g))
+      if (live.current) setList((l) => [...l, x])
+    }
+    if (live.current) setReading(undefined)
+  }
+  const begun = useRef(false)
+  useEffect(() => {
+    live.current = true
+    if (!begun.current) {
+      begun.current = true
+      void read(at.files, at.own)
+    }
+    return () => void (live.current = false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const change = (key: ID, patch: Partial<Incoming>) => setList((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)))
+  const going = list.filter((x) => !x.out && !x.wrong)
+  const one = list.length === 1 && !reading
+  const waiting = !!reading || (!list.length && (at.files.length > 0 || at.own.length > 0))
+
+  /** What a new job would be called, and what else in the list goes on it. */
+  const newName = (x: Incoming) => jobFor(x).name
+  const split = async (x: Incoming) => {
+    const files = x.photos ?? []
+    setList((l) => l.filter((y) => y.key !== x.key))
+    for (const [i, f] of files.entries()) {
+      setReading({ n: i + 1, of: files.length })
+      const y = await settle(await readIn([f]))
+      if (live.current) setList((l) => [...l, { ...y, job: x.job, said: { ...x.said, number: '' }, key: uid() }])
+    }
+    setReading(undefined)
+  }
+
+  const save = async () => {
+    setBusy(true)
+    const st = useStore.getState()
+    const from = wayBack(st)
+    try {
+      const got = await bringIn(going)
+      if (!got.done.length) {
+        setBusy(false)
+        return toast(useStore.getState().locked ? 'Nothing can be added without a membership. Start it on the Account page.' : 'There was no room on this device, so nothing has been brought in.', 7000)
+      }
+      const n = got.done.length
+      const places = [...new Set(got.done.map((x) => x.job))]
+      const inside = useStore.getState().ui.screen === 'project' && places.length === 1 && useStore.getState().project?.id === places[0]
+      if (n === 1) {
+        // straight to it, with a way back to where this was started
+        const { job, cert } = got.done[0]
+        if (useStore.getState().project?.id !== job) await openProject(job)
+        setUi({ screen: 'project', tab: 'certs', certId: cert, ...(inside ? {} : { from }) })
+      } else if (inside) setUi({ tab: 'certs', certId: undefined })
+      else setUi({ screen: 'library', libView: undefined })
+      const where = places.length === 1 ? ` ${got.made.length ? 'on a new job,' : 'on'} ${got.done[0].name}` : ` on ${places.length} jobs`
+      toastWith(`${n === 1 ? 'Certificate' : `${n} certificates`} imported${where}${got.missed ? `. There was no room for ${got.missed} more` : ''}`, {
+        label: 'Undo',
+        run: () => {
+          setUi({ certId: undefined })
+          void takeBack(got).then(() => useStore.getState().toast(n === 1 ? 'Taken off again' : 'All taken off again'))
+        },
+      })
+      doneImporting()
+    } catch (e) {
+      console.error(e)
+      setBusy(false)
+      toast('That did not work. Please try again.')
+    }
+  }
+
+  const row = (x: Incoming) => {
+    const shown = one || open === x.key
+    const what = kindSaid(x.said)
+    const job = x.job && jobs.find((m) => m.id === x.job)
+    const set = (d: Details) => change(x.key, { said: d })
+    return (
+      <div key={x.key} className={`card tight cx-in ${x.out ? 'cx-out' : ''}`} data-in={x.name}>
+        <div className="cx-in-head">
+          {x.pdf ? (
+            <button type="button" className="cx-look" title="Look at it" aria-label={`Look at ${x.name}`} onClick={() => showPdf({ blob: x.pdf!.blob, name: /\.pdf$/i.test(x.name) ? x.name : `${x.name.replace(/\.\w+$/, '')}.pdf`, title: what })}>
+              {x.pdf.look ? <img src={x.pdf.look} alt="" /> : <FileText size={22} />}
+            </button>
+          ) : (
+            <span className="proj-ico">{x.wrong ? <AlertTriangle size={18} /> : <FileText size={18} />}</span>
+          )}
+          <div className="cx-grow">
+            <div className="bold">{x.wrong ? x.name : [what, x.said.number.trim()].filter(Boolean).join(' ')}</div>
+            {!shown && !x.wrong && <div className="small muted">{[x.said.issued && fmtDate(x.said.issued), x.said.address.split('\n')[0] || x.said.client].filter(Boolean).join(' · ') || x.name}</div>}
+            {shown && !x.wrong && <div className="tiny faint cx-name">{x.name}{x.pdf ? ` · ${x.pdf.pages} page${x.pdf.pages === 1 ? '' : 's'}` : ''}</div>}
+            {x.wrong ? (
+              <div className="small" style={{ color: 'var(--warn)' }}>{x.wrong}</div>
+            ) : x.out && x.again ? (
+              <div className="small" style={{ color: 'var(--warn)' }}>Already here, on {x.again.name}. It will not be brought in again.</div>
+            ) : (
+              !shown && <div className="tiny muted">{job ? `Goes on ${job.name}` : `Goes on a new job: ${newName(x)}`}</div>
+            )}
+          </div>
+          {!one && !x.wrong && (
+            <button type="button" className="icon-btn" aria-expanded={shown} aria-label={shown ? `Close ${what}` : `Check ${what} ${x.said.number}`.trim()} onClick={() => setOpen(shown ? undefined : x.key)}>
+              {shown ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+            </button>
+          )}
+          {!one && (
+            <button type="button" className="icon-btn" title="Leave this one out" aria-label={`Leave out ${x.name}`} onClick={() => setList((l) => l.filter((y) => y.key !== x.key))}>
+              <X size={18} />
+            </button>
+          )}
+        </div>
+        {x.out && x.again && (
+          <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
+            <button type="button" className="btn sm" onClick={() => change(x.key, { out: false })}>
+              Bring it in again anyway
+            </button>
+            {one && (
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  const { job: to, cert } = x.again!
+                  doneImporting()
+                  void (useStore.getState().project?.id === to ? Promise.resolve() : openProject(to)).then(() => setUi({ screen: 'project', tab: 'certs', certId: cert }))
+                }}
+              >
+                Open the one that is here
+              </button>
+            )}
+          </div>
+        )}
+        {shown && !x.wrong && !x.out && (
+          <div className="col gap12" style={{ marginTop: 10 }}>
+            <p className="small muted">
+              {x.own
+                ? x.own.certificate.status === 'issued'
+                  ? 'Made in EProject, and issued. It comes in just as it is.'
+                  : 'Made in EProject, and not issued yet. It comes in ready to carry on with.'
+                : x.pdf?.read
+                  ? 'This is what could be read from it. Check it against the page, and put right anything that is wrong. You can change it afterwards as well.'
+                  : 'This one is a picture, so its words cannot be read. Fill in what you want to find it by. Anything can be left blank.'}
+            </p>
+            {(x.photos?.length ?? 0) > 1 && (
+              <div className="cx-banner" style={{ marginTop: 0 }}>
+                <div className="cx-grow">{x.photos!.length} photos, kept together as the pages of one certificate.</div>
+                <button type="button" className="btn sm" disabled={!!reading} onClick={() => void split(x)}>
+                  <SplitSquareHorizontal size={14} /> Each is a certificate of its own
+                </button>
+              </div>
+            )}
+            {!x.own && <DetailBoxes d={x.said} set={set} id={x.key} />}
+            <div className="field">
+              <label htmlFor={`in-job-${x.key}`}>Which job it goes on</label>
+              <select id={`in-job-${x.key}`} value={x.job} onChange={(e) => change(x.key, { job: e.target.value })}>
+                <option value="">A new job: {newName(x)}</option>
+                {jobs.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              {!at.job && x.job && jobAt(x.said.address, jobs) === x.job ? <span className="tiny faint">It is at the same address.</span> : null}
+              {!x.job && list.some((y) => y !== x && !y.job && !y.out && newJobKey(y.said) === newJobKey(x.said)) ? <span className="tiny faint">Others in this list with the same address go on it too.</span> : null}
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <Modal
+      title={list.length > 1 ? 'Import certificates' : 'Import a certificate'}
+      wide
+      onClose={doneImporting}
+      dirty={list.length > 0 && !busy}
+      footer={
+        <>
+          <PickCerts className="btn ghost" disabled={busy || !!reading} onPick={(f) => void read(f)}>
+            <Plus size={16} /> Add more
+          </PickCerts>
+          <span className="grow" />
+          <button className="btn" onClick={doneImporting}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy || waiting || !going.length} onClick={() => void save()} data-tour="import-go">
+            <Import size={16} /> {busy ? 'Importing…' : going.length > 1 ? `Import all ${going.length}` : 'Import it'}
+          </button>
+        </>
+      }
+    >
+      <div className="cx-root col gap12">
+        {list.length > 1 && <p className="small muted">Open any of them to check it, or to choose another job. They can all be changed afterwards.</p>}
+        {list.map(row)}
+        {waiting && (
+          <div className="row small muted" role="status">
+            {reading && reading.of > 1 ? `Reading ${reading.n} of ${reading.of}…` : 'Reading it…'}
+          </div>
+        )}
+        {!waiting && !list.length && <p className="small muted">There is nothing left to bring in. Add one, or press Cancel.</p>}
+      </div>
+    </Modal>
+  )
+}
+
+export default function ImportHost() {
+  const at = useImporting((s) => s.at)
+  return at ? <Sheet at={at} /> : null
+}

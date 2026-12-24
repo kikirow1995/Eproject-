@@ -8,7 +8,7 @@ import { fmtDate, Modal } from '../ui/kit'
 import { moveCert, putOnForm } from './actions'
 import './certs.css'
 import { FORM, FORM_CATEGORIES, FORMS } from './forms'
-import { certNo } from './numbering'
+import { called } from './names'
 
 function Find({ q, setQ, say }: { q: string; setQ: (s: string) => void; say: string }) {
   return (
@@ -78,7 +78,7 @@ export function MoveCert({ cert, onClose }: { cert: Certificate; onClose: () => 
   const jobs = index.filter((m) => !m.sharedBy && m.id !== here && (!s || `${m.name} ${m.siteAddress} ${m.clientName}`.toLowerCase().includes(s)))
   return (
     <Modal
-      title={`Move ${certNo(cert)} to another job`}
+      title={`Move ${called(cert)} to another job`}
       onClose={onClose}
       footer={
         <button className="btn" onClick={onClose}>
@@ -88,7 +88,7 @@ export function MoveCert({ cert, onClose }: { cert: Certificate; onClose: () => 
     >
       <div className="cx-root">
         <p className="small muted" style={{ marginBottom: 10 }}>
-          It goes as it is, with everything filled in. Check the client and the address on it afterwards.
+          {cert.file ? 'It goes as it is, with its PDF.' : 'It goes as it is, with everything filled in. Check the client and the address on it afterwards.'}
         </p>
         {index.length > 6 && <Find q={q} setQ={setQ} say="Search jobs" />}
         {jobs.length === 0 && <p className="small muted">{s ? 'No job matches that.' : 'There is no other job to move it to yet.'}</p>}

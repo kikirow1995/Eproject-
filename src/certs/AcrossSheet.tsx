@@ -19,7 +19,7 @@ const keyOf = (s: Side) => (s.t === 'cert' ? `cert:${s.id}` : s.t)
 const sideOf = (k: string): Side => (k.startsWith('cert:') ? { t: 'cert', id: k.slice(5) } : ({ t: k } as Side))
 
 /** Certificates with somewhere for a circuit's readings. */
-const withReadings = (p: Project) => p.certificates.filter((c) => FORM[c.formId] && takesCircuits(c.formId))
+const withReadings = (p: Project) => p.certificates.filter((c) => FORM[c.formId] && takesCircuits(c.formId) && !c.file)
 
 const HELP: Record<'expected' | 'tests' | 'points' | 'cert', string> = {
   expected: 'Worked out from the length and size of each cable. Only R1+R2, Zs and the ends of a ring can be worked out: insulation, polarity and RCD times have to be tested.',

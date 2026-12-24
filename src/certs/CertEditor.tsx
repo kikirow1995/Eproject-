@@ -2,7 +2,7 @@
 // issued certificate is a locked document; a change to it is an amendment,
 // which is a certificate of its own with the next revision letter.
 
-import { ArrowLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Eraser, FileDown, FolderInput, LayoutTemplate, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Repeat2, Send, Trash2, Wrench } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Download, Eraser, FileDown, FolderInput, LayoutTemplate, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Repeat2, Send, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
 import { settingsOn } from '../model/company'
@@ -21,10 +21,12 @@ import AcrossSheet from './AcrossSheet'
 import { checkCertificate, measuredAll, type CheckRow } from './check'
 import { coverSummary, takesCircuits } from './covers'
 import { Area, Checklist, FieldInput, Fields, Observations, Signatures, type Data, type SetFn } from './EditorParts'
+import { FileCert } from './FileCert'
 import { FORM } from './forms'
 import { IssuedModal } from './Issued'
 import { amendmentOf, changesIn, issueCert, issuer } from './life'
 import { startAfresh, type PullOpts } from './merge'
+import { saveCertificate } from './bring'
 import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel } from './numbering'
 import { CompanyBlock } from './CompanyBlock'
 import { followCert } from './jobs'
@@ -190,6 +192,7 @@ export function CertEditor({ id }: { id: ID }) {
   const p = useProject()
   const cert = p.certificates.find((c) => c.id === id)
   const form = cert ? FORM[cert.formId] : undefined
+  if (cert?.file) return <FileCert key={id} cert={cert} />
   if (!cert || !form) return null
   // a certificate of its own: what was open and half-chosen on the last one does not follow
   return <Editor key={id} cert={cert} form={form} />
@@ -623,6 +626,9 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                 )}
                 <button type="button" className="btn sm" onClick={() => setSheet('keep')} data-tour="cert-save-template">
                   <LayoutTemplate size={14} /> Save as a template
+                </button>
+                <button type="button" className="btn sm" title="A file to keep, or for somebody else to import into EProject and carry on with. To send it to a client, send the PDF" onClick={() => void saveCertificate(cert)}>
+                  <Download size={14} /> Save as a file
                 </button>
               </div>
             )}

@@ -1,10 +1,11 @@
-import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, LayoutTemplate, PenLine, Plus, Search, Send, Table2, Trash2 } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, LayoutTemplate, PenLine, Plus, Search, Send, Table2, Trash2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Certificate, CertTemplate, ID } from '../model/types'
 import { canSend } from '../platform/send'
-import { Empty, fmtDate } from '../ui/kit'
+import { Empty, fmtDate, useIsPhone } from '../ui/kit'
+import { useImport } from '../features/OnThisDevice'
 import { amend, deleteCertificate, lookAtPdf, startCertificate } from './actions'
 import { CertEditor } from './CertEditor'
 import './certs.css'
@@ -18,7 +19,7 @@ import { certProgress, str } from './schema'
 import { CompanyStrip } from '../ui/Company'
 import { UndoRedo } from '../ui/Undo'
 
-type Show = 'all' | 'look' | 'old' | Certificate['status']
+type Show = 'all' | 'look' | 'old' | 'in' | Certificate['status']
 
 export function CertsTab() {
   const p = useProject()
@@ -31,6 +32,8 @@ export function CertsTab() {
   const [from, setFrom] = useState<Certificate | null>(null)
   const [sending, setSending] = useState<ID>()
   const templates = useStore((s) => s.settings.templates)
+  const { pick, box } = useImport(p.id)
+  const phone = useIsPhone()
 
   // one asked for from outside the job: straight in, or — with circuits to choose from — to the question of which
   const asked = ui.certStart
@@ -62,11 +65,12 @@ export function CertsTab() {
     old: (r) => !!r.c.replacedBy,
     draft: (r) => r.c.status === 'draft',
     complete: (r) => r.c.status === 'complete',
-    issued: (r) => r.c.status === 'issued' && !r.c.replacedBy,
+    issued: (r) => r.c.status === 'issued' && !r.c.replacedBy && !r.c.file,
+    in: (r) => !!r.c.file,
   }
   const s = q.trim().toLowerCase()
-  const list = all.filter(is[show]).filter((r) => !s || `${r.no} ${r.form.title} ${r.form.short} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)}`.toLowerCase().includes(s))
-  const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
+  const list = all.filter(is[show]).filter((r) => !s || `${r.no} ${r.form.title} ${r.form.short} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)} ${r.c.file?.by ?? ''}`.toLowerCase().includes(s))
+  const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['in', 'Imported'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
 
   const send = sending ? p.certificates.find((c) => c.id === sending) : undefined
   const share = canSend()
@@ -74,6 +78,27 @@ export function CertsTab() {
     e.stopPropagation()
     fn()
   }
+
+  // in the bar where there is room for them, and under it on a phone
+  const others = (
+    <>
+      {all.length > 0 && (
+        <button className="btn" title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
+          <Table2 size={16} /> <span className="cx-word">CSV</span>
+        </button>
+      )}
+      {!viewer && (
+        <button className="btn" title="Certificates part-filled, to start others from" aria-label="Templates" onClick={() => useStore.getState().jump({ screen: 'library', libView: 'templates' })} data-tour="cert-templates">
+          <LayoutTemplate size={16} /> <span className="cx-word">Templates</span>
+        </button>
+      )}
+      {!viewer && (
+        <button className="btn" title="Import certificates: PDFs, or photos of paper ones" aria-label="Import certificates" onClick={pick} data-tour="cert-import">
+          <Upload size={16} /> <span className="cx-word">Import</span>
+        </button>
+      )}
+    </>
+  )
 
   return (
     <>
@@ -85,24 +110,17 @@ export function CertsTab() {
         </div>
         <span className="grow desk-only" />
         <UndoRedo />
-        {all.length > 0 && (
-          <button className="btn" title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
-            <Table2 size={16} /> <span className="desk-only">CSV</span>
-          </button>
-        )}
+        {!phone && others}
+        {!viewer && box}
         {!viewer && (
-          <button className="btn" title="Certificates part-filled, to start others from" aria-label="Templates" onClick={() => useStore.getState().jump({ screen: 'library', libView: 'templates' })} data-tour="cert-templates">
-            <LayoutTemplate size={16} /> <span className="desk-only">Templates</span>
-          </button>
-        )}
-        {!viewer && (
-          <button className="btn primary" onClick={() => setAdding({})}>
-            <Plus size={16} /> <span className="desk-only">New certificate</span>
+          <button className="btn primary" onClick={() => setAdding({})} title="New certificate" aria-label="New certificate">
+            <Plus size={16} /> <span className="desk-only cx-word">New certificate</span>
           </button>
         )}
       </div>
       <div className="page cx-root">
         <div className="page-inner col gap12">
+          {phone && (all.length > 0 || !viewer) && <div className="row wrap" style={{ gap: 8 }}>{others}</div>}
           <CompanyStrip ask />
           {added && (
             <div className="cx-prompt">
@@ -143,9 +161,14 @@ export function CertsTab() {
                 <Empty icon={<FileText size={26} />} title="No certificates here" text="None have been issued for this job, or they were left out of this copy." />
               ) : (
                 <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={p.only ? 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms. Start one blank, or from a template.' : 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this project, so you only add what you measured and saw.'}>
-                  <button className="btn primary" onClick={() => setAdding({})}>
-                    Start a certificate
-                  </button>
+                  <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
+                    <button className="btn primary" onClick={() => setAdding({})}>
+                      Start a certificate
+                    </button>
+                    <button className="btn" onClick={pick}>
+                      <Upload size={16} /> Import one: a PDF or photos
+                    </button>
+                  </div>
                 </Empty>
               )}
             </div>
@@ -182,7 +205,7 @@ export function CertsTab() {
                       )}
                       {covers && <div className="small ellipsis">{covers}</div>}
                       <div className="row wrap small muted" style={{ gap: 6 }}>
-                        <span>{c.status === 'issued' ? `Issued ${fmtDate(c.issued)}` : `${pct}% filled in · edited ${fmtDate(c.updated)}`}</span>
+                        <span>{c.file ? [c.issued && fmtDate(c.issued), c.file.by].filter(Boolean).join(' · ') || c.file.name : c.status === 'issued' ? `Issued ${fmtDate(c.issued)}` : `${pct}% filled in · edited ${fmtDate(c.updated)}`}</span>
                         {outcome && <span className={`chip ${outcome.cls}`}>{outcome.label}</span>}
                       </div>
                       {due && c.status === 'issued' && (
@@ -209,10 +232,10 @@ export function CertsTab() {
                         )}
                         {!viewer && (
                           <>
-                            <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => setFrom(c))}>
+                            {!c.file && <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => setFrom(c))}>
                               <Copy size={14} /> {share && c.status === 'issued' ? 'Copy' : 'New from this'}
-                            </button>
-                            {c.status === 'issued' && !c.replacedBy && (
+                            </button>}
+                            {c.status === 'issued' && !c.replacedBy && !c.file && (
                               <button className="btn sm" title="It is locked. An amendment is a new revision of it that you can change" onClick={(e) => stop(e, () => amend(c.id))}>
                                 <PenLine size={14} /> Amend
                               </button>

@@ -691,3 +691,100 @@ select.input.cx-jump {
     transform: none;
   }
 }
+
+/* a bar with little room keeps the pictures on its buttons and leaves off the words, so that the search box has some */
+@media (max-width: 1100px) {
+  .cx-top .cx-word {
+    display: none;
+  }
+}
+
+/* ───────── Certificates from outside ───────── */
+.cx-in-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.cx-in .bold,
+.cx-in .cx-name {
+  overflow-wrap: anywhere;
+}
+.cx-in.cx-out .cx-look {
+  opacity: 0.5;
+}
+.cx-look {
+  flex: 0 0 auto;
+  width: 54px;
+  height: 74px;
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: #fff;
+  color: #5f6976;
+  cursor: zoom-in;
+}
+.cx-look img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.cx-file {
+  display: grid;
+  grid-template-columns: min(32%, 340px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.cx-page {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 160px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel);
+  cursor: zoom-in;
+}
+.cx-page img {
+  display: block;
+  width: 100%;
+}
+.cx-pages {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 4px 9px;
+  border-radius: 12px;
+  background: rgb(16 20 26 / 0.82);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+}
+.cx-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+.cx-facts dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .cx-file {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* the top of the page is enough to know it by: it opens at a tap */
+  .cx-page {
+    height: 210px;
+  }
+  .cx-page img {
+    align-self: start;
+  }
+}

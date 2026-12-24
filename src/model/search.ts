@@ -2,7 +2,7 @@
 // cable, asset, garden piece, road, note, observation, certificate and diagram
 // goes into one list that can be searched in plain words and gone to.
 
-import { formShort, formTitle } from '../certs/names'
+import { certShort, certTitle } from '../certs/names'
 import { certNo } from '../certs/numbering'
 import { andAttics, storeys } from '../geom/attic'
 import { polyArea, roomForItem } from '../geom/geom'
@@ -270,11 +270,11 @@ export function buildIndex(p: Project): Found[] {
       type: 'cert',
       group: 'certs',
       id: c.id,
-      title: `${formShort(c.formId)} ${certNo(c)}`.trim(),
-      sub: [formTitle(c.formId), c.replacedBy ? 'superseded' : c.status === 'issued' ? 'issued' : c.status === 'complete' ? 'complete' : 'draft'].join(' · '),
+      title: `${certShort(c)} ${certNo(c)}`.trim(),
+      sub: [certTitle(c), c.replacedBy ? 'superseded' : c.file ? 'imported' : c.status === 'issued' ? 'issued' : c.status === 'complete' ? 'complete' : 'draft'].join(' · '),
       where: (c.issued ?? c.updated ?? c.created ?? '').slice(0, 10),
       code: c.number,
-      words: 'certificate cert report form',
+      words: lower('certificate cert report form', c.file && 'imported pdf', c.file?.by, c.file && String(c.data.clientName ?? ''), c.file && String(c.data.siteAddress ?? '')),
     })
 
   for (const s of p.schematics ?? []) {

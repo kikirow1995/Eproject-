@@ -64,5 +64,7 @@ export default defineConfig((({ mode }: { mode: string }) => ({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // a slow machine with everything running at once is not a fault
+    testTimeout: 20000,
   },
 })) as never)

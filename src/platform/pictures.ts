@@ -79,6 +79,29 @@ export async function putPicture(id: string, data: string): Promise<void> {
   recent.delete(THUMB + id)
 }
 
+const asData = (b: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(r.result as string)
+    r.onerror = () => reject(r.error)
+    r.readAsDataURL(b)
+  })
+
+/** Keep a PDF, in the same place and the same way as a picture, so that it goes wherever its job's photos do. It is not held on to in memory: they are big. */
+export async function putPdf(id: string, file: Blob): Promise<void> {
+  const data = await asData(new Blob([file], { type: 'application/pdf' }))
+  await write(await storage(), FULL + id, data)
+}
+
+/** A PDF that was kept. Undefined: it is not on this device, and could not be fetched. */
+export async function getPdf(id: string): Promise<Blob | undefined> {
+  const kv = await storage()
+  const data = (await kv.get<string>(FULL + id).catch(() => undefined)) ?? (await fetchIn(kv, id))
+  const at = data?.indexOf(',') ?? -1
+  if (!data || at < 0) return undefined
+  return new Blob([Uint8Array.from(atob(data.slice(at + 1)), (c) => c.charCodeAt(0))], { type: 'application/pdf' })
+}
+
 /** Where to look for a picture that is not on this device: the account, when there is one. */
 let elsewhere: ((id: string) => Promise<string | undefined>) | undefined
 export const lookElsewhere = (fn: typeof elsewhere) => void (elsewhere = fn)
@@ -132,13 +155,13 @@ export async function gatherPictures(ids: Iterable<string>): Promise<Record<stri
   return out
 }
 
-/** Take in the pictures that came with a file, and say how many the device had no room for. Only pictures: anything else in there is not kept. */
+/** Take in the pictures that came with a file, and say how many the device had no room for. Only pictures, and the PDFs of certificates: anything else in there is not kept. */
 export async function putPictures(all: unknown): Promise<number> {
   if (!all || typeof all !== 'object') return 0
   const kv = await storage()
   let left = 0
   for (const [id, data] of Object.entries(all as Record<string, unknown>)) {
-    if (typeof data !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(data)) continue
+    if (typeof data !== 'string' || !/^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(data)) continue
     await write(kv, FULL + id, data).catch(() => void left++)
   }
   return left

@@ -12,7 +12,7 @@ import { canSend } from '../platform/send'
 import { fmtDate, Modal, Toggle } from '../ui/kit'
 import { covering, makePdf, sendPdf, startRemedial, toCalendar } from './actions'
 import './certs.css'
-import { certNo } from './numbering'
+import { called } from './names'
 import { mayNotify, registerRow, remedialsFor, unsettled } from './register'
 
 /** Notifiable work: kept beside the certificate and never printed on it, so it can be filled in after the certificate is issued. */
@@ -61,7 +61,7 @@ export function Notice({ cert }: { cert: Certificate }) {
 export function IssuedModal({ cert, p, fresh, onClose }: { cert: Certificate; p: Project; fresh: boolean; onClose: () => void }) {
   const viewer = useStore((s) => readOnly(s))
   const [file, setFile] = useState<{ blob: Blob; name: string }>()
-  const no = certNo(cert)
+  const no = called(cert)
   // made while the sheet is being read: a phone will only open its Share sheet straight after a tap
   useEffect(() => {
     let live = true

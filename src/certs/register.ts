@@ -7,7 +7,8 @@ import type { Certificate, Project } from '../model/types'
 import { checkCertificate, checkCounts } from './check'
 import { coveredBy, coverSummary, movedOn } from './covers'
 import { dueState, nextDue, type DueState } from './due'
-import { FORM, REMEDIAL_DONE } from './forms'
+import { FORM, formOf, REMEDIAL_DONE } from './forms'
+import { OTHER } from './names'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
 import { chkKey, str, type FormDef } from './schema'
 
@@ -16,8 +17,8 @@ export const isStale = (p: Project, c: Certificate): boolean => !c.replacedBy &&
 
 /** Forms that keep the same date going: a report takes over from the certificate the work was done under, a service visit from the one before. */
 const FAMILY: Record<string, string> = { eic: 'circuits', eicr: 'circuits', 'fire-install': 'fire', 'fire-commission': 'fire', 'fire-service': 'fire', 'el-completion': 'emergency', 'el-periodic': 'emergency' }
-const family = (c: Certificate) => FAMILY[c.formId] ?? c.formId
 const plain = (v: unknown) => str(v).toLowerCase().replace(/[^a-z0-9]/g, '')
+const family = (c: Certificate) => FAMILY[c.formId] ?? (c.formId === OTHER ? `other:${plain(c.file?.kind)}` : c.formId)
 
 /**
  * The later certificate that did what this one said was next due. It has to be
@@ -104,6 +105,7 @@ const allInspected = (form: FormDef, c: Certificate) => form.sections.every((s) 
  * inspect may change that.
  */
 export function outcomeOf(form: FormDef, c: Certificate): { label: string; cls: string } | undefined {
+  if (c.file) return c.file.result && (c.file.result === 'bad' ? { label: 'UNSATISFACTORY', cls: 'bad' } : { label: 'SATISFACTORY', cls: 'ok' })
   if (form.id === 'remedial') {
     const v = str(c.data.remedialResult)
     return v ? (v === REMEDIAL_DONE ? { label: 'Put right', cls: 'ok' } : { label: 'Part done', cls: 'warn' }) : undefined
@@ -118,8 +120,8 @@ export function outcomeOf(form: FormDef, c: Certificate): { label: string; cls: 
   return undefined
 }
 
-export const statusChip = (c: Pick<Certificate, 'status' | 'replacedBy'>) => (c.replacedBy ? '' : c.status === 'issued' ? 'ok' : c.status === 'complete' ? 'blue' : '')
-export const statusLabel = (c: Pick<Certificate, 'status' | 'replacedBy'>) => (c.replacedBy ? 'Superseded' : c.status === 'issued' ? 'Issued' : c.status === 'complete' ? 'Complete' : 'Draft')
+export const statusChip = (c: Pick<Certificate, 'status' | 'replacedBy' | 'file'>) => (c.replacedBy ? '' : c.file ? 'blue' : c.status === 'issued' ? 'ok' : c.status === 'complete' ? 'blue' : '')
+export const statusLabel = (c: Pick<Certificate, 'status' | 'replacedBy' | 'file'>) => (c.replacedBy ? 'Superseded' : c.file ? 'Imported' : c.status === 'issued' ? 'Issued' : c.status === 'complete' ? 'Complete' : 'Draft')
 
 export interface RegisterRow {
   p: Project
@@ -133,11 +135,11 @@ export interface RegisterRow {
 }
 
 export function registerRow(p: Project, c: Certificate, today = localToday()): RegisterRow | undefined {
-  const form = FORM[c.formId]
+  const form = formOf(c)
   if (!form) return undefined
   // a certificate that has been replaced, or followed by a later inspection, no longer sets the date
   const due = stillDue(p, c)
-  return { p, c, no: certNo(c), form, covers: coverSummary(p, c), outcome: outcomeOf(form, c), due, state: c.status === 'issued' ? dueState(due, today) : 'none' }
+  return { p, c, no: certNo(c) || 'No number', form, covers: coverSummary(p, c), outcome: outcomeOf(form, c), due, state: c.status === 'issued' ? dueState(due, today) : 'none' }
 }
 
 const DUE_WORD: Record<DueState, string> = { none: '', ok: '', soon: 'Due soon', overdue: 'Overdue' }
@@ -148,7 +150,7 @@ export function registerCsv(list: readonly RegisterRow[]): string {
     const t = String(v ?? '').replace(/\r?\n/g, ', ')
     return `"${(/^[=+\-@\t]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`
   }
-  const head = ['Number', 'Type', 'Standard', 'Status', 'Issued', 'First issued', 'Outcome', 'Covers', 'Next due', 'Due', 'Job', 'Job reference', 'Client', 'Site address', 'Last edited', 'Notifiable', 'Notified', 'Notification reference']
+  const head = ['Number', 'Type', 'Standard', 'Status', 'Issued', 'First issued', 'Outcome', 'Covers', 'Next due', 'Due', 'Job', 'Job reference', 'Client', 'Site address', 'Issued by', 'Last edited', 'Notifiable', 'Notified', 'Notification reference']
   const rows = list.map(({ p, c, no, form, covers, outcome, due, state }) => [
     no,
     form.title,
@@ -164,6 +166,7 @@ export function registerCsv(list: readonly RegisterRow[]): string {
     p.ref,
     str(c.data.clientName) || p.client.name,
     str(c.data.siteAddress) || [p.siteAddress, p.sitePostcode].filter(Boolean).join(', '),
+    c.file?.by ?? '',
     c.updated.slice(0, 10),
     c.notice ? (c.notice.needed ? 'Yes' : 'No') : '',
     c.notice?.sent ?? '',
@@ -186,6 +189,6 @@ export function dueEvents(list: readonly RegisterRow[]): { uid: string; date: st
       first = p.certificates.find((x) => x.id === first.replaces) ?? first
     }
     const what = c.formId === 'eic' || c.formId === 'eicr' ? 'Electrical inspection due' : `${form.short} due`
-    return [{ uid: `due-${first.id}@eproject`, date: due, title: `${what}: ${address.split(', ')[0] || p.name}`, note: [`Going by ${no}, issued ${(c.issued ?? '').split('-').reverse().join('/')}.`, address, [client, phone].filter(Boolean).join(', ')].filter(Boolean).join('\n') }]
+    return [{ uid: `due-${first.id}@eproject`, date: due, title: `${what}: ${address.split(', ')[0] || p.name}`, note: [`Going by ${certNo(c) || form.short}${c.issued ? `, issued ${c.issued.split('-').reverse().join('/')}` : ''}.`, address, [client, phone].filter(Boolean).join(', ')].filter(Boolean).join('\n') }]
   })
 }

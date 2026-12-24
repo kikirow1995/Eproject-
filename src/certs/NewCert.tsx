@@ -163,7 +163,7 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
           <Search size={15} style={{ position: 'absolute', left: 10, top: 12, color: 'var(--faint)' }} />
           <input className="input" style={{ paddingLeft: 32 }} placeholder="Search forms…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search forms" />
         </div>
-        {p.certificates.length > 0 && !s && (
+        {p.certificates.some((c) => !c.file) && !s && (
           <div style={{ marginBottom: 14 }}>
             <button type="button" className="btn" aria-expanded={older} onClick={() => setOlder(!older)}>
               <Copy size={15} /> Start from one already on this job
@@ -172,7 +172,8 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
               <div className="list" style={{ marginTop: 8 }}>
                 {p.certificates.map((c) => {
                   const f = FORM[c.formId]
-                  return f ? (
+                  // one from outside has nothing filled in to start from
+                  return f && !c.file ? (
                     <button key={c.id} type="button" className="list-item" onClick={() => setSrc(c)}>
                       <span className="grow" style={{ minWidth: 0 }}>
                         <span className="bold ellipsis" style={{ display: 'block' }}>

@@ -1192,6 +1192,12 @@ export const SECTIONS: Section[] = [
         say: 'Check lists anything missing or that does not agree, and takes you to it. Once issued a certificate is locked: a change makes a new revision. Save it as a PDF, with your logo.',
         at: T('cert-check'),
       },
+      {
+        title: 'Bring in the ones you have',
+        say: 'Import takes PDFs from other software and photos of paper ones. It reads what it can — number, date, address, result — for you to check, and puts each on the right job, or on a new one.',
+        at: T('cert-import'),
+        ui: scene('g', { tab: 'certs' }),
+      },
     ],
   },
   {

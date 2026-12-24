@@ -20,6 +20,7 @@ import { dialogOpen, fmtDate, Modal } from './ui/kit'
 import { goToPlace, startBack } from './platform/back'
 import { TourHost, openTourMenu } from './tour/state'
 import { twice } from './ui/lazy'
+import { useImporting } from './certs/importing'
 import { useSending } from './features/papers'
 import { Logo, useCompany } from './ui/Company'
 import { useAccount, type Role } from './account/state'
@@ -33,6 +34,7 @@ const PeopleScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import
 const RequestsScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Requests')) : nothing)
 const CustomerHome = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/CustomerHome')) : nothing)
 const PapersScreen = lazy(() => twice(() => import('./features/Papers')).then((m) => ({ default: m.PapersScreen })))
+const ImportHost = lazy(() => twice(() => import('./certs/ImportCerts')))
 const SendPaperHost = lazy(() => twice(() => import('./features/SendPaper')))
 const Lab = lazy(() => twice(() => import('./features/Lab')))
 
@@ -115,6 +117,7 @@ export default function App() {
   const customer = role === 'customer'
   const [menu, setMenu] = useState(false)
   const sending = useSending((s) => !!s.at)
+  const importing = useImporting((s) => !!s.at)
   const { setUi } = useStore.getState()
 
   useEffect(() => {
@@ -355,6 +358,11 @@ export default function App() {
       {sending && (
         <Suspense>
           <SendPaperHost />
+        </Suspense>
+      )}
+      {importing && (
+        <Suspense>
+          <ImportHost />
         </Suspense>
       )}
       <Hosts />

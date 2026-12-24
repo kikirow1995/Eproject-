@@ -709,6 +709,25 @@ export interface Observation {
 
 // ───────────────────────── Certificates ─────────────────────────
 
+/** A certificate that came from somewhere else: the PDF it is, and what the lists go by. */
+export interface CertFile {
+  /** What the PDF is kept under, beside the photos. */
+  id: ID
+  name: string
+  pages: number
+  /** In bytes. */
+  size: number
+  /** The same for the same file, so that one brought in twice is noticed. */
+  mark?: string
+  /** What it is, where it is not one of the forms here: "Gas safety record". */
+  kind?: string
+  /** Who issued it. */
+  by?: string
+  result?: 'ok' | 'bad'
+  /** When it says the next inspection is due, yyyy-mm-dd. */
+  due?: string
+}
+
 export interface Certificate {
   /** The observations it marked as put right when it was issued: taken out of the job, they are open again. */
   settled?: ID[]
@@ -756,6 +775,8 @@ export interface Certificate {
   notice?: { needed: boolean; sent?: string; ref?: string }
   /** Observations written only on this certificate that have since been dealt with, by their words. Kept beside it, not printed on it. */
   dealt?: string[]
+  /** Brought in from outside: the certificate itself is this PDF, and `data` has only who and where it is for. */
+  file?: CertFile
 }
 
 /** The company block, logo and engineer printed on an issued certificate. */

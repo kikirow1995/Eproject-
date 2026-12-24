@@ -50,6 +50,9 @@ export function settleCovers(p: Project, c: Certificate): ID[] | undefined {
   return listed.length ? listed : c.covers
 }
 
+/** One from outside that nobody has said covers anything here: it speaks for no circuit. */
+const unsaid = (c: Certificate): boolean => !!c.file && !c.covers
+
 /** Circuits that no certificate standing today covers. One that has been replaced no longer speaks for anything. */
 export function uncertified(p: Project): Circuit[] {
   const done = new Set<ID>()
@@ -60,7 +63,7 @@ export function uncertified(p: Project): Circuit[] {
 /** The certificate for circuits that was issued most recently. */
 export function lastIssued(p: Project): Certificate | undefined {
   return p.certificates
-    .filter((c) => c.status === 'issued' && !c.replacedBy && takesCircuits(c.formId))
+    .filter((c) => c.status === 'issued' && !c.replacedBy && takesCircuits(c.formId) && !unsaid(c))
     .sort((a, b) => (b.issued ?? '').localeCompare(a.issued ?? '') || b.updated.localeCompare(a.updated))[0]
 }
 
@@ -97,7 +100,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** A line for the list and the editor: "3 circuits: 7 Garage sockets, 8 Car charger…". */
 export function coverSummary(p: Project, c: Certificate): string {
-  if (!takesCircuits(c.formId)) return ''
+  if (!takesCircuits(c.formId) || unsaid(c)) return ''
   if (!c.covers) return 'Whole installation'
   const ids = coveredBy(p, c)
   if (c.whole) return `Whole installation (${plural(c.covers.length, 'circuit')})`

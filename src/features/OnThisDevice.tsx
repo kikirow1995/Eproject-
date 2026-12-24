@@ -1,15 +1,17 @@
 import { Check, Copy, Download, HardDriveDownload, Share, Smartphone, Upload } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
-import { backupAll, importFile } from '../model/backup'
+import { ACCEPT, importFiles } from '../certs/importing'
+import { backupAll } from '../model/backup'
 import { useHints, useStore } from '../model/store'
+import type { ID } from '../model/types'
 import { APP_URL, install, useInstall } from '../platform/install'
 import { fmtDate, Toggle } from '../ui/kit'
 
 /** How long a backup is good for before the app suggests a new one, days. */
 const STALE_DAYS = 7
 
-/** Choosing a file to bring in: a backup, one build, or a copy that was sent. `box` has to be somewhere on the screen. */
-export function useImport(): { pick: () => void; box: ReactNode } {
+/** Choosing what to bring in: a backup, one build, a copy that was sent, or certificates as PDFs or photos. `box` has to be somewhere on the screen. `job`: the one that certificates are for. */
+export function useImport(job?: ID): { pick: () => void; box: ReactNode } {
   const file = useRef<HTMLInputElement>(null)
   return {
     pick: () => file.current?.click(),
@@ -17,13 +19,15 @@ export function useImport(): { pick: () => void; box: ReactNode } {
       <input
         ref={file}
         type="file"
-        accept=".json,application/json"
-        aria-label="A file to bring in"
+        multiple
+        accept={ACCEPT}
+        aria-label="Files to bring in"
         className="hide"
         onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f) void importFile(f)
+          // the list empties with the box, so it is copied first
+          const files = [...(e.target.files ?? [])]
           e.target.value = ''
+          if (files.length) void importFiles(files, job)
         }}
       />
     ),
@@ -120,7 +124,7 @@ export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only th
         <button className={`btn ${stale ? 'primary' : ''}`} onClick={backup} disabled={busy || count === 0}>
           <HardDriveDownload size={16} /> {busy ? 'Making…' : `Back up all builds${count ? ` (${count})` : ''}`}
         </button>
-        <button className="btn" onClick={pick}>
+        <button className="btn" onClick={pick} title="A backup, a build, or certificates as PDFs or photos">
           <Upload size={16} /> Restore or import
         </button>
         {box}

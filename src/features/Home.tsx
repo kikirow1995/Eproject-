@@ -230,7 +230,7 @@ export function Home() {
                 <button className="btn lg" onClick={() => run(createProject('', 'site'))}>
                   <Building2 size={18} /> Example site
                 </button>
-                <button className="btn lg ghost" onClick={pick}>
+                <button className="btn lg ghost" onClick={pick} title="A build, a backup, or certificates as PDFs or photos" data-tour="home-import">
                   <Upload size={18} /> Import
                 </button>
                 {box}

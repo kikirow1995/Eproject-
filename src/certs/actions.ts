@@ -1,17 +1,20 @@
 // What the certificate screens do to the store: saving and sending a PDF,
 // starting a certificate, starting one from another, deleting one.
 
+import { accountsOn } from '../account/config'
 import { downloadBlob, safeName } from '../model/actions'
 import { useStore } from '../model/store'
 import { templateFile } from '../model/templates'
 import type { Certificate, CertTemplate, ID, Project } from '../model/types'
 import { calendarFile } from '../platform/calendar'
+import { getPdf } from '../platform/pictures'
 import { sendFile } from '../platform/send'
 import { confirmDialog, fmtDate } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
 import { newCertificate, type Start } from './autofill'
-import { FORM } from './forms'
+import { FORM, formOf } from './forms'
 import { amendCert, amendmentOf, changeForm, copyCert, dropCert, issuer, type Carry } from './life'
+import { called, certShort } from './names'
 import { certNo, parseNumber } from './numbering'
 import { dueEvents, remedialsFor, type RegisterRow } from './register'
 import { str } from './schema'
@@ -20,6 +23,12 @@ import { said } from './said'
 /** The certificate as a PDF. `from` is the job it belongs to, where that is not the one open. */
 export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: Blob; name: string } | undefined> {
   const { project, settings, toast } = useStore.getState()
+  if (c.file) {
+    // one from outside is a PDF already: it goes out just as it came in
+    const blob = await getPdf(c.file.id).catch(() => undefined)
+    if (!blob) return void toast(accountsOn ? 'That PDF is not on this device, and could not be fetched. Try again with a connection.' : 'That PDF is not on this device. It is on the one it was imported on.', 6000)
+    return { blob, name: `${safeName([called(c), called(c) === certShort(c) ? '' : certShort(c)].filter(Boolean).join('-'))}.pdf` }
+  }
   const form = FORM[c.formId]
   const p = from ?? project
   if (!p || !form) return undefined
@@ -42,10 +51,10 @@ export async function lookAtPdf(c: Certificate, from?: Project): Promise<void> {
 
 /** The few words that go with a certificate when it is sent. */
 export function covering(c: Certificate, p: Project): { title: string; text: string } {
-  const form = FORM[c.formId]
+  const form = formOf(c)
   const { name } = issuer(c, p, useStore.getState().settings)
   const at = str(c.data.siteAddress).split('\n')[0].trim()
-  const what = `${form.title} ${certNo(c)}`
+  const what = `${form?.title ?? 'certificate'} ${certNo(c)}`.trim()
   return { title: what, text: `${c.status === 'issued' ? 'Here is' : 'This is a draft of'} the ${what}${at ? ` for ${at}` : ''}.${c.status === 'issued' && c.issued ? ` Issued ${fmtDate(c.issued)}.` : ''}${name ? `\n\n${name}` : ''}` }
 }
 
@@ -67,8 +76,8 @@ export function toCalendar(list: readonly RegisterRow[], name: string): void {
 
 /** Ask, then take a certificate out of the open job. True when it went. */
 export async function deleteCertificate(c: Certificate): Promise<boolean> {
-  const no = certNo(c)
-  const text = c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${no} will be removed from this project. You can undo this.`
+  const no = called(c)
+  const text = c.file ? `${no} and its PDF will be taken off this project. You can undo this.` : c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this project. You can undo this.` : `${no} will be removed from this project. You can undo this.`
   if (!(await confirmDialog('Delete this certificate?', text))) return false
   const { mutate, setUi, ui, toastUndo } = useStore.getState()
   if (ui.certId === c.id) setUi({ certId: undefined })
@@ -113,7 +122,7 @@ export async function moveCert(cert: Certificate, to: ID, name: string): Promise
   if (!(await st.changeOther(to, (d) => void d.certificates.unshift(sent)))) return st.toast('That job could not be opened, so the certificate has stayed here.')
   st.setUi({ certId: undefined })
   st.mutate((d) => dropCert(d, cert.id))
-  st.toastWith(`${certNo(cert)} is now on ${name}`, {
+  st.toastWith(`${called(cert)} is now on ${name}`, {
     label: 'Undo',
     run: () =>
       void useStore.getState().changeOther(to, (d) => dropCert(d, cert.id)).then(() => {

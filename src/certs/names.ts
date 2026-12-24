@@ -2,6 +2,9 @@
 // list of certificates can be shown without loading every form.
 // (A test checks these against the forms.)
 
+import type { Certificate } from '../model/types'
+import { certNo } from './numbering'
+
 export const FORM_NAME: Record<string, { short: string; title: string }> = {
   eic: { short: 'EIC', title: 'Electrical Installation Certificate' },
   eicr: { short: 'EICR', title: 'Electrical Installation Condition Report' },
@@ -22,5 +25,14 @@ export const FORM_NAME: Record<string, { short: string; title: string }> = {
   pat: { short: 'PAT register', title: 'In-Service Inspection and Testing of Electrical Equipment — Register' },
 }
 
+/** What a certificate from outside goes by when it is none of these. */
+export const OTHER = 'other'
+
 export const formShort = (id: string): string => FORM_NAME[id]?.short ?? 'Certificate'
 export const formTitle = (id: string): string => FORM_NAME[id]?.title ?? 'Certificate'
+
+/** What kind of certificate this is: its form, or what was said of one from outside. */
+export const certShort = (c: Pick<Certificate, 'formId' | 'file'>): string => (c.formId === OTHER && c.file?.kind) || formShort(c.formId)
+/** What to call it in a sentence: its number, or what it is where it has none. */
+export const called = (c: Certificate): string => certNo(c).trim() || certShort(c)
+export const certTitle = (c: Pick<Certificate, 'formId' | 'file'>): string => (c.formId === OTHER && c.file?.kind) || formTitle(c.formId)
