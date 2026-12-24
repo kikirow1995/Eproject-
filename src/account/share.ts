@@ -46,7 +46,7 @@ const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
   return r.data
 }
 
-const placeOf = (id: ID) => {
+export const placeOf = (id: ID) => {
   const m = useStore.getState().index.find((x) => x.id === id)
   const firm = useAccount.getState().me?.firm?.id
   if (!m || !firm) throw new Error('That build could not be found.')
@@ -79,7 +79,7 @@ export async function customers(emails: string[]): Promise<Customer[]> {
 }
 
 /** The account has to have a job before it can be sent to anybody. */
-async function allUp(ids: ID[]): Promise<void> {
+export async function allUp(ids: ID[]): Promise<void> {
   await syncNow()
   const behind = await unsentIds()
   if (ids.some((id) => behind.includes(id))) throw new Error('There is no connection to your account just now, so nothing has been sent. Try again when you have signal.')
@@ -138,7 +138,7 @@ export async function hand(ids: ID[], to: { email: string; name: string }): Prom
     const p = await buildOf(id)
     if (!p) throw new Error('One of the builds could not be read.')
     const at = placeOf(id)
-    const { quote: _quote, from: _from, shared: _shared, ...job } = migrate(p)
+    const { quote: _quote, quotes: _quotes, from: _from, shared: _shared, ...job } = migrate(p)
     const data = { ...job, id: at.id }
     // one still waiting for them gives way to this one
     for (const x of fine(await db.from('handed').select('id').eq('from_firm', at.firm).eq('job_id', at.id).eq('to_email', email).eq('status', 'waiting')) as { id: ID }[]) await takeBack(x.id)

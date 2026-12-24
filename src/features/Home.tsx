@@ -1,11 +1,15 @@
-import { Building2, CirclePlay, Clock, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, Search, Send, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
+import { Building2, ChevronRight, CirclePlay, Clock, Copy, Download, Eye, FileText, FolderOpen, Home as HouseIcon, NotebookText, Plus, ReceiptText, Search, Send, Sparkles, Trash2, Upload, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { STANDARD } from '../elec/bs7671'
 import { exportProject } from '../model/backup'
 import { today } from '../model/ops'
 import { JOB_STATUS, JOB_STATUSES } from '../model/progress'
-import { useStore } from '../model/store'
+import { BIN_DAYS, useStore } from '../model/store'
+import { owing, paperRows, type PaperKind } from '../model/papers'
+import { money } from '../model/quote'
 import type { JobStatus, ProjectMeta } from '../model/types'
+import { NewPaper } from './Papers'
+import { Deleted } from './Deleted'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
 import { ProgressBar } from './ProgressTab'
 import { OnThisDevice, useImport } from './OnThisDevice'
@@ -29,9 +33,10 @@ export function Home() {
   const index = useStore((s) => s.index)
   const company = useStore((s) => s.settings.company)
   const storageKind = useStore((s) => s.storageKind)
-  const { createProject, openProject, deleteProject, duplicateProject, setUi } = useStore.getState()
+  const { createProject, openProject, binProject, unbin, duplicateProject, setUi, toastWith } = useStore.getState()
   const [creating, setCreating] = useState(false)
   const [cert, setCert] = useState(false)
+  const [paper, setPaper] = useState<PaperKind>()
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'house' | 'site'>('house')
   const { pick, box } = useImport()
@@ -46,7 +51,9 @@ export function Home() {
 
   const offered = useAccount((s) => !!s.offers?.length)
 
-  const mine = index.filter((m) => !m.sharedBy && !m.from)
+  // one that is only a quote or an invoice is under Quotes, until there is more to it
+  const mine = index.filter((m) => !m.sharedBy && !m.from && !(m.only === 'paper' && !m.counts.certificates))
+  const owed = owing(paperRows(index))
   // another company's, still on its way back to them
   const theirs = index.filter((m) => m.from)
   const shared = index.filter((m) => m.sharedBy)
@@ -171,7 +178,13 @@ export function Home() {
                     aria-label={`Delete ${m.name}`}
                     onClick={async (e) => {
                       e.stopPropagation()
-                      if (await confirmDialog(`Delete “${m.name}”?`, m.sharedBy ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.' : `The model, test results and certificates in this project will be removed from ${accountsOn ? 'your account and every device you use' : 'this device'}. This cannot be undone — download a backup first if you may need it.`)) run(deleteProject(m.id))
+                      if (await confirmDialog(`Delete “${m.name}”?`, m.sharedBy ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.' : `The model, test results and certificates in this project will be removed from ${accountsOn ? 'your account and every device you use' : 'this device'}. You can bring it back from Recently deleted for ${BIN_DAYS} days.`))
+                        run(
+                          binProject(m.id).then(() => {
+                            const b = useStore.getState().bin.find((x) => x.meta.id === m.id)
+                            if (b) toastWith(`${m.name} deleted`, { label: 'Undo', run: () => run(unbin(b.key).then(() => useStore.getState().toast('Brought back'))) })
+                          }),
+                        )
                     }}
                   >
                     <Trash2 size={15} />
@@ -198,12 +211,15 @@ export function Home() {
               <p className="muted" style={{ marginTop: 6, maxWidth: 640 }}>
                 Draw the building, walk through it in 3D, wire every circuit with live design checks, find faults from point-to-point readings and issue the certificates — on your phone, tablet or laptop.
               </p>
-              <div className="row wrap" style={{ marginTop: 16, gap: 8 }}>
+              <div className="hero-acts">
                 <button className="btn primary lg" onClick={() => setCreating(true)}>
                   <Plus size={18} /> New project
                 </button>
                 <button className="btn lg" onClick={() => setCert(true)} data-tour="cert-only" title="No drawing: just the certificate">
                   <FileText size={18} /> Just a certificate
+                </button>
+                <button className="btn lg" onClick={() => setPaper('quote')} data-tour="home-quote" title="For a job, or straight to a client">
+                  <ReceiptText size={18} /> Quote or invoice
                 </button>
                 <button className="btn lg" onClick={() => void openTourMenu()} data-tour="demo">
                   <CirclePlay size={18} /> Guided demo
@@ -228,7 +244,18 @@ export function Home() {
             <Offers />
           </Suspense>
         )}
-        <OnThisDevice />
+        <button className="card click row papers-card" onClick={() => setUi({ screen: 'papers' })} data-tour="home-papers">
+          <ReceiptText size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
+          <span className="grow" style={{ minWidth: 0 }}>
+            <span className="bold">Quotes and invoices</span>
+            <span className="small muted">
+              {owed.owed || owed.waiting
+                ? [owed.waiting && `${money(owed.waiting)} waiting for an answer`, owed.owed && `${money(owed.owed)} to be paid`, owed.late && `${money(owed.late)} of it overdue`].filter(Boolean).join(', ')
+                : 'See them all, send them, and keep track of what is owed.'}
+            </span>
+          </span>
+          <ChevronRight size={18} />
+        </button>
 
         {index.length > 0 && (
           <button className="find-open" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find">
@@ -291,6 +318,9 @@ export function Home() {
           </>
         )}
 
+        <Deleted />
+        <OnThisDevice />
+
         <div className="grid c3">
           <button className="card click row" style={{ textAlign: 'left' }} onClick={() => setUi({ screen: 'library' })}>
             <FileText size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
@@ -322,6 +352,7 @@ export function Home() {
         </p>
       </div>
 
+      {paper && <NewPaper kind={paper} onClose={() => setPaper(undefined)} />}
       {cert && (
         <Suspense>
           <StartCert onClose={() => setCert(false)} />

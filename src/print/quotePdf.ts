@@ -12,6 +12,9 @@ import { ACCENT, BAR, INK, LINE, MUTED, appFont, letterhead, penFor } from './ki
 
 const M = 16
 
+/** What it is for: in its own words, or else the job. */
+const workOf = (p: Project, q: Quote): string => q.title?.trim() || p.name
+
 /** The lines the client sees, as set out. They always add up to the net. */
 export function clientLines(p: Project, q: Quote, s: Settings, sum = priceUp(p, q, tradeOf(s).prices)): { text: string; qty?: string; amount?: number }[] {
   const own = q.lines.filter((l) => l.text.trim() || l.price).map((l) => ({ text: l.text.trim() || 'Other work', qty: l.qty === 1 && !l.unit ? '' : `${l.qty}${l.unit ? ` ${l.unit}` : ''}`, amount: Math.round(l.qty * l.price * 100) / 100 }))
@@ -90,7 +93,7 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
   }
   const site = [flat(p.siteAddress), p.sitePostcode].filter(Boolean).join(', ')
   const a = block(M, 'For', [p.client.name || 'The client', flat(p.client.address), p.client.postcode, p.client.email].filter(Boolean))
-  const b = block(M + half + 8, 'The work', [p.name, site, p.ref ? `Job ${p.ref}` : ''].filter(Boolean))
+  const b = block(M + half + 8, 'The work', [workOf(p, q), site, p.ref ? `Job ${p.ref}` : ''].filter(Boolean))
   y = Math.max(a, b) + 3
 
   if (q.intro?.trim()) {
@@ -178,8 +181,8 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
     doc.text(T([s.company.name, inv ? inv.number : q.number].filter(Boolean).join('  ·  ')), M, H - 9)
     doc.text(`Page ${i} of ${pages}`, W - M, H - 9, { align: 'right' })
   }
-  doc.setProperties({ title: `${inv ? `Invoice ${inv.number}` : `Quote ${q.number}`} — ${p.name}`, creator: 'EProject' })
+  doc.setProperties({ title: `${inv ? `Invoice ${inv.number}` : `Quote ${q.number}`} — ${workOf(p, q)}`, creator: 'EProject' })
   return doc
 }
 
-export const quoteFile = (p: Project, q: Quote, kind: 'quote' | 'invoice'): string => `${safeName(p.name)}-${kind === 'invoice' && q.invoice ? q.invoice.number : q.number}.pdf`
+export const quoteFile = (p: Project, q: Quote, kind: 'quote' | 'invoice'): string => `${safeName(workOf(p, q))}-${kind === 'invoice' && q.invoice ? q.invoice.number : q.number}.pdf`

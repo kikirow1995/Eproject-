@@ -99,7 +99,7 @@ export function CableCard({ id }: { id: ID }) {
               className="btn sm"
               onClick={() => {
                 act().mutate((d) => spreadToCircuit(d.circuits.find((x) => x.id === c.id)!, d.cables, z))
-                act().toast(`${c.name}: every cable is now ${CABLE_TYPE[z.type].short} ${z.csa} mm²`)
+                act().toastUndo(`${c.name}: every cable is now ${CABLE_TYPE[z.type].short} ${z.csa} mm²`)
               }}
             >
               Use for the whole circuit

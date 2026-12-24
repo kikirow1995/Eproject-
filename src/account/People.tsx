@@ -1,6 +1,6 @@
 // The creator's own page: everybody who uses the app, on what terms, and every job there is.
 
-import { Building2, ChevronDown, ChevronRight, FileText, HardHat, House as HouseIcon, KeyRound, Link as LinkIcon, Package as PackageIcon, Search, UserPlus, UserRound } from 'lucide-react'
+import { Building2, ChevronDown, ChevronRight, FileText, HardHat, House as HouseIcon, KeyRound, Link as LinkIcon, Package as PackageIcon, Pencil, Search, UserPlus, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { today } from '../model/ops'
 import type { ID, ProjectMeta } from '../model/types'
@@ -83,6 +83,7 @@ export default function PeopleScreen() {
   const [q, setQ] = useState('')
   const [adding, setAdding] = useState<Adding>()
   const [pack, setPack] = useState<Person>()
+  const [editing, setEditing] = useState<Person>()
   const [link, setLink] = useState<LinkTo>()
   const [firmJobs, setFirmJobs] = useState<ID>()
   const me = useAccount((s) => s.me)
@@ -173,6 +174,7 @@ export default function PeopleScreen() {
               firms={firms.filter((f) => has(q, f.name, ...all.people.filter((p) => p.firm_id === f.id).flatMap((p) => [p.name, p.email])))}
               doing={doing}
               onLink={onLink}
+              onEdit={setEditing}
               onJobs={(id) => {
                 setFirmJobs(id)
                 setQ('')
@@ -182,7 +184,7 @@ export default function PeopleScreen() {
             />
           )}
           {view === 'customers' && <Waiting all={all} q={q} onAdd={(email) => setAdding({ role: 'customer', email })} />}
-          {view === 'customers' && <Customers all={all} list={buyers.filter((p) => has(q, p.name, p.email))} doing={doing} onLink={onLink} onPack={setPack} onAdd={() => setAdding({ role: 'customer' })} />}
+          {view === 'customers' && <Customers all={all} list={buyers.filter((p) => has(q, p.name, p.email))} doing={doing} onLink={onLink} onEdit={setEditing} onPack={setPack} onAdd={() => setAdding({ role: 'customer' })} />}
           {view === 'jobs' && <Jobs all={all} q={q} firm={firmJobs} onAll={() => setFirmJobs(undefined)} mine={me.firm?.id} />}
           {view === 'prices' && <PriceList />}
         </div>
@@ -201,6 +203,7 @@ export default function PeopleScreen() {
         />
       )}
       {link && <SendLink to={link} onClose={() => setLink(undefined)} />}
+      {editing && <Change who={editing} firm={all.firms.find((f) => f.owner_id === editing.id)} onClose={() => setEditing(undefined)} onDone={again} />}
       {pack && <PackSheet who={pack} pack={all.packs.find((p) => p.customer_email === pack.email)} onClose={() => setPack(undefined)} onDone={again} />}
     </>
   )
@@ -241,6 +244,75 @@ function LinkButton({ p, free, onLink }: { p: Person; free: boolean; onLink: OnL
   )
 }
 
+const EditButton = ({ onClick }: { onClick: () => void }) => (
+  <button className="btn sm" onClick={onClick}>
+    <Pencil size={15} /> Change details
+  </button>
+)
+
+/** Put right who somebody is: their name and number, an address typed wrongly, or what they were added as. */
+function Change({ who, firm, onClose, onDone }: { who: Person; firm?: Firm; onClose: () => void; onDone: () => Promise<void> }) {
+  const was = who.role === 'engineer' ? 'engineer' : 'customer'
+  const [name, setName] = useState(who.name)
+  const [phone, setPhone] = useState(who.phone)
+  const [email, setEmail] = useState(who.email)
+  const [company, setCompany] = useState(firm?.name ?? '')
+  const [role, setRole] = useState<'engineer' | 'customer'>(was)
+  const [busy, setBusy] = useState(false)
+  const save = async () => {
+    setBusy(true)
+    const ok = await tryTo(() => ask('people', { do: 'change', id: who.id, name, phone, email, company, ...(role !== was ? { role } : {}) }), 'Changed.')
+    setBusy(false)
+    // some of it may have gone in before the part that could not be done
+    await onDone()
+    if (ok) onClose()
+  }
+  return (
+    <Modal
+      title={who.name || who.email}
+      onClose={onClose}
+      draft
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy || !email.trim()} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+        </>
+      }
+    >
+      <div className="col gap12">
+        <div className="grid c2">
+          <Text label="Name" value={name} onChange={setName} />
+          <Text label="Phone" value={phone} onChange={setPhone} />
+        </div>
+        {firm && <Text label="Company" value={company} onChange={setCompany} />}
+        {who.agreed_at ? (
+          <p className="small muted">They sign in with {who.email}. Only they can change that.</p>
+        ) : (
+          <Field label="Email" hint="They have not joined yet, so it can still be put right. A link you have sent them still works.">
+            <input type="email" inputMode="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+        )}
+        <div className="col gap8">
+          <div className="label">They are</div>
+          <Seg
+            value={role}
+            onChange={setRole}
+            options={[
+              { value: 'engineer', label: 'An engineer' },
+              { value: 'customer', label: 'A customer' },
+            ]}
+          />
+          {role !== was && <p className="small muted">{role === 'engineer' ? 'They get the whole app, as a company of their own, and no longer see what was shared with them as a customer.' : 'They only see what is shared with them. An engineer with jobs of their own cannot be made a customer.'} You can change it back.</p>}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 /** Free or paying: the creator's choice, for anybody, at any time. */
 function Terms({ free, status, price, name, onChange }: { free: boolean; status?: string; price: string; name: string; onChange: (free: boolean) => void }) {
   return (
@@ -262,7 +334,7 @@ function Terms({ free, status, price, name, onChange }: { free: boolean; status?
   )
 }
 
-function Firms({ all, firms, doing, onLink, onJobs, onAdd }: { all: All; firms: Firm[]; doing: Doing; onLink: OnLink; onJobs: (id: ID) => void; onAdd: () => void }) {
+function Firms({ all, firms, doing, onLink, onEdit, onJobs, onAdd }: { all: All; firms: Firm[]; doing: Doing; onLink: OnLink; onEdit: (p: Person) => void; onJobs: (id: ID) => void; onAdd: () => void }) {
   const [open, setOpen] = useState<ID>()
   const prices = useAccount((s) => s.prices)
   if (!firms.length)
@@ -311,6 +383,7 @@ function Firms({ all, firms, doing, onLink, onJobs, onAdd }: { all: All; firms: 
                 {open === f.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />} Engineers
               </button>
               {!off && owner && <LinkButton p={owner} free={f.free} onLink={onLink} />}
+              {!off && owner && <EditButton onClick={() => onEdit(owner)} />}
               <button
                 className={`btn sm ghost ${off ? '' : 'danger'}`}
                 onClick={async () => {
@@ -333,6 +406,7 @@ function Firms({ all, firms, doing, onLink, onJobs, onAdd }: { all: All; firms: 
                   ) : (
                     <div className="acts">
                       {p.status !== 'removed' && !off && <LinkButton p={p} free onLink={onLink} />}
+                      {p.status !== 'removed' && !off && <EditButton onClick={() => onEdit(p)} />}
                       <button className="btn sm" onClick={() => void doing({ do: p.status === 'removed' ? 'restore' : 'remove', id: p.id }, p.status === 'removed' ? 'They can sign in again.' : 'They have been removed.')}>
                         {p.status === 'removed' ? 'Let back in' : 'Remove'}
                       </button>
@@ -378,7 +452,7 @@ function Waiting({ all, q, onAdd }: { all: All; q: string; onAdd: (email: string
   )
 }
 
-function Customers({ all, list, doing, onLink, onPack, onAdd }: { all: All; list: Person[]; doing: Doing; onLink: OnLink; onPack: (p: Person) => void; onAdd: () => void }) {
+function Customers({ all, list, doing, onLink, onEdit, onPack, onAdd }: { all: All; list: Person[]; doing: Doing; onLink: OnLink; onEdit: (p: Person) => void; onPack: (p: Person) => void; onAdd: () => void }) {
   const prices = useAccount((s) => s.prices)
   if (!list.length)
     return (
@@ -429,6 +503,7 @@ function Customers({ all, list, doing, onLink, onPack, onAdd }: { all: All; list
                 </button>
               )}
               {!off && <LinkButton p={p} free={p.free} onLink={onLink} />}
+              {!off && <EditButton onClick={() => onEdit(p)} />}
               <button
                 className={`btn sm ghost ${off ? '' : 'danger'}`}
                 onClick={async () => {
@@ -517,6 +592,9 @@ function Due({ pack, name, onDone }: { pack: Pack; name: string; onDone: (on: st
           <button className="btn sm primary" onClick={() => onDone(on)}>
             Save
           </button>
+          <button className="btn sm" onClick={() => setOpen(false)}>
+            Cancel
+          </button>
         </>
       ) : (
         <button className="btn sm" onClick={() => setOpen(true)}>
@@ -595,12 +673,12 @@ function Add({ role: start, email: whose = '', onClose, onDone, onLink }: { role
 /** A price of their own, for one customer: regular testing, looking after the place, whatever is agreed. */
 function PackSheet({ who, pack, onClose, onDone }: { who: Person; pack?: Pack; onClose: () => void; onDone: () => Promise<void> }) {
   const prices = useAccount((s) => s.prices)
-  const [name, setName] = useState('Testing every 5 years')
-  const [covers, setCovers] = useState('')
+  const [name, setName] = useState(pack?.name ?? 'Testing every 5 years')
+  const [covers, setCovers] = useState(pack?.covers ?? '')
   const [price, setPrice] = useState<number | undefined>(undefined)
   const [includes, setIncludes] = useState(true)
-  const [years, setYears] = useState<number | undefined>(5)
-  const [next, setNext] = useState('')
+  const [years, setYears] = useState<number | undefined>(pack ? (pack.test_every_months ? pack.test_every_months / 12 : undefined) : 5)
+  const [next, setNext] = useState(pack?.next_test ?? '')
   const [busy, setBusy] = useState(false)
   const person = who.name || who.email
   const run = async (body: Record<string, unknown>, done: string) => {
@@ -616,7 +694,9 @@ function PackSheet({ who, pack, onClose, onDone }: { who: Person; pack?: Pack; o
       <Modal
         title={`${person}’s package`}
         onClose={onClose}
+        draft
         footer={
+          <>
           <button
             className="btn danger"
             disabled={busy}
@@ -624,20 +704,26 @@ function PackSheet({ who, pack, onClose, onDone }: { who: Person; pack?: Pack; o
           >
             End it
           </button>
+          <button className="btn primary" disabled={busy || !name.trim()} onClick={() => void run({ do: 'edit-package', id: pack.id, name, covers, months: years ? Math.round(years * 12) : undefined, next }, 'Changed.')}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+          </>
         }
       >
-        <div className="col gap8">
+        <div className="col gap12">
           <div className="price-big">
             {pounds(pack.monthly_pence)} <small>a month{pack.includes_membership ? ', with their membership in it' : ', on top of their membership'}</small>
           </div>
-          <b>{pack.name}</b>
-          {pack.covers && <p className="small">{pack.covers}</p>}
-          <p className="small muted">
-            {pack.status === 'offered' ? 'Waiting for them to take it: it shows on their Account page. ' : 'They have taken it. '}
-            {pack.test_every_months ? `Tested every ${pack.test_every_months % 12 ? `${pack.test_every_months} months` : pack.test_every_months === 12 ? 'year' : `${pack.test_every_months / 12} years`}` : ''}
-            {pack.next_test ? `, next on ${fmtDate(pack.next_test)}.` : ''}
-          </p>
-          <p className="tiny faint">To change it, end this one and offer another.</p>
+          <p className="small muted">{pack.status === 'offered' ? 'Waiting for them to take it: it shows on their Account page.' : 'They have taken it.'}</p>
+          <Text label="What it is called" value={name} onChange={setName} />
+          <Text label="What it covers" area rows={3} value={covers} onChange={setCovers} />
+          <div className="grid c2">
+            <Num label="Test every" unit="years" value={years} min={0} onChange={setYears} />
+            <Field label="Next test due">
+              <input type="date" value={next} onChange={(e) => setNext(e.target.value)} />
+            </Field>
+          </div>
+          <p className="tiny faint">To change the price, end this one and offer another: they have to say yes to what they pay.</p>
         </div>
       </Modal>
     )

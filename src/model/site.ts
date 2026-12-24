@@ -23,6 +23,16 @@ export function ensureGrounds(p: Project): Building {
   return b
 }
 
+/** It turns out to be a site after all, or only a house: nothing drawn is lost either way. */
+export function setBuildKind(p: Project, kind: 'house' | 'site'): void {
+  if ((p.kind ?? 'house') === kind) return
+  p.kind = kind
+  const g = kind === 'site' ? ensureGrounds(p) : groundsOf(p)
+  if (!g) return
+  const [was, now] = kind === 'site' ? ['Garden', 'Site grounds'] : ['Site grounds', 'Garden']
+  if (g.name === was) g.name = now
+}
+
 /** Buildings proper, leaving out the open ground. */
 export const realBuildings = (p: Project): Building[] => p.buildings.filter((b) => !b.grounds)
 

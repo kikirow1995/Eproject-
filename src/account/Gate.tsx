@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import App from '../App'
 import { useStore } from '../model/store'
 import { setSpaceOf } from '../platform/storage'
+import { Hosts } from '../ui/Hosts'
 import { backFromPaying, begin, check, chosen, leave } from './api'
 import './account.css'
 import { CONTACT } from './config'
@@ -76,6 +77,12 @@ export default function Gate() {
         </button>
       </Front>
     )
-  if (!inside) return <Paywall me={me} word={word} />
+  if (!inside)
+    return (
+      <>
+        <Paywall me={me} word={word} />
+        <Hosts />
+      </>
+    )
   return <App />
 }

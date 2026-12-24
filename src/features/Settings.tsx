@@ -6,7 +6,7 @@ import { uid } from '../model/ops'
 import { useStore } from '../model/store'
 import type { Engineer } from '../model/types'
 import { requestPersistence } from '../platform/storage'
-import { confirmDialog, Seg, Text } from '../ui/kit'
+import { Seg, Text } from '../ui/kit'
 import { safeName } from '../model/actions'
 import { companyFile, type Company } from '../model/company'
 import { readLogo } from '../platform/logo'
@@ -28,17 +28,13 @@ async function giveCompany(co: Company) {
 export function SettingsScreen() {
   const s = useStore((x) => x.settings)
   const storageKind = useStore((x) => x.storageKind)
-  const { setSettings, toast } = useStore.getState()
+  const { setSettings, changeSettings, toast } = useStore.getState()
   const logo = useRef<HTMLInputElement>(null)
   const co = s.company
   // in a firm with an account, whoever set it up keeps the badge and details, and everybody else has the same
   const kept = useAccount((x) => !!x.me?.firm && !x.me.firm.owner)
   const setCo = (k: keyof typeof co, v: string) => setSettings((d) => void (d.company[k] = v))
-  const removeEngineer = async (e: Engineer) => {
-    // one added by mistake has nothing to lose
-    if ((e.name.trim() || e.signature) && !(await confirmDialog(`Remove ${e.name.trim() || 'this engineer'}?`, `${e.signature ? 'Their name and signature go' : 'Their name goes'} from this list and cannot be brought back. Certificates they have already signed keep them.`, 'Remove'))) return
-    setSettings((d) => void (d.engineers = d.engineers.filter((x) => x.id !== e.id)))
-  }
+  const removeEngineer = (e: Engineer) => changeSettings(`${e.name.trim() || 'Engineer'} removed. Certificates already signed are not changed`, (d) => void (d.engineers = d.engineers.filter((x) => x.id !== e.id)))
   const setIn = (k: keyof typeof s.instruments, v: string) => setSettings((d) => void (d.instruments[k] = v))
   return (
     <>
@@ -72,7 +68,7 @@ export function SettingsScreen() {
                   const f = e.target.files?.[0]
                   if (f)
                     void readLogo(f)
-                      .then((d) => setCo('logo', d))
+                      .then((d) => changeSettings('Logo put on', (x) => void (x.company.logo = d)))
                       .catch(() => toast('That picture could not be read. Save the logo as a PNG or a JPEG and try again.', 7000))
                   e.target.value = ''
                 }}
@@ -90,7 +86,7 @@ export function SettingsScreen() {
             </div>
             <div className="row wrap gap8">
               {co.logo && (
-                <button className="btn sm ghost" onClick={() => setCo('logo', '')}>
+                <button className="btn sm ghost" onClick={() => changeSettings('Logo removed', (d) => void (d.company.logo = ''))}>
                   Remove logo
                 </button>
               )}
@@ -121,7 +117,7 @@ export function SettingsScreen() {
                   <Text label="Position" value={e.position} onChange={(v) => setSettings((d) => void (d.engineers[i].position = v))} />
                 </div>
                 <SignaturePad value={e.signature} onChange={(v) => setSettings((d) => void (d.engineers[i].signature = v))} />
-                <button className="btn sm ghost danger" style={{ alignSelf: 'flex-start' }} onClick={() => void removeEngineer(e)}>
+                <button className="btn sm ghost danger" style={{ alignSelf: 'flex-start' }} onClick={() => removeEngineer(e)}>
                   <Trash2 size={14} /> Remove
                 </button>
               </div>
@@ -164,7 +160,7 @@ export function SettingsScreen() {
 /** Wording kept from certificates, to look through and take out what is not wanted again. */
 function Wording() {
   const phrases = useStore((x) => x.settings.phrases)
-  const { setSettings } = useStore.getState()
+  const { changeSettings } = useStore.getState()
   const [open, setOpen] = useState<string | null>(null)
   const keys = Object.keys(phrases ?? {}).filter((k) => phrases![k].length)
   return (
@@ -184,7 +180,7 @@ function Wording() {
                 <span className="grow" style={{ overflowWrap: 'anywhere' }}>
                   {t}
                 </span>
-                <button type="button" className="icon-btn sm" aria-label={`Forget “${t.slice(0, 40)}”`} onClick={() => setSettings((s) => forget(s, k, t))}>
+                <button type="button" className="icon-btn sm" aria-label={`Forget “${t.slice(0, 40)}”`} onClick={() => changeSettings('It will not be offered again', (s) => void forget(s, k, t))}>
                   <X size={14} />
                 </button>
               </div>

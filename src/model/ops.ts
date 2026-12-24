@@ -556,6 +556,39 @@ export function nextSlot(p: Project, boardId: ID, phase?: Circuit['phase']): { w
   }
 }
 
+/**
+ * Put a circuit on another board: the next free way there, with whatever cables
+ * ran to the old board now running to the new one. Gives back why not, if it cannot be.
+ */
+export function moveCircuit(p: Project, id: ID, boardId: ID): string {
+  const c = p.circuits.find((x) => x.id === id)
+  const to = p.boards.find((x) => x.id === boardId)
+  if (!c || !to || c.boardId === boardId) return ''
+  // up from there to where the supply comes in: this circuit cannot be on the way
+  const seen = new Set<ID>()
+  for (let b: Board | undefined = to; b && b.fedBy !== 'origin' && !seen.has(b.id); ) {
+    seen.add(b.id)
+    if (b.fedBy === id) return `${to.name} is supplied by ${c.name}, so it cannot start from there.`
+    const by = p.circuits.find((x) => x.id === b!.fedBy)
+    b = by && p.boards.find((x) => x.id === by.boardId)
+  }
+  const from = c.boardId
+  Object.assign(c, nextSlot(p, boardId, c.phase === '3P' ? '3P' : undefined))
+  c.boardId = boardId
+  for (const k of p.cables) {
+    if (k.circuitId !== id) continue
+    for (const end of ['a', 'b'] as const)
+      if (k[end].t === 'b' && k[end].id === from) {
+        k[end] = { t: 'b', id: boardId }
+        // the corners it was drawn with led to the other board
+        k.via = []
+        delete k.manual
+        delete k.legs
+      }
+  }
+  return ''
+}
+
 /** How many of a board's places are taken, of how many. On a three-phase board each way has one for each phase. */
 export function waysUsed(p: Project, b: Board): { used: number; of: number } {
   const three = b.phases === 3

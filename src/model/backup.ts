@@ -121,8 +121,10 @@ export async function takeIn(text: string): Promise<string> {
     return /^\s*\{\s*"app"\s*:\s*"eproject"/.test(text) ? 'That file is damaged: part of it is missing. Try downloading it, or sending it, again.' : 'That file is not an EProject backup or a client’s copy.'
   }
   if (isCompanyFile(raw)) {
-    useStore.getState().setSettings((s) => takeCompany(s, raw.company))
-    return `${raw.company.name || 'The company'} is now on your pages, certificates and printouts. Change it in Settings.`
+    const said = `${raw.company.name || 'The company'} is now on your pages, certificates and printouts. Change it in Settings.`
+    // said with a way back to the details that were there
+    useStore.getState().changeSettings(said, (s) => takeCompany(s, raw.company))
+    return ''
   }
   if (isTemplateFile(raw)) {
     let said = ''

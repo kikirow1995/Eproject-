@@ -10,6 +10,8 @@ import { CircuitEditor } from './CircuitEditor'
 import { NewCircuitModal } from './NewCircuit'
 import { limitOhm } from './Reading'
 import { CompanyStrip } from '../ui/Company'
+import { Heed } from '../ui/Heed'
+import { UndoRedo } from '../ui/Undo'
 
 const EARTHING: Earthing[] = ['TN-S', 'TN-C-S (PME)', 'TN-C-S (PNB)', 'TT', 'TN-C', 'IT']
 
@@ -62,16 +64,14 @@ export function SupplyModal({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {s.earthing === 'TT' && (
-          <div className={`issue ${zeOf(p).from === 'none' || (s.electrodeRa ?? 0) > 200 ? 'warn' : 'info'}`}>
-            <div>
+          <Heed k="s:tt" level={zeOf(p).from === 'none' || (s.electrodeRa ?? 0) > 200 ? 'warn' : 'info'} title="Supply" text="What the Zs figures on a TT supply rest on.">
               {zeOf(p).from === 'none'
                 ? 'On a TT supply the earth is your own electrode. Enter RA, or a measured Ze: until then the Zs figures are not to be relied on.'
                 : zeOf(p).from === 'electrode'
                   ? 'RA is used as the loop impedance at the origin, until a measured Ze is entered.'
                   : 'The Ze entered is used for every Zs.'}
               {(s.electrodeRa ?? 0) > 200 ? ' Over 200 Ω an electrode may not stay steady as the ground dries out: test it again, or add to it (411.5.3).' : ''}
-            </div>
-          </div>
+          </Heed>
         )}
         <div className="grid c2">
           <Text label="Distributor" value={s.dno} onChange={(v) => set((x) => void (x.dno = v), 'sdno')} />
@@ -137,6 +137,7 @@ export function CircuitsTab() {
             {fails + warns + bare === 0 && <span className="chip ok">All checks pass</span>}
           </span>
         )}
+        <UndoRedo />
         <button className="btn" onClick={() => setUi({ labId: 'home' })} title="Diagrams you can switch on and watch working" data-tour="lab-open">
           <Play size={16} /> <span className="desk-only">Working diagrams</span>
           <span className="phone-only">Diagrams</span>
@@ -179,7 +180,7 @@ export function CircuitsTab() {
           {p.boards.length === 0 && (
             <div className="card">
               <Empty icon={<CircuitBoard size={26} />} title="No boards yet" text="Place the consumer unit on the plan. Then tap sockets, lights and the rest into place with Electrics: each one goes onto the right circuit by itself, and the circuits appear here.">
-                <button className="btn primary" data-edit onClick={() => setUi({ tab: 'model', mode: '2d', tool: 'board' })}>
+                <button className="btn primary" data-edit onClick={() => useStore.getState().jump({ tab: 'model', mode: '2d', tool: 'board' })}>
                   Place a board
                 </button>
               </Empty>
@@ -217,38 +218,25 @@ export function CircuitsTab() {
                 </div>
                 {b.phases === 3 && cs.length > 0 && <PhaseLoad d={dem} limit={limit} />}
                 {over && (
-                  <div className="issue warn">
-                    <div>
+                  <Heed k={`b:demand:${b.id}`} kind="b:demand" level="warn" title={b.name} text={`Estimated demand ${dem.diversified.toFixed(0)} A is above the ${limit} A that feeds this board.`}>
                       <b>Estimated demand {dem.diversified.toFixed(0)} A is above the {limit} A that feeds this board.</b> The estimate uses simple On-Site Guide style diversity, which is cautious. Assess the real load.
                       {dem.plainEv ? ' The car charger is counted in full: load management would bring this down. If it has it, switch it on in the charger’s circuit.' : ''}
                       {managed ? ` ${managed}` : ''}
-                    </div>
-                  </div>
+                  </Heed>
                 )}
                 {!over && managed && (
-                  <div className="issue info">
-                    <div>{managed}</div>
-                  </div>
+                  <Heed k={`b:managed:${b.id}`} level="info" title={b.name} text={managed} />
                 )}
                 {ways.used > ways.of && (
-                  <div className="issue warn">
-                    <div>
+                  <Heed k={`b:ways:${b.id}`} kind="b:ways" level="warn" title={b.name} text={`${ways.used} ways are used, and this board has ${ways.of}.`}>
                       <b>{ways.used} ways are used, and this board has {ways.of}.</b> {b.phases === 3 ? `That is ${b.ways} ways on each of three phases. ` : ''}Fit a bigger board, or put the number of ways right on it.
-                    </div>
-                  </div>
+                  </Heed>
                 )}
                 {!b.spd && b.fedBy === 'origin' && cs.length > 0 && (
-                  <div className="issue info">
-                    <div className="grow">No surge protection (SPD) on this board. New work needs it unless the customer accepts the risk of damage: note down what was decided.</div>
-                    <span className="reg">443.4.1</span>
-                  </div>
+                  <Heed k={`b:spd:${b.id}`} kind="b:spd" level="info" reg="443.4.1" title={b.name} text="No surge protection (SPD) on this board. New work needs it unless the customer accepts the risk of damage: note down what was decided." />
                 )}
                 {twice.length > 0 && (
-                  <div className="issue info">
-                    <div>
-                      {twice.length === 1 ? `Way ${twice[0]} has` : `Ways ${twice.slice(0, -1).join(', ')} and ${twice[twice.length - 1]} have`} more than one circuit. Open a circuit to give it a number of its own.
-                    </div>
-                  </div>
+                  <Heed k={`b:twice:${b.id}`} level="info" title={b.name} text={`${twice.length === 1 ? `Way ${twice[0]} has` : `Ways ${twice.slice(0, -1).join(', ')} and ${twice[twice.length - 1]} have`} more than one circuit. Open a circuit to give it a number of its own.`} />
                 )}
                 {cs.length === 0 ? (
                   <div className="card muted small">No circuits on this board yet.</div>

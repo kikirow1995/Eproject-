@@ -2,7 +2,7 @@ import { AlertTriangle, Check, CircleHelp, Fan, Hand, Lightbulb, Minus, MousePoi
 import { workFrom } from '../model/operate'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, mergeSpec } from '../elec/cables'
-import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeOf, type Route, type Where } from '../elec/routes'
+import { OUTSIDE_RUN, OUTSIDE_RUNS, WALL_H, nodeItem, nodeName, routeCorners, routeKey, routeKind, routeOf, type Route, type RouteIssue, type Where } from '../elec/routes'
 import {
   CORE_COUNTS,
   JOINTS,
@@ -36,10 +36,13 @@ import {
   switchSummary,
   terminations,
   wayOf,
+  wireKey,
+  wireKind,
   wiringOf,
   type Core,
   type CoreColour,
   type LightWiring,
+  type LightingIssue,
   type Terminal,
 } from '../model/lighting'
 import { pointKind } from '../model/catalog'
@@ -50,6 +53,8 @@ import { useHints, useProject, useStore } from '../model/store'
 import type { Cable, Circuit, ID, JoinType, Leg, OutsideRun, Project, RouteMode } from '../model/types'
 import { useState } from 'react'
 import { Field, Modal, Num, NumInput, Seg, Select, Toggle } from '../ui/kit'
+import { isAway } from '../model/away'
+import { Heed, RidButton, type What } from '../ui/Heed'
 
 const act = () => useStore.getState()
 
@@ -185,7 +190,7 @@ function armour(circuitId: ID, outside: OutsideRun) {
     setCable(x, { cable: 'swa90' })
     x.method = outside === 'buried' ? 'D2' : outside === 'duct' ? 'D1' : outside === 'catenary' ? 'E' : 'C'
   })
-  act().toast('The whole circuit is now armoured cable. Check its size on the Circuits tab.')
+  act().toastUndo('The whole circuit is now armoured cable. Check its size on the Circuits tab.')
 }
 
 /** The outdoor part of a cable: how it is run, how deep or high, and what that asks for. */
@@ -256,14 +261,16 @@ function OutsideControls({ cb, c, r }: { cb: Cable; c: Circuit | undefined; r: R
   )
 }
 
-function Issues({ list }: { list: { level: 'fail' | 'warn' | 'info'; text: string }[] }) {
+type Said = What & { level: 'fail' | 'warn' | 'info' }
+/** The remarks on how a cable is run, and on how a lighting circuit is wired, each with what it is put away under. */
+const onRoute = (title: string, cable: ID, list: RouteIssue[]): Said[] => list.map((i) => ({ k: routeKey(cable, i), kind: routeKind(i), title, text: i.text, level: i.level }))
+const onWires = (title: string, circuit: ID, list: LightingIssue[]): Said[] => list.map((i) => ({ k: wireKey(circuit, i), kind: wireKind(i), title, text: i.text, level: i.level }))
+
+function Issues({ list }: { list: Said[] }) {
   return (
     <>
-      {list.map((i, n) => (
-        <div key={n} className={`issue ${i.level}`}>
-          {i.level !== 'info' && <AlertTriangle size={14} style={{ flex: '0 0 auto', marginTop: 1 }} />}
-          <span>{i.text}</span>
-        </div>
+      {list.map((i) => (
+        <Heed key={i.k + i.text} {...i} lead={i.level !== 'info' && <AlertTriangle size={14} style={{ flex: '0 0 auto', marginTop: 1 }} />} />
       ))}
     </>
   )
@@ -283,7 +290,7 @@ export function CableCores({ id }: { id: ID }) {
       </div>
       <CorePick id={id} counts={false} />
       <div className="tiny faint">A core is one wire: what you set here is what it is at both ends. It can be set from the accessory at either end as well.</div>
-      <Issues list={wrong} />
+      <Issues list={onWires(`Cable from ${nodeName(p, cb.a)} to ${nodeName(p, cb.b)}`, cb.circuitId, wrong)} />
     </div>
   )
 }
@@ -368,7 +375,7 @@ export function CableWiring({ id }: { id: ID }) {
             edges. Running along the joists needs no drilling.
           </div>
         )}
-        {hints && <Issues list={r.issues.filter((i) => i.code !== 'ask-outside' || !cb.outside)} />}
+        {hints && <Issues list={onRoute(`Cable from ${nodeName(p, cb.a)} to ${nodeName(p, cb.b)}`, cb.id, r.issues.filter((i) => i.code !== 'ask-outside' || !cb.outside))} />}
       </div>
 
       {r.outdoor > 0.3 && (
@@ -504,7 +511,7 @@ export function OutsidePrompt() {
           <b>{r.outdoor.toFixed(1)} m</b> of the run from {nodeName(p, cb.a)} to {nodeName(p, cb.b)} is out of doors{c ? `, in ${CABLE_TYPE[cableSize(c, cb).type].short}` : ''}. How is it going to be run?
         </div>
         <OutsideControls cb={cb} c={c} r={r} />
-        {cb.outside && hints && <Issues list={r.issues.filter((i) => i.code !== 'ask-outside' && i.code !== 'well' && i.code !== 'solid' && i.code !== 'blocked')} />}
+        {cb.outside && hints && <Issues list={onRoute(`Cable from ${nodeName(p, cb.a)} to ${nodeName(p, cb.b)}`, cb.id, r.issues.filter((i) => i.code !== 'ask-outside' && i.code !== 'well' && i.code !== 'solid' && i.code !== 'blocked'))} />}
       </div>
     </Modal>
   )
@@ -794,6 +801,7 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
   const now = wiringOf(c)
   const show = checks && (hints || asked === circuitId)
   const issues = show ? lightingIssues(p, circuitId) : []
+  const left = issues.filter((i) => !isAway(p, wireKey(circuitId, i), wireKind(i)))
   const byHand = now === 'hand' || !!c.cut?.length || p.cables.some((k) => k.circuitId === circuitId && (k.drawn || k.roleSet))
   return (
     <div className="col gap6">
@@ -815,7 +823,8 @@ export function LightingMethod({ circuitId, checks = true }: { circuitId: ID; ch
       <div className="tiny muted">
         <CircleHelp size={11} style={{ verticalAlign: -1 }} /> {LIGHT_WIRING.find((w) => w.id === now)?.detail}
       </div>
-      <Issues list={issues} />
+      <Issues list={onWires(c.name, circuitId, issues)} />
+      {show && !left.length && issues.length > 0 && <div className="small muted">What was found here has been put away. It is listed at the end of Notes.</div>}
       {show && issues.length === 0 && (
         <div className="small muted">
           <Check size={13} style={{ verticalAlign: -2 }} /> Everything is joined up.
@@ -852,11 +861,15 @@ export function RingOpen({ circuitId }: { circuitId: ID | undefined }) {
   const c = p.circuits.find((x) => x.id === circuitId)
   const tail = c ? ringTail(p, c.id) : undefined
   const pt = tail ? p.points.find((x) => x.id === tail.id) : undefined
-  if (!c || !tail || !pt) return null
+  if (!c || !tail || !pt || isAway(p, `d:${c.id}:ring-open`, 'd:ring-open')) return null
+  const said = `Its last socket is ${nodeName(p, tail)}: the second leg has to run from there to ${p.boards.find((b) => b.id === c.boardId)?.name ?? 'the board'}.`
   return (
     <div className="tie-card col gap6">
-      <div className="small">
-        <b>This ring is not back at the board yet.</b> Its last socket is {nodeName(p, tail)}: the second leg has to run from there to {p.boards.find((b) => b.id === c.boardId)?.name ?? 'the board'}.
+      <div className="small row" style={{ alignItems: 'flex-start' }}>
+        <div className="grow">
+          <b>This ring is not back at the board yet.</b> {said}
+        </div>
+        <RidButton k={`d:${c.id}:ring-open`} kind="d:ring-open" title={c.name} text={`This ring is not back at the board yet. ${said}`} />
       </div>
       <div className="row gap6 wrap">
         <button className="btn sm primary" onClick={() => ringToBoard(c.id)}>
@@ -866,7 +879,7 @@ export function RingOpen({ circuitId }: { circuitId: ID | undefined }) {
           className="btn sm"
           title="Draw the run back to the board yourself, corner by corner"
           onClick={() => {
-            act().setUi({ tab: 'model', mode: '2d', tool: 'connect', buildingId: pt.buildingId, levelId: pt.levelId, selection: null, circuitDetail: undefined, activeCircuitId: c.id })
+            act().jump({ tab: 'model', mode: '2d', tool: 'connect', buildingId: pt.buildingId, levelId: pt.levelId, selection: null, circuitDetail: undefined, activeCircuitId: c.id })
             // once the Cable tool is up
             setTimeout(() => startCable(tail))
           }}

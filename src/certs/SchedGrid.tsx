@@ -10,6 +10,7 @@ import { useIsPhone } from '../ui/kit'
 import { colKey, remember, saved } from './phrases'
 import { blanksBelow, blanksIn, fillBlanks, fillDown, KEPT_COLS, nextTick, offered, tickKey, tidy } from './quick'
 import { blank, isExpectedIn, typed, type ColumnDef, type Row } from './schema'
+import { said } from './said'
 
 interface At {
   r: number
@@ -130,6 +131,7 @@ export function SchedGrid(props: {
     const { rows, onChange } = live.current
     onChange(rows.filter((_, n) => n !== i))
     setAt(null)
+    said(`Row ${i + 1} deleted`)
   }, [])
 
   const enter = (r: number, c: number) => {

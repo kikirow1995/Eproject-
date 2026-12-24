@@ -59,7 +59,7 @@ export interface Sums {
 }
 
 /** What a quote is for, counted: everything on the drawing, or its circuits alone. */
-export const quoteRows = (p: Project, q: Pick<Quote, 'covers'>): MatRow[] => takeOff(p, q.covers ? new Set(q.covers) : undefined)
+export const quoteRows = (p: Project, q: Pick<Quote, 'covers' | 'plain'>): MatRow[] => (q.plain ? [] : takeOff(p, q.covers ? new Set(q.covers) : undefined))
 
 /** Counting takes longer than adding up, so what has been counted already can be handed in. */
 export function priceUp(p: Project, q: Quote, prices: Record<string, Price>, counted = quoteRows(p, q)): Sums {
@@ -91,7 +91,7 @@ const four = (n: number) => String(n).padStart(4, '0')
 
 /** A quote for this job, starting from how the last one was set out. */
 export function newQuote(t: Trade): Quote {
-  return { number: `Q${four(t.quoteSeq)}`, date: localToday(), validDays: t.validDays, lines: [], rate: t.rate, markup: t.markup, ...(t.vat !== undefined ? { vat: t.vat } : {}), ...(t.reverse ? { reverse: true } : {}), detail: t.detail, terms: t.terms }
+  return { id: uid(), number: `Q${four(t.quoteSeq)}`, date: localToday(), validDays: t.validDays, lines: [], rate: t.rate, markup: t.markup, ...(t.vat !== undefined ? { vat: t.vat } : {}), ...(t.reverse ? { reverse: true } : {}), detail: t.detail, terms: t.terms }
 }
 
 export const newLine = (): Quote['lines'][number] => ({ id: uid(), text: '', qty: 1, price: 0 })

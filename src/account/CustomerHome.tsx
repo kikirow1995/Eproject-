@@ -5,6 +5,7 @@ import { OnThisDevice } from '../features/OnThisDevice'
 import { Empty, fmtDate } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
+import MyPapers from './MyPapers'
 import { useAccount } from './state'
 
 /** The first page a customer sees: their own buildings, and nothing to do with running a business. */
@@ -54,6 +55,7 @@ export default function CustomerHome() {
             </div>
           ))}
         </div>
+        <MyPapers />
         <OnThisDevice look />
       </div>
     </div>

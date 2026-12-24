@@ -269,6 +269,9 @@ export async function lookForOffers(): Promise<void> {
   if (fresh.length && useStore.getState().project) useStore.getState().toast(fresh.length > 1 ? `You have been sent ${fresh.length} jobs. They are on your Projects page.` : `${fresh[0].by_name || fresh[0].by_firm} has sent you a job: ${fresh[0].name}. It is on your Projects page.`, 8000)
 }
 
+/** Fetched when it is wanted: it has the quotes and invoices with it, which most of this does without. */
+const lookForPapers = async () => (await import('./papers')).lookForPapers()
+
 let running: Promise<void> | undefined
 let again = false
 /** Something was changed while it was at it, which may or may not have gone up. */
@@ -297,6 +300,7 @@ export function syncNow(): Promise<void> {
         }
         await countAsks()
         await lookForOffers()
+        await lookForPapers()
       } while (again)
       useAccount.setState({ sync: 'idle', synced: Date.now() })
     } catch (e) {

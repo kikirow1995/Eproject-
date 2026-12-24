@@ -2,7 +2,7 @@
 // A template is filled in just as a certificate is, less everything that is
 // about one job.
 
-import { ArrowLeft, Copy, FilePlus2, LayoutTemplate, Plus, Send, Trash2 } from 'lucide-react'
+import { ArrowLeft, Copy, FilePlus2, LayoutTemplate, Plus, Redo2, Send, Trash2, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { produce } from 'immer'
 import { useStore } from '../model/store'
@@ -16,6 +16,8 @@ import { FORM, FORM_CATEGORIES, FORMS } from './forms'
 import { SchedGrid } from './SchedGrid'
 import { rows, tblKey } from './schema'
 import { newTemplate, saysTemplate, templateSection } from './templates'
+import { said, undoOnTemplate } from './said'
+import { carryAcross } from './life'
 
 /** Pick the form, and give it a name. */
 export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: (id: ID) => void }) {
@@ -71,14 +73,14 @@ export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: 
 
 export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
   const list = useStore((s) => s.settings.templates) ?? []
-  const { setUi, setSettings, toast } = useStore.getState()
+  const { setUi, setSettings, changeSettings, toast } = useStore.getState()
   const [adding, setAdding] = useState(false)
   const stop = (e: MouseEvent, fn: () => void) => {
     e.stopPropagation()
     fn()
   }
-  const remove = async (t: CertTemplate) => {
-    if (await confirmDialog('Delete this template?', `“${t.name}” goes for good. Certificates already started from it are not changed.`)) setSettings((s) => void (s.templates = (s.templates ?? []).filter((x) => x.id !== t.id)))
+  const remove = (t: CertTemplate) => {
+    changeSettings(`“${t.name}” deleted`, (s) => void (s.templates = (s.templates ?? []).filter((x) => x.id !== t.id)))
   }
   const copy = (t: CertTemplate) => {
     setSettings((s) => void (s.templates = (s.templates ?? []).flatMap((x) => (x.id === t.id ? [x, newTemplate(t.formId, `${t.name} (copy)`, JSON.parse(JSON.stringify(t.data)))] : [x]))))
@@ -167,11 +169,50 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
       away()
     }
   }, [])
-  const change = (fn: (t: CertTemplate) => void) => {
-    setT((x) => x && produce(x, (d) => (fn(d), void (d.updated = new Date().toISOString()))))
+  const soon = () => {
     window.clearTimeout(wait.current)
     wait.current = window.setTimeout(() => write.current(), 500)
   }
+  // how it stood before each change, to step back through; a run of typing is one step
+  const [steps, setSteps] = useState<{ past: CertTemplate[]; future: CertTemplate[] }>({ past: [], future: [] })
+  const at = useRef(0)
+  const change = (fn: (t: CertTemplate) => void) => {
+    const was = latest.current
+    if (!was) return
+    const next = produce(was, (d) => (fn(d), void (d.updated = new Date().toISOString())))
+    const now = Date.now()
+    if (now - at.current > 900) setSteps((x) => ({ past: [...x.past.slice(-60), was], future: [] }))
+    at.current = now
+    latest.current = next
+    setT(next)
+    soon()
+  }
+  const step = useRef((_back: boolean) => {})
+  step.current = (back) => {
+    const [from, to] = back ? (['past', 'future'] as const) : (['future', 'past'] as const)
+    const was = latest.current
+    const go = steps[from][steps[from].length - 1]
+    if (!was || !go) return
+    setSteps({ ...steps, [from]: steps[from].slice(0, -1), [to]: [...steps[to], was] })
+    at.current = 0
+    latest.current = go
+    setT(go)
+    soon()
+  }
+  useEffect(() => {
+    undoOnTemplate(() => step.current(true))
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      e.preventDefault()
+      step.current(!e.shiftKey)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      undoOnTemplate()
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
   const form = t && FORM[t.formId]
   const sections = useMemo(() => form?.sections.flatMap((s) => templateSection(s) ?? []) ?? [], [form])
   if (!t || !form) return null
@@ -193,6 +234,14 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
           <div className="title ellipsis">{t.name || 'Template'}</div>
           <div className="tiny muted ellipsis">Template · {form.short}</div>
         </div>
+        <span className="undo-redo">
+          <button type="button" className="icon-btn" onClick={() => step.current(true)} disabled={!steps.past.length} aria-label="Undo" title="Undo (Ctrl+Z)">
+            <Undo2 size={18} />
+          </button>
+          <button type="button" className={`icon-btn ${steps.future.length ? '' : 'none-left'}`} onClick={() => step.current(false)} disabled={!steps.future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
+            <Redo2 size={18} />
+          </button>
+        </span>
         <button
           className="btn primary"
           onClick={() => {
@@ -209,6 +258,33 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
             <div className="field">
               <label htmlFor="tpl-title">Name of the template</label>
               <input id="tpl-title" value={t.name} onChange={(e) => change((x) => void (x.name = e.target.value))} />
+            </div>
+            <div className="field">
+              <label htmlFor="tpl-form-is">For which certificate or form</label>
+              <select
+                id="tpl-form-is"
+                value={t.formId}
+                onChange={(e) => {
+                  const to = FORM[e.target.value]
+                  change((x) => {
+                    const data: Record<string, unknown> = {}
+                    carryAcross(x.data, form, to, data)
+                    x.formId = to.id
+                    x.data = data
+                  })
+                  said(`Now a template for ${to.short}`)
+                }}
+              >
+                {FORM_CATEGORIES.map((cat) => (
+                  <optgroup key={cat} label={cat}>
+                    {FORMS.filter((f) => f.category === cat).map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.short}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
             </div>
             <p className="small muted" style={{ margin: 0 }}>
               Fill in only what is the same every time, and leave the rest. The client, the address, dates, readings and signatures are for each job, so they are not here. It saves as you type.

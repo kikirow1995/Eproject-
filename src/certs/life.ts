@@ -94,7 +94,9 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
   // what the confirmation says is done is done in the job too
   if (c.formId === 'remedial') {
     const done = new Set(rows(c.data, 'works').flatMap((r) => (r.rid && r.done === '✓' ? [r.rid] : [])))
-    for (const o of d.observations) if (done.has(o.id)) o.resolved = true
+    const now = d.observations.filter((o) => done.has(o.id) && !o.resolved)
+    for (const o of now) o.resolved = true
+    if (now.length) c.settled = now.map((o) => o.id)
   }
 }
 
@@ -122,6 +124,9 @@ export function keepIssued(from: Project, to: Project, missing: boolean): Projec
 
 /** Take a certificate out of the job. The one it replaced, if any, stands again. */
 export function dropCert(d: Project, id: ID): void {
+  // what it said had been put right has nothing to say so any more
+  const back = new Set(d.certificates.find((c) => c.id === id)?.settled)
+  for (const o of d.observations) if (back.has(o.id)) o.resolved = false
   d.certificates = d.certificates.filter((c) => c.id !== id)
   for (const c of d.certificates) if (c.replacedBy === id) delete c.replacedBy
 }
@@ -241,6 +246,32 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
   // readings carried over keep the mark of when they were taken from the project; without them there is nothing to go stale
   if (carry.results && src.pulled) cert.pulled = { ...src.pulled }
   return cert
+}
+
+/** Everything filled in on one form that has a place on another, put onto it. What is there already stays where the first says nothing. */
+export function carryAcross(from: Readonly<Record<string, unknown>>, was: FormDef, form: FormDef, onto: Record<string, unknown>): void {
+  const filled = (v: unknown) => v !== undefined && v !== '' && v !== null
+  const put = (k: string) => filled(from[k]) && void (onto[k] = clone(from[k]))
+  for (const sec of form.sections) {
+    if (sec.kind === 'fields') for (const f of sec.fields) if (!f.auto) put(f.id)
+    if (sec.kind === 'boards') put('boards')
+    if (sec.kind === 'observations') put('obs')
+    if (sec.kind === 'signatures') for (const r of sec.roles) for (const part of ['name', 'position', 'company']) put(sigKey(r.id, part))
+    if (sec.kind === 'table') {
+      const old = was.sections.find((x) => x.id === sec.id)
+      if (old?.kind === 'table' && old.columns.map((c) => c.id).join() === sec.columns.map((c) => c.id).join()) put(tblKey(sec.id))
+    }
+  }
+}
+
+/** Started on the wrong form: it becomes the right one, where it is, with whatever has been filled in that the right one asks for too. */
+export function changeForm(d: Project, id: ID, fresh: Certificate, was: FormDef, form: FormDef): void {
+  const at = d.certificates.findIndex((c) => c.id === id)
+  const old = d.certificates[at]
+  if (!old || old.status === 'issued') return
+  const next = clone(fresh)
+  carryAcross(old.data, was, form, next.data)
+  d.certificates[at] = { ...next, id: old.id, created: old.created }
 }
 
 /** For a job duplicated as the start of another: no issued certificates go with it, and the drafts get numbers of their own and lose their signatures. */

@@ -4,19 +4,22 @@
 // to go to.
 
 import { roomForItem } from '../geom/geom'
+import { isAway } from '../model/away'
 import { ASSET_CATEGORY, POINT_KIND, kindName } from '../model/catalog'
-import { lightingIssues } from '../model/lighting'
+import { lightingIssues, wireKey, wireKind } from '../model/lighting'
 import { placeWords } from '../model/notes'
 import { circuitRef, today as todayHere } from '../model/ops'
 import { fmtDate } from '../model/progress'
 import type { Target } from '../model/store'
 import type { Cable, Circuit, CircuitTest, ID, NodeRef, PointTest, Project, ReadingKey, ReadingMark } from '../model/types'
 import { IR_MIN_MOHM, RCD_MAX_MS, RCD_S_MAX_MS, high, isOpen, readingText, type ReadingKind } from './bs7671'
-import { calcAll, checkRing, judgeZs, locateFault, measuredZdb, pointExpectations, type CircuitResult } from './calc'
+import { calcAll, checkRing, issueKey, issueKind, judgeZs, locateFault, measuredZdb, pointExpectations, type CircuitResult } from './calc'
 import { lengthsFrom, orderedNodes, weighted } from './network'
 import { nodeKey, nodeName } from './routes'
 
 export { high }
+/** Well over what its cable should read. Never where the drawing is not to scale: there is nothing to compare it with. */
+export const over = (r: Pick<CircuitResult, 'loose'>, meas: number | undefined, exp: number) => meas !== undefined && !r.loose && high(meas, exp)
 export const expectations = pointExpectations
 
 // ───────────────────────── Leg by leg ─────────────────────────
@@ -66,7 +69,7 @@ export function legRows(p: Project, res: CircuitResult): LegRow[] {
     for (const [m, x] of pairs) {
       if (m === undefined) continue
       if (isOpen(m)) status = 'open'
-      else if (high(m, x)) {
+      else if (!res.loose && high(m, x)) {
         if (status !== 'open') status = 'high'
         excess = Math.max(excess ?? 0, m - x)
       }
@@ -278,7 +281,7 @@ export function testSteps(r: CircuitResult): TestStep[] {
     const carried = isExpected(t, key)
     out.push({ key, kind, label, short, live: false, done: (v !== undefined && !carried) || (kind !== 'tick' && t.marks?.[key as ReadingKey] !== undefined), bad: v === false, ...more, ...(carried ? { carried, bad: false } : {}) })
   }
-  const far = (key: ReadingKey, expected: number | undefined) => ({ expected, bad: isOpen(t[key as 'r1']) || (expected !== undefined && high(t[key as 'r1'], expected)) })
+  const far = (key: ReadingKey, expected: number | undefined) => ({ expected, bad: isOpen(t[key as 'r1']) || (!r.loose && expected !== undefined && high(t[key as 'r1'], expected)) })
   if (c.kind === 'ring') {
     add('r1', 'ohm', 'Ring r1 (line)', 'r1', far('r1', r.ring?.r1))
     const rn = far('rn', r.ring?.rn)
@@ -306,6 +309,8 @@ export function testSteps(r: CircuitResult): TestStep[] {
 // ───────────────────────── What the readings say about one circuit ─────────────────────────
 
 export interface Finding {
+  /** What kind of thing it is: what it is known by once it has been put away. */
+  code: string
   level: 'fail' | 'warn' | 'pass'
   text: string
 }
@@ -318,28 +323,28 @@ export function findings(p: Project, r: CircuitResult): Finding[] {
   const out: Finding[] = []
   const t = onlyMeasured(r.circuit.test)
   for (const x of checkRing(t === r.circuit.test ? r : { ...r, circuit: { ...r.circuit, test: t } })) if (x.level !== 'pass') out.push(x)
-  if (isOpen(t.r1r2)) out.push({ level: 'fail', text: 'R1+R2 reads open circuit: the line or the cpc is broken, or was not joined at the board for the test.' })
-  else if (t.r1r2 !== undefined && r.lengthSource !== 'none' && high(t.r1r2, r.r1r2)) out.push({ level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r.r1r2)} Ω expected from the cable lengths.` })
-  if (isOpen(t.r2only)) out.push({ level: 'fail', text: 'R2 reads open circuit: the cpc is broken somewhere.' })
+  if (isOpen(t.r1r2)) out.push({ code: 'r1r2-open', level: 'fail', text: 'R1+R2 reads open circuit: the line or the cpc is broken, or was not joined at the board for the test.' })
+  else if (t.r1r2 !== undefined && r.lengthSource !== 'none' && !r.loose && high(t.r1r2, r.r1r2)) out.push({ code: 'r1r2-high', level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r.r1r2)} Ω expected from the cable lengths.` })
+  if (isOpen(t.r2only)) out.push({ code: 'r2-open', level: 'fail', text: 'R2 reads open circuit: the cpc is broken somewhere.' })
   const zs = judgeZs(r, t.zs)
   if (zs) out.push(zs)
   if (t.zsCalc && t.zs !== undefined) {
     const now = calcZs(p, r.circuit)
-    if (now === undefined || Math.abs(now - t.zs) > 0.015) out.push({ level: 'warn', text: `Zs was worked out as ${fmt(t.zs)} Ω, but the Zdb it came from has changed since. Work it out again.` })
+    if (now === undefined || Math.abs(now - t.zs) > 0.015) out.push({ code: 'zs-old', level: 'warn', text: `Zs was worked out as ${fmt(t.zs)} Ω, but the Zdb it came from has changed since. Work it out again.` })
   }
   for (const [k, lbl] of [
     ['irLL', 'live–live'],
     ['irLE', 'live–earth'],
   ] as const) {
     const v = t[k]
-    if (v !== undefined && v < IR_MIN_MOHM) out.push({ level: 'fail', text: `Insulation resistance ${lbl} ${v} MΩ is below the ${IR_MIN_MOHM} MΩ minimum.` })
-    else if (v !== undefined && v < 2) out.push({ level: 'warn', text: `Insulation resistance ${lbl} ${v} MΩ is low — investigate.` })
+    if (v !== undefined && v < IR_MIN_MOHM) out.push({ code: k, level: 'fail', text: `Insulation resistance ${lbl} ${v} MΩ is below the ${IR_MIN_MOHM} MΩ minimum.` })
+    else if (v !== undefined && v < 2) out.push({ code: k, level: 'warn', text: `Insulation resistance ${lbl} ${v} MΩ is low — investigate.` })
   }
   const ms = rcdMaxMs(r)
-  if (t.rcdMs !== undefined && t.rcdMs > ms) out.push({ level: 'fail', text: isOpen(t.rcdMs) ? 'The RCD did not trip.' : `RCD took ${t.rcdMs} ms — the limit is ${ms} ms at IΔn.` })
-  if (t.polarity === false) out.push({ level: 'fail', text: 'Polarity is recorded as incorrect.' })
+  if (t.rcdMs !== undefined && t.rcdMs > ms) out.push({ code: 'rcd-ms', level: 'fail', text: isOpen(t.rcdMs) ? 'The RCD did not trip.' : `RCD took ${t.rcdMs} ms — the limit is ${ms} ms at IΔn.` })
+  if (t.polarity === false) out.push({ code: 'polarity', level: 'fail', text: 'Polarity is recorded as incorrect.' })
   const f = locateFault(p, r)
-  if (f.kind === 'open' || f.kind === 'high') out.push({ level: 'fail', text: f.text })
+  if (f.kind === 'open' || f.kind === 'high') out.push({ code: 'finder', level: 'fail', text: f.text })
   return out
 }
 
@@ -359,7 +364,10 @@ export const FAULT_GROUP: Record<FaultGroup, string> = {
 }
 
 export interface Fault {
+  /** What it is known by, for as long as it is there: whatever its figures come to. */
   key: string
+  /** The same for every one of its kind on the job. */
+  kind: string
   level: 'fail' | 'warn' | 'info'
   group: FaultGroup
   /** What it is about. */
@@ -373,16 +381,31 @@ export interface Fault {
   target?: Target
   reg?: string
   code?: string
+  /** It follows from the lengths drawn, or from comparing with them. */
+  measured?: boolean
 }
 
-const caches = { plain: new WeakMap<Project, Fault[]>(), hints: new WeakMap<Project, Fault[]>() }
+/** Findings that come of comparing a reading with the length drawn. */
+const BY_LENGTH = new Set(['ring-length', 'r1r2-high'])
+
+/** What a finding about a circuit's readings is put away under. */
+export const findingKey = (c: ID, x: Finding) => `t:${c}:${x.code}`
+
+type Sorted = { on: Fault[]; away: Fault[] }
+const caches = { plain: new WeakMap<Project, Sorted>(), hints: new WeakMap<Project, Sorted>() }
 
 /**
  * Every fault, failed check and loose end on the job, worst first. Worked out
  * once for each state of the job. What the app makes of the way the lighting is
  * wired is left out unless `hints` are wanted: the wiring is taken as drawn.
+ * What has been put away is left out too: see `awayFaults`.
  */
-export function siteFaults(p: Project, hints = false): Fault[] {
+export const siteFaults = (p: Project, hints = false): Fault[] => sortFaults(p, hints).on
+
+/** The ones that are still so, but have been put away. */
+export const awayFaults = (p: Project, hints = false): Fault[] => sortFaults(p, hints).away
+
+function sortFaults(p: Project, hints: boolean): Sorted {
   const cache = hints ? caches.hints : caches.plain
   const hit = cache.get(p)
   if (hit) return hit
@@ -403,24 +426,24 @@ export function siteFaults(p: Project, hints = false): Fault[] {
     const board = p.boards.find((b) => b.id === c.boardId)
     const base = { title, circuitId: c.id, color: c.color, where: board?.name ?? '', target: { t: 'circuit', id: c.id } as Target }
 
-    r.issues.forEach((x, i) => {
-      if (x.level === 'info') return
-      out.push({ ...base, key: `d:${c.id}:${i}`, level: x.level, group: 'design', text: x.text, reg: x.reg })
-    })
+    for (const x of [...r.issues, ...r.away]) {
+      if (x.level === 'info') continue
+      out.push({ ...base, key: issueKey(c.id, x), kind: issueKind(x), measured: x.measured, level: x.level, group: 'design', text: x.text, reg: x.reg })
+    }
 
     // what the fault finder makes of the readings along the run
     const f = locateFault(p, r)
     if (f.kind === 'open' || f.kind === 'high') {
       const pt = p.points.find((x) => x.id === f.pointIds[0])
-      out.push({ ...base, key: `f:${c.id}`, level: 'fail', group: 'test', text: f.text, cableIds: f.cableIds, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : f.cableIds[0] ? { t: 'cable', id: f.cableIds[0] } : base.target })
+      out.push({ ...base, key: `f:${c.id}`, kind: `f:${f.kind}`, measured: f.kind === 'high', level: 'fail', group: 'test', text: f.text, cableIds: f.cableIds, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : f.cableIds[0] ? { t: 'cable', id: f.cableIds[0] } : base.target })
     } else if (f.kind === 'low') {
       const pt = p.points.find((x) => x.id === f.pointIds[0])
-      out.push({ ...base, key: `f:${c.id}`, level: 'warn', group: 'test', text: f.text, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : base.target })
+      out.push({ ...base, key: `f:${c.id}`, kind: `f:${f.kind}`, measured: true, level: 'warn', group: 'test', text: f.text, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : base.target })
     }
-    findings(p, r).forEach((x, i) => {
+    findings(p, r).forEach((x) => {
       // the fault finder's own line is given above, with the place to go to
       if (x.level === 'pass' || x.text === f.text) return
-      out.push({ ...base, key: `t:${c.id}:${i}`, level: x.level, group: 'test', text: x.text })
+      out.push({ ...base, key: findingKey(c.id, x), kind: `t:${x.code}`, measured: r.lengthSource === 'model' && BY_LENGTH.has(x.code), level: x.level, group: 'test', text: x.text })
     })
 
     for (const row of legRows(p, r)) {
@@ -428,7 +451,8 @@ export function siteFaults(p: Project, hints = false): Fault[] {
       const name = `${nodeName(p, row.from)} to ${nodeName(p, row.to)}`
       out.push({
         ...base,
-        key: `l:${row.cable.id}`,
+        key: `l:${row.cable.id}`, kind: `l:${row.status}`,
+        measured: row.status === 'high',
         level: 'fail',
         group: 'test',
         title: `${title} — ${name}`,
@@ -446,22 +470,22 @@ export function siteFaults(p: Project, hints = false): Fault[] {
       const name = pt.label || kindName(pt.kind)
       const at = { ...base, title: `${name} — ${title}`, where: whereOf(pt), target: { t: 'point', id: pt.id } as Target }
       const zs = judgeZs(r, onlyMeasured(pt.test).zs)
-      if (zs) out.push({ ...at, key: `pz:${pt.id}`, level: zs.level, group: 'test', text: zs.text })
-      if (pt.test.polarity === false) out.push({ ...at, key: `pp:${pt.id}`, level: 'fail', group: 'test', text: 'Polarity is recorded as incorrect here.' })
-      if (!e || !e.connected) out.push({ ...at, key: `pu:${pt.id}`, level: 'warn', group: 'unfinished', text: 'On this circuit, but no cable reaches it from the board.' })
+      if (zs) out.push({ ...at, key: `pz:${pt.id}`, kind: 'pz', level: zs.level, group: 'test', text: zs.text })
+      if (pt.test.polarity === false) out.push({ ...at, key: `pp:${pt.id}`, kind: 'pp', level: 'fail', group: 'test', text: 'Polarity is recorded as incorrect here.' })
+      if (!e || !e.connected) out.push({ ...at, key: `pu:${pt.id}`, kind: 'pu', level: 'warn', group: 'unfinished', text: 'On this circuit, but no cable reaches it from the board.' })
     }
 
-    for (const [i, x] of hints ? lightingIssues(p, c.id).entries() : []) {
+    for (const x of hints ? lightingIssues(p, c.id) : []) {
       if (x.level === 'info') continue
       const pt = x.pointId ? p.points.find((q) => q.id === x.pointId) : undefined
-      out.push({ ...base, key: `w:${c.id}:${i}`, level: x.level, group: 'wiring', text: x.text, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : x.cableId ? { t: 'cable', id: x.cableId } : base.target, cableIds: x.cableId ? [x.cableId] : undefined })
+      out.push({ ...base, key: wireKey(c.id, x), kind: wireKind(x), level: x.level, group: 'wiring', text: x.text, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : x.cableId ? { t: 'cable', id: x.cableId } : base.target, cableIds: x.cableId ? [x.cableId] : undefined })
     }
   }
 
   for (const pt of p.points) {
     // aerial, data and bell points are extra-low voltage: they never go on a circuit
     if (pt.circuitId || POINT_KIND[pt.kind]?.group === 'Data & ELV') continue
-    out.push({ key: `nw:${pt.id}`, level: 'info', group: 'unfinished', title: pt.label || kindName(pt.kind), text: 'Not wired to a circuit yet.', where: whereOf(pt), target: { t: 'point', id: pt.id } })
+    out.push({ key: `nw:${pt.id}`, kind: 'nw', level: 'info', group: 'unfinished', title: pt.label || kindName(pt.kind), text: 'Not wired to a circuit yet.', where: whereOf(pt), target: { t: 'point', id: pt.id } })
   }
 
   for (const o of p.observations) {
@@ -470,7 +494,7 @@ export function siteFaults(p: Project, hints = false): Fault[] {
     const b = p.buildings.find((x) => x.id === o.buildingId)
     const l = b?.levels.find((x) => x.id === o.levelId)
     out.push({
-      key: `o:${o.id}`,
+      key: `o:${o.id}`, kind: 'o',
       level: o.code === 'C3' ? 'warn' : 'fail',
       group: 'observation',
       title: o.where || (c ? c.name : 'Observation'),
@@ -487,17 +511,19 @@ export function siteFaults(p: Project, hints = false): Fault[] {
   for (const a of p.assets) {
     const target: Target = a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id: a.id }
     const base = { title: [a.tag, a.name].filter(Boolean).join(' '), where: whereOf(a), target, color: ASSET_CATEGORY[a.category]?.color }
-    if (a.condition === 'defective') out.push({ ...base, key: `ac:${a.id}`, level: 'fail', group: 'asset', text: 'Recorded as defective.' })
-    else if (a.condition === 'poor') out.push({ ...base, key: `ac:${a.id}`, level: 'warn', group: 'asset', text: 'Recorded as in poor condition.' })
-    if (a.nextDue && a.nextDue < today) out.push({ ...base, key: `ad:${a.id}`, level: 'warn', group: 'asset', text: `Service or inspection was due on ${fmtDate(a.nextDue)}.` })
+    if (a.condition === 'defective') out.push({ ...base, key: `ac:${a.id}`, kind: 'ac', level: 'fail', group: 'asset', text: 'Recorded as defective.' })
+    else if (a.condition === 'poor') out.push({ ...base, key: `ac:${a.id}`, kind: 'ac', level: 'warn', group: 'asset', text: 'Recorded as in poor condition.' })
+    if (a.nextDue && a.nextDue < today) out.push({ ...base, key: `ad:${a.id}`, kind: 'ad', level: 'warn', group: 'asset', text: `Service or inspection was due on ${fmtDate(a.nextDue)}.` })
     const last = a.pat[0] // the newest is kept first
-    if (last && last.result === 'fail') out.push({ ...base, key: `ap:${a.id}`, level: 'fail', group: 'asset', text: 'Failed its last appliance test.' })
+    if (last && last.result === 'fail') out.push({ ...base, key: `ap:${a.id}`, kind: 'ap', level: 'fail', group: 'asset', text: 'Failed its last appliance test.' })
   }
 
   const rank = { fail: 0, warn: 1, info: 2 }
   out.sort((a, b) => rank[a.level] - rank[b.level])
-  cache.set(p, out)
-  return out
+  const now: Sorted = { on: [], away: [] }
+  for (const f of out) now[isAway(p, f.key, f.kind, f.measured) ? 'away' : 'on'].push(f)
+  cache.set(p, now)
+  return now
 }
 
 /** How many faults there are at each level. */

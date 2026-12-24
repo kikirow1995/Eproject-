@@ -226,7 +226,7 @@ export function NewCertModal({ onClose, start }: { onClose: () => void; start?: 
             </div>
           )
         })}
-        <p className="tiny faint">{p.only === 'certs' ? 'Each certificate starts with the client and the address of this job.' : 'Each certificate starts filled in from this project: client and address, supply and earthing, boards, circuits and the test results you have recorded.'}</p>
+        <p className="tiny faint">{p.only ? 'Each certificate starts with the client and the address of this job.' : 'Each certificate starts filled in from this project: client and address, supply and earthing, boards, circuits and the test results you have recorded.'}</p>
       </div>
     </Modal>
   )

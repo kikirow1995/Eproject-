@@ -1397,12 +1397,17 @@ export function connectorCount(p: Project, only?: ReadonlySet<ID>): Map<JoinType
 // ───────────────────────── Checks ─────────────────────────
 
 export interface LightingIssue {
+  code: string
   level: 'fail' | 'warn' | 'info'
   text: string
   /** The point or cable it is about. */
   pointId?: ID
   cableId?: ID
 }
+
+/** What a remark on the wiring is put away under. */
+export const wireKey = (c: ID, x: LightingIssue) => `w:${c}:${x.code}:${x.pointId ?? x.cableId ?? ''}`
+export const wireKind = (x: LightingIssue) => `w:${x.code}`
 
 const nameOf = (p: Project, n: NodeRef) => {
   if (n.t === 'b') return p.boards.find((x) => x.id === n.id)?.name ?? 'the board'
@@ -1419,10 +1424,10 @@ export function lightingIssues(p: Project, circuitId: ID): LightingIssue[] {
   for (const pt of pts) {
     if (isSwitch(pt.kind)) {
       const gs = groupsOfSwitch(p, pt.id)
-      if (!gs.length || gs.every((g) => !setSize(g))) out.push({ level: 'warn', text: `${nameOf(p, P(pt.id))} does not work anything yet. Select it and choose its lights.`, pointId: pt.id })
-      if (pt.kind === 'switch-2way' && gs.length && gs.every((g) => g.switches.length === 1)) out.push({ level: 'info', text: `${nameOf(p, P(pt.id))} is a two-way switch on its own. Add a second switch for the same lights, or it works as a one-way.`, pointId: pt.id })
+      if (!gs.length || gs.every((g) => !setSize(g))) out.push({ code: 'idle-switch', level: 'warn', text: `${nameOf(p, P(pt.id))} does not work anything yet. Select it and choose its lights.`, pointId: pt.id })
+      if (pt.kind === 'switch-2way' && gs.length && gs.every((g) => g.switches.length === 1)) out.push({ code: 'lone-two-way', level: 'info', text: `${nameOf(p, P(pt.id))} is a two-way switch on its own. Add a second switch for the same lights, or it works as a one-way.`, pointId: pt.id })
     } else if (isLamp(pt.kind) && !groupOfLight(p, pt.id)?.switches.length && !groupOfFan(p, pt.id)?.switches.length && pts.some((o) => isSwitch(o.kind))) {
-      out.push({ level: 'info', text: `${nameOf(p, P(pt.id))} is not switched: it is on whenever the circuit is.`, pointId: pt.id })
+      out.push({ code: 'unswitched', level: 'info', text: `${nameOf(p, P(pt.id))} is not switched: it is on whenever the circuit is.`, pointId: pt.id })
     }
   }
   const want = lightingPlan(p, circuitId)
@@ -1433,13 +1438,13 @@ export function lightingIssues(p: Project, circuitId: ID): LightingIssue[] {
     const exact = mine.find((k) => !used.has(k.id) && matches(k, w) && k.role === w.role)
     const k = exact ?? mine.find((x) => !used.has(x.id) && matches(x, w))
     const need = cableMakeup(p, { id: '', circuitId, a: w.a, b: w.b, route: 'auto', via: [], role: w.role, group: w.group })
-    if (!k) out.push({ level: 'fail', text: `No cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)}. It needs a ${need.name.toLowerCase()}: ${lettersOf(need)}.`, pointId: w.b.t === 'p' ? w.b.id : undefined })
+    if (!k) out.push({ code: 'no-cable', level: 'fail', text: `No cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)}. It needs a ${need.name.toLowerCase()}: ${lettersOf(need)}.`, pointId: w.b.t === 'p' ? w.b.id : undefined })
     else {
       used.add(k.id)
-      if (!exact) out.push({ level: 'fail', text: `The cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)} carries ${coreLetters(p, k)} where this switching needs ${lettersOf(need)}.`, cableId: k.id })
+      if (!exact) out.push({ code: 'other-cores', level: 'fail', text: `The cable between ${nameOf(p, w.a)} and ${nameOf(p, w.b)} carries ${coreLetters(p, k)} where this switching needs ${lettersOf(need)}.`, cableId: k.id })
     }
   }
-  for (const k of mine) if (!used.has(k.id)) out.push({ level: 'warn', text: `The cable between ${nameOf(p, k.a)} and ${nameOf(p, k.b)} is not part of the wiring this switching needs.`, cableId: k.id })
+  for (const k of mine) if (!used.has(k.id)) out.push({ code: 'spare-cable', level: 'warn', text: `The cable between ${nameOf(p, k.a)} and ${nameOf(p, k.b)} is not part of the wiring this switching needs.`, cableId: k.id })
   // anything the cables do not reach, which is what matters where they were all drawn by hand
   const seen = new Set<ID>([c.boardId])
   for (const queue = [c.boardId]; queue.length; ) {
@@ -1453,11 +1458,11 @@ export function lightingIssues(p: Project, circuitId: ID): LightingIssue[] {
       }
     }
   }
-  for (const pt of pts) if (!seen.has(pt.id) && !out.some((x) => x.pointId === pt.id && x.level === 'fail')) out.push({ level: 'fail', text: `No cable reaches ${nameOf(p, P(pt.id))} from the board.`, pointId: pt.id })
+  for (const pt of pts) if (!seen.has(pt.id) && !out.some((x) => x.pointId === pt.id && x.level === 'fail')) out.push({ code: 'unreached', level: 'fail', text: `No cable reaches ${nameOf(p, P(pt.id))} from the board.`, pointId: pt.id })
   // cables with fewer cores than their job takes
   for (const k of mine) {
     const m = cableMakeup(p, k)
-    if (!k.uses && m.cores < m.usual) out.push({ level: 'warn', text: `The cable between ${nameOf(p, k.a)} and ${nameOf(p, k.b)} has ${m.cores} core${m.cores === 1 ? '' : 's'}, where ${m.usual} would usually be used.`, cableId: k.id })
+    if (!k.uses && m.cores < m.usual) out.push({ code: 'few-cores', level: 'warn', text: `The cable between ${nameOf(p, k.a)} and ${nameOf(p, k.b)} has ${m.cores} core${m.cores === 1 ? '' : 's'}, where ${m.usual} would usually be used.`, cableId: k.id })
   }
   return out
 }

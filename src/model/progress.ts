@@ -80,8 +80,40 @@ export function startProgress(p: Project, template: keyof typeof BUILDING_STAGES
     for (const b of blds) for (const s of t.stages) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0, buildingId: b.id })
     for (const s of SITE_STAGES) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0 })
   } else for (const s of t.stages) stages.push({ id: uid(), name: s.name, weight: s.weight, done: 0 })
-  p.progress = { ...p.progress, start: p.progress?.start || today(), stages, days: p.progress?.days ?? [] }
+  p.progress = { ...p.progress, start: p.progress?.start || today(), kind: template, stages, days: p.progress?.days ?? [] }
   return p.progress
+}
+
+/** The kind of job the stages are for. Where it was never written down, the one most of them belong to. */
+export function kindOf(pr: JobProgress): string | undefined {
+  if (pr.kind && BUILDING_STAGES[pr.kind]) return pr.kind
+  const has = new Set(pr.stages.map((s) => s.name))
+  const best = Object.entries(BUILDING_STAGES)
+    .map(([id, t]) => ({ id, n: t.stages.filter((s) => has.has(s.name)).length / t.stages.length }))
+    .sort((a, b) => b.n - a.n)[0]
+  return best && best.n > 0.5 ? best.id : undefined
+}
+
+/**
+ * It turns out to be another kind of job: its stages take the place of the ones there,
+ * and what has been done is carried over wherever a stage goes by the same name. Any
+ * stage the engineer added is theirs, and stays.
+ */
+export function changeKind(p: Project, template: string): void {
+  const pr = p.progress
+  const t = BUILDING_STAGES[template]
+  if (!pr || !t) return
+  const same = (a: JobStage, b: { name: string; buildingId?: ID }) => a.name.trim().toLowerCase() === b.name.toLowerCase() && a.buildingId === b.buildingId
+  const listed = new Set([...Object.values(BUILDING_STAGES).flatMap((x) => x.stages), ...SITE_STAGES].map((s) => s.name.toLowerCase()))
+  const own = pr.stages.filter((s) => !listed.has(s.name.trim().toLowerCase()))
+  const before = pr.stages
+  startProgress(p, template)
+  const next = p.progress!
+  next.stages = next.stages.map((s) => {
+    const was = before.find((x) => same(x, s))
+    return was ? { ...s, id: was.id, done: was.done, weight: was.weight } : s
+  })
+  next.stages.push(...own)
 }
 
 /** Give a building that has been added since its own set of stages. */

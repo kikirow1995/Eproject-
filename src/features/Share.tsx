@@ -40,7 +40,7 @@ export function ShareView() {
   const [busy, setBusy] = useState(false)
   const n = useMemo(() => shareCounts(p, o), [p, o])
   // other jobs of one's own: a client with several buildings can be given them all in one file
-  const others = index.filter((m) => m.id !== p.id && !m.sharedBy)
+  const others = index.filter((m) => m.id !== p.id && !m.sharedBy && !(m.only === 'paper' && !m.counts.certificates))
   const sameClient = (name: string) => !!name.trim() && name.trim().toLowerCase() === p.client.name.trim().toLowerCase()
   const picked = others.filter((m) => also[m.id])
   const set = (patch: Partial<ShareOpts>) => setO((x) => ({ ...x, ...patch }))

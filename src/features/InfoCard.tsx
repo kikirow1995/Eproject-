@@ -1,10 +1,10 @@
 import { Lightbulb, BrickWall, Cable as CableIcon, Check, ClipboardList, Footprints, Grid2x2, MapPin, Network, TriangleAlert } from 'lucide-react'
 import { workFrom } from '../model/operate'
 import type { ReactNode } from 'react'
-import { OCPD_TYPE, REF_METHOD, readingText } from '../elec/bs7671'
+import { OCPD_TYPE, REF_METHOD, isOpen, readingText } from '../elec/bs7671'
 import { cableSize, sizeText } from '../elec/cables'
 import { boardZdb, calcAll, judgeZs } from '../elec/calc'
-import { expectations, high, isExpected, legRows } from '../elec/readings'
+import { expectations, isExpected, legRows, over } from '../elec/readings'
 import { cableLength, findLevel, nodeName } from '../elec/routes'
 import { andAttics, headAt, storeys } from '../geom/attic'
 import { findRoofWindow } from '../model/attic'
@@ -262,7 +262,7 @@ function PointInfo({ pt }: { pt: Point }) {
             {exp.onSpur && <span className="chip">spur</span>}
           </div>
           <div className="info-readings">
-            <Reading label="R1+R2" value={mR} only={isExpected(pt.test, 'r1r2')} unit="Ω" expect={exp.r1r2} bad={high(mR, exp.r1r2)} />
+            <Reading label="R1+R2" value={mR} only={isExpected(pt.test, 'r1r2')} unit="Ω" expect={exp.r1r2} bad={isOpen(mR) || (!!res && over(res, mR, exp.r1r2))} />
             <Reading label="Earth loop, Zs" value={mZ} only={isExpected(pt.test, 'zs')} unit="Ω" limit={limit !== undefined ? `limit ${fmtOhm(limit)}` : `expected ${fmtOhm(exp.zs)}`} bad={zs?.level === 'fail'} />
           </div>
           {zs?.level === 'warn' && <div className="tiny muted">Above the limit for the breaker, so it is the {c.rcdIdn} mA RCD that disconnects.</div>}
@@ -437,6 +437,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       const c = p.circuits.find((x) => x.id === cb.circuitId)
       const res = c ? calcAll(p).get(c.id) : undefined
       const row = res ? legRows(p, res).find((r) => r.cable.id === cb.id) : undefined
+      const bad = (m: number, x: number) => isOpen(m) || (!!res && over(res, m, x))
       const t = cb.test ?? {}
       const measured = cb.measured !== undefined || t.r1 !== undefined || t.rn !== undefined || t.r2 !== undefined || t.ir !== undefined
       return (
@@ -465,10 +466,10 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
               </div>
               {measured ? (
                 <div className="info-readings">
-                  {cb.measured !== undefined && <Reading label="Line and earth" value={cb.measured} unit="Ω" expect={row.r1r2} bad={high(cb.measured, row.r1r2)} />}
-                  {t.r1 !== undefined && <Reading label="Line" value={t.r1} unit="Ω" expect={row.r1} bad={high(t.r1, row.r1)} />}
-                  {t.rn !== undefined && <Reading label="Neutral" value={t.rn} unit="Ω" expect={row.rn} bad={high(t.rn, row.rn)} />}
-                  {t.r2 !== undefined && <Reading label="Earth" value={t.r2} unit="Ω" expect={row.r2} bad={high(t.r2, row.r2)} />}
+                  {cb.measured !== undefined && <Reading label="Line and earth" value={cb.measured} unit="Ω" expect={row.r1r2} bad={bad(cb.measured, row.r1r2)} />}
+                  {t.r1 !== undefined && <Reading label="Line" value={t.r1} unit="Ω" expect={row.r1} bad={bad(t.r1, row.r1)} />}
+                  {t.rn !== undefined && <Reading label="Neutral" value={t.rn} unit="Ω" expect={row.rn} bad={bad(t.rn, row.rn)} />}
+                  {t.r2 !== undefined && <Reading label="Earth" value={t.r2} unit="Ω" expect={row.r2} bad={bad(t.r2, row.r2)} />}
                   {t.ir !== undefined && <Reading label="Insulation" value={t.ir} unit="MΩ" limit="at least 1" bad={t.ir < 1} />}
                 </div>
               ) : (

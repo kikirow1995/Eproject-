@@ -283,7 +283,7 @@ export function buildIndex(p: Project): Found[] {
   }
 
   // where nothing is drawn, the empty building every job starts with is not somewhere to go
-  const found = p.only === 'certs' ? out.filter((f) => f.type !== 'building' && f.type !== 'level') : out
+  const found = p.only ? out.filter((f) => f.type !== 'building' && f.type !== 'level') : out
   cache.set(p, found)
   return found
 }

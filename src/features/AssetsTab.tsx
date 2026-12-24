@@ -1,4 +1,4 @@
-import { CalendarPlus, Download, Eye, Footprints, Hash, LandPlot, Package, Plus, Search, Trash2 } from 'lucide-react'
+import { CalendarPlus, Download, Eye, Footprints, Hash, LandPlot, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { deleteSelection, downloadText, safeName, saveCsv } from '../model/actions'
 import { addTest, assetRows, assetWhere, dueState, needsAttention, removeTest, setAssetType, typeName } from '../model/assets'
@@ -13,6 +13,7 @@ import { confirmDialog, Empty, Field, fmtDate, Modal, Num, Select, Text, Toggle 
 import { roomNameOf } from './Diagram'
 import { CircuitSelect } from './Inspector'
 import { CompanyStrip } from '../ui/Company'
+import { UndoRedo } from '../ui/Undo'
 
 const where = (p: Project, a: Asset) => assetWhere(p, a, roomNameOf(p, a))
 
@@ -29,6 +30,8 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
   const p = useProject()
   const a = p.assets.find((x) => x.id === id)
   const [rec, setRec] = useState<PatRecord | null>(null)
+  /** The test being put right, if it is not a new one. */
+  const [fix, setFix] = useState<number>()
   /** Months until the next test, put in the next-due date when a pass is saved. */
   const [again, setAgain] = useState(12)
   if (!a) return null
@@ -102,7 +105,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
             <Field label="Asset code" hint={bld && p.kind === 'site' ? `${bld.name} — codes begin ${buildingCode(p, bld)}-` : undefined}>
               <input value={a.tag} style={{ fontWeight: 700 }} onChange={(e) => set((x) => void (x.tag = e.target.value), `at${id}`)} />
             </Field>
-            <Field label="What it is">
+            <Field label="What it is" hint={linked ? 'This is the record of an item on the plan. To change what it is, press Show on plan and change it there.' : undefined}>
               <select
                 value={a.kind ?? ''}
                 disabled={linked}
@@ -202,14 +205,19 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
               <Text label="Note" value={rec.note} onChange={(v) => setRec({ ...rec, note: v })} />
               <div className="row">
                 <span className="grow" />
-                <button className="btn sm" onClick={() => setRec(null)}>
+                <button className="btn sm" onClick={() => (setRec(null), setFix(undefined))}>
                   Cancel
                 </button>
                 <button
                   className="btn sm primary"
                   onClick={() => {
-                    set((x) => addTest(x, rec, again))
+                    set((x) => {
+                      if (fix !== undefined) removeTest(x, fix)
+                      addTest(x, rec, again)
+                    })
+                    toastUndo(fix !== undefined ? 'Test corrected' : 'Test saved')
                     setRec(null)
+                    setFix(undefined)
                   }}
                 >
                   Save test
@@ -231,6 +239,20 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                   {r.note ? ` · ${r.note}` : ''}
                 </div>
               </div>
+              <button
+                className="icon-btn sm"
+                data-edit
+                aria-label={`Correct the test of ${fmtDate(r.date)}`}
+                title="Correct it"
+                onClick={() => {
+                  const { was: _was, ...as } = r
+                  setRec(as)
+                  setAgain(0)
+                  setFix(i)
+                }}
+              >
+                <Pencil size={14} />
+              </button>
               <button className="icon-btn sm" data-edit aria-label="Remove test" onClick={() => (set((x) => removeTest(x, i)), toastUndo('Test removed'))}>
                 <Trash2 size={14} />
               </button>
@@ -270,7 +292,7 @@ export function AssetsTab() {
   const uncoded = p.assets.filter((a) => !a.tag || /^A\d{3,}$/.test(a.tag)).length
   const place = () => {
     const b = p.buildings.find((x) => x.id === bld)
-    setUi({ tab: 'model', mode: '2d', tool: 'asset', ...(b ? { buildingId: b.id, levelId: b.levels[0].id } : {}) })
+    useStore.getState().jump({ tab: 'model', mode: '2d', tool: 'asset', ...(b ? { buildingId: b.id, levelId: b.levels[0].id } : {}) })
     toast(b ? `Tap the plan where the asset is — it will be coded for ${b.name}` : 'Tap the plan where the asset is')
   }
   const groups: { b?: Building; items: Asset[] }[] = byBuilding ? p.buildings.map((b) => ({ b, items: list.filter((a) => a.buildingId === b.id) })).filter((g) => g.items.length) : [{ items: list }]
@@ -324,6 +346,7 @@ export function AssetsTab() {
           <input className="input" style={{ paddingLeft: 32 }} placeholder="Search by name, code, type…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search assets" />
         </div>
         <span className="grow desk-only" />
+        <UndoRedo />
         {p.assets.length > 0 && (
           <button className="icon-btn" title="Download the register as a spreadsheet (CSV)" aria-label="Download CSV" onClick={() => saveCsv(assetRows(p, (a) => roomNameOf(p, a)), `${safeName(p.name)}-assets.csv`)}>
             <Download size={18} />
@@ -403,7 +426,7 @@ export function AssetsTab() {
                     title="Give each asset a code made of its building, what it is and a number: B01-DB-001"
                     onClick={() => {
                       mutate((d) => void codeAssets(d))
-                      toast(`${uncoded} asset${uncoded === 1 ? '' : 's'} coded by building and type.`)
+                      useStore.getState().toastUndo(`${uncoded} asset${uncoded === 1 ? '' : 's'} coded by building and type`)
                     }}
                   >
                     <Hash size={14} /> Give codes to {uncoded}

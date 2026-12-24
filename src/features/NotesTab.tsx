@@ -4,14 +4,13 @@
 // snags, each pinned to what it is about. Tick them off as they are dealt with,
 // or, where there is a build, go straight to the place each is about.
 
-import { CalendarPlus, Check, Eye, FileText, Footprints, MapPin, NotebookText, Plus, Search, X } from 'lucide-react'
+import { CalendarPlus, Check, Eye, FileText, Footprints, MapPin, NotebookText, Plus, Search, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { noteDates } from '../model/dates'
-import { NOTE_KIND, ago, allNotes, setDealt, setDone, setRemark, waitingOn, type NoteView } from '../model/notes'
+import { NOTE_KIND, ago, allNotes, dropLine, setDealt, setDone, setRemark, waitingOn, type NoteView } from '../model/notes'
 import { readOnly, useProject, useStore, type UI } from '../model/store'
 import { addObservation, today } from '../model/ops'
-import type { NoteKind } from '../model/types'
 import { calendarFile } from '../platform/calendar'
 import { OBS_COLOR } from '../plan/symbols'
 import { Empty, Field, Modal, Seg, fmtDate } from '../ui/kit'
@@ -19,6 +18,11 @@ import { FaultCard, useFaults } from './Faults'
 import { ObsEditor } from './Inspector'
 import { NoteEditor, QuickNote } from './NoteBits'
 import { CompanyStrip } from '../ui/Company'
+import { PutAway, ScaleOffer } from '../ui/Heed'
+import { putAway } from '../model/away'
+import { FORM } from '../certs/forms'
+import { keepCode } from '../certs/merge'
+import { UndoRedo } from '../ui/Undo'
 
 type Show = 'open' | 'all' | 'done'
 type KindFilter = NonNullable<UI['noteShow']>
@@ -58,7 +62,7 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
     if (mark) ref.current?.scrollIntoView({ block: 'center' })
   }, [mark])
   const kind = v.kind === 'issue' ? undefined : NOTE_KIND[v.kind]
-  const drawn = useStore((s) => s.project?.only !== 'certs')
+  const drawn = useStore((s) => !s.project?.only)
   const color = v.source === 'issue' || v.source === 'cert' ? OBS_COLOR[v.code ?? 'NOTE'] : kind?.color
   const tickable = !ro && ((v.source === 'notebook' && v.kind !== 'note') || (v.source === 'issue' && v.code !== 'NOTE') || v.source === 'cert')
   const tick = () => {
@@ -70,6 +74,9 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
       })
     else if (v.source === 'cert') act().mutate((d) => setDealt(d, v.id, v.text, !v.done))
   }
+  // what an issued certificate says stays said, and the daily log is changed on its own page
+  const issued = useStore((s) => v.source === 'cert' && s.project?.certificates.find((c) => c.id === v.id)?.status === 'issued')
+  const canDrop = !ro && v.source !== 'day' && !issued
   const late = v.due && v.open && v.due < today()
   return (
     <div ref={ref} className={`note-card ${v.done ? 'done' : ''} ${mark ? 'mark' : ''}`} style={{ ['--k' as string]: color }} onClick={() => onOpen(v)}>
@@ -114,7 +121,7 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
           aria-label="Open the certificate"
           onClick={(e) => {
             e.stopPropagation()
-            act().setUi({ tab: 'certs', certId: v.on.id })
+            act().jump({ tab: 'certs', certId: v.on.id })
           }}
         >
           <FileText size={16} />
@@ -146,8 +153,35 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
           </button>
         </>
       )}
+      {canDrop && (
+        <button
+          className="icon-btn sm"
+          title="Delete it"
+          aria-label="Delete it"
+          onClick={(e) => {
+            e.stopPropagation()
+            act().mutate((d) => {
+              const c = v.source === 'cert' ? d.certificates.find((x) => x.id === v.id) : undefined
+              const was = c && (c.data.obs as { item?: string }[] | undefined)?.map((o) => o.item)
+              dropLine(d, v)
+              // the item on the inspection schedule it was made against follows
+              if (c && FORM[c.formId]) for (const item of new Set(was)) if (item) keepCode(FORM[c.formId], c.data, item)
+            })
+            act().toastUndo(v.source === 'remark' ? 'Remark cleared' : v.source === 'notebook' ? 'Note deleted' : 'Observation deleted')
+          }}
+        >
+          <Trash2 size={15} />
+        </button>
+      )}
     </div>
   )
+}
+
+/** One that was opened and never written in is not left behind for the next report. */
+function dropBlank(id: string) {
+  const o = act().project?.observations.find((x) => x.id === id)
+  if (!o || o.text.trim() || o.where.trim() || o.x !== undefined || act().project?.photos?.some((x) => x.on.t === 'obs' && x.on.id === id)) return
+  act().mutate((d) => void (d.observations = d.observations.filter((x) => x.id !== id)))
 }
 
 export function NotesTab() {
@@ -155,7 +189,7 @@ export function NotesTab() {
   const ro = useStore(readOnly)
   const marked = useStore((s) => s.ui.noteId)
   const [show, setShow] = useState<Show>('open')
-  const drawn = p.only !== 'certs'
+  const drawn = !p.only
   const kind = useStore((s) => s.ui.noteShow ?? 'any')
   const setKind = (noteShow: KindFilter) => act().setUi({ noteShow })
   const [allFaults, setAllFaults] = useState(false)
@@ -220,12 +254,12 @@ export function NotesTab() {
   }
 
   const open = (v: NoteView) => {
-    if (v.source === 'cert') return act().setUi({ tab: 'certs', certId: v.id })
+    if (v.source === 'cert') return act().jump({ tab: 'certs', certId: v.id })
     if (ro) {
       if (v.target && drawn) act().goTo(v.target)
       return
     }
-    if (v.source === 'day') act().setUi({ tab: 'progress' })
+    if (v.source === 'day') act().jump({ tab: 'progress' })
     else setEditing(v)
   }
   const cur = editing && all.find((x) => x.key === editing.key)
@@ -235,6 +269,7 @@ export function NotesTab() {
       <div className="topbar">
         <div className="title ellipsis desk-only">{drawn ? 'Notes, observations and faults' : 'Notes and observations'}</div>
         <span className="grow" />
+        <UndoRedo />
         <Seg<Show>
           value={show}
           onChange={setShow}
@@ -307,16 +342,31 @@ export function NotesTab() {
               {nInfo > 0 && <span className="chip">{nInfo} to finish</span>}
             </div>
           )}
+          {kind === 'any' || kind === 'fault' ? <ScaleOffer list={faults} /> : null}
           {faults.length > 0 && (
             <div className="col" style={{ gap: 6 }}>
               {(cut ? faults.slice(0, FEW) : faults).map((f) => (
                 <FaultCard key={f.key} f={f} ro={ro} onWriteUp={editObs} />
               ))}
-              {cut && (
-                <button className="btn ghost" onClick={() => setAllFaults(true)}>
-                  Show {faults.length - FEW} more faults
-                </button>
-              )}
+              <div className="row wrap" style={{ gap: 6 }}>
+                {cut && (
+                  <button className="btn ghost" onClick={() => setAllFaults(true)}>
+                    Show {faults.length - FEW} more faults
+                  </button>
+                )}
+                {!ro && faults.length > 1 && (
+                  <button
+                    className="btn ghost"
+                    title="Put away every fault in this list. You can bring them back."
+                    onClick={() => {
+                      act().mutate((d) => faults.forEach((f) => putAway(d, f.key, f.title, f.text)))
+                      act().toastUndo(`${faults.length} put away`)
+                    }}
+                  >
+                    <X size={15} /> Get rid of all {faults.length}
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {list.length === 0 && faults.length > 0 ? null : list.length === 0 ? (
@@ -334,12 +384,13 @@ export function NotesTab() {
               ))}
             </div>
           )}
+          <PutAway />
         </div>
       </div>
       {cur?.source === 'notebook' && <NoteEditor id={cur.id} onClose={() => setEditing(undefined)} />}
       {cur?.source === 'remark' && <RemarkEditor v={cur} onClose={() => setEditing(undefined)} />}
       {cur?.source === 'issue' && (
-        <Modal title="Observation" onClose={() => setEditing(undefined)}>
+        <Modal title="Observation" onClose={() => (dropBlank(cur.id), setEditing(undefined))}>
           <div className="col gap12">
             <ObsEditor key={cur.id} id={cur.id} />
           </div>

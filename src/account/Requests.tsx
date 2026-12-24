@@ -1,7 +1,7 @@
 // A customer has had something added by somebody who does not use the app: they ask for it to be put
 // on their build, and send the certificate for it. The electrician looks at it and answers.
 
-import { ExternalLink, FilePlus2, FileText, Gift, Inbox, Paperclip, Plus, X } from 'lucide-react'
+import { ExternalLink, FilePlus2, FileText, Gift, Inbox, Paperclip, Pencil, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { addNote } from '../model/notes'
 import { today, uid } from '../model/ops'
@@ -39,6 +39,8 @@ interface Request {
   visit_pence: number | null
   visited_on: string | null
   answered_at: string | null
+  /** The customer has put something right since it was sent. */
+  changed_at?: string | null
   created_at: string
 }
 
@@ -136,6 +138,7 @@ function Head({ r, ours }: { r: Request; ours?: boolean }) {
           <div className="bold">{r.title}</div>
           <div className="tiny muted">
             {r.job_name} · {fmtDate(r.paid_at ?? r.created_at)}
+            {r.changed_at ? ` · changed ${fmtDate(r.changed_at)}` : ''}
           </div>
         </div>
         <span className={`chip ${tone}`}>{ours ? us : theirs}</span>
@@ -182,6 +185,13 @@ function Mine({ r, onChange, onEdit }: { r: Request; onChange: () => Promise<voi
           <b>{by}:</b> {r.answer}
         </p>
       )}
+      {(r.status === 'sent' || r.status === 'visit') && (
+        <div className="acts">
+          <button className="btn sm" onClick={onEdit}>
+            <Pencil size={15} /> {r.files.length ? 'Change it' : 'Change it, or add the certificate'}
+          </button>
+        </div>
+      )}
       {r.status === 'accepted' && !r.answer && <div className="small muted">It will show on your build when {by} next brings it up to date.</div>}
       {r.status === 'draft' && (
         <div className="acts">
@@ -212,13 +222,15 @@ function Mine({ r, onChange, onEdit }: { r: Request; onChange: () => Promise<voi
 function Theirs({ r, who, mine, onChange }: { r: Request; who?: { name: string; email: string; phone: string }; mine: boolean; onChange: () => Promise<void> }) {
   const may = useAccount((s) => s.me?.may)
   const [doing, setDoing] = useState<'accepted' | 'visit' | 'declined'>()
-  const [words, setWords] = useState('')
+  const [words, setWords] = useState(r.answer)
+  const [again, setAgain] = useState(false)
   const [price, setPrice] = useState<number | undefined>(r.visit_pence === null ? undefined : r.visit_pence / 100)
-  const [checked, setChecked] = useState(today())
+  const [checked, setChecked] = useState(r.visited_on ?? today())
   const [busy, setBusy] = useState(false)
-  const open = r.status === 'sent' || r.status === 'visit'
+  const waiting = r.status === 'sent' || r.status === 'visit'
+  const open = waiting || again
   // taken on the strength of a certificate, or of a visit
-  const needsVisit = !r.files.length || r.status === 'visit'
+  const needsVisit = !r.files.length || r.status === 'visit' || !!r.visited_on
   const send = async () => {
     setBusy(true)
     const ok = await tryTo(async () => {
@@ -228,6 +240,20 @@ function Theirs({ r, who, mine, onChange }: { r: Request; who?: { name: string; 
     setBusy(false)
     if (!ok) return
     setDoing(undefined)
+    setAgain(false)
+    await onChange()
+  }
+  /** As if it had never been answered. */
+  const undo = async () => {
+    setBusy(true)
+    const ok = await tryTo(async () => {
+      const { error } = await db.rpc('answer_request', { request: r.id, outcome: 'sent' })
+      if (error) throw new Error(error.message)
+    }, 'Your answer has been taken back. It is waiting to be answered again.')
+    setBusy(false)
+    if (!ok) return
+    setAgain(false)
+    setWords('')
     await onChange()
   }
   const toJob = () =>
@@ -299,6 +325,16 @@ function Theirs({ r, who, mine, onChange }: { r: Request; who?: { name: string; 
             </button>
           </>
         )}
+        {may && r.status !== 'draft' && r.status !== 'sent' && open && (
+          <button className="btn sm" disabled={busy} onClick={() => void undo()}>
+            Take my answer back
+          </button>
+        )}
+        {may && !waiting && r.status !== 'draft' && (
+          <button className="btn sm" onClick={() => setAgain(!again)}>
+            {again ? 'Leave it as it is' : 'Change my answer'}
+          </button>
+        )}
         {(open || r.status === 'accepted') && (
           <button className="btn sm" onClick={() => void toJob()}>
             {r.status === 'accepted' ? 'Open the job to add it' : 'Open the job'}
@@ -348,9 +384,11 @@ function AskFor({ was, onClose, onDone }: { was?: Request; onClose: () => void; 
   const id = useRef(was?.id)
   const box = useRef<HTMLInputElement>(null)
   const none = !had.length && !files.length
+  // it has gone, and been paid for: this only puts it right
+  const gone = !!was && was.status !== 'draft'
   const fee = was?.fee_pence ?? price
   const send = async () => {
-    if (none && !(await confirmDialog('Send it with no certificate?', 'It cannot go on your build until an electrician has been to check it, which you pay them for. If you can get the certificate from whoever did the work, add it first.', 'Send it anyway', false))) return
+    if (none && !gone && !(await confirmDialog('Send it with no certificate?', 'It cannot go on your build until an electrician has been to check it, which you pay them for. If you can get the certificate from whoever did the work, add it first.', 'Send it anyway', false))) return
     setBusy(true)
     const ok = await tryTo(async () => {
       const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: by.trim(), done_on: on || null }
@@ -373,7 +411,8 @@ function AskFor({ was, onClose, onDone }: { was?: Request; onClose: () => void; 
       setFiles([])
       const { error } = await db.from('requests').update({ files: all }).eq('id', id.current)
       if (error) throw new Error(error.message)
-      await toPay({ do: 'request', id: id.current })
+      if (gone) useStore.getState().toast('Changed. Your electrician sees it as it is now.')
+      else await toPay({ do: 'request', id: id.current })
     })
     setBusy(false)
     await onDone()
@@ -390,12 +429,12 @@ function AskFor({ was, onClose, onDone }: { was?: Request; onClose: () => void; 
   }
   return (
     <Modal
-      title="Ask for an add-on"
+      title={gone ? 'Change your request' : 'Ask for an add-on'}
       onClose={onClose}
       draft
       footer={
         <button className="btn primary" disabled={busy || !title.trim() || !copy} onClick={() => void send()}>
-          {busy ? 'One moment…' : fee ? `Pay ${pounds(fee)} and send` : 'Send it'}
+          {busy ? 'One moment…' : gone ? 'Save' : fee ? `Pay ${pounds(fee)} and send` : 'Send it'}
         </button>
       }
     >
@@ -423,7 +462,7 @@ function AskFor({ was, onClose, onDone }: { was?: Request; onClose: () => void; 
             <Paperclip size={16} /> Add a PDF or a photo of it
           </button>
         </div>
-        {fee ? <p className="tiny faint">The {pounds(fee)} is for looking at your request, whether or not it can be accepted.</p> : null}
+        {fee && !gone ? <p className="tiny faint">The {pounds(fee)} is for looking at your request, whether or not it can be accepted.</p> : null}
       </div>
     </Modal>
   )

@@ -2,7 +2,7 @@
 // lands, wires itself where it can, and the user is told what happened.
 
 import { cableSize } from '../elec/cables'
-import { OUTSIDE_RUN, nodeItem, nodeName, routeOf } from '../elec/routes'
+import { OUTSIDE_RUN, nodeItem, nodeName, routeIssues, routeOf } from '../elec/routes'
 import { fromSite, toSite, v } from '../geom/geom'
 import { loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './auto'
 import { kindName } from './catalog'
@@ -472,7 +472,7 @@ export function finishCable(to: NodeRef, carryOn = true, join?: { extra: { at: V
     // say at once if it cannot be run where it was put
     const cur = useStore.getState().project
     const cb = cur?.cables.find((q) => q.id === drawn)
-    const bad = cur && cb && st.settings.hints ? routeOf(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)).issues.find((i) => i.level === 'fail') : undefined
+    const bad = cur && cb && st.settings.hints ? routeIssues(cur, cb.id, routeOf(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId)).issues).find((i) => i.level === 'fail') : undefined
     if (bad) note = bad.text
     else if (circuit.kind === 'ring' && to.t === 'b' && cur && !note && isRingClosed(cur, circuitId)) note = `${circuit.name}: the ring is back at the board.`
   }

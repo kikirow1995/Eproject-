@@ -17,6 +17,7 @@ import { addMonths } from './due'
 import { codedSchedule, keepCode, newObservations } from './merge'
 import { libraryText, OBS_KEY, phraseKey, remember, saved, searchLibrary, suggest } from './phrases'
 import { allItems, blank, boxValue, chkKey, codeFor, counted, extraItems, isAdded, isCode, isExpectedIn, itemLabel, markExpected, numbered, observations, OPTIONAL_ROLES, sigKey, str, type CheckItem, type FieldDef, type FormDef, type ObsRow, type SectionDef } from './schema'
+import { said } from './said'
 
 export type Data = Record<string, unknown>
 export type SetFn = (fn: (d: Data) => void, key?: string) => void
@@ -236,10 +237,13 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** 
       d.obs = list
       if (isCode(next)) keepCode(form, d, it.no)
     })
-  const fill = (o: string, only: readonly CheckItem[] = counted) =>
+  const fill = (o: string, only: readonly CheckItem[] = counted) => {
+    const n = only.filter((it) => !str(data[chkKey(sec.id, it.no)])).length
     set((d) => {
       for (const it of only) if (!str(d[chkKey(sec.id, it.no)])) d[chkKey(sec.id, it.no)] = o
     })
+    if (n) said(`${n} item${n === 1 ? '' : 's'} marked ${o}`)
+  }
   const absent = locked || bare || !p ? [] : mayBeAbsent(form, sec, data, p)
   /** The items under each heading that are still to be recorded. */
   const under = new Map<string, CheckItem[]>()
@@ -254,7 +258,8 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** 
       const top = extra.reduce((n, x) => Math.max(n, Number(x.no.slice(1)) || 0), 0)
       d[`extra:${sec.id}`] = [...extra, { no: `X${top + 1}`, text: '' }]
     })
-  const removeItem = (it: CheckItem) =>
+  const removeItem = (it: CheckItem) => {
+    said('Item taken off')
     set((d) => {
       d[`extra:${sec.id}`] = extraItems(d, sec.id).filter((x) => x.no !== it.no)
       delete d[chkKey(sec.id, it.no)]
@@ -264,6 +269,7 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** 
           .filter((o) => !(o.item === it.no && (o.text.trim() === it.text.trim() || !o.text.trim())))
           .map((o) => (o.item === it.no ? { ...o, item: '' } : o))
     })
+  }
   return (
     <div>
       <div className="row wrap" style={{ gap: 6, marginBottom: 6 }}>
@@ -514,12 +520,14 @@ export function Observations({ form, cert, set, bare }: { form: FormDef; cert: C
       keepCode(form, d, was.item)
       if (patch.item) keepCode(form, d, patch.item)
     })
-  const remove = (i: number) =>
+  const remove = (i: number) => {
     set((d) => {
       const o = observations(d)[i]
       d.obs = observations(d).filter((_, n) => n !== i)
       if (o) keepCode(form, d, o.item)
     })
+    said('Observation taken off')
+  }
   const order = numbered(list)
   const part = (codes: string[], title: string, sub: string) => {
     const mine = order.filter((x) => codes.includes(x.o.code))
@@ -621,7 +629,7 @@ export function Signatures({ sec, data, set, locked, company }: { sec: Extract<S
           <div className="cx-grow">
             <b>Same person for {others.length === 1 ? 'both' : `all ${others.length + 1}`}?</b> {signed ? `Put ${str(data[sigKey(one.id, 'name')])}’s name, date and signature on every one.` : `Sign “${one.label}” first, then come back here.`}
           </div>
-          <button type="button" className="btn sm" disabled={!signed} onClick={() => set((d) => void others.forEach((r) => parts.forEach((k) => (d[sigKey(r.id, k)] = d[sigKey(one.id, k)] ?? ''))))}>
+          <button type="button" className="btn sm" disabled={!signed} onClick={() => (set((d) => void others.forEach((r) => parts.forEach((k) => (d[sigKey(r.id, k)] = d[sigKey(one.id, k)] ?? '')))), said('Signed on every one'))}>
             Same person signs {others.length === 1 ? 'both' : `all ${others.length + 1}`}
           </button>
         </div>

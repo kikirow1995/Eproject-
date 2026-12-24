@@ -17,7 +17,8 @@ import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './
 import { isOpen, keepNotes, openCount } from './notes'
 import { keepPhotos, pictureIds } from './photos'
 import { overall } from './progress'
-import { newQuote, tradeOf } from './quote'
+import { copyPaper, linesOf, paperId } from './papers'
+import { tradeOf } from './quote'
 import { clientCopy, sharedBy, type ShareOpts } from './share'
 import { ensureGrounds, groundsOf, keepRegister } from './site'
 import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
@@ -62,8 +63,14 @@ export interface Target {
   id: ID
 }
 
+/** One more thing that can be done from a message. */
+export interface ToastMore {
+  label: string
+  run: () => void
+}
+
 export interface UI {
-  screen: 'home' | 'project' | 'settings' | 'tools' | 'library' | 'people' | 'requests' | 'account'
+  screen: 'home' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'account'
   tab: Tab
   mode: Mode
   buildingId: ID
@@ -98,8 +105,10 @@ export interface UI {
   certStart?: { formId: string; template?: ID }
   templateId?: ID
   assetId?: ID
+  /** Where this page was jumped to from, and what to call it: a way straight back is kept in sight until another page is chosen. */
+  from?: { label: string; project?: ID; ui: Partial<UI> }
   /** `undo` puts a button on it that takes the change it speaks of back. */
-  toast?: { text: string; id: number; undo?: boolean }
+  toast?: { text: string; id: number; undo?: boolean; more?: ToastMore }
   /** Request the plan view to centre on a position. */
   focus?: { p: Vec2; nonce: number }
   ghost: boolean
@@ -154,6 +163,8 @@ export interface UI {
   moreView?: 'menu' | 'project' | 'materials' | 'data' | 'share' | 'photos' | 'prices' | 'drawings'
   /** Which page of Materials and prices is showing. */
   pricePage?: 'materials' | 'quote' | 'invoice'
+  /** Which of the job's quotes and invoices it shows. */
+  paperId?: ID
   /** What Find opens with: words already typed, and whether the keyboard comes up straight away. */
   findQuery?: string
   findFocus?: boolean
@@ -199,6 +210,19 @@ export interface TakenIn {
   lost: number
 }
 
+/** A job that has been deleted but not thrown away yet. */
+export interface Binned {
+  key: string
+  at: string
+  meta: ProjectMeta
+  /** A newer copy of it was opened from a file. */
+  replaced?: boolean
+}
+const BIN = 'bin:'
+const BIN_LINE = 'binmeta:'
+/** How long a deleted job is kept. */
+export const BIN_DAYS = 30
+
 interface State {
   ready: boolean
   storageKind: string
@@ -219,7 +243,8 @@ interface State {
   locked: boolean
   init(): Promise<void>
   /** `demo` opens an example instead of an empty job; `kind` says whether a new job is one building or a site. */
-  createProject(name: string, demo?: boolean | 'site', kind?: 'house' | 'site' | 'certs'): Promise<void>
+  /** `first`: what is put in it before it is shown. */
+  createProject(name: string, demo?: boolean | 'site', kind?: 'house' | 'site' | 'certs', first?: (p: Project) => void): Promise<void>
   /**
    * Put a build on the device and open it. One that comes from a file may be here
    * already: a newer one takes its place, the same one is simply opened, and an
@@ -235,7 +260,17 @@ interface State {
   openProject(id: ID): Promise<void>
   closeProject(): Promise<void>
   deleteProject(id: ID): Promise<void>
+  /** Jobs that have been deleted, or had a newer copy put in their place, in the last thirty days. The latest first. */
+  bin: Binned[]
+  /** Delete a job, but keep it to hand for a while in case it is wanted after all. */
+  binProject(id: ID): Promise<void>
+  /** Bring one back from the ones deleted. Gives back what it goes by now. */
+  unbin(key: string): Promise<ID | undefined>
+  /** Clear one away for good, or all of them. */
+  emptyBin(key?: string): Promise<void>
   duplicateProject(id: ID): Promise<void>
+  /** Change a job that is not the one open, where it is kept. True once it is saved. */
+  changeOther(id: ID, fn: (d: Project) => void): Promise<boolean>
   /** Give a build an id of its own, and a name if one is said, so that nothing going by the old id can reach it. If it is open it stays open. Gives back the new id. */
   moveProject(id: ID, name?: string): Promise<ID | undefined>
   /** Apply a change to the open project with undo support. */
@@ -250,11 +285,17 @@ interface State {
   undo(): void
   redo(): void
   setUi(patch: Partial<UI>): void
+  /** The same, for a button that goes to another page from the middle of this one: a way straight back is kept in sight. */
+  jump(patch: Partial<UI>): void
   setLayers(patch: Partial<Layers>): void
   setSettings(fn: (s: Settings) => void): void
   toast(text: string, ms?: number): void
   /** Say what has just been done, with a button to take it back. */
-  toastUndo(text: string): void
+  toastUndo(text: string, more?: ToastMore): void
+  /** Say what has just been done, with a button of its own. */
+  toastWith(text: string, more: ToastMore): void
+  /** Change the settings in one go and say so, with a way to have them back as they were. */
+  changeSettings(text: string, fn: (s: Settings) => void): void
   select(sel: Selection): void
   /** Focus a target in the model view; `walk` drops into the 3D walk-through beside it. */
   goTo(target: Target, walk?: boolean): void
@@ -273,6 +314,7 @@ function metaOf(p: Project): ProjectMeta {
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
     ...(p.only ? { only: p.only } : {}),
+    papers: p.shared ? [] : linesOf(p, tradeOf(useStore.getState().settings)),
     ...(p.from ? { from: { firm: p.from.firm, id: p.from.id, name: p.from.name } } : {}),
     progress: p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined,
     open: openCount(p) || undefined,
@@ -453,7 +495,7 @@ async function readList(kv: KV): Promise<Listed> {
       const shared = was.get(id)
       was.delete(id)
       const row = own && shared ? ((shared.updated ?? '') > (own.updated ?? '') ? shared : own) : (own ?? shared)
-      if (row !== own || !row?.pictures) old.push(id)
+      if (row !== own || !row?.pictures || !row.papers) old.push(id)
       return row ?? kv.get<Project>(key).then((p) => metaOf(migrate(p!))).catch(() => undefined)
     }),
   )
@@ -512,6 +554,32 @@ async function bringBack(kv: KV) {
   if (!kv.held?.()) for (const key of done) await from.del(key)
 }
 
+/** Put a copy of a build by before it goes, or before another takes its place. */
+async function keepInBin(kv: KV, id: ID, replaced?: boolean): Promise<Binned | undefined> {
+  const p = await kv.get<Project>(`project:${id}`).catch(() => undefined)
+  if (!p) return undefined
+  const at = nowIso()
+  const line: Binned = { key: `${id}@${at}`, at, meta: metaOf(migrate(p)), ...(replaced ? { replaced } : {}) }
+  await kv.setMany([
+    [BIN + line.key, p],
+    [BIN_LINE + line.key, line],
+  ])
+  return line
+}
+
+/** What has been deleted, and is still kept. Anything older than it needs to be is cleared away. */
+async function readBin(kv: KV): Promise<Binned[]> {
+  const all = await Promise.all((await kv.keys(BIN_LINE)).map((k) => kv.get<Binned>(k).catch(() => undefined)))
+  const old = Date.now() - BIN_DAYS * 86400000
+  const out: Binned[] = []
+  for (const b of all) {
+    if (!b?.key) continue
+    if (Date.parse(b.at) >= old) out.push(b)
+    else await Promise.all([kv.del(BIN + b.key), kv.del(BIN_LINE + b.key)])
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at))
+}
+
 /** With the app open and nothing waiting on it: bring the lines of the list up to date, and clear away pictures that belong to no build. */
 export async function tidy(kv: KV, list: Listed) {
   let sure = !list.gone
@@ -535,7 +603,21 @@ export async function tidy(kv: KV, list: Listed) {
   const now = await readList(kv)
   if (now.old.length || now.index.some((m) => !m.pictures)) return
   const open = useStore.getState()
-  await sweepPictures(new Set([...now.index.flatMap((m) => m.pictures!), ...[open.project, open.own, ...open.past].flatMap((p) => (p ? pictureIds(p) : []))]))
+  await sweepPictures(new Set([...now.index.flatMap((m) => m.pictures!), ...(await readBin(kv)).flatMap((b) => b.meta.pictures ?? []), ...[open.project, open.own, ...open.past].flatMap((p) => (p ? pictureIds(p) : []))]))
+}
+
+/** What a quote comes to follows the price list, which is not part of any one job: the totals in the list are worked out again before it is shown. */
+export async function freshPapers(): Promise<void> {
+  const kv = await storage()
+  for (const m of useStore.getState().index) {
+    if (!m.papers?.length || m.sharedBy) continue
+    const s = useStore.getState()
+    const open = s.own ?? s.project
+    const p = open?.id === m.id ? open : await kv.get<Project>(`project:${m.id}`).catch(() => undefined)
+    if (!p) continue
+    const papers = linesOf(p, tradeOf(useStore.getState().settings))
+    if (JSON.stringify(papers) !== JSON.stringify(m.papers)) useStore.setState((x) => ({ index: x.index.map((y) => (y.id === m.id ? { ...y, papers } : y)) }))
+  }
 }
 
 /** Another window may have saved something: show it here, without disturbing anything changed here and not saved yet. */
@@ -680,8 +762,20 @@ function show(p: Project) {
     // typing on in the next job is not part of what was being typed in the last one
     coalesceKey: undefined,
     // a site opens on the whole site, a house on its ground floor
-    ui: { ...baseUi(), screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
+    ui: { ...baseUi(), screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : p.only === 'paper' ? { tab: 'more' as const, moreView: 'prices' as const, pricePage: p.quote?.direct ? ('invoice' as const) : ('quote' as const) } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
   })
+}
+
+/** What each page of a job is called, in "Back to …". */
+const PAGE: Record<Tab, string> = { model: 'the plan', circuits: 'Circuits', test: 'Test', certs: 'the certificates', assets: 'Assets', progress: 'Progress', notes: 'Notes', more: 'More' }
+
+/** The page that is showing, to come straight back to. */
+export function wayBack(s: { ui: UI; project: Project | null; own: Project | null }): NonNullable<UI['from']> {
+  const u = s.ui
+  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView } = u
+  const label =
+    screen === 'home' ? 'Home' : screen === 'papers' ? 'Quotes and invoices' : screen === 'library' ? 'the certificate library' : tab === 'certs' && certId ? 'the certificate' : tab === 'more' && moreView === 'prices' ? (pricePage === 'invoice' ? 'the invoice' : pricePage === 'materials' ? 'the materials' : 'the quote') : tab === 'more' && moreView === 'photos' ? 'the photos' : PAGE[tab]
+  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView } }
 }
 
 const STOPPED = 'Your membership is not running, so nothing can be added or changed. Start it on the Account page.'
@@ -724,6 +818,7 @@ export const useStore = create<State>((set, get) => ({
   ready: false,
   storageKind: '',
   index: [],
+  bin: [],
   project: null,
   own: null,
   past: [],
@@ -770,11 +865,12 @@ export const useStore = create<State>((set, get) => ({
       })
     if (kv.standIn) setTimeout(() => get().toast('Your saved jobs could not be opened just now, so they are not listed. They are still on this device: close the app and open it again. Anything you do in the meantime will be added to them.', 12000), 300)
     onOthers(() => void lookAgain())
+    void readBin(kv).then((bin) => set({ bin })).catch(() => {})
     if (last && list.index.some((m) => m.id === last)) await get().openProject(last)
     if (kv.kind !== 'memory') setTimeout(() => void tidy(kv, list).catch(() => {}), 1500)
   },
 
-  async createProject(name, demo, kind) {
+  async createProject(name, demo, kind, first) {
     if (barred()) return
     const p = demo === 'site' ? buildSiteDemo() : demo ? buildDemo() : newProject(name || 'Untitled project')
     if (demo && name) p.name = name
@@ -786,6 +882,7 @@ export const useStore = create<State>((set, get) => ({
     }
     // nothing to draw: straight to the certificates
     if (!demo && kind === 'certs') p.only = 'certs'
+    first?.(p)
     await get().importProject(p)
   },
 
@@ -805,6 +902,11 @@ export const useStore = create<State>((set, get) => ({
         return { how: 'same', lost }
       }
       how = here && (here.updated ?? '') > (proj.updated ?? '') ? 'beside' : 'replaced'
+      // the one that was here is not lost: it goes with the ones deleted
+      if (how === 'replaced') {
+        const line = await keepInBin(kv, proj.id, true)
+        if (line) set((s) => ({ bin: [line, ...s.bin] }))
+      }
       if (how === 'beside') proj = { ...proj, id: uid(), name: `${proj.name} (older version)` }
     }
     // Show it straight away; writing it to the device must never hold the screen up.
@@ -834,6 +936,8 @@ export const useStore = create<State>((set, get) => ({
           got.kept++
           continue
         }
+        const line = have && (await keepInBin(kv, proj.id, true))
+        if (line) set((s) => ({ bin: [line, ...s.bin] }))
         const written = put(kv, proj)
         inNow.push(proj)
         await written
@@ -937,6 +1041,39 @@ export const useStore = create<State>((set, get) => ({
     tellOthers()
   },
 
+  async binProject(id) {
+    // what has just been typed goes with it
+    if ((get().own ?? get().project)?.id === id) await get().save()
+    const kv = await storage()
+    const line = await keepInBin(kv, id)
+    await get().deleteProject(id)
+    if (line) set((s) => ({ bin: [line, ...s.bin] }))
+  },
+
+  async unbin(key) {
+    const kv = await storage()
+    const raw = await kv.get<Project>(BIN + key).catch(() => undefined)
+    if (!raw) {
+      get().toast('That one could not be brought back.')
+      return undefined
+    }
+    const was = migrate(raw)
+    // the one that took its place is still here: this goes beside it
+    const taken = get().index.some((m) => m.id === was.id)
+    const p: Project = taken ? { ...was, id: uid(), name: `${was.name} (earlier version)` } : was
+    await put(kv, p)
+    await get().emptyBin(key)
+    tellOthers()
+    return p.id
+  },
+
+  async emptyBin(key) {
+    const kv = await storage()
+    const gone = get().bin.filter((b) => key === undefined || b.key === key)
+    set((s) => ({ bin: s.bin.filter((b) => !gone.includes(b)) }))
+    for (const b of gone) await Promise.all([kv.del(BIN + b.key), kv.del(BIN_LINE + b.key)])
+  },
+
   async duplicateProject(id) {
     if (barred()) return
     // what has just been typed goes into the copy too
@@ -953,16 +1090,29 @@ export const useStore = create<State>((set, get) => ({
     // a new job: not booked, agreed or paid for because the first one was, and one's own whoever's that was
     delete copy.status
     delete copy.from
-    if (raw.quote) {
+    // its first quote comes too, with a number of its own; what else was charged for on that job does not
+    delete copy.quote
+    delete copy.quotes
+    if (raw.quote && !raw.quote.direct) {
       const trade = tradeOf(get().settings)
-      const { number, date } = newQuote(trade)
-      const { sent: _sent, accepted: _accepted, invoice: _invoice, ...priced } = raw.quote
-      copy.quote = { ...priced, number, date }
+      const at: Project = { ...copy, quote: raw.quote }
+      const q = copyPaper(at, paperId(raw.quote), trade)
+      copy.quote = q
       get().setSettings((s) => void (s.trade = { ...tradeOf(s), quoteSeq: trade.quoteSeq + 1 }))
     }
     if (certs.length) get().setSettings((s) => void (s.certSeq = seq))
     await put(kv, copy)
     tellOthers()
+  },
+
+  async changeOther(id, fn) {
+    if (barred() || (get().own ?? get().project)?.id === id) return false
+    const kv = await storage()
+    const raw = await kv.get<Project>(`project:${id}`).catch(() => undefined)
+    if (!raw) return false
+    await put(kv, produce(migrate(raw), (d) => (fn(d), void (d.updated = nowIso()))))
+    tellOthers()
+    return true
   },
 
   async moveProject(id, name) {
@@ -1068,6 +1218,8 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({
       ui: {
         ...s.ui,
+        // another page chosen: the way back to where this one was jumped to from is done with
+        ...((patch.tab && patch.tab !== s.ui.tab) || (patch.screen && patch.screen !== s.ui.screen) ? { from: undefined } : {}),
         ...patch,
         // in a copy that cannot be changed there is one tool: the one that picks things out
         ...(patch.tool && patch.tool !== 'select' && readOnly(s) ? { tool: 'select' as const } : {}),
@@ -1075,6 +1227,12 @@ export const useStore = create<State>((set, get) => ({
         ...(s.ui.operate && patch.operate === undefined && ((patch.tool && patch.tool !== 'select') || patch.selection || patch.diagram || patch.pickWall || patch.pickGroup || patch.face === 'wall') ? { operate: false, opAt: undefined } : {}),
       },
     }))
+  },
+
+  jump(patch) {
+    const s = get()
+    const moves = s.ui.screen !== (patch.screen ?? s.ui.screen) || s.ui.tab !== (patch.tab ?? s.ui.tab)
+    s.setUi(moves ? { from: wayBack(s), ...patch } : patch)
   },
 
   setLayers(patch) {
@@ -1099,10 +1257,31 @@ export const useStore = create<State>((set, get) => ({
     }, ms)
   },
 
-  toastUndo(text) {
+  toastUndo(text, more) {
     if (readOnly(get()) || !get().past.length) return
     get().toast(text, 7000)
-    set((s) => ({ ui: { ...s.ui, toast: s.ui.toast && { ...s.ui.toast, undo: true } } }))
+    set((s) => ({ ui: { ...s.ui, toast: s.ui.toast && { ...s.ui.toast, undo: true, more } } }))
+  },
+
+  toastWith(text, more) {
+    get().toast(text, 8000)
+    set((s) => ({ ui: { ...s.ui, toast: s.ui.toast && { ...s.ui.toast, more } } }))
+  },
+
+  changeSettings(text, fn) {
+    const before = get().settings
+    get().setSettings(fn)
+    if (get().settings === before) return
+    get().toastWith(text, {
+      label: 'Undo',
+      run: () => {
+        get().setSettings((s) => {
+          for (const k of Object.keys(s)) if (!(k in before)) delete (s as unknown as Record<string, unknown>)[k]
+          Object.assign(s, before)
+        })
+        get().toast('Put back')
+      },
+    })
   },
 
   select(sel) {
@@ -1192,6 +1371,7 @@ export const useStore = create<State>((set, get) => ({
         ...s.ui,
         screen: 'project',
         tab: 'model',
+        ...(s.ui.screen === 'project' && s.ui.tab !== 'model' ? { from: wayBack(s) } : {}),
         // asked for from another page, "show it on the plan" is the plan, whatever was on show there last
         mode: walk ? 'walk' : s.ui.tab !== 'model' || s.ui.screen !== 'project' ? '2d' : s.ui.mode,
         buildingId,

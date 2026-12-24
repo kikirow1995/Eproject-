@@ -207,6 +207,43 @@ describe('bringing builds in from a file', () => {
   })
 })
 
+describe('a deleted job', () => {
+  it('can be brought back as it was, and is gone for good when it is cleared away', async () => {
+    const a = await openApp()
+    await a.getState().createProject('Job')
+    a.getState().mutate((p) => void (p.notes = 'typed just before'))
+    const id = a.getState().project!.id
+    await a.getState().binProject(id)
+    expect(names(a)).toEqual([])
+    // still there after the app is closed and opened again
+    const b = await openApp()
+    await settle()
+    expect(b.getState().bin.map((x) => x.meta.name)).toEqual(['Job'])
+    expect(await b.getState().unbin(b.getState().bin[0].key)).toBe(id)
+    expect(names(b)).toEqual(['Job'])
+    expect((d.kept.get(`project:${id}`) as Project).notes).toBe('typed just before')
+    expect(b.getState().bin).toEqual([])
+    await b.getState().binProject(id)
+    await b.getState().emptyBin()
+    expect([...d.kept.keys()].filter((k) => k.includes(id))).toEqual([])
+  })
+
+  it('goes, and can still be brought back, on a device that is full', async () => {
+    const a = await openApp()
+    await a.getState().createProject('Big job')
+    a.getState().mutate((p) => void (p.notes = 'x'.repeat(20000)))
+    await a.getState().save()
+    const id = a.getState().project!.id
+    // room for the one, not for a copy of it as well
+    d.room = 30000
+    await a.getState().binProject(id)
+    expect(names(a)).toEqual([])
+    const back = await a.getState().unbin(a.getState().bin[0].key)
+    expect(back).toBe(id)
+    expect(names(a)).toEqual(['Big job'])
+  })
+})
+
 describe('pictures', () => {
   const withPhoto = async (name: string, id: string) => {
     const { newProject } = await import('./ops')

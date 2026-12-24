@@ -1,28 +1,4 @@
-import {
-  BrickWall,
-  Building2,
-  ChevronDown,
-  Copy,
-  Eye,
-  EyeOff,
-  Grid2x2,
-  Image as ImageIcon,
-  PanelBottom,
-  PanelTop,
-  LandPlot,
-  Layers as LayersIcon, Lightbulb,
-  ListFilter,
-  Network,
-  Plug,
-  Plus,
-  Redo2,
-  Route,
-  Search,
-  Square,
-  Trash2,
-  Trees,
-  Undo2,
-} from 'lucide-react'
+import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, Trash2, Trees } from 'lucide-react'
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
@@ -61,6 +37,7 @@ import { OutsidePrompt } from './Wiring'
 import { LabelSheet } from './LabelSheet'
 import { ItemTray, PalettePanel } from './ItemTray'
 import { NewCircuitModal } from './NewCircuit'
+import { UndoRedo } from '../ui/Undo'
 
 const View3D = lazy(() => twice(() => import('../three/View3D')).then((m) => ({ default: m.View3D })))
 
@@ -91,10 +68,8 @@ const LEG_CHIPS: { value: RouteMode; label: string; title: string }[] = [
 export function ModelTab() {
   const p = useProject()
   const ui = useUi()
-  const past = useStore((s) => s.past.length)
-  const future = useStore((s) => s.future.length)
   const ro = useStore(readOnly)
-  const { setUi, undo, redo } = useStore.getState()
+  const { setUi } = useStore.getState()
   const [newCircuit, setNewCircuit] = useState(false)
   const building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
   const level = building?.levels.find((l) => l.id === ui.levelId) ?? building?.levels[0]
@@ -116,17 +91,6 @@ export function ModelTab() {
       if (st.ui.screen !== 'project' || st.ui.tab !== 'model') return
       const mod = e.ctrlKey || e.metaKey
       if (dialogOpen() && !mod) return
-      if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault()
-        if (e.shiftKey) st.redo()
-        else st.undo()
-        return
-      }
-      if (mod && e.key.toLowerCase() === 'y') {
-        e.preventDefault()
-        st.redo()
-        return
-      }
       if (mod || e.altKey) return
       if (e.key === 'Escape') {
         if (st.ui.panel !== 'none') st.setUi({ panel: 'none' })
@@ -265,6 +229,7 @@ export function ModelTab() {
   /** Adding electrical items, on the plan or in 3D. */
   const tray = ui.tool === 'point' || ui.tool === 'board'
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
+  const solo = ui.solo ? p.circuits.find((c) => c.id === ui.solo) : undefined
 
   let hint = ro ? 'Tap anything to see what it is and what was measured there — or use Find to look something up' : tool.hint
   if (is2d && tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, false, onGrounds)
@@ -280,7 +245,7 @@ export function ModelTab() {
   return (
     <>
       <div className="topbar">
-        <button className="icon-btn" onClick={() => setUi({ explorer: true })} aria-label="Find" title="Find anything and go to it  ( / )" data-tour="find">
+        <button className="icon-btn desk-only" onClick={() => setUi({ explorer: true })} aria-label="Find" title="Find anything and go to it  ( / )" data-tour="find">
           <Search size={19} />
         </button>
         <button className="btn ghost level-btn" onClick={() => setUi({ panel: 'levels' })} title="Buildings and levels" aria-label={`Buildings and levels — ${building.name}, ${level.name}`}>
@@ -311,16 +276,8 @@ export function ModelTab() {
           ]}
         />
         <span className="grow tb-gap" />
-        {!ro && (
-          <>
-            <button className="icon-btn desk-only" onClick={undo} disabled={!past && !ui.drawing} aria-label={ui.drawing ? 'Back one corner' : 'Undo'} title={ui.drawing ? 'Back one corner (Ctrl+Z)' : 'Undo (Ctrl+Z)'}>
-              <Undo2 size={18} />
-            </button>
-            <button className="icon-btn desk-only" onClick={redo} disabled={!future} aria-label="Redo" title="Redo (Ctrl+Shift+Z)">
-              <Redo2 size={18} />
-            </button>
-          </>
-        )}
+        {/* the tools have it to hand on a phone's plan */}
+        <UndoRedo className={ui.mode === '2d' ? 'desk-only' : ''} />
         <button className={`icon-btn ${hiddenCount ? 'on' : ''}`} onClick={() => setUi({ panel: 'circuits' })} aria-label="Filter circuits" title="Show or hide circuits">
           <ListFilter size={18} />
         </button>
@@ -329,6 +286,15 @@ export function ModelTab() {
         </button>
       </div>
 
+      {hiddenCount > 0 && (
+        <div className="only-bar" role="status">
+          <EyeOff size={15} />
+          <span className="grow ellipsis">{solo ? `Showing only ${solo.name}` : `${hiddenCount} circuit${hiddenCount === 1 ? ' is' : 's are'} hidden`}</span>
+          <button className="btn sm" onClick={() => setUi({ solo: undefined, hidden: {}, highlightCables: [] })}>
+            Show all
+          </button>
+        </div>
+      )}
       <div className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''}`}>
         {is2d ? (
           onWall ? (

@@ -16,6 +16,8 @@ import { PhotosView } from './Photos'
 import { PricesView } from './Prices'
 import { ShareView } from './Share'
 import { CompanyStrip } from '../ui/Company'
+import { UndoRedo } from '../ui/Undo'
+import { setBuildKind } from '../model/site'
 
 type View = NonNullable<ReturnType<typeof useUi>['moreView']>
 
@@ -109,10 +111,10 @@ export function MoreTab() {
   const ro = useStore(readOnly)
   const theme = useStore((s) => s.settings.theme)
   const customer = useAccount((s) => s.me?.role) === 'customer'
-  const { mutate, setUi, setSettings, closeProject, toastUndo } = useStore.getState()
+  const { mutate, setUi, jump, setSettings, closeProject, toastUndo } = useStore.getState()
   const view: View = ro && ui.moreView && OWN.includes(ui.moreView) ? 'menu' : (ui.moreView && ui.moreView in VIEW_TITLE ? ui.moreView : 'menu')
   // nothing is drawn on this job: leave out what only a drawing can answer
-  const bare = p.only === 'certs'
+  const bare = !!p.only
   const setView = (v: View) => setUi({ moreView: v })
   const todo = openCount(p)
   const pct = p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined
@@ -137,8 +139,9 @@ export function MoreTab() {
             <ChevronLeft size={18} /> More
           </button>
         )}
-        <div className="title ellipsis">{view === 'menu' ? p.name : VIEW_TITLE[view]}</div>
+        <div className="title ellipsis">{view === 'menu' ? p.name : view === 'prices' && p.only === 'paper' ? 'Quote and invoice' : VIEW_TITLE[view]}</div>
         <span className="grow" />
+        <UndoRedo />
         {!ro && (
           <button className="icon-btn" onClick={() => void openTourMenu()} aria-label="Guided demo" title="Guided demo — watch how everything is done">
             <CirclePlay size={19} />
@@ -152,10 +155,10 @@ export function MoreTab() {
             <>
               <Tiles title="On this job">
                 <Tile icon={<Search size={20} />} title="Find anything" text="Rooms, circuits, items, assets, notes — and go straight to them" onClick={() => setUi({ explorer: true, findFocus: true })} tone="var(--accent)" />
-                <Tile icon={<NotebookText size={20} />} title={ro || bare ? 'Notes and observations' : 'Notes, observations and faults'} text={ro ? 'What your electrician has noted for you' : bare ? 'To do, waiting on, snags, and what was found' : 'All in one list, each with the way to where it is'} onClick={() => setUi({ tab: 'notes', noteShow: undefined })} badge={todo} tone="#a78bfa" tour="tile-notes" />
-                {!bare && <Tile icon={<ClipboardList size={20} />} title="Progress" text={pct === undefined ? 'Stages of the job and the daily log' : `${pct}% of the job done`} onClick={() => setUi({ tab: 'progress' })} tone="var(--ok)" tour="tile-progress" />}
+                <Tile icon={<NotebookText size={20} />} title={ro || bare ? 'Notes and observations' : 'Notes, observations and faults'} text={ro ? 'What your electrician has noted for you' : bare ? 'To do, waiting on, snags, and what was found' : 'All in one list, each with the way to where it is'} onClick={() => jump({ tab: 'notes', noteShow: undefined })} badge={todo} tone="#a78bfa" tour="tile-notes" />
+                {!bare && <Tile icon={<ClipboardList size={20} />} title="Progress" text={pct === undefined ? 'Stages of the job and the daily log' : `${pct}% of the job done`} onClick={() => jump({ tab: 'progress' })} tone="var(--ok)" tour="tile-progress" />}
                 <Tile icon={<Images size={20} />} title="Photos" text={p.photos?.length ? `${p.photos.length} on this job, each with what it is of` : 'Boards, cable runs and faults, kept with what they are of'} onClick={() => setView('photos')} tone="#38bdf8" />
-                {!bare && <Tile icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => setUi({ tab: 'assets' })} badge={p.assets.length} tone="var(--blue)" tour="tile-assets" />}
+                {!bare && <Tile icon={<Package size={20} />} title="Assets" text="Every piece of equipment, its tag, service dates and where it is" onClick={() => jump({ tab: 'assets' })} badge={p.assets.length} tone="var(--blue)" tour="tile-assets" />}
                 {bare && !ro && <Tile icon={<DraftingCompass size={20} />} title="Add a build" text="Draw the building, wire it and walk round it. The certificates stay as they are" onClick={addBuild} tone="var(--accent)" tour="tile-build" />}
               </Tiles>
               {!(bare && ro) && <Tiles title="Paperwork">
@@ -165,13 +168,13 @@ export function MoreTab() {
               </Tiles>}
               <Tiles title="Set-up">
                 <Tile icon={<ListChecks size={20} />} title="Project details" text={ro ? 'The address and who the work is for' : 'Address, client, and where the job has got to'} onClick={() => setView('project')} />
-                {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Company and engineers" text="Your details, logo and test instruments" onClick={() => setUi({ screen: 'settings' })} />}
+                {!ro && <Tile icon={<SlidersHorizontal size={20} />} title="Company and engineers" text="Your details, logo and test instruments" onClick={() => jump({ screen: 'settings' })} />}
                 <Tile icon={<DatabaseBackup size={20} />} title={ro ? 'Settings' : 'Backup and settings'} text={ro ? 'Light or dark, and where this copy came from' : 'Keep your builds safe, wiring hints, light or dark'} onClick={() => setView('data')} />
               </Tiles>
               <Tiles title="Tools">
-                {!customer && <Tile icon={<Calculator size={20} />} title="Calculators" text="Cable size, highest Zs, R1+R2, adiabatic, and kW to amps" onClick={() => setUi({ screen: 'tools' })} />}
-                <Tile icon={<Workflow size={20} />} title="Working diagrams" text="Lighting and control circuits you can switch on and watch" onClick={() => setUi({ tab: 'circuits', labId: 'home' })} tone="#f472b6" tour="tile-lab" />
-                {!ro && <Tile icon={<Library size={20} />} title="Certificate library" text="Every certificate on this device" onClick={() => setUi({ screen: 'library' })} />}
+                {!customer && <Tile icon={<Calculator size={20} />} title="Calculators" text="Cable size, highest Zs, R1+R2, adiabatic, and kW to amps" onClick={() => jump({ screen: 'tools' })} />}
+                <Tile icon={<Workflow size={20} />} title="Working diagrams" text="Lighting and control circuits you can switch on and watch" onClick={() => jump({ tab: 'circuits', labId: 'home' })} tone="#f472b6" tour="tile-lab" />
+                {!ro && <Tile icon={<Library size={20} />} title="Certificate library" text="Every certificate on this device" onClick={() => jump({ screen: 'library' })} />}
                 {!ro && <Tile icon={<CirclePlay size={20} />} title="Guided demo" text="Watch how everything is done, a part at a time" onClick={() => void openTourMenu()} />}
                 <Tile icon={<FolderOpen size={20} />} title={customer ? 'My builds' : 'All projects'} text="Close this one and choose another" onClick={() => void closeProject()} />
               </Tiles>
@@ -203,16 +206,32 @@ export function MoreTab() {
                     onChange={(v) => mutate((d) => void (v ? (d.status = v) : delete d.status))}
                     options={[{ value: '', label: 'Not set' }, ...JOB_STATUSES.map((x) => ({ value: x.id, label: x.label }))]}
                   />
-                  <Select<'' | 'certs'>
+                  <Select<'' | 'certs' | 'paper'>
                     label="What this job is for"
                     value={p.only ?? ''}
                     onChange={(v) => mutate((d) => void (v ? (d.only = v) : delete d.only))}
                     options={[
                       { value: '', label: 'A build, with its certificates' },
                       { value: 'certs', label: 'Certificates only' },
+                      { value: 'paper', label: 'Only a quote or an invoice' },
                     ]}
                     hint={bare ? 'The pages for drawing, wiring and testing are put away. Nothing on them is lost.' : undefined}
                   />
+                  {!bare && (
+                    <Select<'house' | 'site'>
+                      label="A house, or a site"
+                      value={p.kind ?? 'house'}
+                      onChange={(v) => {
+                        mutate((d) => setBuildKind(d, v))
+                        toastUndo(v === 'site' ? 'Now a site: add buildings and roads on the site plan' : 'Now a house or single building')
+                      }}
+                      options={[
+                        { value: 'house', label: 'A house or single building' },
+                        { value: 'site', label: 'A site of several buildings' },
+                      ]}
+                      hint="Nothing drawn is lost either way"
+                    />
+                  )}
                   {!bare && <Num label="Cable slack allowance" unit="%" value={p.slackPct} min={0} required hint="Added to modelled cable lengths for terminations and routing" onChange={(v) => mutate((d) => void (d.slackPct = v!), 'ps')} />}
                 </div>
               </div>

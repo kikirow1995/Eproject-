@@ -107,7 +107,15 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Take a photo of anything: a room, an item, a board, a cable, a note, a defect or a day's work. Say what it shows and draw an arrow, a ring or a line on it. **More → Photos** has every photo of the job by date or by what it shows, and takes you to where it was taken.
 - Photos are made smaller as they come in, kept on the device with the job, and go with it into a backup. Photos of defects can be printed with a condition report. A client's copy has the photos unless you leave them out, and any one photo can be kept out of it.
 
+**Finding your way, and changing your mind**
+- **Home** is always first in the menu, on every page of every job. When something takes you off to another page, a strip along the top takes you straight back to where you were.
+- Every change has Undo, and every choice can be changed later: the kind of job in Progress, the form a certificate is on or the job it belongs to, the board a circuit starts from, a house into a site and back. A deleted job is under **Recently deleted** on the home screen for 30 days.
+- Anything the app points out by itself (a check, a fault, a warning, a reminder) has a **×**. Get rid of one, all of that kind, or every check that goes by length when the drawing is not to scale. What you have put away is listed, and can be brought back.
+- Panels over the drawing can be dragged by the heading, sized from the corner and folded away. They stay where you put them.
+
 **Prices, quotes and invoices**
+- **Quotes** in the main menu has every quote and invoice, what is waiting for an answer, what is owed and what is overdue. Start one from there or from the home screen, for a job picked from a list or straight to a client with no job and no account.
+- See the PDF in the app before it goes: zoom in, print, save or send it. Send it from the phone's Share sheet or by email, or put it in the account of a customer who has one, where they can say yes or no. A job can have as many as it needs.
 - **More → Materials and prices** counts everything the drawing takes: cable by type and size, accessories, connectors, protective devices and boards. Put in what you pay for each once, and it is used for every job after that. Send the list to the wholesaler as text, or save it as a spreadsheet.
 - **Quote** adds your mark-up, the time to fit it all at your hourly rate, anything else you want to charge for, discount and VAT. Quote for the whole job or for some of the circuits, take things out, and change how many. Choose how much the customer sees: one price for the job, labour and materials apart, or every line with its price. It comes out as a PDF with your logo and a place to sign.
 - **Invoice** is made from the quote, with when it is to be paid by, what has been paid so far and how to pay you. If the job has changed since you quoted, it says so and lets you charge what was agreed.
@@ -122,6 +130,7 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Jobs, photos, settings and templates are in the account and on every device signed in to it. Everything still works with no signal and catches up afterwards. A job changed in two places at once is kept both ways.
 - A customer can ask for somebody else's work to be added to their build: they pay for each request and send in the certificate, and the engineer accepts it, turns it down, or says what a visit would cost.
 - The creator can offer a customer a package at its own price, such as testing every five years, and sees which tests are coming up.
+- Quotes and invoices can be put in a customer's account, whether or not they pay for a membership. You see when they have opened one and what they said.
 - Memberships and requests are paid by card on Stripe's own page.
 
 Also: observations pinned to the plan, calculators (cable size, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo with an Undo button on every deletion, project backup and import, light and dark themes.

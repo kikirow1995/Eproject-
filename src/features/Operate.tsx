@@ -9,6 +9,7 @@ import { pointKind } from '../model/catalog'
 import { groupLetter, groupOfFan, groupOfLight, groupsOfSwitch, isSwitch, wayOf, worked } from '../model/lighting'
 import { allTo, breaker, flip, isPressed, setIsOn, setOperate, stateOf, workingOf } from '../model/operate'
 import { useProject, useStore, useUi } from '../model/store'
+import { useFloating } from '../ui/floating'
 import type { ID, Point, Project, SwitchGroup } from '../model/types'
 
 const roomOf = (p: Project, pt: Point) => {
@@ -42,6 +43,7 @@ export function OperateHud() {
   const p = useProject()
   const ui = useUi()
   const { setUi } = useStore.getState()
+  const f = useFloating('switches')
   const w = useMemo(() => workingOf(p, ui.sw, ui.off), [p, ui.sw, ui.off])
   const at = ui.opAt
   const pt = at?.t === 'point' ? p.points.find((x) => x.id === at.id) : undefined
@@ -113,8 +115,9 @@ export function OperateHud() {
     )
 
   return (
-    <div className="float op-hud" role="region" aria-label="Working the switches" data-tour="operate-panel">
-      <div className="op-head">
+    <div className={`float op-hud ${f.shut ? 'folded' : ''}`} ref={f.ref} role="region" aria-label="Working the switches" data-tour="operate-panel">
+      <div className="op-head" {...f.head}>
+        {f.grip}
         <Lightbulb size={16} color="var(--accent)" fill={w.lit.size ? 'var(--accent)' : 'none'} />
         <b className="grow ellipsis">{w.lit.size ? `${w.lit.size} light${w.lit.size > 1 ? 's' : ''} on` : 'All lights off'}</b>
         {ui.mode !== '2d' && (
@@ -133,8 +136,10 @@ export function OperateHud() {
             <X size={16} />
           </button>
         )}
+        {f.tools}
       </div>
-      <div className="op-body">{body}</div>
+      {!f.shut && <div className="op-body">{body}</div>}
+      {f.corner}
     </div>
   )
 }

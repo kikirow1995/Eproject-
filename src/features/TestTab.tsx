@@ -1,9 +1,9 @@
 import { Activity, ArrowLeftRight, Calculator, ChevronDown, ChevronRight, Eye, Footprints, ListChecks, SearchCheck, Unplug } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
-import { IR_MIN_MOHM, high, isOpen, low } from '../elec/bs7671'
+import { IR_MIN_MOHM, isOpen, low } from '../elec/bs7671'
 import { calcAll, judgeZs, locateFault, measuredZdb, pointToPoint, type CircuitResult, type PointExpectation } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
-import { FAULT_GROUP, calcZs, confirmCircuits, expectations, expectedCount, faultCounts, findings, ifBroken, isExpected, legRows, putReading, siteFaults, takeCalcZs, testSteps, type Fault, type FaultGroup, type TestStep } from '../elec/readings'
+import { FAULT_GROUP, calcZs, confirmCircuits, expectations, expectedCount, faultCounts, findingKey, findings, ifBroken, isExpected, legRows, over, putReading, siteFaults, takeCalcZs, testSteps, type Fault, type FaultGroup, type TestStep } from '../elec/readings'
 import { nodeKey, nodeName } from '../elec/routes'
 import { pointKind } from '../model/catalog'
 import { coreLetters } from '../model/lighting'
@@ -19,6 +19,9 @@ import { CompanyStrip } from '../ui/Company'
 import { FaultsButton } from './Faults'
 import { twice } from '../ui/lazy'
 import type { AcrossStart } from '../certs/AcrossSheet'
+import { isAway } from '../model/away'
+import { Heed, RidButton } from '../ui/Heed'
+import { UndoRedo } from '../ui/Undo'
 
 const AcrossSheet = lazy(() => twice(() => import('../certs/AcrossSheet')))
 
@@ -212,7 +215,7 @@ function Schedule({ onAcross }: { onAcross: (s: AcrossStart) => void }) {
       {p.boards.map((b) => {
         const cs = p.circuits.filter((c) => c.boardId === b.id).sort((a, c) => a.way - c.way)
         if (!cs.length) return null
-        const notes = cs.flatMap((c) => findings(p, res.get(c.id)!).map((f) => ({ c, f })))
+        const notes = cs.flatMap((c) => findings(p, res.get(c.id)!).map((f) => ({ c, f }))).filter(({ c, f }) => !isAway(p, findingKey(c.id, f), `t:${f.code}`))
         const steps = new Map(cs.map((c) => [c.id, testSteps(res.get(c.id)!)]))
         // a column for every test that any circuit here has, in the order they are done
         const all = [...steps.values()].flat()
@@ -334,13 +337,10 @@ function Schedule({ onAcross }: { onAcross: (s: AcrossStart) => void }) {
             )}
             {notes.length > 0 && (
               <div className="col gap4">
-                {notes.map(({ c, f }, i) => (
-                  <div key={i} className={`issue ${f.level === 'pass' ? 'info' : f.level}`}>
-                    <span className="swatch" style={{ background: c.color, marginTop: 2 }} />
-                    <div className="grow">
-                      <b>{c.name}:</b> {f.text}
-                    </div>
-                  </div>
+                {notes.map(({ c, f }) => (
+                  <Heed key={findingKey(c.id, f)} k={findingKey(c.id, f)} kind={`t:${f.code}`} level={f.level === 'pass' ? 'info' : f.level} title={`${circuitRef(p, c)}. ${c.name}`} text={f.text} lead={<span className="swatch" style={{ background: c.color, marginTop: 2 }} />}>
+                    <b>{c.name}:</b> {f.text}
+                  </Heed>
                 ))}
               </div>
             )}
@@ -369,7 +369,7 @@ function CircuitPicker({ value, onChange }: { value: ID | undefined; onChange: (
 function showInModel(c: Circuit, cableIds: ID[], pointId?: ID, walk?: boolean) {
   const st = useStore.getState()
   if (pointId) st.goTo({ t: 'point', id: pointId }, walk)
-  st.setUi({ tab: 'model', solo: c.id, activeCircuitId: c.id, highlightCables: cableIds, layers: { ...st.ui.layers, cables: true } })
+  st.jump({ tab: 'model', solo: c.id, activeCircuitId: c.id, highlightCables: cableIds, layers: { ...st.ui.layers, cables: true } })
 }
 
 function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossStart) => void }) {
@@ -380,12 +380,13 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
   if (!r || !data) return null
   const c = r.circuit
   const fault = locateFault(p, r)
+  const faultGone = isAway(p, `f:${c.id}`, `f:${fault.kind}`, fault.kind !== 'open')
   const ring = c.kind === 'ring'
   const rows = data.order.map((o) => ({ o, ref: r.graph.refs[o.node] })).filter((x) => x.ref.t === 'p')
   const box = (pt: Point, e: PointExpectation, key: 'r1r2' | 'zs' | 'ringLN' | 'ringLE') => {
     const v = pt.test[key]
     const exp = e[key]
-    const bad = key === 'zs' ? judgeZs(r, v)?.level === 'fail' : isOpen(v) || (e.connected && exp !== undefined && high(v, exp))
+    const bad = key === 'zs' ? judgeZs(r, v)?.level === 'fail' : isOpen(v) || (e.connected && exp !== undefined && over(r, v, exp))
     const carried = isExpected(pt.test, key)
     return (
       <>
@@ -405,13 +406,13 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
         </button>
       </div>
       <Carried n={expectedCount(p, [c])} ids={[c.id]} />
-      <div className={`issue ${fault.kind === 'ok' ? 'info' : fault.kind === 'nodata' ? 'info' : 'fail'}`} style={{ alignItems: 'center' }}>
+      <div className={`issue ${fault.kind === 'ok' || fault.kind === 'nodata' || faultGone ? 'info' : 'fail'}`} style={{ alignItems: 'center' }}>
         <SearchCheck size={18} style={{ flex: '0 0 auto' }} />
         <div className="grow">
           <b>Fault finder: </b>
-          {fault.text}
+          {faultGone ? 'what it found here has been put away.' : fault.text}
         </div>
-        {fault.cableIds.length > 0 && (
+        {fault.cableIds.length > 0 && !faultGone && (
           <>
             <button className="btn sm" onClick={() => showInModel(c, fault.cableIds, fault.pointIds[0])}>
               <Eye size={14} /> Show
@@ -421,6 +422,7 @@ function Points({ circuitId, onAcross }: { circuitId: ID; onAcross: (s: AcrossSt
             </button>
           </>
         )}
+        {fault.kind !== 'ok' && fault.kind !== 'nodata' && !faultGone && <RidButton k={`f:${c.id}`} kind={`f:${fault.kind}`} title={`${circuitRef(p, c)}. ${c.name}`} text={fault.text} measured={fault.kind !== 'open'} />}
       </div>
       {phone ? (
         <div className="col gap4">
@@ -628,10 +630,12 @@ function P2P({ circuitId }: { circuitId: ID }) {
                 <div className="issue fail">
                   Open circuit: there is a break on the {x.edges.length} cable leg{x.edges.length === 1 ? '' : 's'} between these two points, or a conductor out of its terminal. Halve the run and test again to close in on it.
                 </div>
-              ) : high(meas, expected) ? (
+              ) : over(r, meas, expected) ? (
                 <div className="issue fail">
                   {(meas - expected).toFixed(2)} Ω higher than the {fmtOhm(expected, 3)} Ω expected. The extra resistance is somewhere on the {x.edges.length} cable leg{x.edges.length === 1 ? '' : 's'} between these two points — halve the run and test again to close in on it.
                 </div>
+              ) : r.loose ? (
+                <div className="issue info">Written against {fmtOhm(expected, 3)} Ω from the drawing, which is not to scale.</div>
               ) : low(meas, expected) ? (
                 <div className="issue warn">Lower than expected — the actual route is shorter than it was drawn, or there is a parallel path (an interconnection or a bridged ring).</div>
               ) : (
@@ -676,7 +680,7 @@ function Legs({ circuitId }: { circuitId: ID }) {
           value={k.measured}
           placeholder={fmtOhm(row.r1r2)}
           title={`Line and cpc together, end to end — expect about ${fmtOhm(row.r1r2)} Ω`}
-          state={high(k.measured, row.r1r2) ? 'bad' : 'ok'}
+          state={over(r, k.measured, row.r1r2) ? 'bad' : 'ok'}
           onChange={(v) =>
             useStore.getState().mutate((d) => {
               const x = d.cables.find((q) => q.id === k.id)
@@ -685,9 +689,9 @@ function Legs({ circuitId }: { circuitId: ID }) {
           }
         />
       ),
-      r1: <Cell label="Line, end to end" marks={false} value={t.r1} placeholder={fmtOhm(row.r1)} title={`Line, end to end — expect about ${fmtOhm(row.r1)} Ω`} state={high(t.r1, row.r1) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r1 = figure(v)), 'a')} />,
-      rn: <Cell label="Neutral, end to end" marks={false} value={t.rn} placeholder={fmtOhm(row.rn)} title={`Neutral, end to end — expect about ${fmtOhm(row.rn)} Ω`} state={high(t.rn, row.rn) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.rn = figure(v)), 'n')} />,
-      r2: <Cell label="cpc, end to end" marks={false} value={t.r2} placeholder={fmtOhm(row.r2)} title={`cpc, end to end — expect about ${fmtOhm(row.r2)} Ω`} state={high(t.r2, row.r2) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r2 = figure(v)), 'c')} />,
+      r1: <Cell label="Line, end to end" marks={false} value={t.r1} placeholder={fmtOhm(row.r1)} title={`Line, end to end — expect about ${fmtOhm(row.r1)} Ω`} state={over(r, t.r1, row.r1) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r1 = figure(v)), 'a')} />,
+      rn: <Cell label="Neutral, end to end" marks={false} value={t.rn} placeholder={fmtOhm(row.rn)} title={`Neutral, end to end — expect about ${fmtOhm(row.rn)} Ω`} state={over(r, t.rn, row.rn) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.rn = figure(v)), 'n')} />,
+      r2: <Cell label="cpc, end to end" marks={false} value={t.r2} placeholder={fmtOhm(row.r2)} title={`cpc, end to end — expect about ${fmtOhm(row.r2)} Ω`} state={over(r, t.r2, row.r2) ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.r2 = figure(v)), 'c')} />,
       ir: <Cell kind="ir" label="Insulation resistance of this leg" marks={false} value={t.ir} placeholder="≥ 1" title="Insulation resistance of this leg, MΩ" state={t.ir !== undefined && t.ir < IR_MIN_MOHM ? 'bad' : 'ok'} onChange={(v) => setLegTest(k.id, (x) => void (x.ir = figure(v)), 'i')} />,
     }
   }
@@ -877,6 +881,7 @@ export function TestTab() {
           ]}
         />
         <span className="grow" />
+        <UndoRedo />
         <FaultsButton />
       </div>
       <div className="page">

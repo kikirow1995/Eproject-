@@ -5,11 +5,11 @@ import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderO
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { downloadText } from '../model/actions'
 import { today } from '../model/ops'
-import { migrate, useStore } from '../model/store'
+import { migrate, useStore, wayBack } from '../model/store'
 import type { Certificate, CertTemplate, Project } from '../model/types'
 import { storage } from '../platform/storage'
 import { Empty, fmtDate, Seg, useIsPhone } from '../ui/kit'
-import { downloadPdf, toCalendar } from './actions'
+import { lookAtPdf, toCalendar } from './actions'
 import './certs.css'
 import { FORMS } from './forms'
 import { duplicateNumbers, isDuplicate } from './numbering'
@@ -127,8 +127,10 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
   const count = (v: Show) => (entries ?? []).filter((r) => is(r, v)).length
 
   const go = async (r: RegisterRow) => {
+    // back from it is back to this list, not to the certificates of the job it is on
+    const from = wayBack(useStore.getState())
     if (useStore.getState().project?.id !== r.p.id) await openProject(r.p.id)
-    setUi({ screen: 'project', tab: 'certs', certId: r.c.id })
+    setUi({ screen: 'project', tab: 'certs', certId: r.c.id, from })
   }
 
   return (
@@ -245,7 +247,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
                       aria-label={`Download ${r.no} as a PDF`}
                       onClick={(ev) => {
                         ev.stopPropagation()
-                        void downloadPdf(r.c, r.p)
+                        void lookAtPdf(r.c, r.p)
                       }}
                     >
                       <FileDown size={17} />

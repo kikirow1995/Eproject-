@@ -35,7 +35,7 @@ export function CompanyStrip({ phone, ask }: { phone?: boolean; ask?: boolean })
   if (theirs) return null
   if (!name && !c.logo)
     return ask ? (
-      <button className="btn ghost sm co-ask" onClick={() => useStore.getState().setUi({ screen: 'settings' })}>
+      <button className="btn ghost sm co-ask" onClick={() => useStore.getState().jump({ screen: 'settings' })}>
         <ImagePlus size={16} /> Add your company name and logo
       </button>
     ) : null

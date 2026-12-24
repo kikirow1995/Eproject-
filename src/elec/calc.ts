@@ -2,6 +2,7 @@
 
 import { roomForItem } from '../geom/geom'
 import { whileStill } from '../geom/still'
+import { isAway } from '../model/away'
 import { isLuminaire, pointKind } from '../model/catalog'
 import { defaultSupply } from '../model/ops'
 import type { Board, Cable, Circuit, ID, NodeRef, Point, Project, RcdType } from '../model/types'
@@ -40,7 +41,17 @@ export interface Issue {
   level: 'fail' | 'warn' | 'info'
   text: string
   reg?: string
+  /** What kind of thing it is, whatever its figures come to: what it is known by once it has been put away. */
+  code: string
+  /** Which of several of that kind. */
+  sub?: string
+  /** It follows from the lengths drawn. */
+  measured?: boolean
 }
+
+/** What a check on a circuit is put away under. */
+export const issueKey = (c: ID, i: Pick<Issue, 'code' | 'sub'>) => `d:${c}:${i.code}${i.sub ? `:${i.sub}` : ''}`
+export const issueKind = (i: Pick<Issue, 'code'>) => `d:${i.code}`
 
 export interface CircuitResult {
   circuit: Circuit
@@ -104,11 +115,16 @@ export interface CircuitResult {
   /** The three sums, each on its own. 'open': there is no length to go by. */
   checks: { capacity: Verdict; vd: Verdict; zs: Verdict }
   issues: Issue[]
+  /** The ones that have been put away. */
+  away: Issue[]
+  /** The drawing is not to scale, and its length comes from there: nothing measured is to be held against it. */
+  loose: boolean
   /** 'open': nothing runs back to the board yet, so there is no telling. */
   status: 'pass' | 'warn' | 'fail' | 'open'
 }
 
-export type Verdict = 'pass' | 'fail' | 'warn' | 'open'
+/** 'away': it does not come out, and that has been put away. */
+export type Verdict = 'pass' | 'fail' | 'warn' | 'open' | 'away'
 
 export interface RcdOf {
   /** Rated tripping current, mA. Not known where a main switch has not been given one. */
@@ -373,6 +389,14 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
 /** Circuits that are plainly for power. Alarms, and whatever is put down as "other", may be wired as lighting is. */
 const POWER = new Set<Circuit['kind']>(['radial', 'cooker', 'shower', 'immersion', 'heating', 'ev', 'motor', 'distribution'])
 
+const putBy = (p: Project, c: Circuit, i: Issue) => isAway(p, issueKey(c.id, i), issueKind(i), i.measured)
+
+/** What so many checks come to between them. */
+function verdict(p: Project, c: Circuit, issues: Issue[]): Verdict {
+  const bad = issues.filter((i) => i.level === 'fail')
+  return !bad.length ? 'pass' : bad.every((i) => putBy(p, c, i)) ? 'away' : 'fail'
+}
+
 function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const board = j.boards.get(c.boardId)
   const cable = CABLE_TYPE[c.cable]
@@ -398,16 +422,16 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const Iz = It === undefined ? undefined : It * Ca * Cg * Ci * Cf * Cc
   if (It === undefined) {
     issues.push({
-      level: 'fail',
+      code: 'method', level: 'fail',
       text: `${cable.short} ${c.csa} mm² has no tabulated rating for Reference Method ${c.method}. Choose a method that applies to this cable.`,
       reg: `Table ${cable.table}`,
     })
   } else if (Iz !== undefined) {
     if (c.kind === 'ring') {
-      if (Iz < 20) issues.push({ level: 'fail', text: `Ring final cable capacity Iz ${Iz.toFixed(1)} A is below the 20 A minimum.`, reg: '433.1.204' })
-      if (In > 32) issues.push({ level: 'fail', text: 'A ring final circuit must be protected by a 30 A or 32 A device.', reg: '433.1.204' })
+      if (Iz < 20) issues.push({ code: 'ring-20', level: 'fail', text: `Ring final cable capacity Iz ${Iz.toFixed(1)} A is below the 20 A minimum.`, reg: '433.1.204' })
+      if (In > 32) issues.push({ code: 'ring-32', level: 'fail', text: 'A ring final circuit must be protected by a 30 A or 32 A device.', reg: '433.1.204' })
     } else if (Iz < In) {
-      issues.push({ level: 'fail', text: `Cable capacity Iz ${Iz.toFixed(1)} A is less than the device rating In ${In} A.`, reg: '433.1.1' })
+      issues.push({ code: 'capacity', level: 'fail', text: `Cable capacity Iz ${Iz.toFixed(1)} A is less than the device rating In ${In} A.`, reg: '433.1.1' })
     }
     // any cable that is not the circuit's own size
     const least = new Map<string, number>()
@@ -422,19 +446,19 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       const iz = it * factorCa(t.temp, around, buried) * Cg * Ci * Cf * Cc
       if (iz < (c.kind === 'ring' ? 20 : In)) least.set(`${t.short} ${z.csa} mm²`, iz)
     }
-    for (const [what, iz] of least) issues.push({ level: 'warn', text: `The ${what} cable on this circuit carries ${iz.toFixed(1)} A, less than the ${c.kind === 'ring' ? '20 A a ring needs' : `device rating of ${In} A`}.`, reg: '433.1.1' })
-    for (const what of thin) issues.push({ level: 'warn', text: `The ${what} cable on this circuit is smaller than the ${smallest} mm² ${c.kind === 'ring' ? 'a ring final needs' : 'a power circuit needs'}.`, reg: c.kind === 'ring' ? '433.1.204' : 'Table 52.3' })
-    if (Ib > In) issues.push({ level: 'fail', text: `Design current Ib ${Ib.toFixed(1)} A exceeds the device rating In ${In} A.`, reg: '433.1.1' })
+    for (const [what, iz] of least) issues.push({ code: 'leg-capacity', sub: what, level: 'warn', text: `The ${what} cable on this circuit carries ${iz.toFixed(1)} A, less than the ${c.kind === 'ring' ? '20 A a ring needs' : `device rating of ${In} A`}.`, reg: '433.1.1' })
+    for (const what of thin) issues.push({ code: 'leg-size', sub: what, level: 'warn', text: `The ${what} cable on this circuit is smaller than the ${smallest} mm² ${c.kind === 'ring' ? 'a ring final needs' : 'a power circuit needs'}.`, reg: c.kind === 'ring' ? '433.1.204' : 'Table 52.3' })
+    if (Ib > In) issues.push({ code: 'design-current', level: 'fail', text: `Design current Ib ${Ib.toFixed(1)} A exceeds the device rating In ${In} A.`, reg: '433.1.1' })
   }
 
   if (c.csa < smallest) {
     issues.push(
       c.kind === 'ring'
-        ? { level: 'fail', text: `A ring final needs at least ${MIN_RING} mm² live conductors in this cable; this one is ${c.csa} mm².`, reg: '433.1.204' }
-        : { level: 'fail', text: `A power circuit needs at least ${MIN_POWER} mm² live conductors; ${c.csa} mm² is for lighting.`, reg: 'Table 52.3' },
+        ? { code: 'size', level: 'fail', text: `A ring final needs at least ${MIN_RING} mm² live conductors in this cable; this one is ${c.csa} mm².`, reg: '433.1.204' }
+        : { code: 'size', level: 'fail', text: `A power circuit needs at least ${MIN_POWER} mm² live conductors; ${c.csa} mm² is for lighting.`, reg: 'Table 52.3' },
     )
   }
-  const capacity: Verdict = issues.some((i) => i.level === 'fail') ? 'fail' : 'pass'
+  const capacity = verdict(p, c, issues)
 
   // ── Lengths ──
   const r1m = R20[c.csa] ?? 0
@@ -476,31 +500,32 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   }
   if (lengthSource === 'none') {
     issues.push({
-      level: 'info',
+      code: 'no-length', level: 'info',
       text: pts.length || g.edges.length ? 'No cable back to the board yet, so voltage drop and Zs cannot be checked. Run one, or enter a length.' : 'Nothing on this circuit yet — place points on it, or enter a length, to check voltage drop and Zs.',
     })
   }
   if (c.kind === 'ring' && lengthSource === 'model' && !ring) {
     const legs = g.adj[g.board]?.length ?? 0
-    issues.push({ level: 'warn', text: legs > 1 ? 'The ring is broken part-way round: both its legs are at the board, but they do not meet.' : 'Ring is not closed: the last point is not connected back to the board.' })
+    issues.push({ code: 'ring-open', level: 'warn', text: legs > 1 ? 'The ring is broken part-way round: both its legs are at the board, but they do not meet.' : 'Ring is not closed: the last point is not connected back to the board.' })
   }
   if (g.edges.length && lengthSource !== 'none') {
     const off = pts.filter((pt) => !isFinite(reach[g.index.get(`p:${pt.id}`) ?? -1] ?? Infinity)).length
-    if (off) issues.push({ level: 'warn', text: `${off} point${off === 1 ? ' on this circuit has' : 's on this circuit have'} no cable back to the board.` })
+    if (off) issues.push({ code: 'unreached', level: 'warn', text: `${off} point${off === 1 ? ' on this circuit has' : 's on this circuit have'} no cable back to the board.` })
   }
 
   // ── What it feeds ──
-  if (board && feedsItself(p, board.id)) issues.push({ level: 'fail', text: `${board.name} is set as supplied from a circuit that it feeds itself. Choose where it is really supplied from.` })
-  if (phases === 1) for (const b of j.fed.get(c.id) ?? NONE) if (b.phases === 3) issues.push({ level: 'warn', text: `${b.name} is a three-phase board, but this circuit is single-phase. Set its phase to 3P.` })
+  if (board && feedsItself(p, board.id)) issues.push({ code: 'feeds-itself', level: 'fail', text: `${board.name} is set as supplied from a circuit that it feeds itself. Choose where it is really supplied from.` })
+  if (phases === 1) for (const b of j.fed.get(c.id) ?? NONE) if (b.phases === 3) issues.push({ code: 'phases', sub: b.id, level: 'warn', text: `${b.name} is a three-phase board, but this circuit is single-phase. Set its phase to 3P.` })
 
   // ── Voltage drop ──
+  const byDrawing = lengthSource === 'model'
   const mv = mvPerAm(c.cable, c.csa, phases)
   // a circuit with nothing but lights on it is a lighting circuit, whatever it was put in as
   const lit = c.kind === 'lighting' || (pts.some((x) => isLuminaire(x.kind)) && pts.every((x) => isLuminaire(x.kind) || pointKind(x.kind).watts === 0))
   const vdLimit = c.maxVd ?? (lit ? VD_LIMIT.lighting : VD_LIMIT.other)
   const zb = upstream(p, j, board)
   if (lengthSource !== 'none' && (zb.noZ || zb.noDrop)) {
-    issues.push({ level: 'warn', text: `The sub-main to ${board?.name || 'this board'} has no cable or length yet, so ${zb.noZ ? 'the volt drop and Zs here leave' : 'the volt drop here leaves'} it out. Draw its cable, or type in its length.` })
+    issues.push({ code: 'sub-main', level: 'warn', text: `The sub-main to ${board?.name || 'this board'} has no cable or length yet, so ${zb.noZ ? 'the volt drop and Zs here leave' : 'the volt drop here leaves'} it out. Draw its cable, or type in its length.` })
   }
   let vd: number | undefined
   let vdPct: number | undefined
@@ -510,7 +535,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     vdPct = zb.drop + (vd / volts(p, phases)) * 100
     if (vdPct > vdLimit) {
       issues.push({
-        level: 'fail',
+        code: 'volt-drop', measured: byDrawing, level: 'fail',
         text: `Voltage drop ${vdPct.toFixed(2)} % exceeds the ${vdLimit} % limit: ${vd.toFixed(2)} V in this circuit${zb.drop > 0.005 ? `, and ${zb.drop.toFixed(2)} % before it gets to ${board?.name || 'the board'}` : ''}.`,
         reg: '525 / Appendix 4',
       })
@@ -533,31 +558,33 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       zsMax = rcdZs
       zsByRcd = true
     } else {
-      issues.push({ level: 'warn', text: rcd ? `TT system: ${board?.name || 'the board'} has an RCD main switch with no rating set. Enter its IΔn on the board, to check Zs against it.` : 'TT system: fault protection is normally provided by an RCD. Confirm disconnection can be achieved by the overcurrent device.', reg: '411.5.2' })
+      issues.push({ code: 'tt-rcd', level: 'warn', text: rcd ? `TT system: ${board?.name || 'the board'} has an RCD main switch with no rating set. Enter its IΔn on the board, to check Zs against it.` : 'TT system: fault protection is normally provided by an RCD. Confirm disconnection can be achieved by the overcurrent device.', reg: '411.5.2' })
     }
     const from = zeOf(p)
-    if (from.from === 'none') issues.push({ level: 'warn', text: 'TT system: no electrode resistance has been entered, so Zs here is not to be relied on. Enter RA, or a measured Ze, under Supply.', reg: '411.5.3' })
-    else if (from.from === 'electrode' && from.z > 200) issues.push({ level: 'info', text: `The earth electrode is ${from.z} Ω. Over 200 Ω may not stay steady as the ground dries: check it again, or add to it.`, reg: '411.5.3' })
+    if (from.from === 'none') issues.push({ code: 'tt-ra', level: 'warn', text: 'TT system: no electrode resistance has been entered, so Zs here is not to be relied on. Enter RA, or a measured Ze, under Supply.', reg: '411.5.3' })
+    else if (from.from === 'electrode' && from.z > 200) issues.push({ code: 'tt-high', level: 'info', text: `The earth electrode is ${from.z} Ω. Over 200 Ω may not stay steady as the ground dries: check it again, or add to it.`, reg: '411.5.3' })
   }
   if (zsMax === undefined && rcdZs !== undefined) {
     zsMax = rcdZs
     zsByRcd = true
   }
   if (zsMax === undefined) {
-    issues.push({ level: 'warn', text: 'Zs is not checked: the standard tables have no maximum for this device. Type in the maker’s figure under the device.', reg: '411.4.4' })
+    issues.push({ code: 'zs-none', level: 'warn', text: 'Zs is not checked: the standard tables have no maximum for this device. Type in the maker’s figure under the device.', reg: '411.4.4' })
   } else if (lengthSource !== 'none' && zsDesign > zsMax) {
     if (rcdZs !== undefined && !zsByRcd) {
       // it is the RCD that disconnects, so it is the RCD's limit that applies from here on
       zsByRcd = true
       const rz = rcdZs
       issues.push({
+        code: zsDesign > rz ? 'zs' : 'zs-rcd',
+        measured: byDrawing,
         level: zsDesign > rz ? 'fail' : 'warn',
         text: `Zs ${zsDesign.toFixed(2)} Ω exceeds the ${zsMax.toFixed(2)} Ω limit for the overcurrent device; disconnection relies on the RCD (max ${rz} Ω).`,
         reg: '411.4.204',
       })
       zsMax = rz
     } else {
-      issues.push({ level: 'fail', text: `Zs ${zsDesign.toFixed(2)} Ω exceeds the maximum ${zsMax.toFixed(2)} Ω for ${time} s disconnection.`, reg: '411.4.4' })
+      issues.push({ code: 'zs', measured: byDrawing, level: 'fail', text: `Zs ${zsDesign.toFixed(2)} Ω exceeds the maximum ${zsMax.toFixed(2)} Ω for ${time} s disconnection.`, reg: '411.4.4' })
     }
   }
   const zsMaxMeasured = zsMax === undefined ? undefined : zsByRcd ? zsMax : zsMax * MEASURED_ZS_FACTOR
@@ -570,7 +597,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       const ia = zb.z > 0 ? p.supply.u0 / zb.z : Infinity
       cpcMin = breakerCpc(c.ocpd, ia, cable.k)
       if (c.cpc < cpcMin - 0.005) {
-        issues.push({ level: 'warn', text: `The ${c.cpc} mm² earth may be too small for this breaker: about ${cpcMin.toFixed(1)} mm² is wanted for an earth fault of ${Math.round(ia)} A at the board. Check it against the maker’s let-through energy (I²t).`, reg: '543.1.3' })
+        issues.push({ code: 'earth-size', level: 'warn', text: `The ${c.cpc} mm² earth may be too small for this breaker: about ${cpcMin.toFixed(1)} mm² is wanted for an earth fault of ${Math.round(ia)} A at the board. Check it against the maker’s let-through energy (I²t).`, reg: '543.1.3' })
       }
     } else if (zsMax !== undefined && !zsByRcd) {
       const ia = (p.supply.u0 * CMIN) / zsMax
@@ -578,7 +605,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       const t = c.ocpd.type === 'MCCB' ? 0.1 : time
       cpcMin = adiabaticCsa(ia, t, cable.k)
       if (c.cpc < cpcMin) {
-        issues.push({ level: 'warn', text: `cpc ${c.cpc} mm² is below the ${cpcMin.toFixed(1)} mm² adiabatic minimum at ${Math.round(ia)} A for ${t} s.`, reg: '543.1.3' })
+        issues.push({ code: 'earth-size', level: 'warn', text: `cpc ${c.cpc} mm² is below the ${cpcMin.toFixed(1)} mm² adiabatic minimum at ${Math.round(ia)} A for ${t} s.`, reg: '543.1.3' })
       }
     }
   }
@@ -587,6 +614,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   if (c.ocpd.ka > 0 && zb.ipf > c.ocpd.ka + 0.005) {
     const cu = board?.kind === 'consumer-unit' && zb.ipf <= 16
     issues.push({
+      code: 'breaking',
       level: cu ? 'info' : 'warn',
       text: `The fault current at ${board?.name || 'the board'} is about ${zb.ipf.toFixed(1)} kA, more than the ${c.ocpd.ka} kA this device is marked with. ${cu ? 'Check the maker’s rating for the whole consumer unit: many are good for 16 kA as assembled.' : 'Use a higher-rated device, or check the maker’s figures for it behind the one before it.'}`,
       reg: '434.5.1',
@@ -596,26 +624,26 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   // ── Additional protection ──
   if (!rcd?.idn || rcd.idn > 30) {
     if (pts.some((pt) => isSocket(pt.kind)) && In <= 32) {
-      issues.push({ level: 'warn', text: 'Socket-outlets rated up to 32 A need additional protection by a 30 mA RCD.', reg: '411.3.3' })
+      issues.push({ code: 'rcd-sockets', level: 'warn', text: 'Socket-outlets rated up to 32 A need additional protection by a 30 mA RCD.', reg: '411.3.3' })
     }
     if (c.kind === 'lighting' && p.premises === 'domestic') {
-      issues.push({ level: 'warn', text: 'Lighting circuits in domestic premises need additional protection by a 30 mA RCD.', reg: '411.3.4' })
+      issues.push({ code: 'rcd-lights', level: 'warn', text: 'Lighting circuits in domestic premises need additional protection by a 30 mA RCD.', reg: '411.3.4' })
     }
     const inBath = pts.some((pt) => {
       const loc = findLevel(p, pt.buildingId, pt.levelId)
       const room = roomForItem(loc?.l, pt)
       return room?.type === 'bathroom'
     })
-    if (inBath) issues.push({ level: 'warn', text: 'Circuits serving a location containing a bath or shower need 30 mA RCD protection.', reg: '701.411.3.3' })
+    if (inBath) issues.push({ code: 'rcd-bath', level: 'warn', text: 'Circuits serving a location containing a bath or shower need 30 mA RCD protection.', reg: '701.411.3.3' })
   }
   if (c.kind === 'ev' && p.supply.earthing === 'TN-C-S (PME)') {
-    issues.push({ level: 'info', text: 'This supply is PME. A charge point for a car outdoors must not be left with a live earth if the supply neutral breaks: check that the charger has open-PEN protection built in, or fit a device for it, or give it an earth electrode of its own.', reg: '722.411.4.1' })
+    issues.push({ code: 'ev-pme', level: 'info', text: 'This supply is PME. A charge point for a car outdoors must not be left with a live earth if the supply neutral breaks: check that the charger has open-PEN protection built in, or fit a device for it, or give it an earth electrode of its own.', reg: '722.411.4.1' })
   }
   if (c.kind === 'ev' && rcd?.type === 'AC') {
-    issues.push({ level: 'warn', text: 'EV charging needs a Type A RCD with DC fault protection, or a Type B RCD.', reg: '722.531.3.101' })
+    issues.push({ code: 'ev-rcd', level: 'warn', text: 'EV charging needs a Type A RCD with DC fault protection, or a Type B RCD.', reg: '722.531.3.101' })
   }
   if (rcd?.type === 'AC') {
-    issues.push({ level: 'info', text: 'Type AC RCDs suit only loads with no DC components; Type A is the usual minimum.', reg: '531.3.3' })
+    issues.push({ code: 'type-ac', level: 'info', text: 'Type AC RCDs suit only loads with no DC components; Type A is the usual minimum.', reg: '531.3.3' })
   }
 
   // ── Ring expected values ──
@@ -637,7 +665,12 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     vd: vdPct === undefined ? 'open' : vdPct > vdLimit ? 'fail' : zb.noDrop ? 'warn' : 'pass',
     zs: none ? 'open' : zsMax === undefined ? 'warn' : zsDesign > zsMax ? 'fail' : zb.noZ || (tt && zeOf(p).from === 'none') ? 'warn' : 'pass',
   }
-  const status: CircuitResult['status'] = issues.some((i) => i.level === 'fail') ? 'fail' : lengthSource === 'none' ? 'open' : issues.some((i) => i.level === 'warn') ? 'warn' : 'pass'
+  const gone = (code: string) => isAway(p, issueKey(c.id, { code }), issueKind({ code }), byDrawing)
+  if (checks.vd === 'fail' && gone('volt-drop')) checks.vd = 'away'
+  if (checks.zs === 'fail' && gone('zs')) checks.zs = 'away'
+  const away = issues.filter((i) => putBy(p, c, i))
+  const left = away.length ? issues.filter((i) => !away.includes(i)) : issues
+  const status: CircuitResult['status'] = left.some((i) => i.level === 'fail') ? 'fail' : lengthSource === 'none' ? 'open' : left.some((i) => i.level === 'warn') ? 'warn' : 'pass'
   return {
     circuit: c,
     board,
@@ -681,7 +714,9 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     cpcMin,
     lamps,
     checks,
-    issues,
+    issues: left,
+    away,
+    loose: byDrawing && !!p.away?.loose,
     status,
   }
 }
@@ -700,7 +735,7 @@ function worksFrom(p: Project, j: Job, c: Circuit): unknown[] {
   const up = upstream(p, j, board)
   const pts = j.points.get(c.id) ?? NONE
   const cables = j.cables.get(c.id) ?? NONE
-  const from: unknown[] = [c, board, p.supply, p.premises, up.z, up.hot, up.source, up.drop, up.noZ, up.noDrop, up.ipf, currentOf(p, j, c), board && feedsItself(p, board.id), pts.length, cables.length]
+  const from: unknown[] = [c, board, p.supply, p.premises, p.away, up.z, up.hot, up.source, up.drop, up.noZ, up.noDrop, up.ipf, currentOf(p, j, c), board && feedsItself(p, board.id), pts.length, cables.length]
   if (c.kind === 'lighting') from.push(p.switching)
   for (const b of j.fed.get(c.id) ?? NONE) from.push(b)
   for (const pt of pts) from.push(pt)
@@ -809,14 +844,14 @@ export function pointExpectations(_p: Project, res: CircuitResult): Map<string, 
 }
 
 /** What to make of a measured Zs: nothing where it is within the limit. Above it, an RCD may still do the disconnecting. */
-export function judgeZs(r: CircuitResult, zs: number | undefined): { level: 'fail' | 'warn'; text: string } | undefined {
+export function judgeZs(r: CircuitResult, zs: number | undefined): { code: string; level: 'fail' | 'warn'; text: string } | undefined {
   if (zs === undefined || r.zsMaxMeasured === undefined || zs <= r.zsMaxMeasured) return undefined
-  if (isOpen(zs)) return { level: 'fail', text: 'Zs reads open circuit: there is no earth here, or no path back for a fault.' }
+  if (isOpen(zs)) return { code: 'zs-open', level: 'fail', text: 'Zs reads open circuit: there is no earth here, or no path back for a fault.' }
   const n = (x: number) => x.toFixed(2)
   const idn = r.rcd?.idn
   if (!r.zsByRcd && idn && zs <= maxZsRcd(idn))
-    return { level: 'warn', text: `Zs ${n(zs)} Ω is above the ${n(r.zsMaxMeasured)} Ω limit for a measured value with this device, so disconnection relies on the ${idn} mA RCD.` }
-  return { level: 'fail', text: `Zs ${n(zs)} Ω exceeds the ${n(r.zsMaxMeasured)} Ω limit for a measured value.` }
+    return { code: 'zs-rcd', level: 'warn', text: `Zs ${n(zs)} Ω is above the ${n(r.zsMaxMeasured)} Ω limit for a measured value with this device, so disconnection relies on the ${idn} mA RCD.` }
+  return { code: 'zs', level: 'fail', text: `Zs ${n(zs)} Ω exceeds the ${n(r.zsMaxMeasured)} Ω limit for a measured value.` }
 }
 
 export interface P2P {
@@ -974,8 +1009,9 @@ export function locateFault(p: Project, res: CircuitResult): FaultFinding {
     rows.push({ node: i, exp: e.r1r2, meas: pt.test.r1r2, route: res.lamps?.get(i)?.cables ?? pathEdges(g, tree, i).map((x) => g.edges[x].cable) })
   }
   if (rows.length === 0) return { kind: 'nodata', text: 'Record R1+R2 readings at points on this circuit to locate a fault.', cableIds: [], pointIds: [] }
-  const bad = (r: Reading) => isOpen(r.meas) || high(r.meas, r.exp)
-  const under = rows.filter((r) => low(r.meas, r.exp))
+  // where nothing was drawn to scale there is no telling high from low: only a break shows
+  const bad = (r: Reading) => isOpen(r.meas) || (!res.loose && high(r.meas, r.exp))
+  const under = res.loose ? [] : rows.filter((r) => low(r.meas, r.exp))
   const badRows = rows.filter(bad)
   if (badRows.length === 0) {
     if (under.length) {
@@ -987,6 +1023,7 @@ export function locateFault(p: Project, res: CircuitResult): FaultFinding {
         pointIds: ids,
       }
     }
+    if (res.loose) return { kind: 'ok', text: 'No breaks found. This drawing is not to scale, so the readings are not compared with its lengths.', cableIds: [], pointIds: [] }
     return { kind: 'ok', text: rows.length === 1 ? 'The one reading recorded agrees with the cable lengths.' : `All ${rows.length} readings recorded agree with the cable lengths.`, cableIds: [], pointIds: [] }
   }
   const ringed = res.circuit.kind === 'ring' ? ringFault(p, res, rows, badRows) : undefined
@@ -1020,6 +1057,7 @@ export function locateFault(p: Project, res: CircuitResult): FaultFinding {
 }
 
 export interface RingCheck {
+  code: string
   level: 'pass' | 'warn' | 'fail'
   text: string
 }
@@ -1029,22 +1067,22 @@ export function checkRing(res: CircuitResult): RingCheck[] {
   const t = res.circuit.test
   const out: RingCheck[] = []
   if (t.r1 === undefined || t.rn === undefined) return out
-  if (isOpen(t.r1)) out.push({ level: 'fail', text: 'Line conductor ring is open circuit.' })
-  if (isOpen(t.rn)) out.push({ level: 'fail', text: 'Neutral conductor ring is open circuit.' })
-  if (isOpen(t.r2)) out.push({ level: 'fail', text: 'Protective conductor ring is open circuit.' })
+  if (isOpen(t.r1)) out.push({ code: 'ring-line', level: 'fail', text: 'Line conductor ring is open circuit.' })
+  if (isOpen(t.rn)) out.push({ code: 'ring-neutral', level: 'fail', text: 'Neutral conductor ring is open circuit.' })
+  if (isOpen(t.r2)) out.push({ code: 'ring-earth', level: 'fail', text: 'Protective conductor ring is open circuit.' })
   if (out.length) return out
-  if (Math.abs(t.r1 - t.rn) > 0.05) out.push({ level: 'warn', text: `r1 and rn differ by ${Math.abs(t.r1 - t.rn).toFixed(2)} Ω (should be within 0.05 Ω) — check for a loose connection or interconnection.` })
-  else out.push({ level: 'pass', text: 'r1 and rn agree within 0.05 Ω.' })
+  if (Math.abs(t.r1 - t.rn) > 0.05) out.push({ code: 'ring-differ', level: 'warn', text: `r1 and rn differ by ${Math.abs(t.r1 - t.rn).toFixed(2)} Ω (should be within 0.05 Ω) — check for a loose connection or interconnection.` })
+  else out.push({ code: 'ring-agree', level: 'pass', text: 'r1 and rn agree within 0.05 Ω.' })
   if (t.r2 !== undefined && res.r1m > 0) {
     const ratio = res.r2m / res.r1m
     const expR2 = t.r1 * ratio
-    if (Math.abs(t.r2 - expR2) > Math.max(0.05, expR2 * 0.15)) out.push({ level: 'warn', text: `r2 ${t.r2.toFixed(2)} Ω is not ${ratio.toFixed(2)} × r1 (expected about ${expR2.toFixed(2)} Ω for ${res.circuit.csa}/${res.circuit.cpc} mm²).` })
-    else out.push({ level: 'pass', text: `r2 is in proportion to r1 for ${res.circuit.csa}/${res.circuit.cpc} mm² cable (× ${ratio.toFixed(2)}).` })
-    out.push({ level: 'pass', text: `Expect about ${((t.r1 + t.rn) / 4).toFixed(2)} Ω L–N and ${((t.r1 + t.r2) / 4).toFixed(2)} Ω L–cpc at every socket with the ends cross-connected.` })
+    if (Math.abs(t.r2 - expR2) > Math.max(0.05, expR2 * 0.15)) out.push({ code: 'ring-ratio', level: 'warn', text: `r2 ${t.r2.toFixed(2)} Ω is not ${ratio.toFixed(2)} × r1 (expected about ${expR2.toFixed(2)} Ω for ${res.circuit.csa}/${res.circuit.cpc} mm²).` })
+    else out.push({ code: 'ring-ratio-ok', level: 'pass', text: `r2 is in proportion to r1 for ${res.circuit.csa}/${res.circuit.cpc} mm² cable (× ${ratio.toFixed(2)}).` })
+    out.push({ code: 'ring-expect', level: 'pass', text: `Expect about ${((t.r1 + t.rn) / 4).toFixed(2)} Ω L–N and ${((t.r1 + t.r2) / 4).toFixed(2)} Ω L–cpc at every socket with the ends cross-connected.` })
   }
-  if (res.ring) {
+  if (res.ring && !res.loose) {
     const d = t.r1 - res.ring.r1
-    if (Math.abs(d) > Math.max(0.05, res.ring.r1 * 0.25)) out.push({ level: 'warn', text: `Measured r1 is ${d > 0 ? 'higher' : 'lower'} than the modelled ring (${res.ring.r1.toFixed(2)} Ω for ${res.ring.loop.toFixed(0)} m) — the route may differ from the model.` })
+    if (Math.abs(d) > Math.max(0.05, res.ring.r1 * 0.25)) out.push({ code: 'ring-length', level: 'warn', text: `Measured r1 is ${d > 0 ? 'higher' : 'lower'} than the modelled ring (${res.ring.r1.toFixed(2)} Ω for ${res.ring.loop.toFixed(0)} m) — the route may differ from the model.` })
   }
   return out
 }

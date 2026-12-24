@@ -9,8 +9,8 @@ import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
 import { circuitRef } from '../model/ops'
 import { FIND_GROUPS, buildIndex, find, tally, terms, type FindGroup, type Found } from '../model/search'
 import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
-import { migrate, useStore, type Target } from '../model/store'
-import { useLayer } from '../ui/kit'
+import { migrate, useStore, wayBack, type Target } from '../model/store'
+import { PHONE, useLayer } from '../ui/kit'
 import type { Asset, Board, Level, Observation, Point, Project, Road, Room } from '../model/types'
 import { KindIcon, OBS_COLOR } from '../plan/symbols'
 import { storage } from '../platform/storage'
@@ -52,20 +52,22 @@ async function loadOthers(metas: { id: string; name: string; updated: string }[]
 /** Go to what was found: on the plan, or — walking — stood next to it. */
 export async function goFound(f: Found, walk?: boolean) {
   let s = useStore.getState()
+  const from = wayBack(s)
   if (f.projectId && f.projectId !== s.project?.id) {
     await s.openProject(f.projectId)
     s = useStore.getState()
     if (s.project?.id !== f.projectId) return
   }
-  if (f.type === 'job') s.setUi({ screen: 'project', tab: 'more', moreView: 'project', explorer: false })
-  else if (f.type === 'cert') s.setUi({ screen: 'project', tab: 'certs', certId: f.id, explorer: false })
-  else if (f.type === 'diagram') s.setUi({ screen: 'project', tab: 'circuits', labId: f.id, explorer: false })
+  if (f.type === 'job') s.setUi({ screen: 'project', tab: 'more', moreView: 'project', explorer: false, from })
+  else if (f.type === 'cert') s.setUi({ screen: 'project', tab: 'certs', certId: f.id, explorer: false, from })
+  else if (f.type === 'diagram') s.setUi({ screen: 'project', tab: 'circuits', labId: f.id, explorer: false, from })
   else if (f.target) {
     s.goTo(f.target, walk)
+    if (from.ui.tab !== 'model' || from.ui.screen !== 'project' || from.project !== (s.own ?? s.project)?.id) s.setUi({ from })
     // walking a circuit is done with its wiring diagram in hand
     if (f.type === 'circuit') useStore.getState().setUi({ diagram: true })
-  } else if (f.type === 'note' || f.type === 'issue') s.setUi({ screen: 'project', tab: 'notes', noteId: f.id, explorer: false })
-  else if (f.type === 'building' || f.type === 'level') s.setUi({ screen: 'project', tab: 'model', explorer: false })
+  } else if (f.type === 'note' || f.type === 'issue') s.setUi({ screen: 'project', tab: 'notes', noteId: f.id, explorer: false, from })
+  else if (f.type === 'building' || f.type === 'level') s.setUi({ screen: 'project', tab: 'model', explorer: false, from })
 }
 
 function FoundIcon({ f }: { f: Found }) {
@@ -163,7 +165,7 @@ function FoundRow({ f, words, on, onGo, showBuild }: { f: Found; words: string[]
           aria-label="Open the note"
           onClick={(e) => {
             e.stopPropagation()
-            useStore.getState().setUi({ screen: 'project', tab: 'notes', noteId: f.id, explorer: false })
+            useStore.getState().jump({ screen: 'project', tab: 'notes', noteId: f.id, explorer: false })
           }}
         >
           <NotebookText size={15} />
@@ -211,7 +213,7 @@ function FindPanel() {
 
   useEffect(() => {
     // on a phone the keyboard hides half the list, so it only comes up when searching was asked for
-    if (first.findFocus || window.matchMedia('(min-width: 761px)').matches) input.current?.focus()
+    if (first.findFocus || !window.matchMedia(PHONE).matches) input.current?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

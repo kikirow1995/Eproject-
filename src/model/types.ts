@@ -710,6 +710,8 @@ export interface Observation {
 // ───────────────────────── Certificates ─────────────────────────
 
 export interface Certificate {
+  /** The observations it marked as put right when it was issued: taken out of the job, they are open again. */
+  settled?: ID[]
   id: ID
   formId: string
   number: string
@@ -739,6 +741,8 @@ export interface Certificate {
   pulled?: { at: string; mark: string; got?: Record<string, unknown>; afresh?: boolean }
   /** What the check before issue raised and the person issuing it accepted. */
   accepted?: string[]
+  /** Things the check before issue raised that were waved away one by one, in its words. */
+  away?: string[]
   /** It was for the whole installation: `covers` then holds the circuits there were on the day it was issued. */
   whole?: boolean
   /** The photos printed with it, settled when it is issued: which, the number of the observation each belongs to, and the words under it. */
@@ -802,6 +806,8 @@ export interface JobProgress {
   start?: string
   /** The date the job is to be finished by, yyyy-mm-dd. */
   due?: string
+  /** The kind of job it is, which its stages came from. */
+  kind?: string
   stages: JobStage[]
   days: DayLog[]
 }
@@ -832,8 +838,8 @@ export interface Project {
   status?: JobStatus
   /** A single building, or a site of several with roads and equipment out of doors between them. */
   kind?: 'house' | 'site'
-  /** Nothing is drawn on this job: it is only here for its certificates. Taken off when a build is wanted. */
-  only?: 'certs'
+  /** Nothing is drawn on this job: it is only here for its certificates, or for a quote or an invoice. Taken off when a build is wanted. */
+  only?: 'certs' | 'paper'
   /** Another firm's job, opened by the creator from their account: whose it is, and what they know it as. */
   from?: { firm: ID; id: ID; name: string; company?: Partial<Settings['company']> }
   created: string
@@ -863,12 +869,25 @@ export interface Project {
   /** Notes, things to do and hold-ups, each pinned to what it is about. */
   notebook?: Note[]
   photos?: Photo[]
-  /** What the job is priced at. */
+  /** What the job is priced at, and any more quotes and invoices on it (see papers.ts). */
   quote?: Quote
+  quotes?: Quote[]
   /** Control and wiring diagrams that can be switched on and watched working. */
   schematics?: Schematic[]
+  /** What the app pointed out and nobody wants to hear about. */
+  away?: Away
   /** Set on a copy handed to a client: it can be looked at and searched, never changed. */
   shared?: SharedCopy
+}
+
+/** Checks and faults that have been put away (see away.ts). */
+export interface Away {
+  /** One at a time, by what each is, with the words it had. */
+  one?: Record<string, { title: string; text: string; at: string }>
+  /** Every one of a kind. */
+  kinds?: Record<string, { title: string; text: string; at: string }>
+  /** The drawing is not to scale: nothing worked out from the lengths on it counts. */
+  loose?: boolean
 }
 
 // ───────────────────────── Photos ─────────────────────────
@@ -921,8 +940,33 @@ export interface Trade {
   invoiceSeq: number
 }
 
-/** The price for this job. */
+/** A quote, or an invoice that never had one, as it is listed. */
+export interface PaperLine {
+  id: ID
+  title: string
+  no: string
+  date: string
+  until: string
+  total: number
+  direct?: true
+  step: 'draft' | 'sent' | 'accepted' | 'declined'
+  sent?: string
+  answer?: string
+  /** When the customer's own answer was last taken in. */
+  answered?: string
+  invoice?: { no: string; date: string; due: string; step: 'draft' | 'sent' | 'paid'; paid: number }
+}
+
+/** A price for this job, or for some of it, and the invoice made from it. */
 export interface Quote {
+  /** Missing on one made before a job could have several. */
+  id?: ID
+  /** What it is for, where that is not simply the job. */
+  title?: string
+  /** Only what is typed on it: nothing is counted from the drawing. */
+  plain?: boolean
+  /** An invoice with no quote before it. */
+  direct?: boolean
   number: string
   /** yyyy-mm-dd */
   date: string
@@ -948,14 +992,21 @@ export interface Quote {
   terms: string
   /** When it was sent, and what it came to then. */
   sent?: { at: string; total: number }
-  /** yyyy-mm-dd it was accepted. */
+  /** yyyy-mm-dd it was accepted, or turned down. */
   accepted?: string
+  declined?: string
+  /** When the customer answered in their own account, once that has been taken in: it is not taken in twice. */
+  answered?: string
   invoice?: {
     number: string
     date: string
     dueDays: number
+    /** yyyy-mm-dd it was sent. */
+    sent?: string
     /** Paid so far, a deposit included, £. */
     paid?: number
+    /** What had been paid before it was marked as paid in full. */
+    before?: number
   }
 }
 
@@ -1002,7 +1053,9 @@ export interface ProjectMeta {
   updated: string
   counts: { buildings: number; circuits: number; points: number; certificates: number }
   kind?: 'house' | 'site'
-  only?: 'certs'
+  only?: 'certs' | 'paper'
+  /** Its quotes and invoices, and where each has got to. */
+  papers?: PaperLine[]
   /** Per cent of the job done, where progress is being kept. */
   progress?: number
   /** Notes, issues and hold-ups still asking for something to be done, and the days the ones with a date are due. */

@@ -101,6 +101,14 @@ body {
   inset: 0;
   width: 100%;
 }
+/* the keyboard of a phone is up: everything fits in what is left above it, and the menu makes way */
+.kb body,
+.kb .scrim,
+.kb .find-scrim {
+  top: var(--seen-t, 0);
+  bottom: auto;
+  height: var(--seen-h, 100%);
+}
 #root,
 .app,
 .main {
@@ -298,6 +306,93 @@ a {
   font-weight: 650;
   font-size: 15px;
 }
+/* the way straight back, over whatever was jumped to */
+.back-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: calc(3px + var(--safe-t)) 8px 3px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--line);
+}
+.back-bar .back-to {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+.back-bar .back-to svg {
+  flex: 0 0 auto;
+}
+.back-bar + * .topbar,
+.back-bar ~ .topbar,
+.back-bar ~ .ro-bar {
+  padding-top: 0;
+}
+.back-bar + * .topbar,
+.back-bar ~ .topbar {
+  height: 52px;
+}
+.only-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 8px 3px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.only-bar > svg {
+  color: var(--accent-text);
+  flex: 0 0 auto;
+}
+.touring .only-bar,
+.touring .back-bar {
+  display: none;
+}
+.undo-redo {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.go-list {
+  display: grid;
+  gap: 6px;
+}
+.go-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.go-item.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
 .page {
   flex: 1 1 auto;
   min-height: 0;
@@ -311,7 +406,7 @@ a {
   margin: 0 auto;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) calc(var(--tabbar) + var(--safe-b));
@@ -333,7 +428,12 @@ a {
   .nav-item {
     flex: 1;
     width: auto;
+    min-width: 0;
     padding: 6px 0 4px;
+  }
+  /* nothing to put back: its place is left to the rest of a narrow bar */
+  .undo-redo .none-left {
+    display: none;
   }
   .page {
     padding: 12px;
@@ -347,7 +447,7 @@ a {
     display: none !important;
   }
 }
-@media (min-width: 761px) {
+@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
   .phone-only {
     display: none !important;
   }
@@ -798,7 +898,7 @@ input.cell.ok {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: max(16px, var(--safe-t)) max(16px, var(--safe-r)) max(16px, var(--safe-b)) max(16px, var(--safe-l));
   animation: fade 0.14s ease-out;
 }
 .modal {
@@ -838,7 +938,7 @@ input.cell.ok {
   border-top: 1px solid var(--line);
   flex: 0 0 auto;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .scrim {
     align-items: flex-end;
     padding: 0;
@@ -904,9 +1004,9 @@ input.cell.ok {
   box-shadow: var(--shadow);
   max-width: min(520px, 92vw);
   text-align: center;
-  animation: pop 0.16s ease-out;
+  animation: say 0.16s ease-out;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   /* keep clear of the tools along the bottom of the plan */
   .toast {
     bottom: auto;
@@ -914,7 +1014,7 @@ input.cell.ok {
     pointer-events: none;
   }
 }
-@media (min-width: 761px) {
+@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
   .tray-open .toast {
     bottom: calc(150px + var(--safe-b));
   }
@@ -922,6 +1022,18 @@ input.cell.ok {
 @keyframes fade {
   from {
     opacity: 0;
+  }
+}
+/* over a dialog it goes to the top, off the buttons along the bottom of it */
+body:has(.scrim) .toast {
+  bottom: auto;
+  top: calc(12px + var(--safe-t));
+}
+/* held in the middle by its transform, which has to stay as it is while it comes up */
+@keyframes say {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.97);
   }
 }
 @keyframes pop {
@@ -1262,7 +1374,7 @@ input.cell.ok {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .levelpills {
     left: 8px;
     top: 8px;
@@ -1276,7 +1388,7 @@ input.cell.ok {
   padding: 4px;
   gap: 2px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   /* along the bottom on a phone: a row of tabs, and over it the tools of the one that is open. Nothing runs off the edge */
   .toolbar {
     top: auto;
@@ -1496,6 +1608,82 @@ input.cell.ok {
   left: calc(150px + var(--safe-l));
   width: min(380px, calc(100% - 220px));
 }
+/* a panel over the drawing: dragged by its heading, sized from its corner (see ui/floating.tsx) */
+.float-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 6px 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.float-row {
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.float-head,
+.op-head,
+.inspector .head,
+.minimap {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.float-head > b {
+  min-width: 0;
+  font-size: 13px;
+}
+.float-grip {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 32px;
+  margin-left: -4px;
+  color: var(--muted);
+  border-radius: 6px;
+  touch-action: none;
+}
+.float.held {
+  cursor: grabbing;
+  border-color: var(--accent);
+  opacity: 0.92;
+  transition: none;
+  animation: none;
+}
+.folded .float-head,
+.folded .op-head,
+.inspector.shut .head {
+  border-bottom: 0;
+}
+.float-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 30px;
+  height: 30px;
+  touch-action: none;
+  cursor: nwse-resize;
+  z-index: 2;
+}
+.float-corner::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 11px;
+  height: 11px;
+  border-right: 3px solid var(--muted);
+  border-bottom: 3px solid var(--muted);
+  border-bottom-right-radius: 6px;
+}
+.float-fit {
+  zoom: var(--fit, 1);
+}
 .crosshair {
   position: absolute;
   left: 50%;
@@ -1509,7 +1697,7 @@ input.cell.ok {
   pointer-events: none;
   z-index: 5;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .minimap {
     width: 120px;
     height: 120px;
@@ -1686,6 +1874,38 @@ input.cell.ok {
   font-size: 28px;
   letter-spacing: -0.02em;
 }
+.hero-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+/* on a phone, two to a line, so that the jobs themselves are not a long way down */
+@media (max-width: 700px) {
+  .hero {
+    padding: 16px;
+  }
+  .hero h1 {
+    font-size: 21px;
+  }
+  .hero-acts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hero-acts .btn {
+    justify-content: flex-start;
+    min-width: 0;
+    min-height: 46px;
+    padding: 0 10px;
+    font-size: 13.5px;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.2;
+  }
+  .hero-acts .btn svg {
+    flex: 0 0 auto;
+  }
+}
 .stat {
   display: flex;
   flex-direction: column;
@@ -1808,7 +2028,7 @@ input.cell.ok {
 .cert-fields > .w2 {
   grid-column: span 2;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .cert-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1966,7 +2186,7 @@ button.card {
   color: inherit;
   width: 100%;
 }
-@media (min-width: 761px) {
+@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
   .plan2d .diagram-hud {
     /* clear of the tools, and of the details of whatever is selected on the other side */
     left: var(--dock-l, 80px);
@@ -2077,7 +2297,7 @@ button.card {
 }
 
 /* ───────── Small-screen refinements ───────── */
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .topbar .title {
     flex: 0 1 auto;
     min-width: 0;
@@ -2118,21 +2338,65 @@ button.card {
   flex: 0 1 auto;
   padding: 0 8px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .level-btn {
     flex: 1 1 0;
     min-width: 72px;
     justify-content: flex-start;
     padding: 0 4px;
   }
+  .topbar .undo-redo .icon-btn {
+    width: 34px;
+  }
+  .topbar .seg button {
+    padding: 0 10px;
+  }
   /* the level button does the stretching here */
   .topbar > .tb-gap {
     display: none;
   }
 }
+/* with something to put back as well, the rest of the bar gives up some room for it */
+@media (max-width: 440px) {
+  .topbar:has(.undo-redo button:last-child:not(:disabled)) .btn > svg ~ .phone-only {
+    display: none;
+  }
+  .topbar:has(.undo-redo) .seg button {
+    padding: 0 7px;
+  }
+  .topbar:has(.undo-redo) {
+    gap: 4px;
+  }
+}
+/* a narrow bar: the pictures on the buttons say it */
+@media (max-width: 379px) {
+  .topbar:has(.undo-redo) .seg button {
+    padding: 0 5px;
+    font-size: 11.5px;
+  }
+  .topbar .undo-redo .icon-btn {
+    width: 29px;
+  }
+  .topbar .btn > svg + .phone-only,
+  .topbar .btn > svg ~ .phone-only {
+    display: none;
+  }
+  .topbar .btn {
+    padding: 0 9px;
+  }
+  .topbar .title {
+    min-width: 0;
+  }
+  .topbar.cx-top > .title:first-child {
+    flex: 0 1 auto;
+  }
+}
 @media (max-width: 350px) {
   .level-btn {
     min-width: 44px;
+  }
+  .level-btn ~ .undo-redo button:last-child {
+    display: none;
   }
   .topbar .seg button {
     padding: 0 6px;
@@ -2414,7 +2678,7 @@ button.chip.on {
   align-items: center;
   gap: 5px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .joist-bar {
     bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
     right: 62px;
@@ -2498,7 +2762,7 @@ button.chip.on {
   width: 100%;
   padding-right: 44px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .draw-bar {
     flex-wrap: wrap;
     row-gap: 6px;
@@ -2799,7 +3063,7 @@ button.chip.on {
   flex: 1 1 auto;
   height: 6px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .nav-item {
     font-size: 10px;
   }
@@ -2944,7 +3208,7 @@ button.chip.on {
 .inspector.shut .head {
   border-bottom: 0;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   /* folded, the sheet is one line along the bottom and the tools stand on top of it */
   .workspace:has(> .inspector.shut) {
     --sheet: 54px;
@@ -3004,7 +3268,7 @@ button.chip.on {
   row-gap: 6px;
   max-width: min(900px, calc(100% - 20px));
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .draw-bar {
     max-width: none;
     font-size: 12.5px;
@@ -3026,18 +3290,18 @@ button.chip.on {
   flex: 0 0 auto;
 }
 /* a tablet with the details panel open: the switch makes room for it */
-@media (min-width: 761px) and (max-width: 1180px) {
+@media (min-width: 761px) and (max-width: 1180px), (min-width: 600px) and (max-width: 760px) and (max-height: 520px) {
   .workspace:has(> .inspector) .facebar {
     left: calc(var(--dock-l, 80px) + 50px);
     right: 320px;
   }
 }
-@media (min-width: 761px) and (max-width: 999px) {
+@media (min-width: 761px) and (max-width: 999px), (min-width: 600px) and (max-width: 760px) and (max-height: 520px) {
   .workspace:has(> .inspector) .facebar .seg span {
     display: none;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .facebar {
     left: 8px;
     right: 8px;
@@ -3260,7 +3524,7 @@ button.chip.on {
   flex: 1 1 260px;
   min-width: 0;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .elev-bar {
     left: 8px;
     right: 62px;
@@ -3299,7 +3563,7 @@ button.chip.on {
 }
 
 /* on a phone the hint runs to two lines, so a button that sits under it goes lower */
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .has-faces .under-hint {
     top: calc(var(--under-faces) + 80px);
   }
@@ -3307,7 +3571,7 @@ button.chip.on {
 
 
 /* ───────── A phone on its side: little height, so everything that stacks is made shorter ───────── */
-@media (max-height: 520px) and (min-width: 761px) {
+@media (max-height: 520px) and (min-width: 600px) {
   .nav {
     padding-top: calc(4px + var(--safe-t));
     padding-bottom: 4px;
@@ -3341,6 +3605,25 @@ button.chip.on {
   }
   .nav .spacer {
     display: none;
+  }
+  /* Home, just under it, does the same */
+  .nav .brand {
+    display: none;
+  }
+  .back-bar {
+    min-height: 34px;
+    padding-top: calc(1px + var(--safe-t));
+    padding-bottom: 1px;
+  }
+  .back-bar + * .topbar,
+  .back-bar ~ .topbar {
+    height: 42px;
+  }
+  .topbar .seg button {
+    padding: 0 9px;
+  }
+  .topbar .undo-redo .icon-btn {
+    width: 34px;
   }
   .topbar {
     height: calc(42px + var(--safe-t));
@@ -3652,7 +3935,7 @@ html.touring .scrim {
   font-size: 12px;
   flex: 0 0 auto;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   /* on a phone every line of height is the drawing's: the bar is kept as short as four lines of words allow */
   .tourbar {
     flex-direction: column;
@@ -3996,7 +4279,7 @@ kbd {
   border-color: var(--accent);
   color: var(--text);
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .find {
     left: 0;
     right: 0;
@@ -4034,7 +4317,7 @@ kbd {
   place-items: center;
   line-height: 1;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .nav-item.on-phone {
     background: var(--accent-soft);
     color: var(--accent-text);
@@ -4659,7 +4942,7 @@ fieldset.bare {
 }
 
 /* an attic has nine tools to build with: on a phone their names are kept whole by giving up the space between them */
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .dock-row:has(> .tool:nth-child(9)) {
     gap: 1px;
   }
@@ -4682,6 +4965,8 @@ fieldset.bare {
 }
 .toast:has(.toast-undo) {
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 6px;
   align-items: center;
   gap: 14px;
   padding: 7px 8px 7px 16px;
@@ -4834,7 +5119,7 @@ fieldset.bare {
     animation-duration: 6s;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .op-hud,
   .walk .op-hud {
     left: 8px;
@@ -5085,7 +5370,7 @@ td .exp-mark,
 .phase-load .bar {
   margin: 0;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   input.cell:not(.words),
   select.cell {
     height: 40px;
@@ -5158,7 +5443,7 @@ td .exp-mark,
 }
 
 /* The small buttons and chips on a page are big enough for a thumb */
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .page .btn.sm,
   .page .find-chip,
   .notes-on .find-chip,
@@ -5310,7 +5595,7 @@ td .exp-mark,
   background: #fff;
 }
 /* fingers: the buttons of the bars that are worked while drawing are a fingertip high */
-@media (pointer: coarse), (max-width: 760px) {
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .draw-bar .btn.sm {
     height: 38px;
   }
@@ -5321,5 +5606,125 @@ td .exp-mark,
   }
   .wall-place-box .input {
     height: 40px;
+  }
+}
+
+/* ───────── Dialogs where there is little height: a phone on its side, or with its keyboard up ───────── */
+@media (max-height: 520px) {
+  .scrim {
+    padding-top: max(6px, var(--safe-t));
+    padding-bottom: max(6px, var(--safe-b));
+  }
+  .modal,
+  .modal.wide {
+    max-height: 100%;
+  }
+  .modal-head {
+    padding: 5px 8px 5px 16px;
+  }
+  .modal-body {
+    padding: 10px 16px;
+  }
+  .modal-foot {
+    padding: 7px 16px;
+  }
+}
+.kb .scrim {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.kb .modal,
+.kb .modal.wide {
+  max-height: 100%;
+}
+.kb .modal-foot {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+/* so little that the heading goes up out of the way with the rest: only the buttons stay */
+.kb-low .modal {
+  display: block;
+  overflow: auto;
+}
+.kb-low .modal-body {
+  overflow: visible;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.kb-low .modal-head {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.kb-low .modal-foot {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  z-index: 3;
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .kb .app {
+    grid-template-rows: minmax(0, 1fr) 0;
+  }
+  .kb .nav {
+    display: none;
+  }
+}
+
+/* ───────── What the app points out, and getting rid of it ───────── */
+.issue .rid,
+.fault .rid,
+.cx-check .rid {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin: -5px -6px -5px 0;
+  opacity: 0.75;
+}
+.issue .rid:hover,
+.fault .rid:hover,
+.cx-check .rid:hover {
+  opacity: 1;
+}
+.fault .rid {
+  margin: 0;
+}
+.scale-offer {
+  height: auto;
+  min-height: 42px;
+  padding: 8px 12px;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  font-weight: 500;
+}
+.scale-offer svg {
+  flex: 0 0 auto;
+}
+.away-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+/* the narrowest phones: the bar along the top closes up before anything goes off the end of it */
+@media (max-width: 350px) {
+  .topbar {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .topbar > div.grow {
+    min-width: 0;
+  }
+  .topbar .title {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar .btn.sm {
+    padding-inline: 9px;
   }
 }

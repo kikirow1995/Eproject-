@@ -13,6 +13,7 @@ import { PartSymbol } from '../sim/Symbols'
 import { TEMPLATES, blank, fromLighting } from '../sim/templates'
 import type { Part, PartKind, Schematic, SimResult, SimState, WireColour } from '../sim/types'
 import { Empty, Seg, confirmDialog, useIsPhone, useSize } from '../ui/kit'
+import { UndoRedo } from '../ui/Undo'
 import '../sim/lab.css'
 
 const act = () => useStore.getState()
@@ -348,6 +349,7 @@ export function LabCanvas({ labId }: { labId: string }) {
       } else d.wires = d.wires.filter((w) => w.id !== sel.id)
     })
     setSel(null)
+    act().toastUndo(sel.t === 'part' ? 'Taken off, with its wires' : 'Wire taken off')
   }
   const circuit = s.circuitId ? p.circuits.find((c) => c.id === s.circuitId) : undefined
   // what was last said: from the last thing done, or from the drawing as it first comes to rest
@@ -383,6 +385,7 @@ export function LabCanvas({ labId }: { labId: string }) {
             </>
           )}
         </div>
+        <UndoRedo />
         {saved && !ro && (
           <Seg<'run' | 'edit'>
             value={mode}
@@ -680,6 +683,7 @@ export function LabHome() {
           <ArrowLeft size={19} />
         </button>
         <div className="title grow ellipsis">Working diagrams</div>
+        <UndoRedo />
         <button
           className="btn primary"
           data-edit

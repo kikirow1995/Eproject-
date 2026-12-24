@@ -1060,7 +1060,7 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Wiring diagram',
-        say: 'The wiring diagram draws a circuit as a line diagram from the board, with every cable length. Tap an item on it to find it on the plan.',
+        say: 'The wiring diagram draws a circuit as a line diagram from the board, with every cable length. Tap an item on it to find it on the plan. Drag it by its heading to move it, pull its corner to make it smaller, or fold it away.',
         ui: (c) => ({ panel: 'none', diagram: true, activeCircuitId: c.id.ringG }),
       },
       {
@@ -1148,7 +1148,7 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Every fault in one place',
-        say: 'Notes, observations and faults are all on one page. Faults are the readings that do not add up and the checks that fail. Go to one on the plan, walk to it in 3D, or write it up as an observation.',
+        say: 'Notes, observations and faults are on one page. Go to one on the plan, walk to it in 3D, or write a fault up as an observation. If one does not matter on this job, press its × and it is gone. You can bring it back.',
         at: T('nav-notes'),
         ui: { tab: 'notes', noteShow: 'fault' },
       },
@@ -1258,7 +1258,7 @@ export const SECTIONS: Section[] = [
     steps: [
       {
         title: 'Keep progress',
-        say: 'Progress splits the job into stages. Log each day — who, how long, what was done, what held you up — and it works out how far along you are and when you will finish.',
+        say: 'Progress splits the job into stages. Log each day — who, how long, what was done, what held you up — and it works out how far along you are and when you will finish. Wrong kind of job? Tap it at the top to change it or stop.',
         at: nav('progress'),
         ui: scene('g', { tab: 'progress' }),
         run: (p) => {
@@ -1287,7 +1287,7 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'A quote and an invoice',
-        say: 'From those prices and the time to fit it all, it makes a quote with your logo. You choose how much the customer sees. When the job is done, the invoice is made from it.',
+        say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it later. Quotes, on the main menu, has them all, and starts one for a client with no job.',
         ui: { pricePage: 'quote' },
         run: (p, c) => {
           const q = newQuote(tradeOf(c.settings))

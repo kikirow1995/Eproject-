@@ -10,10 +10,10 @@ import { limitOhm, ReadingInput } from './Reading'
 import { CableCores, CableWiring, CorePick, LightCard, RingOpen, SwitchCard, Terminals } from './Wiring'
 import { useState, type ReactNode } from 'react'
 import { CableCard } from './CablePick'
-import { MEASURED_ZS_FACTOR, R20, REF_METHOD, high, isOpen } from '../elec/bs7671'
+import { MEASURED_ZS_FACTOR, R20, REF_METHOD, isOpen } from '../elec/bs7671'
 import { cableSize, ownSize, sizeText } from '../elec/cables'
 import { boardDemand, boardZdb, calcAll, feedsItself, judgeZs, pointExpectations } from '../elec/calc'
-import { isExpected, putReading } from '../elec/readings'
+import { isExpected, over, putReading } from '../elec/readings'
 import { cableLength, nodeName } from '../elec/routes'
 import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, v, type StairShape } from '../geom/geom'
 import { deleteSelection } from '../model/actions'
@@ -45,6 +45,8 @@ import { CopyCard, RepeatCard } from './CopyBits'
 import { WALL_THICKNESS, roomSize, setRoomSize } from '../model/rooms'
 import { turnBuilding } from '../model/storeys'
 import { BIG_WALL, Size, Turn } from '../ui/size'
+import { Heed } from '../ui/Heed'
+import { useFloating } from '../ui/floating'
 
 const act = () => useStore.getState()
 
@@ -811,7 +813,7 @@ function PointEditor({ id }: { id: ID }) {
   const zsLimit = res?.zsMaxMeasured
   const mR = pt.test.r1r2
   const mZ = pt.test.zs
-  const rBad = mR !== undefined && exp?.connected && high(mR, exp.r1r2)
+  const rBad = mR !== undefined && exp?.connected && !!res && (isOpen(mR) || over(res, mR, exp.r1r2))
   const zBad = zs?.level === 'fail'
   return (
     <>
@@ -943,8 +945,8 @@ function PointEditor({ id }: { id: ID }) {
                   </div>
                 </Field>
               </div>
-              {rBad && <div className="issue fail">{isOpen(mR) ? 'R1+R2 reads open circuit here — look for a break, or a conductor out of its terminal, between here and the previous point.' : `R1+R2 is ${(mR! - exp.r1r2).toFixed(2)} Ω above the model — look for a loose or high-resistance joint between here and the previous point.`}</div>}
-              {zs && <div className={`issue ${zs.level}`}>{zs.text}</div>}
+              {rBad && <Heed k={`p:${id}:r`} kind="p:r" measured={!isOpen(mR)} level="fail" title={pt.label || k.label} text={isOpen(mR) ? 'R1+R2 reads open circuit here — look for a break, or a conductor out of its terminal, between here and the previous point.' : `R1+R2 is ${(mR! - exp.r1r2).toFixed(2)} Ω above the model — look for a loose or high-resistance joint between here and the previous point.`} />}
+              {zs && <Heed k={`pz:${id}`} kind="pz" level={zs.level} title={pt.label || k.label} text={zs.text} />}
             </>
           ) : (
             <div className="small muted">This point is on the circuit but has no cable to the board yet. Use “Wire” to join it.</div>
@@ -995,7 +997,7 @@ function RecordLink({ p, pointId, boardId }: { p: Project; pointId?: ID; boardId
     <div className="row record-link">
       <span className="code-chip">{a.tag}</span>
       <span className="small muted grow ellipsis">On the asset register</span>
-      <button className="btn sm" onClick={() => act().setUi({ tab: 'assets', assetId: a.id })}>
+      <button className="btn sm" onClick={() => act().jump({ tab: 'assets', assetId: a.id })}>
         <ClipboardList size={15} /> Record
       </button>
     </div>
@@ -1117,7 +1119,7 @@ function BoardEditor({ id }: { id: ID }) {
       <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bn${id}`)} />
       <NotesOn on={{ t: 'board', id }} />
       <Actions target={{ t: 'board', id }}>
-        <button className="btn sm" onClick={() => act().setUi({ tab: 'circuits' })}>
+        <button className="btn sm" onClick={() => act().jump({ tab: 'circuits' })}>
           <ClipboardList size={15} /> Schedule
         </button>
         {b.kind !== 'feeder-pillar' && <SeeOnWall at={b} wall={(l) => faceFor(l, b)} />}
@@ -1187,7 +1189,7 @@ function AssetEditor({ id }: { id: ID }) {
         />
         <Text label="Next due" type="date" value={a.nextDue} onChange={(v) => set((x) => void (x.nextDue = v))} />
       </div>
-      {overdue && <div className="issue warn">Inspection or service is overdue.</div>}
+      {overdue && <Heed k={`ad:${a.id}`} kind="ad" level="warn" title={[a.tag, a.name].filter(Boolean).join(' ')} text="Inspection or service is overdue." />}
       {!linked && (
         <>
           <CircuitSelect p={p} value={a.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Supplied by" none="Not recorded" />
@@ -1204,7 +1206,7 @@ function AssetEditor({ id }: { id: ID }) {
       </div>
       <NotesOn on={{ t: 'asset', id }} />
       <Actions target={a.pointId ? { t: 'point', id: a.pointId } : a.boardId ? { t: 'board', id: a.boardId } : { t: 'asset', id }}>
-        <button className="btn sm" onClick={() => act().setUi({ tab: 'assets', assetId: id })}>
+        <button className="btn sm" onClick={() => act().jump({ tab: 'assets', assetId: id })}>
           <ClipboardList size={15} /> Full record
         </button>
         {!linked && <SeeOnWall at={a} wall={(l) => faceAt(l, v(a.x, a.y), Math.max(0.7, a.d))} />}
@@ -1231,7 +1233,7 @@ function CableEditor({ id }: { id: ID }) {
   const r1 = res && z ? (L * (R20[z.csa] ?? res.r1m)) / 1000 : undefined
   const r2 = res && z ? (L * (R20[z.cpc] ?? res.r2m)) / 1000 : undefined
   const expLeg = r1 !== undefined && r2 !== undefined ? r1 + r2 : undefined
-  const bad = cb.measured !== undefined && expLeg !== undefined && high(cb.measured, expLeg)
+  const bad = cb.measured !== undefined && expLeg !== undefined && !!res && (isOpen(cb.measured) || over(res, cb.measured, expLeg))
   return (
     <>
       {c && (
@@ -1270,7 +1272,7 @@ function CableEditor({ id }: { id: ID }) {
         <Num label="Measured length" unit="m" value={cb.lengthOverride} dp={1} min={0} placeholder="from model" onChange={(v) => set((x) => void (x.lengthOverride = v), `cl${id}`)} />
         <Num label="Measured L–cpc leg" unit="Ω" value={cb.measured} dp={2} min={0} onChange={(v) => set((x) => void (x.measured = v), `cm${id}`)} />
       </div>
-      {bad && <div className="issue fail">This leg reads {(cb.measured! - expLeg!).toFixed(2)} Ω above its expected value — suspect a joint or damage along this run.</div>}
+      {bad && <Heed k={`l:${id}`} kind={isOpen(cb.measured) ? 'l:open' : 'l:high'} measured={!isOpen(cb.measured)} level="fail" title={`Cable from ${nodeName(p, cb.a)} to ${nodeName(p, cb.b)}`} text={isOpen(cb.measured) ? 'This leg reads open circuit end to end.' : `This leg reads ${(cb.measured! - expLeg!).toFixed(2)} Ω above its expected value — suspect a joint or damage along this run.`} />}
       <NotesOn on={{ t: 'cable', id }} />
       <Actions target={{ t: 'cable', id }} />
     </>
@@ -1390,7 +1392,7 @@ function BuildingEditor({ id }: { id: ID }) {
       <NotesOn on={{ t: 'building', id }} />
       <Actions target={{ t: 'building', id }}>
         {site && (
-          <button className="btn sm" onClick={() => act().setUi({ tab: 'assets', assetBuilding: id })}>
+          <button className="btn sm" onClick={() => act().jump({ tab: 'assets', assetBuilding: id })}>
             <ClipboardList size={15} /> Its assets
           </button>
         )}
@@ -1594,10 +1596,13 @@ export function Inspector() {
 function Sheet({ title, icon, startShut, children }: { title: string; icon: ReactNode; startShut: boolean; children: ReactNode }) {
   const phone = useIsPhone()
   const [shut, setShut] = useState(startShut)
-  const folded = phone && shut
+  // on a phone it is a sheet along the bottom; anywhere else it can be put where it is wanted
+  const f = useFloating('details', { off: phone })
+  const folded = phone ? shut : f.shut
   return (
-    <div className={`float inspector ${folded ? 'shut' : ''}`}>
-      <div className="head">
+    <div className={`float inspector ${folded ? 'shut' : ''}`} ref={f.ref}>
+      <div className="head" {...f.head}>
+        {f.grip}
         {icon}
         {phone ? (
           <button className="head-fold grow" onClick={() => setShut(!folded)} aria-expanded={!folded} aria-label={`${title} — ${folded ? 'show' : 'hide'} the details`}>
@@ -1608,11 +1613,13 @@ function Sheet({ title, icon, startShut, children }: { title: string; icon: Reac
         ) : (
           <h3 className="grow ellipsis">{title}</h3>
         )}
+        {f.tools}
         <button className="icon-btn sm" onClick={() => act().select(null)} aria-label="Close">
           <X size={16} />
         </button>
       </div>
       {!folded && <div className="body">{children}</div>}
+      {f.corner}
     </div>
   )
 }

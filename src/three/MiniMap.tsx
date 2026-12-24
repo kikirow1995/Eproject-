@@ -1,5 +1,6 @@
 // The map in the corner while walking round: where you are, which way you are looking, and a way to go somewhere else.
 
+import { useFloating } from '../ui/floating'
 import { Maximize2, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { bbox, fromSite, interiorPoint, levelPoints, pointInPoly, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
@@ -110,6 +111,8 @@ const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; 
 
 export function MiniMap({ p, b, l, pose, target, low, onGo }: { p: Project; b: Building; l: Level; pose: Pose | null; target?: { x: number; z: number }; low: boolean; onGo: (x: number, z: number) => void }) {
   const [big, setBig] = useState(false)
+  // made big, it is in the middle, to be tapped on; small, it can be put in whichever corner is free
+  const f = useFloating('map', { off: big, whole: true })
   // out on the grounds the map is of the whole site: its roads and every building
   const out = !!b.grounds || Math.abs(l.elevation) < 0.6
   const base = useMemo(() => {
@@ -152,7 +155,7 @@ export function MiniMap({ p, b, l, pose, target, low, onGo }: { p: Project; b: B
   }, [big])
 
   return (
-    <div className={`float minimap ${big ? 'big' : ''}`} style={!big && low ? { top: 64 } : undefined}>
+    <div className={`float minimap ${big ? 'big' : ''}`} ref={f.ref} style={!big && low && !f.moved ? { top: 64 } : undefined} {...f.head}>
       <svg
         viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
         preserveAspectRatio="xMidYMid meet"

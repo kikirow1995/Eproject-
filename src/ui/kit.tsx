@@ -304,9 +304,9 @@ export function Empty(props: { icon: ReactNode; title: string; text?: string; ch
   )
 }
 
-const STATUS_LOOK = { pass: ['ok', 'Pass'], warn: ['warn', 'Check'], fail: ['bad', 'Fail'], open: ['', 'Not wired'] } as const
+const STATUS_LOOK = { pass: ['ok', 'Pass'], warn: ['warn', 'Check'], fail: ['bad', 'Fail'], open: ['', 'Not wired'], away: ['', 'Put away'] } as const
 
-export function StatusChip(props: { status: 'pass' | 'warn' | 'fail' | 'open'; label?: string }) {
+export function StatusChip(props: { status: keyof typeof STATUS_LOOK; label?: string }) {
   const [cls, word] = STATUS_LOOK[props.status]
   const txt = props.label ?? word
   return <span className={`chip ${cls}`}>{txt}</span>
@@ -364,10 +364,13 @@ export function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { 
   return [ref, size]
 }
 
+/** A screen laid out for one hand. A phone on its side has the width for the menu down the side, and no height to spare for it along the bottom. The same as in the styles. */
+export const PHONE = '(max-width: 760px) and (min-height: 521px), (max-width: 599px)'
+
 export function useIsPhone(): boolean {
-  const [phone, setPhone] = useState(() => (typeof window !== 'undefined' ? window.matchMedia('(max-width: 760px)').matches : false))
+  const [phone, setPhone] = useState(() => (typeof window !== 'undefined' ? window.matchMedia(PHONE).matches : false))
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 760px)')
+    const mq = window.matchMedia(PHONE)
     const on = () => setPhone(mq.matches)
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)

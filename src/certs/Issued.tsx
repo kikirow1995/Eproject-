@@ -1,7 +1,8 @@
 // What comes after a certificate is issued: sending it, the date to put in the
 // calendar, telling building control, and putting right what a report found.
 
-import { CalendarPlus, FileDown, Send, Wrench } from 'lucide-react'
+import { CalendarPlus, Eye, FileDown, Send, Wrench } from 'lucide-react'
+import { showPdf } from '../ui/pdf'
 import { useEffect, useState } from 'react'
 import { downloadBlob } from '../model/actions'
 import { today } from '../model/ops'
@@ -9,7 +10,7 @@ import { readOnly, useStore } from '../model/store'
 import type { Certificate, Project } from '../model/types'
 import { canSend } from '../platform/send'
 import { fmtDate, Modal, Toggle } from '../ui/kit'
-import { makePdf, sendPdf, startRemedial, toCalendar } from './actions'
+import { covering, makePdf, sendPdf, startRemedial, toCalendar } from './actions'
 import './certs.css'
 import { certNo } from './numbering'
 import { mayNotify, registerRow, remedialsFor, unsettled } from './register'
@@ -92,6 +93,9 @@ export function IssuedModal({ cert, p, fresh, onClose }: { cert: Certificate; p:
               <Send size={16} /> {file ? 'Send the PDF' : 'Getting it ready…'}
             </button>
           )}
+          <button className="btn" disabled={!file} onClick={() => file && showPdf({ ...file, ...covering(cert, p) })}>
+            <Eye size={16} /> Look at it
+          </button>
           <button className={`btn ${share ? '' : 'primary'}`} disabled={!file} onClick={() => file && void downloadBlob(file.blob, file.name)}>
             <FileDown size={16} /> {file ? 'Save the PDF' : 'Getting it ready…'}
           </button>

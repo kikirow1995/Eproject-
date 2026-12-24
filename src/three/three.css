@@ -171,7 +171,7 @@
   background: var(--panel-2);
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .minimap.big {
     width: calc(100% - 20px);
     height: min(70%, calc(100vw - 20px));

@@ -1,0 +1,123 @@
+// Quotes and invoices in the account: put in front of a customer who has one of their own, what they have
+// said to them, and the same list as the customer has it.
+
+import { create } from 'zustand'
+import { paperId, type PaperKind } from '../model/papers'
+import { settingsOn } from '../model/company'
+import { sharedBy } from '../model/share'
+import { useStore } from '../model/store'
+import type { ID, Project, Quote } from '../model/types'
+import { addDays } from '../model/quote'
+import { db } from './api'
+import { tidy } from './contacts'
+import { allUp, placeOf } from './share'
+import { useAccount } from './state'
+import { FILES } from './sync'
+
+export interface PaperSent {
+  id: ID
+  firm_id: ID
+  job_id: ID
+  paper_id: ID
+  kind: PaperKind
+  number: string
+  title: string
+  total_pence: number
+  until: string | null
+  paid: boolean
+  customer_email: string
+  by_name: string
+  ready: boolean
+  sent_at: string
+  seen_at: string | null
+  answer: 'yes' | 'no' | null
+  answered_at: string | null
+}
+const ALL = 'id,firm_id,job_id,paper_id,kind,number,title,total_pence,until,paid,customer_email,by_name,ready,sent_at,seen_at,answer,answered_at'
+
+const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
+  if (r.error) throw new Error(r.error.message)
+  return r.data
+}
+const fileOf = (x: Pick<PaperSent, 'id' | 'kind'>) => `papers/${x.id}/${x.kind}.pdf`
+
+/** The ones known of, whichever side of them is signed in: for a firm those it has sent, for a customer those sent to them. */
+export const usePapers = create<{ list?: PaperSent[] }>(() => ({}))
+
+/** Put it in a customer's account, or bring the one that is there up to date. */
+export async function putPaper(job: Project, q: Quote, kind: PaperKind, total: number, email: string, pdf: Blob): Promise<void> {
+  await allUp([job.id])
+  const at = placeOf(job.id)
+  const to = tidy(email)
+  const inv = q.invoice
+  const row = {
+    number: (kind === 'invoice' ? (inv?.number ?? '') : q.number).slice(0, 60),
+    title: (q.title?.trim() || job.name).slice(0, 300),
+    total_pence: Math.round((kind === 'invoice' ? Math.max(0, total - (inv?.paid && inv.paid < total ? inv.paid : 0)) : total) * 100),
+    until: kind === 'invoice' && inv ? addDays(inv.date, inv.dueDays) : addDays(q.date, q.validDays),
+    paid: kind === 'invoice' && inv?.paid !== undefined && inv.paid >= total - 0.004,
+    by_name: (sharedBy(settingsOn(job, useStore.getState().settings)).name || useAccount.getState().me?.name || '').slice(0, 200),
+  }
+  const had = fine(await db.from('papers').select('id').eq('firm_id', at.firm).eq('job_id', at.id).eq('paper_id', paperId(q)).eq('kind', kind).eq('customer_email', to).maybeSingle()) as { id: ID } | null
+  const id = had?.id ?? (fine(await db.from('papers').insert({ ...row, firm_id: at.firm, job_id: at.id, paper_id: paperId(q), kind, customer_email: to }).select('id').single()) as { id: ID }).id
+  // out of their sight while it is changed over, so that the figure and the PDF are never of two different ones
+  if (had) fine(await db.from('papers').update({ ready: false }).eq('id', id))
+  const { error } = await db.storage.from(FILES).upload(fileOf({ id, kind }), pdf, { upsert: true, contentType: 'application/pdf' })
+  if (error) throw new Error(error.message)
+  fine(await db.from('papers').update({ ...row, ready: true }).eq('id', id))
+  await lookForPapers()
+}
+
+export async function takeBackPaper(x: PaperSent): Promise<void> {
+  await db.storage.from(FILES).remove([fileOf(x)])
+  fine(await db.from('papers').delete().eq('id', x.id))
+  await lookForPapers()
+}
+
+export async function paperPdf(x: Pick<PaperSent, 'id' | 'kind'>): Promise<Blob> {
+  const { data, error } = await db.storage.from(FILES).download(fileOf(x))
+  if (error || !data) throw new Error('It could not be fetched just now. Try again when you have a better signal.')
+  return new Blob([data], { type: 'application/pdf' })
+}
+
+/** The customer has it open. */
+export async function seePaper(x: PaperSent): Promise<void> {
+  if (x.seen_at) return
+  await db.rpc('see_paper', { paper: x.id })
+  await lookForPapers()
+}
+export async function answerPaper(x: PaperSent, said: 'yes' | 'no' | null): Promise<void> {
+  fine(await db.rpc('answer_paper', { paper: x.id, said }))
+  await lookForPapers()
+}
+
+/**
+ * Look again. For an electrician, an answer that has come in is put on the quote it is to — once: if they
+ * then say otherwise themselves, that stands. And what has been paid since is said on the customer's.
+ */
+export async function lookForPapers(): Promise<void> {
+  const me = useAccount.getState().me
+  if (!me) return
+  if (me.role !== 'customer' && !me.firm) return
+  const q = db.from('papers').select(ALL).order('sent_at', { ascending: false }).limit(1000)
+  const { data, error } = await (me.role === 'customer' ? q.eq('customer_email', tidy(me.email)) : q.eq('firm_id', me.firm!.id))
+  if (error) return console.warn('Quotes and invoices could not be looked for:', error.message)
+  const list = data as PaperSent[]
+  usePapers.setState({ list })
+  if (me.role === 'customer') return
+  const { answered } = await import('../features/papers')
+  for (const x of list) {
+    const m = useStore.getState().index.find((y) => (y.from?.id ?? y.id) === x.job_id)
+    const line = m?.papers?.find((y) => y.id === x.paper_id)
+    if (!m || !line) continue
+    const at = { job: m.id, paper: x.paper_id, kind: x.kind }
+    if (x.kind === 'quote' && x.answer && x.answered_at && (line.answered ?? '') < x.answered_at) await answered(at, x.answer, x.answered_at, x.customer_email)
+    // they took it back, and nobody else they were sent it has answered
+    else if (x.kind === 'quote' && !x.answer && line.answered && !list.some((y) => y.job_id === x.job_id && y.paper_id === x.paper_id && y.answer)) await answered(at, null, '', x.customer_email)
+    const paid = line.invoice?.step === 'paid'
+    if (x.kind === 'invoice' && line.invoice && paid !== x.paid && me.may) await db.from('papers').update({ paid }).eq('id', x.id)
+  }
+}
+
+/** What of this one is in anybody's account. */
+export const sentFor = (list: PaperSent[] | undefined, job: Project, paper: ID, kind: PaperKind): PaperSent[] => (list ?? []).filter((x) => x.job_id === (job.from?.id ?? job.id) && x.paper_id === paper && x.kind === kind)

@@ -412,3 +412,204 @@
     grid-column: 1 / -1;
   }
 }
+
+/* ───────── Quotes and invoices, all together ───────── */
+.paper-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.paper-new .btn {
+  flex: 1 1 150px;
+  justify-content: center;
+}
+.paper-sums {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.paper-sums .card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+}
+.paper-sums .card:disabled {
+  cursor: default;
+}
+.paper-sums b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.paper-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--muted);
+}
+.paper-find:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.paper-find input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+}
+.paper-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.paper-main {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.paper-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.paper-words > span {
+  display: block;
+}
+.paper-sum {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.paper-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.paper-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.paper-pick .field {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.step-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.note-line.soft {
+  background: var(--panel-2);
+}
+.pick-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pick-jobs.short {
+  max-height: 220px;
+}
+.pick-job {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pick-job > i {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line-2);
+  border-radius: 50%;
+}
+.pick-job.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.pick-job.on > i {
+  border: 6px solid var(--accent);
+}
+.papers-card {
+  width: 100%;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+}
+.papers-card .grow > span {
+  display: block;
+}
+.bin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 560px) {
+  .paper-acts {
+    width: 100%;
+  }
+  .paper-acts .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 40px;
+  }
+  .paper-sums .card {
+    padding: 8px 10px;
+  }
+  .paper-sums b {
+    font-size: 15px;
+  }
+  .step-line .seg {
+    width: 100%;
+  }
+  .step-line .seg button {
+    flex: 1;
+    padding: 0 6px;
+  }
+  .kind-two .kind-card {
+    padding: 10px;
+  }
+}

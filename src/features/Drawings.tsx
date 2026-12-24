@@ -6,7 +6,7 @@ import { safeName } from '../model/actions'
 import { settingsOn } from '../model/company'
 import { useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
-import { sendFile } from '../platform/send'
+import { showPdf } from '../ui/pdf'
 import { defaultChartOpts, defaultPlanOpts, sheets } from '../print/sheets'
 import { twice } from '../ui/lazy'
 import { Empty, Seg, Toggle } from '../ui/kit'
@@ -56,7 +56,7 @@ export function DrawingsView() {
     setBusy(what)
     try {
       const doc = what === 'plan' ? await twice(() => import('../print/planPdf')).then((m) => m.buildPlanPdf(p, settings, { ...plan, levels })) : await twice(() => import('../print/chartPdf')).then((m) => m.buildChartPdf(p, settings, { ...chart, boards: doors }))
-      await sendFile(doc.output('blob'), `${safeName(p.name)}-${what === 'plan' ? 'drawings' : 'circuit-chart'}.pdf`, `${what === 'plan' ? 'Drawings' : 'Circuit chart'} — ${p.name}`)
+      showPdf({ blob: doc.output('blob'), name: `${safeName(p.name)}-${what === 'plan' ? 'drawings' : 'circuit-chart'}.pdf`, title: `${what === 'plan' ? 'Drawings' : 'Circuit chart'} — ${p.name}` })
     } catch {
       toast('The PDF could not be made. Please try again.')
     } finally {

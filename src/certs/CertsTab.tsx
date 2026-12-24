@@ -1,11 +1,11 @@
-import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, LayoutTemplate, Plus, Search, Send, Table2, Trash2 } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, LayoutTemplate, PenLine, Plus, Search, Send, Table2, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Certificate, CertTemplate, ID } from '../model/types'
 import { canSend } from '../platform/send'
 import { Empty, fmtDate } from '../ui/kit'
-import { deleteCertificate, downloadPdf, startCertificate } from './actions'
+import { amend, deleteCertificate, lookAtPdf, startCertificate } from './actions'
 import { CertEditor } from './CertEditor'
 import './certs.css'
 import { addedSince, takesCircuits } from './covers'
@@ -16,6 +16,7 @@ import { NewCertModal, NewFrom } from './NewCert'
 import { attention, registerCsv, registerRow, statusChip, statusLabel, type RegisterRow } from './register'
 import { certProgress, str } from './schema'
 import { CompanyStrip } from '../ui/Company'
+import { UndoRedo } from '../ui/Undo'
 
 type Show = 'all' | 'look' | 'old' | Certificate['status']
 
@@ -83,13 +84,14 @@ export function CertsTab() {
           <input className="input" style={{ paddingLeft: 32 }} placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search certificates" />
         </div>
         <span className="grow desk-only" />
+        <UndoRedo />
         {all.length > 0 && (
           <button className="btn" title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
             <Table2 size={16} /> <span className="desk-only">CSV</span>
           </button>
         )}
         {!viewer && (
-          <button className="btn" title="Certificates part-filled, to start others from" aria-label="Templates" onClick={() => setUi({ screen: 'library', libView: 'templates' })} data-tour="cert-templates">
+          <button className="btn" title="Certificates part-filled, to start others from" aria-label="Templates" onClick={() => useStore.getState().jump({ screen: 'library', libView: 'templates' })} data-tour="cert-templates">
             <LayoutTemplate size={16} /> <span className="desk-only">Templates</span>
           </button>
         )}
@@ -140,7 +142,7 @@ export function CertsTab() {
               {viewer ? (
                 <Empty icon={<FileText size={26} />} title="No certificates here" text="None have been issued for this job, or they were left out of this copy." />
               ) : (
-                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={p.only === 'certs' ? 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms. Start one blank, or from a template.' : 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this project, so you only add what you measured and saw.'}>
+                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={p.only ? 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms. Start one blank, or from a template.' : 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this project, so you only add what you measured and saw.'}>
                   <button className="btn primary" onClick={() => setAdding({})}>
                     Start a certificate
                   </button>
@@ -196,8 +198,8 @@ export function CertsTab() {
                           </div>
                         ))}
                       <span className="grow" />
-                      <div className="row" style={{ gap: 4, marginTop: 2 }}>
-                        <button className="btn sm" onClick={(e) => stop(e, () => void downloadPdf(c))}>
+                      <div className="row wrap" style={{ gap: 4, marginTop: 2 }}>
+                        <button className="btn sm" onClick={(e) => stop(e, () => void lookAtPdf(c))}>
                           <FileDown size={14} /> PDF
                         </button>
                         {share && c.status === 'issued' && (
@@ -210,6 +212,11 @@ export function CertsTab() {
                             <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => setFrom(c))}>
                               <Copy size={14} /> {share && c.status === 'issued' ? 'Copy' : 'New from this'}
                             </button>
+                            {c.status === 'issued' && !c.replacedBy && (
+                              <button className="btn sm" title="It is locked. An amendment is a new revision of it that you can change" onClick={(e) => stop(e, () => amend(c.id))}>
+                                <PenLine size={14} /> Amend
+                              </button>
+                            )}
                             <span className="grow" />
                             <button
                               className="icon-btn sm"

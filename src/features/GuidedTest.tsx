@@ -5,12 +5,14 @@ import { Calculator, Check, ChevronLeft, ChevronRight, Power, X } from 'lucide-r
 import { useEffect, useRef, useState } from 'react'
 import { isOpen } from '../elec/bs7671'
 import { calcAll, judgeZs, measuredZdb, type CircuitResult } from '../elec/calc'
-import { calcZs, dateTest, findings, recordReading, takeCalcZs, testSteps, type TestKey, type TestStep } from '../elec/readings'
+import { calcZs, dateTest, findingKey, findings, recordReading, takeCalcZs, testSteps, type TestKey, type TestStep } from '../elec/readings'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import type { ID, Project } from '../model/types'
 import { fmtOhm, Modal, Seg, Toggle } from '../ui/kit'
 import { limitOhm, quickFor, ReadingInput, type ReadingValue, setTest } from './Reading'
+import { isAway } from '../model/away'
+import { Heed } from '../ui/Heed'
 
 /** One screen: a test, on one circuit or on every one that shares an RCD. */
 type Stop = { t: 'test'; key: TestKey; ids: ID[] } | { t: 'live' } | { t: 'end' }
@@ -136,18 +138,16 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
   if (!board) return null
   const tests = stops.filter((x) => x.t === 'test')
   const n = stops.slice(0, at + 1).filter((x) => x.t === 'test').length
-  const troubles = p.circuits.filter((c) => c.boardId === boardId).flatMap((c) => findings(p, res.get(c.id)!).filter((f) => f.level !== 'pass').map((f) => ({ c, f })))
+  const troubles = p.circuits.filter((c) => c.boardId === boardId).flatMap((c) => findings(p, res.get(c.id)!).filter((f) => f.level !== 'pass' && !isAway(p, findingKey(c.id, f), `t:${f.code}`)).map((f) => ({ c, f })))
   const trouble = troubles.length > 0 && (
     <div className="col gap4">
-      {troubles.map(({ c, f }, k) => (
-        <div key={k} className={`issue ${f.level}`}>
-          <div className="grow">
-            <b>
-              {circuitRef(p, c)}. {c.name}:
-            </b>{' '}
-            {f.text}
-          </div>
-        </div>
+      {troubles.map(({ c, f }) => (
+        <Heed key={findingKey(c.id, f)} k={findingKey(c.id, f)} kind={`t:${f.code}`} level={f.level === 'fail' ? 'fail' : 'warn'} title={`${circuitRef(p, c)}. ${c.name}`} text={f.text}>
+          <b>
+            {circuitRef(p, c)}. {c.name}:
+          </b>{' '}
+          {f.text}
+        </Heed>
       ))}
     </div>
   )

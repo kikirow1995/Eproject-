@@ -2,7 +2,7 @@
 // issued certificate is a locked document; a change to it is an amendment,
 // which is a certificate of its own with the next revision letter.
 
-import { ArrowLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Eraser, FileDown, LayoutTemplate, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, Copy, DatabaseZap, Eraser, FileDown, FolderInput, LayoutTemplate, ListChecks, ListPlus, Lock, PenLine, Plus, RefreshCw, Repeat2, Send, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
 import { settingsOn } from '../model/company'
@@ -13,7 +13,9 @@ import { confirmDialog, fmtDate, useIsPhone } from '../ui/kit'
 import { Logo } from '../ui/Company'
 import { CheckModal, PullModal, ScopeModal } from './CertDialogs'
 import { NewFrom } from './NewCert'
-import { deleteCertificate, downloadPdf, startRemedial } from './actions'
+import { amend, deleteCertificate, lookAtPdf, startRemedial } from './actions'
+import { ChangeForm, MoveCert } from './ChangeForm'
+import { said } from './said'
 import './certs.css'
 import AcrossSheet from './AcrossSheet'
 import { checkCertificate, measuredAll, type CheckRow } from './check'
@@ -21,7 +23,7 @@ import { coverSummary, takesCircuits } from './covers'
 import { Area, Checklist, FieldInput, Fields, Observations, Signatures, type Data, type SetFn } from './EditorParts'
 import { FORM } from './forms'
 import { IssuedModal } from './Issued'
-import { amendCert, amendmentOf, changesIn, issueCert, issuer } from './life'
+import { amendmentOf, changesIn, issueCert, issuer } from './life'
 import { startAfresh, type PullOpts } from './merge'
 import { certNo, duplicateNumbers, isDuplicate, nextNumber, revLabel } from './numbering'
 import { CompanyBlock } from './CompanyBlock'
@@ -32,6 +34,7 @@ import { SchedGrid, type GoTo } from './SchedGrid'
 import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, observations, RESULT_COLS, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef } from './schema'
 import { SaveTemplate, UseTemplate } from './TemplateSheets'
 import { UsualSheet } from './UsualSheet'
+import { UndoRedo } from '../ui/Undo'
 
 // ───────── Schedules of circuit details and test results ─────────
 
@@ -158,7 +161,7 @@ function Carried({ data, set }: { data: Data; set: SetFn }) {
         </b>{' '}
         {n === 1 ? 'It prints' : 'They print'} with a * and a note that says so. Type over {n === 1 ? 'it' : 'each'} with what you read.
       </div>
-      <button type="button" className="btn sm cx-edit" onClick={() => set((d) => void Object.assign(d, measuredAll(d)))}>
+      <button type="button" className="btn sm cx-edit" onClick={() => (set((d) => void Object.assign(d, measuredAll(d))), said('Marked as measured'))}>
         I measured {n === 1 ? 'it' : 'these'}
       </button>
     </div>
@@ -200,7 +203,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const viewer = useStore((s) => readOnly(s))
   const { mutate, setUi, toast } = useStore.getState()
   const phone = useIsPhone()
-  const [sheet, setSheet] = useState<'check' | 'pull' | 'scope' | 'from' | 'issued' | 'send' | 'across' | 'template' | 'keep' | null>(null)
+  const [sheet, setSheet] = useState<'form' | 'move' | 'check' | 'pull' | 'scope' | 'from' | 'issued' | 'send' | 'across' | 'template' | 'keep' | null>(null)
   const [pull, setPull] = useState<PullOpts>()
   const [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -211,7 +214,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const locked = issued || viewer
   const share = canSend()
   // with nothing drawn there is nothing to fill it in from
-  const build = p.only !== 'certs' || p.circuits.length > 0
+  const build = !p.only || p.circuits.length > 0
 
   const setCert = (fn: (c: Certificate) => void, key?: string) =>
     mutate(
@@ -284,7 +287,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
 
   const pdf = async () => {
     setBusy(true)
-    await downloadPdf(cert)
+    await lookAtPdf(cert)
     setBusy(false)
   }
   const issue = (accepted: string[]) => {
@@ -293,21 +296,11 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     setSheet('issued')
     document.querySelector('.cert-main')?.scrollTo({ top: 0 })
   }
-  const amend = () => {
-    let next: Certificate | undefined
-    mutate((d) => {
-      const c = amendCert(d, id)
-      // out of the change before it is used: what is made inside one belongs to it
-      if (c) next = { ...c }
-    })
-    const to = next ?? amendment
-    if (to) open(to.id)
-  }
   const remove = () => deleteCertificate(cert)
   const afresh = async () => {
     if (await confirmDialog('Start the readings afresh?', 'Every reading and result on the schedules is taken off, with Ze, Ipf and the main switch time, ready to test again. Circuits, devices and cables stay, and so do the readings kept in the project. You can undo this.', 'Take them off')) {
       setCert((c) => startAfresh(c, form, p, settings))
-      toast('Readings taken off')
+      said('Readings taken off')
     }
   }
 
@@ -362,6 +355,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             {phone ? '' : ` · ${form.standard}`}
           </div>
         </div>
+        {!locked && <UndoRedo />}
         {!locked && build && (
           <button className="btn" onClick={() => openPull()} title="Fill from the project" aria-label="Pull from project">
             <DatabaseZap size={16} /> <span className="desk-only">Pull from project</span>
@@ -450,6 +444,19 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                   {due && <span className="chip">Next due {fmtDate(due)}</span>}
                   {!issued && <span className="tiny muted">started {fmtDate(cert.created)}</span>}
                 </div>
+                {!locked && !cert.rev && (
+                  <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
+                    <button type="button" className="btn sm" onClick={() => setSheet('form')} data-tour="cert-form">
+                      <Repeat2 size={14} /> Wrong form? Change it
+                    </button>
+                    <button type="button" className="btn sm" onClick={() => setSheet('move')}>
+                      <FolderInput size={14} /> Wrong job?
+                    </button>
+                    <button type="button" className="btn sm ghost danger" onClick={() => void remove()}>
+                      <Trash2 size={14} /> Delete
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -475,7 +482,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                   {cert.rev && cert.firstIssued ? `, first issued ${fmtDate(cert.firstIssued)}` : ''}.{viewer ? '' : ' It is locked, and keeps your company details as they were that day. To change it, amend it: the amendment gets the next revision letter and is signed again.'}
                 </div>
                 {!viewer && (
-                  <button type="button" className="btn sm" onClick={amend}>
+                  <button type="button" className="btn sm" onClick={() => amend(id)}>
                     <PenLine size={14} /> {amendment ? `Go on with Rev ${revLabel(amendment.rev)}` : 'Amend'}
                   </button>
                 )}
@@ -733,6 +740,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
       {sheet === 'across' && <AcrossSheet start={{ from: { t: 'tests' }, to: { t: 'cert', id } }} onClose={() => setSheet(null)} />}
       {sheet === 'template' && <UseTemplate cert={cert} form={form} setCert={setCert} onClose={() => setSheet(null)} />}
       {sheet === 'keep' && <SaveTemplate cert={cert} form={form} onClose={() => setSheet(null)} />}
+      {sheet === 'form' && <ChangeForm cert={cert} onClose={() => setSheet(null)} />}
+      {sheet === 'move' && <MoveCert cert={cert} onClose={() => setSheet(null)} />}
       {sheet === 'from' && <NewFrom src={cert} onClose={() => setSheet(null)} />}
     </>
   )

@@ -4,6 +4,8 @@ import { fmtDate } from '../ui/kit'
 import { db, leave, sorry, toPay } from './api'
 import { pounds, type Standing, useAccount } from './state'
 import { Front } from './SignIn'
+import MyPapers from './MyPapers'
+import { usePapers } from './papers'
 
 export interface Pack {
   id: string
@@ -84,6 +86,7 @@ export function Paywall({ me, word }: { me: Standing; word?: string }) {
   const prices = useAccount((s) => s.prices)
   const offline = useAccount((s) => s.offline)
   const pack = usePack()
+  const papers = usePapers((s) => !!s.list?.length)
   const [waiting, setWaiting] = useState<{ id: string; name: string; by_name: string; shared_at: string }[]>([])
   useEffect(() => {
     void db.rpc('waiting').then(({ data }) => setWaiting((data as typeof waiting | null) ?? []))
@@ -110,9 +113,10 @@ export function Paywall({ me, word }: { me: Standing; word?: string }) {
             </div>
           ))}
         </div>
-      ) : (
+      ) : papers ? null : (
         <p className="small muted">Nothing has been shared with {me.email} yet. Give your electrician that address, and your build will show here.</p>
       )}
+      <MyPapers />
       {pack && <PackOffer pack={pack} />}
       <div className="card col gap8">
         <div className="price-big">

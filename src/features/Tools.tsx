@@ -71,7 +71,7 @@ function CableCalc() {
         )}
       </div>
       <div className="col gap12">
-        <Issues r={r} />
+        <Issues r={r} plain />
         <Working r={r} />
       </div>
     </div>

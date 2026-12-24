@@ -15,6 +15,8 @@ export function SignaturePad(props: { value: string | undefined; onChange: (v: s
   /** What this pad last sent up, to tell its own strokes from a signature put in from elsewhere. */
   const sent = useRef<string | undefined>(undefined)
   const [editing, setEditing] = useState(!props.value)
+  /** The signature that was there before Sign again or Clear, to go back to. */
+  const [before, setBefore] = useState<string>()
   const h = props.height ?? 130
 
   const seen = useRef(props.value || '')
@@ -91,6 +93,7 @@ export function SignaturePad(props: { value: string | undefined; onChange: (v: s
           onClick={() => {
             // a clean pad: nothing is sent until something is drawn on it
             dirty.current = false
+            setBefore(props.value)
             setEditing(true)
           }}
         >
@@ -142,13 +145,27 @@ export function SignaturePad(props: { value: string | undefined; onChange: (v: s
             g.clearRect(0, 0, c.width, c.height)
             g.restore()
             dirty.current = false
+            if (props.value) setBefore((b) => b ?? props.value)
             send('')
           }}
         >
           <Eraser size={14} /> Clear
         </button>
-        {props.value && (
-          <button className="btn sm primary" style={{ minHeight: 40 }} onClick={() => setEditing(false)}>
+        {before && (
+          <button
+            className="btn sm"
+            style={{ minHeight: 40 }}
+            onClick={() => {
+              if (props.value !== before) send(before)
+              setBefore(undefined)
+              setEditing(false)
+            }}
+          >
+            Keep the old one
+          </button>
+        )}
+        {props.value && dirty.current && (
+          <button className="btn sm primary" style={{ minHeight: 40 }} onClick={() => (setBefore(undefined), setEditing(false))}>
             Done
           </button>
         )}

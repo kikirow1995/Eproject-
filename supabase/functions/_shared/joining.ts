@@ -1,6 +1,6 @@
 // Asking people to join, letting them in without paying, and closing accounts.
 
-import { Fail, type Firm, firmBy, isEmail, type Kit, needId, type Person, personBy, tidyEmail } from './kit.ts'
+import { Fail, type Firm, firmBy, isEmail, type Kit, needId, type Person, personBy, type Row, tidyEmail } from './kit.ts'
 import { membershipOf, type Package, packageFor, requestPaid, syncCustomer, syncFirm } from './money.ts'
 import { paid } from './kit.ts'
 
@@ -227,6 +227,51 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
           next_test: /^\d{4}-\d\d-\d\d$/.test(String(body.next ?? '')) ? body.next : null,
         },
       })
+      return undefined
+    }
+    case 'edit-package': {
+      // the words and the dates: what they pay is what they said yes to, so that is not changed under them
+      const p = (await k.db<Package[]>(`packages?id=eq.${needId(body.id)}&select=*`))[0]
+      if (!p) throw new Fail('That package could not be found.', 404)
+      const name = String(body.name ?? '').trim().slice(0, 120)
+      if (!name) throw new Fail('Give the package a name, so they know what it is.')
+      const months = Number(body.months)
+      await k.db(`packages?id=eq.${p.id}`, {
+        method: 'PATCH',
+        body: {
+          name,
+          covers: String(body.covers ?? '').slice(0, 2000),
+          test_every_months: Number.isInteger(months) && months > 0 && months <= 240 ? months : null,
+          next_test: /^\d{4}-\d\d-\d\d$/.test(String(body.next ?? '')) ? body.next : null,
+        },
+      })
+      return undefined
+    }
+    case 'change': {
+      const who = await personBy(k, needId(body.id))
+      if (!who) throw new Fail('That person could not be found.', 404)
+      if (who.role === 'creator') throw new Fail('That is your own account: change it under Account.')
+      const email = tidyEmail(body.email)
+      if (email !== who.email) {
+        // once they have joined, it is what they sign in with: theirs to change, not anybody else's
+        if (who.agreed_at) throw new Fail('They have joined with that address, so it cannot be changed for them.')
+        if (await anyone(k, email)) throw new Fail('There is already an account with that address.')
+        await k.auth(`admin/users/${who.id}`, { method: 'PUT', body: { email } })
+        // what was shared with the wrong address was meant for this person
+        await k.db('rpc/address_moved', { method: 'POST', body: { was: who.email, now_is: email } })
+      }
+      await k.db(`profiles?id=eq.${who.id}`, { method: 'PATCH', body: { name: String(body.name ?? '').trim().slice(0, 200), phone: String(body.phone ?? '').trim().slice(0, 60) } })
+      if (body.role === 'engineer' || body.role === 'customer') {
+        const why = await k.db<string | null>('rpc/change_kind', { method: 'POST', body: { who: who.id, kind: body.role } })
+        if (why) throw new Fail(why)
+        if (who.role === 'engineer' && body.role === 'customer' && (await firmBy(k, who.firm_id))) await syncFirm(k, who.firm_id!)
+      }
+      const firm = await firmBy(k, (await personBy(k, who.id))?.firm_id ?? null)
+      const company = String(body.company ?? '').trim().slice(0, 200)
+      if (firm?.owner_id === who.id && company && company !== firm.name) {
+        const had = (await k.db<{ company: Row }[]>(`firms?id=eq.${firm.id}&select=company`))[0]
+        await k.db(`firms?id=eq.${firm.id}`, { method: 'PATCH', body: { name: company, company: { ...had?.company, name: company } } })
+      }
       return undefined
     }
     case 'tested': {

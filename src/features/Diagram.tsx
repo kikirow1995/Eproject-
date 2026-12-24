@@ -1,9 +1,9 @@
 import { CornerDownLeft, LocateFixed, Navigation, Play, X } from 'lucide-react'
 import { useMemo } from 'react'
-import { high, isOpen, readingText } from '../elec/bs7671'
+import { isOpen, readingText } from '../elec/bs7671'
 import { calcAll, pointExpectations } from '../elec/calc'
 import { orderedNodes } from '../elec/network'
-import { isExpected } from '../elec/readings'
+import { isExpected, over } from '../elec/readings'
 import { findLevel, worldPos } from '../elec/routes'
 import { roomForItem } from '../geom/geom'
 import { pointKind } from '../model/catalog'
@@ -13,6 +13,7 @@ import { useProject, useStore, useUi } from '../model/store'
 import type { ID, Project } from '../model/types'
 import { KindIcon } from '../plan/symbols'
 import type { Pose } from '../three/viewer'
+import { useFloating } from '../ui/floating'
 import { fmtOhm } from '../ui/kit'
 
 export function roomNameOf(p: Project, it: { buildingId: ID; levelId: ID; x: number; y: number; angle: number }): string {
@@ -86,7 +87,7 @@ export function CircuitDiagram(props: { circuitId: ID; pose?: Pose | null; dense
         const edge = o.viaEdge >= 0 ? g.edges[o.viaEdge] : undefined
         const on = (ui.target?.id === ref.id) || (ui.selection && 'id' in ui.selection && ui.selection.id === ref.id)
         const meas = pt?.test.r1r2
-        const bad = isOpen(meas) || (!!e && high(meas, e.r1r2))
+        const bad = isOpen(meas) || (!!e && over(res, meas, e.r1r2))
         const target = { t: isBoard ? ('board' as const) : ('point' as const), id: ref.id }
         return (
           <div key={g.keys[o.node]} style={{ marginLeft: o.depth * 14 }}>
@@ -174,10 +175,20 @@ export function DiagramHud(props: { pose?: Pose | null }) {
   const ui = useUi()
   const { setUi } = useStore.getState()
   const active = p.circuits.find((c) => c.id === ui.activeCircuitId)
+  const f = useFloating('diagram')
   return (
-    <div className="float diagram-hud">
-      <div className="row" style={{ padding: '8px 8px 8px 12px', borderBottom: '1px solid var(--line)' }}>
+    <div className={`float diagram-hud ${f.shut ? 'folded' : ''}`} ref={f.ref} role="region" aria-label="Wiring diagram">
+      <div className="float-head" {...f.head}>
+        {f.grip}
         <span className="swatch" style={{ background: active?.color ?? 'var(--line-2)' }} />
+        <b className="grow ellipsis">{active ? active.name : 'Diagram'}</b>
+        {f.tools}
+        <button className="icon-btn sm" onClick={() => setUi({ diagram: false })} aria-label="Close diagram">
+          <X size={16} />
+        </button>
+      </div>
+      {!f.shut && (<>
+      <div className="row float-row">
         <select className="input grow" style={{ height: 32, minWidth: 0 }} value={ui.activeCircuitId ?? ''} onChange={(e) => setUi({ activeCircuitId: e.target.value || undefined })} aria-label="Circuit">
           <option value="">Choose circuit…</option>
           <CircuitOptions />
@@ -188,17 +199,16 @@ export function DiagramHud(props: { pose?: Pose | null }) {
           </button>
         )}
         {active?.kind === 'lighting' && p.switching.some((g) => worked(g).some((id) => p.points.find((x) => x.id === id)?.circuitId === active.id)) && (
-          <button className="btn sm" title="See this circuit drawn out and work its switches" onClick={() => setUi({ tab: 'circuits', labId: `live:${active.id}` })}>
+          <button className="btn sm" title="See this circuit drawn out and work its switches" onClick={() => useStore.getState().jump({ tab: 'circuits', labId: `live:${active.id}` })}>
             <Play size={13} /> Switch
           </button>
         )}
-        <button className="icon-btn sm" onClick={() => setUi({ diagram: false })} aria-label="Close diagram">
-          <X size={16} />
-        </button>
       </div>
-      <div className="scroll" style={{ padding: 8 }}>
+      <div className="scroll float-fit" style={{ padding: 8 }}>
         {ui.activeCircuitId ? <CircuitDiagram circuitId={ui.activeCircuitId} pose={props.pose} dense /> : <div className="muted small">Pick a circuit to carry its wiring diagram with you.</div>}
       </div>
+      </>)}
+      {f.corner}
     </div>
   )
 }

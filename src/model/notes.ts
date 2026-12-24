@@ -141,6 +141,24 @@ export function removeNote(p: Project, id: ID) {
 /** A note is outstanding while it asks for something and that has not been done. A plain note never is. */
 export const isOpen = (n: Pick<Note, 'kind' | 'done'>): boolean => n.kind !== 'note' && !n.done
 
+/**
+ * Take a line of the notes page away altogether: a note, an observation, a
+ * remark, or an observation that is only on a draft certificate. False: it is on
+ * a certificate that has been issued, or in the daily log, and is not to be lost.
+ */
+export function dropLine(p: Project, v: NoteView): boolean {
+  if (v.source === 'notebook') removeNote(p, v.id)
+  else if (v.source === 'issue') p.observations = p.observations.filter((o) => o.id !== v.id)
+  else if (v.source === 'remark') setRemark(p, v.on, '')
+  else if (v.source === 'cert') {
+    const c = p.certificates.find((x) => x.id === v.id)
+    const i = Number(v.key.slice(v.key.lastIndexOf(':') + 1))
+    if (!c || c.status === 'issued' || !Array.isArray(c.data.obs) || !Number.isInteger(i)) return false
+    c.data.obs = c.data.obs.filter((_, n) => n !== i)
+  } else return false
+  return true
+}
+
 export const notesOn = (p: Project, on: { t: NoteOn; id?: ID }): Note[] => (p.notebook ?? []).filter((n) => n.on.t === on.t && (n.on.id ?? '') === (on.id ?? ''))
 
 /**

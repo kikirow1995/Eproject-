@@ -1,5 +1,5 @@
-import { Activity, CircuitBoard, CirclePlay, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, FolderOpen, Home as HomeIcon, Inbox, Library, Lock, NotebookText, Package, Search, Settings as SettingsIcon, Undo2, UserRound, Users, Wrench, Zap } from 'lucide-react'
-import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'react'
+import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Home as HomeIcon, Inbox, Library, Lock, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { AssetsTab } from './features/AssetsTab'
 import { CircuitsTab } from './features/CircuitsTab'
 import { Find } from './features/Find'
@@ -15,9 +15,12 @@ import { openCount } from './model/notes'
 import { overall } from './model/progress'
 import { readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary } from './ui/ErrorBoundary'
-import { ConfirmHost, dialogOpen, fmtDate } from './ui/kit'
+import { Hosts } from './ui/Hosts'
+import { dialogOpen, fmtDate, Modal } from './ui/kit'
+import { goToPlace, startBack } from './platform/back'
 import { TourHost, openTourMenu } from './tour/state'
 import { twice } from './ui/lazy'
+import { useSending } from './features/papers'
 import { Logo, useCompany } from './ui/Company'
 import { useAccount, type Role } from './account/state'
 
@@ -29,11 +32,13 @@ const AccountScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => impor
 const PeopleScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/People')) : nothing)
 const RequestsScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Requests')) : nothing)
 const CustomerHome = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/CustomerHome')) : nothing)
+const PapersScreen = lazy(() => twice(() => import('./features/Papers')).then((m) => ({ default: m.PapersScreen })))
+const SendPaperHost = lazy(() => twice(() => import('./features/SendPaper')))
 const Lab = lazy(() => twice(() => import('./features/Lab')))
 
 let started = false
 
-/** With nothing drawn, the ones there is a use for. */
+/** With nothing drawn, the ones there is a use for: only certificates, or only a quote or an invoice. */
 const CERTS_ONLY: Tab[] = ['certs', 'notes', 'more']
 
 /** The tabs of a job. On a phone some are along the bottom; the rest are reached from More. */
@@ -49,15 +54,42 @@ const TABS: { id: Tab; label: string; client?: string; icon: ReactNode; phone?: 
 ]
 
 /** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
-const SCREENS: { id: UI['screen']; label: string; theirs?: string; icon: ReactNode; who?: Role[]; not?: Role[] }[] = [
-  { id: 'home', label: 'Projects', theirs: 'My builds', icon: <FolderOpen size={20} /> },
-  { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'] },
-  { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'] },
-  { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'] },
+const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
+  { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
+  { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
+  { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'], phone: true },
+  { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
   { id: 'tools', label: 'Tools', icon: <Wrench size={20} />, not: ['customer'] },
   { id: 'account', label: 'Account', icon: <UserRound size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} />, not: ['customer'] },
 ]
+
+/** A way straight back to the page this one was jumped to from, or to the job that is open behind it. */
+function BackBar({ inProject }: { inProject: boolean }) {
+  const from = useStore((s) => s.ui.from)
+  const screen = useStore((s) => s.ui.screen)
+  const job = useStore((s) => s.project?.name)
+  const { setUi } = useStore.getState()
+  if (from)
+    return (
+      <div className="back-bar">
+        <button className="back-to ellipsis" onClick={() => void goToPlace(from)}>
+          <ArrowLeft size={16} /> <span className="ellipsis">Back to {from.label}</span>
+        </button>
+        <button className="icon-btn sm" onClick={() => setUi({ from: undefined })} aria-label="Stay here" title="Stay here">
+          <X size={15} />
+        </button>
+      </div>
+    )
+  if (inProject || !job) return null
+  return (
+    <div className="back-bar">
+      <button className="back-to ellipsis" onClick={() => setUi({ screen: 'project' })}>
+        <ArrowLeft size={16} /> <span className="ellipsis">{screen === 'home' ? 'Carry on with' : 'Back to'} {job}</span>
+      </button>
+    </div>
+  )
+}
 
 const openFind = (focus = true) => useStore.getState().setUi({ explorer: true, findFocus: focus })
 
@@ -66,7 +98,6 @@ export default function App() {
   const screen = useStore((s) => s.ui.screen)
   const tab = useStore((s) => s.ui.tab)
   const hasProject = useStore((s) => !!s.project)
-  const toast = useStore((s) => s.ui.toast)
   const done = useStore((s) => (s.project?.progress?.stages.length ? Math.round(overall(s.project.progress)) : undefined))
   const todo = useStore((s) => (s.project ? openCount(s.project) : 0))
   const only = useStore((s) => s.project?.only)
@@ -82,15 +113,18 @@ export default function App() {
   const offers = useAccount((s) => s.offers?.length)
   const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
   const customer = role === 'customer'
+  const [menu, setMenu] = useState(false)
+  const sending = useSending((s) => !!s.at)
   const { setUi } = useStore.getState()
 
   useEffect(() => {
     if (started) return
     started = true
+    startBack()
     void useStore.getState().init()
   }, [])
 
-  // Find is one key away, wherever you are
+  // Find and Undo are one key away, wherever you are
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
@@ -103,7 +137,15 @@ export default function App() {
         e.preventDefault()
         if (s.ui.explorer && mod) s.setUi({ explorer: false })
         else openFind()
+        return
       }
+      const key = e.key.toLowerCase()
+      if (!mod || typing || (key !== 'z' && key !== 'y')) return
+      const s = useStore.getState()
+      if (s.ui.screen !== 'project' || !s.project) return
+      e.preventDefault()
+      if (key === 'y' || e.shiftKey) s.redo()
+      else s.undo()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -121,17 +163,25 @@ export default function App() {
 
   const inProject = screen === 'project' && hasProject
   const fallback = <div className="page muted">Loading…</div>
+  const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who))
+  // on a phone there is room for so many along the bottom
+  const few = screens.length + (hasProject ? 1 : 0) <= 5
   const leave = () => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))
   // on a phone, what is reached through More lights More up
   const underMore = tab === 'assets' || tab === 'progress'
-  const tabs = only === 'certs' ? TABS.filter((t) => CERTS_ONLY.includes(t.id) || t.id === tab) : TABS
+  const tabs = only ? TABS.filter((t) => CERTS_ONLY.includes(t.id) || t.id === tab) : TABS
   return (
     <div className={`app ${ro && inProject ? 'ro' : ''}`}>
       <nav className="nav" aria-label="Main">
-        <button className={`brand ${company.logo ? 'has-logo' : ''}`} onClick={leave} title="All projects" aria-label="All projects">
+        <button className={`brand ${company.logo ? 'has-logo' : ''}`} onClick={leave} title="Home" aria-label="Home" tabIndex={-1}>
           {company.logo ? <img src={company.logo} alt="" /> : <Zap size={22} />}
         </button>
         {company.name.trim() && <div className="brand-name desk-only">{company.name}</div>}
+        <button className={`nav-item nav-home ${screen === 'home' || (screen === 'project' && !hasProject) ? 'on' : ''}`} onClick={leave} title={customer ? 'Home: all your builds' : 'Home: all your jobs'} data-tour="nav-home">
+          <HomeIcon size={20} />
+          Home
+          {!!offers && <span className="badge">{offers}</span>}
+        </button>
         <button className="nav-item desk-only" onClick={() => openFind()} title="Find anything and go to it  ( / )" data-tour="nav-find">
           <Search size={20} />
           Find
@@ -170,35 +220,38 @@ export default function App() {
                 Demo
               </button>
             )}
-            <button className="nav-item desk-only" onClick={() => void useStore.getState().closeProject()}>
-              <HomeIcon size={20} />
-              {customer ? 'My builds' : 'Projects'}
-            </button>
           </>
         ) : (
           <>
             {hasProject && (
-              <button className="nav-item" onClick={() => setUi({ screen: 'project' })} title="Back to the open project">
+              <button className="nav-item" onClick={() => setUi({ screen: 'project' })} title="Back to the open job">
                 <DraftingCompass size={20} />
-                Project
+                Job
               </button>
             )}
-            {SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who)).map((t) => (
-              <button key={t.id} className={`nav-item ${(screen === 'project' ? 'home' : screen) === t.id ? 'on' : ''}`} onClick={() => setUi({ screen: t.id })} data-tour={t.who && `nav-${t.id}`}>
+            {screens.map((t) => (
+              <button key={t.id} className={`nav-item ${screen === t.id ? 'on' : ''} ${t.phone || few ? '' : 'desk-only'}`} onClick={() => setUi({ screen: t.id })} data-tour={t.who && `nav-${t.id}`}>
                 {t.icon}
-                {(customer && t.theirs) || t.label}
+                {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
-                {t.id === 'home' && !!offers && <span className="badge">{offers}</span>}
               </button>
             ))}
-            <button className="nav-item phone-only" onClick={() => openFind()}>
-              <Search size={20} />
-              Find
-            </button>
+            {few ? (
+              <button className="nav-item phone-only" onClick={() => openFind()}>
+                <Search size={20} />
+                Find
+              </button>
+            ) : (
+              <button className={`nav-item phone-only ${screens.some((t) => t.id === screen && !t.phone) ? 'on' : ''}`} onClick={() => setMenu(true)} aria-haspopup="dialog">
+                <Ellipsis size={20} />
+                More
+              </button>
+            )}
           </>
         )}
       </nav>
       <main className="main">
+        <BackBar inProject={inProject} />
         {locked && !viewAs && !(inProject && !ro) && screen !== 'account' && (
           <div className="ro-bar" role="status">
             <Lock size={15} />
@@ -242,7 +295,7 @@ export default function App() {
             )}
           </div>
         )}
-        <ErrorBoundary key={`${screen}:${inProject ? tab : ''}`} leaveLabel={inProject ? 'All projects' : 'Home'} onLeave={leave}>
+        <ErrorBoundary key={`${screen}:${inProject ? tab : ''}`} leaveLabel="Home" onLeave={leave}>
           <Suspense fallback={fallback}>
             {inProject ? (
               <>
@@ -259,6 +312,10 @@ export default function App() {
               <SettingsScreen />
             ) : screen === 'tools' ? (
               <ToolsScreen />
+            ) : screen === 'papers' && role !== 'customer' ? (
+              <Suspense fallback={fallback}>
+                <PapersScreen />
+              </Suspense>
             ) : screen === 'library' ? (
               <LibraryScreen />
             ) : screen === 'account' ? (
@@ -276,17 +333,31 @@ export default function App() {
         </ErrorBoundary>
       </main>
       <Find />
-      {toast && (
-        <div className="toast" key={toast.id} role="status">
-          {toast.text}
-          {toast.undo && (
-            <button className="toast-undo" onClick={() => useStore.getState().undo()}>
-              <Undo2 size={15} /> Undo
+      {menu && (
+        <Modal title="Go to" onClose={() => setMenu(false)}>
+          <div className="go-list">
+            <button className="go-item" onClick={() => (setMenu(false), openFind())}>
+              <Search size={20} /> Find anything
             </button>
-          )}
-        </div>
+            {screens
+              .filter((t) => !t.phone)
+              .map((t) => (
+                <button key={t.id} className={`go-item ${screen === t.id ? 'on' : ''}`} onClick={() => (setMenu(false), setUi({ screen: t.id }))}>
+                  {t.icon} {t.label}
+                </button>
+              ))}
+            <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>
+              <CirclePlay size={20} /> Guided demo
+            </button>
+          </div>
+        </Modal>
       )}
-      <ConfirmHost />
+      {sending && (
+        <Suspense>
+          <SendPaperHost />
+        </Suspense>
+      )}
+      <Hosts />
       <TourHost />
     </div>
   )

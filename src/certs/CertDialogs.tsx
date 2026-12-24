@@ -1,7 +1,7 @@
 // The sheets that open over a certificate: the check before issue, pulling
 // from the project, and choosing which circuits it is for.
 
-import { AlertTriangle, CheckCircle2, CircleAlert, FileCheck2, ListChecks } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleAlert, FileCheck2, ListChecks, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore } from '../model/store'
@@ -13,6 +13,7 @@ import { coveredBy, lastIssued, takesCircuits, uncertified } from './covers'
 import { applyPull, leftToSay, planPull, planSize, rescope, startTicked, type Change, type PullOpts } from './merge'
 import { certNo } from './numbering'
 import { boards, type FormDef } from './schema'
+import { said } from './said'
 
 export type SetCert = (fn: (c: Certificate) => void, key?: string) => void
 
@@ -42,7 +43,7 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
           <button className="btn" onClick={props.onClose}>
             Keep working on it
           </button>
-          <button className="btn primary" disabled={errors > 0 || !accepted} onClick={() => props.onIssue(list.map((r) => r.text))}>
+          <button className="btn primary" disabled={errors > 0 || !accepted} onClick={() => props.onIssue([...list.map((r) => r.text), ...(cert.away ?? [])])}>
             <FileCheck2 size={16} /> Issue it
           </button>
         </>
@@ -79,7 +80,7 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
         )}
         {quick.done.length > 1 && (
           <div className="card tight col gap8">
-            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => props.setCert((c) => void (c.data = quickFixes(form, c, p).data))}>
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => (props.setCert((c) => void (c.data = quickFixes(form, c, p).data)), said('Quick fixes done'))}>
               <ListChecks size={16} /> Do all {quick.done.length} quick fixes
             </button>
             <div className="small muted">
@@ -99,9 +100,19 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
                   {r.fix.label}
                 </button>
               )}
+              {r.level === 'warn' && (
+                <button type="button" className="icon-btn sm rid" title="Get rid of this" aria-label="Get rid of this" onClick={() => props.setCert((c) => void (c.away = [...(c.away ?? []), r.text]))}>
+                  <X size={15} />
+                </button>
+              )}
             </div>
           ))}
         </div>
+        {!!cert.away?.length && (
+          <button type="button" className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => props.setCert((c) => void delete c.away)}>
+            <RotateCcw size={14} /> Bring back the {cert.away.length === 1 ? 'one' : cert.away.length} you got rid of
+          </button>
+        )}
         {errors === 0 && warnings > 0 && <Toggle label={`I have looked at ${warnings === 1 ? 'this' : `these ${warnings}`} and it can be issued as it is`} checked={seen === mark} onChange={(v) => setSeen(v ? mark : '')} />}
       </div>
     </Modal>

@@ -1,6 +1,7 @@
 // Playing the guided demo: one step at a time on a job of its own, with the
 // job rebuilt from scratch whenever a section is jumped to or a step gone back to.
 
+import { PHONE } from '../ui/kit'
 import { defaultLayers, migrate, useStore, type UI } from '../model/store'
 import type { ID, Project } from '../model/types'
 import { DEMO_ID, DEMO_NAME, demoJob, isDemos, makeTheirs, readMark, writeMark, type Mark } from './house'
@@ -33,7 +34,7 @@ const sel = (s: Step['at'], c: Ctx | undefined) => (typeof s === 'function' ? (c
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** A phone, upright or on its side: the tools, the tray and the panels lie over a good part of the drawing. */
-const small = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 760px), (max-height: 520px)').matches
+const small = () => typeof window !== 'undefined' && (window.matchMedia(PHONE).matches || window.matchMedia('(max-height: 520px)').matches)
 
 /** On a phone what lies over the drawing changes from step to step, so the drawing is fitted again into what is left clear. */
 function refit() {

@@ -1,6 +1,6 @@
 # Still to do
 
-Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 16, December 2026. What the app does now is in `README.md`.
+Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 17, December 2026. What the app does now is in `README.md`.
 
 These are what is left. None of it can be done from the code alone.
 
@@ -23,6 +23,8 @@ These were tested in a browser set to phone and tablet sizes with touch switched
 - The install prompts on Android and iPhone.
 - A two-finger tap, a palm resting on the screen while using a pen, and a touch interrupted by a call or a swipe.
 - The app inside the Claude app on a phone.
+- An iPhone Duo in the hand: the outside screen held sideways, the inside one, and opening it out part way through something. It was tested at sizes worked out from its measurements.
+- Dragging and sizing the panels over the drawing with a finger, and pinching to zoom into a PDF.
 - Sending a certificate, quote or invoice from the phone's Share sheet, and adding due dates to the phone's calendar.
 - Taking photos with the camera from inside the app, and tracing over a photo of a drawing.
 - How smoothly Walk runs at night on an older phone with many lights on.

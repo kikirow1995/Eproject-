@@ -425,7 +425,7 @@
 }
 
 /* ───────── On a phone: nothing to press is under 40 px tall ───────── */
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .cx-top > .title:first-child {
     flex: 0 0 auto;
   }
@@ -598,7 +598,7 @@ select.input.cx-jump {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .cx-root .cx-rest button {
     height: 40px;
     min-width: 44px;
@@ -678,7 +678,7 @@ select.input.cx-jump {
   color: var(--warn);
   font-style: italic;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .cx-across {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;

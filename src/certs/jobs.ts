@@ -55,7 +55,7 @@ export const UNNAMED = 'Certificates'
  * that was typed differently on the job, on purpose, is left alone.
  */
 export function followCert(p: Project, before: Record<string, unknown>, c: Certificate): void {
-  if (p.only !== 'certs') return
+  if (!p.only) return
   const auto = p.name === jobName(p.client.name, p.siteAddress)
   for (const f of FOLLOWS) {
     const was = str(before[f.box]).trim()

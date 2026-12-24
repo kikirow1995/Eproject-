@@ -1,15 +1,16 @@
 import { Copy, Eye, Link2, Network, Ruler, Trash2, Wand2 } from 'lucide-react'
 import { useState } from 'react'
 import { CABLE_TYPE, CABLE_TYPES, OCPD_TYPE, OCPD_TYPES, REF_METHOD, REF_METHODS, STANDARD, isOpen, lengthFrom, maxZs, setDevice } from '../elec/bs7671'
-import { calcAll, checkRing, connectedLoadW, designCurrent, isBuried, suggestSize, type CircuitResult } from '../elec/calc'
+import { calcAll, checkRing, connectedLoadW, designCurrent, isBuried, issueKey, issueKind, suggestSize, type CircuitResult } from '../elec/calc'
 import { onlyMeasured } from '../elec/readings'
 import { nodeName } from '../elec/routes'
 import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
-import { circuitRef, duplicateCircuit, joinRingGap, nextSlot, removeCircuit, ringGap, sameWay, setCable, setCircuitKind } from '../model/ops'
+import { circuitRef, duplicateCircuit, joinRingGap, moveCircuit, nextSlot, removeCircuit, ringGap, sameWay, setCable, setCircuitKind } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import { limitOhm } from './Reading'
 import { LightingMethod, RingOpen } from './Wiring'
 import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, RefMethod, RouteMode } from '../model/types'
+import { Heed, setNotToScale } from '../ui/Heed'
 import { confirmDialog, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle } from '../ui/kit'
 
 const f1 = (n: number | undefined, dp = 1) => (n === undefined || !isFinite(n) ? '—' : n.toFixed(dp))
@@ -129,16 +130,25 @@ export function Working({ r }: { r: CircuitResult }) {
   )
 }
 
-export function Issues({ r }: { r: CircuitResult }) {
-  if (r.issues.length === 0 && r.status === 'pass') return <div className="issue info">All design checks pass for this circuit.</div>
+/** `plain`: a sum done on its own, that belongs to no job. */
+export function Issues({ r, plain }: { r: CircuitResult; plain?: boolean }) {
+  const p = useStore((s) => s.project)
+  if (r.issues.length === 0 && r.status === 'pass') return <div className="issue info">{r.away.length ? `Nothing left to look at: ${r.away.length} thing${r.away.length === 1 ? '' : 's'} put away. ${r.away.length === 1 ? 'It is' : 'They are'} listed at the end of Notes.` : 'All design checks pass for this circuit.'}</div>
   return (
     <div className="col gap4">
-      {r.issues.map((i, n) => (
-        <div key={n} className={`issue ${i.level}`}>
+      {r.issues.map((i) => plain || !p ? (
+        <div key={issueKey('', i)} className={`issue ${i.level}`}>
           <div className="grow">{i.text}</div>
           {i.reg && <span className="reg">{i.reg}</span>}
         </div>
+      ) : (
+        <Heed key={issueKey(r.circuit.id, i)} k={issueKey(r.circuit.id, i)} kind={issueKind(i)} measured={i.measured} level={i.level} reg={i.reg} title={`${circuitRef(p, r.circuit)}. ${r.circuit.name}`} text={i.text} />
       ))}
+      {!plain && r.issues.some((i) => i.measured) && (
+        <button type="button" className="btn sm scale-offer" onClick={() => setNotToScale(true)}>
+          <Ruler size={15} /> Not drawn to scale? Stop checking the lengths on this drawing
+        </button>
+      )}
     </div>
   )
 }
@@ -257,7 +267,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               let made: string | undefined
               mutate((d) => void (made = duplicateCircuit(d, id)?.id))
               if (made) setUi({ circuitDetail: made })
-              toast('This is the copy. It has no points, readings, notes or typed length yet.')
+              useStore.getState().toastUndo('This is the copy. It has no points, readings, notes or typed length yet.')
             }}
           >
             <Copy size={16} /> Duplicate
@@ -266,7 +276,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           <button
             className="btn"
             onClick={() => {
-              setUi({ tab: 'model', diagram: true, activeCircuitId: id, solo: id })
+              useStore.getState().jump({ tab: 'model', diagram: true, activeCircuitId: id, solo: id })
               onClose()
             }}
           >
@@ -275,7 +285,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           <button
             className="btn primary"
             onClick={() => {
-              setUi({ tab: 'model', activeCircuitId: id, solo: id })
+              useStore.getState().jump({ tab: 'model', activeCircuitId: id, solo: id })
               onClose()
             }}
           >
@@ -290,6 +300,19 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           <div className="grid c2">
             <Text label="Description" value={c.name} onChange={(v) => set((x) => void (x.name = v), `cn${id}`)} className="span2" />
             <Select label="Type" value={c.kind} onChange={(v) => mutate((d) => setCircuitKind(d, id, v))} options={KINDS} />
+            {p.boards.length > 1 && (
+              <Select
+                label="Board it starts from"
+                value={c.boardId}
+                onChange={(v) => {
+                  let no = ''
+                  mutate((d) => void (no = moveCircuit(d, id, v)))
+                  if (no) toast(no, 6000)
+                  else useStore.getState().toastUndo(`${c.name} is now on ${p.boards.find((b) => b.id === v)?.name}`)
+                }}
+                options={p.boards.map((b) => ({ value: b.id, label: b.name }))}
+              />
+            )}
             <div className="grid c2" style={{ gap: 8 }}>
               <Num label="Way" value={c.way} min={1} required onChange={(v) => set((x) => void (x.way = Math.round(v!)))} />
               {board?.phases === 3 ? (
@@ -399,7 +422,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
                 else if (s.csa === c.csa && s.cpc === c.cpc) toast(`${c.csa}/${c.cpc} mm² is already the smallest size that passes`)
                 else {
                   set((x) => setCable(x, s))
-                  toast(`Cable set to ${s.csa} mm² with a ${s.cpc} mm² earth`)
+                  useStore.getState().toastUndo(`Cable set to ${s.csa} mm² with a ${s.cpc} mm² earth`)
                 }
               }}
             >
@@ -451,7 +474,7 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               onUse={(m) => {
                 set((x) => void (x.lengthOverride = m))
                 setFromReading(false)
-                toast(`Circuit length set to ${m.toFixed(1)} m`)
+                useStore.getState().toastUndo(`Circuit length set to ${m.toFixed(1)} m`)
               }}
             />
           )}

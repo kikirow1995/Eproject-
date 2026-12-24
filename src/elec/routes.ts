@@ -16,6 +16,7 @@ import { canRun, floorType, gapTo, inWell, joistsCrossed, nearestEdge, pieceAt, 
 import { CABLE_TYPE } from './bs7671'
 import { cableSize } from './cables'
 import { pointKind } from '../model/catalog'
+import { isAway } from '../model/away'
 import { groundHeight } from '../model/ground'
 import { roadsCrossed } from '../model/site'
 import type { Board, Building, Cable, CableTail, Circuit, ID, Leg, Level, NodeRef, OutsideRun, Placed, Point, Project, RouteMode, Road, Vec2, Vec3 } from '../model/types'
@@ -81,6 +82,12 @@ export interface RouteIssue {
   code: 'well' | 'solid' | 'blocked' | 'ask-outside' | 'armour' | 'shallow' | 'low' | 'sunlight' | 'road' | 'zone'
   text: string
 }
+
+/** What a remark on the way a cable is run is put away under. */
+export const routeKey = (cable: ID, i: Pick<RouteIssue, 'code'>) => `r:${cable}:${i.code}`
+export const routeKind = (i: Pick<RouteIssue, 'code'>) => `r:${i.code}`
+/** The ones that have not been put away. */
+export const routeIssues = (p: Pick<Project, 'away'>, cable: ID, list: RouteIssue[]) => (p.away ? list.filter((i) => !isAway(p, routeKey(cable, i), routeKind(i))) : list)
 
 export interface Route {
   path: Vec3[]

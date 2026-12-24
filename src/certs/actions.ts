@@ -4,16 +4,18 @@
 import { downloadBlob, safeName } from '../model/actions'
 import { useStore } from '../model/store'
 import { templateFile } from '../model/templates'
-import type { Certificate, CertTemplate, Project } from '../model/types'
+import type { Certificate, CertTemplate, ID, Project } from '../model/types'
 import { calendarFile } from '../platform/calendar'
 import { sendFile } from '../platform/send'
 import { confirmDialog, fmtDate } from '../ui/kit'
+import { showPdf } from '../ui/pdf'
 import { newCertificate, type Start } from './autofill'
 import { FORM } from './forms'
-import { copyCert, dropCert, issuer, type Carry } from './life'
+import { amendCert, amendmentOf, changeForm, copyCert, dropCert, issuer, type Carry } from './life'
 import { certNo, parseNumber } from './numbering'
 import { dueEvents, remedialsFor, type RegisterRow } from './register'
 import { str } from './schema'
+import { said } from './said'
 
 /** The certificate as a PDF. `from` is the job it belongs to, where that is not the one open. */
 export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: Blob; name: string } | undefined> {
@@ -31,9 +33,11 @@ export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: B
   }
 }
 
-export async function downloadPdf(c: Certificate, from?: Project): Promise<void> {
+/** The certificate as it prints, to look through in the app, with Send and Save to hand. */
+export async function lookAtPdf(c: Certificate, from?: Project): Promise<void> {
+  const p = from ?? useStore.getState().project
   const file = await makePdf(c, from)
-  if (file) await downloadBlob(file.blob, file.name)
+  if (file && p) showPdf({ ...file, ...covering(c, p) })
 }
 
 /** The few words that go with a certificate when it is sent. */
@@ -79,11 +83,57 @@ function take(cert: Certificate) {
   mutate((d) => void d.certificates.unshift(cert))
   setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(cert.number)?.n ?? 0) + 1)))
   setUi({ certId: cert.id })
+  said(`${FORM[cert.formId]?.short ?? 'Certificate'} started`)
 }
 
 export function startCertificate(formId: string, start: Start = {}): void {
   const { project: p, settings } = useStore.getState()
   if (p) take(newCertificate(formId, p, settings, start))
+}
+
+/** This should have been another form: make it one, keeping what the two have in common. */
+export function putOnForm(cert: Certificate, formId: string): void {
+  const { project: p, settings, mutate, setSettings } = useStore.getState()
+  const [was, form] = [FORM[cert.formId], FORM[formId]]
+  if (!p || !was || !form || was === form) return
+  const fresh = newCertificate(formId, p, settings, { ...(cert.covers ? { scope: cert.covers } : {}) })
+  mutate((d) => changeForm(d, cert.id, fresh, was, form))
+  setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(fresh.number)?.n ?? 0) + 1)))
+  said(`Now ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}`)
+}
+
+/** Started on the wrong job: it goes to the right one as it stands. The circuits it was for are this job's, so there it is for the whole of it. */
+export async function moveCert(cert: Certificate, to: ID, name: string): Promise<void> {
+  const st = useStore.getState()
+  const from = st.project?.id
+  const sent: Certificate = { ...cert, updated: new Date().toISOString() }
+  delete sent.covers
+  delete sent.pulled
+  delete sent.about
+  if (!(await st.changeOther(to, (d) => void d.certificates.unshift(sent)))) return st.toast('That job could not be opened, so the certificate has stayed here.')
+  st.setUi({ certId: undefined })
+  st.mutate((d) => dropCert(d, cert.id))
+  st.toastWith(`${certNo(cert)} is now on ${name}`, {
+    label: 'Undo',
+    run: () =>
+      void useStore.getState().changeOther(to, (d) => dropCert(d, cert.id)).then(() => {
+        const now = useStore.getState()
+        if (now.project?.id === from) now.mutate((d) => void d.certificates.unshift(cert))
+        now.toast('Put back')
+      }),
+  })
+}
+
+/** Open the amendment to an issued certificate, starting it if there is none yet. */
+export function amend(id: ID): void {
+  const { project: p, mutate, setUi } = useStore.getState()
+  const open = p && amendmentOf(p, id)
+  if (open) return setUi({ certId: open.id })
+  let next: ID | undefined
+  mutate((d) => void (next = amendCert(d, id)?.id))
+  if (!next) return
+  setUi({ certId: next })
+  said('Amendment started')
 }
 
 /** Start the confirmation that a report's faults have been put right, or go on with one already started. */
@@ -105,10 +155,9 @@ export async function sendTemplates(list: readonly CertTemplate[]): Promise<void
 }
 
 export function startFrom(src: Certificate, carry: Carry): void {
-  const { project: p, settings, toast } = useStore.getState()
+  const { project: p, settings } = useStore.getState()
   const form = FORM[src.formId]
   if (!p || !form) return
   const cert = copyCert(src, form, carry, p, settings)
   take(cert)
-  toast(`Started ${cert.number}`)
 }

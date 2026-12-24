@@ -8,6 +8,7 @@ import { FAULT_GROUP, siteFaults, type Fault } from '../elec/readings'
 import { addObservation } from '../model/ops'
 import { useHints, useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
+import { RidButton } from '../ui/Heed'
 
 /**
  * The faults the app can see. Observations are left out: they are written down by hand, and listed
@@ -16,13 +17,13 @@ import type { ID } from '../model/types'
 export function useFaults(): Fault[] {
   const p = useProject()
   const hints = useHints()
-  return useMemo(() => (p.only === 'certs' ? [] : siteFaults(p, hints).filter((f) => f.group !== 'observation')), [p, hints])
+  return useMemo(() => (p.only ? [] : siteFaults(p, hints).filter((f) => f.group !== 'observation')), [p, hints])
 }
 
 export function showFault(f: Fault, walk?: boolean) {
   const st = useStore.getState()
   if (f.target) st.goTo(f.target, walk)
-  else st.setUi({ tab: 'model' })
+  else st.jump({ tab: 'model' })
   const now = useStore.getState()
   if (f.circuitId) now.setUi({ solo: f.circuitId, activeCircuitId: f.circuitId, highlightCables: f.cableIds ?? now.ui.highlightCables, layers: { ...now.ui.layers, cables: true, obs: true } })
 }
@@ -76,6 +77,7 @@ export function FaultCard({ f, ro, onWriteUp }: { f: Fault; ro: boolean; onWrite
           </button>
         </>
       )}
+      <RidButton k={f.key} kind={f.kind} title={f.title} text={f.text} measured={f.measured} />
     </div>
   )
 }
@@ -84,7 +86,7 @@ export function FaultCard({ f, ro, onWriteUp }: { f: Fault; ro: boolean; onWrite
 export function FaultsButton() {
   const n = useFaults().filter((f) => f.level !== 'info').length
   return (
-    <button className="btn" onClick={() => useStore.getState().setUi({ tab: 'notes', noteShow: 'fault' })} title="Everything that is wrong or wants looking at, with the notes and observations" aria-label={`Faults: ${n}`} data-tour="test-faults">
+    <button className="btn" onClick={() => useStore.getState().jump({ tab: 'notes', noteShow: 'fault' })} title="Everything that is wrong or wants looking at, with the notes and observations" aria-label={`Faults: ${n}`} data-tour="test-faults">
       <TriangleAlert size={16} color={n ? 'var(--bad)' : undefined} /> <span className="desk-only">Faults</span>
       {n > 0 && <b>{n}</b>}
     </button>

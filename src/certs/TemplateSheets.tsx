@@ -29,7 +29,7 @@ function PartsPicker({ has, value, onChange }: { has: Parts; value: Parts; onCha
 
 export function SaveTemplate({ cert, form, onClose }: { cert: Certificate; form: FormDef; onClose: () => void }) {
   const mine = useStore((s) => s.settings.templates)?.filter((t) => t.formId === form.id) ?? []
-  const { setSettings, toast } = useStore.getState()
+  const { changeSettings } = useStore.getState()
   const has = partsOf(form, cert.data)
   // what was found on one job is not usually what will be found on the next
   const [keep, setKeep] = useState<Parts>({ ...ALL_PARTS, outcomes: false, obs: false })
@@ -38,14 +38,14 @@ export function SaveTemplate({ cert, form, onClose }: { cert: Certificate; form:
   const some = WORDS.some(([k]) => has[k] && keep[k])
   const save = () => {
     const data = templateData(form, cert.data, keep)
+    const saidIt = `${over ? 'Template brought up to date' : 'Template saved'}. It is offered whenever you start ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}.`
     if (over)
-      setSettings((s) => {
+      changeSettings(saidIt, (s) => {
         const t = s.templates?.find((x) => x.id === over)
         if (t) Object.assign(t, { data, updated: new Date().toISOString() })
       })
-    else setSettings((s) => void (s.templates = [newTemplate(form.id, name || `${form.short} template`, data), ...(s.templates ?? [])]))
+    else changeSettings(saidIt, (s) => void (s.templates = [newTemplate(form.id, name || `${form.short} template`, data), ...(s.templates ?? [])]))
     onClose()
-    toast(`${over ? 'Template brought up to date' : 'Template saved'}. It is offered whenever you start ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}.`, 5000)
   }
   return (
     <Modal

@@ -3,7 +3,7 @@ import { guardTap, hitUnder, itemNear } from './hit'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, ownSize } from '../elec/cables'
-import { nodeName, routeCorners, routeOf, tailPath, voidBand } from '../elec/routes'
+import { nodeName, routeCorners, routeIssues, routeOf, tailPath, voidBand } from '../elec/routes'
 import {
   add,
   bbox,
@@ -1871,7 +1871,7 @@ export function PlanView() {
       if (!a || !b || !circuit) continue
       // one that only crosses this storey on its way between two others is on its plan too
       if (!siteMode && a.levelId !== level.id && b.levelId !== level.id && !c.legs?.some((l) => l?.levelId === level.id)) continue
-      const of = [c, a, b, circuit, origin.get(a.buildingId), origin.get(b.buildingId), level.id, siteMode, spread, voidView, hints]
+      const of = [c, a, b, circuit, origin.get(a.buildingId), origin.get(b.buildingId), level.id, siteMode, spread, voidView, hints, p.away]
       const was = before.get(c.id)
       if (reshaping && was && was.of.every((x, i) => x === of[i])) {
         after.set(c.id, was)
@@ -1880,7 +1880,7 @@ export function PlanView() {
       }
       const r = routeOf(p, c, circuit, spread)
       // nothing that shows has changed: it is drawn as it was
-      const look = [r, c, circuit, wired, p.switching, level.id, siteMode, voidView, band?.[0], band?.[1], hints]
+      const look = [r, c, circuit, wired, p.switching, level.id, siteMode, voidView, band?.[0], band?.[1], hints, p.away]
       if (was && was.look.every((x, i) => x === look[i])) {
         after.set(c.id, { of, look, drawn: was.drawn })
         out.push(was.drawn)
@@ -1906,7 +1906,8 @@ export function PlanView() {
         }
         run -= L
       }
-      const issue = !hints ? undefined : r.issues.some((i) => i.level === 'fail') ? 'fail' : r.issues.some((i) => i.level === 'warn') ? 'warn' : undefined
+      const said = hints ? routeIssues(p, c.id, r.issues) : []
+      const issue = said.some((i) => i.level === 'fail') ? 'fail' : said.some((i) => i.level === 'warn') ? 'warn' : undefined
       // looking at a ceiling or under a floor: the parts of the run that are in that space, and where it comes into it
       let dIn = ''
       const risers: { at: Vec2; up: boolean }[] = []

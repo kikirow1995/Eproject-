@@ -477,7 +477,7 @@
   line-height: 1.25;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .lab-status {
     left: 8px;
     right: 8px;

@@ -97,7 +97,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   const offer = supplyOffer(p)
   const sec = (id: string) => where.get(id)?.section ?? first
   // a job with no build has nothing to offer: the figures it starts with are for calculations nobody has asked for
-  const bare = p.only === 'certs' && !st.known
+  const bare = !!p.only && !st.known
   const orUse = (fix: CheckRow['fix']): Partial<CheckRow> => (bare ? {} : { fix })
   const unconfirmed = st.known || bare ? '' : ' The project still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
   const reading2 = (id: 'ze' | 'ipf', name: string, unit: string, known: boolean) => {
@@ -337,7 +337,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   if (movedOn(p, cert))
     add('warn', 'Something in the project has changed since this certificate was last filled from it.', form.sections.find((s) => s.kind === 'boards')?.id ?? first, undefined, { pull: true })
 
-  return [...out.filter((r) => r.level === 'error'), ...out.filter((r) => r.level === 'warn')]
+  return [...out.filter((r) => r.level === 'error'), ...out.filter((r) => r.level === 'warn' && !cert.away?.includes(r.text))]
 }
 
 /** The boxes of a certificate with every expected figure on it taken as measured. */

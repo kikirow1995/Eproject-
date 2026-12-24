@@ -9,11 +9,13 @@ import {
   addBuildingStages,
   addStage,
   BUILDING_STAGES,
+  changeKind,
   editDay,
   fmtDate,
   forecast,
   groups,
   history,
+  kindOf,
   lastDay,
   localToday,
   logDay,
@@ -36,6 +38,8 @@ import type { DayLog, ID, JobProgress, JobStage, Project } from '../model/types'
 import { confirmDialog, Empty, Modal, NumInput, Text } from '../ui/kit'
 import { PhotosOn } from './Photos'
 import { CompanyStrip } from '../ui/Company'
+import { Heed } from '../ui/Heed'
+import { UndoRedo } from '../ui/Undo'
 
 const pct = (n: number) => `${Math.round(n)}%`
 const tone = (n: number) => (n >= 99.5 ? 'done' : n > 0 ? 'on' : 'none')
@@ -428,6 +432,71 @@ function StageEditor({ g, onClose }: { g: Group; onClose: () => void }) {
   )
 }
 
+/** The kinds of job there are, each with its stages. */
+function Kinds({ value, onPick }: { value?: string; onPick: (id: string) => void }) {
+  return (
+    <div className="grid c3">
+      {Object.entries(BUILDING_STAGES).map(([id, t]) => (
+        <button key={id} className={`card click tpl ${value === id ? 'sel' : ''}`} onClick={() => onPick(id)} aria-pressed={value === id}>
+          <div className="bold row" style={{ gap: 6 }}>
+            {t.label} {value === id && <Check size={16} />}
+          </div>
+          <ol className="small muted">
+            {t.stages.map((s) => (
+              <li key={s.name}>{s.name}</li>
+            ))}
+          </ol>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Picked the wrong kind of job, or not wanted after all: put right in a tap. */
+function KindSheet({ pr, onClose }: { pr: JobProgress; onClose: () => void }) {
+  const { mutate, toastUndo } = useStore.getState()
+  const now = kindOf(pr)
+  return (
+    <Modal
+      title="What kind of job is it?"
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            className="btn"
+            onClick={() => {
+              mutate((d) => void (d.progress!.stages = []))
+              toastUndo('Progress is no longer being tracked')
+              onClose()
+            }}
+          >
+            Stop tracking
+          </button>
+          <span className="grow" />
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+        </>
+      }
+    >
+      <p className="small muted" style={{ marginBottom: 10 }}>
+        Tap the right one. The daily log and the dates stay as they are, what is done carries over to any stage with the same name, and stages of your own are kept.
+      </p>
+      <Kinds
+        value={now}
+        onPick={(id) => {
+          if (id !== now) {
+            mutate((d) => changeKind(d, id))
+            toastUndo(`Now ${BUILDING_STAGES[id].label.toLowerCase().replace('(eicr)', '(EICR)')}`)
+          }
+          onClose()
+        }}
+      />
+    </Modal>
+  )
+}
+
 function Start() {
   const p = useProject()
   const { mutate } = useStore.getState()
@@ -449,28 +518,17 @@ function Start() {
         </div>
       </div>
       <div className="section-title">What kind of job is it?</div>
-      <div className="grid c3">
-        {Object.entries(BUILDING_STAGES).map(([id, t]) => (
-          <button key={id} className={`card click tpl ${tpl === id ? 'sel' : ''}`} onClick={() => setTpl(id)} aria-pressed={tpl === id}>
-            <div className="bold">{t.label}</div>
-            <ol className="small muted">
-              {t.stages.map((s) => (
-                <li key={s.name}>{s.name}</li>
-              ))}
-            </ol>
-          </button>
-        ))}
-      </div>
+      <Kinds value={tpl} onPick={setTpl} />
       {site && (
         <p className="small muted">
           Site works: {SITE_STAGES.map((s) => s.name.toLowerCase()).join('; ')}.
         </p>
       )}
       <div className="row">
-        <button className="btn primary lg" onClick={() => mutate((d) => void startProgress(d, tpl))}>
+        <button className="btn primary lg" onClick={() => (mutate((d) => void startProgress(d, tpl)), useStore.getState().toastUndo('Progress is being tracked'))}>
           <CalendarCheck size={18} /> Start tracking
         </button>
-        <span className="small muted">You can rename, add and re-weigh stages afterwards.</span>
+        <span className="small muted">You can change the kind of job, rename and add stages, or stop, at any time.</span>
       </div>
     </div>
   )
@@ -483,7 +541,7 @@ export function ProgressTab() {
   const { mutate, toast } = useStore.getState()
   const pr = p.progress
   const gs = useMemo(() => groups(p), [p])
-  const [sheet, setSheet] = useState<false | 'new' | 'hours' | ID>(false)
+  const [sheet, setSheet] = useState<false | 'new' | 'hours' | 'kind' | ID>(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [shut, setShut] = useState<Set<string>>(() => new Set(gs.length > 2 ? gs.map((g) => g.key) : []))
   const [busy, setBusy] = useState(false)
@@ -518,6 +576,7 @@ export function ProgressTab() {
     <>
       <div className="topbar">
         <div className="title ellipsis grow">{p.name}</div>
+        <UndoRedo />
         {has && (
           <>
             <button className="btn sm desk-only" onClick={csv} disabled={!hist.length} title="The daily log as a spreadsheet">
@@ -545,6 +604,16 @@ export function ProgressTab() {
             )
           ) : (
             <>
+              {!ro && (
+                <button className="card click tight row" style={{ textAlign: 'left', gap: 10 }} data-edit onClick={() => setSheet('kind')} data-tour="progress-kind">
+                  <ClipboardList size={18} color="var(--accent)" style={{ flex: '0 0 auto' }} />
+                  <span className="grow small" style={{ minWidth: 0 }}>
+                    <span className="muted">Kind of job: </span>
+                    <b>{BUILDING_STAGES[kindOf(pr) ?? '']?.label ?? 'Your own stages'}</b>
+                  </span>
+                  <span className="chip">Change or stop</span>
+                </button>
+              )}
               <div className="card col gap12 progress-hero">
                 <div className="row" style={{ alignItems: 'flex-end', gap: 12 }}>
                   <div className="big-pct">
@@ -601,14 +670,14 @@ export function ProgressTab() {
               </div>
 
               {missing.length > 0 && (
-                <div className="issue info">
-                  <div className="grow">
+                <Heed k={`p:missing:${missing.map((b) => b.id).join('+')}`} level="info" title="Progress" text={`${missing.map((b) => b.name).join(', ')} ${missing.length === 1 ? 'has' : 'have'} no stages yet.`}>
+                  <span style={{ marginRight: 8 }}>
                     {missing.map((b) => b.name).join(', ')} {missing.length === 1 ? 'has' : 'have'} no stages yet.
-                  </div>
+                  </span>
                   <button className="btn sm" data-edit onClick={() => mutate((d) => missing.forEach((b) => addBuildingStages(d, b.id)))}>
                     <Plus size={15} /> Add {missing.length === 1 ? 'them for it' : 'them'}
                   </button>
-                </div>
+                </Heed>
               )}
 
               <div className="col gap8">
@@ -724,27 +793,14 @@ export function ProgressTab() {
                 )}
               </div>
 
-              <div className="row">
-                <span className="grow tiny faint">Progress is a judgement by the engineer on site, weighted by the size of each stage.</span>
-                <button
-                  className="btn sm ghost"
-                  data-edit
-                  onClick={async () => {
-                    if (await confirmDialog('Start the stages again?', 'The stages go back to a fresh set at 0%. The daily log, the start date and the date it is due are kept. You can undo this.', 'Start again')) {
-                      mutate((d) => void (d.progress!.stages = []))
-                      useStore.getState().toastUndo('Stages taken away')
-                    }
-                  }}
-                >
-                  Change the kind of job
-                </button>
-              </div>
+              <p className="tiny faint">Progress is a judgement by the engineer on site, weighted by the size of each stage.</p>
             </>
           )}
         </div>
       </div>
       {sheet === 'hours' && pr && <TimeSheet onClose={() => setSheet(false)} />}
-      {sheet && sheet !== 'hours' && pr && <DaySheet day={sheet === 'new' ? undefined : pr.days.find((d) => d.id === sheet)} onClose={() => setSheet(false)} />}
+      {sheet === 'kind' && pr && <KindSheet pr={pr} onClose={() => setSheet(false)} />}
+      {sheet && sheet !== 'hours' && sheet !== 'kind' && pr && <DaySheet day={sheet === 'new' ? undefined : pr.days.find((d) => d.id === sheet)} onClose={() => setSheet(false)} />}
       {editing && gs.find((g) => g.key === editing) && <StageEditor g={gs.find((g) => g.key === editing)!} onClose={() => setEditing(null)} />}
     </>
   )
