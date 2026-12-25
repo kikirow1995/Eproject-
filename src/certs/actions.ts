@@ -1,24 +1,33 @@
 // What the certificate screens do to the store: saving and sending a PDF,
 // starting a certificate, starting one from another, deleting one.
 
+import { original } from 'immer'
 import { accountsOn } from '../account/config'
+import { changeJob, openCert, run } from '../features/jobs'
+import { makeInvoiceOf, openPaper, startPaper } from '../features/papers'
 import { downloadBlob, safeName } from '../model/actions'
-import { useStore } from '../model/store'
+import { today } from '../model/ops'
+import { paperId } from '../model/papers'
+import { readOnly, useStore } from '../model/store'
 import { templateFile } from '../model/templates'
-import type { Certificate, CertTemplate, ID, Project } from '../model/types'
+import type { Certificate, CertTemplate, ID, Project, Quote } from '../model/types'
 import { calendarFile } from '../platform/calendar'
 import { getPdf } from '../platform/pictures'
-import { sendFile } from '../platform/send'
-import { confirmDialog, fmtDate } from '../ui/kit'
-import { showPdf } from '../ui/pdf'
-import { newCertificate, type Start } from './autofill'
+import { canSend, sendFile, writeEmail } from '../platform/send'
+import { confirmDialog } from '../ui/kit'
+import { closePdf, showPdf } from '../ui/pdf'
+import { newCertificate, remedialValues, type Start } from './autofill'
+import { equipmentAt, toRegister } from './equipment'
 import { FORM, formOf } from './forms'
+import { coverText, dayInFull, frontOf } from './front'
 import { amendCert, amendmentOf, changeForm, copyCert, dropCert, issuer, type Carry } from './life'
-import { called, certShort } from './names'
+import { foundOn, landOn, liftOff, onto, putBack } from './moving'
+import { called, certShort, certTitle, nameAndNo } from './names'
 import { certNo, parseNumber } from './numbering'
 import { dueEvents, remedialsFor, type RegisterRow } from './register'
-import { str } from './schema'
+import { rows, str } from './schema'
 import { said } from './said'
+import { sendCert } from './sending'
 
 /** The certificate as a PDF. `from` is the job it belongs to, where that is not the one open. */
 export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: Blob; name: string } | undefined> {
@@ -46,25 +55,69 @@ export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: B
 export async function lookAtPdf(c: Certificate, from?: Project): Promise<void> {
   const p = from ?? useStore.getState().project
   const file = await makePdf(c, from)
-  if (file && p) showPdf({ ...file, ...covering(c, p) })
+  if (file && p) showPdf({ ...file, ...covering(c, p), send: () => (closePdf(), sendCert({ cert: c, p, file })), sendLabel: canSend() ? 'Send' : 'Email it' })
 }
 
-/** The few words that go with a certificate when it is sent. */
-export function covering(c: Certificate, p: Project): { title: string; text: string } {
-  const form = formOf(c)
-  const { name } = issuer(c, p, useStore.getState().settings)
-  const at = str(c.data.siteAddress).split('\n')[0].trim()
-  const what = `${form?.title ?? 'certificate'} ${certNo(c)}`.trim()
-  return { title: what, text: `${c.status === 'issued' ? 'Here is' : 'This is a draft of'} the ${what}${at ? ` for ${at}` : ''}.${c.status === 'issued' && c.issued ? ` Issued ${fmtDate(c.issued)}.` : ''}${name ? `\n\n${name}` : ''}` }
+/** The few words that go with a certificate when it is sent. `who`: to whom, where that is not the client on it. */
+export function covering(c: Certificate, p: Project, who?: string): { title: string; text: string } {
+  const what = `${formOf(c)?.title ?? 'certificate'} ${certNo(c)}`.trim()
+  const place = frontOf(c, p).address.split(',')[0].trim()
+  return { title: [what, place].filter(Boolean).join(' — '), text: coverText(c, p, what, issuer(c, p, useStore.getState().settings).name, who) }
 }
 
-/** Hand the PDF to the phone's Share sheet. `ready`: made beforehand, which a phone likes better than being kept waiting. */
-export async function sendPdf(c: Certificate, from?: Project, ready?: { blob: Blob; name: string }): Promise<void> {
-  const p = from ?? useStore.getState().project
-  const file = ready ?? (await makePdf(c, from))
-  if (!p || !file) return
-  const { title, text } = covering(c, p)
-  await sendFile(file.blob, file.name, title, text)
+/** Who it goes to: the client on it, or the job's where it does not say. */
+export const goesTo = (c: Certificate, p: Project): { name: string; email: string } => ({ name: frontOf(c, p).who, email: str(c.data.clientEmail).trim() || p.client.email.trim() })
+
+/** Pass the PDF on with these words: by the phone's Share sheet or, where there is none, saved and with the email to attach it to written. False when it was put away without going anywhere. */
+export async function passOn(c: Certificate, p: Project, file: { blob: Blob; name: string }, to: { name: string; email: string }, title: string, text: string): Promise<boolean> {
+  const st = useStore.getState()
+  // a draft is sent to be looked over, and a copy that was handed over is somebody else's to keep track of
+  const keep = c.status === 'issued' && !p.shared && !readOnly(st)
+  if (canSend()) {
+    if ((await sendFile(file.blob, file.name, title, text)) !== 'sent') return false
+    if (keep) await markSent(c, p, to, 'Marked as sent')
+    return true
+  }
+  await writeEmail(file, to.email, title, text)
+  const words = 'The PDF is in your downloads: attach it to the email'
+  if (keep) await markSent(c, p, to, words)
+  else st.toast(words)
+  return true
+}
+
+/**
+ * Kept beside an issued certificate, in its job whether or not that is open, with a way to say that it has not gone after
+ * all. The certificate itself is not changed. A job that did not know whose it is, or their email, does now.
+ */
+export async function markSent(c: Certificate, p: Project, who: { name: string; email: string }, how: string): Promise<void> {
+  const st = useStore.getState()
+  const [name, email] = [who.name.trim(), who.email.trim()]
+  const put = (sent: Certificate['sent']) =>
+    changeJob(p.id, (d) => {
+      const x = d.certificates.find((y) => y.id === c.id)
+      if (!x) return
+      if (sent) x.sent = sent
+      else delete x.sent
+      if (!d.client.name.trim()) d.client.name = name
+      if (!d.client.email.trim() && d.client.name.trim() === name) d.client.email = email
+    })
+  if (await put({ at: today(), ...(name || email ? { to: name || email } : {}) })) st.toastWith(how, { label: 'It has not been sent', run: () => void put(c.sent) })
+}
+
+/** What a certificate that has been issued says of the equipment it is about goes on the records of it, as a step of its own: the certificate is not taken back by Undo. Undefined where there is nothing to put there. */
+export function ontoRegister(id: ID): { n: number; back: () => void } | undefined {
+  const { project: p, mutate, toastUndo } = useStore.getState()
+  const c = p?.certificates.find((x) => x.id === id)
+  if (!p || c?.status !== 'issued') return undefined
+  const ids = new Set(toRegister({ ...p, assets: JSON.parse(JSON.stringify(p.assets)) as Project['assets'] }, c))
+  if (!ids.size) return undefined
+  const was = new Map(p.assets.filter((a) => ids.has(a.id)).map((a) => [a.id, a]))
+  mutate((d) => void toRegister(d, c))
+  const back = () => {
+    mutate((d) => void (d.assets = d.assets.map((a) => was.get(a.id) ?? a)))
+    toastUndo('Assets put back as they were')
+  }
+  return { n: ids.size, back }
 }
 
 /** Put the next inspections on these certificates in the phone's or the computer's own calendar. */
@@ -105,32 +158,37 @@ export function putOnForm(cert: Certificate, formId: string): void {
   const { project: p, settings, mutate, setSettings } = useStore.getState()
   const [was, form] = [FORM[cert.formId], FORM[formId]]
   if (!p || !was || !form || was === form) return
-  const fresh = newCertificate(formId, p, settings, { ...(cert.covers ? { scope: cert.covers } : {}) })
+  const fresh = newCertificate(formId, p, settings, { ...(cert.covers ? { scope: cert.covers } : {}), of: equipmentAt(p, formId, str(cert.data.of) || undefined)?.id })
   mutate((d) => changeForm(d, cert.id, fresh, was, form))
   setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(fresh.number)?.n ?? 0) + 1)))
   said(`Now ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}`)
 }
 
-/** Started on the wrong job: it goes to the right one as it stands. The circuits it was for are this job's, so there it is for the whole of it. */
+/** Started on the wrong job: it goes to the right one with what was typed on it, and takes the rest from there. */
 export async function moveCert(cert: Certificate, to: ID, name: string): Promise<void> {
   const st = useStore.getState()
-  const from = st.project?.id
-  const sent: Certificate = { ...cert, updated: new Date().toISOString() }
-  delete sent.covers
-  delete sent.pulled
-  delete sent.about
-  if (!(await st.changeOther(to, (d) => void d.certificates.unshift(sent)))) return st.toast('That job could not be opened, so the certificate has stayed here.')
+  const [from, form] = [st.project, FORM[cert.formId]]
+  if (!from) return
+  const [at, found] = [from.certificates.findIndex((c) => c.id === cert.id), foundOn(cert, from)]
+  const put = (d: Project) => landOn(d, onto(cert, form, from, original(d) ?? d, st.settings), found)
+  if (!(await st.changeOther(to, put))) return st.toast('That job could not be opened, so the certificate has stayed here.')
   st.setUi({ certId: undefined })
-  st.mutate((d) => dropCert(d, cert.id))
-  st.toastWith(`${called(cert)} is now on ${name}`, {
-    label: 'Undo',
-    run: () =>
-      void useStore.getState().changeOther(to, (d) => dropCert(d, cert.id)).then(() => {
-        const now = useStore.getState()
-        if (now.project?.id === from) now.mutate((d) => void d.certificates.unshift(cert))
-        now.toast('Put back')
-      }),
-  })
+  st.mutate((d) => liftOff(d, cert.id))
+  st.toastWith(
+    `${nameAndNo(cert)} is now on ${name}`,
+    { label: 'Open it', run: () => run(openCert(to, cert.id)) },
+    {
+      label: 'Undo',
+      run: () =>
+        run(
+          (async () => {
+            await changeJob(to, (d) => liftOff(d, cert.id))
+            await changeJob(from.id, (d) => putBack(d, cert, at, found))
+            useStore.getState().toast('Put back')
+          })(),
+        ),
+    },
+  )
 }
 
 /** Open the amendment to an issued certificate, starting it if there is none yet. */
@@ -154,8 +212,34 @@ export function startRemedial(report: Certificate): void {
   else startCertificate('remedial', { about: report })
 }
 
-/** Start a certificate in the open job from a template. */
-export const startFromTemplate = (t: CertTemplate, start: Start = {}): void => startCertificate(t.formId, { ...start, template: t })
+/** What a report found that is still to be put right, on a quote with a line for each of them to put a price to. */
+export async function quoteFor(report: Certificate): Promise<void> {
+  const { project: p } = useStore.getState()
+  if (!p) return
+  const left = rows(remedialValues(report, p), 'works').filter((r) => r.done !== '✓')
+  await startPaper('quote', {
+    job: p.id,
+    title: `Putting right what ${certNo(report)} found`,
+    details: `To put right what was found on ${formOf(report)?.title ?? 'the report'} ${certNo(report)}${report.issued ? `, dated ${dayInFull(report.issued)}` : ''}.`,
+    lines: left.map((r) => [r.code, r.fault].filter(Boolean).join(': ')),
+  })
+}
+
+/** Charge for it: the quote there is made into an invoice or, with none, an invoice of its own. */
+export async function invoiceFor(c: Certificate, quote?: Quote): Promise<void> {
+  const { project: p } = useStore.getState()
+  if (!p) return
+  if (quote) {
+    const at = { job: p.id, paper: paperId(quote) }
+    // by way of the quote, which keeps the way back to here
+    if (await openPaper({ ...at, kind: 'quote' })) await makeInvoiceOf(at)
+    return
+  }
+  const what = `${certTitle(c)} ${certNo(c)}`.trim()
+  // work that was drawn is priced from the drawing. An inspection or a visit is what there is to charge for, whatever is drawn
+  await startPaper('invoice', { job: p.id, ...(p.only || VISITS.has(c.formId) ? { title: what, lines: [what] } : {}) })
+}
+const VISITS = new Set(['eicr', 'fire-service', 'el-periodic', 'pat'])
 
 /** Send templates to somebody else in the firm, or keep them, as a file that Import takes in. */
 export async function sendTemplates(list: readonly CertTemplate[]): Promise<void> {
@@ -163,10 +247,13 @@ export async function sendTemplates(list: readonly CertTemplate[]): Promise<void
   await sendFile(new Blob([JSON.stringify(templateFile(list))], { type: 'application/json' }), `${safeName(one)}.templates.eproject.json`, one)
 }
 
-export function startFrom(src: Certificate, carry: Carry): void {
+/** Start one from another, on the same form or on one that asks for some of the same things. */
+export function startFrom(src: Certificate, carry: Carry, formId = src.formId): void {
   const { project: p, settings } = useStore.getState()
-  const form = FORM[src.formId]
+  const form = FORM[formId]
   if (!p || !form) return
-  const cert = copyCert(src, form, carry, p, settings)
-  take(cert)
+  // a Minor Works is for one circuit
+  const scope = formId === 'meiwc' && src.covers?.length !== 1 ? undefined : src.whole ? undefined : src.covers
+  const fresh = formId === src.formId ? undefined : newCertificate(formId, p, settings, { scope, afresh: !carry.results })
+  take(copyCert(src, form, carry, p, settings, fresh))
 }

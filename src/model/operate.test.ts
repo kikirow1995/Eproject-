@@ -3,7 +3,10 @@ import { rectPoly, v } from '../geom/geom'
 import { placeAuto } from './auto'
 import { buildDemo } from './demo'
 import { addSwitchTo } from './lighting'
-import { allTo, deadCircuits, gangKey, givesLight, setIsOn, workingOf } from './operate'
+import { fromLighting } from '../sim/templates'
+import { freshState, solve } from '../sim/solve'
+import { allTo, deadCircuits, gangKey, givesLight, setIsOn, standing, workingOf } from './operate'
+import type { Positions } from './operate'
 import { addBoard, addRoom, newProject } from './ops'
 import type { ID, Placed } from './types'
 
@@ -88,5 +91,37 @@ describe('working the switches', () => {
     expect(dark).toEqual([])
     expect(w.unwired.size).toBe(0)
     for (const g of p.switching) if (g.switches.length) expect(setIsOn(g, allTo(p, true))).toBe(true)
+  })
+})
+
+describe('a lighting circuit drawn out', () => {
+  it('stands as the switches of the job do, and is dead when its board is off', () => {
+    const { p, put } = house()
+    const lounge = put('light', 1.5, 2)
+    const hall = put('light', 6.5, 2)
+    const one = put('switch1', 5, 3, 1.2, Math.PI)
+    const eye = put('pir', 6.5, 0.2)
+    p.points.find((x) => x.id === lounge)!.label = 'Lounge light'
+    p.points.find((x) => x.id === hall)!.label = 'Hall light'
+    const setOf = (sw: ID) => p.switching.find((g) => g.switches.includes(sw))!
+    expect([setOf(one).lights, setOf(eye).lights]).toEqual([[lounge], [hall]])
+    const c = p.circuits.find((x) => x.id === p.points.find((q) => q.id === lounge)!.circuitId)!
+    const s = fromLighting(p, c.id)!
+    /** What is lit on the diagram, and what is lit on the plan. */
+    const lit = (pos: Positions, off: Record<ID, boolean> = {}) => {
+      const r = solve(s, { ...freshState(s), pos: standing(p, s, pos, off) }, 0)
+      const w = workingOf(p, pos, off)
+      return [s.parts.filter((q) => q.kind === 'lamp' && r.on[q.id]).map((q) => q.label), [lounge, hall].filter((id) => w.lit.has(id)).map((id) => p.points.find((x) => x.id === id)!.label)]
+    }
+    const [k, m] = [gangKey(setOf(one).id, one), gangKey(setOf(eye).id, eye)]
+    expect(lit({})).toEqual([[], []])
+    expect(lit({ [k]: true })).toEqual([['Lounge light'], ['Lounge light']])
+    // somebody stood in front of the detector, for as long as they stand there
+    expect(lit({ [m]: true })).toEqual([['Hall light'], ['Hall light']])
+    expect(lit({ [k]: true, [m]: true }, { [c.id]: true })).toEqual([[], []])
+    expect(lit({ [k]: true, [m]: true }, { [p.boards[0].id]: true })).toEqual([[], []])
+    // its own breaker is still in when it is the board that is off
+    const off = solve(s, { ...freshState(s), pos: standing(p, s, {}, { [p.boards[0].id]: true }) }, 0)
+    expect([off.on[s.parts.find((q) => q.kind === 'mcb')!.id], off.live.size]).toEqual([true, 0])
   })
 })

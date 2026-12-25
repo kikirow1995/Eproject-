@@ -34,6 +34,8 @@ export interface Part {
   y: number
   /** Quarter turns clockwise. */
   rot?: 0 | 1 | 2 | 3
+  /** Turned over, left to right, before it is turned round: a switch that faces the one it is joined to. */
+  flip?: boolean
   label?: string
   /** The device a coil and its contacts belong to: K1, K2 … */
   ref?: string
@@ -47,6 +49,8 @@ export interface Part {
   icon?: 'motor' | 'heater' | 'fan' | 'boiler' | 'pump' | 'sounder' | 'socket' | 'other'
   /** How it starts out: a switch already made, a time switch already on. */
   on?: boolean
+  /** What it is on the job, where the diagram is of one of its circuits: a gang of a switch, or the circuit a breaker is for. */
+  job?: string
 }
 
 export interface Wire {
@@ -73,7 +77,7 @@ export interface Schematic {
 
 /** What every part is doing at one moment. Not saved: a diagram always opens as it was drawn. */
 export interface SimState {
-  /** Hand-worked contacts: switch positions, buttons held in, stops latched. */
+  /** Hand-worked contacts: switch positions, buttons held in, stops latched. A detector somebody stands in front of, and a supply that is off before it gets here. */
   pos: Record<string, number>
   /** Coils and valves that are pulled in, detectors and timers that are giving an output. */
   active: Record<string, boolean>

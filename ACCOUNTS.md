@@ -14,13 +14,14 @@ Allow an afternoon. Nothing here needs any programming: it is opening accounts, 
 | Draw, wire, test, certify, as many as they like | Yes | Yes | No |
 | Their own badge and company details on certificates | Yes | Yes, one for the whole company | – |
 | See jobs | Everyone's, with prices, and can change them | Their own company's | Only what is shared with them, without prices |
-| Share a build with a customer | Yes, free or paying | Yes, the customer pays | No |
+| Send a job to a customer to look round | Yes, free or paying | Yes, the customer pays | No |
 | Send a job to an engineer in another company | Yes | Yes, without prices. It waits until they add it | No |
 | Who is in the list to send to | Everybody | Their own customers and clients, their company, and engineers they have sent to or been sent something by | – |
+| Ask for new work, a fault to be looked at, or a test | – | Answers with a day or a quote | Free |
 | Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate |
 | Add people, remove them, let them in free, set prices and packages | Yes | Adds and removes engineers in their own company | No |
 
-You choose free or paying for every engineer and customer when you add them, and can switch it whenever you like: **People → Pays / Free**.
+You choose free or paying for every engineer and customer when you add them, and can switch it whenever you like: press their name in **People**, then **Pays** or **Free**.
 
 ## What it runs on, and what it costs
 
@@ -91,9 +92,9 @@ Nobody can do this from inside the app, so nobody else can make themselves the c
 1. **People → Add someone**. Put in their name and email, choose **Free** or **They pay**, and press **Make their link**.
 2. Send it to them by text, WhatsApp or your own email. They open it, choose a password, and they are in. If they pay, they are asked for a card first, which needs step 5.
 
-A link is only for the person it was made for, and lasts two weeks. **Send their link** by their name makes another, and stops the one before. Once they have joined the button says **New password**: that is for when they have forgotten theirs. It works once, and lasts a day. Only the creator can make links.
+A link is only for the person it was made for, and lasts two weeks. **Send their link**, on their page in **People**, makes another and stops the one before. Once they have joined the button says **New password**: that is for when they have forgotten theirs. It works once, and lasts a day. Only the creator can make links.
 
-If one of your engineers shares a build with somebody who has no account, they are under **People → Customers → Waiting for a link**, for you to make them one.
+If one of your engineers sends a job to somebody who has no account, they are under **People → Customers → Waiting for a link**, for you to make them one.
 
 **With emails that the app sends.** You need this only if you want people to sign themselves up, to get their own new password, or to be asked by your engineers. Until it is done Supabase only sends a few emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp).
 
@@ -158,24 +159,26 @@ Making it private does not take back copies that somebody may have made while it
 ## How it behaves
 
 - **Prices** are changed under **People → Prices**, and are for whoever joins from then on. Anybody paying already keeps the price that they joined at.
-- **Packages.** On a customer in **People**, press **Offer a package**: what it covers, how much a month, how often the test is and when the next is due. It can take the place of their £10 or go on top. They see it and choose to take it. Tests coming up show at the top of People.
+- **Somebody's page.** Press a name in **People** for everything about them: the jobs they can see, what they have been sent, what they pay, and buttons to send them a job, a certificate or a quote, or start a job for them with their details already in.
+- **Packages.** On a customer's page press **Offer one** beside **Package**: what it covers, how much a month, how often the test is and when the next is due. It can take the place of their £10 or go on top. They see it and choose to take it. Tests coming up show on your home screen, and in **People** under **Tests due**. Once one is done and its certificate issued, one press puts the next date in.
+- **What customers ask for** goes to the company that did their work, under **Requests** and on the home screen. You can see everybody's. Answer with a day, a quote or a few words, and start the job from it with their name, address and what they said already in. They see each step on their own page.
 - **Money from every customer comes to you**, whichever engineer they belong to. A visit to check somebody else's work is paid to the engineer direct: the app only passes on the price.
-- **Changing somebody.** **People → Change details** puts right a name, a phone number, a company, an email typed wrongly (until they have joined), or whether they are an engineer or a customer. The words and dates of a package can be changed too. Its price cannot, as they said yes to it: end it and offer another.
+- **Changing somebody.** **Change details**, on their page in **People**, puts right a name, a phone number, a company, an email typed wrongly (until they have joined), or whether they are an engineer or a customer. The words and dates of a package can be changed too. Its price cannot, as they said yes to it: end it and offer another.
 - **Quotes and invoices.** On **Send**, a customer who has an account can be picked from the list and it goes into their account. They can open it and answer it without paying for a membership. Whoever sent it sees the answer under **Quotes**, and can take it back.
 - **A certificate a customer sent in** goes on the job from **Requests**: accept the request, then press **Put the certificate on the job**.
 - **Answers to requests** can be changed or taken back, and the customer can put a request right, or add a certificate they have found, until it is answered.
 - **A £5 request** pays for it to be looked at, so it is not given back by itself if the answer is no. You can refund it in Stripe, or let somebody off paying it under **Requests**.
-- **When a membership stops**, an engineer can still open and print everything, but not change it. A customer cannot see their builds until they start it again. Nothing is deleted.
+- **When a membership stops**, an engineer can still open and print everything, but not change it. A customer cannot look round their jobs until they start it again. Nothing is deleted.
 - **Feedback.** Anybody signed in can say that something is wrong with the app, or has an idea for it, under **Feedback** in the menu. It comes to you, and the number on **Feedback** in your menu is how many have something on them that you have not seen. Answer it there, set how far it has got, or delete it: they see the answer and how far it has got on their own Feedback page. Only you and whoever sent it can see it. It comes with the page they were on, the kind of phone or computer, and any trouble the app noticed, but nothing from their jobs.
 - **Folders** are each person's own. How you keep your jobs is on all your devices, and does not move anything for anybody else in your company.
 - **No signal.** Everybody can carry on with no signal, for up to three weeks since they were last online. It all catches up afterwards. If the same job was changed on two devices meanwhile, both are kept and the second is named so.
-- **Emails** go out when somebody is asked to join, signs up or forgets their password. Nobody is emailed when a request is answered or another build is shared: it shows in the app.
+- **Emails** go out when somebody is asked to join, signs up or forgets their password. Nobody is emailed when a request is answered or another job is sent: it shows in the app.
 
 ## For whoever works on the code
 
 Accounts are compiled in only when `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` are set. The app side is `src/account/`, the database `supabase/migrations/`, the server `supabase/functions/`. Every rule about who can see what is in the database, not the app.
 
-A push puts up a new copy of the app, but does not touch the database. When something under `supabase/` has changed, run **Actions → Set up accounts** as well: it puts in only what is new, and nothing that is there is lost.
+A push puts up a new copy of the app, but does not touch the database. Anybody with the app open sees that there is a newer version, and has it when they press **Load it** or next open the app. When something under `supabase/` has changed, run **Actions → Set up accounts** as well: it puts in only what is new, and nothing that is there is lost.
 
 To run all of it on one computer (needs Docker):
 

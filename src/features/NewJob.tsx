@@ -1,20 +1,31 @@
-// Starting a job: what to call it, and whether it is one building or a site of several.
+// Starting a job: a new one, or a copy of one for another place.
 
-import { Building2, House } from 'lucide-react'
-import { useState } from 'react'
-import { fileJobs } from '../model/filing'
+import { useState, type ReactNode } from 'react'
+import { splitAddress } from '../certs/jobs'
+import type { Bring } from '../model/again'
+import { atPlace, forClient } from '../model/jobstart'
+import { BOXES, clientNamed, clientsOf, only } from '../model/party'
 import { useStore } from '../model/store'
-import type { ID } from '../model/types'
-import { Modal, Text } from '../ui/kit'
-import { run } from './jobs'
+import type { ID, Party, ProjectMeta } from '../model/types'
+import { Modal, Toggle } from '../ui/kit'
+import { JobBoxes, noJob } from './JobBoxes'
+import { copyJob, run, startJob } from './jobs'
 
-/** `into`: the folder that was open, where the new one goes. */
-export function NewJob({ into, onClose }: { into?: ID; onClose: () => void }) {
-  const [name, setName] = useState('')
-  const [kind, setKind] = useState<'house' | 'site'>('house')
+/**
+ * `into`: the folder that was open, where the new one goes. Who it is for, where that is known already: `client` by name,
+ * for somebody who is on a job here, or `who` for somebody who may not be. `at`: where the work is. `onMade` is told of the
+ * job once there is one.
+ */
+export function NewJob({ into, client, who, at, onMade, onClose }: { into?: ID; client?: string; who?: Party; at?: string; onMade?: (id: ID, name: string) => void; onClose: () => void }) {
+  const [v, setV] = useState(() => {
+    const c = clientNamed(clientsOf(useStore.getState().index), client ?? who?.name ?? '')
+    // what is known of them already stands wherever nothing newer has been given
+    const party = { ...(c && only(c, BOXES)), ...(who && only(who, BOXES.filter((b) => !c || who[b].trim()))) } as Party
+    const job = c || who ? forClient(noJob(), party, c) : noJob()
+    return at?.trim() ? atPlace(job, splitAddress(at)) : job
+  })
   const start = () => {
-    const { createProject, setSettings } = useStore.getState()
-    run(createProject(name.trim(), false, kind, into ? (d) => setSettings((s) => fileJobs(s, [d.id], into)) : undefined))
+    run(startJob(v, into).then((p) => p && onMade?.(p.id, p.name)))
     onClose()
   }
   return (
@@ -24,6 +35,7 @@ export function NewJob({ into, onClose }: { into?: ID; onClose: () => void }) {
       draft
       footer={
         <>
+          <span className="tiny faint grow foot-say">All of it can be left for later.</span>
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
@@ -33,24 +45,85 @@ export function NewJob({ into, onClose }: { into?: ID; onClose: () => void }) {
         </>
       }
     >
-      <Text label="Name of the job" value={name} placeholder={kind === 'site' ? 'e.g. Riverside Business Park' : 'e.g. 22 High Street rewire'} onChange={setName} />
-      <div className="grid c2" style={{ marginTop: 12 }}>
-        <button className={`card click kind-card ${kind === 'house' ? 'sel' : ''}`} aria-pressed={kind === 'house'} onClick={() => setKind('house')}>
-          <House size={22} />
-          <div className="bold">A house or single building</div>
-          <div className="small muted">One building, storey by storey. Outbuildings can be added later.</div>
-        </button>
-        <button className={`card click kind-card ${kind === 'site' ? 'sel' : ''}`} aria-pressed={kind === 'site'} onClick={() => setKind('site')}>
-          <Building2 size={22} />
-          <div className="bold">A site</div>
-          <div className="small muted">Several buildings, each with its own code and assets, and grounds between them for roads, lighting columns and feeder pillars.</div>
-        </button>
+      <div className="col gap16">
+        <JobBoxes value={v} onChange={setV} kinds />
+        <Examples onOpen={onClose} />
       </div>
-      <p className="small muted" style={{ marginTop: 10 }}>
-        {kind === 'site'
-          ? 'You will start on the site plan with one building. Add the others, draw the roads, then open each building to draw and wire it.'
-          : 'You will start on an empty ground floor. Draw the rooms, place the consumer unit, then wire circuits point by point.'}
-      </p>
+    </Modal>
+  )
+}
+
+/** Two jobs that are finished already, to look round and to try things on. */
+export function Examples({ onOpen, children }: { onOpen?: () => void; /** What else there is to say on the same line, before it. */ children?: ReactNode }) {
+  const open = (which: true | 'site') => () => {
+    onOpen?.()
+    run(useStore.getState().createProject('', which))
+  }
+  return (
+    <p className="small muted">
+      {children}Only looking? Open an example of{' '}
+      <button type="button" className="link" onClick={open(true)}>
+        a house
+      </button>{' '}
+      or{' '}
+      <button type="button" className="link" onClick={open('site')}>
+        a site
+      </button>
+      .
+    </p>
+  )
+}
+
+const BRING: { id: keyof Bring; label: string }[] = [
+  { id: 'results', label: 'Test results, and certificates not issued yet' },
+  { id: 'notes', label: 'Notes, observations and photos' },
+  { id: 'log', label: 'The daily log, and how far on it is' },
+]
+
+/** The same job at another place: what it is drawn and wired as comes, and what belongs to the first one only if it is ticked. */
+export function CopyJob({ m, onClose }: { m: ProjectMeta; onClose: () => void }) {
+  const [v, setV] = useState(() => {
+    // a builder or a landlord has the next one done too; somebody who lived at the first does not
+    const theirs = m.client && (m.client.address || m.client.postcode) && m.siteAddress && m.client.address.trim() !== m.siteAddress.trim()
+    return { ...noJob(), ...(theirs ? { client: m.client!, there: false } : {}) }
+  })
+  const quoted = !!m.papers?.some((x) => !x.direct)
+  const [bring, setBring] = useState<Bring>({ quote: quoted })
+  return (
+    <Modal
+      title={`Copy of ${m.name}`}
+      onClose={onClose}
+      draft
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            onClick={() => {
+              run(copyJob(m, v, bring))
+              onClose()
+            }}
+          >
+            Make the copy
+          </button>
+        </>
+      }
+    >
+      <div className="col gap16">
+        <JobBoxes value={v} onChange={setV} />
+        <div className="col gap8">
+          <div className="section-title" style={{ margin: 0 }}>
+            Bring these with it
+          </div>
+          <p className="small muted">The drawing, the circuits and the wiring always come. These belong to the first one, so tick only what is true of this one too.</p>
+          {BRING.map((b) => (
+            <Toggle key={b.id} label={b.label} checked={!!bring[b.id]} onChange={(x) => setBring({ ...bring, [b.id]: x })} />
+          ))}
+          {quoted && <Toggle label="Its quote, with a new number" checked={!!bring.quote} onChange={(x) => setBring({ ...bring, quote: x })} />}
+        </div>
+      </div>
     </Modal>
   )
 }

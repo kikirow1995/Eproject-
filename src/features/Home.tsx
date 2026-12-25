@@ -1,306 +1,189 @@
-import { Archive, Building2, ChevronRight, CirclePlay, FileText, Folder, Folders, FolderOpen, Home as HouseIcon, Pin, Plus, ReceiptText, Search, Sparkles, Upload, Zap } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { STANDARD } from '../elec/bs7671'
-import { inOrder, isListed, lateOn, type JobsShow } from '../model/arrange'
-import { foldersIn, isAway, isPinned, isWithin } from '../model/filing'
-import { today } from '../model/ops'
-import { JOB_STATUSES } from '../model/progress'
-import { useStore } from '../model/store'
-import { owing, paperRows, type PaperKind } from '../model/papers'
-import { money } from '../model/quote'
-import type { ProjectMeta } from '../model/types'
-import { NewPaper } from './Papers'
-import { useIsPhone } from '../ui/kit'
-import { JobCard, JobLine } from './JobLine'
-import { run, showJobs, useFiling } from './jobs'
-import { NewJob } from './NewJob'
-import { OnThisDevice, useImport } from './OnThisDevice'
-import { openTourMenu } from '../tour/state'
-import { Logo } from '../ui/Company'
+// The front page: what there is to do today, the jobs that are being worked on, and how to begin something. Everything
+// else is a page of its own on the menu.
+
+import { Archive, ChevronRight, CirclePlay, FileText, Folders, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
+import { inOrder, isListed } from '../model/arrange'
+import { isAway, isPinned } from '../model/filing'
+import type { PaperKind } from '../model/papers'
+import { localToday } from '../model/progress'
+import { useStore } from '../model/store'
+import { nextStep } from '../model/today'
+import { offerDemos, openTourMenu } from '../tour/state'
+import { CompanyStrip } from '../ui/Company'
+import { useIsPhone } from '../ui/kit'
 import { twice } from '../ui/lazy'
+import '../ui/arrange.css'
+import { JobLine } from './JobLine'
+import { showJobs, useFiling } from './jobs'
+import { Examples, NewJob } from './NewJob'
+import { KeepLines, useImport } from './OnThisDevice'
+import { NewPaper } from './Papers'
+import { TodayList, useToDo } from './Today'
 
-const Offers = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Offers'))) : undefined
-const StartCert = lazy(() => twice(() => import('../certs/StartCert')))
+const NewCertificate = lazy(() => twice(() => import('../certs/NewCert')))
 
-/** The front page has the jobs in hand on it, and no more of them than can be taken in: the rest are on the page of jobs, in their folders. */
-const ROOM = 6
+type Start = 'job' | 'cert' | PaperKind
 
 export function Home() {
   const index = useStore((s) => s.index)
-  const company = useStore((s) => s.settings.company)
-  const storageKind = useStore((s) => s.storageKind)
   const f = useFiling()
   const phone = useIsPhone()
-  const { createProject, setUi } = useStore.getState()
-  const [creating, setCreating] = useState(false)
-  const [cert, setCert] = useState(false)
-  const [paper, setPaper] = useState<PaperKind>()
+  const { setUi } = useStore.getState()
+  const [start, setStart] = useState<Start>()
   const { pick, box } = useImport()
 
   // the first time the app is opened, offer the demo: watch it, pick a part, or skip it
   // (signed in on another device, they have been offered it before: that is known once it has been in touch with the account)
   const known = useAccount((s) => !!s.synced) || !accountsOn
   useEffect(() => {
-    if (known && !useStore.getState().settings.welcomed) void openTourMenu()
+    if (known && !useStore.getState().settings.welcomed) void offerDemos()
   }, [known])
 
-  const offered = useAccount((s) => !!s.offers?.length)
-
   const mine = index.filter((m) => isListed(m, f))
-  /** There is something to go back to, if only in the archive. */
-  const any = mine.length > 0 || index.some((m) => !m.from && isAway(f, m.id))
-  const owed = owing(paperRows(index))
+  const archived = index.some((m) => !m.from && isAway(f, m.id))
   // another company's, still on its way back to them
   const theirs = index.filter((m) => m.from)
-  const now = today()
+  // the pinned ones, and then the ones worked on last. A job that has been paid for is over
   const ordered = inOrder(mine, 'worked', f)
-  const pins = ordered.filter((m) => isPinned(f, m.id))
-  const others = ordered.filter((m) => !isPinned(f, m.id))
-  // one or two over is no reason to send anybody to another page for them
-  const room = Math.max(3, ROOM - pins.length)
-  const recent = others.length <= room + 2 ? others : others.slice(0, room)
-  const top = foldersIn(f, undefined)
-  const chips: { id: JobsShow; label: string; n: number }[] = [...JOB_STATUSES.map((s) => ({ id: s.id as JobsShow, label: s.label, n: mine.filter((m) => !m.sharedBy && m.status === s.id).length })), { id: 'late' as const, label: 'Overdue', n: mine.filter((m) => !m.sharedBy && lateOn(m, now)).length }].filter((c) => c.n)
-  const lines = (list: ProjectMeta[]) =>
-    phone ? (
-      <div className="col gap8">
-        {list.map((m) => (
-          <JobLine key={m.id} m={m} f={f} where />
-        ))}
-      </div>
-    ) : (
-      <div className="grid cards">
-        {list.map((m) => (
-          <JobCard key={m.id} m={m} f={f} where />
-        ))}
-      </div>
-    )
+  const going = ordered.filter((m) => m.status !== 'paid' || isPinned(f, m.id))
+  const list = going.length ? going : ordered
+  const room = phone ? 4 : 6
+  // one over is no reason to send anybody to another page for it
+  const shown = list.length <= room + 1 ? list : list.slice(0, room)
+  const lines = useToDo()
+  const said = new Set(lines.map((x) => `${x.m.id}:${x.next.does}`))
+  // a quote or an invoice that is not among the jobs is still something to go back to
+  const any = index.length > 0
 
-  const examples = (
-    <>
-      <button className="btn lg" onClick={() => void openTourMenu()} data-tour="demo">
-        <CirclePlay size={18} /> Guided demo
+  const begin = (
+    <div className="begin">
+      <button className="btn primary" onClick={() => setStart('job')} data-tour="new-job">
+        <Plus size={17} /> New job
       </button>
-      <button className="btn lg" onClick={() => run(createProject('', true))}>
-        <Sparkles size={18} /> Example house
+      <button className="btn" onClick={() => setStart('cert')} data-tour="cert-only" title="No drawing: just the certificate">
+        <FileText size={17} /> Certificate
       </button>
-      <button className="btn lg" onClick={() => run(createProject('', 'site'))}>
-        <Building2 size={18} /> Example site
+      <button className="btn" onClick={() => setStart('quote')} data-tour="home-quote" title="A quote or an invoice, for a job or straight to a client">
+        <ReceiptText size={17} /> Quote
       </button>
-    </>
+      <button className="btn" onClick={pick} title="Bring in a job, a backup, or certificates as PDFs or photos" data-tour="home-import">
+        <Upload size={17} /> Bring in files
+      </button>
+    </div>
   )
 
   return (
     <div className="page">
-      <div className="page-inner col gap16">
-        {/* once there are jobs, what it is all for need not be said again: the ways to start something stay, and the rest is at the foot of the page */}
-        <div className={`hero ${any ? 'in-use' : ''}`}>
-          <div className="row" style={{ gap: 14 }}>
-            {company.logo ? (
-              <Logo src={company.logo} name={company.name} className="big" />
-            ) : (
-              <div className="brand-mark">
-                <Zap size={28} />
-              </div>
-            )}
-            <div className="grow" style={{ minWidth: 0 }}>
-              {company.name.trim() && <div className="co-name">{company.name}</div>}
-              <h1>{'Build\u00a0it. Wire\u00a0it. Certify\u00a0it.'}</h1>
-              {!any && (
-                <p className="muted" style={{ marginTop: 6, maxWidth: 640 }}>
-                  Draw the building, walk through it in 3D, wire every circuit with live design checks, find faults from point-to-point readings and issue the certificates — on your phone, tablet or laptop.
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="hero-acts">
-            <button className="btn primary lg" onClick={() => setCreating(true)} data-tour="new-job">
-              <Plus size={18} /> New job
-            </button>
-            <button className="btn lg" onClick={() => setCert(true)} data-tour="cert-only" title="No drawing: just the certificate">
-              <FileText size={18} /> Just a certificate
-            </button>
-            <button className="btn lg" onClick={() => setPaper('quote')} data-tour="home-quote" title="For a job, or straight to a client">
-              <ReceiptText size={18} /> Quote or invoice
-            </button>
-            {!any && examples}
-            <button className={`btn lg ${any ? '' : 'ghost'}`} onClick={pick} title="A build, a backup, or certificates as PDFs or photos" data-tour="home-import">
-              <Upload size={18} /> Import
-            </button>
-            {box}
-            <claude-share />
-          </div>
-        </div>
-        {Offers && offered && (
-          <Suspense>
-            <Offers />
-          </Suspense>
-        )}
-        <button className="card click row papers-card" onClick={() => setUi({ screen: 'papers' })} data-tour="home-papers">
-          <ReceiptText size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
-          <span className="grow" style={{ minWidth: 0 }}>
-            <span className="bold">Quotes and invoices</span>
-            <span className="small muted">
-              {owed.owed || owed.waiting
-                ? [owed.waiting && `${money(owed.waiting)} waiting for an answer`, owed.owed && `${money(owed.owed)} to be paid`, owed.late && `${money(owed.late)} of it overdue`].filter(Boolean).join(', ')
-                : 'See them all, send them, and keep track of what is owed.'}
-            </span>
-          </span>
-          <ChevronRight size={18} />
-        </button>
-
-        {index.length > 0 && (
-          <button className="find-open" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find">
-            <Search size={17} />
-            <span className="grow ellipsis">Search every job — a room, a circuit, an asset tag, a note…</span>
-            <kbd className="desk-only">/</kbd>
-          </button>
-        )}
-
-        {theirs.length > 0 && (
+      <div className="page-inner col gap16 home">
+        <CompanyStrip phone ask={any} />
+        {box}
+        {!any && (
           <>
+            <TodayList quiet lines={lines} />
+            <First onStart={setStart} onFiles={pick} />
+          </>
+        )}
+        {any && (
+          <>
+            {begin}
+            <div className="home-two">
+              <TodayList lines={lines} />
+              <section className="home-jobs" data-tour="home-jobs">
+                <div className="today-head">
+                  <h2 className="grow">Jobs</h2>
+                  {phone && (
+                    <button className="icon-btn" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find" aria-label="Find a job, or anything in one" title="Find a job, or anything in one">
+                      <Search size={18} />
+                    </button>
+                  )}
+                  {mine.length > 0 && (
+                    <button className="btn sm ghost" onClick={() => showJobs()}>
+                      All {mine.length} <ChevronRight size={15} />
+                    </button>
+                  )}
+                </div>
+                <div className="col gap8">
+                  {shown.map((m) => (
+                    <JobLine key={m.id} m={m} f={f} said={said.has(`${m.id}:${nextStep(m, localToday())?.does}`)} />
+                  ))}
+                </div>
+                {!mine.length &&
+                  (archived ? (
+                    <Nothing icon={<Archive size={18} />} text="Every job is in the archive." onClick={() => showJobs('away')} />
+                  ) : (
+                    <Nothing icon={<Folders size={18} />} text="No jobs yet, only what is under Quotes." onClick={() => setUi({ screen: 'papers' })} />
+                  ))}
+              </section>
+            </div>
+          </>
+        )}
+        {theirs.length > 0 && (
+          <section className="col gap8">
             <h2>Other companies’ jobs</h2>
             <p className="small muted">What you changed is still on its way to them. They go from here once it is there.</p>
-            {lines(theirs)}
-          </>
+            {theirs.map((m) => (
+              <JobLine key={m.id} m={m} f={f} />
+            ))}
+          </section>
         )}
-
-        <div className="row between" style={{ gap: 8 }}>
-          <h2>Jobs</h2>
-          {any && (
-            <button className="btn sm" onClick={() => showJobs()} data-tour="home-jobs">
-              <Folders size={15} /> {mine.length > 1 ? `All ${mine.length} jobs` : 'All jobs'} <ChevronRight size={15} />
-            </button>
-          )}
-        </div>
-
-        {!any ? (
-          <div className="card">
-            <div className="empty">
-              <div className="ico">
-                <FolderOpen size={26} />
-              </div>
-              <div className="bold" style={{ color: 'var(--text)', fontSize: 15 }}>
-                No jobs yet
-              </div>
-              <div style={{ maxWidth: 460 }}>Start a new job, or open an example: the house is a wired, tested two-storey home with a garage sub-main and a fault to find; the site has three buildings, roads, street lighting and a job in progress.</div>
-            </div>
-          </div>
-        ) : (
-          <>
-            {chips.length > 0 && mine.length > 1 && (
-              <div className="chip-row" role="group" aria-label="Go to the jobs at one stage">
-                {chips.map((c) => (
-                  <button key={c.id} className="find-chip" onClick={() => showJobs(undefined, c.id)}>
-                    {c.label} <b>{c.n}</b>
-                  </button>
-                ))}
-              </div>
-            )}
-            {top.length > 0 && (
-              <div className="folders" data-tour="home-folders">
-                {top.slice(0, phone ? 6 : 9).map((id) => (
-                  <div key={id} className="folder">
-                    <button className="folder-main" onClick={() => showJobs(id)}>
-                      <Folder size={22} />
-                      <span className="folder-name">{f.folders[id].name}</span>
-                      <span className="under-n">{mine.filter((m) => isWithin(f, m.id, id)).length}</span>
-                    </button>
-                  </div>
-                ))}
-                {top.length > (phone ? 6 : 9) && (
-                  <div className="folder new">
-                    <button className="folder-main" onClick={() => showJobs()}>
-                      <Folders size={20} />
-                      <span className="folder-name">All {top.length} folders</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            {pins.length > 0 && (
-              <>
-                <div className="section-title row" style={{ margin: '4px 0 -6px', gap: 6 }}>
-                  <Pin size={13} /> Pinned
-                </div>
-                {lines(pins)}
-              </>
-            )}
-            {recent.length > 0 && (
-              <>
-                {(pins.length > 0 || top.length > 0 || recent.length < others.length) && (
-                  <div className="section-title" style={{ margin: '4px 0 -6px' }}>
-                    Last worked on
-                  </div>
-                )}
-                {lines(recent)}
-              </>
-            )}
-            {!mine.length && (
-              <button className="card click row" style={{ textAlign: 'left' }} onClick={() => showJobs('away')}>
-                <Archive size={20} color="var(--faint)" style={{ flex: '0 0 auto' }} />
-                <div className="small">Every job is in the archive. Tap to see them.</div>
-              </button>
-            )}
-            {recent.length < others.length && (
-              <button className="btn" style={{ alignSelf: 'center' }} onClick={() => showJobs()}>
-                See all {mine.length} jobs <ChevronRight size={16} />
-              </button>
-            )}
-          </>
-        )}
-
-        <OnThisDevice />
-
-        {any && (
-          <div className="col gap8">
-            <h2>Learn it, or show somebody</h2>
-            <div className="hero-acts" style={{ marginTop: 0 }}>
-              {examples}
-            </div>
-          </div>
-        )}
-
-        <div className="grid c3">
-          <button className="card click row" style={{ textAlign: 'left' }} onClick={() => setUi({ screen: 'library' })}>
-            <FileText size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
-            <div>
-              <div className="bold">Certificate library</div>
-              <div className="small muted">Every certificate from every job, searchable.</div>
-            </div>
-          </button>
-          <button className="card click row" style={{ textAlign: 'left' }} onClick={() => setUi({ screen: 'tools' })}>
-            <Zap size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
-            <div>
-              <div className="bold">Calculators</div>
-              <div className="small muted">Cable size, voltage drop, Zs, adiabatic and more.</div>
-            </div>
-          </button>
-          <button className="card click row" style={{ textAlign: 'left' }} onClick={() => setUi({ screen: 'settings' })}>
-            <HouseIcon size={22} color="var(--accent)" style={{ flex: '0 0 auto' }} />
-            <div>
-              <div className="bold">Company and engineers</div>
-              <div className="small muted">Details, signatures and instruments for your certificates.</div>
-            </div>
-          </button>
-        </div>
-
-        <p className="tiny faint" style={{ textAlign: 'center' }}>
-          Design checks and forms follow {STANDARD}. {accountsOn
-            ? 'Jobs are saved on this device as you work, and to your account whenever there is a signal, so they are on every device you sign in on.'
-            : `Jobs are saved on this device (${storageKind === 'indexeddb' ? 'offline storage' : storageKind || 'local'}) — back them up to keep them safe, or to move them to another device.`}
-        </p>
+        {any && <KeepLines />}
+        <claude-share />
       </div>
 
-      {paper && <NewPaper kind={paper} onClose={() => setPaper(undefined)} />}
-      {cert && (
+      {start === 'job' && <NewJob onClose={() => setStart(undefined)} />}
+      {start === 'cert' && (
         <Suspense>
-          <StartCert onClose={() => setCert(false)} />
+          <NewCertificate apart onClose={() => setStart(undefined)} />
         </Suspense>
       )}
-      {creating && <NewJob onClose={() => setCreating(false)} />}
+      {(start === 'quote' || start === 'invoice') && <NewPaper kind={start} onClose={() => setStart(undefined)} />}
+    </div>
+  )
+}
+
+const Nothing = ({ icon, text, onClick }: { icon: ReactNode; text: string; onClick: () => void }) => (
+  <button className="today-money" onClick={onClick}>
+    {icon}
+    <span>{text}</span>
+    <ChevronRight size={16} />
+  </button>
+)
+
+const FIRST: { id: Start | 'demo'; title: string; short: string; say: string; icon: typeof House; tour: string }[] = [
+  { id: 'job', title: 'Draw a job', short: 'Draw a job', say: 'Rooms, sockets, lights and cables. Then test it and certify it.', icon: House, tour: 'new-job' },
+  { id: 'cert', title: 'Fill in a certificate', short: 'Certificate', say: 'EICR, EIC, minor works and more, with nothing to draw.', icon: FileText, tour: 'cert-only' },
+  { id: 'quote', title: 'Write a quote', short: 'Quote', say: 'Or an invoice. For anybody, whether or not there is a job.', icon: ReceiptText, tour: 'home-quote' },
+  { id: 'demo', title: 'Watch the demo', short: 'Demo', say: 'See how it is all done, and stop to have a go.', icon: CirclePlay, tour: 'demo' },
+]
+
+/** With nothing here yet: one row of ways to begin, and nothing about jobs that there are none of. */
+function First({ onStart, onFiles }: { onStart: (s: Start) => void; onFiles: () => void }) {
+  return (
+    <div className="first">
+      <h1>{'Build\u00a0it. Wire\u00a0it. Certify\u00a0it.'}</h1>
+      <p className="muted">What would you like to do first?</p>
+      <div className="first-row">
+        {FIRST.map((x) => (
+          <button key={x.id} className="card click first-pick" onClick={() => (x.id === 'demo' ? void openTourMenu() : onStart(x.id))} data-tour={x.tour}>
+            <span className="proj-ico">
+              <x.icon size={20} />
+            </span>
+            <b className="desk-only">{x.title}</b>
+            <b className="phone-only">{x.short}</b>
+            <span className="small muted desk-only">{x.say}</span>
+          </button>
+        ))}
+      </div>
+      <Examples>
+        Have jobs or certificates already?{' '}
+        <button className="link" onClick={onFiles} data-tour="home-import">
+          Bring in your files
+        </button>
+        .{' '}
+      </Examples>
     </div>
   )
 }

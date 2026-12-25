@@ -3,50 +3,20 @@
 // code: the list for one job, the library for all of them and the CSV use it.
 
 import { today as localToday } from '../model/ops'
-import type { Certificate, Project } from '../model/types'
+import type { Certificate, CertLine, ID, Project, ProjectMeta } from '../model/types'
 import { checkCertificate, checkCounts } from './check'
-import { coveredBy, coverSummary, movedOn } from './covers'
-import { dueState, nextDue, type DueState } from './due'
-import { FORM, formOf, REMEDIAL_DONE } from './forms'
-import { OTHER } from './names'
+import { coverSummary, movedOn } from './covers'
+import { dueState, type DueState } from './due'
+import { followedBy, stillDue } from './follow'
+import { FORM, formOf } from './forms'
+import { REMEDIAL_DONE } from './names'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
 import { chkKey, str, type FormDef } from './schema'
 
+export { followedBy, stillDue }
+
 /** Changed in the project since the certificate was filled from it, or since it was issued. */
 export const isStale = (p: Project, c: Certificate): boolean => !c.replacedBy && movedOn(p, c)
-
-/** Forms that keep the same date going: a report takes over from the certificate the work was done under, a service visit from the one before. */
-const FAMILY: Record<string, string> = { eic: 'circuits', eicr: 'circuits', 'fire-install': 'fire', 'fire-commission': 'fire', 'fire-service': 'fire', 'el-completion': 'emergency', 'el-periodic': 'emergency' }
-const plain = (v: unknown) => str(v).toLowerCase().replace(/[^a-z0-9]/g, '')
-const family = (c: Certificate) => FAMILY[c.formId] ?? (c.formId === OTHER ? `other:${plain(c.file?.kind)}` : c.formId)
-
-/**
- * The later certificate that did what this one said was next due. It has to be
- * of a kind that does so, for the same address, and for a report cover every
- * circuit this one covers. A monthly test does not stand in for the annual one,
- * nor a call-out for a service.
- */
-export function followedBy(p: Project, c: Certificate): Certificate | undefined {
-  if (c.status !== 'issued' || c.replacedBy) return undefined
-  const mine = coveredBy(p, c)
-  return p.certificates
-    .filter((n) => {
-      if (n.id === c.id || n.status !== 'issued' || n.replacedBy || family(n) !== family(c) || (n.issued ?? '') <= (c.issued ?? '')) return false
-      const [a, b] = [plain(c.data.siteAddress), plain(n.data.siteAddress)]
-      if (a && b && a !== b) return false
-      if (family(c) === 'circuits') {
-        if (n.whole) return true
-        const theirs = new Set(coveredBy(p, n))
-        return mine.length ? mine.every((id) => theirs.has(id)) : n.formId === 'eicr'
-      }
-      if (/annual/i.test(str(c.data.testType)) && !/annual/i.test(str(n.data.testType))) return false
-      return !/call-out/i.test(str(n.data.visitType)) || !!nextDue(n)
-    })
-    .sort((a, b) => (b.issued ?? '').localeCompare(a.issued ?? ''))[0]
-}
-
-/** When a certificate says the next inspection is due, unless a later one has done it. */
-export const stillDue = (p: Project, c: Certificate): string | undefined => (c.replacedBy || followedBy(p, c) ? undefined : nextDue(c))
 
 /** The confirmations of remedial work that go with a report, whichever revision of it they were started from. */
 export function remedialsFor(p: Project, report: Certificate): Certificate[] {
@@ -120,8 +90,9 @@ export function outcomeOf(form: FormDef, c: Certificate): { label: string; cls: 
   return undefined
 }
 
-export const statusChip = (c: Pick<Certificate, 'status' | 'replacedBy' | 'file'>) => (c.replacedBy ? '' : c.file ? 'blue' : c.status === 'issued' ? 'ok' : c.status === 'complete' ? 'blue' : '')
-export const statusLabel = (c: Pick<Certificate, 'status' | 'replacedBy' | 'file'>) => (c.replacedBy ? 'Superseded' : c.file ? 'Imported' : c.status === 'issued' ? 'Issued' : c.status === 'complete' ? 'Complete' : 'Draft')
+type Standing = Pick<Certificate, 'status' | 'replacedBy'> & Pick<CertLine, 'old'> & { file?: unknown }
+export const statusChip = (c: Standing) => (c.replacedBy || c.old ? '' : c.file ? 'blue' : c.status === 'issued' ? 'ok' : c.status === 'complete' ? 'blue' : '')
+export const statusLabel = (c: Standing) => (c.replacedBy || c.old ? 'Superseded' : c.file ? 'Imported' : c.status === 'issued' ? 'Issued' : c.status === 'complete' ? 'Complete' : 'Draft')
 
 export interface RegisterRow {
   p: Project
@@ -140,6 +111,43 @@ export function registerRow(p: Project, c: Certificate, today = localToday()): R
   // a certificate that has been replaced, or followed by a later inspection, no longer sets the date
   const due = stillDue(p, c)
   return { p, c, no: certNo(c) || 'No number', form, covers: coverSummary(p, c), outcome: outcomeOf(form, c), due, state: c.status === 'issued' ? dueState(due, today) : 'none' }
+}
+
+/** A certificate as the library lists it: by the line kept of it in the list of jobs, so that no job has to be read. */
+export interface Listed {
+  m: ProjectMeta
+  c: CertLine
+  no: string
+  form: FormDef
+  outcome?: { label: string; cls: string }
+  state: DueState
+}
+
+export function listed(m: ProjectMeta, lines: readonly CertLine[] = m.certs ?? [], today = localToday()): Listed[] {
+  return lines.flatMap((c) => {
+    const form = formOf({ formId: c.formId, file: c.file ? ({ kind: c.file === true ? undefined : c.file } as Certificate['file']) : undefined })
+    if (!form) return []
+    const label = c.formId === 'remedial' ? { ok: 'Put right', warn: 'Part done', bad: '' } : { ok: 'SATISFACTORY', warn: 'SATISFACTORY', bad: 'UNSATISFACTORY' }
+    return [{ m, c, no: c.no || 'No number', form, state: c.status === 'issued' ? dueState(c.due, today) : 'none', ...(c.result ? { outcome: { label: label[c.result], cls: c.result } } : {}) }]
+  })
+}
+
+/** Those going by a number that another certificate has too. An amendment and the one it replaces share theirs on purpose, and what other people issued has nothing to do with the numbers given out here. */
+export function numberedTwice(rows: readonly Listed[]): Set<ID> {
+  const at = new Map<string, Map<ID, Listed[]>>()
+  for (const r of rows) {
+    const key = r.c.no.replace(/ Rev [A-Z\d]+$/, '').trim().toUpperCase()
+    if (!key || r.c.file || r.m.sharedBy) continue
+    const jobs = at.get(key) ?? new Map<ID, Listed[]>()
+    jobs.set(r.m.id, [...(jobs.get(r.m.id) ?? []), r])
+    at.set(key, jobs)
+  }
+  const out = new Set<ID>()
+  for (const jobs of at.values()) {
+    const all = [...jobs.values()]
+    if (all.reduce((n, l) => n + Math.max(1, l.filter((r) => !/ Rev [A-Z\d]+$/.test(r.c.no)).length), 0) > 1) for (const r of all.flat()) out.add(r.c.id)
+  }
+  return out
 }
 
 const DUE_WORD: Record<DueState, string> = { none: '', ok: '', soon: 'Due soon', overdue: 'Overdue' }

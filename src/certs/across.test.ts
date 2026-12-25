@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { calcAll } from '../elec/calc'
+import { calcAll, r1r2Read } from '../elec/calc'
 import { confirmCircuits, expectedCount, findings, recordReading, testSteps } from '../elec/readings'
 import { buildDemo } from '../model/demo'
+import { defaultSupply } from '../model/ops'
+import { saidOf } from '../model/supply'
 import type { Certificate, Circuit, Project, Settings } from '../model/types'
 import { applyMove, planMove, type MoveOpts, type Side } from './across'
 import { newCertificate } from './autofill'
@@ -49,7 +51,8 @@ describe('expected figures into the test results', () => {
     const ring = p.circuits.find((c) => c.kind === 'ring')!
     const r = calcAll(p).get(ring.id)!
     expect(ring.test.r1).toBeCloseTo(r.ring!.r1, 1)
-    expect(ring.test.r1r2).toBeCloseTo(r.r1r2, 1)
+    // read at the end of its spur with the ends joined across, which is more than anything reads with the ring closed
+    expect(ring.test.r1r2).toBeCloseTo(r1r2Read(r), 1)
     expect(ring.test.zs).toBeCloseTo(r.zsExpected, 1)
     expect(ring.test.expected).toEqual(expect.arrayContaining(['r1', 'rn', 'r2', 'r1r2', 'zs']))
     for (const c of p.circuits) for (const k of ['irLL', 'irLE', 'polarity', 'rcdMs', 'rcdButton', 'date'] as const) expect(c.test[k]).toBeUndefined()
@@ -182,10 +185,10 @@ describe('what was measured into the expected figures', () => {
     for (const kind of ['radial', 'ring', 'lighting'] as const) {
       const p = untested()
       const c = wired(p, kind)
-      const want = Math.round((calcAll(p).get(c.id)!.r1r2 + 0.3) * 100) / 100
+      const want = Math.round((r1r2Read(calcAll(p).get(c.id)!) + 0.3) * 100) / 100
       recordReading(p, c.id, 'r1r2', want)
       const q = carry({ ...p }, TESTS, EXPECTED, { over: true })
-      expect(calcAll(q).get(c.id)!.r1r2).toBeCloseTo(want, 1)
+      expect(r1r2Read(calcAll(q).get(c.id)!)).toBeCloseTo(want, 1)
       expect(calcAll(q).get(c.id)!.lengthSource).toBe('manual')
     }
   })
@@ -205,5 +208,29 @@ describe('the highest reading at the points', () => {
     pts.forEach((x, i) => (x.test = { r1r2: 0.2 + i / 10 }))
     const q = carry({ ...p }, { t: 'points' }, TESTS)
     expect(q.circuits.find((x) => x.id === c.id)!.test.r1r2).toBeCloseTo(0.2 + (pts.length - 1) / 10, 2)
+  })
+
+  it('on a ring is what was read with the ends joined across, with the polarity once it is right at every one', () => {
+    const p = untested()
+    const c = p.circuits.find((x) => x.kind === 'ring')!
+    const pts = p.points.filter((x) => x.circuitId === c.id)
+    pts.forEach((x, i) => (x.test = { r1r2: 0.9, ringLE: 0.4 + i / 100, polarity: true }))
+    const q = carry({ ...p }, { t: 'points' }, TESTS)
+    expect(q.circuits.find((x) => x.id === c.id)!.test).toMatchObject({ r1r2: Math.round((0.4 + (pts.length - 1) / 100) * 100) / 100, polarity: true })
+  })
+})
+
+describe('the supply on a certificate', () => {
+  it('goes back to a job that has none as a reading, in a box that was empty', () => {
+    const p = untested()
+    const cert = { ...newCertificate('eicr', p, settings()), data: { ...newCertificate('eicr', p, settings()).data, ze: '0.35', ipf: '1.9' } }
+    p.certificates = [cert]
+    // what the sums start with is nobody's reading, though it is the same figure
+    p.supply = { ...defaultSupply(), said: [] }
+    const plan = planMove(p, { t: 'cert', id: cert.id }, TESTS)
+    expect(plan.blanks.filter((m) => m.of.t === 'supply').map((m) => [m.key, m.from, m.to])).toEqual([['ze', '', '0.35'], ['pfc', '', '1.9']])
+    const q = carry({ ...p }, { t: 'cert', id: cert.id }, TESTS)
+    expect([saidOf(q.supply, 'ze'), saidOf(q.supply, 'pfc'), q.supply.pfc]).toEqual([true, true, 1.9])
+    expect(saidOf(q.supply, 'fuse')).toBe(false)
   })
 })

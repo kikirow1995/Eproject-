@@ -1,24 +1,26 @@
-// Progress on the job: how much is done and how much is left, stage by stage
-// (and building by building on a site), with the entry the engineer makes at
-// the end of each working day.
+// Progress on the job: what was done each day, who by and for how long, and for whoever wants it how far on the job is,
+// stage by stage (and building by building on a site).
 
-import { CalendarCheck, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, Download, FileText, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { CalendarCheck, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, Download, FileText, Package, Pencil, Plus, PoundSterling, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { safeName, saveCsv } from '../model/actions'
+import { logToBill } from '../model/extras'
+import { isOpen } from '../model/notes'
+import { paperId, papersOf } from '../model/papers'
 import {
   addBuildingStages,
   addStage,
   BUILDING_STAGES,
   changeKind,
-  editDay,
+  daysSorted,
   fmtDate,
   forecast,
   groups,
   history,
+  JOB_STATUS,
   kindOf,
   lastDay,
   localToday,
-  logDay,
   overall,
   percent,
   removeDay,
@@ -32,14 +34,21 @@ import {
   weeksLogged,
   type Group,
 } from '../model/progress'
+import { tradeOf } from '../model/quote'
 import { buildingCode, realBuildings } from '../model/site'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { DayLog, ID, JobProgress, JobStage, Project } from '../model/types'
-import { confirmDialog, Empty, Modal, NumInput, Text } from '../ui/kit'
-import { PhotosOn } from './Photos'
+import { addWords, movesStages, putUsed, saveDay } from '../model/worklog'
+import { knownHere, whoIsHere } from '../platform/me'
 import { CompanyStrip } from '../ui/Company'
 import { Heed } from '../ui/Heed'
+import { Empty, Field, Fold, Modal, Num, NumInput, Text, useIsPhone } from '../ui/kit'
 import { UndoRedo } from '../ui/Undo'
+import { BookedFor } from './Booking'
+import { useLogging, useSought } from './jobs'
+import { Extras } from './Materials'
+import { PhotosOn } from './Photos'
+import './work.css'
 
 const pct = (n: number) => `${Math.round(n)}%`
 const tone = (n: number) => (n >= 99.5 ? 'done' : n > 0 ? 'on' : 'none')
@@ -93,6 +102,8 @@ function StageRow({ s, value, was, shareOf, onChange }: { s: JobStage; value: nu
 /** How the job has gone day by day, and where it is heading. */
 function BurnUp({ pr, finish }: { pr: JobProgress; finish?: string }) {
   const days = useMemo(() => [...pr.days].sort((a, b) => a.date.localeCompare(b.date)), [pr.days])
+  // drawn narrower on a phone, so that the words on it stay the size they are
+  const phone = useIsPhone()
   if (days.length < 2) return null
   const t = (iso: string) => new Date(`${iso}T12:00:00`).getTime()
   const first = days[0]
@@ -101,7 +112,7 @@ function BurnUp({ pr, finish }: { pr: JobProgress; finish?: string }) {
   const now = overall(pr)
   const lastT = t(days[days.length - 1].date)
   const end = Math.max(lastT, finish ? t(finish) : lastT, pr.due ? t(pr.due) : lastT)
-  const W = 560
+  const W = phone ? 340 : 560
   const H = 150
   const L = 30
   const R = 8
@@ -163,51 +174,67 @@ function GroupHead({ p, g, open, onToggle, value, was }: { p: Project; g: Group;
   )
 }
 
-/** The end-of-day entry. */
+const NOTHING: JobProgress = { stages: [], days: [] }
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+/** Where to start from: what this person put down the last time they were on the job. */
+const lastOf = (pr: JobProgress, who: string) => [...daysSorted(pr)].reverse().find((d) => sameName(d.engineer, who))
+
+/** The end-of-day entry. `day`: one that is being put right. */
 function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
   const p = useProject()
-  const engineers = useStore((s) => s.settings.engineers)
-  const { mutate, toast } = useStore.getState()
-  const pr = p.progress!
-  const latest = lastDay(pr)
-  // only the newest entry can move the stages: an older one is history
-  const canStage = !day || day.id === latest?.id
+  const settings = useStore((s) => s.settings)
+  const { mutate, toast, toastUndo } = useStore.getState()
+  const pr = p.progress ?? NOTHING
+  const staged = pr.stages.length > 0
+  const canStage = staged && movesStages(p, day?.id)
   const gs = useMemo(() => groups(p), [p])
+  /** The entry there is for this day by this person already, which saving brings up to date: the sheet says what it says. */
+  const entryFor = (d: string, e: string) => (day ? undefined : pr.days.find((x) => x.date === d && sameName(x.engineer, e)))
+  const usedOn = (d: string) => (p.extras ?? []).filter((x) => x.day === d)
+
   const [date, setDate] = useState(day?.date ?? localToday())
-  const [engineer, setEngineer] = useState(day?.engineer ?? latest?.engineer ?? engineers[0]?.name ?? '')
-  /** An entry already made for this day by this engineer: saving brings it up to date, so the sheet starts from it. */
-  const entryFor = (d: string, e: string) => (day ? undefined : pr.days.find((x) => x.date === d && x.engineer.trim().toLowerCase() === e.trim().toLowerCase()))
-  const [first] = useState(() => entryFor(date, engineer))
-  const [hours, setHours] = useState<number | undefined>(day?.hours ?? first?.hours ?? 8)
-  const [people, setPeople] = useState<number | undefined>(day?.people ?? first?.people ?? latest?.people ?? 1)
-  const [notes, setNotes] = useState(day?.notes ?? first?.notes ?? '')
-  const [holdUps, setHoldUps] = useState(day?.holdUps ?? first?.holdUps ?? '')
-  /** The date or the engineer has been changed to one that already has an entry: bring in what it says, without wiping what has been typed. */
-  const adopt = (d: string, e: string) => {
-    const hit = entryFor(d, e)
-    if (!hit) return
-    if (!notes.trim()) setNotes(hit.notes)
-    if (!holdUps.trim()) setHoldUps(hit.holdUps)
-    setHours(hit.hours)
-    setPeople(hit.people)
-  }
+  const [engineer, setEngineer] = useState(() => day?.engineer ?? ((knownHere(settings) ? whoIsHere(settings)?.name : lastDay(pr)?.engineer) || whoIsHere(settings)?.name || ''))
+  const [from, setFrom] = useState(() => day ?? entryFor(date, engineer))
+  const [hours, setHours] = useState<number | undefined>(() => (from ?? lastOf(pr, engineer))?.hours ?? 8)
+  const [people, setPeople] = useState<number | undefined>(() => (from ?? lastOf(pr, engineer))?.people ?? 1)
+  const [notes, setNotes] = useState(from?.notes ?? '')
+  const [holdUps, setHoldUps] = useState(from?.holdUps ?? '')
+  const [used, setUsed] = useState(() => ({ had: usedOn(date), now: usedOn(date) }))
   const [vals, setVals] = useState<Record<ID, number>>(() => Object.fromEntries(pr.stages.map((s) => [s.id, s.done])))
   const [open, setOpen] = useState<Set<string>>(() => new Set(gs.length <= 2 ? gs.map((g) => g.key) : []))
 
+  /** It is about another day, or somebody else's: what is there already comes up, and what was typed for the one before stays. */
+  const turnTo = (d: string, e: string) => {
+    setDate(d)
+    setEngineer(e)
+    if (day) return
+    const hit = entryFor(d, e)
+    const next = (typed: string, was?: string, is?: string) => (typed === (was ?? '') ? (is ?? '') : addWords(is ?? '', typed))
+    setNotes(next(notes, from?.notes, hit?.notes))
+    setHoldUps(next(holdUps, from?.holdUps, hit?.holdUps))
+    if (hit) {
+      setHours(hit.hours)
+      setPeople(hit.people)
+    }
+    setFrom(hit)
+    if (d !== date && used.now === used.had) setUsed({ had: usedOn(d), now: usedOn(d) })
+  }
+
   const was = overall(pr)
   const now = percent(pr.stages.map((s) => ({ ...s, done: vals[s.id] ?? s.done })))
-  const same = pr.days.find((d) => d.id !== day?.id && d.date === date && d.engineer.trim().toLowerCase() === engineer.trim().toLowerCase())
 
   const save = () => {
     if (!date) return toast('Give the date of the working day.')
-    if (canStage) {
-      mutate((d) => void logDay(d, { date, engineer, hours: hours ?? 0, people: people ?? 1, notes, holdUps, stages: vals }, day?.id))
-      const done = Math.round(now)
-      toast(done >= 100 ? 'Logged — the job is finished.' : `Logged. The job stands at ${done}% — ${100 - done}% left.`)
-    } else {
-      mutate((d) => editDay(d, day!.id, { date, engineer, hours: hours ?? 0, people: people ?? 1, notes, holdUps }))
-      toast('Entry corrected.')
-    }
+    const before = p.status
+    mutate((d) => {
+      saveDay(d, { date, engineer, hours: hours ?? 0, people: people ?? 1, notes, holdUps, stages: canStage ? vals : {} }, day?.id)
+      if (used.now !== used.had || (day && date !== day.date)) putUsed(d, used.had, used.now, date)
+    })
+    const status = useStore.getState().project?.status
+    const said = [day ? 'Entry put right' : canStage ? (now >= 99.5 ? 'Logged. Everything on the job is done' : `Logged. The job stands at ${Math.round(now)}%`) : 'Logged']
+    if (status && status !== before) said.push(`it is down as “${JOB_STATUS[status].label}” now`)
+    if (holdUps.trim() && holdUps.trim() !== (from?.holdUps ?? '')) said.push('what is holding it up is on its notes, to be ticked off')
+    toastUndo(said.join(', and '))
     onClose()
   }
 
@@ -217,7 +244,7 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
       title={day ? `Entry for ${fmtDate(day.date)}` : 'End of day'}
       onClose={onClose}
       draft
-      dirty={Object.entries(vals).some(([k, v]) => v !== pr.stages.find((s) => s.id === k)?.done)}
+      dirty={used.now !== used.had || pr.stages.some((s) => vals[s.id] !== s.done)}
       footer={
         <>
           <div className="grow small">
@@ -227,7 +254,7 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
                 {Math.abs(now - was) >= 0.05 && <span className={now > was ? 'ok-text' : 'warn-text'}> ({now > was ? '+' : '−'}{Math.abs(now - was).toFixed(1)}% {day ? 'more' : 'today'})</span>}
               </>
             ) : (
-              <span className="muted">An older entry: its figures stay as they were.</span>
+              staged && <span className="muted">An older day: how far on the job was stays as it is.</span>
             )}
           </div>
           <button className="btn" onClick={onClose}>
@@ -241,44 +268,27 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
     >
       <div className="col gap12">
         <div className="grid c4 day-top">
-          <div className="field">
-            <label htmlFor="day-date">Date</label>
-            <input id="day-date" type="date" value={date} max={localToday()} onChange={(e) => (setDate(e.target.value), adopt(e.target.value, engineer))} />
-          </div>
-          <div className="field">
-            <label htmlFor="day-eng">Engineer</label>
-            <input id="day-eng" list="day-engineers" value={engineer} placeholder="Who is filling this in" onChange={(e) => (setEngineer(e.target.value), adopt(date, e.target.value))} />
+          <Field label="Date">
+            <input type="date" value={date} max={localToday()} onChange={(e) => turnTo(e.target.value, engineer)} />
+          </Field>
+          <Field label="Engineer">
+            <input list="day-engineers" value={engineer} placeholder="Who is filling this in" onChange={(e) => turnTo(date, e.target.value)} />
             <datalist id="day-engineers">
-              {[...new Set([...engineers.map((e) => e.name), ...pr.days.map((d) => d.engineer)].filter(Boolean))].map((n) => (
+              {[...new Set([...settings.engineers.map((e) => e.name), ...pr.days.map((d) => d.engineer)].filter(Boolean))].map((n) => (
                 <option key={n} value={n} />
               ))}
             </datalist>
-          </div>
-          <div className="field">
-            <label>Hours worked</label>
-            <div className="with-unit">
-              <NumInput value={hours} min={0} onChange={setHours} />
-              <span className="unit">h</span>
-            </div>
-            <span className="tiny faint">By everyone together</span>
-          </div>
-          <div className="field">
-            <label>On the job</label>
-            <div className="with-unit">
-              <NumInput value={people} min={1} dp={0} onChange={setPeople} />
-              <span className="unit">people</span>
-            </div>
-          </div>
+          </Field>
+          <Num label="Hours worked" unit="h" value={hours} min={0} hint="By everyone together" onChange={setHours} />
+          <Num label="On the job" unit="people" value={people} min={1} dp={0} onChange={setPeople} />
         </div>
-        {same && !day && (
-          <div className="issue info">
-            <div>There is already an entry for this day by {same.engineer || 'this engineer'}, and what it says is shown here. Saving brings that entry up to date rather than adding another.</div>
-          </div>
-        )}
+        {from && !day && <p className="small muted">There is an entry for this day already, and this is what it says. Saving brings it up to date.</p>}
+        <Text label="What was done" area rows={3} value={notes} placeholder="Such as: first fix finished upstairs, kitchen ring in, boarded out for the consumer unit" onChange={setNotes} />
+        <Text label="What is holding the job up" area rows={2} value={holdUps} placeholder="Such as: waiting on the plasterer in the lounge" onChange={setHoldUps} />
 
         {canStage && (
           <div className="col gap8">
-            <div className="section-title">Where each stage stands now</div>
+            <div className="section-title">How far on it is now</div>
             <ProgressBar big value={now} was={was} label="The whole job" />
             {gs.map((g) => {
               const isOpen = open.has(g.key)
@@ -314,8 +324,16 @@ function DaySheet({ day, onClose }: { day?: DayLog; onClose: () => void }) {
           </div>
         )}
 
-        <Text label="What was done today" area rows={3} value={notes} placeholder="e.g. First fix finished upstairs; kitchen ring in; boarded out for the consumer unit" onChange={setNotes} />
-        <Text label="Hold-ups, and what is needed for tomorrow" area rows={2} value={holdUps} placeholder="e.g. Waiting on the plasterer in the lounge; 100 m of 2.5 mm² T&E to order" onChange={setHoldUps} />
+        <div className="card tight col gap12">
+          <Fold
+            icon={<Package size={18} color="var(--muted)" />}
+            title="Materials used or needed"
+            say={used.now.length ? `${used.now.length} put down` : 'What was used can go straight on the invoice, and what is needed on the list to order'}
+            start={used.had.length > 0}
+          >
+            <Extras list={used.now} at="used" day={date} prices={tradeOf(settings).prices} onChange={(now) => setUsed((x) => ({ ...x, now }))} />
+          </Fold>
+        </div>
       </div>
     </Modal>
   )
@@ -497,39 +515,26 @@ function KindSheet({ pr, onClose }: { pr: JobProgress; onClose: () => void }) {
   )
 }
 
-function Start() {
+/** Stages are for whoever wants them: the daily log does without. */
+function Track() {
   const p = useProject()
-  const { mutate } = useStore.getState()
-  const [tpl, setTpl] = useState('install')
+  const { mutate, toastUndo } = useStore.getState()
   const site = p.kind === 'site'
-  const blds = realBuildings(p)
+  const n = realBuildings(p).length
   return (
     <div className="card col gap12">
-      <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
-        <div className="proj-ico">
-          <ClipboardList size={18} />
-        </div>
-        <div className="grow">
-          <h2>Keep track of the job</h2>
-          <p className="muted small" style={{ marginTop: 4, maxWidth: 620 }}>
-            Split the work into stages, and at the end of each working day say how far on each one is. The bar shows how much is done and how much is left, and works out when the job will finish at the rate it is going.
-            {site && ` On a site, each of the ${blds.length} building${blds.length === 1 ? '' : 's'} has its own stages and its own bar, with the roads, ducts and outdoor equipment kept as site works.`}
-          </p>
-        </div>
-      </div>
-      <div className="section-title">What kind of job is it?</div>
-      <Kinds value={tpl} onPick={setTpl} />
-      {site && (
+      <Fold icon={<ClipboardList size={18} color="var(--accent)" />} title="Keep track of how far on it is" say="What is done, what is left, and the day it will be finished at the rate it is going">
         <p className="small muted">
-          Site works: {SITE_STAGES.map((s) => s.name.toLowerCase()).join('; ')}.
+          Tap the kind of job it is. The work is split into stages, and at the end of each day you say how far on each of them is.
+          {site && ` Each of the ${n} building${n === 1 ? '' : 's'} has stages and a bar of its own, and so do the site works: ${SITE_STAGES.map((s) => s.name.toLowerCase()).join('; ')}.`} You can rename them, add your own, or stop at any time.
         </p>
-      )}
-      <div className="row">
-        <button className="btn primary lg" onClick={() => (mutate((d) => void startProgress(d, tpl)), useStore.getState().toastUndo('Progress is being tracked'))}>
-          <CalendarCheck size={18} /> Start tracking
-        </button>
-        <span className="small muted">You can change the kind of job, rename and add stages, or stop, at any time.</span>
-      </div>
+        <Kinds
+          onPick={(id) => {
+            mutate((d) => void startProgress(d, id))
+            toastUndo('Stages put on the job')
+          }}
+        />
+      </Fold>
     </div>
   )
 }
@@ -538,7 +543,7 @@ export function ProgressTab() {
   const p = useProject()
   const ro = useStore(readOnly)
   const settings = useStore((s) => s.settings)
-  const { mutate, toast } = useStore.getState()
+  const { mutate, toast, jump } = useStore.getState()
   const pr = p.progress
   const gs = useMemo(() => groups(p), [p])
   const [sheet, setSheet] = useState<false | 'new' | 'hours' | 'kind' | ID>(false)
@@ -549,15 +554,23 @@ export function ProgressTab() {
   const f = forecast(pr, localToday())
   const hist = pr ? history(pr) : []
   const missing = has && p.kind === 'site' ? realBuildings(p).filter((b) => !pr!.stages.some((s) => s.buildingId === b.id)) : []
-  const todayDone = pr?.days.some((d) => d.date === localToday())
+  const bill = ro ? undefined : logToBill(p)
+
+  // asked for from the front page, or from the job's line in a list
+  const asked = useLogging((s) => s.job === p.id)
+  useEffect(() => {
+    if (!asked) return
+    useLogging.setState({ job: undefined })
+    if (!ro) setSheet('new')
+  }, [asked, ro])
 
   const csv = () => {
     if (!pr) return
     const stages = pr.stages
     const name = (s: JobStage) => `${s.buildingId ? `${buildingCode(p, p.buildings.find((b) => b.id === s.buildingId))} ` : ''}${s.name} %`
-    const rows: (string | number)[][] = [['Date', 'Engineer', 'Hours', 'People', 'Job % done', 'Gained %', 'What was done', 'Hold-ups', ...stages.map(name)]]
-    for (const d of [...hist].reverse()) rows.push([d.date, d.engineer, d.hours, d.people, d.overall.toFixed(1), d.gained.toFixed(1), d.notes, d.holdUps, ...stages.map((s) => d.stages[s.id] ?? '')])
-    saveCsv(rows, `${safeName(p.name)}-progress.csv`)
+    const rows: (string | number)[][] = [['Date', 'Engineer', 'Hours', 'People', ...(has ? ['Job % done', 'Gained %'] : []), 'What was done', 'Hold-ups', ...stages.map(name)]]
+    for (const d of [...hist].reverse()) rows.push([d.date, d.engineer, d.hours, d.people, ...(has ? [d.overall.toFixed(1), d.gained.toFixed(1)] : []), d.notes, d.holdUps, ...stages.map((s) => d.stages[s.id] ?? '')])
+    saveCsv(rows, `${safeName(p.name)}-daily-log.csv`)
   }
 
   const report = async () => {
@@ -575,34 +588,37 @@ export function ProgressTab() {
   return (
     <>
       <div className="topbar">
-        <div className="title ellipsis grow">{p.name}</div>
+        <div className="title ellipsis grow">Progress</div>
         <UndoRedo />
-        {has && (
-          <>
-            <button className="btn sm desk-only" onClick={csv} disabled={!hist.length} title="The daily log as a spreadsheet">
-              <Download size={15} /> Log
-            </button>
-            <button className="btn sm" onClick={() => void report()} disabled={busy} title="A report to send to the client or the office">
-              <FileText size={15} /> {busy ? 'Making…' : 'Report'}
-            </button>
-            <button className="btn primary sm" data-edit onClick={() => setSheet('new')}>
-              <CalendarCheck size={15} /> End of day
-            </button>
-          </>
+        {(has || hist.length > 0) && (
+          <button className="btn sm" onClick={() => void report()} disabled={busy} title="A report to send to the client or the office">
+            <FileText size={15} /> {busy ? 'Making…' : 'Report'}
+          </button>
+        )}
+        {!ro && (has || hist.length > 0) && (
+          <button className="btn primary sm" onClick={() => setSheet('new')}>
+            <CalendarCheck size={15} /> End of day
+          </button>
         )}
       </div>
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
           <CompanyStrip phone />
-          {!has || !pr ? (
-            ro ? (
-              <div className="card">
-                <Empty icon={<ClipboardList size={26} />} title="No progress to show" text="Progress on the job has not been shared in this copy." />
+          {ro && !has && !hist.length && (
+            <div className="card">
+              <Empty icon={<ClipboardList size={26} />} title="No progress to show" text="Progress on the job has not been shared in this copy." />
+            </div>
+          )}
+          {!ro && !has && (
+            <>
+              <div className="card tight row wrap" style={{ gap: 10 }}>
+                <span className="grow bold">Booked in for</span>
+                <BookedFor m={p} />
               </div>
-            ) : (
-              <Start />
-            )
-          ) : (
+              <Track />
+            </>
+          )}
+          {has && pr && (
             <>
               {!ro && (
                 <button className="card click tight row" style={{ textAlign: 'left', gap: 10 }} data-edit onClick={() => setSheet('kind')} data-tour="progress-kind">
@@ -627,45 +643,49 @@ export function ProgressTab() {
                   {f.slip !== undefined && f.done < 99.5 && <span className={`chip ${f.slip > 0 ? 'bad' : 'ok'}`}>{f.slip > 0 ? `${f.slip} day${f.slip === 1 ? '' : 's'} late` : f.slip < 0 ? `${-f.slip} day${f.slip === -1 ? '' : 's'} ahead` : 'On time'}</span>}
                 </div>
                 <ProgressBar big value={f.done} label="The whole job" />
-                <div className="row wrap facts">
-                  <div className="stat">
-                    <b>{f.daysWorked}</b>
-                    <span className="tiny muted">day{f.daysWorked === 1 ? '' : 's'} worked</span>
+                {f.daysWorked > 0 && (
+                  <div className="row wrap facts">
+                    <div className="stat">
+                      <b>{f.daysWorked}</b>
+                      <span className="tiny muted">day{f.daysWorked === 1 ? '' : 's'} worked</span>
+                    </div>
+                    <div className="stat">
+                      <b>{Math.round(f.hours)}</b>
+                      <span className="tiny muted">hours logged</span>
+                    </div>
+                    {f.rate > 0 && (
+                      <div className="stat">
+                        <b>{f.rate.toFixed(1)}%</b>
+                        <span className="tiny muted">a day, so far</span>
+                      </div>
+                    )}
+                    {f.daysLeft !== undefined && f.done < 99.5 && (
+                      <div className="stat">
+                        <b>{f.daysLeft}</b>
+                        <span className="tiny muted">working day{f.daysLeft === 1 ? '' : 's'} left</span>
+                      </div>
+                    )}
+                    {f.finish && f.done < 99.5 && (
+                      <div className="stat">
+                        <b className="nowrap">{fmtDate(f.finish).replace(/ \d{4}$/, '')}</b>
+                        <span className="tiny muted">finish, at this rate</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="stat">
-                    <b>{Math.round(f.hours)}</b>
-                    <span className="tiny muted">hours logged</span>
-                  </div>
-                  <div className="stat">
-                    <b>{f.rate > 0 ? `${f.rate.toFixed(1)}%` : '—'}</b>
-                    <span className="tiny muted">a day, so far</span>
-                  </div>
-                  <div className="stat">
-                    <b>{f.daysLeft === undefined ? '—' : f.daysLeft}</b>
-                    <span className="tiny muted">working day{f.daysLeft === 1 ? '' : 's'} left</span>
-                  </div>
-                  <div className="stat">
-                    <b className="nowrap">{f.finish && f.done < 99.5 ? fmtDate(f.finish).replace(/ \d{4}$/, '') : f.done >= 99.5 ? 'Done' : '—'}</b>
-                    <span className="tiny muted">finish, at this rate</span>
-                  </div>
-                </div>
-                <div className="row wrap" style={{ gap: 12 }}>
-                  <div className="field" style={{ width: 170 }}>
-                    <label htmlFor="pr-start">Started</label>
-                    <input id="pr-start" type="date" value={pr.start ?? ''} onChange={(e) => mutate((d) => void (d.progress!.start = e.target.value || undefined))} />
-                  </div>
-                  <div className="field" style={{ width: 170 }}>
-                    <label htmlFor="pr-due">Due to finish</label>
-                    <input id="pr-due" type="date" value={pr.due ?? ''} onChange={(e) => mutate((d) => void (d.progress!.due = e.target.value || undefined))} />
-                  </div>
-                  <span className="grow" />
-                  {!todayDone && f.done < 99.5 && (
-                    <button className="btn primary lg" data-edit style={{ alignSelf: 'flex-end' }} onClick={() => setSheet('new')}>
-                      <CalendarCheck size={18} /> Fill in today
-                    </button>
+                )}
+                <div className="job-days">
+                  {!ro && (
+                    <Field label="Booked in for">
+                      <BookedFor m={p} />
+                    </Field>
                   )}
+                  <Field label="Started">
+                    <input type="date" value={pr.start ?? ''} onChange={(e) => mutate((d) => void (d.progress!.start = e.target.value || undefined))} />
+                  </Field>
+                  <Field label="Due to finish">
+                    <input type="date" value={pr.due ?? ''} onChange={(e) => mutate((d) => void (d.progress!.due = e.target.value || undefined))} />
+                  </Field>
                 </div>
-                {f.daysWorked === 0 && <p className="small muted">Nothing logged yet. At the end of the first day, press “End of day” and slide each stage to where it stands.</p>}
                 <BurnUp pr={pr} finish={f.finish} />
               </div>
 
@@ -722,86 +742,112 @@ export function ProgressTab() {
                   )
                 })}
               </div>
-
-              <div className="col gap8">
-                <div className="row">
-                  <h2 className="grow">Daily log</h2>
-                  <button className="btn sm" onClick={() => setSheet('hours')} disabled={!hist.length}>
-                    <Clock size={15} /> Timesheet
-                  </button>
-                  <button className="btn sm" onClick={csv} disabled={!hist.length}>
-                    <Download size={15} /> Spreadsheet
-                  </button>
-                </div>
-                {hist.length === 0 ? (
-                  <div className="card">
-                    <div className="empty">
-                      <div className="ico">
-                        <CalendarCheck size={24} />
-                      </div>
-                      <div className="bold" style={{ color: 'var(--text)' }}>
-                        No days logged yet
-                      </div>
-                      <div style={{ maxWidth: 420 }}>Each entry records who was on the job, the hours, what was done and where every stage stood when you left.</div>
-                    </div>
-                  </div>
-                ) : (
-                  hist.map((d) => (
-                    <div key={d.id} className="card tight day-card">
-                      <div className="row" style={{ gap: 10 }}>
-                        <div className="grow" style={{ minWidth: 0 }}>
-                          <div className="bold">{fmtDate(d.date)}</div>
-                          <div className="small muted ellipsis">
-                            {[d.engineer, `${d.hours} h`, `${d.people} on the job`].filter(Boolean).join(' · ')}
-                          </div>
-                        </div>
-                        <div className="day-gain">
-                          <b className={d.gained > 0.05 ? 'ok-text' : d.gained < -0.05 ? 'warn-text' : 'muted'}>
-                            {d.gained > 0.05 ? '+' : d.gained < -0.05 ? '−' : ''}
-                            {Math.abs(d.gained).toFixed(1)}%
-                          </b>
-                          <span className="tiny muted">to {pct(d.overall)}</span>
-                        </div>
-                        <button className="icon-btn sm" data-edit title="Correct this entry" aria-label={`Correct the entry for ${fmtDate(d.date)}`} onClick={() => setSheet(d.id)}>
-                          <Pencil size={15} />
-                        </button>
-                        <button
-                          className="icon-btn sm"
-                          data-edit
-                          title="Delete this entry"
-                          aria-label={`Delete the entry for ${fmtDate(d.date)}`}
-                          onClick={async () => {
-                            if (await confirmDialog(`Delete the entry for ${fmtDate(d.date)}?`, 'The stages stay where they are now. You can undo this.')) {
-                              mutate((x) => removeDay(x, d.id))
-                              useStore.getState().toastUndo('Entry deleted')
-                            }
-                          }}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                      <ProgressBar value={d.overall} was={d.overall - Math.max(0, d.gained)} label={`The job at the end of ${fmtDate(d.date)}`} />
-                      {d.notes && <p className="small day-notes">{d.notes}</p>}
-                      {d.holdUps && (
-                        <p className="small day-hold">
-                          <b>Hold-ups / next:</b> {d.holdUps}
-                        </p>
-                      )}
-                      <PhotosOn on={{ t: 'day', id: d.id }} />
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <p className="tiny faint">Progress is a judgement by the engineer on site, weighted by the size of each stage.</p>
             </>
           )}
+
+          {(!ro || hist.length > 0) && (
+            <div className="col gap8">
+              <div className="row wrap">
+                <h2 className="grow">Daily log</h2>
+                {hist.length > 0 && (
+                  <>
+                    {bill && bill.hours > 0 && (
+                      <button className="btn sm" title="Put the hours that are on no invoice yet on one" onClick={() => jump({ tab: 'more', moreView: 'prices', pricePage: 'invoice', paperId: undefined })}>
+                        <PoundSterling size={15} /> Invoice {bill.hours} h
+                      </button>
+                    )}
+                    <button className="btn sm" onClick={() => setSheet('hours')}>
+                      <Clock size={15} /> Timesheet
+                    </button>
+                    <button className="btn sm" onClick={csv} aria-label="The daily log as a spreadsheet" title="The daily log as a spreadsheet">
+                      <Download size={15} /> <span className="desk-only">Spreadsheet</span>
+                    </button>
+                  </>
+                )}
+              </div>
+              {hist.length === 0 ? (
+                <div className="card">
+                  <Empty icon={<CalendarCheck size={24} />} title="No days logged yet" text={`Each day says who was there, the hours, what was done and what is holding the job up. The hours and what was used can go straight on the invoice${has ? '' : ', and all of it on a job sheet'}.`}>
+                    <button className="btn primary" onClick={() => setSheet('new')}>
+                      <CalendarCheck size={16} /> Write up today
+                    </button>
+                  </Empty>
+                </div>
+              ) : (
+                hist.map((d) => <DayCard key={d.id} d={d} staged={has} first={hist.find((x) => x.date === d.date) === d} onEdit={() => setSheet(d.id)} />)
+              )}
+            </div>
+          )}
+          {has && <p className="tiny faint">Progress is a judgement by the engineer on site, weighted by the size of each stage.</p>}
         </div>
       </div>
       {sheet === 'hours' && pr && <TimeSheet onClose={() => setSheet(false)} />}
       {sheet === 'kind' && pr && <KindSheet pr={pr} onClose={() => setSheet(false)} />}
-      {sheet && sheet !== 'hours' && sheet !== 'kind' && pr && <DaySheet day={sheet === 'new' ? undefined : pr.days.find((d) => d.id === sheet)} onClose={() => setSheet(false)} />}
+      {sheet && sheet !== 'hours' && sheet !== 'kind' && <DaySheet key={sheet} day={sheet === 'new' ? undefined : pr?.days.find((d) => d.id === sheet)} onClose={() => setSheet(false)} />}
       {editing && gs.find((g) => g.key === editing) && <StageEditor g={gs.find((g) => g.key === editing)!} onClose={() => setEditing(null)} />}
     </>
+  )
+}
+
+/** One day in the log. `first`: the only one of that date, or the topmost of them, which says what was used for all. */
+function DayCard({ d, staged, first, onEdit }: { d: DayLog & { gained: number }; staged: boolean; first: boolean; onEdit: () => void }) {
+  const p = useProject()
+  const box = useRef<HTMLDivElement>(null)
+  const sought = useSought((s) => s.id === d.id)
+  useEffect(() => {
+    if (!sought) return
+    useSought.setState({ id: undefined })
+    box.current?.scrollIntoView({ block: 'center' })
+  }, [sought])
+  const used = first ? (p.extras ?? []).filter((x) => x.at === 'used' && x.day === d.date && x.text.trim()) : []
+  const note = d.held ? p.notebook?.find((n) => n.id === d.held) : undefined
+  const over = !!d.held && !(note && isOpen(note))
+  const bill = d.billed ? papersOf(p).find((q) => paperId(q) === d.billed)?.invoice : undefined
+  return (
+    <div ref={box} className="card tight day-card">
+      <div className="row" style={{ gap: 10 }}>
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="bold">{fmtDate(d.date)}</div>
+          <div className="small muted">{[d.engineer, `${d.hours} h`, d.people > 1 && `${d.people} on the job`, bill && `on invoice ${bill.number}`].filter(Boolean).join(' · ')}</div>
+        </div>
+        {staged && (
+          <div className="day-gain">
+            <b className={d.gained > 0.05 ? 'ok-text' : d.gained < -0.05 ? 'warn-text' : 'muted'}>
+              {d.gained > 0.05 ? '+' : d.gained < -0.05 ? '−' : ''}
+              {Math.abs(d.gained).toFixed(1)}%
+            </b>
+            <span className="tiny muted">to {pct(d.overall)}</span>
+          </div>
+        )}
+        <button className="icon-btn sm" data-edit title="Put this day right" aria-label={`Put the entry for ${fmtDate(d.date)} right`} onClick={onEdit}>
+          <Pencil size={15} />
+        </button>
+        <button
+          className="icon-btn sm"
+          data-edit
+          title="Delete this day"
+          aria-label={`Delete the entry for ${fmtDate(d.date)}`}
+          onClick={() => {
+            useStore.getState().mutate((x) => removeDay(x, d.id))
+            useStore.getState().toastUndo(staged ? 'Day deleted. The stages stay where they are' : 'Day deleted')
+          }}
+        >
+          <Trash2 size={15} />
+        </button>
+      </div>
+      {staged && <ProgressBar value={d.overall} was={d.overall - Math.max(0, d.gained)} label={`The job at the end of ${fmtDate(d.date)}`} />}
+      {d.notes && <p className="small day-notes">{d.notes}</p>}
+      {d.holdUps && (
+        <p className="small day-hold" style={over ? { background: 'var(--panel-2)', color: 'var(--muted)' } : undefined}>
+          <b>{over ? 'Held it up, dealt with now:' : d.held ? 'Holding it up:' : 'Hold-ups:'}</b> {d.holdUps}
+        </p>
+      )}
+      {used.length > 0 && (
+        <p className="small muted">
+          Used: {used.map((x) => `${x.qty} × ${x.text}`).join(', ')}
+        </p>
+      )}
+      <PhotosOn on={{ t: 'day', id: d.id }} title={false} />
+    </div>
   )
 }

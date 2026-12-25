@@ -187,7 +187,7 @@ export function SchedGrid(props: {
   const quick = (step: boolean) => {
     if (!at || !cell) return null
     const { col, value } = cell
-    const options = offered(col, props.rows, saved(settings, colKey(col.id)))
+    const options = offered(col, props.rows, saved(settings, colKey(col.id)), props.rows[at.r])
     const below = blank(value) ? 0 : blanksBelow(props.rows, at.r, col.id)
     const empty = blanksIn(props.rows, col.id)
     const keep = (e: { preventDefault: () => void }) => e.preventDefault()
@@ -270,7 +270,7 @@ export function SchedGrid(props: {
             <div key={i} className="card tight">
               <div className="cx-rowhead" role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setOpen(isOpen ? null : i)}>
                 {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                <b className="grow ellipsis">{head || `Row ${i + 1}`}</b>
+                <b className="grow two-lines">{head || `Row ${i + 1}`}</b>
                 {gaps > 0 && <span className="cx-gap">{gaps} to fill</span>}
                 <button
                   type="button"

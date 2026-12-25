@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { centroid, collisionSegs, crossesItself, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, soundOutline, spotsIn, v } from './geom'
+import { centroid, collisionSegs, crossesItself, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, roomBehind, roomForItem, roomNameAt, soundOutline, spotsIn, v } from './geom'
 import { addBuilding, addOpening, addRoom, newProject } from '../model/ops'
 
 describe('somewhere inside a room', () => {
@@ -116,5 +116,50 @@ describe('an outline that can be a room', () => {
     expect(soundOutline([v(0, 0), v(4, 0), v(4, 0.01), v(0, 0.01)], was)).toBe(false)
     // the left-hand wall dragged past the right-hand one
     expect(soundOutline([v(6, 0), v(4, 0), v(4, 3), v(6, 3)], was)).toBe(false)
+  })
+})
+
+describe('the room an item is in', () => {
+  const p = newProject('Test')
+  const b = p.buildings[0]
+  const l = b.levels[0]
+  addRoom(p, b.id, l.id, rectPoly(v(0, 0), v(4, 3)), 'living', 'Living room')
+  addRoom(p, b.id, l.id, rectPoly(v(4, 0), v(7, 3)), 'kitchen', 'Kitchen')
+  const [east, south, west, north] = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
+  const socket = (x: number, y: number, angle: number) => ({ x, y, angle, kind: 'socket2' })
+
+  it('is the one it looks into, on a wall between two', () => {
+    expect(roomNameAt(l, socket(4, 1, west))).toBe('Living room')
+    expect(roomNameAt(l, socket(4, 1, east))).toBe('Kitchen')
+    expect(roomNameAt(l, socket(2, 0, south))).toBe('Living room')
+  })
+
+  it('is none on the outer face of an outside wall, which is outside with a room behind it', () => {
+    for (const it of [socket(7, 1, east), socket(5, 0, north), socket(5, 3, south)]) {
+      expect(roomForItem(l, it)).toBeUndefined()
+      expect(roomNameAt(l, it)).toBe('Outside')
+      expect(roomBehind(l, it)?.name).toBe('Kitchen')
+    }
+    // a board and the record of a charger go by the way they look as well
+    expect(roomNameAt(l, { x: 7, y: 1, angle: east, ways: 6, kind: 'meter' })).toBe('Outside')
+    expect(roomNameAt(l, { x: 7, y: 1, angle: east, category: 'ev', kind: 'ev-charger', pointId: 'x' })).toBe('Outside')
+  })
+
+  it('does not go by the way something is turned that is not on a wall', () => {
+    // right up to a wall, with another room on the far side of it
+    expect(roomNameAt(l, { x: 3.95, y: 1, angle: east, kind: 'light' })).toBe('Living room')
+    expect(roomNameAt(l, { x: 6.98, y: 1, angle: east, kind: 'light' })).toBe('Kitchen')
+    expect(roomNameAt(l, { x: 7, y: 1, angle: east, category: 'appliance', kind: 'fridge' })).toBe('Kitchen')
+    expect(roomNameAt(l, { x: 7, y: 1 })).toBe('Kitchen')
+  })
+
+  it('is still the room it is on the wall of when it is turned along that wall', () => {
+    expect(roomNameAt(l, socket(1, 3, east))).toBe('Living room')
+    expect(roomNameAt(l, socket(6, 1.5, east))).toBe('Kitchen')
+  })
+
+  it('is nowhere for what is nowhere near', () => {
+    expect(roomNameAt(l, socket(12, 1, west))).toBeUndefined()
+    expect(roomNameAt(undefined, socket(1, 1, west))).toBeUndefined()
   })
 })

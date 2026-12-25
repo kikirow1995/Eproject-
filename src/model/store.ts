@@ -1,16 +1,19 @@
 import { produce } from 'immer'
+import { draftsFollow } from '../certs/both'
 import { draftsForCopy, keepIssued } from '../certs/life'
+import { certLines } from '../certs/lines'
 import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
 import { merged, threeWays, tookIn } from './settle'
 import { settleAttics } from './attic'
 import { create } from 'zustand'
+import { keep, kept } from '../platform/kept'
 import { borrow, putPictures, sweepPictures } from '../platform/pictures'
-import { leftBehind, onStorageProblem, requestPersistence, storage, type KV } from '../platform/storage'
+import { leftBehind, onStorageProblem, pretendStorage, requestPersistence, storage, type KV } from '../platform/storage'
+import { who } from '../platform/who'
 import { onOthers, tellOthers } from '../platform/windows'
 import type { JobsShow } from './arrange'
 import { builtIn, settingsOn, takeCompany } from './company'
-import { buildDemo, buildSiteDemo } from './demo'
 import { stairLayout, stairCount, stairRise } from '../geom/geom'
 import type { Face, WallFace } from './faces'
 import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './filing'
@@ -21,13 +24,13 @@ import { keepPhotos, pictureIds } from './photos'
 import { overall } from './progress'
 import { copyPaper, keepPrices, linesOf, paperId, papersOf } from './papers'
 import { tradeOf } from './quote'
-import { clientCopy, sharedBy, type ShareOpts } from './share'
+import { clientCopy, sharedBy } from './share'
 import { ensureGrounds, groundsOf, keepRegister } from './site'
-import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, Vec2 } from './types'
+import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'site' | 'road' | 'ground' | 'trace'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'site' | 'road' | 'ground' | 'trace'
 
 export interface Layers {
   cables: boolean
@@ -47,6 +50,8 @@ export interface Layers {
   structure: boolean
   /** Letters on the plan tying each switch to the lights it works. */
   switching: boolean
+  /** 3D as it will look once it is done: no cables, names, observations or notes, and nothing in its circuit's colour. */
+  plain: boolean
 }
 
 /** A cable part-way through being drawn with the Cable tool. */
@@ -61,7 +66,7 @@ export interface CableDraft {
 }
 
 export interface Target {
-  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'cable' | 'building' | 'stair' | 'level' | 'circuit' | 'ground' | 'road'
+  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'note' | 'cable' | 'building' | 'stair' | 'level' | 'circuit' | 'ground' | 'road'
   id: ID
 }
 
@@ -79,10 +84,10 @@ export interface UI {
   levelId: ID
   tool: Tool
   placeKind: string
+  /** How high the next of a kind goes, where it is to be another like one that is there. */
+  placeH?: { kind: string; h: number }
   /** Items wire themselves onto the right circuit as they are placed. */
   autoWire: boolean
-  /** Items picked from the full list lately, kept to hand in the tray. */
-  recentKinds: string[]
   placeAsset: string
   selection: Selection
   activeCircuitId?: ID
@@ -97,23 +102,29 @@ export interface UI {
   target?: Target
   /** Bumped to ask the 3D view to move the camera to `target`. */
   teleportNonce: number
+  /** Being shown round on foot, room by room: `mode: 'walk'` goes with it. */
+  round?: boolean
   /** Highlighted cables (fault finder, point-to-point). */
   highlightCables: ID[]
   circuitDetail?: ID
+  /** The sheet for the supply is open, on the Circuits page: from the top, or at the sizes of its conductors. */
+  supplySheet?: true | 'sizes'
   certId?: ID
   /** Which folder the list of jobs is showing, or the archive; and which of the jobs in it. */
   jobsAt?: ID | 'away'
   jobsShow?: JobsShow
   /** Which page of the certificate library is showing, and the template being written. */
   libView?: 'certs' | 'templates'
-  /** A certificate asked for before its job was open: which form, and which template. */
-  certStart?: { formId: string; template?: ID }
+  /** A certificate asked for from somewhere else: which form, which template, and what it is about. */
+  certStart?: { formId: string; template?: ID; of?: ID }
   templateId?: ID
   assetId?: ID
+  /** Whose card is to be up when the People page comes back: a customer's, or a company's. */
+  person?: ID
+  /** Somebody this job is to be sent to, by their email: the page for sending it comes up with them picked. */
+  sendTo?: string
   /** Where this page was jumped to from, and what to call it: a way straight back is kept in sight until another page is chosen. */
   from?: { label: string; project?: ID; ui: Partial<UI> }
-  /** `undo` puts a button on it that takes the change it speaks of back. */
-  toast?: { text: string; id: number; undo?: boolean; more?: ToastMore }
   /** Request the plan view to centre on a position. */
   focus?: { p: Vec2; nonce: number }
   ghost: boolean
@@ -165,7 +176,7 @@ export interface UI {
   testView?: 'schedule' | 'points' | 'legs' | 'p2p'
   /** The board being tested one reading at a time. */
   guideBoard?: ID
-  moreView?: 'menu' | 'project' | 'materials' | 'data' | 'share' | 'photos' | 'prices' | 'drawings' | 'files'
+  moreView?: 'menu' | 'project' | 'materials' | 'share' | 'photos' | 'prices' | 'drawings' | 'files'
   /** Which page of Materials and prices is showing. */
   pricePage?: 'materials' | 'quote' | 'invoice'
   /** Which of the job's quotes and invoices it shows. */
@@ -191,9 +202,11 @@ export interface UI {
   off?: Record<ID, boolean>
   /** The working diagram open in the circuit builder. */
   labId?: ID
+  /** The calculator that is open, by its id in features/tools/list.ts. None: the list of them. */
+  calc?: string
 }
 
-export const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true }
+export const defaultLayers: Layers = { cables: true, points: true, labels: true, assets: true, obs: true, ceilings: true, xray: false, dims: true, allLevels: false, roof: true, outside: true, structure: false, switching: true, plain: false }
 
 export const defaultSettings = (): Settings => ({
   company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },
@@ -208,7 +221,16 @@ const HISTORY = 80
 
 /** Light or dark, on the page itself. There is no page while the app is being tested. */
 const wear = (theme: Settings['theme']) => {
-  if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme
+  if (typeof document === 'undefined') return
+  document.documentElement.dataset.theme = theme
+  // the strip along the top of a phone goes with it: between the colour of the pages and that of the bar at the top of them
+  document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#eaedf2' : '#0d1117')
+  // for index.html, which shows before anything here has been read
+  try {
+    localStorage.setItem('eproject-theme', theme)
+  } catch {
+    // it starts dark, and changes when the settings have been read
+  }
 }
 
 /** What became of the builds in a file: new here, newer than the one here, no newer than the one here, or not readable; and photos there was no room for. */
@@ -233,6 +255,16 @@ const BIN_LINE = 'binmeta:'
 /** How long a deleted job is kept. */
 export const BIN_DAYS = 30
 
+/** Something said for a few seconds. `undo` puts a button on it that takes the change it speaks of back. */
+export interface Said {
+  text: string
+  id: number
+  undo?: boolean
+  more?: ToastMore
+  /** A second one beside it. */
+  also?: ToastMore
+}
+
 interface State {
   ready: boolean
   storageKind: string
@@ -248,6 +280,8 @@ interface State {
   undone: Project[]
   settings: Settings
   ui: UI
+  /** Kept beside `ui` and not in it: a drawing is not drawn again because something was said. */
+  said?: Said
   dirty: boolean
   /** The membership has stopped: everything can be looked at and printed, and nothing changed. Never so without accounts. */
   locked: boolean
@@ -278,7 +312,8 @@ interface State {
   unbin(key: string): Promise<ID | undefined>
   /** Clear one away for good, or all of them. */
   emptyBin(key?: string): Promise<void>
-  duplicateProject(id: ID): Promise<void>
+  /** `first` changes the copy before it is kept: its name, and what of the first one is left behind. Gives back the id of the copy. */
+  duplicateProject(id: ID, first?: (p: Project) => void): Promise<ID | undefined>
   /** Change a job that is not the one open, where it is kept. True once it is saved. */
   changeOther(id: ID, fn: (d: Project) => void): Promise<boolean>
   /** Give a build an id of its own, and a name if one is said, so that nothing going by the old id can reach it. If it is open it stays open. Gives back the new id. */
@@ -302,8 +337,8 @@ interface State {
   toast(text: string, ms?: number): void
   /** Say what has just been done, with a button to take it back. */
   toastUndo(text: string, more?: ToastMore): void
-  /** Say what has just been done, with a button of its own. */
-  toastWith(text: string, more: ToastMore): void
+  /** Say what has just been done, with a button of its own, or two. */
+  toastWith(text: string, more: ToastMore, also?: ToastMore): void
   /** Change the settings in one go and say so, with a way to have them back as they were. */
   changeSettings(text: string, fn: (s: Settings) => void): void
   select(sel: Selection): void
@@ -313,7 +348,7 @@ interface State {
   save(leaving?: boolean): Promise<void>
 }
 
-function metaOf(p: Project): ProjectMeta {
+export function metaOf(p: Project): ProjectMeta {
   return {
     id: p.id,
     name: p.name,
@@ -321,25 +356,46 @@ function metaOf(p: Project): ProjectMeta {
     siteAddress: p.siteAddress,
     postcode: p.sitePostcode,
     clientName: p.client.name,
+    ...(p.shared ? {} : { client: { ...p.client } }),
     created: p.created ?? '',
     updated: p.updated,
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
     ...(p.only ? { only: p.only } : {}),
     papers: p.shared ? [] : linesOf(p, tradeOf(useStore.getState().settings)),
+    certs: certLines(p),
+    ...(p.booked ? { booked: { ...p.booked } } : {}),
+    ...(p.progress?.days.length ? { logged: p.progress.days.reduce((a, d) => (d.date > a ? d.date : a), '') } : {}),
+    kit: p.assets.reduce<string | undefined>((a, x) => (x.nextDue && (!a || x.nextDue < a) ? x.nextDue : a), undefined),
     ...(p.from ? { from: { firm: p.from.firm, id: p.from.id, name: p.from.name } } : {}),
     progress: p.progress?.stages.length ? Math.round(overall(p.progress)) : undefined,
     open: openCount(p) || undefined,
     dues: (p.notebook ?? []).flatMap((n) => (isOpen(n) && n.due ? [n.due] : [])).sort(),
+    todo: (p.notebook ?? []).flatMap((n) => (isOpen(n) && n.due ? [{ id: n.id, due: n.due, text: n.text.trim().split('\n')[0].slice(0, 120) }] : [])).sort((a, b) => a.due.localeCompare(b.due)),
     status: p.status,
     sharedBy: p.shared ? p.shared.by.name || 'Your electrician' : undefined,
     sharedAt: p.shared?.at,
+    ...(p.shared ? { sharedReach: { phone: p.shared.by.phone, email: p.shared.by.email, website: p.shared.by.website } } : {}),
     pictures: pictureIds(p),
   }
 }
 
 /** A copy handed to a client, or the job looked at the way the client will see it: nothing in it can be changed. */
 export const readOnly = (s: { project: Project | null; ui: { viewAs?: boolean }; locked?: boolean }): boolean => !!s.project?.shared || !!s.ui.viewAs || (!!s.locked && s.project?.id !== DEMO_ID)
+
+/** What is on show in a drawing when a job is opened: as it was last chosen on this device. "As it will look" is for showing one job to somebody, and starts off. */
+function layersHere(): Layers {
+  const had = kept<Partial<Layers>>('layers') ?? {}
+  const on = { ...defaultLayers }
+  for (const k of Object.keys(on) as (keyof Layers)[]) if (k !== 'plain' && typeof had[k] === 'boolean') on[k] = had[k]
+  return on
+}
+
+/** A choice under Layers, which holds for the next job as well. What the app itself puts on show for a moment goes through `setLayers`, and is not kept. */
+export function chooseLayers(patch: Partial<Layers>) {
+  useStore.getState().setLayers(patch)
+  keep('layers', { ...kept<Partial<Layers>>('layers'), ...patch })
+}
 
 const baseUi = (): UI => ({
   screen: 'home',
@@ -350,11 +406,10 @@ const baseUi = (): UI => ({
   tool: 'select',
   placeKind: 'socket2',
   autoWire: true,
-  recentKinds: [],
   placeAsset: 'other',
   selection: null,
   hidden: {},
-  layers: { ...defaultLayers },
+  layers: layersHere(),
   joistSide: 'floor',
   cableRoute: 'auto',
   face: 'plan',
@@ -369,7 +424,7 @@ const baseUi = (): UI => ({
 })
 
 /** Whether what is selected is still there. */
-function there(p: Project, sel: NonNullable<Selection>): boolean {
+export function there(p: Project, sel: NonNullable<Selection>): boolean {
   const has = (list?: { id: ID }[]) => !!list?.some((x) => x.id === sel.id)
   switch (sel.t) {
     case 'point':
@@ -382,6 +437,8 @@ function there(p: Project, sel: NonNullable<Selection>): boolean {
       return has(p.assets)
     case 'obs':
       return has(p.observations)
+    case 'note':
+      return has(p.notebook)
     case 'building':
       return has(p.buildings)
     case 'road':
@@ -407,8 +464,6 @@ function keepUi(ui: UI, p: Project): UI {
   if (!circuit(ui.solo)) out.solo = undefined
   // with nothing selected, Delete has nothing to delete, and nothing to offer to take back
   if (ui.selection && !there(p, ui.selection)) out.selection = null
-  // the button on a message takes back the last change: once there has been another, it is not for that one
-  if (ui.toast?.undo) out.toast = undefined
   if (!circuit(ui.activeCircuitId)) out.activeCircuitId = undefined
   if (!circuit(ui.circuitDetail)) out.circuitDetail = undefined
   if (!node(ui.chainFrom)) out.chainFrom = undefined
@@ -443,12 +498,16 @@ function unchanged(a: unknown, b: unknown): boolean {
   return keys.every((k) => k in y && unchanged(x[k], y[k]))
 }
 
+/** The last move of a drag: what it made of the job, and the job with all that follows from it. */
+let lastMove: { made: Project; job: Project } | undefined
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 /** Asked once a visit for the browser to keep what is saved, even when the phone runs short of space. */
 let persistAsked = false
 /** A save that failed has been told about: say it once, not at every retry. */
 let lastStorageWarning = 0
 let lastLockNote = 0
+let lastSaid = 0
 
 /** The versions of the open build that this window has read or written. A stored one that is not among them came from another window. */
 const known = new Set<string>()
@@ -497,17 +556,17 @@ interface Listed {
  * whichever window saved last. (`index` is that shared list, from earlier versions.)
  */
 async function readList(kv: KV): Promise<Listed> {
-  const [jobs, before] = await Promise.all([kv.keys('project:'), kv.get<ProjectMeta[]>('index')])
+  const [jobs, before, lines] = await Promise.all([kv.keys('project:'), kv.get<ProjectMeta[]>('index'), kv.all<ProjectMeta>('meta:')])
   const was = new Map((Array.isArray(before) ? before : []).map((m) => [m.id, m]))
   const old: ID[] = []
   const rows = await Promise.all(
     jobs.map(async (key) => {
       const id = key.slice('project:'.length)
-      const own = await kv.get<ProjectMeta>(`meta:${id}`)
+      const own = lines.get(`meta:${id}`)
       const shared = was.get(id)
       was.delete(id)
       const row = own && shared ? ((shared.updated ?? '') > (own.updated ?? '') ? shared : own) : (own ?? shared)
-      if (row !== own || !row?.pictures || !row.papers || row.created === undefined) old.push(id)
+      if (row !== own || !row?.pictures || !row.papers || !row.certs || row.created === undefined) old.push(id)
       return row ?? kv.get<Project>(key).then((p) => metaOf(migrate(p!))).catch(() => undefined)
     }),
   )
@@ -561,7 +620,9 @@ async function bringBack(kv: KV) {
         const p = await from.get<Project>(key)
         const there = await kv.get<Project>(key)
         if (p && there?.updated !== p.updated) {
-          const q = there ? { ...p, id: `${p.id}-2`, name: `${p.name} (second version)` } : p
+          let n = 2
+          while (there && (await kv.get(`project:${p.id}-${n}`))) n++
+          const q = there ? { ...p, id: `${p.id}-${n}`, name: `${p.name} (${NTH[n - 2] ?? 'another'} version)` } : p
           write.push([`project:${q.id}`, q], [`meta:${q.id}`, metaOf(migrate(q))])
         }
       } else if (key === 'settings') {
@@ -630,11 +691,17 @@ export async function tidy(kv: KV, list: Listed) {
   await sweepPictures(new Set([...now.index.flatMap((m) => m.pictures!), ...(await readBin(kv)).flatMap((b) => b.meta.pictures ?? []), ...[open.project, open.own, ...open.past].flatMap((p) => (p ? pictureIds(p) : []))]))
 }
 
-/** What a quote comes to follows the price list, which is not part of any one job: the totals in the list are worked out again before it is shown. */
+/** The price list that the totals were last worked out with. */
+let lookedWith: unknown
+/** What a quote comes to follows the price list, which is not part of any one job: once that has changed, the totals in the list are worked out again before it is shown. */
 export async function freshPapers(): Promise<void> {
+  const prices = useStore.getState().settings.trade?.prices ?? 'none'
+  if (prices === lookedWith) return
+  lookedWith = prices
   const kv = await storage()
   for (const m of useStore.getState().index) {
-    if (!m.papers?.length || m.sharedBy) continue
+    // one that has gone out stays at what it was sent at, whatever is done to the price list
+    if (m.sharedBy || !m.papers?.some((x) => !x.sent && (!x.invoice || x.invoice.step === 'draft'))) continue
     const s = useStore.getState()
     const open = s.own ?? s.project
     const p = open?.id === m.id ? open : await kv.get<Project>(`project:${m.id}`).catch(() => undefined)
@@ -689,14 +756,23 @@ async function lookAgain(): Promise<void> {
   if (document.visibilityState === 'visible') get().toast('Brought up to date with the changes made in the other window')
 }
 
+const NTH = ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth']
+
+/** What a job is called once it is kept beside the one it was: the next version that no job here is called yet. */
+export function nextVersion(name: string): string {
+  const bare = name.replace(/ \((?:second|third|fourth|fifth|sixth|seventh|eighth|ninth) version\)$/, '')
+  const taken = new Set(useStore.getState().index.map((m) => m.name))
+  return NTH.map((n) => `${bare} (${n} version)`).find((n) => !taken.has(n)) ?? `${bare} (another version)`
+}
+
 /** Changed here and in another window as well: neither is thrown away. What is on screen carries on as a build of its own. */
 function keepBoth() {
   const id = uid()
-  const apart = (p: Project): Project => ({ ...p, id, name: `${p.name} (second version)` })
+  const apart = (p: Project): Project => ({ ...p, id, name: nextVersion(p.name) })
   clash = false
   known.clear()
   useStore.setState((s) => ({ project: s.project && apart(s.project), past: s.past.map(apart), future: s.future.map(apart) }))
-  useStore.getState().toast('This job was changed in another window at the same time. Both are kept: this one now has “(second version)” after its name.', 9000)
+  useStore.getState().toast(`This job was changed in another window at the same time. Both are kept: this one is now called ${useStore.getState().project?.name || 'something else'}.`, 9000)
 }
 
 /**
@@ -808,16 +884,71 @@ function show(p: Project) {
   })
 }
 
-/** What each page of a job is called, in "Back to …". */
+/** What each page is called, in "Back to …": the app's own, and those of a job. */
+const SCREEN: Record<Exclude<UI['screen'], 'project'>, string> = {
+  home: 'Home',
+  jobs: 'your jobs',
+  papers: 'Quotes and invoices',
+  library: 'the certificate library',
+  tools: 'the calculators',
+  people: 'People',
+  requests: 'Requests',
+  feedback: 'Feedback',
+  account: 'your account',
+  settings: 'Settings',
+}
 const PAGE: Record<Tab, string> = { model: 'the plan', circuits: 'Circuits', test: 'Test', certs: 'the certificates', assets: 'Assets', progress: 'Progress', notes: 'Notes', more: 'More' }
 
 /** The page that is showing, to come straight back to. */
 export function wayBack(s: { ui: UI; project: Project | null; own: Project | null }): NonNullable<UI['from']> {
   const u = s.ui
-  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow } = u
-  const label =
-    screen === 'home' ? 'Home' : screen === 'jobs' ? 'your jobs' : screen === 'papers' ? 'Quotes and invoices' : screen === 'library' ? 'the certificate library' : tab === 'certs' && certId ? 'the certificate' : tab === 'more' && moreView === 'prices' ? (pricePage === 'invoice' ? 'the invoice' : pricePage === 'materials' ? 'the materials' : 'the quote') : tab === 'more' && moreView === 'photos' ? 'the photos' : tab === 'more' && moreView === 'files' ? 'the files' : PAGE[tab]
-  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow } }
+  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow, calc, person } = u
+  const page = () => {
+    if (tab === 'certs' && certId) return 'the certificate'
+    if (tab !== 'more') return PAGE[tab]
+    if (moreView === 'prices') return pricePage === 'invoice' ? 'the invoice' : pricePage === 'materials' ? 'the materials' : 'the quote'
+    return moreView === 'photos' ? 'the photos' : moreView === 'files' ? 'the files' : PAGE.more
+  }
+  const label = screen === 'project' ? page() : SCREEN[screen]
+  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow, calc, person } }
+}
+
+/** A phone drops an app that has been put aside, and it then starts afresh: for this long it comes back to the page that was left. The next morning it starts at the beginning. */
+const STILL_THERE = 4 * 3600_000
+interface Place {
+  who: string
+  at: number
+  project?: ID
+  ui: Partial<UI>
+}
+const pageNow = () => JSON.stringify(wayBack(useStore.getState()))
+/** A page that would not draw is not come back to. */
+let broke: string | undefined
+export const notBackHere = (): void => void (broke = pageNow())
+
+/** Remember the page as the app is put aside. */
+export function leavePlace(): void {
+  const s = useStore.getState()
+  if (!s.ready || isAside()) return
+  const { project, ui } = wayBack(s)
+  const { from, buildingId, levelId } = s.ui
+  keep('place', pageNow() === broke ? undefined : ({ who: who(), at: Date.now(), project, ui: { ...ui, from, buildingId, levelId } } satisfies Place))
+}
+
+/** The page they were on, if that was a moment ago, with the same job open. */
+function placeLeft(open: ID | undefined): Partial<UI> | undefined {
+  const was = kept<Place>('place')
+  const ago = Date.now() - (was?.at ?? 0)
+  return was?.ui && was.who === who() && was.project === open && ago >= 0 && ago < STILL_THERE && (open || was.ui.screen !== 'project') ? was.ui : undefined
+}
+
+/** Go to it, as far as it is still there. */
+function backTo(place: Partial<UI>): void {
+  const { buildingId, levelId, ...page } = place
+  useStore.setState((s) => {
+    const storey = s.project?.buildings.some((b) => b.id === buildingId && b.levels.some((l) => l.id === levelId))
+    return { ui: { ...s.ui, ...page, ...(storey ? { buildingId, levelId } : {}) } }
+  })
 }
 
 const STOPPED = 'Your membership is not running, so nothing can be added or changed. Start it on the Account page.'
@@ -884,6 +1015,66 @@ export async function putIn(id: ID, fn: (p: Project) => void, stamp: (updated: s
   return true
 }
 
+let aside = false
+/** Whether what is on the screen is made up: a demo is playing on jobs of its own, and the person's are put by. */
+export const isAside = (): boolean => aside
+
+/** The way back from a clean table, and how to clear it again. */
+export interface Aside {
+  /** Wipe the table: no jobs, nothing kept, and the settings the app starts with. `theirs`: a copy of their company and prices to work with. */
+  clear(theirs?: boolean): void
+  /** Put everything of the person's back just as it was, down to the page. */
+  back(): Promise<void>
+}
+
+/**
+ * Put everything of the person's by, and start on a clean table: no jobs, nothing kept. What is done there is done to
+ * nothing of theirs, and there is nothing to tidy up if the app is closed part-way. `settled` waits for anything still
+ * on its way somewhere; if it throws, nothing has been moved.
+ */
+export async function stepAside(settled?: () => Promise<void>): Promise<Aside> {
+  const { getState: get, setState: set } = useStore
+  aside = true
+  let back: () => void
+  try {
+    await settled?.()
+    leaveClientView()
+    await get().save()
+    await settingsQueue
+    clearTimeout(saveTimer)
+    back = pretendStorage()
+  } catch (e) {
+    aside = false
+    throw e
+  }
+  const { ready, index, bin, settings, project, past, future, undone, ui, locked } = get()
+  const clear = (theirs = false) => {
+    clearTimeout(saveTimer)
+    clash = false
+    known.clear()
+    settingsFrom = undefined
+    pretendStorage()
+    const clean = { ...defaultSettings(), ...(theirs ? settings : {}), theme: settings.theme, welcomed: true }
+    set({ ready: true, index: [], bin: [], project: null, own: null, past: [], future: [], undone: [], coalesceKey: undefined, dirty: false, locked: false, settings: clean, ui: baseUi(), said: undefined })
+  }
+  clear()
+  return {
+    clear,
+    async back() {
+      // off the table first, so that nothing still on its way is written to the wrong place
+      clear()
+      await settingsQueue
+      back()
+      aside = false
+      if (project) known.add(project.updated)
+      set({ ready, index, bin, settings, project, past, future, undone, locked, ui, said: undefined })
+      wear(settings.theme)
+      // another window may have been at work meanwhile
+      void lookAgain()
+    },
+  }
+}
+
 /** Back from the client's view to the job itself. */
 function leaveClientView() {
   const own = useStore.getState().own
@@ -919,9 +1110,7 @@ export const useStore = create<State>((set, get) => ({
     let last: ID | undefined
     try {
       await bringBack(kv)
-      list = await readList(kv)
-      saved = await kv.get<Settings>('settings')
-      last = await kv.get<ID>('last')
+      ;[list, saved, last] = await Promise.all([readList(kv), kv.get<Settings>('settings'), kv.get<ID>('last')])
     } catch {
       // What is stored cannot be read. Run from memory and leave it untouched.
       kv.giveUp?.()
@@ -931,8 +1120,19 @@ export const useStore = create<State>((set, get) => ({
       setTimeout(() => get().toast('Saved jobs could not be read on this device, so nothing will be kept after you leave. Reload the page to try again.', 9000), 300)
     }
     const settings = whole(saved)
-    set({ ready: true, index: list.index, settings, storageKind: kv.kind })
+    set({ index: list.index, settings, storageKind: kv.kind })
     wear(settings.theme)
+    // the job that was open is what comes up first, not Home and then the job. A big one on a slow phone is not waited for
+    const job = list.index.some((m) => m.id === last) ? last : undefined
+    const place = placeLeft(job)
+    const opened = job
+      ? get()
+          .openProject(job)
+          .then(() => void (place && get().project?.id === job && backTo(place)))
+      : undefined
+    if (!job && place) backTo(place)
+    if (opened) await Promise.race([opened, new Promise((r) => setTimeout(r, 1500))])
+    set({ ready: true })
     const own = settings.builtIn ? undefined : builtIn()
     if (own)
       get().setSettings((s) => {
@@ -942,13 +1142,18 @@ export const useStore = create<State>((set, get) => ({
     if (kv.standIn) setTimeout(() => get().toast('Your saved jobs could not be opened just now, so they are not listed. They are still on this device: close the app and open it again. Anything you do in the meantime will be added to them.', 12000), 300)
     onOthers(() => void lookAgain())
     void readBin(kv).then((bin) => set({ bin })).catch(() => {})
-    if (last && list.index.some((m) => m.id === last)) await get().openProject(last)
+    await opened
     if (kv.kind !== 'memory') setTimeout(() => void tidy(kv, list).catch(() => {}), 1500)
   },
 
   async createProject(name, demo, kind, first) {
     if (barred()) return
-    const p = demo === 'site' ? buildSiteDemo() : demo ? buildDemo() : newProject(name || 'Untitled job')
+    let p: Project
+    if (demo) {
+      // only fetched when an example is asked for
+      const { buildDemo, buildSiteDemo } = await import('./demo')
+      p = demo === 'site' ? buildSiteDemo() : buildDemo()
+    } else p = newProject(name || 'Untitled job')
     if (demo && name) p.name = name
     if (!demo && kind === 'site') {
       p.kind = 'site'
@@ -1153,21 +1358,24 @@ export const useStore = create<State>((set, get) => ({
     for (const b of gone) await Promise.all([kv.del(BIN + b.key), kv.del(BIN_LINE + b.key)])
   },
 
-  async duplicateProject(id) {
+  async duplicateProject(id, first) {
     if (barred()) return
     // what has just been typed goes into the copy too
     await get().save()
     const kv = await storage()
-    const raw = await kv.get<Project>(`project:${id}`).catch(() => undefined)
-    if (!raw) {
+    const kept = await kv.get<Project>(`project:${id}`).catch(() => undefined)
+    if (!kept) {
       get().toast('That job could not be loaded.')
       return
     }
+    const raw = first ? migrate(structuredClone(kept)) : kept
+    first?.(raw)
     // the certificates issued for the first job belong to it alone; drafts go along, with numbers of their own
     const { certs, seq } = draftsForCopy(raw.certificates ?? [], Math.max(get().settings.certSeq, highestAny(raw.certificates ?? []) + 1))
-    const copy: Project = { ...raw, id: uid(), name: `${raw.name} (copy)`, created: nowIso(), updated: nowIso(), certificates: certs }
+    const copy: Project = { ...raw, id: uid(), name: first ? raw.name : `${raw.name} (copy)`, created: nowIso(), updated: nowIso(), certificates: certs }
     // a new job: not booked, agreed or paid for because the first one was, and one's own whoever's that was
     delete copy.status
+    delete copy.booked
     delete copy.from
     // its first quote comes too, with a number of its own; what else was charged for on that job does not
     delete copy.quote
@@ -1187,6 +1395,7 @@ export const useStore = create<State>((set, get) => ({
     if (raw.from) await borrow(pictureIds(raw), raw.from.firm)
     await put(kv, copy)
     tellOthers()
+    return copy.id
   },
 
   async changeOther(id, fn) {
@@ -1194,7 +1403,8 @@ export const useStore = create<State>((set, get) => ({
     const kv = await storage()
     const raw = await kv.get<Project>(`project:${id}`).catch(() => undefined)
     if (!raw) return false
-    await put(kv, produce(migrate(raw), (d) => (fn(d), void (d.updated = nowIso()))))
+    const was = migrate(raw)
+    await put(kv, produce(draftsFollow(produce(was, (d) => void fn(d)), was), (d) => void (d.updated = nowIso())))
     tellOthers()
     return true
   },
@@ -1250,8 +1460,10 @@ export const useStore = create<State>((set, get) => ({
       if (cur !== at) get().takeBack(coalesce!)
       return
     }
-    // the attic goes up and down with the roof
-    const next = produce(settleAttics(changed, cur), (d) => void (d.updated = nowIso()))
+    // things are dragged from one mark to the next, a few centimetres apart: until it gets there nothing is new
+    if (merge && over && lastMove?.job === at && unchanged(changed, lastMove.made)) return
+    // the attic goes up and down with the roof, and certificates still being written go with who, where and the supply
+    const next = produce(draftsFollow(settleAttics(changed, cur), cur), (d) => void (d.updated = nowIso()))
     if (!merge) pens.set(cur, penOf(get().ui))
     set((s) => ({
       project: next,
@@ -1263,6 +1475,7 @@ export const useStore = create<State>((set, get) => ({
       dirty: true,
       ui: keepUi(s.ui, next),
     }))
+    lastMove = over ? { made: changed, job: next } : undefined
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
   },
@@ -1341,22 +1554,22 @@ export const useStore = create<State>((set, get) => ({
   },
 
   toast(text, ms = 3200) {
-    const id = Date.now()
-    set((s) => ({ ui: { ...s.ui, toast: { text, id } } }))
+    const id = ++lastSaid
+    set({ said: { text, id } })
     setTimeout(() => {
-      if (get().ui.toast?.id === id) set((s) => ({ ui: { ...s.ui, toast: undefined } }))
+      if (get().said?.id === id) set({ said: undefined })
     }, ms)
   },
 
   toastUndo(text, more) {
     if (readOnly(get()) || !get().past.length) return
     get().toast(text, 7000)
-    set((s) => ({ ui: { ...s.ui, toast: s.ui.toast && { ...s.ui.toast, undo: true, more } } }))
+    set((s) => ({ said: s.said && { ...s.said, undo: true, more } }))
   },
 
-  toastWith(text, more) {
+  toastWith(text, more, also) {
     get().toast(text, 8000)
-    set((s) => ({ ui: { ...s.ui, toast: s.ui.toast && { ...s.ui.toast, more } } }))
+    set((s) => ({ said: s.said && { ...s.said, more, also } }))
   },
 
   changeSettings(text, fn) {
@@ -1402,6 +1615,7 @@ export const useStore = create<State>((set, get) => ({
     else if (target.t === 'board') place(p.boards.find((x) => x.id === target.id))
     else if (target.t === 'asset') place(p.assets.find((x) => x.id === target.id))
     else if (target.t === 'obs') place(p.observations.find((x) => x.id === target.id))
+    else if (target.t === 'note') place(p.notebook?.find((x) => x.id === target.id)?.at)
     else if (target.t === 'building') {
       const b = p.buildings.find((x) => x.id === target.id)
       if (b) {
@@ -1457,7 +1671,7 @@ export const useStore = create<State>((set, get) => ({
       place(mine.find((x) => x.levelId === levelId) ?? mine[0] ?? p.boards.find((x) => x.id === c?.boardId))
     }
     const sel: Selection =
-      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road'
+      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'note' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road'
         ? ({ t: target.t, id: target.id } as Selection)
         : null
     // a circuit is shown on its own, lit up, with its diagram to hand
@@ -1518,10 +1732,12 @@ export const useStore = create<State>((set, get) => ({
 }))
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') void useStore.getState().save(true)
-  })
-  window.addEventListener('pagehide', () => void useStore.getState().save(true))
+  const leaving = () => {
+    leavePlace()
+    void useStore.getState().save(true)
+  }
+  window.addEventListener('visibilitychange', () => void (document.visibilityState === 'hidden' && leaving()))
+  window.addEventListener('pagehide', leaving)
 }
 
 export const useProject = () => useStore((s) => s.project)!
@@ -1531,3 +1747,8 @@ export const useHints = () => useStore((s) => !!s.settings.hints)
 
 // handy when driving the app from a test or the console
 if (import.meta.env.DEV) (globalThis as unknown as { __store?: typeof useStore }).__store = useStore
+
+// The button on a message takes back the last change: once there has been another, or another job is open, it is not for that one.
+useStore.subscribe((s, was) => {
+  if (s.project !== was.project && s.said?.undo && s.said === was.said) useStore.setState({ said: undefined })
+})

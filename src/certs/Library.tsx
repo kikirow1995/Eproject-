@@ -1,27 +1,31 @@
 // The register: every certificate in every job on this device, to find one
-// again, and to see what falls due for its next inspection.
+// again, and to see what falls due for its next inspection. It is listed by
+// what is kept with the list of jobs: a job is read only for what that does
+// not hold, once somebody asks for it.
 
 import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderOpen, Plus, Table2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { openCert, run } from '../features/jobs'
 import { downloadText } from '../model/actions'
 import { hasWords, monthOf, underHeadings, whenOf, type Heading } from '../model/arrange'
+import { buildOf } from '../model/backup'
 import { filingOf, folderOf, isAway, pathName } from '../model/filing'
 import { today } from '../model/ops'
-import { migrate, useStore, wayBack } from '../model/store'
-import type { Certificate, CertTemplate, Filing, Project } from '../model/types'
+import { whoWhere } from '../model/party'
+import { migrate, useStore } from '../model/store'
+import type { Certificate, CertLine, CertTemplate, Filing, ID, Project, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
-import { storage } from '../platform/storage'
 import { Chips, FindBox, Pick, Some, Under } from '../ui/Arrange'
 import { Empty, fmtDate, Seg, useIsPhone } from '../ui/kit'
 import { useImport } from '../features/OnThisDevice'
 import { lookAtPdf, toCalendar } from './actions'
 import './certs.css'
 import { FORMS } from './forms'
+import { certLines } from './lines'
+import NewCertificate from './NewCert'
 import { OTHER } from './names'
-import { duplicateNumbers, isDuplicate } from './numbering'
-import { registerCsv, registerRow, statusChip, statusLabel, toNotify, type RegisterRow } from './register'
-import { str } from './schema'
-import StartCert from './StartCert'
+import { listed, numberedTwice, registerCsv, registerRow, statusChip, statusLabel, type Listed, type RegisterRow } from './register'
+import { sentTo } from './sending'
 import { TemplateEditor, TemplateList } from './Templates'
 import { CompanyStrip } from '../ui/Company'
 
@@ -31,12 +35,12 @@ const SORT: { value: Sort; label: string }[] = [
   { value: 'issued', label: 'Last issued' },
   { value: 'due', label: 'Next due' },
   { value: 'number', label: 'Number' },
-  { value: 'client', label: 'Customer, A to Z' },
+  { value: 'client', label: 'Client, A to Z' },
 ]
 type By = 'when' | 'client' | 'job' | 'folder' | 'type' | 'status' | 'due' | 'none'
 const BY: { value: By; label: string }[] = [
   { value: 'when', label: 'Date' },
-  { value: 'client', label: 'Customer' },
+  { value: 'client', label: 'Client' },
   { value: 'job', label: 'Job' },
   { value: 'folder', label: 'Folder' },
   { value: 'type', label: 'Type' },
@@ -47,27 +51,27 @@ const BY: { value: By; label: string }[] = [
 const values = <T extends string>(x: readonly { value: T }[]) => x.map((o) => o.value)
 type Show = 'all' | 'overdue' | 'soon' | 'notify' | 'twice' | 'old' | 'in' | Certificate['status']
 
-const clientOf = (r: RegisterRow) => str(r.c.data.clientName).trim() || r.p.client.name.trim()
+const clientOf = (r: Listed) => r.c.client || r.m.clientName.trim()
 const STATUS = ['Draft', 'Complete', 'Issued', 'Imported', 'Superseded']
 
-function headingOf(r: RegisterRow, by: Exclude<By, 'none'>, f: Filing): Heading {
+function headingOf(r: Listed, by: Exclude<By, 'none'>, f: Filing): Heading {
   if (by === 'when') return whenOf(r.c.issued || r.c.updated)
-  if (by === 'client') return clientOf(r) ? { label: clientOf(r) } : { label: 'No customer on it', at: 1 }
-  if (by === 'job') return { label: r.p.name || 'No name', key: r.p.id }
+  if (by === 'client') return clientOf(r) ? { label: clientOf(r) } : { label: 'No client on it', at: 1 }
+  if (by === 'job') return { label: r.m.name || 'No name', key: r.m.id }
   if (by === 'type') return { label: r.form.short }
   if (by === 'status') return { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }
-  if (by === 'due') return r.state === 'overdue' ? { label: 'Overdue', at: -1 } : monthOf(r.c.status === 'issued' ? r.due : undefined, true, 'Nothing due')
-  const at = folderOf(f, r.p.id)
-  return at ? { label: pathName(f, at) } : isAway(f, r.p.id) ? { label: 'Jobs in the archive', at: 2 } : { label: 'Jobs that are not in a folder', at: 1 }
+  if (by === 'due') return r.state === 'overdue' ? { label: 'Overdue', at: -1 } : monthOf(r.c.status === 'issued' ? r.c.due : undefined, true, 'Nothing due')
+  const at = folderOf(f, r.m.id)
+  return at ? { label: pathName(f, at) } : isAway(f, r.m.id) ? { label: 'Jobs in the archive', at: 2 } : { label: 'Jobs that are not in a folder', at: 1 }
 }
 
 /** Certificates and templates, for every job on the device. */
 export function LibraryScreen() {
   const view = useStore((s) => s.ui.libView ?? 'certs')
   const editing = useStore((s) => (s.settings.templates?.some((t) => t.id === s.ui.templateId) ? s.ui.templateId : undefined))
-  const [starting, setStarting] = useState<{ template?: string }>()
+  const [starting, setStarting] = useState<{ template?: CertTemplate }>()
   const phone = useIsPhone()
-  const use = (t: CertTemplate) => setStarting({ template: t.id })
+  const use = (t: CertTemplate) => setStarting({ template: t })
   const nav = (
     <Seg
       value={view}
@@ -99,16 +103,52 @@ export function LibraryScreen() {
       ) : (
         <Register nav={nav} phone={phone} onNew={() => setStarting({})} />
       )}
-      {starting && <StartCert template={starting.template} onClose={() => setStarting(undefined)} />}
+      {starting && <NewCertificate apart start={starting} onClose={() => setStarting(undefined)} />}
     </>
   )
 }
 
-function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew: () => void }) {
+const readJob = async (id: ID): Promise<Project | undefined> => {
+  const p = await buildOf(id)
+  return p && migrate(p)
+}
+/** These certificates with their jobs, for what has all of it: a spreadsheet, or the calendar. */
+async function whole(list: readonly Listed[]): Promise<RegisterRow[]> {
+  const jobs = new Map(await Promise.all([...new Set(list.map((r) => r.m.id))].map(async (id) => [id, await readJob(id)] as const)))
+  const day = today()
+  return list.flatMap((r) => {
+    const p = jobs.get(r.m.id)
+    const c = p?.certificates.find((x) => x.id === r.c.id)
+    return (p && c && registerRow(p, c, day)) || []
+  })
+}
+
+/** The certificates of every job. One whose line in the list of jobs is from before they were kept there is read for them. */
+function useListed(): Listed[] | undefined {
   const index = useStore((s) => s.index)
-  const open = useStore((s) => s.project)
-  const { openProject, setUi } = useStore.getState()
-  const [entries, setEntries] = useState<RegisterRow[] | null>(null)
+  // the open one may have changes that are not saved yet
+  const open = useStore((s) => s.own ?? s.project)
+  const now = useMemo(() => open && certLines(open), [open])
+  const [read, setRead] = useState<Record<string, CertLine[]>>({})
+  const key = (m: ProjectMeta) => `${m.id}@${m.updated}`
+  const without = useMemo(() => index.filter((m) => !m.certs || m.certs.some((c) => c.file && c.by === undefined)), [index])
+  useEffect(() => {
+    let live = true
+    const left = without.filter((m) => !read[key(m)])
+    if (left.length) void Promise.all(left.map(async (m) => [key(m), await readJob(m.id).then((p) => (p ? certLines(p) : (m.certs ?? []))).catch(() => m.certs ?? [])] as const)).then((got) => live && setRead((r) => ({ ...r, ...Object.fromEntries(got) })))
+    return () => {
+      live = false
+    }
+  }, [without, read])
+  return useMemo(() => {
+    const day = today()
+    const out = index.flatMap((m) => listed(m, open?.id === m.id && now ? now : (read[key(m)] ?? m.certs ?? []), day))
+    return out.length || without.every((m) => read[key(m)]) ? out : undefined
+  }, [index, open?.id, now, read, without])
+}
+
+function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew: () => void }) {
+  const entries = useListed()
   const [q, setQ] = useState('')
   const [formId, setFormId] = useState('all')
   const [show, setShow] = useState<Show>('all')
@@ -117,55 +157,32 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
   const f = useStore((s) => filingOf(s.settings))
   const { pick, box } = useImport()
 
-  useEffect(() => {
-    let live = true
-    void (async () => {
-      const kv = await storage()
-      // all at once rather than one after another
-      const jobs = await Promise.all(
-        index.map(async (m) => {
-          // The open project may hold edits that are not written yet.
-          if (open?.id === m.id) return open
-          const raw = await kv.get<Project>(`project:${m.id}`).catch(() => undefined)
-          return raw && migrate(raw)
-        }),
-      )
-      const day = today()
-      const out = jobs.flatMap((p) => (p ? p.certificates.map((c) => registerRow(p, c, day)) : [])).filter((r): r is RegisterRow => !!r)
-      if (live) setEntries(out)
-    })()
-    return () => {
-      live = false
-    }
-  }, [index, open])
-
-  // the same number on two certificates in different jobs: a job sent from someone else keeps that person's numbers, so those are left out
-  const twice = useMemo(() => duplicateNumbers((entries ?? []).filter((r) => !r.p.shared).map((r) => r.c)), [entries])
-  const is = (r: RegisterRow, v: Show): boolean => {
+  const twice = useMemo(() => numberedTwice(entries ?? []), [entries])
+  const is = (r: Listed, v: Show): boolean => {
     if (v === 'all') return true
     if (v === 'overdue' || v === 'soon') return r.state === v
-    if (v === 'notify') return toNotify(r.c)
-    if (v === 'twice') return !r.p.shared && isDuplicate(r.c, twice)
-    if (v === 'old') return !!r.c.replacedBy
+    if (v === 'notify') return !!r.c.notify
+    if (v === 'twice') return twice.has(r.c.id)
+    if (v === 'old') return !!r.c.old
     if (v === 'in') return !!r.c.file
     if (v === 'issued' && r.c.file) return false
-    return r.c.status === v && !r.c.replacedBy
+    return r.c.status === v && !r.c.old
   }
   // what was looked for, of the type asked for: the figure on each of the chips is out of these
   const found = useMemo(
-    () => (entries ?? []).filter((r) => (formId === 'all' || r.c.formId === formId) && hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.p.name} ${r.p.ref} ${r.p.siteAddress} ${r.p.sitePostcode} ${r.p.client.name} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)} ${r.c.file?.by ?? ''} ${pathName(f, folderOf(f, r.p.id))}`)),
+    () => (entries ?? []).filter((r) => (formId === 'all' || r.c.formId === formId) && hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.m.name} ${r.m.ref} ${r.m.siteAddress} ${r.m.postcode ?? ''} ${r.m.clientName} ${r.c.client ?? ''} ${r.c.address ?? ''} ${r.c.by ?? ''} ${pathName(f, folderOf(f, r.m.id))}`)),
     [entries, q, formId, f],
   )
   const list = useMemo(() => {
     const hits = found.filter((r) => is(r, show))
-    const by: Record<Sort, (a: RegisterRow, b: RegisterRow) => number> = {
+    const by: Record<Sort, (a: Listed, b: Listed) => number> = {
       edited: (a, b) => b.c.updated.localeCompare(a.c.updated),
       // one not issued yet goes to the end
       issued: (a, b) => (b.c.issued ?? '').localeCompare(a.c.issued ?? '') || b.c.updated.localeCompare(a.c.updated),
       // what is due first comes first; anything with no date goes to the end
-      due: (a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'),
+      due: (a, b) => (a.c.due ?? '9999').localeCompare(b.c.due ?? '9999'),
       number: (a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }),
-      client: (a, b) => (clientOf(a) || a.p.name).localeCompare(clientOf(b) || b.p.name, 'en-GB', { sensitivity: 'base' }) || b.c.updated.localeCompare(a.c.updated),
+      client: (a, b) => (clientOf(a) || a.m.name).localeCompare(clientOf(b) || b.m.name, 'en-GB', { sensitivity: 'base' }) || b.c.updated.localeCompare(a.c.updated),
     }
     return hits.sort(by[sort])
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,42 +195,41 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
   }, [entries])
   const count = (v: Show) => found.filter((r) => is(r, v)).length
 
-  const go = async (r: RegisterRow) => {
-    // back from it is back to this list, not to the certificates of the job it is on
-    const from = wayBack(useStore.getState())
-    if (useStore.getState().project?.id !== r.p.id) await openProject(r.p.id)
-    setUi({ screen: 'project', tab: 'certs', certId: r.c.id, from })
+  // back from it is back to this list, not to the certificates of the job it is on
+  const go = (r: Listed) => run(openCert(r.m.id, r.c.id))
+  const pdf = async (r: Listed) => {
+    const [row] = await whole([r])
+    if (row) await lookAtPdf(row.c, row.p)
   }
 
-  const line = (r: RegisterRow) => (
-    <div key={r.c.id} className="list-item" role="button" tabIndex={0} onClick={() => void go(r)} onKeyDown={(ev) => ev.target === ev.currentTarget && ev.key === 'Enter' && void go(r)}>
+  const line = (r: Listed) => (
+    <div key={`${r.m.id}:${r.c.id}`} className="list-item" role="button" tabIndex={0} onClick={() => go(r)} onKeyDown={(ev) => ev.target === ev.currentTarget && ev.key === 'Enter' && go(r)}>
       <span className="proj-ico">
         <FileText size={18} />
       </span>
       <div className="grow" style={{ minWidth: 0 }}>
-        <div className="bold ellipsis">
+        <div className="bold two-lines">
           {r.no} · {r.form.short}
         </div>
-        <div className="small muted ellipsis">
-          {r.p.name}
-          {r.p.siteAddress && r.p.siteAddress.split('\n')[0] !== r.p.name ? ` · ${r.p.siteAddress.split('\n')[0]}` : ''}
-          {r.p.client.name ? ` · ${r.p.client.name}` : ''}
+        <div className="small muted two-lines">
+          {[r.m.name, whoWhere(r.m)].filter(Boolean).join(' · ')}
         </div>
         <div className="row wrap tiny faint" style={{ gap: 6, marginTop: 2 }}>
           <span className={`chip ${statusChip(r.c)}`}>{statusLabel(r.c)}</span>
           {r.outcome && <span className={`chip ${r.outcome.cls}`}>{r.outcome.label}</span>}
-          {toNotify(r.c) && <span className="chip warn">To notify</span>}
+          {r.c.notify && <span className="chip warn">To notify</span>}
           {is(r, 'twice') && (
             <span className="row" style={{ gap: 4, color: 'var(--warn)' }}>
               <AlertTriangle size={12} /> number used twice
             </span>
           )}
-          {r.due && r.c.status === 'issued' && (
+          {r.c.due && r.c.status === 'issued' && (
             <span className="row" style={{ gap: 4, color: r.state === 'overdue' ? 'var(--bad)' : r.state === 'soon' ? 'var(--warn)' : undefined }}>
-              <CalendarClock size={12} /> {r.state === 'overdue' ? 'was due' : 'due'} {fmtDate(r.due)}
+              <CalendarClock size={12} /> {r.state === 'overdue' ? 'was due' : 'due'} {fmtDate(r.c.due)}
             </span>
           )}
           <span>{r.c.issued ? `${r.c.file ? 'dated' : 'issued'} ${fmtDate(r.c.issued)}` : `edited ${fmtDate(r.c.updated)}`}</span>
+          {r.c.sent && <span>sent {sentTo(r.c)}</span>}
         </div>
       </div>
       <button
@@ -222,7 +238,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
         aria-label={`Download ${r.no} as a PDF`}
         onClick={(ev) => {
           ev.stopPropagation()
-          void lookAtPdf(r.c, r.p)
+          run(pdf(r))
         }}
       >
         <FileDown size={17} />
@@ -230,7 +246,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
       <FolderOpen size={16} style={{ color: 'var(--faint)', flex: '0 0 auto' }} />
     </div>
   )
-  const lines = (rows: readonly RegisterRow[]) => (
+  const lines = (rows: readonly Listed[]) => (
     <Some rows={rows} every={`${by}:${sort}:${show}:${formId}:${q}`}>
       {(some) => <div className="list">{some.map(line)}</div>}
     </Some>
@@ -239,13 +255,13 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
   // in the bar where there is room for them, and under it on a phone
   const others = (
     <>
-      {list.some((r) => r.due && r.c.status === 'issued') && (
-        <button className="btn" title="Put the next inspections in this list in a calendar" aria-label="Put the next inspections in this list in a calendar" onClick={() => toCalendar(list, 'next-inspections')}>
+      {list.some((r) => r.c.due && r.c.status === 'issued') && (
+        <button className="btn" title="Put the next inspections in this list in a calendar" aria-label="Put the next inspections in this list in a calendar" onClick={() => run(whole(list.filter((r) => r.c.due)).then((rows) => toCalendar(rows, 'next-inspections')))}>
           <CalendarPlus size={16} /> <span className="cx-word">Calendar</span>
         </button>
       )}
       {!!entries?.length && (
-        <button className="btn" title="Save this list as a spreadsheet" aria-label="Save this list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `certificate-register-${today()}.csv`, 'text/csv')}>
+        <button className="btn" title="Save this list as a spreadsheet" aria-label="Save this list as a spreadsheet" onClick={() => run(whole(list).then((rows) => downloadText(registerCsv(rows), `certificate-register-${today()}.csv`, 'text/csv')))}>
           <Table2 size={16} /> <span className="cx-word">CSV</span>
         </button>
       )}
@@ -277,7 +293,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
             </div>
           )}
           <CompanyStrip ask />
-          {entries === null ? (
+          {!entries ? (
             <div className="muted">Loading…</div>
           ) : entries.length === 0 ? (
             <div className="card">

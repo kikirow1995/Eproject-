@@ -68,31 +68,38 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
   doc.line(M, y, W - M, y)
   y += 6
 
-  // the whole job
-  font(30, true)
-  const big = `${Math.round(f.done)}%`
-  doc.text(big, M, y + 10)
-  const bw = doc.getTextWidth(big)
-  font(11, true)
-  doc.text(T('done'), M + bw + 3, y + 5)
-  font(9, false, MUTED)
-  doc.text(T(f.done >= 99.5 ? 'The job is finished.' : `${Math.round(f.left)}% left to do`), M + bw + 3, y + 10)
-  if (f.slip !== undefined && f.done < 99.5) {
-    font(9.5, true, f.slip > 0 ? RED : GREEN)
-    doc.text(T(f.slip > 0 ? `${f.slip} day${f.slip === 1 ? '' : 's'} late at this rate` : f.slip < 0 ? `${-f.slip} day${f.slip === -1 ? '' : 's'} ahead at this rate` : 'On time at this rate'), W - M, y + 8, { align: 'right' })
+  // the whole job, where it is kept track of: a job can have its daily log and nothing else
+  const staged = !!pr?.stages.length
+  if (staged) {
+    font(30, true)
+    const big = `${Math.round(f.done)}%`
+    doc.text(big, M, y + 10)
+    const bw = doc.getTextWidth(big)
+    font(11, true)
+    doc.text(T('done'), M + bw + 3, y + 5)
+    font(9, false, MUTED)
+    doc.text(T(f.done >= 99.5 ? 'The job is finished.' : `${Math.round(f.left)}% left to do`), M + bw + 3, y + 10)
+    if (f.slip !== undefined && f.done < 99.5) {
+      font(9.5, true, f.slip > 0 ? RED : GREEN)
+      doc.text(T(f.slip > 0 ? `${f.slip} day${f.slip === 1 ? '' : 's'} late at this rate` : f.slip < 0 ? `${-f.slip} day${f.slip === -1 ? '' : 's'} ahead at this rate` : 'On time at this rate'), W - M, y + 8, { align: 'right' })
+    }
+    y += 14
+    bar(M, y, W - 2 * M, 5, f.done)
+    y += 10
   }
-  y += 14
-  bar(M, y, W - 2 * M, 5, f.done)
-  y += 10
 
   const facts: [string, string][] = [
     ['Started', fmtDate(pr?.start)],
-    ['Due to finish', fmtDate(pr?.due)],
+    ...(staged || pr?.due ? [['Due to finish', fmtDate(pr?.due)] as [string, string]] : []),
     ['Days worked', String(f.daysWorked)],
     ['Hours logged', String(Math.round(f.hours))],
-    ['Rate so far', f.rate > 0 ? `${f.rate.toFixed(1)}% a day` : '—'],
-    ['Working days left', f.daysLeft === undefined ? '—' : String(f.daysLeft)],
-    ['Finish at this rate', f.done >= 99.5 ? 'Done' : fmtDate(f.finish)],
+    ...(staged
+      ? ([
+          ['Rate so far', f.rate > 0 ? `${f.rate.toFixed(1)}% a day` : '—'],
+          ['Working days left', f.daysLeft === undefined ? '—' : String(f.daysLeft)],
+          ['Finish at this rate', f.done >= 99.5 ? 'Done' : fmtDate(f.finish)],
+        ] as [string, string][])
+      : []),
   ]
   const cw = (W - 2 * M) / 4
   facts.forEach(([k, v], i) => {
@@ -135,9 +142,9 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
       rowPageBreak: 'avoid',
       styles: { font: FONT, fontSize: 7.8, cellPadding: 1.3, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'top' },
       headStyles: { font: FONT, fontStyle: 'bold', fillColor: BAR, textColor: INK, lineColor: LINE, lineWidth: 0.2 },
-      columnStyles: { 0: { cellWidth: 25 }, 1: { cellWidth: 24 }, 2: { cellWidth: 12, halign: 'right' }, 3: { cellWidth: 12, halign: 'right' }, 4: { cellWidth: 15, halign: 'right' } },
-      head: [['Date', 'Engineer', 'Hours', 'People', 'Job at', 'What was done', 'Hold-ups / next']].map((r) => r.map(T)),
-      body: hist.map((d) => [fmtDate(d.date).replace(/ \d{4}$/, ''), d.engineer, String(d.hours), String(d.people), `${Math.round(d.overall)}%`, d.notes, d.holdUps].map(T)),
+      columnStyles: { 0: { cellWidth: 25 }, 1: { cellWidth: 24 }, 2: { cellWidth: 12, halign: 'right' }, 3: { cellWidth: 12, halign: 'right' }, ...(staged ? { 4: { cellWidth: 15, halign: 'right' } } : {}) },
+      head: [['Date', 'Engineer', 'Hours', 'People', ...(staged ? ['Job at'] : []), 'What was done', 'Hold-ups']].map((r) => r.map(T)),
+      body: hist.map((d) => [fmtDate(d.date).replace(/ \d{4}$/, ''), d.engineer, String(d.hours), String(d.people), ...(staged ? [`${Math.round(d.overall)}%`] : []), d.notes, d.holdUps].map(T)),
     })
   }
 
@@ -145,7 +152,7 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     font(7, false, MUTED)
-    doc.text(T('Progress is the engineer’s assessment of each stage, weighted by the size of the stage.'), M, H - 8)
+    if (staged) doc.text(T('Progress is the engineer’s assessment of each stage, weighted by the size of the stage.'), M, H - 8)
     doc.text(`Page ${i} of ${pages}`, W - M, H - 8, { align: 'right' })
   }
   doc.setProperties({ title: `Progress report — ${p.name}`, creator: 'EProject' })

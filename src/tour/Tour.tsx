@@ -1,49 +1,33 @@
-// What the guided demo puts on the screen: a bar along the top saying what is
-// being done, with the controls; a ring round whatever is being pointed at; and
-// the list of sections to choose from.
+// What a demo puts on the screen: a bar along the top saying what is being done, with the controls; a ring round
+// whatever is being pointed at and a hand that goes to it; and the list of demos to choose from.
 
-import { ChevronLeft, ChevronRight, CirclePlay, Clock, Gauge, ListVideo, Pause, Play, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Clock, ListVideo, Pause, Play, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Modal } from '../ui/kit'
-import { OR, SECTIONS, SECTION_START, STEPS, howLong, minutes } from './script'
+import { dialogOpen, Modal, Seg, Toggle } from '../ui/kit'
+import { bringUp, canSpeak, seen, usePointer } from './hand'
+import { ICONS, showsFor } from './shows'
 import { useTour } from './state'
-import { aboutNav, askLeave, cancelLeave, closeTourMenu, cycleSpeed, hasOrigin, leaveTour, next, pauseTour, playTour, prev, showMenu, startAt, startTour } from './tour'
+import { howLong, minutes, titled, type Show } from './step'
+import { aboutNav, askLeave, cancelLeave, canKeep, closeTourMenu, current, hadAGo, leaveTour, next, pauseTour, playTour, prev, setSpeed, setVoice, showMenu, startAt, startTour } from './tour'
+import './tour.css'
 
 /** A ring round whatever the demo is talking about. It follows the thing if the screen moves. */
 function Ring({ selector }: { selector?: string }) {
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   useEffect(() => {
-    if (!selector) {
-      setBox(null)
-      return
-    }
+    if (!selector) return setBox(null)
     // unlike anything measured, so that a target that is not on the screen takes the mark of the step before away
     let last: string | undefined
     let shown = false
     const measure = () => {
-      let found: DOMRect | undefined
-      try {
-        for (const el of selector.split(OR).flatMap((one) => [...document.querySelectorAll(one)])) {
-          // inside a dialog, a page or a row of buttons that scrolls, bring it into view first (that one only: nothing else is moved)
-          const body = shown ? null : el.closest('.modal-body, .page, .inspector .body, .nav')
-          if (body) {
-            const r0 = el.getBoundingClientRect()
-            const b0 = body.getBoundingClientRect()
-            if (r0.top < b0.top || r0.bottom > b0.bottom) body.scrollTop += r0.top - b0.top - Math.max(8, (b0.height - r0.height) / 2)
-            shown = true
-          }
-          const r = el.getBoundingClientRect()
-          // under a sheet that has come up over it, as things are on a phone
-          const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.modal')
-          if (over && !over.contains(el)) continue
-          if (r.width > 2 && r.height > 2 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth) {
-            found = r
-            break
-          }
+      if (!shown) {
+        const el = seen(selector, true)
+        if (el) {
+          bringUp(el)
+          shown = true
         }
-      } catch {
-        found = undefined
       }
+      const found = seen(selector)?.getBoundingClientRect()
       const top = document.querySelector('.tourbar')?.getBoundingClientRect().bottom ?? 0
       const b = found
         ? (() => {
@@ -67,13 +51,42 @@ function Ring({ selector }: { selector?: string }) {
   return <div className="tour-ring" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} aria-hidden="true" />
 }
 
+/** The hand that does the pressing. */
+function HandOnIt() {
+  const at = usePointer((s) => s.at)
+  const [was, setWas] = useState(at)
+  // it fades where it was, rather than flying off to a corner
+  useEffect(() => void (at && setWas(at)), [at])
+  const p = at ?? was
+  if (!p) return null
+  return (
+    <div className={`tour-hand ${at ? '' : 'away'}`} style={{ transform: `translate(${p.x}px, ${p.y}px)` }} aria-hidden="true">
+      {p.taps > 0 && at && <i key={`m${p.taps}`} />}
+      <svg key={`h${p.taps}`} className={p.taps > 0 ? 'down' : ''} width="30" height="34" viewBox="0 0 30 34">
+        <path
+          d="M11 2.5c-1.9 0-3 1.4-3 3.2v13l-2.2-2.3c-1.3-1.4-3.2-1.4-4.3-.2-1 1.1-.9 2.7.1 4l6.6 8.6c1.8 2.3 4 3.4 7 3.4h3.3c5 0 8.5-3.4 8.5-8.4v-6.6c0-1.7-1.1-2.9-2.6-2.9-.7 0-1.3.2-1.8.7-.4-1.3-1.4-2.1-2.7-2.1-.8 0-1.5.3-2 .8-.5-1-1.4-1.6-2.5-1.6-.5 0-1 .1-1.4.4V5.7c0-1.8-1.1-3.2-3-3.2z"
+          fill="#fff"
+          stroke="#10151d"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </div>
+  )
+}
+
 function Bar() {
   const t = useTour()
   const ref = useRef<HTMLDivElement>(null)
-  const step = STEPS[t.step]
-  const section = SECTIONS[step.section]
-  const inSection = t.step - SECTION_START[step.section] + 1
-  const last = t.step >= STEPS.length - 1
+  const show = current()!
+  const step = show.steps[t.step]
+  const section = show.sections[step.section]
+  const last = t.step >= show.steps.length - 1
+  // at the end, the next one that has not been watched
+  const [then, setThen] = useState<Show>()
+  useEffect(() => {
+    if (last) void showsFor(t.role).then((all) => setThen(all.find((s) => s.id !== show.id && !useTour.getState().seen.includes(s.id))))
+  }, [last, show, t.role])
 
   // the app is moved down to make room: nothing of it is ever under the bar
   useLayoutEffect(() => {
@@ -92,9 +105,9 @@ function Bar() {
     }
   }, [])
 
-  // On a phone the tabs along the bottom are put away while the demo plays — nothing can be tapped then anyway —
-  // and the drawing has their room. They are back the moment it is paused, and for any step that is about them.
-  const noNav = t.playing && !aboutNav(step)
+  // On a phone the tabs along the bottom are put away while the demo of a drawing plays — nothing can be tapped then
+  // anyway — and the drawing has their room. They are back the moment it is paused, and for any step that is about them.
+  const noNav = t.playing && !!show.fresh && !aboutNav(step)
   useEffect(() => {
     const root = document.documentElement
     root.classList.toggle('tour-nonav', noNav)
@@ -106,6 +119,9 @@ function Bar() {
       const tag = (e.target as HTMLElement | null)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (useTour.getState().menu || useTour.getState().leaving) return
+      // while somebody is having a go the keys are theirs: to close what they have open, press what they are on, or put a tool down
+      const on = document.activeElement
+      if (!useTour.getState().playing && (dialogOpen() || (on && on !== document.body && !on.closest('.tourbar')) || hadAGo())) return
       if (e.key === 'ArrowRight') void next()
       else if (e.key === 'ArrowLeft') void prev()
       else if (e.key === ' ') {
@@ -122,103 +138,146 @@ function Bar() {
   }, [])
 
   return (
-    <div className="tourbar" ref={ref} role="region" aria-label="Guided demo">
-      <div className="tour-text" aria-live="polite">
+    <div className="tourbar" ref={ref} role="region" aria-label="Demo">
+      <div className="tour-text" aria-live={t.voice ? 'off' : 'polite'}>
         <div className="tour-where">
           <CirclePlay size={13} />
-          <span className="ellipsis">
-            {step.section + 1}. {section.title}
-          </span>
+          <span className="ellipsis">{show.sections.length > 1 ? `${step.section + 1}. ${section.title}` : show.title}</span>
           <span className="tour-count">
-            {inSection}/{section.steps.length}
+            {t.step - show.starts[step.section] + 1}/{section.steps.length}
           </span>
         </div>
         <div className="tour-say">
-          <b>{step.title}.</b> {step.say}
+          <b>{titled(step)}</b> {step.say}
+          {last && then && (
+            <button className="tour-then" onClick={() => void startTour(then.id)}>
+              Next: {then.title} <ChevronRight size={14} />
+            </button>
+          )}
         </div>
       </div>
       <div className="tour-ctl">
         <button className="icon-btn" onClick={() => void prev()} disabled={t.busy || t.step === 0} aria-label="Back a step" title="Back a step (←)">
           <ChevronLeft size={20} />
         </button>
-        {t.playing ? (
+        {last && !t.playing ? (
+          <button className="btn primary tour-play" onClick={askLeave}>
+            Finish
+          </button>
+        ) : t.playing ? (
           <button className="btn primary tour-play" onClick={pauseTour} title="Pause (space)">
             <Pause size={16} /> Pause
           </button>
         ) : (
           <button className="btn primary tour-play" onClick={playTour} title="Play (space)">
-            <Play size={16} /> {last ? 'Again' : 'Play'}
+            <Play size={16} /> Play
           </button>
         )}
         <button className="icon-btn" onClick={() => void next()} disabled={t.busy || last} aria-label="Next step" title="Next step (→)">
           <ChevronRight size={20} />
         </button>
-        <button className="icon-btn" onClick={cycleSpeed} aria-label={`Speed ${t.speed}×`} title="Change the speed">
-          {t.speed === 1 ? <Gauge size={18} /> : <span className="tour-speed">{t.speed}×</span>}
-        </button>
-        <button className="btn tour-sections" onClick={() => void showMenu()} title="Choose a section">
-          <ListVideo size={17} /> <span>Sections</span>
+        <button className="btn tour-pick" onClick={() => void showMenu()} title="Pick another part, change the speed, or have it read out" aria-label="Demos">
+          <ListVideo size={17} /> <span>Demos</span>
         </button>
         <button className="icon-btn" onClick={askLeave} aria-label="Leave the demo" title="Leave the demo (Esc)">
           <X size={19} />
         </button>
       </div>
       <div className="tour-progress" aria-hidden="true">
-        <i style={{ width: `${((t.step + 1) / STEPS.length) * 100}%` }} />
+        <i style={{ width: `${((t.step + 1) / show.steps.length) * 100}%` }} />
+        {show.starts.slice(1).map((n) => (
+          <s key={n} style={{ left: `${(n / show.steps.length) * 100}%` }} />
+        ))}
         {t.countdown > 0 && <b key={t.tick} style={{ animationDuration: `${t.countdown}ms` }} />}
       </div>
     </div>
   )
 }
 
-/** The list of sections: watch it all, pick one, or leave it for now. */
+/** The demos there are for whoever is signed in: watch one through, or pick a part of it. */
 function Menu() {
   const t = useTour()
-  const cur = t.on ? STEPS[t.step].section : -1
+  const [shows, setShows] = useState<Show[]>()
+  const [open, setOpen] = useState<string | undefined>(t.on ? t.show : undefined)
+  useEffect(() => void showsFor(t.role).then(setShows), [t.role])
+  const last = !t.on && t.last && shows?.find((s) => s.id === t.last!.show)
+  // the part that is about the page it was opened from, if there is one
+  const here = !t.on && t.page ? shows?.flatMap((s) => s.sections.map((x, i) => ({ s, x, i }))).find(({ x }) => x.pages?.includes(t.page!)) : undefined
+  const start = shows?.find((s) => !t.seen.includes(s.id))
   return (
-    <Modal title="Guided demo" onClose={closeTourMenu} wide className="tour-own">
+    <Modal title="Demos" onClose={closeTourMenu} wide className="tour-own">
       <div className="col gap12">
-        <div className="muted">
-          Watch a three-bedroom house with a garage and a garden being built, wired, tested and certified — one action at a time, each one explained. Sit through it all, pick the part you want, or leave it for now: it is always one tap away — the play button at the top of the Model and More tabs (on a phone, under More in the tools), the side bar, and the home screen.
-        </div>
-        <div className="row wrap" style={{ gap: 8 }}>
-          {!t.on && !!t.last && (
-            <button className="btn primary lg" onClick={() => void startAt(t.last!)}>
-              <Play size={18} /> Carry on where you left off
-            </button>
-          )}
-          <button className={`btn lg ${!t.on && t.last ? '' : 'primary'}`} onClick={() => void startTour(0)}>
-            <Play size={18} /> Watch the whole demo
-          </button>
-          <span className="chip">
-            <Clock size={12} /> about {minutes(STEPS)} minutes
-          </span>
-          <span className="grow" />
-          <button className="btn lg ghost" onClick={closeTourMenu}>
-            {t.on ? 'Carry on' : 'Skip the demo'}
-          </button>
-        </div>
-        {!t.on && !!t.last && (
-          <div className="small muted">
-            You had got to “{STEPS[t.last].title}”, in part {STEPS[t.last].section + 1}: {SECTIONS[STEPS[t.last].section].title}.
+        <div className="muted small">Watch how it is done, in the app itself. Tap anywhere to stop and have a go, then carry on. It is all made up: your own work is not touched.</div>
+        {(last || here) && (
+          <div className="row wrap" style={{ gap: 8 }}>
+            {last && (
+              <button className="btn primary" onClick={() => void startAt(last.id, t.last!.step)}>
+                <Play size={16} /> Carry on with {last.title.toLowerCase()}
+              </button>
+            )}
+            {here && (
+              <button className="btn" onClick={() => void startTour(here.s.id, here.i)}>
+                <Play size={16} /> About this page: {here.x.title.toLowerCase()}
+              </button>
+            )}
           </div>
         )}
-        <div className="section-title" style={{ marginTop: 4 }}>
-          Or pick a section
+        <div className="tour-shows">
+          {shows?.map((s) => {
+            const Icon = ICONS[s.id]
+            const up = open === s.id
+            return (
+              <div key={s.id} className={`tour-show ${!t.on && !last && s === start ? 'next' : ''}`} data-show={s.id}>
+                <div className="tour-show-head">
+                  <span className="proj-ico">
+                    <Icon size={19} />
+                  </span>
+                  <div className="tour-show-words">
+                    <div className="bold">{s.title}</div>
+                    <div className="small muted">{s.blurb}</div>
+                    <div className="tiny muted row" style={{ gap: 5, marginTop: 3 }}>
+                      <Clock size={12} /> about {minutes(s.steps)} minute{minutes(s.steps) === 1 ? '' : 's'}
+                      {t.seen.includes(s.id) && <span>· watched</span>}
+                    </div>
+                  </div>
+                  <div className="acts">
+                    <button className={`btn ${!t.on && !last && s === start ? 'primary' : ''}`} onClick={() => void startTour(s.id)}>
+                      <Play size={16} /> Watch
+                    </button>
+                    {s.sections.length > 1 && (
+                      <button className="btn ghost" aria-expanded={up} onClick={() => setOpen(up ? undefined : s.id)}>
+                        {s.sections.length} parts <ChevronDown size={16} style={{ transform: up ? 'rotate(180deg)' : undefined }} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {up && (
+                  <div className="tour-list">
+                    {s.sections.map((x, i) => (
+                      <button key={x.id} className={`tour-item ${t.on && t.show === s.id && s.steps[t.step].section === i ? 'on' : ''}`} onClick={() => void startTour(s.id, i)}>
+                        <span className="tour-num">{i + 1}</span>
+                        <span className="col" style={{ minWidth: 0, gap: 1 }}>
+                          <span className="bold small">{x.title}</span>
+                          <span className="tiny muted">{x.blurb}</span>
+                        </span>
+                        <span className="tiny muted" style={{ flex: '0 0 auto' }}>
+                          {howLong(x.steps)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
-        <div className="tour-list">
-          {SECTIONS.map((s, i) => (
-            <button key={s.id} className={`tour-item ${cur === i ? 'on' : ''}`} onClick={() => void startTour(i)}>
-              <span className="tour-num">{i + 1}</span>
-              <span className="col" style={{ minWidth: 0, gap: 1 }}>
-                <span className="bold ellipsis">{s.title}</span>
-                <span className="small muted">{s.blurb}</span>
-              </span>
-              <span className="tiny faint" style={{ flex: '0 0 auto' }}>
-                {howLong(s.steps)}
-              </span>
-            </button>
-          ))}
+        <div className="tour-how">
+          <Seg value={String(t.speed)} onChange={(v) => setSpeed(Number(v))} options={[{ value: '0.7', label: 'Slower' }, { value: '1', label: 'Normal' }, { value: '1.5', label: 'Faster' }]} />
+          {canSpeak() && <Toggle label="Read it out to me" checked={t.voice} onChange={setVoice} />}
+          <span className="grow" />
+          <button className="btn ghost" onClick={closeTourMenu}>
+            {t.on ? 'Carry on' : 'Not now'}
+          </button>
         </div>
       </div>
     </Modal>
@@ -226,46 +285,19 @@ function Menu() {
 }
 
 function Leave() {
-  const back = hasOrigin()
   return (
-    <Modal title="Leave the demo?" onClose={cancelLeave} className="tour-own">
+    <Modal title="Keep what it built?" onClose={cancelLeave} className="tour-own">
       <div className="col gap12">
-        <div className="muted">The house the demo has built so far is a real job. Keep it to explore and change, and it is yours for good. Or clear it away: the demo can always build another.</div>
+        <div className="muted">It can go in with your own jobs, to explore and change as you like. Or let it go: the demo can always build another.</div>
         <div className="col gap8">
           <button className="btn primary lg" onClick={() => void leaveTour(true)}>
-            Keep the demo house and explore it
+            Keep it and explore it
           </button>
           <button className="btn lg" onClick={() => void leaveTour(false)}>
-            {back ? 'Clear it away and go back to my job' : 'Clear it away and go to the home screen'}
+            Let it go
           </button>
           <button className="btn lg ghost" onClick={cancelLeave}>
             Carry on with the demo
-          </button>
-        </div>
-      </div>
-    </Modal>
-  )
-}
-
-/** The app was closed part-way through the demo and has been opened again. */
-function Back() {
-  const step = STEPS[useTour((s) => s.step)]
-  const back = hasOrigin()
-  return (
-    <Modal title="Carry on with the demo?" onClose={() => void leaveTour(true)} className="tour-own">
-      <div className="col gap12">
-        <div className="muted">
-          The app was closed part-way through the guided demo, at “{step.title}” in part {step.section + 1}: {SECTIONS[step.section].title}. This is the house it had built.
-        </div>
-        <div className="col gap8">
-          <button className="btn primary lg" onClick={() => void startAt(useTour.getState().step)}>
-            <Play size={18} /> Carry on where I left off
-          </button>
-          <button className="btn lg" onClick={() => void leaveTour(true)}>
-            Keep the house as it is and explore it
-          </button>
-          <button className="btn lg" onClick={() => void leaveTour(false)}>
-            {back ? 'Clear it away and go back to my job' : 'Clear it away and go to the home screen'}
           </button>
         </div>
       </div>
@@ -280,17 +312,18 @@ export function Tour() {
   const leaving = useTour((s) => s.leaving)
   const playing = useTour((s) => s.playing)
   const ring = useTour((s) => s.ring)
-  const back = useTour((s) => s.back)
-  if (!on && !menu && !back) return null
+  const setting = useTour((s) => s.setting)
+  const up = on && !menu && !leaving
   return (
     <>
-      {on && <Bar />}
+      {on && current() && <Bar />}
       {/* while it plays, a tap on the app stops it there rather than landing on whatever was under the finger */}
-      {on && playing && !menu && !leaving && <div className="tour-shield" onPointerDown={pauseTour} title="Tap to pause the demo" />}
-      {on && !menu && !leaving && <Ring selector={ring} />}
+      {up && playing && <div className="tour-shield" onPointerDown={pauseTour} title="Tap to stop and have a go" />}
+      {setting && <div className="tour-setting">One moment…</div>}
+      {up && !setting && <Ring selector={ring} />}
+      {up && playing && !setting && <HandOnIt />}
       {menu && <Menu />}
-      {leaving && <Leave />}
-      {back && !on && <Back />}
+      {leaving && canKeep() && <Leave />}
     </>
   )
 }

@@ -3,6 +3,8 @@
 
 import { create } from 'zustand'
 import type { ID, Settings } from '../model/types'
+import type { Asking } from './requests'
+import type { LinkTo } from './SendLink'
 
 export type Role = 'creator' | 'engineer' | 'customer'
 
@@ -18,7 +20,8 @@ export interface Standing {
   free: boolean
   /** Paid up, or let in free: may work, or for a customer, may look. */
   may: boolean
-  firm: { id: ID; name: string; owner: boolean; company: Partial<Settings['company']> } | null
+  /** `badge`: a mark that changes when the company's badge does. The badge itself is only fetched then. */
+  firm: { id: ID; name: string; owner: boolean; company: Partial<Settings['company']>; badge?: string } | null
   membership: { status: string; seats: number; monthly: number; until: string | null; ending: boolean } | null
 }
 
@@ -57,8 +60,14 @@ export interface AccountState {
   offers?: Offer[]
   /** When everything here was last the same as in the account. */
   synced?: number
+  /** Something to send to somebody yourself, that is up over the page now. */
+  words?: LinkTo
+  /** What a customer is about to ask their electrician for, that is up over the page now. */
+  asking?: Asking
 }
 
+export const doneSaying = (): void => useAccount.setState({ words: undefined })
+export const doneAsking = (): void => useAccount.setState({ asking: undefined })
 export const useAccount = create<AccountState>(() => ({ phase: 'loading', offline: false, sync: 'idle' }))
 
 export const useRole = (): Role | undefined => useAccount((s) => s.me?.role)

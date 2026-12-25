@@ -142,9 +142,9 @@ export async function setEngineer(k: Kit, by: Person, body: { id?: unknown; on?:
   await syncFirm(k, firm.id)
 }
 
-/** Close an account, or open it again. The database stops answering them at once; this stops them signing in as well. */
-async function shut(k: Kit, who: Person, closed: boolean): Promise<void> {
-  await k.db(`profiles?id=eq.${who.id}`, { method: 'PATCH', body: { status: closed ? 'removed' : 'active' } })
+/** Close an account, or open it again. The database stops answering them at once; this stops them signing in as well. `withFirm`: only because the whole company is being shut out. */
+async function shut(k: Kit, who: Person, closed: boolean, withFirm = false): Promise<void> {
+  await k.db(`profiles?id=eq.${who.id}`, { method: 'PATCH', body: { status: closed ? 'removed' : 'active', shut_with_firm: closed && withFirm } })
   await k.auth(`admin/users/${who.id}`, { method: 'PUT', body: { ban_duration: closed ? '876000h' : 'none' } })
 }
 
@@ -197,7 +197,8 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
         const firm = await firmBy(k, needId(body.firm))
         if (!firm) throw new Fail('That company could not be found.', 404)
         if (firm.id === by.firm_id) throw new Fail('You cannot remove yourself.')
-        for (const who of await k.db<Person[]>(`profiles?firm_id=eq.${firm.id}&select=*`)) if (closed || who.id === firm.owner_id) await shut(k, who, closed)
+        // everybody who was shut out with it comes back with it. Not somebody who had been taken off it before
+        for (const who of await k.db<(Person & { shut_with_firm: boolean })[]>(`profiles?firm_id=eq.${firm.id}&select=*`)) if (closed ? who.status === 'active' : who.shut_with_firm || who.id === firm.owner_id) await shut(k, who, closed, true)
         return syncFirm(k, firm.id)
       }
       const who = await personBy(k, needId(body.id))
@@ -250,18 +251,18 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
     case 'change': {
       const who = await personBy(k, needId(body.id))
       if (!who) throw new Fail('That person could not be found.', 404)
-      if (who.role === 'creator') throw new Fail('That is your own account: change it under Account.')
+      // the creator's own is changed under Account
+      if (who.role === 'creator' && who.id !== by.id) throw new Fail('That is another creator’s own account.', 403)
       const email = tidyEmail(body.email)
       if (email !== who.email) {
-        // once they have joined, it is what they sign in with: theirs to change, not anybody else's
-        if (who.agreed_at) throw new Fail('They have joined with that address, so it cannot be changed for them.')
         if (await anyone(k, email)) throw new Fail('There is already an account with that address.')
-        await k.auth(`admin/users/${who.id}`, { method: 'PUT', body: { email } })
-        // what was shared with the wrong address was meant for this person
+        // for somebody who has joined, it is what they sign in with from now on. It counts at once: there may be nobody to email it to
+        await k.auth(`admin/users/${who.id}`, { method: 'PUT', body: { email, ...(who.agreed_at ? { email_confirm: true } : {}) } })
+        // what was shared with the address before was meant for this person
         await k.db('rpc/address_moved', { method: 'POST', body: { was: who.email, now_is: email } })
       }
       await k.db(`profiles?id=eq.${who.id}`, { method: 'PATCH', body: { name: String(body.name ?? '').trim().slice(0, 200), phone: String(body.phone ?? '').trim().slice(0, 60) } })
-      if (body.role === 'engineer' || body.role === 'customer') {
+      if (who.role !== 'creator' && (body.role === 'engineer' || body.role === 'customer')) {
         const why = await k.db<string | null>('rpc/change_kind', { method: 'POST', body: { who: who.id, kind: body.role } })
         if (why) throw new Fail(why)
         if (who.role === 'engineer' && body.role === 'customer' && (await firmBy(k, who.firm_id))) await syncFirm(k, who.firm_id!)

@@ -24,7 +24,7 @@ const withReadings = (p: Project) => p.certificates.filter((c) => FORM[c.formId]
 const HELP: Record<'expected' | 'tests' | 'points' | 'cert', string> = {
   expected: 'Worked out from the length and size of each cable. Only R1+R2, Zs and the ends of a ring can be worked out: insulation, polarity and RCD times have to be tested.',
   tests: 'What is written down on the Test tab.',
-  points: 'The highest R1+R2 and Zs taken at any point of each circuit.',
+  points: 'The highest R1+R2 and Zs taken at any point of each circuit, and the polarity where it is right at every one.',
   cert: 'What is on the certificate.',
 }
 
@@ -111,7 +111,7 @@ export default function AcrossSheet({ start, onClose }: { start?: AcrossStart; o
   return (
     <Modal
       wide
-      title="Carry readings across"
+      title={from.t === 'cert' && to.t === 'tests' ? 'Put these readings on the job' : 'Carry readings across'}
       onClose={onClose}
       footer={
         <>
@@ -228,7 +228,7 @@ export default function AcrossSheet({ start, onClose }: { start?: AcrossStart; o
         {plan.absent.length > 0 && (
           <div className="small muted">
             {plan.absent.length} circuit{plan.absent.length === 1 ? ' is' : 's are'} not on that certificate: {plan.absent.slice(0, 3).map((c) => c.name).join(', ')}
-            {plan.absent.length > 3 ? '…' : ''}. “Pull from the job”, on the certificate, adds {plan.absent.length === 1 ? 'it' : 'them'}.
+            {plan.absent.length > 3 ? '…' : ''}. “Bring in from the job”, on the certificate, adds {plan.absent.length === 1 ? 'it' : 'them'}.
           </div>
         )}
       </div>

@@ -6,10 +6,13 @@ import { today as localToday, uid } from '../model/ops'
 import type { Certificate, CertSnapshot, ID, Project, Settings } from '../model/types'
 import { settingsOn } from '../model/company'
 import { photosOn } from '../model/photos'
+import { dropFound, sharedOn, tellJob } from './both'
 import { differences } from './changes'
 import { settleCovers, takesCircuits } from './covers'
+import { equipmentFor } from './equipment'
+import { inspectedBefore } from './follow'
 import { nextNumber } from './numbering'
-import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, numbered, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
+import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, notHere, numbered, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -69,6 +72,9 @@ export function changesIn(p: Pick<Project, 'certificates'>, c: Certificate, form
 export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accepted: string[] = [], today = localToday()): void {
   const c = d.certificates.find((x) => x.id === id)
   if (!c || c.status === 'issued') return
+  tellJob(d, c)
+  delete c.gave
+  delete c.apart
   const photos = certPhotos(d, c)
   if (photos.length) c.photos = photos
   else delete c.photos
@@ -145,6 +151,7 @@ export function keepIssued(from: Project, to: Project, missing: boolean): Projec
 export function dropCert(d: Project, id: ID): void {
   const gone = d.certificates.find((c) => c.id === id)
   if (!gone) return
+  dropFound(d, gone)
   d.certificates = d.certificates.filter((c) => c.id !== id)
   const before = d.certificates.find((c) => c.id === gone.replaces)
   const after = d.certificates.filter((c) => c.replaces === id)
@@ -223,28 +230,25 @@ const MW_RESULTS = new Set(['r1r2', 'r2', 'ringR1', 'ringRn', 'ringR2', 'irV', '
 /** Columns of the other tables that are results. */
 const TABLE_RESULTS = new Set(['ir', 'cont', 'earth', 'result', 'visual', 'voc', 'isc', 'irr', 'irV', 'irPos', 'irNeg', 'tested', 'linked', 'func', 'duration', 'notes', 'fuse'])
 
-/**
- * A new draft that starts from an earlier certificate, carrying over only
- * what was asked for. It never carries signatures, the dates beside them, any
- * other date, the issued state or the revision history.
- */
-export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Project, s: Settings): Certificate {
-  const now = new Date().toISOString()
+/** What an earlier certificate has that a form asks for too, as far as it is wanted. Never a signature, a date or anything that is counted. */
+function comesOver(src: Certificate, form: FormDef, carry: Carry): Record<string, unknown> {
   const from = src.data
   const data: Record<string, unknown> = {}
   const schedule = carry.schedule || carry.results
   /** A result left behind. What did not apply to a circuit still does not. */
-  const without = (v: string | undefined) => (v?.trim() === 'N/A' ? 'N/A' : '')
+  const without = (v: unknown) => (notHere(v) ? 'N/A' : '')
   for (const sec of form.sections) {
     if (sec.kind === 'fields') {
       for (const f of sec.fields) {
         if (f.type === 'date' || f.auto || from[f.id] === undefined) continue
-        const result = sec.id === 'circuit' ? MW_RESULTS.has(f.id) : FOUND.has(f.id) || !DETAIL_SECTIONS.has(sec.id)
-        const keep = sec.id === 'circuit' ? (result ? carry.results : schedule) : result ? carry.results : carry.details
-        if (keep) data[f.id] = from[f.id]
+        const [circuit, detail] = [sec.id === 'circuit', DETAIL_SECTIONS.has(sec.id)]
+        const about = circuit ? schedule : carry.details
+        if ((circuit ? MW_RESULTS.has(f.id) : FOUND.has(f.id) || !detail) ? carry.results : about) data[f.id] = from[f.id]
+        else if (about && (circuit || detail) && notHere(from[f.id])) data[f.id] = 'N/A'
       }
     }
-    if (sec.kind === 'checklist' && carry.obs) {
+    // the same number is another item on another form
+    if (sec.kind === 'checklist' && carry.obs && form.id === src.formId) {
       for (const [k, v] of Object.entries(from)) if (k.startsWith(`chk:${sec.id}:`)) data[k] = v
       if (from[`extra:${sec.id}`]) data[`extra:${sec.id}`] = clone(from[`extra:${sec.id}`])
     }
@@ -253,7 +257,7 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
       const rowsIn = clone(from[tblKey(sec.id)]) as Row[]
       data[tblKey(sec.id)] = carry.results ? rowsIn : rowsIn.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, TABLE_RESULTS.has(k) || sec.columns.find((c) => c.id === k)?.type === 'tick' || sec.columns.find((c) => c.id === k)?.type === 'date' ? without(v) : v])))
     }
-    if (sec.kind === 'boards' && schedule) {
+    if (sec.kind === 'boards' && schedule && from.boards) {
       data.boards = boards(from).map((b): BoardSched => {
         const f: Row = {}
         for (const fd of BOARD_FIELDS) if (b.f[fd.id] !== undefined) f[fd.id] = carry.results || !BOARD_RESULTS.has(fd.id) ? b.f[fd.id] : without(b.f[fd.id])
@@ -272,12 +276,58 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
       for (const r of sec.roles) for (const part of ['name', 'position', 'company']) if (from[sigKey(r.id, part)] !== undefined) data[sigKey(r.id, part)] = from[sigKey(r.id, part)]
   }
   if (carry.results && from.exp) data.exp = from.exp
-  const cert: Certificate = { id: uid(), formId: src.formId, number: nextNumber(form.prefix, p.certificates, s.certSeq).number, status: 'draft', created: now, updated: now, data }
-  if (schedule && src.covers && !src.whole) cert.covers = [...src.covers]
+  return data
+}
+
+const filled = (v: unknown) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length)
+
+/**
+ * A new draft that starts from an earlier certificate, carrying over only
+ * what was asked for. It never carries signatures, the dates beside them, any
+ * other date, the issued state or the revision history. For another form,
+ * `fresh` is a new one of that form for this job: what comes over goes on it.
+ */
+export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Project, s: Settings, fresh?: Certificate): Certificate {
+  const over = comesOver(src, form, carry)
+  if (fresh) return { ...fresh, data: { ...fresh.data, ...Object.fromEntries(Object.entries(over).filter(([, v]) => filled(v))) } }
+  const now = new Date().toISOString()
+  // there is one before it now, whatever that one had to say about its own
+  if (form.id === 'eicr') Object.assign(over, inspectedBefore(p))
+  const cert: Certificate = { id: uid(), formId: form.id, number: nextNumber(form.prefix, p.certificates, s.certSeq).number, status: 'draft', created: now, updated: now, data: over }
+  if ((carry.schedule || carry.results) && src.covers && !src.whole) cert.covers = [...src.covers]
   if (src.about) cert.about = src.about
+  if (carry.details && src.data.of) cert.data.of = src.data.of
   // readings carried over keep the mark of when they were taken from the project; without them there is nothing to go stale
   if (carry.results && src.pulled) cert.pulled = { ...src.pulled }
   return cert
+}
+
+/** Forms about the same installation, visit after visit: what one says of the place is as true for the next. */
+const KIN = [['eic', 'eicr'], ['fire-install', 'fire-commission', 'fire-service'], ['fire-domestic'], ['el-completion', 'el-periodic'], ['pat'], ['pv']]
+
+/** The certificates of a job that a new one of this form can start from, the likeliest first: none where the job itself has the circuits. */
+export function earlierOn(p: Project, formId: string): Certificate[] {
+  const kin = KIN.find((k) => k.includes(formId))
+  if (!kin || (takesCircuits(formId) && p.circuits.length)) return []
+  const day = (c: Certificate) => c.issued ?? c.created.slice(0, 10)
+  // the last visit of the same kind says the most: a certificate for one new circuit since then does not list the rest
+  const same = (c: Certificate) => Number(formId !== 'eic' && c.formId === formId)
+  return p.certificates.filter((c) => kin.includes(c.formId) && !c.file && !c.replacedBy).sort((a, b) => same(b) - same(a) || day(b).localeCompare(day(a)) || b.updated.localeCompare(a.updated))
+}
+
+/** Whether there is anything to ask before a new one of this form is started: which circuits or which piece of equipment it is for, or what it starts from. `of`: what it is about is known already. */
+export const asksFirst = (p: Project, formId: string, of?: ID): boolean => (takesCircuits(formId) && p.circuits.length > 0) || (!of && equipmentFor(p, formId).length > 1) || earlierOn(p, formId).length > 0
+
+/** What the work was, and what was agreed about it: not so the next time, but on an inspection that follows another. */
+const THE_WORK = ['extent', 'workType', 'departures', 'riskAssessment', 'permittedExceptions', 'reason', 'agreedLimitations', 'agreedWith', 'operationalLimitations']
+
+/** What an earlier certificate says of the place, for the next one there to start from: nothing that was read or found. */
+export function samePlace(src: Certificate, form: FormDef): Record<string, unknown> {
+  const over = comesOver(src, form, { details: true, schedule: true, results: false, obs: false })
+  if (takesCircuits(form.id) && !(form.id === 'eicr' && src.formId === 'eicr')) for (const id of THE_WORK) delete over[id]
+  // an installation certificate is for new work: the boards are the same ones, and the circuits already on them are not what it is for
+  if (form.id === 'eic' && over.boards) over.boards = boards(over).map((b) => ({ ...b, circuits: [] }))
+  return Object.fromEntries(Object.entries(over).filter(([k, v]) => filled(v) && !k.startsWith('sig:')))
 }
 
 /** Everything filled in on one form that has a place on another, put onto it. What is there already stays where the first says nothing. */
@@ -303,7 +353,10 @@ export function changeForm(d: Project, id: ID, fresh: Certificate, was: FormDef,
   if (!old || old.status === 'issued') return
   const next = clone(fresh)
   carryAcross(old.data, was, form, next.data)
-  d.certificates[at] = { ...next, id: old.id, created: old.created }
+  // what the job took from it is still the same box, or the same observation, on the right form
+  const on = new Set(sharedOn(form.id))
+  const kept = (list: string[] | undefined) => list?.filter((x) => on.has(x) || (x.startsWith('obs:') && !!next.data.obs))
+  d.certificates[at] = { ...next, id: old.id, created: old.created, ...(old.gave ? { gave: kept(old.gave) } : {}), ...(old.apart ? { apart: kept(old.apart) } : {}) }
 }
 
 /** For a job duplicated as the start of another: no issued certificates go with it, and the drafts get numbers of their own and lose their signatures. */

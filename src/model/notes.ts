@@ -3,14 +3,15 @@
 // down on the job: the remarks typed against items, the observations dropped on
 // the plan, and the hold-ups recorded in the daily log.
 
-import { roomForItem } from '../geom/geom'
+import { type Put, closestOnSeg, pointInPoly, polyArea, roomAt, roomForItem, roomNameAt, toSite, v } from '../geom/geom'
 import { certShort, certTitle } from '../certs/names'
 import { kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
-import { circuitRef, nowIso, uid } from './ops'
+import { addObservation, circuitRef, nowIso, severalBuildings as several, uid } from './ops'
 import { ROAD_KIND } from './site'
 import type { Target } from './store'
-import type { Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Project } from './types'
+import { knownHere, whoIsHere } from '../platform/me'
+import type { Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Observation, Project, Settings, Vec2 } from './types'
 
 export const NOTE_KINDS: { id: NoteKind; label: string; plural: string; color: string; hint: string }[] = [
   { id: 'note', label: 'Note', plural: 'Notes', color: '#38bdf8', hint: 'Kept for reference' },
@@ -23,7 +24,6 @@ export const NOTE_KIND = Object.fromEntries(NOTE_KINDS.map((k) => [k.id, k])) as
 /** The trades and people a job most often waits on. */
 export const WAITING_ON = ['Plumber', 'Builder', 'Plasterer', 'Joiner', 'Tiler', 'Decorator', 'Kitchen fitter', 'Roofer', 'Client', 'Supplier', 'DNO', 'Building control']
 
-const several = (p: Project) => p.buildings.filter((b) => !b.grounds).length > 1
 
 /** "Kitchen · Ground floor · House": the building only where there is more than one. */
 export function placeWords(p: Project, b: Building | undefined, l: Level | undefined, room?: string): string {
@@ -39,10 +39,10 @@ export interface Subject {
 
 /** What a note is pinned to: its name, where it is, and how to get there. Undefined: it has gone. */
 export function subjectOf(p: Project, on: { t: NoteOn; id?: ID }): Subject | undefined {
-  const at = (it: { buildingId: ID; levelId: ID; x: number; y: number; angle: number }) => {
+  const at = (it: Put & { buildingId: ID; levelId: ID }) => {
     const b = p.buildings.find((x) => x.id === it.buildingId)
     const l = b?.levels.find((x) => x.id === it.levelId)
-    return placeWords(p, b, l, roomForItem(l, it)?.name)
+    return placeWords(p, b, l, roomNameAt(l, it))
   }
   switch (on.t) {
     case 'job':
@@ -109,7 +109,171 @@ export function subjectOf(p: Project, on: { t: NoteOn; id?: ID }): Subject | und
   }
 }
 
+// ───────────────────────── Put down on the plan ─────────────────────────
+
+type Spot = { buildingId?: ID; levelId?: ID; x?: number; y?: number }
+
+const storeyOf = (p: Project, at: Spot) => {
+  const b = p.buildings.find((x) => x.id === at.buildingId)
+  return { b, l: b?.levels.find((x) => x.id === at.levelId) }
+}
+
+/** How near an item something has to be put down to be about it, metres. */
+const BESIDE = 0.5
+
+/** The item something put down on the plan is about: the nearest within reach that is in the same room. */
+export function itemBeside(p: Project, at: Spot): Observation['on'] {
+  const { x, y, levelId } = at
+  const { l } = storeyOf(p, at)
+  if (!l || x === undefined || y === undefined) return undefined
+  const here = v(x, y)
+  const room = roomAt(l, here)?.id
+  let best: Observation['on']
+  let near = BESIDE
+  const offer = (t: 'point' | 'board' | 'asset', it: Put & { id: ID; levelId: ID }) => {
+    if (it.levelId !== levelId) return
+    const a = v(it.x, it.y)
+    const angle = it.angle ?? 0
+    // what is on a wall is drawn a little way into the room, and that is where it is tapped
+    const d = closestOnSeg(here, a, v(a.x + Math.cos(angle) * 0.25, a.y + Math.sin(angle) * 0.25)).d
+    if (d >= near || roomForItem(l, it)?.id !== room) return
+    near = d
+    best = { t, id: it.id }
+  }
+  for (const it of p.points) offer('point', it)
+  for (const it of p.boards) offer('board', it)
+  // the record of an item stands where the item does, and it is the item that is meant
+  for (const it of p.assets) if (!it.pointId && !it.boardId) offer('asset', it)
+  return best
+}
+
+/** The circuit an observation takes from the item it is about. */
+const circuitOn = (p: Project, on: Observation['on']): ID | undefined =>
+  on?.t === 'point' ? p.points.find((x) => x.id === on.id)?.circuitId : on?.t === 'asset' ? p.assets.find((x) => x.id === on.id)?.circuitId : undefined
+
+/**
+ * Put an observation down on the plan, or move it to another place. It is about
+ * `on`, or else the item it is beside, and goes on that item's circuit unless
+ * another has been chosen for it.
+ */
+export function setObsPlace(p: Project, o: Observation, at: Vec2, on = itemBeside(p, { ...o, x: at.x, y: at.y })) {
+  const chosen = o.circuitId !== circuitOn(p, o.on)
+  o.x = at.x
+  o.y = at.y
+  if (on) o.on = on
+  else delete o.on
+  if (chosen) return
+  const c = circuitOn(p, on)
+  if (c) o.circuitId = c
+  else delete o.circuitId
+}
+
+/** What a note put down there is about: the item it is beside, or the room or part of the garden it is in, or else the storey. */
+export function aboutAt(p: Project, at: Spot): Note['on'] {
+  const { b, l } = storeyOf(p, at)
+  const it = itemBeside(p, at)
+  if (it) return it
+  if (!b || !l) return { t: 'job' }
+  const here = v(at.x ?? 0, at.y ?? 0)
+  if (!b.grounds) {
+    const r = roomAt(l, here)
+    return r ? { t: 'room', id: r.id } : { t: 'level', id: l.id }
+  }
+  const site = toSite(b, here)
+  const g = (p.ground ?? []).filter((x) => !GROUND_KIND[x.kind]?.line && pointInPoly(site, x.pts)).sort((x, y) => Math.abs(polyArea(x.pts)) - Math.abs(polyArea(y.pts)))[0]
+  return g ? { t: 'ground', id: g.id } : { t: 'building', id: b.id }
+}
+
+/** Move a note that was put down on the plan. What it is about goes with where it is, unless something else has been chosen. */
+export function setNotePlace(p: Project, n: Note, at: Vec2) {
+  if (!n.at) return
+  const was = aboutAt(p, n.at)
+  n.at = { ...n.at, x: at.x, y: at.y }
+  if (n.on.t === was.t && n.on.id === was.id) n.on = aboutAt(p, n.at)
+}
+
+/** Where a mark about an item goes: out from the wall it is on, or up to one side of it, so that neither hides the other, and clear of any mark there already. */
+export function spotBeside(p: Project, it: { buildingId: ID; levelId: ID; x: number; y: number; angle: number }, onWall: boolean, gap: number): Vec2 {
+  const out = onWall ? v(Math.cos(it.angle), Math.sin(it.angle)) : v(Math.SQRT1_2, -Math.SQRT1_2)
+  const marks = [...p.observations.filter((o) => o.levelId === it.levelId && !o.resolved), ...(p.notebook ?? []).flatMap((n) => (n.at?.levelId === it.levelId && !n.done ? [n.at] : []))]
+  for (let n = 0; ; n++) {
+    // the second to the right of the first, the third to its left, and so on
+    const along = Math.ceil(n / 2) * (n % 2 ? 1 : -1) * gap * 0.6
+    const at = v(it.x + out.x * gap - out.y * along, it.y + out.y * gap + out.x * along)
+    if (!marks.some((m) => Math.hypot((m.x ?? Infinity) - at.x, (m.y ?? Infinity) - at.y) < gap * 0.4)) return at
+  }
+}
+
+/** Move an item to another place on its plan. What was put down about it goes along. */
+export function shiftItem(p: Project, t: 'point' | 'board' | 'asset', it: { id: ID; x: number; y: number }, to: Vec2) {
+  const by = { x: to.x - it.x, y: to.y - it.y }
+  it.x = to.x
+  it.y = to.y
+  if (!by.x && !by.y) return
+  const mine = (on: { t: string; id?: ID } | undefined) => on?.t === t && on.id === it.id
+  for (const o of p.observations) {
+    if (!mine(o.on) || o.x === undefined || o.y === undefined) continue
+    o.x += by.x
+    o.y += by.y
+  }
+  for (const n of p.notebook ?? []) if (n.at && mine(n.on)) n.at = { ...n.at, x: n.at.x + by.x, y: n.at.y + by.y }
+}
+
+/** Where an observation is, as the plan has it: the item it was put down on, and the room and storey that is in. */
+export function obsSubject(p: Project, o: Observation): Subject | undefined {
+  const s = o.on && subjectOf(p, o.on)
+  if (s) return s
+  const { b, l } = storeyOf(p, o)
+  if (!l || o.x === undefined || o.y === undefined) return undefined
+  return { name: '', where: placeWords(p, b, l, roomAt(l, v(o.x, o.y))?.name) }
+}
+
+/** The same on one line, as it goes on a report: "Cooker switch, Kitchen, Ground floor". */
+export function obsFromPlan(p: Project, o: Observation): string {
+  const s = obsSubject(p, o)
+  if (!s) return ''
+  // "Kitchen light" need not be followed by "Kitchen"
+  const said = s.name.toLowerCase()
+  return [s.name, ...s.where.split(' · ').filter((w) => !said.includes(w.toLowerCase()))].filter(Boolean).join(', ')
+}
+
+/** Where an observation is: what was typed, or else what the plan says. */
+export const obsWhere = (p: Project, o: Observation): string => (o.where.trim() ? o.where : obsFromPlan(p, o))
+
+/** An observation with its code and its words. Until it has both it is only begun, and goes on no certificate and to no customer. */
+export const isWritten = (o: Pick<Observation, 'code' | 'text'>): boolean => !!o.code && !!o.text.trim()
+
+/** An observation turned into a note, with its words, its place and its photos. It comes off the report, and the customer is not shown it. */
+export function obsToNote(p: Project, id: ID, kind: NoteKind = 'note') {
+  const o = p.observations.find((x) => x.id === id)
+  if (!o) return
+  const at = o.buildingId && o.levelId && o.x !== undefined && o.y !== undefined ? { buildingId: o.buildingId, levelId: o.levelId, x: o.x, y: o.y } : undefined
+  const on: Note['on'] = o.on ?? (at ? aboutAt(p, at) : o.circuitId ? { t: 'circuit', id: o.circuitId } : { t: 'job' })
+  // a note has no box for where it is: what was typed there is kept with the words
+  const text = [o.where.trim(), o.text.trim()].filter(Boolean).join(': ')
+  addNote(p, { id, text, kind, on, created: o.created, ...(at ? { at } : {}), ...(o.resolved && kind !== 'note' ? { done: true, doneAt: nowIso() } : {}) })
+  p.observations = p.observations.filter((x) => x.id !== id)
+  for (const x of p.photos ?? []) if (x.on.t === 'obs' && x.on.id === id) x.on = { t: 'note', id }
+}
+
+/** A note turned into an observation for the report, which has still to be given its code. */
+export function noteToObs(p: Project, id: ID) {
+  const n = p.notebook?.find((x) => x.id === id)
+  if (!n) return
+  const item = n.on.t === 'point' ? p.points.find((x) => x.id === n.on.id) : n.on.t === 'board' ? p.boards.find((x) => x.id === n.on.id) : n.on.t === 'asset' ? p.assets.find((x) => x.id === n.on.id) : undefined
+  const at = n.at ?? (item && { buildingId: item.buildingId, levelId: item.levelId, ...spotBeside(p, item, n.on.t !== 'asset', 0.4) })
+  const o = addObservation(p, { id, text: n.text, created: n.created, ...(at ?? {}), ...(item ? { h: item.h } : {}) })
+  if (at) setObsPlace(p, o, at, item ? { t: n.on.t as 'point', id: item.id } : undefined)
+  else if (n.on.t !== 'job') o.where = subjectOf(p, n.on)?.name ?? ''
+  if (n.on.t === 'circuit') o.circuitId = n.on.id
+  removeNote(p, id)
+  for (const x of p.photos ?? []) if (x.on.t === 'note' && x.on.id === id) x.on = { t: 'obs', id }
+}
+
 // ───────────────────────── Changing them ─────────────────────────
+
+/** Whose note it is, where that is known. On a phone that nobody in the firm has said is theirs, nobody is guessed at. */
+export const writer = (s: Pick<Settings, 'engineers'>): string | undefined => (knownHere(s) ? whoIsHere(s)?.name : undefined)
 
 export function addNote(p: Project, n: Partial<Note> & { text: string }): Note {
   p.notebook ??= []
@@ -166,8 +330,13 @@ export const notesOn = (p: Project, on: { t: NoteOn; id?: ID }): Note[] => (p.no
  * the job as a whole and keeps the name of what it was about.
  */
 export function keepNotes(p: Project) {
+  for (const o of p.observations) {
+    // with the item gone it is about the place it was at
+    if (o.on && !(o.on.t === 'point' ? p.points : o.on.t === 'board' ? p.boards : p.assets).some((x) => x.id === o.on!.id)) delete o.on
+  }
   if (!p.notebook?.length) return
   for (const n of p.notebook) {
+    if (n.at && !storeyOf(p, n.at).l) delete n.at
     if (n.on.t === 'job') continue
     if (subjectOf(p, n.on)) continue
     n.on = { t: 'job' }
@@ -183,7 +352,7 @@ export interface NoteView {
   id: ID
   text: string
   kind: NoteKind | 'issue'
-  code?: ObsCode
+  code?: ObsCode | ''
   who?: string
   /** Still wants something doing. */
   open: boolean
@@ -274,7 +443,7 @@ export function allNotes(p: Project): NoteView[] {
       on: n.on,
       about: n.on.t === 'job' ? '' : s?.name ?? '',
       where: s?.where ?? '',
-      target: s?.target,
+      target: n.at ? { t: 'note', id: n.id } : s?.target,
       when: n.created,
       due: n.due,
       by: n.by,
@@ -283,7 +452,7 @@ export function allNotes(p: Project): NoteView[] {
   const remark = (t: NoteOn, id: ID | undefined, text: string | undefined) => {
     if (!text?.trim()) return
     const s = subjectOf(p, { t, id })
-    out.push({ key: `r:${t}:${id ?? ''}`, source: 'remark', id: id ?? '', text: text.trim(), kind: 'note', open: false, done: false, client: false, on: { t, id }, about: t === 'job' ? '' : s?.name ?? '', where: s?.where ?? '', target: s?.target })
+    out.push({ key: `r:${t}:${id ?? ''}`, source: 'remark', id: id ?? '', text: text.trim(), kind: 'note', open: false, done: false, client: p.share?.remarks !== false, on: { t, id }, about: t === 'job' ? '' : s?.name ?? '', where: s?.where ?? '', target: s?.target })
   }
   remark('job', undefined, p.notes)
   for (const b of p.buildings) {
@@ -302,9 +471,7 @@ export function allNotes(p: Project): NoteView[] {
   for (const g of p.ground ?? []) remark('ground', g.id, g.notes)
 
   for (const o of p.observations) {
-    const b = p.buildings.find((x) => x.id === o.buildingId)
-    const l = b?.levels.find((x) => x.id === o.levelId)
-    const room = l && o.x !== undefined && o.y !== undefined ? roomForItem(l, { x: o.x, y: o.y, angle: 0 })?.name : undefined
+    const s = obsSubject(p, o)
     out.push({
       key: `o:${o.id}`,
       source: 'issue',
@@ -314,10 +481,10 @@ export function allNotes(p: Project): NoteView[] {
       code: o.code,
       open: o.code !== 'NOTE' && !o.resolved,
       done: o.resolved,
-      client: o.code !== 'NOTE',
+      client: o.code !== 'NOTE' && isWritten(o),
       on: { t: 'job' },
-      about: o.where,
-      where: placeWords(p, b, l, room),
+      about: o.where || s?.name || '',
+      where: s?.where ?? '',
       target: o.x !== undefined && o.buildingId ? { t: 'obs', id: o.id } : undefined,
       when: o.created,
     })
@@ -342,7 +509,8 @@ export function allNotes(p: Project): NoteView[] {
 
   const days = [...(p.progress?.days ?? [])].sort((a, b) => b.date.localeCompare(a.date))
   days.forEach((d, i) => {
-    if (!d.holdUps?.trim()) return
+    // one that was made into a note is told by the note
+    if (!d.holdUps?.trim() || d.held) return
     // only what was holding the job up on the last day logged is taken as still holding it up
     out.push({ key: `d:${d.id}`, source: 'day', id: d.id, text: d.holdUps.trim(), kind: 'waiting', open: i === 0, done: i > 0, client: false, on: { t: 'job' }, about: 'Daily log', where: '', when: d.date, by: d.engineer })
   })
@@ -351,59 +519,56 @@ export function allNotes(p: Project): NoteView[] {
 
 /** How many things are still to deal with: the same ones the Notes screen lists as such, counted without working out where each of them is. */
 export function openCount(p: Project): number {
-  const last = p.progress?.days.reduce<{ date: string; holdUps: string } | undefined>((a, d) => (!a || d.date > a.date ? d : a), undefined)
-  return (p.notebook ?? []).filter(isOpen).length + p.observations.filter((o) => o.code !== 'NOTE' && !o.resolved).length + certObservations(p).filter((x) => !x.done).length + (last?.holdUps?.trim() ? 1 : 0)
+  const last = p.progress?.days.reduce<{ date: string; holdUps: string; held?: ID } | undefined>((a, d) => (!a || d.date > a.date ? d : a), undefined)
+  return (p.notebook ?? []).filter(isOpen).length + p.observations.filter((o) => o.code !== 'NOTE' && !o.resolved).length + certObservations(p).filter((x) => !x.done).length + (last?.holdUps?.trim() && !last.held ? 1 : 0)
 }
 
-/** Change the remarks typed against an item — the same text as in its own panel. */
-export function setRemark(p: Project, on: { t: NoteOn; id?: ID }, text: string) {
+/** What holds the remarks on a thing. */
+function holderOf(p: Project, on: { t: NoteOn; id?: ID }): { notes?: string } | undefined {
+  const by = <T extends { id: ID }>(list: readonly T[] | undefined) => list?.find((x) => x.id === on.id)
+  const levels = () => p.buildings.flatMap((b) => b.levels)
   switch (on.t) {
     case 'job':
-      p.notes = text
-      return
-    case 'building': {
-      const b = p.buildings.find((x) => x.id === on.id)
-      if (b) b.notes = text
-      return
-    }
+      return p
+    case 'building':
+      return by(p.buildings)
     case 'room':
-      for (const b of p.buildings) for (const l of b.levels) for (const r of l.rooms) if (r.id === on.id) r.notes = text
-      return
+      return by(levels().flatMap((l) => l.rooms))
     case 'stair':
-      for (const b of p.buildings) for (const l of b.levels) for (const st of l.stairs ?? []) if (st.id === on.id) st.notes = text
-      return
-    case 'board': {
-      const b = p.boards.find((x) => x.id === on.id)
-      if (b) b.notes = text
-      return
-    }
-    case 'circuit': {
-      const c = p.circuits.find((x) => x.id === on.id)
-      if (c) c.notes = text
-      return
-    }
-    case 'point': {
-      const pt = p.points.find((x) => x.id === on.id)
-      if (pt) pt.notes = text
-      return
-    }
-    case 'asset': {
-      const a = p.assets.find((x) => x.id === on.id)
-      if (a) a.notes = text
-      return
-    }
-    case 'road': {
-      const r = p.roads?.find((x) => x.id === on.id)
-      if (r) r.notes = text
-      return
-    }
-    case 'ground': {
-      const g = p.ground?.find((x) => x.id === on.id)
-      if (g) g.notes = text
-      return
-    }
+      return by(levels().flatMap((l) => l.stairs ?? []))
+    case 'board':
+      return by(p.boards)
+    case 'circuit':
+      return by(p.circuits)
+    case 'point':
+      return by(p.points)
+    case 'asset':
+      return by(p.assets)
+    case 'road':
+      return by(p.roads)
+    case 'ground':
+      return by(p.ground)
   }
 }
+
+export const remarkOn = (p: Project, on: { t: NoteOn; id?: ID }): string => holderOf(p, on)?.notes ?? ''
+
+/** Change the remarks typed against a thing. */
+export function setRemark(p: Project, on: { t: NoteOn; id?: ID }, text: string) {
+  const x = holderOf(p, on)
+  if (x) x.notes = text
+}
+
+/** Make a remark, which goes to the client with the rest of the job, a note that does not. */
+export function remarkToNote(p: Project, on: { t: NoteOn; id?: ID }, by?: string) {
+  const text = remarkOn(p, on).trim()
+  if (!text) return
+  addNote(p, { text, on, by })
+  setRemark(p, on, '')
+}
+
+/** All that is written about a thing for anybody to read: its remarks, and the notes marked for the client to see. */
+export const openWords = (p: Project, on: { t: NoteOn; id?: ID }): string => [remarkOn(p, on), ...notesOn(p, on).flatMap((n) => (n.client ? [n.text] : []))].map((x) => x.trim()).filter(Boolean).join('; ')
 
 /** How long ago, in a few words. */
 export function ago(iso: string | undefined, now = Date.now()): string {
@@ -427,7 +592,7 @@ export function ago(iso: string | undefined, now = Date.now()): string {
  */
 export function guessKind(text: string): { kind: NoteKind; who?: string } | undefined {
   const t = text.trim()
-  const w = /^(?:still\s+)?wait(?:ing)?\s+(?:for|on)\s+(?:the\s+|a\s+)?([a-z][a-z' -]*?)(?=\s+(?:to|for|before|so|who|until|till|-)\b|\s*[-–—:,.;(]|$)/i.exec(t)
+  const w = /^(?:still\s+)?wait(?:ing)?\s+(?:for|on)\s+(?:the\s+|a\s+)?([a-z][a-z' -]*?)(?=\s+(?:to|for|before|so|who|until|till|in|at|on|with|about|-)\b|\s*[-–—:,.;(]|$)/i.exec(t)
   if (w) {
     const who = w[1].trim().split(/\s+/).slice(0, 3).join(' ')
     return { kind: 'waiting', who: who ? who[0].toUpperCase() + who.slice(1).toLowerCase() : undefined }

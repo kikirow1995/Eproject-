@@ -1,0 +1,403 @@
+/* The demos: the bar, the hand and the list of them. Fetched with the demos themselves. */
+
+/* The bar takes a strip of its own along the top; the app is moved down to make room, so nothing is ever under it. */
+html.touring #root {
+  padding-top: var(--tour-h, 0px);
+}
+/* it has left the room for the phone's clock already */
+html.touring :is(.main, .nav) {
+  --safe-t: 0px;
+}
+html.touring .scrim:not(.tour-own) {
+  padding-top: calc(var(--tour-h, 0px) + 12px);
+}
+html.touring :is(.find, .find-scrim, .pdf-view, .photo-view) {
+  top: var(--tour-h, 0px);
+}
+/* what the app says, and the way to undo it, goes below the bar and not behind it */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  html.touring .toast {
+    top: calc(var(--tour-h, 0px) + 62px);
+  }
+}
+html.touring body:has(.scrim) .toast {
+  top: calc(var(--tour-h, 0px) + 12px);
+}
+/* the demo's own questions stop it, so they have the whole screen, its bar with it: on a phone on its side there is little else */
+.scrim.tour-own {
+  z-index: 310;
+}
+.tourbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: calc(8px + var(--safe-t)) calc(12px + var(--safe-r)) 12px calc(14px + var(--safe-l));
+  background: var(--panel);
+  border-bottom: 1px solid var(--line-2);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+.tour-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tour-where {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+.tour-count {
+  color: var(--faint);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.tour-say {
+  font-size: 14px;
+  line-height: 1.4;
+  margin-top: 2px;
+  min-height: 2.8em;
+  color: var(--text);
+}
+/* what there is to watch after this one */
+.tour-then {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tour-ctl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.tour-play {
+  min-width: 92px;
+  justify-content: center;
+}
+.tour-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--line);
+}
+.tour-progress > i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+  opacity: 0.4;
+  transition: width 0.3s;
+}
+/* where one part ends and the next starts */
+.tour-progress > s {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--panel);
+}
+/* how long is left to read this step */
+.tour-progress > b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: tour-count linear forwards;
+}
+@keyframes tour-count {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.tour-shield {
+  position: fixed;
+  inset: var(--tour-h, 0px) 0 0 0;
+  z-index: 250;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+/* the page is being got ready for a later step: what goes by meanwhile is not worth watching */
+.tour-setting {
+  position: fixed;
+  inset: var(--tour-h, 0px) 0 0 0;
+  z-index: 255;
+  background: var(--bg);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.tour-ring {
+  position: fixed;
+  z-index: 260;
+  pointer-events: none;
+  border: 2.5px solid var(--accent);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 4px var(--accent-soft),
+    0 0 22px rgba(255, 178, 36, 0.5);
+  animation: tour-pulse 1.3s ease-in-out infinite;
+  transition:
+    left 0.22s,
+    top 0.22s,
+    width 0.22s,
+    height 0.22s;
+}
+@keyframes tour-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+/* the hand: it goes to a thing, and then taps it */
+.tour-hand {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 270;
+  pointer-events: none;
+  /* the same time as GLIDE in hand.ts */
+  transition:
+    transform 0.62s cubic-bezier(0.35, 0.05, 0.2, 1),
+    opacity 0.25s;
+}
+.tour-hand.away {
+  opacity: 0;
+}
+.tour-hand > svg {
+  display: block;
+  /* the tip of the finger is the point that is meant */
+  margin: -4px 0 0 -11px;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+.tour-hand > svg.down {
+  animation: tour-tap 0.34s ease-out;
+}
+@keyframes tour-tap {
+  40% {
+    transform: translateY(3px) scale(0.86);
+  }
+}
+.tour-hand > i {
+  position: absolute;
+  left: -20px;
+  top: -20px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid var(--accent);
+  animation: tour-drop 0.5s ease-out forwards;
+}
+@keyframes tour-drop {
+  from {
+    transform: scale(0.25);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-hand {
+    transition: opacity 0.2s;
+  }
+  .tour-ring {
+    animation: none;
+  }
+}
+
+/* ── the list of demos ── */
+.tour-shows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tour-show {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-2);
+  padding: 12px 14px;
+}
+.tour-show.next {
+  border-color: var(--accent);
+}
+.tour-show-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tour-show-words {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.tour-show .proj-ico {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.tour-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.tour-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  min-width: 0;
+}
+.tour-item:hover {
+  border-color: var(--line-2);
+}
+.tour-item.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.tour-item > .col {
+  flex: 1 1 auto;
+}
+.tour-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+.tour-how {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  /* on a phone every line of height is the drawing's: the bar is kept as short as four lines of words allow */
+  .tourbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding-top: calc(6px + var(--safe-t));
+    padding-bottom: 9px;
+  }
+  .tour-say {
+    font-size: 12.5px;
+    line-height: 1.34;
+    min-height: calc(4 * 1.34em);
+    margin-top: 1px;
+  }
+  .tour-ctl {
+    justify-content: space-between;
+  }
+  .tour-ctl .icon-btn,
+  .tour-ctl .btn {
+    height: 36px;
+  }
+  .tour-ctl .icon-btn {
+    width: 40px;
+  }
+  .tour-ctl .tour-pick span {
+    display: none;
+  }
+  /* the bar says what is being done: the plan's own line of help would only lie over the drawing */
+  html.touring .workspace > .float.hint {
+    display: none;
+  }
+  /* while it plays the tabs are put away: the drawing has their room */
+  html.tour-nonav .app {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  html.tour-nonav .nav {
+    display: none;
+  }
+  html.tour-nonav .main {
+    padding-bottom: var(--safe-b);
+  }
+}
+/* a Duo opened out, stood up: the same words take three lines at the most */
+@media (min-width: 560px) and (max-width: 760px) and (min-height: 521px) {
+  .tour-say {
+    min-height: calc(3 * 1.34em);
+  }
+}
+/* the smallest phones: the way out of the demo is the last button of the row, and has to be on it */
+@media (max-width: 350px) {
+  .tour-ctl {
+    gap: 2px;
+  }
+  .tour-ctl .icon-btn {
+    width: 36px;
+  }
+  .tour-ctl .btn {
+    padding-inline: 9px;
+  }
+  .tour-play {
+    min-width: 0;
+  }
+}
+/* a phone on its side: every line of height counts */
+@media (max-height: 520px) {
+  .tourbar {
+    padding-top: calc(5px + var(--safe-t));
+    padding-bottom: 8px;
+  }
+  .tour-say {
+    font-size: 12.5px;
+    line-height: 1.32;
+    min-height: 2.6em;
+  }
+  .tour-ctl .tour-pick span {
+    display: none;
+  }
+  .tour-play {
+    min-width: 0;
+  }
+  html.touring .workspace > .float.hint {
+    display: none;
+  }
+}

@@ -5,8 +5,9 @@ import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { safeName } from '../model/actions'
 import { MAT_GROUPS } from '../model/materials'
-import { fmtDate } from '../model/progress'
-import { addDays, money, paidTo, priceUp, tradeOf } from '../model/quote'
+import { sumsFor, type Bill } from '../model/papers'
+import { fmtDate, localToday } from '../model/progress'
+import { addDays, goesOn, included, money, paidTo, priceUp, tradeOf, type Sums } from '../model/quote'
 import type { Project, Quote, Settings } from '../model/types'
 import { ACCENT, BAR, clip, INK, LINE, MUTED, appFont, letterhead, penFor } from './kit'
 
@@ -15,8 +16,8 @@ const M = 16
 /** What it is for: in its own words, or else the job. */
 const workOf = (p: Project, q: Quote): string => q.title?.trim() || p.name
 
-/** The lines the client sees, as set out. They always add up to the net. */
-export function clientLines(p: Project, q: Quote, s: Settings, sum = priceUp(p, q, tradeOf(s).prices)): { text: string; qty?: string; amount?: number }[] {
+/** The lines the client sees, as set out, with what has been asked for already taken off an invoice. They always add up to the net. */
+export function clientLines(p: Project, q: Quote, s: Settings, sum: Sums & Partial<Pick<Bill, 'less'>> = priceUp(p, q, tradeOf(s).prices)): { text: string; qty?: string; amount?: number }[] {
   const own = q.lines.filter((l) => l.text.trim() || l.price).map((l) => ({ text: l.text.trim() || 'Other work', qty: l.qty === 1 && !l.unit ? '' : `${l.qty}${l.unit ? ` ${l.unit}` : ''}`, amount: Math.round(l.qty * l.price * 100) / 100 }))
   const out: { text: string; qty?: string; amount?: number }[] = []
   if (q.detail === 'lines') {
@@ -28,23 +29,26 @@ export function clientLines(p: Project, q: Quote, s: Settings, sum = priceUp(p, 
     else if (short) out.push({ text: 'Labour', amount: short })
   } else if (q.detail === 'sections') {
     if (sum.materials) out.push({ text: 'Materials', amount: sum.materials })
-    if (sum.labour) out.push({ text: 'Labour', amount: sum.labour })
+    // with nothing put against the materials, calling it labour would say that they are extra
+    if (sum.labour) out.push({ text: !sum.materials && sum.unpriced ? 'The work described' : 'Labour', amount: sum.labour })
   } else {
     const all = sum.materials + sum.labour
     if (all) out.push({ text: 'Labour and materials for the work described', amount: Math.round(all * 100) / 100 })
   }
   out.push(...own)
   if (sum.discount) out.push({ text: 'Discount', amount: -sum.discount })
+  for (const x of sum.less ?? []) out.push({ text: `Less the ${x.part === 'deposit' ? 'deposit' : 'part'} on invoice ${x.no}, ${fmtDate(x.date)}`, amount: -x.net })
   return out
 }
 
-export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'quote' | 'invoice'): Promise<jsPDF> {
+export async function buildQuotePdf(p: Project, as: Quote, s: Settings, kind: 'quote' | 'invoice'): Promise<jsPDF> {
+  const q = goesOn(as, kind, localToday())
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
   const { font: FONT, T } = await appFont(doc)
   const W = doc.internal.pageSize.getWidth()
   const H = doc.internal.pageSize.getHeight()
   const t = tradeOf(s)
-  const sum = priceUp(p, q, t.prices)
+  const sum = sumsFor(p, q, kind, t.prices)
   const { payTo, vatNo } = paidTo(p, q, t)
   const inv = kind === 'invoice' ? q.invoice : undefined
   let y = M
@@ -66,6 +70,14 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
       y += step
     }
   }
+  const heading = (words: string) => {
+    ensure(14)
+    doc.setFillColor(...ACCENT)
+    doc.rect(M, y, 1.2, 4.6, 'F')
+    font(9.6, true)
+    doc.text(T(words), M + 3.4, y + 3.6)
+    y += 7
+  }
 
   // who it is from
   y = await letterhead(doc, { font, T }, s.company, {
@@ -73,7 +85,7 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
     y,
     title: inv ? 'Invoice' : 'Quote',
     facts: inv ? [inv.number, fmtDate(inv.date), `Pay by ${fmtDate(addDays(inv.date, inv.dueDays))}`] : [q.number, fmtDate(q.date), `Valid until ${fmtDate(addDays(q.date, q.validDays))}`],
-    extra: vatNo && q.vat !== undefined ? `VAT number ${vatNo}` : undefined,
+    extra: [s.company.registration.trim() && [s.company.scheme.trim(), s.company.registration.trim()].filter(Boolean).join(' '), vatNo && q.vat !== undefined && `VAT number ${vatNo}`].filter(Boolean).join('  ·  '),
   })
   const flat = (x: string) => x.replace(/\s*\n\s*/g, ', ')
 
@@ -102,6 +114,32 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
     y += 3
   }
 
+  // what it takes in, before what it comes to: a price on its own says nothing of what it is for
+  const words = included(p, q, sum).trim()
+  if (words) {
+    heading(inv ? 'What was done' : 'What is included')
+    for (const line of words.split('\n').map((x) => x.trim()).filter(Boolean)) {
+      const [, what, rest] = /^([^:]{2,24}):\s+(.+)$/.exec(line) ?? []
+      if (!what) {
+        para(line, 9)
+        continue
+      }
+      font(9)
+      const said = doc.splitTextToSize(T(rest), W - 2 * M - 42) as string[]
+      ensure(Math.min(said.length, 4) * 4.32)
+      font(9, false, MUTED)
+      doc.text(T(what), M, y + 3.24)
+      for (const ln of said) {
+        ensure(4.32)
+        font(9)
+        doc.text(ln, M + 42, y + 3.24)
+        y += 4.32
+      }
+      y += 0.9
+    }
+    y += 3
+  }
+
   const lines = clientLines(p, q, s, sum)
   const counts = lines.some((l) => l.qty)
   autoTable(doc, {
@@ -112,7 +150,8 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
     headStyles: { font: FONT, fontStyle: 'bold', fillColor: BAR, textColor: INK },
     columnStyles: counts ? { 1: { cellWidth: 24, halign: 'right' }, 2: { cellWidth: 32, halign: 'right' } } : { 1: { cellWidth: 32, halign: 'right' } },
     head: [(counts ? ['Description', 'Number', 'Amount'] : ['Description', 'Amount']).map(T)],
-    body: lines.map((l) => (counts ? [l.text, l.qty ?? '', money(l.amount ?? 0)] : [l.text, money(l.amount ?? 0)]).map(T)),
+    // something put in with no price of its own is part of the rest
+    body: lines.map((l) => (counts ? [l.text, l.qty ?? '', l.amount ? money(l.amount) : 'Included'] : [l.text, l.amount ? money(l.amount) : 'Included']).map(T)),
     didParseCell: (d) => {
       if (d.section === 'head' && d.column.index > 0) d.cell.styles.halign = 'right'
     },
@@ -152,12 +191,7 @@ export async function buildQuotePdf(p: Project, q: Quote, s: Settings, kind: 'qu
 
   const part = (head: string, text: string | undefined) => {
     if (!text?.trim()) return
-    ensure(14)
-    doc.setFillColor(...ACCENT)
-    doc.rect(M, y, 1.2, 4.6, 'F')
-    font(9.6, true)
-    doc.text(T(head), M + 3.4, y + 3.6)
-    y += 7
+    heading(head)
     para(text.trim(), 9)
     y += 4
   }

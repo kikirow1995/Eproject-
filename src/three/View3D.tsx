@@ -1,18 +1,24 @@
-import { ArrowDown, ArrowUp, BrickWall, Camera, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, Plug, Ruler, Trees, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BrickWall, Camera, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Plug, Ruler, Trees, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { placedIn3D } from '../model/place'
 import { placeBoard, placeItem } from '../model/placing'
-import { useProject, useStore, useUi, type Target } from '../model/store'
-import type { ID, Selection } from '../model/types'
+import { chooseLayers, useProject, useStore, useUi, type Target } from '../model/store'
+import type { ID, Project } from '../model/types'
+import { usualHeight } from '../model/usual'
 import { DiagramHud } from '../features/Diagram'
 import { OperateHud } from '../features/Operate'
-import { operateAt, setIsOn, setOperate, workingOf } from '../model/operate'
+import { groupsOfSwitch } from '../model/lighting'
+import { isPressed, operateAt, setOperate, workingOf } from '../model/operate'
 import { RoofIcon } from '../features/Roof'
 import { openWall } from './BackToWalk'
 import { MiniMap } from './MiniMap'
 import { PictureSheet } from './PictureSheet'
 import { ShowRound } from './ShowRound'
-import { Viewer, type Measured, type Pose, type WallSpot } from './viewer'
+import { openView } from './keep'
+import { showRound } from './round'
+import type { Measured, Viewer, WallSpot } from './viewer'
+import { remember, type Stood } from './walk'
+import { useWalking } from './walking'
 import { placeOf, roomAt, sayWhat, targetName } from './where'
 import './three.css'
 
@@ -31,32 +37,43 @@ export function View3D() {
   const host = useRef<HTMLDivElement>(null)
   const marker = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
-  const [pose, setPose] = useState<Pose | null>(null)
   const [failed, setFailed] = useState(false)
+  /** How many times it has been asked for again after it could not be had. */
+  const [tries, setTries] = useState(0)
   /** What was being looked for, once it has been reached. */
   const [here, setHere] = useState<string>()
-  const [look, setLook] = useState<Selection>(null)
   const [aiming, setAiming] = useState(false)
+  /** A floor that has been tapped from outside, to be walked on. */
+  const [spot, setSpot] = useState<Stood>()
   const [wall, setWall] = useState<WallSpot>()
   const [more, setMore] = useState(false)
-  const [round, setRound] = useState(false)
-  const [picture, setPicture] = useState<Blob>()
+  const [picture, setPicture] = useState<{ blob: Blob; where: string }>()
   const [measuring, setMeasuring] = useState(false)
   const [measured, setMeasured] = useState<Measured | null>(null)
   const [hint, setHint] = useState(!walked)
   const walk = ui.mode === 'walk'
+  const round = walk && !!ui.round
   /** The item tray is open: taps in the view put things down. */
   const placing = ui.tool === 'point' || ui.tool === 'board'
-  /** The job's own switches being worked: what is on. */
+  /** The job's own switches being worked: what is on, and which way each gang has been pressed. */
   const work = useMemo(() => {
     if (!ui.operate) return undefined
     const { lit, spin } = workingOf(p, ui.sw, ui.off)
-    return { lit, spin, pressed: new Set(p.switching.filter((g) => setIsOn(g, ui.sw)).flatMap((g) => g.switches)), day: !!ui.day }
+    const pressed = new Set([...new Set(p.switching.flatMap((g) => g.switches))].flatMap((id) => groupsOfSwitch(p, id).flatMap((g, i) => (isPressed(ui.sw, g.id, id) ? [`${id}:${i}`] : []))))
+    return { lit, spin, pressed, day: !!ui.day }
   }, [p, ui.operate, ui.sw, ui.off, ui.day])
+
+  /** Go in on foot and stand on the floor that was tapped. */
+  const walkIn = useCallback((s: Stood) => {
+    const st = useStore.getState()
+    if (!st.project) return
+    remember(st.project.id, s)
+    st.setUi({ mode: 'walk', buildingId: s.buildingId, levelId: s.levelId, selection: null })
+  }, [])
 
   useEffect(() => {
     try {
-      const vw = new Viewer(host.current!, {
+      const { viewer: vw, close } = openView(p.id, host.current!, {
         onPick: (sel) => {
           if (useStore.getState().ui.operate) return operateAt(sel && 'id' in sel ? { t: sel.t, id: sel.id } : null)
           select(sel)
@@ -66,7 +83,7 @@ export function View3D() {
             if (pt?.circuitId && st.ui.diagram) st.setUi({ activeCircuitId: pt.circuitId })
           }
         },
-        onPose: setPose,
+        onPose: (pose) => useWalking.setState({ pose }),
         onLevel: (buildingId, levelId) => useStore.getState().setUi({ buildingId, levelId }),
         onArrive: (t) => {
           const st = useStore.getState()
@@ -74,16 +91,19 @@ export function View3D() {
           // found: nothing left to point at
           if (st.ui.target?.t === t.t && st.ui.target.id === t.id) st.setUi({ target: undefined })
         },
-        onLook: setLook,
+        onLook: (look) => useWalking.setState({ look }),
         onAim: setAiming,
         onMeasure: setMeasured,
         onWall: setWall,
+        onFloor: (at, go) => (at && go ? walkIn(at) : setSpot(at)),
+        onLost: () => setFailed(true),
         onPlace: (hit) => {
           const st = useStore.getState()
           if (!st.project) return
           if (!hit) return st.toast('Tap a wall, the floor or the ceiling inside a building.')
           const board = st.ui.tool === 'board'
-          const at = placedIn3D(st.project, board ? 'board' : st.ui.placeKind, hit)
+          const { placeKind: kind, placeH } = st.ui
+          const at = placedIn3D(st.project, board ? 'board' : kind, hit, (q) => usualHeight(st.project!, q, kind, placeH))
           if ('error' in at) return st.toast(at.error)
           // the view stays as it is, whichever storey the item went on
           if (st.ui.mode === '3d' && (hit.levelId !== st.ui.levelId || hit.buildingId !== st.ui.buildingId)) {
@@ -96,15 +116,14 @@ export function View3D() {
       })
       vw.markerEl = marker.current
       viewer.current = vw
-      ;(window as unknown as { __viewer?: Viewer }).__viewer = vw
       return () => {
-        vw.dispose()
+        close()
         viewer.current = null
       }
     } catch {
       setFailed(true)
     }
-  }, [select])
+  }, [select, walkIn, p.id, tries])
 
   const goAsked = !!ui.target && ui.teleportNonce > 0 && !(lastGo?.nonce === ui.teleportNonce && lastGo.target === ui.target && lastGo.project === p.id)
   const shotAsked = !!ui.shot && ui.shot.nonce !== lastShot
@@ -127,7 +146,7 @@ export function View3D() {
       hold: goAsked || shotAsked,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p, walk, ui.layers, ui.hidden, ui.solo, ui.selection, ui.target, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, placing, work, measuring])
+  }, [tries, p, walk, ui.layers, ui.hidden, ui.solo, ui.selection, ui.target, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, placing, work, measuring])
 
   // somewhere asked for from outside — a search, an item's own panel: gone to once
   useEffect(() => {
@@ -148,12 +167,15 @@ export function View3D() {
     const { nonce, from, to } = ui.shot
     setTimeout(() => (lastShot = nonce))
     viewer.current?.shot(from, to)
+    setHere(undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.shot?.nonce, walk])
 
-  const building = p.buildings.find((b) => b.id === (pose?.buildingId ?? ui.buildingId)) ?? p.buildings[0]
+  const onB = useWalking((s) => (walk && s.pose?.buildingId) || ui.buildingId)
+  const onL = useWalking((s) => (walk && s.pose?.levelId) || ui.levelId)
+  const building = p.buildings.find((b) => b.id === onB) ?? p.buildings[0]
   const levels = useMemo(() => [...building.levels].sort((a, b) => a.elevation - b.elevation), [building])
-  const curLevel = levels.find((l) => l.id === (walk ? pose?.levelId ?? ui.levelId : ui.levelId)) ?? levels[0]
+  const curLevel = levels.find((l) => l.id === onL) ?? levels[0]
   const li = levels.indexOf(curLevel)
   // the view goes along with whatever storey is picked, here or in the bar at the top
   const goLevel = (d: number) => {
@@ -161,11 +183,19 @@ export function View3D() {
     if (nl) setUi({ levelId: nl.id, buildingId: building.id })
   }
 
-  // what is said for a moment and then taken away
+  // what is said for a moment and then taken away: sooner by whoever has walked on, or been taken somewhere else
   useEffect(() => {
     if (!here) return
-    const t = setTimeout(() => setHere(undefined), 4500)
-    return () => clearTimeout(t)
+    const gone = () => setHere(undefined)
+    const t = setTimeout(gone, 4500)
+    const from = useWalking.getState().pose
+    const stop = useWalking.subscribe(({ pose }) => {
+      if (from && pose && (pose.levelId !== from.levelId || Math.hypot(pose.x - from.x, pose.z - from.z) > 3)) gone()
+    })
+    return () => {
+      clearTimeout(t)
+      stop()
+    }
   }, [here])
   useEffect(() => {
     if (!wall) return
@@ -175,27 +205,36 @@ export function View3D() {
   useEffect(() => {
     setMore(false)
     setWall(undefined)
+    setSpot(undefined)
     setHere(undefined)
-    if (!walk) setRound(false)
   }, [walk])
   // the line of help goes once somebody has got about
-  const set = useRef<Pose | null>(null)
   useEffect(() => {
-    if (!pose || walked) return
-    set.current ??= pose
-    if (Math.hypot(pose.x - set.current.x, pose.z - set.current.z) < 1.5) return
-    walked = true
-    const t = setTimeout(() => setHint(false), 1500)
-    return () => clearTimeout(t)
-  }, [pose])
+    if (walked) return
+    let set: { x: number; z: number } | undefined
+    let t: ReturnType<typeof setTimeout> | undefined
+    const stop = useWalking.subscribe(({ pose }) => {
+      if (!pose || walked) return
+      set ??= pose
+      if (Math.hypot(pose.x - set.x, pose.z - set.z) < 1.5) return
+      walked = true
+      t = setTimeout(() => setHint(false), 1500)
+    })
+    return () => {
+      stop()
+      clearTimeout(t)
+    }
+  }, [])
 
-  /** The room being stood in. */
-  const placeName = () => pose && roomAt(building, curLevel, pose)?.name
-  const takePicture = () =>
-    void viewer.current?.picture().then((b) => {
-      if (b) setPicture(b)
+  const takePicture = () => {
+    const at = useWalking.getState().pose
+    // the room being stood in, or what is being looked at from outside
+    const where = walk ? [at && roomAt(building, curLevel, at)?.name, curLevel?.name].filter(Boolean).join(', ') : ui.layers.allLevels ? building.name : `${building.name}, ${curLevel?.name}`
+    void viewer.current?.picture().then((blob) => {
+      if (blob) setPicture({ blob, where })
       else useStore.getState().toast('The picture could not be taken. Try again.')
     })
+  }
   const behind = (w = viewer.current?.wallAhead()) => {
     setMore(false)
     setWall(undefined)
@@ -215,7 +254,12 @@ export function View3D() {
 
   // joystick
   const joy = useRef<HTMLDivElement>(null)
-  const [knob, setKnob] = useState({ x: 0, y: 0 })
+  const knob = useRef<HTMLDivElement>(null)
+  /** Push the stick over, with its knob: from −1 to 1 each way. */
+  const push = (x: number, y: number) => {
+    if (knob.current) knob.current.style.transform = `translate(${x * 34}px, ${y * 34}px)`
+    if (viewer.current) viewer.current.joy = { x: x * 0.9, y: -y }
+  }
   const joyMove = (e: React.PointerEvent) => {
     const r = joy.current!.getBoundingClientRect()
     let x = (e.clientX - (r.left + r.width / 2)) / (r.width / 2)
@@ -225,25 +269,27 @@ export function View3D() {
       x /= l
       y /= l
     }
-    setKnob({ x, y })
-    if (viewer.current) viewer.current.joy = { x: x * 0.9, y: -y }
+    push(x, y)
   }
-  const joyEnd = () => {
-    setKnob({ x: 0, y: 0 })
-    if (viewer.current) viewer.current.joy = { x: 0, y: 0 }
-  }
-  // the walk was left with a thumb still on the stick: it is not to be found pushed over the next time
-  useEffect(() => setKnob({ x: 0, y: 0 }), [walk])
+  const joyEnd = () => push(0, 0)
 
   const tw = ui.target ? placeOf(p, ui.target)?.pos : undefined
-  const seen = walk && !placing && !measuring ? sayWhat(p, look) : undefined
 
   if (failed)
     return (
-      <div className="canvas-fill row center">
+      // a page of its own, and not the view made over: the dead picture would be left standing in that
+      <div key="failed" className="canvas-fill row center">
         <div className="empty">
-          <b>3D view is not available on this device</b>
-          <span>WebGL could not be started. The 2D plan and every other part of the app still work.</span>
+          <b>The 3D could not be started</b>
+          <span>This device would not draw it just now. It can help to close other apps, or other pages that are open. The plan and everything else still work.</span>
+          <div className="row center" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn primary" onClick={() => (setFailed(false), setTries(tries + 1))}>
+              Try again
+            </button>
+            <button className="btn" onClick={() => setUi({ mode: '2d' })}>
+              Show the plan
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -252,7 +298,7 @@ export function View3D() {
     <div className={`canvas-fill view3d ${walk ? 'walk' : ''}`}>
       <div ref={host} style={{ position: 'absolute', inset: 0 }} />
       {walk && <div className="crosshair" />}
-      {seen && <div className="look-at">{seen}</div>}
+      {walk && !placing && !measuring && !ui.layers.plain && <LookAt p={p} />}
 
       {/* marker that follows the target on screen */}
       <div
@@ -304,9 +350,9 @@ export function View3D() {
             onPointerUp={joyEnd}
             onPointerCancel={joyEnd}
           >
-            <div className="knob" style={{ transform: `translate(${knob.x * 34}px, ${knob.y * 34}px)` }} />
+            <div className="knob" ref={knob} />
           </div>
-          {curLevel && <MiniMap p={p} b={building} l={curLevel} pose={pose} target={tw} low={!!ui.target || !!here || measuring} onGo={(x, z) => viewer.current?.moveTo(x, z)} />}
+          {curLevel && <MiniMap p={p} b={building} l={curLevel} target={tw} low={!!ui.target || !!here || measuring} onGo={(x, z) => viewer.current?.moveTo(x, z)} />}
         </>
       )}
 
@@ -315,8 +361,13 @@ export function View3D() {
           <BrickWall size={16} /> What’s behind this wall
         </button>
       )}
-      {round && walk && <ShowRound at={pose} onGo={goTo} onClose={() => setRound(false)} />}
-      {picture && <PictureSheet blob={picture} where={walk ? [placeName(), curLevel?.name].filter(Boolean).join(', ') : ui.layers.allLevels ? building.name : `${building.name}, ${curLevel?.name}`} onClose={() => setPicture(undefined)} />}
+      {spot && !walk && !placing && !measuring && !ui.operate && !ui.selection && (
+        <button className="btn primary float wall-chip" onClick={() => walkIn(spot)}>
+          <Footprints size={16} /> Walk here
+        </button>
+      )}
+      {round && <ShowRound onGo={goTo} onClose={() => showRound(false)} />}
+      {picture && <PictureSheet {...picture} onClose={() => setPicture(undefined)} />}
 
       {more && <div className="hud-scrim" onClick={() => setMore(false)} />}
       <div className="float hud-actions">
@@ -354,7 +405,7 @@ export function View3D() {
         {!walk && (
           <button
             className={`icon-btn ${ui.layers.allLevels ? 'on' : ''}`}
-            onClick={() => setLayers({ allLevels: !ui.layers.allLevels })}
+            onClick={() => chooseLayers({ allLevels: !ui.layers.allLevels })}
             title={ui.layers.allLevels ? 'Cut away to the level being worked on' : 'Show the whole building, roof and all'}
             aria-label="Whole building"
             aria-pressed={ui.layers.allLevels}
@@ -368,11 +419,12 @@ export function View3D() {
         {more && (
             <div className="float hud-more" role="menu">
               <MoreRow icon={<Camera size={17} />} label="Take a picture of this" onClick={() => (setMore(false), takePicture())} />
+              <MoreRow icon={<PaintRoller size={17} />} label="As it will look" on={ui.layers.plain} onClick={() => (setMore(false), setLayers({ plain: !ui.layers.plain }))} />
               {walk && <MoreRow icon={<BrickWall size={17} />} label="What’s behind this wall" onClick={() => behind()} />}
               <MoreRow icon={<Ruler size={17} />} label="Tape measure" on={measuring} onClick={() => measure(!measuring)} />
               {walk ? (
                 <>
-                  <MoreRow icon={<Footprints size={17} />} label="Show someone round" on={round} onClick={() => (setMore(false), setRound(!round))} />
+                  <MoreRow icon={<Footprints size={17} />} label="Show someone round" on={round} onClick={() => (setMore(false), showRound(!round))} />
                   <MoreRow icon={<Ghost size={17} />} label="Walk through walls" on={ui.ghost} onClick={() => (setMore(false), setUi({ ghost: !ui.ghost }))} />
                 </>
               ) : null}
@@ -381,7 +433,7 @@ export function View3D() {
         )}
       </div>
 
-      {ui.diagram && <DiagramHud pose={walk ? pose : null} />}
+      {ui.diagram && <Wiring walk={walk} />}
       {ui.operate && <OperateHud />}
 
       {walk && hint && !more && !ui.target && !ui.selection && !here && !ui.diagram && !placing && !ui.operate && !measuring && !round && (
@@ -393,6 +445,19 @@ export function View3D() {
 }
 
 const coarse = () => window.matchMedia('(pointer: coarse)').matches
+
+/** What is under the cross in the middle of the view. */
+function LookAt({ p }: { p: Project }) {
+  const look = useWalking((s) => s.look)
+  const what = sayWhat(p, look)
+  return what && <div className="look-at">{what}</div>
+}
+
+/** The wiring diagram, which follows whoever is walking. */
+function Wiring({ walk }: { walk: boolean }) {
+  const pose = useWalking((s) => s.pose)
+  return <DiagramHud pose={walk ? pose : null} />
+}
 
 function MoreRow({ icon, label, on, onClick }: { icon: ReactNode; label: string; on?: boolean; onClick: () => void }) {
   return (

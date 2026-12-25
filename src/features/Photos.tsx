@@ -14,13 +14,14 @@ import { useKept } from '../platform/kept'
 import { getPicture, getThumb, putPicture, readPicture } from '../platform/pictures'
 import { FindBox, Pick, Under } from '../ui/Arrange'
 import { Empty, Seg, Text, Toggle } from '../ui/kit'
+import { useSought } from './jobs'
 import './work.css'
 
 const act = () => useStore.getState()
 type On = { t: PhotoOn; id?: ID }
 
 /** Read pictures in, keep them, and pin them to what they are of. */
-async function takeIn(files: FileList | File[] | null, on: On) {
+export async function takeIn(files: FileList | File[] | null, on: On) {
   const all = [...(files ?? [])]
   // the job they are of, wherever the screen has got to by the time they have been read
   const job = act().project
@@ -431,6 +432,13 @@ export function PhotosView() {
   const [typed, setTyped] = useState('')
   const [open, setOpen] = useState<ID>()
   const all = p.photos ?? []
+  // looked for by name: it is up as soon as the page is
+  const sought = useSought((s) => s.id)
+  useEffect(() => {
+    if (!sought || !p.photos?.some((x) => x.id === sought)) return
+    useSought.setState({ id: undefined })
+    setOpen(sought)
+  }, [sought, p.photos])
   const groups = useMemo(() => {
     const m = new Map<string, Photo[]>()
     const found = (p.photos ?? []).filter((x) => {

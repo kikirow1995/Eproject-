@@ -1,0 +1,61 @@
+// A job copied for another place. How it is drawn and wired is what is wanted again. What was measured, noted, agreed and
+// written up at the first one belongs to that one, and comes only if it is asked for.
+
+import type { Project } from './types'
+
+export interface Bring {
+  /** Readings, and the certificates started from them. */
+  results?: boolean
+  /** Notes, observations and photos. */
+  notes?: boolean
+  /** The daily log, and how far on each stage is. */
+  log?: boolean
+  quote?: boolean
+}
+
+/** Everything that is only the first one's taken out of the copy of it. */
+export function startAgain(p: Project, bring: Bring): void {
+  p.ref = ''
+  p.occupier = ''
+  delete p.booked
+  delete p.share
+  // its drawings have a number of their own, and start from the first revision
+  delete p.drawings
+  if (!bring.results) leaveResults(p)
+  if (!bring.notes) leaveNotes(p)
+  if (!bring.log && p.progress) p.progress = { ...p.progress, days: [], stages: p.progress.stages.map((s) => ({ ...s, done: 0 })), start: undefined, due: undefined }
+  if (!bring.log) {
+    delete p.extras
+    if (!p.progress?.stages.length) delete p.progress
+  }
+  if (!bring.quote) {
+    delete p.quote
+    delete p.quotes
+  }
+}
+
+function leaveResults(p: Project): void {
+  p.certificates = []
+  for (const c of p.circuits) c.test = {}
+  for (const x of p.points) x.test = {}
+  for (const k of p.cables) {
+    delete k.measured
+    delete k.test
+  }
+  for (const b of p.boards) for (const k of ['zdb', 'ipf', 'spdOk', 'polarity', 'phaseSeq'] as const) delete b[k]
+  // the supply is still what the sums run on, but nobody has found it to be that at the new place
+  const s = p.supply
+  Object.assign(s, { said: [], polarityConfirmed: false, mpan: '' })
+  for (const k of ['how', 'electrodeRa', 'electrodeWhere', 'earthChecked', 'bondChecked'] as const) delete s[k]
+  for (const a of p.assets) Object.assign(a, { pat: [], serial: '', installed: '', lastService: '', nextDue: '', condition: 'good' })
+}
+
+function leaveNotes(p: Project): void {
+  p.notes = ''
+  p.observations = []
+  delete p.notebook
+  delete p.photos
+  // remarks on the parts of it as well
+  for (const x of [...p.circuits, ...p.points, ...p.boards, ...p.assets]) x.notes = ''
+  for (const x of [...p.buildings, ...p.buildings.flatMap((b) => b.levels.flatMap((l) => l.rooms)), ...(p.roads ?? []), ...(p.ground ?? [])]) delete x.notes
+}

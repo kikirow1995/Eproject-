@@ -5,6 +5,7 @@ import { addGrid, assignCircuit, boardFor, familyOf, loosePoints, placeAuto, pla
 import { POINT_KINDS } from './catalog'
 import { addBoard, addBuilding, addCircuit, addLevel, addPoint, addRoom, closeRing, connect, isRingClosed, joinRingGap, newProject, removePoint, ringGap, ringTail } from './ops'
 import { placedIn3D, swapKind } from './place'
+import { ensureGrounds } from './site'
 import type { ID, Placed, Project } from './types'
 
 /** A 6 × 4 m room on the ground floor, with or without a consumer unit on its left wall. */
@@ -24,8 +25,10 @@ const boardLegs = (p: Project, id?: ID) => cablesOf(p, id).filter((c) => c.a.t =
 
 describe('which circuit an item goes on', () => {
   it('knows a circuit for every mains item, and none for data and TV', () => {
-    const elv = POINT_KINDS.filter((k) => !familyOf(k.id)).map((k) => k.id)
-    expect(elv.sort()).toEqual(['cctv', 'data', 'doorbell', 'keypad', 'tv', 'wap'])
+    const none = POINT_KINDS.filter((k) => !familyOf(k.id)).map((k) => k.id)
+    const elv = ['alarm-pir', 'bell-box', 'cctv', 'data', 'door-contact', 'doorbell', 'hdmi', 'keypad', 'phone', 'satellite', 'speaker', 'tv', 'wap']
+    // the earthing is not wired from a way either
+    expect(none.sort()).toEqual([...elv, 'bond', 'earth-bar', 'earth-rod'].sort())
   })
 
   it('leaves an item unwired while there is no board, and says why', () => {
@@ -166,6 +169,112 @@ describe('which circuit an item goes on', () => {
     expect(r.circuitId).not.toBe(spare.id)
     expect(p.circuits.find((c) => c.id === r.circuitId)?.boardId).toBe(p.boards[0].id)
     expect(placeAuto(p, 'socket2', there).circuitId).toBe(spare.id)
+  })
+})
+
+describe('what an isolator is for', () => {
+  /** The way from the board, as the kinds of thing passed on it. */
+  const way = (p: Project, circuitId?: ID) => {
+    const c = p.circuits.find((x) => x.id === circuitId)!
+    const out: string[] = []
+    const seen = new Set([c.boardId])
+    for (let at: ID | undefined = c.boardId; at; ) {
+      const k = cablesOf(p, circuitId).find((x) => (x.a.id === at && !seen.has(x.b.id)) || (x.b.id === at && !seen.has(x.a.id)))
+      at = k && (k.a.id === at ? k.b.id : k.a.id)
+      if (!at) break
+      seen.add(at)
+      out.push(p.points.find((x) => x.id === at)!.kind)
+    }
+    return out
+  }
+
+  /** On the wall along the bottom of the room, looking into it. */
+  const low = (at: Placed): Placed => ({ ...at, angle: -Math.PI / 2 })
+
+  it('is whatever it is put up beside that has a circuit to itself, and it goes in the cable to that', () => {
+    const { p, at } = house()
+    placeAuto(p, 'socket2', at(5.5, 0))
+    const far = placeAuto(p, 'immersion', at(0, 3.5, 1))
+    const pump = placeAuto(p, 'heat-pump', at(5, 3, 0.3))
+    const iso = placeAuto(p, 'isolator', low(at(5, 4, 1.4)))
+    expect(iso.created).toBe(false)
+    expect(iso.circuitId).toBe(pump.circuitId)
+    expect(iso.note).toBe('In the supply to the heat pump')
+    expect(way(p, pump.circuitId)).toEqual(['isolator', 'heat-pump'])
+    const dp = placeAuto(p, 'dp-switch', low(at(1, 4, 1.2)))
+    expect(dp.circuitId).toBe(far.circuitId)
+    expect(way(p, far.circuitId)).toEqual(['dp-switch', 'immersion'])
+    // the heat pump has one: another is for something that is still to come
+    const next = placeAuto(p, 'isolator', low(at(4.5, 4, 1.4)))
+    expect([next.created, next.circuitName]).toEqual([true, 'Isolator'])
+  })
+
+  it('is not in another room, or more than a 20 A switch can take', () => {
+    const { p, b, g, at } = house()
+    addRoom(p, b.id, g.id, rectPoly(v(6, 0), v(10, 4)), 'garage')
+    placeAuto(p, 'ev', at(6, 1, 1.2))
+    const past = placeAuto(p, 'isolator', { ...at(6, 1.5, 1.4), angle: Math.PI })
+    expect(past.circuitName).toBe('Isolator')
+    expect(placeAuto(p, 'dp-switch', at(6, 2, 1.2)).circuitName).toBe('20 A switch')
+    expect(placeAuto(p, 'isolator', at(6, 3, 1.4)).circuitName).toBe('EV charger')
+    // a plain 20 A circuit of its own, and not a motor's or an immersion heater's
+    expect(p.circuits.filter((c) => c.name === 'Isolator' || c.name === '20 A switch').map((c) => [c.kind, c.ocpd.rating])).toEqual([
+      ['radial', 20],
+      ['radial', 20],
+    ])
+  })
+
+  it('can be put up first: the circuit started for it is made into the one that is wanted', () => {
+    const { p, at } = house()
+    const iso = placeAuto(p, 'isolator', low(at(5, 4, 1.4)))
+    const pump = placeAuto(p, 'heat-pump', at(5, 3, 0.3))
+    expect(p.circuits).toHaveLength(1)
+    expect(pump.circuitId).toBe(iso.circuitId)
+    expect(p.circuits[0]).toMatchObject({ name: 'Heat pump', kind: 'motor', cable: 'swa90', ocpd: { curve: 'C', rating: 20 } })
+    expect(way(p, pump.circuitId)).toEqual(['isolator', 'heat-pump'])
+    // one that has been given a name, or anything else on it, is left alone
+    const own = placeAuto(p, 'isolator', low(at(1, 4, 1.4)))
+    p.circuits.find((c) => c.id === own.circuitId)!.name = 'Compressor'
+    expect(placeAuto(p, 'air-con', low(at(1.5, 4, 2.2))).circuitName).toBe('Air conditioning')
+  })
+
+  it('out of doors is what stands a few steps away, on the ground or on the outside of the wall', () => {
+    const { p, b, g, at } = house()
+    const yard = ensureGrounds(p)
+    const pump = placeAuto(p, 'heat-pump', { buildingId: yard.id, levelId: yard.levels[0].id, x: 7, y: 1, h: 0.3, angle: 0 })
+    expect(placeAuto(p, 'isolator', { buildingId: b.id, levelId: g.id, x: 6, y: 1.5, h: 1.4, angle: 0 }).circuitId).toBe(pump.circuitId)
+    expect(placeAuto(p, 'isolator', at(0, 3.9, 1.4)).circuitId).not.toBe(pump.circuitId)
+  })
+
+  it('is told by the switch for a cooker or a shower too, the one in the same room first', () => {
+    const { p, b, at } = house()
+    const up = addLevel(p, b.id)!
+    addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(6, 4)), 'bathroom')
+    placeAuto(p, 'shower', at(1, 4, 1.8))
+    const over = placeAuto(p, 'shower', at(1, 4, 1.8, up.id))
+    expect(placeAuto(p, 'pull-cord-45', at(2, 3, 2.4, up.id)).circuitId).toBe(over.circuitId)
+    expect(way(p, over.circuitId)).toEqual(['pull-cord-45', 'shower'])
+    const hob = placeAuto(p, 'hob', at(6, 1, 0.9))
+    placeAuto(p, 'cooker-switch', at(6, 2, 1.2))
+    expect(way(p, hob.circuitId)).toEqual(['cooker-switch', 'hob'])
+  })
+
+  it('stands either side of a solar inverter', () => {
+    const { p, at } = house()
+    const c = placeAuto(p, 'inverter', at(0, 3, 1.4)).circuitId
+    placeAuto(p, 'pv-isolator', at(0, 2.6, 1.4))
+    placeAuto(p, 'pv-isolator', at(0, 3.4, 1.4))
+    expect(p.circuits).toHaveLength(1)
+    expect(way(p, c)).toEqual(['pv-isolator', 'inverter', 'pv-isolator'])
+  })
+
+  it('says beforehand that it depends on where it is put', () => {
+    const { p, b, g, at } = house()
+    placeAuto(p, 'heat-pump', at(5, 3, 0.3))
+    expect(planFor(p, 'isolator', { buildingId: b.id, levelId: g.id })).toMatchObject({ beside: true })
+    // unless there is an empty circuit set up for just that
+    const motor = addCircuit(p, p.boards[0].id, 'motor')
+    expect(planFor(p, 'isolator', { buildingId: b.id, levelId: g.id })).toEqual({ family: familyOf('isolator'), circuitId: motor.id })
   })
 })
 

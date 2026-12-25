@@ -3,7 +3,7 @@ import { workedOut } from '../certs/quick'
 import { addBoard, addCircuit, addPoint, closeRing, connect, drawCable, duplicateCircuit, newProject, normaliseCable, ringIfRound } from '../model/ops'
 import type { Circuit, NodeRef, Project } from '../model/types'
 import { calcAll, calcCircuit, checkRing, designCurrent, pointExpectations, suggestSize } from './calc'
-import { calcR1R2, expectedReadings, lengthFor, recordReading, takeCalcR1R2, takeCalcZs, testSteps } from './readings'
+import { calcR1R2, expectedReadings, findings, lengthFor, recordReading, takeCalcR1R2, takeCalcZs, testSteps } from './readings'
 import { ringChecks, ringLoad, ringOf, ringR1R2, ringSum } from './ring'
 
 /** A board and nothing else; `at` puts things on one level, all at the same height so that lengths are the plan's. */
@@ -134,6 +134,33 @@ describe('a drawn ring with a spur', () => {
     expect(r.r1r2).toBeCloseTo((32 * 19.51) / 1000, 6)
     expect(lengthFor(r, r.r1r2)).toBeCloseTo(80, 1)
     expect(expectedReadings(r).r1).toBeCloseTo(0.59, 2)
+  })
+})
+
+describe('a spur near the board', () => {
+  it('reads the most of all with the ends joined across, and that is what R1+R2 is held against', () => {
+    const { p, at, cu } = bare()
+    const c = addCircuit(p, cu.id, 'ring', { route: 'direct' })
+    const near = addPoint(p, 'socket2', at(2, 0), c.id)
+    addPoint(p, 'socket2', at(10, 0), c.id)
+    addPoint(p, 'socket2', at(10, 10), c.id)
+    addPoint(p, 'socket2', at(0, 10), c.id)
+    closeRing(p, c.id)
+    const end = addPoint(p, 'socket1', at(2, 12), c.id, { t: 'p', id: near.id })
+    const r = calcCircuit(p, c)
+    // a quarter of 40 m round, and 12 m out along the spur: with the ring closed it is nearer the board than that
+    const joined = pointExpectations(p, r).get(`p:${end.id}`)!.ringLE!
+    expect(joined).toBeCloseTo((22 * 19.51) / 1000, 6)
+    expect(r.r1r2).toBeLessThan(joined - 0.1)
+    expect(testSteps(r).find((s) => s.key === 'r1r2')!.expected).toBeCloseTo(joined, 6)
+    expect(expectedReadings(r).r1r2).toBeCloseTo(joined, 2)
+    // read as it ought to be, there is nothing to say about it
+    recordReading(p, c.id, 'r1r2', 0.43)
+    const read = calcCircuit(p, c)
+    expect(findings(p, read).map((f) => f.code)).not.toContain('r1r2-high')
+    expect(testSteps(read).find((s) => s.key === 'r1r2')!.bad).toBe(false)
+    // and the length that reading comes to is the one that was drawn
+    expect(lengthFor(r, joined)).toBeCloseTo(40, 1)
   })
 })
 

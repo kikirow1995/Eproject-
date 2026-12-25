@@ -1,4 +1,5 @@
-import type { Building, Level, Opening, Room, Stair, StairTurn, Vec2, Vec3 } from '../model/types'
+import { POINT_KIND } from '../model/catalog'
+import type { Building, ID, Level, Opening, Room, Stair, StairTurn, Vec2, Vec3 } from '../model/types'
 import { kept } from './still'
 
 export const v = (x: number, y: number): Vec2 => ({ x, y })
@@ -237,12 +238,51 @@ export function roomAt(level: Level | undefined, p: Vec2): Room | undefined {
   return hits[0]
 }
 
-/** Room for an item that may sit on a wall: nudge along its facing direction. */
-export function roomForItem(level: Level | undefined, it: { x: number; y: number; angle: number }): Room | undefined {
-  if (!level) return undefined
-  const inward = v(it.x + Math.cos(it.angle) * 0.15, it.y + Math.sin(it.angle) * 0.15)
-  return roomAt(level, inward) ?? roomAt(level, v(it.x, it.y))
+/** What is put somewhere on a plan and, if it is fixed to a wall, turned to look out of that side of it. */
+export interface Put {
+  x: number
+  y: number
+  angle?: number
+  kind?: string
+  /** A board has ways. */
+  ways?: number
+  /** An asset has a category, and may be the record of something that is drawn. */
+  category?: string
+  pointId?: ID
+  boardId?: ID
 }
+
+/** Fixed to a wall, so that the way it is turned says which side of the wall it is on. Nothing else is turned any way. */
+const onWall = (it: Put) => (it.ways !== undefined ? it.kind !== 'feeder-pillar' : it.category ? !!(it.pointId || it.boardId) : POINT_KIND[it.kind ?? '']?.mount === 'wall')
+
+const fromEdge = (poly: Vec2[], q: Vec2) => poly.reduce((m, c, i) => Math.min(m, closestOnSeg(q, c, poly[(i + 1) % poly.length]).d), Infinity)
+
+/** The room an item is in: for one on a wall, the room it looks into. On the outer face of an outside wall it is in none. */
+export function roomForItem(level: Level | undefined, it: Put): Room | undefined {
+  if (!level) return undefined
+  const a = it.angle ?? 0
+  const ahead = (d: number) => v(it.x + Math.cos(a) * d, it.y + Math.sin(a) * d)
+  const here = ahead(0)
+  const own = roomAt(level, here)
+  if (!onWall(it)) return own
+  const front = roomAt(level, ahead(0.15))
+  if (front && pointInPoly(ahead(0.15), front.poly)) return front
+  // well inside a room it is in that, whichever way it happens to be turned
+  if (own && pointInPoly(here, own.poly) && fromEdge(own.poly, here) > 0.03) return own
+  const by = front ?? own
+  if (!by) return undefined
+  // on the line of a wall it looks into whatever is in front of it, further out where the wall is a thick one
+  const far = [ahead(0.3), ahead(0.5)]
+  const on = level.rooms.find((r) => far.some((q) => pointInPoly(q, r.poly)))
+  // turned along the wall, or on the edge of a lawn, it does not look out of a building
+  return on ?? (by.open || fromEdge(by.poly, far[1]) < 0.25 ? by : undefined)
+}
+
+/** The same, but for something on the outer face of a wall the room that is behind it. */
+export const roomBehind = (level: Level | undefined, it: Put): Room | undefined => roomForItem(level, it) ?? roomAt(level, v(it.x, it.y))
+
+/** The name of the room an item is in, or that it is outside. */
+export const roomNameAt = (level: Level | undefined, it: Put): string | undefined => roomForItem(level, it)?.name ?? (roomAt(level, v(it.x, it.y)) ? 'Outside' : undefined)
 
 // ───────────────────────── Site transforms ─────────────────────────
 

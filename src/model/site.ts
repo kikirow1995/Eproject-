@@ -1,7 +1,9 @@
 // Sites: the open ground between buildings, the roads on it, the equipment
 // that stands out of doors, and the codes every building's assets go by.
 
+import { original, isDraft } from 'immer'
 import { closestOnSeg, fromSite, pointInPoly, v } from '../geom/geom'
+import { kindName, pointKind } from './catalog'
 import { addAsset, newBuilding, uid } from './ops'
 import type { Asset, AssetCategory, Board, Building, ID, Placed, Point, Project, Road, Vec2 } from './types'
 
@@ -101,7 +103,9 @@ export const ASSET_TYPES: AssetType[] = [
   { id: 'hook-up', label: 'Hook-up or socket pedestal', category: 'distribution', code: 'HU', w: 0.3, d: 0.3, ht: 0.9, outdoor: true },
   // indoors
   { id: 'distribution-board', label: 'Distribution board', category: 'distribution', code: 'DB', w: 0.5, d: 0.15, ht: 0.7 },
+  { id: 'ev-point', label: 'EV charge point', category: 'ev', code: 'EV', w: 0.3, d: 0.15, ht: 0.4 },
   { id: 'fire-panel', label: 'Fire alarm panel', category: 'fire', code: 'FAP', w: 0.45, d: 0.12, ht: 0.4 },
+  { id: 'alarm', label: 'Smoke, heat or CO alarm', category: 'fire', code: 'AL', w: 0.12, d: 0.12, ht: 0.05 },
   { id: 'emergency-pack', label: 'Emergency lighting unit', category: 'emergency', code: 'EL', w: 0.35, d: 0.1, ht: 0.15 },
   { id: 'ahu', label: 'Air handling unit', category: 'hvac', code: 'AHU', w: 1.6, d: 0.9, ht: 1.2 },
   { id: 'boiler', label: 'Boiler', category: 'hvac', code: 'BLR', w: 0.5, d: 0.4, ht: 0.8 },
@@ -168,13 +172,124 @@ export const ASSET_FOR_POINT: Record<string, string> = {
   pump: 'pump-station',
   'hook-up': 'hook-up',
 }
+/** The same on this job: what stands out of doors on any, and on a site its panels, cabinets and plant too. */
+const assetFor = (p: Project, kind: string): string | undefined => ASSET_FOR_POINT[kind] ?? (p.kind === 'site' ? pointKind(kind).asset : undefined)
+
+/** What else is worth a record, once somebody asks for it: anything with a maker's plate, a service or a test of its own. */
+const WORTH_IT: Record<string, string> = {
+  ev: 'ev-point',
+  boiler: 'boiler',
+  'heat-pump': 'heat-pump',
+  inverter: 'inverter',
+  battery: 'inverter',
+  motor: 'machine',
+  smoke: 'alarm',
+  heat: 'alarm',
+  co: 'alarm',
+  'emergency-light': 'emergency-pack',
+  'exit-sign': 'emergency-pack',
+}
+const worthIt = (kind: string): string | undefined => ASSET_FOR_POINT[kind] ?? pointKind(kind).asset ?? WORTH_IT[kind]
+
+/** What an item would be on the register as. A shower, a heater or a camera may go on it too, though they are never offered; a socket or a switch has no record. */
+export const recordType = (p: Project, kind: string): string | undefined =>
+  assetFor(p, kind) ?? worthIt(kind) ?? (['Equipment', 'Fire & safety'].includes(pointKind(kind).group) || kind === 'cctv' || kind === 'wap' ? 'other' : undefined)
+
+/** Whether a record is there for as long as the thing it is of: what the app keeps on the register of its own accord. Any other may be taken off it and leave the item where it is. */
+export const staysOn = (p: Project, a: Pick<Asset, 'pointId' | 'boardId'>): boolean => (a.boardId ? p.kind === 'site' : !!a.pointId && !!assetFor(p, p.points.find((x) => x.id === a.pointId)?.kind ?? ''))
+
+/** Things there are several of close together: only a record right beside one is known to be of it. */
+const ONE_OF_MANY = new Set(['alarm', 'emergency-pack', 'machine'])
+
+/** A record of the same sort placed by hand beside something drawn, or fed by the same circuit: the two are one thing. */
+function besideIt(p: Project, at: Pick<Point, 'levelId' | 'x' | 'y' | 'circuitId'>, typeId: string): Asset | undefined {
+  if (typeId === 'other') return undefined
+  const t = ASSET_TYPE[typeId]
+  const words = (s: string): string[] => s.toLowerCase().match(/[a-z]{4,}/g) ?? []
+  const many = ONE_OF_MANY.has(typeId)
+  // one from before the types were listed is known by its name; that of a whole alarm system is not one of its alarms
+  const alike = (a: Asset) => (a.kind ? ASSET_TYPE[a.kind]?.code === t.code : !many && a.category === t.category && words(a.name).some((w) => words(t.label).includes(w)))
+  const far = (a: Asset) => Math.hypot(a.x - at.x, a.y - at.y)
+  const near = (a: Asset) => (a.circuitId && a.circuitId !== at.circuitId ? false : far(a) <= (many ? 0.6 : 2) || (!many && !!a.circuitId))
+  return p.assets.filter((a) => !isLinked(a) && a.levelId === at.levelId && alike(a) && near(a)).sort((a, b) => far(a) - far(b))[0]
+}
+
+/** Put something drawn on the register because somebody asked. A record of it that was placed beside it by hand becomes this one, with all it holds. */
+export function putOnRegister(p: Project, of: { pointId: ID } | { boardId: ID }): Asset | undefined {
+  const board = 'boardId' in of ? p.boards.find((x) => x.id === of.boardId) : undefined
+  const pt = 'pointId' in of ? p.points.find((x) => x.id === of.pointId) : undefined
+  const it = pt ?? board
+  const typeId = board ? (board.kind === 'feeder-pillar' ? 'feeder-pillar' : 'distribution-board') : pt && recordType(p, pt.kind)
+  if (!it || !typeId || p.assets.some((a) => (pt ? a.pointId === pt.id : a.boardId === it.id))) return undefined
+  const there = besideIt(p, it as Point, typeId)
+  if (there) {
+    if (pt) there.pointId = pt.id
+    else there.boardId = it.id
+    there.kind ??= typeId
+    syncPointAssets(p)
+    return there
+  }
+  if (board) return registerBoard(p, board)
+  const { buildingId, levelId, x, y, h, angle } = pt!
+  // the supply to a boiler is there for the boiler
+  const name = pt!.label.trim() || kindName(pt!.kind).replace(/ supply$/i, '')
+  return addAssetOfType(p, { buildingId, levelId, x, y, h, angle }, typeId, { pointId: pt!.id, circuitId: pt!.circuitId, name })
+}
+
+/** What an asset put down here by hand would be the record of: the boiler that is drawn on the very spot, or the board. */
+export function drawnThere(p: Project, typeId: string, at: Pick<Placed, 'levelId' | 'x' | 'y'>): { pointId: ID } | { boardId: ID } | undefined {
+  const code = typeId === 'other' ? undefined : ASSET_TYPE[typeId]?.code
+  if (!code) return undefined
+  const on = new Set(p.assets.flatMap((a) => a.pointId ?? a.boardId ?? []))
+  const far = (x: Point | Board) => Math.hypot(x.x - at.x, x.y - at.y)
+  const is = (x: Point | Board, type?: string) => !!type && ASSET_TYPE[type]?.code === code && x.levelId === at.levelId && !on.has(x.id) && far(x) <= 0.6
+  const pt = p.points.filter((x) => is(x, recordType(p, x.kind))).sort((a, b) => far(a) - far(b))[0]
+  if (pt) return { pointId: pt.id }
+  const board = p.boards.find((x) => is(x, x.kind === 'feeder-pillar' ? 'feeder-pillar' : 'distribution-board'))
+  return board && { boardId: board.id }
+}
+
+/** What is drawn, worth a record and not on the register, sort by sort: the fewest of a sort first, since those are the ones with the most to say. */
+export function notOnRegister(p: Project): { kind: string; ids: ID[] }[] {
+  const on = new Set(p.assets.map((a) => a.pointId))
+  const by = new Map<string, ID[]>()
+  for (const pt of p.points) {
+    const typeId = worthIt(pt.kind)
+    if (!typeId || on.has(pt.id) || besideIt(p, pt, typeId)) continue
+    const ids = by.get(pt.kind)
+    if (ids) ids.push(pt.id)
+    else by.set(pt.kind, [pt.id])
+  }
+  return [...by].map(([kind, ids]) => ({ kind, ids })).sort((a, b) => a.ids.length - b.ids.length)
+}
+
+/** An item has been changed for something else: its record is of that now, by the name and the code the app gives it, unless those were typed in. */
+export function retypeRecord(p: Project, pt: Point, was: string) {
+  const a = p.assets.find((x) => x.pointId === pt.id)
+  const [from, to] = [recordType(p, was), recordType(p, pt.kind)]
+  if (!a || a.kind !== from || from === to) return
+  const tag = isAutoCode(a.tag) ? a.tag : undefined
+  if (!to && !a.make && !a.model && !a.serial && !a.installed && !a.lastService && !a.nextDue && !a.notes && !a.pat.length) {
+    // now a thing that nobody keeps a record of, and there is nothing in the one it had
+    p.assets = p.assets.filter((x) => x.id !== a.id)
+    if (tag && pt.label === tag) pt.label = ''
+    return
+  }
+  const t = ASSET_TYPE[to ?? 'other']
+  if ([from && ASSET_TYPE[from]?.label, pointKind(was).label, kindName(was)].includes(a.name)) a.name = t.id === 'other' ? kindName(pt.kind) : t.label
+  a.kind = t.id
+  a.category = t.category
+  if (!tag) return
+  a.tag = nextAssetCode(p, a.buildingId, t.code, a.id)
+  if (pt.label === tag) pt.label = a.tag
+}
 
 /** A wired item that is also an asset gets its record on the register, numbered for its building. */
 export function registerPoint(p: Project, pt: Point): Asset | undefined {
-  const typeId = ASSET_FOR_POINT[pt.kind]
+  const typeId = assetFor(p, pt.kind)
   if (!typeId || p.assets.some((a) => a.pointId === pt.id)) return undefined
   const { buildingId, levelId, x, y, h, angle } = pt
-  const a = addAssetOfType(p, { buildingId, levelId, x, y, h, angle }, typeId, { pointId: pt.id, circuitId: pt.circuitId })
+  const a = addAssetOfType(p, { buildingId, levelId, x, y, h, angle }, typeId, { pointId: pt.id, circuitId: pt.circuitId, ...(ASSET_FOR_POINT[pt.kind] ? {} : { name: pointKind(pt.kind).label }) })
   if (!pt.label) pt.label = a.tag
   return a
 }
@@ -183,7 +298,21 @@ export function registerPoint(p: Project, pt: Point): Asset | undefined {
 export function registerBoard(p: Project, b: Board): Asset | undefined {
   if (p.assets.some((a) => a.boardId === b.id)) return undefined
   const { buildingId, levelId, x, y, h, angle } = b
-  return addAssetOfType(p, { buildingId, levelId, x, y, h, angle }, b.kind === 'feeder-pillar' ? 'feeder-pillar' : 'distribution-board', { boardId: b.id, name: b.name })
+  return addAssetOfType(p, { buildingId, levelId, x, y, h, angle }, b.kind === 'feeder-pillar' ? 'feeder-pillar' : 'distribution-board', { boardId: b.id, name: b.name, make: b.make })
+}
+
+/**
+ * Who made a board is written on its panel and on its record. The two are one: whichever has just been changed is right,
+ * and one that is blank takes what the other says. Where they were different before, each stays as it was written.
+ */
+function sameMaker(b: Board, a: Asset, before?: Project) {
+  if (a.make === b.make) return
+  const was = [before?.boards.find((x) => x.id === b.id)?.make, before?.assets.find((x) => x.id === a.id)?.make]
+  if (was[0] !== undefined && was[0] === was[1]) {
+    if (b.make !== was[0]) a.make = b.make
+    else b.make = a.make
+  } else if (!a.make) a.make = b.make
+  else if (!b.make) b.make = a.make
 }
 
 /** Whether an asset is the record of something wired — a point or a board — and so is drawn and moved as that thing. */
@@ -194,6 +323,7 @@ export function syncPointAssets(p: Project) {
   if (!p.assets.some(isLinked)) return
   const pts = new Map(p.points.map((pt) => [pt.id, pt]))
   const bds = new Map(p.boards.map((b) => [b.id, b]))
+  const before = isDraft(p) ? original(p) : undefined
   if (p.assets.some((a) => (a.pointId && !pts.has(a.pointId)) || (a.boardId && !bds.has(a.boardId)))) p.assets = p.assets.filter((a) => (!a.pointId || pts.has(a.pointId)) && (!a.boardId || bds.has(a.boardId)))
   for (const a of p.assets) {
     const it = a.pointId ? pts.get(a.pointId) : a.boardId ? bds.get(a.boardId) : undefined
@@ -215,7 +345,10 @@ export function syncPointAssets(p: Project) {
     if (a.pointId) {
       const cid = (it as Point).circuitId
       if (a.circuitId !== cid) a.circuitId = cid
-    } else if (a.name !== (it as Board).name) a.name = (it as Board).name
+    } else {
+      if (a.name !== (it as Board).name) a.name = (it as Board).name
+      sameMaker(it as Board, a, before)
+    }
   }
 }
 
@@ -289,7 +422,7 @@ export function groundsPlace(p: Project, site: Vec2, h = 0): Placed {
 export function keepRegister(p: Project) {
   let linked: Set<ID> | undefined
   for (const pt of p.points) {
-    if (!ASSET_FOR_POINT[pt.kind]) continue
+    if (!assetFor(p, pt.kind)) continue
     linked ??= new Set(p.assets.filter((a) => a.pointId).map((a) => a.pointId!))
     if (!linked.has(pt.id)) registerPoint(p, pt)
   }

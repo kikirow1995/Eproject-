@@ -52,3 +52,15 @@ describe('the forecast', () => {
     expect(f.daysLeft).toBe(7)
   })
 })
+
+describe('the day a job was started', () => {
+  it('is no later than the first day that was worked on it, whenever that was written up', () => {
+    const p = job()
+    startProgress(p, 'install').start = '2026-01-07'
+    const day = (date: string) => logDay(p, { date, engineer: 'A', hours: 8, people: 1, notes: '', holdUps: '', stages: {} })
+    day('2026-01-08')
+    expect(p.progress!.start).toBe('2026-01-07')
+    day('2026-01-05')
+    expect(p.progress!.start).toBe('2026-01-05')
+  })
+})

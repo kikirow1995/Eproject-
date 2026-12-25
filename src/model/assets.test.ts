@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { calendarFile } from '../platform/calendar'
-import { addTest, assetRows, correctTest, dueState, monthsOf, needsAttention, removeTest, setAssetType } from './assets'
+import { addBeside, addTest, assetRows, correctTest, dueState, makerOf, monthsOf, needsAttention, nextToTest, putInRoom, removeTest, setAssetType, startTest } from './assets'
 import { assetDates, noteDates } from './dates'
 import { buildDemo } from './demo'
 import { addNote } from './notes'
@@ -102,8 +102,8 @@ describe('the register', () => {
     const now = '2026-06-01'
     expect(needsAttention(asset({ condition: 'poor' }), now)).toBe(true)
     expect(needsAttention(asset({ nextDue: '2026-05-31' }), now)).toBe(true)
-    expect(needsAttention(asset({ nextDue: '2026-07-01' }), now)).toBe(true)
-    expect(needsAttention(asset({ nextDue: '2026-07-02', condition: 'fair' }), now)).toBe(false)
+    expect(needsAttention(asset({ nextDue: '2026-08-01' }), now)).toBe(true)
+    expect(needsAttention(asset({ nextDue: '2026-08-02', condition: 'fair' }), now)).toBe(false)
     expect(dueState(asset({ nextDue: '2026-06-01' }), now)).toBe('soon')
   })
 
@@ -123,6 +123,79 @@ describe('the register', () => {
     const rows = assetRows(p, () => 'Hall')
     expect(rows).toHaveLength(p.assets.length + 1)
     expect(new Set(rows.map((r) => r.length)).size).toBe(1)
+  })
+})
+
+describe('the same again', () => {
+  const day = (n: number) => {
+    const d = new Date()
+    d.setDate(d.getDate() + n)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const job = () => {
+    const p = buildDemo()
+    const at = { buildingId: p.buildings[0].id, levelId: p.buildings[0].levels[0].id, x: 2, y: 5, h: 0, angle: 0 }
+    let n = 0
+    const app = (name: string, over: Partial<Asset> = {}) => asset({ ...at, id: `${name}${n++}`, kind: 'appliance', category: 'appliance', name, make: '', model: '', pointId: undefined, circuitId: undefined, ...over })
+    p.assets = []
+    return { p, app }
+  }
+
+  it('starts a test from the last one of this appliance, or of the last one like it, and never with a reading', () => {
+    const { p, app } = job()
+    const kettle = app('Kettle', { pat: [{ ...test('2026-01-10'), cls: 'II', fuse: '13', by: 'Pat Lowe', months: 24, earthOhm: 0.1, irMOhm: 200 }] })
+    const toaster = app('Toaster', { pat: [{ ...test('2026-01-10'), fuse: '5', by: 'Pat Lowe' }] })
+    const other = app('kettle ')
+    p.assets.push(kettle, toaster, other)
+    const t = startTest(p, other)
+    expect(t).toEqual({ rec: { date: day(0), cls: 'II', visual: true, result: 'pass', by: 'Pat Lowe', note: '', fuse: '13' }, months: 24 })
+    // whoever is here comes before whoever did the last one, and one test after another keeps its date and its name
+    expect(startTest(p, other, 'Alex Carter').rec.by).toBe('Alex Carter')
+    expect(startTest(p, other, 'Alex Carter', { date: '2026-02-02', by: 'Sam Reed' }).rec).toMatchObject({ date: '2026-02-02', by: 'Sam Reed' })
+    // its own last test before that of any other
+    toaster.pat[0].months = 6
+    expect(startTest(p, toaster)).toMatchObject({ rec: { cls: 'I', fuse: '5' }, months: 6 })
+  })
+
+  it('goes on to the next that has not been done, and round to the beginning', () => {
+    const { p, app } = job()
+    const [a, b, c, d] = ['Kettle', 'Toaster', 'Fridge', 'Lamp'].map((x) => app(x))
+    const boiler = asset({ id: 'boiler', kind: 'boiler', category: 'hvac' })
+    b.pat = [test(day(-1))]
+    c.pat = [test(day(-300))]
+    p.assets.push(a, b, boiler, c, d)
+    expect(nextToTest(p.assets, a)?.name).toBe('Fridge')
+    expect(nextToTest(p.assets, d)?.name).toBe('Kettle')
+    a.pat = c.pat = d.pat = [test(day(0))]
+    expect(nextToTest(p.assets, d)).toBeUndefined()
+    expect(nextToTest(p.assets, boiler)).toBeUndefined()
+  })
+
+  it('offers the make and model of the last one like it, and only for an appliance of the same name', () => {
+    const { p, app } = job()
+    const kettle = app('Kettle', { make: 'Example', model: 'K1' })
+    const col = (id: string, over: Partial<Asset> = {}) => asset({ id, kind: 'lighting-column', category: 'lighting', name: id, make: '', model: '', ...over })
+    p.assets.push(kettle, app('Toaster'), app('Kettle'), col('LC1', { make: 'Example', model: 'Post 6' }), col('LC2'))
+    const of = (i: number) => makerOf(p, p.assets[i])?.model
+    expect([of(1), of(2), of(4)]).toEqual([undefined, 'K1', 'Post 6'])
+    p.assets[4].model = 'Post 8'
+    expect(of(4)).toBeUndefined()
+  })
+
+  it('adds one more in the same room, clear of the first, and stands one in another room', () => {
+    const { p, app } = job()
+    p.assets.push(app('Kettle', { tag: 'B01-APP-001' }))
+    const id = addBeside(p, p.assets[0].id)!
+    const [a, b] = p.assets
+    expect([b.id, b.name, b.tag, b.levelId, b.pat]).toEqual([id, 'Appliance (PAT)', 'B01-APP-002', a.levelId, []])
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(0.44)
+    const garage = p.buildings[1]
+    const room = garage.levels[0].rooms[0]
+    putInRoom(p, id, garage.levels[0].id, room.id)
+    expect([b.buildingId, b.levelId, b.tag]).toEqual([garage.id, garage.levels[0].id, 'B02-APP-001'])
+    // the other storey of the first building: its code stays
+    putInRoom(p, a.id, p.buildings[0].levels[1].id, p.buildings[0].levels[1].rooms[0].id)
+    expect(a.tag).toBe('B01-APP-001')
   })
 })
 

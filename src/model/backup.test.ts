@@ -13,9 +13,8 @@ async function app() {
   return { S: () => useStore.getState(), ...pictures, ...backup }
 }
 
-let d: ReturnType<typeof fakeDevice>
 beforeEach(() => {
-  d = fakeDevice()
+  fakeDevice()
   sent = []
 })
 afterEach(() => {
@@ -46,7 +45,7 @@ describe('backups', () => {
     const text = await sent[0].blob.text()
     expect(Object.keys(JSON.parse(text).pictures).sort()).toEqual(['mine', 'one', 'plan'])
 
-    d = fakeDevice()
+    fakeDevice()
     const b = await app()
     expect(await b.takeIn(text)).toBe('Backup restored: 1 job added.')
     expect(await b.getPicture('one')).toBe(jpg('one'))
@@ -62,7 +61,7 @@ describe('backups', () => {
     await a.S().createProject('Another')
     await a.exportProject(id)
     const text = await sent[0].blob.text()
-    d = fakeDevice()
+    fakeDevice()
     const b = await app()
     expect(await b.takeIn(text)).toBe('Job imported.')
     expect(b.S().project?.name).toBe('Job')
@@ -117,7 +116,7 @@ describe('the file for a client', () => {
     expect(bare.missed).toBe(1)
     expect(JSON.parse(await bare.blob.text()).pictures).toBeUndefined()
 
-    d = fakeDevice()
+    fakeDevice()
     const b = await app()
     expect(await b.takeIn(text)).toContain('read-only copy')
     expect(b.S().project?.shared).toBeTruthy()

@@ -110,7 +110,9 @@ export interface ObsRow {
   where: string
   /** The item on the inspection schedule it stands for. */
   item: string
-  /** The observation in the project it came from. */
+  /** The circuit it is on, in words: printed after where it is. */
+  circuit?: string
+  /** The observation of the job that it is: what is changed on one is changed on the other. */
   oid?: string
 }
 
@@ -183,6 +185,21 @@ const SERIOUS = ['C1', 'C2', 'FI', 'C3']
 export function codeFor(list: readonly ObsRow[], item: string): string {
   const codes = list.filter((o) => o.item === item).map((o) => o.code)
   return SERIOUS.find((c) => codes.includes(c)) ?? ''
+}
+
+/** The inspection schedule observations are made against, where the form has one. */
+export const codedSchedule = (form: FormDef): Extract<SectionDef, { kind: 'checklist' }> | undefined => form.sections.find((x): x is Extract<SectionDef, { kind: 'checklist' }> => x.kind === 'checklist' && x.outcomes.includes('C1'))
+/** Which part of a condition report that is: known here without its form. */
+export const CODED = 'insp'
+
+/** Bring an item on the inspection schedule into step with the observations made against it. */
+export function keepCode(data: Record<string, unknown>, item: string | undefined): void {
+  if (!item) return
+  const code = codeFor(observations(data), item)
+  const k = chkKey(CODED, item)
+  if (code) data[k] = code
+  // nothing coded against it any more: it is left to be recorded afresh
+  else if (isCode(data[k])) data[k] = ''
 }
 
 /** Observations in the order they are printed, C1 and C2 first, each with its number and its place in the list. */
@@ -264,12 +281,12 @@ export const CIRCUIT_COLS: ColumnDef[] = [
   { id: 'live', label: 'Live conductor (mm²)', short: 'Live', w: 3 },
   { id: 'cpc', label: 'cpc (mm²)', short: 'cpc', w: 3 },
   { id: 'maxT', label: 'Maximum disconnection time (s)', short: 'Max t', w: 3 },
-  { id: 'bs', label: 'Protective device BS (EN)', short: 'BS (EN)', w: 5 },
+  { id: 'bs', label: 'Protective device BS (EN)', short: 'BS (EN)', w: 6 },
   { id: 'type', label: 'Device type', short: 'Type', w: 3 },
   { id: 'rating', label: 'Rating (A)', short: 'In', w: 3 },
   { id: 'ka', label: 'Breaking capacity (kA)', short: 'kA', w: 3 },
   { id: 'maxZs', label: 'Maximum permitted Zs (Ω)', short: 'Max Zs', w: 4 },
-  { id: 'rcdBs', label: 'RCD BS (EN)', short: 'RCD BS', w: 5 },
+  { id: 'rcdBs', label: 'RCD BS (EN)', short: 'RCD BS', w: 6 },
   { id: 'rcdType', label: 'RCD type', short: 'RCD', w: 3 },
   { id: 'rcdIdn', label: 'RCD IΔn (mA)', short: 'IΔn', w: 3 },
   { id: 'rcdRating', label: 'RCD rating (A)', short: 'RCD In', w: 3 },
@@ -300,8 +317,13 @@ export const NA_BOARD = new Set(['rcdBs', 'rcdType', 'rcdRating', 'rcdIdn', 'spd
 /** Board boxes that are findings rather than details. */
 export const BOARD_RESULTS = new Set(['zdb', 'ipf', 'spdStatus', 'polarity', 'phaseSeq'])
 
+/** Whether anything has been read on a circuit. What does not apply to it is not a reading. */
+export const hasReadings = (r: Row): boolean => CIRCUIT_COLS.some((c) => c.id !== 'remarks' && RESULT_COLS.has(c.id) && !blank(r[c.id]) && r[c.id] !== 'N/A')
+
 /** Nothing has been put in a box. "N/A", "LIM" and the like are something. */
 export const blank = (v: unknown): boolean => str(v).trim() === ''
+/** Said not to apply. No reading, so it is as true on the next visit. */
+export const notHere = (v: unknown): boolean => str(v).trim() === 'N/A'
 
 /** A reading as a number, where it is one: ">999" is 999, "LIM" and "N/A" are not numbers. */
 export function reading(v: unknown): number | undefined {

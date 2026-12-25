@@ -2,7 +2,9 @@
 
 import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
 import { whatWentWrong } from '../features/feedback'
-import { useStore } from '../model/store'
+import { notBackHere, useStore } from '../model/store'
+import { STANDING } from '../platform/been'
+import { signedInAs } from '../platform/me'
 import { SERVER } from './config'
 import { type Prices, type Standing, useAccount } from './state'
 
@@ -16,18 +18,31 @@ const CHOOSE = 'eproject-choose'
 /** Why a link from an email did not work, if it did not. */
 export const linkTrouble = /[#&]error/.test(opened) ? 'That link has been used already, or is too old. Sign in below, or ask for a new one.' : undefined
 
-export const db: SupabaseClient = createClient(SERVER.url, SERVER.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'eproject-account' } })
+const real: SupabaseClient = createClient(SERVER.url, SERVER.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'eproject-account' } })
+/** What every page asks. While a demo plays it is one that was made up for it, and the real one is not asked for anything. */
+export let db: SupabaseClient = real
+
+/** Something that answers as the account system does, with nobody real in it. */
+export interface MadeUp {
+  db: SupabaseClient
+  ask(fn: string, body: Record<string, unknown>): unknown
+}
+let madeUp: MadeUp | undefined
+/** Ask that one from now on, or with nothing given the real one again. */
+export function pretend(x?: MadeUp): void {
+  madeUp = x
+  db = x?.db ?? real
+}
 
 /** The address the app is at, to come back to from an email. */
 export const here = () => `${location.origin}${location.pathname}`
 
-const KEEP = 'eproject-standing'
 /** How long somebody can carry on with no signal before they have to be back online. */
 const TRUST = 21 * 86400000
 
 const remembered = (id: string): Standing | undefined => {
   try {
-    const x = JSON.parse(localStorage.getItem(KEEP) ?? '') as { at: number; me: Standing }
+    const x = JSON.parse(localStorage.getItem(STANDING) ?? '') as { at: number; me: Standing }
     return x.me.id === id && Date.now() - x.at < TRUST ? x.me : undefined
   } catch {
     return undefined
@@ -74,6 +89,7 @@ const signedInHere = (): string | undefined => {
  * before, and none of it may go to theirs. It starts again from the top, as the other person's.
  */
 function notTheirs(id: string | undefined): boolean {
+  if (madeUp) return false
   const was = useAccount.getState().me?.id
   if (!id || !was || was === id) return false
   location.reload()
@@ -82,6 +98,13 @@ function notTheirs(id: string | undefined): boolean {
 
 /** Find out again where they stand, and show the right screens for it. */
 export async function check(): Promise<Standing | undefined> {
+  // who is signed in for a demo is not up to the account
+  const demo = madeUp
+  if (demo) {
+    const { data } = await db.rpc('standing')
+    if (data && madeUp === demo) useAccount.setState({ me: data as Standing })
+    return useAccount.getState().me
+  }
   const { data } = await db.auth.getSession()
   const id = data.session?.user.id ?? signedInHere()
   if (notTheirs(id)) return undefined
@@ -103,11 +126,21 @@ export async function check(): Promise<Standing | undefined> {
     useAccount.setState({ phase: 'out', offline: true })
     return undefined
   }
-  if (now) localStorage.setItem(KEEP, JSON.stringify({ at: Date.now(), me: now }))
+  letIn(me, !now)
+  // for when there is no signal. Where the browser has no room, or keeps nothing, they are in all the same
+  if (now)
+    try {
+      localStorage.setItem(STANDING, JSON.stringify({ at: Date.now(), me: now }))
+    } catch {
+      // asked for again next time
+    }
+  return me
+}
+function letIn(me: Standing, offline: boolean): void {
   // an electrician who has not paid can look at and print all they have, and change none of it
   useStore.setState({ locked: me.role !== 'customer' && !me.may })
-  useAccount.setState({ me, offline: !now, phase: useAccount.getState().phase === 'new' || !me.agreed ? 'new' : 'in' })
-  return me
+  signedInAs(me.name)
+  useAccount.setState({ me, offline, phase: useAccount.getState().phase === 'new' || !me.agreed ? 'new' : 'in' })
 }
 
 let begun = false
@@ -121,13 +154,22 @@ export async function begin(): Promise<void> {
     .single()
     .then(({ data: p }) => p && useAccount.setState({ prices: p as Prices }))
   if (code) return useAccount.setState({ phase: 'link' })
-  if (fromEmail || localStorage.getItem(CHOOSE)) useAccount.setState({ phase: 'new' })
-  db.auth.onAuthStateChange((event, session) => {
+  if (fromEmail || choosing()) useAccount.setState({ phase: 'new' })
+  real.auth.onAuthStateChange((event, session) => {
     // nothing more may be asked of the library from in here, so it is left until it has finished
     if (session) setTimeout(() => notTheirs(session.user.id), 0)
     if (event === 'PASSWORD_RECOVERY') useAccount.setState({ phase: 'new' })
     if (event === 'SIGNED_OUT') setTimeout(() => useAccount.getState().phase === 'in' && location.reload(), 0)
   })
+  // somebody known here goes straight in, and is asked about while they get on: in a cellar with no signal the
+  // sign-in library goes on trying for nearly half a minute before it says so
+  const id = opened ? undefined : signedInHere()
+  const known = id && remembered(id)
+  if (known) {
+    letIn(known, !navigator.onLine)
+    void check()
+    return
+  }
   await check()
   if (/^#(access_token|error)/.test(opened)) history.replaceState(null, '', here() + location.search)
 }
@@ -144,17 +186,35 @@ export async function followLink(): Promise<void> {
   const { token_hash, type } = await ask<{ token_hash: string; type: 'invite' | 'recovery' }>('join', { code, go: true })
   const { error } = await db.auth.verifyOtp({ token_hash, type })
   if (error) throw error
-  localStorage.setItem(CHOOSE, '1')
+  try {
+    localStorage.setItem(CHOOSE, '1')
+  } catch {
+    // the link says so too, for as long as this page is up
+  }
   leaveLink()
 }
 export const leaveLink = () => {
   history.replaceState(null, '', here())
   location.reload()
 }
-export const chosen = () => localStorage.removeItem(CHOOSE)
+const choosing = (): boolean => {
+  try {
+    return !!localStorage.getItem(CHOOSE)
+  } catch {
+    return false
+  }
+}
+export const chosen = (): void => {
+  try {
+    localStorage.removeItem(CHOOSE)
+  } catch {
+    // nothing was kept there either
+  }
+}
 
 /** Ask the server to do something. What it says back when it will not is in words for the person. */
 export async function ask<T = { ok?: boolean; url?: string; done?: boolean }>(fn: 'billing' | 'people' | 'join', body: Record<string, unknown>): Promise<T> {
+  if (madeUp) return madeUp.ask(fn, body) as T
   const { data } = await db.auth.getSession()
   const r = await fetch(`${SERVER.url}/functions/v1/${fn}`, {
     method: 'POST',
@@ -202,8 +262,15 @@ export async function backFromPaying(): Promise<string | undefined> {
 }
 
 export async function leave(): Promise<void> {
-  localStorage.removeItem(KEEP)
+  if (madeUp) return useStore.getState().toast('This is the demo, so there is nobody to sign out. You are still signed in to your own account.', 6000)
   chosen()
+  // signing in again starts at the beginning, not on the page where Sign out is
+  notBackHere()
+  try {
+    localStorage.removeItem(STANDING)
+  } catch {
+    // nothing was kept there either
+  }
   await db.auth.signOut({ scope: 'local' })
   location.replace(here())
 }

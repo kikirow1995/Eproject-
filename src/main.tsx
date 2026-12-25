@@ -1,23 +1,26 @@
-import { lazy, StrictMode, Suspense } from 'react'
+import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
-import App from './App'
+import { been } from './platform/been'
 import { ErrorBoundary } from './ui/ErrorBoundary'
+import { Loading } from './ui/Loading'
+import { soon } from './ui/lazy'
 // listens for the browser's offer to install from the very start, before any screen asks
 import './platform/install'
 import { watchKeyboard } from './platform/keyboard'
 import { watchForOpening } from './platform/opening'
 import { watchForFeedback } from './features/feedback'
+import { watchForNewer } from './platform/newer'
 
 // where there are accounts there is a door to come in by; where there are none, straight in
-const Start = __ACCOUNTS__ ? lazy(() => import('./account/Gate')) : App
+const Start = soon(() => (__ACCOUNTS__ ? import('./account/Gate') : import('./App')).then((m) => m.default), Loading)
+// whoever has been in before goes straight through it, so what is behind it is fetched at the same time
+if (__ACCOUNTS__ && been()) void import('./App').catch(() => undefined)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <Suspense fallback={<div className="row center muted" style={{ height: '100%' }}>Loading…</div>}>
-        <Start />
-      </Suspense>
+      <Start />
     </ErrorBoundary>
   </StrictMode>,
 )
@@ -42,11 +45,4 @@ watchKeyboard()
 watchForOpening()
 watchForFeedback()
 
-// Offline support. Skipped inside sandboxed embeds, where service workers are unavailable.
-if ('serviceWorker' in navigator && import.meta.env.PROD && import.meta.env.MODE !== 'embed' && window.top === window.self) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      /* offline support is optional */
-    })
-  })
-}
+watchForNewer()

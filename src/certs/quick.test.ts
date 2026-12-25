@@ -43,6 +43,15 @@ describe('quick scheduling', () => {
     expect(offered(col('zs'), [{ zs: '0.61' }], ['0.44'])).toEqual(['LIM', 'N/A'])
   })
 
+  it('offers the ratings and types that go with the standard beside them', () => {
+    const by = (id: string, bs: string) => offered(col(id), [], [], { bs })
+    expect(by('rating', 'BS EN 60898')).toEqual(offered(col('rating'), []))
+    expect(by('rating', 'BS 3036')).toEqual(['5', '15', '20', '30', '45'])
+    expect(by('rating', 'BS 1361')).toEqual(['5', '15', '20', '30', '45'])
+    expect(by('rating', 'BS 3871')).toEqual(expect.arrayContaining(['5', '15', '30', '32', '45']))
+    expect([by('type', 'BS 3871'), by('type', 'BS 3036'), by('type', 'BS 88-3')]).toEqual([['1', '2', '3', '4'], ['N/A'], ['gG']])
+  })
+
   it('asks for R1+R2 or R2, not both, and nothing of a spare way', () => {
     const full = Object.fromEntries(CIRCUIT_COLS.map((c) => [c.id, 'x']))
     expect(gapsIn(full)).toBe(0)

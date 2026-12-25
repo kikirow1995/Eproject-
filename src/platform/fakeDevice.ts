@@ -4,7 +4,13 @@
 import { vi } from 'vitest'
 
 type Req = { result?: unknown; error?: unknown; onsuccess?: () => void; onerror?: () => void; onupgradeneeded?: () => void }
-const soon = (fn: () => void) => void setTimeout(fn, 0)
+/** How many times anything has been asked of the device. */
+let asked = 0
+const soon = (fn: () => void) => {
+  asked++
+  setTimeout(fn, 0)
+}
+type Range = { from: string; to: string }
 
 export function fakeDevice() {
   const kept = new Map<string, unknown>()
@@ -18,6 +24,7 @@ export function fakeDevice() {
     /** The database refuses to open. */
     shut: false,
   }
+  const names = (r?: Range) => [...kept.keys()].filter((k) => !r || (k >= r.from && k <= r.to)).sort()
   const size = () => [...kept].reduce((n, [k, v]) => n + k.length + JSON.stringify(v).length, 0)
   const db = {
     close() {},
@@ -28,7 +35,8 @@ export function fakeDevice() {
         objectStore: () => ({
           get: (k: string) => read(() => structuredClone(kept.get(k))),
           count: () => read(() => kept.size),
-          getAllKeys: (r?: { from: string; to: string }) => read(() => [...kept.keys()].filter((k) => !r || (k >= r.from && k <= r.to)).sort()),
+          getAllKeys: (r?: Range) => read(() => names(r)),
+          getAll: (r?: Range) => read(() => names(r).map((k) => structuredClone(kept.get(k)))),
           put: (v: unknown, k: string) => write(() => void kept.set(k, structuredClone(v))),
           delete: (k: string) => write(() => void kept.delete(k)),
         }),
@@ -107,4 +115,10 @@ export async function openApp() {
   return useStore
 }
 
-export const settle = (ms = 40) => new Promise((res) => setTimeout(res, ms))
+/** Until nothing more is being asked of the device. A flat wait is too short on a busy computer. */
+export async function settle(ms = 40) {
+  for (let was = -1; was !== asked; ) {
+    was = asked
+    await new Promise((res) => setTimeout(res, ms))
+  }
+}

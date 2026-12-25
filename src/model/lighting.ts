@@ -9,16 +9,16 @@
 // and what every core does can be shown.
 
 import { worldPos } from '../elec/routes'
-import { roomForItem } from '../geom/geom'
+import { roomBehind, roomForItem } from '../geom/geom'
 import { POINT_KIND, pointKind } from './catalog'
 import { uid } from './ops'
 import { cableSize } from '../elec/cables'
 import type { Cable, CableRole, CableTypeId, Circuit, CoreFn, ID, JoinOf, JoinType, Joint, NodeRef, Placed, Point, Project, SwitchGroup } from './types'
 
 /** How many separate switches a plate carries. */
-export const GANGS: Record<string, number> = { switch1: 1, switch2: 2, switch3: 3, 'switch-2way': 1, dimmer: 1, 'pull-cord': 1, pir: 1, 'fan-control': 1 }
+export const GANGS: Record<string, number> = { switch1: 1, switch2: 2, switch3: 3, switch4: 4, 'switch-2way': 1, 'switch-int': 1, dimmer: 1, 'pull-cord': 1, pir: 1, photocell: 1, 'fan-control': 1 }
 /** Plates that can be swapped for one with more gangs. */
-const MORE_GANGS: Record<string, string> = { switch1: 'switch2', 'switch-2way': 'switch2', switch2: 'switch3' }
+const MORE_GANGS: Record<string, string> = { switch1: 'switch2', 'switch-2way': 'switch2', 'switch-int': 'switch2', switch2: 'switch3', switch3: 'switch4' }
 
 export const isSwitch = (kind: string) => kind in GANGS
 const FANS = new Set(['extractor', 'ceiling-fan', 'ceiling-fan-light'])
@@ -35,8 +35,10 @@ const isFan = (kind: string) => kind === 'extractor'
 export const worked = (g: SwitchGroup): ID[] => [...g.lights, ...(g.fans ?? [])]
 /** How many things a set works, counting the fans of combined fans and lights. */
 export const setSize = (g: SwitchGroup) => g.lights.length + (g.fans?.length ?? 0)
-/** Controls that need a neutral to work. */
-const needsNeutral = (kind: string) => kind === 'pir'
+/** Works its lights by itself, and needs a neutral to do it. */
+export const isSensor = (kind: string) => kind === 'pir' || kind === 'photocell'
+/** Made for working lights along with other switches. */
+const isShared = (kind: string) => kind === 'switch-2way' || kind === 'switch-int'
 export const isLighting = (c: Circuit | undefined): boolean => c?.kind === 'lighting'
 
 export type LightWiring = 'light' | 'switch' | 'hand'
@@ -101,6 +103,37 @@ export function wayOf(g: SwitchGroup, switchId: ID): Way {
   return i === 0 || i === g.switches.length - 1 ? 'two-way' : 'intermediate'
 }
 
+const WAYS: Way[] = ['one-way', 'two-way', 'intermediate']
+const more = (a: Way, b: Way): Way => (WAYS.indexOf(a) > WAYS.indexOf(b) ? a : b)
+
+/** What each switch that shares its lights with another has to be: a plate goes by the most that any of its gangs calls for. */
+export function switchWays(p: Project): Map<ID, Way> {
+  const m = new Map<ID, Way>()
+  for (const g of p.switching ?? []) if (g.switches.length > 1) for (const id of g.switches) m.set(id, more(wayOf(g, id), m.get(id) ?? 'one-way'))
+  return m
+}
+/** The same for one switch. */
+export function switchWay(p: Project, id: ID): Way | undefined {
+  let way: Way | undefined
+  for (const g of p.switching ?? []) if (g.switches.length > 1 && g.switches.includes(id)) way = more(wayOf(g, id), way ?? 'one-way')
+  return way
+}
+
+const ONE_GANG: Record<Way, string> = { 'one-way': 'switch1', 'two-way': 'switch-2way', intermediate: 'switch-int' }
+
+/**
+ * What an item is once it is wired. A one-gang switch that works its lights along with another is a two-way switch: it is
+ * drawn as one, comes in the key as one, and is ordered as one. `key` tells one sort of thing from another on a list.
+ */
+export function asWired(kind: string, way?: Way): { kind: string; way?: Way; key: string; label: string } {
+  const own = { kind, key: kind, label: pointKind(kind).label }
+  // a sensor and a fan controller have only the one way of working, whatever else works the same things
+  if (!isSwitch(kind) || isSensor(kind) || kind === 'fan-control') return own
+  const is = more(way ?? 'one-way', kind === 'switch-2way' ? 'two-way' : kind === 'switch-int' ? 'intermediate' : 'one-way')
+  if (Object.values(ONE_GANG).includes(kind)) return { kind: ONE_GANG[is], way: is, key: ONE_GANG[is], label: pointKind(ONE_GANG[is]).label }
+  return is === 'one-way' ? own : { kind, way: is, key: `${kind}:${is}`, label: `${own.label}, ${is}` }
+}
+
 /** A switch plate in words: "2 gang · a two-way, b one-way". */
 export function switchSummary(p: Project, pt: Point): string {
   const groups = groupsOfSwitch(p, pt.id)
@@ -131,6 +164,15 @@ function chain<T extends Placed>(p: Project, list: T[]): T[] {
     out.push(rest.splice(bi, 1)[0])
   }
   return out
+}
+
+/** A switch put in as an intermediate goes between two others, where there are two: it is never at either end. */
+function between(list: Point[]): Point[] {
+  const isInt = (x: Point) => x.kind === 'switch-int'
+  const ends = list.filter((x) => !isInt(x))
+  if (ends.length === list.length || ends.length < 2) return list
+  const [first, last] = [ends[0], ends[ends.length - 1]]
+  return [first, ...list.filter((x) => x !== first && x !== last), last]
 }
 
 /** Drop anything that has gone, keep each set to one circuit, and put its lights and switches in cabling order. */
@@ -168,7 +210,7 @@ export function tidySwitching(p: Project) {
     const lamps = lights.filter((id) => id === lead || !isFan(pts.get(id)!.kind))
     const fans = lights.filter((id) => id !== lead && isFan(pts.get(id)!.kind))
     g.lights = [...chain(p, lamps.map((id) => pts.get(id)!)).map((x) => x.id), ...fans]
-    g.switches = chain(p, switches.map((id) => pts.get(id)!)).map((x) => x.id)
+    g.switches = between(chain(p, switches.map((id) => pts.get(id)!))).map((x) => x.id)
   }
   p.switching = p.switching.filter((g) => g.switches.length > 0)
   // a plate working more sets than it has gangs becomes a bigger plate
@@ -191,11 +233,15 @@ export function canTakeGang(p: Project, pt: Point): boolean {
   return cap > n
 }
 
-const roomOf = (p: Project, it: Point) => {
-  const b = p.buildings.find((x) => x.id === it.buildingId)
-  const l = b?.levels.find((x) => x.id === it.levelId)
+/** The room it is in or, on the outside of a wall, the room that is behind it. */
+const placeOf = (p: Project, it: Point) => {
+  const l = p.buildings.find((x) => x.id === it.buildingId)?.levels.find((x) => x.id === it.levelId)
   const r = roomForItem(l, it)
-  return r ? `${it.levelId}:${r.id}` : undefined
+  return { id: (r ?? roomBehind(l, it))?.id, out: !r }
+}
+const inOneRoom = (p: Project, a: Point, b: Point) => {
+  const [x, y] = [placeOf(p, a), placeOf(p, b)]
+  return !!x.id && x.id === y.id && x.out === y.out
 }
 
 const nearest = <T extends Placed>(p: Project, to: Placed, pool: T[]): T => pool.reduce((m, o) => (apart(p, to, o) < apart(p, to, m) ? o : m), pool[0])
@@ -218,9 +264,14 @@ export function autoSwitch(p: Project, pt: Point): string | undefined {
   p.switching ??= []
   const c = p.circuits.find((x) => x.id === pt.circuitId)
   if (!c || !isLighting(c)) return undefined
-  const room = roomOf(p, pt)
   const mates = p.points.filter((o) => o.id !== pt.id && o.circuitId === c.id)
-  const inRoom = (o: Point) => !!room && roomOf(p, o) === room
+  const inRoom = (o: Point) => inOneRoom(p, o, pt)
+  const me = placeOf(p, pt)
+  /** On the other side of the same wall: a light outside is worked from the room behind it. */
+  const through = (o: Point) => {
+    const at = placeOf(p, o)
+    return !!me.id && at.id === me.id && at.out !== me.out
+  }
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
   if (isLamp(pt.kind)) {
@@ -232,13 +283,15 @@ export function autoSwitch(p: Project, pt: Point): string | undefined {
       return `Comes on with the other ${plural(g.lights.length - 1, 'light')} on switch ${groupLetter(p, g)}`
     }
     // a switch that is waiting for something to work
-    const spare = mates.filter((o) => isSwitch(o.kind) && inRoom(o) && groupsOfSwitch(p, o.id).every((g) => g.lights.length === 0))
+    const idle = mates.filter((o) => isSwitch(o.kind) && groupsOfSwitch(p, o.id).every((g) => g.lights.length === 0))
+    const same = idle.filter(inRoom)
+    const spare = same.length ? same : idle.filter(through)
     if (spare.length) {
       const sw = nearest(p, pt, spare)
       const empty = groupsOfSwitch(p, sw.id)[0]
       if (empty) empty.lights.push(pt.id)
       else p.switching.push({ id: uid(), lights: [pt.id], switches: [sw.id] })
-      return `Worked by the switch in this room (${groupLetter(p, groupOfLight(p, pt.id)!)})`
+      return `Worked by the switch ${same.length ? (me.out ? 'out here' : 'in this room') : me.out ? 'inside' : 'outside'} (${groupLetter(p, groupOfLight(p, pt.id)!)})`
     }
     return undefined
   }
@@ -259,7 +312,9 @@ export function autoSwitch(p: Project, pt: Point): string | undefined {
     return `Works the ${plural(fans.length, 'fan')} in this room (${groupLetter(p, g)})`
   }
   const lamps = mates.filter((o) => isLamp(o.kind))
-  const loose = lamps.filter((o) => inRoom(o) && !groupOfLight(p, o.id))
+  const waits = lamps.filter((o) => !groupOfLight(p, o.id))
+  const same = waits.filter(inRoom)
+  const loose = same.length ? same : waits.filter(through)
   const switched = lamps.filter((o) => groupOfLight(p, o.id))
   const join = (g: SwitchGroup) => {
     g.switches.push(pt.id)
@@ -274,6 +329,11 @@ export function autoSwitch(p: Project, pt: Point): string | undefined {
       return join(waiting[sws.indexOf(nearest(p, pt, sws))])
     }
   }
+  if (pt.kind === 'switch-int') {
+    // an intermediate is for lights that two switches work already
+    const ends = p.switching.filter((g) => g.switches.length > 1 && setSize(g)).flatMap((g) => mates.filter((o) => g.switches.includes(o.id)).map((o) => ({ g, o })))
+    if (ends.length) return join(ends.find((x) => x.o === nearest(p, pt, ends.map((y) => y.o)))!.g)
+  }
   if (loose.length) {
     const g: SwitchGroup = { id: uid(), lights: loose.map((o) => o.id), switches: [pt.id] }
     p.switching.push(g)
@@ -281,10 +341,10 @@ export function autoSwitch(p: Project, pt: Point): string | undefined {
     const fans = loose.filter((o) => FANS.has(o.kind) && o.kind !== 'ceiling-fan-light').length
     const lit = loose.length - fans
     const what = [lit ? plural(lit, 'light') : '', fans ? plural(fans, 'fan') : ''].filter(Boolean).join(' and ')
-    return `Works the ${what} in this room (${groupLetter(p, g)})`
+    return `Works the ${what} ${same.length ? (me.out ? 'out here' : 'in this room') : me.out ? 'inside' : 'outside'} (${groupLetter(p, g)})`
   }
   const here = switched.filter(inRoom)
-  const pool = here.length ? here : pt.kind === 'switch-2way' ? switched : []
+  const pool = here.length ? here : isShared(pt.kind) ? switched : []
   if (pool.length) return join(groupOfLight(p, nearest(p, pt, pool).id)!)
   return undefined
 }
@@ -537,7 +597,7 @@ export function lightingPlan(p: Project, circuitId: ID): Want[] {
       for (const f of fans) {
         const fan = at.get(f)!
         const drawnIso = [...x.nodes].find((id) => kind(id) === 'fan-isolator' && hand.some((k) => pair(k.a, k.b) === pair(P(id), P(f))))
-        const iso = drawnIso ?? [...x.nodes].find((id) => kind(id) === 'fan-isolator') ?? isolators.find((q) => !usedIso.has(q.id) && roomOf(p, q) !== undefined && roomOf(p, q) === roomOf(p, fan))?.id
+        const iso = drawnIso ?? [...x.nodes].find((id) => kind(id) === 'fan-isolator') ?? isolators.find((q) => !usedIso.has(q.id) && inOneRoom(p, q, fan))?.id
         if (iso) {
           usedIso.add(iso)
           add(source, iso, 'switched')
@@ -735,7 +795,7 @@ export function tieDrawn(p: Project, circuitId: ID, a: NodeRef, b: NodeRef): str
   const plate = (swA[0] ?? swB[0])!
   const viaIso = !direct && passesIso(p, a, b)
   // a switch taken down from an isolator is one of its own, not the second of a pair it was only taken for by being in the same room
-  if (viaIso && plate.kind !== 'switch-2way')
+  if (viaIso && !isShared(plate.kind))
     for (const g of groupsOfSwitch(p, plate.id)) {
       const paired = p.cables.some((k) => (k.drawn || wiringOf(p.circuits.find((x) => x.id === circuitId)!) === 'hand') && g.switches.includes(k.a.id) && g.switches.includes(k.b.id) && (k.a.id === plate.id || k.b.id === plate.id))
       if (g.switches.length > 1 && !paired) g.switches = g.switches.filter((id) => id !== plate.id)
@@ -950,7 +1010,7 @@ function carries(p: Project, cable: Cable, c: Circuit | undefined): { fns: CoreF
   const both = fanHere && !alone
   if (cable.role === 'switch') {
     if (!sw) return { fns: ['PL', 'SL', 'N'] }
-    if (needsNeutral(sw.kind)) return { fns: ['L', 'SL', 'N'] }
+    if (isSensor(sw.kind)) return { fns: ['L', 'SL', 'N'] }
     // something is fed on from the switch, so the neutral has to come down with the live
     const there = cablesAt(p, sw.id).filter((k) => k.id !== cable.id && k.circuitId === cable.circuitId)
     const on = there.some((k) => k.role === 'switched') && !there.some((k) => k.role === 'feed')
@@ -1262,7 +1322,7 @@ export function terminations(p: Project, pointId: ID): TermBlock[] {
 
   if (isSwitch(pt.kind)) {
     const groups = groupsOfSwitch(p, pt.id)
-    const sensor = needsNeutral(pt.kind)
+    const sensor = isSensor(pt.kind)
     const sets = isLighting(c)
     // switched lives that are nobody's yet: a gang with none of its own takes the next of them
     const taken = new Set<Core>()

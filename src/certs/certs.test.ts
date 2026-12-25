@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { buildDemo } from '../model/demo'
-import { defaultSupply } from '../model/ops'
+import { defaultSupply, newProject } from '../model/ops'
+import { say, SUPPLY_BOXES } from '../model/supply'
 import type { Certificate, Circuit, Project, Settings } from '../model/types'
-import { autofill, circuitRow, circuitValues, commonValues, fieldIds, irText, minorWorksValues, newCertificate } from './autofill'
+import { autofill, circuitValues, commonValues, fieldIds, newCertificate } from './autofill'
+import { boardSchedule, circuitRow, irText, locationOf, minorWorksValues } from './gives'
 import { mayBeAbsent } from './absent'
 import { checkCertificate, quickFixes } from './check'
 import { addedSince, coverSummary, movedOn, uncertified } from './covers'
 import { FORM, FORMS } from './forms'
+import { planPull } from './merge'
 import { amendCert, certPhotos, changesIn, copyCert, draftsForCopy, dropCert, issueCert, issuer, keepIssued } from './life'
 import { certNo, duplicateNumbers, nextNumber } from './numbering'
 import { followedBy, stillDue, toNotify, unsettled } from './register'
 import { boards, boxValue, chkKey, codeFor, numbered, observations, rows, sigKey, type ObsRow } from './schema'
-import { usualRows } from './usual'
+import { USUAL, usualRows } from './usual'
 
 const settings = (): Settings => ({
   company: { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },
@@ -99,11 +102,49 @@ describe('the check before issue', () => {
     expect(row?.level).toBe('warn')
     expect(row?.fix?.values).toEqual({ ze: '0.35' })
 
+    // one box put in says nothing about the others
     const q = job()
     q.supply.ze = 0.28
-    const filled = autofill(FORM.eic, again(q), s)
+    let filled = autofill(FORM.eic, again(q), s)
     expect(filled.ze).toBe('0.28')
+    expect(filled.earthing).toBeUndefined()
+    expect(filled.supplyRating).toBeUndefined()
+    say(q.supply, ...SUPPLY_BOXES)
+    filled = autofill(FORM.eic, again(q), s)
     expect(filled.earthing).toBe(q.supply.earthing)
+    expect(filled.supplyRating).toBe('100')
+    expect(filled.ipf).toBe('1.6')
+  })
+
+  it('leaves out the main switch and surge protection a new board starts with, until somebody has said that they are there', () => {
+    const p = job()
+    const cu = p.boards[0]
+    cu.said = false
+    const s = settings()
+    let filled = autofill(FORM.eic, again(p), s)
+    expect(filled.mainRating).toBeUndefined()
+    expect(filled.mainBs).toBeUndefined()
+    expect(filled.mainLocation).toBeTruthy()
+    expect(boardSchedule(p, cu).f.spdType).toBe('')
+    cu.said = true
+    cu.spdOk = true
+    filled = autofill(FORM.eic, again(p), s)
+    expect(filled.mainRating).toBe('100')
+    expect(boardSchedule(p, cu).f).toMatchObject({ spdType: 'T2', spdStatus: 'Operational' })
+  })
+
+  it('carries how Ze was come by, the electrode and what was checked on site', () => {
+    const p = job()
+    p.supply.earthing = 'TT'
+    p.supply.electrodeType = 'Rod'
+    p.supply.electrodeWhere = 'Front garden'
+    p.supply.electrodeRa = 84
+    p.supply.how = 'Measurement'
+    p.supply.bondChecked = true
+    say(p.supply, 'ze')
+    const filled = autofill(FORM.eic, again(p), settings())
+    expect(filled).toMatchObject({ zeHow: 'Measurement', electrodeLocation: 'Front garden', bondVerified: 'Yes' })
+    expect(filled.earthVerified).toBeUndefined()
   })
 
   it('checks the EICR verdict against the codes', () => {
@@ -186,7 +227,9 @@ describe('the life of a certificate', () => {
     later.company.name = 'Company B'
     expect(issuer(c, p, later).name).toBe('Company A')
 
+    c.sent = { at: '2026-01-11', to: 'Pat Lowe' }
     const rev = amendCert(p, c.id)!
+    expect([rev.sent, c.sent?.to]).toEqual([undefined, 'Pat Lowe'])
     expect(rev.status).toBe('draft')
     expect(certNo(rev)).toBe(`${c.number} Rev A`)
     expect(rev.replaces).toBe(c.id)
@@ -362,6 +405,34 @@ describe('bugs found in the review of certificates', () => {
     expect(followedBy(p, monthly)?.id).toBe(next.id)
   })
 
+  it('a report brought in from outside is on the whole of it, unless it says which circuits it is on', () => {
+    const p = job()
+    const old = newCertificate('eicr', p, S)
+    p.certificates = [old]
+    old.data.nextInspectionDate = '2026-01-01'
+    issueCert(p, old.id, S, FORM.eicr, [], '2021-01-01')
+    const paper = (more: Partial<Certificate>): Certificate => ({ ...cert('77', { formId: 'eicr', status: 'issued', issued: '2026-02-01', file: { id: 'pdf', name: 'report.pdf', pages: 6, size: 1, mark: 'm' } }), ...more })
+    expect(followedBy({ ...p, certificates: [paper({}), old] }, old)?.number).toBe('77')
+    expect(followedBy({ ...p, certificates: [paper({ covers: [p.circuits[0].id] }), old] }, old)).toBeUndefined()
+    // a certificate for new work says nothing about the rest of it
+    expect(followedBy({ ...p, certificates: [paper({ formId: 'eic' }), old] }, old)).toBeUndefined()
+  })
+
+  it('a new report says when the last one was, and an amendment does not take the one it stands in for to be that', () => {
+    const p = job()
+    expect(newCertificate('eicr', p, S).data).not.toHaveProperty('lastInspection')
+    const old = newCertificate('eicr', p, S)
+    p.certificates = [old]
+    old.data.inspDateTo = '2021-03-02'
+    issueCert(p, old.id, S, FORM.eicr, [], '2021-03-05')
+    expect(newCertificate('eicr', p, S).data).toMatchObject({ lastInspection: '2021-03-02', recordsAvailable: 'Yes' })
+    expect(copyCert(old, FORM.eicr, { details: true, schedule: true, results: false, obs: false }, p, S).data).toMatchObject({ lastInspection: '2021-03-02', recordsAvailable: 'Yes' })
+    expect(newCertificate('eic', p, S).data).not.toHaveProperty('lastInspection')
+    const now = amendCert(p, old.id)!
+    expect(now.data.lastInspection).toBeUndefined()
+    expect(planPull(FORM.eicr, now, p, S).fills.map((x) => x.label)).not.toContain('Date of last inspection')
+  })
+
   it('13: adds up every board at the origin, looks past the meter, and confirms polarity only there', () => {
     const p = job()
     p.supply.polarityConfirmed = true
@@ -417,6 +488,18 @@ describe('bugs found in the review of certificates', () => {
     expect(boxValue({ id: 'patFailed', auto: true }, c.data, false)).toBe('0')
   })
 
+  it('takes the fuse of an appliance, and the place and the feed of a charger, from what is there', () => {
+    const p = job()
+    p.assets = [{ ...p.assets[0], id: 'k', category: 'appliance', name: 'Kettle', pat: [{ date: new Date().toISOString().slice(0, 10), cls: 'I', visual: true, fuse: '13', result: 'pass', by: '', note: '' }] }]
+    expect(rows(newCertificate('pat', p, S).data, 'items')[0].fuse).toBe('13')
+    // no record of the charger yet: where it is drawn, and the circuit it is on
+    const ev = p.points.find((x) => x.kind === 'ev')!
+    const d = newCertificate('ev', p, S).data
+    expect(d.evLocation).toBe(locationOf(p, ev))
+    expect(d.circuitRef).toContain(p.circuits.find((x) => x.id === ev.circuitId)!.name)
+    expect(d.evMake).toBeUndefined()
+  })
+
   it('5: notices a change to anything the certificate draws on', () => {
     const p = job()
     const c = newCertificate('eicr', p, S)
@@ -447,6 +530,19 @@ describe('getting a certificate done', () => {
     expect(c.data[sigKey('inspector', 'date')]).toBeUndefined()
   })
 
+  it('offers today for the day the work was done, but never does it by itself, nor for when the next is due', () => {
+    const p = job()
+    for (const [form, box] of [['handover', 'jobDate'], ['eicr', 'inspDateFrom'], ['meiwc', 'dateCompleted']] as const) {
+      const c = newCertificate(form, p, S)
+      delete c.data[box]
+      const row = checkCertificate(FORM[form], c, p, '2026-03-04').find((r) => r.field === box)
+      expect(row?.fix?.values[box]).toBe('2026-03-04')
+      expect(row?.fix?.alone).toBe(true)
+      expect(quickFixes(FORM[form], c, p, '2026-03-04').data[box]).toBeUndefined()
+    }
+    for (const f of Object.keys(FORM)) for (const r of checkCertificate(FORM[f], { ...newCertificate(f, p, S), data: {} }, p)) if (/^(next|last)/.test(r.field ?? '')) expect(r.fix).toBeUndefined()
+  })
+
   it('offers N/A for what the job has not got, and leaves out what it has', () => {
     const p = job()
     const sec = FORM.eicr.sections.find((x) => x.kind === 'checklist')!
@@ -466,6 +562,17 @@ describe('getting a certificate done', () => {
     expect([ring.zs, ring.r1r2, ring.irLE, ring.pol, ring.rcdMs, ring.cid]).toEqual(['', '', '', '', '', undefined])
     const [old] = usualRows([{ id: 'ring', name: 'Sockets' }], 'fuse', 0, true)
     expect([old.bs, old.rating, old.rcdIdn, old.rcdMs, old.ka]).toEqual(['BS 3036', '30', 'N/A', 'N/A', ''])
+  })
+
+  it('has everything a drawing would say of the usual circuits, and nothing of the board they were worked out on', () => {
+    // the board is made up, and nobody has said what is on it: that is never asked of the certificate they are for
+    for (const way of ['rcbo', 'rcd', 'mcb', 'fuse'] as const)
+      for (const r of usualRows(USUAL, way, 0, false)) for (const k of ['no', 'desc', 'wiring', 'method', 'live', 'cpc', 'maxT', 'bs', 'rating', 'maxZs', 'rcdBs', 'rcdType', 'rcdIdn', ...(way === 'fuse' ? [] : ['ka'])]) expect([way, r.desc, k, !!r[k]]).toEqual([way, r.desc, k, true])
+    const p: Project = { ...newProject('8 Orchard Road'), only: 'certs' }
+    const c = newCertificate('eicr', p, S)
+    c.data.boards = [{ id: 'b1', f: { name: 'Consumer unit' }, circuits: usualRows(USUAL, 'rcd', 0, true) }]
+    p.certificates = [c]
+    expect(checkCertificate(FORM.eicr, c, p).filter((x) => x.text.includes('nobody has said'))).toEqual([])
   })
 
   it('follows an unsatisfactory report with a confirmation, and marks what was done in the job', () => {

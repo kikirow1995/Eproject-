@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { levelWalls, rectPoly, v } from '../geom/geom'
+import { levelWalls, nearestWall, rectPoly, v } from '../geom/geom'
 import { addLevel, addRoom, newProject } from './ops'
-import { placedIn3D, type Hit3D } from './place'
+import { placedIn3D, sideOf, type Hit3D } from './place'
 import type { Placed } from './types'
 
 /** Two rooms side by side, the wall between them at x = 4. */
@@ -44,9 +44,43 @@ describe('an item tapped onto a wall in 3D', () => {
     expect((placedIn3D(p, 'socket2', hit(2, 0.05, v(0, 1), 1.12)) as Placed).h).toBeCloseTo(1.1)
   })
 
+  it('goes by the height that is usual in the room, where there is one', () => {
+    const { p, hit } = house()
+    const at = (up: number) => (placedIn3D(p, 'socket2', hit(2, 0.05, v(0, 1), up), () => 1.1) as Placed).h
+    expect(at(1.3)).toBeCloseTo(1.1)
+    expect(at(0.4)).toBeCloseTo(0.4)
+    expect((placedIn3D(p, 'board', hit(2, 0.05, v(0, 1), 1.5), () => 1.1) as Placed).h).toBeCloseTo(1.6)
+  })
+
   it('says so where it cannot go', () => {
     const { p, hit } = house()
     expect(placedIn3D(p, 'downlight', hit(2, 0.05, v(0, 1)))).toHaveProperty('error')
     expect(placedIn3D(p, 'socket2', { ...hit(2, 1.5), surface: 'floor' })).toHaveProperty('error')
+  })
+})
+
+describe('the side of a wall that something tapped on the plan goes on', () => {
+  const { g } = house()
+  const to = (kind: string | undefined, x: number, y: number, near = 0.2) => {
+    const n = sideOf(g, nearestWall(levelWalls(g), v(x, y))!, kind, near)
+    return [Math.round(n.x) + 0, Math.round(n.y) + 0]
+  }
+
+  it('is indoors for a socket tapped a hair outside, and outdoors for an outside light tapped a hair inside', () => {
+    expect(to('socket2', 7.1, 1)).toEqual([-1, 0])
+    expect(to('socket2', 6.9, 1)).toEqual([-1, 0])
+    expect(to(undefined, 7.1, 1)).toEqual([-1, 0])
+    expect(to('outside-light', 6.9, 1)).toEqual([1, 0])
+    expect(to('socket-out', 7.1, 1)).toEqual([1, 0])
+  })
+
+  it('is the side it was tapped from when that is plain to see, or when it goes on either', () => {
+    expect(to('socket2', 7.4, 1)).toEqual([1, 0])
+    expect(to('outside-light', 6.6, 1)).toEqual([-1, 0])
+    expect(to('ev', 7.1, 1)).toEqual([1, 0])
+    expect(to('ev', 6.9, 1)).toEqual([-1, 0])
+    // between two rooms there is no outside
+    expect(to('socket2', 4.1, 1)).toEqual([1, 0])
+    expect(to('outside-light', 3.9, 1)).toEqual([-1, 0])
   })
 })

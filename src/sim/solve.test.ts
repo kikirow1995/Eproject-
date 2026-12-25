@@ -432,6 +432,64 @@ describe('a lighting circuit taken from the building', () => {
     return { p, c, one, two, draw: () => fromLighting(p, c.id)! }
   }
 
+  /** What is joined to what, by wires and through joints: two terminals with the same answer are one piece of metal. */
+  function nets(s: Schematic) {
+    const at = new Map<string, string>()
+    const root = (k: string): string => (at.get(k) ?? k) === k ? k : root(at.get(k)!)
+    for (const w of s.wires) at.set(root(w.a.join('.')), root(w.b.join('.')))
+    return (part: { id: string }, term: string) => root(`${part.id}.${term}`)
+  }
+
+  /** A stair light worked from so many places, wired from the board, and as it is drawn. */
+  async function stairs(count: number, wiring: 'light' | 'switch' = 'light') {
+    const { addBoard, addCircuit, addPoint, newProject } = await import('../model/ops')
+    const { rewireLighting } = await import('../model/lighting')
+    const { fromLighting } = await import('./templates')
+    const p = newProject('t')
+    const at = (x: number, y: number) => ({ buildingId: p.buildings[0].id, levelId: p.buildings[0].levels[0].id, x, y, h: 1.2, angle: 0 })
+    const c = addCircuit(p, addBoard(p, at(0, 0)).id, 'lights', { lightWiring: wiring })
+    const light = addPoint(p, 'light', at(3, 0), c.id, undefined, { label: 'Stairs' })
+    const switches = Array.from({ length: count }, (_, i) => addPoint(p, 'switch-2way', at(3 + i * 2, 3), c.id, undefined, { label: `Switch ${i + 1}` }))
+    p.switching = [{ id: 'a', lights: [light.id], switches: switches.map((x) => x.id) }]
+    rewireLighting(p, c.id)
+    return { p, c, switches, s: fromLighting(p, c.id)! }
+  }
+
+  it('joins two-way switches as the job does: live and light at one, and L1 to L1, L2 to L2, COM to COM', async () => {
+    const { terminations } = await import('../model/lighting')
+    for (const wiring of ['light', 'switch'] as const) {
+      const { p, s, switches } = await stairs(2, wiring)
+      const [a, b] = switches.map((x) => s.parts.find((q) => q.label === x.label)!)
+      const net = nets(s)
+      expect([a.kind, b.kind]).toEqual(['sw2', 'sw2'])
+      expect([net(a, 'l1') === net(b, 'l1'), net(a, 'l2') === net(b, 'l2'), net(a, 'c') === net(b, 'c')]).toEqual([true, true, true])
+      expect(net(a, 'l1')).toBe(net(s.parts.find((q) => q.kind === 'mcb')!, 'out'))
+      expect(net(a, 'l2')).toBe(net(s.parts.find((q) => q.kind === 'lamp')!, 'l'))
+      // which is what the card for the switch says of the same terminals
+      const said = terminations(p, switches[0].id)[0].terminals.map((t) => [t.name, t.wires.some((w) => w.core.fn === 'PL' || w.core.fn === 'L'), t.wires.some((w) => w.core.fn === 'SL')])
+      expect(said).toEqual([['L1', true, false], ['L2', false, true], ['COM', false, false]])
+    }
+  })
+
+  it('takes the two switched lives through an intermediate switch, and COM past it', async () => {
+    const { s, switches } = await stairs(4)
+    const [a, i, j, b] = switches.map((x) => s.parts.find((q) => q.label === x.label)!)
+    expect([a, i, j, b].map((x) => x.kind)).toEqual(['sw2', 'swi', 'swi', 'sw2'])
+    const net = nets(s)
+    expect([net(a, 'l1') === net(i, 'a1'), net(a, 'l2') === net(i, 'a2'), net(i, 'b1') === net(j, 'a1'), net(j, 'b1') === net(b, 'l1'), net(j, 'b2') === net(b, 'l2')]).toEqual([true, true, true, true, true])
+    expect(net(a, 'c')).toBe(net(b, 'c'))
+    // off with none of them pressed, and changed over by any one of them
+    let r = solve(s, freshState(s), 0)
+    const lamp = s.parts.find((q) => q.kind === 'lamp')!.id
+    expect(r.on[lamp]).toBe(false)
+    let lit = false
+    for (const x of [a, j, b, i, a, b, j, i]) {
+      r = press(s, r.state, x.id, 0)
+      lit = !lit
+      expect(r.on[lamp], x.label).toBe(lit)
+    }
+  })
+
   it('draws a detector as one, with the neutral it needs', async () => {
     const { draw } = await lit('pir')
     const s = draw()

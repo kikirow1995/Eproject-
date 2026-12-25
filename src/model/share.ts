@@ -2,25 +2,69 @@
 // results from — and cannot change. The copy holds only what was chosen to be
 // shown; everything else is left out of it, not just hidden.
 
+import { isWritten } from './notes'
 import { defaultSupply, nowIso, uid } from './ops'
-import type { Photo, Project, Settings, SharedCopy } from './types'
-
-export interface ShareOpts {
-  /** Which certificates go with it. */
-  certs: 'issued' | 'all' | 'none'
-  /** Measured test results, as well as the design figures. */
-  readings: boolean
-  /** The remarks typed against rooms, items and circuits. */
-  remarks: boolean
-  /** Photos of the job, other than those marked to be kept out. */
-  photos: boolean
-  /** How far on the job is, stage by stage. */
-  progress: boolean
-  /** The day-by-day log of who did what. */
-  dayLog: boolean
-}
+import type { Photo, Project, Settings, SharedCopy, ShareOpts } from './types'
 
 export const defaultShare = (): ShareOpts => ({ certs: 'issued', readings: true, remarks: true, photos: true, progress: true, dayLog: false })
+
+/** What to start from for this job: what was chosen the last time, or what most people want. */
+export const shareFor = (p: Pick<Project, 'share'>): ShareOpts => ({ ...defaultShare(), ...p.share })
+
+export const sameShare = (a: ShareOpts, b: ShareOpts): boolean => (Object.keys(defaultShare()) as (keyof ShareOpts)[]).every((k) => a[k] === b[k])
+
+/**
+ * What must have been chosen for a copy that was made before the choices were kept in it. Where the job has something of the
+ * sort and the copy has none of it, it was left out, and it stays left out. Readings are the exception: a job is often shared
+ * as it was drawn, and tested afterwards.
+ */
+export function guessShare(p: Project, copy: Project): ShareOpts {
+  const o = defaultShare()
+  const remarks = (x: Project) => {
+    let n = 0
+    eachRemark(x, (at, key) => void (key !== 'make' && typeof at[key] === 'string' && at[key].trim() && n++))
+    return n
+  }
+  const made = copy.shared?.at ?? ''
+  if (copy.certificates.some((c) => c.status !== 'issued')) o.certs = 'all'
+  else if (!copy.certificates.length && p.certificates.some((c) => c.status === 'issued' && (c.issued ?? '') < made.slice(0, 10))) o.certs = 'none'
+  if (!remarks(copy) && remarks(p)) o.remarks = false
+  if (!copy.photos?.length && clientCopy(p, { name: '', phone: '', email: '', website: '', logo: '' }).photos?.some((x) => x.created < made)) o.photos = false
+  if (!copy.progress && p.progress) o.progress = false
+  o.dayLog = !!copy.progress?.days.length
+  return o
+}
+
+/** The choices in a few words, for a line that opens out to them. */
+export function sayShare(o: ShareOpts, n?: ReturnType<typeof shareCounts>): string {
+  const count = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`
+  const parts = n
+    ? [
+        n.certs && count(n.certs, 'certificate'),
+        o.readings && 'test results',
+        o.photos ? n.photos && count(n.photos, 'photo') : n.printed && `the ${count(n.printed, 'photo')} printed with ${n.certs === 1 ? 'it' : 'them'}`,
+        o.remarks && n.remarks && count(n.remarks, 'remark'),
+        o.progress && n.stages && `progress${o.dayLog && n.days ? ' and the daily log' : ''}`,
+        n.notes && count(n.notes, 'note'),
+      ]
+    : [o.certs === 'issued' ? 'certificates' : o.certs === 'all' ? 'every certificate' : '', o.readings && 'test results', o.photos && 'photos', o.remarks && 'remarks', o.progress && `progress${o.dayLog ? ' and the daily log' : ''}`]
+  const said = ['the drawing', ...parts.filter((x) => typeof x === 'string' && x)] as string[]
+  const all = said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0]
+  return all[0].toUpperCase() + all.slice(1)
+}
+
+/** On a copy that has been handed over, the pages of it that have nothing on them. They are left out: there is nothing there to look at, and nothing to do. */
+export function emptyPages(p: Project): string[] {
+  const read = (x: { test?: object }) => !!x.test && Object.keys(x.test).length > 0
+  return [
+    !p.circuits.length && !p.boards.length && 'circuits',
+    !p.circuits.some(read) && !p.points.some(read) && !p.cables.some(read) && 'test',
+    !p.certificates.length && 'certs',
+    !p.assets.length && 'assets',
+    !p.progress?.stages.length && 'progress',
+    !p.notebook?.length && !p.observations.length && 'notes',
+  ].filter((x) => x !== false)
+}
 
 export const sharedBy = (s: Settings): SharedCopy['by'] => ({ name: s.company.name, phone: s.company.phone, email: s.company.email, website: s.company.website, logo: s.company.logo })
 
@@ -83,7 +127,7 @@ export function shareCounts(p: Project, o: ShareOpts) {
     photosKept: (p.photos?.length ?? 0) - photos,
     certs: p.certificates.filter((c) => (o.certs === 'all' ? true : o.certs === 'issued' ? c.status === 'issued' && !c.replacedBy : false)).length,
     drafts: p.certificates.filter((c) => c.status !== 'issued').length,
-    issues: p.observations.filter((x) => x.code !== 'NOTE').length,
+    issues: p.observations.filter((x) => isWritten(x) && x.code !== 'NOTE').length,
     days: p.progress?.days.length ?? 0,
     stages: p.progress?.stages.length ?? 0,
   }
@@ -92,11 +136,15 @@ export function shareCounts(p: Project, o: ShareOpts) {
 /** The copy of a job that is handed over. */
 export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defaultShare(), pack?: string): Project {
   const d = structuredClone(p) as Project
-  d.shared = { by: { ...by }, at: nowIso(), ...(pack ? { pack } : {}) }
+  d.shared = { by: { ...by }, at: nowIso(), o: { ...o }, ...(pack ? { pack } : {}) }
   // what the job is priced at, and how the electrician keeps track of it, are never handed over
   delete d.quote
   delete d.quotes
+  delete d.extras
   delete d.status
+  delete d.booked
+  delete d.asked
+  delete d.share
   delete d.from
   // what was put away stays out of sight, but not the words it had
   for (const m of [d.away?.one, d.away?.kinds]) for (const k of Object.keys(m ?? {})) m![k] = { title: '', text: '', at: '' }
@@ -104,6 +152,8 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   for (const b of d.buildings) for (const l of b.levels) delete l.underlay
   // only what was marked for the client to see
   d.notebook = (d.notebook ?? []).filter((n) => n.client)
+  // one with nothing to say yet, in words or in a photo, is only begun
+  d.observations = d.observations.filter((x) => isWritten(x) || (!!x.code && d.photos?.some((y) => y.on.t === 'obs' && y.on.id === x.id && !y.private)))
   d.certificates = o.certs === 'none' ? [] : o.certs === 'issued' ? d.certificates.filter((c) => c.status === 'issued' && !c.replacedBy) : d.certificates
   // what was looked at and accepted before issue, where it was filled from, and who has been notified are the electrician's own record
   for (const c of d.certificates) {
@@ -111,6 +161,7 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
     delete c.away
     delete c.pulled
     delete c.notice
+    delete c.sent
   }
   if (!o.remarks) {
     eachRemark(d, (x, key) => {
@@ -127,18 +178,20 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
       delete k.measured
       delete k.test
     }
-    for (const b of d.boards) {
-      delete b.zdb
-      delete b.ipf
-    }
+    for (const b of d.boards) for (const k of ['zdb', 'ipf', 'polarity', 'phaseSeq', 'spdOk'] as const) delete b[k]
     for (const a of d.assets) a.pat = []
     // the design figures still need something to start from: what a supplier usually declares
     d.supply.ze = d.supply.earthing === 'TN-S' ? 0.8 : defaultSupply().ze
     d.supply.pfc = defaultSupply().pfc
+    if (d.supply.said) d.supply.said = d.supply.said.filter((k) => k !== 'ze' && k !== 'pfc')
     delete d.supply.electrodeRa
   }
   if (!o.progress) delete d.progress
   else if (d.progress && !o.dayLog) d.progress.days = []
+  for (const x of d.progress?.days ?? []) {
+    delete x.held
+    delete x.billed
+  }
   if (d.photos) {
     d.photos = o.photos ? d.photos.filter((x) => goes(d, x)) : []
     if (!d.photos.length) delete d.photos

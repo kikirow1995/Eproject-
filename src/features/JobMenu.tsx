@@ -1,31 +1,23 @@
 // The sheets that go with a list of jobs: what can be done with one, or with several at once; which folder
 // they go in; and what can be done with a folder.
 
-import { Archive, ArchiveRestore, Check, ChevronLeft, Copy, Download, Folder, FolderInput, FolderMinus, FolderPlus, ListChecks, Pencil, Pin, PinOff, Send, Trash2, UserRound } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Archive, ArchiveRestore, CalendarDays, ChevronLeft, Copy, Download, Folder, FolderInput, FolderMinus, FolderPlus, ListChecks, Pencil, Pin, PinOff, Send, Trash2, UserRound } from 'lucide-react'
+import { useState } from 'react'
 import { accountsOn } from '../account/config'
 import { underHeadings } from '../model/arrange'
+import { bookedWord } from '../model/dates'
 import { canMove, dropFolder, folderOf, folderTree, isAway, isPinned, isWithin, makeFolder, moveFolder, parentOf, pathName, renameFolder } from '../model/filing'
+import { today } from '../model/ops'
+import { clientNamed, clientsOf } from '../model/party'
 import { JOB_STATUS, JOB_STATUSES } from '../model/progress'
 import { useStore } from '../model/store'
 import type { ID, JobStatus, ProjectMeta } from '../model/types'
+import { Do, DoPick } from '../ui/Arrange'
 import { confirmDialog, Field, Modal } from '../ui/kit'
 import '../ui/arrange.css'
-import { archive, backUp, copyJob, deleteJobs, fileThem, moveJobs, moveToNew, pin, renameJob, run, sendJob, setStatus, showJobs, shutJobMenu, useFiling, useJobMenu } from './jobs'
-
-/** One thing that can be done. */
-function Do({ icon, children, small, onClick, bad, on, tour }: { icon: ReactNode; children: ReactNode; small?: ReactNode; onClick: () => void; bad?: boolean; on?: boolean; tour?: string }) {
-  return (
-    <button className={`do-item ${bad ? 'bad' : ''} ${on ? 'on' : ''}`} onClick={onClick} data-tour={tour}>
-      {icon}
-      <span>
-        {children}
-        {small && <small>{small}</small>}
-      </span>
-      {on && <Check size={18} />}
-    </button>
-  )
-}
+import { JobSheetHost } from './Booking'
+import { ClientHost } from './Client'
+import { archive, backUp, deleteJobs, fileThem, jobSheet, moveJobs, moveToNew, pin, renameJob, run, sendJob, setStatus, showClient, showJobs, shutJobMenu, useFiling, useJobMenu } from './jobs'
 
 /** A name to type and a button beside it. */
 function NameIt({ label, value, ok, placeholder, onOk, autoFocus }: { label: string; value?: string; ok: string; placeholder?: string; onOk: (name: string) => void; autoFocus?: boolean }) {
@@ -69,17 +61,23 @@ function Folders({ at, not, top, onPick }: { at?: ID | null; not?: ID; top: stri
   )
 }
 
-/** What can be done with a job, or with several: one of these for the whole app, asked for with `jobMenu`. */
+/** What can be done with a job, or with several, and the other sheets about one: one of each for the whole app, asked for from any page (see jobs.ts). */
 export function JobMenuHost() {
   const { of, step } = useJobMenu()
   const index = useStore((s) => s.index)
   const list = (of ?? []).flatMap((id) => index.find((m) => m.id === id) ?? [])
-  if (!list.length) return null
-  return <JobMenu key={of!.join()} list={list} first={step} />
+  return (
+    <>
+      <ClientHost />
+      <JobSheetHost />
+      {list.length > 0 && <JobMenu key={of!.join()} list={list} first={step} />}
+    </>
+  )
 }
 
 function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }) {
   const f = useFiling()
+  const index = useStore((s) => s.index)
   const [step, setStep] = useState<'menu' | 'move' | 'name'>(first ?? 'menu')
   const one = list.length === 1 ? list[0] : undefined
   const mine = list.filter((m) => !m.sharedBy)
@@ -88,6 +86,7 @@ function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }) {
   const at = one ? folderOf(f, one.id) : list.every((m) => folderOf(f, m.id) === folderOf(f, list[0].id)) ? folderOf(f, list[0].id) : null
   const stage = mine.length && mine.every((m) => m.status === mine[0].status) ? (mine[0].status ?? '') : '-'
   const them = one ? 'it' : 'them'
+  const theirs = one && !one.sharedBy && !one.from ? clientNamed(clientsOf(index), one.clientName) : undefined
   const and = (fn: () => void) => () => {
     shutJobMenu(true)
     fn()
@@ -116,27 +115,27 @@ function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }) {
             </Do>
           )}
           {!!mine.length && (
-            <label className="do-item">
-              <ListChecks size={18} />
-              <span>{one ? 'Stage' : 'Put them all at'}</span>
-              <select
-                value={stage}
-                aria-label="Where the job has got to"
-                onChange={(e) => {
-                  const to = e.target.value
-                  shutJobMenu(true)
-                  run(setStatus(mine, (to || undefined) as JobStatus | undefined))
-                }}
-              >
-                {stage === '-' && <option value="-">Different</option>}
-                <option value="">Not set</option>
-                {JOB_STATUSES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <DoPick<JobStatus | '' | '-'>
+              icon={<ListChecks size={18} />}
+              label={one ? 'Stage' : 'Put them all at'}
+              say="Where the job has got to"
+              value={stage}
+              onChange={(to) => {
+                shutJobMenu(true)
+                if (to !== '-') run(setStatus(mine, to || undefined))
+              }}
+              options={[...(stage === '-' ? [{ value: '-' as const, label: 'Different' }] : []), { value: '', label: 'Not set' }, ...JOB_STATUSES.map((s) => ({ value: s.id, label: s.label }))]}
+            />
+          )}
+          {one && !one.sharedBy && (
+            <Do icon={<CalendarDays size={18} />} small={one.booked ? `Booked in for ${bookedWord(one.booked, today())}` : 'No day yet'} onClick={and(() => jobSheet({ does: 'book', job: one.id }))}>
+              {one.booked ? 'Change the day' : 'Book it in'}
+            </Do>
+          )}
+          {theirs && (
+            <Do icon={<UserRound size={18} />} small={theirs.jobs.length === 1 ? 'Their job, certificates and quotes' : `${theirs.jobs.length} jobs, with their certificates and quotes`} onClick={and(() => showClient(theirs.name))}>
+              Everything for {theirs.name}
+            </Do>
           )}
           {one && !one.sharedBy && (
             <Do icon={<Pencil size={18} />} onClick={() => setStep('name')}>
@@ -149,7 +148,7 @@ function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }) {
             </Do>
           )}
           {one && !one.sharedBy && (
-            <Do icon={<Copy size={18} />} onClick={and(() => run(copyJob(one)))}>
+            <Do icon={<Copy size={18} />} small="The same job at another place" onClick={and(() => jobSheet({ does: 'copy', job: one.id }))}>
               Make a copy of it
             </Do>
           )}
@@ -167,7 +166,7 @@ function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }) {
       {step === 'name' && one && <NameIt label="Name of the job" value={one.name} ok="Save" autoFocus onOk={(x) => and(() => run(renameJob(one, x)))()} />}
       {step === 'move' && (
         <div className="col gap16">
-          <NameIt label="In a new folder" placeholder="Such as a customer, a year or a place" ok={`Put ${them} there`} onOk={(x) => and(() => moveToNew(list, x))()} />
+          <NameIt label="In a new folder" placeholder="Such as a client, a year or a place" ok={`Put ${them} there`} onOk={(x) => and(() => moveToNew(list, x))()} />
           <Folders at={at} top="Not in a folder" onPick={(id) => and(() => moveJobs(list, id))()} />
         </div>
       )}
@@ -182,7 +181,7 @@ export function waysToFile(loose: readonly ProjectMeta[]) {
     return underHeadings(named, (m) => ({ label: of(m)! })).map((g) => ({ name: g.label, jobs: g.rows.map((m) => m.id) }))
   }
   return [
-    { id: 'client', label: 'One for each customer', icon: <UserRound size={18} />, sets: by((m) => m.clientName.trim()) },
+    { id: 'client', label: 'One for each client', icon: <UserRound size={18} />, sets: by((m) => m.clientName.trim()) },
     { id: 'year', label: 'One for each year they were started', icon: <Folder size={18} />, sets: by((m) => (m.created || m.updated || '').slice(0, 4)) },
     { id: 'stage', label: 'One for each stage they have got to', icon: <ListChecks size={18} />, sets: by((m) => m.status && JOB_STATUS[m.status]?.label) },
   ].filter((w) => w.sets.length)
@@ -197,7 +196,7 @@ export function NewFolder({ into, loose, onClose }: { into?: ID; loose: readonly
       <div className="col gap16">
         <NameIt
           label="What to call it"
-          placeholder="Such as a customer, a year or a place"
+          placeholder="Such as a client, a year or a place"
           ok="Add it"
           autoFocus
           onOk={(x) => {

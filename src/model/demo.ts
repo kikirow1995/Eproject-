@@ -4,7 +4,6 @@ import { defaultRoof } from '../geom/roof'
 import { calcAll, pointExpectations } from '../elec/calc'
 import { rectPoly, v } from '../geom/geom'
 import {
-  addAsset,
   addBoard,
   addBuilding,
   addCircuit,
@@ -18,11 +17,14 @@ import {
   connect,
   newProject,
   today,
+  uid,
 } from './ops'
 import { placeAuto } from './auto'
-import { addGang, setLightGroup } from './lighting'
+import { addGround } from './ground'
+import { addGang, rewireLighting, setLightGroup } from './lighting'
 import { logDay, startProgress } from './progress'
-import { addAssetOfType, addRoad, ensureGrounds, keepRegister } from './site'
+import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, putOnRegister } from './site'
+import { say, SUPPLY_BOXES } from './supply'
 import type { Asset, ID, Placed, Project } from './types'
 
 const N = Math.PI / 2 // faces +y (item on a wall along the top of a room)
@@ -58,10 +60,15 @@ export function fillReadings(p: Project, faultId?: ID) {
   const r2 = (n: number) => Math.round(n * 100) / 100
   // the readings go in as they are worked out, but nothing they are worked out from changes
   const all = calcAll(p)
+  // the supply is measured before any of them
+  say(p.supply, ...SUPPLY_BOXES)
+  p.supply.how = 'Measurement'
   for (const c of p.circuits) {
     const res = all.get(c.id)!
     const exp = pointExpectations(p, res)
     let maxR = 0
+    // what goes down for a ring is the highest with its ends joined across
+    let joined = 0
     for (const pt of p.points) {
       if (pt.circuitId !== c.id) continue
       const e = exp.get(`p:${pt.id}`)
@@ -73,11 +80,12 @@ export function fillReadings(p: Project, faultId?: ID) {
       if (res.ring && e.ringLN !== undefined) {
         pt.test.ringLN = r2(e.ringLN + 0.01)
         pt.test.ringLE = r2((e.ringLE ?? 0) + 0.01)
+        joined = Math.max(joined, pt.test.ringLE)
       }
       maxR = Math.max(maxR, m)
     }
     c.test = {
-      r1r2: maxR || undefined,
+      r1r2: joined || maxR || undefined,
       irLL: 199,
       irLE: 199,
       irVolts: 500,
@@ -120,7 +128,6 @@ export function buildDemo(): Project {
   room(g.id, 6.3, 2.4, 9, 4, 'wc', 'Cloakroom')
   room(g.id, 0, 4, 6.3, 7, 'kitchen', 'Kitchen / diner')
   room(g.id, 6.3, 4, 9, 7, 'utility', 'Utility')
-  room(g.id, 0, 7, 9, 11, 'outdoor', 'Garden')
 
   room(f.id, 0, 0, 4.5, 3.2, 'bedroom', 'Bedroom 1')
   addRoom(p, house.id, f.id, [v(4.5, 0), v(6.3, 0), v(6.3, 4.2), v(2.6, 4.2), v(2.6, 3.2), v(4.5, 3.2)], 'landing', 'Landing')
@@ -170,9 +177,17 @@ export function buildDemo(): Project {
   garage.finish = 'render'
   const gg = garage.levels[0]
   addRoom(p, garage.id, gg.id, rectPoly(v(0, 0), v(3.6, 6)), 'garage', 'Garage')
-  addRoom(p, garage.id, gg.id, rectPoly(v(0, 6), v(3.6, 10)), 'outdoor', 'Driveway')
   addOpening(p, garage.id, gg.id, { kind: 'gap', x: 1.8, y: 6, angle: 0, width: 2.4, height: 2.1, sill: 0 })
   addOpening(p, garage.id, gg.id, { kind: 'door', x: 0, y: 1.2, angle: N, width: 0.84, height: 2.0, sill: 0 })
+
+  // ── Garden: a patio along the back of the house, a lawn and a bed beyond it, and a path to the drive ──
+  ensureGrounds(p)
+  addGround(p, 'patio', rectPoly(v(0, 7), v(9, 9.4)))
+  addGround(p, 'lawn', rectPoly(v(0, 9.4), v(9, 14.8)))
+  addGround(p, 'bed', rectPoly(v(0, 14.8), v(9, 15.6)))
+  addGround(p, 'gravel', rectPoly(v(9, 7.4), v(12.5, 8.4)), { name: 'Path to the drive' })
+  addGround(p, 'paving', rectPoly(v(12.5, 6.5), v(16.1, 11)), { name: 'Drive' })
+  addGround(p, 'fence', [v(0, 7), v(0, 15.6), v(9, 15.6), v(9, 8.4)])
 
   const at = (b: ID, l: ID, x: number, y: number, h: number, angle: number): Placed => ({ buildingId: b, levelId: l, x, y, h, angle })
   const G = (x: number, y: number, h: number, a: number) => at(house.id, g.id, x, y, h, a)
@@ -180,7 +195,7 @@ export function buildDemo(): Project {
   const GA = (x: number, y: number, h: number, a: number) => at(garage.id, gg.id, x, y, h, a)
 
   // ── Distribution ──
-  const cu = addBoard(p, G(7.2, 4, 1.6, N), { name: 'Consumer unit', ways: 14, make: 'Split-load, all RCBO', mainRating: 100 })
+  const cu = addBoard(p, G(7.2, 4, 1.6, N), { name: 'Consumer unit', ways: 14, make: 'Example 14-way metal', mainRating: 100 })
 
   const ring1 = addCircuit(p, cu.id, 'ring', { name: 'Sockets — ground floor' })
   const sock = (pl: Placed, label = '') => addPoint(p, 'socket2', pl, ring1.id, undefined, { label })
@@ -252,7 +267,7 @@ export function buildDemo(): Project {
   lt2('fan-isolator', F(5.0, 4.2, 2.1, N), 'Fan isolator')
   lt2('extractor', F(6.3, 6.5, 2.1, W), 'Bathroom fan')
   // at the foot of the stairs: the landing light is two-way from here and from the landing
-  lt2('switch-2way', G(4.5, 0.6, 1.2, E), 'Stairs switch')
+  lt2('switch-2way', G(4.5, 1.05, 1.2, E), 'Stairs switch')
 
   const cooker = addCircuit(p, cu.id, 'cooker', { name: 'Cooker' })
   addPoint(p, 'cooker-switch', G(3.5, 4, 1.2, N), cooker.id, undefined, { label: 'Cooker control unit' })
@@ -265,9 +280,11 @@ export function buildDemo(): Project {
   addPoint(p, 'shower', F(6.3, 6.3, 1.8, W), shower.id, undefined, { label: 'Electric shower 9.0 kW' })
 
   const smoke = addCircuit(p, cu.id, 'smoke', { name: 'Smoke & heat alarms' })
-  addPoint(p, 'smoke', G(5.4, 0.5, 2.4, 0), smoke.id, undefined, { label: 'Hall smoke alarm' })
-  addPoint(p, 'heat', G(3.2, 6.4, 2.4, 0), smoke.id, undefined, { label: 'Kitchen heat alarm' })
-  addPoint(p, 'smoke', F(5.4, 1.2, 2.4, 0), smoke.id, undefined, { label: 'Landing smoke alarm' })
+  const alarms = [
+    addPoint(p, 'smoke', G(5.4, 0.5, 2.4, 0), smoke.id, undefined, { label: 'Hall smoke alarm' }),
+    addPoint(p, 'heat', G(3.2, 6.4, 2.4, 0), smoke.id, undefined, { label: 'Kitchen heat alarm' }),
+    addPoint(p, 'smoke', F(5.4, 1.2, 2.4, 0), smoke.id, undefined, { label: 'Landing smoke alarm' }),
+  ]
 
   const sub = addCircuit(p, cu.id, 'submain', {
     name: 'Garage sub-main',
@@ -285,6 +302,19 @@ export function buildDemo(): Project {
     feeder.outsideAt = 0.6
   }
 
+  // the lights in the garden, worked from beside the back door: one armoured cable out from the switch, in the ground from the house on
+  const outside = addCircuit(p, cu.id, 'garden', { name: 'Garden lights', lightWiring: 'switch' })
+  const backSwitch = addPoint(p, 'switch1', G(7.2, 7, 1.2, S), outside.id, undefined, { label: 'Garden lights switch' })
+  const outdoors = [
+    addPoint(p, 'post-lantern', groundsPlace(p, v(8.2, 10), 0.4), outside.id, undefined, { label: 'Lawn lamp post 1' }),
+    addPoint(p, 'post-lantern', groundsPlace(p, v(0.8, 10), 0.4), outside.id, undefined, { label: 'Lawn lamp post 2' }),
+    addPoint(p, 'spike-light', groundsPlace(p, v(4.5, 15.2), 0.2), outside.id, undefined, { label: 'Flower bed light' }),
+  ]
+  p.switching.push({ id: uid(), lights: outdoors.map((x) => x.id), switches: [backSwitch.id] })
+  rewireLighting(p, outside.id)
+  const lamps = new Set(outdoors.map((x) => x.id))
+  for (const k of p.cables) if (lamps.has(k.a.id) || lamps.has(k.b.id)) Object.assign(k, { outside: 'buried', outsideAt: 0.6 })
+
   const gs = addCircuit(p, gcu.id, 'radial20', { name: 'Garage sockets' })
   const gs1 = addPoint(p, 'socket2', GA(0, 4.2, 1.1, E), gs.id, undefined, { label: 'Garage socket 1' })
   const gs2 = addPoint(p, 'socket2', GA(3.6, 3.0, 1.1, W), gs.id, undefined, { label: 'Garage socket 2' })
@@ -295,17 +325,17 @@ export function buildDemo(): Project {
   addPoint(p, 'switch1', GA(0, 1.85, 1.2, E), gl.id, undefined, { label: 'Garage light switch' })
   addPoint(p, 'floodlight', GA(1.8, 6, 2.5, N), gl.id, undefined, { label: 'Driveway floodlight' })
   const ev = addCircuit(p, gcu.id, 'ev', { name: 'EV charge point', cable: 'te', csa: 6, cpc: 2.5, method: 'C', rcdType: 'B' })
-  addPoint(p, 'ev', GA(3.6, 5.4, 1.2, E), ev.id, undefined, { label: 'EV charge point 7.4 kW' })
+  const charger = addPoint(p, 'ev', GA(3.6, 5.4, 1.2, E), ev.id, undefined, { label: 'EV charge point 7.4 kW' })
 
-  // ── Assets ──
-  addAsset(p, G(8.95, 6.3, 1.4, W), 'Gas combi boiler', 'hvac', { make: 'Example Heating', model: 'Combi 30', serial: 'CB30-221904', installed: '2021-03-12', lastService: shiftDate(-340), nextDue: shiftDate(25), w: 0.45, d: 0.35, ht: 0.75, circuitId: ring1.id })
-  addAsset(p, G(8.6, 6.7, 0, 0), 'Washing machine', 'appliance', {
-    make: 'Example', model: 'WM-8kg', serial: 'WM8-55102', w: 0.6, d: 0.6, ht: 0.85, lastService: shiftDate(-200), nextDue: shiftDate(165),
-    pat: [{ date: shiftDate(-200), cls: 'I', visual: true, earthOhm: 0.08, irMOhm: 199, result: 'pass', by: 'KR', note: '' }],
+  // ── Assets: what is drawn is on the register as itself, and what is not wired stands where it was put ──
+  addAssetOfType(p, G(8.95, 6.3, 1.4, W), 'boiler', { name: 'Gas combi boiler', make: 'Example Heating', model: 'Combi 30', serial: 'CB30-221904', installed: '2021-03-12', lastService: shiftDate(-340), nextDue: shiftDate(25), w: 0.45, d: 0.35, ht: 0.75, circuitId: ring1.id })
+  addAssetOfType(p, G(8.6, 6.7, 0, 0), 'appliance', {
+    name: 'Washing machine', make: 'Example', model: 'WM-8kg', serial: 'WM8-55102', w: 0.6, d: 0.6, ht: 0.85, lastService: shiftDate(-200), nextDue: shiftDate(165),
+    pat: [{ date: shiftDate(-200), cls: 'I', visual: true, earthOhm: 0.08, irMOhm: 199, fuse: '13', result: 'pass', by: 'KR', note: '' }],
   })
-  addAsset(p, G(5.4, 0.5, 2.35, 0), 'Smoke & heat alarm system (Grade D1, LD2)', 'fire', { make: 'Example', model: 'Mains interlinked ×3', installed: '2021-03-10', lastService: shiftDate(-30), nextDue: shiftDate(335), w: 0.14, d: 0.14, ht: 0.05, circuitId: smoke.id })
-  addAsset(p, GA(3.75, 5.4, 1.2, E), 'EV charge point', 'ev', { make: 'Example EV', model: '7.4 kW tethered', serial: 'EV74-009812', installed: '2023-06-01', lastService: shiftDate(-400), nextDue: shiftDate(-35), condition: 'fair', w: 0.25, d: 0.15, ht: 0.4, circuitId: ev.id })
-  addAsset(p, GA(1.2, 0.2, 0, 0), 'Air compressor', 'plant', { make: 'Example', model: '50 L 2.2 kW', serial: 'AC50-7731', w: 0.8, d: 0.4, ht: 0.7, lastService: shiftDate(-90), nextDue: shiftDate(275), circuitId: gs.id })
+  for (const x of alarms) Object.assign(putOnRegister(p, { pointId: x.id })!, { make: 'Example', model: x.kind === 'heat' ? 'Mains heat, linked' : 'Mains smoke, linked', installed: '2021-03-10', lastService: shiftDate(-30), nextDue: shiftDate(335) })
+  Object.assign(putOnRegister(p, { pointId: charger.id })!, { name: 'EV charge point', make: 'Example EV', model: '7.4 kW tethered', serial: 'EV74-009812', installed: '2023-06-01', lastService: shiftDate(-400), nextDue: shiftDate(-35), condition: 'fair' })
+  addAssetOfType(p, GA(1.2, 0.2, 0, 0), 'machine', { name: 'Air compressor', make: 'Example', model: '50 L 2.2 kW', serial: 'AC50-7731', w: 0.8, d: 0.4, ht: 0.7, lastService: shiftDate(-90), nextDue: shiftDate(275), circuitId: gs.id })
 
   // ── Observations ──
   addObservation(p, { code: 'C2', text: 'Socket-outlet faceplate cracked, live parts accessible.', where: 'Bedroom 2, socket 2', buildingId: house.id, levelId: f.id, x: 2.0, y: 6.9, h: 0.45, circuitId: ring2.id })
@@ -337,6 +367,8 @@ export function buildSiteDemo(): Project {
   p.supply.phases = 3
   p.supply.fuseRating = 200
   p.supply.dno = 'Local DNO'
+  say(p.supply, ...SUPPLY_BOXES)
+  p.supply.how = 'Measurement'
   p.notes = 'Example site. Each building has its own code, boards and assets; the roads, columns and pillar are on the site grounds.'
 
   const at = (b: ID, l: ID, x: number, y: number, h: number, angle: number): Placed => ({ buildingId: b, levelId: l, x, y, h, angle })
@@ -438,7 +470,7 @@ export function buildSiteDemo(): Project {
   // a little inside each building
   const A = (x: number, y: number, h: number, a: number) => at(ua.id, ua0.id, x, y, h, a)
   for (const [x, y] of [[2.2, 2], [6.8, 2], [2.2, 6], [6.8, 6]] as const) placeAuto(p, 'batten', A(x, y, 3.2, 0))
-  placeAuto(p, 'switch1', A(4.9, 8, 1.2, S))
+  placeAuto(p, 'switch1', A(6.3, 8, 1.2, S))
   for (const [x, y, a] of [[0, 2, E], [0, 6, E], [4, 0, N], [8, 0, N]] as const) placeAuto(p, 'socket2', A(x, y, 0.45, a))
   placeAuto(p, 'commando', A(9, 6.5, 1.2, W))
   placeAuto(p, 'light', A(11, 2, 3.2, 0))
@@ -456,8 +488,8 @@ export function buildSiteDemo(): Project {
   placeAuto(p, 'heater', H(0, 2.6, 0.3, E))
 
   // ── Assets: each building has its own, coded for it ──
-  addAssetOfType(p, A(9.2, 0.4, 1.4, 0), 'fire-panel', { name: 'Fire alarm panel', make: 'Kentec', installed: '2021-04-02', lastService: shiftDate(-120), nextDue: shiftDate(60) })
-  addAssetOfType(p, A(1.5, 4, 0, 0), 'machine', { name: 'Compressor', make: 'Atlas Copco', serial: 'AC-44871', installed: '2019-08-20', nextDue: shiftDate(-12), condition: 'fair' })
+  addAssetOfType(p, A(9.2, 0.4, 1.4, 0), 'fire-panel', { name: 'Fire alarm panel', make: 'Example Fire', installed: '2021-04-02', lastService: shiftDate(-120), nextDue: shiftDate(60) })
+  addAssetOfType(p, A(1.5, 4, 0, 0), 'machine', { name: 'Compressor', make: 'Example Air', serial: 'AC-44871', installed: '2019-08-20', nextDue: shiftDate(-12), condition: 'fair' })
   addAssetOfType(p, A(5, 4, 0, 0), 'machine', { name: 'Pillar drill' })
   addAssetOfType(p, B(8.6, 0.6, 0, 0), 'ahu', { name: 'Extract fan unit', nextDue: shiftDate(30) })
   addAssetOfType(p, H(2.6, 2.6, 1.2, 0), 'access-panel', { name: 'Gate and barrier controller' })
@@ -466,8 +498,8 @@ export function buildSiteDemo(): Project {
   keepRegister(p)
   // every board and pillar is on the register of its own accord: fill in what is known about them
   const record = (boardId: ID, patch: Partial<Asset>) => Object.assign(p.assets.find((a) => a.boardId === boardId) ?? {}, patch)
-  record(msb.id, { make: 'Schneider', model: 'Prisma', installed: '2021-03-12', nextDue: shiftDate(150) })
-  record(fp.id, { make: 'Lucy Zodion', installed: '2021-03-18', nextDue: shiftDate(200) })
+  record(msb.id, { make: 'Example Switchgear', model: 'Panel board', installed: '2021-03-12', nextDue: shiftDate(150) })
+  record(fp.id, { make: 'Example Pillars', installed: '2021-03-18', nextDue: shiftDate(200) })
   record(dbB.id, { installed: '2021-03-12' })
 
   // ── Progress: a job part-way through, with the last few days logged ──

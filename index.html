@@ -12,9 +12,31 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="EProject" />
+    <!-- what shows while the app itself is on its way: the colours somebody chose, and the badge -->
+    <style>
+      html { background: #0b0f14; color: #93a1b5 }
+      html[data-theme='light'] { background: #eef1f5; color: #4c586a }
+      .boot { height: 100vh; height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font: 15px/1.5 system-ui, sans-serif; text-align: center }
+      .boot span { width: 54px; height: 54px; border-radius: 15px; background: linear-gradient(145deg, #ffc74d, #ff9a1f); color: #1a1203; display: grid; place-items: center }
+      .boot a { color: inherit }
+    </style>
+    <script>
+      try { document.documentElement.dataset.theme = localStorage.getItem('eproject-theme') || 'dark' } catch (e) {}
+      // on the home screen of an iPhone or an iPad, which writes its clock in white over the app whatever is behind it
+      if (navigator.standalone) document.documentElement.classList.add('homed')
+      setTimeout(function () {
+        var b = document.querySelector('.boot p')
+        if (b) b.innerHTML = 'This is taking longer than it should.<br>If you have a signal, <a href="">try again</a>.'
+      }, 20000)
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot">
+        <span><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></svg></span>
+        <p style="margin: 0">Loading…</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

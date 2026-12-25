@@ -4,7 +4,7 @@
 
 import { difference, intersection, union } from 'polyclip-ts'
 import { bbox, buildingFootprint, pointInPoly, polyArea, toSite, v } from '../geom/geom'
-import { uid } from './ops'
+import { plural, uid } from './ops'
 import type { Ground, GroundKind, ID, Project, Vec2 } from './types'
 
 export interface GroundKindInfo {
@@ -52,6 +52,14 @@ export function addGround(p: Project, kind: GroundKind, pts: Vec2[], opts: Parti
 
 export function removeGround(p: Project, id: ID) {
   if (p.ground) p.ground = p.ground.filter((g) => g.id !== id)
+}
+
+/** What is laid out in a garden or round a site, to be said in a line: "3 surfaces", "2 fences and walls", "1 road or path". */
+export function laidOut(p: Project): string[] {
+  const lines = (p.ground ?? []).filter(isLine).length
+  const flat = (p.ground?.length ?? 0) - lines
+  const roads = p.roads?.length ?? 0
+  return [...(flat ? [plural(flat, 'surface')] : []), ...(lines ? [plural(lines, 'fence or wall', 'fences and walls')] : []), ...(roads ? [plural(roads, 'road or path', 'roads and paths')] : [])]
 }
 
 /** The lowest a piece of ground gets. */

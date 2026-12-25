@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { bbox, dist, rectPoly, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { placeAuto } from './auto'
-import { copyFloor, copyRoom } from './copying'
+import { copyBuilding, copyFloor, copyRoom } from './copying'
 import { groupLetter, groupOfLight } from './lighting'
-import { addBoard, addCircuit, addOpening, addPoint, addRoom, addWall, closeRing, connect, isRingClosed, newProject, syncSpaces } from './ops'
+import { addAsset, addBoard, addBuilding, addCircuit, addLevel, addOpening, addPoint, addRoom, addStair, addWall, closeRing, connect, isRingClosed, newProject, syncSpaces } from './ops'
 import type { Building, Level, Project } from './types'
 
 const S = Math.PI / 2
@@ -284,5 +284,128 @@ describe('copying a floor', () => {
     expect(bbox(up.rooms.flatMap((r) => r.poly))).toEqual(bbox(l.rooms.flatMap((r) => r.poly)))
     const door = up.openings.find((o) => o.kind === 'door')!
     expect(dist(v(door.x, door.y), v(1, 3))).toBeLessThan(0.01)
+  })
+})
+
+describe('what a copy is called', () => {
+  it('is after the room it is in now, and never the same as another on the floor', () => {
+    const { p, b, l, bed, ids } = flat()
+    const label = (id: string, x: string) => void (p.points.find((q) => q.id === id)!.label = x)
+    label(ids.a, 'Bedroom left of bed')
+    label(ids.c, 'By the desk')
+    label(ids.lamp, 'bedroom light')
+    addPoint(p, 'tv', { buildingId: b.id, levelId: l.id, x: 4, y: 1, h: 1.4, angle: Math.PI }, undefined, undefined, { label: 'Bedrooms aerial' })
+    addAsset(p, { buildingId: b.id, levelId: l.id, x: 1, y: 1, h: 0, angle: 0 }, 'Bedroom fan', 'other')
+    copyRoom(p, bed.id, { wiring: 'same' })
+    expect(p.points.slice(5).map((x) => x.label)).toEqual(['Bedroom 2 left of bed', 'By the desk 2', 'Bedroom 2 light', '', 'Bedrooms aerial 2'])
+    expect(p.assets.map((x) => x.name)).toEqual(['Bedroom fan', 'Bedroom 2 fan'])
+    // and a copy of the copy is after that one again
+    copyRoom(p, l.rooms.find((r) => r.name === 'Bedroom 2')!.id, { wiring: 'none' })
+    copyRoom(p, l.rooms.find((r) => r.name === 'Bedroom 2')!.id, { wiring: 'same' })
+    expect(p.points.at(-5)!.label).toBe('Bedroom 4 left of bed')
+  })
+
+  it('stays as it was on a floor of its own, but for the name of the floor', () => {
+    const { p, b, l, ids } = flat()
+    p.points.find((q) => q.id === ids.a)!.label = 'By the desk'
+    p.points.find((q) => q.id === ids.c)!.label = 'Ground floor cleaner'
+    const up = floorOf(b, copyFloor(p, b.id, l.id, { wiring: 'new' }))
+    expect(p.points.filter((x) => x.levelId === up.id).map((x) => x.label)).toEqual(['By the desk', 'First floor cleaner', '', ''])
+  })
+})
+
+describe('copying a building', () => {
+  /** Two floors with a stair between them, and a ring that goes up from the board and round both. */
+  function house() {
+    const f = flat()
+    const { p, b, l } = f
+    const up = addLevel(p, b.id)!
+    addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(4, 3)), 'bedroom')
+    const live = b.levels.find((x) => x.id === up.id)!
+    addStair(p, b.id, l.id, { x: 1, y: 4.8, angle: 0, turns: [{ after: 3, dir: 'left', steps: 3 }] })
+    b.roof = { kind: 'mono', pitch: 20, overhang: 0.3, turn: 1 }
+    b.roofParts = [{ levelId: up.id, at: v(1, 1), roof: { kind: 'gable', pitch: 35, overhang: 0.2 } }]
+    live.attic = undefined
+    const ring = addCircuit(p, p.boards[0].id, 'ring', { name: 'All sockets' })
+    const put = (levelId: string, x: number, y: number) => addPoint(p, 'socket2', { buildingId: b.id, levelId, x, y, h: 0.45, angle: 0 }, ring.id)
+    put(l.id, 0, 2)
+    put(live.id, 0, 1)
+    put(live.id, 0, 2)
+    closeRing(p, ring.id)
+    return { ...f, up: live, ring }
+  }
+
+  const another = (p: Project, id: string, o: Parameters<typeof copyBuilding>[2]) => {
+    const made = copyBuilding(p, id, o)
+    return p.buildings.find((x) => x.id === made)!
+  }
+
+  it('makes another beside it with everything on every floor, each circuit once and from its own board', () => {
+    const { p, b, ring } = house()
+    const was = JSON.stringify([p.points, p.cables, p.circuits, p.boards, b])
+    const n = { points: p.points.length, circuits: p.circuits.length, cables: p.cables.length }
+    const made = another(p, b.id, { wiring: 'new' })
+    expect(JSON.stringify([p.points.slice(0, n.points), p.cables.slice(0, n.cables), p.circuits.slice(0, n.circuits), p.boards.slice(0, 1), b])).toBe(was)
+    expect(made.name).toBe(`${b.name} 2`)
+    expect([made.origin.x - b.origin.x, made.origin.y - b.origin.y]).toEqual([6, 0])
+    expect(made.levels.map((x) => [x.name, x.elevation, x.rooms.map((r) => r.name), x.stairs.length])).toEqual(b.levels.map((x) => [x.name, x.elevation, x.rooms.map((r) => r.name), x.stairs.length]))
+    expect(new Set([...b.levels, ...made.levels].map((x) => x.id)).size).toBe(4)
+    expect(made.roofParts![0].levelId).toBe(made.levels[1].id)
+    expect(p.boards).toHaveLength(2)
+    expect(p.points).toHaveLength(n.points * 2)
+    expect(p.circuits).toHaveLength(n.circuits * 2)
+    expect(p.cables).toHaveLength(n.cables * 2)
+    const own = p.points.filter((x) => x.buildingId === made.id)
+    expect(new Set(own.map((x) => x.levelId))).toEqual(new Set(made.levels.map((x) => x.id)))
+    for (const x of own) expect(reaches(p, x.id, p.boards[1].id)).toBe(true)
+    const again = p.circuits.find((c) => c.id !== ring.id && c.name === 'All sockets')!
+    expect(again.boardId).toBe(p.boards[1].id)
+    expect(isRingClosed(p, again.id)).toBe(true)
+  })
+
+  it('turns it over and joins it on for a pair, with the stairs and the roof turned over too', () => {
+    const { p, b } = house()
+    const made = another(p, b.id, { wiring: 'none', mirror: true })
+    expect(p.points.every((x) => x.buildingId === b.id)).toBe(true)
+    // joined on, wall to wall
+    expect(made.origin.x - b.origin.x).toBeCloseTo(4)
+    expect(made.levels[0].openings.find((o) => o.kind === 'window')!.x).toBeCloseTo(3)
+    const [was, is] = [b.levels[0].stairs[0], made.levels[0].stairs[0]]
+    expect(is.x).toBeCloseTo(4 - was.x)
+    expect(Math.cos(is.angle)).toBeCloseTo(-1)
+    expect(is.turns).toEqual([{ after: 3, dir: 'right', steps: 3 }])
+    expect(was.turns[0].dir).toBe('left')
+    // it fell to the right: its pair falls to the left
+    expect(made.roof).toMatchObject({ kind: 'mono', turn: 3 })
+    expect(made.roofParts![0].at.x).toBeCloseTo(3)
+  })
+
+  it('goes where there is room, whichever way the building is turned, and numbers on', () => {
+    const { p, b } = house()
+    b.rotation = 90
+    const next = another(p, b.id, { wiring: 'none' })
+    expect(next.rotation).toBe(90)
+    expect([next.origin.x - b.origin.x, next.origin.y - b.origin.y].map((n) => Math.round(n * 100) / 100)).toEqual([0, 6])
+    const third = another(p, b.id, { wiring: 'none' })
+    expect(third.name).toBe(`${b.name} 3`)
+    expect(third.origin.y - b.origin.y).toBeCloseTo(-6)
+    expect(copyBuilding(p, 'nowhere', { wiring: 'none' })).toBeUndefined()
+  })
+
+  it('takes the feed of a board in it from the board it came from, by a way of its own', () => {
+    const { p, b } = flat()
+    const shed = addBuilding(p, 'Workshop')
+    addRoom(p, shed.id, shed.levels[0].id, rectPoly(v(0, 0), v(3, 3)), 'garage')
+    const feed = addCircuit(p, p.boards[0].id, 'submain', { name: 'Workshop feed' })
+    const db = addBoard(p, { buildingId: shed.id, levelId: shed.levels[0].id, x: 0, y: 1, h: 1.5, angle: 0 }, { fedBy: feed.id })
+    connect(p, feed.id, { t: 'b', id: p.boards[0].id }, { t: 'b', id: db.id })
+    const made = copyBuilding(p, shed.id, { wiring: 'new' })
+    const board = p.boards.find((x) => x.buildingId === made)!
+    const own = p.circuits.find((c) => c.id === board.fedBy)!
+    expect(own.id).not.toBe(feed.id)
+    expect(own.boardId).toBe(p.boards[0].id)
+    expect(own.name).toBe('Workshop feed, Workshop 2')
+    expect(p.cables.some((k) => k.circuitId === own.id && [k.a.id, k.b.id].includes(board.id))).toBe(true)
+    expect(p.boards.filter((x) => x.buildingId === b.id)).toHaveLength(1)
   })
 })

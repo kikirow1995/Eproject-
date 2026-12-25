@@ -5,8 +5,8 @@ import { byName, folderOf, isAway, isPinned, pathName } from './filing'
 import { JOB_STATUSES, JOB_STATUS } from './progress'
 import type { Filing, JobStatus, ProjectMeta } from './types'
 
-/** One that is only a quote or an invoice is under Quotes, until there is more to it. */
-export const onlyPaper = (m: ProjectMeta) => m.only === 'paper' && !m.counts.certificates
+/** One that is only a quote or an invoice is under Quotes, until there is more to it: they have said yes, a day has been put to it, or work has been done. */
+export const onlyPaper = (m: ProjectMeta) => m.only === 'paper' && !m.counts.certificates && !m.booked && !m.logged && m.status !== 'on' && m.status !== 'finished' && !m.papers?.some((x) => !x.direct && x.step === 'accepted')
 /** The jobs that are shown, and counted, wherever they are listed: not another company's, nor what is in the archive, nor a bare quote unless it has been put in a folder. */
 export const isListed = (m: ProjectMeta, f: Filing) => !m.from && !isAway(f, m.id) && (!onlyPaper(m) || !!folderOf(f, m.id))
 
@@ -122,7 +122,7 @@ export function kindOf(m: ProjectMeta): Heading {
 }
 
 export function jobHeading(m: ProjectMeta, by: Exclude<JobsBy, 'folders' | 'none'>): Heading {
-  if (by === 'client') return m.clientName.trim() ? { label: m.clientName } : { label: 'No customer yet', at: 1 }
+  if (by === 'client') return m.clientName.trim() ? { label: m.clientName } : { label: 'No client yet', at: 1 }
   if (by === 'when') return whenOf(m.updated)
   if (by === 'kind') return kindOf(m)
   const at = JOB_STATUSES.findIndex((s) => s.id === m.status)

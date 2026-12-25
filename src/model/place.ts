@@ -2,10 +2,11 @@
 // person holding it. Nothing here touches the app's state.
 
 import { findLevel } from '../elec/routes'
-import { dist, levelWalls, nearestWall, round, snapV, v } from '../geom/geom'
+import { dist, levelWalls, nearestWall, pointInPoly, round, snapV, v } from '../geom/geom'
 import { kindName, pointKind } from './catalog'
 import { headAt } from '../geom/attic'
-import type { Building, ID, Level, Placed, Point, Project } from './types'
+import { retypeRecord } from './site'
+import type { Building, ID, Level, Placed, Point, Project, Vec2 } from './types'
 
 /** Where a tap in the 3D view landed. */
 export interface Hit3D {
@@ -34,10 +35,28 @@ export function swapKind(p: Project, pt: Point, kind: string) {
   const [was, now] = [pointKind(pt.kind), pointKind(kind)]
   if (was.mount !== now.mount || Math.abs(pt.h - usual(was)) < 0.005) pt.h = usual(now)
   pt.kind = kind
+  retypeRecord(p, pt, was.id)
 }
 
-/** Turn a tap in the 3D view into a place for an item, or say why it cannot go there. */
-export function placedIn3D(p: Project, kind: string, hit: Hit3D): Placed | { error: string } {
+/** What only ever goes on the outside of a building, and what is put on either side of its walls. All the rest belongs indoors. */
+const OUT_OF_DOORS = new Set(['socket-out', 'outside-light', 'floodlight', 'bell-box'])
+const EITHER_SIDE = new Set(['ev', 'cctv', 'photocell', 'pir', 'bulkhead', 'isolator', 'pv-isolator', 'inverter', 'battery', 'commando', 'doorbell', 'air-con', 'earth-bar', 'bond', 'meter'])
+
+/**
+ * The side of a wall that something goes on: the one it was tapped from. A tap right on the line of an outside wall says
+ * which wall it is and not which side of it, so there what belongs indoors goes indoors, and an outside light outside.
+ * `near`: how far from the line that still is.
+ */
+export function sideOf(level: Level, on: { pt: Vec2; normal: Vec2; d: number }, kind: string | undefined, near: number): Vec2 {
+  const { pt, normal } = on
+  if (on.d > near || (kind && EITHER_SIDE.has(kind))) return normal
+  const room = (way: number) => [0.2, 0.45].some((d) => level.rooms.some((r) => pointInPoly(v(pt.x + normal.x * d * way, pt.y + normal.y * d * way), r.poly)))
+  const [here, there] = [room(1), room(-1)]
+  return here !== there && here === (!!kind && OUT_OF_DOORS.has(kind)) ? v(-normal.x, -normal.y) : normal
+}
+
+/** Turn a tap in the 3D view into a place for an item, or say why it cannot go there. `high`: how high one of these goes at a place on a wall, where that depends on the room it is in. */
+export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Placed) => number): Placed | { error: string } {
   const loc = findLevel(p, hit.buildingId, hit.levelId)
   if (!loc) return { error: 'Tap a wall, the floor or the ceiling inside a building.' }
   const base = { buildingId: hit.buildingId, levelId: hit.levelId }
@@ -45,7 +64,6 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D): Placed | { err
   const board = kind === 'board'
   const k = pointKind(kind)
   if (board || k.mount === 'wall') {
-    const std = board ? 1.6 : k.h
     const walls = levelWalls(loc.l)
     const { out } = hit
     // near a corner it is the wall that was tapped, not the one it meets; and always on the side it was tapped from
@@ -53,26 +71,27 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D): Placed | { err
     const nw = (alike && nearestWall(alike, local, 0.7)) ?? nearestWall(walls, local, hit.surface === 'wall' ? 0.7 : 1.2)
     if (!nw) return { error: 'That goes on a wall — tap a wall, or the floor right beside one.' }
     const n = out && nw.normal.x * out.x + nw.normal.y * out.y < -0.1 ? v(-nw.normal.x, -nw.normal.y) : nw.normal
-    let h = std
+    const at = { ...base, x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), h: board ? 1.6 : k.h, angle: Math.atan2(n.y, n.x) }
+    if (high && !board) at.h = high(at)
     if (hit.surface === 'wall') {
       // the standard height when tapped near it, else wherever was tapped (above a worktop, say)
       const up = round(hit.up, 0.05)
-      h = Math.abs(up - std) <= 0.45 ? std : Math.max(0.05, Math.min(headAt(loc.b, loc.l, nw.pt) - 0.05, up))
+      if (Math.abs(up - at.h) > 0.45) at.h = Math.max(0.05, Math.min(headAt(loc.b, loc.l, nw.pt) - 0.05, up))
     }
-    return { ...base, x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), h, angle: Math.atan2(n.y, n.x) }
+    return at
   }
   if (hit.surface === 'wall') return { error: k.mount === 'ceiling' ? 'That goes on the ceiling — tap the floor underneath where you want it.' : 'That stands on the floor — tap the floor where you want it.' }
   const g = snapV(local, 0.05)
   return { ...base, x: g.x, y: g.y, h: k.mount === 'ceiling' ? headOver(loc.b, loc.l, g) : k.h, angle: 0 }
 }
 
-/** What to tell someone holding an item, in a line. */
-export function placeHint(kind: string, in3d: boolean, outdoors = false): string {
+/** What to tell someone holding an item, in a line. `up`: how high it goes, where that is not as usual. */
+export function placeHint(kind: string, in3d: boolean, outdoors = false, up?: number): string {
   if (kind === 'board') return outdoors ? 'Tap the ground where the feeder pillar stands' : 'Tap a wall to mount the board there'
   const k = pointKind(kind)
   const name = kindName(kind)
   if (outdoors) return `${name}: tap the ground where it ${k.mount === 'floor' ? 'stands' : 'goes'}`
-  if (k.mount === 'wall') return `${name}: tap a wall to fit it${in3d ? '' : ` — it goes on ${Math.round(k.h * 1000)} mm up`}`
+  if (k.mount === 'wall') return `${name}: tap a wall to fit it${in3d ? '' : ` — it goes on ${Math.round((up ?? k.h) * 1000)} mm up`}`
   if (k.mount === 'ceiling') return in3d ? `${name}: tap the floor under where it goes, or the ceiling` : `${name}: tap where it goes on the ceiling`
   return `${name}: tap the floor where it goes`
 }

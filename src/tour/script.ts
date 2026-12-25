@@ -4,170 +4,37 @@
 // which tool to pick up, and the change to make to the job — so the same list
 // plays forwards on screen, rebuilds the job to any step, and is run by a test.
 
-import { produce } from 'immer'
 import { faceAt } from '../model/faces'
 import { atticOf } from '../geom/attic'
 import { defaultRoof, roofOver, setPartRoof } from '../geom/roof'
 import { rectPoly, v } from '../geom/geom'
-import { addGrid, placeAuto } from '../model/auto'
+import { addGrid } from '../model/auto'
 import { pointKind } from '../model/catalog'
 import { fillReadings } from '../model/demo'
 import { addGround } from '../model/ground'
 import { addGang, setLightGroup } from '../model/lighting'
-import { addRoofWindow, settleAttics } from '../model/attic'
+import { addRoofWindow } from '../model/attic'
 import { addNote } from '../model/notes'
 import { allTo, gangKey } from '../model/operate'
-import { addAsset, addBoard, addCircuit, addLevel, addObservation, addOpening, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
+import { addAsset, addBoard, addCircuit, addLevel, addObservation, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
 import { logDay, startProgress } from '../model/progress'
 import { newQuote, tradeOf } from '../model/quote'
 import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, registerBoard } from '../model/site'
-import { defaultLayers, type UI } from '../model/store'
-import type { GroundKind, ID, Placed, Project, RoomType, Settings, Vec2 } from '../model/types'
+import { defaultLayers } from '../model/store'
+import type { GroundKind, Project, Settings, Vec2 } from '../model/types'
 import { newCertificate } from '../certs/autofill'
+import { pricesFor } from './firm'
 import { DEMO_ID, DEMO_NAME } from './house'
-
-/** Comes between things to point at, any of which will do, the best of them first. */
-export const OR = ' || '
+import { door, E, F, G, hit, house, level, N, on, pick, put, room, S, scene, W, win } from './making'
+import { box as boxOf, CLEAR, first, makeShow, nav, resolve, T, type Ctx, type Section, type UiPatch } from './step'
 
 export { DEMO_ID, DEMO_NAME }
-
-/** What the steps remember from one to the next: the ids of what they have made. */
-export interface Ctx {
-  id: Record<string, ID>
-  settings: Settings
-}
-
-export type UiPatch = Partial<UI> | ((c: Ctx, p: Project) => Partial<UI>)
-type Sel = string | ((c: Ctx) => string)
-
-export interface Step {
-  /** What is being done, in a few words. */
-  title: string
-  /** One or two plain sentences about it. */
-  say: string
-  /** What to point at while it is explained: a CSS selector. */
-  at?: Sel
-  /** What to point at once it has been done — usually the thing just made. */
-  then?: Sel
-  /** How the screen is set before the change: the tool picked up, the storey shown. */
-  ui?: UiPatch
-  /** The change to the job. */
-  run?: (p: Project, c: Ctx) => void
-  /** How the screen is set after the change. */
-  after?: UiPatch
-  /** Fit the plan to the screen once the change is made. */
-  fit?: boolean
-  /** Where to put the 3D camera, in scene metres (x across, y up, z down the plan); when walking, where to stand and what to look at. */
-  shot?: { from: [number, number, number]; to: [number, number, number] }
-  /** Walk to something. */
-  go?: (c: Ctx) => { t: 'room' | 'stair' | 'point' | 'board'; id: ID }
-}
-
-export interface Section {
-  id: string
-  title: string
-  blurb: string
-  steps: Step[]
-}
-
-const N = Math.PI / 2 // faces down the plan
-const S = -Math.PI / 2 // faces up the plan
-const E = 0
-const W = Math.PI
-
-const T = (id: string) => `[data-tour="${id}"]`
-/** The first of these that can be seen: on a phone some things are inside others. */
-const first = (...s: string[]) => s.join(OR)
-/** A section of the job. The ones a phone has no room for are under More. */
-const nav = (id: string) => first(T(`nav-${id}`), T('nav-more'))
-const hit = (kind: string, key: string): Sel => (c) => `[data-hit="${kind}:${c.id[key]}"]`
-
-// ───────────────────────── Setting the screen ─────────────────────────
-
-export const CLEAR: Partial<UI> = {
-  screen: 'project',
-  tab: 'model',
-  mode: '2d',
-  face: 'plan',
-  pickWall: false,
-  elev: undefined,
-  tool: 'select',
-  panel: 'none',
-  explorer: false,
-  diagram: false,
-  selection: null,
-  labelRoom: undefined,
-  certId: undefined,
-  circuitDetail: undefined,
-  assetId: undefined,
-  assetBuilding: undefined,
-  solo: undefined,
-  hidden: {},
-  highlightCables: [],
-  target: undefined,
-  pickGroup: undefined,
-  askOutside: undefined,
-  cableDraft: undefined,
-  chainFrom: undefined,
-  autoWire: true,
-  dockShut: false,
-  dockGroup: undefined,
-  ghost: false,
-  testView: 'schedule',
-  guideBoard: undefined,
-  moreView: 'project',
-  joistSide: 'floor',
-  operate: false,
-  opAt: undefined,
-  sw: {},
-  off: {},
-  day: false,
-  labId: undefined,
-  findQuery: undefined,
-  findFocus: false,
-  noteId: undefined,
-  noteShow: undefined,
-  noteDraft: undefined,
-}
-
-const resolve = (u: UiPatch | undefined, c: Ctx, p: Project): Partial<UI> => (typeof u === 'function' ? u(c, p) : (u ?? {}))
-
-/** A clean screen on a storey of the house, with anything else asked for on top. */
-const scene =
-  (level: 'g' | 'f' = 'g', extra: UiPatch = {}): UiPatch =>
-  (c, p) => ({ ...CLEAR, layers: { ...defaultLayers }, buildingId: c.id.house, levelId: c.id[level], ...resolve(extra, c, p) })
 
 /** A clean screen out in the garden. */
 const outside =
   (extra: UiPatch = {}): UiPatch =>
   (c, p) => ({ ...CLEAR, layers: { ...defaultLayers }, buildingId: c.id.garden, levelId: c.id.gl, dockGroup: 'garden', ...resolve(extra, c, p) })
 
-const on = (level: 'g' | 'f', extra: Partial<UI> = {}): UiPatch => (c) => ({ buildingId: c.id.house, levelId: c.id[level], ...extra })
-const pick = (t: NonNullable<UI['selection']>['t'], key: string, extra: Partial<UI> = {}): UiPatch => (c) => ({ tool: 'select', selection: { t, id: c.id[key] } as UI['selection'], ...extra })
-
-// ───────────────────────── Making things ─────────────────────────
-
-const house = (p: Project, c: Ctx) => p.buildings.find((b) => b.id === c.id.house)!
-const level = (p: Project, c: Ctx, k: 'g' | 'f') => house(p, c).levels.find((l) => l.id === c.id[k])!
-
-function room(p: Project, c: Ctx, k: 'g' | 'f', key: string, x0: number, y0: number, x1: number, y1: number, type: RoomType, name: string) {
-  c.id[key] = addRoom(p, c.id.house, c.id[k], rectPoly(v(x0, y0), v(x1, y1)), type, name)!.id
-}
-function door(p: Project, c: Ctx, k: 'g' | 'f', key: string, x: number, y: number, angle: number, width = 0.76, height = 2.0) {
-  c.id[key] = addOpening(p, c.id.house, c.id[k], { kind: 'door', x, y, angle, width, height, sill: 0 })!.id
-}
-function win(p: Project, c: Ctx, k: 'g' | 'f', key: string, x: number, y: number, angle: number, width = 1.2, height = 1.2, sill = 0.9) {
-  c.id[key] = addOpening(p, c.id.house, c.id[k], { kind: 'window', x, y, angle, width, height, sill })!.id
-}
-const G = (c: Ctx, x: number, y: number, h: number, angle = 0): Placed => ({ buildingId: c.id.house, levelId: c.id.g, x, y, h, angle })
-const F = (c: Ctx, x: number, y: number, h: number, angle = 0): Placed => ({ buildingId: c.id.house, levelId: c.id.f, x, y, h, angle })
-
-/** Put an item down and let it wire itself, as a tap with the Electrics tool does. */
-function put(p: Project, c: Ctx, key: string, kind: string, at: Placed, label: string) {
-  const r = placeAuto(p, kind, at, { label })
-  c.id[key] = r.pointId
-  return r
-}
 /** Something standing out in the garden. */
 function stand(p: Project, c: Ctx, key: string, kind: string, x: number, y: number, label: string) {
   const r = put(p, c, key, kind, groundsPlace(p, v(x, y), pointKind(kind).h), label)
@@ -199,11 +66,12 @@ function workdaysAgo(n: number): string {
 
 // ───────────────────────── The demo ─────────────────────────
 
-export const SECTIONS: Section[] = [
+const SECTIONS: Section[] = [
   {
     id: 'start',
     title: 'Getting started',
     blurb: 'A new job, and where everything is on the screen',
+    pages: ['tab:model'],
     steps: [
       {
         title: 'Welcome',
@@ -393,7 +261,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Add a storey',
         say: 'Buildings and levels: add a storey on top, or copy the one below with all its rooms. Each storey has its own height and floor: timber joists or solid.',
-        at: '.level-btn',
+        at: '.level-row',
         ui: { panel: 'levels', selection: null },
         run: (p, c) => {
           c.id.f = addLevel(p, c.id.house, 'First floor')!.id
@@ -1076,6 +944,7 @@ export const SECTIONS: Section[] = [
     id: 'circuits',
     title: 'Checking the design',
     blurb: 'Every circuit checked to BS 7671 as you draw',
+    pages: ['tab:circuits'],
     steps: [
       {
         title: 'The circuits',
@@ -1114,11 +983,12 @@ export const SECTIONS: Section[] = [
     id: 'test',
     title: 'Testing and fault finding',
     blurb: 'Record readings against what the model expects',
+    pages: ['tab:test'],
     steps: [
       {
         title: 'One test at a time',
-        say: 'Test, then Start testing: it goes through the board in order, dead tests first and then live, with one big box for each reading, how to take it, and what it should come to.',
-        at: T('nav-test'),
+        say: 'Test, then Start testing: first what is read where the supply comes in, then every circuit in order, dead tests before live, with one big box for each reading, how to take it, and what it should come to.',
+        at: boxOf('External loop impedance Ze'),
         ui: scene('g', (c) => ({ tab: 'test', testView: 'schedule', guideBoard: c.id.cu })),
       },
       {
@@ -1166,6 +1036,7 @@ export const SECTIONS: Section[] = [
     id: 'certs',
     title: 'Certificates',
     blurb: 'Filled in from the job, signed and saved as a PDF',
+    pages: ['tab:certs'],
     steps: [
       {
         title: 'Start a certificate',
@@ -1185,8 +1056,8 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Save it as a template',
-        say: 'Fill in once what is the same every time — wording, a usual board, the inspection outcomes — and keep it as a template to start others from. The client, readings and signatures are never kept.',
-        at: T('cert-save-template'),
+        say: 'Fill in once what is the same every time — wording, a usual board, the inspection outcomes — and keep it as a template, under More, to start others from. The client, readings and signatures are never kept.',
+        at: first(T('cert-save-template'), T('cert-more')),
       },
       {
         title: 'Check and issue',
@@ -1205,6 +1076,7 @@ export const SECTIONS: Section[] = [
     id: 'assets',
     title: 'Assets and notes',
     blurb: 'Equipment to look after, and defects found',
+    pages: ['tab:assets'],
     steps: [
       {
         title: 'Place an asset',
@@ -1231,7 +1103,7 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Notes and defects',
-        say: 'Note tool: tap where a defect is, give it a code — C1, C2, C3 or FI — and say what is wrong. It marks the spot and goes on the condition report.',
+        say: 'The Observation tool: tap where a defect is, give it a code — C1, C2, C3 or FI — and say what is wrong. It marks the spot and goes on the condition report.',
         at: T('tool-obs'),
         ui: scene('g', { tool: 'obs', dockGroup: 'more' }),
         run: (p, c) => {
@@ -1262,6 +1134,7 @@ export const SECTIONS: Section[] = [
     id: 'progress',
     title: 'Progress, notes, finding and sharing',
     blurb: 'The job day by day, notes, Find, and a copy for the client',
+    pages: ['tab:progress', 'tab:notes', 'more:drawings', 'more:share'],
     steps: [
       {
         title: 'Keep progress',
@@ -1296,6 +1169,7 @@ export const SECTIONS: Section[] = [
         title: 'A quote and an invoice',
         say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it later. Quotes, on the main menu, has them all, and starts one for a client with no job.',
         ui: { pricePage: 'quote' },
+        settings: (s, p) => void (s.trade = { ...tradeOf(s), prices: { ...pricesFor(p), ...tradeOf(s).prices } }),
         run: (p, c) => {
           const q = newQuote(tradeOf(c.settings))
           q.intro = 'Wire the new house, garage and garden. Test and certify.'
@@ -1316,8 +1190,9 @@ export const SECTIONS: Section[] = [
       },
       {
         title: 'Backups and settings',
-        say: 'Also under More: a backup of the job to download, and settings for your engineers, test instruments and company. Put your name, address, registration number and logo in once and they go on every certificate and printout.',
-        ui: { moreView: 'data' },
+        say: 'Also under More: a backup of the job, and Settings, for your company, engineers, instruments and prices. Your name, address, registration number and logo go in once, and onto every certificate, quote and printout.',
+        at: T('tile-settings'),
+        ui: { moreView: 'menu' },
       },
       {
         title: 'Notes on anything',
@@ -1339,12 +1214,12 @@ export const SECTIONS: Section[] = [
       {
         title: 'Share it with the client',
         say: 'Share makes a copy the client can look round, search and read, but not change. You choose what goes in it, and one file can hold several jobs. Preview it to see what they will see.',
-        at: T('share-preview'),
+        at: first(T('share-account'), T('share-preview')),
         ui: scene('g', { tab: 'more', moreView: 'share' }),
       },
       {
         title: 'That is the tour',
-        say: 'This house is now a job of your own: change anything, or start a new job from Home. The demo is always there, on Home and under More. Something wrong with the app, or an idea for it? Say so under More, in Feedback.',
+        say: 'Press Finish, and you can keep this house as a job of your own, to explore and change. The demos are always there, on the menu and under More. Something wrong with the app, or an idea for it? Say so in Feedback.',
         ui: scene('g', { mode: '3d', layers: { ...defaultLayers, allLevels: true } }),
         shot: { from: [-9, 11, -15], to: [5.5, 1.6, 6] },
       },
@@ -1352,14 +1227,8 @@ export const SECTIONS: Section[] = [
   },
 ]
 
-/** Every step in order, each knowing the section it is in. */
-export const STEPS: (Step & { section: number })[] = SECTIONS.flatMap((s, i) => s.steps.map((st) => ({ ...st, section: i })))
-
-/** The index of the first step of each section. */
-export const SECTION_START: number[] = SECTIONS.map((_, i) => STEPS.findIndex((s) => s.section === i))
-
 /** A new, empty job for the demo to build on. */
-export function fresh(settings: Settings): { p: Project; c: Ctx } {
+function fresh(settings: Settings): { p: Project; c: Ctx } {
   const p = newProject(DEMO_NAME)
   p.id = DEMO_ID
   p.ref = 'DEMO'
@@ -1367,44 +1236,17 @@ export function fresh(settings: Settings): { p: Project; c: Ctx } {
   p.siteAddress = '8 Orchard Road, Westbury'
   p.sitePostcode = 'BA13 4XX'
   p.occupier = 'Owner-occupier'
-  p.notes = 'Built by the guided demo. It is yours to explore and change.'
+  p.notes = 'Built by the demo. It is yours to explore and change.'
   const b = p.buildings[0]
   b.name = 'House'
   return { p, c: { id: { house: b.id, g: b.levels[0].id }, settings } }
 }
 
-export const patchOf = resolve
-
-/**
- * The job as it stands when step `upTo` is about to start — every earlier step
- * made — with how the screen had been left. Nothing here touches the app.
- */
-export function replay(upTo: number, settings: Settings): { p: Project; c: Ctx; ui: Partial<UI> } {
-  const { p: first, c } = fresh(settings)
-  let p = first
-  let ui: Partial<UI> = {}
-  for (let i = 0; i < Math.min(upTo, STEPS.length); i++) {
-    const s = STEPS[i]
-    ui = { ...ui, ...resolve(s.ui, c, p) }
-    // as each change is made in the app: the attic is there, under the roof, for the steps that put windows in it
-    if (s.run) p = settleAttics(produce(p, (d) => s.run!(d, c)), p)
-    ui = { ...ui, ...resolve(s.after, c, p) }
-  }
-  return { p: produce(p, (d) => keepRegister(d)), c, ui }
-}
-
-/** How long a step is left on screen for reading, in milliseconds. */
-export const dwell = (s: Step) => Math.max(3600, Math.min(9500, 1700 + s.say.length * 44))
-
-const watch = (steps: Step[]) => steps.reduce((a, s) => a + dwell(s) + (s.run ? 900 : 0), 0)
-
-/** Roughly how long a run of steps takes to watch, in minutes. */
-export const minutes = (steps: Step[]) => Math.max(1, Math.round(watch(steps) / 60000))
-
-/** The same in words, for a short run: "40 sec", "1 min", "1½ min". */
-export function howLong(steps: Step[]): string {
-  const sec = watch(steps) / 1000
-  if (sec < 52) return `${Math.max(10, Math.round(sec / 10) * 10)} sec`
-  const halves = Math.round(sec / 30)
-  return `${Math.floor(halves / 2) || ''}${halves % 2 ? '½' : ''} min`
-}
+export const JOB = makeShow({
+  id: 'job',
+  title: 'The whole job',
+  blurb: 'A three-bed house with a garage and a garden is drawn, wired, tested and certified, one thing at a time.',
+  sections: SECTIONS,
+  fresh,
+  keptAs: 'Demo house',
+})

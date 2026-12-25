@@ -1,38 +1,18 @@
-import { CreditCard, Gift, Lock, LogOut } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { CirclePlay, CreditCard, Gift, Lock, LogOut } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { fmtDate } from '../ui/kit'
+import { openTour } from '../tour/state'
 import { db, leave, sorry, toPay } from './api'
-import { pounds, type Standing, useAccount } from './state'
-import { Front } from './SignIn'
+import { YourElectrician } from './Electrician'
 import MyPapers from './MyPapers'
+import { type Pack, usePack } from './packs'
 import { usePapers } from './papers'
+import { Asked } from './Requests'
+import { lookForRequests, useElectricians, useRequests } from './requests'
+import { Front } from './SignIn'
+import { pounds, type Standing, useAccount } from './state'
 
-export interface Pack {
-  id: string
-  customer_email: string
-  name: string
-  covers: string
-  monthly_pence: number
-  includes_membership: boolean
-  test_every_months: number | null
-  next_test: string | null
-  status: 'offered' | 'active' | 'ended'
-}
-
-/** What an electrician has put together for this customer, if anything. */
-export function usePack(): Pack | undefined {
-  const [pack, setPack] = useState<Pack>()
-  const me = useAccount((s) => s.me)
-  useEffect(() => {
-    void db
-      .from('packages')
-      .select('*')
-      .neq('status', 'ended')
-      .maybeSingle()
-      .then(({ data }) => setPack((data as Pack | null) ?? undefined))
-  }, [me])
-  return pack
-}
+const AskHost = lazy(() => import('./AskFor'))
 
 /** A press that goes off to pay, saying what it is doing and what went wrong. */
 export function PayButton({ body, children, plain }: { body: Record<string, unknown>; children: React.ReactNode; plain?: boolean }) {
@@ -81,25 +61,31 @@ export function PackOffer({ pack }: { pack: Pack }) {
   )
 }
 
-/** A customer who has not paid yet: what is waiting for them, and how to see it. */
-export function Paywall({ me, word }: { me: Standing; word?: string }) {
+/** A customer who has not paid yet: what is waiting for them, and how to see it. What is free is theirs all the same: their quotes and invoices, and asking for work. */
+export default function Paywall({ me, word }: { me: Standing; word?: string }) {
   const prices = useAccount((s) => s.prices)
   const offline = useAccount((s) => s.offline)
+  const asking = useAccount((s) => !!s.asking)
   const pack = usePack()
   const papers = usePapers((s) => !!s.list?.length)
-  const [waiting, setWaiting] = useState<{ id: string; name: string; by_name: string; shared_at: string }[]>([])
+  const asked = useRequests((s) => s.list)
+  const known = useElectricians((s) => !!s.list?.length)
+  const [waiting, setWaiting] = useState<{ id: string; name: string; by_name: string; shared_at: string }[]>()
   useEffect(() => {
     void db.rpc('waiting').then(({ data }) => setWaiting((data as typeof waiting | null) ?? []))
+    void lookForRequests()
   }, [])
   const stopped = !!me.membership && me.membership.status !== 'none'
+  const price = prices ? pounds(prices.customer) : '…'
   return (
     <Front>
       <h2>{stopped ? 'Your membership has stopped' : `Hello${me.name ? ` ${me.name.split(' ')[0]}` : ''}`}</h2>
       {word && <div className="issue info">{word}</div>}
       {offline && <div className="issue warn">There is no connection just now.</div>}
-      {waiting.length ? (
+      <MyPapers only="waiting" />
+      {!!waiting?.length && (
         <div className="card col gap8">
-          <div className="section-title">Waiting for you</div>
+          <div className="section-title">Shared with you</div>
           {waiting.map((w) => (
             <div key={w.id} className="who-line">
               <Lock size={16} color="var(--muted)" />
@@ -113,23 +99,40 @@ export function Paywall({ me, word }: { me: Standing; word?: string }) {
             </div>
           ))}
         </div>
-      ) : papers ? null : (
-        <p className="small muted">Nothing has been shared with {me.email} yet. Give your electrician that address, and your build will show here.</p>
       )}
-      <MyPapers />
+      {waiting && !waiting.length && !papers && !known && <p className="small muted">Nothing has been shared with {me.email} yet. Give your electrician that address, and your build will show here.</p>}
       {pack && <PackOffer pack={pack} />}
       <div className="card col gap8">
         <div className="price-big">
-          {prices ? pounds(prices.customer) : '…'} <small>a month</small>
+          {price} <small>a month</small>
         </div>
-        <p className="small muted">Look round your building in 3D, go straight to any circuit, and see all your certificates. Stop whenever you like.</p>
-        <PayButton body={{ do: 'start' }} plain={!!pack}>
+        <p className="small muted">
+          Look round your building in 3D, go straight to any circuit, and see all your certificates. Stop whenever you like.
+          {waiting && !waiting.length && !stopped ? ' There is no need to start until your electrician has shared a building with you.' : ''}
+        </p>
+        <PayButton body={{ do: 'start' }} plain={!!pack || !waiting?.length}>
           {stopped ? 'Start it again' : 'Start'}
         </PayButton>
+        <button className="btn ghost" onClick={() => void openTour('customer')}>
+          <CirclePlay size={16} /> See what you get first
+        </button>
       </div>
+      <YourElectrician />
+      {!!asked?.length && (
+        <div className="col gap12">
+          <h2>What you have asked for</h2>
+          <Asked list={asked} />
+        </div>
+      )}
+      <MyPapers only="rest" />
       <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => void leave()}>
         <LogOut size={15} /> Sign out
       </button>
+      {asking && (
+        <Suspense>
+          <AskHost />
+        </Suspense>
+      )}
     </Front>
   )
 }

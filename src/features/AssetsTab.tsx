@@ -1,17 +1,28 @@
-import { CalendarPlus, Download, Eye, Footprints, Hash, LandPlot, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { CalendarPlus, Eye, FileSpreadsheet, FilePlus2, FileText, Footprints, Hash, LandPlot, MoreHorizontal, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { aboutThis, formForAsset } from '../certs/equipment'
+import { nameAndNo } from '../certs/names'
+import { ToForm } from '../certs/ToForm'
 import { deleteSelection, downloadText, safeName, saveCsv } from '../model/actions'
-import { addTest, assetRows, assetWhere, correctTest, dueState, monthsOf, needsAttention, removeTest, setAssetType, typeName } from '../model/assets'
-import { ASSET_CATEGORIES, ASSET_CATEGORY } from '../model/catalog'
+import { addBeside, addTest, assetRows, assetWhere, correctTest, dueState, monthsOf, needsAttention, nextToTest, putInRoom, removeTest, startTest, typeName } from '../model/assets'
+import { ASSET_CATEGORIES } from '../model/catalog'
 import { assetDates } from '../model/dates'
-import { today } from '../model/ops'
-import { ASSET_TYPES, buildingCode, codeAssets, isLinked } from '../model/site'
-import { useProject, useStore, useUi } from '../model/store'
+import { count } from '../model/included'
+import { severalBuildings } from '../model/ops'
+import { buildingCode, codeAssets, isLinked, staysOn } from '../model/site'
+import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Building, ID, PatRecord, Project } from '../model/types'
 import { calendarFile } from '../platform/calendar'
+import { whoIsHere } from '../platform/me'
+import { roomForItem } from '../geom/geom'
+import { Do } from '../ui/Arrange'
 import { confirmDialog, Empty, Field, fmtDate, Modal, Num, Select, Text, Toggle } from '../ui/kit'
+import { AssetFields, FromDrawing } from './AssetBits'
+import { AssetBadge } from './AssetIcon'
 import { roomNameOf } from './Diagram'
 import { CircuitSelect } from './Inspector'
+import { NotesOn } from './NoteBits'
+import { toForm } from './onCert'
 import { CompanyStrip } from '../ui/Company'
 import { UndoRedo } from '../ui/Undo'
 
@@ -26,44 +37,113 @@ function DueChip({ a }: { a: Asset }) {
   return <span className={`chip ${d === 'overdue' ? 'bad' : d === 'soon' ? 'warn' : 'ok'}`}>{d === 'overdue' ? 'Overdue' : 'Due'} {fmtDate(a.nextDue)}</span>
 }
 
-function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
+/** The room an asset is in, to be changed without going to the plan. One that is the record of something drawn is where that is drawn. */
+function RoomPick({ a }: { a: Asset }) {
   const p = useProject()
+  const l = p.buildings.find((b) => b.id === a.buildingId)?.levels.find((x) => x.id === a.levelId)
+  const room = roomForItem(l, a)
+  const levels = p.buildings.flatMap((b) => b.levels.filter((x) => x.rooms.length).map((x) => ({ b, l: x })))
+  if (isLinked(a) || !levels.length) return <div className="small muted">Location: {where(p, a)}</div>
+  return (
+    <Field label="Where it is">
+      <select
+        value={room?.id ?? ''}
+        onChange={(e) => {
+          const to = levels.find((x) => x.l.rooms.some((r) => r.id === e.target.value))
+          if (to) useStore.getState().mutate((d) => putInRoom(d, a.id, to.l.id, e.target.value))
+        }}
+      >
+        {!room && <option value="">{where(p, a)}</option>}
+        {levels.map((x) => (
+          <optgroup key={x.l.id} label={[severalBuildings(p) || x.b.grounds ? x.b.name : '', x.b.grounds ? '' : x.l.name].filter(Boolean).join(' · ')}>
+            {x.l.rooms.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </Field>
+  )
+}
+
+/** `list`: the assets in the order the page has them, for the one to test next. */
+function AssetModal({ id, list, onClose }: { id: ID; list: Asset[]; onClose: () => void }) {
+  const p = useProject()
+  const settings = useStore((s) => s.settings)
   const a = p.assets.find((x) => x.id === id)
   const [rec, setRec] = useState<PatRecord | null>(null)
+  /** The test as it was before anything was put in it. */
+  const [start, setStart] = useState<PatRecord | null>(null)
+  /** One that has just been added after another, and is still to be named. */
+  const [added, setAdded] = useState<ID>()
   /** The test being put right, if it is not a new one. */
   const [fix, setFix] = useState<number>()
   /** Months until the next test, put in the next-due date when a pass is saved. */
   const [again, setAgain] = useState(12)
   if (!a) return null
-  const { mutate, goTo, toastUndo } = useStore.getState()
+  const { mutate, goTo, toastUndo, setUi } = useStore.getState()
   /** Put the test being written away. */
   const shut = () => {
     setRec(null)
     setFix(undefined)
-    setAgain(12)
+  }
+  /** Start a test, whatever was being written or put right before it. */
+  const begin = (q: Project, x: Asset, after?: PatRecord) => {
+    const t = startTest(q, x, whoIsHere(settings)?.name, after)
+    setFix(undefined)
+    setRec(t.rec)
+    setStart(t.rec)
+    setAgain(t.months)
+  }
+  const next = rec && fix === undefined ? nextToTest(list, a, rec.date) : undefined
+  /** What comes after saving it: the next one along or, once all of them are done, one more of them. */
+  const onward = next ? 'next' : rec && fix === undefined && a.category === 'appliance' ? 'another' : undefined
+  /** Save the test, and go on to the next one along or, where all of them are done, to one more in this room. */
+  const save = (on?: 'next' | 'another') => {
+    if (!rec) return
+    let to = on === 'next' ? next?.id : undefined
+    mutate((d) => {
+      const x = d.assets.find((q) => q.id === id)
+      if (!x) return
+      if (fix !== undefined) correctTest(x, fix, rec, again)
+      else addTest(x, rec, again)
+      if (on === 'another') to = addBeside(d, id)
+    })
+    const now = useStore.getState().project
+    const then = now?.assets.find((x) => x.id === to)
+    toastUndo(fix !== undefined ? 'Test corrected' : on === 'another' ? `${a.name} tested, and one more added` : `${a.name} tested`)
+    if (!now || !then) return shut()
+    setAdded(on === 'another' ? then.id : undefined)
+    setUi({ assetId: then.id })
+    begin(now, then, rec)
   }
   // gone to on the plan: this is done with, and is not to be found open again on coming back
-  const go = async (walk?: boolean) => {
-    if (unsaved && !(await confirmDialog('Leave this test?', 'What you have put in has not been saved to the record yet.', 'Leave it', false))) return
+  const leave = async () => {
+    if (unsaved && !(await confirmDialog('Leave this test?', 'What you have put in has not been saved to the record yet.', 'Leave it', false))) return false
     onClose()
-    goTo(targetOf(a), walk)
+    return true
   }
+  const go = async (walk?: boolean) => {
+    if (await leave()) goTo(targetOf(a), walk)
+  }
+  const form = formForAsset(a)
   const linked = isLinked(a)
-  const bld = p.buildings.find((b) => b.id === a.buildingId)
   const set = (fn: (x: Asset) => void, key?: string) =>
     mutate((d) => {
       const x = d.assets.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
   // everything else here is saved as it is typed; a test is not until it is added
-  const unsaved = !!rec && (rec.earthOhm !== undefined || rec.irMOhm !== undefined || !!rec.by || !!rec.note || !rec.visual || rec.result !== 'pass')
+  const unsaved = !!rec && JSON.stringify(rec) !== JSON.stringify(start)
   return (
     <Modal
       wide
       dirty={unsaved}
       title={
         <span className="row">
-          <span className="dot" style={{ background: ASSET_CATEGORY[a.category].color, width: 12, height: 12, borderRadius: 3 }} />
+          <AssetBadge a={a} size={16} />
           <span className="ellipsis">{a.name}</span>
           <DueChip a={a} />
         </span>
@@ -75,6 +155,14 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
             className="btn danger"
             data-edit
             onClick={async () => {
+              if (linked && !staysOn(p, a)) {
+                // put on the register by hand: it can be taken off it again, and leave what it is of where it is
+                if (!(await confirmDialog('Take it off the register?', `Its record and test history go. The ${a.boardId ? 'board' : 'item'} stays on the plan, wired as it is. You can undo this.`, 'Take it off'))) return
+                onClose()
+                mutate((d) => void (d.assets = d.assets.filter((x) => x.id !== id)))
+                toastUndo(`${a.name} taken off the register`)
+                return
+              }
               if (linked) {
                 // the record of something wired: it goes when that goes
                 if (!(await confirmDialog(a.boardId ? 'Delete the board itself?' : `Delete this ${typeName(a).toLowerCase()}?`, 'This record belongs to an item on the plan. Deleting it takes the item, and its wiring, off the plan too. You can undo this.'))) return
@@ -102,59 +190,10 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
     >
       <div className="split">
         <div className="col gap12">
-          <div className="grid c2">
-            {a.boardId ? (
-              <div className="issue info span2">The record of a board: its name and place follow the board on the plan.</div>
-            ) : (
-              <Text label="Name" value={a.name} className="span2" onChange={(v) => set((x) => void (x.name = v), `an${id}`)} />
-            )}
-            <Field label="Asset code" hint={bld && p.kind === 'site' ? `${bld.name} — codes begin ${buildingCode(p, bld)}-` : undefined}>
-              <input value={a.tag} style={{ fontWeight: 700 }} onChange={(e) => set((x) => void (x.tag = e.target.value), `at${id}`)} />
-            </Field>
-            <Field label="What it is" hint={linked ? 'This is the record of an item on the plan. To change what it is, press Show on plan and change it there.' : undefined}>
-              <select
-                value={a.kind ?? ''}
-                disabled={linked}
-                onChange={(e) => set((x) => setAssetType(p, x, e.target.value))}
-              >
-                {!a.kind && <option value="">{ASSET_CATEGORY[a.category].label}</option>}
-                <optgroup label="In a building">
-                  {ASSET_TYPES.filter((t) => !t.outdoor).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label} — {t.code}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Out of doors">
-                  {ASSET_TYPES.filter((t) => t.outdoor).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label} — {t.code}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </Field>
-            <Text label="Make" value={a.make} onChange={(v) => set((x) => void (x.make = v), `am${id}`)} />
-            <Text label="Model" value={a.model} onChange={(v) => set((x) => void (x.model = v), `amo${id}`)} />
-            <Text label="Serial number" value={a.serial} onChange={(v) => set((x) => void (x.serial = v), `as${id}`)} />
-            <Select
-              label="Condition"
-              value={a.condition}
-              onChange={(v) => set((x) => void (x.condition = v))}
-              options={[
-                { value: 'good', label: 'Good' },
-                { value: 'fair', label: 'Fair' },
-                { value: 'poor', label: 'Poor' },
-                { value: 'defective', label: 'Defective' },
-              ]}
-            />
-            <Text label="Installed" type="date" value={a.installed} onChange={(v) => set((x) => void (x.installed = v))} />
-            <Text label="Last inspected / serviced" type="date" value={a.lastService} onChange={(v) => set((x) => void (x.lastService = v))} />
-            <Text label="Next due" type="date" value={a.nextDue} onChange={(v) => set((x) => void (x.nextDue = v))} />
-            {!linked && <CircuitSelect p={p} value={a.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Supplied by" none="Not recorded" />}
-          </div>
-          <Text label="Notes" value={a.notes} area rows={3} onChange={(v) => set((x) => void (x.notes = v), `ano${id}`)} />
-          <div className="small muted">Location: {where(p, a)}</div>
+          <AssetFields id={id} full naming={added === id} />
+          {!linked && <CircuitSelect p={p} value={a.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Supplied by" none="Not recorded" />}
+          <RoomPick a={a} />
+          <NotesOn on={{ t: 'asset', id }} />
         </div>
         <div className="col gap12">
           <div className="row between">
@@ -164,11 +203,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
             <button
               className="btn sm"
               data-edit
-              onClick={() => {
-                // a new one, whatever was being corrected before it
-                shut()
-                setRec({ date: today(), cls: 'I', visual: true, result: 'pass', by: '', note: '' })
-              }}
+              onClick={() => begin(p, a)}
             >
               <Plus size={14} /> Add test
             </button>
@@ -189,6 +224,14 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                 />
                 <Num label="Earth continuity" unit="Ω" value={rec.earthOhm} dp={2} min={0} onChange={(v) => setRec({ ...rec, earthOhm: v })} />
                 <Num label="Insulation resistance" unit="MΩ" value={rec.irMOhm} dp={1} min={0} onChange={(v) => setRec({ ...rec, irMOhm: v })} />
+                {(a.category === 'appliance' || rec.fuse) && (
+                  <Select
+                    label="Fuse in its plug"
+                    value={rec.fuse ?? ''}
+                    onChange={(v) => setRec({ ...rec, fuse: v || undefined })}
+                    options={[{ value: '', label: 'Not noted' }, ...['1', '2', '3', '5', '7', '10', '13'].map((n) => ({ value: n, label: `${n} A` })), { value: 'N/A', label: 'No plug, or no fuse' }]}
+                  />
+                )}
                 <Text label="Tested by" value={rec.by} onChange={(v) => setRec({ ...rec, by: v })} />
                 <Select
                   label="Result"
@@ -217,21 +260,24 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
               )}
               <Toggle label="Visual inspection satisfactory" checked={rec.visual} onChange={(v) => setRec({ ...rec, visual: v })} />
               <Text label="Note" value={rec.note} onChange={(v) => setRec({ ...rec, note: v })} />
-              <div className="row">
-                <span className="grow" />
+              {next && (
+                <div className="tiny muted ellipsis">
+                  Next: {next.name} · {where(p, next)}
+                </div>
+              )}
+              <div className="row wrap" style={{ gap: 6 }}>
                 <button className="btn sm" onClick={shut}>
                   Cancel
                 </button>
-                <button
-                  className="btn sm primary"
-                  onClick={() => {
-                    set((x) => (fix !== undefined ? correctTest(x, fix, rec, again) : addTest(x, rec, again)))
-                    toastUndo(fix !== undefined ? 'Test corrected' : 'Test saved')
-                    shut()
-                  }}
-                >
+                <span className="grow" />
+                <button className={`btn sm ${onward ? '' : 'primary'}`} onClick={() => save()}>
                   Save test
                 </button>
+                {onward && (
+                  <button className="btn sm primary" title={next ? undefined : 'Save it, and test one more in this room'} onClick={() => save(onward)}>
+                    {next ? 'Save, and next' : 'Save, and add another'}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -246,6 +292,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                   Visual {r.visual ? 'OK' : 'failed'}
                   {r.earthOhm !== undefined ? ` · earth ${r.earthOhm} Ω` : ''}
                   {r.irMOhm !== undefined ? ` · IR ${r.irMOhm} MΩ` : ''}
+                  {r.fuse ? ` · ${r.fuse === 'N/A' ? 'no fuse' : `${r.fuse} A fuse`}` : ''}
                   {r.note ? ` · ${r.note}` : ''}
                 </div>
               </div>
@@ -257,6 +304,7 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
                 onClick={() => {
                   const { was: _was, before: _before, months: _months, ...as } = r
                   setRec(as)
+                  setStart(as)
                   setAgain(monthsOf(a, i))
                   setFix(i)
                 }}
@@ -268,7 +316,53 @@ function AssetModal({ id, onClose }: { id: ID; onClose: () => void }) {
               </button>
             </div>
           ))}
+          {form && <ToForm formId={form} of={id} onGo={leave} />}
         </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** What can be done with the whole register: not wanted often, so out of the way of the list. */
+function MoreOfAssets({ onClose }: { onClose: () => void }) {
+  const p = useProject()
+  const ro = useStore(readOnly)
+  const { mutate, toastUndo } = useStore.getState()
+  const dates = assetDates(p)
+  const pat = aboutThis(p, 'pat')
+  const run = (fn: () => void) => () => {
+    onClose()
+    fn()
+  }
+  return (
+    <Modal title="Assets" onClose={onClose}>
+      <div className="do-list">
+        {!ro && (
+          <Do icon={pat ? <FileText size={18} /> : <FilePlus2 size={18} />} small={pat ? nameAndNo(pat) : 'Its form, with every appliance here on it'} onClick={run(() => toForm('pat'))}>
+            {pat ? 'Open the PAT register' : 'PAT register'}
+          </Do>
+        )}
+        {dates.length > 0 && (
+          <Do icon={<CalendarPlus size={18} />} small={`${count(dates.length, 'date')} your calendar will remind you of`} onClick={run(() => downloadText(calendarFile(dates), `${safeName(p.name)}-assets-due.ics`, 'text/calendar'))}>
+            Due dates to your calendar
+          </Do>
+        )}
+        <Do icon={<FileSpreadsheet size={18} />} small="Everything here, a line for each" onClick={run(() => saveCsv(assetRows(p, (a) => roomNameOf(p, a)), `${safeName(p.name)}-assets.csv`))}>
+          Save as a spreadsheet
+        </Do>
+        {!ro && (
+          <Do
+            icon={<Hash size={18} />}
+            small="Every code the app made, from 001 again in each building"
+            onClick={run(async () => {
+              if (!(await confirmDialog('Renumber the assets?', 'Every code the app made is made again, counting from 001 within each building and type — useful after a building’s code has changed. Codes you typed in yourself are left alone. You can undo this.', 'Renumber', false))) return
+              mutate((d) => void codeAssets(d, true))
+              toastUndo('Assets renumbered')
+            })}
+          >
+            Number them again
+          </Do>
+        )}
       </div>
     </Modal>
   )
@@ -279,11 +373,12 @@ export function AssetsTab() {
   const ui = useUi()
   const { setUi, goTo, toast, mutate } = useStore.getState()
   const [q, setQ] = useState('')
+  const [more, setMore] = useState(false)
   const [cat, setCat] = useState<string>('all')
   const [due, setDue] = useState<'all' | 'attention'>('all')
   const site = p.kind === 'site'
   // on a site the register is kept building by building
-  const byBuilding = site || p.buildings.length > 1
+  const byBuilding = site || severalBuildings(p)
   const bld = byBuilding && ui.assetBuilding && p.buildings.some((b) => b.id === ui.assetBuilding) ? ui.assetBuilding : undefined
   const list = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -298,7 +393,6 @@ export function AssetsTab() {
   const inScope = bld ? p.assets.filter((a) => a.buildingId === bld) : p.assets
   const attention = inScope.filter((a) => needsAttention(a)).length
   const cats = ASSET_CATEGORIES.filter((c) => inScope.some((a) => a.category === c.id))
-  const dates = useMemo(() => assetDates(p), [p])
   const uncoded = p.assets.filter((a) => !a.tag || /^A\d{3,}$/.test(a.tag)).length
   const place = () => {
     const b = p.buildings.find((x) => x.id === bld)
@@ -311,12 +405,10 @@ export function AssetsTab() {
     return (
       <div key={a.id} className="card click col gap4" onClick={() => setUi({ assetId: a.id })} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setUi({ assetId: a.id })}>
         <div className="row" style={{ alignItems: 'flex-start' }}>
-          <span className="proj-ico" style={{ background: `${ASSET_CATEGORY[a.category].color}22`, color: ASSET_CATEGORY[a.category].color }}>
-            <Package size={18} />
-          </span>
+          <AssetBadge a={a} />
           <div className="grow">
-            <div className="bold ellipsis">{a.name}</div>
-            <div className="tiny muted ellipsis">
+            <div className="bold two-lines">{a.name}</div>
+            <div className="tiny muted">
               <span className="code-chip">{a.tag || 'No code'}</span> {typeName(a)}
             </div>
           </div>
@@ -332,8 +424,8 @@ export function AssetsTab() {
             <Footprints size={16} />
           </button>
         </div>
-        <div className="small muted ellipsis">{where(p, a)}</div>
-        <div className="small ellipsis">
+        <div className="small muted two-lines">{where(p, a)}</div>
+        <div className="small two-lines">
           {[a.make, a.model].filter(Boolean).join(' ') || '—'}
           {c ? ` · fed by ${c.name}` : ''}
         </div>
@@ -358,8 +450,8 @@ export function AssetsTab() {
         <span className="grow desk-only" />
         <UndoRedo />
         {p.assets.length > 0 && (
-          <button className="icon-btn" title="Download the register as a spreadsheet (CSV)" aria-label="Download CSV" onClick={() => saveCsv(assetRows(p, (a) => roomNameOf(p, a)), `${safeName(p.name)}-assets.csv`)}>
-            <Download size={18} />
+          <button className="icon-btn" title="More: PAT register, due dates to your calendar, spreadsheet, numbering" aria-label="More for the assets" onClick={() => setMore(true)}>
+            <MoreHorizontal size={18} />
           </button>
         )}
         <button className="btn primary" data-edit onClick={place}>
@@ -370,13 +462,15 @@ export function AssetsTab() {
         <div className="page-inner col gap12">
           <CompanyStrip phone />
           {byBuilding && (
-            <div className="row wrap bld-tabs" role="tablist" aria-label="Building">
+            <div className="row bld-tabs" role="tablist" aria-label="Building">
               <button className={`bld-tab ${!bld ? 'on' : ''}`} role="tab" aria-selected={!bld} onClick={() => setUi({ assetBuilding: undefined })}>
                 <b>All buildings</b>
-                <span className="tiny muted">{p.assets.length} assets</span>
+                <span className="tiny muted">{count(p.assets.length, 'asset')}</span>
               </button>
               {p.buildings.map((b) => {
                 const n = p.assets.filter((a) => a.buildingId === b.id).length
+                // the garden is there once there is something in it
+                if (b.grounds && !n && bld !== b.id) return null
                 const att = p.assets.filter((a) => a.buildingId === b.id && needsAttention(a)).length
                 return (
                   <button key={b.id} className={`bld-tab ${bld === b.id ? 'on' : ''}`} role="tab" aria-selected={bld === b.id} onClick={() => setUi({ assetBuilding: b.id })}>
@@ -385,7 +479,7 @@ export function AssetsTab() {
                       <b className="ellipsis">{b.name}</b>
                     </span>
                     <span className="tiny muted">
-                      {n} asset{n === 1 ? '' : 's'}
+                      {count(n, 'asset')}
                       {att ? <span className="warn-text"> · {att} to see to</span> : null}
                     </span>
                   </button>
@@ -393,6 +487,7 @@ export function AssetsTab() {
               })}
             </div>
           )}
+          <FromDrawing />
           {p.assets.length === 0 ? (
             <div className="card">
               <Empty
@@ -411,51 +506,37 @@ export function AssetsTab() {
             </div>
           ) : (
             <>
-              <div className="row wrap" style={{ gap: 6 }}>
-                <button className={`btn sm ${cat === 'all' && due === 'all' ? 'on' : ''}`} onClick={() => (setCat('all'), setDue('all'))}>
-                  All {inScope.length}
+              <div className="chip-row" role="group" aria-label="Which assets to show">
+                <button className={`find-chip ${cat === 'all' && due === 'all' ? 'on' : ''}`} aria-pressed={cat === 'all' && due === 'all'} onClick={() => (setCat('all'), setDue('all'))}>
+                  All <b>{inScope.length}</b>
                 </button>
-                <button className={`btn sm ${due === 'attention' ? 'on' : ''}`} onClick={() => setDue(due === 'attention' ? 'all' : 'attention')}>
-                  Needs attention {attention}
-                </button>
-                {cats.map((c) => (
-                  <button key={c.id} className={`btn sm ${cat === c.id ? 'on' : ''}`} onClick={() => setCat(cat === c.id ? 'all' : c.id)}>
-                    <span className="dot" style={{ background: c.color }} /> {c.label} {inScope.filter((a) => a.category === c.id).length}
-                  </button>
-                ))}
-                <span className="grow" />
-                {dates.length > 0 && (
-                  <button className="btn sm ghost" title="Put the due dates in your calendar" onClick={() => downloadText(calendarFile(dates), `${safeName(p.name)}-assets-due.ics`, 'text/calendar')}>
-                    <CalendarPlus size={14} /> Due dates to calendar
+                {(attention > 0 || due === 'attention') && (
+                  <button className={`find-chip ${due === 'attention' ? 'on' : ''}`} aria-pressed={due === 'attention'} onClick={() => setDue(due === 'attention' ? 'all' : 'attention')}>
+                    Needs attention <b>{attention}</b>
                   </button>
                 )}
-                {uncoded > 0 ? (
-                  <button
-                    className="btn sm primary"
-                    data-edit
-                    title="Give each asset a code made of its building, what it is and a number: B01-DB-001"
-                    onClick={() => {
-                      mutate((d) => void codeAssets(d))
-                      useStore.getState().toastUndo(`${uncoded} asset${uncoded === 1 ? '' : 's'} coded by building and type`)
-                    }}
-                  >
-                    <Hash size={14} /> Give codes to {uncoded}
-                  </button>
-                ) : (
-                  <button
-                    className="btn sm ghost"
-                    data-edit
-                    title="Number every asset again from 001 within its building and type. Codes typed in by hand are left alone."
-                    onClick={async () => {
-                      if (!(await confirmDialog('Renumber the assets?', 'Every code the app made is made again, counting from 001 within each building and type — useful after a building’s code has changed. Codes you typed in yourself are left alone. You can undo this.', 'Renumber', false))) return
-                      mutate((d) => void codeAssets(d, true))
-                      useStore.getState().toastUndo('Assets renumbered')
-                    }}
-                  >
-                    <Hash size={14} /> Renumber
-                  </button>
-                )}
+                {cats.length > 1 &&
+                  cats.map((c) => (
+                    <button key={c.id} className={`find-chip ${cat === c.id ? 'on' : ''}`} aria-pressed={cat === c.id} onClick={() => setCat(cat === c.id ? 'all' : c.id)}>
+                      <span className="dot" style={{ background: c.color }} /> {c.label} <b>{inScope.filter((a) => a.category === c.id).length}</b>
+                    </button>
+                  ))}
               </div>
+              {uncoded > 0 && (
+                <button
+                  className="btn sm primary"
+                  style={{ alignSelf: 'flex-start' }}
+                  data-edit
+                  title="Give each asset a code made of its building, what it is and a number: B01-DB-001"
+                  onClick={() => {
+                    mutate((d) => void codeAssets(d))
+                    useStore.getState().toastUndo(`${count(uncoded, 'asset')} coded by building and type`)
+                  }}
+                >
+                  <Hash size={14} /> Give codes to {uncoded}
+                </button>
+              )}
+              {cat === 'appliance' && <ToForm formId="pat" />}
               {groups.map((g) => (
                 <div key={g.b?.id ?? 'all'} className="col gap8">
                   {g.b && !bld && (
@@ -476,7 +557,8 @@ export function AssetsTab() {
           )}
         </div>
       </div>
-      {ui.assetId && <AssetModal id={ui.assetId} onClose={() => setUi({ assetId: undefined })} />}
+      {more && <MoreOfAssets onClose={() => setMore(false)} />}
+      {ui.assetId && <AssetModal id={ui.assetId} list={groups.flatMap((g) => g.items)} onClose={() => setUi({ assetId: undefined })} />}
     </>
   )
 }

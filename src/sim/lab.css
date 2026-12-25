@@ -198,6 +198,9 @@
   fill: var(--warn);
   font-size: 0.3px;
 }
+.sim-tag.term {
+  font-size: 0.25px;
+}
 .sim-lamp {
   fill: var(--bg-2);
   stroke: var(--plan-wall);
@@ -260,20 +263,20 @@
 .sim-node {
   fill: var(--plan-wall);
 }
+/* as large as the drawing says (see nameSize) */
 .sim-label {
-  font-size: 0.42px;
   font-weight: 600;
   fill: var(--plan-text);
   paint-order: stroke;
   stroke: var(--plan-bg);
-  stroke-width: 0.14px;
+  stroke-width: 0.3em;
   stroke-linejoin: round;
   pointer-events: none;
 }
 .sim-label.bad {
   fill: var(--bad);
   font-weight: 800;
-  font-size: 0.36px;
+  font-size: 0.86em;
   letter-spacing: 0.02px;
 }
 .sim-term-hit {
@@ -337,33 +340,35 @@
   left: 10px;
   top: 10px;
   max-width: min(560px, calc(100% - 20px));
+  padding: 8px 12px;
+}
+.lab-now {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
 }
-.lab-status svg {
+.lab-now > svg {
   flex: 0 0 auto;
   color: var(--accent-text);
+}
+/* no taller for the button in it */
+.lab-now > .icon-btn {
+  flex: 0 0 auto;
+  margin: -8px -9px -8px 0;
+  color: var(--muted);
 }
 .lab-status.bad {
   border-color: var(--bad);
   background: color-mix(in srgb, var(--bad) 14%, var(--panel));
 }
-.lab-status.bad svg {
+.lab-status.bad .lab-now > svg {
   color: var(--bad);
 }
 .lab-notes {
-  left: 10px;
-  bottom: 12px;
-  max-width: min(520px, calc(100% - 80px));
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 9px 12px;
+  margin-top: 8px;
   font-size: 13px;
   line-height: 1.4;
   color: var(--muted);
@@ -427,6 +432,8 @@
   right: 10px;
   top: 10px;
   width: min(260px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
   padding: 10px 12px 12px;
   display: flex;
   flex-direction: column;
@@ -477,22 +484,36 @@
   line-height: 1.25;
 }
 
+/* a small screen: what is picked takes the place of the hint and of the parts, on the side away from it */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px), (max-height: 520px) {
+  .lab-top .title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-size: 14px;
+    line-height: 1.2;
+  }
+  .lab-top .desk-only {
+    display: none;
+  }
+  .lab.has-props :is(.lab-status, .lab-palette, .lab-zoom) {
+    display: none;
+  }
+}
 @media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
   .lab-status {
     left: 8px;
     right: 8px;
     top: 8px;
     max-width: none;
+  }
+  .lab-now {
     font-size: 13px;
   }
   .lab-notes {
-    left: 8px;
-    right: 62px;
-    bottom: 10px;
-    max-width: none;
     font-size: 12.5px;
-    max-height: 30%;
-    overflow-y: auto;
   }
   .lab-zoom {
     right: 8px;
@@ -501,7 +522,7 @@
   /* the parts to draw with run along the bottom, one row that scrolls sideways */
   .lab-palette {
     left: 8px;
-    right: 62px;
+    right: 8px;
     top: auto;
     bottom: 10px;
     width: auto;
@@ -514,6 +535,9 @@
   }
   .lab-palette::-webkit-scrollbar {
     display: none;
+  }
+  .lab-canvas:has(.lab-zoom) .lab-palette {
+    right: 64px;
   }
   .lab-pal-group {
     flex: 0 0 auto;
@@ -532,9 +556,30 @@
     top: 8px;
     width: auto;
   }
-  /* what is chosen takes the place of the hint */
-  .lab.has-props .lab-status {
+  .lab-props.across {
+    top: auto;
+    bottom: 10px;
+  }
+}
+/* the narrowest: the pictures say it, and the name of the diagram has the room */
+@media (max-width: 379px) {
+  .lab-word {
     display: none;
+  }
+}
+/* a phone on its side: the parts down the whole of one side, and what to do beside them */
+@media (max-height: 520px) and (min-width: 600px) {
+  .lab-palette {
+    top: 10px;
+    bottom: 10px;
+  }
+  .editing .lab-status {
+    left: 192px;
+    max-width: calc(100% - 202px);
+  }
+  .lab-props.across {
+    left: 10px;
+    right: auto;
   }
 }
 @media (prefers-reduced-motion: reduce) {

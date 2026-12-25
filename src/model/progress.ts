@@ -250,10 +250,15 @@ export function logDay(p: Project, e: DayEntry, id?: ID): DayLog {
     stages: snap,
     overall: now,
     gain: old ? (old.gain ?? 0) + (now - was) : now - was,
+    // the note it made and the invoice it is on are still its own when what it says is put right
+    ...(old?.held ? { held: old.held } : {}),
+    ...(old?.billed ? { billed: old.billed } : {}),
   }
   if (old) pr.days.splice(pr.days.indexOf(old), 1, day)
   else pr.days.push(day)
-  pr.start ??= daysSorted(pr)[0]?.date
+  // it was started no later than the first day that was worked
+  const first = daysSorted(pr)[0].date
+  if (!pr.start || first < pr.start) pr.start = first
   return day
 }
 

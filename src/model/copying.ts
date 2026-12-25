@@ -1,17 +1,17 @@
-// Making another of a room, or of a whole storey, with everything that is in
-// it — the other way round if it is wanted as a mirror image, as the flats on
-// either side of a landing usually are.
+// Making another of a room, of a whole storey or of a building, with everything
+// that is in it — the other way round if it is wanted as a mirror image, as the
+// flats on either side of a landing usually are, and a pair of semis.
 
 import { findLevel } from '../elec/routes'
-import { bbox, v } from '../geom/geom'
+import { bbox, buildingBounds, fromSite, levelPoints, toSite, v } from '../geom/geom'
 import { overlap, regionArea } from '../geom/regions'
 import { familyOf, joinCircuit, wireAuto } from './auto'
 import { carriedBy, isWithin } from './carry'
 import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
 import { openingAt } from './openings'
-import { addBoard, addLevel, connect, duplicateCircuit, findRoom, roundRing, syncSpaces, uid, uniqueRoomName } from './ops'
+import { addBoard, addBuilding, addLevel, connect, duplicateCircuit, findRoom, roundRing, syncSpaces, uid, uniqueRoomName } from './ops'
 import { ASSET_TYPE, isLinked, nextAssetCode, typeCode } from './site'
-import type { Building, Cable, Circuit, ID, Level, NodeRef, Project, Room, Vec2 } from './types'
+import type { Building, Cable, Circuit, ID, Level, NodeRef, Project, Roof, Room, Vec2 } from './types'
 
 /** What is done about the electrics: put on the circuits they came from, given circuits of their own, or left out. */
 export type CopyWiring = 'same' | 'new' | 'none'
@@ -28,6 +28,9 @@ interface Shift {
   look: (angle: number) => number
 }
 
+/** Each storey that things are copied from, and the one they go on. */
+type Storeys = Map<ID, { b: Building; l: Level }>
+
 const mm = (n: number) => Math.round(n * 1000) / 1000
 
 /** `axis`: the line it is turned over about, if it is. */
@@ -36,6 +39,26 @@ function shift(by: Vec2, axis?: number): Shift {
     at: (q) => v(mm((axis === undefined ? q.x : 2 * axis - q.x) + by.x), mm(q.y + by.y)),
     look: (a) => (axis === undefined ? a : Math.atan2(Math.sin(a), -Math.cos(a))),
   }
+}
+
+/** A roof over the copy. */
+const roofLike = (r: Roof, mirror: boolean): Roof => ({ ...r, ...(mirror && r.turn ? { turn: 4 - (r.turn % 4) } : {}) })
+
+/**
+ * What the copy of something is called. A name with the place in it takes the name of the new place ("Kitchen hob",
+ * "Kitchen 2 hob"), and one that is in use on that storey already is numbered on.
+ */
+function calledAfter(places: Map<string, string>, name: string, taken: string[]): string {
+  const said = [...places.keys()].filter((x) => x.trim()).sort((a, b) => b.length - a.length)
+  const words = said.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const place = (x: string) => places.get(said.find((q) => q.toLowerCase() === x.toLowerCase())!)!
+  const now = words && name ? name.replace(new RegExp(`(^|[^\\p{L}\\d])(${words})(?![\\p{L}\\d]| ?\\d)`, 'giu'), (_all, before: string, x: string) => before + place(x)) : name
+  const used = new Set(taken.map((x) => x.toLowerCase()))
+  if (!now || !used.has(now.toLowerCase())) return now
+  const base = now.replace(/ \d+$/, '')
+  let n = 2
+  while (used.has(`${base} ${n}`.toLowerCase())) n++
+  return `${base} ${n}`
 }
 
 function copyOpenings(from: Level, to: Level, ids: Set<ID>, s: Shift, mirror: boolean) {
@@ -53,29 +76,48 @@ function copyOpenings(from: Level, to: Level, ids: Set<ID>, s: Shift, mirror: bo
   }
 }
 
-/** Copy the things with these ids from one storey to a place on the same one or another. */
-function copyThings(p: Project, from: { b: Building; l: Level }, to: { b: Building; l: Level }, ids: Set<ID>, s: Shift, wiring: CopyWiring, place: string) {
-  const here = { buildingId: to.b.id, levelId: to.l.id }
+/** The walls, rooms, doors and windows of a storey, and what it is built of, on one with nothing on it yet. */
+function copyFabric(l: Level, n: Level, s: Shift, mirror: boolean) {
+  n.height = l.height
+  if (l.floor) n.floor = l.floor
+  if (l.joists) n.joists = l.joists
+  if (l.ceilingJoists) n.ceilingJoists = l.ceilingJoists
+  n.walls = l.walls.map((w) => ({ ...w, id: uid(), a: s.at(w.a), b: s.at(w.b) }))
+  n.rooms = l.rooms.map((r) => {
+    const { notes: _notes, ...rest } = r
+    return { ...rest, id: uid(), poly: mirror ? r.poly.map(s.at).reverse() : r.poly.map(s.at) }
+  })
+  copyOpenings(l, n, new Set(l.openings.map((x) => x.id)), s, mirror)
+}
+
+/** Copy the things with these ids to a place on the same storey or another. `place`: what the copy is of now; `places`: what each place was called, and what its copy is. */
+function copyThings(p: Project, to: Storeys, ids: Set<ID>, s: Shift, wiring: CopyWiring, place: string, places: Map<string, string>) {
+  const here = (x: { levelId: ID }) => ({ buildingId: to.get(x.levelId)!.b.id, levelId: to.get(x.levelId)!.l.id })
+  const on = <T extends { levelId: ID }>(list: T[], levelId: ID) => list.filter((x) => x.levelId === levelId)
   for (const a of p.assets.filter((x) => ids.has(x.id) && !isLinked(x))) {
     const q = s.at(v(a.x, a.y))
-    const c = { ...a, ...here, id: uid(), x: q.x, y: q.y, angle: s.look(a.angle), serial: '', installed: '', lastService: '', nextDue: '', circuitId: undefined, pat: [] }
+    const at = here(a)
+    const name = calledAfter(places, a.name, on(p.assets, at.levelId).map((x) => x.name))
+    const c = { ...a, ...at, id: uid(), name, x: q.x, y: q.y, angle: s.look(a.angle), serial: '', installed: '', lastService: '', nextDue: '', circuitId: undefined, pat: [] }
     p.assets.push(c)
-    c.tag = nextAssetCode(p, to.b.id, (a.kind && ASSET_TYPE[a.kind]?.code) || typeCode(a), c.id)
+    c.tag = nextAssetCode(p, at.buildingId, (a.kind && ASSET_TYPE[a.kind]?.code) || typeCode(a), c.id)
   }
   if (wiring === 'none') return
 
   const now = new Map<ID, ID>()
   if (wiring === 'new')
     for (const b of p.boards.filter((x) => ids.has(x.id))) {
-      const q = s.at(v(b.x, b.y))
-      const { id: _id, zdb: _zdb, ipf: _ipf, name: _name, ...rest } = b
+      const at = { ...here(b), ...s.at(v(b.x, b.y)), h: b.h, angle: s.look(b.angle) }
+      // what was read or looked at on the one board has not been on the other
+      const { id: _id, zdb: _zdb, ipf: _ipf, name: _name, spdOk: _spd, phaseSeq: _seq, polarity: _polarity, ...rest } = b
       // supplied from the same place: put right below where that is a circuit of its own
-      now.set(b.id, addBoard(p, { ...here, x: q.x, y: q.y, h: b.h, angle: s.look(b.angle) }, { ...rest, ...here, x: q.x, y: q.y, angle: s.look(b.angle), fedBy: 'origin' }).id)
+      now.set(b.id, addBoard(p, at, { ...rest, ...at, fedBy: 'origin' }).id)
     }
   const points = p.points.filter((x) => ids.has(x.id))
   for (const x of points) {
-    const q = s.at(v(x.x, x.y))
-    const c = { ...x, ...here, id: uid(), x: q.x, y: q.y, angle: s.look(x.angle), circuitId: undefined, test: {}, notes: '' }
+    const at = { ...here(x), ...s.at(v(x.x, x.y)), angle: s.look(x.angle) }
+    const label = calledAfter(places, x.label, on(p.points, at.levelId).map((o) => o.label))
+    const c = { ...x, ...at, id: uid(), label, circuitId: undefined, test: {}, notes: '' }
     delete c.joins
     now.set(x.id, c.id)
     p.points.push(c)
@@ -121,7 +163,7 @@ function copyThings(p: Project, from: { b: Building; l: Level }, to: { b: Buildi
     return nc ? [{ c, nc }] : []
   })
   copySets()
-  for (const x of made) copyCables(p, x.c, x.nc, now, sets, points, from.l.id, to.l.id, s)
+  for (const x of made) copyCables(p, x.c, x.nc, now, sets, points, to, s)
 }
 
 /** A circuit of its own for the copy, with the things on it but none of its cables yet. */
@@ -143,7 +185,7 @@ function startCopy(p: Project, c: Circuit, now: Map<ID, ID>, points: Project['po
 }
 
 /** The same cables between the same things as on the circuit it is a copy of. */
-function copyCables(p: Project, c: Circuit, nc: Circuit, now: Map<ID, ID>, sets: Map<ID, ID>, points: Project['points'], fromLevel: ID, toLevel: ID, s: Shift) {
+function copyCables(p: Project, c: Circuit, nc: Circuit, now: Map<ID, ID>, sets: Map<ID, ID>, points: Project['points'], storeys: Storeys, s: Shift) {
   const home: NodeRef = { t: 'b', id: nc.boardId }
   const isBoard = (n: NodeRef) => n.t === 'b' && n.id === c.boardId
   const to = (n: NodeRef): NodeRef | undefined => (now.has(n.id) ? { t: n.t, id: now.get(n.id)! } : undefined)
@@ -152,7 +194,7 @@ function copyCables(p: Project, c: Circuit, nc: Circuit, now: Map<ID, ID>, sets:
     const a = to(k.a)
     const b = to(k.b)
     if (a && b) {
-      p.cables.push(copyCable(k, nc.id, a, b, sets, fromLevel, toLevel, s))
+      p.cables.push(copyCable(k, nc.id, a, b, sets, storeys, s))
       continue
     }
     const end = a ?? b
@@ -224,13 +266,13 @@ function joinRound(p: Project, c: Circuit, nc: Circuit, to: (n: NodeRef) => Node
   }
 }
 
-/** The same cable between the copies of its ends. A run drawn by hand is copied as it was drawn, where all of it is on this storey. */
-function copyCable(k: Cable, circuitId: ID, a: NodeRef, b: NodeRef, sets: Map<ID, ID>, fromLevel: ID, toLevel: ID, s: Shift): Cable {
+/** The same cable between the copies of its ends. A run drawn by hand is copied as it was drawn, where all of it is on what is copied. */
+function copyCable(k: Cable, circuitId: ID, a: NodeRef, b: NodeRef, sets: Map<ID, ID>, storeys: Storeys, s: Shift): Cable {
   const { measured: _measured, test: _test, group, ...rest } = k
   const c: Cable = { ...rest, id: uid(), circuitId, a, b, via: k.via.map(s.at) }
   if (group && sets.has(group)) c.group = sets.get(group)
-  if (k.legs) c.legs = k.legs.map((l) => l && { ...l, ...(l.levelId ? { levelId: l.levelId === fromLevel ? toLevel : l.levelId } : {}) })
-  if (k.manual && k.legs?.some((l) => l?.levelId && l.levelId !== fromLevel)) {
+  if (k.legs) c.legs = k.legs.map((l) => l && { ...l, ...(l.levelId ? { levelId: storeys.get(l.levelId)?.l.id ?? l.levelId } : {}) })
+  if (k.manual && k.legs?.some((l) => l?.levelId && !storeys.has(l.levelId))) {
     delete c.manual
     delete c.legs
     c.via = []
@@ -278,16 +320,21 @@ export function copyRoom(p: Project, id: ID, o: CopyOptions): ID | undefined {
   // it stands on walls of its own, so that it can be dragged to where it is wanted
   const room: Room = { ...again(r), poly, source: r.source === 'zone' ? 'zone' : undefined }
   const within = l.rooms.filter((x) => x.id !== r.id && isWithin(r.poly, x.poly))
+  const places = new Map([[r.name, room.name]])
   l.rooms.push(room)
   // a cupboard or a bathroom inside it, the names of parts of it, and any walls that stand in it
-  for (const x of within) l.rooms.push(again(x))
+  for (const x of within) {
+    const c = again(x)
+    l.rooms.push(c)
+    places.set(x.name, c.name)
+  }
   for (const w of l.walls.filter((x) => mine.walls.has(x.id))) l.walls.push({ ...w, id: uid(), a: s.at(w.a), b: s.at(w.b) })
   for (const i of mine.roofs) {
     const x = b.roofParts![i]
-    b.roofParts!.push({ ...x, at: s.at(x.at), roof: { ...x.roof, ...(o.mirror && x.roof.turn ? { turn: 4 - (x.roof.turn % 4) } : {}) } })
+    b.roofParts!.push({ ...x, at: s.at(x.at), roof: roofLike(x.roof, !!o.mirror) })
   }
   copyOpenings(l, l, mine.openings, s, !!o.mirror)
-  copyThings(p, f, f, mine.things, s, o.wiring, room.name)
+  copyThings(p, new Map([[l.id, f]]), mine.things, s, o.wiring, room.name, places)
   if (room.source !== 'zone') syncSpaces(l)
   return room.id
 }
@@ -304,18 +351,67 @@ export function copyFloor(p: Project, buildingId: ID, levelId: ID, o: CopyOption
   const bb = pts.length ? bbox(pts) : undefined
   const s = shift(v(0, 0), o.mirror && bb ? (bb.minX + bb.maxX) / 2 : undefined)
   const n = to.l
-  n.height = l.height
-  if (l.floor) n.floor = l.floor
-  if (l.joists) n.joists = l.joists
-  if (l.ceilingJoists) n.ceilingJoists = l.ceilingJoists
-  n.walls = l.walls.map((w) => ({ ...w, id: uid(), a: s.at(w.a), b: s.at(w.b) }))
-  n.rooms = l.rooms.map((r) => {
-    const { notes: _notes, ...rest } = r
-    return { ...rest, id: uid(), poly: o.mirror ? r.poly.map(s.at).reverse() : r.poly.map(s.at) }
-  })
-  copyOpenings(l, n, new Set(l.openings.map((x) => x.id)), s, !!o.mirror)
-  copyThings(p, f, to, new Set([...p.points, ...p.boards, ...p.assets].filter((x) => x.levelId === levelId).map((x) => x.id)), s, o.wiring, n.name)
+  copyFabric(l, n, s, !!o.mirror)
+  copyThings(p, new Map([[levelId, to]]), new Set([...p.points, ...p.boards, ...p.assets].filter((x) => x.levelId === levelId).map((x) => x.id)), s, o.wiring, n.name, new Map([[l.name, n.name]]))
   syncSpaces(n)
   return n.id
+}
+
+/** How far off its neighbour a copied building is put. The other way round it is joined on, as a pair of semis is. */
+const APART = 2
+
+/** Where another building the same goes: to the right of it for choice, clear of the others; or else past all of them. */
+function beside(p: Project, b: Building, past: Vec2, gap: number): Vec2 {
+  const bb = buildingBounds(b)
+  const [w, h] = [bb.maxX - bb.minX + gap, bb.maxY - bb.minY + gap]
+  const others = p.buildings.filter((x) => x.id !== b.id && !x.grounds).map((x) => x.levels.flatMap((l) => levelPoints(l, x).map((q) => fromSite(b, toSite(x, q)))))
+  const clear = (by: Vec2) =>
+    others.every((pts) => {
+      if (!pts.length) return true
+      const o = bbox(pts)
+      return o.minX >= bb.maxX + by.x - 0.05 || o.maxX <= bb.minX + by.x + 0.05 || o.minY >= bb.maxY + by.y - 0.05 || o.maxY <= bb.minY + by.y + 0.05
+    })
+  const by = [v(w, 0), v(-w, 0), v(0, h), v(0, -h)].find(clear)
+  const at = by && toSite(b, by)
+  return at ? v(mm(at.x), mm(at.y)) : past
+}
+
+/** Another building the same, beside it: every storey, its stairs and the roof, and boards and circuits of its own if its electrics are to come too. */
+export function copyBuilding(p: Project, id: ID, o: CopyOptions): ID | undefined {
+  const b = p.buildings.find((x) => x.id === id)
+  if (!b || b.grounds) return undefined
+  const mirror = !!o.mirror
+  const base = b.name.replace(/ \d+$/, '')
+  const used = new Set(p.buildings.map((x) => x.name.toLowerCase()))
+  let k = 2
+  while (used.has(`${base} ${k}`.toLowerCase())) k++
+  const nid = addBuilding(p, `${base} ${k}`).id
+  // looked up again: inside an edit, what was put in is not what comes out
+  const made = p.buildings.find((x) => x.id === nid)!
+  const bb = buildingBounds(b)
+  const s = shift(v(0, 0), mirror ? (bb.minX + bb.maxX) / 2 : undefined)
+  const { id: _id, name: _name, code: _code, notes: _notes, origin: _origin, levels, roof, roofParts, noAtticOver, ...rest } = b
+  Object.assign(made, rest, { origin: beside(p, b, made.origin, mirror ? 0 : APART) })
+  const to: Storeys = new Map()
+  made.levels = levels.map((l) => ({ id: uid(), name: l.name, elevation: l.elevation, height: l.height, rooms: [], openings: [], walls: [], stairs: [] }))
+  levels.forEach((l, i) => to.set(l.id, { b: made, l: made.levels[i] }))
+  const over = (x: ID) => to.get(x)?.l.id ?? x
+  for (const l of levels) {
+    const n = to.get(l.id)!.l
+    copyFabric(l, n, s, mirror)
+    n.stairs = l.stairs.map((x) => {
+      const { notes: _said, ...stair } = x
+      const turns = x.turns.map((t) => ({ ...t, dir: mirror ? (t.dir === 'left' ? 'right' : 'left') : t.dir }) as const)
+      return { ...stair, id: uid(), ...s.at(v(x.x, x.y)), angle: s.look(x.angle), turns: [...turns] }
+    })
+    if (l.attic) n.attic = { ...l.attic, laid: l.attic.laid.map((poly) => (mirror ? poly.map(s.at).reverse() : poly.map(s.at))), ...(l.attic.over ? { over: over(l.attic.over) } : {}) }
+    if (l.roofWindows) n.roofWindows = l.roofWindows.map((x) => ({ ...x, id: uid(), ...s.at(v(x.x, x.y)) }))
+  }
+  if (roof) made.roof = roofLike(roof, mirror)
+  if (roofParts) made.roofParts = roofParts.map((x) => ({ levelId: over(x.levelId), at: s.at(x.at), roof: roofLike(x.roof, mirror) }))
+  if (noAtticOver) made.noAtticOver = noAtticOver.map(over)
+  copyThings(p, to, new Set([...p.points, ...p.boards, ...p.assets].filter((x) => x.buildingId === id).map((x) => x.id)), s, o.wiring, made.name, new Map([[b.name, made.name]]))
+  for (const l of made.levels) syncSpaces(l)
+  return made.id
 }
 

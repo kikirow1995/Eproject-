@@ -4,7 +4,7 @@ import { buildDemo } from './demo'
 import { addNote } from './notes'
 import { pictureIds } from './photos'
 import { logDay, startProgress } from './progress'
-import { clientCopy, defaultShare, makePack, readPack, shareCounts } from './share'
+import { clientCopy, defaultShare, guessShare, makePack, readPack, sayShare, shareCounts, shareFor } from './share'
 import { defaultSettings } from './store'
 
 const by = { name: 'Example Electrical', phone: '', email: '', website: '', logo: '' }
@@ -172,5 +172,51 @@ describe('a copy for the client', () => {
 
   it('refuses what is not one of its files', () => {
     for (const x of [null, 3, 'text', {}, { kind: 'client-pack' }, { kind: 'client-pack', projects: [{ a: 1 }] }, []]) expect(readPack(x)).toBeUndefined()
+  })
+})
+
+describe('what was chosen for a customer', () => {
+  it('goes in their copy, and is not handed over on the job itself', () => {
+    const p = job()
+    p.share = { ...defaultShare(), photos: false }
+    p.booked = { day: '2026-04-01' }
+    const c = clientCopy(p, by, shareFor(p))
+    expect(c.shared?.o).toEqual({ ...defaultShare(), photos: false })
+    expect(c.share).toBeUndefined()
+    expect(c.booked).toBeUndefined()
+    expect(shareFor(job())).toEqual(defaultShare())
+  })
+
+  it('is worked out for a copy from before it was kept: what was left out then stays left out', () => {
+    const p = job()
+    p.photos = [{ id: 'ph', on: { t: 'job' }, created: '2026-01-01T10:00:00.000Z', w: 1, h: 1 }]
+    const was = (o: Partial<ReturnType<typeof defaultShare>>) => {
+      const c = clientCopy(p, by, { ...defaultShare(), ...o })
+      delete c.shared!.o
+      return guessShare(p, c)
+    }
+    expect(was({})).toEqual(defaultShare())
+    expect(was({ photos: false }).photos).toBe(false)
+    expect(was({ remarks: false }).remarks).toBe(false)
+    expect(was({ progress: false }).progress).toBe(false)
+    expect(was({ dayLog: true }).dayLog).toBe(true)
+    expect(was({ certs: 'all' }).certs).toBe('all')
+    // tested since it was shared: the results are not taken for something that was left out
+    expect(was({ readings: false }).readings).toBe(true)
+  })
+
+  it('does not take what has been added since for something that was left out', () => {
+    const p = job()
+    p.photos = []
+    const c = clientCopy(p, by)
+    p.photos = [{ id: 'new', on: { t: 'job' }, created: '2099-01-01T10:00:00.000Z', w: 1, h: 1 }]
+    expect(guessShare(p, c).photos).toBe(true)
+  })
+
+  it('is said in a few words', () => {
+    expect(sayShare({ certs: 'issued', readings: true, remarks: false, photos: true, progress: false, dayLog: false })).toBe('The drawing, certificates, test results and photos')
+    expect(sayShare({ certs: 'none', readings: false, remarks: false, photos: false, progress: false, dayLog: false })).toBe('The drawing')
+    const p = job()
+    expect(sayShare(defaultShare(), shareCounts(p, defaultShare()))).toMatch(/^The drawing, 1 certificate, test results, \d+ remarks, progress and 1 note$/)
   })
 })

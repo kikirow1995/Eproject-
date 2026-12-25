@@ -7,6 +7,7 @@ import { useProject } from '../model/store'
 import { confirmDialog, fmtDate } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
+import { tidy } from './contacts'
 import { lookForPapers, sentFor, takeBackPaper, usePapers } from './papers'
 
 export default function PaperIn({ at }: { at: PaperAt }) {
@@ -22,7 +23,7 @@ export default function PaperIn({ at }: { at: PaperAt }) {
         <div key={x.id} className="who-line" style={{ flexWrap: 'wrap' }}>
           <CloudCheck size={17} color="var(--ok)" />
           <div className="small" style={{ flex: '1 1 0', minWidth: 170 }}>
-            In {x.customer_email}’s account since {fmtDate(x.sent_at)}.{' '}
+            In {(tidy(p.client.email) === x.customer_email && p.client.name.trim()) || x.customer_email}’s account since {fmtDate(x.sent_at)}.{' '}
             {x.answer ? <b>{x.answer === 'yes' ? 'They accepted it' : 'They said no'} on {fmtDate(x.answered_at!)}.</b> : x.seen_at ? `They opened it on ${fmtDate(x.seen_at)}.` : 'They have not opened it yet.'}
           </div>
           <button

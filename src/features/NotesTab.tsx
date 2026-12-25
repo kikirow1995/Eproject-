@@ -2,26 +2,25 @@
 // faults the app can see, the observations for the report — whether they are on
 // the job or only on a certificate — and the notes, things to do, hold-ups and
 // snags, each pinned to what it is about. Tick them off as they are dealt with,
-// or, where there is a build, go straight to the place each is about.
+// or, where the job is drawn, go straight to the place each is about.
 
 import { CalendarPlus, Check, Eye, FileText, Footprints, MapPin, NotebookText, Plus, Search, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { noteDates } from '../model/dates'
-import { NOTE_KIND, ago, allNotes, dropLine, setDealt, setDone, setRemark, waitingOn, type NoteView } from '../model/notes'
+import { NOTE_KIND, ago, allNotes, dropLine, setDealt, setDone, waitingOn, type NoteView } from '../model/notes'
 import { readOnly, useProject, useStore, type UI } from '../model/store'
 import { addObservation, today } from '../model/ops'
 import { calendarFile } from '../platform/calendar'
 import { OBS_COLOR } from '../plan/symbols'
-import { Empty, Field, Modal, Seg, fmtDate } from '../ui/kit'
+import { Empty, Modal, Seg, fmtDate } from '../ui/kit'
 import { FaultCard, useFaults } from './Faults'
 import { ObsEditor } from './Inspector'
-import { NoteEditor, QuickNote } from './NoteBits'
+import { NoteEditor, QuickNote, Remarks } from './NoteBits'
 import { CompanyStrip } from '../ui/Company'
 import { PutAway, ScaleOffer } from '../ui/Heed'
 import { putAway } from '../model/away'
-import { FORM } from '../certs/forms'
-import { keepCode } from '../certs/merge'
+import { keepCode } from '../certs/schema'
 import { UndoRedo } from '../ui/Undo'
 
 type Show = 'open' | 'all' | 'done'
@@ -30,7 +29,6 @@ type KindFilter = NonNullable<UI['noteShow']>
 const act = () => useStore.getState()
 
 function RemarkEditor({ v, onClose }: { v: NoteView; onClose: () => void }) {
-  const [text, setText] = useState(v.text)
   return (
     <Modal
       title={`Remarks — ${v.about || 'the job'}`}
@@ -41,17 +39,7 @@ function RemarkEditor({ v, onClose }: { v: NoteView; onClose: () => void }) {
         </button>
       }
     >
-      <Field label="Remarks" hint="The same text as in the remarks box of its own panel.">
-        <textarea
-          rows={5}
-          value={text}
-          autoFocus
-          onChange={(e) => {
-            setText(e.target.value)
-            act().mutate((d) => setRemark(d, v.on, e.target.value), `rm${v.key}`)
-          }}
-        />
-      </Field>
+      <Remarks on={v.on} alone onMoved={onClose} />
     </Modal>
   )
 }
@@ -63,7 +51,7 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
   }, [mark])
   const kind = v.kind === 'issue' ? undefined : NOTE_KIND[v.kind]
   const drawn = useStore((s) => !s.project?.only)
-  const color = v.source === 'issue' || v.source === 'cert' ? OBS_COLOR[v.code ?? 'NOTE'] : kind?.color
+  const color = v.source === 'issue' || v.source === 'cert' ? OBS_COLOR[v.code || 'NOTE'] : kind?.color
   const tickable = !ro && ((v.source === 'notebook' && v.kind !== 'note') || (v.source === 'issue' && v.code !== 'NOTE') || v.source === 'cert')
   const tick = () => {
     if (v.source === 'notebook') act().mutate((d) => setDone(d, v.id, !v.done))
@@ -79,100 +67,104 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
   const canDrop = !ro && v.source !== 'day' && !issued
   const late = v.due && v.open && v.due < today()
   return (
-    <div ref={ref} className={`note-card ${v.done ? 'done' : ''} ${mark ? 'mark' : ''}`} style={{ ['--k' as string]: color }} onClick={() => onOpen(v)}>
-      {tickable ? (
-        <button
-          className={`note-tick ${v.done ? 'on' : ''}`}
-          onClick={(e) => {
-            e.stopPropagation()
-            tick()
-          }}
-          aria-label={v.done ? 'Mark as not done' : 'Mark as done'}
-          title={v.done ? 'Done — tap to bring it back' : 'Tick it off'}
-        >
-          {v.done && <Check size={15} />}
-        </button>
-      ) : (
-        <span className="note-dot" />
-      )}
-      <div className="grow" style={{ minWidth: 0 }}>
-        <div className="note-text">{v.text || <span className="muted">Nothing written yet</span>}</div>
-        <div className="note-meta">
-          <span className="note-tag">{v.source === 'issue' || v.source === 'cert' ? (v.code === 'NOTE' ? 'Note on the plan' : `Observation ${v.code}`) : v.source === 'remark' ? 'Remark' : v.source === 'day' ? 'Daily log' : v.kind === 'waiting' ? `Waiting on ${v.who ?? 'someone'}` : kind?.label}</span>
-          {(v.about || v.where) && (
-            <span className="ellipsis">
-              <MapPin size={12} style={{ verticalAlign: -2 }} /> {[v.about, v.where].filter(Boolean).join(' · ')}
-            </span>
-          )}
-          {v.due && <span className={late ? 'bad-text bold' : ''}>{late ? 'overdue, was due' : v.due === today() ? 'due today,' : 'due'} {fmtDate(v.due)}</span>}
-          {v.when && <span>{v.source === 'day' ? fmtDate(v.when) : ago(v.when)}</span>}
-          {v.by && <span>{v.by}</span>}
-          {v.client && v.source === 'notebook' && (
-            <span title="The client sees this note">
-              <Eye size={12} style={{ verticalAlign: -2 }} /> client
-            </span>
-          )}
+    <div ref={ref} className={`note-card wraps ${v.done ? 'done' : ''} ${mark ? 'mark' : ''}`} style={{ ['--k' as string]: color }} onClick={() => onOpen(v)}>
+      <div className="note-main">
+        {tickable ? (
+          <button
+            className={`note-tick ${v.done ? 'on' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              tick()
+            }}
+            aria-label={v.done ? 'Mark as not done' : 'Mark as done'}
+            title={v.done ? 'Done — tap to bring it back' : 'Tick it off'}
+          >
+            {v.done && <Check size={15} />}
+          </button>
+        ) : (
+          <span className="note-dot" />
+        )}
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="note-text">{v.text || <span className="muted">Nothing written yet</span>}</div>
+          <div className="note-meta">
+            <span className="note-tag">{v.source === 'issue' || v.source === 'cert' ? (v.code === 'NOTE' ? 'Note on the plan' : v.code ? `Observation ${v.code}` : 'Observation, no code yet') : v.source === 'remark' ? 'Remark' : v.source === 'day' ? 'Daily log' : v.kind === 'waiting' ? `Waiting on ${v.who ?? 'someone'}` : kind?.label}</span>
+            {(v.about || v.where) && (
+              <span className="note-where">
+                <MapPin size={12} /> <span className="two-lines">{[v.about, v.where].filter(Boolean).join(' · ')}</span>
+              </span>
+            )}
+            {v.due && <span className={late ? 'bad-text bold' : ''}>{late ? 'overdue, was due' : v.due === today() ? 'due today,' : 'due'} {fmtDate(v.due)}</span>}
+            {v.when && <span>{v.source === 'day' ? fmtDate(v.when) : ago(v.when)}</span>}
+            {v.by && <span>{v.by}</span>}
+            {v.client && !ro && (v.source === 'notebook' || v.source === 'remark') && (
+              <span title={`The client sees this ${v.source === 'remark' ? 'remark' : 'note'}`}>
+                <Eye size={12} style={{ verticalAlign: -2 }} /> client
+              </span>
+            )}
+          </div>
         </div>
       </div>
-      {v.on.t === 'cert' && (
-        <button
-          className="icon-btn sm"
-          title="Open the certificate"
-          aria-label="Open the certificate"
-          onClick={(e) => {
-            e.stopPropagation()
-            act().jump({ tab: 'certs', certId: v.on.id })
-          }}
-        >
-          <FileText size={16} />
-        </button>
-      )}
-      {drawn && v.target && (
-        <>
+      <div className="note-do">
+        {v.on.t === 'cert' && (
           <button
             className="icon-btn sm"
-            title="Show it on the plan"
-            aria-label="Show it on the plan"
+            title="Open the certificate"
+            aria-label="Open the certificate"
             onClick={(e) => {
               e.stopPropagation()
-              act().goTo(v.target!)
+              act().jump({ tab: 'certs', certId: v.on.id })
             }}
           >
-            <MapPin size={16} />
+            <FileText size={16} />
           </button>
+        )}
+        {drawn && v.target && (
+          <>
+            <button
+              className="icon-btn sm"
+              title="Show it on the plan"
+              aria-label="Show it on the plan"
+              onClick={(e) => {
+                e.stopPropagation()
+                act().goTo(v.target!)
+              }}
+            >
+              <MapPin size={16} />
+            </button>
+            <button
+              className="icon-btn sm"
+              title="Teleport there in 3D"
+              aria-label="Teleport there in 3D"
+              onClick={(e) => {
+                e.stopPropagation()
+                act().goTo(v.target!, true)
+              }}
+            >
+              <Footprints size={16} />
+            </button>
+          </>
+        )}
+        {canDrop && (
           <button
             className="icon-btn sm"
-            title="Teleport there in 3D"
-            aria-label="Teleport there in 3D"
+            title="Delete it"
+            aria-label="Delete it"
             onClick={(e) => {
               e.stopPropagation()
-              act().goTo(v.target!, true)
+              act().mutate((d) => {
+                const c = v.source === 'cert' ? d.certificates.find((x) => x.id === v.id) : undefined
+                const was = c && (c.data.obs as { item?: string }[] | undefined)?.map((o) => o.item)
+                dropLine(d, v)
+                // the item on the inspection schedule it was made against follows
+                if (c) for (const item of new Set(was)) keepCode(c.data, item)
+              })
+              act().toastUndo(v.source === 'remark' ? 'Remark cleared' : v.source === 'notebook' ? 'Note deleted' : 'Observation deleted')
             }}
           >
-            <Footprints size={16} />
+            <Trash2 size={15} />
           </button>
-        </>
-      )}
-      {canDrop && (
-        <button
-          className="icon-btn sm"
-          title="Delete it"
-          aria-label="Delete it"
-          onClick={(e) => {
-            e.stopPropagation()
-            act().mutate((d) => {
-              const c = v.source === 'cert' ? d.certificates.find((x) => x.id === v.id) : undefined
-              const was = c && (c.data.obs as { item?: string }[] | undefined)?.map((o) => o.item)
-              dropLine(d, v)
-              // the item on the inspection schedule it was made against follows
-              if (c && FORM[c.formId]) for (const item of new Set(was)) if (item) keepCode(FORM[c.formId], c.data, item)
-            })
-            act().toastUndo(v.source === 'remark' ? 'Remark cleared' : v.source === 'notebook' ? 'Note deleted' : 'Observation deleted')
-          }}
-        >
-          <Trash2 size={15} />
-        </button>
-      )}
+        )}
+      </div>
     </div>
   )
 }
@@ -248,7 +240,7 @@ export function NotesTab() {
   }
   const addObs = () => {
     let id = ''
-    act().mutate((d) => void (id = addObservation(d, { code: 'C3' }).id))
+    act().mutate((d) => void (id = addObservation(d, {}).id))
     setKind('issue')
     editObs(id)
   }

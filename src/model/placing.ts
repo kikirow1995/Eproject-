@@ -3,21 +3,27 @@
 
 import { cableSize } from '../elec/cables'
 import { OUTSIDE_RUN, nodeItem, nodeName, routeIssues, routeOf } from '../elec/routes'
-import { fromSite, toSite, v } from '../geom/geom'
+import { headAt } from '../geom/attic'
+import { closestOnSeg, dist, dot, fromSite, levelWalls, mul, sub, toSite, v } from '../geom/geom'
+import { onRegister } from './actions'
 import { assignCircuit, loosePoints, placeAuto, planFor, wireLoose, type AutoResult } from './auto'
-import { kindName } from './catalog'
+import { kindName, pointKind } from './catalog'
+import { faceOf, frame } from './faces'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
-import { addBoard, addCircuit, addPoint, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, ringTail, sameNode, uid } from './ops'
-import { dropPens, useStore } from './store'
-import type { Board, CableTail, ID, Leg, NodeRef, Placed, Project, Vec2 } from './types'
+import { aboutAt, addNote, removeNote, setNotePlace, setObsPlace, shiftItem, writer } from './notes'
+import { fitOpening, openingAt } from './openings'
+import { addBoard, addCircuit, addObservation, addPoint, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, plural, ringTail, sameNode, uid } from './ops'
+import { addAssetOfType, drawnThere } from './site'
+import { dropPens, readOnly, there, useStore } from './store'
+import type { Asset, Board, CableTail, ID, Leg, Level, NodeRef, Observation, Placed, Point, Project, Selection, Vec2 } from './types'
+import { addUsual, pointsByRoom, usualFor, usualPlaces } from './usual'
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 /** A key for one tap: whatever comes of it is taken back with one Undo. */
 const oneTap = () => `tap:${uid()}`
 
-/** Place an item of `kind`; it is wired automatically unless the user chose a circuit or no wiring. */
-export function placeItem(kind: string, at: Placed): ID | undefined {
+/** Place an item of `kind`; it is wired automatically unless the user chose a circuit or no wiring. `say`: what to say of it where there is nothing more to be said. */
+export function placeItem(kind: string, at: Placed, say?: string): ID | undefined {
   const st = useStore.getState()
   const p = st.project
   if (!p) return undefined
@@ -35,6 +41,7 @@ export function placeItem(kind: string, at: Placed): ID | undefined {
     if (res.created) st.toast(`${kindName(kind)} added on a new circuit: ${res.circuitName}${res.note ? ` · ${res.note}` : ''}`)
     else if (res.note) st.toast(res.note, 3600)
     else if (res.plan.none === 'no-board' && waiting === 0) st.toast('Placed. Add the consumer unit whenever you like and everything is wired to it.', 5200)
+    else if (say) st.toast(say, 2200)
     askOutside(res.pointId, key)
     return res.pointId
   }
@@ -44,15 +51,15 @@ export function placeItem(kind: string, at: Placed): ID | undefined {
     id = addPoint(d, kind, at, circuitId, ui.chainFrom).id
   }, key)
   if (ui.chainFrom) st.setUi({ chainFrom: undefined })
+  if (id && say) st.toast(say, 2200)
   if (id) askOutside(id, key)
   return id
 }
 
 /** If wiring an item has taken a cable out of doors, ask how that cable is to be run. */
-function askOutside(pointId: ID, key: string) {
+function askOutside(pointId: ID, key: string): boolean {
   const p = useStore.getState().project
-  if (!p) return
-  for (const cb of p.cables) if ((cb.a.t === 'p' && cb.a.id === pointId) || (cb.b.t === 'p' && cb.b.id === pointId)) if (settleOutside(cb.id, key)) return
+  return !!p && p.cables.some((cb) => ((cb.a.t === 'p' && cb.a.id === pointId) || (cb.b.t === 'p' && cb.b.id === pointId)) && settleOutside(cb.id, key))
 }
 
 /**
@@ -105,15 +112,180 @@ export function placeBoard(at: Placed, opts: Partial<Board> = {}): ID {
     id = addBoard(d, at, opts).id
     if (first && st.ui.autoWire) res = wireLoose(d)
   })
+  // its panel is not opened for it: nothing covers the drawing just for having put it there
+  const more = { label: 'Set it up', run: () => openIt({ t: 'board', id }) }
   if (first) {
     st.setUi({ tool: 'point', chainFrom: undefined })
-    st.toast(res.wired ? `Consumer unit placed — ${plural(res.wired, 'item')} wired to it on ${plural(res.circuits, 'circuit')}` : 'Consumer unit placed — now tap to add sockets, lights and anything else', 4200)
+    st.toastWith(res.wired ? `Consumer unit placed — ${plural(res.wired, 'item')} wired to it on ${plural(res.circuits, 'circuit')}` : 'Consumer unit placed — now tap to add sockets, lights and anything else', more)
   } else {
-    // its panel opens when it is tapped: nothing covers the drawing just for having put it there
     st.setUi({ tool: 'select', selection: null })
-    st.toast('Board placed — tap it to name it and set it up')
+    st.toastWith('Board placed', more)
   }
   return id
+}
+
+/** Put an asset of a kind down, coded for the building it is put in: UA-FAP-001. Put right on one that is drawn there, it is that one's record and no second thing. */
+export function placeAsset(kind: string, at: Placed) {
+  const st = useStore.getState()
+  const it = st.project && drawnThere(st.project, kind, at)
+  if (it) return onRegister(it)
+  let id = ''
+  st.mutate((d) => void (id = addAssetOfType(d, at, kind).id))
+  if (!id) return
+  if (st.ui.selection) st.select(null)
+  st.toastWith('Asset placed', { label: 'Add its details', run: () => openIt({ t: 'asset', id }) })
+}
+
+/** Open the panel of something that has just been put in, from the button that says so. It may have been taken out again since. */
+export function openIt(sel: NonNullable<Selection>) {
+  const st = useStore.getState()
+  if (st.project && there(st.project, sel)) st.setUi({ tool: 'select', selection: sel })
+}
+
+/** The last thing moved with the arrow keys: one go at it is one step of Undo. */
+let nudged = { id: '', at: 0, key: '' }
+
+/**
+ * Move what is selected a little way, `dx` and `dy` across and down the screen: along its wall for something fixed to
+ * one, and up and down it where the wall is being looked at. Gives back whether it is something that can be moved so.
+ */
+export function nudge(dx: number, dy: number, step: number): boolean {
+  const st = useStore.getState()
+  const { project: p, ui } = st
+  const sel = ui.selection
+  const b = p?.buildings.find((x) => x.id === ui.buildingId)
+  const l = b?.levels.find((x) => x.id === ui.levelId)
+  if (!p || !sel || !b || !l || readOnly(st)) return false
+  const face = ui.face === 'wall' ? faceOf(l, ui.elev) : undefined
+  const f = face && frame(face)
+  // across the screen, which a building standing at an angle on its site is not square with
+  const way = f ? mul(f.d, dx) : sub(fromSite(b, v(dx, dy)), fromSite(b, v(0, 0)))
+  const moved = (q: Vec2) => v(mm(q.x + way.x * step), mm(q.y + way.y * step))
+  /** How far up the wall something at `h` comes, no higher than `most`. */
+  const raised = (h: number, most: number, least = 0) => (f ? Math.max(least, Math.min(most, mm(h - dy * step))) : h)
+  const edit = (fn: (d: Project) => void) => {
+    const now = Date.now()
+    nudged = { id: sel.id, at: now, key: nudged.id === sel.id && now - nudged.at < 1200 ? nudged.key : oneTap() }
+    st.mutate(fn, nudged.key, true)
+    return true
+  }
+  const level = (d: Project) => d.buildings.find((x) => x.id === b.id)!.levels.find((x) => x.id === l.id)!
+  switch (sel.t) {
+    case 'point':
+    case 'board':
+    case 'asset': {
+      const t = sel.t
+      const list = (d: Project): readonly (Point | Board | Asset)[] => (t === 'point' ? d.points : t === 'board' ? d.boards : d.assets)
+      const it = list(p).find((x) => x.id === sel.id)
+      if (!it || it.levelId !== l.id) return false
+      const kind = t === 'point' ? it.kind : undefined
+      const onWall = !b.grounds && (kind ? pointKind(kind).mount === 'wall' : t === 'board' && it.kind !== 'feeder-pillar')
+      // what is on the ceiling is not moved from here
+      if (f && kind && !onWall) return false
+      const to = onWall ? (way.x || way.y ? alongWall(l, it, way, step, kind) : it) : moved(it)
+      const h = raised(it.h, headAt(b, l, it) - (t === 'asset' ? (it as Asset).ht : 0.05), t === 'asset' ? 0 : 0.05)
+      if (!to) return true
+      return edit((d) => {
+        const x = list(d).find((q) => q.id === sel.id)
+        if (!x) return
+        shiftItem(d, t, x, to)
+        x.h = h
+      })
+    }
+    case 'opening': {
+      const o = l.openings.find((x) => x.id === sel.id)
+      const sill = o?.kind === 'window' ? raised(o.sill, l.height - o.height) : o?.sill
+      return !!o && edit((d) => void Object.assign(level(d).openings.find((x) => x.id === o.id)!, { sill }, fitOpening(l, { ...o, ...moved(o) })))
+    }
+    case 'stair': {
+      const s = !f && l.stairs?.find((x) => x.id === sel.id)
+      return !!s && edit((d) => void Object.assign(level(d).stairs!.find((x) => x.id === s.id)!, moved(s)))
+    }
+    case 'obs': {
+      const o = !f && p.observations.find((x) => x.id === sel.id && x.levelId === l.id)
+      if (!o || o.x === undefined || o.y === undefined) return false
+      const to = moved(v(o.x, o.y))
+      return edit((d) => setObsPlace(d, d.observations.find((x) => x.id === o.id)!, to))
+    }
+    case 'note': {
+      const n = !f && p.notebook?.find((x) => x.id === sel.id)
+      if (!n || n.at?.levelId !== l.id) return false
+      const to = moved(n.at)
+      return edit((d) => setNotePlace(d, d.notebook!.find((x) => x.id === n.id)!, to))
+    }
+    default:
+      return false
+  }
+}
+
+const mm = (n: number) => Math.round(n * 1000) / 1000
+
+/** The next place along the wall something is fixed to, going the way of `way`: on over a door or a window to the other side of it, and no further than the end of the wall. */
+function alongWall(l: Level, it: { x: number; y: number; h: number; angle: number }, way: Vec2, step: number, kind?: string): Vec2 | undefined {
+  const d = v(-Math.sin(it.angle), Math.cos(it.angle))
+  const k = dot(way, d)
+  // across the wall it does not go
+  if (Math.abs(k) < 0.5) return undefined
+  const along = levelWalls(l).filter((w) => Math.abs((w.b.x - w.a.x) * d.y - (w.b.y - w.a.y) * d.x) < 0.1 * dist(w.a, w.b))
+  for (let s = step; s < step + 6; s += 0.05) {
+    const q = v(mm(it.x + d.x * Math.sign(k) * s), mm(it.y + d.y * Math.sign(k) * s))
+    if (!along.some((w) => closestOnSeg(q, w.a, w.b).d < 0.03)) return undefined
+    if (kind === 'extractor' || !openingAt(l, q, it.h)) return q
+  }
+  return undefined
+}
+
+/** What a note is put down under, for as long as nothing else has been done. */
+const putKey = (id: ID) => `put:${id}`
+
+/**
+ * Put down an observation for the report, or a note of one's own: about `on`, or
+ * else whatever is at that place. It is there to be written in, so unlike an item
+ * it opens straight away.
+ */
+export function placeMark(t: 'obs' | 'note', at: { buildingId: ID; levelId: ID; x: number; y: number; h?: number }, on?: Observation['on']) {
+  const { mutate, select, setUi, settings } = useStore.getState()
+  const id = uid()
+  const { h = 1.2, ...place } = at
+  mutate((d) => {
+    if (t === 'note') return void addNote(d, { id, text: '', by: writer(settings), on: on ?? aboutAt(d, place), at: place })
+    setObsPlace(d, addObservation(d, { id, ...place, h }), place, on)
+  }, putKey(id))
+  setUi({ tool: 'select' })
+  select({ t, id })
+}
+
+/** A note put down and left with nothing in it is taken up again, as though it had never been. */
+export function dropBlankNote(id: ID) {
+  const st = useStore.getState()
+  const n = st.project?.notebook?.find((x) => x.id === id)
+  if (!n || readOnly(st) || n.text.trim() || n.kind !== 'note' || n.due || st.project?.photos?.some((x) => x.on.t === 'note' && x.on.id === id)) return
+  if (st.coalesceKey === putKey(id)) st.takeBack(putKey(id))
+  else st.mutate((d) => removeNote(d, id))
+}
+
+/** Put in what these rooms of a storey still want of their usual points. */
+export function placeUsual(levelId: ID, roomIds: readonly ID[]) {
+  const st = useStore.getState()
+  const p = st.project
+  const b = p?.buildings.find((x) => x.levels.some((q) => q.id === levelId))
+  const l = b?.levels.find((q) => q.id === levelId)
+  if (!p || !b || !l) return
+  const inIt = pointsByRoom(p, l)
+  const work = l.rooms.filter((r) => roomIds.includes(r.id)).map((r) => ({ r, ...usualPlaces(p, b, l, r, usualFor(p, l, r, st.settings.usual), inIt.get(r.id)) }))
+  const done = work.filter((x) => x.places.length)
+  const n = done.reduce((k, x) => k + x.places.length, 0)
+  const short = work.reduce((k, x) => k + x.short, 0)
+  const room = short ? ` There was no room for ${n ? `${short} more` : 'any more'}.` : ''
+  if (!n) return st.toast(room.trim() || 'Everything on the list is there already')
+  const key = oneTap()
+  const before = new Set(p.points.map((x) => x.id))
+  st.mutate((d) => {
+    for (const x of done) addUsual(d, b.id, l.id, x.places, st.ui.autoWire)
+  }, key)
+  st.toastUndo(`${plural(n, 'item')} added to ${done.length === 1 ? done[0].r.name : plural(done.length, 'room')}.${st.ui.autoWire && !p.boards.length ? ' They are wired when the consumer unit goes in.' : ''}${room}`)
+  // one answer does for every cable of a circuit that goes out of doors
+  for (const x of useStore.getState().project?.points ?? []) if (!before.has(x.id) && askOutside(x.id, key)) return
 }
 
 /** Wire whatever is still loose, from a button. */

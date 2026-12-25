@@ -25,6 +25,9 @@ export const FORM_NAME: Record<string, { short: string; title: string }> = {
   pat: { short: 'PAT register', title: 'In-Service Inspection and Testing of Electrical Equipment — Register' },
 }
 
+/** What a confirmation of remedial work says when nothing on the report is left to do. */
+export const REMEDIAL_DONE = 'Everything coded C1, C2 or FI has been put right or settled'
+
 /** What a certificate from outside goes by when it is none of these. */
 export const OTHER = 'other'
 
@@ -35,4 +38,9 @@ export const formTitle = (id: string): string => FORM_NAME[id]?.title ?? 'Certif
 export const certShort = (c: Pick<Certificate, 'formId' | 'file'>): string => (c.formId === OTHER && c.file?.kind) || formShort(c.formId)
 /** What to call it in a sentence: its number, or what it is where it has none. */
 export const called = (c: Certificate): string => certNo(c).trim() || certShort(c)
+/** What it is and its number, with nothing said twice: "Minor Works MW-0004", but "EICR-0001" on its own. */
+export const nameAndNo = (c: Pick<Certificate, 'formId' | 'file' | 'number' | 'rev'>): string => {
+  const [what, no] = [certShort(c), certNo(c).trim()]
+  return no.toLowerCase().includes(what.toLowerCase()) ? no : [what, no].filter(Boolean).join(' ')
+}
 export const certTitle = (c: Pick<Certificate, 'formId' | 'file'>): string => (c.formId === OTHER && c.file?.kind) || formTitle(c.formId)

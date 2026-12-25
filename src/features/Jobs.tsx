@@ -18,11 +18,12 @@ import { FolderMenu, NewFolder } from './JobMenu'
 import { archive, deleteJobs, jobMenu, moveJobs, run, showJobs, useFiling, useJobMenu } from './jobs'
 import { NewJob } from './NewJob'
 import { useImport } from './OnThisDevice'
+import { AllForThem } from './Who'
 import './work.css'
 
 const BY: { value: JobsBy; label: string }[] = [
   { value: 'folders', label: 'Folders' },
-  { value: 'client', label: 'Customer' },
+  { value: 'client', label: 'Client' },
   { value: 'status', label: 'Stage' },
   { value: 'when', label: 'Date' },
   { value: 'kind', label: 'Type of job' },
@@ -31,7 +32,7 @@ const BY: { value: JobsBy; label: string }[] = [
 const ORDER: { value: JobsOrder; label: string }[] = [
   { value: 'worked', label: 'Last worked on' },
   { value: 'name', label: 'Name, A to Z' },
-  { value: 'client', label: 'Customer, A to Z' },
+  { value: 'client', label: 'Client, A to Z' },
   { value: 'new', label: 'Newest first' },
   { value: 'old', label: 'Oldest first' },
 ]
@@ -140,7 +141,7 @@ export function JobsScreen() {
       )}
     </Some>
   )
-  const search = <FindBox value={typed} onChange={setTyped} placeholder="A name, a customer, an address, a postcode…" label="Search your jobs" />
+  const search = <FindBox value={typed} onChange={setTyped} placeholder="A name, a client, an address, a postcode…" label="Search your jobs" />
   const title = away ? 'Archive' : at ? f.folders[at].name : 'Jobs'
 
   return (
@@ -179,7 +180,7 @@ export function JobsScreen() {
               all={[
                 { id: 'all', label: 'All', n: found.length },
                 { id: 'pinned', label: 'Pinned', n: n('pinned') },
-                { id: 'late', label: 'Overdue', n: n('late') },
+                { id: 'late', label: 'To-dos late', n: n('late') },
                 ...JOB_STATUSES.map((s) => ({ id: s.id, label: s.label, n: n(s.id) })),
                 { id: 'shared', label: 'Shared with you', n: n('shared') },
               ]}
@@ -268,7 +269,7 @@ export function JobsScreen() {
           )}
 
           {groups?.map((g) => (
-            <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length}>
+            <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} extra={by === 'client' && g.rows[0].clientName.trim() && <AllForThem name={g.label} />}>
               {lines(g.rows, true)}
             </Under>
           ))}

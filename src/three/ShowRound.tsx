@@ -1,16 +1,17 @@
-// Showing somebody round: every room in turn, stood in the middle of it, with what is in it.
+// Showing somebody round: every room in turn, from where most of it can be seen, with what is in it.
 
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useProject, useStore, type Target } from '../model/store'
-import type { Pose } from './viewer'
+import { useWalking } from './walking'
 import { roomAt, roundOf, whatIsIn } from './where'
 
-export function ShowRound({ at, onGo, onClose }: { at: Pose | null; onGo: (t: Target) => void; onClose: () => void }) {
+export function ShowRound({ onGo, onClose }: { onGo: (t: Target) => void; onClose: () => void }) {
   const p = useProject()
   const stops = useMemo(() => roundOf(p), [p])
-  // begin in the room being stood in
+  // begin in the room being stood in — or at the front door, where the walk has only just begun
   const [i, setI] = useState(() => {
+    const at = useWalking.getState().pose
     const b = at && p.buildings.find((x) => x.id === at.buildingId)
     const r = b && roomAt(b, b.levels.find((l) => l.id === at.levelId), at)
     return Math.max(0, stops.findIndex((s) => s.r.id === r?.id))
@@ -34,27 +35,25 @@ export function ShowRound({ at, onGo, onClose }: { at: Pose | null; onGo: (t: Ta
       <button className="icon-btn" disabled={stops.length < 2} onClick={() => turn(-1)} aria-label="Previous room">
         <ChevronLeft size={20} />
       </button>
-      <div className="grow" aria-live="polite">
+      <div className={stop ? 'ellipsis' : 'muted'} aria-live="polite">
         {stop ? (
           <>
-            <div className="ellipsis">
-              <b>{stop.r.name}</b>{' '}
-              <span className="muted small">
-                {k + 1} of {stops.length} · {stop.l.name}
-              </span>
-            </div>
-            <div className="small muted round-what">{what.length ? what.join(' · ') : 'Nothing electrical in here yet'}</div>
+            <b>{stop.r.name}</b>{' '}
+            <span className="muted small">
+              {k + 1} of {stops.length} · {stop.l.name}
+            </span>
           </>
         ) : (
-          <span className="muted">There are no rooms to show yet. Draw some on the plan first.</span>
+          'There are no rooms to show yet. Draw some on the plan first.'
         )}
       </div>
       <button className="icon-btn" disabled={stops.length < 2} onClick={() => turn(1)} aria-label="Next room">
         <ChevronRight size={20} />
       </button>
-      <button className="icon-btn sm" onClick={onClose} aria-label="Finish showing round">
-        <X size={16} />
+      <button className="icon-btn" onClick={onClose} aria-label="Finish showing round">
+        <X size={18} />
       </button>
+      {stop && <div className="small muted round-what">{what.length ? what.join(' · ') : 'Nothing electrical in here yet'}</div>}
     </div>
   )
 }

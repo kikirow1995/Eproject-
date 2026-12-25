@@ -6,15 +6,21 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 
 ## What it does
 
-**A guided demo**
-- The app shows itself off. The demo builds a three-bedroom house with a garage and a garden in front of you — rooms, stairs, roof, lawns, patio and decking — then wires it, checks the design, tests it, certifies it and logs the job, one action at a time with a line saying what is being done and a ring round what is being used.
-- Sit through all of it (about fourteen minutes), pick one of its seventeen sections from a menu, or skip it. Pause, go back a step, change the speed, or tap the app to stop and try something yourself — pressing Play puts the demo's house back as it was and carries on.
-- It is offered the first time the app is opened and is always there afterwards: on the home screen, in the side bar, at the top of the More tab, and on a phone under More in the tools. When you leave it you can keep the house as a job of your own or put it away.
-- Close the app part-way and it offers to carry on where you left off. A demo house you keep is yours: running the demo again never touches it.
+**Demos, for whoever is watching**
+- The app shows itself off on a made-up job for a made-up company, one thing at a time, with a line saying what is being done and a ring round what is being used. Nothing in a demo touches your own jobs, your account or anybody else.
+- **Quick start** does one small job from an empty page to the certificate in a couple of minutes. **The whole job** builds a three-bedroom house with a garage and a garden, then wires, checks, tests and certifies it, in seventeen parts. **The paperwork** is a working day: what wants doing, a quote on somebody's phone in a minute, the invoice and the money in, certificates, customers and your own company's details.
+- With accounts on, each membership has its own. A **customer** sees how to look round their home in 3D, what to do when something goes off, their certificates, saying yes to a quote and asking for work. The **creator** sees how to run the app: letting people in, packages, requests, feedback and prices. The creator and engineers can also watch what their customers see.
+- Watch all of it, pick one part from the list, or skip it. Pause, go back a step, change the speed, have it read out, or tap the app to stop and try something yourself: pressing Play puts it back as it was and carries on. Close the app part-way and it offers to carry on where you left off.
+- The list is offered the first time the app is opened, and is always there afterwards under **Demos** in the menu. The house from the demo can be kept as a job of your own.
 
 **Your company on everything**
-- Put your logo, name and details in once, in **Settings**. The logo and name go at the top of the pages, on the home screen and in the side bar, on every certificate, quote, invoice, progress report, board chart and drawing, and on the copies you send to clients. A logo with a wide blank edge or an off-white background is tidied up as it comes in.
+- Put your logo, name and details in once, in **Settings**, along with who signs, your test instruments, your prices and how you like to be paid. Everything that needs them has them from then on. The logo and name go at the top of the pages, on the home screen and in the side bar, on every certificate, quote, invoice, progress report, board chart and drawing, and on the copies you send to clients. A logo with a wide blank edge or an off-white background is tidied up as it comes in.
 - **Give these to someone in the firm** makes a small file of just those details. They open the app, press Import and choose it, and theirs matches yours.
+
+**Type it once**
+- What goes in one place turns up wherever else it is wanted, or the app asks. A client is typed once and has a page of their own, with their jobs, certificates and quotes; a job takes its client and address to the certificate, the quote, the invoice, the drawings and the copy you send.
+- Hours in the daily log can go on the invoice and the job sheet. What was tested and written on a certificate can go back on the job. Remarks and observations can go into the notes, and what a report found into a quote or a confirmation of remedial work. Equipment on the drawing can go on the asset register with one press, and what was tested on a certificate updates it.
+- Whatever the app has filled in for you can be changed or taken back.
 
 **Build**
 - The tools are always on the screen: down the side on a laptop or tablet, along the bottom on a phone, gathered there under a few tabs so none is ever off the edge. Fold them down to one button when you want the whole screen for the drawing. Nothing on the plan screen scrolls away, whichever way the phone is held, and building something does not open its panel over the drawing — a panel opens when you select the thing.
@@ -22,9 +28,9 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - 2D floor plans, drawn the way that suits the job: draw walls from corner to corner and every area they close in becomes a space, or drag out whole rooms that snap together and share walls. The two mix freely — a wall drawn across a room splits it.
 - Next wall by numbers: with the Wall tool, type how long the next wall is and press an arrow for which way it goes. Undo takes back one corner at a time.
 - Walls stay editable: drag one to move it, drag an end to stretch or swing it. Corners stay joined, and doors, windows and anything mounted on the wall go with it.
-- Label any space with a tap (common names are one tap, anything else can be typed), or drag a box to label an open area that has no walls.
+- Label any space with a tap (common names are one tap, anything else can be typed), or drag a box to label an open area that has no walls. **Usual points** then puts in what a room of that kind normally has, for you to change; the list for each kind of room is yours to set.
 - **Trace over a drawing you have been given.** Put a photo, a scan or a page of a PDF under the plan with **Trace**, tap both ends of something you know the length of and type it in, and the drawing is to scale. Then draw the walls over the top. It can be moved, turned, faded, hidden, and used again on the next floor up. It stays with you: a client's copy never has it.
-- Copy a room or a whole floor, the same way round or mirrored, with its electrics on the same circuits, on new ones, or left out. Repeat an item along a wall at a spacing you type.
+- Copy a room, a whole floor or a whole building, the same way round or mirrored, with its electrics on the same circuits, on new ones, or left out. Repeat an item along a wall at a spacing you type.
 - Stairs of any everyday shape that link one level to the next: straight, a quarter turn or a U-turn, to the left or right, with a landing or winders at each turn. Pick the shape, tap where the bottom step is, then set how many steps come before each turn. Every step is drawn and numbered on the plan, built in 3D and can be climbed in the walk-through. The floor above is opened up over the whole flight whichever rooms it comes up under, with a guard rail round the opening; put stairs on the top storey and the next one is added for them to lead to.
 - A roof for each building from the Roof button: gable, hip, lean-to or flat, with the pitch and overhang set by plus and minus buttons and the ridge turned either way. A porch, an extension or a wing gets a roof of its own rather than a share of the main one: a lean-to where it stands against a higher wall, a smaller gable or hip running into the main roof where it is the same height. Change any of them to a lean-to, gable, hip or flat roof from the Roof button or from that room's own panel, with its own pitch and overhang. Outside walls can be faced in brick, render, stone, timber or metal.
 - The attic is a storey of its own. A pitched roof with room to get into brings an **A** button with it: the space under the slopes, on the plan with its ridge and its 1.5 m headroom line. Name it, divide it with walls, put doors and gable windows in it, run stairs up to it, and wire it like any other room — lights hang from the slope, and cables come up at the eaves and along the rafters. Walk about in it in 3D, among the rafters. Change the roof and it changes too; take it out, or turn a loft drawn as a storey into it, from the Roof button or the list of levels. A pitched roof over a garage, a porch or an extension has an attic of its own.
@@ -34,11 +40,11 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Floors and ceilings with something in them: each storey has a timber floor on joists or a solid one, and you choose which way the joists run — for the whole floor, or room by room. In 3D there are boards on joists with the ceiling below, and solid ceilings you cannot see through. Switch ceilings off to look up into the joists, or turn on the Joists layer to lift the boards and see the cables among them.
 - A drawing of every surface, not just the floor. The **Look at** switch over the plan turns from the floor plan to the ceiling, to the space under the floor, or to any wall seen square-on — tap the wall on the plan, or press *See it on the wall* on a socket or a board, or *Look at its walls* on a room. On a wall, step round the room wall by wall with the arrows, or flip to see the same wall from the room next door or from outside. Doors and windows are drawn where they are, with lines at socket and switch height.
 - Put things at the height you want. In the wall view, tap where a socket, switch, board or asset goes and it is fitted at exactly that height; drag it afterwards and its height off the floor is shown as it moves. An asset's height off the floor can also be typed in.
-- 3D orbit view (cut away to the level you are on) and a first-person walk-through with a joystick on touch screens, a minimap and level up/down.
+- 3D view from outside (cut away to the level you are on) and a first-person walk-through with a joystick on touch screens, a minimap and level up/down. **As it will look**, under Layers, leaves out the cables and labels and shows the place finished: doors that open, windows with frames, boards, tiles and carpet, brick and roof tiles. Tap a room from outside for **Walk here**.
 - Getting about in **Walk**: tap the floor for a ring, then tap the ring to go there; or tap the small map to enlarge it and tap where to go. What you are looking at is named under the crosshair. Fences, hedges, garden walls, lamp posts and anything standing on the floor are solid. Look at the plan and come back, and you are still where you stood.
 - Under the three dots in 3D and Walk: take a picture for the job's photos, see what is behind the wall in front of you, measure with a tape, show someone round room by room, or walk through walls.
 - A garden. Step out to the garden from the tools and lay lawns, patios, decking, block paving, gravel, planting beds and ponds by tapping their corners, and run fences, hedges and garden walls along the boundary. Every piece has a height: raise a deck or a bed, sink a pond, or give a lawn a second height to make it a bank that slopes from one to the other. Garden steps climb between two heights with a riser about every 170 mm. What is drawn later lies over what was drawn before, so a patio can be laid straight onto the lawn. In 3D each surface has its own look, raised ground has sides, and you walk up the steps and banks and across the deck at the height it is.
-- Garden lights and power: spike lights, deck lights, lamp posts, bollards, wall lights and floodlights, outdoor sockets, pond pumps and gates. In a house garden they wire themselves onto a garden lighting or garden power circuit on buried armoured cable, and stand at the height of whatever they are put on.
+- Garden lights and power: spike lights, deck lights, lamp posts, bollards, wall lights and floodlights, outdoor sockets, pond pumps and gates. In a house garden they wire themselves onto a garden lighting or garden power circuit on buried armoured cable, and stand at the height of whatever they are put on. Lights outside have a switch of their own and not the one in the room behind them.
 - An outside: sky above and grass underfoot. Walk out of a door, round the building and into the next one, or use Step outside to stand back and look at it. The Whole building button shows every storey with the roof on; Layers has switches for roofs and for the sky and grass.
 
 **Wire**
@@ -47,7 +53,7 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Lighting that shows what works what. Every switch and the lights it works carry the same letter on the plan, and selecting one draws a line to the others. A switch's panel lists each gang and whether it is one-way, two-way or intermediate; press Choose and tap lights on the plan to put them on or take them off, tap a second switch to make the set two-way, and a plate gains gangs as it needs them. The cables follow: each one says whether it is twin & earth or 3-core & earth and what every core is (with its sleeving), and each light and switch lists what lands on each terminal. Choose loop-in at the lights or at the switches for each circuit. One press re-lays the cables to suit the switching.
 - Any cable, any size, any cores. Choose the type, size and number of cores before you draw, or select a cable afterwards and change it there: that one cable, or the whole circuit. Then say how each conductor is joined at a switch, light or fan — a connector block, a lever or push-in connector, straight onto the terminal and so on, the neutral at a switch included.
 - **Pick what each core is, at the accessory.** Every light, switch, 3-pole and fan lists the cables that come to it, with a row of buttons for each core: L, PL, SL, N, E or not used (and L1, L2, L3 on three-phase). Tap one and it is done; the same buttons are on the cable itself. There is nothing to say about what the cable is *for*: the switching, the readings and the terminals follow from the cores. So a light can be taken down to a 3-pole switch, on down to the light switch and across to the fan, and it all works.
-- Wiring stays as you drew it. The app does not stop a cable, take one out or question it: a fan fed from a light can still have a cable drawn to its switch. If you would like its opinion, turn on *Tell me when something looks wrong* in **More → Backup and settings**. The design figures and test results for each circuit are always there.
+- Wiring stays as you drew it. The app does not stop a cable, take one out or question it: a fan fed from a light can still have a cable drawn to its switch. If you would like its opinion, turn on *Tell me when something looks wrong* in **Settings → How it looks, and what it tells you**. The design figures and test results for each circuit are always there.
 - **Work the switches.** Press the bulb button on the plan, in 3D or while walking, then tap a switch: its lights come on, its fan turns, and the cables carrying the live are lit up. Two-way sets work from either end. Tap a light to see what switches it and why it is on or off, or a board to turn off a circuit, or the main switch, and see what goes dead. In 3D it goes dark, so you see what each switch does to the room. It follows the wiring as drawn, changes nothing on the job, and works in a client's copy too.
 - Working diagrams: lighting and control circuits drawn core by core, which you can switch on and watch, from the job's own lighting or from ready-made ones, or draw your own.
 - Ceiling fans, with or without a light, and a speed controller: on the plan with the sweep of their blades to size, in 3D, and worked from a switch, a second gang for the light, or the controller.
@@ -55,7 +61,7 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - The same tray works in 3D and while walking: press Add, then tap a wall, the floor or the ceiling.
 - From a room's panel, lay out a whole grid of downlights or lights in one press.
 - A ring comes back to the board. While a ring is open the app says so and where it stops; one press of Ring back to board closes it, or tap the last socket and then the board yourself.
-- Prefer to do it by hand? Choose a circuit in the tray instead of "Wire automatically" to chain items in the order you tap, spur off any point, and close rings yourself. Boards and sub-boards, and circuits from templates (rings, radials, lighting, cooker, shower, EV, fire, sub-mains…), are all still there.
+- Prefer to do it by hand? Choose a circuit in the tray instead of "Wire automatically" to chain items in the order you tap, spur off any point, and close rings yourself. Boards and sub-boards, and circuits from templates (rings, radials, lighting, cooker, shower, EV, solar, battery, heat pump, fire, sub-mains…), are all still there.
 - Cable routes are worked out the way the job would be run: above the ceiling or under a timber floor, square to the walls, dropping to each accessory — and round a stairwell opening, never across it. Every cable at an accessory gets its own drop, so the in and the out at a socket show as two runs. Nothing is routed under a solid floor, and the joists each run crosses are counted.
 - Draw a cable exactly where it goes. With the Cable tool, tap where it starts, tap each corner (or press and drag to draw it freehand), and tap where it ends. A tap right beside an item counts as the item, so the cable ends there and not just short of it. Each stretch is run where you say — above the ceiling, under the floor, down or along the wall at a height you set, or on the surface — and one cable can change from one to another as often as the job does, and carry on from one storey to the next. Every stretch is listed with its length and can be changed afterwards; corners can be dragged, added and taken out. Back to automatic is one tap. With wiring opinions turned on, a run that crosses a stairwell or a solid floor, or goes along a wall outside the safe zones, is flagged.
 - Draw cables on the drawing of whatever they are fixed to. On a wall, tap an item and tap where the cable goes: it runs straight up or down and then along at that height, and a tap in the strip over the ceiling or under the floor takes it up or down into that space. Switch to the ceiling (or under-floor) view and the cable in your hand is still there, with a marker where it comes up; the items on the walls below are shown faintly with their heights, so you can run across and drop to the one you want. Every other cable in that space is drawn in full, with a dot wherever one comes up or goes down.
@@ -64,14 +70,19 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Every installation reference method from Appendix 4 (A, B, C, D1/D2, E, F, G and the insulation methods 100–103).
 - Live checks on every circuit: Ib ≤ In ≤ Iz with correction factors, voltage drop from the origin (sub-mains included), earth fault loop impedance against the device, adiabatic check on the cpc, and RCD requirements — with the working shown — and a reminder where an AFDD or surge protection is called for. Three-phase boards go by their busiest phase. A circuit with nothing back to its board says *Not wired* rather than passing.
 - Ring mains are worked out as rings: fed both ways round, so half the current in each leg and a quarter of r1 + r2 at the sockets, with the usual 20 A at the far socket and the rest spread round, the 20 A that regulation 433.1.204 asks of the cable, and the longest spur added on. That goes for the design checks, the calculators, the fault finder, the expected readings and the certificates. A ring that is broken, or not yet closed, is worked out as what it is.
+- The supply is on a page of its own: the earthing, Ze and fault current, the main fuse, tails and bonding. Older fuses and breakers (BS 3036, BS 1361, BS 3871) are there for the boards you find them in.
 - Show, hide or solo any circuit; cable runs on or off; a wiring diagram for each circuit that you can keep open while you walk round.
 
 **Test and fault-find**
 - **Start testing** (guided testing) walks through the tests in order, dead tests first and then live, one circuit and one reading at a time, with what each should come to beside the box. Stop part-way and carry on later.
 - Zs can be worked out from Zdb and R1+R2 instead of measured live, and the schedule says when it was. Boxes take a number, or OL, >999, N/A and LIM.
+- The wiring diagram shows what you measured at each point beside what it should be, a ring's readings included.
 - Expected R1+R2 and Zs at every point, the way to the switch and back counted in at a lamp, what every leg should read end to end, ring end-to-end and cross-connected values, and the resistance between any two points on a circuit.
 - Type in what you measure: the fault finder compares your readings along the run with the model and highlights the stretch of cable where they part company — then shows it on the plan or walks you to it.
 - **Carry readings across.** One button takes readings from what is expected to the test results, from the test results to a certificate, or back the other way. A figure carried over from what is expected stays marked as expected, prints with a `*` and a note, and is pointed out before a certificate is issued, until it is measured or you say it was.
+
+**Work it out**
+- **Calculators**, with no job needed and no signal: cable size, volt drop, ring main, highest Zs, R1+R2, adiabatic, maximum demand, conduit and trunking, current, earth rods, LED drivers, motors, batteries and more. They keep the last figures you put in. With a job open they can start from one of its circuits, and put the answer back on it.
 
 **Certify**
 - Electrical Installation Certificate, Electrical Installation Condition Report, Minor Electrical Installation Works Certificate and Confirmation of Remedial Work laid out for BS 7671:2018+A4:2026, plus fire alarm (BS 5839-1 and -6), emergency lighting (BS 5266-1), EV charge point, solar PV, danger notice, isolation record, risk assessment, job sheet and in-service equipment (PAT) records.
@@ -83,6 +94,8 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Cover the whole installation, only what has been added since the last certificate, or circuits you choose. The list points out circuits that are on no certificate.
 - No drawing? Start from the usual circuits and change them to suit.
 - After it is issued: send the PDF, put the next inspection in your calendar, note whether building control has to be told, and start a confirmation of remedial work from what a condition report found.
+- Finished parts of a certificate fold away, **Go to a part** jumps to any of them, and after the check a slim bar takes you from one gap to the next.
+- **New one from this** starts the next certificate from an old one: choose whether the circuits, the readings and the observations come with it.
 - Quick schedules: usual values to tap, fill down, Enter moves down, and LIM, N/A and >999 anywhere. Pulling from the job fills blanks and asks before changing anything you typed.
 - Saved wording, a library of coded observations, next inspection dates, and a register of every certificate with what is due, as a spreadsheet if you want it.
 - Sign on screen, save as a PDF with your logo on it, and find any certificate from any job in the library.
@@ -91,14 +104,19 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - **Save as a file**, on any certificate made in the app, keeps it on its own. **Import** brings it back, here or on somebody else's device, and a draft can be carried on with.
 
 **Find, notes and sharing**
-- **Find** (or press `/`) looks through everything: rooms, circuits, items, cables, assets, notes and certificates. Go to what you find on the plan, or walk straight to it in 3D.
+- **Find** (or press `/`) looks through everything: jobs, clients, rooms, circuits, items, cables, assets, notes, certificates, quotes, days in the log and photos. Go to what you find on the plan, or walk straight to it in 3D. It finds the app's own pages too: type “volt drop”, “bank details” or “price list” and it opens there.
 - A note can be put on anything: a plain note, a to-do, waiting on someone, or a snag. Overdue ones come first, and one with a date can go in your phone's calendar.
 - **Notes, observations and faults are on one page.** It gathers every note, the observations for the report (those written straight onto a certificate too), remarks and hold-ups, and the faults the app can see: readings that do not add up, failed checks, overdue equipment and items not wired yet. Where there is a build, each has a button to show it on the plan and one to teleport to it in 3D. A fault can be written up as an observation in one tap.
 - **Share** makes a copy for a client that they can look round, search and read but not change. You choose what goes in it, one file can hold several jobs, and you can look at it as they will before you send it. The file is sent however you like and opened in the app. With accounts switched on, you pick the customer from a searchable list instead, and can bring theirs up to date later. The same list sends the job itself, without your prices, to an engineer in another company to carry on with.
 
 **Assets**
-- Place boilers, fire panels, EV chargers, plant and appliances on the plan with make, serial, service dates and test history.
+- Place boilers, fire panels, EV chargers, plant and appliances on the plan with make, serial, service dates and test history, or put them on the register with no drawing at all. The register shows what is due first, and the PAT register for a job starts from it.
 - On a site every building has a short code and its own register. Each asset gets a code from its building and what it is — `UA-DB-001` for the first board in Unit A, `EXT-LC-007` for the seventh lighting column out on the grounds. Boards, feeder pillars, lamp posts and the other outdoor items are entered on the register as they are placed, and the record follows the item if it is moved, renamed or taken out. The register can be looked at one building at a time and exported as a spreadsheet.
+
+**Your day**
+- The home screen starts with **Today**: who is booked in, what is ready to certify, quotes with no answer, money that is late and tests that are due, for every job at once, each with the one button that does what comes next. Put away any line you do not want.
+- Book a job in for a day, or for several, and put them in your phone's calendar.
+- With accounts on, requests from customers are in the same list.
 
 **Progress**
 - A progress bar for every job. The work is split into stages (first fix, second fix, testing and so on — per building on a site, plus the site works), each with a weight you can change.
@@ -112,15 +130,16 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Photos are made smaller as they come in, kept on the device with the job, and go with it into a backup. Photos of defects can be printed with a condition report. A client's copy has the photos unless you leave them out, and any one photo can be kept out of it.
 
 **Keeping jobs and files in order**
-- **Jobs**, in the main menu, has every job. Keep them in folders (and folders inside folders), pin the ones you are on to the top, and put the finished ones in the archive, out of the way but never deleted. The three dots by a job move it, pin it, rename it, copy it, send it, save it to a file or delete it; with a mouse it can be dragged onto a folder.
+- **Jobs**, in the main menu, has every job. Keep them in folders (and folders inside folders), pin the ones you are on to the top, and put the finished ones in the archive, out of the way but never deleted. The three dots by a job move it, pin it, book it in, rename it, copy it to another address, send it, save it to a file or delete it; with a mouse it can be dragged onto a folder.
 - **New folder** can also make them for you: one for each customer, each year or each stage, from what the app already knows about the jobs that are in none. **Choose** picks several jobs, to do something with all of them. All of it can be undone.
 - Find a job by any part of its name, customer, address or postcode, in every folder and the archive at once. Group them by folder, customer, stage, date or type of job, put them in the order you like, and look at them as lines or as cards. The app remembers how you like it.
-- The home screen has your folders, what is pinned and the few jobs you were last on, and not a pile of everything.
+- Everything for one client is on one page: their jobs, certificates, quotes and what they owe. Put their details right on one job and it offers to put them right on the others.
+- The home screen has what wants doing today, your folders, what is pinned and the few jobs you were last on, and not a pile of everything.
 - **More → Files** on a job has everything that belongs to it in one place, a tap away: certificates, quotes and invoices, photos, the drawings and board charts to print, the plan you traced over, the register of assets, and the whole job as one file.
 - Quotes and invoices, the certificate library and the photos can be searched, grouped and put in order the same way.
 
 **Finding your way, and changing your mind**
-- **Home** is always first in the menu, on every page of every job. When something takes you off to another page, a strip along the top takes you straight back to where you were.
+- **Home** is always first in the menu, on every page of every job. When something takes you off to another page, a strip along the top takes you straight back to where you were. Put the phone away part-way through something and, for the next few hours, the app opens at the page you left.
 - Every change has Undo, and every choice can be changed later: the kind of job in Progress, the form a certificate is on or the job it belongs to, the board a circuit starts from, a house into a site and back. A deleted job is under **Recently deleted** on the home screen for 30 days.
 - Anything the app points out by itself (a check, a fault, a warning, a reminder) has a **×**. Get rid of one, all of that kind, or every check that goes by length when the drawing is not to scale. What you have put away is listed, and can be brought back.
 - Panels over the drawing can be dragged by the heading, sized from the corner and folded away. They stay where you put them.
@@ -129,9 +148,10 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 **Prices, quotes and invoices**
 - **Quotes** in the main menu has every quote and invoice, what is waiting for an answer, what is owed and what is overdue. Start one from there or from the home screen, for a job picked from a list or straight to a client with no job and no account.
 - See the PDF in the app before it goes: zoom in, print, save or send it. Send it from the phone's Share sheet or by email, or put it in the account of a customer who has one, where they can say yes or no. A job can have as many as it needs.
-- **More → Materials and prices** counts everything the drawing takes: cable by type and size, accessories, connectors, protective devices and boards. Put in what you pay for each once, and it is used for every job after that. Send the list to the wholesaler as text, or save it as a spreadsheet.
+- **More → Materials and prices** counts everything the drawing takes: cable by type and size, accessories, connectors, protective devices and boards. Put in what you pay for each once, and it is used for every job after that. Send the list to the wholesaler as text, or save it as a spreadsheet. A price list from a wholesaler can be brought in from a spreadsheet, under **Settings → Your price list**.
 - **Quote** adds your mark-up, the time to fit it all at your hourly rate, anything else you want to charge for, discount and VAT. Quote for the whole job or for some of the circuits, take things out, and change how many. Choose how much the customer sees: one price for the job, labour and materials apart, or every line with its price. It comes out as a PDF with your logo and a place to sign.
-- **Invoice** is made from the quote, with when it is to be paid by, what has been paid so far and how to pay you. If the job has changed since you quoted, it says so and lets you charge what was agreed.
+- **They said yes** and **They have paid** are on the line itself, and move the job on with them. Take a deposit or part of the money and the rest is still shown as owing.
+- **Invoice** is made from the quote, with when it is to be paid by, what has been paid so far and how to pay you. Hours from the daily log can go straight on it. If the job has changed since you quoted, it says so and lets you charge what was agreed.
 - Prices start empty. The labour rate, the mark-up and the fitting times are only there to start you off: put your own in.
 
 **Drawings to print**
@@ -139,9 +159,11 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - The circuit chart for the board door: what each way feeds, which rooms, what protects it, and the RCD and next-inspection notices to go beside it.
 
 **Accounts, when they are switched on**
-- Three kinds of sign-in. The **creator** has everything free, sees every job, adds and removes anybody, and chooses who pays and who does not. **Engineers** draw, certify and share as much as they like under their own company's badge, and add the others in their company. **Customers** look round the builds shared with them, go straight to any circuit and read their certificates, and never see prices or change anything.
+- Three kinds of sign-in. The **creator** has everything free, sees every job, adds and removes anybody, and chooses who pays and who does not. **Engineers** draw, certify and share as much as they like under their own company's badge, and add the others in their company. **Customers** look round their home in 3D, see which switch in the fuse board works what, read their certificates, answer quotes and ask for work. They never see your prices or change anything.
 - Jobs, photos, imported certificates, settings and templates are in the account and on every device signed in to it. Everything still works with no signal and catches up afterwards. A job changed in two places at once is kept both ways.
-- A customer can ask for somebody else's work to be added to their build: they pay for each request and send in the certificate, and the engineer accepts it, turns it down, or says what a visit would cost. Once accepted, **Put the certificate on the job** adds what they sent to the job's certificates.
+- Press somebody's name for a page about them: what they have had from you, what they pay, and a button to send them a job, a certificate, a quote or a new link.
+- A customer can ask for new work, a fault to be looked at or a test. You answer with a day or a quote, start the job from it with their details already in, and they see how it is getting on.
+- They can also ask for somebody else's work to be added to their build: they pay for each request and send in the certificate, and the engineer accepts it, turns it down, or says what a visit would cost. Once accepted, **Put the certificate on the job** adds what they sent to the job's certificates.
 - The creator can offer a customer a package at its own price, such as testing every five years, and sees which tests are coming up.
 - Quotes and invoices can be put in a customer's account, whether or not they pay for a membership. You see when they have opened one and what they said.
 - Memberships and requests are paid by card on Stripe's own page.
@@ -149,7 +171,9 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 **Something wrong with the app, or an idea for it?**
 - **More → Feedback** (or **Feedback** in the main menu, with accounts on): say what it is and which page it is about, and add a screenshot. With accounts on it goes to the creator, whose menu shows how many are new; the answer comes back to the same page. With no signal it is kept and goes by itself later. Without accounts, it is put together for you to copy and send to whoever gave you the app. Nothing from your jobs goes with it.
 
-Also: observations pinned to the plan, calculators (cable size, ring main, maximum Zs, R1+R2, adiabatic, kW↔A), undo/redo with an Undo button on every deletion, job backup and import, light and dark themes.
+Also: observations pinned to the plan, undo and redo with an Undo button on every deletion, job backup and import, light and dark themes.
+
+When there is a newer version, a line along the top says so, with **Load it**. Nothing you were doing is lost.
 
 ## Running it
 
@@ -169,7 +193,7 @@ The production build uses relative paths, so the contents of `dist/` can be host
 `.github/workflows/pages.yml` tests, builds and publishes the app to GitHub Pages on every push to `main` or the working branch. It does nothing until Pages is switched on once: **repository Settings → Pages → Build and deployment → Source: GitHub Actions**, then re-run the workflow (or push). The app is then at **https://kikirow1995.github.io/Eproject-/**.
 
 - **iPhone / iPad (Safari):** open that address, tap **Share → Add to Home Screen**.
-- **Android (Chrome):** open it and tap **Install app** (or menu → **Install app / Add to Home screen**). The home screen card in the app also offers an **Install** button when the browser allows it.
+- **Android (Chrome):** open it and tap **Install app** (or menu → **Install app / Add to Home screen**). The foot of the app's home screen also offers an **Install** button when the browser allows it.
 - **Laptop (Chrome or Edge):** the install icon in the address bar.
 
 Once installed it opens full-screen and works with no signal.
@@ -178,9 +202,9 @@ Once installed it opens full-screen and works with no signal.
 
 Jobs, certificates and settings save automatically, as you work and again as you leave, in the browser's storage on the device you are using (IndexedDB). A save the device refuses is tried again until it is taken, and you are told while it is failing; the app asks the browser to keep that storage so it is not cleared to free space. Each website address has its own storage, so jobs made in one place (for example the preview inside Claude) are not seen by the installed app.
 
-- **Home → Keep it on this phone** (or tablet, or computer) **→ Back up all jobs** saves one file with every job and your company details. On a phone it opens the Share sheet, so you can save it to Files, iCloud Drive or Google Drive. Photos go in it too. The card turns amber when something has changed and the last backup is more than a week old.
+- **Settings → Back up, and this device → Back up all jobs** saves one file with every job and your company details. On a phone it opens the Share sheet, so you can save it to Files, iCloud Drive or Google Drive. Photos go in it too. The foot of the home screen says when the last one was, with a **Back up** button when something has changed since.
 - **Restore or import** reads that file back: jobs that aren't on the device are added, and one that is already here is replaced only if the backup copy is newer. If the copy here has changes of its own since, both are kept, side by side. Use it to move everything onto a new phone or into the installed app.
-- **More → Data → Back up this job** saves a single job.
+- **Save it to a file**, under the three dots by any job, saves just that one.
 
 Clearing the browser's site data, or deleting the home-screen app on an iPhone, removes everything that has not been backed up.
 
@@ -197,9 +221,10 @@ The app is an aid to a competent person, not a replacement for one. The tabulate
 | `src/geom` | Plan geometry: walls and spaces, stairs, roofs, and the floor and ceiling voids cables run in |
 | `src/plan` | The 2D drawings: the floor plan, the ceiling and under-floor views, and the wall view |
 | `src/three` | The 3D viewer and walk-through |
-| `src/features` | Screens: model, circuits, test, assets, progress, notes, Find, sharing, settings, calculators |
+| `src/features` | Screens: home, jobs, model, circuits, test, assets, progress, notes, Find, sharing, quotes, settings, calculators |
+| `src/account` | Signing in, and the pages for customers, people, requests and payments. Only in the app when accounts are switched on |
 | `src/sim` | The simulator behind the working diagrams |
-| `src/tour` | The guided demo: its steps as plain data, the player, and the bar, ring and section menu it puts on screen |
+| `src/tour` | The demos: their steps as plain data, the made-up company they run on, the player, and the bar, ring and menu it puts on screen |
 | `src/certs` | Certificate definitions, autofill from the job, editor, library and PDF export |
 | `src/print` | Everything else that goes on paper: floor plans to scale, circuit charts, quotes and invoices, and the parts all the PDFs share |
 | `src/ui`, `src/platform` | Shared interface pieces, device storage, pictures, and sending files |

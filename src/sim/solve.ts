@@ -171,7 +171,7 @@ function network(s: Schematic, st: SimState): Solved {
   }
   // every element as a conductance between two joints
   const els: { a: number; b: number; g: number; part?: string }[] = []
-  for (const p of supplies) els.push({ a: nets.of(SRC), b: nets.of(key(p.id, 'L')), g: 1 / RS })
+  for (const p of supplies) if (st.pos[p.id] !== 1) els.push({ a: nets.of(SRC), b: nets.of(key(p.id, 'L')), g: 1 / RS })
   for (const p of s.parts) {
     for (const [a, b] of closedPairs(s, st, p)) {
       els.push({ a: nets.of(key(p.id, a)), b: nets.of(key(p.id, b)), g: 1 / RC, part: p.id })
@@ -299,7 +299,7 @@ export function solve(s: Schematic, state: SimState, now: number): SimResult {
         case 'pir': {
           const t = st.until[p.id]
           if (t !== undefined && now >= t) delete st.until[p.id]
-          want[p.id] = st.until[p.id] !== undefined && drop(sol, p, 'l', 'n') >= PICK * U0
+          want[p.id] = (st.pos[p.id] === 1 || st.until[p.id] !== undefined) && drop(sol, p, 'l', 'n') >= PICK * U0
           break
         }
         case 'runon': {

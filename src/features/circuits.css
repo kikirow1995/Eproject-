@@ -1,0 +1,403 @@
+/* The Circuits and Test pages, and the panel for one circuit. */
+
+/* a name offered under the box it goes in: one line, however long the rooms are */
+.say-name {
+  justify-content: flex-start;
+  max-width: 100%;
+  margin-top: -6px;
+  color: var(--muted);
+}
+
+/* what a circuit is drawn in */
+.colours > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.colour {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.colour[aria-pressed='true'] {
+  border-color: var(--text);
+}
+
+/* things to tick, along a line and then on to the next */
+.ticked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+}
+/* a line that says something and the button that does it: under it, where there is no room beside it */
+.lead-on {
+  align-items: center;
+}
+.lead-on > svg {
+  flex: 0 0 auto;
+}
+.lead-say {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.lead-btns {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+}
+/* on a phone the words have the whole width, with the cross at the top of them, and the buttons go underneath */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .lead-on {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .lead-say:first-child {
+    grid-column: 1 / 3;
+  }
+  .lead-on > .rid {
+    grid-area: 1 / 3;
+  }
+  .lead-btns {
+    grid-column: 1 / -1;
+  }
+  .lead-btns > .btn {
+    flex: 1 1 0;
+    min-height: 38px;
+  }
+}
+/* three boxes in a row; two on a phone, and the odd one under them from side to side */
+@media (max-width: 560px) {
+  .threes > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* a board on the Circuits page: its name, what it is, and the button that adds to it */
+.board-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.board-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.board-name svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.board-facts {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.spare-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.spare-ways .btn {
+  min-width: 38px;
+  justify-content: center;
+}
+
+/* a wide table on a narrow screen: what each line is for stays where it is while the rest goes by */
+.pin-first th:first-child,
+.pin-first td:first-child:not([colspan]) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+.pin-first tr.wrong {
+  background: var(--bad-soft);
+}
+.pin-first tr.wrong td:first-child {
+  background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--panel);
+}
+/* the boxes of a line stay level where one of them has something under it */
+.tests tr.with-up td {
+  vertical-align: top;
+}
+.tests tr.with-up td > .faint {
+  display: inline-block;
+  line-height: 30px;
+}
+/* on a small phone on its side the four pages take the room of the name of them all */
+@media (max-width: 760px) {
+  .test-title {
+    display: none;
+  }
+}
+/* what is common to the tests of a board, over them */
+.test-board {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.test-board label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.test-board .cell {
+  width: 88px;
+}
+/* under a box that is empty: what was read at the points, to use in one press */
+.btn.take-up {
+  display: block;
+  height: 24px;
+  margin: 2px 0 0 auto;
+  padding: 0 5px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--accent);
+}
+/* the same in full, across a card on a phone */
+.btn.offer {
+  justify-content: flex-start;
+  height: auto;
+  min-height: 40px;
+  padding-block: 7px;
+  text-align: left;
+  white-space: normal;
+}
+.btn.offer svg {
+  flex: 0 0 auto;
+}
+/* how far through a guided test it is, and what it goes through: on one line */
+.guide-at .switch {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* the end of a guided test: where to go from here */
+.guide-on {
+  display: grid;
+  gap: 8px;
+}
+.guide-on .btn {
+  min-height: 44px;
+}
+/* from one place to another */
+.ends {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 10px;
+}
+/* what there is to read between them */
+.read-between {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+/* the readings of one circuit or one cable, on a phone: three in a row where they fit */
+.readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+@media (max-width: 599px) {
+  .ends {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ends .field {
+    grid-column: 1;
+  }
+  .ends .icon-btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  /* the button stays by the name, and what the board is goes under them both */
+  .board-name {
+    flex: 1 1 0;
+  }
+  .board-facts {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .board-head .chip {
+    order: 2;
+  }
+  .test-board .cell {
+    width: 92px;
+    font-size: 16px;
+  }
+  .test-board .btn.sm {
+    height: 40px;
+  }
+  /* the width of the panel, each big enough for a thumb */
+  .colours {
+    grid-column: 1 / -1;
+  }
+  .colours > div {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .colour {
+    width: auto;
+    height: 38px;
+  }
+}
+
+/* the circuit being looked at on the Test page, with what leads on from it beside it, or under it on a phone */
+.test-pick {
+  flex: 1 1 230px;
+  max-width: 360px;
+}
+
+/* the wiring diagram over the drawing (see Diagram.tsx): the circuit in its heading, a line of buttons, and then the run */
+.dg-pick {
+  height: 32px;
+  min-width: 0;
+  padding-left: 8px;
+  font-weight: 600;
+}
+.dg-bar {
+  container: dg-bar / inline-size;
+  gap: 5px;
+}
+/* no room for the words beside the arrows: the pictures do */
+@container dg-bar (max-width: 330px) {
+  .icon-btn ~ .btn.sm > span {
+    display: none;
+  }
+}
+.dg-list {
+  container: dg-list / inline-size;
+  padding: 8px;
+}
+.dg-none {
+  padding: 8px;
+}
+.dg-by {
+  padding: 6px 4px;
+}
+.dg-what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 8px;
+}
+.dg-name {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 13px;
+}
+.dg-name .chip {
+  height: 18px;
+  margin-left: 6px;
+}
+.dg-figs {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.dg-want {
+  flex: 0 0 auto;
+  flex-direction: column;
+  text-align: right;
+}
+.dg-want > :first-child {
+  display: none;
+}
+.dg-read > :not(:first-child) {
+  color: var(--text);
+}
+/* what it should read goes under the name, to be compared with what it did */
+@container dg-list (max-width: 345px) {
+  .dg-figs {
+    order: 1;
+  }
+  .dg-want {
+    flex: 1 0 100%;
+    flex-direction: row;
+    text-align: left;
+  }
+  .dg-want > :first-child {
+    display: inline;
+  }
+}
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .dg-bar .btn.sm,
+  .dg-pick {
+    height: 38px;
+  }
+}
+
+/* the sorts of circuit to start from, under what they are for: side by side where there is room */
+.sorts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  align-content: start;
+  margin-top: 14px;
+}
+.sorts > .section-title {
+  grid-column: 1 / -1;
+  margin: 0 0 2px;
+  padding: 0 10px;
+}
+
+/* the foot of a circuit's panel: two rows of buttons on the narrowest phones and not three, and one on a phone on its side and not two */
+@container foot ((max-width: 379px) or ((min-width: 480px) and (max-width: 610px))) {
+  .foot-short {
+    padding-inline: 10px;
+  }
+  .foot-short > span {
+    display: none;
+  }
+}
+
+/* a fault on a phone: its words from side to side with the cross at the top of them, and what can be done about it in a row underneath */
+.fault-up {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.fault-do {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fault-do > .btn {
+  min-height: 38px;
+}
+.fault-do > .btn:not(:has(> svg)) {
+  flex: 1 1 auto;
+}
+/* on a tablet, or a phone on its side, they are words in the line under it: what a finger can press reaches above and below them */
+@media (pointer: coarse) {
+  .fault-way {
+    position: relative;
+  }
+  .fault-way::after {
+    content: '';
+    position: absolute;
+    inset: -12px -5px;
+  }
+}

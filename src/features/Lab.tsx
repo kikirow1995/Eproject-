@@ -1,18 +1,21 @@
-import { ArrowLeft, CircuitBoard, Copy, Lightbulb, Maximize, Pencil, Play, Plus, RotateCcw, RotateCw, Trash2, X, Zap } from 'lucide-react'
+import { ArrowLeft, CircleHelp, CircuitBoard, Copy, Lightbulb, Maximize, Minus, Pencil, Play, Plus, RotateCcw, RotateCw, Trash2, X, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { resetParts, setOperate, standing, workPart } from '../model/operate'
 import { uid } from '../model/ops'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Project } from '../model/types'
 import { PointerSet } from '../plan/pointers'
+import { useKept } from '../platform/kept'
 import { PART_GROUPS, PART_SPEC, PART_SPECS, partName, termAt } from '../sim/parts'
 import { LIVE_V, freshState, isHandWorked, operate, solve, voltsAt } from '../sim/solve'
 import { allWirePoints } from '../sim/route'
-import { labelPlace, lookOf } from '../sim/look'
+import { LINE, lookOf, nameSize, namesOf, wholeOf, type Taken, type View } from '../sim/look'
 import { PartSymbol } from '../sim/Symbols'
-import { TEMPLATES, blank, fromLighting, lightSets } from '../sim/templates'
+import { TEMPLATES, blank, fromLighting, lightSets, stackFor } from '../sim/templates'
 import type { Part, PartKind, Schematic, SimResult, SimState, WireColour } from '../sim/types'
-import { Empty, NumInput, Seg, confirmDialog, useIsPhone, useSize } from '../ui/kit'
+import { Empty, NumInput, Seg, confirmDialog, useIsPhone, useScreen, useSize } from '../ui/kit'
 import { UndoRedo } from '../ui/Undo'
+import { toCircuit } from './onPlan'
 import '../sim/lab.css'
 
 const act = () => useStore.getState()
@@ -28,49 +31,44 @@ const WIRE_COLOURS: { id: WireColour; label: string; css: string }[] = [
 ]
 const WIRE_CSS = Object.fromEntries(WIRE_COLOURS.map((c) => [c.id, c.css])) as Record<WireColour, string>
 
-/** The diagram a lab address stands for: one saved in the build, a ready-made one, or one made from a lighting circuit. */
-function useSchematic(p: Project, labId: string, tall: boolean): { s: Schematic | undefined; saved: boolean } {
+/** The diagram a lab address stands for: one kept in the job, a ready-made one, or one made from a lighting circuit, laid out to suit a screen of this shape. */
+function useSchematic(p: Project, labId: string, shape: number): { s: Schematic | undefined; saved: boolean; stack: number } {
   const tpl = labId.startsWith('tpl:')
   const live = labId.startsWith('live:')
+  const stack = live ? stackFor(p, labId.slice(5), shape) : 0
   return useMemo(() => {
-    // one that is not kept in the build goes by its address, so what has been switched stays switched
+    // one that is not kept in the job goes by its address, so what has been switched stays switched
     const named = (s: Schematic | undefined) => (s ? { ...s, id: labId } : undefined)
-    if (tpl) return { s: named(TEMPLATES.find((t) => t.id === labId.slice(4))?.build()), saved: false }
-    // on a phone held upright the sets run down the screen; on anything wider they fill it in columns
-    if (live) return { s: named(fromLighting(p, labId.slice(5), tall ? 99 : 4)), saved: false }
-    return { s: (p.schematics ?? []).find((x) => x.id === labId), saved: true }
+    if (tpl) return { s: named(TEMPLATES.find((t) => t.id === labId.slice(4))?.build()), saved: false, stack }
+    if (live) return { s: named(fromLighting(p, labId.slice(5), stack)), saved: false, stack }
+    return { s: (p.schematics ?? []).find((x) => x.id === labId), saved: true, stack }
     // a ready-made one is built once; one from the building follows the building
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [labId, tall, tpl ? null : live ? p.switching : p.schematics, live ? p.points : null, live ? p.circuits : null, live ? p.cables : null])
+  }, [labId, stack, tpl ? null : live ? p.switching : p.schematics, live ? p.points : null, live ? p.circuits : null, live ? p.cables : null])
 }
 
-function bounds(s: Schematic) {
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  const take = (x: number, y: number) => {
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x)
-    maxY = Math.max(maxY, y)
-  }
-  for (const p of s.parts) {
-    const sp = PART_SPEC[p.kind]
-    const r = Math.max(sp.w, sp.h) / 2 + 0.4
-    take(p.x - r, p.y - r)
-    take(p.x + r, p.y + r + 0.8)
-  }
-  for (const w of s.wires) for (const q of w.via ?? []) take(q.x, q.y)
-  if (!isFinite(minX)) return { minX: 0, minY: 0, maxX: 12, maxY: 8 }
-  return { minX, minY, maxX, maxY }
-}
-
-interface View {
-  /** Pixels per grid square, and the grid point at the middle of the screen. */
-  k: number
-  cx: number
-  cy: number
+/** The tester held to a terminal, and what it reads: easy to read however small the drawing is, and never off the screen or under what floats at the top of it. */
+function Tester({ at, volts, v, size, top }: { at: { x: number; y: number }; volts: number; v: View; size: { w: number; h: number }; top: number }) {
+  const big = Math.max(1, 31 / v.k)
+  const px = v.k * big
+  const x = (at.x - v.cx) * v.k + size.w / 2
+  const y = (at.y - v.cy) * v.k + size.h / 2
+  const half = 1.7 * px + 6
+  const along = (Math.max(half, Math.min(size.w - half, x)) - x) / px
+  // it stands over the terminal, or hangs from one that is too near the top
+  const up = y - 1.5 * px > top ? -1 : 1
+  return (
+    <g transform={`translate(${at.x} ${at.y})`} className="sim-probe" pointerEvents="none">
+      <circle r={0.26} />
+      <path d={`M 0 ${0.3 * up} V ${0.62 * big * up}`} />
+      <g transform={`scale(${big})`}>
+        <rect x={along - 1.7} y={up * 1.02 - 0.4} width={3.4} height={0.8} rx={0.2} />
+        <text x={along} y={up * 1.02} textAnchor="middle" dominantBaseline="central">
+          {volts < 1 ? '0 V — dead' : `${Math.round(volts)} V to neutral`}
+        </text>
+      </g>
+    </g>
+  )
 }
 
 type Sel = { t: 'part'; id: string } | { t: 'wire'; id: string } | null
@@ -83,14 +81,16 @@ export function LabCanvas({ labId }: { labId: string }) {
   const p = useProject()
   const ro = useStore(readOnly)
   const phone = useIsPhone()
+  const low = useScreen('(max-height: 520px)')
+  /** Held in the hand: two fingers zoom it, and there is no room to spare. */
+  const small = phone || low
   const [ref, size] = useSize<HTMLDivElement>()
-  const tall = phone && size.h > size.w
-  const { s, saved } = useSchematic(p, labId, tall)
+  const { s, saved, stack } = useSchematic(p, labId, size.h ? size.w / Math.max(80, size.h - 56) : 1.6)
   // where the drawing has been moved to. One made from the building is laid out afresh when the
   // screen is turned, so a view set for the other layout no longer counts and it is shown whole again
-  const [pinned, setPinned] = useState<{ v: View; tall: boolean } | null>(null)
-  const view = pinned && (saved || pinned.tall === tall) ? pinned.v : null
-  const setView = (v: View | null) => setPinned(v ? { v, tall } : null)
+  const [pinned, setPinned] = useState<{ v: View; stack: number } | null>(null)
+  const view = pinned?.stack === stack ? pinned.v : null
+  const setView = (v: View | null) => setPinned(v ? { v, stack } : null)
   const [mode, setMode] = useState<'run' | 'edit'>(() => (drawFirst === labId ? 'edit' : 'run'))
   useEffect(() => {
     if (drawFirst === labId) drawFirst = null
@@ -104,14 +104,23 @@ export function LabCanvas({ labId }: { labId: string }) {
   const [from, setFrom] = useState<[string, string] | null>(null)
   const [placing, setPlacing] = useState<PartKind | null>(null)
   const [probe, setProbe] = useState<{ part: string; term: string } | null>(null)
-  const [notes, setNotes] = useState(true)
+  // how it works, under what it is doing: put away on one diagram it stays away on them all, until it is asked for
+  const [hint, setHint] = useKept<'on' | 'off'>('lab-hint', 'on', ['on', 'off'])
   const ptrs = useRef(new PointerSet())
   const gesture = useRef<null | { kind: 'pan'; sx: number; sy: number; v: View; moved: boolean; hit: string } | { kind: 'pinch'; d: number; v: View; mx: number; my: number } | { kind: 'part'; id: string; ox: number; oy: number; moved: boolean; sx: number; sy: number; hit: string }>(null)
   /** The push button that is held in, and the finger holding it. */
   const held = useRef<{ id: string; pointer: number } | null>(null)
 
   const paths = useMemo(() => (s ? allWirePoints(s) : new Map<string, { x: number; y: number }[]>()), [s])
-  const result: SimResult | undefined = useMemo(() => (s ? solve(s, state ?? freshState(s), now) : undefined), [s, state, now])
+  // one of the job's circuits stands as its switches and breakers do on the plan and in 3D
+  const mine = !saved && !!s?.circuitId
+  const { sw, off } = useUi()
+  const stands = useMemo(() => (mine && s ? standing(p, s, sw, off) : undefined), [mine, p, s, sw, off])
+  const result: SimResult | undefined = useMemo(() => {
+    if (!s) return undefined
+    const at = state ?? freshState(s)
+    return solve(s, stands ? { ...at, pos: { ...at.pos, ...stands } } : at, now)
+  }, [s, state, stands, now])
   const latest = useRef({ s, result })
   useLayoutEffect(() => {
     latest.current = { s, result }
@@ -121,6 +130,8 @@ export function LabCanvas({ labId }: { labId: string }) {
   const step = (id?: string, how: 'tap' | 'down' | 'up' = 'tap') => {
     const { s, result } = latest.current
     if (!s || !result) return
+    const part = mine ? s.parts.find((q) => q.id === id) : undefined
+    if (part?.job) return workPart(part)
     const t = Date.now()
     const begun = id ? operate(s, result.state, id, t, how) : result.state
     const r = solve(s, begun, t)
@@ -142,15 +153,26 @@ export function LabCanvas({ labId }: { labId: string }) {
     return () => clearTimeout(t)
   }, [wake])
 
-  // until it has been moved, the drawing is shown whole
-  const fitted: View = useMemo(() => {
-    if (!s || !size.w || !size.h) return { k: 30, cx: 8, cy: 5 }
-    const b = bounds(s)
-    const w = b.maxX - b.minX + 1.2
-    const h = b.maxY - b.minY + 1.2
-    const k = Math.max(9, Math.min(44, Math.min(size.w / w, (size.h - (phone ? 120 : 70)) / h)))
-    return { k, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2 + (phone ? 0.3 : 0.2) }
-  }, [s, size.w, size.h, phone])
+  // until it has been moved, the drawing is shown whole, clear of what floats over it. That is measured when
+  // something is put there or put away, and not when only the words change: it stays still while it is worked
+  const [taken, setTaken] = useState<Taken>({ l: 0, t: 0, r: 0, b: 0 })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const all = el.getBoundingClientRect()
+    const at = (what: string) => {
+      const r = el.querySelector(what)?.getBoundingClientRect()
+      return r?.width ? r : undefined
+    }
+    const top = at('.lab-status')
+    const parts = at('.lab-palette')
+    const zoom = small ? undefined : at('.lab-zoom')
+    const beside = parts && parts.height > parts.width
+    // the same on both sides of it, so that it stands in the middle
+    const side = zoom ? all.right - zoom.left : 0
+    setTaken({ l: beside ? parts.right - all.left : side, t: top ? top.bottom - all.top : 0, r: side, b: parts && !beside ? all.bottom - parts.top : 0 })
+  }, [ref, size.w, size.h, hint, editing, small, labId])
+  const fitted: View = useMemo(() => (s && size.w && size.h ? wholeOf(s, size.w, size.h, taken) : { k: 30, cx: 8, cy: 5 }), [s, size.w, size.h, taken])
   const fit = () => setView(null)
 
   if (!s)
@@ -169,6 +191,7 @@ export function LabCanvas({ labId }: { labId: string }) {
     )
 
   const v = view ?? fitted
+  const names = namesOf(s, nameSize(v.k))
   const toGrid = (x: number, y: number) => ({ x: (x - size.w / 2) / v.k + v.cx, y: (y - size.h / 2) / v.k + v.cy })
   const local = (e: React.PointerEvent) => {
     const r = ref.current!.getBoundingClientRect()
@@ -191,7 +214,8 @@ export function LabCanvas({ labId }: { labId: string }) {
     // the buttons and panels that float over the drawing look after themselves
     if ((e.target as Element).closest?.('.float')) return
     const { x, y } = local(e)
-    if (!view) setView(v)
+    // what is being drawn does not move about as it grows
+    if (!view && editing) setView(v)
     ptrs.current.down(e.pointerId, e.pointerType, e.isPrimary, x, y, performance.now())
     ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
     const touches = ptrs.current.touches()
@@ -349,6 +373,7 @@ export function LabCanvas({ labId }: { labId: string }) {
 
   /** Every switch back as it was drawn, and nothing yet worked. */
   const again = () => {
+    if (mine) resetParts(s)
     setState(null)
     setEvents([])
     setProbe(null)
@@ -367,7 +392,12 @@ export function LabCanvas({ labId }: { labId: string }) {
     setSel(null)
     act().toastUndo(sel.t === 'part' ? 'Taken off, with its wires' : 'Wire taken off')
   }
-  const circuit = s.circuitId ? p.circuits.find((c) => c.id === s.circuitId) : undefined
+  // on a small screen what is picked is set out on the side away from it, not over it
+  const picked = selPart ?? (selWire && paths.get(selWire.id)?.[Math.floor((paths.get(selWire.id)?.length ?? 0) / 2)])
+  const across = small && !!picked && (size.h > size.w ? picked.y < v.cy : picked.x > v.cx)
+  const circuit = mine ? p.circuits.find((c) => c.id === s.circuitId) : undefined
+  /** Nothing gets as far as the breaker: the main switch of its board is off, or that of one before it. */
+  const cut = !!stands && s.parts.some((q) => q.kind === 'supply' && stands[q.id] === 1)
   // what was last said: from the last thing done, or from the drawing as it first comes to rest
   const said = events.length ? events : (result?.events ?? [])
   const tripped = result ? s.parts.filter((q) => result.state.tripped[q.id]) : []
@@ -379,6 +409,8 @@ export function LabCanvas({ labId }: { labId: string }) {
       ? 'Dead short — line is joined straight to neutral'
       : result.chatter
         ? 'This never settles: a relay is working its own supply'
+        : cut
+          ? 'Dead: its board is switched off'
         : tripped.length
           ? `${tripped.map((q) => partName(q)).join(', ')} tripped — tap it to reset`
           : result.watts > 0.5
@@ -387,7 +419,7 @@ export function LabCanvas({ labId }: { labId: string }) {
 
   return (
     <>
-      <div className="topbar">
+      <div className="topbar lab-top">
         <button className="icon-btn" onClick={() => act().setUi({ labId: 'home' })} aria-label="Back to the diagrams">
           <ArrowLeft size={19} />
         </button>
@@ -395,10 +427,7 @@ export function LabCanvas({ labId }: { labId: string }) {
           {editing ? (
             <input className="input" style={{ height: 34, fontWeight: 650 }} value={s.name} aria-label="Name of the diagram" onChange={(e) => edit((d) => void (d.name = e.target.value), 'lab-name')} />
           ) : (
-            <>
-              <div className="title ellipsis">{s.name}</div>
-              {circuit && <div className="tiny muted ellipsis">From the building · follows its switches and lights</div>}
-            </>
+            <div className="title">{circuit?.name ?? s.name}</div>
           )}
         </div>
         <UndoRedo />
@@ -419,7 +448,7 @@ export function LabCanvas({ labId }: { labId: string }) {
                 value: 'run',
                 label: (
                   <>
-                    <Play size={14} /> Run
+                    <Play size={14} aria-label="Run" /> <span className="lab-word">Run</span>
                   </>
                 ),
               },
@@ -427,12 +456,24 @@ export function LabCanvas({ labId }: { labId: string }) {
                 value: 'edit',
                 label: (
                   <>
-                    <Pencil size={14} /> Draw
+                    <Pencil size={14} aria-label="Draw" /> <span className="lab-word">Draw</span>
                   </>
                 ),
               },
             ]}
           />
+        )}
+        {circuit && (
+          <button
+            className="btn"
+            title="Work the same switches on the plan"
+            onClick={() => {
+              toCircuit(circuit.id, { mode: '2d', face: 'plan' })
+              setOperate(true)
+            }}
+          >
+            <Lightbulb size={16} /> <span className="desk-only">On the plan</span>
+          </button>
         )}
         {!saved && (
           <button
@@ -441,8 +482,9 @@ export function LabCanvas({ labId }: { labId: string }) {
             title="Keep a copy in this job that you can change"
             onClick={() => {
               const copy: Schematic = { ...structuredClone(s), id: uid(), name: s.name, created: new Date().toISOString() }
-              // a copy is its own drawing from then on: it no longer follows the building
+              // a copy is its own drawing from then on: it no longer follows the job
               delete copy.circuitId
+              for (const q of copy.parts) delete q.job
               act().mutate((d) => void (d.schematics ??= []).push(copy))
               drawFirst = copy.id
               act().setUi({ labId: copy.id })
@@ -455,9 +497,6 @@ export function LabCanvas({ labId }: { labId: string }) {
         <button className="icon-btn" title="Put every switch back as it was drawn" aria-label="Start again" onClick={again}>
           <RotateCcw size={18} />
         </button>
-        <button className="icon-btn desk-only" title="Fit the diagram to the screen" aria-label="Fit to the screen" onClick={fit}>
-          <Maximize size={18} />
-        </button>
       </div>
 
       <div className={`lab ${editing ? 'editing' : 'running'} ${editing && (selPart || selWire) ? 'has-props' : ''}`}>
@@ -469,7 +508,7 @@ export function LabCanvas({ labId }: { labId: string }) {
               </pattern>
             </defs>
             {editing && <rect width="100%" height="100%" fill="url(#lab-grid)" />}
-            <g transform={`translate(${size.w / 2 - v.cx * v.k} ${size.h / 2 - v.cy * v.k}) scale(${v.k})`}>
+            <g transform={`translate(${size.w / 2 - v.cx * v.k} ${size.h / 2 - v.cy * v.k}) scale(${v.k})`} style={{ fontSize: nameSize(v.k) }}>
               {/* wires: a gap is left in whatever a later wire crosses, so a crossing is not taken for a joint */}
               {s.wires.map((w) => {
                 const pts = paths.get(w.id) ?? []
@@ -491,17 +530,21 @@ export function LabCanvas({ labId }: { labId: string }) {
                 const look = lookOf(q, editing ? undefined : result)
                 const spec = PART_SPEC[q.kind]
                 const hand = !editing && isHandWorked(q)
-                const lp = labelPlace(q)
-                const name = q.kind === 'node' ? '' : q.label || (q.kind === 'mcb' ? `${q.rating ?? 6} A` : '')
+                const name = names.get(q.id)
                 return (
                   <g key={q.id} className={`sim-part k-${q.kind} ${look.on ? 'on' : ''} ${look.tripped ? 'tripped' : ''} ${hand ? 'hand' : ''} ${sel?.t === 'part' && sel.id === q.id ? 'sel' : ''}`}>
-                    <g transform={`translate(${q.x} ${q.y}) rotate(${(q.rot ?? 0) * 90})`} data-hit={`part:${q.id}`}>
+                    <g transform={`translate(${q.x} ${q.y}) rotate(${(q.rot ?? 0) * 90})${q.flip ? ' scale(-1 1)' : ''}`} data-hit={`part:${q.id}`}>
                       <rect x={-spec.w / 2 - 0.25} y={-spec.h / 2 - 0.25} width={spec.w + 0.5} height={spec.h + 0.5} rx={0.2} className="sim-hit" />
                       <PartSymbol p={q} look={look} />
                     </g>
                     {name && (
-                      <text x={lp.x} y={lp.y} textAnchor={lp.anchor} dominantBaseline="central" className="sim-label">
-                        {name}
+                      <text x={name.x} y={name.y} textAnchor={name.anchor} dominantBaseline="central" className="sim-label">
+                        {name.lines[0]}
+                        {name.lines[1] && (
+                          <tspan x={name.x} dy={`${LINE}em`}>
+                            {name.lines[1]}
+                          </tspan>
+                        )}
                       </text>
                     )}
                     {look.tripped && (
@@ -524,46 +567,43 @@ export function LabCanvas({ labId }: { labId: string }) {
                   </g>
                 )
               })}
-              {probeAt && probeV !== undefined && (
-                <g transform={`translate(${probeAt.x} ${probeAt.y})`} className="sim-probe" pointerEvents="none">
-                  <circle r={0.26} />
-                  <path d="M 0 -0.3 V -0.62" />
-                  <rect x={-1.7} y={-1.42} width={3.4} height={0.8} rx={0.2} />
-                  <text x={0} y={-1.02} textAnchor="middle" dominantBaseline="central">
-                    {probeV < 1 ? '0 V — dead' : `${Math.round(probeV)} V to neutral`}
-                  </text>
-                </g>
-              )}
+              {probeAt && probeV !== undefined && <Tester at={probeAt} volts={probeV} v={v} size={size} top={taken.t} />}
             </g>
           </svg>
 
-          <div className={`float lab-status ${result?.short || result?.chatter || tripped.length ? 'bad' : ''}`} role="status">
-            <Zap size={15} />
-            <span className="grow">{editing ? (from ? (jointed(from[0]) ? 'Now tap where the wire goes, or the joint again to take it off' : 'Now tap the terminal the wire goes to') : placing ? `Tap where the ${PART_SPEC[placing].short.toLowerCase()} goes` : 'Tap a terminal, then another, to run a wire. Drag parts to move them.') : status}</span>
-            {!editing && said.length > 0 && !tripped.length && !result?.short && !result?.chatter && <span className="tiny muted desk-only">{said[said.length - 1]}</span>}
+          <div className={`float lab-status ${result?.short || result?.chatter || tripped.length ? 'bad' : ''}`}>
+            <div className="lab-now">
+              <Zap size={15} />
+              <span className="grow" role="status">
+                {editing ? (from ? (jointed(from[0]) ? 'Now tap where the wire goes, or the joint again to take it off' : 'Now tap the terminal the wire goes to') : placing ? `Tap where the ${PART_SPEC[placing].short.toLowerCase()} goes` : 'Tap a terminal, then another, to run a wire. Drag parts to move them.') : status}
+              </span>
+              {!editing && said.length > 0 && !tripped.length && !result?.short && !result?.chatter && <span className="tiny muted desk-only">{said[said.length - 1]}</span>}
+              {!editing && s.notes && (
+                <button className="icon-btn" onClick={() => setHint(hint === 'on' ? 'off' : 'on')} aria-expanded={hint === 'on'} aria-label="How it works" title={hint === 'on' ? 'Put this away' : 'How it works'}>
+                  {hint === 'on' ? <X size={16} /> : <CircleHelp size={18} />}
+                </button>
+              )}
+            </div>
+            {!editing && s.notes && hint === 'on' && <p className="lab-notes">{circuit ? `${s.notes} They stand as they do on the plan.` : s.notes}</p>}
           </div>
 
-          {!editing && s.notes && notes && (
-            <div className="float lab-notes" onPointerDown={(e) => e.stopPropagation()}>
-              <Lightbulb size={15} style={{ flex: '0 0 auto', color: 'var(--accent)', marginTop: 2 }} />
-              <span className="grow">{s.notes}</span>
-              <button className="icon-btn sm" onClick={() => setNotes(false)} aria-label="Hide this hint">
-                <X size={14} />
+          {(!small || view) && (
+            <div className="float zoombar lab-zoom">
+              {!small && (
+                <>
+                  <button className="icon-btn" onClick={() => setView({ ...v, k: Math.min(90, v.k * 1.25) })} aria-label="Zoom in">
+                    <Plus size={18} />
+                  </button>
+                  <button className="icon-btn" onClick={() => setView({ ...v, k: Math.max(7, v.k / 1.25) })} aria-label="Zoom out">
+                    <Minus size={18} />
+                  </button>
+                </>
+              )}
+              <button className="icon-btn" onClick={fit} title="Fit the diagram to the screen" aria-label="Fit to the screen">
+                <Maximize size={17} />
               </button>
             </div>
           )}
-
-          <div className="float zoombar lab-zoom">
-            <button className="icon-btn" onClick={() => setView({ ...v, k: Math.min(90, v.k * 1.25) })} aria-label="Zoom in">
-              <Plus size={18} />
-            </button>
-            <button className="icon-btn" onClick={() => setView({ ...v, k: Math.max(7, v.k / 1.25) })} aria-label="Zoom out">
-              <span style={{ fontSize: 20, lineHeight: 1 }}>−</span>
-            </button>
-            <button className="icon-btn" onClick={fit} aria-label="Fit to the screen">
-              <Maximize size={17} />
-            </button>
-          </div>
 
           {editing && (
             <div className="float lab-palette" onPointerDown={(e) => e.stopPropagation()}>
@@ -588,7 +628,7 @@ export function LabCanvas({ labId }: { labId: string }) {
           )}
 
           {editing && (selPart || selWire) && (
-            <div className="float lab-props" onPointerDown={(e) => e.stopPropagation()}>
+            <div className={`float lab-props ${across ? 'across' : ''}`} onPointerDown={(e) => e.stopPropagation()}>
               <div className="row" style={{ gap: 6 }}>
                 <b className="grow ellipsis">{selPart ? PART_SPEC[selPart.kind].label : 'Wire'}</b>
                 <button className="icon-btn sm" onClick={() => setSel(null)} aria-label="Close">
@@ -686,7 +726,7 @@ export function LabCanvas({ labId }: { labId: string }) {
   )
 }
 
-/** Where working diagrams are chosen: this build's lighting, the ones kept in it, and the ready-made ones. */
+/** Where working diagrams are chosen: the job's own lighting, the ones kept in it, and the ready-made ones. */
 export function LabHome() {
   const p = useProject()
   const ro = useStore(readOnly)
@@ -799,9 +839,7 @@ export function LabHome() {
                     </span>
                     <span className="grow" style={{ minWidth: 0 }}>
                       <span className="bold lab-card-title">{t.name}</span>
-                      <span className="tiny muted ellipsis" style={{ display: 'block' }}>
-                        {t.what}
-                      </span>
+                      <span className="tiny muted two-lines">{t.what}</span>
                     </span>
                     <Play size={16} className="muted lab-card-go" />
                   </button>
@@ -809,7 +847,7 @@ export function LabHome() {
               </div>
             </div>
           ))}
-          {!ro && <p className="tiny faint">Open a ready-made one and press “Copy to change” to make it your own, or draw one from nothing. What you keep is saved with the build and can be found from Find.</p>}
+          {!ro && <p className="tiny faint">Open a ready-made one and press “Copy to change” to make it your own, or draw one from nothing. What you keep is saved with the job, and Find finds it.</p>}
         </div>
       </div>
     </>

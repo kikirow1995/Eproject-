@@ -4,7 +4,7 @@
 
 import { addBoard, addCircuit, newProject } from '../model/ops'
 import type { Circuit, Ocpd } from '../model/types'
-import { circuitRow } from './autofill'
+import { circuitRow } from './gives'
 import type { Row } from './schema'
 
 /** The names they go by on a schedule, and the circuit template behind each. */

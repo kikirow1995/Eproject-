@@ -67,10 +67,24 @@ export function StairShapePicker({ value, onChange, compact }: { value: StairSha
 }
 
 /** A number with big minus and plus buttons — easier than typing on a phone. */
-export function Stepper({ label, value, min = 0, max = 99, onChange }: { label: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) {
+/** A number to step up and down. `tick`: whether it is wanted at all, ticked at the front of the line; `say`: a word more after its name. */
+export function Stepper({ label, value, min = 0, max = 99, onChange, tick, say }: { label: string; value: number; min?: number; max?: number; onChange: (v: number) => void; tick?: { on: boolean; set: (on: boolean) => void }; say?: string }) {
+  const name = (
+    <>
+      {label}
+      {say && <span className="tiny muted"> · {say}</span>}
+    </>
+  )
   return (
-    <div className="stepper">
-      <span className="stepper-label">{label}</span>
+    <div className={`stepper ${tick && !tick.on ? 'off' : ''}`}>
+      {tick ? (
+        <label className="stepper-label tick">
+          <input type="checkbox" checked={tick.on} onChange={(e) => tick.set(e.target.checked)} />
+          <span>{name}</span>
+        </label>
+      ) : (
+        <span className="stepper-label">{name}</span>
+      )}
       <button className="icon-btn" disabled={value <= min} onClick={() => onChange(Math.max(min, value - 1))} aria-label={`${label}: one fewer`}>
         <Minus size={18} />
       </button>

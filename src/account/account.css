@@ -53,6 +53,18 @@
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
+/* on a phone, how it stands goes under what it is, which has the width to itself */
+@media (max-width: 599px) {
+  .ask-head {
+    flex-wrap: wrap;
+  }
+  .ask-head > .grow {
+    flex-basis: calc(100% - 60px);
+  }
+  .ask-head > .chip {
+    margin-left: 46px;
+  }
+}
 .who .acts {
   display: flex;
   flex-wrap: wrap;
@@ -69,6 +81,15 @@
 .sums b {
   display: block;
   font-size: 20px;
+}
+.pick-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pick-line > .pick-job {
+  flex: 1;
+  min-width: 0;
 }
 .pick-list {
   display: flex;
@@ -90,6 +111,13 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+.who-row > svg,
+.who-line > svg {
+  flex: none;
+}
+.who-row > .chip {
+  flex: none;
 }
 .who-row + .who-row {
   border-top: 1px solid var(--line);
@@ -118,4 +146,46 @@
 }
 .who.fresh {
   border-color: var(--accent);
+}
+/* somebody who has a job already, with what can be done about it under them */
+.has-it {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.has-it > svg {
+  margin-top: 3px;
+}
+.has-it > .grow {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.has-it > .acts {
+  flex: 1 1 100%;
+  padding-left: 27px;
+}
+/* what a paper comes to, with what the figure is under it where that is not plain */
+.my-sum {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 17px;
+}
+.my-sum .tiny {
+  font-weight: 400;
+}
+.due-late {
+  color: var(--bad);
+}
+/* the first thing asked of a customer: what kind of thing it is */
+.ask-kind {
+  gap: 12px;
+  text-align: left;
+}
+.ask-kind > svg {
+  flex: none;
+  color: var(--accent);
+}
+.ask-kind .bold,
+.ask-kind .small {
+  display: block;
 }

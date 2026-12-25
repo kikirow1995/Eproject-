@@ -7,12 +7,12 @@
 
 import { STANDARD } from '../elec/bs7671'
 import type { Certificate } from '../model/types'
-import { certShort, certTitle, OTHER } from './names'
+import { codesOn } from './front'
+import { certShort, certTitle, OTHER, REMEDIAL_DONE } from './names'
 import { EICR_ITEMS, EICR_OUTCOMES, EIC_ITEMS, EIC_OUTCOMES, PASS_FAIL } from './schedules'
-import { chkKey, extraItems, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
+import { chkKey, CODED, extraItems, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
 
 /** What a confirmation of remedial work can come to. */
-export const REMEDIAL_DONE = 'Everything coded C1, C2 or FI has been put right or settled'
 export const REMEDIAL_PART = 'Some of it is still to be done'
 
 type W = FieldDef['w']
@@ -105,7 +105,7 @@ const BOARDS: SectionDef = {
   kind: 'boards',
   id: 'boards',
   title: 'Schedule of circuit details and test results',
-  screenNote: 'One schedule for each consumer unit or distribution board. Pull the circuits and your recorded readings straight from the job, or add the usual circuits, then adjust anything by hand.',
+  screenNote: 'One schedule for each consumer unit or distribution board. Bring the circuits and your recorded readings straight in from the job, or add the usual circuits, then adjust anything by hand.',
 }
 
 const sign = (id: string, label: string, declaration: string) => ({ id, label, declaration })
@@ -185,23 +185,8 @@ const EIC: FormDef = {
  * certificate included — unless an observation already stands for it.
  */
 function assessEicr(data: Record<string, unknown>): Assessment {
-  const codes = new Map<string, number>()
-  const add = (c: string) => codes.set(c, (codes.get(c) ?? 0) + 1)
-  const obs = observations(data)
-  for (const o of obs) add(o.code)
-  const linked = new Set(obs.map((o) => o.item).filter(Boolean))
-  let seen = obs.length
-  for (const it of [...EICR_ITEMS, ...extraItems(data, 'insp')]) {
-    if (it.head) continue
-    const v = data[chkKey('insp', it.no)]
-    if (v) seen++
-    if (linked.has(it.no)) continue
-    if (v === 'C1' || v === 'C2' || v === 'C3' || v === 'FI') add(v)
-  }
-  const c1 = codes.get('C1') ?? 0
-  const c2 = codes.get('C2') ?? 0
-  const c3 = codes.get('C3') ?? 0
-  const fi = codes.get('FI') ?? 0
+  const { C1: c1, C2: c2, C3: c3, FI: fi } = codesOn(data)
+  const seen = observations(data).length || [...EICR_ITEMS, ...extraItems(data, CODED)].some((it) => !it.head && data[chkKey(CODED, it.no)])
   const tally = [c1 && `${c1} × C1`, c2 && `${c2} × C2`, fi && `${fi} × FI`, c3 && `${c3} × C3`].filter(Boolean).join(', ')
   if (c1 + c2 > 0) return { level: 'bad', label: 'UNSATISFACTORY', text: `${tally}. C1 or C2 observations mean the installation is unsatisfactory for continued use until they are remedied.` }
   if (fi > 0) return { level: 'warn', label: 'Check: FI recorded', text: `${tally}. Under A4:2026 the model report records C3 and FI in the advisory part of the observations. Decide whether what could not be established affects your overall assessment, and say so in the summary.` }
@@ -364,7 +349,7 @@ const MEIWC: FormDef = {
       kind: 'fields',
       id: 'circuit',
       title: 'D. Circuit details and test results',
-      screenNote: 'Choose the circuit under “Pull from job” to fill this section from the model and your recorded readings.',
+      screenNote: '“Bring in from the job” fills this in from a circuit you choose, with the readings you have recorded.',
       fields: [
         t('dbRef', 'Distribution board reference and location', 6),
         t('circuitRef', 'Circuit number and description', 6),
@@ -636,6 +621,9 @@ const EL_PERIODIC: FormDef = {
 
 // ───────── EV, solar ─────────
 
+/** Who the network operator is, and what they know the supply by: it is asked for with every notice to them. */
+const OPERATOR: FieldDef[] = [t('dno', 'Distribution network operator', 6, { quiet: true }), t('mpan', 'Supply number (MPAN)', 6, { quiet: true })]
+
 const EV: FormDef = {
   id: 'ev',
   title: 'Electric Vehicle Charging Equipment — Installation Checklist and Record',
@@ -661,6 +649,7 @@ const EV: FormDef = {
         t('circuitRef', 'Supplying circuit', 6), t('devRating', 'Protective device', 3), t('liveCsa', 'Cable', 3),
         yn('evLoad', 'Load curtailment / load management fitted', 6), t('maxDemand', 'Assessed maximum demand including the charge point', 6, { unit: 'A' }),
         yn('evDno', 'Distribution network operator notified / approval obtained', 6), yn('evSmart', 'Smart charging functionality set up and explained', 6),
+        ...OPERATOR,
       ],
     },
     {
@@ -684,7 +673,7 @@ const PV: FormDef = {
   description: 'System data, d.c. inspection and string-by-string test results for a grid-connected PV system.',
   sections: [
     { kind: 'fields', id: 'client', title: 'Client and site', fields: [t('clientName', 'Client', 6), t('clientPhone', 'Telephone', 6), a('siteAddress', 'Installation address')] },
-    { kind: 'fields', id: 'system', title: 'System data', fields: [t('pvRated', 'Rated power (d.c.)', 4, { unit: 'kWp' }), t('pvModules', 'Modules (make / model / number)', 8), t('pvInverter', 'Inverter(s) (make / model / number)', 8), t('pvAc', 'Inverter rated a.c. output', 4, { unit: 'kW' }), t('pvStorage', 'Battery storage (make / model / capacity)', 8), d('pvCommissioned', 'Commissioning date', 4), yn('evDno', 'DNO notified (G98) or approval obtained (G99)', 6), a('extent', 'Description of the installation')] },
+    { kind: 'fields', id: 'system', title: 'System data', fields: [t('pvRated', 'Rated power (d.c.)', 4, { unit: 'kWp' }), t('pvModules', 'Modules (make / model / number)', 8), t('pvInverter', 'Inverter(s) (make / model / number)', 8), t('pvAc', 'Inverter rated a.c. output', 4, { unit: 'kW' }), t('pvStorage', 'Battery storage (make / model / capacity)', 8), d('pvCommissioned', 'Commissioning date', 4), yn('evDno', 'DNO notified (G98) or approval obtained (G99)', 6), ...OPERATOR, a('extent', 'Description of the installation')] },
     { kind: 'checklist', id: 'checks', title: 'Inspection', outcomes: PASS_FAIL, items: items('', ['D.c. system designed, specified and installed to BS 7671 Section 712', 'D.c. components rated for continuous operation at the maximum system voltage and current', 'Protection by Class II or equivalent insulation on the d.c. side', 'PV string cables, array cables and d.c. main cables selected and erected to minimise earth fault and short-circuit risk', 'Wiring systems withstand expected external influences (wind, ice, temperature, UV)', 'D.c. switch-disconnector fitted on the d.c. side of the inverter', 'Means of isolating the inverter on the a.c. side provided', 'Array frame bonding and lightning/surge protection as designed', 'RCD type appropriate where the inverter can pass d.c. fault current', 'Inverter protection settings to G98/G99; anti-islanding verified', 'All circuits, protective devices, switches and terminals labelled; dual supply warning labels fitted', 'Single-line diagram, shutdown procedure and installer details displayed on site']) },
     { kind: 'table', id: 'strings', title: 'PV array test report', columns: [{ id: 'string', label: 'String', w: 3 }, { id: 'modules', label: 'Modules', w: 3 }, { id: 'voc', label: 'Voc (V)', w: 3 }, { id: 'isc', label: 'Isc (A)', w: 3 }, { id: 'irr', label: 'Irradiance (W/m²)', w: 4 }, { id: 'pol', label: 'Polarity', w: 2, type: 'tick' }, { id: 'irV', label: 'IR test (V)', w: 3 }, { id: 'irPos', label: 'IR +ve–E (MΩ)', w: 4 }, { id: 'irNeg', label: 'IR −ve–E (MΩ)', w: 4 }, { id: 'notes', label: 'Notes', w: 6 }], addLabel: 'Add string' },
     { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [sign('installer', 'Verified by', 'I/we certify that the PV system described above has been inspected and tested in accordance with BS EN 62446-1 and BS 7671, and that the results recorded are correct.')] },

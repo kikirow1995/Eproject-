@@ -22,12 +22,16 @@ export type RoomType =
   | 'living'
   | 'kitchen'
   | 'dining'
+  | 'conservatory'
   | 'bedroom'
   | 'bathroom'
+  | 'ensuite'
   | 'wc'
   | 'hall'
+  | 'porch'
   | 'landing'
   | 'utility'
+  | 'cupboard'
   | 'garage'
   | 'office'
   | 'plant'
@@ -324,15 +328,27 @@ export interface Supply {
   dno: string
   mpan: string
   polarityConfirmed: boolean
+  /** What somebody has put in, or said is what is there: the rest is only what the sums start with (see supply.ts). Undefined: a job from before this was kept. */
+  said?: SupplyBox[]
+  /** How Ze and Ipf were come by, as certificates ask. */
+  how?: 'Measurement' | 'Enquiry' | 'Calculation'
+  electrodeWhere?: string
+  /** The connection and continuity of the earthing conductor, and of the main bonding, looked at and found good. */
+  earthChecked?: boolean
+  bondChecked?: boolean
 }
 
-export type OcpdType = 'MCB' | 'RCBO' | 'MCCB' | 'BS88-2' | 'BS88-3' | 'BS3036' | 'BS1362'
+/** One thing to find out about the supply. */
+export type SupplyBox = 'earthing' | 'phases' | 'ze' | 'pfc' | 'fuse' | 'tailsCsa' | 'earthCsa' | 'bondCsa'
+
+export type OcpdType = 'MCB' | 'RCBO' | 'MCCB' | 'BS88-2' | 'BS88-3' | 'BS3036' | 'BS1362' | 'BS3871' | 'BS1361'
 
 export interface Ocpd {
   type: OcpdType
-  curve: 'B' | 'C' | 'D'
+  /** The letter on a breaker, or the number on one to BS 3871 (type 1 to 4). */
+  curve: 'B' | 'C' | 'D' | '1' | '2' | '3' | '4'
   rating: number
-  /** Rated short-circuit capacity, kA. */
+  /** Rated short-circuit capacity, kA. 0 where it has not been read off it yet. */
   ka: number
   /** Maximum Zs from the maker, Ω, for a device the standard tables do not cover. */
   maxZs?: number
@@ -361,6 +377,18 @@ export interface Board extends Placed {
   ipf?: number
   spd: boolean
   spdType: string
+  /** The surge device's own window or light was looked at, and shows that it is working. */
+  spdOk?: boolean
+  /** Poles of the main device, where that is not simply two on one phase. */
+  mainPoles?: number
+  /** Fuse in, or setting of, the main device, A, where it is not its rating. */
+  mainFuse?: number
+  /** Phase sequence checked at the board, and right. */
+  phaseSeq?: boolean
+  /** Polarity checked at the board, and right. */
+  polarity?: boolean
+  /** False until somebody has said that its main device and surge protection are what is there. Undefined: a board from before this was kept. */
+  said?: boolean
   make: string
   notes: string
 }
@@ -377,6 +405,7 @@ export type CircuitKind =
   | 'fire'
   | 'distribution'
   | 'motor'
+  | 'solar'
   | 'other'
 
 export type RefMethod = 'A' | 'B' | 'C' | 'D1' | 'D2' | 'E' | 'F' | 'G' | '100' | '101' | '102' | '103'
@@ -481,6 +510,8 @@ export interface Circuit {
   ib?: number
   /** A car charger that turns itself down when the rest of the house is busy. */
   loadManaged?: boolean
+  /** There is a socket on the cooker switch: 5 A more to allow for. */
+  cookerSocket?: boolean
   /** Ambient temperature, °C. */
   ambient: number
   /** Temperature of the ground round a buried cable, °C. Undefined: 20. */
@@ -530,6 +561,9 @@ export interface Point extends Placed {
   kind: string
   label: string
   circuitId?: ID
+  /** What it takes, off its plate: kilowatts, or amps where that is what it says. Undefined: nobody has looked, and the usual figure for its kind is only a guess. */
+  kw?: number
+  amps?: number
   notes: string
   test: PointTest
   /** How conductors are joined here where that has been said: a connector block for the neutrals behind a switch, say. */
@@ -660,6 +694,8 @@ export interface PatRecord {
   visual: boolean
   earthOhm?: number
   irMOhm?: number
+  /** The fuse in its plug, amps, or N/A where it has none: as it goes on the certificate. */
+  fuse?: string
   result: 'pass' | 'fail'
   by: string
   note: string
@@ -702,19 +738,25 @@ export type ObsCode = 'C1' | 'C2' | 'C3' | 'FI' | 'NOTE'
 
 export interface Observation {
   id: ID
-  code: ObsCode
+  /** Blank until one is chosen. With no code, or no words, it is only begun: it goes on no certificate and to no customer. */
+  code: ObsCode | ''
   text: string
+  /** Where it is, typed by hand. Blank: as the plan has it, from what it was put down on. */
   where: string
   buildingId?: ID
   levelId?: ID
   x?: number
   y?: number
   h?: number
+  /** The item it was put down on, which says where it is and which circuit it is on. */
+  on?: { t: 'point' | 'board' | 'asset'; id: ID }
   circuitId?: ID
   created: string
   resolved: boolean
   /** What the app had found, where it was written up from a fault: so that the same one is not written up twice. */
   from?: string
+  /** The item of the inspection schedule it stands against, for the reports it goes on. */
+  item?: string
 }
 
 // ───────────────────────── Certificates ─────────────────────────
@@ -789,6 +831,12 @@ export interface Certificate {
   reopened?: string[]
   /** Brought in from outside: the certificate itself is this PDF, and `data` has only who and where it is for. */
   file?: CertFile
+  /** When its PDF last went to somebody, and to whom where that is known. */
+  sent?: { at: string; to?: string }
+  /** While it is being written: the boxes the job took from this certificate, which it goes on taking from it. */
+  gave?: string[]
+  /** The boxes that say something else than the job on purpose, so that it is not pointed out again. */
+  apart?: string[]
 }
 
 /** The company block, logo and engineer printed on an issued certificate. */
@@ -826,6 +874,10 @@ export interface DayLog {
   notes: string
   /** Anything holding the job up, or needed for tomorrow. */
   holdUps: string
+  /** The note that was made of it, which can be ticked off. */
+  held?: ID
+  /** The invoice its hours have been put on. */
+  billed?: ID
   /** Where each stage stood at the end of the day: stage id → per cent complete. */
   stages: Record<ID, number>
   /** The whole job's per cent complete at the end of the day. */
@@ -846,6 +898,13 @@ export interface JobProgress {
 }
 
 // ───────────────────────── Project ─────────────────────────
+
+/** The day a job is booked in for, and for how many days where that has been said. */
+export interface Booked {
+  /** yyyy-mm-dd */
+  day: string
+  days?: number
+}
 
 /** How far along a job is, from the first price to being paid for it. */
 export type JobStatus = 'quoted' | 'booked' | 'on' | 'finished' | 'invoiced' | 'paid'
@@ -869,6 +928,9 @@ export interface Project {
   premises: 'domestic' | 'commercial' | 'industrial' | 'other'
   /** Where the job has got to. Undefined: not being kept. */
   status?: JobStatus
+  booked?: Booked
+  /** What was last chosen to go in a customer's copy. */
+  share?: ShareOpts
   /** A single building, or a site of several with roads and equipment out of doors between them. */
   kind?: 'house' | 'site'
   /** Nothing is drawn on this job: it is only here for its certificates, or for a quote or an invoice. Taken off when a build is wanted. */
@@ -901,16 +963,33 @@ export interface Project {
   notes: string
   /** Notes, things to do and hold-ups, each pinned to what it is about. */
   notebook?: Note[]
+  /** What the customer has asked for in the app that has been put on it already, so that each is only put on once. */
+  asked?: ID[]
   photos?: Photo[]
   /** What the job is priced at, and any more quotes and invoices on it (see papers.ts). */
   quote?: Quote
   quotes?: Quote[]
+  /** What was used on it beyond what is drawn, and what is still to be got. */
+  extras?: Extra[]
+  /** What its printed drawings are known by, where that has been changed. */
+  drawings?: DrawingInfo
   /** Control and wiring diagrams that can be switched on and watched working. */
   schematics?: Schematic[]
   /** What the app pointed out and nobody wants to hear about. */
   away?: Away
   /** Set on a copy handed to a client: it can be looked at and searched, never changed. */
   shared?: SharedCopy
+}
+
+/** What is written in the corner of the printed drawings of a job. Whatever is not here is made up for it (see print/sheets.ts). */
+export interface DrawingInfo {
+  /** The drawing number. */
+  no?: string
+  rev?: string
+  /** The day of that revision. */
+  date?: string
+  /** Who drew it. */
+  by?: string
 }
 
 /** Checks and faults that have been put away (see away.ts). */
@@ -987,7 +1066,10 @@ export interface PaperLine {
   answer?: string
   /** When the customer's own answer was last taken in. */
   answered?: string
-  invoice?: { no: string; date: string; due: string; step: 'draft' | 'sent' | 'paid'; paid: number }
+  asked?: string
+  of?: ID
+  /** `total`: what it comes to, where that is not the whole of the quote. */
+  invoice?: { no: string; date: string; due: string; step: 'draft' | 'sent' | 'paid'; paid: number; total?: number; asked?: string }
 }
 
 /** One line of what was counted for a quote, with what it cost and how long it took then (see quote.ts). */
@@ -1025,6 +1107,9 @@ export interface Quote {
   lines: { id: ID; text: string; qty: number; unit?: string; price: number }[]
   /** Hours charged for. Undefined: as worked out. */
   hours?: number
+  /** One of several invoices for a job priced on another quote: which, and whether it was asked for before the work began. */
+  of?: ID
+  part?: 'deposit' | 'part'
   rate: number
   markup: number
   vat?: number
@@ -1034,14 +1119,20 @@ export interface Quote {
   /** What the work is, and what is not included. */
   intro?: string
   excludes?: string
+  /** What is included, where the words worked out from the drawing were not the ones wanted. Empty: nothing is said. */
+  includes?: string
   terms: string
+  /** Its date was put in by hand, so sending it on another day does not change it. */
+  dated?: boolean
+  /** yyyy-mm-dd they were last asked for an answer. */
+  asked?: string
   /** When it was sent, and what it came to then. */
   sent?: { at: string; total: number }
   /**
    * What it was worked out from, and by whom. Once it or its invoice has been sent this is what it goes by, so that
    * changing the drawing or the price list does not change it; and it is what anybody else who opens the job has to go by.
    */
-  held?: { by?: string; rows: HeldRow[]; payTo?: string; vatNo?: string }
+  held?: { by?: string; rows: HeldRow[]; payTo?: string; vatNo?: string; where?: string }
   /** yyyy-mm-dd it was accepted, or turned down. */
   accepted?: string
   declined?: string
@@ -1059,7 +1150,20 @@ export interface Quote {
     paid?: number
     /** What had been paid before it was marked as paid in full. */
     before?: number
+    dated?: boolean
+    /** yyyy-mm-dd they were last reminded of it. */
+    asked?: string
   }
+}
+
+/** Something got in for a job, or still to be got: put in as it is thought of, from the daily log or the list of materials. */
+export interface Extra {
+  id: ID
+  text: string
+  qty: number
+  at: 'order' | 'ordered' | 'used'
+  /** The day it was written down in the daily log. */
+  day?: string
 }
 
 // ───────────────────────── Notes ─────────────────────────
@@ -1079,6 +1183,8 @@ export interface Note {
   done?: boolean
   doneAt?: string
   on: { t: NoteOn; id?: ID }
+  /** Where it was put down on the plan, if that is how it was made. */
+  at?: { buildingId: ID; levelId: ID; x: number; y: number }
   /** Shown in the copy shared with the client. */
   client?: boolean
   due?: string
@@ -1089,11 +1195,58 @@ export interface Note {
 }
 
 /** Who a read-only copy came from, and when it was made. */
+/** What goes in the copy of a job that is handed over. */
+export interface ShareOpts {
+  /** Which certificates go with it. */
+  certs: 'issued' | 'all' | 'none'
+  /** Measured test results, as well as the design figures. */
+  readings: boolean
+  /** The remarks typed against rooms, items and circuits. */
+  remarks: boolean
+  /** Photos of the job, other than those marked to be kept out. */
+  photos: boolean
+  /** How far on the job is, stage by stage. */
+  progress: boolean
+  /** The day-by-day log of who did what. */
+  dayLog: boolean
+}
+
 export interface SharedCopy {
   by: { name: string; phone: string; email: string; website: string; logo: string }
   at: string
+  /** What was chosen to go in it, so that bringing it up to date chooses the same again. */
+  o?: ShareOpts
   /** Copies handed over together (a client with several buildings) carry the same pack id. */
   pack?: ID
+}
+
+/** A certificate as it is listed, without its job being opened (see certs/lines.ts). */
+export interface CertLine {
+  id: ID
+  formId: string
+  /** Its number, with the revision. */
+  no: string
+  status: 'draft' | 'complete' | 'issued'
+  updated: string
+  issued?: string
+  /** When the next inspection falls due, unless a later certificate has done it. */
+  due?: string
+  result?: 'ok' | 'warn' | 'bad'
+  covers?: string
+  /** Who and where it is for, where that is not simply the job's. */
+  client?: string
+  address?: string
+  /** Replaced by an amendment. */
+  old?: true
+  /** Brought in as a PDF: what it is, where it is not one of the forms here. */
+  file?: string | true
+  /** Who issued one that was brought in: blank where that is not known. */
+  by?: string
+  /** The job has changed since it was filled in. */
+  moved?: true
+  /** Still to be notified to building control, or through a scheme. */
+  notify?: true
+  sent?: { at: string; to?: string }
 }
 
 export interface ProjectMeta {
@@ -1108,19 +1261,31 @@ export interface ProjectMeta {
   counts: { buildings: number; circuits: number; points: number; certificates: number }
   kind?: 'house' | 'site'
   only?: 'certs' | 'paper'
+  /** Who it is for, with how to reach them: offered wherever a customer is asked for. */
+  client?: Party
   /** Its quotes and invoices, and where each has got to. */
   papers?: PaperLine[]
+  certs?: CertLine[]
+  /** The day it is booked in for, and how many days. */
+  booked?: Booked
+  /** The last day written up in its log, and the soonest that any of its equipment is due a service or a test. */
+  logged?: string
+  kit?: string
   /** Per cent of the job done, where progress is being kept. */
   progress?: number
   /** Notes, issues and hold-ups still asking for something to be done, and the days the ones with a date are due. */
   open?: number
   dues?: string[]
+  /** What those notes say, with the day each is due. */
+  todo?: { id: ID; due: string; text: string }[]
   status?: JobStatus
   /** Another firm's job, opened from their account. */
   from?: { firm: ID; id: ID; name: string }
   /** A read-only copy handed over by someone else: who it came from. */
   sharedBy?: string
   sharedAt?: string
+  /** How to reach them. */
+  sharedReach?: { phone: string; email: string; website: string }
   /** The pictures it needs, so that none is thrown away while a build still has it. */
   pictures?: ID[]
 }
@@ -1174,6 +1339,12 @@ export interface Settings {
   templates?: CertTemplate[]
   /** Which folder each job is kept in, what is pinned, and what has been put in the archive. */
   filing?: Filing
+  /** What has been put away from the list of what there is to do, so that it does not come back. */
+  putBy?: string[]
+  /** The kinds of item picked lately that are not in the tray as a rule, newest first: kept to hand there on every job. */
+  recentKinds?: string[]
+  /** The usual points for each kind of room, where somebody's own are not what the app starts with: how many more or fewer of a thing, and whether it is ticked. */
+  usual?: Partial<Record<RoomType, Record<string, { by?: number; on?: boolean }>>>
 }
 
 /** A folder for jobs. One that has been taken away is kept as a line that says so, so that another device does not bring it back. */
@@ -1218,6 +1389,8 @@ export type Selection =
   | { t: 'asset'; id: ID }
   | { t: 'cable'; id: ID }
   | { t: 'obs'; id: ID }
+  /** A note put down on the plan. */
+  | { t: 'note'; id: ID }
   | { t: 'building'; id: ID }
   | { t: 'wall'; id: ID }
   | { t: 'stair'; id: ID }

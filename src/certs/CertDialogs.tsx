@@ -1,25 +1,29 @@
 // The sheets that open over a certificate: the check before issue, pulling
 // from the project, and choosing which circuits it is for.
 
-import { AlertTriangle, CheckCircle2, CircleAlert, FileCheck2, ListChecks, RotateCcw, X } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, CircleAlert, FileCheck2, ListChecks, RotateCcw, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
 import { Modal, Toggle } from '../ui/kit'
 import { fieldIds } from './autofill'
-import { checkCertificate, checkCounts, quickFixes, type CheckRow } from './check'
+import { sayAll } from './both'
+import { checkCertificate, checkCounts, quickFixes } from './check'
 import { coveredBy, lastIssued, takesCircuits, uncertified } from './covers'
+import { circuitAt, equipmentAt, equipmentFor, equipmentWord, type Equipment } from './equipment'
+import { locationOf } from './gives'
 import { applyPull, leftToSay, planPull, planSize, rescope, startTicked, type Change, type PullOpts } from './merge'
 import { certNo } from './numbering'
-import { boards, type FormDef } from './schema'
+import { whereNow, type At } from './parts'
+import { boards, str, type FormDef } from './schema'
 import { said } from './said'
 
 export type SetCert = (fn: (c: Certificate) => void, key?: string) => void
 
 // ───────── The check before issue ─────────
 
-export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: SetCert; onGo: (r: CheckRow) => void; onIssue: (accepted: string[]) => void; onClose: () => void }) {
+export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: SetCert; /** The one gone to last. */ at?: At; onGo: (to: At) => void; onIssue: (accepted: string[]) => void; onClose: () => void }) {
   const p = useProject()
   const { cert, form } = props
   const company = useStore((s) => s.settings.company)
@@ -33,6 +37,7 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
     .join('|')
   const accepted = warnings === 0 || seen === mark
   const quick = useMemo(() => quickFixes(form, cert, p), [form, cert, p])
+  const last = props.at ? whereNow(list, props.at) : -1
   return (
     <Modal
       wide
@@ -90,14 +95,19 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
         )}
         <div>
           {list.map((r, i) => (
-            <div key={i} className={`cx-check cx-${r.level}`}>
+            <div key={i} className={`cx-check cx-${r.level} ${r.say ? 'cx-long' : ''} ${i === last ? 'cx-last' : ''}`}>
               <span className="cx-ico">{r.level === 'error' ? <CircleAlert size={17} /> : <AlertTriangle size={17} />}</span>
-              <button type="button" className="cx-go" onClick={() => props.onGo(r)}>
+              <button type="button" className="cx-go" onClick={() => props.onGo({ row: r, i })}>
                 {r.text}
               </button>
               {r.fix && (
                 <button type="button" className="btn sm" onClick={() => props.setCert((c) => void Object.assign(c.data, r.fix!.values))}>
                   {r.fix.label}
+                </button>
+              )}
+              {r.say && (
+                <button type="button" className="btn sm" onClick={() => (useStore.getState().mutate((d) => sayAll(d, r.say!)), said('Put on the job, and on this certificate'))}>
+                  <Check size={14} /> This is what is there
                 </button>
               )}
               {r.level === 'warn' && (
@@ -177,7 +187,7 @@ export function ScopePicker({ value, onChange, one }: { value: ID[] | undefined;
                   <label key={c.id} className="cx-tickrow">
                     <input type={one ? 'radio' : 'checkbox'} name={one ? 'circuit' : undefined} checked={!!value?.includes(c.id)} onChange={(e) => onChange(one ? [c.id] : e.target.checked ? [...(value ?? []), c.id] : (value ?? []).filter((x) => x !== c.id))} />
                     <span className="swatch" style={{ background: c.color }} />
-                    <span className="grow ellipsis">
+                    <span className="grow two-lines">
                       {circuitRef(p, c)}. {c.name}
                     </span>
                     {done.has(c.id) && <span className="tiny faint">{done.get(c.id)}</span>}
@@ -240,6 +250,20 @@ export function ScopeModal({ cert, form, setCert, onClose, onPull }: { cert: Cer
   )
 }
 
+/** Which of several charge points, or panels, a form is for. */
+export function WhichOne({ id, list, value, onChange }: { id: string; list: readonly Equipment[]; value: ID; onChange: (id: ID) => void }) {
+  const p = useProject()
+  return (
+    <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+      {list.map((e) => (
+        <option key={e.id} value={e.id}>
+          {[e.name, locationOf(p, e.at)].filter(Boolean).join(' · ')}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 // ───────── Pulling from the project ─────────
 
 function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
@@ -256,15 +280,21 @@ function Group({ title, count, children }: { title: string; count: number; child
   )
 }
 
-export function PullModal({ cert, form, setCert, onClose, start }: { cert: Certificate; form: FormDef; setCert: SetCert; onClose: () => void; start?: PullOpts }) {
+export function PullModal({ cert, form, setCert, onClose, onExpected, start }: { cert: Certificate; form: FormDef; setCert: SetCert; onClose: () => void; /** For figures worked out from the cables, in place of ones that were read. */ onExpected?: () => void; start?: PullOpts }) {
   const p = useProject()
   const settings = useStore((s) => s.settings)
   const { toast } = useStore.getState()
   const own = takesCircuits(form.id)
-  const names = fieldIds(form).has('circuitRef')
-  // held here until Pull is pressed: choosing a circuit to look at changes nothing
-  const [circuit, setCircuit] = useState<ID>(names && own ? (start?.covers?.[0] ?? cert.covers?.[0] ?? '') : '')
-  const opts = useMemo<PullOpts>(() => (!names || !circuit ? (start ?? {}) : own ? { ...start, covers: [circuit] } : { circuit }), [names, own, circuit, start])
+  // a notice of something that was found is of the circuit that was found on
+  const names = fieldIds(form).has('circuitRef') && !p.observations.some((o) => o.id === cert.data.of)
+  // with several of what it could be for, it is one of them that is picked, and the circuit follows
+  const kit = equipmentFor(p, form.id)
+  const several = kit.length > 1
+  const of = str(cert.data.of) || undefined
+  const had = own ? '' : ((several ? equipmentAt(p, form.id, of)?.id : circuitAt(p, form.id, of)?.id) ?? '')
+  // held here until it is brought in: choosing a circuit to look at changes nothing
+  const [circuit, setCircuit] = useState<ID>(names && own ? (start?.covers?.[0] ?? cert.covers?.[0] ?? '') : had)
+  const opts = useMemo<PullOpts>(() => (!circuit || circuit === had ? (start ?? {}) : own ? { ...start, covers: [circuit] } : { of: circuit }), [own, had, circuit, start])
   const plan = useMemo(() => planPull(form, cert, p, settings, opts), [form, cert, p, settings, opts])
   const [ticks, setTicks] = useState<{ of: typeof plan; on: ReadonlySet<number> }>()
   // another circuit is another list, with its own boxes ticked to start with
@@ -298,7 +328,7 @@ export function PullModal({ cert, form, setCert, onClose, start }: { cert: Certi
   return (
     <Modal
       wide
-      title="Pull from the job"
+      title="Bring in from the job"
       onClose={onClose}
       draft
       footer={
@@ -307,13 +337,19 @@ export function PullModal({ cert, form, setCert, onClose, start }: { cert: Certi
             Cancel
           </button>
           <button className="btn primary" disabled={names && own && !circuit && !size} onClick={apply}>
-            {size || another ? 'Pull' : 'Mark as up to date'}
+            {size || another ? 'Bring it in' : 'Mark as up to date'}
           </button>
         </>
       }
     >
       <div className="cx-root col gap12">
-        {names && p.circuits.length > 0 && (
+        {several && (
+          <div className="field">
+            <label htmlFor="pull-of">Which {equipmentWord(form.id)} it is for</label>
+            <WhichOne id="pull-of" list={kit} value={circuit} onChange={setCircuit} />
+          </div>
+        )}
+        {names && !several && p.circuits.length > 0 && (
           <div className="field">
             <label>{own ? 'The circuit worked on' : 'Fill the circuit details from'}</label>
             <select value={circuit} onChange={(e) => setCircuit(e.target.value)}>
@@ -372,6 +408,11 @@ export function PullModal({ cert, form, setCert, onClose, start }: { cert: Certi
               </label>
             ))}
           </div>
+        )}
+        {onExpected && (
+          <button type="button" className="cx-word-btn small" style={{ alignSelf: 'flex-start', textAlign: 'left' }} onClick={onExpected}>
+            Or start with the expected figures, worked out from the cables
+          </button>
         )}
       </div>
     </Modal>

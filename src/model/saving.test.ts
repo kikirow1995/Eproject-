@@ -67,6 +67,24 @@ describe('the app open in two windows', () => {
     expect((d.kept.get(`project:${a.getState().project!.id}`) as Project).ref).toBe('from the first')
   })
 
+  it('gives each version it keeps a name of its own', async () => {
+    const a = await openApp()
+    await a.getState().createProject('Shared')
+    const id = a.getState().project!.id
+    for (const n of [1, 2]) {
+      const b = await openApp()
+      await b.getState().openProject(id)
+      await a.getState().openProject(id)
+      a.getState().mutate((p) => void (p.ref = `first ${n}`))
+      await settle(3)
+      b.getState().mutate((p) => void (p.notes = `second ${n}`))
+      await a.getState().save()
+      await b.getState().save()
+      await settle()
+    }
+    expect(names(await openApp())).toEqual(['Shared', 'Shared (second version)', 'Shared (third version)'])
+  })
+
   it('does not undo a setting changed in the other window', async () => {
     const a = await openApp()
     const b = await openApp()
@@ -114,7 +132,7 @@ describe('what is on the device', () => {
     const b = await openApp()
     expect(b.getState().index).toEqual([])
     await settle(350)
-    expect(b.getState().ui.toast?.text).toContain('still on this device')
+    expect(b.getState().said?.text).toContain('still on this device')
     await b.getState().createProject('Done in the meantime')
     b.getState().setSettings((s) => void (s.certSeq = 9))
     await settle()
@@ -294,4 +312,86 @@ describe('pictures', () => {
     expect(d.kept.has('photo:stray')).toBe(false)
     expect(d.kept.has('photo:mine')).toBe(true)
   }, 10000)
+})
+
+describe('what is on show in a drawing', () => {
+  it('is as it was chosen for the job before, on this device', async () => {
+    const a = await openApp()
+    await a.getState().createProject('One')
+    const { chooseLayers } = await import('./store')
+    chooseLayers({ dims: false, plain: true })
+    // put on show by the app itself, for a moment
+    a.getState().setLayers({ allLevels: true, roof: false })
+    await a.getState().createProject('Two')
+    expect(a.getState().ui.layers).toMatchObject({ dims: false, plain: false, allLevels: false, roof: true, cables: true })
+    chooseLayers({ dims: true, xray: true })
+    const b = await openApp()
+    expect(b.getState().ui.layers).toMatchObject({ dims: true, xray: true })
+    // whatever else is found there is not taken for a choice
+    d.words.set('eproject-looks', '{"layers":{"cables":"no","more":true}}')
+    await b.getState().createProject('Three')
+    expect(b.getState().ui.layers.cables).toBe(true)
+    expect('more' in b.getState().ui.layers).toBe(false)
+  })
+})
+
+describe('opened again after the phone has put it away', () => {
+  /** The app put aside, dropped, and opened again so many hours later. */
+  const after = async (hours: number) => {
+    const { leavePlace } = await import('./store')
+    leavePlace()
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + hours * 3600_000)
+    return openApp()
+  }
+  afterEach(() => void vi.restoreAllMocks())
+
+  it('comes back to the page of the job that was left', async () => {
+    const a = await openApp()
+    await a.getState().createProject('House')
+    const { addLevel } = await import('./ops')
+    a.getState().mutate((p) => void addLevel(p, p.buildings[0].id, 'First floor'))
+    const up = a.getState().project!.buildings[0].levels.at(-1)!.id
+    a.getState().setUi({ tab: 'more', moreView: 'photos', levelId: up })
+    await a.getState().save()
+    const b = await after(1)
+    expect(b.getState().project?.name).toBe('House')
+    expect(b.getState().ui).toMatchObject({ screen: 'project', tab: 'more', moreView: 'photos', levelId: up })
+  })
+
+  it('and to a page that belongs to no job', async () => {
+    const a = await openApp()
+    a.getState().setUi({ screen: 'papers' })
+    expect((await after(1)).getState().ui.screen).toBe('papers')
+  })
+
+  it('but starts at the beginning the next morning', async () => {
+    const a = await openApp()
+    await a.getState().createProject('House')
+    a.getState().setUi({ tab: 'certs' })
+    const b = await after(12)
+    expect(b.getState().project?.name).toBe('House')
+    expect(b.getState().ui).toMatchObject({ screen: 'project', tab: 'model' })
+  })
+
+  it('and never at a page that would not draw, or on somebody else’s', async () => {
+    const a = await openApp()
+    await a.getState().createProject('House')
+    a.getState().setUi({ tab: 'certs' })
+    const { notBackHere } = await import('./store')
+    notBackHere()
+    expect((await after(0)).getState().ui.tab).toBe('model')
+    vi.restoreAllMocks()
+
+    const { useStore } = await import('./store')
+    useStore.getState().setUi({ tab: 'notes' })
+    const { leavePlace } = await import('./store')
+    leavePlace()
+    vi.resetModules()
+    const { setWho } = await import('../platform/who')
+    setWho('another')
+    const { useStore: next } = await import('./store')
+    await next.getState().init()
+    expect(next.getState().ui.tab).toBe('model')
+  })
 })

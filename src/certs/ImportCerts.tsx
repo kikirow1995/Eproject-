@@ -115,10 +115,10 @@ function Sheet({ at }: { at: Asked }) {
       const places = [...new Set(got.done.map((x) => x.job))]
       const inside = useStore.getState().ui.screen === 'project' && places.length === 1 && useStore.getState().project?.id === places[0]
       if (n === 1) {
-        // straight to it, with a way back to where this was started
+        // straight to it, with a way back to where this was started. On the job already, any way back that there was is kept
         const { job, cert } = got.done[0]
         if (useStore.getState().project?.id !== job) await openProject(job)
-        setUi({ screen: 'project', tab: 'certs', certId: cert, ...(inside ? {} : { from }) })
+        setUi({ screen: 'project', tab: 'certs', certId: cert, from: inside ? st.ui.from : from })
       } else if (inside) setUi({ tab: 'certs', certId: undefined })
       else setUi({ screen: 'library', libView: undefined })
       const where = places.length === 1 ? ` ${got.made.length ? 'on a new job,' : 'on'} ${got.done[0].name}` : ` on ${places.length} jobs`

@@ -1,50 +1,59 @@
 import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
-import { AssetsTab } from './features/AssetsTab'
-import { CircuitsTab } from './features/CircuitsTab'
-import { Find } from './features/Find'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobMenuHost } from './features/JobMenu'
-import { JobsScreen } from './features/Jobs'
-import { ModelTab } from './features/ModelTab'
-import { MoreTab } from './features/MoreTab'
-import { NotesTab } from './features/NotesTab'
-import { ProgressTab } from './features/ProgressTab'
-import { SettingsScreen } from './features/Settings'
-import { TestTab } from './features/TestTab'
-import { ToolsScreen } from './features/Tools'
 import { openCount } from './model/notes'
 import { overall } from './model/progress'
+import { emptyPages } from './model/share'
 import { readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary, PopUp } from './ui/ErrorBoundary'
 import { Hosts } from './ui/Hosts'
 import { dialogOpen, fmtDate, Modal } from './ui/kit'
 import { goToPlace, startBack } from './platform/back'
-import { TourHost, openTourMenu } from './tour/state'
-import { twice } from './ui/lazy'
+import { TourHost, openTourMenu, useTour } from './tour/state'
+import { fetchTheRest, soon, twice } from './ui/lazy'
+import { Loading } from './ui/Loading'
+import { NewerLine } from './ui/NewerLine'
 import { doneImporting, useImporting } from './certs/importing'
 import { tellUs, useTelling } from './features/feedback'
 // always to hand: it is wanted most when something will not load
 import FeedbackSheet from './features/FeedbackSheet'
 import { doneSending, useSending } from './features/papers'
+import { doneSendingCert, useSendingCert } from './certs/sending'
 import { Logo, useCompany } from './ui/Company'
-import { useAccount, type Role } from './account/state'
+import { doneAsking, doneSaying, useAccount, type Role } from './account/state'
 
-const CertsTab = lazy(() => twice(() => import('./certs/CertsTab')).then((m) => ({ default: m.CertsTab })))
-const LibraryScreen = lazy(() => twice(() => import('./certs/Library')).then((m) => ({ default: m.LibraryScreen })))
+// Home comes with the app; every other page follows it, the ones used most first
+const ModelTab = soon(() => import('./features/ModelTab').then((m) => m.ModelTab))
+const CircuitsTab = soon(() => import('./features/CircuitsTab').then((m) => m.CircuitsTab))
+const TestTab = soon(() => import('./features/TestTab').then((m) => m.TestTab))
+const CertsTab = soon(() => import('./certs/CertsTab').then((m) => m.CertsTab))
+const NotesTab = soon(() => import('./features/NotesTab').then((m) => m.NotesTab))
+const MoreTab = soon(() => import('./features/MoreTab').then((m) => m.MoreTab))
+const JobsScreen = soon(() => import('./features/Jobs').then((m) => m.JobsScreen))
+const PapersScreen = soon(() => import('./features/Papers').then((m) => m.PapersScreen))
+const LibraryScreen = soon(() => import('./certs/Library').then((m) => m.LibraryScreen))
+const AssetsTab = soon(() => import('./features/AssetsTab').then((m) => m.AssetsTab))
+const ProgressTab = soon(() => import('./features/ProgressTab').then((m) => m.ProgressTab))
+const ToolsScreen = soon(() => import('./features/Tools').then((m) => m.ToolsScreen))
+const SettingsScreen = soon(() => import('./features/Settings').then((m) => m.SettingsScreen))
+const Lab = soon(() => import('./features/Lab').then((m) => m.default))
 // only in the app at all where people sign in
-const nothing = (): Promise<{ default: ComponentType }> => Promise.resolve({ default: () => null })
-const AccountScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Account')).then((m) => ({ default: m.AccountScreen })) : nothing)
-const PeopleScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/People')) : nothing)
-const RequestsScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Requests')) : nothing)
-const CustomerHome = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/CustomerHome')) : nothing)
-const FeedbackScreen = lazy<ComponentType>(__ACCOUNTS__ ? () => twice(() => import('./account/Feedback')) : nothing)
-const PapersScreen = lazy(() => twice(() => import('./features/Papers')).then((m) => ({ default: m.PapersScreen })))
+const nothing = (): null => null
+const Find = soon(() => import('./features/Find').then((m) => m.Find), nothing)
+const RequestsScreen = __ACCOUNTS__ ? soon(() => import('./account/Requests').then((m) => m.default)) : nothing
+const PeopleScreen = __ACCOUNTS__ ? soon(() => import('./account/People').then((m) => m.default)) : nothing
+const AccountScreen = __ACCOUNTS__ ? soon(() => import('./account/Account').then((m) => m.AccountScreen)) : nothing
+const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').then((m) => m.default)) : nothing
+const FeedbackScreen = __ACCOUNTS__ ? soon(() => import('./account/Feedback').then((m) => m.default)) : nothing
+const AskHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/AskFor'))) : nothing
+const WordsHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/SendLink'))) : nothing
 const ImportHost = lazy(() => twice(() => import('./certs/ImportCerts')))
 const SendPaperHost = lazy(() => twice(() => import('./features/SendPaper')))
-const Lab = lazy(() => twice(() => import('./features/Lab')))
+const SendCertHost = lazy(() => twice(() => import('./certs/SendCert')))
 
-let started = false
+/** What is on the device is being read. */
+let opening = false
 
 /** With nothing drawn, the ones there is a use for: only certificates, or only a quote or an invoice. */
 const CERTS_ONLY: Tab[] = ['certs', 'notes', 'more']
@@ -53,7 +62,7 @@ const CERTS_ONLY: Tab[] = ['certs', 'notes', 'more']
 const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. */ client?: ReactNode; icon: ReactNode; phone?: boolean }[] = [
   // both words do not fit along the bottom of a phone
   { id: 'model', label: 'Model', client: <span>Look<span className="desk-only"> round</span></span>, icon: <DraftingCompass size={20} />, phone: true },
-  { id: 'circuits', label: 'Circuits', icon: <CircuitBoard size={20} />, phone: true },
+  { id: 'circuits', label: 'Circuits', client: <span><span className="desk-only">Fuse board</span><span className="phone-only">Fuses</span></span>, icon: <CircuitBoard size={20} />, phone: true },
   { id: 'test', label: 'Test', client: 'Readings', icon: <Activity size={20} />, phone: true },
   { id: 'certs', label: 'Certs', icon: <FileText size={20} />, phone: true },
   { id: 'assets', label: 'Assets', icon: <Package size={20} /> },
@@ -76,11 +85,12 @@ const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[];
 ]
 
 /** A way straight back to the page this one was jumped to from, or to the job that is open behind it. */
-function BackBar({ inProject }: { inProject: boolean }) {
+function BackBar({ inProject, theirs }: { inProject: boolean; /** The bar of another company's job is there, and goes back to where it was opened from. */ theirs?: boolean }) {
   const from = useStore((s) => s.ui.from)
   const screen = useStore((s) => s.ui.screen)
   const job = useStore((s) => s.project?.name)
   const { setUi } = useStore.getState()
+  if (theirs && !from?.project) return null
   if (from)
     return (
       <div className="back-bar">
@@ -115,8 +125,10 @@ export default function App() {
   const ro = useStore(readOnly)
   const shared = useStore((s) => s.project?.shared)
   const viewAs = useStore((s) => !!s.own)
+  const bare = useStore((s) => (s.project && (s.project.shared || s.own) ? emptyPages(s.project).join() : ''))
   const company = useCompany()
   const lab = useStore((s) => !!s.ui.labId)
+  const finding = useStore((s) => !!s.ui.explorer)
   const locked = useStore((s) => s.locked)
   const from = useStore((s) => s.project?.from?.name)
   const role = useAccount((s) => s.me?.role)
@@ -127,15 +139,26 @@ export default function App() {
   const customer = role === 'customer'
   const [menu, setMenu] = useState(false)
   const sending = useSending((s) => !!s.at)
+  const sendingCert = useSendingCert((s) => !!s.at)
   const importing = useImporting((s) => !!s.at)
   const telling = useTelling((s) => s.up)
+  const words = useAccount((s) => !!s.words)
+  const asking = useAccount((s) => !!s.asking)
+  // a demo of the pages starts each of its parts with none of them half used
+  const pages = useTour((s) => s.pages)
   const { setUi } = useStore.getState()
 
   useEffect(() => {
-    if (started) return
-    started = true
     startBack()
-    void useStore.getState().init()
+    if (opening || useStore.getState().ready) return
+    opening = true
+    void useStore
+      .getState()
+      .init()
+      .finally(() => {
+        opening = false
+        void fetchTheRest()
+      })
   }, [])
 
   // Find and Undo are one key away, wherever you are
@@ -165,25 +188,34 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  if (!ready)
-    return (
-      <div className="row center" style={{ height: '100%', flexDirection: 'column', gap: 14 }}>
-        <div className="brand-mark">
-          <Zap size={26} />
-        </div>
-        <div className="muted">Loading…</div>
-      </div>
-    )
+  if (!ready) return <Loading />
 
   const inProject = screen === 'project' && hasProject
   const fallback = <div className="page muted">Loading…</div>
   const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who))
   // on a phone there is room for so many along the bottom
   const few = screens.length <= 5
+  /** Another company's, opened by the creator. */
+  const theirs = !!from && inProject && !viewAs
+  const closeTheirs = () => {
+    const to = useStore.getState().ui.from
+    // back on whoever's card it was opened from
+    void goToPlace(to && !to.project ? to : { ui: { screen: 'people' } })
+  }
   const leave = () => (inProject ? void useStore.getState().closeProject() : setUi({ screen: 'home' }))
   // on a phone, what is reached through More lights More up
   const underMore = tab === 'assets' || tab === 'progress'
-  const tabs = only ? TABS.filter((t) => CERTS_ONLY.includes(t.id) || t.id === tab) : TABS
+  const tabs = TABS.filter((t) => t.id === tab || ((!only || CERTS_ONLY.includes(t.id)) && !bare.split(',').includes(t.id)))
+  // at the foot of the side menu, on every page
+  const demos = (
+    <>
+      <span className="spacer desk-only" />
+      <button className="nav-item desk-only" onClick={() => void openTourMenu()} title="Demos: watch how everything is done" data-tour="demo">
+        <CirclePlay size={20} />
+        Demos
+      </button>
+    </>
+  )
   return (
     <div className={`app ${ro && inProject ? 'ro' : ''}`}>
       <nav className="nav" aria-label="Main">
@@ -227,18 +259,12 @@ export default function App() {
               <Search size={20} />
               Find
             </button>
-            <span className="spacer" />
-            {!ro && (
-              <button className="nav-item desk-only" onClick={() => void openTourMenu()} title="Guided demo — watch how everything is done" data-tour="demo">
-                <CirclePlay size={20} />
-                Demo
-              </button>
-            )}
+            {!ro && demos}
           </>
         ) : (
           <>
             {screens.map((t) => (
-              <button key={t.id} className={`nav-item ${screen === t.id ? 'on' : ''} ${t.phone || few ? '' : 'desk-only'}`} onClick={() => setUi({ screen: t.id })} data-tour={(t.who || t.id === 'jobs') && `nav-${t.id}`}>
+              <button key={t.id} className={`nav-item ${screen === t.id ? 'on' : ''} ${t.phone || few ? '' : 'desk-only'}`} onClick={() => setUi({ screen: t.id, ...(t.id === 'tools' && screen === 'tools' ? { calc: undefined } : {}) })} data-tour={(t.who || t.id === 'jobs') && `nav-${t.id}`}>
                 {t.icon}
                 {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
@@ -257,11 +283,13 @@ export default function App() {
                 {!!told && <span className="badge">{told}</span>}
               </button>
             )}
+            {demos}
           </>
         )}
       </nav>
       <main className="main">
-        <BackBar inProject={inProject} />
+        <BackBar inProject={inProject} theirs={theirs} />
+        {!inProject && <NewerLine />}
         {locked && !viewAs && !(inProject && !ro) && screen !== 'account' && (
           <div className="ro-bar" role="status">
             <Lock size={15} />
@@ -271,14 +299,13 @@ export default function App() {
             </button>
           </div>
         )}
-        {from && inProject && !viewAs && (
+        {theirs && (
           <div className="ro-bar" role="status" data-tour="theirs">
             <Users size={15} />
             <span className="grow ellipsis">
-              {from}
-              <span className="desk-only">’s job. What you change is saved to it</span>
+              {from}’s job<span className="desk-only">. What you change is saved to it</span>
             </span>
-            <button className="btn sm" onClick={() => void useStore.getState().closeProject().then(() => setUi({ screen: 'people' }))}>
+            <button className="btn sm" onClick={closeTheirs}>
               Close it
             </button>
           </div>
@@ -305,7 +332,7 @@ export default function App() {
             )}
           </div>
         )}
-        <ErrorBoundary key={`${screen}:${inProject ? tab : ''}`} leaveLabel="Home" onLeave={leave} onTell={tellUs}>
+        <ErrorBoundary key={`${screen}:${inProject ? tab : ''}:${pages}`} leaveLabel="Home" onLeave={leave} onTell={tellUs}>
           <Suspense fallback={fallback}>
             {inProject ? (
               <>
@@ -325,9 +352,7 @@ export default function App() {
             ) : screen === 'tools' ? (
               <ToolsScreen />
             ) : screen === 'papers' && role !== 'customer' ? (
-              <Suspense fallback={fallback}>
-                <PapersScreen />
-              </Suspense>
+              <PapersScreen />
             ) : screen === 'library' ? (
               <LibraryScreen />
             ) : screen === 'account' ? (
@@ -346,7 +371,7 @@ export default function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <Find />
+      {finding && <Find />}
       <JobMenuHost />
       {menu && (
         <Modal title="Go to" onClose={() => setMenu(false)}>
@@ -363,7 +388,7 @@ export default function App() {
                 </button>
               ))}
             <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>
-              <CirclePlay size={20} /> Guided demo
+              <CirclePlay size={20} /> Demos
             </button>
             {!role && (
               <button className="go-item" onClick={() => (setMenu(false), tellUs())}>
@@ -378,12 +403,27 @@ export default function App() {
           <SendPaperHost />
         </PopUp>
       )}
+      {sendingCert && (
+        <PopUp onGone={doneSendingCert}>
+          <SendCertHost />
+        </PopUp>
+      )}
       {importing && (
         <PopUp onGone={doneImporting}>
           <ImportHost />
         </PopUp>
       )}
       {telling && <FeedbackSheet />}
+      {words && (
+        <PopUp onGone={doneSaying}>
+          <WordsHost />
+        </PopUp>
+      )}
+      {asking && (
+        <PopUp onGone={doneAsking}>
+          <AskHost />
+        </PopUp>
+      )}
       <Hosts />
       <TourHost />
     </div>

@@ -92,7 +92,7 @@
   }
   /* between the stick and the buttons */
   .walk .walk-hint {
-    left: calc(150px + var(--safe-l));
+    left: 150px;
     right: 82px;
   }
 }
@@ -197,21 +197,22 @@
 
 /* showing somebody round */
 .show-round {
-  left: calc(152px + var(--safe-l));
+  left: 152px;
   right: calc(var(--acts, 68px) + 6px);
   bottom: 14px;
   max-width: 520px;
   margin-inline: auto;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 6px;
-  padding: 8px;
+  gap: 0 6px;
+  padding: 6px 8px;
 }
-.show-round > .grow {
-  min-width: 0;
-}
+/* across the whole width, under the name of the room and the buttons either side of it */
 .round-what {
-  max-height: 5.4em;
+  grid-column: 1 / -1;
+  max-height: 4.3em;
+  padding: 0 6px 4px;
   overflow: auto;
 }
 
@@ -241,7 +242,7 @@
     bottom: calc(152px + var(--sheet, 0px));
   }
   .round-what {
-    max-height: 9em;
+    max-height: 5.8em;
   }
   /* clear of the buttons beside it */
   .view3d .diagram-hud {
@@ -290,6 +291,8 @@
     right: 0;
     bottom: calc(100% + 8px);
     max-height: calc(var(--room-h, 100vh) - 176px);
+    /* where there is not the room for them all, half of the next is seen: there are more to scroll to */
+    max-height: calc(round(down, var(--room-h, 100vh) - 200px, 38px) + 24px);
   }
   [data-short] .hud-row {
     min-height: 38px;
@@ -330,6 +333,12 @@
   }
 }
 @media (max-height: 520px) and (min-width: 600px) {
+  /* not the height for them all one under another */
+  .hud-more {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 424px;
+  }
   /* what is said along the top comes down to it */
   [data-low] .joystick {
     bottom: 8px;

@@ -1,11 +1,12 @@
 // The pieces notes are made of: the line a note is written on, the sheet it is
 // changed in, and the list of notes that goes in every item's own panel.
 
-import { ClipboardList, Check, Eye, EyeOff, Footprints, MapPin, Pin, Plus, Search, Trash2 } from 'lucide-react'
+import { ClipboardList, Check, Eye, EyeOff, Footprints, MapPin, Pin, Plus, Search, StickyNote, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { NOTE_KIND, NOTE_KINDS, WAITING_ON, addNote, ago, editNote, guessKind, notesOn, removeNote, setDone, subjectOf } from '../model/notes'
+import { NOTE_KIND, NOTE_KINDS, WAITING_ON, addNote, ago, editNote, guessKind, noteToObs, notesOn, obsToNote, remarkOn, remarkToNote, removeNote, setDone, setRemark, subjectOf, writer } from '../model/notes'
 import { buildIndex, find, type Found } from '../model/search'
-import { readOnly, useProject, useStore } from '../model/store'
+import { shareFor } from '../model/share'
+import { readOnly, useProject, useStore, type Target } from '../model/store'
 import type { ID, Note, NoteKind, NoteOn } from '../model/types'
 import { Field, Modal, Toggle, confirmDialog, fmtDate } from '../ui/kit'
 import { today } from '../model/ops'
@@ -50,8 +51,8 @@ export function PinPicker({ onPick, onClose }: { onPick: (on: { t: NoteOn; id?: 
             <button key={f.key} className="list-item" onClick={() => onPick({ t: NOTE_ON[f.type]!, id: f.id })}>
               <span className="swatch" style={{ background: f.color ?? 'var(--line-2)' }} />
               <div className="grow" style={{ minWidth: 0 }}>
-                <div className="ellipsis">{f.title}</div>
-                <div className="ellipsis tiny muted">{[f.sub, f.where].filter(Boolean).join(' — ')}</div>
+                <div className="two-lines">{f.title}</div>
+                <div className="two-lines tiny muted">{[f.sub, f.where].filter(Boolean).join(' — ')}</div>
               </div>
             </button>
           ))}
@@ -147,7 +148,7 @@ export function QuickNote({ on, placeholder, pick, onAdded }: { on?: { t: NoteOn
     const guess = kind === 'note' ? guessKind(t) : undefined
     const k = guess?.kind ?? kind
     const w = k === 'waiting' ? (who.trim() || guess?.who) : undefined
-    const by = act().settings.engineers.length === 1 ? act().settings.engineers[0].name : undefined
+    const by = writer(act().settings)
     let made: Note | undefined
     act().mutate((d) => {
       made = { ...addNote(d, { text: t, kind: k, who: w, on: on ?? pin, client: client || undefined, by, ...(due && k !== 'note' ? { due } : {}) }) }
@@ -204,13 +205,102 @@ export function QuickNote({ on, placeholder, pick, onAdded }: { on?: { t: NoteOn
   )
 }
 
-export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
+/** What a note says, what it is about and when it is wanted: for its own sheet, and for its panel on the plan. */
+export function NoteFields({ id }: { id: ID }) {
   const p = useProject()
   const n = (p.notebook ?? []).find((x) => x.id === id)
   const [picking, setPicking] = useState(false)
   if (!n) return null
   const set = (fn: (x: Note) => void, key?: string) => act().mutate((d) => editNote(d, id, fn), key)
   const s = subjectOf(p, n.on)
+  return (
+    <>
+      <Field label="Note">
+        <textarea rows={4} value={n.text} onChange={(e) => set((x) => void (x.text = e.target.value), `nt${id}`)} autoFocus={!n.text} />
+      </Field>
+      <KindPicker value={n.kind} onChange={(k) => set((x) => void (x.kind = k))} />
+      {n.kind === 'waiting' && (
+        <Field label="Waiting on">
+          <WhoInput
+            value={n.who ?? ''}
+            onChange={(v) => {
+              set((x) => void (x.who = v || undefined), `nw${id}`)
+            }}
+          />
+        </Field>
+      )}
+      <div className="grid c2">
+        <Field label="About">
+          <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => setPicking(true)}>
+            <Pin size={15} /> <span className="ellipsis">{n.on.t === 'job' ? 'The job as a whole' : s?.name ?? 'Something no longer there'}</span>
+          </button>
+        </Field>
+        <Field label="To be done by">
+          <input type="date" value={n.due ?? ''} onChange={(e) => set((x) => void (x.due = e.target.value || undefined))} />
+        </Field>
+      </div>
+      {n.kind !== 'note' && <DuePicks value={n.due} onChange={(v) => set((x) => void (x.due = v))} />}
+      <PhotosOn on={{ t: 'note', id }} />
+      {n.kind !== 'note' && <Toggle label={n.done ? `Done${n.doneAt ? ` — ${fmtDate(n.doneAt)}` : ''}` : 'Done'} checked={!!n.done} onChange={(v) => act().mutate((d) => setDone(d, id, v))} />}
+      <Toggle label="Show this note to the client" checked={!!n.client} onChange={(v) => set((x) => void (x.client = v || undefined))} />
+      <div className="tiny faint">
+        Written {ago(n.created)}
+        {n.by ? ` by ${n.by}` : ''}
+        {n.updated ? ` · changed ${ago(n.updated)}` : ''}
+      </div>
+      {picking && (
+        <PinPicker
+          onClose={() => setPicking(false)}
+          onPick={(o) => {
+            set((x) => void (x.on = o))
+            setPicking(false)
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+/** Something found that belongs on the report after all, or that was only ever for the electrician: from the one to the other, with its words, its place and its photos. */
+export function PutOnReport({ id, onDone }: { id: ID; onDone?: () => void }) {
+  return (
+    <button
+      className="btn sm"
+      title="Make this an observation: it goes on the report once it has a code"
+      onClick={() => {
+        act().mutate((d) => noteToObs(d, id))
+        if (act().ui.selection?.t === 'note') act().select({ t: 'obs', id })
+        act().toastUndo('Now an observation. Give it its code.')
+        onDone?.()
+      }}
+    >
+      <TriangleAlert size={15} /> Put it on the report
+    </button>
+  )
+}
+
+export function KeepAsNote({ id, onDone }: { id: ID; onDone?: () => void }) {
+  return (
+    <button
+      className="btn sm"
+      title="Take this off the report and keep it as a note that only you see"
+      onClick={() => {
+        act().mutate((d) => obsToNote(d, id))
+        if (act().ui.selection?.t === 'obs') act().select({ t: 'note', id })
+        act().toastUndo('Now a note of yours. It is off the report.')
+        onDone?.()
+      }}
+    >
+      <StickyNote size={15} /> Make it a private note
+    </button>
+  )
+}
+
+export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
+  const p = useProject()
+  const n = (p.notebook ?? []).find((x) => x.id === id)
+  if (!n) return null
+  const target: Target | undefined = n.at ? { t: 'note', id } : subjectOf(p, n.on)?.target
   return (
     <Modal
       title={NOTE_KIND[n.kind].label}
@@ -238,64 +328,65 @@ export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
       }
     >
       <div className="col gap12">
-        <Field label="Note">
-          <textarea rows={4} value={n.text} onChange={(e) => set((x) => void (x.text = e.target.value), `nt${id}`)} autoFocus={!n.text} />
-        </Field>
-        <KindPicker value={n.kind} onChange={(k) => set((x) => void (x.kind = k))} />
-        {n.kind === 'waiting' && (
-          <Field label="Waiting on">
-            <WhoInput
-              value={n.who ?? ''}
-              onChange={(v) => {
-                set((x) => void (x.who = v || undefined), `nw${id}`)
-              }}
-            />
-          </Field>
-        )}
-        <div className="grid c2">
-          <Field label="About">
-            <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => setPicking(true)}>
-              <Pin size={15} /> <span className="ellipsis">{n.on.t === 'job' ? 'The job as a whole' : s?.name ?? 'Something no longer there'}</span>
-            </button>
-          </Field>
-          <Field label="To be done by">
-            <input type="date" value={n.due ?? ''} onChange={(e) => set((x) => void (x.due = e.target.value || undefined))} />
-          </Field>
+        <NoteFields id={id} />
+        <div className="row wrap" style={{ gap: 6 }}>
+          {target && (
+            <>
+              <button className="btn sm" onClick={() => (onClose(), act().goTo(target))}>
+                <MapPin size={15} /> Show it on the plan
+              </button>
+              <button className="btn sm" onClick={() => (onClose(), act().goTo(target, true))}>
+                <Footprints size={15} /> Walk there
+              </button>
+            </>
+          )}
+          <PutOnReport id={id} onDone={onClose} />
         </div>
-        {n.kind !== 'note' && <DuePicks value={n.due} onChange={(v) => set((x) => void (x.due = v))} />}
-        <PhotosOn on={{ t: 'note', id }} />
-        {n.kind !== 'note' && <Toggle label={n.done ? `Done${n.doneAt ? ` — ${fmtDate(n.doneAt)}` : ''}` : 'Done'} checked={!!n.done} onChange={(v) => act().mutate((d) => setDone(d, id, v))} />}
-        <Toggle label="Show this note to the client" checked={!!n.client} onChange={(v) => set((x) => void (x.client = v || undefined))} />
-        <div className="tiny faint">
-          Written {ago(n.created)}
-          {n.by ? ` by ${n.by}` : ''}
-          {n.updated ? ` · changed ${ago(n.updated)}` : ''}
-        </div>
-        {s?.target && (
-          <div className="row" style={{ gap: 6 }}>
-            <button className="btn sm" onClick={() => (onClose(), act().goTo(s.target!))}>
-              <MapPin size={15} /> Show it on the plan
-            </button>
-            <button className="btn sm" onClick={() => (onClose(), act().goTo(s.target!, true))}>
-              <Footprints size={15} /> Walk there
-            </button>
-          </div>
-        )}
       </div>
-      {picking && (
-        <PinPicker
-          onClose={() => setPicking(false)}
-          onPick={(o) => {
-            set((x) => void (x.on = o))
-            setPicking(false)
-          }}
-        />
-      )}
     </Modal>
   )
 }
 
-/** The notes pinned to one thing, in that thing's own panel — with a line to add another. */
+/**
+ * What has been written in the remarks box of a thing. The box is only there where something was: new words go in the
+ * notes, which ask whether the client is to see them. A remark goes in the client's copy with the rest, unless remarks
+ * are left out of it. `alone`: in a window of its own, where the box is there with nothing in it too.
+ */
+export function Remarks({ on, alone, onMoved }: { on: { t: NoteOn; id?: ID }; alone?: boolean; onMoved?: () => void }) {
+  const p = useProject()
+  // cleared to be written again, it does not go from under the hand
+  const [writing, setWriting] = useState(false)
+  const text = remarkOn(p, on)
+  if (!text.trim() && !writing && !alone) return null
+  const goes = shareFor(p).remarks
+  return (
+    <div className="col" style={{ gap: 4, marginTop: 6 }} data-edit>
+      <Field label="Remarks">
+        <textarea rows={alone ? 5 : 2} value={text} autoFocus={alone} onFocus={() => setWriting(true)} onBlur={() => setWriting(false)} onChange={(e) => act().mutate((d) => setRemark(d, on, e.target.value), `rm${on.t}${on.id ?? ''}`)} />
+      </Field>
+      <div className="row wrap" style={{ gap: 6 }}>
+        <span className="tiny muted grow">
+          {goes ? <Eye size={12} style={{ verticalAlign: -2 }} /> : <EyeOff size={12} style={{ verticalAlign: -2 }} />} {goes ? 'In the client’s copy' : 'Kept out of the client’s copy'}
+        </span>
+        {text.trim() && (
+          <button
+            className="btn sm"
+            title="Keep these words as a note that only you see"
+            onClick={() => {
+              act().mutate((d) => remarkToNote(d, on, writer(act().settings)))
+              act().toastUndo('Now a note of yours. The client does not see it.')
+              onMoved?.()
+            }}
+          >
+            <StickyNote size={15} /> Make it a private note
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** The photos of one thing, what was remarked of it and the notes pinned to it, in its own panel — with a line to add another. */
 export function NotesOn({ on }: { on: { t: NoteOn; id?: ID } }) {
   const p = useProject()
   const ro = useStore(readOnly)
@@ -305,6 +396,7 @@ export function NotesOn({ on }: { on: { t: NoteOn; id?: ID } }) {
   return (
     <div className="notes-on">
       <PhotosOn on={on} />
+      {!ro && <Remarks on={on} />}
       <div className="section-title" style={{ margin: '6px 0 2px' }}>
         Notes{list.length ? ` · ${list.length}` : ''}
       </div>
@@ -329,7 +421,7 @@ export function NotesOn({ on }: { on: { t: NoteOn; id?: ID } }) {
             <div className="note-meta">
               <span className="note-tag">{n.kind === 'waiting' ? `Waiting on ${n.who ?? 'someone'}` : NOTE_KIND[n.kind].label}</span>
               <span>{ago(n.created)}</span>
-              {n.client && (
+              {n.client && !ro && (
                 <span title="The client sees this note">
                   <Eye size={12} style={{ verticalAlign: -2 }} />
                 </span>

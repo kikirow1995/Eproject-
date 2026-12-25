@@ -1,0 +1,474 @@
+/* The calculators: the list of them, and the one that is open. */
+.calc-wide,
+.calc-one {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+}
+.calc-wide {
+  grid-template-columns: 268px minmax(0, 1fr);
+}
+.calc-one {
+  grid-template-columns: minmax(0, 1fr);
+  container: calcs / size;
+}
+.calc-side {
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px calc(24px + var(--safe-b));
+}
+.calc-side > * {
+  flex: 0 0 auto;
+}
+.calc-side .section-title {
+  margin: 0 0 6px;
+}
+.calc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(262px, 1fr));
+  gap: 6px;
+}
+/* beside the one that is open: a line for each, as many as will go on the screen */
+.calc-side.calc-beside {
+  gap: 7px;
+  padding: 10px 10px 8px;
+  border-right: 1px solid var(--line);
+  background: var(--bg-2);
+}
+.calc-beside .calc-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+}
+.calc-beside .section-title {
+  margin: 0 0 2px 10px;
+}
+.calc-beside .do-item {
+  min-height: 30px;
+  padding: 1px 10px;
+  gap: 10px;
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: 13.5px;
+}
+.calc-beside .do-item small {
+  display: none;
+}
+.calc-beside .do-item:hover {
+  background: var(--panel-2);
+}
+.calc-beside .do-item.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.calc-page {
+  container: calc / inline-size;
+  /* what the page keeps clear at its edges: the answer goes right up to them, and nothing shows past it as it goes by */
+  --edge: 16px;
+}
+.calc-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-bottom: 14px;
+}
+.calc-head h2 {
+  font-size: 19px;
+}
+
+/* one under the other, with the answer held at the top while the boxes under it are filled in */
+.calc-two {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+/* they share the width between them */
+.calc-in .seg {
+  display: flex;
+  width: auto;
+}
+.calc-in .seg button {
+  flex: 1 1 auto;
+}
+.calc-in,
+.calc-rest {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.calc-out {
+  display: contents;
+}
+.calc-ans {
+  order: -1;
+  position: sticky;
+  top: calc(-1 * var(--edge));
+  z-index: 3;
+  margin: calc(-1 * var(--edge)) calc(-1 * var(--edge)) -6px;
+  padding: 10px var(--edge) 6px;
+  background: var(--bg);
+}
+.calc-rest:empty,
+.calc-steps:empty {
+  display: none;
+}
+/* a box that is gone to is not to be left under the answer */
+.calc-in :is(input, select) {
+  scroll-margin: 150px 0 40px;
+}
+/* side by side, wherever there is the width for it: a phone on its side has that, and no height to spare */
+@container calc (min-width: 540px) {
+  .calc-two {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 18px;
+  }
+  .calc-out {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .calc-ans {
+    margin: calc(-1 * var(--edge)) 0 -4px;
+    padding: var(--edge) 0 4px;
+  }
+  /* there it is beside them, and only the name of the box has to come with it */
+  .calc-in :is(input, select) {
+    scroll-margin: 26px 0 12px;
+  }
+}
+@container calc (min-width: 860px) {
+  .calc-two {
+    gap: 26px;
+  }
+}
+
+.calc-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 11px;
+  border: 1px solid var(--line-2);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.calc-answer.pass {
+  border-left-color: var(--ok);
+}
+.calc-answer.fail {
+  border-left-color: var(--bad);
+}
+.calc-figs {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+}
+.calc-figs > div {
+  min-width: 0;
+}
+.calc-figs > div > .tiny {
+  display: block;
+}
+.calc-figs b {
+  display: block;
+  font-size: 30px;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.calc-figs > div:nth-child(2) b {
+  color: var(--muted);
+}
+.calc-figs b small {
+  margin-left: 4px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.calc-figs > .chip {
+  margin: 0 0 5px auto;
+}
+.calc-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.calc-facts b {
+  color: var(--text);
+}
+.calc-bad,
+.calc-facts .calc-bad b,
+.calc-figs > div:nth-child(2) b.calc-bad {
+  color: var(--bad);
+}
+.calc-say {
+  line-height: 1.35;
+}
+/* very little left to see it in, as with a keyboard up: the figures alone are held there */
+@container calcs ((max-width: 539px) and (max-height: 400px)) or (max-height: 200px) {
+  .calc-ans {
+    padding-block: 5px 4px;
+  }
+  .calc-answer {
+    padding: 5px 12px 6px;
+  }
+  .calc-figs b {
+    font-size: 22px;
+  }
+  .calc-facts,
+  .calc-say {
+    display: none;
+  }
+}
+@container calcs (max-width: 539px) and (max-height: 400px) {
+  .calc-in :is(input, select) {
+    scroll-margin-top: 84px;
+  }
+}
+
+.calc-sums {
+  margin: 0;
+}
+.calc-row {
+  display: contents;
+}
+.calc-small {
+  margin: 0;
+  line-height: 1.45;
+}
+.calc-title {
+  margin: 4px 0 -6px;
+}
+.calc-steps .do-item > svg:last-child {
+  color: var(--faint);
+}
+.calc-ticks {
+  gap: 2px 18px;
+}
+/* the colour of a circuit stays a square */
+.calc-picks .do-item > .swatch {
+  flex: 0 0 auto;
+}
+.calc-in .fold {
+  padding: 4px 12px;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.calc-take {
+  align-self: flex-start;
+}
+.calc-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 3px 4px 3px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+}
+.calc-from > svg {
+  flex: 0 0 auto;
+  color: var(--accent-text);
+}
+.calc-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+/* three short boxes stay side by side on the narrowest phone */
+.calc-three.grid.c3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.calc-line {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.calc-line.row {
+  flex-direction: row;
+}
+.calc-line .icon-btn {
+  align-self: flex-end;
+}
+.calc-count {
+  flex: 0 0 84px;
+}
+/* what is in the box says what it is: its name is only for a screen reader */
+.calc-bare > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.calc-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* tables with a row or a figure to choose, which go in half the width of a phone on its side */
+.calc-tbl.tbl :is(th, td) {
+  padding-inline: 7px;
+}
+.calc-tbl.tbl th {
+  white-space: normal;
+  letter-spacing: 0.02em;
+}
+.calc-pick {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.calc-this td {
+  background: var(--accent-soft);
+}
+.calc-this .calc-pick {
+  font-weight: 750;
+}
+.calc-zs.tbl td {
+  padding: 3px 4px;
+}
+.calc-zs.tbl td:first-child {
+  padding-right: 10px;
+}
+.calc-zs.tbl th:not(:first-child) {
+  padding-right: 12px;
+}
+.calc-cell {
+  min-width: 62px;
+  min-height: 38px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.calc-cell:hover {
+  background: var(--panel-2);
+}
+.calc-cell.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.calc-cell b,
+.calc-cell small {
+  display: block;
+  line-height: 1.2;
+}
+.calc-cell small {
+  color: var(--muted);
+}
+.calc-rcds {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.calc-rcds button {
+  min-height: 42px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.calc-rcds button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.calc-rcds small,
+.calc-rcds b {
+  display: block;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.calc-rcds small {
+  color: var(--muted);
+}
+.calc-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+}
+.calc-bars > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 10px;
+}
+.calc-bars > div > :last-child {
+  text-align: right;
+}
+.calc-bars > .on {
+  font-weight: 700;
+}
+
+/* for a finger */
+@media (pointer: coarse), (max-height: 520px), (max-width: 760px) {
+  .calc-beside .do-item {
+    min-height: 40px;
+  }
+  .calc-in .btn.sm,
+  .calc-in .seg button {
+    height: 38px;
+  }
+  .calc-tbl .calc-pick {
+    min-height: 38px;
+    width: 100%;
+    text-align: left;
+  }
+  .calc-tbl:not(.calc-zs) td {
+    padding-block: 0;
+  }
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .calc-page {
+    --edge: 12px;
+  }
+  .calc-side {
+    padding: 12px 12px calc(20px + var(--safe-b));
+  }
+}

@@ -2,19 +2,22 @@
 // Type a few words, or browse the building room by room; tap to see it on the
 // plan, tap the footprints to be stood next to it in 3D.
 
-import { Building2, Cable, ChevronDown, ChevronRight, CornerDownLeft, FileText, FolderOpen, Footprints, LandPlot, Layers, NotebookText, Package, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
+import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileText, FolderOpen, Footprints, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from '../account/state'
-import { roomForItem } from '../geom/geom'
+import { type Put, roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
 import { circuitRef } from '../model/ops'
-import { FIND_GROUPS, buildIndex, find, tally, terms, type FindGroup, type Found } from '../model/search'
+import { FIND_GROUPS, buildIndex, find, lineFound, papersFound, tally, terms, type FindGroup, type Found } from '../model/search'
 import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
-import { migrate, useStore, wayBack, type Target } from '../model/store'
+import { migrate, readOnly, useStore, wayBack, type Target } from '../model/store'
 import { PHONE, useLayer } from '../ui/kit'
-import type { Asset, Board, Level, Observation, Point, Project, Road, Room } from '../model/types'
-import { KindIcon, OBS_COLOR } from '../plan/symbols'
+import type { Asset, Board, ID, Level, Observation, Point, Project, ProjectMeta, Road, Room } from '../model/types'
+import { ItemIcon, KindIcon, OBS_COLOR } from '../plan/symbols'
+import { AssetIcon } from './AssetIcon'
 import { storage } from '../platform/storage'
+import { useSought } from './jobs'
+import { pagesFound } from './pages'
 
 type Group = 'all' | FindGroup
 
@@ -29,38 +32,69 @@ const remember = (q: string) => {
   recent.length = Math.min(recent.length, 6)
 }
 
-/** The other builds on this device, read once for each state they were saved in. */
-const others = new Map<string, Found[]>()
+/** What is in the other jobs, read once for each state they were saved in. */
+const others = new Map<ID, { updated: string; list: Found[] }>()
+/** What there is to look through beyond the job that is open, and how much of it has been read so far. */
+interface Beyond {
+  list: Found[]
+  read: number
+  of: number
+}
+const NONE: Beyond = { list: [], read: 0, of: 0 }
 
-async function loadOthers(metas: { id: string; name: string; updated: string }[], skip: string | undefined): Promise<Found[]> {
-  const kv = await storage()
-  const out: Found[] = []
-  for (const m of metas) {
-    if (m.id === skip) continue
-    const key = `${m.id}:${m.updated}`
-    let list = others.get(key)
-    if (!list) {
-      const raw = await kv.get<Project>(`project:${m.id}`).catch(() => undefined)
-      if (!raw) continue
-      list = buildIndex(migrate(raw)).map((f) => ({ ...f, key: `${m.id}/${f.key}`, projectId: m.id, projectName: m.name }))
-      others.set(key, list)
-    }
-    out.push(...list)
+/**
+ * The other jobs. What the list knows of each without opening it is there at once, and what is inside them follows as they
+ * are read, a few at a time. `tell` says whether anybody is still waiting for it.
+ */
+async function readOthers(jobs: readonly ProjectMeta[], tell: (b: Beyond) => boolean): Promise<void> {
+  const inside = (m: ProjectMeta) => {
+    const had = others.get(m.id)
+    return had?.updated === m.updated ? had.list : undefined
   }
-  return out
+  const from = (m: ProjectMeta, list: Found[]) => list.map((f) => ({ ...f, key: `${m.id}/${f.key}`, projectId: m.id, projectName: m.name }))
+  const parts = jobs.map((m) => inside(m) ?? from(m, lineFound(m)))
+  let read = jobs.filter(inside).length
+  const say = () => tell({ list: parts.flat(), read, of: jobs.length })
+  if (!say() || read === jobs.length) return
+  const kv = await storage()
+  let at = performance.now()
+  for (const [i, m] of jobs.entries()) {
+    if (inside(m)) continue
+    const raw = await kv.get<Project>(`project:${m.id}`).catch(() => undefined)
+    if (raw) {
+      parts[i] = from(m, [...buildIndex(migrate(raw)), ...papersFound(m)])
+      others.set(m.id, { updated: m.updated, list: parts[i] })
+    }
+    read++
+    if (performance.now() - at < 300) continue
+    if (!say()) return
+    at = performance.now()
+  }
+  say()
 }
 
 /** Go to what was found: on the plan, or — walking — stood next to it. */
 export async function goFound(f: Found, walk?: boolean) {
   let s = useStore.getState()
+  if (f.run) {
+    s.setUi({ explorer: false })
+    return f.run()
+  }
   const from = wayBack(s)
-  if (f.projectId && f.projectId !== s.project?.id) {
-    await s.openProject(f.projectId)
+  const other = !!f.projectId && f.projectId !== s.project?.id
+  if (other) {
+    await s.openProject(f.projectId!)
     s = useStore.getState()
     if (s.project?.id !== f.projectId) return
   }
-  if (f.type === 'job') s.setUi({ screen: 'project', tab: 'more', moreView: 'project', explorer: false, from })
+  // another job opens as it does from the list. The one that is open already has nothing to show but what it says about itself
+  if (f.type === 'job') s.setUi({ screen: 'project', explorer: false, from, ...(other ? {} : { tab: 'more', moreView: 'project' }) })
   else if (f.type === 'cert') s.setUi({ screen: 'project', tab: 'certs', certId: f.id, explorer: false, from })
+  else if (f.type === 'quote' || f.type === 'invoice') s.setUi({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: f.type, paperId: f.id, explorer: false, from })
+  else if (f.type === 'day' || (f.type === 'photo' && !walk)) {
+    s.setUi({ screen: 'project', ...(f.type === 'day' ? { tab: 'progress' } : { tab: 'more', moreView: 'photos' }), explorer: false, from })
+    useSought.setState({ id: f.id })
+  }
   else if (f.type === 'diagram') s.setUi({ screen: 'project', tab: 'circuits', labId: f.id, explorer: false, from })
   else if (f.target) {
     s.goTo(f.target, walk)
@@ -91,11 +125,11 @@ function FoundIcon({ f }: { f: Found }) {
         </span>
       )
     case 'point':
-      return <KindIcon kind={f.kind ?? ''} color={col} size={22} />
+      return <KindIcon kind={f.kind ?? ''} way={f.way} color={col} size={22} />
     case 'cable':
       return <Cable size={16} color={col} />
     case 'asset':
-      return <Package size={16} color={col} />
+      return <AssetIcon kind={f.kind} size={17} color={col} />
     case 'ground':
       return <Trees size={16} color="var(--ok)" />
     case 'road':
@@ -105,15 +139,24 @@ function FoundIcon({ f }: { f: Found }) {
     case 'issue':
       return (
         <span className="chip" style={{ background: OBS_COLOR[f.code ?? 'NOTE'], color: '#111' }}>
-          {f.code}
+          {f.code ?? '?'}
         </span>
       )
     case 'cert':
       return <FileText size={16} color="var(--blue)" />
+    case 'quote':
+    case 'invoice':
+      return <PoundSterling size={16} color="var(--ok)" />
+    case 'day':
+      return <ClipboardList size={16} color="var(--blue)" />
+    case 'photo':
+      return <Images size={16} color="#38bdf8" />
     case 'diagram':
       return <Workflow size={16} color={col} />
     case 'job':
       return <FolderOpen size={17} color="var(--accent)" />
+    case 'page':
+      return f.icon ? <f.icon size={17} color="var(--muted)" /> : null
   }
 }
 
@@ -157,7 +200,7 @@ function FoundRow({ f, words, on, onGo, showBuild }: { f: Found; words: string[]
             <Marked text={line} words={words} />
           </div>
         )}
-        {showBuild && f.projectName && f.type !== 'job' && <div className="find-build">{f.projectName}</div>}
+        {showBuild && f.projectName && f.type !== 'job' && f.projectName !== f.title && <div className="find-build">{f.projectName}</div>}
       </div>
       {f.type === 'note' && f.target && (
         <button
@@ -201,14 +244,16 @@ function FindPanel() {
   const screen = useStore((s) => s.ui.screen)
   const first = useStore.getState().ui
   const { setUi } = useStore.getState()
+  const role = useAccount((s) => s.me?.role)
+  const ro = useStore(readOnly)
   // what a customer has is called a build on every page of theirs
-  const job = useAccount((s) => s.me?.role === 'customer') ? 'build' : 'job'
+  const job = role === 'customer' ? 'build' : 'job'
   const inProject = !!p && screen === 'project'
   const [q, setQ] = useState(first.findQuery ?? '')
   const [group, setGroup] = useState<Group>('all')
   const [everywhere, setEverywhere] = useState(!inProject)
   const [active, setActive] = useState(0)
-  const [rest, setRest] = useState<Found[]>([])
+  const [rest, setRest] = useState<Beyond>(NONE)
   const input = useRef<HTMLInputElement>(null)
   useLayer()
   const close = () => setUi({ explorer: false, findQuery: undefined, findFocus: undefined })
@@ -223,14 +268,28 @@ function FindPanel() {
   useEffect(() => {
     if (!everywhere) return
     let live = true
-    void loadOthers(metas, p?.id).then((list) => live && setRest(list))
+    void readOthers(
+      metas.filter((m) => m.id !== p?.id),
+      (b) => {
+        if (live) setRest(b)
+        return live
+      },
+    )
     return () => {
       live = false
     }
   }, [everywhere, metas, p?.id])
 
-  const mine = useMemo(() => (p ? buildIndex(p) : []), [p])
-  const pool = useMemo(() => (everywhere ? [...mine, ...rest] : mine), [everywhere, mine, rest])
+  const mine = useMemo(() => {
+    const line = p && metas.find((m) => m.id === p.id)
+    return p ? [...buildIndex(p), ...(line ? papersFound(line) : [])] : []
+  }, [p, metas])
+  // the app's own pages and calculators come up when they are asked for, and are not in the way of browsing the job
+  const pages = useMemo(() => (role === 'customer' || (inProject && ro) ? [] : pagesFound(role, inProject ? p : undefined)), [role, ro, inProject, p])
+  const asked = !!q.trim()
+  const pool = useMemo(() => [...mine, ...(everywhere ? rest.list : []), ...(asked ? pages : [])], [everywhere, mine, rest, asked, pages])
+  /** Not everything has been looked at yet: what is not found may be about to be. */
+  const reading = everywhere && rest.read < rest.of ? `Looking through ${rest.read} of ${rest.of} ${job}s…` : ''
   const words = useMemo(() => terms(q), [q])
   const counts = useMemo(() => tally(pool, q), [pool, q])
   const total = Object.values(counts).reduce((a, b) => a + b, 0)
@@ -271,7 +330,7 @@ function FindPanel() {
             <input
               ref={input}
               className="input"
-              placeholder={everywhere && !inProject ? `Search every ${job}…` : 'Find a room, circuit, socket, asset, note…'}
+              placeholder={everywhere && !inProject ? `Search every ${job}…` : 'Find a room, a circuit, a socket, a note…'}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               aria-label="Find anything"
@@ -298,7 +357,7 @@ function FindPanel() {
           {FIND_GROUPS.map((g) =>
             counts[g.id] || group === g.id ? (
               <button key={g.id} className={`find-chip ${group === g.id ? 'on' : ''}`} onClick={() => setGroup(group === g.id ? 'all' : g.id)}>
-                {g.label}
+                {g.id === 'jobs' && job === 'build' ? 'Builds' : g.label}
                 <b>{counts[g.id]}</b>
               </button>
             ) : null,
@@ -318,8 +377,8 @@ function FindPanel() {
           {searching ? (
             results.length ? (
               <>
-                <div className="find-note">
-                  {words.length ? `${results.length}${results.length === 250 ? '+' : ''} found. ` : ''}Tap to see it on the plan — the footprints put you next to it in 3D.
+                <div className="find-note" aria-live="polite">
+                  {[reading, words.length > 0 && !reading && `${results.length}${results.length === 250 ? '+' : ''} found.`, results.some((f) => f.target) && 'Tap to see it on the plan. The footprints put you next to it in 3D.'].filter(Boolean).join(' ')}
                 </div>
                 {results.map((f, i) => (
                   <FoundRow key={f.key} f={f} words={words} on={i === active} onGo={go} showBuild={everywhere} />
@@ -331,6 +390,12 @@ function FindPanel() {
                   </div>
                 )}
               </>
+            ) : reading ? (
+              <div className="find-empty" aria-live="polite">
+                <Search size={22} />
+                <div className="bold">{reading}</div>
+                <div className="small muted">Nothing for {q ? `“${q}”` : 'this'} so far.</div>
+              </div>
             ) : (
               <div className="find-empty">
                 <Search size={22} />
@@ -365,7 +430,9 @@ function FindPanel() {
                 <div className="find-empty">
                   <Search size={22} />
                   <div className="bold">Search every {job} on this device</div>
-                  <div className="small muted">A job, a client, an address, a room, a circuit, an asset tag, a serial number, a note, a certificate number — type any part of it.</div>
+                  <div className="small muted">
+                    Type any part of a client, an address, a certificate{job === 'job' ? ', a quote or an invoice number' : ' number'}, a room, a circuit, an asset tag, a serial number or a note{job === 'job' ? ' — or what you want to do, such as “volt drop” or “price list”' : ''}.
+                  </div>
                 </div>
               )}
             </>
@@ -394,7 +461,7 @@ function indexLevel(p: Project, l: Level): RoomNode[] {
     return n
   })
   const loose: RoomNode = { boards: [], points: [], assets: [], obs: [] }
-  const slot = (it: { x: number; y: number; angle?: number }) => by.get(roomForItem(l, { x: it.x, y: it.y, angle: it.angle ?? 0 })?.id ?? '') ?? loose
+  const slot = (it: Put) => by.get(roomForItem(l, it)?.id ?? '') ?? loose
   for (const b of p.boards) if (b.levelId === l.id) slot(b).boards.push(b)
   for (const pt of p.points) if (pt.levelId === l.id) slot(pt).points.push(pt)
   for (const a of p.assets) if (a.levelId === l.id) slot(a).assets.push(a)
@@ -426,7 +493,7 @@ function Tree({ p }: { p: Project }) {
             key={a.id}
             pad={pad}
             on={selId === a.id}
-            icon={<span className="dot" style={{ background: ASSET_CATEGORY[a.category]?.color, width: 12, height: 12, borderRadius: 3 }} />}
+            icon={<AssetIcon kind={a.kind ?? a.category} size={16} color={ASSET_CATEGORY[a.category]?.color} />}
             name={a.name}
             sub={[a.tag, ASSET_CATEGORY[a.category]?.label].filter(Boolean).join(' · ')}
             target={{ t: 'asset', id: a.id }}
@@ -439,7 +506,7 @@ function Tree({ p }: { p: Project }) {
             key={pt.id}
             pad={pad}
             on={selId === pt.id}
-            icon={<KindIcon kind={pt.kind} color={c?.color ?? 'var(--muted)'} size={20} />}
+            icon={<ItemIcon p={p} pt={pt} color={c?.color ?? 'var(--muted)'} size={20} />}
             name={pt.label || pointKind(pt.kind).label}
             sub={c ? `${circuitRef(p, c)}. ${c.name}` : 'not wired'}
             target={{ t: 'point', id: pt.id }}
@@ -452,8 +519,8 @@ function Tree({ p }: { p: Project }) {
           pad={pad}
           on={selId === o.id}
           icon={
-            <span className="chip" style={{ background: OBS_COLOR[o.code], color: '#111' }}>
-              {o.code === 'NOTE' ? 'i' : o.code}
+            <span className="chip" style={{ background: OBS_COLOR[o.code || 'NOTE'], color: '#111' }}>
+              {o.code === 'NOTE' ? 'i' : o.code || '?'}
             </span>
           }
           name={o.text || 'Observation'}
@@ -622,8 +689,8 @@ function Row(props: { pad: number; icon: ReactNode; name: string; sub?: string; 
     >
       {props.icon}
       <div className="grow" style={{ minWidth: 0 }}>
-        <div className="ellipsis small">{props.name}</div>
-        {props.sub && <div className="ellipsis tiny muted">{props.sub}</div>}
+        <div className="two-lines small">{props.name}</div>
+        {props.sub && <div className="two-lines tiny muted">{props.sub}</div>}
       </div>
       <Go target={props.target} title={props.walkTitle} diagram={props.diagram} />
     </div>

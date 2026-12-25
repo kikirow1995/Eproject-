@@ -3,7 +3,7 @@
 
 import { Undo2 } from 'lucide-react'
 import { lazy, useLayoutEffect, useRef } from 'react'
-import { useStore, type UI } from '../model/store'
+import { useStore, type Said } from '../model/store'
 import { messagePlace, roomLeft, whatIsOver, whenSettled } from '../plan/clear'
 import { PopUp } from './ErrorBoundary'
 import { ConfirmHost } from './kit'
@@ -13,7 +13,7 @@ import { closePdf, usePdf } from './pdf'
 const PdfHost = lazy(() => twice(() => import('./PdfView')))
 
 /** Something said, for a few seconds. Over a drawing it keeps off the buttons that lie on it, as they come and go. */
-function Message({ toast }: { toast: NonNullable<UI['toast']> }) {
+function Message({ toast }: { toast: Said }) {
   const ref = useRef<HTMLDivElement>(null)
   // whatever is picked up, put down or opened can bring a bar with it
   const ui = useStore((s) => s.ui)
@@ -35,7 +35,8 @@ function Message({ toast }: { toast: NonNullable<UI['toast']> }) {
       const room = Math.max(210, box.width - left.left - left.right - 16)
       Object.assign(el.style, { width: 'max-content', maxWidth: `${Math.min(room, 520, box.width - 16)}px` })
       const to = fits(el.offsetWidth, el.offsetHeight)
-      if (to) Object.assign(el.style, { left: `${box.left + to.x}px`, top: `${box.top + to.y}px`, bottom: 'auto' })
+      // it is placed by its middle
+      if (to) Object.assign(el.style, { left: `${box.left + to.x - el.offsetWidth / 2}px`, right: 'auto', top: `${box.top + to.y}px`, bottom: 'auto' })
     }
     place()
     return whenSettled(place)
@@ -43,10 +44,21 @@ function Message({ toast }: { toast: NonNullable<UI['toast']> }) {
   return (
     <div className="toast" ref={ref} role="status">
       <span>{toast.text}</span>
-      {toast.more && (
-        <button className="toast-undo" onClick={toast.more.run}>
-          {toast.more.label}
-        </button>
+      {[toast.more, toast.also].map(
+        (m) =>
+          m && (
+            <button
+              key={m.label}
+              className="toast-undo"
+              onClick={() => {
+                // it has been answered, and whatever the answer has to say comes in its place
+                useStore.setState({ said: undefined })
+                m.run()
+              }}
+            >
+              {m.label}
+            </button>
+          ),
       )}
       {toast.undo && (
         <button className="toast-undo" onClick={() => useStore.getState().undo()}>
@@ -58,7 +70,7 @@ function Message({ toast }: { toast: NonNullable<UI['toast']> }) {
 }
 
 export function Hosts() {
-  const toast = useStore((s) => s.ui.toast)
+  const toast = useStore((s) => s.said)
   const pdf = usePdf((s) => !!s.shown)
   return (
     <>

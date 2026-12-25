@@ -2,6 +2,7 @@
 // fit it, anything added by hand, the mark-up and the VAT — for a quote, and for the invoice after it.
 
 import { pointKind } from './catalog'
+import { includedIn, whereIn } from './included'
 import { takeOff, type MatRow } from './materials'
 import { uid } from './ops'
 import { localToday } from './progress'
@@ -11,7 +12,10 @@ import type { HeldRow, Price, Project, Quote, Settings, Trade } from './types'
 export const defaultTrade = (): Trade => ({ prices: {}, rate: 45, markup: 15, validDays: 30, dueDays: 14, detail: 'sections', terms: '', payTo: '', quoteSeq: 1, invoiceSeq: 1 })
 
 /** Minutes to first- and second-fix one of each, to start from: a rough guess until the electrician puts in a figure of their own. */
-const KIND_MINS: Record<string, number> = { downlight: 25, batten: 35, 'ceiling-fan': 60, 'ceiling-fan-light': 60, jb: 15, shower: 90, ev: 180, 'ev-post': 240, inverter: 180, battery: 180, 'heat-pump': 180, 'lamp-post': 180, 'flood-mast': 240, 'fan-isolator': 25, data: 35, tv: 35, extractor: 60 }
+const KIND_MINS: Record<string, number> = {
+  downlight: 25, batten: 35, 'high-bay': 60, 'strip-light': 45, 'ceiling-fan': 60, 'ceiling-fan-light': 60, jb: 15, 'grid-switch': 60, bond: 45, 'earth-rod': 45, shower: 90, ev: 180, 'ev-post': 240, inverter: 180, battery: 180, 'heat-pump': 180,
+  'air-con': 180, ufh: 120, 'wiring-centre': 90, 'lamp-post': 180, 'flood-mast': 240, 'fan-isolator': 25, data: 35, tv: 35, 'data-cabinet': 90, 'alarm-panel': 90, 'fire-panel': 180, 'bell-box': 45, extractor: 60,
+}
 const GROUP_MINS: Record<string, number> = { Power: 40, Lighting: 30, Control: 30, 'Fire & safety': 30, 'Data & ELV': 35, Equipment: 60, 'Site & outdoors': 60 }
 
 export function usualMins(r: Pick<MatRow, 'group' | 'kind' | 'label'>): number {
@@ -24,6 +28,8 @@ export function usualMins(r: Pick<MatRow, 'group' | 'kind' | 'label'>): number {
 
 const pence = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 export const money = (n: number): string => `${n < 0 ? '−' : ''}£${Math.abs(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/** To the nearest pound, where it is only to give an idea. */
+export const pounds = (n: number): string => money(Math.round(n)).slice(0, -3)
 
 export interface PricedRow extends MatRow {
   /** Left out of the price. */
@@ -76,10 +82,17 @@ export function quoteRows(p: Project, q: Pick<Quote, 'covers' | 'plain'>): MatRo
 
 type Prices = Record<string, Price>
 
+/** What has been put against something: its own price and time, or those of the plainer thing it is made from until it has some. */
+export function priceOf(prices: Prices, r: Pick<MatRow, 'key' | 'plain'>): Price | undefined {
+  const own = prices[r.key]
+  const plain = r.plain ? prices[r.plain] : undefined
+  return own && plain ? { cost: own.cost ?? plain.cost, mins: own.mins ?? plain.mins } : (own ?? plain)
+}
+
 /** What was counted, with the price of each and the time to fit it. */
 const withPrice = (counted: readonly MatRow[], prices: Prices): HeldRow[] =>
-  counted.map((r) => {
-    const own = prices[r.key]
+  counted.map(({ plain, ...r }) => {
+    const own = priceOf(prices, { key: r.key, plain })
     return { ...r, ...(own?.cost !== undefined ? { cost: own.cost } : {}), mins: own?.mins ?? usualMins(r), ...(own?.mins === undefined ? { guess: true as const } : {}) }
   })
 
@@ -134,31 +147,51 @@ export const heldOf = (as: Sums, t: Trade): NonNullable<Quote['held']> => ({
 })
 
 /** Keep it at what these came to. One that somebody else made stays theirs, unless it is taken over. */
-export function hold(p: Pick<Project, 'from'>, q: Quote, as: Sums, t: Trade, takeOver = false): void {
+export function hold(p: Project, q: Quote, as: Sums, t: Trade, takeOver = false): void {
   const mine = heldOf(as, t)
   q.held = takeOver || !byOthers(p, q) ? mine : { ...q.held, rows: mine.rows }
+  if (!q.plain) q.held.where = whereIn(p, q.covers)
 }
+
+/** What is included, in the customer's words: as they were typed, or else worked out from what is in the price. */
+export const included = (p: Project, q: Quote, sum: Pick<Sums, 'rows'>): string => q.includes ?? workedOut(p, q, sum)
+/** The same whatever was typed. The rooms of one that has been sent are the ones it was sent with. */
+export const workedOut = (p: Project, q: Quote, sum: Pick<Sums, 'rows'>): string => includedIn(q.detail, sum.rows, q.plain ? '' : ((isOut(q) ? q.held?.where : undefined) ?? whereIn(p, q.covers)))
 
 /** What it is of has been changed by hand, after it was sent: it is counted again, at the prices it had. */
 export function recount(p: Project, q: Quote, prices: Prices): void {
   if (!isOut(q) || !q.held) return
   q.held.rows = withPrice(quoteRows(p, q), { ...(byOthers(p, q) ? {} : prices), ...theirPrices(q) })
+  if (q.plain) delete q.held.where
+  else q.held.where = whereIn(p, q.covers)
 }
 
 /** Where it is to be paid, and the VAT number on it: one's own, or those of whoever made it. */
 export const paidTo = (p: Pick<Project, 'from'>, q: Quote, t: Trade): { payTo: string; vatNo?: string } => (byOthers(p, q) ? { payTo: q.held?.payTo ?? '', vatNo: q.held?.vatNo } : { payTo: t.payTo, vatNo: t.vatNo })
 
-const four = (n: number) => String(n).padStart(4, '0')
+/** The app's own numbers: Q0012, INV0012. */
+export const numberFor = (kind: 'quote' | 'invoice', n: number): string => `${kind === 'invoice' ? 'INV' : 'Q'}${String(n).padStart(4, '0')}`
 
 /** A quote for this job, starting from how the last one was set out. */
 export function newQuote(t: Trade): Quote {
-  return { id: uid(), number: `Q${four(t.quoteSeq)}`, date: localToday(), validDays: t.validDays, lines: [], rate: t.rate, markup: t.markup, ...(t.vat !== undefined ? { vat: t.vat } : {}), ...(t.reverse ? { reverse: true } : {}), detail: t.detail, terms: t.terms }
+  return { id: uid(), number: numberFor('quote', t.quoteSeq), date: localToday(), validDays: t.validDays, lines: [], rate: t.rate, markup: t.markup, ...(t.vat !== undefined ? { vat: t.vat } : {}), ...(t.reverse ? { reverse: true } : {}), detail: t.detail, terms: t.terms }
 }
 
 export const newLine = (): Quote['lines'][number] => ({ id: uid(), text: '', qty: 1, price: 0 })
 
 export function makeInvoice(q: Quote, t: Trade): void {
-  q.invoice = { number: `INV${four(t.invoiceSeq)}`, date: localToday(), dueDays: t.dueDays }
+  q.invoice = { number: numberFor('invoice', t.invoiceSeq), date: localToday(), dueDays: t.dueDays }
+}
+
+/** One that has not gone yet has the date of the day it goes, unless a date was put on it by hand. `kind`: which half of it is going. */
+export function goesOn(q: Quote, kind: 'quote' | 'invoice', today: string): Quote {
+  if (kind === 'invoice') return !q.invoice || q.invoice.sent || q.invoice.dated || q.invoice.date === today ? q : { ...q, invoice: { ...q.invoice, date: today } }
+  return q.sent || q.dated || q.date === today ? q : { ...q, date: today }
+}
+
+/** A quote that has run out, or is about to, stands for this long from today. The date on it is still the day it was given. */
+export function standsFor(q: Quote, days: number, today: string): void {
+  q.validDays = Math.round((Date.parse(`${addDays(today, days)}T12:00:00Z`) - Date.parse(`${q.date}T12:00:00Z`)) / 86400000)
 }
 
 export function addDays(iso: string, n: number): string {

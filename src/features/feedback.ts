@@ -39,7 +39,6 @@ const MORE: Record<string, string> = {
   prices: 'Materials and prices',
   materials: 'Materials and prices',
   drawings: 'Drawings to print',
-  data: 'Backup and settings',
   share: 'Sending a job to somebody',
 }
 const SCREENS: Partial<Record<UI['screen'], string>> = {
@@ -76,14 +75,13 @@ export const PLACES: { name: string; theirs?: boolean }[] = [
   { name: 'Quotes and invoices', theirs: true },
   { name: 'Drawings to print', theirs: true },
   { name: 'Sending a job to somebody' },
-  { name: 'Backup and settings', theirs: true },
   { name: 'Tools' },
   { name: 'Settings' },
   { name: 'Signing in or paying', theirs: true },
   { name: 'Requests', theirs: true },
   { name: 'Account', theirs: true },
   { name: 'People' },
-  { name: 'The guided demo' },
+  { name: 'The demos' },
   { name: 'Somewhere else', theirs: true },
 ]
 

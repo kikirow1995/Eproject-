@@ -176,7 +176,8 @@ export const PART_GROUPS: PartGroup[] = ['Supply', 'Switches', 'Lamps and loads'
 
 /** A terminal's place on the drawing, allowing for the part being turned. */
 export function termAt(part: Part, term: string): { x: number; y: number } {
-  const t = PART_SPEC[part.kind]?.terms.find((x) => x.id === term) ?? { x: 0, y: 0 }
+  const as = PART_SPEC[part.kind]?.terms.find((x) => x.id === term) ?? { x: 0, y: 0 }
+  const t = part.flip ? { x: -as.x, y: as.y } : as
   const r = part.rot ?? 0
   const [dx, dy] = r === 1 ? [-t.y, t.x] : r === 2 ? [-t.x, -t.y] : r === 3 ? [t.y, -t.x] : [t.x, t.y]
   return { x: part.x + dx, y: part.y + dy }

@@ -7,7 +7,12 @@ import { groundHeight } from '../model/ground'
 import { isRingClosed } from '../model/ops'
 import { defaultSettings } from '../model/store'
 import { familyOf } from '../model/auto'
-import { DEMO_ID, SECTIONS, SECTION_START, STEPS, dwell, replay } from './script'
+import { DEMO_ID } from './house'
+import { JOB } from './script'
+import { dwell, replay as play } from './step'
+
+const { sections: SECTIONS, starts: SECTION_START, steps: STEPS } = JOB
+const replay = (upTo: number, settings: Parameters<typeof play>[2]) => play(JOB, upTo, settings)
 
 describe('the guided demo', () => {
   const done = replay(STEPS.length, defaultSettings())

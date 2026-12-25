@@ -30,6 +30,12 @@ describe('showing somebody round', () => {
     expect(names[3]).toBe('Bedroom')
     expect(names).toHaveLength(4)
   })
+  it('starts in the room the front door opens into, where that is not the hall', () => {
+    const { p, b, g } = house()
+    // the hall leads nowhere but between the other two
+    addOpening(p, b.id, g.id, { kind: 'door', x: 2, y: 0, angle: 0, width: 0.9, height: 2, sill: 0 })
+    expect(roundOf(p).map((s) => s.r.name)).toEqual(['Living room', 'Hall', 'Kitchen', 'Bedroom'])
+  })
   it('leaves the cellar until last', () => {
     const { p, b } = house()
     const cellar = addBasement(b)!

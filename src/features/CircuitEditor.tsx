@@ -1,17 +1,27 @@
-import { Copy, Eye, Link2, Network, Ruler, Trash2, Wand2 } from 'lucide-react'
+import { Activity, Calculator, Copy, Eye, Link2, Network, Plus, Ruler, Trash2, Wand2 } from 'lucide-react'
 import { useState } from 'react'
-import { CABLE_TYPE, CABLE_TYPES, OCPD_TYPE, OCPD_TYPES, REF_METHOD, REF_METHODS, STANDARD, isOpen, lengthFrom, maxZs, setDevice } from '../elec/bs7671'
-import { calcAll, checkRing, connectedLoadW, designCurrent, isBuried, issueKey, issueKind, suggestSize, type CircuitResult } from '../elec/calc'
+import { CABLE_TYPE, CABLE_TYPES, OCPD_TYPE, OCPD_TYPES, REF_METHOD, REF_METHODS, STANDARD, isOpen, lengthFrom, noZs, readingText, setDevice } from '../elec/bs7671'
+import { calcAll, checkRing, designCurrent, isBuried, issueKey, issueKind, r1r2Read, suggestSize, type CircuitResult } from '../elec/calc'
+import { plateLoad } from '../elec/load'
 import { onlyMeasured } from '../elec/readings'
 import { nodeName } from '../elec/routes'
+import { ToForm } from '../certs/ToForm'
 import { CIRCUIT_COLORS, CIRCUIT_KIND_LABEL } from '../model/catalog'
-import { circuitRef, duplicateCircuit, joinRingGap, moveCircuit, nextSlot, removeCircuit, ringGap, sameWay, setCable, setCircuitKind } from '../model/ops'
+import { deleteCircuit } from '../model/actions'
+import { ROUTES } from '../model/legs'
+import { circuitRef, duplicateCircuit, joinRingGap, moveCircuit, nextSlot, ringGap, sameWay, setCable, setCircuitKind } from '../model/ops'
 import { useProject, useStore } from '../model/store'
+import { nameByPlace, roomsServed } from '../model/ways'
+import { NotesOn } from './NoteBits'
+import { placeOn, toCircuit, toTests } from './onPlan'
+import { PlateBoxes } from './Plate'
 import { limitOhm } from './Reading'
+import { calculateFor } from './tools/job'
 import { LightingMethod, RingOffer, RingOpen } from './Wiring'
-import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, RefMethod, RouteMode } from '../model/types'
+import type { CableTypeId, Circuit, CircuitKind, ID, OcpdType, RcdType, ReadingKey, RefMethod } from '../model/types'
 import { Heed, setNotToScale } from '../ui/Heed'
-import { confirmDialog, fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle } from '../ui/kit'
+import { fmtOhm, Modal, Num, Select, StatusChip, Text, Toggle } from '../ui/kit'
+import './circuits.css'
 
 const f1 = (n: number | undefined, dp = 1) => (n === undefined || !isFinite(n) ? '—' : n.toFixed(dp))
 
@@ -25,6 +35,9 @@ export function Working({ r }: { r: CircuitResult }) {
   const capOk = r.checks.capacity === 'pass'
   const vdOk = r.checks.vd !== 'fail'
   const none = r.lengthSource === 'none'
+  // what has been read on it, beside what it was expected to read
+  const got = onlyMeasured(c.test ?? {})
+  const beside = (k: ReadingKey & ('r1r2' | 'zs' | 'r1' | 'rn' | 'r2')) => (got[k] === undefined ? null : <b> · {readingText('ohm', got[k])} Ω read</b>)
   return (
     <div className="col gap12">
       <div className="work">
@@ -79,7 +92,7 @@ export function Working({ r }: { r: CircuitResult }) {
           <StatusChip status={r.checks.zs} label={none ? 'No length' : r.zsMax === undefined ? 'Not checked' : undefined} />
         </div>
         <div className="eq">
-          Z<sub>s</sub> {none ? '—' : fmtOhm(r.zsDesign)} Ω {r.zsMax === undefined ? <span className="muted">with nothing to check it against: the maximum comes from the maker</span> : <>≤ {limitOhm(r.zsMax)} Ω <span className="muted">max for {r.time} s{r.zsByRcd ? ' (by RCD)' : ''}</span></>}
+          Z<sub>s</sub> {none ? '—' : fmtOhm(r.zsDesign)} Ω {r.zsMax === undefined ? <span className="muted">with nothing to check it against: the maximum comes from the maker</span> : <>≤ {limitOhm(r.zsMax)} Ω <span className="muted">max for {r.within} s{r.zsByRcd ? ' (by RCD)' : ''}</span></>}
         </div>
         <div className="tiny muted">
           Z<sub>db</sub> {fmtOhm(r.zdbHot)} Ω ({r.zdbSource}{r.zdbHot > r.zdb + 0.005 ? `; ${fmtOhm(r.zdb)} Ω cold` : ''}) + (R1+R2) {fmtOhm(r.r1r2)} Ω × {cable.temp === 90 ? '1.28' : '1.20'} at {cable.temp} °C. Conductors {r.r1m.toFixed(2)} + {r.r2m.toFixed(2)} mΩ/m.
@@ -87,9 +100,13 @@ export function Working({ r }: { r: CircuitResult }) {
         </div>
         <dl className="kv figs" style={{ marginTop: 4 }}>
           <dt>Expect to measure R1+R2</dt>
-          <dd>{none ? '—' : fmtOhm(r.r1r2)} Ω</dd>
+          <dd>
+            {none ? '—' : fmtOhm(r1r2Read(r))} Ω{beside('r1r2')}
+          </dd>
           <dt>Expect to measure Zs</dt>
-          <dd>{none ? '—' : fmtOhm(r.zsExpected)} Ω</dd>
+          <dd>
+            {none ? '—' : fmtOhm(r.zsExpected)} Ω{beside('zs')}
+          </dd>
           <dt>Measured Zs must not exceed</dt>
           <dd>{limitOhm(r.zsMaxMeasured)} Ω</dd>
           {r.cpcMin !== undefined && (
@@ -100,7 +117,7 @@ export function Working({ r }: { r: CircuitResult }) {
           )}
           <dt>Fault current at the board, against the device</dt>
           <dd>
-            {r.ipf.toFixed(1)} kA / {c.ocpd.ka} kA
+            {r.ipf.toFixed(1)} kA / {c.ocpd.ka ? `${c.ocpd.ka} kA` : '—'}
           </dd>
         </dl>
       </div>
@@ -112,9 +129,13 @@ export function Working({ r }: { r: CircuitResult }) {
             <dt>Loop length</dt>
             <dd>{r.ring.loop.toFixed(1)} m</dd>
             <dt>r1 / rn end to end</dt>
-            <dd>{fmtOhm(r.ring.r1)} Ω</dd>
+            <dd>
+              {fmtOhm(r.ring.r1)} Ω{beside('r1')}
+            </dd>
             <dt>r2 end to end</dt>
-            <dd>{fmtOhm(r.ring.r2)} Ω</dd>
+            <dd>
+              {fmtOhm(r.ring.r2)} Ω{beside('r2')}
+            </dd>
             <dt>L–N cross-connected at each socket</dt>
             <dd>{fmtOhm(r.ring.crossLN)} Ω</dd>
             <dt>L–cpc cross-connected (R1+R2)</dt>
@@ -163,13 +184,6 @@ export function Issues({ r, plain }: { r: CircuitResult; plain?: boolean }) {
 }
 
 const KINDS = Object.entries(CIRCUIT_KIND_LABEL).map(([value, label]) => ({ value: value as CircuitKind, label }))
-const ROUTES: { value: RouteMode; label: string }[] = [
-  { value: 'auto', label: 'Automatic — the usual void' },
-  { value: 'ceiling', label: 'Ceiling void' },
-  { value: 'floor', label: 'Under the floor' },
-  { value: 'wall', label: 'In the wall' },
-  { value: 'direct', label: 'On the surface' },
-]
 
 /** The length of a run from a reading taken on it. A ring is read end to end, or with its legs joined across, which reads a quarter of the way round. */
 export function LengthFromReading({ c, onUse }: { c: Pick<Circuit, 'kind' | 'csa' | 'cpc'> & Partial<Pick<Circuit, 'test'>>; onUse?: (m: number) => void }) {
@@ -231,16 +245,29 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
       const x = d.circuits.find((q) => q.id === id)
       if (x) fn(x)
     }, key)
-  const points = p.points.filter((x) => x.circuitId === id).length
+  const mine = p.points.filter((x) => x.circuitId === id)
+  const points = mine.length
+  const fed = p.boards.filter((b) => b.fedBy === id)
+  const rooms = roomsServed(p, c)
+  const called = nameByPlace(p, c)
   const shared = sameWay(p, c)
+  // what it comes to when nothing is typed in for it, and where that is from
   const autoIb = designCurrent(p, { ...c, ib: undefined })
-  const load = connectedLoadW(p, c)
-  const loadA = Math.round((load / (c.phase === '3P' ? 3 : 1) / p.supply.u0) * 10) / 10
+  const plate = plateLoad(c, mine, p.supply.u0)
+  const from = plate ? 'plate' : c.kind === 'ring' ? 'for a ring' : fed.length ? 'what it feeds' : 'its device'
   const slot = nextSlot(p, c.boardId, c.phase)
   const gap = ringGap(p, id)
   // nothing in the tables for it: the maker's figure is what there is
-  const needsZs = maxZs({ ...c.ocpd, maxZs: undefined }, r.time) === undefined
-  const sockets = p.points.some((x) => x.circuitId === id && x.kind.startsWith('socket'))
+  const needsZs = noZs(c.ocpd, r.time)
+  const sockets = mine.some((x) => x.kind.startsWith('socket'))
+  const go = (patch: Parameters<typeof toCircuit>[1]) => {
+    toCircuit(id, patch)
+    onClose()
+  }
+  const place = () => {
+    placeOn(id)
+    onClose()
+  }
 
   return (
     <Modal
@@ -248,8 +275,9 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
       title={
         <span className="row">
           <span className="swatch" style={{ background: c.color }} />
-          <span className="ellipsis">
-            {board?.name} · {circuitRef(p, c)}. {c.name}
+          <span className="two-lines">
+            {circuitRef(p, c)}. {c.name}
+            {p.boards.length > 1 && board ? ` · ${board.name}` : ''}
           </span>
           <StatusChip status={r.status} />
         </span>
@@ -258,20 +286,17 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
       footer={
         <>
           <button
-            className="btn danger"
+            className="btn danger foot-short"
             data-edit
-            onClick={async () => {
-              if (!(await confirmDialog('Delete this circuit?', `${points ? `Its ${points} point${points === 1 ? '' : 's'} and their cables` : 'Its cables'} will be removed too. You can undo this.`))) return
-              onClose()
-              mutate((d) => removeCircuit(d, id))
-              useStore.getState().toastUndo(`${c.name} deleted`)
-            }}
+            aria-label="Delete"
+            onClick={() => void deleteCircuit(id, onClose)}
           >
-            <Trash2 size={16} /> Delete
+            <Trash2 size={16} /> <span>Delete</span>
           </button>
           <button
-            className="btn"
+            className="btn foot-short"
             data-edit
+            aria-label="Duplicate"
             onClick={() => {
               let made: string | undefined
               mutate((d) => void (made = duplicateCircuit(d, id)?.id))
@@ -279,27 +304,30 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               useStore.getState().toastUndo('This is the copy. It has no points, readings, notes or typed length yet.')
             }}
           >
-            <Copy size={16} /> Duplicate
+            <Copy size={16} /> <span>Duplicate</span>
           </button>
           <span className="grow" />
-          <button
-            className="btn"
-            onClick={() => {
-              useStore.getState().jump({ tab: 'model', diagram: true, activeCircuitId: id, solo: id })
-              onClose()
-            }}
-          >
+          <button className="btn foot-short" onClick={() => go({ diagram: true, solo: id })}>
             <Network size={16} /> Diagram
           </button>
           <button
-            className="btn primary"
+            className="btn foot-short"
             onClick={() => {
-              useStore.getState().jump({ tab: 'model', activeCircuitId: id, solo: id })
+              toTests(id)
               onClose()
             }}
           >
-            <Eye size={16} /> Show in model
+            <Activity size={16} /> Test it
           </button>
+          {points || c.kind === 'distribution' ? (
+            <button className="btn primary" onClick={() => go({ solo: id })}>
+              <Eye size={16} /> Show in model
+            </button>
+          ) : (
+            <button className="btn primary" data-edit onClick={place}>
+              <Plus size={16} /> Place its points
+            </button>
+          )}
         </>
       }
     >
@@ -308,6 +336,11 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
           <div className="section-title">Circuit</div>
           <div className="grid c2">
             <Text label="Description" value={c.name} onChange={(v) => set((x) => void (x.name = v), `cn${id}`)} className="span2" />
+            {called && (
+              <button type="button" className="btn sm ghost span2 say-name" data-edit onClick={() => set((x) => void (x.name = called))}>
+                <Plus size={14} /> <span className="ellipsis">Call it “{called}”</span>
+              </button>
+            )}
             <Select label="Type" value={c.kind} onChange={(v) => mutate((d) => setCircuitKind(d, id, v))} options={KINDS} />
             {p.boards.length > 1 && (
               <Select
@@ -322,42 +355,62 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
                 options={p.boards.map((b) => ({ value: b.id, label: b.name }))}
               />
             )}
-            <div className="grid c2" style={{ gap: 8 }}>
+            <div className={board?.phases === 3 ? 'grid c2' : undefined} style={{ gap: 8 }}>
               <Num label="Way" value={c.way} min={1} required onChange={(v) => set((x) => void (x.way = Math.round(v!)))} />
-              {board?.phases === 3 ? (
-                <Select label="Phase" value={c.phase} onChange={(v) => set((x) => void (x.phase = v))} options={['L1', 'L2', 'L3', '3P']} />
-              ) : (
-                <div />
-              )}
+              {board?.phases === 3 && <Select label="Phase" value={c.phase} onChange={(v) => set((x) => void (x.phase = v))} options={['L1', 'L2', 'L3', '3P']} />}
+            </div>
+            <div className="field colours">
+              <label>Colour on the drawing</label>
+              <div>
+                {CIRCUIT_COLORS.map((col) => (
+                  <button key={col} type="button" className="colour" aria-label={`Colour ${col}`} aria-pressed={c.color === col} style={{ background: col }} onClick={() => set((x) => void (x.color = col))} />
+                ))}
+              </div>
             </div>
           </div>
           {shared.length > 0 && (
-            <div className="issue info">
-              <div className="grow">
+            <div className="issue info lead-on">
+              <div className="lead-say">
                 Way {circuitRef(p, c)} is also the number of <b>{shared.map((x) => x.name).join(', ')}</b>.
               </div>
-              <button className="btn sm" data-edit onClick={() => set((x) => void Object.assign(x, slot))}>
-                Use {circuitRef(p, { ...c, ...slot })}
-              </button>
+              <div className="lead-btns" data-edit>
+                <button className="btn sm" onClick={() => set((x) => void Object.assign(x, slot))}>
+                  Use {circuitRef(p, { ...c, ...slot })}
+                </button>
+              </div>
             </div>
           )}
-          <div className="row wrap" style={{ gap: 5 }}>
-            {CIRCUIT_COLORS.map((col) => (
-              <button
-                key={col}
-                aria-label={`Colour ${col}`}
-                onClick={() => set((x) => void (x.color = col))}
-                style={{ width: 24, height: 24, borderRadius: 7, background: col, border: c.color === col ? '2px solid var(--text)' : '2px solid transparent', cursor: 'pointer' }}
-              />
-            ))}
-          </div>
-
           {c.kind === 'lighting' && (
             <>
               <div className="section-title">Lighting</div>
               <LightingMethod circuitId={id} />
             </>
           )}
+
+          <div className="section-title">What is on it</div>
+          {c.kind === 'distribution' && !points ? (
+            fed.length ? (
+              <div className="small">Feeds {fed.map((b) => b.name).join(' and ')}.</div>
+            ) : (
+              <div className="row wrap">
+                <span className="small muted grow">It feeds no board yet. Put the board on the plan, tap it, and choose this circuit as what feeds it.</span>
+                <button className="btn sm" data-edit onClick={() => go({ mode: '2d', face: 'plan', tool: 'board', solo: undefined })}>
+                  <Plus size={15} /> Place the board
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="row wrap">
+              <span className="small muted grow">{points ? `${points} point${points === 1 ? '' : 's'}${rooms.length ? `, in ${rooms.slice(0, 4).join(', ')}${rooms.length > 4 ? ` and ${rooms.length - 4} more` : ''}` : ''}.` : 'Nothing yet. Whatever is placed from here goes on this circuit.'}</span>
+              {points > 0 && (
+                <button className="btn sm" data-edit onClick={place}>
+                  <Plus size={15} /> Place more
+                </button>
+              )}
+            </div>
+          )}
+          <PlateBoxes circuitId={id} />
+          {c.kind === 'cooker' && <Toggle label="Socket on the cooker switch" checked={!!c.cookerSocket} onChange={(v) => set((x) => (v ? void (x.cookerSocket = true) : void delete x.cookerSocket))} />}
 
           <div className="section-title">Protective device</div>
           <div className="grid c2">
@@ -367,15 +420,17 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               className="span2"
               onChange={(v) =>
                 set((x) => {
-                  setDevice(x.ocpd, { type: v as OcpdType })
+                  // its RCD comes with an RCBO, and goes with it
                   if (v === 'RCBO') x.rcd = true
+                  else if (x.ocpd.type === 'RCBO') x.rcd = false
+                  setDevice(x.ocpd, { type: v as OcpdType })
                 })
               }
-              options={OCPD_TYPES.map((o) => ({ value: o.id, label: `${o.label} — ${o.bs}` }))}
+              options={OCPD_TYPES.map((o) => ({ value: o.id, label: o.label.includes(o.bs) ? o.label : `${o.label} — ${o.bs}` }))}
             />
-            {dev.curves && <Select label="Curve" value={c.ocpd.curve} onChange={(v) => set((x) => setDevice(x.ocpd, { curve: v }))} options={['B', 'C', 'D']} />}
+            {dev.curves && <Select label="Type" value={c.ocpd.curve} onChange={(v) => set((x) => setDevice(x.ocpd, { curve: v }))} options={dev.curves} />}
             <Select label="Rating" value={c.ocpd.rating} onChange={(v) => set((x) => setDevice(x.ocpd, { rating: v }))} options={dev.ratings.map((q) => ({ value: q, label: `${q} A` }))} />
-            <Num label="Breaking capacity" unit="kA" value={c.ocpd.ka} min={0} required onChange={(v) => set((x) => void (x.ocpd.ka = v!))} />
+            <Num label="Breaking capacity" unit="kA" value={c.ocpd.ka || undefined} min={0} hint={c.ocpd.type === 'BS3871' ? 'The M number on the front of it: M6 is 6 kA' : undefined} onChange={(v) => set((x) => void (x.ocpd.ka = v ?? 0))} />
             {needsZs ? <Num label="Maker’s maximum Zs" unit="Ω" value={c.ocpd.maxZs} dp={3} min={0} hint="The tables have none for this device" onChange={(v) => set((x) => void (x.ocpd.maxZs = v), `mzs${id}`)} /> : null}
           </div>
           <div className="row wrap" style={{ gap: 14 }}>
@@ -454,20 +509,18 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               value={c.ib}
               dp={1}
               min={0}
-              placeholder={`${autoIb.toFixed(0)} (auto)`}
+              placeholder={`${f1(autoIb, Number.isInteger(autoIb) ? 0 : 1)} (${from})`}
               hint={
-                load ? (
+                c.ib !== undefined && plate && Math.abs(c.ib - plate.amps) > 0.05 ? (
                   <span className="row wrap" style={{ gap: 6 }}>
-                    Points come to {(load / 1000).toFixed(1)} kW, {loadA.toFixed(1)} A
-                    {c.ib !== loadA && (
-                      <button className="btn sm" data-edit onClick={() => set((x) => void (x.ib = loadA))}>
-                        Use {loadA.toFixed(1)} A
-                      </button>
-                    )}
+                    What is on it comes to {plate.amps.toFixed(1)} A
+                    <button type="button" className="btn sm" data-edit onClick={() => set((x) => void delete x.ib)}>
+                      Go by that
+                    </button>
                   </span>
                 ) : undefined
               }
-              onChange={(v) => set((x) => void (x.ib = v), `ib${id}`)}
+              onChange={(v) => set((x) => void (v ? (x.ib = v) : delete x.ib), `ib${id}`)}
             />
             {isBuried(c) ? (
               <Num label="Ground temperature" unit="°C" value={c.groundTemp} placeholder="20 (usual)" hint="Of the soil round the buried cable" onChange={(v) => set((x) => void (x.groundTemp = v), `gnd${id}`)} />
@@ -496,7 +549,10 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
               }}
             />
           )}
-          <Text label="Notes" value={c.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `cnotes${id}`)} />
+          <NotesOn on={{ t: 'circuit', id }} />
+          <ToForm formId="isolation" of={id} onGo={onClose}>
+            Isolation record
+          </ToForm>
         </div>
 
         <div className="col gap12">
@@ -514,7 +570,12 @@ export function CircuitEditor({ id, onClose }: { id: ID; onClose: () => void }) 
             </div>
           )}
           <Issues r={r} />
-          <div className="section-title">Working</div>
+          <div className="row between">
+            <div className="section-title">Working</div>
+            <button className="btn sm ghost" data-edit onClick={() => calculateFor(id)} title="Try other figures: nothing here changes until you say">
+              <Calculator size={15} /> Calculator
+            </button>
+          </div>
           <Working r={r} />
           <p className="tiny faint">
             Checked against {STANDARD} tables as built into this app. {points} point{points === 1 ? '' : 's'}, {r.totalLength.toFixed(1)} m of cable modelled. Always confirm the design against the current edition of the standard.

@@ -4,24 +4,73 @@
 import { jsPDF } from 'jspdf'
 import { routeOf } from '../elec/routes'
 import { atticLines, headTags } from '../geom/attic'
-import { bbox, centroid, closestOnSeg, fromSite, levelBelow, levelPoints, levelWalls, polyArea, sideAttic, stairCount, stairLayout, stairRise, toSite, throughWall } from '../geom/geom'
+import { doorOpen, hungOn } from '../geom/doors'
+import { bbox, buildingFootprint, centroid, fromSite, levelBelow, levelPoints, levelWalls, polyArea, sideAttic, stairCount, stairLayout, stairRise, toSite, throughWall } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { roofForm } from '../geom/roof'
-import { FAN_SWEEP, POINT_GROUPS, pointKind } from '../model/catalog'
-import { cableMakeup, isCeilingFan, switchLetters } from '../model/lighting'
+import { BOARD_KIND_LABEL, FAN_SWEEP, POINT_GROUPS, POINT_KINDS, pointKind } from '../model/catalog'
+import { GROUND_KIND, isLine, slopes } from '../model/ground'
+import { asWired, cableMakeup, isCeilingFan, switchLetters, switchWays } from '../model/lighting'
 import { deviceName } from '../model/materials'
 import { circuitRef } from '../model/ops'
-import type { Project, Settings, Vec2 } from '../model/types'
+import type { Board, Circuit, Point, Project, Road, Room, Settings, Vec2 } from '../model/types'
+import { climbOf, gardenNames, risers, roomy } from '../plan/garden'
+import { boardOff, boardWords, faceOut, letterAt, offWall, turnOf } from '../plan/marks'
+import { around, blotsOf, letterSides, placeName, roomNames, rowsOf, type Beside, type Blot, type Lettering, type NameAt } from '../plan/names'
 import { BoardSymbol, PointSymbol } from '../plan/symbols'
-import { sheets, type PlanOpts } from './sheets'
+import { fitted, titleBlock } from './block'
 import { Board2D, chain, grow, ring, shift, turn } from './draw'
-import { INK, LINE, MUTED, appFont, loadImage, onPaper, penFor, type RGB } from './kit'
+import { INK, MUTED, appFont, loadImage, onPaper, penFor, rgbOf, type RGB } from './kit'
+import { drawnAs, sheets, type PlanOpts } from './sheets'
 
 /** The scales a drawing is plotted at: the first that fits is used, so it can be measured with a scale rule. */
 const SCALES = [20, 25, 50, 75, 100, 125, 150, 200, 250, 500, 750, 1000, 1250, 2500, 5000]
 const WALL: RGB = [70, 76, 86]
 const FAINT: RGB = [150, 158, 168]
 const EDGE = 8
+/** The letters the names of the rooms can be in, and those beside the items, in points. */
+const NAME_SIZES = [9, 8, 7, 6]
+const REF_SIZE = 5.8
+const PT = 0.3528
+
+/** The longest straight of a road, all across it: where there is most room for its name. */
+const straight = (r: Road): Vec2[] => {
+  let [a, c, long] = [r.pts[0], r.pts[0], 0]
+  for (let i = 1; i < r.pts.length; i++) {
+    const far = Math.hypot(r.pts[i].x - r.pts[i - 1].x, r.pts[i].y - r.pts[i - 1].y)
+    if (far > long) [a, c, long] = [r.pts[i - 1], r.pts[i], far]
+  }
+  const [nx, ny] = long ? [((a.y - c.y) / long) * (r.width / 2), ((c.x - a.x) / long) * (r.width / 2)] : [0, 0]
+  return [{ x: a.x + nx, y: a.y + ny }, { x: c.x + nx, y: c.y + ny }, { x: c.x - nx, y: c.y - ny }, { x: a.x - nx, y: a.y - ny }]
+}
+
+interface Frame {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+/** Where a line is last seen on its way out of a frame, a little in from the edge (its end, if it stays inside), and where it comes there from, a few mm back. */
+const lastSeen = (pts: Vec2[], f: Frame): { q: Vec2; from: Vec2 } => {
+  const end = (q: Vec2, n: number) => ({ q, from: pts.slice(0, n).findLast((x) => Math.hypot(x.x - q.x, x.y - q.y) > 4) ?? pts[0] })
+  for (let i = 1; i < pts.length; i++) {
+    const [a, c] = [pts[i - 1], pts[i]]
+    let t = 1
+    for (const [from, to, lo, hi] of [[a.x, c.x, f.x + 2, f.x + f.w - 2], [a.y, c.y, f.y + 4, f.y + f.h - 2]])
+      if (to > hi || to < lo) t = Math.min(t, Math.max(0, ((to > hi ? hi : lo) - from) / (to - from)))
+    if (t < 1) return end({ x: a.x + (c.x - a.x) * t, y: a.y + (c.y - a.y) * t }, i)
+  }
+  return end(pts[pts.length - 1], pts.length - 1)
+}
+
+/** A line of the key. */
+interface Row {
+  label: string
+  /** How many there are of it. */
+  n?: number
+  /** Drawn about here, `r` mm to its edges. */
+  mark: (x: number, y: number, r: number) => void
+}
 
 export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promise<jsPDF> {
   const doc = new jsPDF({ unit: 'mm', format: o.paper, orientation: 'landscape', compress: true })
@@ -32,9 +81,100 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
   const W = doc.internal.pageSize.getWidth()
   const H = doc.internal.pageSize.getHeight()
   const side = o.paper === 'a3' ? 72 : 60
-  const list = sheets(p).filter((x) => !o.levels || o.levels.includes(x.l.id))
+  const list = o.levels ? sheets(p, true).filter((x) => o.levels!.includes(x.l.id)) : sheets(p)
   const letters = switchLetters(p)
+  const ways = switchWays(p)
   const circuits = new Map(p.circuits.map((c) => [c.id, c]))
+  const info = drawnAs(p, o.by)
+  const day = new Date(`${info.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  const flat = (x: string) => x.trim().replace(/\s*\n\s*/g, ', ')
+  const address = [flat(p.siteAddress), p.sitePostcode].filter(Boolean).join(', ')
+  /** How wide words come out, mm. */
+  const wide = (words: string, size: number, bold = true) => {
+    font(size, bold)
+    return doc.getTextWidth(T(words))
+  }
+
+  /** What an item is known by on the drawing: the number of its circuit, and the letter it has in common with its switch. */
+  const said = (pt: Point) => [o.numbers && circuits.has(pt.circuitId ?? '') ? circuitRef(p, circuits.get(pt.circuitId!)!) : '', letters.get(pt.id)].filter(Boolean).join(' ')
+
+  /** A cable: broken where it goes to a switch, and in two lines where it has three cores or more. */
+  const wire = (pts: Vec2[], stroke: RGB, three: boolean, toSwitch: boolean) => {
+    draw.poly(pts, { stroke, width: three ? 0.6 : 0.3, ...(toSwitch ? { dash: [1.4, 1] } : {}) }, false)
+    if (three) draw.poly(pts, { stroke: [255, 255, 255], width: 0.2 }, false)
+  }
+
+  /** The lines of the key: the items as they are wired, the boards, and what the cables and the figures mean. */
+  const keyRows = (points: Point[], boards: Board[], wires: { three: boolean; toSwitch: boolean }[]): Row[] => {
+    const items = new Map<string, { as: ReturnType<typeof asWired>; n: number }>()
+    for (const pt of points) {
+      const as = asWired(pt.kind, ways.get(pt.id))
+      items.set(as.key, { as, n: (items.get(as.key)?.n ?? 0) + 1 })
+    }
+    const place = (x: { as: { kind: string } }) => POINT_GROUPS.indexOf(pointKind(x.as.kind).group) * 1000 + POINT_KINDS.findIndex((y) => y.id === x.as.kind)
+    const line = (three: boolean, toSwitch: boolean) => (x: number, y: number) => wire([{ x: x - 2.6, y }, { x: x + 2.6, y }], WALL, three, toSwitch)
+    // one of those on the sheet for an example: with a letter if there is one, and no more than one
+    const shown = points.filter(said).sort((a, b) => Math.abs((letters.get(a.id)?.length ?? 0) - 1) - Math.abs((letters.get(b.id)?.length ?? 0) - 1))[0]
+    const c = o.numbers ? circuits.get(shown?.circuitId ?? '') : undefined
+    const letter = shown && letters.get(shown.id)
+    const means = [c && `on circuit ${circuitRef(p, c)}`, letter && `switch ${letter}`].filter(Boolean).join(', ')
+    return [
+      ...[...items.values()]
+        .sort((a, b) => place(a) - place(b) || a.as.label.localeCompare(b.as.label))
+        .map(({ as, n }): Row => ({ label: as.label, n, mark: (x, y, r) => draw.symbol(PointSymbol({ kind: as.kind, color: '#3c4654', way: as.way }), chain(shift(x, y), grow(r)), r, WALL) })),
+      ...[...new Set(boards.map((x) => x.kind))].map((kind): Row => ({
+        label: BOARD_KIND_LABEL[kind] ?? 'Board',
+        n: boards.filter((x) => x.kind === kind).length,
+        mark: (x, y, r) => draw.symbol(BoardSymbol({ color: '#16202c', pillar: kind === 'feeder-pillar' }), chain(shift(x, y), grow(r * (kind === 'feeder-pillar' ? 0.75 : 0.95))), r, INK),
+      })),
+      ...(wires.some((x) => x.toSwitch) ? [{ label: 'Cable to a switch', mark: line(false, true) }] : []),
+      ...(wires.some((x) => x.three) ? [{ label: 'Cable with three cores or more', mark: line(true, false) }] : []),
+      ...(means ? [{ label: means.replace(/^./, (x) => x.toUpperCase()), mark: (x: number, y: number) => draw.text(T(said(shown)), x, y + 0.75, { size: REF_SIZE, bold: true, colour: WALL, align: 'center' }) }] : []),
+    ]
+  }
+
+  /** The key, and the circuits under it, from `y` down to `foot`. What there is no room for is counted, not just missed out. */
+  const column = (cx: number, y: number, foot: number, rows: Row[], used: Circuit[]) => {
+    const step = Math.max(3.6, Math.min(6.2, (foot - y - (used.length ? 12 : 4.6)) / (rows.length + used.length)))
+    const list = <X>(head: string, all: X[], leave: number, line: (x: X) => void, more: string) => {
+      font(7.4, true, MUTED)
+      doc.text(T(head.toUpperCase()), cx + 4, y)
+      y += 5
+      const fits = Math.floor((foot - leave - y) / step + 1.01)
+      const shown = all.length > fits ? all.slice(0, fits - 1) : all
+      for (const x of shown) {
+        line(x)
+        y += step
+      }
+      if (shown.length < all.length) {
+        fitted(doc, { font, T }, `and ${all.length - shown.length} more${more}`, cx + 11.5, y, side - 15, 6.4, false, MUTED)
+        y += step
+      }
+      y += 2.4
+    }
+    const r = Math.min(2.2, step * 0.36)
+    list('Key', rows, used.length ? 5 + 3 * step : 0, (x) => {
+      x.mark(cx + 6.6, y - 0.9, r)
+      fitted(doc, { font, T }, x.label, cx + 11.5, y, side - 15 - (x.n === undefined ? 0 : 6), 6.9)
+      if (x.n === undefined) return
+      font(6.9, true)
+      doc.text(String(x.n), cx + side - 4, y, { align: 'right' })
+    }, '')
+    if (!used.length) return
+    list('Circuits', used, 0, (c) => {
+      doc.setFillColor(...onPaper(c.color))
+      doc.rect(cx + 4.4, y - 1.9, 4.4, 1.8, 'F')
+      const ref = circuitRef(p, c)
+      const from = cx + 11.5 + Math.max(4, wide(ref, 6.9) + 1.6)
+      const dev = deviceName(c).split(' ').slice(0, 3).join(' ')
+      font(6.9, true)
+      doc.text(T(ref), cx + 11.5, y)
+      const dw = wide(dev, 6.2, false)
+      font(6.2, false, MUTED)
+      doc.text(T(dev), cx + side - 4, y, { align: 'right' })
+      fitted(doc, { font, T }, c.name, from, y, cx + side - 6 - dw - from, 6.9)
+    }, ' — see the circuit chart')
+  }
 
   list.forEach((sh, n) => {
     if (n) doc.addPage(o.paper, 'landscape')
@@ -43,7 +183,7 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
     const mine = { points: p.points.filter((x) => x.levelId === l.id), boards: p.boards.filter((x) => x.levelId === l.id) }
 
     // what goes on the sheet, in the building's own directions so that its walls are square to the paper
-    const extent: Vec2[] = [...levelPoints(l, b), ...mine.points, ...mine.boards]
+    const extent: Vec2[] = [...levelPoints(l, b), ...mine.points, ...mine.boards, ...l.openings.filter((x) => x.kind === 'door').flatMap(doorOpen)]
     if (grounds) {
       for (const r of p.roads ?? []) for (const q of r.pts) extent.push(fromSite(b, q))
       for (const g of p.ground ?? []) for (const q of g.pts) extent.push(fromSite(b, q))
@@ -51,9 +191,60 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
     }
     if (!extent.length) return
     const bb = bbox(extent)
-    const room = { x: EDGE, y: EDGE, w: W - 2 * EDGE - side, h: H - 2 * EDGE }
+    const wires = !o.cables
+      ? []
+      : p.cables.flatMap((cb) => {
+          const c = circuits.get(cb.circuitId)
+          const ends = [cb.a, cb.b].map((x) => (x.t === 'b' ? p.boards : p.points).find((y) => y.id === x.id))
+          if (!c || !ends.some((e) => e?.levelId === l.id)) return []
+          const pts = routeOf(p, cb, c, 0.12).path.map((q) => fromSite(b, { x: q.x, y: q.z }))
+          // the grounds have every building on them, and any other sheet has only its own
+          const there = grounds ? undefined : p.buildings.find((x) => x !== b && ends.some((e) => e?.buildingId === x.id))
+          return [{ of: cb, c, pts, three: cableMakeup(p, cb).cores > 2, toSwitch: cb.role === 'switch', to: there && { name: there.grounds ? there.name.replace(/^./, (x) => x.toLowerCase()) : there.name, back: ends[0]?.buildingId === there.id } }]
+        })
+    const rows = keyRows(mine.points, mine.boards, wires)
+    const used = p.circuits.filter((c) => mine.points.some((x) => x.circuitId === c.id) || wires.some((x) => x.c === c))
+    const block = (scale = '') =>
+      titleBlock(
+        doc,
+        { font, T },
+        {
+          name: s.company.name,
+          phone: s.company.phone,
+          logo,
+          who: [
+            ['Client', p.client.name],
+            // a job is mostly called by its address, and is not said twice
+            ['Job', address.toLowerCase().includes(flat(p.name).toLowerCase()) ? '' : p.name],
+            ['Site', address],
+          ],
+          title: sh.title,
+          what: !rows.length ? (grounds ? 'Site plan' : 'Floor plan') : wires.length ? 'Electrical layout and cable routes' : 'Electrical layout',
+          cells: [
+            [['Scale', scale], ['Drawn by', info.by], ['Sheet', `${n + 1} of ${list.length}`]],
+            [['Drawing number', info.no], ['Revision', info.rev], ['Date', day]],
+          ],
+        },
+        side,
+      )
+    const tall = block().h
+    // with nothing for the key there is only the block in the corner, and the plan has the rest of the sheet
+    const sheet = { x: EDGE, y: EDGE, w: W - 2 * EDGE, h: H - 2 * EDGE }
+    const beside = { ...sheet, w: sheet.w - side }
+    const over = { ...sheet, h: sheet.h - tall }
     const need = (scale: number) => ({ w: ((bb.maxX - bb.minX + 0.6) * 1000) / scale + 8, h: ((bb.maxY - bb.minY + 0.6) * 1000) / scale + 8 })
-    const scale = SCALES.find((k) => need(k).w <= room.w && need(k).h <= room.h) ?? SCALES[SCALES.length - 1]
+    const fit = (r: typeof sheet) => SCALES.find((k) => need(k).w <= r.w && need(k).h <= r.h) ?? SCALES[SCALES.length - 1]
+    let room = beside
+    let scale = fit(beside)
+    if (!rows.length) {
+      if (fit(over) < scale) {
+        room = over
+        scale = fit(over)
+      }
+      // in the middle of it all, where that keeps clear of the block
+      const q = need(scale)
+      if (sheet.w + q.w <= 2 * beside.w || sheet.h + q.h <= 2 * over.h) room = sheet
+    }
     const k = 1000 / scale
     const ox = room.x + room.w / 2 - ((bb.minX + bb.maxX) / 2) * k
     const oy = room.y + room.h / 2 - ((bb.minY + bb.maxY) / 2) * k
@@ -61,35 +252,89 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
     const all = (qs: Vec2[]) => qs.map(at)
     const site = (q: Vec2) => at(fromSite(b, q))
 
+    // nothing runs out past the frame, or under the key
+    const inside = rows.length ? beside : sheet
+    doc.saveGraphicsState()
+    doc.rect(inside.x, inside.y, inside.w, inside.h, null)
+    doc.clip()
+    doc.discardPath()
+
+    // big enough to read whatever the scale
+    const sym = Math.max(1.9, Math.min(2.6, 0.12 * k))
+    const sizeOf = (words: string, size: number) => ({ w: wide(words, size) / k, h: (size * PT) / k })
+    const lettering = (size: number): Lettering => ({ size: (size * PT) / k, sub: (size * 0.74 * PT) / k, wide: (words, m) => wide(words, (m * k) / PT) / k })
+    const words: Beside = {
+      letter: (it) => (said(it) ? sizeOf(said(it), REF_SIZE) : undefined),
+      name: (it) => ('ways' in it ? sizeOf(it.name, 6.4) : undefined),
+    }
+    const sides = letterSides(l, mine.points, mine.boards, sym / k, words)
+    const blots: Blot[] = [
+      ...blotsOf(b, l, mine.points, mine.boards, sym / k, { ...words, sides }),
+      ...wires.map((x) => ({ of: x.of, pts: x.pts, r: 0.3 / k, cost: 1 })),
+    ]
+    const NAMES = NAME_SIZES.map(lettering)
+    /** A name where it was found a place, over whatever is there: in heavy letters, or in grey ones for what is only the setting. */
+    const name = (is: NameAt | null, grey?: RGB) => {
+      for (const row of is ? rowsOf(is, is.t.size, is.t.sub) : []) {
+        const c = at({ x: is!.x, y: row.y })
+        draw.text(T(row.text), c.x, c.y, { size: (row.size * k) / PT, bold: !row.sub && !grey, colour: grey ?? (row.sub ? MUTED : INK), align: 'center', halo: !grey })
+      }
+    }
+
     if (grounds) {
-      for (const g of p.ground ?? []) draw.poly(g.pts.map(site), { stroke: FAINT, width: 0.2, fill: [200, 214, 196], solid: 0.35 }, g.pts.length > 2)
+      // each piece of the garden in a tint of its own, with the edge of it, its steps and which way it climbs
+      const land = (p.ground ?? []).map((g) => ({ ...g, pts: g.pts.map((q) => fromSite(b, q)) }))
+      const t = lettering(6.5)
+      const line = (qs: Vec2[], width: number, stroke = MUTED) => draw.poly(all(qs), { stroke, width }, false)
+      for (const g of land) {
+        const { color, thick = 0.1 } = GROUND_KIND[g.kind]
+        if (isLine(g)) {
+          doc.setLineCap(g.kind === 'hedge' ? 'round' : 'butt')
+          line(g.pts, Math.max(g.kind === 'hedge' ? 1.4 : 0.5, thick * k), rgbOf(color, g.kind === 'hedge' ? 0.55 : 0.85))
+          if (g.kind === 'fence') for (const q of all(g.pts)) draw.poly(around(q, 0.55, 0.55), { fill: rgbOf(color) })
+        } else if (g.pts.length > 2) {
+          draw.poly(all(g.pts), { stroke: FAINT, width: 0.2, fill: rgbOf(color), solid: 0.32 })
+          if (!slopes(g)) continue
+          doc.setLineCap('butt')
+          if (g.kind === 'steps') for (const x of risers(g)) line(x, 0.15, FAINT)
+          if (!roomy(g, t.size)) continue
+          const { a, e, head } = climbOf(g, t.size)
+          for (const x of [[a, e], head]) line(x, 0.3)
+        }
+      }
       for (const r of p.roads ?? []) {
         doc.setLineCap('butt')
         if (r.kind === 'parking') draw.poly(r.pts.map(site), { stroke: FAINT, width: 0.2, fill: FAINT, solid: 0.18 })
         else draw.poly(r.pts.map(site), { stroke: [224, 227, 232], width: Math.max(0.6, r.width * k) }, false)
-        const mid = r.pts[Math.floor((r.pts.length - 1) / 2)]
-        if (mid) draw.text(T(r.name), site(mid).x, site(mid).y, { size: 6.5, colour: MUTED, align: 'center' })
+        if (!r.pts.length) continue
+        const on = (r.kind === 'parking' ? r.pts : straight(r)).map((q) => fromSite(b, q))
+        const is = placeName(on, r.name, undefined, [t], blots)
+        // a path narrower than its name has the whole of it across the middle, sooner than half of it
+        name(is && !is.lines.some((x) => x.endsWith('…')) ? is : r.kind === 'parking' ? null : { ...centroid(on), lines: [r.name], t }, MUTED)
       }
       for (const x of p.buildings)
         if (!x.grounds && x.levels[0]) {
-          const outline = x.levels[0].rooms.filter((r) => !r.open)
-          for (const r of outline) draw.poly(r.poly.map((q) => site(toSite(x, q))), { fill: FAINT, solid: 0.3, stroke: WALL, width: 0.35 })
-          const pts = outline.flatMap((r) => r.poly.map((q) => site(toSite(x, q))))
-          if (pts.length) {
-            const c = bbox(pts)
-            draw.text(T(x.name), (c.minX + c.maxX) / 2, (c.minY + c.maxY) / 2, { size: 8, bold: true, align: 'center' })
-          }
+          for (const r of x.levels[0].rooms) if (!r.open) draw.poly(r.poly.map((q) => site(toSite(x, q))), { fill: FAINT, solid: 0.3, stroke: WALL, width: 0.35 })
         }
+      const stood = p.buildings.flatMap((x) => (x.grounds ? [] : buildingFootprint(x).map((r) => r.map((q) => fromSite(b, toSite(x, q))))))
+      for (const x of gardenNames(land, stood, t, blots).values()) name(x, MUTED)
     }
 
     // spaces with no walls of their own, then the walls with their doors and windows let into them
     for (const r of l.rooms) if (r.open || r.source === 'zone') draw.poly(all(r.poly), { stroke: FAINT, width: 0.2, dash: [1.4, 1] })
     if (l.attic) {
       const lines = atticLines(b, l, 1.5)
-      for (const [a, c] of lines.ridges) draw.poly(all([a, c]), { stroke: FAINT, width: 0.25, dash: [3, 1, 0.6, 1] }, false)
+      for (const [a, c] of lines.ridges) {
+        draw.poly(all([a, c]), { stroke: FAINT, width: 0.25, dash: [3, 1, 0.6, 1] }, false)
+        blots.push({ of: a, pts: [a, c], r: 0.3 / k, cost: 1 })
+      }
       for (const [a, c] of lines.head) draw.poly(all([a, c]), { stroke: FAINT, width: 0.2, dash: [1, 1] }, false)
       const inWay = roofForm(b)?.holes.filter((h) => l.roofWindows?.some((w) => w.id === h.id)).map((h) => h.foot)
-      for (const x of headTags(lines.head, 18 / k, 2.4 / k, inWay)) draw.text('1.5 m headroom', at(x.at).x, at(x.at).y, { size: 5.6, colour: MUTED, align: 'center', up: x.up })
+      for (const x of headTags(lines.head, 18 / k, 2.4 / k, inWay)) {
+        draw.text('1.5 m headroom', at(x.at).x, at(x.at).y, { size: 5.6, colour: MUTED, align: 'center', up: x.up })
+        const [dx, dy] = x.up ? [0, 8 / k] : [8 / k, 0]
+        blots.push({ of: x, pts: [{ x: x.at.x - dx, y: x.at.y - dy }, { x: x.at.x + dx, y: x.at.y + dy }], r: 1.4 / k, cost: 6 })
+      }
       // windows in the slopes, and dormers with their fronts and their ridges
       for (const w of l.roofWindows ?? []) {
         const h = roofForm(b)?.holes.find((x) => x.id === w.id)
@@ -120,11 +365,13 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
         draw.poly([q(-h, -0.07), q(h, -0.07), q(h, 0.07), q(-h, 0.07)], { stroke: WALL, width: 0.2 })
         draw.poly([q(-h, 0), q(h, 0)], { stroke: WALL, width: 0.15 }, false)
       } else if (op.kind === 'door') {
-        const c = 0.5523 * op.width
-        // hung on the other side, or opening the other way
-        const d = (u: number, w: number) => q(op.hinge ? -u : u, op.swing ? -w : w)
-        draw.poly([d(-h, 0), d(-h, op.width)], { stroke: WALL, width: 0.35 }, false)
-        draw.path([{ t: 'M', p: d(-h, op.width) }, { t: 'C', a: d(-h + c, op.width), b: d(h, c), p: d(h, 0) }], { stroke: FAINT, width: 0.18 })
+        for (const { end, long } of hungOn(op)) {
+          const c = 0.5523 * long
+          // from the hinge along the doorway, and out into whichever room it opens into
+          const d = (u: number, w: number) => q(end * (h - u), op.swing ? -w : w)
+          draw.poly([d(0, 0), d(0, long)], { stroke: WALL, width: 0.35 }, false)
+          draw.path([{ t: 'M', p: d(0, long) }, { t: 'C', a: d(c, long), b: d(long, c), p: d(long, 0) }], { stroke: FAINT, width: 0.18 })
+        }
       }
     }
     const below = levelBelow(b, l)
@@ -137,227 +384,93 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
         draw.text(down ? 'DN' : 'UP', c.x, c.y, { size: 6, bold: true, colour: MUTED, align: 'center', halo: true })
       }
 
-    if (o.cables) {
-      doc.setLineCap('round')
-      doc.setLineJoin('round')
-      for (const cb of p.cables) {
-        const c = circuits.get(cb.circuitId)
-        const ends = [cb.a, cb.b].map((x) => (x.t === 'b' ? p.boards : p.points).find((y) => y.id === x.id))
-        if (!c || !ends.some((e) => e?.levelId === l.id)) continue
-        const pts: Vec2[] = []
-        for (const q of routeOf(p, cb, c, 0.12).path) {
-          const w = site({ x: q.x, y: q.z })
-          const last = pts[pts.length - 1]
-          if (!last || Math.hypot(w.x - last.x, w.y - last.y) > 0.05) pts.push(w)
-        }
-        const three = cableMakeup(p, cb).cores > 2
-        draw.poly(pts, { stroke: onPaper(c.color), width: three ? 0.6 : 0.3, ...(cb.role === 'switch' ? { dash: [1.4, 1] } : {}) }, false)
-        if (three) draw.poly(pts, { stroke: [255, 255, 255], width: 0.2 }, false)
-      }
+    doc.setLineCap('round')
+    doc.setLineJoin('round')
+    for (const x of wires) {
+      const pts = x.pts.map(at).filter((q, i, all) => !i || Math.hypot(q.x - all[i - 1].x, q.y - all[i - 1].y) > 0.05)
+      wire(pts, onPaper(x.c.color), x.three, x.toSwitch)
     }
 
-    // the names of the rooms go under the items, and clear of a light in the middle
-    const things = [...mine.points, ...mine.boards]
-    if (!grounds)
-      for (const r of l.rooms) {
-        const c0 = centroid(r.poly)
-        const c = at(c0)
-        const near = things.reduce((m, x) => Math.min(m, Math.hypot(x.x - c0.x, x.y - c0.y) * k), Infinity)
-        if (near < 9) c.y -= o.sizes ? 8.5 : 6
-        const rb = bbox(r.poly)
-        const narrow = (rb.maxX - rb.minX) * k
-        const size = Math.max(5.5, Math.min(9, narrow * 0.32))
-        draw.text(T(r.name), c.x, c.y, { size, bold: true, align: 'center', halo: true })
-        if (o.sizes && narrow > 14) {
-          const area = Math.abs(polyArea(r.poly))
-          const square = area > (rb.maxX - rb.minX) * (rb.maxY - rb.minY) * 0.995
-          const words = square ? `${(rb.maxX - rb.minX).toFixed(2)} × ${(rb.maxY - rb.minY).toFixed(2)} m` : `${floorArea(l, r).toFixed(1)} m²`
-          draw.text(T(words), c.x, c.y + size * 0.42, { size: size * 0.72, colour: MUTED, align: 'center', halo: true })
-        }
-      }
-
-    // items: big enough to read whatever the scale, and stood off the wall as they are on the screen
-    const sym = Math.max(1.5, Math.min(2.5, 0.12 * k))
-    const segs = levelWalls(l)
-    /** How far out from where it is held an item on a wall is drawn, so that it stands on the face of the wall and not in it. */
-    const off = (it: { x: number; y: number }, half: number) => {
-      let face = 0
-      for (const w of segs) {
-        const d = closestOnSeg(it, w.a, w.b).d
-        if (d < w.thickness / 2 + 0.02) face = Math.max(face, w.thickness / 2 - d)
-      }
-      return face * k + half
-    }
+    // items, stood against the wall as they are on the screen, with what each is known by beside it
     for (const pt of mine.points) {
-      const kind = pointKind(pt.kind)
       const c = circuits.get(pt.circuitId ?? '')
       const tint = c ? onPaper(c.color) : MUTED
-      const wall = kind.mount === 'wall'
-      const q = at(pt)
-      const turns = pt.kind.startsWith('socket') || pt.kind === 'commando' || pt.kind.includes('light') || pt.kind === 'floodlight'
-      const dx = Math.cos(pt.angle)
-      const dy = Math.sin(pt.angle)
-      const out = wall ? off(pt, sym * (pt.kind.startsWith('socket') ? 0.12 : 1.05)) : 0
-      const x = q.x + dx * out
-      const y = q.y + dy * out
+      const off = offWall(pt.kind, pt.angle, sym / k, faceOut(l, pt))
+      const q = at({ x: pt.x + off.x, y: pt.y + off.y })
       if (isCeilingFan(pt.kind)) draw.path(ring(q.x, q.y, FAN_SWEEP * k), { stroke: tint, width: 0.15, dash: [1.2, 1] })
-      draw.symbol(PointSymbol({ kind: pt.kind, color: c?.color ?? '#5f6976' }), chain(shift(x, y), turn(wall && turns ? pt.angle - Math.PI / 2 : 0), grow(sym)), sym, tint)
-      // what it is known by: on a wall, out into the room from it; on the ceiling, either side of it
-      const letter = letters.get(pt.id)
-      const ref = o.numbers && c ? circuitRef(p, c) : ''
-      if (wall) {
-        const far = sym * (pt.kind.startsWith('socket') ? 2 : 2.1)
-        const words = [ref, letter].filter(Boolean).join(' ')
-        const half = doc.getTextWidth('0') * words.length * 0.5
-        if (words) draw.text(T(words), x + dx * (far + half * Math.abs(dx) * 0.6), y + dy * far + 0.75, { size: 5.6, bold: true, colour: tint, align: 'center', halo: true })
-      } else {
-        if (letter) draw.text(T(letter), x + sym * 1.15, y + sym * 1.75, { size: 6.4, bold: true })
-        if (ref) draw.text(T(ref), x - sym * 1.1, y - sym * 1.05, { size: 5.6, bold: true, colour: tint, align: 'right' })
-      }
+      draw.symbol(PointSymbol({ kind: pt.kind, color: c?.color ?? '#5f6976', turn: turnOf(pt.kind, pt.angle), way: ways.get(pt.id) }), chain(shift(q.x, q.y), grow(sym)), sym, tint)
+      if (said(pt)) draw.beside(T(said(pt)), q, letterAt(pt.kind, pt.angle, sym, sides.get(pt.id)), { size: REF_SIZE, bold: true, colour: tint, halo: true })
     }
     for (const bd of mine.boards) {
-      const q = at(bd)
-      const big = sym * 1.25
-      const out = bd.kind === 'feeder-pillar' ? 0 : off(bd, big * 0.8)
-      const x = q.x + Math.cos(bd.angle) * out
-      const y = q.y + Math.sin(bd.angle) * out
-      draw.symbol(BoardSymbol({ color: '#16202c', pillar: bd.kind === 'feeder-pillar' }), chain(shift(x, y), turn(bd.kind === 'feeder-pillar' ? 0 : bd.angle - Math.PI / 2), grow(big)), big, INK)
-      draw.text(T(bd.name), x, y + big * 2.1, { size: 6.4, bold: true, align: 'center', halo: true })
+      const off = boardOff(bd, sym / k, faceOut(l, bd))
+      const q = at({ x: bd.x + off.x, y: bd.y + off.y })
+      const pillar = bd.kind === 'feeder-pillar'
+      draw.symbol(BoardSymbol({ color: '#16202c', pillar }), chain(shift(q.x, q.y), turn(pillar ? 0 : bd.angle - Math.PI / 2), grow(sym)), sym, INK)
+      draw.beside(T(bd.name), q, boardWords(bd, sym), { size: 6.4, bold: true, halo: true })
     }
 
-    // the frame, and the column down the side: key, circuits, title block
+    // a cable that goes off to another building says which, as that is on a sheet of its own
+    const told: { to: string; q: Vec2 }[] = []
+    for (const x of wires) {
+      if (!x.to) continue
+      const run = x.pts.map(at)
+      const { q, from } = lastSeen(x.to.back ? run.reverse() : run, inside)
+      if (told.some((y) => y.to === x.to!.name && Math.hypot(y.q.x - q.x, y.q.y - q.y) < 9)) continue
+      told.push({ to: x.to.name, q })
+      // over the end of it, or under where it comes from above
+      draw.text(T(`To ${x.to.name}`), q.x, q.y + (q.y - from.y > 1 ? 2.9 : -1.3), { size: REF_SIZE, bold: true, colour: onPaper(x.c.color), align: q.x < room.x + room.w / 2 ? 'left' : 'right', halo: true })
+    }
+
+    // the names last, where they are clear of all of it
+    if (grounds) {
+      for (const x of p.buildings)
+        if (!x.grounds && x.levels[0]) {
+          const biggest = x.levels[0].rooms.filter((r) => !r.open).sort((r, q) => Math.abs(polyArea(q.poly)) - Math.abs(polyArea(r.poly)))[0]
+          if (biggest) name(placeName(biggest.poly.map((q) => fromSite(b, toSite(x, q))), x.name, undefined, NAMES, blots))
+        }
+    } else {
+      const size = (r: Room) => {
+        const rb = bbox(r.poly)
+        const area = Math.abs(polyArea(r.poly))
+        const square = area > (rb.maxX - rb.minX) * (rb.maxY - rb.minY) * 0.995
+        return square ? `${(rb.maxX - rb.minX).toFixed(2)} × ${(rb.maxY - rb.minY).toFixed(2)} m` : `${floorArea(l, r).toFixed(1)} m²`
+      }
+      for (const x of roomNames(l.rooms, (r) => (o.sizes ? size(r) : undefined), NAMES, blots).values()) name(x)
+    }
+    doc.restoreGraphicsState()
+
+    // the column down the side, with what is on this sheet and nothing else, and the block under it
+    const cx = W - EDGE - side
+    const top = H - EDGE - tall
     doc.setLineCap('butt')
     doc.setLineDashPattern([], 0)
     doc.setDrawColor(...WALL)
-    doc.setLineWidth(0.35)
-    doc.rect(EDGE, EDGE, W - 2 * EDGE, H - 2 * EDGE)
-    const cx = W - EDGE - side
     doc.setFillColor(255, 255, 255)
-    doc.rect(cx, EDGE, side, H - 2 * EDGE, 'FD')
-    const block = 50
-    const top = H - EDGE - block
-    let y = EDGE + 6
-    const head = (t: string) => {
-      font(7.4, true, MUTED)
-      doc.text(T(t.toUpperCase()), cx + 4, y)
-      y += 4.4
+    doc.setLineWidth(0.35)
+    if (rows.length) {
+      doc.rect(cx, EDGE, side, H - 2 * EDGE, 'FD')
+      column(cx, EDGE + 6, top - 3, rows, used)
     }
-    const kinds = new Map<string, number>()
-    for (const pt of mine.points) kinds.set(pt.kind, (kinds.get(pt.kind) ?? 0) + 1)
-    const order = [...kinds].sort((a, c) => POINT_GROUPS.indexOf(pointKind(a[0]).group) - POINT_GROUPS.indexOf(pointKind(c[0]).group) || pointKind(a[0]).label.localeCompare(pointKind(c[0]).label))
-    const used = p.circuits.filter((c) => mine.points.some((x) => x.circuitId === c.id) || (o.cables && p.cables.some((x) => x.circuitId === c.id && mine.boards.some((q) => (x.a.t === 'b' && x.a.id === q.id) || (x.b.t === 'b' && x.b.id === q.id)))))
-    const rows = order.length + used.length + (mine.boards.length ? 1 : 0)
-    const step = Math.max(3.4, Math.min(5.4, (top - y - 18) / Math.max(1, rows)))
-    const fit = (t: string, w: number) => {
-      let out = T(t)
-      while (out.length > 4 && doc.getTextWidth(out) > w) out = `${out.slice(0, -2).trimEnd()}…`
-      return out
-    }
-    if (order.length || mine.boards.length) {
-      head('Key')
-      for (const [kind, count] of order) {
-        if (y > top - 4) break
-        draw.symbol(PointSymbol({ kind, color: '#3c4654' }), chain(shift(cx + 6.4, y - 1), grow(Math.min(1.5, step * 0.34))), Math.min(1.5, step * 0.34), WALL)
-        font(6.9)
-        doc.text(fit(pointKind(kind).label, side - 22), cx + 11, y)
-        font(6.9, true)
-        doc.text(String(count), cx + side - 4, y, { align: 'right' })
-        y += step
-      }
-      if (mine.boards.length && y < top - 4) {
-        draw.symbol(BoardSymbol({ color: '#16202c' }), chain(shift(cx + 6.4, y - 1), grow(1.3)), 1.3, INK)
-        font(6.9)
-        doc.text(T('Board'), cx + 11, y)
-        font(6.9, true)
-        doc.text(String(mine.boards.length), cx + side - 4, y, { align: 'right' })
-        y += step
-      }
-      y += 3
-    }
-    if (used.length && y < top - 10) {
-      head('Circuits')
-      used.forEach((c, i) => {
-        if (y > top - 4) {
-          if (y < top) {
-            font(6.4, false, MUTED)
-            doc.text(T(`and ${used.length - i} more — see the circuit chart`), cx + 4, y)
-            y = top
-          }
-          return
-        }
-        doc.setFillColor(...onPaper(c.color))
-        doc.rect(cx + 4, y - 1.9, 4.4, 1.8, 'F')
-        font(6.9, true)
-        const ref = T(circuitRef(p, c))
-        doc.text(ref, cx + 11, y)
-        const rx = cx + 11 + Math.max(4, doc.getTextWidth(ref) + 1.6)
-        const dev = deviceName(c).split(' ').slice(0, 3).join(' ')
-        font(6.2, false, MUTED)
-        const dw = doc.getTextWidth(T(dev))
-        doc.text(T(dev), cx + side - 4, y, { align: 'right' })
-        font(6.9)
-        doc.text(fit(c.name, cx + side - 6 - dw - rx), rx, y)
-        y += step
-      })
-    }
-
-    // title block
     doc.setDrawColor(...WALL)
-    doc.setLineWidth(0.3)
-    doc.line(cx, top, cx + side, top)
-    let ty = top + 4
-    if (logo) {
-      const f = Math.min(24 / logo.w, 13 / logo.h)
-      const w = logo.w * f
-      const h = logo.h * f
-      doc.addImage(logo.data, logo.type, cx + 4, ty - 1, w, h, 'logo', 'FAST')
-      // the name goes beside it
-      font(8, true)
-      const lines = (doc.splitTextToSize(T(s.company.name), side - 11 - w) as string[]).slice(0, 3)
-      lines.forEach((ln, i) => doc.text(fit(ln, side - 11 - w), cx + 7 + w, ty - 1 + h / 2 + (i - (lines.length - 1) / 2) * 3.5 + 1))
-      ty += h + 2.6
-    } else if (s.company.name) {
-      font(8, true)
-      doc.text(fit(s.company.name, side - 8), cx + 4, ty + 1.4)
-      ty += 4.6
-    }
-    font(8.4, true)
-    doc.text(fit(p.name, side - 8), cx + 4, ty + 1.4)
-    ty += 4.2
-    font(6.8, false, MUTED)
-    const address = [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', ')
-    for (const ln of (doc.splitTextToSize(T(address), side - 8) as string[]).slice(0, 2)) {
-      if (!ln) continue
-      doc.text(ln, cx + 4, ty + 1.2)
-      ty += 3.2
-    }
-    const foot = H - EDGE
-    font(9.6, true)
-    doc.text(fit(sh.title, side - 8), cx + 4, foot - 15.4)
-    font(6.8, false, MUTED)
-    doc.text(T(o.cables ? 'Electrical layout and cable routes' : 'Electrical layout'), cx + 4, foot - 11.8)
-    doc.setDrawColor(...LINE)
-    doc.line(cx, foot - 9.6, cx + side, foot - 9.6)
-    const cell = (x: number, name: string, value: string) => {
-      font(5.6, false, MUTED)
-      doc.text(T(name), x, foot - 6.6)
-      font(7.4, true)
-      doc.text(T(value), x, foot - 2.8)
-    }
-    cell(cx + 4, 'Scale', `1:${scale} at ${o.paper.toUpperCase()}`)
-    cell(cx + side * 0.47, 'Date', new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))
-    cell(cx + side * 0.81, 'Sheet', `${n + 1} of ${list.length}`)
+    doc.setLineWidth(0.35)
+    doc.setLineDashPattern([], 0)
+    doc.rect(cx, top, side, tall, rows.length ? 'S' : 'FD')
+    block(`1:${scale} at ${o.paper.toUpperCase()}`).draw(cx, top)
+    doc.setDrawColor(...WALL)
+    doc.setLineWidth(0.35)
+    doc.rect(sheet.x, sheet.y, sheet.w, sheet.h)
 
-    // a bar to measure against, whatever size it ends up printed at
+    // a bar to measure against, whatever size it ends up printed at, in a corner clear of the plan
     const unit = [0.5, 1, 2, 5, 10, 20, 50, 100].find((u) => u * k >= 16) ?? 200
-    const bx = EDGE + 5
-    const by = H - EDGE - 5
-    doc.setDrawColor(...INK)
-    doc.setLineWidth(0.3)
-    doc.line(bx, by, bx + unit * k, by)
-    doc.line(bx, by - 1.2, bx, by + 1.2)
-    doc.line(bx + unit * k, by - 1.2, bx + unit * k, by + 1.2)
-    draw.text(T(`${unit} m`), bx + (unit * k) / 2, by - 1.2, { size: 6.4, align: 'center' })
+    const long = unit * k
+    const [p0, p1] = [at({ x: bb.minX, y: bb.minY }), at({ x: bb.maxX, y: bb.maxY })]
+    const right = (rows.length ? beside : sheet).x + (rows.length ? beside : sheet).w - 5 - long
+    const corners = [[EDGE + 5, H - EDGE - 5], [EDGE + 5, EDGE + 8], [right, EDGE + 8], ...(rows.length ? [[right, H - EDGE - 5]] : [])]
+    const [bx, by] = corners.find(([x, y]) => x > p1.x + 4 || x + long < p0.x - 4 || y - 5 > p1.y + 3 || y + 2 < p0.y - 3) ?? corners[0]
+    doc.setLineCap('butt')
+    draw.poly([{ x: bx, y: by }, { x: bx + long, y: by }], { stroke: INK, width: 0.3 }, false)
+    for (const x of [bx, bx + long]) draw.poly([{ x, y: by - 1.2 }, { x, y: by + 1.2 }], { stroke: INK, width: 0.3 }, false)
+    draw.text(T(`${unit} m`), bx + long / 2, by - 1.2, { size: 6.4, align: 'center', halo: true })
   })
   doc.setProperties({ title: `Drawings — ${p.name}`, creator: 'EProject' })
   return doc

@@ -1,41 +1,48 @@
 // Sending a build to a customer or to another engineer: pick them from the list, and see who has it already.
-// Above the older way, a file sent to them, which still works.
+// Beside the older way, a file sent to them, which still works.
 
-import { Check, ChevronRight, CloudUpload, HardHat, Link as LinkIcon, Mail, Search, UserPlus, UserRound } from 'lucide-react'
+import { ChevronRight, CloudUpload, Eye, HardHat, Link as LinkIcon, Mail, UserPlus, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ShareOpts } from '../model/share'
+import { keepShare } from '../features/Share'
+import { sayShare } from '../model/share'
 import { useProject, useStore } from '../model/store'
-import type { ID } from '../model/types'
-import { Some } from '../ui/Arrange'
+import type { ID, ShareOpts } from '../model/types'
+import { FindBox, Some } from '../ui/Arrange'
 import { confirmDialog, fmtDate, Seg } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
-import { ask } from './api'
 import { type Contact, findPeople, startOf, tidy, type Which, withClient } from './contacts'
-import { SendLink, type LinkTo } from './SendLink'
+import { NewPerson } from './LetIn'
 import { SendSheet } from './SendSheet'
-import { contacts, copiesOf, customers, give, invite, sendTo, sentOf, stopSharing, takeBack, type CopyLine, type Customer, type SendTo, type SentLine } from './share'
+import { behind, contacts, copiesOf, customers, give, invite, sendTo, sentOf, sharedWords, stopSharing, takeBack, theirCopies, type CopyLine, type Customer, type SendTo, type SentLine } from './share'
 import { useAccount } from './state'
+import { linkFor, offerWords, sayTo } from './words'
 
-export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
+export default function ShareWith() {
   const p = useProject()
+  const index = useStore((s) => s.index)
   const me = useAccount((s) => s.me)
   const offline = useAccount((s) => s.offline)
   const [copies, setCopies] = useState<CopyLine[]>()
+  const [all, setAll] = useState<CopyLine[]>([])
   const [sent, setSent] = useState<SentLine[]>([])
   const [people, setPeople] = useState<Customer[]>([])
   const [list, setList] = useState<Contact[]>()
   const [wrong, setWrong] = useState(false)
   const [to, setTo] = useState<Contact | { email: string; name: string; kind: Contact['kind'] }>()
   const [busy, setBusy] = useState('')
-  const [link, setLink] = useState<LinkTo>()
+  /** Shared with by an engineer, and with no account: for the creator to say whether they pay. */
+  const [letIn, setLetIn] = useState<string>()
   const creator = me?.role === 'creator'
   const load = useCallback(async () => {
     // whichever of these can be had is shown: one not coming does not hold up the others
     await Promise.all([
       (async () => {
         const got = await copiesOf(p.id)
-        setPeople(await customers(got.map((c) => c.customer_email)))
+        const emails = got.map((c) => c.customer_email)
+        const [who, theirs] = await Promise.all([customers(emails), theirCopies(p.id, emails)])
+        setPeople(who)
+        setAll(theirs)
         setCopies(got)
       })().catch(() => setCopies((x) => x ?? [])),
       sentOf(p.id).then(setSent, () => undefined),
@@ -49,7 +56,13 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
     ])
   }, [p.id])
   useEffect(() => void load(), [load])
-  const all = useMemo(() => list && withClient(list, p.client), [list, p.client])
+  const everyone = useMemo(() => list && withClient(list, p.client), [list, p.client])
+  const asked = useStore((s) => s.ui.sendTo)
+  useEffect(() => {
+    if (!asked || !everyone || !copies) return
+    setTo(everyone.find((c) => c.email === tidy(asked)) ?? { email: tidy(asked), name: '', kind: 'customer' })
+    useStore.getState().setUi({ sendTo: undefined })
+  }, [asked, everyone, copies])
   if (!me) return null
 
   const doing = async (what: string, fn: () => Promise<unknown>, done?: string) => {
@@ -59,11 +72,23 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
     setBusy('')
     return ok
   }
-  const send = async (x: SendTo) => {
+  const send = async (x: SendTo, o: ShareOpts, also: ID[]) => {
+    const { mutate, toast } = useStore.getState()
+    if (x.kind === 'customer') {
+      keepShare(o)
+      const { name, email } = p.client
+      // the job says who it is for, if it did not
+      if (!email.trim() && (!name.trim() || tidy(name) === tidy(x.name)))
+        mutate((d) => {
+          d.client.email = tidy(x.email)
+          d.client.name = d.client.name.trim() || x.name
+        })
+    }
     const ok = await doing('send', async () => {
-      const { said, link: theirs } = await sendTo([p.id, ...also], x, o)
-      if (theirs) setLink(theirs)
-      else useStore.getState().toast(said, 8000)
+      const { said, link, tell } = await sendTo([p.id, ...also], x, o)
+      if (link) sayTo(link)
+      else if (tell) offerWords(said, { name: x.name, role: x.kind }, tell)
+      else toast(said, 8000)
     })
     if (ok) setTo(undefined)
   }
@@ -72,18 +97,113 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
     const x = sent.find((y) => y.to_email === email)
     return x?.status === 'taken' ? 'Has it' : x?.status === 'waiting' ? 'Sent' : undefined
   }
-  const copy = to && copies?.find((c) => c.customer_email === to.email)
-  const job = to && sent.find((x) => x.to_email === to.email)
-  const had = copy ? `They have it already, as it was on ${fmtDate(copy.shared_at)}. This brings theirs up to date.` : job?.status === 'waiting' ? `You sent it to them on ${fmtDate(job.sent_at)}, and it is still waiting for them. This takes its place.` : job?.status === 'taken' ? `You sent it to them on ${fmtDate(job.sent_at)}, and they have it. This sends them another.` : undefined
+  const nameOf = (email: string) => (tidy(p.client.email) === email ? p.client.name.trim() : '')
+  /** The jobs that this person has a copy of from before they were last changed. */
+  const old = (email: string): ID[] =>
+    all.flatMap((c) => {
+      const m = c.customer_email === email && (c.job_id === (p.from?.id ?? p.id) ? { id: p.id, updated: p.updated } : index.find((x) => !x.sharedBy && (x.from?.id ?? x.id) === c.job_id))
+      return m && behind(c, m) ? [m.id] : []
+    })
   return (
     <>
+      {((copies?.length ?? 0) > 0 || sent.length > 0) && (
+        <div className="card who" data-tour="who-has-it">
+          <div className="section-title">Who has it</div>
+          {copies?.map((c) => {
+            const who = people.find((x) => x.email === c.customer_email)
+            const name = who?.name || c.to_name || nameOf(c.customer_email) || c.customer_email
+            const late = behind(c, p)
+            const more = old(c.customer_email)
+            return (
+              <div key={c.id} className="who-line has-it">
+                <UserRound size={17} color="var(--muted)" />
+                <div className="grow">
+                  <div className="row wrap" style={{ gap: 6 }}>
+                    <span className="bold two-lines">{name}</span>
+                    {!who?.joined ? <span className="chip warn">Not joined yet</span> : who.can_see ? <span className="chip ok">Can see it</span> : <span className="chip warn">Joined, not paying</span>}
+                    {!late && <span className="chip ok">Up to date</span>}
+                  </div>
+                  <div className="tiny muted">
+                    {late ? 'The job has changed since' : 'As it was on'} {fmtDate(c.shared_at)}
+                    {c.o ? `. ${sayShare(c.o)}` : ''}.
+                  </div>
+                </div>
+                <div className="acts">
+                  {me.may && late && (
+                    <button className="btn sm primary" disabled={!!busy || offline} onClick={() => void doing(c.id, () => give([p.id], c.customer_email), `${name} has it as it is now.`)}>
+                      <CloudUpload size={15} /> {busy === c.id ? 'One moment…' : 'Bring up to date'}
+                    </button>
+                  )}
+                  {me.may && more.length > (late ? 1 : 0) && (
+                    <button className="btn sm" disabled={!!busy || offline} onClick={() => void doing(c.id, () => give(more, c.customer_email), `${name} has all ${more.length} as they are now.`)}>
+                      <CloudUpload size={15} /> {late ? `All ${more.length} of theirs` : `${more.length} other${more.length === 1 ? '' : 's'} of theirs`}
+                    </button>
+                  )}
+                  {!who?.joined && (
+                    <button
+                      className="btn sm"
+                      disabled={!!busy}
+                      onClick={() => {
+                        if (creator && !who?.id) return setLetIn(c.customer_email)
+                        void doing(c.id, async () => {
+                          if (who?.id) sayTo(await linkFor({ id: who.id, email: who.email, name: who.name, role: 'customer', free: who.free, about: sharedWords(p.name) }))
+                          else useStore.getState().toast(await invite(c.customer_email, who?.name ?? nameOf(c.customer_email)), 8000)
+                        })
+                      }}
+                    >
+                      {creator ? <LinkIcon size={15} /> : <Mail size={15} />} {creator ? 'Send their link' : 'Ask again'}
+                    </button>
+                  )}
+                  {me.may && (
+                    <button className="btn sm" disabled={!!busy || offline} onClick={() => setTo(everyone?.find((x) => x.email === c.customer_email) ?? { email: c.customer_email, name: who?.name ?? '', kind: 'customer' })}>
+                      <Eye size={15} /> What they see
+                    </button>
+                  )}
+                  <button
+                    className="btn sm ghost danger"
+                    disabled={!!busy}
+                    onClick={async () => (await confirmDialog(`Stop sharing with ${name}?`, 'They will not be able to see this job any more. You can share it with them again.', 'Stop sharing')) && void doing(c.id, () => stopSharing(c), 'No longer shared.')}
+                  >
+                    Stop
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+          {sent.map((x) => (
+            <div key={x.id} className="who-line has-it">
+              <HardHat size={17} color="var(--muted)" />
+              <div className="grow">
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <span className="bold two-lines">{x.to_name || x.to_email}</span>
+                  <span className={`chip ${x.status === 'taken' ? 'ok' : x.status === 'waiting' ? 'warn' : 'bad'}`}>{x.status === 'taken' ? 'Added to their jobs' : x.status === 'waiting' ? 'Waiting for them to add it' : 'Turned down'}</span>
+                </div>
+                <div className="tiny muted two-lines">
+                  {x.to_name ? `${x.to_email} · ` : ''}sent {fmtDate(x.sent_at)}
+                </div>
+              </div>
+              {x.status === 'waiting' && (
+                <div className="acts">
+                  <button className="btn sm ghost danger" disabled={!!busy} onClick={() => void doing(x.id, () => takeBack(x.id), 'Taken back.')}>
+                    Take it back
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {me.may && (
         <div className="card who" data-tour="share-account">
-          <div className="section-title">Who is it for?</div>
-          <p className="small muted">Tap a name to send it. A customer can look round it but not change it. An engineer gets the job to carry on with. Prices and quotes are never sent.</p>
-          {all ? (
-            <Pick
-              list={all}
+          <div>
+            <div className="section-title">{copies?.length || sent.length ? 'Send it to somebody else' : 'Who is it for?'}</div>
+            <p className="small muted" style={{ marginTop: 4 }}>
+              Tap a name to send it. A customer can look round it but not change it. An engineer gets the job to carry on with. Prices are never sent.
+            </p>
+          </div>
+          {everyone ? (
+            <People
+              list={everyone}
               client={p.client.email}
               creator={creator}
               hasIt={hasIt}
@@ -98,111 +218,36 @@ export default function ShareWith({ o, also }: { o: ShareOpts; also: ID[] }) {
           ) : (
             <p className="small muted">{wrong || offline ? 'There is no connection just now, so your list cannot be shown. It needs a signal.' : 'Loading your list…'}</p>
           )}
-          {also.length > 0 && <p className="small muted">{also.length + 1} jobs will go together: this one, and the {also.length === 1 ? 'one' : also.length} ticked below.</p>}
         </div>
       )}
-      {((copies?.length ?? 0) > 0 || sent.length > 0) && (
-        <div className="card who" data-tour="who-has-it">
-          <div className="section-title">Who has it</div>
-          {copies?.map((c) => {
-            const who = people.find((x) => x.email === c.customer_email)
-            // not by the times alone: the clock on this device may be wrong
-            const behind = c.was ? c.was !== p.updated : p.updated > c.shared_at
-            return (
-              <div key={c.id} className="who-line" style={{ flexWrap: 'wrap' }}>
-                <UserRound size={17} color="var(--muted)" />
-                <div className="grow" style={{ minWidth: 160 }}>
-                  <div className="bold ellipsis">{who?.name || c.customer_email}</div>
-                  <div className="tiny muted ellipsis">
-                    {who?.name ? `${c.customer_email} · ` : ''}as it was on {fmtDate(c.shared_at)}
-                  </div>
-                </div>
-                {!who?.joined ? <span className="chip warn">Not joined yet</span> : who.can_see ? <span className="chip ok">{who.free ? 'Can see it, free' : 'Can see it'}</span> : <span className="chip warn">Joined, not paying</span>}
-                <div className="acts">
-                  {!who?.joined && (
-                    <button
-                      className="btn sm"
-                      disabled={!!busy}
-                      onClick={() =>
-                        void doing(c.id, async () => {
-                          const got = await invite(c.customer_email, who?.name ?? '', who?.free ?? false)
-                          if (got.to) setLink(got.to)
-                          else if (got.said) useStore.getState().toast(got.said, 8000)
-                        })
-                      }
-                    >
-                      {creator ? <LinkIcon size={15} /> : <Mail size={15} />} {creator ? 'Send their link' : 'Ask again'}
-                    </button>
-                  )}
-                  {creator && who?.id && (
-                    <button
-                      className="btn sm"
-                      disabled={!!busy}
-                      onClick={() => void doing(c.id, () => ask('people', { do: 'free', id: who.id, free: !who.free }), who.free ? 'They now have to pay to see it.' : 'They can see it free.')}
-                    >
-                      {who.free ? 'Make them pay' : 'Let them in free'}
-                    </button>
-                  )}
-                  {me.may && (
-                    <button className={`btn sm ${behind ? 'primary' : ''}`} disabled={!!busy || offline} onClick={() => void doing(c.id, () => give([p.id], c.customer_email, o), 'Their copy is up to date.')} title={behind ? 'The job has moved on since they were given it' : 'Send it again, with what is chosen below'}>
-                      {behind ? <CloudUpload size={15} /> : <Check size={15} />} {behind ? 'Bring up to date' : 'Up to date'}
-                    </button>
-                  )}
-                  <button className="btn sm ghost danger" disabled={!!busy} onClick={async () => (await confirmDialog(`Stop sharing with ${who?.name || c.customer_email}?`, 'They will not be able to see this build any more. You can share it with them again.', 'Stop sharing')) && void doing(c.id, () => stopSharing(c), 'No longer shared.')}>
-                    Stop
-                  </button>
-                </div>
-              </div>
-            )
-          })}
-          {sent.map((x) => (
-            <div key={x.id} className="who-line" style={{ flexWrap: 'wrap' }}>
-              <HardHat size={17} color="var(--muted)" />
-              <div className="grow" style={{ minWidth: 160 }}>
-                <div className="bold ellipsis">{x.to_name || x.to_email}</div>
-                <div className="tiny muted ellipsis">
-                  {x.to_name ? `${x.to_email} · ` : ''}sent {fmtDate(x.sent_at)}
-                </div>
-              </div>
-              <span className={`chip ${x.status === 'taken' ? 'ok' : x.status === 'waiting' ? 'warn' : 'bad'}`}>{x.status === 'taken' ? 'Added to their jobs' : x.status === 'waiting' ? 'Waiting for them to add it' : 'Turned down'}</span>
-              {x.status === 'waiting' && (
-                <button className="btn sm ghost danger" disabled={!!busy} onClick={() => void doing(x.id, () => takeBack(x.id), 'Taken back.')}>
-                  Take it back
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {to && <SendSheet to={to} list={all ?? []} jobs={also.length + 1} had={had} busy={!!busy} onSend={(x) => void send(x)} onClose={() => setTo(undefined)} />}
-      {link && <SendLink to={link} onClose={() => setLink(undefined)} />}
+      {to && <SendSheet p={p} to={to} list={everyone ?? []} copies={copies ?? []} sent={sent} busy={!!busy} onSend={(x, o, also) => void send(x, o, also)} onClose={() => setTo(undefined)} />}
+      {letIn && <NewPerson start={{ role: 'customer', email: letIn, name: nameOf(letIn), fixed: true, about: sharedWords(p.name) }} onClose={() => setLetIn(undefined)} onMade={load} />}
     </>
   )
 }
 
 /** Everybody there is, to look through or search, a tap on each to choose them. */
-function Pick({ list, client, creator, hasIt, off, onPick, onNew }: { list: Contact[]; client: string; creator: boolean; hasIt: (email: string) => string | undefined; off: boolean; onPick: (c: Contact) => void; onNew: (typed: string) => void }) {
+function People({ list, client, creator, hasIt, off, onPick, onNew }: { list: Contact[]; client: string; creator: boolean; hasIt: (email: string) => string | undefined; off: boolean; onPick: (c: Contact) => void; onNew: (typed: string) => void }) {
   const [q, setQ] = useState('')
   const [which, setWhich] = useState<Which>('all')
   const found = findPeople(list, q, which, client)
   const both = list.some((c) => c.kind === 'engineer') && list.some((c) => c.kind === 'customer')
   return (
     <>
-      <div className="row" style={{ gap: 8 }}>
-        <Search size={17} color="var(--muted)" />
-        <input className="input grow" type="search" placeholder="A name, a company, an email…" aria-label="Search for who to send it to" value={q} onChange={(e) => setQ(e.target.value)} data-tour="pick-search" />
+      <div className="arr wide">
+        {list.length > 5 && <FindBox value={q} onChange={setQ} placeholder="A name, a company, an email…" label="Search for who to send it to" mark="pick-search" />}
+        {both && (
+          <Seg<Which>
+            value={which}
+            onChange={setWhich}
+            options={[
+              { value: 'all', label: 'Everyone' },
+              { value: 'customer', label: 'Customers' },
+              { value: 'engineer', label: 'Engineers' },
+            ]}
+          />
+        )}
       </div>
-      {both && (
-        <Seg<Which>
-          value={which}
-          onChange={setWhich}
-          options={[
-            { value: 'all', label: 'Everyone' },
-            { value: 'customer', label: 'Customers' },
-            { value: 'engineer', label: 'Engineers' },
-          ]}
-        />
-      )}
       {found.length > 0 && (
         <div className="pick-list" role="list" aria-label="People to send it to">
           <Some rows={found} first={12} every={`${which}:${q}`}>
@@ -211,10 +256,18 @@ function Pick({ list, client, creator, hasIt, off, onPick, onNew }: { list: Cont
                 <button key={c.email} role="listitem" className="who-row" disabled={off || c.ours} onClick={() => onPick(c)}>
                   {c.kind === 'engineer' ? <HardHat size={18} color="var(--muted)" /> : <UserRound size={18} color="var(--muted)" />}
                   <span className="grow" style={{ minWidth: 0 }}>
-                    <span className="bold ellipsis">{c.name || c.email}</span>
-                    <span className="tiny muted ellipsis">{[c.name && c.email, c.company].filter(Boolean).join(' · ') || (c.kind === 'engineer' ? 'Engineer' : 'Customer')}</span>
+                    <span className="bold two-lines">{c.name || c.email}</span>
+                    <span className="tiny muted two-lines">{[c.name && c.email, c.company].filter(Boolean).join(' · ') || (c.kind === 'engineer' ? 'Engineer' : 'Customer')}</span>
                   </span>
-                  {c.ours ? <span className="chip">Has all your jobs</span> : hasIt(c.email) ? <span className="chip ok">{hasIt(c.email)}</span> : c.email === tidy(client) ? <span className="chip accent">This job’s client</span> : c.joined === false ? <span className="chip warn">Not joined yet</span> : null}
+                  {c.ours ? (
+                    <span className="chip">Has all your jobs</span>
+                  ) : hasIt(c.email) ? (
+                    <span className="chip ok">{hasIt(c.email)}</span>
+                  ) : c.email === tidy(client) ? (
+                    <span className="chip accent">This job’s client</span>
+                  ) : c.joined === false ? (
+                    <span className="chip">Not joined yet</span>
+                  ) : null}
                   {!c.ours && <ChevronRight size={17} color="var(--muted)" />}
                 </button>
               ))
@@ -222,7 +275,7 @@ function Pick({ list, client, creator, hasIt, off, onPick, onNew }: { list: Cont
           </Some>
         </div>
       )}
-      {!found.length && <p className="small muted">{q.trim() ? `Nobody in your list matches “${q.trim()}”.` : creator ? 'There is nobody in your list yet.' : 'There is nobody in your list yet. Customers you share with, and clients whose email is on a job, are kept here for next time.'}</p>}
+      {!found.length && <p className="small muted">{q.trim() ? `Nobody in your list matches “${q.trim()}”.` : creator ? 'There is nobody in your list yet.' : 'There is nobody in your list yet. Customers you share with, and clients whose email is on a job, are kept here.'}</p>}
       <button className="btn sm" style={{ alignSelf: 'flex-start' }} disabled={off} onClick={() => onNew(q)} data-tour="pick-new">
         <UserPlus size={15} /> Somebody who is not here
       </button>

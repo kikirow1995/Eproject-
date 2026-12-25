@@ -1,24 +1,30 @@
+import { jsPDF } from 'jspdf'
+import { createElement as h, Fragment } from 'react'
 import { describe, expect, it } from 'vitest'
+import { settleAttics } from '../model/attic'
 import { defaultSettings } from '../model/store'
 import { buildDemo, buildSiteDemo } from '../model/demo'
 import { POINT_KINDS } from '../model/catalog'
+import { lastInspection } from '../certs/follow'
 import { newQuote, makeInvoice, tradeOf } from '../model/quote'
 import type { Certificate } from '../model/types'
 import { PointSymbol } from '../plan/symbols'
-import { buildChartPdf, lastInspection, roomsServed } from './chartPdf'
-import { grow, readPath, ring } from './draw'
+import { buildChartPdf } from './chartPdf'
+import { box, Board2D, grow, readPath, ring } from './draw'
 import { onPaper } from './kit'
 import { buildPlanPdf } from './planPdf'
 import { buildQuotePdf } from './quotePdf'
-import { defaultChartOpts, defaultPlanOpts, sheets } from './sheets'
+import { defaultChartOpts, defaultPlanOpts, drawnAs, nextRev, sheets } from './sheets'
 
 const s = defaultSettings()
 const text = (doc: { output(): string }) => doc.output()
+/** The words on a drawing. It is packed small, so it is written out again as it was put down. */
+const words = (doc: jsPDF): string[] => doc.internal.pages.flatMap((x) => (x as unknown as string[] | undefined) ?? []).flatMap((x) => [...String(x).matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map((m) => m[1].replace(/\\(.)/g, '$1')))
 
 describe('drawings to print', () => {
-  it('gives every floor with something on it a sheet, and the grounds of a site one of their own', async () => {
+  it('gives every floor with something on it a sheet, and the garden or the grounds of a site one of their own', async () => {
     const house = buildDemo()
-    expect(sheets(house).length).toBe(house.buildings.flatMap((b) => (b.grounds ? [] : b.levels.filter((l) => l.rooms.length))).length)
+    expect(sheets(house).length).toBe(house.buildings.flatMap((b) => (b.grounds ? b.levels : b.levels.filter((l) => l.rooms.length))).length)
     const doc = await buildPlanPdf(house, s, defaultPlanOpts())
     expect(doc.getNumberOfPages()).toBe(sheets(house).length)
     const site = buildSiteDemo()
@@ -35,6 +41,98 @@ describe('drawings to print', () => {
     const doc = await buildPlanPdf(p, s, { ...defaultPlanOpts(), levels: [l.id] })
     expect(text(doc)).not.toMatch(/NaN|undefined|Infinity/)
     expect(PointSymbol({ kind: 'light', color: '#fff' })).toBeTruthy()
+  })
+
+  it('leaves out an attic that nothing has been put in, unless it is asked for', async () => {
+    const house = settleAttics(buildDemo())
+    const attic = house.buildings[0].levels.find((l) => l.attic)!
+    expect(sheets(house).some((x) => x.l === attic)).toBe(false)
+    expect(sheets(house, true).some((x) => x.l === attic)).toBe(true)
+    expect((await buildPlanPdf(house, s, defaultPlanOpts())).getNumberOfPages()).toBe(sheets(house).length)
+    expect((await buildPlanPdf(house, s, { ...defaultPlanOpts(), levels: [attic.id] })).getNumberOfPages()).toBe(1)
+    // a light in it, and it is a storey like any other
+    const lit = { ...house, points: [...house.points, { ...house.points.find((x) => x.kind === 'light')!, id: 'up', levelId: attic.id }] }
+    expect(sheets(lit).some((x) => x.l === attic)).toBe(true)
+  })
+
+  it('writes the client, the address and how the drawing is numbered in the corner', async () => {
+    const p = buildDemo()
+    Object.assign(p, { siteAddress: '8 Orchard Road\nBarnsley', sitePostcode: 'S70 2AB', drawings: { no: 'CE-114', rev: 'C', date: '2026-12-24' } })
+    p.client.name = 'Pat Lowe'
+    // the block is narrower on the smaller sheet, and nothing in it is cut short for that
+    for (const paper of ['a3', 'a4'] as const) {
+      const doc = await buildPlanPdf(p, { ...s, company: { ...s.company, name: 'Carter Electrical' } }, { ...defaultPlanOpts(), paper, by: 'Alex Carter' })
+      const all = words(doc).join('\n')
+      for (const x of ['Carter', 'Electrical', 'Pat Lowe', '8 Orchard Road, Barnsley, S70 2AB', 'CE-114', '\nC\n', '24 Dec 2026', 'Alex Carter', `1 of ${sheets(p).length}`]) expect(all, paper).toContain(x)
+    }
+  })
+
+  it('names the pieces of a garden, and runs a fence along its line', async () => {
+    const p = buildDemo()
+    const at = sheets(p).find((x) => x.b.grounds)!
+    const said = words(await buildPlanPdf(p, s, { ...defaultPlanOpts(), levels: [at.l.id] }))
+    expect(said).toEqual(expect.arrayContaining(['Lawn', 'Patio', 'Drive', 'House', 'Garage']))
+    // a fence round three sides of a square is three lines, not a square
+    const square = [{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 9, y: 9 }, { x: 0, y: 9 }]
+    const closed = async (kind: 'fence' | 'lawn') => {
+      const q = { ...p, points: [], boards: [], cables: [], ground: [{ id: 'g', name: '', kind, level: 1, pts: square }] }
+      const doc = await buildPlanPdf(q, s, { ...defaultPlanOpts(), levels: [at.l.id] })
+      return doc.internal.pages.flatMap((x) => (x as unknown as string[] | undefined) ?? []).filter((x) => String(x).trim() === 'h').length
+    }
+    expect(await closed('lawn')).toBe((await closed('fence')) + 1 - square.length)
+  })
+
+  it('says where a cable goes that leaves for another building', async () => {
+    const p = buildDemo()
+    const [house, garage] = p.buildings.filter((b) => !b.grounds)
+    const on = async (levelId: string) => words(await buildPlanPdf(p, s, { ...defaultPlanOpts(), levels: [levelId] }))
+    expect(await on(house.levels[0].id)).toContain(`To ${garage.name}`)
+    expect(await on(garage.levels[0].id)).toContain(`To ${house.name}`)
+    // the grounds of a site have all of its buildings on them
+    const site = buildSiteDemo()
+    const last = sheets(site).at(-1)!
+    const all = words(await buildPlanPdf(site, s, { ...defaultPlanOpts(), levels: [last.l.id] }))
+    expect(all.filter((x) => x.startsWith('To '))).toEqual([])
+  })
+
+  it('has a key to what is on that sheet, with the switches as they are wired, and none where there is nothing', async () => {
+    const p = buildDemo()
+    const upstairs = p.buildings[0].levels[1]
+    const on = async (levelId: string) => words(await buildPlanPdf(p, s, { ...defaultPlanOpts(), levels: [levelId] }))
+    const [ground, first] = [await on(p.buildings[0].levels[0].id), await on(upstairs.id)]
+    expect(ground).toContain('Consumer unit')
+    expect(first).not.toContain('Consumer unit')
+    expect(first).toContain('Extractor fan')
+    expect(ground).not.toContain('Extractor fan')
+    // the hall and the landing share their light, so each of the two switches is a two-way one
+    expect(ground).toContain('Two-way switch')
+    const ids = new Set(p.points.filter((x) => x.levelId === upstairs.id).map((x) => x.id))
+    p.points = p.points.filter((x) => !ids.has(x.id))
+    p.cables = p.cables.filter((x) => !ids.has(x.a.id) && !ids.has(x.b.id))
+    p.boards = p.boards.filter((x) => x.levelId !== upstairs.id)
+    const bare = await on(upstairs.id)
+    expect(bare).toContain('Floor plan')
+    expect(bare).not.toContain('KEY')
+  })
+
+  it('makes up a number where none was typed in, and counts the revisions on', () => {
+    expect(drawnAs({ ref: 'J-0147' }, 'Alex Carter')).toMatchObject({ no: 'J-0147-E1', rev: 'A', by: 'Alex Carter' })
+    expect(drawnAs({ ref: '' })).toMatchObject({ no: 'E1', by: '' })
+    expect(drawnAs({ ref: 'J-1', drawings: { no: 'E-20', rev: 'P2', date: '2026-01-05', by: 'Sam Carter' } }, 'Alex Carter')).toEqual({ no: 'E-20', rev: 'P2', date: '2026-01-05', by: 'Sam Carter' })
+    expect(['A', '1', 'P9', 'b', 'Rev C', '', 'Z'].map(nextRev)).toEqual(['B', '2', 'P10', 'c', 'Rev D', 'A', 'AA'])
+  })
+
+  it('draws the pieces of a symbol wherever they are in it, and rounds off its corners', () => {
+    const doc = new jsPDF({ unit: 'mm', compress: false })
+    const before = doc.output().length
+    const pieces = h('g', null, h(Fragment, null, h('rect', { x: -1, y: -1, width: 2, height: 2, rx: 0.3, stroke: '#111' }), h(Fragment, null, h('circle', { r: 0.5, fill: '#111' }))))
+    new Board2D(doc, 'helvetica').symbol(pieces, grow(2), 2, [0, 0, 0])
+    const out = doc.output()
+    expect(out.length).toBeGreaterThan(before)
+    // four corners and a ring
+    expect(out.match(/ c$/gm)).toHaveLength(8)
+    expect(box(0, 0, 4, 2, 9).filter((x) => x.t === 'C')).toHaveLength(4)
+    expect(box(0, 0, 4, 2).filter((x) => x.t === 'C')).toHaveLength(0)
   })
 
   it('reads arcs and curves the way the screen does', () => {
@@ -56,12 +154,10 @@ describe('drawings to print', () => {
 })
 
 describe('the chart for the board door', () => {
-  it('has a page or more for each board, and says which rooms a circuit serves', async () => {
+  it('has a page or more for each board', async () => {
     const p = buildDemo()
     const doc = await buildChartPdf(p, s, defaultChartOpts())
     expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(p.boards.length)
-    const kitchen = p.circuits.find((c) => c.kind === 'cooker')!
-    expect(roomsServed(p, kitchen)).toEqual([expect.stringMatching(/Kitchen/)])
     expect(lastInspection(p)).toEqual({})
   })
 })

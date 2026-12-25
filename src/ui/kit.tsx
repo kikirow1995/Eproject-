@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
@@ -106,7 +106,7 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
     >
       <div ref={box} className={`modal ${props.wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1}>
         <div className="modal-head">
-          <h2 className="grow ellipsis" id={title}>
+          <h2 className={`grow ${typeof props.title === 'string' ? 'two-lines' : 'ellipsis'}`} id={title}>
             {props.title}
           </h2>
           <button className="icon-btn" onClick={close} aria-label="Close">
@@ -147,7 +147,7 @@ export function Drawer(props: { title: ReactNode; onClose: () => void; children:
       <div className="scrim within" onPointerDown={props.onClose} />
       <div ref={box} className={`drawer ${props.side === 'right' ? 'right' : ''}`}>
         <div className="drawer-head">
-          <h2 className="grow ellipsis">{props.title}</h2>
+          <h2 className={`grow ${typeof props.title === 'string' ? 'two-lines' : 'ellipsis'}`}>{props.title}</h2>
           <button className="icon-btn" onClick={props.onClose} aria-label="Close">
             <X size={18} />
           </button>
@@ -259,7 +259,7 @@ export function Num(props: {
 }) {
   return (
     <Field label={props.label} className={props.className} hint={props.hint}>
-      <div className="with-unit">
+      <div className={`with-unit ${props.unit === '£' ? 'pound' : ''}`}>
         <NumInput
           value={props.value}
           onChange={(v) => (v === undefined && props.required ? undefined : props.onChange(v))}
@@ -319,6 +319,24 @@ export function Seg<T extends string>(props: { value: T; onChange: (v: T) => voi
   )
 }
 
+/** Something usually left alone: a line that says how it stands, and opens out to the rest of it. */
+export function Fold(props: { title: ReactNode; say?: ReactNode; icon?: ReactNode; start?: boolean; mark?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(!!props.start)
+  return (
+    <>
+      <button type="button" className="fold" aria-expanded={open} onClick={() => setOpen(!open)} data-tour={props.mark}>
+        {props.icon}
+        <span className="grow" style={{ minWidth: 0 }}>
+          <b>{props.title}</b>
+          {props.say && <span className="tiny muted">{props.say}</span>}
+        </span>
+        <ChevronDown size={18} />
+      </button>
+      {open && props.children}
+    </>
+  )
+}
+
 export function Empty(props: { icon: ReactNode; title: string; text?: string; children?: ReactNode }) {
   return (
     <div className="empty">
@@ -343,19 +361,25 @@ export function StatusChip(props: { status: keyof typeof STATUS_LOOK; label?: st
 // ───────── Confirm dialog (window.confirm is unavailable in some hosts) ─────────
 
 interface ConfirmState {
-  open?: { title: string; text: string; ok: string; danger: boolean; resolve: (v: boolean) => void }
+  open?: { title: string; text: string; ok: string; danger: boolean; tick?: { label: string; on: boolean }; resolve: (v: boolean, ticked: boolean) => void }
 }
-const useConfirm = create<ConfirmState>(() => ({}))
+/** The question that is up, if one is. */
+export const useConfirm = create<ConfirmState>(() => ({}))
 
 export function confirmDialog(title: string, text: string, ok = 'Delete', danger = true): Promise<boolean> {
   return new Promise((resolve) => useConfirm.setState({ open: { title, text, ok, danger, resolve } }))
+}
+
+/** The same with one thing to settle about it: how its tick was left, or undefined if the whole thing was called off. */
+export function confirmTick(title: string, text: string, tick: { label: string; on: boolean }, ok = 'Delete', danger = true): Promise<boolean | undefined> {
+  return new Promise((resolve) => useConfirm.setState({ open: { title, text, ok, danger, tick, resolve: (v, ticked) => resolve(v ? ticked : undefined) } }))
 }
 
 export function ConfirmHost() {
   const open = useConfirm((s) => s.open)
   if (!open) return null
   const done = (v: boolean) => {
-    open.resolve(v)
+    open.resolve(v, !!open.tick?.on)
     useConfirm.setState({ open: undefined })
   }
   return (
@@ -367,13 +391,16 @@ export function ConfirmHost() {
           <button className="btn" onClick={() => done(false)}>
             Cancel
           </button>
-          <button className={`btn ${open.danger ? '' : 'primary'}`} style={open.danger ? { background: 'var(--bad)', borderColor: 'var(--bad)', color: '#fff' } : undefined} onClick={() => done(true)}>
+          <button className={`btn ${open.danger ? '' : 'primary'}`} style={open.danger ? { background: 'var(--bad)', borderColor: 'var(--bad)', color: 'var(--bg)' } : undefined} onClick={() => done(true)}>
             {open.ok}
           </button>
         </>
       }
     >
-      <p className="muted">{open.text}</p>
+      <div className="col gap12">
+        <p className="muted">{open.text}</p>
+        {open.tick && <Toggle label={open.tick.label} checked={open.tick.on} onChange={(on) => useConfirm.setState({ open: { ...open, tick: { ...open.tick!, on } } })} />}
+      </div>
     </Modal>
   )
 }

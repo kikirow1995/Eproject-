@@ -8,9 +8,10 @@ import { tookIn } from '../model/settle'
 import { isTemplateFile, takeTemplates, templateFile } from '../model/templates'
 import type { Project, Settings } from '../model/types'
 import { newCertificate } from './autofill'
+import { followCert } from './both'
 import { checkCertificate } from './check'
 import { FORM, FORMS } from './forms'
-import { followCert, jobName, splitAddress, UNNAMED } from './jobs'
+import { jobName, splitAddress, UNNAMED } from './jobs'
 import { boards, CIRCUIT_COLS, RESULT_COLS, str } from './schema'
 import { ALL_PARTS, inTemplate, newTemplate, partsOf, putTemplate, templateData, templateSection } from './templates'
 
@@ -141,7 +142,7 @@ describe('a job with only certificates', () => {
     expect(next.data.clientName).toBe('Jo Bloggs')
   })
 
-  it('does not change what was typed differently on the job, nor a job with a build', () => {
+  it('does not change what was typed differently on the job, and fills in what a job with a build has nothing for', () => {
     const p = { ...bare(), name: 'My own name', client: { ...bare().client, name: 'The landlord' } }
     const c = newCertificate('eicr', p, settings())
     const before = { ...c.data, clientName: 'Someone' }
@@ -150,7 +151,7 @@ describe('a job with only certificates', () => {
     expect([p.name, p.client.name]).toEqual(['My own name', 'The landlord'])
     const b = newProject('With a build')
     followCert(b, {}, { ...c, data: { clientName: 'New' } })
-    expect(b.client.name).toBe('')
+    expect([b.name, b.client.name]).toEqual(['With a build', 'New'])
   })
 
   it('tells an address from its postcode', () => {
@@ -221,6 +222,9 @@ describe('observations written only on a certificate', () => {
     c.data.overall = 'UNSATISFACTORY'
     p.certificates.push(c)
     issueCert(p, c.id, settings(), FORM.eicr, [], '2026-01-10')
+    // one from before what is written on a certificate went on the job as well
+    p.observations = []
+    c.data.obs = [{ code: 'C2', text: 'Broken socket', where: 'Kitchen', item: '' }]
     const confirm = (day: string) => {
       const r = newCertificate('remedial', p, settings(), { about: c })
       for (const x of r.data['tbl:works'] as Record<string, string>[]) x.done = '✓'

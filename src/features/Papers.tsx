@@ -1,32 +1,34 @@
 // Quotes and invoices for every job, in one list: what is out, what is owed, and what is late. A new one
 // can be for a job, or go straight to somebody there is no job for.
 
-import { Building2, ChevronRight, Eye, FileText, Pencil, Plus, ReceiptText, Search, Send, UserRound } from 'lucide-react'
+import { Building2, CalendarClock, ChevronRight, Copy, Eye, FileText, Hash, House, ListChecks, MoreHorizontal, Plus, ReceiptText, Send, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { accountsOn } from '../account/config'
-import { monthOf, underHeadings, type Heading } from '../model/arrange'
+import { monthOf, onlyPaper, underHeadings, type Heading } from '../model/arrange'
 import { byName, folderOf, isAway, pathName } from '../model/filing'
-import { addPaper, findPapers, owing, paperId, paperJob, paperRows, STATE_WORD, type PaperKind, type PaperRow } from '../model/papers'
+import { clientNamed, clientsOf, noParty, underName } from '../model/party'
+import { findPapers, owing, paperRows, STATE_WORD, usedTwice, type InvoiceStep, type PaperKind, type PaperRow, type QuoteStep } from '../model/papers'
 import { fmtDate } from '../model/progress'
-import { money, tradeOf } from '../model/quote'
-import { freshPapers, useStore, wayBack } from '../model/store'
-import type { Filing, ID, Project, ProjectMeta } from '../model/types'
+import { money } from '../model/quote'
+import { freshPapers, useStore } from '../model/store'
+import type { Filing, ID, Party, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
-import { Chips, FindBox, Pick, Some, Under } from '../ui/Arrange'
-import { buildOf } from '../model/backup'
+import { Chips, Do, DoPick, FindBox, Pick, Some, Under } from '../ui/Arrange'
 import { CompanyStrip } from '../ui/Company'
-import { Empty, Field, Modal, Seg, Text } from '../ui/kit'
-import { useFiling } from './jobs'
-import { lookAtPaper, openPaper, sendPaper, setTrade, type PaperAt } from './papers'
+import { Empty, Modal, Seg, Text } from '../ui/kit'
+import { jobSheet, openAt, run, showClient, useFiling } from './jobs'
+import { anotherMonth, answerIs, deletePaper, invoiceIs, lookAtPaper, makeInvoiceOf, newNumber, openPaper, sameAgain, sendPaper, startPaper, type PaperAt } from './papers'
+import { AllForThem, WhoBox } from './Who'
 import './work.css'
 
 const TONE: Record<PaperRow['state'], string> = { draft: '', waiting: 'blue', accepted: 'ok', invoiced: '', declined: '', old: 'warn', owed: 'warn', late: 'bad', paid: 'ok' }
+/** On a line of the list there is no room for all the words. */
+const SHORT: Partial<Record<PaperRow['state'], string>> = { waiting: 'Waiting', declined: 'Said no' }
 const at = (r: PaperRow): PaperAt => ({ job: r.job.id, paper: r.line.id, kind: r.kind })
 type Show = 'all' | PaperKind | 'draft' | 'waiting' | 'owed' | 'late'
 type By = 'when' | 'client' | 'state' | 'job' | 'folder' | 'none'
 const BY: { value: By; label: string }[] = [
   { value: 'when', label: 'Month' },
-  { value: 'client', label: 'Customer' },
+  { value: 'client', label: 'Client' },
   { value: 'state', label: 'Where it has got to' },
   { value: 'job', label: 'Job' },
   { value: 'folder', label: 'Folder' },
@@ -37,7 +39,7 @@ const ORDER: { value: Order; label: string }[] = [
   { value: 'new', label: 'Newest first' },
   { value: 'old', label: 'Oldest first' },
   { value: 'big', label: 'Biggest first' },
-  { value: 'client', label: 'Customer, A to Z' },
+  { value: 'client', label: 'Client, A to Z' },
   { value: 'number', label: 'Number' },
 ]
 const values = <T extends string>(x: readonly { value: T }[]) => x.map((o) => o.value)
@@ -46,7 +48,7 @@ const STATES: PaperRow['state'][] = ['late', 'owed', 'draft', 'waiting', 'old', 
 
 function headingOf(r: PaperRow, by: Exclude<By, 'none'>, f: Filing): Heading {
   if (by === 'when') return monthOf(r.date)
-  if (by === 'client') return r.who.trim() ? { label: r.who } : { label: 'No customer yet', at: 1 }
+  if (by === 'client') return r.who.trim() ? { label: r.who } : { label: 'No client yet', at: 1 }
   if (by === 'state') return { label: STATE_WORD[r.state], at: STATES.indexOf(r.state) }
   if (by === 'job') return { label: r.job.name || 'No name', key: r.job.id }
   const at = folderOf(f, r.job.id)
@@ -63,6 +65,98 @@ const sorted = (rows: readonly PaperRow[], order: Order): PaperRow[] => {
   }
   return [...rows].sort(by[order])
 }
+const nameOf = (r: PaperRow) => `${r.kind === 'invoice' ? 'Invoice' : 'Quote'} ${r.no}`.trim()
+
+/** The next thing or two to do with one, by where it has got to. What else there is to do is behind the dots. */
+function nextFor(r: PaperRow): { id: 'send' | 'yes' | 'ask' | 'longer' | 'book' | 'bill' | 'paid'; label: string; go: () => void }[] {
+  const x = at(r)
+  const ask = { id: 'ask' as const, label: r.kind === 'invoice' ? 'Remind them' : 'Ask them', go: () => sendPaper({ ...x, again: true }) }
+  const paid = { id: 'paid' as const, label: 'They have paid', go: () => run(invoiceIs(x, r.no, 'paid')) }
+  if (r.state === 'draft') return [{ id: 'send', label: 'Send it', go: () => sendPaper(x) }]
+  if (r.state === 'waiting') return [{ id: 'yes', label: 'They said yes', go: () => run(answerIs(x, r.no, 'accepted')) }, ask]
+  if (r.state === 'old') return [ask, { id: 'longer', label: 'Another 30 days', go: () => run(anotherMonth(x, r.no)) }]
+  if (r.state === 'accepted') {
+    const book = !r.job.booked && (!r.job.status || r.job.status === 'quoted' || r.job.status === 'booked')
+    return [...(book ? [{ id: 'book' as const, label: 'Book it in', go: () => jobSheet({ does: 'book', job: r.job.id }) }] : []), { id: 'bill', label: 'Make the invoice', go: () => run(makeInvoiceOf(x)) }]
+  }
+  if (r.state === 'owed') return [paid]
+  return r.state === 'late' ? [ask, paid] : []
+}
+
+const ANSWERS: { value: QuoteStep; label: string }[] = [
+  { value: 'draft', label: 'Not sent' },
+  { value: 'sent', label: 'Sent' },
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'declined', label: 'They said no' },
+]
+const PAID: { value: InvoiceStep; label: string }[] = [
+  { value: 'draft', label: 'Not sent' },
+  { value: 'sent', label: 'To be paid' },
+  { value: 'paid', label: 'Paid' },
+]
+
+/** Everything else that can be done with one from the list. `twice`: another has its number. */
+function PaperMenu({ r, twice, onClose }: { r: PaperRow; twice: boolean; onClose: () => void }) {
+  const x = at(r)
+  const shown = new Set(nextFor(r).map((n) => n.id))
+  const and = (fn: () => void) => () => {
+    onClose()
+    fn()
+  }
+  return (
+    <Modal title={[nameOf(r), r.who.trim()].filter(Boolean).join(' · ')} onClose={onClose}>
+      <div className="do-list">
+        <Do icon={<Eye size={18} />} onClick={and(() => run(lookAtPaper(x)))}>
+          See the PDF
+        </Do>
+        {!shown.has('send') && (
+          <Do icon={<Send size={18} />} onClick={and(() => sendPaper(x))}>
+            Send it again
+          </Do>
+        )}
+        {r.kind === 'invoice' ? (
+          <DoPick icon={<ListChecks size={18} />} label="Where it has got to" value={r.line.invoice!.step} onChange={(to) => and(() => run(invoiceIs(x, r.no, to)))()} options={PAID} />
+        ) : (
+          <DoPick icon={<ListChecks size={18} />} label="Where it has got to" value={r.line.step} onChange={(to) => and(() => run(answerIs(x, r.no, to)))()} options={ANSWERS} />
+        )}
+        {r.kind === 'quote' && r.line.step === 'sent' && !r.line.invoice && !shown.has('longer') && (
+          <Do icon={<CalendarClock size={18} />} small={`It stands until ${fmtDate(r.line.until)}`} onClick={and(() => run(anotherMonth(x, r.no)))}>
+            Let it stand for 30 days from today
+          </Do>
+        )}
+        {r.kind === 'quote' && !r.line.invoice && !shown.has('bill') && (
+          <Do icon={<ReceiptText size={18} />} onClick={and(() => run(makeInvoiceOf(x)))}>
+            Make the invoice
+          </Do>
+        )}
+        {twice && (
+          <Do icon={<Hash size={18} />} small={`Another ${r.kind} is number ${r.no} too`} onClick={and(() => run(newNumber(x, r.no)))}>
+            Give it a new number
+          </Do>
+        )}
+        {(r.kind === 'quote' || r.line.direct) && !r.line.of && (
+          <Do icon={<Copy size={18} />} small="To be changed for the same job" onClick={and(() => run(sameAgain(x)))}>
+            Make another like it
+          </Do>
+        )}
+        {r.who.trim() && (
+          <Do icon={<UserRound size={18} />} onClick={and(() => showClient(r.who))}>
+            Everything for {r.who}
+          </Do>
+        )}
+        {!onlyPaper(r.job) && (
+          <Do icon={<House size={18} />} onClick={and(() => run(openAt(r.job.id)))}>
+            Go to the job
+          </Do>
+        )}
+        <Do icon={<Trash2 size={18} />} bad onClick={and(() => run(deletePaper(x)))}>
+          Delete the {r.kind}
+        </Do>
+      </div>
+    </Modal>
+  )
+}
+
 /** What was invoiced in the ones under a heading. */
 const billed = (rows: readonly PaperRow[]) => rows.reduce((a, r) => a + (r.kind === 'invoice' ? r.total : 0), 0)
 
@@ -71,13 +165,16 @@ export function PapersScreen() {
   const [typed, setTyped] = useState('')
   const [show, setShow] = useState<Show>('all')
   const [making, setMaking] = useState<PaperKind>()
-  const [busy, setBusy] = useState('')
+  /** The one whose menu is up. */
+  const [more, setMore] = useState<string>()
   const [by, setBy] = useKept<By>('papers-by', 'when', values(BY))
   const [order, setOrder] = useKept<Order>('papers-order', 'new', values(ORDER))
   const f = useFiling()
   useEffect(() => void freshPapers(), [])
   const all = useMemo(() => paperRows(index), [index])
   const sums = useMemo(() => owing(all), [all])
+  const twice = useMemo(() => usedTwice(all), [all])
+  const menu = all.find((r) => r.key === more)
   const found = findPapers(all, typed)
   const n = (s: Show) => found.filter((r) => in_(r, s)).length
   const chips: { id: Show; label: string }[] = [
@@ -95,36 +192,37 @@ export function PapersScreen() {
     order,
   )
   const groups = by === 'none' || typed.trim() ? undefined : underHeadings(rows, (r) => headingOf(r, by, f))
-  const doing = (key: string, work: Promise<unknown>) => {
-    setBusy(key)
-    void work.finally(() => setBusy(''))
+  const line = (r: PaperRow) => {
+    const next = nextFor(r)
+    return (
+      <div key={r.key} className="card tight paper-row" data-paper={r.key}>
+        <button className="paper-main" onClick={() => run(openPaper(at(r)))}>
+          <span className="proj-ico">{r.kind === 'invoice' ? <ReceiptText size={18} /> : <FileText size={18} />}</span>
+          <span className="paper-words">
+            <span className="bold two-lines">{r.title}</span>
+            <span className="tiny muted two-lines">{[nameOf(r), r.who, r.line.title ? r.job.name : '', fmtDate(r.date)].filter(Boolean).join(' · ')}</span>
+            {twice.has(r.key) && <span className="tiny paper-twice">Number used twice</span>}
+          </span>
+          <span className="paper-sum">
+            <b>{money(r.kind === 'invoice' && r.left ? r.left : r.total)}</b>
+            <span className={`chip ${TONE[r.state]}`}>{SHORT[r.state] ?? STATE_WORD[r.state]}</span>
+          </span>
+        </button>
+        {next.length > 0 && (
+          <span className="paper-acts">
+            {next.map((n) => (
+              <button key={n.id} className="btn sm" onClick={n.go}>
+                {n.label}
+              </button>
+            ))}
+          </span>
+        )}
+        <button className="icon-btn" onClick={() => setMore(r.key)} aria-label={`More for ${nameOf(r)}`} title="See it, send it again, copy, delete and more">
+          <MoreHorizontal size={18} />
+        </button>
+      </div>
+    )
   }
-  const line = (r: PaperRow) => (
-    <div key={r.key} className="card tight paper-row" data-paper={r.key}>
-      <button className="paper-main" onClick={() => void openPaper(at(r))}>
-        <span className="proj-ico">{r.kind === 'invoice' ? <ReceiptText size={18} /> : <FileText size={18} />}</span>
-        <span className="paper-words">
-          <span className="bold ellipsis">{r.title}</span>
-          <span className="tiny muted ellipsis">{[`${r.kind === 'invoice' ? 'Invoice' : 'Quote'} ${r.no}`.trim(), r.who, r.line.title ? r.job.name : '', fmtDate(r.date)].filter(Boolean).join(' · ')}</span>
-        </span>
-        <span className="paper-sum">
-          <b>{money(r.kind === 'invoice' && r.left ? r.left : r.total)}</b>
-          <span className={`chip ${TONE[r.state]}`}>{STATE_WORD[r.state]}</span>
-        </span>
-      </button>
-      <span className="paper-acts">
-        <button className="btn sm" disabled={busy === r.key} onClick={() => doing(r.key, lookAtPaper(at(r)))}>
-          <Eye size={15} /> {busy === r.key ? 'Opening…' : 'See the PDF'}
-        </button>
-        <button className="btn sm" onClick={() => sendPaper(at(r))}>
-          <Send size={15} /> Send
-        </button>
-        <button className="btn sm" onClick={() => void openPaper(at(r))}>
-          <Pencil size={15} /> Change
-        </button>
-      </span>
-    </div>
-  )
   const lines = (list: readonly PaperRow[]) => (
     <Some rows={list} every={`${by}:${order}:${on}:${typed}`}>
       {(some) => <div className="col gap8">{some.map(line)}</div>}
@@ -133,20 +231,20 @@ export function PapersScreen() {
   return (
     <>
       <div className="topbar">
-        <div className="title ellipsis">Quotes and invoices</div>
+        <div className="title ellipsis">
+          Quotes<span className="desk-only"> and invoices</span>
+        </div>
         <span className="grow" />
+        <button className="btn primary" onClick={() => setMaking('quote')} aria-label="New quote" data-tour="new-quote">
+          <Plus size={16} /> Quote
+        </button>
+        <button className="btn" onClick={() => setMaking('invoice')} aria-label="New invoice" data-tour="new-invoice">
+          <Plus size={16} /> Invoice
+        </button>
       </div>
       <div className="page">
         <div className="page-inner col gap12" style={{ maxWidth: 900 }}>
-          <CompanyStrip ask />
-          <div className="paper-new">
-            <button className="btn primary lg" onClick={() => setMaking('quote')} data-tour="new-quote">
-              <Plus size={18} /> New quote
-            </button>
-            <button className="btn lg" onClick={() => setMaking('invoice')} data-tour="new-invoice">
-              <Plus size={18} /> New invoice
-            </button>
-          </div>
+          <CompanyStrip phone ask />
           {all.length > 0 && (
             <div className="paper-sums">
               <button className="card tight click" onClick={() => setShow('waiting')} disabled={!sums.waiting}>
@@ -175,7 +273,7 @@ export function PapersScreen() {
           {all.length > 0 && !rows.length && <p className="small muted">Nothing here matches that.</p>}
           {groups
             ? groups.map((g) => (
-                <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} extra={billed(g.rows) > 0 && <span className="small muted nowrap">{money(billed(g.rows))} invoiced</span>}>
+                <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} extra={by === 'client' && g.rows[0].who.trim() ? <AllForThem name={g.label} /> : billed(g.rows) > 0 && <span className="small muted nowrap">{money(billed(g.rows))} invoiced</span>}>
                   {lines(g.rows)}
                 </Under>
               ))
@@ -183,6 +281,7 @@ export function PapersScreen() {
         </div>
       </div>
       {making && <NewPaper kind={making} onClose={() => setMaking(undefined)} />}
+      {menu && <PaperMenu r={menu} twice={twice.has(menu.key)} onClose={() => setMore(undefined)} />}
     </>
   )
 }
@@ -195,98 +294,47 @@ function in_(r: PaperRow, s: Show): boolean {
   return r.state === s
 }
 
-interface Known {
-  key: string
-  name: string
-  sub: string
-  /** Where the rest of their details are. */
-  job?: ID
-  email?: string
-}
-
 /** A job in a list to pick from. */
 const JobWords = ({ m }: { m: ProjectMeta }) => (
   <>
     <span className="paper-words">
-      <span className="bold ellipsis">{m.name}</span>
-      <span className="tiny muted ellipsis">{[m.clientName, m.siteAddress.replace(/\s*\n\s*/g, ', ')].filter(Boolean).join(' · ') || 'No client or address yet'}</span>
+      <span className="bold two-lines">{m.name}</span>
+      <span className="tiny muted two-lines">{underName(m, true)}</span>
     </span>
     {!!m.papers?.length && <span className="tiny muted nowrap">{m.papers.length === 1 ? 'has 1' : `has ${m.papers.length}`}</span>}
   </>
 )
 
 /** What a new one is for: a job, picked from a list, or somebody there is no job for. */
-export function NewPaper({ kind: first, job, onClose }: { kind: PaperKind; job?: ID; onClose: () => void }) {
+export function NewPaper({ kind: first, job, client, who: given, onClose }: { kind: PaperKind; job?: ID; /** The name of who it is for, where that is known already. */ client?: string; /** The same, for somebody who may be on no job yet. */ who?: Party; onClose: () => void }) {
   const index = useStore((s) => s.index)
-  const here = useStore((s) => (s.ui.screen === 'project' && s.project && !s.project.shared && s.project.only !== 'paper' ? s.project.id : undefined))
-  const jobs = index.filter((m) => !m.sharedBy && m.only !== 'paper')
+  const here = useStore((s) => (s.ui.screen === 'project' && s.project && !s.project.shared ? s.project.id : undefined))
+  const theirs = useMemo(() => (client || given?.name ? clientNamed(clientsOf(index), client || given!.name) : undefined), [index, client, given])
+  const jobs = (theirs?.jobs ?? (given ? [] : index)).filter((m) => !m.sharedBy && (!onlyPaper(m) || m.id === job))
   const [kind, setKind] = useState(first)
   const [way, setWay] = useState<'job' | 'client'>(jobs.length ? 'job' : 'client')
-  const [picked, setPicked] = useState<ID | undefined>(job ?? here)
+  const [picked, setPicked] = useState<ID | undefined>(() => [job, here].find((id) => id && jobs.some((m) => m.id === id)))
   /** The list of jobs is up. Once one is picked it goes, and the rest of the dialog is no longer below the end of it. */
-  const [looking, setLooking] = useState(!(job ?? here))
+  const [looking, setLooking] = useState(!picked)
   const [typed, setTyped] = useState('')
   const [title, setTitle] = useState('')
-  const [who, setWho] = useState({ name: '', email: '', phone: '', address: '', postcode: '' })
-  const [chosen, setChosen] = useState(false)
+  const [who, setWho] = useState<Party>(() => (theirs ? { name: theirs.name, email: theirs.email, phone: theirs.phone, address: theirs.address, postcode: theirs.postcode } : (given ?? noParty())))
   const [busy, setBusy] = useState(false)
-  const [people, setPeople] = useState<{ name: string; email: string }[]>([])
-  useEffect(() => {
-    if (!accountsOn) return
-    let live = true
-    void import('../account/share')
-      .then((m) => m.contacts())
-      .then((x) => live && setPeople(x.filter((c) => c.kind === 'customer')))
-      .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [])
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean)
   const found = jobs.filter((m) => words.every((w) => `${m.name} ${m.siteAddress} ${m.clientName} ${m.ref}`.toLowerCase().includes(w)))
   const the = jobs.find((m) => m.id === picked)
-  // people there has been work for before, as their name is typed
-  const like = who.name.trim().toLowerCase()
-  const known: Known[] = []
-  if (like.length > 1 && !chosen) {
-    for (const x of people) if (`${x.name} ${x.email}`.toLowerCase().includes(like)) known.push({ key: x.email, name: x.name || x.email, sub: x.email, email: x.email })
-    for (const m of index) if (!m.sharedBy && m.clientName.toLowerCase().includes(like) && !known.some((k) => k.name.toLowerCase() === m.clientName.trim().toLowerCase())) known.push({ key: m.id, name: m.clientName.trim(), sub: m.siteAddress.split('\n')[0], job: m.id })
-  }
-  const take = async (k: Known) => {
-    setChosen(true)
-    const c = k.job ? (await buildOf(k.job))?.client : undefined
-    setWho((w) => (c ? { name: c.name, email: c.email, phone: c.phone, address: c.address, postcode: c.postcode } : { ...w, name: k.name === k.email ? '' : k.name, email: k.email ?? w.email }))
-  }
   const what = kind === 'invoice' ? 'invoice' : 'quote'
   const ready = way === 'job' ? !!picked : !!(who.name.trim() || who.email.trim() || title.trim())
 
   const start = async () => {
-    const st = useStore.getState()
     setBusy(true)
     try {
-      const from = wayBack(st)
-      const t = tradeOf(st.settings)
-      let id: ID | undefined
-      const put = (d: Project) => void (id = paperId(addPaper(d, kind, t, way === 'job' ? title : '')))
-      if (way === 'job') {
-        if ((st.own ?? st.project)?.id !== picked) await st.openProject(picked!)
-        if (useStore.getState().project?.id !== picked) return setBusy(false)
-        st.mutate(put)
-      } else {
-        await st.createProject('', false, undefined, (d) => {
-          paperJob(d, { name: who.name.trim(), email: who.email.trim(), phone: who.phone.trim(), address: who.address.trim(), postcode: who.postcode.trim() }, title)
-          put(d)
-        })
-      }
-      if (!id) return setBusy(false)
-      setTrade((x) => void (kind === 'invoice' ? x.invoiceSeq++ : x.quoteSeq++))
-      st.setUi({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: kind, paperId: id, from })
-      onClose()
+      if (await startPaper(kind, way === 'job' ? { job: picked, title } : { who, title })) return onClose()
     } catch (e) {
       console.error(e)
-      setBusy(false)
-      st.toast('That did not work. Please try again.')
+      useStore.getState().toast('That did not work. Please try again.')
     }
+    setBusy(false)
   }
   return (
     <Modal
@@ -313,18 +361,20 @@ export function NewPaper({ kind: first, job, onClose }: { kind: PaperKind; job?:
             { value: 'invoice', label: 'An invoice' },
           ]}
         />
-        <div className="grid c2 kind-two">
-          <button className={`card click kind-card ${way === 'job' ? 'sel' : ''}`} aria-pressed={way === 'job'} onClick={() => setWay('job')} disabled={!jobs.length}>
-            <Building2 size={20} />
-            <span className="bold">For a job</span>
-            <span className="small muted">{jobs.length ? 'Pick one of yours.' : 'You have no jobs yet.'}</span>
-          </button>
-          <button className={`card click kind-card ${way === 'client' ? 'sel' : ''}`} aria-pressed={way === 'client'} onClick={() => setWay('client')}>
-            <UserRound size={20} />
-            <span className="bold">Straight to a client</span>
-            <span className="small muted">No job and no account needed.</span>
-          </button>
-        </div>
+        {jobs.length > 0 && (
+          <div className="grid c2 kind-two">
+            <button className={`card click kind-card ${way === 'job' ? 'sel' : ''}`} aria-pressed={way === 'job'} onClick={() => setWay('job')}>
+              <Building2 size={20} />
+              <span className="bold">For a job</span>
+              <span className="small muted">Pick one of yours.</span>
+            </button>
+            <button className={`card click kind-card ${way === 'client' ? 'sel' : ''}`} aria-pressed={way === 'client'} onClick={() => setWay('client')}>
+              <UserRound size={20} />
+              <span className="bold">Straight to a client</span>
+              <span className="small muted">No job and no account needed.</span>
+            </button>
+          </div>
+        )}
         {way === 'job' ? (
           <>
             {the && !looking ? (
@@ -339,12 +389,7 @@ export function NewPaper({ kind: first, job, onClose }: { kind: PaperKind; job?:
               </>
             ) : (
               <>
-                {jobs.length > 5 && (
-                  <label className="paper-find">
-                    <Search size={16} />
-                    <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Find a job: its name, address or client" aria-label="Find a job" />
-                  </label>
-                )}
+                {jobs.length > 5 && <FindBox value={typed} onChange={setTyped} placeholder="Its name, address or client" label="Find a job" />}
                 <div className="pick-jobs" aria-label="Which job">
                   <Some rows={found} first={8} every={typed}>
                     {(rows) =>
@@ -372,35 +417,7 @@ export function NewPaper({ kind: first, job, onClose }: { kind: PaperKind; job?:
         ) : (
           <>
             <Text label="What it is for" value={title} placeholder="Such as: new cooker circuit" onChange={setTitle} />
-            <Field label="Their name">
-              <input
-                value={who.name}
-                autoComplete="off"
-                onChange={(e) => {
-                  setChosen(false)
-                  setWho({ ...who, name: e.target.value })
-                }}
-              />
-            </Field>
-            {known.length > 0 && (
-              <div className="pick-jobs">
-                {known.slice(0, 6).map((k) => (
-                  <button key={k.key} className="pick-job" onClick={() => void take(k)}>
-                    <UserRound size={16} />
-                    <span className="paper-words">
-                      <span className="bold ellipsis">{k.name}</span>
-                      {k.sub && <span className="tiny muted ellipsis">{k.sub}</span>}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="grid c2">
-              <Text label="Email" type="email" value={who.email} onChange={(v) => setWho({ ...who, email: v })} />
-              <Text label="Phone" type="tel" value={who.phone} onChange={(v) => setWho({ ...who, phone: v })} />
-              <Text label="Address" className="span2" area rows={2} value={who.address} onChange={(v) => setWho({ ...who, address: v })} />
-              <Text label="Postcode" value={who.postcode} onChange={(v) => setWho({ ...who, postcode: v })} />
-            </div>
+            <WhoBox label="Client" folded value={who} onChange={setWho} />
             <p className="tiny faint">All of it can be filled in or changed later. If it turns into a proper job, you can draw it from there.</p>
           </>
         )}

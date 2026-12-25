@@ -1,25 +1,31 @@
-// Testing a board one test at a time, with a big box for the reading: the dead
-// tests of every circuit, then a stop before the supply goes on, then the live ones.
+// Testing a board one test at a time, with a big box for the reading: what is read where the board is, the dead tests of
+// every circuit, then a stop before the supply goes on, then the live ones.
 
-import { Calculator, Check, ChevronLeft, ChevronRight, Power, X } from 'lucide-react'
+import { ArrowUpToLine, Calculator, Check, ChevronLeft, ChevronRight, FileText, Power, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isOpen } from '../elec/bs7671'
 import { calcAll, judgeZs, measuredZdb, type CircuitResult } from '../elec/calc'
-import { calcR1R2, calcZs, dateTest, findingKey, findings, recordReading, sameReading, takeCalcR1R2, takeCalcZs, testSteps, zsStale, type TestKey, type TestStep } from '../elec/readings'
+import { boardLeft, calcR1R2, calcZs, dateTest, findingKey, findings, fromPoints, recordReading, sameReading, takeCalcR1R2, takeCalcZs, takeFromPoints, testSteps, zsStale, type FromPoints, type TestKey, type TestStep } from '../elec/readings'
 import { ringApart } from '../elec/ring'
+import { isAway } from '../model/away'
+import { pointKind } from '../model/catalog'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import type { ID, Project } from '../model/types'
-import { fmtOhm, Modal, Seg, Toggle } from '../ui/kit'
-import { limitOhm, quickFor, ReadingInput, type ReadingValue, setTest } from './Reading'
-import { isAway } from '../model/away'
 import { Heed } from '../ui/Heed'
+import { fmtOhm, Modal, Seg, Toggle } from '../ui/kit'
+import { BoardReadings } from './BoardEditor'
+import { roomNameOf } from './Diagram'
+import { toCertificate } from './onCert'
+import { limitOhm, quickFor, ReadingInput, type ReadingValue, setTest } from './Reading'
+import { SupplyReadings } from './Supply'
 
-/** One screen: a test, on one circuit or on every one that shares an RCD. */
-type Stop = { t: 'test'; key: TestKey; ids: ID[] } | { t: 'live' } | { t: 'end' }
+/** One screen: what is read at the board itself, or a test on one circuit or on every one that shares an RCD. */
+type Stop = { t: 'board' } | { t: 'test'; key: TestKey; ids: ID[] } | { t: 'live' } | { t: 'end' }
 
 function plan(p: Project, boardId: ID, missing: boolean): Stop[] {
   const res = calcAll(p)
+  const board = p.boards.find((b) => b.id === boardId)
   const cs = p.circuits.filter((c) => c.boardId === boardId).sort((a, b) => a.way - b.way || a.phase.localeCompare(b.phase))
   const steps = cs.flatMap((c) => testSteps(res.get(c.id)!).filter((s) => !s.extra).map((s) => ({ c, s })))
   const dead: Stop[] = []
@@ -39,8 +45,12 @@ function plan(p: Project, boardId: ID, missing: boolean): Stop[] {
     }
     if (!(missing && done)) (s.live ? live : dead).push({ t: 'test', key: s.key, ids })
   }
-  return [...dead, ...(live.length ? [{ t: 'live' } as Stop] : []), ...live, { t: 'end' }]
+  const first: Stop[] = board && (!missing || boardLeft(p, board).length) ? [{ t: 'board' }] : []
+  return [...first, ...dead, ...(live.length ? [{ t: 'live' } as Stop] : []), ...live, { t: 'end' }]
 }
+
+/** Whether a board has a test on any of its circuits with nothing written down for it. */
+const wants = (p: Project, boardId: ID) => plan(p, boardId, true).some((x) => x.t === 'test')
 
 const TITLE: Partial<Record<TestKey, string>> = {
   r1: 'Ring r1: line, end to end',
@@ -105,7 +115,7 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
   const p = useProject()
   const { mutate } = useStore.getState()
   const [boardId, setBoardId] = useState(props.boardId)
-  const [missing, setMissing] = useState(() => plan(p, props.boardId, true).some((x) => x.t === 'test'))
+  const [missing, setMissing] = useState(() => wants(p, props.boardId))
   // laid out once, so that what has just been filled in does not drop out from under the next one
   const [stops, setStops] = useState(() => plan(p, props.boardId, missing))
   const [i, setI] = useState(0)
@@ -153,9 +163,30 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
       <ChevronLeft size={18} />
     </button>
   )
-  if (stop.t === 'live') {
-    const still = plan(p, boardId, true)
-    const cut = still.findIndex((x) => x.t !== 'test')
+  if (stop.t === 'board') {
+    const origin = !p.circuits.some((c) => c.id === board.fedBy)
+    const rod = p.supply.earthing === 'TT' || p.supply.earthing === 'IT'
+    body = (
+      <>
+        <div>
+          <h3>{origin ? 'Where the supply comes in' : 'At this board'}</h3>
+          <p className="small muted" style={{ marginTop: 4 }}>
+            {origin
+              ? `Read Ze with the main switch off and the earthing conductor out of its terminal, so that nothing but ${rod ? 'the electrode' : 'the supplier’s earth'} is read, and put it back before anything goes on. ${p.supply.phases === 3 ? 'Ipf is what all three lines together would give: twice the line to neutral reading is near enough, and on the safe side.' : 'Ipf is the higher of line to neutral and line to earth.'}`
+              : 'Zdb and Ipf are read at the terminals coming in, with the supply to this board on.'}
+          </p>
+        </div>
+        {origin && <SupplyReadings />}
+        <BoardReadings id={boardId} rest={origin} />
+      </>
+    )
+    foot = (
+      <button className="btn primary" onClick={() => go(1)}>
+        On to the circuits <ChevronRight size={18} />
+      </button>
+    )
+  } else if (stop.t === 'live') {
+    const cut = plan(p, boardId, true).filter((x) => x.t !== 'board').findIndex((x) => x.t !== 'test')
     body = (
       <>
         <h3>{cut > 0 ? 'Before the live tests' : 'The dead tests are done'}</h3>
@@ -177,24 +208,46 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
     )
   } else if (stop.t === 'end') {
     const left = plan(p, boardId, true).filter((x) => x.t === 'test').length
+    const here = boardLeft(p, board)
+    // the next one round that still has something to test
+    const from = boards.findIndex((b) => b.id === boardId)
+    const next = [...boards.slice(from + 1), ...boards.slice(0, Math.max(0, from))].find((b) => wants(p, b.id))
+    const ids = p.circuits.filter((c) => c.boardId === boardId).map((c) => c.id)
     body = (
       <>
-        <h3>{left ? 'That is the end of the list' : `Everything on ${board.name} is recorded`}</h3>
-        <p className="small">{left ? `${left} test${left === 1 ? ' has' : 's have'} nothing written down yet.` : 'The readings are on the schedule, ready for the certificate.'}</p>
+        <h3>{left ? 'That is the end of the list' : `Every test on ${board.name} is written down`}</h3>
+        <p className="small">
+          {left ? `${left} test${left === 1 ? ' has' : 's have'} nothing written down yet. ` : ''}
+          {here.length > 0 ? `Still to put in at the board: ${here.join(', ')}.` : left ? '' : 'The readings are on the schedule, ready for the certificate.'}
+        </p>
         {trouble}
+        <div className="guide-on">
+          {(left > 0 || here.length > 0) && (
+            <button className="btn" onClick={() => over(boardId, true)}>
+              Go back to what is missing
+            </button>
+          )}
+          {next && (
+            <button className={`btn ${left ? '' : 'primary'}`} onClick={() => over(next.id, true)}>
+              <ChevronRight size={17} /> Next board: {next.name}
+            </button>
+          )}
+          <button
+            className={`btn ${left || next ? '' : 'primary'}`}
+            onClick={() => {
+              props.onClose()
+              toCertificate(ids)
+            }}
+          >
+            <FileText size={17} /> Fill in the certificate
+          </button>
+        </div>
       </>
     )
     foot = (
-      <>
-        {left > 0 && (
-          <button className="btn" onClick={() => over(boardId, true)}>
-            Do those now
-          </button>
-        )}
-        <button className="btn primary" onClick={props.onClose}>
-          Done
-        </button>
-      </>
+      <button className="btn" onClick={props.onClose}>
+        Done
+      </button>
     )
   } else {
     // one device for them all: a reading that was there already for one of them is the reading for the rest
@@ -240,20 +293,21 @@ export function GuidedTest(props: { boardId: ID; onClose: () => void }) {
           <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={tests.length} aria-valuenow={n} aria-label="How far through the tests">
             <i style={{ width: `${stop.t === 'end' ? 100 : (Math.max(0, n - (stop.t === 'test' ? 1 : 0)) / Math.max(1, tests.length)) * 100}%` }} />
           </div>
-          <div className="row small muted">
-            <span className="grow">{stop.t === 'test' ? `Test ${n} of ${tests.length}` : ''}</span>
+          <div className="row small muted guide-at">
+            {boards.length > 1 && at === 0 ? (
+              <select className="input grow" style={{ minWidth: 0 }} value={boardId} aria-label="Board" onChange={(e) => over(e.target.value, wants(p, e.target.value))}>
+                {boards.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="grow">{stop.t === 'test' ? `Test ${n} of ${tests.length}` : ''}</span>
+            )}
             <Toggle label="Only what is missing" checked={missing} onChange={(v) => over(boardId, v)} />
           </div>
         </div>
-        {boards.length > 1 && at === 0 && (
-          <select className="input" value={boardId} aria-label="Board" onChange={(e) => over(e.target.value, plan(p, e.target.value, true).some((x) => x.t === 'test'))}>
-            {boards.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        )}
         {body}
       </div>
     </Modal>
@@ -292,6 +346,16 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
   const zs = key === 'zs' && (!t.zsCalc || zsStale(p, c)) ? calcZs(p, c) : undefined
   const rr = key === 'r1r2' && !t.rrCalc ? calcR1R2(c) : undefined
   const zdb = measuredZdb(p, r.board)
+  // written down point by point already
+  const got = stop.ids.length === 1 ? fromPoints(p, c) : {}
+  const high = key === 'r1r2' || key === 'zs' ? got[key] : undefined
+  const at = high && p.points.find((x) => x.id === high.at)
+  const several = p.points.filter((x) => x.circuitId === c.id).length
+  const take = (of: FromPoints) => {
+    const { mutate, toastUndo } = useStore.getState()
+    mutate((d) => takeFromPoints(d, c.id, of))
+    toastUndo('Taken from the points')
+  }
   return (
     <>
       <div className="row" style={{ minWidth: 0 }}>
@@ -363,14 +427,38 @@ function Test(props: { p: Project; stop: Extract<Stop, { t: 'test' }>; live: boo
         </span>
         {v ? <b style={{ color: `var(--${v.ok ? 'ok' : v.warn ? 'warn' : 'bad'})` }}>{v.text}</b> : mark ? <b>{mark === 'LIM' ? 'Down as a limitation. Say why in the remarks.' : 'Down as not applicable'}</b> : s.carried ? <b style={{ color: 'var(--warn)' }}>This is the expected figure. Type what you read.</b> : null}
       </div>
-      {rr !== undefined && (
-        <button className="btn" onClick={() => set((d, id) => void takeCalcR1R2(d, d.circuits.find((q) => q.id === id)!))}>
-          <Calculator size={16} /> Use (r1 {fmtOhm(t.r1)} + r2 {fmtOhm(t.r2)}) ÷ 4 = {fmtOhm(rr)} Ω
+      {high && at && (
+        <button className="btn offer" onClick={() => take({ [key]: high })}>
+          <ArrowUpToLine size={16} />
+          <span>
+            Use {fmtOhm(high.v)} Ω, the highest at the points: {at.label || pointKind(at.kind).label}, {roomNameOf(p, at)}
+          </span>
         </button>
       )}
-      {zs !== undefined && (
-        <button className="btn" onClick={() => set((d, id) => void takeCalcZs(d, d.circuits.find((q) => q.id === id)!))}>
-          <Calculator size={16} /> Use Zdb {fmtOhm(zdb)} + R1+R2 {fmtOhm(t.r1r2)} = {fmtOhm(zs)} Ω
+      {key === 'polarity' && got.polarity && (
+        <button className="btn offer" onClick={() => take({ polarity: true })}>
+          <ArrowUpToLine size={16} /> <span>It is right at {several === 1 ? 'its one point' : `all ${several} points`}: tick it</span>
+        </button>
+      )}
+      {rr !== undefined && !high && (
+        <button className="btn offer" onClick={() => set((d, id) => void takeCalcR1R2(d, d.circuits.find((q) => q.id === id)!))}>
+          <Calculator size={16} />{' '}
+          <span>
+            Use (r1 {fmtOhm(t.r1)} + r2 {fmtOhm(t.r2)}) ÷ 4 = {fmtOhm(rr)} Ω
+          </span>
+        </button>
+      )}
+      {zs !== undefined && !high && (
+        <button className="btn offer" onClick={() => set((d, id) => void takeCalcZs(d, d.circuits.find((q) => q.id === id)!))}>
+          <Calculator size={16} />{' '}
+          <span>
+            Use Zdb {fmtOhm(zdb)} + R1+R2 {fmtOhm(t.r1r2)} = {fmtOhm(zs)} Ω
+          </span>
+        </button>
+      )}
+      {(key === 'r1r2' || key === 'zs' || key === 'polarity') && several > 1 && !s.done && !high && !got.polarity && (
+        <button className="btn ghost" onClick={() => useStore.getState().setUi({ testView: 'points', activeCircuitId: c.id })}>
+          Write it down point by point
         </button>
       )}
       {s.carried && (

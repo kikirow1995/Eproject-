@@ -7,6 +7,7 @@ import { lengthsFrom } from '../elec/network'
 import { POINT_KIND } from './catalog'
 import { groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, isSwitch, worked } from './lighting'
 import { useStore } from './store'
+import type { Part, Schematic } from '../sim/types'
 import type { Circuit, ID, Point, Project, SwitchGroup } from './types'
 
 export type Positions = Record<string, boolean>
@@ -140,6 +141,16 @@ export function allTo(p: Project, on: boolean): Positions {
   return out
 }
 
+/**
+ * How the parts of a diagram of one of the job's circuits stand, by where its own switches and breakers do: 1 is pressed,
+ * or off. A board that is off, here or before it, leaves nothing at the supply.
+ */
+export function standing(p: Project, s: Schematic, pos: Positions | undefined, off: Record<ID, boolean> | undefined): Record<string, number> {
+  const c = s.circuitId
+  const dead = !!c && deadCircuits(p, { ...off, [c]: false }).has(c)
+  return Object.fromEntries(s.parts.flatMap((q) => (q.kind === 'supply' ? [[q.id, dead ? 1 : 0]] : q.job ? [[q.id, (q.kind === 'mcb' ? off : pos)?.[q.job] ? 1 : 0]] : [])))
+}
+
 // ───────────────────────── On the screen ─────────────────────────
 
 const st = () => useStore.getState()
@@ -162,6 +173,22 @@ export function flip(group: ID, switchId: ID) {
 export function breaker(id: ID) {
   const { ui, setUi } = st()
   setUi({ off: { ...ui.off, [id]: !ui.off?.[id] } })
+}
+
+/** Work a part of a diagram of one of the job's circuits, by what it is on the job. */
+export function workPart(q: Part) {
+  if (!q.job) return
+  if (q.kind === 'mcb') return breaker(q.job)
+  const [group, switchId] = q.job.split(':')
+  flip(group, switchId)
+}
+
+/** Everything on such a diagram back as it was left: its switches unpressed, and its circuit on. */
+export function resetParts(s: Schematic) {
+  const { ui, setUi } = st()
+  const mine = new Set(s.parts.map((q) => q.job))
+  const rest = <T>(o: Record<string, T> | undefined) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !mine.has(k)))
+  setUi({ sw: rest(ui.sw), off: rest(ui.off) })
 }
 
 /** Work the switches starting from this one, which is pressed. */

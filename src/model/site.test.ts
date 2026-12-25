@@ -1,3 +1,4 @@
+import { produce } from 'immer'
 import { describe, expect, it } from 'vitest'
 import { routeOf } from '../elec/routes'
 import { rectPoly, v } from '../geom/geom'
@@ -5,8 +6,9 @@ import { placeAuto } from './auto'
 import { buildSiteDemo } from './demo'
 import { addBoard, addBuilding, addRoom, closeRing, connect, newProject, removePoint, ringTail } from './ops'
 import { forecast, groups, logDay, overall, percent, startProgress } from './progress'
-import { addAssetOfType, addRoad, buildingCode, codeAssets, ensureGrounds, keepRegister, nextAssetCode, roadsCrossed, setBuildingCode } from './site'
-import type { Placed } from './types'
+import { swapKind } from './place'
+import { addAssetOfType, addRoad, buildingCode, codeAssets, ensureGrounds, keepRegister, nextAssetCode, notOnRegister, putOnRegister, roadsCrossed, setBuildingCode, staysOn } from './site'
+import type { Placed, Project } from './types'
 
 function site() {
   const p = newProject('s')
@@ -87,6 +89,119 @@ describe('out of doors', () => {
     keepRegister(p)
     expect(cols()[0].tag).toBe('B01-LC-001')
     expect(p.points.find((x) => x.id === r1.pointId)!.label).toBe('B01-LC-001')
+  })
+
+  it('puts panels, cabinets and earth rods on the register of a site, and leaves the one of a house alone', () => {
+    const { p, a, g, on } = site()
+    const kinds = ['fire-panel', 'data-cabinet', 'alarm-panel', 'air-con']
+    const put = () => {
+      for (const [i, k] of kinds.entries()) placeAuto(p, k, on(a, 1 + i, 1, 1.5))
+      placeAuto(p, 'earth-rod', on(g, 10, 12))
+      placeAuto(p, 'boiler', on(a, 6, 1, 1.5))
+      keepRegister(p)
+    }
+    put()
+    expect(p.assets.map((x) => [x.name, x.kind])).toEqual([
+      ['Fire alarm panel', 'fire-panel'],
+      ['Data cabinet', 'comms-rack'],
+      ['Intruder alarm panel', 'access-panel'],
+      ['Air conditioning unit', 'ahu'],
+      ['Earth rod', 'earth-pit'],
+    ])
+    p.kind = 'house'
+    p.assets = []
+    p.points = []
+    put()
+    expect(p.assets).toEqual([])
+  })
+
+  it('puts what is drawn in a house on the register once somebody asks, and it stays there until it is taken off', () => {
+    const { p, a, on } = site()
+    p.kind = 'house'
+    addBoard(p, on(a, 0, 3, 1.5))
+    for (const [i, k] of ['ev', 'smoke', 'smoke', 'heat', 'boiler', 'socket2', 'shower'].entries()) placeAuto(p, k, on(a, 1 + i, 1, 1.5))
+    // the shower may go on it, but is not offered; nobody keeps a record of a socket
+    expect(notOnRegister(p).map((x) => [x.kind, x.ids.length])).toEqual([
+      ['ev', 1],
+      ['heat', 1],
+      ['boiler', 1],
+      ['smoke', 2],
+    ])
+    const pt = (kind: string) => p.points.find((x) => x.kind === kind)!
+    expect(putOnRegister(p, { pointId: pt('socket2').id })).toBeUndefined()
+    const shower = putOnRegister(p, { pointId: pt('shower').id })!
+    const boiler = putOnRegister(p, { pointId: pt('boiler').id })!
+    expect([shower.name, boiler.name, boiler.tag, boiler.circuitId]).toEqual(['Electric shower', 'Boiler', 'B01-BLR-001', pt('boiler').circuitId])
+    // the name on the plan is left as it was, and asking twice makes no second record
+    expect(pt('boiler').label).toBe('')
+    expect(putOnRegister(p, { pointId: pt('boiler').id })).toBeUndefined()
+    keepRegister(p)
+    expect(p.assets).toHaveLength(2)
+    expect(staysOn(p, boiler)).toBe(false)
+    p.assets = p.assets.filter((x) => x.id !== boiler.id)
+    keepRegister(p)
+    expect(p.assets.map((x) => x.name)).toEqual(['Electric shower'])
+    expect(pt('boiler')).toBeDefined()
+  })
+
+  it('makes one of an item and the record of it that was placed beside it', () => {
+    const { p, a, on } = site()
+    p.kind = 'house'
+    placeAuto(p, 'ev', on(a, 3, 1, 1.2))
+    placeAuto(p, 'smoke', on(a, 6, 4, 2.4))
+    const loose = addAssetOfType(p, on(a, 3.4, 1.2), 'ev-post', { make: 'Example EV', serial: 'EV-1' })
+    // one placed before the types were listed, for the whole of the alarms
+    const system = addAssetOfType(p, on(a, 6, 4.2), 'other', { name: 'Smoke alarm system', category: 'fire', kind: undefined })
+    expect(notOnRegister(p).map((x) => x.kind)).toEqual(['smoke'])
+    const one = putOnRegister(p, { pointId: p.points[0].id })!
+    expect([one.id, one.serial, one.x, one.pointId]).toEqual([loose.id, 'EV-1', 3, p.points[0].id])
+    putOnRegister(p, { pointId: p.points[1].id })
+    expect(p.assets).toHaveLength(3)
+    expect(system.pointId).toBeUndefined()
+  })
+
+  it('makes the record of something what that has been changed for', () => {
+    const { p, a, g, on } = site()
+    placeAuto(p, 'lamp-post', on(g, 10, 12))
+    keepRegister(p)
+    const pt = p.points[0]
+    swapKind(p, pt, 'bollard-light')
+    keepRegister(p)
+    expect(p.assets.map((x) => [x.name, x.tag, x.kind])).toEqual([['Bollard light', 'EXT-BL-001', 'bollard-light']])
+    expect(pt.label).toBe('EXT-BL-001')
+    // nobody keeps a record of a socket, unless there is something in it
+    placeAuto(p, 'fire-panel', on(a, 1, 1, 1.5))
+    placeAuto(p, 'fire-panel', on(a, 2, 1, 1.5))
+    keepRegister(p)
+    p.assets[1].make = 'Example'
+    for (const x of p.points.slice(1)) swapKind(p, x, 'socket2')
+    keepRegister(p)
+    expect(p.assets.map((x) => [x.name, x.make])).toEqual([
+      ['Bollard light', ''],
+      ['Double socket', 'Example'],
+    ])
+    expect(p.points[2].label).toBe('')
+  })
+
+  it('has one maker for a board, wherever it is written', () => {
+    const { p, a, on } = site()
+    addBoard(p, on(a, 0, 3, 1.5))
+    const put = (q: Project, fn: (d: Project) => void) =>
+      produce(q, (d) => {
+        fn(d)
+        keepRegister(d)
+      })
+    const says = (q: Project) => [q.boards[0].make, q.assets[0].make]
+    let q = put(p, (d) => void (d.boards[0].make = 'Example'))
+    expect(says(q)).toEqual(['Example', 'Example'])
+    q = put(q, (d) => void (d.assets[0].make = 'Another'))
+    expect(says(q)).toEqual(['Another', 'Another'])
+    q = put(q, (d) => void (d.boards[0].make = ''))
+    expect(says(q)).toEqual(['', ''])
+    // from before the two were one: what is blank is filled in, and what was written differently is left
+    const old = (b: string, r: string) => produce(q, (d) => void ((d.boards[0].make = b), (d.assets[0].make = r)))
+    expect(says(put(old('', 'Example'), () => {}))).toEqual(['Example', 'Example'])
+    expect(says(put(old('Example', 'Example range 2'), () => {}))).toEqual(['Example', 'Example range 2'])
   })
 
   it('runs a cable between two columns in the ground, and asks how', () => {

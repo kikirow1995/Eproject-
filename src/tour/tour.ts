@@ -1,12 +1,19 @@
-// Playing the guided demo: one step at a time on a job of its own, with the
-// job rebuilt from scratch whenever a section is jumped to or a step gone back to.
+// Playing a demo: one step at a time, on a table of its own with everything of the person's put by. Whatever is on
+// the table is built afresh whenever a section is jumped to, a step is gone back to, or somebody has had a go.
 
+import { defaultLayers, isAside, migrate, stepAside, useStore, type Aside, type UI } from '../model/store'
+import { uid } from '../model/ops'
+import type { Project } from '../model/types'
+import { storage, type KV } from '../platform/storage'
+import { useAccount } from '../account/state'
 import { PHONE } from '../ui/kit'
-import { defaultLayers, migrate, useStore, type UI } from '../model/store'
-import type { ID, Project } from '../model/types'
-import { DEMO_ID, DEMO_NAME, demoJob, isDemos, makeTheirs, readMark, writeMark, type Mark } from './house'
-import { CLEAR, SECTION_START, STEPS, dwell, patchOf, replay, type Ctx, type Step } from './script'
+import { hush, makeHand, pointTo, pressDown, seen, speak, Stopped } from './hand'
+import { keptName } from './house'
+import { readMark, writeMark, type Mark } from './mark'
+import { findShow, showsFor } from './shows'
 import { useTour } from './state'
+import { CLEAR, dwell, replay, resolve, titled, type Ctx, type PageKey, type Placed, type Show, type ShowId, type Step } from './step'
+import { hereAs, makeWorld, type World } from './world'
 
 /** Whether a step points at the tabs of the app. */
 export const aboutNav = (s: Step) => [s.at, s.then].some((x) => typeof x === 'string' && (x.includes('.nav') || x.includes('"nav-')))
@@ -17,35 +24,43 @@ const aboutPanel = (s: Step) => [s.at, s.then].some((x) => typeof x === 'string'
 const set = useTour.setState
 const get = useTour.getState
 
+let show: Show | undefined
 let ctx: Ctx | undefined
-/** The project that was open when the demo was started, to go back to, and what was on the screen. */
-let origin: ID | undefined
-let view: Partial<UI> | undefined
+/** What the person's things were put by with, and how to get back to them. */
+let table: Aside | undefined
+let world: World | undefined
+/** Where their own things are kept, for how far they have got. */
+let theirs: KV | undefined
 /** Any wait in progress belongs to this run of a step; a newer one cancels it. */
 let token = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 /** The job and the screen as the demo last left them: anything different means the user has had a go. */
 let left: { p: Project | null; view: string } | undefined
+/** Something was pressed while it was stopped, on a page that keeps what it shows to itself. */
+let handled = false
 
-const SPEEDS = [1, 1.5, 0.7]
-const LEAD = 950
+export const LEAD = 950
 
 const sel = (s: Step['at'], c: Ctx | undefined) => (typeof s === 'function' ? (c ? s(c) : undefined) : s)
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+const onPage = () => typeof document !== 'undefined'
+
+/** The demo that is playing. */
+export const current = (): Show | undefined => show
 
 /** A phone, upright or on its side: the tools, the tray and the panels lie over a good part of the drawing. */
-const small = () => typeof window !== 'undefined' && (window.matchMedia(PHONE).matches || window.matchMedia('(max-height: 520px)').matches)
+const small = () => typeof window !== 'undefined' && !!window.matchMedia && (window.matchMedia(PHONE).matches || window.matchMedia('(max-height: 520px)').matches)
 
 /** On a phone what lies over the drawing changes from step to step, so the drawing is fitted again into what is left clear. */
 function refit() {
   const st = useStore.getState()
-  if (small() && st.ui.mode === '2d' && st.ui.tab === 'model') st.setUi({ fitNonce: Date.now() })
+  if (small() && st.project && st.ui.mode === '2d' && st.ui.tab === 'model') st.setUi({ fitNonce: Date.now() })
 }
 
 /** The parts of the screen's state that a step relies on. */
 function viewOf(ui: UI): string {
   return JSON.stringify([
-    ...[ui.screen, ui.tab, ui.mode, ui.tool, ui.buildingId, ui.levelId, ui.face, ui.elev, ui.panel, ui.selection, ui.explorer, ui.diagram, ui.certId, ui.circuitDetail, ui.testView, ui.moreView, ui.labId, ui.dockShut],
+    ...[ui.screen, ui.tab, ui.mode, ui.tool, ui.buildingId, ui.levelId, ui.face, ui.elev, ui.panel, ui.selection, ui.explorer, ui.diagram, ui.certId, ui.circuitDetail, ui.testView, ui.moreView, ui.pricePage, ui.paperId, ui.labId, ui.dockShut],
     // what is shown and what is hidden, how items are wired as they go in, and the switches
     ...[ui.layers, ui.hidden, ui.solo, ui.autoWire, ui.operate, ui.sw, ui.off, ui.day, ui.viewAs],
   ])
@@ -53,48 +68,21 @@ function viewOf(ui: UI): string {
 const mark = () => {
   const st = useStore.getState()
   left = { p: st.project, view: viewOf(st.ui) }
-}
-/** Write down where the demo has got to, and that its house is still its own. */
-function note() {
-  const p = useStore.getState().project
-  const step = get().step
-  if (p?.id !== DEMO_ID) return
-  void writeMark({ step, updated: p.updated, origin, view })
-}
-
-/** The house once the demo has got to its end: a job of theirs, as the last step says, and out of the demo's reach. */
-let given: { id: ID; name: string; updated: string } | undefined
-/** Making it so, while that is going on. */
-let handing: Promise<void> = Promise.resolve()
-
-function handOver() {
-  handing = (async () => {
-    if (!demoJob()) return
-    const name = await makeTheirs()
-    const p = useStore.getState().project
-    given = name && p ? { id: p.id, name, updated: p.updated } : undefined
-    // there is nothing left to carry on with
-    await writeMark(undefined)
-  })()
-  return handing
-}
-
-/** The demo goes round again: the house from the last time goes too, if nobody has touched it. */
-async function clearGiven() {
-  const was = given
-  given = undefined
-  const st = useStore.getState()
-  const m = was && ((st.own ?? st.project)?.id === was.id ? (st.own ?? st.project)! : st.index.find((x) => x.id === was.id))
-  if (was && m && m.name === was.name && m.updated === was.updated && !st.settings.filing?.jobs[was.id]) await st.deleteProject(was.id)
-}
-/** What of the screen is worth going back to in the user's own job. */
-function screenOf(ui: UI): Partial<UI> {
-  const { tab, mode, buildingId, levelId, face, elev, testView, moreView, pricePage, certId, circuitDetail, assetId, activeCircuitId, layers, hidden, solo } = ui
-  return { tab, mode, buildingId, levelId, face, elev, testView, moreView, pricePage, certId, circuitDetail, assetId, activeCircuitId, layers, hidden, solo }
+  handled = false
 }
 const touched = () => {
   const st = useStore.getState()
-  return !left || st.project !== left.p || viewOf(st.ui) !== left.view
+  return !left || handled || st.project !== left.p || viewOf(st.ui) !== left.view
+}
+/** Whether somebody has had a go since the demo last did anything. */
+export const hadAGo = () => !!left && touched()
+
+/** Write down how far it has got. */
+function note(done?: boolean) {
+  if (!theirs || !show) return
+  const { step } = get()
+  if (done && !get().seen.includes(show.id)) set({ seen: [...get().seen, show.id] })
+  void writeMark(theirs, { ...(done || !step ? {} : { show: show.id, step }), seen: get().seen })
 }
 
 function stopTimer() {
@@ -103,168 +91,242 @@ function stopTimer() {
   if (get().countdown) set({ countdown: 0 })
 }
 
-function schedule() {
+/** Leave the step up for long enough to be read, or to be read out, and then go on. */
+function schedule(said?: Promise<void>) {
   stopTimer()
   const t = get()
-  if (!t.on || !t.playing || t.busy || t.menu || t.leaving) return
-  if (t.step >= STEPS.length - 1) {
-    set({ playing: false })
+  if (!show || !t.on || !t.playing || t.busy || t.menu || t.leaving) return
+  const ms = dwell(show.steps[t.step]) / t.speed
+  const last = t.step >= show.steps.length - 1
+  if (last && !said) return set({ playing: false })
+  set({ countdown: ms, tick: t.tick + 1 })
+  const my = token
+  timer = setTimeout(() => {
+    void (said ?? Promise.resolve()).then(() => {
+      if (my !== token || !get().playing) return
+      if (last) set({ playing: false, countdown: 0 })
+      else void next()
+    })
+  }, ms)
+}
+
+/** Put what the demo is played on back as it stands at the start of a step, every earlier step made. */
+async function rebuild(i: number, my: number) {
+  const s = show!
+  if (s.fresh) {
+    const r = replay(s, i, useStore.getState().settings)
+    ctx = r.c
+    if (useStore.getState().project?.id === r.p.id && !useStore.getState().own) {
+      useStore.setState((x) => ({ project: migrate(r.p), past: [], future: [], undone: [], dirty: true, ui: { ...x.ui, ...r.ui, screen: 'project' } }))
+    } else {
+      table!.clear(true)
+      await world!.reset(s.as, true)
+      await useStore.getState().importProject(r.p)
+      useStore.getState().setUi(r.ui)
+    }
+    const needs = s.steps.slice(0, i).filter((x) => x.settings)
+    if (needs.length) useStore.getState().setSettings((d) => needs.forEach((x) => x.settings!(d, r.p)))
     return
   }
-  const ms = dwell(STEPS[t.step]) / t.speed
-  set({ countdown: ms, tick: t.tick + 1 })
-  timer = setTimeout(() => void next(), ms)
-}
-
-/** Put the job on screen as it stands at the start of a step, every earlier step made. */
-async function rebuild(i: number) {
-  // looked at as the client sees it, nothing could be built
-  await useStore.getState().viewAsClient(false)
-  await handing.catch(() => undefined)
-  await clearGiven()
-  const st = useStore.getState()
-  // given a name of its own while the demo was stopped: somebody wants to keep it
-  if (demoJob() && demoJob()!.name !== DEMO_NAME) await setAside()
-  const r = replay(i, st.settings)
-  ctx = r.c
-  if (useStore.getState().project?.id === DEMO_ID) {
-    useStore.setState((s) => ({ project: migrate(r.p), past: [], future: [], dirty: true, ui: { ...s.ui, ...r.ui, screen: 'project' } }))
-    note()
-    void useStore.getState().save()
-  } else {
-    if (demoJob()) await st.deleteProject(DEMO_ID)
-    await useStore.getState().importProject(r.p)
-    useStore.getState().setUi(r.ui)
-    note()
+  // the scene as it is when the section starts, and then what has been done in it since
+  set({ setting: true })
+  try {
+    const at = s.steps[i].section
+    table!.clear()
+    await world!.reset(s.as, false)
+    const ui = await s.sections[at].set?.()
+    if (my !== token) return
+    set({ pages: get().pages + 1 })
+    ctx = { id: {}, settings: useStore.getState().settings }
+    useStore.getState().setUi({ ...CLEAR, screen: 'home', ...ui })
+    // the page is drawn afresh first: what is pressed on the one before it goes when that does
+    if (onPage() && i > s.starts[at]) await wait(60)
+    const quick = makeHand(true, () => 1, () => my !== token)
+    for (let n = s.starts[at]; n < i; n++) {
+      const step = s.steps[n]
+      useStore.getState().setUi(resolve(step.ui, ctx, useStore.getState().project!))
+      if (step.act && onPage()) await step.act(quick)
+      useStore.getState().setUi(resolve(step.after, ctx, useStore.getState().project!))
+    }
+  } finally {
+    set({ setting: false })
   }
-}
-
-/** Put a house somebody has kept out of the demo's way, as a job of its own, and say where it is. */
-async function setAside() {
-  const name = await makeTheirs()
-  // no room for a second copy just now: better no demo than to build over theirs
-  if (demoJob()) throw new Error('The house that is there could not be moved out of the way')
-  if (name) useStore.getState().toast(`Your own demo house is safe: it is in Jobs as “${name}”.`, 6000)
 }
 
 async function enter(i: number, how: 'forward' | 'jump') {
   const my = ++token
   stopTimer()
-  const step = STEPS[i]
+  hush()
+  const step = show!.steps[i]
   set({ step: i, busy: true, ring: undefined, folds: !aboutPanel(step) })
   try {
-    await take(step, i, how, my)
+    // the scene of a new section is set for it
+    await take(step, i, how === 'forward' && !show!.fresh && show!.starts.includes(i) ? 'jump' : how, my)
   } catch (e) {
+    if (e instanceof Stopped || my !== token) return
     console.error(e)
-    if (my !== token) return
-    // never left with buttons that do nothing: the next step, or this one again, builds the house afresh
+    // never left with buttons that do nothing: the next step, or this one again, builds it all afresh
     left = undefined
     ctx = undefined
     set({ busy: false, playing: false })
-    useStore.getState().toast('That step could not be shown. Try the next one, or pick a section.')
+    useStore.getState().toast('That step could not be shown. Try the next one, or pick a part.')
   }
 }
 
-async function take(step: Step, i: number, how: 'forward' | 'jump', my: number) {
+/** Take the hand to what is being pointed at, once it is there. */
+async function follow(at: string | undefined, my: number) {
+  if (!onPage()) return
+  if (!at) return pointTo(undefined)
+  for (let n = 0; n < 8 && my === token; n++) {
+    const el = seen(at)
+    if (el) {
+      const r = el.getBoundingClientRect()
+      // something wide is pointed at where its words start, not in the middle of nothing
+      return pointTo({ x: r.left + Math.min(r.width / 2, 120), y: r.top + Math.min(r.height / 2, 90) })
+    }
+    await wait(80)
+  }
+}
+
+async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number) {
   if (how === 'jump' || !ctx) {
-    await rebuild(i)
+    await rebuild(i, my)
     if (my !== token) return
   }
   const c = ctx!
   const st = () => useStore.getState()
   const p0 = st().project
-  if (!p0) return
-  st().setUi(patchOf(step.ui, c, p0))
+  if (show!.fresh && !p0) return
+  // what the step before said is not left lying over what this one is about
+  if (how === 'forward') useStore.setState({ said: undefined })
+  // on to another page: nothing of the one before is left lying over it
+  const to = resolve(step.ui, c, p0!)
+  if (to.screen || to.tab) world?.away()
+  st().setUi(to)
   refit()
-  set({ ring: sel(step.at, c) })
+  const at = sel(step.at, c)
+  set({ ring: at })
+  const said = get().voice && get().playing ? speak(`${titled(step)} ${step.say}`, get().speed) : undefined
+  void follow(at, my)
   if (step.run) {
     await wait(LEAD / get().speed)
     if (my !== token) return
     // something was changed, or taken back with Undo, in the moment before: it is built again rather than built on
     if (st().project !== p0 && how === 'forward') return take(step, i, 'jump', my)
-    // another job was opened in that moment: the demo's walls and sockets are not to go on it
-    if (st().project?.id !== DEMO_ID) return set({ busy: false, playing: false })
+    if (at) pressDown()
+    if (step.settings) {
+      st().setSettings((d) => step.settings!(d, st().project!))
+      c.settings = st().settings
+    }
     st().mutate((d) => step.run!(d, c))
   }
-  note()
+  if (step.act && onPage()) {
+    // time to read what is about to be done
+    await wait(Math.min(2400, dwell(step) / 3) / get().speed)
+    if (my !== token) return
+    await step.act(makeHand(false, () => get().speed, () => my !== token))
+    set({ ring: undefined })
+  }
   const p1 = st().project
-  if (!p1) return
-  const after: Partial<UI> = { ...patchOf(step.after, c, p1) }
-  if (step.fit || (small() && Object.keys(after).length)) after.fitNonce = Date.now()
+  const after: Partial<UI> = { ...resolve(step.after, c, p1!) }
+  if (p1 && (step.fit || (small() && Object.keys(after).length))) after.fitNonce = Date.now()
   if (step.shot) after.shot = { ...step.shot, nonce: Date.now() }
   if (Object.keys(after).length) st().setUi(after)
   if (step.go) {
     st().goTo(step.go(c), true)
     st().select(null)
   }
-  if (i === STEPS.length - 1) {
-    await handOver()
-    if (my !== token) return
-  }
-  set({ busy: false, ring: sel(step.then ?? step.at, c) })
+  const then = sel(step.then ?? step.at, c)
+  set({ busy: false, ring: then })
+  if (step.then) void follow(then, my)
+  note(i === show!.steps.length - 1)
   // the view has to settle (a 3D view to open, a level to change) before what it reports is taken as the demo's own doing
   await wait(60)
   if (my !== token) return
   mark()
-  schedule()
+  schedule(said)
 }
 
-/** Open the list of sections, whether or not the demo is running. */
+/** Which page of the app is showing, for a part of a demo that is about it. */
+function pageNow(): PageKey {
+  const { screen, tab, moreView } = useStore.getState().ui
+  if (screen !== 'project') return `screen:${screen}`
+  return tab === 'more' && moreView !== 'menu' && moreView !== 'project' ? `more:${moreView}` : `tab:${tab}`
+}
+
+/** Open the list of demos, whether or not one is running. */
 export async function showMenu() {
   stopTimer()
-  // somewhere to carry on from, left off another time
-  const had = get().on ? undefined : await readMark()
-  set({ menu: true, back: false, last: had?.step && had.step < STEPS.length ? had.step : undefined })
+  hush()
+  if (get().on) return set({ menu: true })
+  const had = await readMark(await storage())
+  const role = whose()
+  const shows = await showsFor(role)
+  const there = had.show && shows.find((s) => s.id === had.show)
+  set({ menu: true, role, page: pageNow(), seen: had.seen ?? [], last: there && had.step && had.step < there.steps.length ? { show: there.id, step: had.step } : undefined })
+}
+
+function welcomed() {
+  // the first time the list is seen counts as having been offered the demos
+  const st = useStore.getState()
+  if (st.ready && !isAside() && !st.settings.welcomed) st.setSettings((s) => void (s.welcomed = true))
 }
 
 export function closeTourMenu() {
   set({ menu: false })
-  // the first time the list is seen counts as having been offered the demo
-  const st = useStore.getState()
-  if (!st.settings.welcomed) st.setSettings((s) => void (s.welcomed = true))
+  welcomed()
   schedule()
 }
 
-/** Start the demo at a section (the first, for the whole thing). */
-export const startTour = (section = 0) => startAt(SECTION_START[Math.max(0, Math.min(SECTION_START.length - 1, section))] ?? 0)
+/** What the person is here as, whoever is made up for the demo that is on. */
+const whose = () => (get().on ? get().role : hereAs(useAccount.getState().me))
 
-/** Start the demo, or carry it on, at any step. */
-export async function startAt(step: number) {
-  const st = useStore.getState()
-  if (!st.settings.welcomed) st.setSettings((s) => void (s.welcomed = true))
-  const fresh = !get().on
+/** Start a demo at one of its sections (the first, for the whole thing). */
+export async function startTour(id: ShowId, section = 0): Promise<void> {
+  const s = await findShow(id, whose())
+  await startAt(id, s.starts[Math.max(0, Math.min(s.starts.length - 1, section))])
+}
+
+/** Start a demo, or carry it on, at any step. */
+export async function startAt(id: ShowId, step: number): Promise<void> {
+  const s = await findShow(id, whose())
+  const other = show?.id !== id
   // the bar goes up before anything else, so that a second tap cannot start a second demo
   token++
-  set({ on: true, menu: false, back: false, leaving: false, playing: true, busy: true, step })
-  if (fresh) {
+  hush()
+  if (!get().on) {
+    if (get().busy) return
+    welcomed()
+    set({ busy: true, menu: false })
     try {
-      const had = await readMark()
-      const job = demoJob()
-      const own = job && isDemos(job, had)
-      if (job && !own) await setAside()
-      const open = useStore.getState().own ?? useStore.getState().project
-      if (open && open.id !== DEMO_ID) {
-        origin = open.id
-        view = screenOf(useStore.getState().ui)
-      } else {
-        // carrying on after the app was closed: back to where that demo was started from
-        origin = own ? had?.origin : undefined
-        view = own ? had?.view : undefined
-      }
+      const kv = await storage()
+      const had: Mark = await readMark(kv)
+      const role = whose()
+      world = await makeWorld()
+      table = await stepAside(world.settled)
+      theirs = kv
+      set({ seen: had.seen ?? [], role })
     } catch (e) {
       console.error(e)
-      set({ on: false, playing: false, busy: false })
-      useStore.getState().toast('The demo could not start: there is no room to keep the demo house you already have. Make some room on this device and try again.', 7000)
+      world = table = undefined
+      set({ busy: false, on: false })
+      useStore.getState().toast(e instanceof Error && e.message.startsWith('Your ') ? e.message : 'The demo could not start just now. Try again in a moment.', 6000)
       return
     }
+    listen(true)
   }
+  if (other) {
+    left = ctx = undefined
+    table!.clear(!!s.fresh)
+  }
+  show = s
+  set({ on: true, show: id, menu: false, leaving: false, playing: true, busy: true, step })
   await enter(step, 'jump')
 }
 
 export async function next() {
   const t = get()
-  if (!t.on || t.busy) return
-  if (t.step >= STEPS.length - 1) return
+  if (!show || !t.on || t.busy || t.step >= show.steps.length - 1) return
   // carry straight on, unless the job or the screen has been changed by hand since: then build it afresh
   await enter(t.step + 1, touched() ? 'jump' : 'forward')
 }
@@ -277,29 +339,38 @@ export async function prev() {
 
 export function pauseTour() {
   if (!get().playing) return
+  hush()
   set({ playing: false })
   stopTimer()
 }
 
 export function playTour() {
   const t = get()
-  if (!t.on) return
+  if (!show || !t.on) return
   set({ playing: true })
   if (t.busy) return
-  if (t.step >= STEPS.length - 1) void enter(0, 'jump')
+  if (t.step >= show.steps.length - 1) void enter(0, 'jump')
   else if (touched()) void enter(t.step, 'jump')
   else schedule()
 }
 
-export function cycleSpeed() {
-  const t = get()
-  set({ speed: SPEEDS[(SPEEDS.indexOf(t.speed) + 1) % SPEEDS.length] })
-  if (t.playing && !t.busy) schedule()
+export function setSpeed(speed: number) {
+  set({ speed })
+  if (get().playing && !get().busy) schedule()
+}
+export function setVoice(voice: boolean) {
+  set({ voice })
+  if (!voice) return hush()
+  // said now, so that the device knows it was asked for: some will not speak otherwise
+  if (show && get().on) void speak(show.steps[get().step].say, get().speed)
+  else void speak('The demo will be read out.', get().speed)
 }
 
-/** The way out: ask what to do with the demo house. */
+/** The way out. With something built that could be kept, that is asked about first. */
 export function askLeave() {
   stopTimer()
+  hush()
+  if (!show?.keptAs || !canKeep()) return void leaveTour(false)
   set({ leaving: true })
 }
 
@@ -308,87 +379,55 @@ export function cancelLeave() {
   schedule()
 }
 
-/** Whether there is a job of the user's own to go back to. */
-export const hasOrigin = () => !!origin && useStore.getState().index.some((m) => m.id === origin)
+/** Whether what has been built can go in with their own jobs: not for a customer, or somebody whose membership has stopped. */
+export const canKeep = () => !!world?.canKeep && !!show?.keptAs && !!useStore.getState().project
 
-/**
- * Stop the demo. `keep` leaves the user in the demo house as a job of their
- * own; otherwise it is put away and they go back to where they were.
- */
-export async function leaveTour(keep: boolean) {
+/** Stop the demo, and put everything of theirs back as it was. `keep`: what it has built goes in with their jobs, and is opened. */
+export async function leaveTour(keep: boolean): Promise<void> {
   token++
   stopTimer()
-  // still on while the house is seen to, so that nothing takes it for one left behind
-  set({ on: true, menu: false, leaving: false, back: false, playing: false, busy: true, ring: undefined })
-  ctx = undefined
-  left = undefined
-  const step = get().step
+  hush()
+  listen(false)
+  pointTo(undefined)
+  const as = show?.keptAs
+  const st = useStore.getState()
+  const house = keep && canKeep() ? (st.own ?? st.project) : undefined
+  set({ menu: false, leaving: false, playing: false, busy: true, ring: undefined })
   try {
-    await handing.catch(() => undefined)
-    // seen to the end, it is theirs already
-    const mine = given
-    given = undefined
-    // one with a new name is somebody's, whatever was pressed
-    const theirs = keep || (demoJob()?.name ?? DEMO_NAME) !== DEMO_NAME
-    const st = useStore.getState()
-    const open = st.project?.id === DEMO_ID || (!!mine && st.project?.id === mine.id)
-    if (mine && !keep) {
-      const now = st.index.find((m) => m.id === mine.id)
-      // kept for a while in case it is wanted after all, if anything was done to it
-      if (now?.name === mine.name) await (now.updated === mine.updated ? st.deleteProject(mine.id) : st.binProject(mine.id))
-    }
-    if (theirs) {
-      const name = (await makeTheirs()) ?? mine?.name
-      const p = useStore.getState().project
-      if (keep && open && p) {
-        // tidy the screen: no half-open tool, everything on show, the plan of the ground floor
-        const b = p.buildings.find((x) => !x.grounds) ?? p.buildings[0]
-        const l = b?.levels.reduce((m, x) => (Math.abs(x.elevation) < Math.abs(m.elevation) ? x : m), b.levels[0])
-        useStore.getState().setUi({ ...CLEAR, layers: { ...defaultLayers }, buildingId: b?.id ?? '', levelId: l?.id ?? '', fitNonce: Date.now() })
-      }
-      if (name) useStore.getState().toast(`Kept in Jobs as “${name}”. It is yours: the demo will not touch it.`, 5000)
-    } else if (demoJob()) await st.deleteProject(DEMO_ID)
-    // the demo can still be picked up from here another day; it builds a new house to do it
-    await writeMark(step > 0 && step < STEPS.length - 1 ? { step } : undefined)
-    const back = !keep && hasOrigin() ? origin : undefined
-    if (back) {
-      await useStore.getState().openProject(back)
-      if (view && useStore.getState().project?.id === back) useStore.getState().setUi(view)
+    // nothing on the screen first, then who they are, and only then what is theirs: whose jobs these are goes by who is signed in
+    table?.clear()
+    world?.gone()
+    await table?.back()
+    set({ pages: get().pages + 1 })
+    if (house && as) {
+      const name = house.name.startsWith('Guided demo') ? keptName(as, useStore.getState().index.map((m) => m.name)) : house.name
+      // as from a file: the numbers on its papers are not given out again
+      await useStore.getState().importProject({ ...house, id: uid(), name }, { pictures: {} })
+      // a tidy screen: no half-open tool, everything on show, the plan of the ground floor
+      const p = useStore.getState().project!
+      const b = p.buildings.find((x) => !x.grounds) ?? p.buildings[0]
+      const l = b?.levels.reduce((m, x) => (Math.abs(x.elevation) < Math.abs(m.elevation) ? x : m), b.levels[0])
+      useStore.getState().setUi({ ...CLEAR, layers: { ...defaultLayers }, buildingId: b?.id ?? '', levelId: l?.id ?? '', fitNonce: Date.now() })
+      useStore.getState().toast(`Kept in Jobs as “${name}”. It is yours to change.`, 5000)
     }
   } catch (e) {
     console.error(e)
-    useStore.getState().toast('The demo house could not be moved, so it has been left as it is in Jobs.')
+    useStore.getState().toast('The demo did not close as it should. Open the app again: your own jobs are safe.', 8000)
   }
-  origin = undefined
-  view = undefined
+  show = undefined
+  table = world = undefined
+  ctx = left = undefined
+  theirs = undefined
   set({ on: false, busy: false })
 }
 
-/**
- * The demo's house is on the screen with no demo running: the app was closed part-way. One the demo
- * left as it was is asked about; one that has been kept is simply made a job like any other.
- */
-export async function cameBack() {
-  if (looking) return
-  looking = true
-  try {
-    const had: Mark | undefined = await readMark()
-    const job = demoJob()
-    if (!job || get().on || get().menu || get().back) return
-    const done = !!had && had.step >= STEPS.length - 1
-    if (done || !isDemos(job, had)) {
-      // seen to the end, it had been said to be theirs
-      await makeTheirs(done)
-      if (done) await writeMark(undefined)
-      return
-    }
-    origin = had?.origin
-    view = had?.view
-    set({ back: true, step: Math.max(0, Math.min(STEPS.length - 1, had?.step ?? 0)), last: had?.step || undefined })
-  } finally {
-    looking = false
-  }
+/** Told of anything pressed on the app itself while the demo is stopped. */
+const pressed = (e: Event) => {
+  if (!get().playing && !(e.target as Element | null)?.closest?.('.tourbar, .tour-own')) handled = true
 }
-let looking = false
+function listen(yes: boolean) {
+  if (!onPage()) return
+  for (const what of ['pointerdown', 'keydown']) (yes ? document.addEventListener : document.removeEventListener).call(document, what, pressed, true)
+}
 
-if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __tour?: unknown }).__tour = { useTour, startTour, startAt, next, prev, pauseTour, playTour, leaveTour, showMenu }
+if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __tour?: unknown }).__tour = { useTour, startTour, startAt, next, prev, pauseTour, playTour, leaveTour, showMenu, current, findShow, setSpeed }

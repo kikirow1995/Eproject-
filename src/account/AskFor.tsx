@@ -1,0 +1,267 @@
+// A customer asking their electrician for something. What it is comes first; the rest of what is asked goes by that.
+// It comes up over any page, from wherever they thought of it.
+
+import { ArrowLeft, ClipboardCheck, FileText, Paperclip, Phone, Plus, TriangleAlert, Wrench, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { today, uid } from '../model/ops'
+import { useStore } from '../model/store'
+import type { ID } from '../model/types'
+import { confirmDialog, Field, fmtDate, Modal, Select, Text } from '../ui/kit'
+import { tryTo } from './Account'
+import './account.css'
+import { db, toPay } from './api'
+import { tidy } from './contacts'
+import { type AskKind, type Asking, lookForElectricians, lookForRequests, type SentFile, useElectricians } from './requests'
+import { doneAsking, pounds, useAccount } from './state'
+import { FILES } from './sync'
+
+const MOST = 15 * 1024 * 1024
+const fine = (r: { error: { message: string } | null }) => {
+  if (r.error) throw new Error(r.error.message)
+}
+
+const KINDS: { id: AskKind; icon: ReactNode; label: string; say: string }[] = [
+  { id: 'work', icon: <Plus size={20} />, label: 'New work', say: 'Something fitted, moved or changed.' },
+  { id: 'fault', icon: <TriangleAlert size={20} />, label: 'Something is wrong', say: 'Lights out, a breaker that keeps going off, anything that worries you.' },
+  { id: 'test', icon: <ClipboardCheck size={20} />, label: 'A test', say: 'The electrics checked, with a certificate: one is due, you rent it out, or you are selling.' },
+  { id: 'add', icon: <Wrench size={20} />, label: 'Work by somebody else', say: 'Something another electrician did, put on your build.' },
+]
+const ASKS: Record<AskKind, { title: string; what: string; like: string; where: string; more: string }> = {
+  work: { title: 'New work', what: 'What would you like done?', like: 'e.g. Two more sockets', where: 'e.g. Kitchen, by the fridge', more: 'Anything else they should know' },
+  fault: { title: 'Something is wrong', what: 'What is wrong?', like: 'e.g. No lights upstairs since last night', where: 'e.g. The landing and both bedrooms', more: 'When it started, and what you have tried' },
+  test: { title: 'A test', what: 'What is it for?', like: 'e.g. New tenants move in next month', where: '', more: 'Good days to come, and how to get in' },
+  add: { title: 'Work by somebody else', what: 'What was added', like: 'e.g. Car charger on the drive', where: 'e.g. Outside wall of the garage', more: 'Anything else' },
+}
+
+/** Shown over whatever is on the screen (see `askFor`). */
+export default function AskHost() {
+  const asking = useAccount((s) => s.asking)
+  return asking ? <AskFor start={asking} /> : null
+}
+
+function AskFor({ start }: { start: Asking }) {
+  const was = start.was
+  const [kind, setKind] = useState<AskKind | undefined>(was?.kind ?? start.kind)
+  const may = useAccount((s) => !!s.me?.may)
+  const price = useAccount((s) => s.prices?.request)
+  const builds = useStore((s) => s.index.filter((m) => m.sharedBy).length)
+  useEffect(() => void lookForElectricians(), [])
+  if (kind) return <TheRest key={kind} kind={kind} start={start} onBack={was || start.kind ? undefined : () => setKind(undefined)} />
+  return (
+    <Modal title="What do you need?" onClose={doneAsking}>
+      <div className="col gap8" data-tour="ask-kinds">
+        {KINDS.filter((k) => k.id !== 'add' || (may && builds)).map((k) => (
+          <button key={k.id} className="card click row ask-kind" onClick={() => setKind(k.id)}>
+            {k.icon}
+            <span className="grow" style={{ minWidth: 0 }}>
+              <span className="bold">{k.label}</span>
+              <span className="small muted">
+                {k.say}
+                {k.id === 'add' && price ? ` ${pounds(price)} each time.` : ''}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </Modal>
+  )
+}
+
+/** `ELSE`: about nowhere that they have a build of. */
+const ELSE = '-'
+
+function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack?: () => void }) {
+  const was = start.was
+  const says = ASKS[kind]
+  const builds = useStore((s) => s.index)
+  const list = useElectricians((s) => s.list)
+  const price = useAccount((s) => s.prices?.request)
+  const email = useAccount((s) => s.me?.email)
+  const phone = useAccount((s) => s.me?.phone)
+  const theirs = builds.filter((m) => m.sharedBy)
+  const others = kind === 'add'
+  // asked of one electrician, it is about a build of theirs if there is one. Work to be put on a build is always about one
+  const [copy, setCopy] = useState<ID>(() => {
+    if (was) return was.copy_id ?? ELSE
+    const by = start.firm && tidy(list?.find((x) => x.id === start.firm)?.name ?? '')
+    const one = by ? theirs.find((m) => tidy(m.sharedBy!) === by) : start.firm ? undefined : theirs[0]
+    return start.copy ?? (one ?? (others ? theirs[0] : undefined))?.id ?? ELSE
+  })
+  const [firm, setFirm] = useState<ID | undefined>(was?.firm_id ?? start.firm)
+  const [title, setTitle] = useState(was?.title ?? start.title ?? '')
+  const [place, setPlace] = useState(was?.place ?? start.place ?? '')
+  const [by, setBy] = useState(was?.done_by ?? '')
+  const [on, setOn] = useState(was?.done_on ?? '')
+  const [details, setDetails] = useState(was?.details ?? start.details ?? '')
+  const [had, setHad] = useState<SentFile[]>(was?.files ?? [])
+  const [files, setFiles] = useState<File[]>([])
+  const [ring, setRing] = useState(phone ?? '')
+  const [busy, setBusy] = useState(false)
+  // kept if it does not go through, so that it is not made twice
+  const id = useRef(was?.id)
+  const box = useRef<HTMLInputElement>(null)
+  const build = theirs.find((m) => m.id === copy)
+  // there is only a choice of electrician where no build says whose it is
+  const whose = list?.find((x) => x.id === (firm ?? list[0]?.id))
+  const who = build?.sharedBy ?? whose?.name ?? 'your electrician'
+  const tel = build?.sharedReach?.phone || whose?.phone
+  const none = !had.length && !files.length
+  /** It has gone: this only puts it right. */
+  const gone = !!was && was.status !== 'draft'
+  const fee = others ? (was?.fee_pence ?? price) : 0
+  const ready = !!title.trim() && (others ? !!build || !!was : !!build || !!whose || !!was)
+  const send = async () => {
+    if (others && none && !gone && !(await confirmDialog('Send it with no certificate?', 'It cannot go on your build until an electrician has been to check it, which you pay them for. If you can get the certificate from whoever did the work, add it first.', 'Send it anyway', false))) return
+    setBusy(true)
+    const ok = await tryTo(async () => {
+      const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: by.trim(), done_on: on || null }
+      if (id.current) fine(await db.from('requests').update(row).eq('id', id.current))
+      else {
+        const made = await db.from('requests').insert({ ...row, kind, ...(build ? { copy_id: build.id } : { firm_id: whose?.id }) }).select('id').single()
+        fine(made)
+        id.current = (made.data as { id: ID }).id
+      }
+      const all = [...had]
+      for (const f of files) {
+        const path = `requests/${id.current}/${uid()}.${f.type === 'application/pdf' ? 'pdf' : (f.type.split('/')[1] ?? 'jpg')}`
+        const { error } = await db.storage.from(FILES).upload(path, f, { contentType: f.type })
+        if (error) throw new Error(`${f.name} could not be sent: ${error.message}`)
+        all.push({ path, name: f.name.slice(0, 120), size: f.size })
+      }
+      setHad(all)
+      setFiles([])
+      if (words(all) !== words(was?.files ?? [])) fine(await db.from('requests').update({ files: all }).eq('id', id.current))
+      // the number they gave is kept for the next time too
+      if (ring.trim() && ring.trim() !== phone) {
+        const { error } = await db.from('profiles').update({ phone: ring.trim() }).eq('id', useAccount.getState().me!.id)
+        if (!error) useAccount.setState((s) => ({ me: s.me && { ...s.me, phone: ring.trim() } }))
+      }
+      if (gone) useStore.getState().toast(`Changed. ${upper(who)} will see it as it is now.`)
+      else if (others) await toPay({ do: 'request', id: id.current })
+      else {
+        fine(await db.rpc('send_request', { request: id.current }))
+        useStore.getState().toast(`Sent. ${upper(who)} will see it when they next open the app.${kind === 'fault' ? ' Ring them as well if it cannot wait.' : ''}`, 7000)
+      }
+    })
+    setBusy(false)
+    await lookForRequests()
+    if (ok) doneAsking()
+  }
+  const add = (picked: FileList | null) => {
+    const { toast } = useStore.getState()
+    const next = [...(picked ?? [])].filter((f) => {
+      if (!/^(application\/pdf|image\/(jpeg|png|webp))$/.test(f.type)) return void toast(`${f.name} is not a PDF or a photo.`)
+      if (f.size > MOST) return void toast(`${f.name} is too big: 15 MB is the most.`)
+      return true
+    })
+    setFiles((x) => [...x, ...next].slice(0, 10 - had.length))
+  }
+  return (
+    <Modal
+      title={
+        onBack ? (
+          <span className="row" style={{ gap: 6 }}>
+            <button className="icon-btn sm" onClick={onBack} aria-label="Something else" title="Something else">
+              <ArrowLeft size={17} />
+            </button>
+            {says.title}
+          </span>
+        ) : gone ? (
+          'Change what you asked'
+        ) : (
+          says.title
+        )
+      }
+      onClose={doneAsking}
+      draft
+      footer={
+        <button className="btn primary" disabled={busy || !ready} onClick={() => void send()} data-tour="ask-send">
+          {busy ? 'One moment…' : gone ? 'Save' : fee ? `Pay ${pounds(fee)} and send` : 'Send it'}
+        </button>
+      }
+    >
+      <div className="col gap12">
+        {kind === 'fault' && !gone && (
+          <div className="issue warn">
+            <div>
+              If anything is hot, sparking or smells of burning, switch it off at the main switch first, then ring them.
+              {tel && (
+                <div style={{ marginTop: 8 }}>
+                  <a className="btn sm" href={`tel:${tel.replace(/[^\d+]/g, '')}`}>
+                    <Phone size={15} /> Ring {who}
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {!was && (theirs.length > 1 || (theirs.length === 1 && !others)) && (
+          <Select
+            label="Which building"
+            value={copy}
+            onChange={setCopy}
+            options={[...theirs.map((m) => ({ value: m.id, label: m.name })), ...(others || !list?.length ? [] : [{ value: ELSE, label: 'Somewhere else' }])]}
+          />
+        )}
+        {!was && !build && !others && (list?.length ?? 0) > 1 && <Select label="Who to ask" value={whose?.id ?? ''} onChange={(x) => setFirm(x)} options={list!.map((x) => ({ value: x.id ?? '', label: x.name }))} />}
+        {!was && !build && !list && <p className="small muted">Looking for your electrician…</p>}
+        {!was && !build && list && !list.length && <div className="issue warn">Nobody has sent you anything yet, so there is nobody to ask. Give your electrician your address, {email}, and ask them to share your build with you.</div>}
+        <Text label={says.what} placeholder={says.like} value={title} onChange={setTitle} />
+        {!build && !others && (!was || !was.copy_id) ? (
+          <Text label="The address" placeholder="e.g. 3 Market Row, Westbury, BA13 3BN" value={place} onChange={setPlace} />
+        ) : (
+          says.where && <Text label="Where" placeholder={says.where} value={place} onChange={setPlace} />
+        )}
+        {others && (
+          <div className="grid c2">
+            <Text label="Who did the work" value={by} onChange={setBy} />
+            <Field label="When">
+              <input type="date" value={on} max={today()} onChange={(e) => setOn(e.target.value)} />
+            </Field>
+          </div>
+        )}
+        <Text label={says.more} area rows={3} value={details} onChange={setDetails} />
+        <div className="col gap8">
+          <div className="label">{others ? 'Certificate for the work' : 'Photos'}</div>
+          {had.map((f) => (
+            <Line key={f.path} name={f.name} off={() => setHad((x) => x.filter((y) => y !== f))} />
+          ))}
+          {files.map((f, i) => (
+            <Line key={i} name={f.name} off={() => setFiles((x) => x.filter((y) => y !== f))} />
+          ))}
+          <input
+            ref={box}
+            type="file"
+            multiple
+            accept="application/pdf,image/jpeg,image/png,image/webp"
+            className="hide"
+            aria-label={others ? 'Certificate for the work' : 'Photos'}
+            onChange={(e) => {
+              add(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => box.current?.click()}>
+            <Paperclip size={16} /> {others ? 'Add a PDF or a photo of it' : none ? 'Add a photo' : 'Add another'}
+          </button>
+        </div>
+        {!others && <Text label="Your phone number" type="tel" value={ring} onChange={setRing} />}
+        {fee && !gone ? <p className="tiny faint">The {pounds(fee)} is for looking at your request, whether or not it can be accepted.</p> : null}
+        {gone && was.answered_at === null && <p className="tiny faint">Sent {fmtDate(was.paid_at ?? was.created_at)}.</p>}
+      </div>
+    </Modal>
+  )
+}
+
+const upper = (x: string) => x.replace(/^./, (c) => c.toUpperCase())
+const words = (x: SentFile[]) => x.map((f) => f.path).join()
+
+const Line = ({ name, off }: { name: string; off: () => void }) => (
+  <div className="who-line">
+    <FileText size={16} color="var(--muted)" />
+    <span className="grow two-lines small">{name}</span>
+    <button className="icon-btn sm" aria-label={`Take off ${name}`} onClick={off}>
+      <X size={15} />
+    </button>
+  </div>
+)

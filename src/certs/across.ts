@@ -5,9 +5,10 @@
 // it is what they measured.
 
 import { parseReading } from '../elec/bs7671'
-import { calcAll } from '../elec/calc'
-import { dateTest, expectations, expectedReadings, isExpected, lengthFor, putExpected, expectReading, recordReading, reworkZs } from '../elec/readings'
+import { calcAll, pointsOf } from '../elec/calc'
+import { dateTest, expectations, expectedReadings, expectReading, highestAt, lengthFor, putExpected, recordReading, reworkZs } from '../elec/readings'
 import { circuitRef } from '../model/ops'
+import { saidOf, say } from '../model/supply'
 import type { Certificate, Circuit, ID, Project, ReadingKey, Settings } from '../model/types'
 import { circuitRow, MW_BOX } from './autofill'
 import { readingsMark, takesCircuits } from './covers'
@@ -111,14 +112,14 @@ function readSide(p: Project, side: Side, c: Circuit): Read | undefined {
     return out
   }
   if (side.t === 'points') {
-    const pts = p.points.filter((x) => x.circuitId === c.id)
+    const pts = pointsOf(p, c.id)
     for (const k of ['r1r2', 'zs'] as const) {
-      const got = pts.filter((x) => x.test[k] !== undefined)
-      if (!got.length) continue
-      const top = got.reduce((a, b) => (b.test[k]! > a.test[k]! ? b : a))
-      out.vals[k] = fig(top.test[k]!)
-      if (isExpected(top.test, k)) out.expected.add(k)
+      const top = highestAt(pts, c, k)
+      if (!top) continue
+      out.vals[k] = fig(top.v)
+      if (top.expected) out.expected.add(k)
     }
+    if (pts.length && pts.every((x) => x.test.polarity)) out.vals.pol = '✓'
     return out
   }
   if (side.t === 'tests') {
@@ -188,7 +189,7 @@ export function planMove(p: Project, from: Side, to: Side, opts: MoveOpts = {}):
       const zs = num(was('zs'))
       const rr = num(was('r1r2')) ?? (zs !== undefined && r && zs > r.zdb ? zs - r.zdb : undefined)
       const len = r && rr !== undefined ? lengthFor(r, rr) : undefined
-      const now = r && r.lengthSource !== 'none' ? fig(c.kind === 'ring' ? (lengthFor(r, r.r1r2) ?? 0) : r.designLength) : ''
+      const now = r && r.lengthSource !== 'none' ? fig(c.kind === 'ring' ? Math.round((r.ring?.loop ?? 0) * 10) / 10 : r.designLength) : ''
       if (len !== undefined && (blank(now) || Math.abs(Number(now) - len) >= 0.1)) plan[blank(now) ? 'blanks' : 'others'].push({ of: { t: 'circuit', id: c.id }, key: 'length', from: now, to: String(len) })
       continue
     }
@@ -228,7 +229,8 @@ export function planMove(p: Project, from: Side, to: Side, opts: MoveOpts = {}):
     if (cert.formId !== 'meiwc')
       for (const [k, id, here] of [['ze', 'ze', p.supply.ze], ['pfc', 'ipf', p.supply.pfc]] as const) {
         const v = str(cert.data[id]).trim()
-        if (Number(v) > 0) add({ of: { t: 'supply', id: '' }, key: k, from: fig(here), to: v })
+        // what the sums start with is nobody's reading: the box is as good as empty
+        if (Number(v) > 0) add({ of: { t: 'supply', id: '' }, key: k, from: saidOf(p.supply, k) ? fig(here) : '', to: v })
       }
   }
   return plan
@@ -244,6 +246,7 @@ export function applyMove(d: Project, from: Side, to: Side, moves: readonly Move
     if (m.of.t === 'supply') {
       if (m.key === 'ze') d.supply.ze = n
       else d.supply.pfc = n
+      say(d.supply, m.key as 'ze' | 'pfc')
       continue
     }
     if (m.of.t === 'board') {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { rectPoly, toSite, v } from '../geom/geom'
-import { addBuilding, addLevel, addPoint, addRoom, newProject, removeLevel } from './ops'
+import { addAsset, addBoard, addBuilding, addCircuit, addLevel, addOpening, addPoint, addRoom, fedFrom, newProject, removeBoard, removeBuilding, removeCircuit, removeLevel, wallsLike } from './ops'
+import { addGround, laidOut } from './ground'
+import { ensureGrounds } from './site'
 import { addBasement, setStoreyHeight, turnBuilding } from './storeys'
 
 function house() {
@@ -91,5 +93,89 @@ describe('turning a building', () => {
     const next = addBuilding(p, 'Garage')
     expect(next.origin.x).toBeGreaterThan(right)
     expect(next.origin.x).toBeLessThan(right + 12)
+  })
+})
+
+describe('what is only wired from what is going', () => {
+  /** The board downstairs, with a socket beside it and two upstairs on a ring. */
+  function wired() {
+    const { p, b, ground, first } = house()
+    const at = (levelId: string, x: number) => ({ buildingId: b.id, levelId, x, y: 0.1, h: 0.45, angle: Math.PI / 2 })
+    const board = addBoard(p, at(ground.id, 1))
+    const c = addCircuit(p, board.id, 'ring')
+    const [down, up, end] = [addPoint(p, 'socket2', at(ground.id, 2), c.id), addPoint(p, 'socket2', at(first.id, 2), c.id), addPoint(p, 'socket2', at(first.id, 4), c.id)]
+    return { p, b, ground, first, board, c, down, up, end }
+  }
+
+  it('counts the items on the board that are not going themselves', () => {
+    const { p, ground, board, up, end } = wired()
+    expect(fedFrom(p, [board], new Set([ground.id])).map((x) => x.id)).toEqual([up.id, end.id])
+    expect(fedFrom(p, [board])).toHaveLength(3)
+  })
+
+  it('goes with the storey its board is on, or stays where it is, waiting to be wired', () => {
+    const gone = wired()
+    removeLevel(gone.p, gone.b.id, gone.ground.id)
+    expect(gone.p.points).toEqual([])
+    const kept = wired()
+    removeLevel(kept.p, kept.b.id, kept.ground.id, true)
+    expect(kept.p.points.map((x) => [x.id, x.circuitId])).toEqual([
+      [kept.up.id, undefined],
+      [kept.end.id, undefined],
+    ])
+    expect(kept.p.boards).toEqual([])
+    expect(kept.p.circuits).toEqual([])
+    expect(kept.p.cables).toEqual([])
+  })
+
+  it('stays when only the board goes, or only the circuit', () => {
+    const a = wired()
+    removeBoard(a.p, a.board.id, true)
+    expect(a.p.points).toHaveLength(3)
+    expect(a.p.circuits).toEqual([])
+    const b = wired()
+    removeCircuit(b.p, b.c.id, false)
+    expect(b.p.points.every((x) => !x.circuitId)).toBe(true)
+    expect(b.p.boards).toHaveLength(1)
+    expect(b.p.cables).toEqual([])
+  })
+})
+
+describe('a garden', () => {
+  it('says what is laid out in it, and leaves nothing behind when it goes', () => {
+    const { p } = house()
+    const g = ensureGrounds(p)
+    expect(laidOut(p)).toEqual([])
+    addGround(p, 'lawn', rectPoly(v(0, 10), v(6, 4)))
+    addGround(p, 'patio', rectPoly(v(0, 5), v(6, 4)))
+    addGround(p, 'fence', [v(0, 20), v(6, 20)])
+    expect(laidOut(p)).toEqual(['2 surfaces', '1 fence or wall'])
+    addPoint(p, 'spike-light', { buildingId: g.id, levelId: g.levels[0].id, x: 2, y: 12, h: 0.3, angle: 0 })
+    addAsset(p, { buildingId: g.id, levelId: g.levels[0].id, x: 3, y: 12, h: 0, angle: 0 }, 'Pump', 'other')
+    removeBuilding(p, g.id)
+    expect(p.buildings.some((b) => b.grounds)).toBe(false)
+    expect(p.ground ?? []).toEqual([])
+    expect(p.points).toEqual([])
+    expect(p.assets).toEqual([])
+    // on a site they stay
+    p.kind = 'site'
+    const again = ensureGrounds(p)
+    removeBuilding(p, again.id)
+    expect(p.buildings.some((b) => b.grounds)).toBe(true)
+  })
+})
+
+describe('an empty storey', () => {
+  it('can be given the walls and windows of another, with nothing named', () => {
+    const { p, b, ground, first } = house()
+    addOpening(p, b.id, ground.id, { kind: 'window', x: 3, y: 0, angle: 0, width: 1.2, height: 1.2, sill: 0.9 })
+    addOpening(p, b.id, ground.id, { kind: 'door', x: 6, y: 2, angle: Math.PI / 2, width: 0.8, height: 2, sill: 0 })
+    const h = first.height
+    wallsLike(ground, first)
+    expect(first.rooms).toHaveLength(1)
+    expect(first.rooms[0]).toMatchObject({ name: 'Space 1', type: 'other' })
+    expect(first.rooms[0].id).not.toBe(ground.rooms[0].id)
+    expect(first.openings.map((o) => o.kind)).toEqual(['window'])
+    expect(first.height).toBe(h)
   })
 })

@@ -1,0 +1,106 @@
+// Everybody in the demos who has an account, and what is in it: for whoever runs the app, for an electrician, and for a
+// customer. Everything that can be seen by one of them of another is the same from both sides.
+
+import { fileOf, paperRow } from '../account/papers'
+import type { Role } from '../account/state'
+import { paperId, type PaperKind, papersOf, sumsFor } from '../model/papers'
+import { tradeOf } from '../model/quote'
+import { clientCopy, shareFor, sharedBy } from '../model/share'
+import { metaOf } from '../model/store'
+import type { ID, Party, Project } from '../model/types'
+import { ALEX, ALI, CHRIS, day, DEE, madeFirm, madeHouse, madeSite, PAT, ROBIN } from './firm'
+import type { Files, Row, Tables } from './server'
+import type { As } from './step'
+
+const id = (n: number): ID => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const [CARTER, MARSH, REED] = [id(1), id(2), id(3)]
+/** A time so many days ago. */
+const ago = (days: number): string => new Date(Date.now() - days * 86400000).toISOString()
+
+export interface Account {
+  /** Whoever the demo is seen as. */
+  me: ID
+  tables: Tables
+  files: Files
+}
+
+export function madeAccount(as: As): Account {
+  const { settings, jobs } = madeFirm()
+  const company = settings.company
+  const files: Files = new Map()
+  let n = 100
+  const line = (x: Row): Row => ({ id: id(++n), ...x })
+
+  const firm = (id: ID, name: string, owner_id: ID, x: Row): Row => ({ id, name, owner_id, free: false, company: { name }, created_at: ago(200), ...x })
+  const person = (id: ID, role: Role, p: Pick<Party, 'name' | 'email' | 'phone'>, x: Row = {}): Row => ({ id, role, name: p.name, email: p.email, phone: p.phone, status: 'active', free: false, firm_id: null, agreed_at: ago(180), created_at: ago(190), ...x })
+  const paying = (x: Row): Row => line({ firm_id: null, customer_id: null, status: 'active', seats: 1, period_end: `${day(16)}T09:00:00Z`, ending: false, ...x })
+
+  const alex = person(id(11), as === 'creator' ? 'creator' : 'engineer', ALEX, { firm_id: CARTER })
+  const jo = person(id(13), 'engineer', { name: 'Jo Marsh', email: 'jo@marsh.example', phone: '01632 960 130' }, { firm_id: MARSH, created_at: ago(60), agreed_at: ago(58) })
+  // somebody who pays is a better guide to what a customer has than somebody who does not
+  const pat = person(id(21), 'customer', PAT, { free: as !== 'customer', created_at: ago(40), agreed_at: ago(39) })
+  const ali = person(id(22), 'customer', ALI, { created_at: ago(120), agreed_at: ago(119) })
+  const dee = person(id(23), 'customer', DEE, { created_at: ago(50), agreed_at: ago(49) })
+  const lane = { ...ALI, name: 'Lane Estates', email: 'office@lane.example', phone: '01632 960 260', address: 'Unit 1, Mill Lane\nWestbury', postcode: 'BA13 4YZ' }
+
+  const kept = (firm_id: ID, p: Project, days: number): Row => ({ firm_id, id: p.id, meta: metaOf(p), data: p, updated: p.updated, rev: 1, saved_at: ago(days), deleted_at: null })
+  const flat = madeHouse('made-flat', 'Flat 6, Mill Court', { ...lane, name: 'Mill Court', email: 'keys@court.example', address: 'Flat 6, Mill Court\nWestbury', postcode: 'BA13 4WW' })
+  const copy = (p: Project, to: Party, days: number): Row => line({ firm_id: CARTER, job_id: p.id, customer_email: to.email, name: p.name, by_name: company.name, data: clientCopy(p, sharedBy(settings), shareFor(p)), shared_at: ago(days) })
+
+  /** One of a job’s quotes, or the invoice for it, as it was put in their account. Its PDF is made when it is opened. */
+  const paper = (p: Project, title: string | undefined, kind: PaperKind, to: Party, days: number, x: Row = {}): Row => {
+    const q = papersOf(p).find((y) => y.title === title)!
+    const row = line({ firm_id: CARTER, job_id: p.id, paper_id: paperId(q), kind, customer_email: to.email, ready: true, sent_at: ago(days), seen_at: ago(days - 0.4), answer: null, answered_at: null, ...paperRow(p, q, kind, sumsFor(p, q, kind, tradeOf(settings).prices).total, company.name), ...x })
+    files.set(fileOf({ id: row.id, kind }), async () => (await (await import('../print/quotePdf')).buildQuotePdf(p, q, settings, kind)).output('blob'))
+    return row
+  }
+  const ask = (from: Row, about: Row | undefined, x: Row): Row =>
+    line({ copy_id: about?.id ?? null, firm_id: CARTER, job_id: about?.job_id ?? null, job_name: about?.name ?? '', customer_id: from.id, place: '', done_by: '', done_on: null, files: [], fee_pence: 0, paid_at: null, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null, ...x, changed_at: x.created_at })
+  const said = (from: Row, x: Row): Row => line({ user_id: from.id, pictures: 0, device: '', trouble: '', status: 'new', talk: [], new_to_creator: false, new_to_them: false, made_at: x.sent_at, ...x })
+
+  // the workshop was put in Pat’s account when they joined. The house is there in Pat’s own demo, and is still to be shared in the others
+  const workshop = copy(jobs.workshop, PAT, 38)
+  const house = copy(jobs.orchard, PAT, 13)
+  const customer = as === 'customer'
+  return {
+    me: customer ? pat.id : as === 'staff' ? id(12) : alex.id,
+    files,
+    tables: {
+      firms: [firm(CARTER, company.name, alex.id, { company }), firm(MARSH, 'Marsh & Co', jo.id, { free: true, created_at: ago(60) }), firm(REED, 'Reed Electrical', id(14), {})],
+      profiles: [
+        alex,
+        person(id(12), 'engineer', ROBIN, { firm_id: CARTER }),
+        jo,
+        person(id(14), 'engineer', { name: 'Sam Reed', email: 'sam@reed.example', phone: '01632 960 140' }, { firm_id: REED }),
+        person(id(15), 'engineer', { name: 'Lee Novak', email: 'lee@reed.example', phone: '01632 960 141' }, { firm_id: REED }),
+        pat,
+        ali,
+        dee,
+        person(id(24), 'customer', CHRIS, { free: true, agreed_at: null, created_at: ago(5) }),
+      ],
+      memberships: [paying({ firm_id: REED, seats: 2, monthly_pence: 2000 }), paying({ customer_id: ali.id, monthly_pence: 2500 }), paying({ customer_id: dee.id, monthly_pence: 1000 }), ...(as === 'engineer' || as === 'staff' ? [paying({ firm_id: CARTER, seats: 2, monthly_pence: 2000 })] : customer ? [paying({ customer_id: pat.id, monthly_pence: 1000 })] : [])],
+      prices: [{ only_row: true, engineer_first: 1500, engineer_extra: 500, customer: 1000, request: 500, trial_days: 0 }],
+      packages: [line({ customer_email: ALI.email, name: 'Landlord care', covers: 'A full test and report every five years, a look over every year, and call-outs with nothing more to pay.', monthly_pence: 2500, includes_membership: true, test_every_months: 60, next_test: day(24), status: 'active', created_at: ago(119) })],
+      jobs: [...Object.values(jobs).map((p, i) => kept(CARTER, p, i)), kept(REED, madeSite('made-site', lane), 2), kept(MARSH, flat, 1)],
+      copies: customer ? [house, workshop] : [workshop],
+      papers: [
+        paper(jobs.orchard, 'Car charger on the drive', 'quote', PAT, 3),
+        paper(jobs.orchard, undefined, 'invoice', PAT, 13),
+        paper(jobs.mill, 'Kitchen rewire', 'invoice', DEE, 23),
+        paper(jobs.high, 'Power to the garden office', 'quote', CHRIS, 5, { seen_at: null }),
+      ],
+      requests: customer
+        ? [ask(pat, house, { kind: 'work', title: 'A socket by the bench in the garage', details: 'For the freezer. The one by the door is always in use.', place: 'Garage', status: 'accepted', day: day(4), answer: 'No problem. I will bring a double one, first thing.', answered_by: alex.id, answered_at: ago(1), created_at: ago(2) })]
+        : [
+            ask(dee, undefined, { kind: 'fault', title: 'The kitchen lights flicker', details: 'Only when the oven is on. It started on Monday.', place: 'Kitchen', created_at: ago(0.2) }),
+            ask(ali, undefined, { kind: 'test', title: 'A test for the café', details: 'The insurance people have asked for a new report.', job_id: jobs.cafe.id, job_name: jobs.cafe.name, status: 'accepted', day: day(0), answer: 'I will be there when you open.', answered_by: alex.id, answered_at: ago(5), created_at: ago(6) }),
+          ],
+      handed: customer ? [] : [line({ from_firm: MARSH, job_id: flat.id, to_email: ALEX.email, to_name: ALEX.name, name: flat.name, by_name: jo.name, by_email: jo.email, by_firm: 'Marsh & Co', data: flat, ready: true, status: 'waiting', sent_at: ago(0.3) })],
+      feedback: [
+        said(jo, { kind: 'idea', words: 'Could the names of the rooms be bigger when the plan is printed?', place: 'Drawings', new_to_creator: true, sent_at: ago(0.5) }),
+        said(dee, { kind: 'problem', words: 'My quote would not open on my old phone.', place: 'Your builds', status: 'done', talk: [{ by: 'creator', at: ago(9), words: 'Thank you for telling me. It opens now: try it again.' }], sent_at: ago(10) }),
+      ],
+      settings: [],
+    },
+  }
+}

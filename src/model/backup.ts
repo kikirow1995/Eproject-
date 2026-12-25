@@ -9,10 +9,10 @@ import { safeName } from './actions'
 import { pictureIds } from './photos'
 import { localToday } from './progress'
 import { isCompanyFile, settingsOn, takeCompany } from './company'
-import { makePack, readPack, sharedBy, type ShareOpts } from './share'
+import { makePack, readPack, sharedBy } from './share'
 import { migrate, useStore, type TakenIn } from './store'
 import { isTemplateFile, takeTemplates } from './templates'
-import type { ID, Project, Settings } from './types'
+import type { ID, Project, Settings, ShareOpts } from './types'
 
 export interface Backup {
   app: 'eproject'

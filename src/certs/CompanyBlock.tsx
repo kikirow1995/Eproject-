@@ -6,6 +6,7 @@ import { useAccount } from '../account/state'
 import { useProject, useStore } from '../model/store'
 import type { Settings } from '../model/types'
 import { Logo } from '../ui/Company'
+import { PartHead } from './EditorBits'
 import { str } from './schema'
 
 type Company = Settings['company']
@@ -20,19 +21,34 @@ const BOXES: { k: keyof Company; label: string; wide?: boolean; area?: boolean; 
   { k: 'email', label: 'Email', type: 'email' },
 ]
 
-export function CompanyBlock({ co, locked, viewer }: { co: Company; locked: boolean; viewer: boolean }) {
+/** Everything a certificate is expected to say about who it is from. */
+export const companyDone = (co: Company): boolean => !!(co.name.trim() && co.address.trim() && co.registration.trim())
+
+export function CompanyBlock({ co, locked, viewer, open, onOpen }: { co: Company; locked: boolean; viewer: boolean; open: boolean; onOpen: () => void }) {
   const set = (k: keyof Company, v: string) => useStore.getState().setSettings((s) => void (s.company[k] = v))
   // a job that belongs to another firm goes out in that firm's name; in a firm with an account, whoever set it up keeps the details
   const theirs = useProject().from?.company
   const kept = useAccount((x) => !!x.me?.firm && !x.me.firm.owner)
   const shut = locked || !!theirs || kept
+  const head = (
+    <PartHead
+      title="Company details"
+      open={open}
+      onOpen={onOpen}
+      finished={!locked && companyDone(co)}
+      say={[co.name, co.registration && [co.scheme, co.registration].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}
+      extra={open && co.logo ? <Logo src={co.logo} name={co.name} /> : undefined}
+    />
+  )
+  if (!open)
+    return (
+      <section id="sec-company" className="cert-section card cx-folded" data-tour="cert-company">
+        {head}
+      </section>
+    )
   return (
     <section id="sec-company" className="cert-section card" data-tour="cert-company">
-      <header>
-        <h2>Company details</h2>
-        <span className="grow" />
-        {co.logo && <Logo src={co.logo} name={co.name} />}
-      </header>
+      {head}
       {!locked && (
         <p className="small muted cx-edit" style={{ marginBottom: 10 }}>
           {theirs

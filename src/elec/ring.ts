@@ -10,7 +10,7 @@ export const ringLoad = (In: number): number => (In > 20 ? 20 + (In - 20) / 2 : 
 /** The most an unfused spur is taken to carry: a double socket is rated at 20 A in all. */
 export const SPUR_A = 20
 /** What one point on a spur can draw, A. */
-export const spurDraw = (kind: string): number => (kind === 'socket2' || kind === 'socket-out' ? SPUR_A : 13)
+export const spurDraw = (kind: string): number => (kind === 'socket2' || kind === 'socket-usb' || kind === 'socket-out' ? SPUR_A : 13)
 
 export interface RingSum {
   /** End to end, Ω. */

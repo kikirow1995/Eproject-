@@ -2,8 +2,9 @@
 // bathroom, solar panels, a battery. What the app can tell from the project is
 // offered as N/A with the reason; the rest is listed for the user to say.
 
+import { hasBath } from '../model/catalog'
 import type { Project } from '../model/types'
-import { supplyState } from './autofill'
+import { supplyState } from './gives'
 import { chkKey, str, type FormDef, type SectionDef } from './schema'
 
 type Checklist = Extract<SectionDef, { kind: 'checklist' }>
@@ -22,9 +23,9 @@ const drawn = (p: Project) => p.buildings.some((b) => b.levels.some((l) => l.roo
 const fitted = (p: Project) => p.circuits.length > 0 && (p.points.length > 0 || p.assets.length > 0)
 const said = (there: boolean, known: boolean): boolean | undefined => there || (known ? false : undefined)
 
-const isGenerator = (p: Project) => p.points.some((x) => x.kind === 'inverter') || p.assets.some((a) => a.category === 'renewables') || p.certificates.some((c) => c.formId === 'pv')
+const isGenerator = (p: Project) => p.points.some((x) => x.kind === 'inverter' || x.kind === 'pv-isolator') || p.assets.some((a) => a.category === 'renewables') || p.certificates.some((c) => c.formId === 'pv')
 const isBattery = (p: Project) => p.points.some((x) => x.kind === 'battery') || p.assets.some((a) => a.category === 'renewables' && /batter|storage/i.test(`${a.name} ${a.kind ?? ''}`))
-const isBath = (p: Project) => p.buildings.some((b) => b.levels.some((l) => l.rooms.some((r) => r.type === 'bathroom'))) || p.points.some((x) => x.kind === 'shower') || p.circuits.some((c) => c.kind === 'shower')
+const isBath = (p: Project) => p.buildings.some((b) => b.levels.some((l) => l.rooms.some((r) => hasBath(r.type)))) || p.points.some((x) => x.kind === 'shower') || p.circuits.some((c) => c.kind === 'shower')
 const isRcd = (p: Project) => p.circuits.some((c) => c.rcd) || p.boards.some((b) => b.mainType === 'rcd')
 
 const THINGS: Thing[] = [
@@ -32,7 +33,7 @@ const THINGS: Thing[] = [
   { eic: ['14.1'], eicr: ['8.1'], what: 'solar panels or battery working with the mains', has: (p) => said(isGenerator(p) || isBattery(p), fitted(p)) },
   { eic: ['12.1'], eicr: ['9.1'], what: 'battery', has: (p) => said(isBattery(p), fitted(p)) },
   { eic: ['10.1'], eicr: ['6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8'], what: 'bath or shower room', has: (p) => said(isBath(p), drawn(p)) },
-  { eic: [], eicr: ['3.2'], what: 'earth electrode', has: (p) => said(p.supply.earthing === 'TT' || p.supply.earthing === 'IT', supplyState(p).known) },
+  { eic: [], eicr: ['3.2'], what: 'earth electrode', has: (p) => said(p.supply.earthing === 'TT' || p.supply.earthing === 'IT' || p.points.some((x) => x.kind === 'earth-rod'), supplyState(p).has('earthing')) },
   { eic: ['7.13'], eicr: ['4.10'], what: 'RCD', has: (p) => said(isRcd(p), p.circuits.length > 0) },
   { eic: ['7.14'], eicr: [], what: 'AFDD', has: (p) => said(p.circuits.some((c) => c.afdd), p.circuits.length > 0) },
   { eic: ['13.1'], eicr: ['9.2'], what: 'equipment powered over its data cable', has: () => undefined },

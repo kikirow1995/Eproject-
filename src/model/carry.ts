@@ -4,6 +4,7 @@
 // of them it is moved from.
 import { add, centroid, closestOnSeg, dist, hasOwnWalls, interiorPoint, mul, norm, pointInPoly, polyArea, soundOutline, stairCount, stairLayout, stairRise, sub, v } from '../geom/geom'
 import { pointKind } from './catalog'
+import { shiftItem } from './notes'
 import { uid } from './ops'
 import type { Building, ID, Level, Project, Room, Vec2 } from './types'
 
@@ -26,7 +27,7 @@ export interface Carried {
   /** On one of its walls: which, or which corner if it is in one. */
   edges: (Fixed & { i: number; corner?: number })[]
   /** Standing inside: a drawn wall has two ends, and a room within the room or the name of a part of it an outline. */
-  inside: { t: 'opening' | 'point' | 'board' | 'asset' | 'obs' | 'stair' | 'wall' | 'room'; id: ID; at: Vec2; to?: Vec2; poly?: Vec2[] }[]
+  inside: { t: 'opening' | 'point' | 'board' | 'asset' | 'obs' | 'note' | 'stair' | 'wall' | 'room'; id: ID; at: Vec2; to?: Vec2; poly?: Vec2[] }[]
   /** Corners of hand-drawn cable runs and loose ends that belong to what is in the room. */
   vias: { t: 'via' | 'bend'; id: ID; n: number; at: Vec2 }[]
   /** Roofs that were chosen for it: which of the building's, and the place that says so. */
@@ -138,6 +139,7 @@ export function carriedBy(p: Project, b: Building, l: Level, room: Room): Carrie
   for (const bd of p.boards) stand('board', bd.id, bd.levelId, bd.x, bd.y)
   for (const a of p.assets) stand('asset', a.id, a.levelId, a.x, a.y)
   for (const o of p.observations) stand('obs', o.id, o.levelId, o.x, o.y)
+  for (const n of p.notebook ?? []) if (n.at) stand('note', n.id, n.at.levelId, n.at.x, n.at.y)
   for (const x of bends) if (x.from.some((id) => held.has(id)) && on(x.at)) out.vias.push({ t: x.t, id: x.id, n: x.n, at: x.at })
   ;(b.roofParts ?? []).forEach((x, i) => x.levelId === l.id && within(x.at) && out.roofs.push({ i, at: v(x.at.x, x.at.y) }))
   return out
@@ -166,6 +168,7 @@ function nearestOf(walls: { a: Vec2; b: Vec2 }[], q: Vec2): number {
 const itemOf = (p: Project, l: Level, t: string, id: ID, n = 0): { x?: number; y?: number; angle?: number } | undefined => {
   if (t === 'via') return p.cables.find((x) => x.id === id)?.via[n]
   if (t === 'bend') return p.tails?.find((x) => x.id === id)?.pts[n]?.at
+  if (t === 'note') return p.notebook?.find((x) => x.id === id)?.at
   const list: { id: ID }[] = t === 'opening' ? l.openings : t === 'point' ? p.points : t === 'board' ? p.boards : t === 'asset' ? p.assets : t === 'obs' ? p.observations : (l.stairs ?? [])
   return list.find((x) => x.id === id) as { x?: number; y?: number; angle?: number } | undefined
 }
@@ -224,8 +227,9 @@ function follow(p: Project, l: Level, it: Fixed, a0: Vec2, b0: Vec2, a1: Vec2, b
   const lo = Math.min(it.half, s0)
   const hi = L1 - Math.min(it.half, L0 - s0)
   s = lo > hi ? L1 / 2 : Math.max(lo, Math.min(hi, s))
-  x.x = a1.x + d1.x * s - d1.y * off
-  x.y = a1.y + d1.y * s + d1.x * off
+  const to = v(a1.x + d1.x * s - d1.y * off, a1.y + d1.y * s + d1.x * off)
+  if (it.t === 'point' || it.t === 'board') shiftItem(p, it.t, x as { id: ID; x: number; y: number }, to)
+  else Object.assign(x, to)
   if (it.t !== 'via' && it.t !== 'bend') x.angle = it.angle + Math.atan2(d1.y, d1.x) - Math.atan2(d0.y, d0.x)
 }
 

@@ -1,24 +1,29 @@
-// Find anything on a job: every building, storey, room, board, circuit, item,
-// cable, asset, garden piece, road, note, observation, certificate and diagram
-// goes into one list that can be searched in plain words and gone to.
+// Find anything on a job: every building, storey, room, board, circuit, item, cable, asset, garden piece, road, note,
+// observation, certificate, quote, photo, day in the log and diagram goes into one list that can be searched in plain
+// words and gone to.
 
-import { certShort, certTitle } from '../certs/names'
+import type { LucideIcon } from 'lucide-react'
+import { certShort, certTitle, formShort, formTitle, OTHER } from '../certs/names'
 import { certNo } from '../certs/numbering'
 import { andAttics, storeys } from '../geom/attic'
-import { roomForItem } from '../geom/geom'
+import { roomForItem, roomNameAt } from '../geom/geom'
 import { floorArea } from '../geom/regions'
-import { ASSET_CATEGORY, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
+import { ASSET_CATEGORY, BOARD_KIND_LABEL, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
-import { coreLetters } from './lighting'
+import { otherNames } from './itemsearch'
+import { coreLetters, switchWays, type Way } from './lighting'
 import { NOTE_KIND, allNotes, placeWords } from './notes'
 import { circuitRef } from './ops'
-import { JOB_STATUS } from './progress'
+import { paperRows, STATE_WORD } from './papers'
+import { photoSubject } from './photos'
+import { fmtDate, JOB_STATUS } from './progress'
+import { money } from './quote'
 import { ASSET_TYPE, ROAD_KIND, buildingCode, isLinked } from './site'
 import type { Target } from './store'
-import type { Circuit, ID, NodeRef, Project } from './types'
+import type { Circuit, ID, NodeRef, Party, Project, ProjectMeta } from './types'
 
-export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'job'
-export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'outside' | 'notes' | 'issues' | 'certs'
+export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'quote' | 'invoice' | 'day' | 'photo' | 'job' | 'page'
+export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'outside' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
 
 export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'jobs', label: 'Jobs' },
@@ -30,6 +35,10 @@ export const FIND_GROUPS: { id: FindGroup; label: string }[] = [
   { id: 'notes', label: 'Notes' },
   { id: 'issues', label: 'Observations' },
   { id: 'certs', label: 'Certificates' },
+  { id: 'papers', label: 'Quotes' },
+  { id: 'days', label: 'Daily log' },
+  { id: 'photos', label: 'Photos' },
+  { id: 'app', label: 'In the app' },
 ]
 
 export interface Found {
@@ -47,8 +56,9 @@ export interface Found {
   /** Where to go to see it. */
   target?: Target
   circuitId?: ID
-  /** The kind of item, for its symbol. */
+  /** The kind of item or asset, for its picture, and what its wiring makes of it if it is a switch. */
   kind?: string
+  way?: Way
   color?: string
   /** Everything searched, in lower case. */
   hay: string
@@ -57,11 +67,12 @@ export interface Found {
   /** Set when searching every build: the one it is in. */
   projectId?: ID
   projectName?: string
+  /** A page of the app itself, a part of its settings or a calculator: its picture, and what opens it. */
+  icon?: LucideIcon
+  run?: () => void
 }
 
-const BOARD_WORDS: Record<string, string> = { 'consumer-unit': 'Consumer unit', 'distribution-board': 'Distribution board', 'switch-fuse': 'Switch-fuse', isolator: 'Isolator', meter: 'Meter', 'feeder-pillar': 'Feeder pillar' }
-
-const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, stair: 8, cert: 9, diagram: 9, note: 10, issue: 10, cable: 12, job: 13 }
+const RANK: Record<FoundType, number> = { room: 0, building: 1, level: 2, board: 3, circuit: 4, asset: 5, point: 6, ground: 7, road: 7, stair: 8, page: 9, cert: 9, diagram: 9, quote: 9, invoice: 9, note: 10, issue: 10, day: 11, photo: 11, cable: 12, job: 13 }
 
 const lower = (...parts: (string | number | undefined | false)[]) =>
   parts
@@ -71,6 +82,63 @@ const lower = (...parts: (string | number | undefined | false)[]) =>
 
 const ocpdWords = (c: Circuit) => `${c.ocpd.type} ${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} ${c.ocpd.rating}A`
 
+/** Something to be found, before the words it is found by are made out. `words`: what else people might type for it. */
+type Entry = Omit<Found, 'key' | 'rank' | 'hay'> & { words?: string }
+export const entered = ({ words, ...f }: Entry): Found => ({ ...f, key: `${f.type}:${f.id}`, rank: RANK[f.type], hay: lower(f.title, f.sub, f.where, f.code, words) })
+const into = (out: Found[]) => (f: Entry) => void out.push(entered(f))
+
+/** The job itself, as well known from its line in the list as from the whole of it. */
+const jobEntry = (j: Pick<ProjectMeta, 'id' | 'name' | 'ref' | 'siteAddress' | 'postcode' | 'clientName' | 'status'> & { client?: Party }, words?: string): Entry => ({
+  type: 'job',
+  group: 'jobs',
+  id: j.id,
+  title: j.name,
+  sub: ['Job', j.clientName && j.clientName !== j.name && `for ${j.clientName}`, j.status && JOB_STATUS[j.status].label].filter(Boolean).join(' · '),
+  where: [j.siteAddress.replace(/\s*\n\s*/g, ', '), j.postcode].filter(Boolean).join(', '),
+  code: j.ref || undefined,
+  // a postcode or a phone number is found however it was spaced
+  words: lower(j.client?.address, j.client?.postcode, j.client?.email, j.client?.phone, words, [j.postcode, j.client?.postcode, j.client?.phone].map((x) => (x ?? '').replace(/\s+/g, '')).join(' '), 'client customer address job project'),
+})
+
+/** The quotes and invoices of a job, as its line in the list has them. */
+export function papersFound(m: ProjectMeta): Found[] {
+  const out: Found[] = []
+  const push = into(out)
+  for (const r of paperRows([m]))
+    push({
+      type: r.kind,
+      group: 'papers',
+      id: r.line.id,
+      title: r.title,
+      sub: [r.kind === 'invoice' ? 'Invoice' : 'Quote', money(r.total), STATE_WORD[r.state].toLowerCase()].join(' · '),
+      where: [r.who, fmtDate(r.date)].filter(Boolean).join(' · '),
+      code: r.no || undefined,
+      words: lower(r.kind === 'invoice' ? 'invoice bill payment' : 'quote quotation estimate price', m.siteAddress, m.postcode, r.total, r.line.invoice?.no, r.line.no),
+    })
+  return out
+}
+
+/** What is known of a job before it has been opened: who it is for and where it is, its certificates, and its quotes and invoices. */
+export function lineFound(m: ProjectMeta): Found[] {
+  const out: Found[] = []
+  const push = into(out)
+  push(jobEntry(m))
+  for (const c of m.certs ?? []) {
+    const kind = c.formId === OTHER && typeof c.file === 'string' ? c.file : undefined
+    push({
+      type: 'cert',
+      group: 'certs',
+      id: c.id,
+      title: `${kind ?? formShort(c.formId)} ${c.no}`.trim(),
+      sub: [kind ?? formTitle(c.formId), c.old ? 'superseded' : c.file ? 'imported' : c.status].join(' · '),
+      where: (c.issued ?? c.updated).slice(0, 10),
+      code: c.no || undefined,
+      words: lower('certificate cert report form', c.client, c.address, c.file && 'imported pdf'),
+    })
+  }
+  return [...out, ...papersFound(m)]
+}
+
 const cache = new WeakMap<Project, Found[]>()
 
 /** Everything on a job that can be looked up. Worked out once for each state of the job. */
@@ -78,10 +146,7 @@ export function buildIndex(p: Project): Found[] {
   const hit = cache.get(p)
   if (hit) return hit
   const out: Found[] = []
-  const push = (f: Omit<Found, 'key' | 'rank' | 'hay'> & { words?: string }) => {
-    const { words, ...rest } = f
-    out.push({ ...rest, key: `${f.type}:${f.id}`, rank: RANK[f.type], hay: lower(f.title, f.sub, f.where, f.code, words) })
-  }
+  const push = into(out)
   const nodeName = (n: NodeRef) => (n.t === 'b' ? p.boards.find((x) => x.id === n.id)?.name : p.points.find((x) => x.id === n.id)?.label || kindName(p.points.find((x) => x.id === n.id)?.kind ?? '')) ?? '—'
   const circuitOf = new Map(p.circuits.map((c) => [c.id, c]))
   const site = p.kind === 'site'
@@ -93,14 +158,15 @@ export function buildIndex(p: Project): Found[] {
   for (const b of p.buildings) for (const l of b.levels) levelOf.set(l.id, { b, l })
   const place = (it: { id: ID; levelId: ID; x: number; y: number; angle?: number }, tally?: string) => {
     const loc = levelOf.get(it.levelId)
-    const r = loc ? roomForItem(loc.l, { x: it.x, y: it.y, angle: it.angle ?? 0 }) : undefined
-    roomOf.set(it.id, { name: r?.name, id: r?.id })
+    const r = roomForItem(loc?.l, it)
+    const name = r?.name ?? roomNameAt(loc?.l, it)
+    roomOf.set(it.id, { name, id: r?.id })
     if (r && tally) {
       const m = holds.get(r.id) ?? new Map<string, number>()
       m.set(tally, (m.get(tally) ?? 0) + 1)
       holds.set(r.id, m)
     }
-    return placeWords(p, loc?.b, loc?.l, r?.name)
+    return placeWords(p, loc?.b, loc?.l, name)
   }
   const TALLY: Record<string, string> = { Power: 'socket or outlet', Lighting: 'light', Control: 'switch or control', 'Fire & safety': 'alarm', 'Data & ELV': 'data point', Equipment: 'appliance', 'Site & outdoors': 'outdoor item' }
   const wherePt = new Map<ID, string>()
@@ -108,17 +174,9 @@ export function buildIndex(p: Project): Found[] {
   const whereBd = new Map<ID, string>()
   for (const b of p.boards) whereBd.set(b.id, place(b, 'board'))
 
-  push({
-    type: 'job',
-    group: 'jobs',
-    id: p.id,
-    title: p.name,
-    sub: ['Job', p.ref, p.client.name && p.client.name !== p.name && `for ${p.client.name}`, p.status && JOB_STATUS[p.status].label].filter(Boolean).join(' · '),
-    where: [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', '),
-    code: p.ref || undefined,
-    // a postcode or a phone number is found however it was spaced
-    words: lower(p.client.address, p.client.postcode, p.client.email, p.client.phone, p.occupier, [p.sitePostcode, p.client.postcode, p.client.phone].map((x) => x.replace(/\s+/g, '')).join(' '), 'client customer address job project'),
-  })
+  // what is still to be got for it, or was used on no day in particular, is found as the job
+  const more = (p.extras ?? []).filter((x) => x.text.trim())
+  push(jobEntry({ ...p, postcode: p.sitePostcode, clientName: p.client.name }, lower(p.occupier, ...more.filter((x) => !p.progress?.days.some((d) => d.date === x.day)).map((x) => x.text))))
 
   for (const b of p.buildings) {
     const code = site ? buildingCode(p, b) : undefined
@@ -164,7 +222,7 @@ export function buildIndex(p: Project): Found[] {
       group: 'items',
       id: b.id,
       title: b.name,
-      sub: [BOARD_WORDS[b.kind] ?? 'Board', `${n} circuit${n === 1 ? '' : 's'}`, b.mainRating ? `${b.mainRating} A main switch` : '', b.make].filter(Boolean).join(' · '),
+      sub: [BOARD_KIND_LABEL[b.kind] ?? 'Board', `${n} circuit${n === 1 ? '' : 's'}`, b.mainRating ? `${b.mainRating} A main switch` : '', b.make].filter(Boolean).join(' · '),
       where: whereBd.get(b.id) ?? '',
       target: { t: 'board', id: b.id },
       code: p.assets.find((a) => a.boardId === b.id)?.tag,
@@ -191,6 +249,7 @@ export function buildIndex(p: Project): Found[] {
     })
   }
 
+  const ways = switchWays(p)
   for (const pt of p.points) {
     const k = pointKind(pt.kind)
     const c = pt.circuitId ? circuitOf.get(pt.circuitId) : undefined
@@ -204,9 +263,10 @@ export function buildIndex(p: Project): Found[] {
       target: { t: 'point', id: pt.id },
       circuitId: pt.circuitId,
       kind: pt.kind,
+      way: ways.get(pt.id),
       color: c?.color,
       code: p.assets.find((a) => a.pointId === pt.id)?.tag,
-      words: lower(pt.notes, k.label, k.short, k.group, kindName(pt.kind), pt.test.note),
+      words: lower(pt.notes, k.label, k.short, k.group, otherNames(k), kindName(pt.kind), pt.test.note),
     })
   }
 
@@ -240,6 +300,7 @@ export function buildIndex(p: Project): Found[] {
       where: isLinked(a) ? (a.pointId ? wherePt.get(a.pointId) : whereBd.get(a.boardId!)) ?? '' : place({ ...a, id: `asset:${a.id}` }),
       code: a.tag,
       target,
+      kind: a.kind && ASSET_TYPE[a.kind] ? a.kind : a.category,
       color: ASSET_CATEGORY[a.category]?.color,
       words: lower(a.notes, a.condition, 'asset equipment register', a.installed, a.lastService),
     })
@@ -259,9 +320,9 @@ export function buildIndex(p: Project): Found[] {
       group: issue ? 'issues' : 'notes',
       id: n.key,
       title: n.text || (issue ? 'Observation' : 'Note'),
-      sub: [issue ? `Observation ${n.code}` : n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : kind?.label, n.done ? 'done' : n.open ? 'outstanding' : '', n.client && !issue ? 'client can see' : ''].filter(Boolean).join(' · '),
+      sub: [issue ? (n.code ? `Observation ${n.code}` : 'Observation, no code yet') : n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : kind?.label, n.done ? 'done' : n.open ? 'outstanding' : '', n.client && !issue ? 'client can see' : ''].filter(Boolean).join(' · '),
       where: [n.about, n.where].filter(Boolean).join(' · '),
-      code: issue ? n.code : undefined,
+      code: (issue && n.code) || undefined,
       target: n.target,
       color: issue ? undefined : kind?.color,
       words: lower(issue ? 'observation issue defect fault' : 'note', n.who, n.by, n.source === 'day' && 'hold-up daily log', n.source === 'remark' && 'remark'),
@@ -279,6 +340,33 @@ export function buildIndex(p: Project): Found[] {
       code: c.number,
       words: lower('certificate cert report form', c.file && 'imported pdf', c.file?.by, c.file && String(c.data.clientName ?? ''), c.file && String(c.data.siteAddress ?? '')),
     })
+
+  for (const d of p.progress?.days ?? []) {
+    const used = more.filter((x) => x.day === d.date).map((x) => x.text)
+    push({
+      type: 'day',
+      group: 'days',
+      id: d.id,
+      title: d.notes.trim().split('\n')[0] || 'A day on the job',
+      sub: ['Daily log', d.engineer, `${d.hours} h`].filter(Boolean).join(' · '),
+      where: fmtDate(d.date),
+      words: lower(d.notes, d.date, 'day worked', ...used),
+    })
+  }
+
+  for (const x of p.photos ?? []) {
+    const of = x.on.t === 'job' ? undefined : photoSubject(p, x.on)
+    push({
+      type: 'photo',
+      group: 'photos',
+      id: x.id,
+      title: x.caption?.trim() || (of ? `Photo of ${of.name}` : 'Photo of the job'),
+      sub: ['Photo', x.caption?.trim() && of?.name].filter(Boolean).join(' · '),
+      where: [of?.where, fmtDate(x.created)].filter(Boolean).join(' · '),
+      target: of?.target,
+      words: 'picture image',
+    })
+  }
 
   for (const s of p.schematics ?? []) {
     const c = s.circuitId ? circuitOf.get(s.circuitId) : undefined
@@ -355,9 +443,13 @@ function scoreWord(f: Found, title: string, code: string | undefined, w: string,
   if (startsWord(title, w)) return 70
   if (title.includes(w)) return 45
   if (code && code.includes(w)) return 40
-  if (f.sub.toLowerCase().includes(w)) return 18
-  if (f.where.toLowerCase().includes(w)) return 12
-  return 1
+  const sub = f.sub.toLowerCase()
+  const where = f.where.toLowerCase()
+  if (startsWord(sub, w)) return 18
+  if (startsWord(where, w)) return 12
+  // another word for it comes before the middle of one: VAT is not in observations, nor PME in equipment
+  if (startsWord(f.hay, w)) return 8
+  return sub.includes(w) ? 3 : where.includes(w) ? 2 : 1
 }
 
 /** How well one thing answers what was typed: 0 is not at all. Every word has to be found somewhere. */
@@ -380,7 +472,7 @@ export function score(f: Found, words: string[]): number {
 }
 
 /** What is looked for less often gives way to what is looked for more: a socket before the cable that feeds it. */
-const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, job: 0.9, note: 0.9, issue: 0.9, level: 0.95 }
+const WEIGHT: Partial<Record<FoundType, number>> = { cable: 0.6, page: 0.95, job: 0.9, note: 0.9, issue: 0.9, day: 0.85, photo: 0.85, level: 0.95 }
 
 export interface FindOpts {
   group?: FindGroup
@@ -408,7 +500,7 @@ export function find(index: Found[], q: string, opts: FindOpts = {}): Found[] {
 /** How many things in each group answer what was typed. */
 export function tally(index: Found[], q: string): Record<FindGroup, number> {
   const words = terms(q)
-  const n = { jobs: 0, places: 0, circuits: 0, items: 0, assets: 0, outside: 0, notes: 0, issues: 0, certs: 0 } as Record<FindGroup, number>
+  const n = Object.fromEntries(FIND_GROUPS.map((g) => [g.id, 0])) as Record<FindGroup, number>
   for (const f of index) if (!words.length || score(f, words) > 0) n[f.group]++
   return n
 }

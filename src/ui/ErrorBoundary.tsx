@@ -1,6 +1,6 @@
 import { Component, Suspense, type ErrorInfo, type ReactNode } from 'react'
 import { noticeTrouble } from '../features/feedback'
-import { useStore } from '../model/store'
+import { notBackHere, useStore } from '../model/store'
 
 interface Props {
   children: ReactNode
@@ -31,6 +31,8 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Screen failed to draw', error, info.componentStack)
     noticeTrouble(error)
+    // one that only did not download is come back to, and comes the next time
+    if (!isLoadFailure(error)) notBackHere()
   }
 
   render() {

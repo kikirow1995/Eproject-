@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { clientLines } from '../print/quotePdf'
 import { buildDemo } from './demo'
 import { takeOff } from './materials'
-import { addDays, chargeAgreed, defaultTrade, makeInvoice, money, newQuote, priceUp, quoteRows } from './quote'
+import { addDays, chargeAgreed, defaultTrade, makeInvoice, money, newQuote, priceOf, priceUp, quoteRows } from './quote'
 import { moveOn } from './progress'
 import type { Project, Quote, Settings, Trade } from './types'
 
@@ -22,6 +22,14 @@ describe('the price for a job', () => {
     expect(rows.filter((r) => r.group === 'device').reduce((a, r) => a + r.qty, 0)).toBe(p.circuits.length)
     expect(rows.filter((r) => r.group === 'board').reduce((a, r) => a + r.qty, 0)).toBe(p.boards.filter((b) => b.kind !== 'meter').length)
     expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length)
+  })
+
+  it('goes by the price of the plain switch until a two-way one has a price of its own', () => {
+    const row = { key: 'item:switch-2way', plain: 'item:switch1' }
+    expect(priceOf({}, row)).toBeUndefined()
+    expect(priceOf({ 'item:switch1': { cost: 3, mins: 20 } }, row)).toEqual({ cost: 3, mins: 20 })
+    expect(priceOf({ 'item:switch1': { cost: 3, mins: 20 }, 'item:switch-2way': { cost: 4.5 } }, row)).toEqual({ cost: 4.5, mins: 20 })
+    expect(priceOf({ 'item:switch1': { cost: 3 } }, { key: 'item:dimmer' })).toBeUndefined()
   })
 
   it('adds up, with and without VAT', () => {

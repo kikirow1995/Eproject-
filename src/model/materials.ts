@@ -1,11 +1,12 @@
-// The take-off: every length of cable, accessory, device and board on the drawing, counted.
+// The take-off: every length of cable, accessory, device and board on the drawing, counted. Where the length of a circuit has
+// been typed in, its cable is that long here too.
 
-import { CABLE_TYPE } from '../elec/bs7671'
+import { CABLE_TYPE, ratedAs } from '../elec/bs7671'
 import { cableSize } from '../elec/cables'
+import { resultFor, type CircuitResult } from '../elec/calc'
 import { cableLength } from '../elec/routes'
-import { pointKind } from './catalog'
-import { JOINT, cableMakeup, connectorCount } from './lighting'
-import type { Circuit, ID, Project } from './types'
+import { JOINT, asWired, cableMakeup, connectorCount, switchWays } from './lighting'
+import type { Cable, Circuit, ID, Project } from './types'
 
 export type MatGroup = 'cable' | 'item' | 'device' | 'board' | 'connector'
 
@@ -18,6 +19,8 @@ export interface MatRow {
   qty: number
   /** For an item, the kind of point it is. */
   kind?: string
+  /** What the wiring made it from: until it has a price of its own, the price of this will do. */
+  plain?: string
 }
 
 export const MAT_GROUPS: { id: MatGroup; title: string; unit: string }[] = [
@@ -29,29 +32,68 @@ export const MAT_GROUPS: { id: MatGroup; title: string; unit: string }[] = [
 ]
 
 export const deviceName = (c: Circuit): string =>
-  `${c.ocpd.type} ${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} A${c.ocpd.type === 'RCBO' ? ` ${c.rcdIdn} mA type ${c.rcdType}` : ''}${c.phase === '3P' ? ' three-phase' : ''}${c.afdd ? ' + AFDD' : ''}`
+  `${c.ocpd.type} ${c.ocpd.type === 'BS3871' ? ratedAs(c.ocpd) : `${c.ocpd.type === 'MCB' || c.ocpd.type === 'RCBO' ? c.ocpd.curve : ''}${c.ocpd.rating} A`}${c.ocpd.type === 'RCBO' ? ` ${c.rcdIdn} mA type ${c.rcdType}` : ''}${c.phase === '3P' ? ' three-phase' : ''}${c.afdd ? ' + AFDD' : ''}`
+
+/** What a cable is ordered as: its cores and what they are in, and its size. */
+function cableName(p: Project, c: Circuit, cb: Cable): string {
+  const z = cableSize(c, cb)
+  const t = CABLE_TYPE[z.type]
+  const m = cableMakeup(p, cb)
+  const what = cb.spec?.name || (z.type === 'te' ? m.name : `${t.label}, ${m.name}`)
+  return `${what} — ${z.csa}${t.cpc || z.type.startsWith('singles') ? `/${z.cpc}` : ''} mm²`
+}
+
+/** The plain cable of a circuit, for what there is of it that nobody has drawn. */
+const plainCable = (c: Circuit): Cable => ({ id: '', circuitId: c.id, a: { t: 'b', id: c.boardId }, b: { t: 'b', id: c.boardId }, route: 'auto', via: [], role: 'feed' })
+
+/**
+ * Metres of a typed length that are nowhere on the drawing: all of it with nothing drawn, the rest of the way where what is
+ * drawn does not get back to the board, and the spur of a ring that is drawn without one. `drawn`: what there is, at the
+ * length the sums take it to be.
+ */
+function undrawn(r: CircuitResult, drawn: number): number {
+  const typed = r.circuit.lengthOverride ?? 0
+  if (r.circuit.kind === 'ring') return drawn > typed + 0.05 ? 0 : r.totalLength - drawn
+  const home = r.graph.board >= 0 && r.graph.adj[r.graph.board].length > 0
+  return home ? 0 : typed - drawn
+}
 
 /** Everything on the drawing, or only what belongs to some of its circuits. */
 export function takeOff(p: Project, only?: ReadonlySet<ID>): MatRow[] {
   const rows = new Map<string, MatRow>()
-  const add = (key: string, group: MatGroup, label: string, qty: number, kind?: string) => {
+  const add = (key: string, group: MatGroup, label: string, qty: number, more?: Pick<MatRow, 'kind' | 'plain'>) => {
     const r = rows.get(key)
     if (r) r.qty += qty
-    else rows.set(key, { key, group, label, qty, ...(kind ? { kind } : {}) })
+    else rows.set(key, { key, group, label, qty, ...more })
   }
   const circuits = new Map(p.circuits.map((c) => [c.id, c]))
   const wanted = (id: ID | undefined) => !only || (!!id && only.has(id))
+  const addCable = (c: Circuit, cb: Cable, metres: number) => {
+    const label = cableName(p, c, cb)
+    add(`cable:${label}`, 'cable', label, metres)
+  }
+  // a length that was typed in goes before the drawing, as it does in the sums: what is drawn is as much longer or shorter
+  const typed = new Map<ID, { r: CircuitResult; drawn: number }>()
+  for (const c of p.circuits) if (wanted(c.id) && (c.lengthOverride ?? 0) > 0) typed.set(c.id, { r: resultFor(p, c), drawn: 0 })
   for (const cb of p.cables) {
     const c = circuits.get(cb.circuitId)
     if (!c || !wanted(c.id)) continue
-    const z = cableSize(c, cb)
-    const t = CABLE_TYPE[z.type]
-    const m = cableMakeup(p, cb)
-    const what = cb.spec?.name || (z.type === 'te' ? m.name : `${t.label}, ${m.name}`)
-    const label = `${what} — ${z.csa}${t.cpc || z.type.startsWith('singles') ? `/${z.cpc}` : ''} mm²`
-    add(`cable:${label}`, 'cable', label, cableLength(p, cb, c))
+    const own = typed.get(c.id)
+    const metres = cableLength(p, cb, c) * (own?.r.stretch ?? 1)
+    if (own) own.drawn += metres
+    addCable(c, cb, metres)
   }
-  for (const pt of p.points) if (wanted(pt.circuitId)) add(`item:${pt.kind}`, 'item', pointKind(pt.kind).label, 1, pt.kind)
+  for (const { r, drawn } of typed.values()) {
+    const rest = undrawn(r, drawn)
+    if (rest > 0.05) addCable(r.circuit, plainCable(r.circuit), rest)
+  }
+  // a switch is ordered as what the wiring makes it: one of a pair at the ends of a landing is a two-way switch
+  const ways = switchWays(p)
+  for (const pt of p.points) {
+    if (!wanted(pt.circuitId)) continue
+    const as = asWired(pt.kind, ways.get(pt.id))
+    add(`item:${as.key}`, 'item', as.label, 1, { kind: as.kind, ...(as.key !== pt.kind ? { plain: `item:${pt.kind}` } : {}) })
+  }
   for (const c of p.circuits) if (wanted(c.id)) add(`device:${deviceName(c)}`, 'device', deviceName(c), 1)
   // a board is part of the whole job, not of any one circuit
   if (!only)

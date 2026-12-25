@@ -17,10 +17,10 @@ function Box({ w, h, on, children }: { w: number; h: number; on?: boolean; child
   )
 }
 
-/** Small upright lettering that stays readable whichever way the part is turned. */
-function Tag({ x = 0, y = 0, rot, children, cls = '' }: { x?: number; y?: number; rot: number; children: ReactNode; cls?: string }) {
+/** Small upright lettering that stays readable whichever way the part is turned, or turned over. */
+function Tag({ x = 0, y = 0, rot, flip, children, cls = '' }: { x?: number; y?: number; rot: number; flip?: boolean; children: ReactNode; cls?: string }) {
   return (
-    <text x={x} y={y} transform={`rotate(${-rot * 90} ${x} ${y})`} className={`sim-tag ${cls}`} textAnchor="middle" dominantBaseline="central">
+    <text transform={`translate(${x} ${y})${flip ? ' scale(-1 1)' : ''} rotate(${-rot * 90})`} className={`sim-tag ${cls}`} textAnchor="middle" dominantBaseline="central">
       {children}
     </text>
   )
@@ -79,6 +79,16 @@ export function PartSymbol({ p, look }: { p: Part; look: Look }) {
           {dot(0.4, -1, 'd1')}
           {dot(0.4, 1, 'd2')}
           <line x1={-0.4} y1={0} x2={0.4} y2={on ? 1 : -1} className="sim-blade" />
+          {/* what is stamped beside each of its terminals */}
+          <Tag x={0.72} y={-0.68} rot={rot} flip={p.flip} cls="term">
+            L1
+          </Tag>
+          <Tag x={0.72} y={0.68} rot={rot} flip={p.flip} cls="term">
+            L2
+          </Tag>
+          <Tag x={-0.62} y={0.34} rot={rot} flip={p.flip} cls="term">
+            COM
+          </Tag>
         </>
       )
     case 'swi':

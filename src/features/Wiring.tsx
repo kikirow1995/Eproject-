@@ -47,11 +47,11 @@ import {
   type Terminal,
 } from '../model/lighting'
 import { pointKind } from '../model/catalog'
-import { clearRoute, legsOf, setLeg } from '../model/legs'
+import { ROUTES, clearRoute, legsOf, setLeg } from '../model/legs'
 import { ringIfRound, ringTail, setCable } from '../model/ops'
 import { ringToBoard, startCable } from '../model/placing'
 import { useHints, useProject, useStore } from '../model/store'
-import type { Cable, Circuit, ID, JoinType, Leg, OutsideRun, Project, RouteMode } from '../model/types'
+import type { Cable, Circuit, ID, JoinType, Leg, OutsideRun, Project } from '../model/types'
 import { useState } from 'react'
 import { Field, Modal, Seg, Select, Toggle } from '../ui/kit'
 import { Size, SizeInput } from '../ui/size'
@@ -152,14 +152,6 @@ export function CorePick({ id, counts: withCount = true }: { id: ID; counts?: bo
 }
 
 // ───────── Cable: what is in it, where it runs ─────────
-
-export const ROUTES: { value: RouteMode; label: string }[] = [
-  { value: 'auto', label: 'The usual place — worked out for you' },
-  { value: 'ceiling', label: 'Above the ceiling' },
-  { value: 'floor', label: 'Under the floor' },
-  { value: 'wall', label: 'In the wall, at accessory height' },
-  { value: 'direct', label: 'On the surface, straight across' },
-]
 
 const WHERE_LABEL: Record<Where, string> = {
   drop: 'Up and down the walls',
@@ -392,13 +384,7 @@ export function CableWiring({ id }: { id: ID }) {
   )
 }
 
-const LEG_IN: { value: Leg['in'] | 'same'; label: string }[] = [
-  { value: 'same', label: 'As the cable' },
-  { value: 'ceiling', label: 'Ceiling void' },
-  { value: 'floor', label: 'Under the floor' },
-  { value: 'wall', label: 'In the wall' },
-  { value: 'direct', label: 'On the surface' },
-]
+const LEG_IN = ROUTES.map((o) => (o.value === 'auto' ? { value: 'same' as const, label: 'As the cable' } : o))
 
 /** A hand-drawn route, stretch by stretch: where each one is run, how high, and on which storey. */
 function Stretches({ cb }: { cb: Cable }) {

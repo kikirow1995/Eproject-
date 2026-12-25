@@ -98,11 +98,11 @@ describe('in the app', () => {
       s.company.phone = '0113 496 0000'
       s.certSeq = 9
     })
-    st().ui.toast!.more!.run()
+    st().said!.more!.run()
     expect(st().settings).toMatchObject({ certSeq: 9, company: { phone: '0113 496 0000', logo: 'data:image/png;base64,AAAA' } })
     st().changeSettings('Ann removed', (s) => void (s.engineers = s.engineers.filter((e) => e.id !== 'a')))
     st().setSettings((s) => void (s.engineers[0].position = 'Mate'))
-    st().ui.toast!.more!.run()
+    st().said!.more!.run()
     expect(st().settings.engineers.map((e) => [e.name, e.position])).toEqual([
       ['Ann', ''],
       ['Bill', 'Mate'],
@@ -121,14 +121,14 @@ describe('in the app', () => {
     // the other one has heard that it went
     const other = structuredClone(filingOf(st().settings))
     vi.setSystemTime(Date.parse('2026-12-24T10:01:05Z'))
-    st().ui.toast!.more!.run()
+    st().said!.more!.run()
     expect(foldersIn(filingOf(st().settings), undefined)).toEqual([id])
     expect(foldersIn(joinFiling(other, st().settings.filing)!, undefined)).toEqual([id])
     // one that was only just made goes again on both
     st().changeSettings('Schools added', (s) => void makeFolder(s, 'Schools'))
     const heard = structuredClone(filingOf(st().settings))
     vi.setSystemTime(Date.parse('2026-12-24T10:01:09Z'))
-    st().ui.toast!.more!.run()
+    st().said!.more!.run()
     expect(foldersIn(joinFiling(heard, st().settings.filing)!, undefined)).toEqual([id])
     vi.useRealTimers()
   })

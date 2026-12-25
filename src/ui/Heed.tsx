@@ -60,7 +60,8 @@ export function RidButton(w: What) {
 
 /** One such line. Nothing at all once it has been put away. */
 export function Heed({ level, reg, children, lead, ...w }: What & { level: 'fail' | 'warn' | 'info'; reg?: string; lead?: ReactNode; children?: ReactNode }) {
-  const gone = useStore((s) => !!s.project && isAway(s.project, w.k, w.kind, w.measured))
+  // these are for whoever is doing the job: a customer has what the certificate says
+  const gone = useStore((s) => !!s.ui.viewAs || !!s.project?.shared || (!!s.project && isAway(s.project, w.k, w.kind, w.measured)))
   if (gone) return null
   return (
     <div className={`issue ${level}`}>

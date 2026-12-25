@@ -1,7 +1,7 @@
 // Quick scheduling: what is offered for a column, and filling a run of boxes in
 // one go. No screen code, so it can be tested.
 
-import { OPEN_OHMS, parseReading } from '../elec/bs7671'
+import { OCPD_TYPES, OPEN_OHMS, parseReading } from '../elec/bs7671'
 import { ringR1R2 } from '../elec/ring'
 import { blank, FIRST_RESULT, CIRCUIT_COLS, isExpectedIn, isSpare, markExpected, type ColumnDef, type Row } from './schema'
 
@@ -13,8 +13,8 @@ const OFFER: Record<string, string[]> = {
   method: ['A', 'B', 'C', '100', '101', '102', '103', 'D'],
   live: ['1', '1.5', '2.5', '4', '6', '10', '16'],
   cpc: ['1', '1.5', '2.5', '4', '6'],
-  maxT: ['0.4', '5'],
-  bs: ['BS EN 60898', 'BS EN 61009', 'BS 3036', 'BS 88-3', 'BS 88-2'],
+  maxT: ['0.4', '5', '0.2', '1'],
+  bs: ['BS EN 60898', 'BS EN 61009', 'BS 3036', 'BS 88-3', 'BS 88-2', 'BS 3871', 'BS 1361'],
   type: ['B', 'C', 'D', 'gG'],
   rating: ['6', '10', '16', '20', '32', '40'],
   ka: ['6', '10', '16'],
@@ -44,12 +44,20 @@ const TICKS = ['✓', '✗', 'LIM', 'N/A']
 /** Columns whose last-used values are worth keeping from one job to the next: never readings, names or numbers. */
 export const KEPT_COLS = new Set(['wiring', 'method', 'maxT', 'bs', 'ka', 'rcdBs', 'irV', 'remarks', 'notes'])
 
-/** What can be tapped into a column: its marks, then what the certificate and the last jobs used there. */
-export function offered(col: ColumnDef, rows: readonly Row[], remembered: readonly string[] = [], max = 9): string[] {
+/** The rating and the type of a device go by the standard beside them: the older ones have ratings of their own, and a fuse has no letter. */
+function suits(col: string, bs = ''): string[] | undefined {
+  const d = OCPD_TYPES.find((o) => o.bs === bs.trim())
+  if (!d?.fuse && d?.id !== 'BS3871') return undefined
+  if (col === 'rating') return d.ratings.filter((a) => a <= 50).map(String)
+  if (col === 'type') return d.curves ? [...d.curves] : d.id.startsWith('BS88') ? ['gG'] : ['N/A']
+}
+
+/** What can be tapped into a column: its marks, then what the certificate and the last jobs used there. `row`: the one it is for. */
+export function offered(col: ColumnDef, rows: readonly Row[], remembered: readonly string[] = [], row?: Row, max = 9): string[] {
   if (col.type === 'tick') return TICKS
   if (col.type === 'date') return []
   if (col.type === 'select') return (col.options ?? []).filter(Boolean)
-  const base = OFFER[col.id] ?? []
+  const base = suits(col.id, row?.bs) ?? OFFER[col.id] ?? []
   const out = [...base]
   const add = (v: string) => {
     const t = v.trim()

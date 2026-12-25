@@ -25,8 +25,8 @@ function Row({ icon, title, sub, chips, onClick, look }: { icon: ReactNode; titl
       <button className="job-main" onClick={onClick}>
         <span className="proj-ico">{icon}</span>
         <span className="job-words">
-          <span className="bold ellipsis">{title}</span>
-          {sub && <span className="tiny muted ellipsis">{sub}</span>}
+          <span className="bold two-lines">{title}</span>
+          {sub && <span className="tiny muted two-lines">{sub}</span>}
         </span>
         {chips && <span className="job-chips">{chips}</span>}
       </button>

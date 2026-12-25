@@ -5,20 +5,21 @@ import { hasWords, underHeadings, whenOf } from '../model/arrange'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Certificate, CertTemplate, ID } from '../model/types'
 import { useKept } from '../platform/kept'
-import { canSend } from '../platform/send'
 import { Chips, FindBox, Pick, Under } from '../ui/Arrange'
 import { Empty, fmtDate, useIsPhone } from '../ui/kit'
 import { useImport } from '../features/OnThisDevice'
 import { amend, deleteCertificate, lookAtPdf, startCertificate } from './actions'
 import { CertEditor } from './CertEditor'
 import './certs.css'
-import { addedSince, takesCircuits } from './covers'
+import { addedSince } from './covers'
 import { FORM } from './forms'
 import { IssuedModal } from './Issued'
+import { asksFirst } from './life'
 import { certNo, duplicateNumbers } from './numbering'
-import { NewCertModal, NewFrom } from './NewCert'
+import NewCertificate, { NewFrom } from './NewCert'
 import { attention, registerCsv, registerRow, statusChip, statusLabel, type RegisterRow } from './register'
 import { certProgress, str } from './schema'
+import { sentTo } from './sending'
 import { CompanyStrip } from '../ui/Company'
 import { UndoRedo } from '../ui/Undo'
 
@@ -34,7 +35,7 @@ export function CertsTab() {
   const { setUi } = useStore.getState()
   const [q, setQ] = useState('')
   const [show, setShow] = useState<Show>('all')
-  const [adding, setAdding] = useState<{ formId?: string; scope?: ID[]; template?: CertTemplate } | null>(null)
+  const [adding, setAdding] = useState<{ formId?: string; scope?: ID[]; template?: CertTemplate; of?: ID } | null>(null)
   const [from, setFrom] = useState<Certificate | null>(null)
   const [sending, setSending] = useState<ID>()
   const templates = useStore((s) => s.settings.templates)
@@ -42,16 +43,20 @@ export function CertsTab() {
   const phone = useIsPhone()
   const [by, setBy] = useKept<By>('job-certs-by', 'none', ['none', 'when', 'type', 'status'])
 
-  // one asked for from outside the job: straight in, or — with circuits to choose from — to the question of which
-  const asked = ui.certStart
+  // one asked for from outside the job: straight in, unless there is something to ask first
+  const { certStart } = ui
   useEffect(() => {
+    // as it is now: it is only to be started once, however often this is run
+    const asked = useStore.getState().ui.certStart
     if (!asked || viewer) return
     setUi({ certStart: undefined })
+    // no form named: the choice of one
+    if (!asked.formId) return setAdding({})
     const template = templates?.find((t) => t.id === asked.template)
-    if (takesCircuits(asked.formId) && p.circuits.length) setAdding({ formId: asked.formId, template, ...(asked.formId === 'meiwc' ? { scope: [] } : {}) })
-    else startCertificate(asked.formId, { template })
+    if (asksFirst(p, asked.formId, asked.of)) setAdding({ formId: asked.formId, template, of: asked.of })
+    else startCertificate(asked.formId, { template, of: asked.of })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asked])
+  }, [certStart])
 
   const all = useMemo(() => {
     const dup = duplicateNumbers(p.certificates)
@@ -80,7 +85,6 @@ export function CertsTab() {
   const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['in', 'Imported'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
 
   const send = sending ? p.certificates.find((c) => c.id === sending) : undefined
-  const share = canSend()
   const stop = (e: MouseEvent, fn: () => void) => {
     e.stopPropagation()
     fn()
@@ -97,7 +101,7 @@ export function CertsTab() {
                 <FileText size={18} />
               </span>
               <div className="grow" style={{ minWidth: 0 }}>
-                <div className="bold ellipsis">{form.short}</div>
+                <div className="bold two-lines">{form.short}</div>
                 <div className="tiny muted ellipsis">{no}</div>
               </div>
               <span className={`chip ${statusChip(c)}`}>{statusLabel(c)}</span>
@@ -107,11 +111,16 @@ export function CertsTab() {
                 <i style={{ width: `${pct}%` }} />
               </div>
             )}
-            {covers && <div className="small ellipsis">{covers}</div>}
+            {covers && <div className="small two-lines">{covers}</div>}
             <div className="row wrap small muted" style={{ gap: 6 }}>
               <span>{c.file ? [c.issued && fmtDate(c.issued), c.file.by].filter(Boolean).join(' · ') || c.file.name : c.status === 'issued' ? `Issued ${fmtDate(c.issued)}` : `${pct}% filled in · edited ${fmtDate(c.updated)}`}</span>
               {outcome && <span className={`chip ${outcome.cls}`}>{outcome.label}</span>}
             </div>
+            {c.sent && !viewer && (
+              <div className="row small muted" style={{ gap: 6 }}>
+                <Send size={14} style={{ flex: '0 0 auto' }} /> <span className="ellipsis">Sent {sentTo(c)}</span>
+              </div>
+            )}
             {due && c.status === 'issued' && (
               <div className="row small" style={{ gap: 6, color: state === 'overdue' ? 'var(--bad)' : state === 'soon' ? 'var(--warn)' : 'var(--muted)' }}>
                 <CalendarClock size={14} /> Next {state === 'overdue' ? 'was due' : 'due'} {fmtDate(due)}
@@ -129,7 +138,7 @@ export function CertsTab() {
               <button className="btn sm" onClick={(e) => stop(e, () => void lookAtPdf(c))}>
                 <FileDown size={14} /> PDF
               </button>
-              {share && c.status === 'issued' && (
+              {!viewer && c.status === 'issued' && !c.replacedBy && (
                 <button className="btn sm" onClick={(e) => stop(e, () => setSending(c.id))}>
                   <Send size={14} /> Send
                 </button>
@@ -137,7 +146,7 @@ export function CertsTab() {
               {!viewer && (
                 <>
                   {!c.file && <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => setFrom(c))}>
-                    <Copy size={14} /> {share && c.status === 'issued' ? 'Copy' : 'New from this'}
+                    <Copy size={14} /> New from this
                   </button>}
                   {c.status === 'issued' && !c.replacedBy && !c.file && (
                     <button className="btn sm" title="It is locked. An amendment is a new revision of it that you can change" onClick={(e) => stop(e, () => amend(c.id))}>
@@ -164,7 +173,7 @@ export function CertsTab() {
   // in the bar where there is room for them, and under it on a phone
   const others = (
     <>
-      {all.length > 0 && (
+      {!viewer && all.length > 0 && (
         <button className="btn" title="Save the list as a spreadsheet" aria-label="Save the list as a spreadsheet" onClick={() => downloadText(registerCsv(list), `${safeName(p.name)}-certificates.csv`, 'text/csv')}>
           <Table2 size={16} /> <span className="cx-word">CSV</span>
         </button>
@@ -199,7 +208,7 @@ export function CertsTab() {
       </div>
       <div className="page cx-root">
         <div className="page-inner col gap12">
-          {phone && (all.length > 0 || !viewer) && <div className="row wrap" style={{ gap: 8 }}>{others}</div>}
+          {phone && !viewer && <div className="row wrap" style={{ gap: 8 }}>{others}</div>}
           <CompanyStrip ask />
           {added && (
             <div className="cx-prompt">
@@ -281,7 +290,7 @@ export function CertsTab() {
           )}
         </div>
       </div>
-      {adding && <NewCertModal start={adding} onClose={() => setAdding(null)} />}
+      {adding && <NewCertificate start={adding} onClose={() => setAdding(null)} />}
       {send && <IssuedModal cert={send} p={p} fresh={false} onClose={() => setSending(undefined)} />}
       {from && FORM[from.formId] && <NewFrom src={from} onClose={() => setFrom(null)} />}
     </>

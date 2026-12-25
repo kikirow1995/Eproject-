@@ -30,20 +30,20 @@ describe('a message with a button that undoes', () => {
     const id = S().project!.circuits[0].id
     // nothing done yet: nothing to undo, so nothing is said
     S().toastUndo('Deleted')
-    expect(S().ui.toast).toBeUndefined()
+    expect(S().said).toBeUndefined()
 
     S().mutate((d) => removeCircuit(d, id))
     S().toastUndo('Deleted')
-    expect(S().ui.toast?.undo).toBe(true)
+    expect(S().said?.undo).toBe(true)
     S().undo()
     expect(S().project!.circuits.some((c) => c.id === id)).toBe(true)
-    expect(S().ui.toast).toBeUndefined()
+    expect(S().said).toBeUndefined()
 
     // after another change the button would undo that one instead
     S().mutate((d) => removeCircuit(d, id))
     S().toastUndo('Deleted')
     S().mutate((d) => void (d.name = 'Something else'))
-    expect(S().ui.toast).toBeUndefined()
+    expect(S().said).toBeUndefined()
   })
 })
 
@@ -266,10 +266,10 @@ describe('undo and an issued certificate', () => {
     S().mutate((d) => void (d.name = 'Changed'))
     S().undo()
     expect([S().project!.name, S().project!.certificates[0]]).toEqual(['Undo', issued])
-    expect(S().ui.toast?.text ?? '').not.toContain('stays issued')
+    expect(S().said?.text ?? '').not.toContain('stays issued')
     S().undo()
     expect(S().project!.certificates).toEqual([issued])
-    expect(S().ui.toast?.text).toContain('stays issued')
+    expect(S().said?.text).toContain('stays issued')
     S().undo()
     expect(S().project!.certificates).toEqual([issued])
     S().redo()
@@ -335,6 +335,25 @@ describe('one drag, one step back', () => {
     expect(S().past).toHaveLength(0)
   })
 
+  it('changes nothing while the hand has not got as far as the next place', () => {
+    const was = board().x
+    drag('drag:1', 1)
+    const one = S().project
+    vi.advanceTimersByTime(2000)
+    drag('drag:1', 1)
+    expect(S().project).toBe(one)
+    drag('drag:1', 2)
+    expect(board().x).toBe(was + 2)
+    drag('drag:1', 1)
+    expect(board().x).toBe(was + 1)
+    // the same again in another drag is a move of its own
+    drag('drag:2', 1)
+    expect(board().x).toBe(was + 2)
+    S().undo()
+    S().undo()
+    expect(board().x).toBe(was)
+  })
+
   it('does not call off a change that came after it', () => {
     drag('drag:1', 1)
     S().mutate((d) => void (d.name = 'Later'))
@@ -385,7 +404,7 @@ describe('what is selected when an undo takes it away', () => {
     S().undo()
     expect(S().ui.selection).toBeNull()
     await deleteSelection({ t: 'point', id })
-    expect(S().ui.toast?.undo).toBeFalsy()
+    expect(S().said?.undo).toBeFalsy()
     expect(S().future).toHaveLength(1)
   })
 })

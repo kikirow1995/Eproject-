@@ -2,11 +2,12 @@
 // each on the way past. Shared by the 3D view, the map in its corner and whatever else asks.
 
 import { cablePath, worldPos } from '../elec/routes'
-import { bbox, centroid, closestOnSeg, dist, dot, fromSite, interiorPoint, levelPoints, levelWalls, norm, pointInPoly, polyArea, roomForItem, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
+import { type Put, bbox, centroid, closestOnSeg, dist, dot, fromSite, interiorPoint, levelPoints, levelWalls, norm, pointInPoly, polyArea, roomForItem, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
 import type { Target } from '../model/store'
 import type { Building, ID, Level, Placed, Project, Room, Selection, Stair, Vec2, Vec3 } from '../model/types'
+import { frontDoor } from './look'
 
 export interface Place {
   pos: Vec3
@@ -36,6 +37,10 @@ export function placeOf(p: Project, t: Target): Place | null {
       const ob = p.observations.find((x) => x.id === t.id)
       if (!ob || !ob.buildingId || !ob.levelId || ob.x === undefined || ob.y === undefined) return null
       return of({ buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? 1.2, angle: 0 })
+    }
+    case 'note': {
+      const at = p.notebook?.find((x) => x.id === t.id)?.at
+      return at ? of({ ...at, h: 1.2, angle: 0 }) : null
     }
     case 'cable': {
       const c = p.cables.find((x) => x.id === t.id)
@@ -114,8 +119,10 @@ export function targetName(p: Project, t: Target): string {
       return named(p.assets, 'Asset')
     case 'obs': {
       const o = p.observations.find((x) => x.id === t.id)
-      return !o ? 'Observation' : o.code === 'NOTE' ? 'Note' : `${o.code} observation`
+      return !o?.code ? 'Observation' : o.code === 'NOTE' ? 'Note' : `${o.code} observation`
     }
+    case 'note':
+      return 'Note'
     case 'building':
       return named(p.buildings, 'Building')
     case 'cable':
@@ -158,7 +165,7 @@ export function sayWhat(p: Project, s: Selection): string | undefined {
   }
   if (s.t === 'obs') {
     const o = p.observations.find((x) => x.id === s.id)
-    return o && join(o.code === 'NOTE' ? 'Note' : o.code, o.text)
+    return o && join(o.code === 'NOTE' ? 'Note' : o.code || 'Observation', o.text)
   }
   if (s.t === 'stair') return targetName(p, { t: 'stair', id: s.id })
   return undefined
@@ -181,8 +188,11 @@ export function roundOf(p: Project): Stop[] {
     let at: Vec2 | undefined
     for (const l of [...up.filter((x) => x.elevation > -0.6), ...up.filter((x) => x.elevation <= -0.6).reverse()]) {
       const left = l.rooms.filter((r) => r.poly.length >= 3).map((r) => ({ r, c: interiorPoint(r.poly) }))
-      // in at the hall, if there is one
-      if (!at) at = left.find((x) => x.r.type === 'hall')?.c ?? left[0]?.c
+      // in at the front door, or else at the hall if there is one
+      if (!at) {
+        const door = frontDoor(b)?.room.id
+        at = (left.find((x) => x.r.id === door) ?? left.find((x) => x.r.type === 'hall') ?? left[0])?.c
+      }
       while (left.length) {
         let k = 0
         for (let i = 1; i < left.length; i++) if (dist(left[i].c, at!) < dist(left[k].c, at!)) k = i
@@ -197,7 +207,7 @@ export function roundOf(p: Project): Stop[] {
 
 /** What there is in a room: what has a name of its own, then the rest, whatever there is most of first ("4 × Double socket"). */
 export function whatIsIn(p: Project, s: Stop): string[] {
-  const here = (it: { levelId?: ID; buildingId?: ID; x?: number; y?: number }) => it.levelId === s.l.id && it.x !== undefined && it.y !== undefined && roomForItem(s.l, it as Placed)?.id === s.r.id
+  const here = (it: Partial<Put> & { levelId?: ID }) => it.levelId === s.l.id && it.x !== undefined && it.y !== undefined && roomForItem(s.l, it as Put)?.id === s.r.id
   const count = new Map<string, number>()
   const add = (k: string) => count.set(k, (count.get(k) ?? 0) + 1)
   for (const x of p.points) if (here(x)) add(pointKind(x.kind).label)

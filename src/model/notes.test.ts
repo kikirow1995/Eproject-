@@ -1,7 +1,41 @@
 import { describe, expect, it } from 'vitest'
 import { buildDemo } from './demo'
-import { addNote, ago, allNotes, editNote, guessKind, isOpen, keepNotes, notesOn, openCount, removeNote, setDone, setRemark, subjectOf, waitingOn } from './notes'
-import { removePoint } from './ops'
+import {
+  aboutAt,
+  addNote,
+  ago,
+  allNotes,
+  editNote,
+  guessKind,
+  isOpen,
+  isWritten,
+  itemBeside,
+  keepNotes,
+  noteToObs,
+  notesOn,
+  obsFromPlan,
+  obsToNote,
+  obsWhere,
+  openCount,
+  openWords,
+  remarkOn,
+  remarkToNote,
+  removeNote,
+  setDone,
+  setNotePlace,
+  setObsPlace,
+  setRemark,
+  shiftItem,
+  spotBeside,
+  subjectOf,
+  waitingOn,
+} from './notes'
+import { addObservation, removePoint } from './ops'
+import { ensureGrounds } from './site'
+import { addGround } from './ground'
+import { projectObservations } from '../certs/autofill'
+import { assetRows } from './assets'
+import { clientCopy, defaultShare } from './share'
 import { logDay, startProgress } from './progress'
 
 describe('notes', () => {
@@ -63,6 +97,35 @@ describe('notes', () => {
     expect(v.open).toBe(false)
     setRemark(p, { t: 'circuit', id: c.id }, '')
     expect(allNotes(p).some((x) => x.text.startsWith('Shared neutral'))).toBe(false)
+  })
+
+  it('says of a remark whether the client is to see it, and makes a private note of it', () => {
+    const p = buildDemo()
+    const on = { t: 'point', id: p.points[0].id } as const
+    setRemark(p, on, 'Box is full: ask for more next time')
+    const said = () => allNotes(p).find((x) => x.text.startsWith('Box is full'))!
+    expect(said()).toMatchObject({ source: 'remark', client: true })
+    p.share = { ...defaultShare(), remarks: false }
+    expect(said().client).toBe(false)
+
+    remarkToNote(p, on, 'Alex Carter')
+    expect(remarkOn(p, on)).toBe('')
+    expect(said()).toMatchObject({ source: 'notebook', client: false, on, by: 'Alex Carter' })
+    // with nothing there to move, nothing is made
+    const n = p.notebook!.length
+    remarkToNote(p, on)
+    expect(p.notebook).toHaveLength(n)
+  })
+
+  it('gives what anybody may read about a thing: its remarks and the notes marked for the client', () => {
+    const p = buildDemo()
+    const on = { t: 'asset', id: p.assets[0].id } as const
+    setRemark(p, on, 'Under guarantee')
+    addNote(p, { text: 'Filter to be cleaned each spring', on, client: true })
+    addNote(p, { text: 'Bought at a discount', on })
+    expect(openWords(p, on)).toBe('Under guarantee; Filter to be cleaned each spring')
+    const rows = assetRows(p, () => '')
+    expect(rows.find((r) => r[0] === p.assets[0].tag)!.at(-1)).toBe('Under guarantee; Filter to be cleaned each spring')
   })
 
   it('takes only the last day’s hold-up as still holding the job up', () => {
@@ -131,5 +194,147 @@ describe('notes', () => {
     addNote(p, { text: 'later', kind: 'todo', due: '2026-03-05', created: '2026-01-07T09:00:00Z' })
     addNote(p, { text: 'done', kind: 'todo', done: true, due: '2026-01-02', created: '2026-01-02T09:00:00Z' })
     expect(allNotes(p).filter((v) => v.source === 'notebook').map((v) => v.text)).toEqual(['late', 'later', 'no date', 'plain', 'done'])
+  })
+})
+
+describe('what is put down on the plan', () => {
+  const started = () => {
+    const p = buildDemo()
+    p.observations = []
+    p.notebook = []
+    const pt = p.points.find((x) => x.label === 'Hall light')!
+    const place = { buildingId: pt.buildingId, levelId: pt.levelId, x: pt.x + 0.3, y: pt.y }
+    return { p, pt, place }
+  }
+
+  it('takes its place and its circuit from the item it is put beside', () => {
+    const { p, pt, place } = started()
+    expect(itemBeside(p, place)).toEqual({ t: 'point', id: pt.id })
+    const o = addObservation(p, { ...place, h: 1.2 })
+    expect(o.code).toBe('')
+    setObsPlace(p, o, place)
+    expect(o).toMatchObject({ on: { t: 'point', id: pt.id }, circuitId: pt.circuitId })
+    expect(obsWhere(p, o)).toMatch(/^Hall light, /)
+    // what is typed is what counts
+    o.where = 'Over the front door'
+    expect(obsWhere(p, o)).toBe('Over the front door')
+  })
+
+  it('is about the place where there is no item in reach, and not about one through the wall', () => {
+    const { p, pt, place } = started()
+    const l = p.buildings.find((b) => b.id === pt.buildingId)!.levels.find((x) => x.id === pt.levelId)!
+    const wall = p.points.find((x) => x.levelId === l.id && x.h < 1 && x.angle !== undefined && itemBeside(p, x)?.id === x.id)!
+    const behind = { ...place, x: wall.x - Math.cos(wall.angle) * 0.15, y: wall.y - Math.sin(wall.angle) * 0.15 }
+    expect(itemBeside(p, behind)?.id).not.toBe(wall.id)
+    const r = l.rooms.find((x) => x.name === 'Living room')!
+    const free = { ...place, x: r.poly.reduce((a, q) => a + q.x, 0) / r.poly.length + 0.9, y: r.poly.reduce((a, q) => a + q.y, 0) / r.poly.length + 0.9 }
+    if (!itemBeside(p, free)) {
+      const o = addObservation(p, free)
+      setObsPlace(p, o, free)
+      expect(o.on).toBeUndefined()
+      expect(obsFromPlan(p, o)).toMatch(/^Living room, /)
+      expect(aboutAt(p, free)).toEqual({ t: 'room', id: r.id })
+    }
+  })
+
+  it('goes on to the circuit of where it is moved to, unless a circuit was chosen for it', () => {
+    const { p, pt, place } = started()
+    const other = p.points.find((x) => x.levelId === pt.levelId && x.circuitId && x.circuitId !== pt.circuitId)!
+    const o = addObservation(p, place)
+    setObsPlace(p, o, place)
+    setObsPlace(p, o, { x: other.x, y: other.y }, { t: 'point', id: other.id })
+    expect(o.circuitId).toBe(other.circuitId)
+    o.circuitId = p.circuits.find((c) => c.id !== other.circuitId && c.id !== pt.circuitId)!.id
+    const chosen = o.circuitId
+    setObsPlace(p, o, place)
+    expect(o.on?.id).toBe(pt.id)
+    expect(o.circuitId).toBe(chosen)
+  })
+
+  it('is on no report and in no copy until it has a code and some words', () => {
+    const { p, place } = started()
+    const o = addObservation(p, place)
+    const by = { name: 'Carter Electrical', phone: '', email: '', website: '', logo: '' }
+    const goes = () => [projectObservations(p).length, clientCopy(p, by).observations.length]
+    expect(goes()).toEqual([0, 0])
+    o.text = 'Rose is loose'
+    expect(isWritten(o)).toBe(false)
+    expect(goes()).toEqual([0, 0])
+    o.code = 'C3'
+    expect(goes()).toEqual([1, 1])
+    // but it is there to be dealt with all along
+    o.code = ''
+    expect(allNotes(p).find((v) => v.id === o.id)).toMatchObject({ open: true, client: false })
+  })
+
+  it('goes along with its item, and stays where it was when the item has gone', () => {
+    const { p, pt, place } = started()
+    const o = addObservation(p, place)
+    setObsPlace(p, o, place)
+    const n = addNote(p, { text: 'Dimmer wanted', on: { t: 'point', id: pt.id }, at: { ...place } })
+    const to = { x: pt.x + 1, y: pt.y - 0.5 }
+    shiftItem(p, 'point', pt, to)
+    expect(pt).toMatchObject(to)
+    expect(o).toMatchObject({ x: place.x + 1, y: place.y - 0.5 })
+    expect(n.at).toMatchObject({ x: place.x + 1, y: place.y - 0.5 })
+    removePoint(p, pt.id)
+    keepNotes(p)
+    expect(o.on).toBeUndefined()
+    expect(o.x).toBe(place.x + 1)
+    expect(p.notebook![0]).toMatchObject({ on: { t: 'job' }, at: { x: place.x + 1 } })
+  })
+
+  it('leads to where it was put down, and is about the garden when it is out there', () => {
+    const { p, place } = started()
+    const g = ensureGrounds(p)
+    const lawn = addGround(p, 'lawn', [{ x: 40, y: 40 }, { x: 50, y: 40 }, { x: 50, y: 50 }, { x: 40, y: 50 }])
+    expect(aboutAt(p, { buildingId: g.id, levelId: g.levels[0].id, x: 45, y: 45 })).toEqual({ t: 'ground', id: lawn.id })
+    expect(aboutAt(p, { buildingId: g.id, levelId: g.levels[0].id, x: 70, y: 70 })).toEqual({ t: 'building', id: g.id })
+    const n = addNote(p, { text: 'Ask about the tree', on: { t: 'ground', id: lawn.id }, at: { buildingId: g.id, levelId: g.levels[0].id, x: 45, y: 45 } })
+    expect(allNotes(p).find((v) => v.id === n.id)).toMatchObject({ target: { t: 'note', id: n.id }, about: lawn.name })
+    setNotePlace(p, n, { x: 70, y: 70 })
+    expect(n.on).toEqual({ t: 'building', id: g.id })
+    // pinned to something else on purpose, it stays pinned to that
+    n.on = { t: 'job' }
+    setNotePlace(p, n, { x: 45, y: 45 })
+    expect(n.on).toEqual({ t: 'job' })
+    expect(place.levelId).not.toBe(g.levels[0].id)
+  })
+
+  it('stands beside its item, and beside any mark there already', () => {
+    const { p, pt } = started()
+    const wall = { ...pt, angle: Math.PI / 2 }
+    const a = spotBeside(p, wall, true, 0.5)
+    expect(a.x).toBeCloseTo(pt.x)
+    expect(a.y).toBeCloseTo(pt.y + 0.5)
+    addObservation(p, { buildingId: pt.buildingId, levelId: pt.levelId, ...a })
+    const b = spotBeside(p, wall, true, 0.5)
+    expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeCloseTo(0.3)
+    addNote(p, { text: 'x', at: { buildingId: pt.buildingId, levelId: pt.levelId, ...b } })
+    const c = spotBeside(p, wall, true, 0.5)
+    expect(Math.hypot(c.x - a.x, c.y - a.y)).toBeCloseTo(0.3)
+    expect(Math.hypot(c.x - b.x, c.y - b.y)).toBeCloseTo(0.6)
+  })
+
+  it('can be moved from the report to the notes and back, with its place and its photos', () => {
+    const { p, pt, place } = started()
+    const o = addObservation(p, { ...place, code: 'C2', text: 'Rose is loose' })
+    setObsPlace(p, o, place)
+    p.photos = [{ id: 'ph', on: { t: 'obs', id: o.id }, created: '', w: 1, h: 1 }]
+    obsToNote(p, o.id)
+    expect(p.observations).toEqual([])
+    expect(p.notebook![0]).toMatchObject({ id: o.id, kind: 'note', text: 'Rose is loose', on: { t: 'point', id: pt.id }, at: { x: place.x, y: place.y } })
+    expect(p.notebook![0].client).toBeUndefined()
+    expect(p.photos[0].on).toEqual({ t: 'note', id: o.id })
+    noteToObs(p, o.id)
+    expect(p.notebook).toEqual([])
+    expect(p.observations[0]).toMatchObject({ id: o.id, code: '', text: 'Rose is loose', on: { t: 'point', id: pt.id }, circuitId: pt.circuitId, x: place.x })
+    expect(p.photos[0].on).toEqual({ t: 'obs', id: o.id })
+    // one that was never on the plan says what it was about
+    const c = p.circuits[0]
+    const n = addNote(p, { text: 'Borrowed neutral', kind: 'snag', on: { t: 'circuit', id: c.id } })
+    noteToObs(p, n.id)
+    expect(p.observations[1]).toMatchObject({ circuitId: c.id, text: 'Borrowed neutral' })
+    expect(p.observations[1].where).toContain(c.name)
   })
 })

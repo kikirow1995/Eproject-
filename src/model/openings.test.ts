@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rectPoly, v } from '../geom/geom'
-import { clearOfOpenings, fitOpening, openingAt } from './openings'
-import { addOpening, addRoom, addWall, newProject, removeRoom, removeWall } from './ops'
+import { clearOfOpenings, fitOpening, openingAt, sizeLike } from './openings'
+import { addLevel, addOpening, addRoom, addWall, newProject, removeRoom, removeWall } from './ops'
 import type { Opening } from './types'
 
 const S = Math.PI / 2
@@ -93,5 +93,61 @@ describe('something fixed to a wall', () => {
     put({ kind: 'window', x: 2, width: 1, sill: 1, height: 1.2 })
     expect(clearOfOpenings(l, v(2, 0), 2, 'extractor')).toEqual(v(2, 0))
     expect(clearOfOpenings(l, v(2, 0), 2, 'socket2')).not.toEqual(v(2, 0))
+  })
+})
+
+describe('the size a new door or window starts at', () => {
+  /** With a hall to the right of the room, so that there is a wall with a room on both sides of it. */
+  const two = () => {
+    const j = job()
+    addRoom(j.p, j.b.id, j.l.id, rectPoly(v(4, 0), v(6, 3)), 'hall')
+    return j
+  }
+  const door = { kind: 'door' as const, x: 4, y: 1, angle: S }
+  const window = { kind: 'window' as const, x: 1, y: 0, angle: 0 }
+
+  it('is the usual one to begin with', () => {
+    const { p, l } = two()
+    expect(sizeLike(p, l, door)).toEqual({ width: 0.76, height: 2, sill: 0 })
+    expect(sizeLike(p, l, window)).toEqual({ width: 1.2, height: 1.2, sill: 0.9 })
+  })
+
+  it('is that of the last one put in', () => {
+    const { p, l, put } = two()
+    put({ kind: 'window', x: 1, width: 1.8, height: 1.35, sill: 0.75 })
+    expect(sizeLike(p, l, window)).toEqual({ width: 1.8, height: 1.35, sill: 0.75 })
+    put({ kind: 'window', x: 3, width: 0.6, height: 0.9, sill: 1.2 })
+    expect(sizeLike(p, l, window).width).toBe(0.6)
+  })
+
+  it('keeps the front door apart from the doors between rooms, and leaves out patio doors', () => {
+    const { p, l, put } = two()
+    put({ x: 1, width: 0.95, height: 2.1 })
+    expect(sizeLike(p, l, door).width).toBe(0.76)
+    expect(sizeLike(p, l, { kind: 'door', x: 2, y: 3, angle: 0 })).toEqual({ width: 0.95, height: 2.1, sill: 0 })
+    put({ x: 2, y: 3, width: 2.4, height: 2.1 })
+    expect(sizeLike(p, l, { kind: 'door', x: 0, y: 2, angle: S }).width).toBe(0.95)
+  })
+
+  it('keeps bathroom windows apart from the rest', () => {
+    const { p, b, l, put } = two()
+    addRoom(p, b.id, l.id, rectPoly(v(0, 3), v(3, 5)), 'bathroom')
+    put({ kind: 'window', x: 0, y: 4, angle: S, width: 0.6, height: 0.6, sill: 1.4 })
+    expect(sizeLike(p, l, window).width).toBe(1.2)
+    expect(sizeLike(p, l, { kind: 'window', x: 1, y: 5, angle: 0 })).toEqual({ width: 0.6, height: 0.6, sill: 1.4 })
+  })
+
+  it('is as on the other floors where this one has none, and no taller than there is room for', () => {
+    const { p, b, put } = two()
+    put({ kind: 'window', x: 1, width: 1.8, height: 1.35, sill: 0.75 })
+    const up = addLevel(p, b.id, 'First floor')!
+    addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(4, 3)), 'bedroom')
+    const first = b.levels.find((x) => x.id === up.id)!
+    expect(sizeLike(p, first, window)).toEqual({ width: 1.8, height: 1.35, sill: 0.75 })
+    first.height = 1.9
+    expect(sizeLike(p, first, window).sill).toBeCloseTo(0.5)
+    first.height = 1.2
+    expect(sizeLike(p, first, window)).toMatchObject({ sill: 0 })
+    expect(sizeLike(p, first, window).height).toBeCloseTo(1.15)
   })
 })

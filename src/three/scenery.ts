@@ -1,0 +1,617 @@
+// What there is to be seen on the site: the buildings, what has been put in them, the cables between and the names over
+// it all. Each building, each storey's worth of items and each building's cables are put up by themselves, and again only
+// when something about that one has changed.
+
+import * as THREE from 'three'
+import { cablePath, findLevel, tailPath, worldPos } from '../elec/routes'
+import { centroid, pointInPoly, toSite, v } from '../geom/geom'
+import { enclosedRooms } from '../geom/regions'
+import { pointKind } from '../model/catalog'
+import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, worked } from '../model/lighting'
+import { NOTE_KIND } from '../model/notes'
+import { isLinked } from '../model/site'
+import type { Board, Building, Cable, Circuit, ID, NodeRef, Placed, Point, Project, Vec2, Vec3 } from '../model/types'
+import { build, shapeOf, type Built, type Storey } from './building'
+import { Fitted, NO_CIRCUIT, facing, type Ways } from './fitted'
+import type { Grip, Ray } from './grip'
+import type { LampSource } from './lamps'
+import { Names, RANK, type Name } from './names'
+import type { Paint } from './paint'
+import { Runs, type Run } from './runs'
+import { clipPath } from './solid'
+import type { ViewOpts } from './viewer'
+import { assetLooks, boardThing } from './things'
+import { fencesOf, solidsOf, wallsOf, type Barrier } from './walk'
+
+/** A building as it stands. */
+interface Stands {
+  of: Building
+  shape: string
+  built: Built
+  walls: Barrier[]
+  /** The middle of it on the site. */
+  mid: Vec2
+  /** Which of its storeys are close enough for the small things in them to be made out. */
+  near: boolean[]
+}
+
+/** How far off a building the small things in it are still drawn, metres: walking about, and looked at from above. */
+const FAR = { walk: 28, '3d': 60 }
+
+/** What is known about each of these things but makes no difference to how they are drawn. */
+const UNDRAWN = new Set(['name', 'label', 'test', 'notes', 'measured', 'pat', 'make', 'model', 'serial', 'installed', 'lastService', 'nextDue', 'condition', 'joins', 'text', 'where', 'created', 'zdb', 'ipf', 'mainRating', 'mainBs', 'mainType', 'mainIdn', 'mainRcdType', 'mainDelay', 'mainPoles', 'mainFuse', 'spdType', 'spd', 'spdOk', 'phaseSeq', 'polarity', 'said', 'fedBy', 'ocpd', 'tag'])
+const tokens = new WeakMap<object, string>()
+/** An item as far as it shows. */
+function drawn(it: object): string {
+  let t = tokens.get(it)
+  if (t === undefined) tokens.set(it, (t = JSON.stringify(it, (k, val) => (UNDRAWN.has(k) ? undefined : val))))
+  return t
+}
+
+/** Whether every one of these is the very same thing as it was the last time. */
+class Seen {
+  private was: unknown[] = []
+  same(...now: unknown[]): boolean {
+    const same = now.length === this.was.length && now.every((x, i) => Object.is(x, this.was[i]))
+    this.was = now
+    return same
+  }
+}
+
+/** A ring to go round what has been picked. It faces whoever is looking. */
+function ringPicture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 256
+  const g = c.getContext('2d')!
+  g.beginPath()
+  g.arc(128, 128, 112, 0, Math.PI * 2)
+  g.fillStyle = 'rgba(255,255,255,.1)'
+  g.fill()
+  g.lineWidth = 20
+  g.strokeStyle = 'rgba(255,255,255,.3)'
+  g.stroke()
+  g.lineWidth = 9
+  g.strokeStyle = '#fff'
+  g.stroke()
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+}
+
+export class Scenery {
+  readonly group = new THREE.Group()
+  readonly names = new Names()
+  private fabric = new THREE.Group()
+  private items = new THREE.Group()
+  private wires = new THREE.Group()
+  private picked = new THREE.Group()
+  private p!: Project
+  private o!: ViewOpts
+  private stands = new Map<ID, Stands>()
+  /** Every storey by its id, and what has been put in on it. */
+  private storeys = new Map<ID, Storey>()
+  private fits = new Map<ID, { sig: string; fitted: Fitted; shown: boolean }>()
+  private runs = new Map<ID, Runs>()
+
+  /** What hides whatever is behind it, all of it and by its kinds. */
+  solid: THREE.Object3D[] = []
+  floors: THREE.Object3D[] = []
+  ceilings: THREE.Object3D[] = []
+  stairs: THREE.Object3D[] = []
+  /** The walls, and then the fences and the things that stand on the floor as well: what is walked round. */
+  walls: Barrier[] = []
+  barriers: Barrier[] = []
+
+  /** How often the buildings, and what is in them, have been put up anew. */
+  shape = 0
+  fitting = 0
+  private wiring = 0
+  private seen = { buildings: new Seen(), show: new Seen(), items: new Seen(), cables: new Seen(), fat: new Seen(), names: new Seen(), pick: new Seen(), round: new Seen(), work: new Seen() }
+  private showing = 0
+  private fat = new Map<ID, boolean>()
+  private named: Name[] = []
+  private extra = new Map<string, Name>()
+  private ring?: THREE.CanvasTexture
+  private turning: THREE.Object3D[] = []
+
+  constructor(private paint: Paint) {
+    this.group.add(this.fabric, this.wires, this.items, this.picked, this.names.group)
+  }
+
+  /** Bring it up to date. `ground` changes when the lie of the land does. Says whether a building has changed. */
+  update(p: Project, o: ViewOpts, ground: number): boolean {
+    this.p = p
+    this.o = o
+    const reshaped = this.raise()
+    this.show()
+    this.fit(ground)
+    this.wire(ground)
+    this.mark()
+    this.write(ground)
+    if (!this.seen.round.same(p.points, p.boards, p.assets, p.ground, o.hidden, o.solo, o.layers.points, o.layers.assets, this.shape, ground))
+      this.barriers = [...this.walls, ...fencesOf(p), ...solidsOf(p, o.layers, (_level, circuit) => !this.hides(circuit))]
+    return reshaped
+  }
+
+  // ───────────────────────── The buildings ─────────────────────────
+
+  private raise(): boolean {
+    const { p } = this
+    if (this.seen.buildings.same(p.buildings)) return false
+    let changed = false
+    const gone = new Set(this.stands.keys())
+    for (const b of p.buildings) {
+      gone.delete(b.id)
+      const had = this.stands.get(b.id)
+      if (had?.of === b) continue
+      const shape = shapeOf(b)
+      const moved = !had || had.of.origin.x !== b.origin.x || had.of.origin.y !== b.origin.y || had.of.rotation !== b.rotation
+      if (had && had.shape === shape && !moved) {
+        had.of = b
+        continue
+      }
+      changed = true
+      let built = had?.built
+      if (!built || had!.shape !== shape) {
+        if (built) this.clear(built)
+        built = build(b, this.paint)
+        this.fabric.add(built.group)
+      }
+      built.group.position.set(b.origin.x, 0, b.origin.y)
+      built.group.rotation.y = -(b.rotation * Math.PI) / 180
+      built.group.updateMatrixWorld(true)
+      this.stands.set(b.id, { of: b, shape, built, walls: b.levels.flatMap((l) => wallsOf(b, l)), mid: toSite(b, built.mid), near: built.storeys.map(() => true) })
+    }
+    for (const id of gone) {
+      changed = true
+      this.clear(this.stands.get(id)!.built)
+      this.stands.delete(id)
+    }
+    if (!changed) return false
+    this.shape++
+    const all = [...this.stands.values()]
+    this.storeys = new Map(all.flatMap((s) => s.built.storeys.map((l) => [l.id, l])))
+    this.solid = all.flatMap((s) => s.built.solid)
+    this.stairs = all.flatMap((s) => s.built.stairs)
+    this.floors = all.flatMap((s) => s.built.storeys.flatMap((l) => l.floors))
+    this.ceilings = all.flatMap((s) => s.built.storeys.flatMap((l) => l.ceiling.filter((m) => m.userData.t === 'ceiling')))
+    this.walls = all.flatMap((s) => s.walls)
+    return true
+  }
+
+  private clear(b: Built) {
+    this.fabric.remove(b.group)
+    b.dispose()
+  }
+
+  /** What of the buildings is on show. */
+  private show() {
+    const { p, o } = this
+    const { xray, structure, ceilings, roof, allLevels, outside } = o.layers
+    if (this.seen.show.same(this.shape, xray, structure, ceilings, roof, allLevels, outside, o.mode, o.buildingId, o.levelId, !!p.ground?.length)) return
+    this.showing++
+    this.paint.xray(xray)
+    this.paint.structure(structure)
+    // In the orbit view, cut the active building down to the current level.
+    const whole = o.mode === 'walk' || allLevels
+    for (const s of this.stands.values()) {
+      const b = s.of
+      const cur = b.id === o.buildingId ? b.levels.find((l) => l.id === o.levelId) : undefined
+      s.built.storeys.forEach((l, i) => {
+        l.group.visible = whole || (cur ? l.elevation <= cur.elevation + 0.01 : i === 0)
+        this.dress(l, s.near[i])
+      })
+      // a roof would hide the storey being worked on, so it only goes on when the whole building is on show
+      if (s.built.roof) s.built.roof.visible = whole && roof
+      if (s.built.foot) s.built.foot.visible = outside && !p.ground?.length && !xray
+    }
+  }
+
+  /** Everything on a storey that is shown or not by itself. */
+  private dress(l: Storey, near: boolean) {
+    const { o } = this
+    const { xray, structure } = o.layers
+    const over = o.mode === 'walk' && !xray && o.layers.ceilings && !structure
+    // in the cut-away view the ceiling of the storey being looked into stays off
+    const into = o.mode === '3d' && !o.layers.allLevels && l.id === o.levelId
+    for (const m of l.close) m.visible = near
+    for (const m of l.shade) m.visible = near && !xray && !structure
+    // With the structure on show a ceiling is looked down on from the floor above and seen through from the room below.
+    for (const m of l.ceiling) m.visible = m.userData.t === 'ceiling' ? (structure ? !into && !xray : over) : over && near
+    for (const m of l.under) m.visible = structure || (o.mode === 'walk' && !over)
+    for (const m of l.floors) m.visible = !(structure && m.userData.lifts)
+  }
+
+  private storeyShown = (levelId: ID): boolean => this.storeys.get(levelId)?.group.visible ?? true
+
+  /** Leave out the small things that are too far from the camera to be made out, and those two storeys or more from whoever is walking. */
+  nearBy(eye: { x: number; z: number }, on?: { buildingId: ID; levelId: ID }) {
+    const { mode } = this.o
+    for (const s of this.stands.values()) {
+      const far = Math.hypot(eye.x - s.mid.x, eye.z - s.mid.y) - s.built.reach
+      const mine = on?.buildingId === s.of.id ? s.built.storeys.findIndex((l) => l.id === on.levelId) : -1
+      s.built.storeys.forEach((l, i) => {
+        // once they are drawn they stay for a few metres more: on the edge of it they would come and go
+        const near = far < FAR[mode] + (s.near[i] ? 4 : 0) && (mine < 0 || Math.abs(mine - i) < 2)
+        if (near !== s.near[i]) {
+          s.near[i] = near
+          this.dress(l, near)
+        }
+        // what stands out on the grounds is seen from as far off as there is anything to see
+        const f = this.fits.get(l.id)
+        if (f) f.fitted.group.visible = f.shown && (near || mode === '3d' || !!s.of.grounds)
+      })
+      const w = this.runs.get(s.of.id)
+      if (w) w.group.visible = mode === '3d' || far < FAR.walk + 12
+    }
+  }
+
+  /** Height above which the orbit view is cut away for a building. */
+  private cutHeight(buildingId: ID): number {
+    const { o } = this
+    if (o.mode === 'walk' || o.layers.allLevels) return Infinity
+    const b = this.stands.get(buildingId)?.of
+    if (!b) return Infinity
+    const top = (b.id === o.buildingId ? b.levels.find((l) => l.id === o.levelId) : undefined) ?? b.levels[0]
+    return top ? top.elevation + top.height + 0.4 : Infinity
+  }
+
+  // ───────────────────────── What has been put in ─────────────────────────
+
+  /** Whether a circuit has been put out of sight. */
+  hides(id?: ID): boolean {
+    const { o } = this
+    if (!id) return false
+    return o.solo ? o.solo !== id : !!o.hidden[id]
+  }
+
+  private fit(ground: number) {
+    const { p, o } = this
+    const { points, assets, plain } = o.layers
+    if (this.seen.items.same(p.points, p.boards, p.assets, p.circuits, o.hidden, o.solo, points, assets, !!plain, this.shape, this.showing, ground)) return
+    const colours = new Map(p.circuits.map((c) => [c.id, c.color]))
+    const colourOf = (id?: ID) => (id && colours.get(id)) || NO_CIRCUIT
+    const ways: Ways = new Map()
+    for (const c of p.circuits) {
+      const on = ways.get(c.boardId) ?? new Map<number, string>()
+      if (!on.has(c.way)) on.set(c.way, c.color)
+      ways.set(c.boardId, on)
+    }
+    const on = new Map<ID, { points: Project['points']; boards: Project['boards']; assets: Project['assets'] }>()
+    const of = (levelId: ID) => {
+      let x = on.get(levelId)
+      if (!x) on.set(levelId, (x = { points: [], boards: [], assets: [] }))
+      return x
+    }
+    if (points) for (const x of p.points) if (!this.hides(x.circuitId)) of(x.levelId).points.push(x)
+    for (const x of p.boards) of(x.levelId).boards.push(x)
+    // the record of a column or a board is drawn as that column or board
+    if (assets) for (const x of p.assets) if (!isLinked(x)) of(x.levelId).assets.push(x)
+    const gone = new Set(this.fits.keys())
+    for (const s of this.stands.values())
+      for (const l of s.built.storeys) {
+        gone.delete(l.id)
+        const level = s.of.levels.find((x) => x.id === l.id)
+        const had = this.fits.get(l.id)
+        // a storey that is not on show is seen to when it is
+        const shown = l.group.visible && !!level
+        if (had) had.fitted.group.visible = had.shown = shown
+        if (!shown) continue
+        const mine = of(l.id)
+        const sig = [
+          plain ? 'plain' : '',
+          s.shape,
+          s.of.origin.x,
+          s.of.origin.y,
+          s.of.rotation,
+          s.of.grounds ? ground : '',
+          ...mine.points.map((x) => drawn(x) + (plain ? '' : colourOf(x.circuitId))),
+          ...mine.boards.map((x) => drawn(x) + JSON.stringify([...(ways.get(x.id) ?? [])])),
+          // what an appliance is may be known only by what it is called
+          ...mine.assets.map((x) => drawn(x) + assetLooks(x)),
+        ].join('|')
+        if (had?.sig === sig) continue
+        if (had) this.unfit(l.id)
+        this.fitting++
+        const fitted = new Fitted({ p, b: s.of, l: level, ...mine, colourOf, ways, plain: !!plain }, this.paint)
+        this.items.add(fitted.group)
+        this.fits.set(l.id, { sig, fitted, shown: true })
+      }
+    for (const id of gone) this.unfit(id)
+  }
+  private unfit(levelId: ID) {
+    const f = this.fits.get(levelId)
+    if (!f) return
+    this.items.remove(f.fitted.group)
+    f.fitted.dispose()
+    this.fits.delete(levelId)
+  }
+
+  /** Everything that can be tapped and is on show. */
+  *grips(): Generator<Grip> {
+    for (const { fitted } of this.fits.values()) if (fitted.group.visible) yield* fitted.grips
+    yield* this.marks
+  }
+  private marks: Grip[] = []
+
+  private ringOf(key: string) {
+    for (const { fitted, shown } of this.fits.values()) {
+      const at = shown ? fitted.rings.get(key) : undefined
+      if (at) return at
+    }
+    return undefined
+  }
+
+  // ───────────────────────── Cables ─────────────────────────
+
+  private end(n: NodeRef): Point | Board | undefined {
+    return n.t === 'b' ? this.p.boards.find((x) => x.id === n.id) : this.p.points.find((x) => x.id === n.id)
+  }
+
+  /** A cable's run as it is drawn: a hair to one side of its neighbours, and stopped at the cut where it climbs into a storey that is not on show. Nothing when none of it is. */
+  private cableRun(c: Cable, circuit: Circuit, ci: number, a = this.end(c.a), b = this.end(c.b)): (Vec3 | undefined)[] | null {
+    if (!a || !b || (!this.storeyShown(a.levelId) && !this.storeyShown(b.levelId))) return null
+    const off = ((ci % 7) - 3) * 0.012
+    // In the cut-away view a run that climbs into a hidden storey stops at the cut.
+    const cut = Math.max(this.cutHeight(a.buildingId), this.cutHeight(b.buildingId))
+    const path = cablePath(this.p, c, circuit, 0.07)
+    return clipPath(
+      path.map((q, i) => (i === 0 || i === path.length - 1 ? q : { x: q.x + off, y: q.y + off * 0.5, z: q.z + off })),
+      cut,
+    )
+  }
+
+  private wire(ground: number) {
+    const { p, o } = this
+    const { cables, plain } = o.layers
+    const one = o.selection?.t === 'cable' ? o.selection.id : o.target?.t === 'cable' ? o.target.id : undefined
+    // with the cables off they are left as they were, to be put back just as quickly.
+    // As the job will look there are none to be seen — but for one that has been asked for, or those of a circuit that has
+    this.wires.visible = cables && (!plain || !!o.solo || !!one || o.highlightCables.length > 0)
+    if (!this.wires.visible) return
+    if (this.seen.cables.same(p.cables, p.tails, p.switching, p.points, p.boards, p.circuits, p.roads, p.buildings, o.hidden, o.solo, o.highlightCables, !!plain, plain && one, this.showing, ground)) return
+    const circuits = new Map(p.circuits.map((circuit, ci) => [circuit.id, { circuit, ci }]))
+    const hot = new Set(o.highlightCables)
+    const at = new Map<ID, Point | Board>([...p.points, ...p.boards].map((x) => [x.id, x]))
+    const grounds = new Set(p.buildings.filter((b) => b.grounds).map((b) => b.id))
+    // a 3-core & earth is drawn stouter than a twin & earth. How many cores it has hangs on what the switches do, not on where anything is
+    if (!this.seen.fat.same(p.cables, p.switching, p.circuits)) this.fat.clear()
+    const lists = new Map<ID, Run[]>()
+    const add = (where: ID, run: Run) => {
+      const had = lists.get(where)
+      if (had) had.push(run)
+      else lists.set(where, [run])
+    }
+    for (const c of p.cables) {
+      const of = circuits.get(c.circuitId)
+      if (!of || this.hides(of.circuit.id)) continue
+      if (plain && c.id !== one && of.circuit.id !== o.solo && !hot.has(c.id)) continue
+      const [a, b] = [at.get(c.a.id), at.get(c.b.id)]
+      const path = this.cableRun(c, of.circuit, of.ci, a, b)
+      if (!a || !b || !path) continue
+      let fat = this.fat.get(c.id)
+      if (fat === undefined) this.fat.set(c.id, (fat = cableMakeup(p, c).cores > 2))
+      // one that goes from building to building belongs to none of them
+      const home = a.buildingId === b.buildingId && !grounds.has(a.buildingId) ? a.buildingId : 'site'
+      add(home, { id: c.id, path, r: fat ? 0.024 : 0.016, colour: of.circuit.color, through: 0.3 })
+      if (hot.has(c.id)) add(home, { path, r: 0.045, colour: 0xff3b4e, through: 0.75 })
+    }
+    // Cables left as loose ends: drawn as far as they go, with a bead on the end still to be picked up.
+    for (const t of (!plain && p.tails) || []) {
+      const path = this.tailRun(t.id)
+      if (path) add(this.end(t.from)!.buildingId, { path, r: 0.016, colour: 0xf5a524, through: 0.45, bead: true })
+    }
+    for (const id of new Set([...this.runs.keys(), ...lists.keys()])) {
+      const had = this.runs.get(id)
+      const list = lists.get(id)
+      if (had && list && had.same(list)) continue
+      this.wiring++
+      if (had) {
+        this.wires.remove(had.group)
+        had.dispose()
+        this.runs.delete(id)
+      }
+      if (!list) continue
+      const runs = new Runs(list, this.paint)
+      this.wires.add(runs.group)
+      this.runs.set(id, runs)
+    }
+  }
+
+  /** A loose end's run as it is drawn, or nothing when where it starts is not on show. */
+  private tailRun(id: ID): (Vec3 | undefined)[] | null {
+    const t = this.p.tails?.find((x) => x.id === id)
+    const from = t && this.end(t.from)
+    if (!t || !from || !this.storeyShown(from.levelId)) return null
+    return clipPath(tailPath(this.p, t), this.cutHeight(from.buildingId))
+  }
+
+  /** The nearest cable that a tap lands on. */
+  cableAt(r: Ray): { id: ID; far: number } | undefined {
+    if (!this.wires.visible) return undefined
+    let best: { id: ID; far: number } | undefined
+    for (const w of this.runs.values()) {
+      const m = w.group.visible ? w.tapped(r) : undefined
+      if (m && (!best || m.far < best.far)) best = m
+    }
+    return best
+  }
+
+  // ───────────────────────── What is picked ─────────────────────────
+
+  /**
+   * Mark what is selected: a ring round the item and round the lights and
+   * switches that go with it, the name of an asset, a run of cable drawn stout.
+   * Nothing else is built again for a change of selection.
+   */
+  private mark() {
+    const { p, o } = this
+    const sel = o.selection
+    if (this.seen.pick.same(sel?.t, sel && 'id' in sel ? sel.id : '', this.fitting, this.wiring, p.switching, this.wires.visible, this.showing, o.layers.labels, o.mode)) return
+    for (const m of this.picked.children) {
+      if (m instanceof THREE.Sprite) m.material.dispose()
+      else m.traverse((x) => (x as THREE.Mesh).geometry?.dispose())
+    }
+    this.picked.clear()
+    if (this.extra.delete('picked')) this.spell()
+    if (!sel || !('id' in sel)) return
+    const ring = (key: string, color: number, r?: number) => {
+      const at = this.ringOf(key)
+      if (!at) return
+      this.ring ??= ringPicture()
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.ring, color, transparent: true, depthTest: false }))
+      s.position.set(at.at.x, at.at.y, at.at.z)
+      s.scale.setScalar((r ?? at.r) * 2.2)
+      s.renderOrder = 15
+      this.picked.add(s)
+    }
+    if (sel.t === 'point' || sel.t === 'board' || sel.t === 'asset') ring(`${sel.t}:${sel.id}`, 0x4cc2ff)
+    if (sel.t === 'point') {
+      // the lights a selected switch works, and the switches that work a selected light
+      const own = groupOfLight(p, sel.id) ?? groupOfFan(p, sel.id)
+      const linked = new Set<ID>()
+      for (const g of [...groupsOfSwitch(p, sel.id), ...(own ? [own] : [])]) for (const id of [...worked(g), ...g.switches]) if (id !== sel.id) linked.add(id)
+      for (const id of linked) ring(`point:${id}`, 0xffc83d, 0.2)
+    }
+    if (sel.t === 'asset' && o.mode === 'walk' && o.layers.labels && !o.layers.plain && this.ringOf(`asset:${sel.id}`)) {
+      const a = p.assets.find((x) => x.id === sel.id)
+      if (a) this.extra.set('picked', this.nameOf(a, a.name, a.ht + 0.16, RANK.tape, 0.13))
+      this.spell()
+    }
+    if (!this.wires.visible) return
+    let path: (Vec3 | undefined)[] | null = null
+    if (sel.t === 'cable') {
+      const c = p.cables.find((x) => x.id === sel.id)
+      const ci = c ? p.circuits.findIndex((x) => x.id === c.circuitId) : -1
+      if (c && ci >= 0 && !this.hides(c.circuitId)) path = this.cableRun(c, p.circuits[ci], ci)
+    } else if (sel.t === 'tail') path = this.tailRun(sel.id)
+    if (path) this.picked.add(new Runs([{ path, r: 0.04, colour: 0xffffff, through: 0.6 }], this.paint).group)
+  }
+
+  // ───────────────────────── Names ─────────────────────────
+
+  private nameOf(it: Placed & { id: ID }, text: string, up: number, rank: number, size: number): Name {
+    const w = worldPos(this.p, it)
+    return { key: it.id, text, at: { ...w, y: w.y + up }, rank, size, look: 'tag', of: it.buildingId }
+  }
+
+  private write(ground: number) {
+    const { p, o } = this
+    const { labels, obs, points, assets, allLevels, plain } = o.layers
+    const over = o.mode === '3d'
+    if (this.seen.names.same(p.points, p.boards, p.assets, p.observations, p.notebook, p.buildings, o.hidden, o.solo, labels, obs, points, assets, !!plain, o.theme, o.mode, this.showing, ground)) return
+    // looking down into one storey, what is on the storeys under it is not named: it would seem to be on this one
+    const named = (it: Placed) => this.storeyShown(it.levelId) && (!over || allLevels || it.buildingId !== o.buildingId || it.levelId === o.levelId)
+    const list: Name[] = []
+    const say = (n: Name) => n.text && list.push(n)
+    if (labels && !plain) {
+      if (points && over)
+        for (const x of p.points) {
+          const tall = pointKind(x.kind).tall
+          if (tall && x.label && !this.hides(x.circuitId) && this.storeyShown(x.levelId)) say(this.nameOf(x, x.label, tall + 0.5 - x.h, RANK.post, 0.2))
+        }
+      for (const b of p.boards) if (named(b)) say(b.kind === 'feeder-pillar' ? this.nameOf(b, b.name, 1.45 - b.h, RANK.board, over ? 0.2 : 0.13) : this.nameOf(b, b.name, boardThing(b, []).size![1] / 2 + 0.13, RANK.board, 0.13))
+      // walking round, an asset is named only while it is the one picked
+      if (assets && over) for (const a of p.assets) if (!isLinked(a) && named(a)) say(this.nameOf(a, a.name, a.ht + 0.16, RANK.asset, 0.13))
+      if (over)
+        for (const b of p.buildings)
+          for (const l of b.levels) {
+            if (!this.storeyShown(l.id) || (b.id === o.buildingId && l.id !== o.levelId)) continue
+            for (const r of l.rooms) {
+              // with the whole building on show the rooms are shut away behind its walls
+              if (allLevels && !r.open && r.source !== 'zone') continue
+              const c = toSite(b, centroid(r.poly))
+              say({ key: r.id, text: r.name, at: { x: c.x, y: l.elevation + 0.3, z: c.y }, rank: RANK.room, size: 0.24, look: 'room', of: b.id })
+            }
+          }
+      // seen from far enough off to take in several buildings, each is just named over its roof
+      const stands = [...this.stands.values()].filter((s) => !s.of.grounds)
+      if (over && stands.length > 1)
+        for (const { of: b, mid, built } of stands) {
+          const up = built.roof?.visible ? built.top : Math.max(0, ...b.levels.filter((l) => this.storeyShown(l.id)).map((l) => l.elevation + l.height))
+          say({ key: b.id, text: b.name, at: { x: mid.x, y: up + 1.6, z: mid.y }, rank: RANK.building, size: 0.24, look: 'tag', whole: true })
+        }
+    }
+    this.marks = []
+    if (obs && !plain) {
+      const put = (t: 'obs' | 'note', id: ID, at: Placed, text: string, colour?: string) => {
+        if (!this.storeyShown(at.levelId)) return
+        const w = worldPos(p, at)
+        const q = { x: w.x, y: w.y + 0.25, z: w.z }
+        // over the name of what it is about, not over the top of it
+        for (const n of list) if (n.look === 'tag' && Math.hypot(n.at.x - q.x, n.at.z - q.z) < 0.4 && Math.abs(n.at.y - q.y) < 0.28) q.y = n.at.y + 0.28
+        list.push({ key: id, text, at: q, rank: RANK.mark, size: 0.34, look: t, colour })
+        this.marks.push({ t, id, at: q, r: 0.2 })
+      }
+      for (const x of p.observations) if (!x.resolved && x.buildingId && x.levelId && x.x !== undefined && x.y !== undefined) put('obs', x.id, { buildingId: x.buildingId, levelId: x.levelId, x: x.x, y: x.y, h: x.h ?? 1.2, angle: 0 }, x.code)
+      for (const n of p.notebook ?? []) if (n.at && !n.done) put('note', n.id, { ...n.at, h: 1.2, angle: 0 }, '', NOTE_KIND[n.kind].color)
+    }
+    this.named = list
+    this.spell()
+  }
+  private spell() {
+    this.names.set([...this.named, ...this.extra.values()], this.o.theme === 'light')
+  }
+  /** What the tape measure says, written where it is held. Nothing takes it away again. */
+  tape(n?: Name) {
+    if (!n && !this.extra.has('tape')) return
+    if (n) this.extra.set('tape', n)
+    else this.extra.delete('tape')
+    this.spell()
+  }
+
+  // ───────────────────────── The switches being worked ─────────────────────────
+
+  private working = false
+  /**
+   * The lamps, fans and switches as they stand while the switches are being worked — and as they are drawn otherwise.
+   * Gives the lamps that are lit, or nothing at all if they are as they were.
+   */
+  work(): LampSource[] | undefined {
+    const { p, o } = this
+    const w = o.work
+    if (this.seen.work.same(w?.lit, w?.spin, w?.pressed, w?.day, w && this.fitting, w && this.wiring, w && this.shape)) return undefined
+    if (!w && !this.working) return undefined
+    this.working = !!w
+    const lit: LampSource[] = []
+    this.turning = []
+    const byId = new Map(w ? p.points.map((x) => [x.id, x]) : [])
+    for (const { fitted, shown } of this.fits.values()) {
+      if (!shown) continue
+      fitted.work(w)
+      if (!w) continue
+      for (const [id, hub] of fitted.hubs) if (w.spin.has(id)) this.turning.push(hub)
+      for (const [id, lamp] of fitted.lamps) {
+        const pt = w.lit.has(id) ? byId.get(id) : undefined
+        const loc = pt && findLevel(p, pt.buildingId, pt.levelId)
+        if (!pt || !loc) continue
+        const k = pointKind(pt.kind)
+        const wall = k.mount === 'wall'
+        const inside = wall ? v(pt.x + Math.cos(pt.angle) * 0.3, pt.y + Math.sin(pt.angle) * 0.3) : v(pt.x, pt.y)
+        const room = enclosedRooms(loc.l).find((r) => pointInPoly(inside, r.poly))
+        const faces = !room && wall ? facing(p, pt).dir : undefined
+        lit.push({
+          at: new THREE.Vector3(lamp.at.x, lamp.at.y, lamp.at.z),
+          big: !!k.tall || ['batten', 'panel-light', 'high-bay', 'floodlight'].includes(pt.kind),
+          room: room && { id: room.id, poly: room.poly.map((q) => toSite(loc.b, q)), y0: loc.l.elevation - 0.04, y1: loc.l.elevation + (loc.l.attic ? 9 : loc.l.height + 0.06) },
+          faces: faces && new THREE.Vector3(faces.x, 0, faces.z),
+        })
+      }
+    }
+    return lit
+  }
+
+  /** Turn the fans that are running. Says whether there are any. */
+  turn(dt: number): boolean {
+    for (const h of this.turning) h.rotation.y -= dt * 9
+    return this.turning.length > 0
+  }
+
+  dispose() {
+    for (const s of this.stands.values()) s.built.dispose()
+    for (const f of this.fits.values()) f.fitted.dispose()
+    for (const r of this.runs.values()) r.dispose()
+    this.names.dispose()
+    this.ring?.dispose()
+  }
+}

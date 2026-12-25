@@ -12,12 +12,15 @@ import { ArrowDownToLine, ArrowUpToLine, ChevronLeft, ChevronRight, FlipHorizont
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { nodeItem, nodeName, routeOf, tailPath } from '../elec/routes'
 import { headAt, slopeBreaks } from '../geom/attic'
+import { PAIR } from '../geom/doors'
 import { fromSite, toSite, v } from '../geom/geom'
 import { floorType } from '../geom/voids'
 import { ASSET_CATEGORY, kindName, pointKind } from '../model/catalog'
+import { switchWays } from '../model/lighting'
+import { shiftItem } from '../model/notes'
 import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace, type FaceRun, type Frame } from '../model/faces'
-import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeBoard, placeItem, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
-import { ASSET_TYPE, addAssetOfType, isLinked } from '../model/site'
+import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeAsset, placeBoard, placeItem, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
+import { ASSET_TYPE, isLinked } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Board, ID, NodeRef, Opening, Point, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
@@ -26,6 +29,7 @@ import { PointerSet, isMouseWheel } from './pointers'
 import { useStepBack } from './stepBack'
 import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
 import { WallPlace, type Along } from './WallPlace'
+import { PLATE, plateOf } from './marks'
 import { AssetSymbol, BoardSymbol, PointSymbol } from './symbols'
 
 /** Heights worth a line across the wall: where sockets and switches usually go. */
@@ -89,6 +93,8 @@ export function ElevationView() {
 
   // Fit the wall to the screen whenever a different wall is looked at.
   const faceKey = wf ? `${wf.roomId ?? ''}:${wf.side ?? ''}:${wf.out ? 'o' : ''}:${wf.a.x.toFixed(2)},${wf.a.y.toFixed(2)},${wf.b.x.toFixed(2)},${wf.b.y.toFixed(2)}` : ''
+  // on a narrow screen the wall fills the width: the heights are written just inside it rather than beside it
+  const narrow = size.w < 760
   /** The view as Fit left it. Moved by hand since, the wall stays where it was put. */
   const asFitted = useRef<View | null>(null)
   const fit = () => {
@@ -101,8 +107,13 @@ export function ElevationView() {
     const above = 24
     const under = 38
     const side = 16
-    const k = Math.max(6, Math.min(260, Math.min((size.w - r.left - r.right - side * 2) / (L + 0.2), (size.h - r.top - r.bottom - above - under) / (H + VOID * 2))))
-    const nv = { cx: L / 2 + (r.right - r.left) / 2 / k, cy: -H / 2 + (r.bottom + under - r.top - above) / 2 / k, k }
+    // and for the heights that are written beside it, clear of the tools
+    const heights = narrow ? side : 64
+    const across = size.w - r.left - r.right
+    const k = Math.max(6, Math.min(260, Math.min((across - heights - side) / (L + 0.2), (size.h - r.top - r.bottom - above - under) / (H + VOID * 2))))
+    // in the middle of what is left, unless that is too close to the tools
+    const over = Math.max(0, heights - (across - (L + 0.2) * k) / 2)
+    const nv = { cx: L / 2 + ((r.right - r.left) / 2 - over) / k, cy: -H / 2 + (r.bottom + under - r.top - above) / 2 / k, k }
     const was = viewRef.current
     // what makes next to no difference is not worth moving everything for
     if (asFitted.current === was && Math.abs(nv.k / was.k - 1) < 0.05 && Math.hypot(nv.cx - was.cx, nv.cy - was.cy) * k < 12) return
@@ -161,6 +172,7 @@ export function ElevationView() {
     [p.assets, f, level.id, L],
   )
   const openings = useMemo(() => faceOpenings(level, f), [level, f])
+  const ways = useMemo(() => switchWays(p), [p.switching]) // eslint-disable-line react-hooks/exhaustive-deps
   const solidFloor = floorType(building, level) === 'solid'
 
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
@@ -284,8 +296,7 @@ export function ElevationView() {
         if (kd.mount !== 'wall') return toast(`${kindName(ui.placeKind)} goes on the ${kd.mount === 'ceiling' ? 'ceiling' : 'floor'}. Look at the ${kd.mount === 'ceiling' ? 'ceiling' : 'plan'} to put one in, or pick something that goes on a wall.`, 4600)
         if (w.s < -0.05 || w.s > L + 0.05 || w.z < -0.05 || w.z > headOn(w.s) + 0.05) return toast('Tap on the wall itself.')
         if (inOpening) return noWall()
-        const id = placeItem(ui.placeKind, placed(at.s, at.z))
-        if (id) toast(`${kindName(ui.placeKind)} at ${mm(at.z)} up, ${at.s.toFixed(2)} m along.`, 2200)
+        placeItem(ui.placeKind, placed(at.s, at.z), `${kindName(ui.placeKind)} at ${mm(at.z)} up, ${at.s.toFixed(2)} m along`)
         return
       }
       case 'board': {
@@ -298,12 +309,8 @@ export function ElevationView() {
       case 'asset': {
         const t = ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other
         const q = fromFace(f, at.s)
-        mutate((d) => {
-          // stood against the wall, its middle at the height tapped
-          addAssetOfType(d, { buildingId: building.id, levelId: level.id, x: q.x + f.n.x * (t.d / 2), y: q.y + f.n.y * (t.d / 2), h: Math.max(0, snap(at.z - t.ht / 2)), angle: Math.atan2(f.d.y, f.d.x) }, ui.placeAsset)
-        })
-        if (ui.selection) select(null)
-        toast('Asset placed — tap it with Select to fill in its details')
+        // stood against the wall, its middle at the height tapped
+        placeAsset(ui.placeAsset, { buildingId: building.id, levelId: level.id, x: q.x + f.n.x * (t.d / 2), y: q.y + f.n.y * (t.d / 2), h: Math.max(0, snap(at.z - t.ht / 2)), angle: Math.atan2(f.d.y, f.d.x) })
         return
       }
       case 'connect': {
@@ -365,8 +372,7 @@ export function ElevationView() {
       if (ht === 'asset') {
         const a = d.assets.find((x) => x.id === hid)
         if (!a) return
-        a.x = q.x + f.n.x * (a.d / 2)
-        a.y = q.y + f.n.y * (a.d / 2)
+        shiftItem(d, 'asset', a, { x: q.x + f.n.x * (a.d / 2), y: q.y + f.n.y * (a.d / 2) })
         a.h = Math.max(0, Math.min(headOn(s) - a.ht, snapped(z - a.ht / 2)))
         return
       }
@@ -374,9 +380,7 @@ export function ElevationView() {
       if (!it) return
       it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
       // beside a door or a window, not in it
-      const to = clearOfOpenings(level, q, it.h, 'kind' in it ? it.kind : undefined)
-      it.x = to.x
-      it.y = to.y
+      shiftItem(d, ht === 'board' ? 'board' : 'point', it, clearOfOpenings(level, q, it.h, 'kind' in it ? it.kind : undefined))
     }, key, true)
   }
 
@@ -559,8 +563,6 @@ export function ElevationView() {
     )
 
   const Y = (z: number) => -z
-  // on a narrow screen the wall fills the width: the heights are written just inside it rather than beside it
-  const narrow = size.w < 760
   const tagX = narrow ? px(5) : -0.1 - px(6)
   const line = (r: FaceRun) => 'M' + r.pts.map((q) => `${q.s.toFixed(3)} ${Y(Math.max(-VOID * 0.55, Math.min(H + VOID * 0.55, q.z))).toFixed(3)}`).join(' L')
   const endMark = (q: { s: number; z: number }, how: 'up' | 'down' | 'out' | undefined, color: string, key: string) => {
@@ -713,7 +715,8 @@ export function ElevationView() {
                 {o.kind === 'window' && (
                   <path d={`M ${s} ${Y(top)} L ${s} ${Y(o.sill)} M ${x} ${Y((top + o.sill) / 2)} L ${x + o.width} ${Y((top + o.sill) / 2)}`} className="elev-glazing" vectorEffect="non-scaling-stroke" />
                 )}
-                {o.kind === 'door' && <circle cx={handleRight(o) ? x + o.width - 0.08 : x + 0.08} cy={Y(1)} r={0.025} className="elev-knob" />}
+                {o.kind === 'door' && (o.width > PAIR ? [-0.08, 0.08] : [(handleRight(o) ? 1 : -1) * (o.width / 2 - 0.08)]).map((at) => <circle key={at} cx={s + at} cy={Y(1)} r={0.025} className="elev-knob" />)}
+                {o.kind === 'door' && o.width > PAIR && <path d={`M ${s} ${Y(top)} L ${s} ${Y(o.sill)}`} className="elev-glazing" vectorEffect="non-scaling-stroke" />}
                 {k > 40 && (
                   <text x={s} y={Y(top) + px(14)} textAnchor="middle" fontSize={px(10)} className="elev-note">
                     {o.kind === 'door' ? 'Door' : o.kind === 'window' ? 'Window' : 'Opening'}
@@ -815,18 +818,21 @@ export function ElevationView() {
                 const isSel = sel?.t === 'point' && sel.id === pt.id
                 const isFrom = cd?.from.t === 'p' && cd.from.id === pt.id
                 const color = pt.circuitId ? (p.circuits.find((c) => c.id === pt.circuitId)?.color ?? '#9aa7b8') : '#9aa7b8'
-                const wide = pt.kind === 'socket2' || pt.kind.includes('2g') ? 0.146 : 0.086
+                const plate = plateOf(pt.kind)
+                // an accessory is drawn on its plate, to size, from where that is more than the symbol
+                const mark = plate ? Math.max(PLATE * 0.36, 10 / k) : sym
+                const shown = PLATE * 0.45 > mark
                 return (
                   <g key={pt.id} data-hit={`point:${pt.id}`} transform={`translate(${s} ${Y(pt.h)})`} style={{ cursor: 'pointer' }}>
-                    {(isSel || isFrom) && <circle r={sym * 1.9} fill={isFrom ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={isFrom ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
-                    {/* the plate, to size */}
-                    <rect x={-wide / 2} y={-0.043} width={wide} height={0.086} rx={0.008} className="elev-plate" vectorEffect="non-scaling-stroke" />
-                    <g transform={`scale(${sym})`}>
-                      <PointSymbol kind={pt.kind} color={color} selected={isSel} dim={hiddenCircuit(pt.circuitId)} />
+                    {(isSel || isFrom) && <circle r={Math.max(mark * 1.9, shown ? plate! * 0.68 : 0)} fill={isFrom ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={isFrom ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+                    {/* its cables stop at the plate, seen or not */}
+                    {plate && <rect x={-plate / 2} y={-PLATE / 2} width={plate} height={PLATE} rx={0.008} className="elev-plate" style={shown ? undefined : { stroke: 'none' }} vectorEffect="non-scaling-stroke" />}
+                    <g transform={`scale(${mark})`}>
+                      <PointSymbol kind={pt.kind} color={color} selected={isSel} dim={hiddenCircuit(pt.circuitId)} way={ways.get(pt.id)} />
                     </g>
                     <circle r={px(16)} fill="transparent" />
                     {ui.layers.labels && k > 60 && pt.label && (
-                      <text x={0} y={sym * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label">
+                      <text x={0} y={mark * 2.1} textAnchor="middle" fontSize={px(9.5)} className="plan-pt-label">
                         {pt.label}
                       </text>
                     )}

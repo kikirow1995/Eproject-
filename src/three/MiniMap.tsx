@@ -7,8 +7,8 @@ import { bbox, fromSite, interiorPoint, levelPoints, pointInPoly, stairCount, st
 import { ROOM_TYPE } from '../model/catalog'
 import { GROUND_KIND, isLine } from '../model/ground'
 import type { Building, Level, Project, Vec2 } from '../model/types'
-import type { Pose } from './viewer'
 import { roomsBySize } from './walk'
+import { useWalking } from './walking'
 
 const str = (pts: Vec2[]) => pts.map((q) => `${q.x},${q.y}`).join(' ')
 const feet = (b: Building): Level | undefined => b.levels.reduce<Level | undefined>((m, l) => (!m || Math.abs(l.elevation) < Math.abs(m.elevation) ? l : m), undefined)
@@ -109,7 +109,19 @@ const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; 
   )
 })
 
-export function MiniMap({ p, b, l, pose, target, low, onGo }: { p: Project; b: Building; l: Level; pose: Pose | null; target?: { x: number; z: number }; low: boolean; onGo: (x: number, z: number) => void }) {
+/** Whoever is walking, and the way they are looking. */
+function Walker({ size }: { size: number }) {
+  const pose = useWalking((s) => s.pose)
+  return (
+    pose && (
+      <g transform={`translate(${pose.x} ${pose.z}) rotate(${(-pose.yaw * 180) / Math.PI}) scale(${size})`}>
+        <path d="M 0 1.6 L 1 -1 L 0 -0.4 L -1 -1 Z" fill="var(--blue)" stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      </g>
+    )
+  )
+}
+
+export function MiniMap({ p, b, l, target, low, onGo }: { p: Project; b: Building; l: Level; target?: { x: number; z: number }; low: boolean; onGo: (x: number, z: number) => void }) {
   const [big, setBig] = useState(false)
   // made big, it is in the middle, to be tapped on; small, it can be put in whichever corner is free
   const f = useFloating('map', { off: big, whole: true })
@@ -130,8 +142,8 @@ export function MiniMap({ p, b, l, pose, target, low, onGo }: { p: Project; b: B
     return { minX: bb.minX - pad, minY: bb.minY - pad, maxX: bb.maxX + pad, maxY: bb.maxY + pad }
   }, [p.points, p.roads, p.buildings, p.ground, b, l, out, big])
   // the person is always on it, however far off they wander: it grows a few metres at a time, not at every step
-  const px = pose ? Math.round(pose.x / 4) * 4 : undefined
-  const pz = pose ? Math.round(pose.z / 4) * 4 : undefined
+  const px = useWalking((s) => (s.pose ? Math.round(s.pose.x / 4) * 4 : undefined))
+  const pz = useWalking((s) => (s.pose ? Math.round(s.pose.z / 4) * 4 : undefined))
   const box = useMemo<Box>(() => {
     const inside = px === undefined || pz === undefined || (px - 2 > base.minX && px + 2 < base.maxX && pz - 2 > base.minY && pz + 2 < base.maxY)
     const x0 = inside ? base.minX : Math.min(base.minX, px! - 4)
@@ -141,7 +153,7 @@ export function MiniMap({ p, b, l, pose, target, low, onGo }: { p: Project; b: B
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
   }, [base, px, pz])
   const span = Math.max(box.w, box.h)
-  const room = pose && l.rooms.find((r) => !r.open && pointInPoly(fromSite(b, v(pose.x, pose.z)), r.poly))
+  const room = useWalking(({ pose }) => (pose ? l.rooms.find((r) => !r.open && pointInPoly(fromSite(b, v(pose.x, pose.z)), r.poly))?.name : undefined))
 
   useEffect(() => {
     if (!big) return
@@ -180,13 +192,9 @@ export function MiniMap({ p, b, l, pose, target, low, onGo }: { p: Project; b: B
       >
         <Drawing p={p} b={b} l={l} out={out} big={big} box={box} />
         {target && <circle cx={target.x} cy={target.z} r={span * 0.03} fill="var(--accent)" stroke="#000" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
-        {pose && (
-          <g transform={`translate(${pose.x} ${pose.z}) rotate(${(-pose.yaw * 180) / Math.PI}) scale(${span * (big ? 0.026 : 0.045)})`}>
-            <path d="M 0 1.6 L 1 -1 L 0 -0.4 L -1 -1 Z" fill="var(--blue)" stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-          </g>
-        )}
+        <Walker size={span * (big ? 0.026 : 0.045)} />
       </svg>
-      <div className="mini-title">{big ? `${l.name} — tap where you want to go` : room?.name || l.name}</div>
+      <div className="mini-title">{big ? `${l.name} — tap where you want to go` : room || l.name}</div>
       {big ? (
         <button className="icon-btn sm mini-corner" onClick={() => setBig(false)} aria-label="Make the map small again">
           <X size={16} />

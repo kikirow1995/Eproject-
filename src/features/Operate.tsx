@@ -1,12 +1,13 @@
 // Working the job's own switches, on the plan and in the model: what has just
 // been tapped, with its switches to press, or the breakers of a board.
 
-import { Lightbulb, Moon, Power, Sun, X } from 'lucide-react'
+import { CircuitBoard, Lightbulb, Moon, Power, Sun, X } from 'lucide-react'
 import { useMemo } from 'react'
+import { ratedAs } from '../elec/bs7671'
 import { nodeName } from '../elec/routes'
-import { roomForItem } from '../geom/geom'
+import { roomNameAt } from '../geom/geom'
 import { pointKind } from '../model/catalog'
-import { groupLetter, groupOfFan, groupOfLight, groupsOfSwitch, isSwitch, wayOf, worked } from '../model/lighting'
+import { groupLetter, groupOfFan, groupOfLight, groupsOfSwitch, isSensor, isSwitch, wayOf, worked } from '../model/lighting'
 import { allTo, breaker, flip, isPressed, setIsOn, setOperate, stateOf, workingOf } from '../model/operate'
 import { useProject, useStore, useUi } from '../model/store'
 import { useFloating } from '../ui/floating'
@@ -14,7 +15,7 @@ import type { ID, Point, Project, SwitchGroup } from '../model/types'
 
 const roomOf = (p: Project, pt: Point) => {
   const l = p.buildings.find((b) => b.id === pt.buildingId)?.levels.find((x) => x.id === pt.levelId)
-  return roomForItem(l, pt)?.name ?? ''
+  return roomNameAt(l, pt) ?? ''
 }
 /** What a set works, said shortly. */
 function worksWhat(p: Project, g: SwitchGroup): string {
@@ -26,7 +27,10 @@ function worksWhat(p: Project, g: SwitchGroup): string {
   return uniq.length === 1 ? (names.length > 1 ? `${names.length} × ${uniq[0]}` : uniq[0]) : uniq.length > 3 ? `${names.length} lights` : uniq.join(', ')
 }
 
-function Press({ on, title, sub, onPress, sensor }: { on: boolean; title: string; sub: string; onPress: () => void; sensor?: boolean }) {
+/** What each sensor makes of what is round it, with its lights off and with them on. */
+const SENSES: Record<string, [string, string]> = { pir: ['Nobody there', 'Someone there'], photocell: ['Daylight', 'Dark'] }
+
+function Press({ on, title, sub, onPress, says = ['Off', 'On'] }: { on: boolean; title: string; sub: string; onPress: () => void; says?: [string, string] }) {
   return (
     <button className={`op-press ${on ? 'on' : ''}`} onClick={onPress} aria-pressed={on}>
       <span className="op-rocker" aria-hidden="true" />
@@ -34,7 +38,7 @@ function Press({ on, title, sub, onPress, sensor }: { on: boolean; title: string
         <b className="ellipsis">{title}</b>
         {sub && <span className="tiny muted ellipsis">{sub}</span>}
       </span>
-      <span className="op-state">{sensor ? (on ? 'Someone there' : 'Nobody there') : on ? 'On' : 'Off'}</span>
+      <span className="op-state">{says[on ? 1 : 0]}</span>
     </button>
   )
 }
@@ -59,8 +63,8 @@ export function OperateHud() {
       <Press
         key={`${g.id}:${switchId}`}
         // two-way, which way the rocker is pressed says nothing by itself: what counts is whether the lights are on
-        on={sw.kind === 'pir' ? isPressed(ui.sw, g.id, switchId) : setIsOn(g, ui.sw)}
-        sensor={sw.kind === 'pir'}
+        on={isSensor(sw.kind) ? isPressed(ui.sw, g.id, switchId) : setIsOn(g, ui.sw)}
+        says={SENSES[sw.kind]}
         title={naming === 'load' ? worksWhat(p, g) || 'Works nothing yet' : [sw.label || pointKind(sw.kind).label, roomOf(p, sw)].filter(Boolean).join(' · ')}
         sub={naming === 'load' ? [groupsOfSwitch(p, switchId).length > 1 ? `Switch ${groupLetter(p, g)}` : '', way === 'one-way' ? '' : way].filter(Boolean).join(' · ') : way === 'one-way' ? '' : way}
         onPress={() => flip(g.id, switchId)}
@@ -73,6 +77,7 @@ export function OperateHud() {
     const sets = isSwitch(pt.kind) ? groupsOfSwitch(p, pt.id) : []
     const by = isSwitch(pt.kind) ? [] : [groupOfLight(p, pt.id), groupOfFan(p, pt.id)].filter((g, i, a): g is SwitchGroup => !!g && a.indexOf(g) === i)
     const s = stateOf(p, pt, w, ui.sw)
+    const circuit = p.circuits.find((x) => x.id === pt.circuitId)
     body = (
       <>
         <div className="row" style={{ gap: 8 }}>
@@ -82,14 +87,16 @@ export function OperateHud() {
         {(s.text || (isSwitch(pt.kind) && !sets.length)) && <div className="small muted">{s.text || 'This switch does not work anything yet.'}</div>}
         {sets.map((g) => gangRow(g, pt.id, 'load'))}
         {by.flatMap((g) => g.switches.map((id) => gangRow(g, id, 'switch')))}
-        {pt.circuitId && (() => {
-          const c = p.circuits.find((x) => x.id === pt.circuitId)
-          return c && w.dead.has(c.id) && ui.off?.[c.id] ? (
-            <button className="btn sm" onClick={() => breaker(c.id)}>
-              <Power size={14} /> Turn {c.name} back on
-            </button>
-          ) : null
-        })()}
+        {circuit && ui.off?.[circuit.id] && (
+          <button className="btn sm" onClick={() => breaker(circuit.id)}>
+            <Power size={14} /> Turn {circuit.name} back on
+          </button>
+        )}
+        {circuit?.kind === 'lighting' && (sets.length > 0 || by.length > 0) && (
+          <button className="btn sm" title="The circuit drawn out, with its switches standing as they do here" onClick={() => useStore.getState().jump({ tab: 'circuits', labId: `live:${circuit.id}` })}>
+            <CircuitBoard size={14} /> See it drawn out
+          </button>
+        )}
       </>
     )
   } else if (board) {
@@ -103,7 +110,7 @@ export function OperateHud() {
         {noSupply && <div className="small muted">Dead: the circuit that feeds it is off.</div>}
         <Press on={!mainOff} title="Main switch" sub="Everything on this board" onPress={() => breaker(board.id)} />
         {ways.map((c) => (
-          <Press key={c.id} on={!ui.off?.[c.id]} title={`${c.way}. ${c.name}`} sub={mainOff || noSupply ? 'No supply' : `${c.ocpd.curve}${c.ocpd.rating}`} onPress={() => breaker(c.id)} />
+          <Press key={c.id} on={!ui.off?.[c.id]} title={`${c.way}. ${c.name}`} sub={mainOff || noSupply ? 'No supply' : ratedAs(c.ocpd)} onPress={() => breaker(c.id)} />
         ))}
       </>
     )

@@ -1,55 +1,59 @@
-import { isStartingBs, MAIN_BS, mainBsOf } from '../certs/mainDevice'
 import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, Copy, Ellipsis, FlipHorizontal2, FlipVertical2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
 import { PartRoof, RoofControls, seeRoof, SeeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
+import { AssetFields, PutOnRegister, RecordLink } from './AssetBits'
+import { BoardForm } from './BoardEditor'
 import { andAttics, storeys } from '../geom/attic'
 import { newRoofWindow } from '../geom/roofwindows'
 import { findRoofWindow, placeInSlope } from '../model/attic'
 import { roofForm, roofOver } from '../geom/roof'
 import { limitOhm, ReadingInput } from './Reading'
 import { CableCores, CableWiring, CorePick, LightCard, RingOffer, RingOpen, SwitchCard, Terminals } from './Wiring'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useState, type ReactNode } from 'react'
 import { holdStill } from '../platform/keyboard'
 import { CableCard } from './CablePick'
 import { MEASURED_ZS_FACTOR, R20, REF_METHOD, isOpen } from '../elec/bs7671'
 import { cableSize, ownSize, sizeText } from '../elec/cables'
-import { boardDemand, boardZdb, calcAll, feedsItself, judgeZs, pointExpectations } from '../elec/calc'
-import { isExpected, over, putReading, reworkZs } from '../elec/readings'
+import { boardDemand, calcAll, judgeZs, pointExpectations } from '../elec/calc'
+import { isExpected, over, putReading } from '../elec/readings'
 import { cableLength, nodeName } from '../elec/routes'
 import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, v, type StairShape } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { deleteSelection } from '../model/actions'
-import { setAssetType } from '../model/assets'
 import { addGrid, assignCircuit, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
-import { ASSET_CATEGORIES, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
+import { POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
 import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
 import { legLabel } from '../model/legs'
 import { cableMakeup, relay } from '../model/lighting'
 import { landTail, removeTail, resumeTail, tailNear } from '../model/placing'
-import { addLevelLike, circuitRef, feedBoard, findOpening, findRoom, findStair, findWall, roomContents, rotateStair, sameNode, seatStair, setBoardPhases, syncSpaces, today } from '../model/ops'
-import { ASSET_TYPES, ROAD_KIND, ROAD_KINDS, buildingCode, isLinked, setBuildingCode } from '../model/site'
+import { count, several } from '../model/included'
+import { addLevelLike, circuitRef, findOpening, findRoom, findStair, findWall, plural, roomContents, rotateStair, sameNode, seatStair, syncSpaces, today, waysUsed } from '../model/ops'
+import { ROAD_KIND, ROAD_KINDS, buildingCode, isLinked, setBuildingCode } from '../model/site'
+import { NOTE_KIND } from '../model/notes'
 import { swapKind } from '../model/place'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
-import type { Asset, Board, Cable, Circuit, ID, JoistDir, ObsCode, Observation, Opening, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
-import { KindIcon, OBS_COLOR } from '../plan/symbols'
+import type { Asset, Cable, Circuit, ID, JoistDir, Opening, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
+import { ItemIcon, KindIcon, OBS_COLOR } from '../plan/symbols'
 import { useTourFolds } from '../tour/state'
-import { Field, Num, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
+import { Field, Fold, Num, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
 import { roomNameOf } from './Diagram'
+import { another } from './Dock'
 import { pickKind } from './ItemTray'
 import { InfoBody } from './InfoCard'
-import { NotesOn } from './NoteBits'
-import { PhotosOn } from './Photos'
+import { KeepAsNote, NoteFields, NotesOn, PutOnReport } from './NoteBits'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
+import { UsualPoints } from './Usual'
 import { holdWalls, moveWalls } from '../model/carry'
 import { fitOpening, keepOpenings } from '../model/openings'
 import { copyRoom } from '../model/copying'
-import { CopyCard, RepeatCard } from './CopyBits'
+import { anotherBuilding, CopyCard, RepeatCard } from './CopyBits'
 import { WALL_THICKNESS, roomSize, setRoomSize } from '../model/rooms'
 import { turnBuilding } from '../model/storeys'
 import { BIG_UP, BIG_WALL, Size, Turn } from '../ui/size'
 import { Heed } from '../ui/Heed'
 import { useFloating } from '../ui/floating'
+import { soon } from '../ui/lazy'
 
 const act = () => useStore.getState()
 
@@ -64,7 +68,7 @@ function Actions(props: { target?: Target; of?: Selection; children?: ReactNode 
       )}
       {props.children}
       <span className="grow" />
-      <button className="btn sm danger" onClick={() => void deleteSelection(props.of)}>
+      <button className="btn sm danger" title="Delete  ( Del )" onClick={() => void deleteSelection(props.of)}>
         <Trash2 size={15} /> Delete
       </button>
     </div>
@@ -236,10 +240,9 @@ function RoomEditor({ id }: { id: ID }) {
         <dt>{r.open || r.source === 'zone' ? 'Boundary' : 'Wall length'}</dt>
         <dd>{fmtM(per, 1)}</dd>
         <dt>In this room</dt>
-        <dd>
-          {inside.points.length} points · {inside.boards.length} boards · {inside.assets.length} assets
-        </dd>
+        <dd>{[inside.points.length && plural(inside.points.length, 'item'), inside.boards.length && plural(inside.boards.length, 'board'), inside.assets.length && plural(inside.assets.length, 'asset')].filter(Boolean).join(' · ') || 'Nothing yet'}</dd>
       </dl>
+      <RoomAdd id={id} />
       {!r.source && <Toggle label="Open area (no walls)" checked={!!r.open} onChange={(v) => set((x) => void (x.open = v), undefined, true)} />}
       {b && floorType(b, l) === 'timber' && !r.open && r.source !== 'zone' && (
         <Field label="Floor joists run" hint={r.joists ? 'Set for this room only.' : 'Following the rest of the floor. Change it here if this room differs.'}>
@@ -276,7 +279,7 @@ function RoomEditor({ id }: { id: ID }) {
             return (
               <ItemRow
                 key={pt.id}
-                icon={<KindIcon kind={pt.kind} color={c?.color ?? 'var(--muted)'} size={20} />}
+                icon={<ItemIcon p={p} pt={pt} color={c?.color ?? 'var(--muted)'} size={20} />}
                 name={pt.label || pointKind(pt.kind).label}
                 sub={c ? c.name : 'not wired'}
                 target={{ t: 'point', id: pt.id }}
@@ -285,8 +288,7 @@ function RoomEditor({ id }: { id: ID }) {
           })}
         </div>
       )}
-      <RoomAdd id={id} />
-      <Text label="Remarks" value={r.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rnotes${id}`)} />
+
       <div className="tiny faint">
         {r.source === 'walls'
           ? 'This space follows the walls around it. To reshape it, tap one of its walls and drag the wall or its ends.'
@@ -333,18 +335,17 @@ function RoomEditor({ id }: { id: ID }) {
   )
 }
 
-const GRID_KINDS = ['downlight', 'light', 'batten', 'smoke']
+const GRID_KINDS = ['downlight', 'light', 'batten', 'panel-light', 'high-bay', 'emergency-light', 'smoke']
 
 /** Quick ways to put electrics in a room: pick an item to tap in, or lay lights out in a grid. */
 function RoomAdd({ id }: { id: ID }) {
   const [kind, setKind] = useState('downlight')
   const [rows, setRows] = useState(2)
   const [per, setPer] = useState(3)
-  const n = rows * per
-  const name = kindName(kind).toLowerCase()
   return (
     <div className="col gap4">
       <div className="section-title">Add to this room</div>
+      <UsualPoints id={id} />
       <div className="label-picks">
         {['socket2', 'light', 'switch1', 'smoke'].map((k) => (
           <button key={k} className="label-pick" onClick={() => pickKind(k)} title={`Tap where each ${kindName(k).toLowerCase()} goes`}>
@@ -353,39 +354,32 @@ function RoomAdd({ id }: { id: ID }) {
         ))}
       </div>
       <div className="card tight col gap4">
-        <div className="row" style={{ gap: 8 }}>
-          <span className="small bold" style={{ flex: '0 0 auto' }}>
-            Lay out a grid of
-          </span>
-          <select className="input grow" style={{ height: 34, minWidth: 0 }} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Item to lay out">
+        <Fold title="Lay out a grid" say="Rows of lights, evenly over the room">
+          <select className="input" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="What to set out">
             {GRID_KINDS.map((k) => (
               <option key={k} value={k}>
-                {kindName(k)}s
+                {several(kindName(k))}
               </option>
             ))}
           </select>
-        </div>
-        <Stepper label="Rows" value={rows} min={1} max={40} onChange={setRows} />
-        <Stepper label="In each row" value={per} min={1} max={40} onChange={setPer} />
-        <button
-          className="btn primary"
-          onClick={() => {
-            const st = act()
-            let res: { placed: number; circuitName?: string } = { placed: 0 }
-            st.mutate((d) => {
-              const f = findRoom(d, id)
-              if (f) res = addGrid(d, f.b.id, f.l.id, f.r.poly.map((q) => ({ x: q.x, y: q.y })), kind, rows, per, st.ui.autoWire)
-            })
-            st.toast(
-              res.placed
-                ? `${res.placed} ${name}${res.placed === 1 ? '' : 's'} added${res.circuitName ? ` on ${res.circuitName}` : st.ui.autoWire && !st.project?.boards.length ? ' — wired when the consumer unit goes in' : ''}`
-                : 'Nothing fitted in this room',
-            )
-          }}
-        >
-          <Plus size={16} /> Add {n} {name}
-          {n === 1 ? '' : 's'}
-        </button>
+          <Stepper label="Rows" value={rows} min={1} max={40} onChange={setRows} />
+          <Stepper label="In each row" value={per} min={1} max={40} onChange={setPer} />
+          <button
+            className="btn primary"
+            onClick={() => {
+              const st = act()
+              let res: { placed: number; circuitName?: string } = { placed: 0 }
+              st.mutate((d) => {
+                const f = findRoom(d, id)
+                if (f) res = addGrid(d, f.b.id, f.l.id, f.r.poly.map((q) => ({ x: q.x, y: q.y })), kind, rows, per, st.ui.autoWire)
+              })
+              if (!res.placed) return st.toast('Nothing fitted in this room')
+              st.toastUndo(`${count(res.placed, kindName(kind))} added${res.circuitName ? ` on ${res.circuitName}` : st.ui.autoWire && !st.project?.boards.length ? '. They are wired when the consumer unit goes in' : ''}`)
+            }}
+          >
+            <Plus size={16} /> Add {count(rows * per, kindName(kind))}
+          </button>
+        </Fold>
       </div>
     </div>
   )
@@ -658,7 +652,7 @@ function StairEditor({ id }: { id: ID }) {
           <Plus size={16} /> Add the level these stairs lead to
         </button>
       )}
-      <Text label="Remarks" value={s.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `stno${id}`)} />
+
       <div className="tiny faint">Drag the stairs on the plan to move them; the dot is the bottom step and the arrow points up. Steps are numbered on the plan while the stairs are selected. In Walk mode you can climb them to the next level.</div>
       <NotesOn on={{ t: 'stair', id }} />
       <Actions target={{ t: 'stair', id }} />
@@ -972,11 +966,11 @@ function PointEditor({ id }: { id: ID }) {
       )}
 
       <Terminals id={id} />
-      <Text label="Remarks" value={pt.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `pn${id}`)} />
+
       <NotesOn on={{ t: 'point', id }} />
       {repeating && <RepeatCard id={id} onDone={() => setRepeating(false)} />}
       <Actions target={{ t: 'point', id }}>
-        <button className="btn sm" title="Place more of the same" onClick={() => pickKind(pt.kind)}>
+        <button className="btn sm" title="Place more of the same, at the same height  ( Ctrl+D )" onClick={() => another({ t: 'point', id })}>
           <Plus size={15} /> Another
         </button>
         {onWall && (
@@ -985,6 +979,7 @@ function PointEditor({ id }: { id: ID }) {
           </button>
         )}
         {pointKind(pt.kind).mount === 'wall' && <SeeOnWall at={pt} wall={(l) => faceFor(l, pt)} />}
+        <PutOnRegister pointId={id} />
         {c && (
           <>
             <button
@@ -1006,128 +1001,19 @@ function PointEditor({ id }: { id: ID }) {
 
 // ───────── Board ─────────
 
-/** Where a wired item is also on the asset register: its code, and the way to its record. */
-function RecordLink({ p, pointId, boardId }: { p: Project; pointId?: ID; boardId?: ID }) {
-  const a = p.assets.find((x) => (pointId ? x.pointId === pointId : x.boardId === boardId))
-  if (!a) return null
-  return (
-    <div className="row record-link">
-      <span className="code-chip">{a.tag}</span>
-      <span className="small muted grow ellipsis">On the asset register</span>
-      <button className="btn sm" onClick={() => act().jump({ tab: 'assets', assetId: a.id })}>
-        <ClipboardList size={15} /> Record
-      </button>
-    </div>
-  )
-}
-
 function BoardEditor({ id }: { id: ID }) {
   const p = useProject()
   const b = p.boards.find((x) => x.id === id)
   if (!b) return null
-  const set = (fn: (x: Board) => void, key?: string) =>
-    act().mutate((d) => {
-      const x = d.boards.find((q) => q.id === id)
-      if (x) fn(x)
-    }, key)
-  const z = boardZdb(p, { ...b, zdb: undefined })
   const dem = boardDemand(p, id)
-  const circuits = p.circuits.filter((c) => c.boardId === id)
-  // never from a circuit that this board feeds itself; whatever is set already is shown
-  const feeders = p.circuits.filter((c) => c.id === b.fedBy || (c.kind === 'distribution' && !feedsItself(p, id, c.id)))
+  const ways = waysUsed(p, b)
   return (
     <>
-      <Text label="Board name" value={b.name} onChange={(v) => set((x) => void (x.name = v), `bn${id}`)} />
-      <RecordLink p={p} boardId={id} />
-      <div className="grid c2">
-        <Select
-          label="Type"
-          value={b.kind}
-          onChange={(v) => set((x) => void (x.kind = v))}
-          options={[
-            { value: 'consumer-unit', label: 'Consumer unit' },
-            { value: 'distribution-board', label: 'Distribution board' },
-            { value: 'feeder-pillar', label: 'Feeder pillar (out of doors)' },
-            { value: 'switch-fuse', label: 'Switch-fuse' },
-            { value: 'isolator', label: 'Isolator' },
-            { value: 'meter', label: 'Meter / intake' },
-          ]}
-        />
-        <Select
-          label="Phases"
-          value={b.phases}
-          onChange={(v) => {
-            let cut = 0
-            act().mutate((d) => void (cut = setBoardPhases(d, id, v as 1 | 3)))
-            if (cut) act().toast(`${cut} three-phase circuit${cut === 1 ? ' is' : 's are'} now on one phase. Check the device and cable of ${cut === 1 ? 'it' : 'each'}.`)
-          }}
-          options={[
-            { value: 1, label: 'Single phase' },
-            { value: 3, label: 'Three phase' },
-          ]}
-        />
-        <Num label="Ways" value={b.ways} min={1} required onChange={(v) => set((x) => void (x.ways = Math.round(v!)), `bw${id}`)} />
-        <Size label="Mounting height" value={b.h} big={BIG_UP} min={0} onChange={(v, visit) => set((x) => void (x.h = v), `bh${id}:${visit}`)} />
-        <Select
-          label="Main device"
-          value={b.mainType}
-          onChange={(v) =>
-            set((x) => {
-              x.mainType = v
-              // the standard goes with the kind of device, unless one was typed
-              if (isStartingBs(x.mainBs)) x.mainBs = MAIN_BS[v]
-            })
-          }
-          options={[
-            { value: 'switch', label: 'Main switch' },
-            { value: 'rcd', label: 'RCD' },
-            { value: 'mcb', label: 'MCB' },
-            { value: 'mccb', label: 'MCCB' },
-            { value: 'fuse', label: 'Fuse' },
-          ]}
-        />
-        <Num label="Rating" unit="A" value={b.mainRating} min={1} required onChange={(v) => set((x) => void (x.mainRating = v!), `br${id}`)} />
-        <Text label="Main device BS (EN)" value={mainBsOf(b)} onChange={(v) => set((x) => void (x.mainBs = v), `bbs${id}`)} />
-        {b.mainType === 'rcd' && (
-          <>
-            <Num label="RCD IΔn" unit="mA" value={b.mainIdn} min={1} onChange={(v) => set((x) => void (x.mainIdn = v), `bid${id}`)} />
-            <Select label="RCD type" value={b.mainRcdType ?? ''} onChange={(v) => set((x) => void (x.mainRcdType = v || undefined))} options={[{ value: '', label: '—' }, 'AC', 'A', 'F', 'B']} />
-            <Num label="RCD time delay" unit="ms" value={b.mainDelay} min={0} placeholder="None" onChange={(v) => set((x) => void (x.mainDelay = v), `bdl${id}`)} />
-          </>
-        )}
-      </div>
-      <Field label="Supplied from">
-        <select value={b.fedBy} onChange={(e) => act().mutate((d) => feedBoard(d, id, e.target.value))}>
-          <option value="origin">Origin of the installation</option>
-          {feeders.map((c) => (
-            <option key={c.id} value={c.id}>
-              {p.boards.find((q) => q.id === c.boardId)?.name} — {circuitRef(p, c)}. {c.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <div className="grid c2">
-        <Num label="Measured Zdb" unit="Ω" value={b.zdb} dp={2} min={0} placeholder={z.missing ? '' : z.z.toFixed(2)} hint={z.missing ? 'The sub-main is not wired yet' : `Model: ${z.z.toFixed(2)} Ω`} onChange={(v) => act().mutate((d) => {
-          const x = d.boards.find((q) => q.id === id)
-          if (x) x.zdb = v
-          reworkZs(d, id)
-        }, `bz${id}`)} />
-        <Num label="Measured Ipf" unit="kA" value={b.ipf} dp={2} min={0} onChange={(v) => set((x) => void (x.ipf = v), `bi${id}`)} />
-      </div>
-      <div className="row between">
-        <Toggle label="Surge protection (SPD)" checked={b.spd} onChange={(v) => set((x) => void (x.spd = v))} />
-        {b.spd && (
-          <select className="input" style={{ width: 92, height: 32 }} value={b.spdType} onChange={(e) => set((x) => void (x.spdType = e.target.value))} aria-label="SPD type">
-            {['T1', 'T2', 'T3', 'T1+2', 'T2+3'].map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        )}
-      </div>
+      <BoardForm id={id} under={<RecordLink p={p} boardId={id} />} />
       <dl className="kv">
         <dt>Circuits</dt>
         <dd>
-          {circuits.length} of {b.ways} ways
+          {ways.used} of {ways.of} ways
         </dd>
         <dt>Estimated demand</dt>
         <dd>
@@ -1136,14 +1022,13 @@ function BoardEditor({ id }: { id: ID }) {
         <dt>Location</dt>
         <dd>{roomNameOf(p, b)}</dd>
       </dl>
-      <Text label="Make" value={b.make} placeholder="Maker and range" onChange={(v) => set((x) => void (x.make = v), `bm${id}`)} />
-      <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bn${id}`)} />
       <NotesOn on={{ t: 'board', id }} />
       <Actions target={{ t: 'board', id }}>
         <button className="btn sm" onClick={() => act().jump({ tab: 'circuits' })}>
           <ClipboardList size={15} /> Schedule
         </button>
         {b.kind !== 'feeder-pillar' && <SeeOnWall at={b} wall={(l) => faceFor(l, b)} />}
+        <PutOnRegister boardId={id} />
       </Actions>
     </>
   )
@@ -1165,51 +1050,7 @@ function AssetEditor({ id }: { id: ID }) {
   const bld = p.buildings.find((b) => b.id === a.buildingId)
   return (
     <>
-      {a.boardId ? (
-        <div className="issue info">This is the record of a board. Its name and place follow the board.</div>
-      ) : (
-        <Text label="Asset name" value={a.name} onChange={(v) => set((x) => void (x.name = v), `an${id}`)} />
-      )}
-      <div className="grid c2">
-        <Text label={`Asset code${p.kind === 'site' && bld ? ` — ${bld.name}` : ''}`} value={a.tag} onChange={(v) => set((x) => void (x.tag = v), `at${id}`)} />
-        <Field label="What it is">
-          <select
-            value={a.kind ?? ''}
-            disabled={linked}
-            onChange={(e) => set((x) => setAssetType(p, x, e.target.value))}
-          >
-            {!a.kind && <option value="">{ASSET_CATEGORIES.find((c) => c.id === a.category)?.label ?? 'Not set'}</option>}
-            <optgroup label="In a building">
-              {ASSET_TYPES.filter((t) => !t.outdoor).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label} — {t.code}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Out of doors">
-              {ASSET_TYPES.filter((t) => t.outdoor).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label} — {t.code}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </Field>
-        <Text label="Make" value={a.make} onChange={(v) => set((x) => void (x.make = v), `am${id}`)} />
-        <Text label="Model" value={a.model} onChange={(v) => set((x) => void (x.model = v), `amo${id}`)} />
-        <Select
-          label="Condition"
-          value={a.condition}
-          onChange={(v) => set((x) => void (x.condition = v))}
-          options={[
-            { value: 'good', label: 'Good' },
-            { value: 'fair', label: 'Fair' },
-            { value: 'poor', label: 'Poor' },
-            { value: 'defective', label: 'Defective' },
-          ]}
-        />
-        <Text label="Next due" type="date" value={a.nextDue} onChange={(v) => set((x) => void (x.nextDue = v))} />
-      </div>
+      <AssetFields id={id} />
       {overdue && <Heed k={`ad:${a.id}`} kind="ad" level="warn" title={[a.tag, a.name].filter(Boolean).join(' ')} text="Inspection or service is overdue." />}
       {!linked && (
         <>
@@ -1302,45 +1143,33 @@ function CableEditor({ id }: { id: ID }) {
 
 // ───────── Observation ─────────
 
-const CODES: { id: ObsCode; label: string }[] = [
-  { id: 'C1', label: 'C1 — Danger present' },
-  { id: 'C2', label: 'C2 — Potentially dangerous' },
-  { id: 'C3', label: 'C3 — Improvement recommended' },
-  { id: 'FI', label: 'FI — Further investigation advised' },
-  { id: 'NOTE', label: 'Note (not coded)' },
-]
+// the same boxes as on a report, fetched when one is opened
+const JobObs = soon(() => import('../certs/ObsFields').then((m) => m.JobObs))
 
 export function ObsEditor({ id }: { id: ID }) {
-  const p = useProject()
-  const o = p.observations.find((x) => x.id === id)
+  const o = useProject().observations.find((x) => x.id === id)
   if (!o) return null
-  const set = (fn: (x: Observation) => void, key?: string) =>
-    act().mutate((d) => {
-      const x = d.observations.find((q) => q.id === id)
-      if (x) fn(x)
-    }, key)
   return (
     <>
-      <div className="outcomes" style={{ display: 'flex', gap: 4 }}>
-        {CODES.map((c) => (
-          <button
-            key={c.id}
-            className="btn sm"
-            title={c.label}
-            style={o.code === c.id ? { background: OBS_COLOR[c.id], borderColor: OBS_COLOR[c.id], color: '#111' } : undefined}
-            onClick={() => set((x) => void (x.code = c.id))}
-          >
-            {c.id === 'NOTE' ? 'Note' : c.id}
-          </button>
-        ))}
-      </div>
-      <div className="tiny muted">{CODES.find((c) => c.id === o.code)?.label}</div>
-      <Text label="What you found" value={o.text} area rows={4} placeholder="As it is to read on the report" onChange={(v) => set((x) => void (x.text = v), `ot${id}`)} />
-      <Text label="Location" value={o.where} placeholder="e.g. Kitchen, left of sink" onChange={(v) => set((x) => void (x.where = v), `ow${id}`)} />
-      <CircuitSelect p={p} value={o.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Related circuit" none="None" />
-      <Toggle label="Resolved / remedied" checked={o.resolved} onChange={(v) => set((x) => void (x.resolved = v))} />
-      <PhotosOn on={{ t: 'obs', id }} />
-      <Actions target={o.x !== undefined ? { t: 'obs', id } : undefined} of={{ t: 'obs', id }} />
+      <Suspense fallback={null}>
+        <JobObs id={id} />
+      </Suspense>
+      <Toggle label="Resolved / remedied" checked={o.resolved} onChange={(v) => act().mutate((d) => d.observations.forEach((x) => x.id === id && (x.resolved = v)))} />
+      <Actions target={o.x !== undefined ? { t: 'obs', id } : undefined} of={{ t: 'obs', id }}>
+        <KeepAsNote id={id} />
+      </Actions>
+    </>
+  )
+}
+
+/** A note put down on the plan. */
+function NotePanel({ id }: { id: ID }) {
+  return (
+    <>
+      <NoteFields id={id} />
+      <Actions target={{ t: 'note', id }}>
+        <PutOnReport id={id} />
+      </Actions>
     </>
   )
 }
@@ -1349,6 +1178,7 @@ export function ObsEditor({ id }: { id: ID }) {
 
 function BuildingEditor({ id }: { id: ID }) {
   const p = useProject()
+  const [copying, setCopying] = useState(false)
   const b = p.buildings.find((x) => x.id === id)
   if (!b) return null
   const set = (fn: (x: (typeof p.buildings)[number]) => void, key?: string) =>
@@ -1373,7 +1203,9 @@ function BuildingEditor({ id }: { id: ID }) {
           <dt>Items out of doors</dt>
           <dd>{p.points.filter((x) => x.buildingId === id).length + p.boards.filter((x) => x.buildingId === id).length}</dd>
         </dl>
-        <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
+        <NotesOn on={{ t: 'building', id }} />
+        {/* a site is never without its grounds; the garden of a house can go again */}
+        {!site && <Actions of={{ t: 'building', id }} />}
       </>
     )
   return (
@@ -1409,10 +1241,13 @@ function BuildingEditor({ id }: { id: ID }) {
       <div className="section-title">Roof and outside walls</div>
       <RoofControls buildingId={id} />
       <SeeRoof buildingId={id} />
-      <Text label="Remarks" value={b.notes} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `bdno${id}`)} />
-      <div className="tiny faint">In Site mode, drag a building to position it on the site.</div>
+      <div className="tiny faint">With the Site tool, drag a building to position it on the site.</div>
       <NotesOn on={{ t: 'building', id }} />
+      {copying && <CopyCard what="building" onCopy={(o) => anotherBuilding(id, o)} />}
       <Actions target={{ t: 'building', id }}>
+        <button className={`btn sm ${copying ? 'on' : ''}`} aria-expanded={copying} onClick={() => setCopying(!copying)} title="Another building the same">
+          <Copy size={15} /> Copy
+        </button>
         {site && (
           <button className="btn sm" onClick={() => act().jump({ tab: 'assets', assetBuilding: id })}>
             <ClipboardList size={15} /> Its assets
@@ -1461,7 +1296,7 @@ function RoadEditor({ id }: { id: ID }) {
         <dt>Corners</dt>
         <dd>{r.pts.length}</dd>
       </dl>
-      <Text label="Remarks" value={r.notes ?? ''} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `rno${id}`)} />
+
       <NotesOn on={{ t: 'road', id }} />
       <div className="tiny faint">Drag a corner to move it. Drag a hollow handle half-way along to make a new corner.{area ? '' : ' A cable under a road needs to be at least 600 mm down, in a duct.'}</div>
       <div className="row" style={{ marginTop: 4 }}>
@@ -1535,7 +1370,7 @@ export function Inspector() {
       if (!pt) return null
       const c = p.circuits.find((x) => x.id === pt.circuitId)
       title = pt.label || pointKind(pt.kind).label
-      icon = <KindIcon kind={pt.kind} color={c?.color ?? 'var(--muted)'} size={24} />
+      icon = <ItemIcon p={p} pt={pt} color={c?.color ?? 'var(--muted)'} size={24} />
       body = <PointEditor key={sel.id} id={sel.id} />
       break
     }
@@ -1565,9 +1400,17 @@ export function Inspector() {
     case 'obs': {
       const o = p.observations.find((x) => x.id === sel.id)
       if (!o) return null
-      title = o.code === 'NOTE' ? 'Note' : `Observation ${o.code}`
-      icon = <span className="dot" style={{ background: OBS_COLOR[o.code], width: 12, height: 12 }} />
+      title = o.code === 'NOTE' ? 'Note' : `Observation ${o.code}`.trim()
+      icon = <span className="dot" style={{ background: OBS_COLOR[o.code || 'NOTE'], width: 12, height: 12 }} />
       body = <ObsEditor id={sel.id} />
+      break
+    }
+    case 'note': {
+      const n = p.notebook?.find((x) => x.id === sel.id)
+      if (!n) return null
+      title = NOTE_KIND[n.kind].label
+      icon = <span className="dot" style={{ background: NOTE_KIND[n.kind].color, width: 12, height: 12 }} />
+      body = <NotePanel key={sel.id} id={sel.id} />
       break
     }
     case 'building': {

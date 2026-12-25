@@ -1,6 +1,6 @@
 # Still to do
 
-Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 19, December 2026. What the app does now is in `README.md`.
+Everything on the earlier lists (certificates, calculations, plan and 3D, attics, screens, working diagrams, and what was carried over from round 9) was finished in rounds 12 to 20, December 2026. What the app does now is in `README.md`.
 
 These are what is left. None of it can be done from the code alone.
 
@@ -12,8 +12,10 @@ These are what is left. None of it can be done from the code alone.
 
 ## Could come later
 
-- An email when a request is answered or another build is shared. At the moment it only shows in the app.
+- An email when a request is answered or another job is sent. At the moment it only shows in the app.
 - Refunding a £5 request from inside the app. At the moment it is done in Stripe.
+- Your prices and bank details for the other engineers in your company. At the moment each puts in their own.
+- Whose each test instrument is, and when it is next due calibration.
 
 ## Needs a real phone or tablet
 

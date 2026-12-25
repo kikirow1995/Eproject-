@@ -3,11 +3,18 @@
 
 import { create } from 'zustand'
 import { accountsOn } from '../account/config'
+import { startAgain, type Bring } from '../model/again'
 import { backupSome, exportProject } from '../model/backup'
+import { bookedWord } from '../model/dates'
 import { archiveJobs, fileJobs, filingOf, makeFolder, pathName, pinJobs } from '../model/filing'
-import { JOB_STATUS } from '../model/progress'
-import { BIN_DAYS, readOnly, useStore } from '../model/store'
-import type { Filing, ID, JobStatus, Project, ProjectMeta, Settings } from '../model/types'
+import { book, fillJob, startName, type JobStart } from '../model/jobstart'
+import { setDone } from '../model/notes'
+import { today } from '../model/ops'
+import { paperId, papersOf, putBack, setStage } from '../model/papers'
+import { JOB_STATUS, moveOn } from '../model/progress'
+import { tradeOf } from '../model/quote'
+import { BIN_DAYS, readOnly, useStore, wayBack, type UI } from '../model/store'
+import type { Booked, Filing, ID, JobStatus, Party, Project, ProjectMeta, Quote, Settings } from '../model/types'
 import { confirmDialog } from '../ui/kit'
 import { whatWentWrong } from './feedback'
 
@@ -30,6 +37,43 @@ export const useJobMenu = create<{ of?: ID[]; step?: 'move'; /** Goes up by one 
 export const jobMenu = (of: ID[], step?: 'move') => useJobMenu.setState({ of, step })
 export const shutJobMenu = (did = false) => useJobMenu.setState((s) => ({ of: undefined, step: undefined, did: s.did + (did ? 1 : 0) }))
 
+/** Whose page is up: everything there is for one client. */
+export const useClientPage = create<{ name?: string }>(() => ({}))
+export const showClient = (name: string) => useClientPage.setState({ name })
+export const shutClient = () => useClientPage.setState({ name: undefined })
+
+/** A sheet about one job over whatever page is up: the day it is booked in for, a copy of it, or word to the client that a test is due. */
+export interface JobSheet {
+  does: 'book' | 'copy' | 'tell'
+  job: ID
+  cert?: ID
+  /** The line it came from in the list of what there is to do, put away once it is done. */
+  line?: string
+}
+export const useJobSheet = create<{ up?: JobSheet }>(() => ({}))
+export const jobSheet = (up: JobSheet) => useJobSheet.setState({ up })
+export const shutJobSheet = () => useJobSheet.setState({ up: undefined })
+
+/** The part of the settings to arrive at, already open. */
+export type SettingsPart = 'company' | 'people' | 'instruments' | 'money' | 'prices' | 'certs' | 'looks' | 'device'
+export const useSettingsAt = create<{ part?: SettingsPart }>(() => ({}))
+export function openSettings(part?: SettingsPart): void {
+  useSettingsAt.setState({ part })
+  st().jump({ screen: 'settings' })
+}
+
+/** The day's log is to come up as soon as this job is on the screen. */
+export const useLogging = create<{ job?: ID }>(() => ({}))
+/** A photo, or a day in the daily log, to be brought up as soon as the page it is on is there: it has been looked for by name. */
+export const useSought = create<{ id?: ID }>(() => ({}))
+
+/** Say what was done to jobs that may not be open, with a way back. */
+const didIt = (words: string, back: () => Promise<unknown>) => st().toastWith(words, { label: 'Undo', run: () => run(back().then(() => st().toast('Put back'))) })
+/** One after another, as each is read, changed and kept. */
+async function each(list: readonly ProjectMeta[], fn: (m: ProjectMeta) => Promise<unknown>): Promise<void> {
+  for (const m of list) await fn(m)
+}
+
 /** Change a job where it is kept, whether or not it is the one that is open. */
 export async function changeJob(id: ID, fn: (d: Project) => void): Promise<boolean> {
   if ((st().own ?? st().project)?.id !== id) return st().changeOther(id, fn)
@@ -39,6 +83,20 @@ export async function changeJob(id: ID, fn: (d: Project) => void): Promise<boole
   if (stuck) return false
   await st().save()
   return true
+}
+
+/** Open a job at one of its pages, with a way straight back to here. */
+export async function openAt(id: ID, ui: Partial<UI> = {}): Promise<boolean> {
+  const from = wayBack(st())
+  const here = () => (st().own ?? st().project)?.id === id
+  if (!here()) await st().openProject(id)
+  if (!here()) return false
+  st().setUi({ screen: 'project', ...ui, from })
+  return true
+}
+export const openCert = (job: ID, certId: ID) => openAt(job, { tab: 'certs', certId })
+export async function logToday(job: ID): Promise<void> {
+  if (await openAt(job, { tab: 'progress' })) useLogging.setState({ job })
 }
 
 /** The list on the Jobs page, at a folder, at the archive, or with only some of them showing. */
@@ -104,33 +162,88 @@ export async function renameJob(m: ProjectMeta, name: string): Promise<void> {
   const to = name.trim()
   if (!to || to === m.name) return
   if (!(await changeJob(m.id, (d) => void (d.name = to)))) return
-  st().toastWith(`Now called ${to}`, { label: 'Undo', run: () => run(changeJob(m.id, (d) => void (d.name = m.name)).then((ok) => ok && st().toast('Put back'))) })
+  didIt(`Now called ${to}`, () => changeJob(m.id, (d) => void (d.name = m.name)))
+}
+
+/** Booked in for a day, or for no day after all. The job is then as far on as being booked in, if it was not already. */
+export async function bookIn(m: ProjectMeta, on: Booked | undefined): Promise<void> {
+  const done = await changeJob(m.id, (d) => {
+    book(d, on)
+    if (on) moveOn(d, 'booked')
+  })
+  if (done)
+    didIt(on ? `${called([m])} is booked in for ${bookedWord(on, today())}` : `${called([m])} is not booked in for a day now`, () =>
+      changeJob(m.id, (d) => {
+        book(d, m.booked)
+        if (m.status) d.status = m.status
+        else delete d.status
+      }),
+    )
+}
+
+/** A note ticked off from outside its job. */
+export async function noteDone(m: ProjectMeta, note: ID): Promise<void> {
+  if (await changeJob(m.id, (d) => setDone(d, note, true))) didIt('Done', () => changeJob(m.id, (d) => setDone(d, note, false)))
+}
+
+/** What was put right for a client on one job, put right on these too. */
+export async function changeClient(list: readonly ProjectMeta[], to: Partial<Party>): Promise<void> {
+  const did: ProjectMeta[] = []
+  for (const m of list) if (await changeJob(m.id, (d) => void Object.assign(d.client, to))) did.push(m)
+  const had = (m: ProjectMeta) => Object.fromEntries(Object.keys(to).map((k) => [k, m.client?.[k as keyof Party] ?? '']))
+  if (did.length) didIt(`${called(did)} changed too`, () => each(did, (m) => changeJob(m.id, (d) => void Object.assign(d.client, had(m)))))
 }
 
 export async function setStatus(list: readonly ProjectMeta[], to: JobStatus | undefined): Promise<void> {
   const did: ProjectMeta[] = []
-  const put = (id: ID, s: JobStatus | undefined) => changeJob(id, (d) => void (s ? (d.status = s) : delete d.status))
-  for (const m of list) if (m.status !== to && !m.sharedBy && (await put(m.id, to))) did.push(m)
-  if (!did.length) return
-  st().toastWith(`${called(did)}: ${to ? JOB_STATUS[to].label.toLowerCase() : 'stage taken off'}`, {
-    label: 'Undo',
-    run: () =>
-      run(
-        (async () => {
-          for (const m of did) await put(m.id, m.status)
-          st().toast('Put back')
-        })(),
+  // the invoices that are paid along with it, as they were
+  const was = new Map<ID, Quote[]>()
+  for (const m of list) {
+    if (m.status === to || m.sharedBy) continue
+    const done = await changeJob(m.id, (d) => {
+      const had = JSON.parse(JSON.stringify(papersOf(d))) as Quote[]
+      const paid = setStage(d, to, tradeOf(st().settings)).map(paperId)
+      was.set(m.id, had.filter((q) => paid.includes(paperId(q))))
+    })
+    if (done) did.push(m)
+  }
+  const paid = did.flatMap((m) => was.get(m.id)!)
+  const too = paid.length === 1 ? `, with invoice ${paid[0].invoice!.number}` : paid.length ? `, with ${paid.length} invoices` : ''
+  if (did.length)
+    didIt(`${called(did)}: ${to ? JOB_STATUS[to].label.toLowerCase() : 'stage taken off'}${too}`, () =>
+      each(did, (m) =>
+        changeJob(m.id, (d) => {
+          for (const q of was.get(m.id)!) putBack(d, q)
+          if (m.status) d.status = m.status
+          else delete d.status
+        }),
       ),
-  })
+    )
 }
 
 export const backUp = (list: readonly ProjectMeta[]) => run(list.length === 1 ? exportProject(list[0].id) : backupSome(list.map((m) => m.id)))
 
-export async function copyJob(m: ProjectMeta): Promise<void> {
-  const had = new Set(st().index.map((x) => x.id))
-  await st().duplicateProject(m.id)
-  const made = st().index.find((x) => !had.has(x.id))
-  if (made) st().toastWith(`${made.name} made`, { label: 'Open it', run: () => run(st().openProject(made.id)) })
+/** A new job from what was filled in for it, opened. `into`: the folder it goes in. Gives back which it is, once it is there. */
+export async function startJob(v: JobStart, into?: ID): Promise<{ id: ID; name: string } | undefined> {
+  let made: ID | undefined
+  await st().createProject(v.name.trim() || startName(v), false, v.kind === 'none' ? 'certs' : v.kind, (p) => {
+    fillJob(p, v)
+    made = p.id
+    if (into) st().setSettings((s) => fileJobs(s, [p.id], into))
+  })
+  const p = st().project
+  return p && p.id === made ? { id: p.id, name: p.name } : undefined
+}
+
+/** The same job again at another place, with only what was asked for of what belongs to the first one. */
+export async function copyJob(m: ProjectMeta, v: JobStart, bring: Bring): Promise<void> {
+  const name = v.name.trim() || startName(v) || `${m.name} (copy)`
+  const id = await st().duplicateProject(m.id, (p) => {
+    startAgain(p, bring)
+    fillJob(p, v)
+    p.name = name
+  })
+  if (id) st().toastWith(`${name} made`, { label: 'Open it', run: () => run(st().openProject(id)) })
 }
 
 /** To the page where a job is sent from. */
@@ -141,11 +254,13 @@ export async function deleteJobs(list: readonly ProjectMeta[]): Promise<boolean>
   const one = list.length === 1 ? list[0] : undefined
   const mine = list.filter((m) => !m.sharedBy)
   const from = accountsOn ? 'your account and every device you use' : 'this device'
+  // the account sees to that by itself, and gives it back to them if the job is put back
+  const theirs = accountsOn && mine.length ? ` A customer who has a copy of ${mine.length === 1 ? 'it' : 'one'} stops seeing it, until it is put back.` : ''
   const text = one?.sharedBy
     ? 'This read-only copy will be removed from this device. Whoever shared it with you still has the job itself.'
     : one
-      ? `The model, test results and certificates in this job will be removed from ${from}. You can bring it back from Recently deleted for ${BIN_DAYS} days.`
-      : `The models, test results and certificates in them will be removed from ${mine.length ? from : 'this device'}. You can bring any of them back from Recently deleted for ${BIN_DAYS} days.`
+      ? `The model, test results and certificates in this job will be removed from ${from}. You can bring it back from Recently deleted for ${BIN_DAYS} days.${theirs}`
+      : `The models, test results and certificates in them will be removed from ${mine.length ? from : 'this device'}. You can bring any of them back from Recently deleted for ${BIN_DAYS} days.${theirs}`
   if (!(await confirmDialog(one ? `Delete “${one.name}”?` : `Delete ${count(list.length)}?`, text))) return false
   for (const m of list) await st().binProject(m.id)
   const keys = list.flatMap((m) => st().bin.find((x) => x.meta.id === m.id)?.key ?? [])

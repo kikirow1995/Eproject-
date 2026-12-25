@@ -1,12 +1,16 @@
-import { CloudOff, CreditCard, HardHat, KeyRound, LogOut, RefreshCw, UserPlus } from 'lucide-react'
+import { CloudOff, CreditCard, HardHat, KeyRound, LogOut, Mail, RefreshCw, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { uid } from '../model/ops'
 import { useStore } from '../model/store'
 import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
-import { ask, check, db, leave, sorry } from './api'
-import { PackOffer, PayButton, usePack } from './Paywall'
+import { ask, check, db, here, leave, sorry } from './api'
+import { goodEmail, tidy } from './contacts'
+import { usePack } from './packs'
+import { PackOffer, PayButton } from './Paywall'
 import { Password } from './SignIn'
-import { type Handed, type LinkTo, SendLink } from './SendLink'
+import type { Handed } from './SendLink'
 import { paidUp, pounds, type Standing, useAccount } from './state'
+import { linkFor, sayTo } from './words'
 import { syncNow, unsentIds } from './sync'
 import { Terms } from './Terms'
 
@@ -135,6 +139,13 @@ interface Mate {
   agreed_at: string | null
 }
 
+/** Put somebody in the list of the engineers whose names and signatures go on certificates, unless they are in it. */
+export function signs(name: string): void {
+  const n = name.trim()
+  const { settings, setSettings } = useStore.getState()
+  if (n && !settings.engineers.some((e) => e.name.trim().toLowerCase() === n.toLowerCase())) setSettings((d) => void d.engineers.push({ id: uid(), name: n, position: 'Electrician', signature: '' }))
+}
+
 /** The other engineers in the company. */
 function Team({ me }: { me: Standing }) {
   const prices = useAccount((s) => s.prices)
@@ -153,7 +164,6 @@ function Team({ me }: { me: Standing }) {
   useEffect(load, [me.firm])
   // the creator can always hand somebody a link, whether or not emails have been set up
   const byHand = me.role === 'creator'
-  const [link, setLink] = useState<LinkTo>()
   const cost = me.free || !prices ? '' : `${pounds(prices.engineer_extra)} a month is added to what you pay. `
   const set = async (x: Mate, on: boolean) => {
     if (on && cost && !(await confirmDialog(`Let ${x.name || x.email} back in?`, cost, 'Let them in', false))) return
@@ -174,25 +184,29 @@ function Team({ me }: { me: Standing }) {
       </div>
       <p className="small muted">You all work on the same jobs, under the same badge. The badge and company details are the ones in your Settings.</p>
       {list?.map((x) => (
-        <div key={x.id} className="who-line">
+        <div key={x.id} className="who-line has-it">
           <HardHat size={17} color="var(--muted)" />
           <div className="grow">
-            <div className="bold ellipsis">
-              {x.name || x.email}
-              {x.id === me.id ? ' (you)' : ''}
+            <div className="row wrap" style={{ gap: 6 }}>
+              <span className="bold two-lines">
+                {x.name || x.email}
+                {x.id === me.id ? ' (you)' : ''}
+              </span>
+              {x.status === 'removed' ? <span className="chip bad">Off</span> : !x.agreed_at && <span className="chip warn">Not joined yet</span>}
             </div>
-            <div className="tiny muted ellipsis">{x.email}</div>
+            {x.name && <div className="tiny muted two-lines">{x.email}</div>}
           </div>
-          {x.status === 'removed' ? <span className="chip bad">Off</span> : !x.agreed_at && <span className="chip warn">Not joined yet</span>}
-          {byHand && x.id !== me.id && x.status !== 'removed' && (
-            <button className="btn sm" onClick={() => void tryTo(async () => setLink({ ...(await ask<Handed>('people', { do: 'link', id: x.id })), name: x.name, role: 'engineer', free: true }))}>
-              {x.agreed_at ? 'New password' : 'Send their link'}
-            </button>
-          )}
           {x.id !== me.id && (
-            <button className="btn sm" onClick={() => void set(x, x.status === 'removed')}>
-              {x.status === 'removed' ? 'Let back in' : 'Take off'}
-            </button>
+            <div className="acts">
+              {byHand && x.status !== 'removed' && (
+                <button className="btn sm" onClick={() => void tryTo(async () => sayTo(await linkFor({ id: x.id, email: x.email, name: x.name, role: 'engineer', free: true })))}>
+                  {x.agreed_at ? 'New password' : 'Send their link'}
+                </button>
+              )}
+              <button className="btn sm" onClick={() => void set(x, x.status === 'removed')}>
+                {x.status === 'removed' ? 'Let back in' : 'Take off'}
+              </button>
+            </div>
           )}
         </div>
       ))}
@@ -204,14 +218,16 @@ function Team({ me }: { me: Standing }) {
           footer={
             <button
               className="btn primary"
-              disabled={busy}
+              disabled={busy || !goodEmail(email)}
               onClick={() => {
                 setBusy(true)
                 const who = { do: 'add-engineer', email, name }
-                const add = byHand ? async () => setLink({ ...(await ask<Handed>('billing', { ...who, link: true })), name, role: 'engineer', free: true, email: () => ask('billing', who) }) : () => ask('billing', who)
+                const add = byHand ? async () => sayTo({ ...(await ask<Handed>('billing', { ...who, link: true })), name, role: 'engineer', free: true, email: () => ask('billing', who) }) : () => ask('billing', who)
                 void tryTo(add, byHand ? undefined : `An email is on its way to ${email.trim()}.`).then(async (ok) => {
                   setBusy(false)
                   if (!ok) return
+                  // whoever is with the company signs its certificates too
+                  signs(name)
                   setAdding(false)
                   setName('')
                   setEmail('')
@@ -226,7 +242,7 @@ function Team({ me }: { me: Standing }) {
         >
           <div className="col gap12">
             <Text label="Name" value={name} onChange={setName} />
-            <Text label="Email" value={email} onChange={setEmail} />
+            <Text label="Email" type="email" value={email} onChange={setEmail} />
             <p className="small muted">
               {cost}
               {byHand ? 'You get a link to send them, by text, WhatsApp or email. They choose a password' : 'They get an email with a link to choose a password'}, and then see all of your company’s jobs.
@@ -234,7 +250,6 @@ function Team({ me }: { me: Standing }) {
           </div>
         </Modal>
       )}
-      {link && <SendLink to={link} onClose={() => setLink(undefined)} />}
     </div>
   )
 }
@@ -242,7 +257,7 @@ function Team({ me }: { me: Standing }) {
 function You({ me }: { me: Standing }) {
   const [name, setName] = useState(me.name)
   const [phone, setPhone] = useState(me.phone)
-  const [changing, setChanging] = useState(false)
+  const [changing, setChanging] = useState<'password' | 'email'>()
   const [password, setPassword] = useState('')
   const save = async () => {
     if (name === me.name && phone === me.phone) return
@@ -267,17 +282,21 @@ function You({ me }: { me: Standing }) {
       </div>
       <div className="small muted">Signed in as {me.email}</div>
       <div className="row wrap" style={{ gap: 8 }}>
-        <button className="btn" onClick={() => setChanging(true)}>
+        <button className="btn" onClick={() => setChanging('email')}>
+          <Mail size={16} /> Change email
+        </button>
+        <button className="btn" onClick={() => setChanging('password')}>
           <KeyRound size={16} /> Change password
         </button>
         <button className="btn" onClick={() => void out()} data-tour="sign-out">
           <LogOut size={16} /> Sign out
         </button>
       </div>
-      {changing && (
+      {changing === 'email' && <NewEmail me={me} onClose={() => setChanging(undefined)} />}
+      {changing === 'password' && (
         <Modal
           title="Change your password"
-          onClose={() => setChanging(false)}
+          onClose={() => setChanging(undefined)}
           footer={
             <button
               className="btn primary"
@@ -286,7 +305,7 @@ function You({ me }: { me: Standing }) {
                   if (password.length < 8) throw new Error('Choose a longer password: at least 8 characters.')
                   const { error } = await db.auth.updateUser({ password })
                   if (error) throw error
-                }, 'Your password has been changed.').then((ok) => ok && (setChanging(false), setPassword('')))
+                }, 'Your password has been changed.').then((ok) => ok && (setChanging(undefined), setPassword('')))
               }
             >
               Change it
@@ -297,6 +316,51 @@ function You({ me }: { me: Standing }) {
         </Modal>
       )}
     </div>
+  )
+}
+
+/**
+ * Another address to sign in with. What has been shared with somebody goes by it, so anybody else has to show that it is
+ * theirs, by opening the email sent there. The creator, who sees everything as it is, has nothing to show.
+ */
+function NewEmail({ me, onClose }: { me: Standing; onClose: () => void }) {
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const creator = me.role === 'creator'
+  const change = (to: string) => ask('people', { do: 'change', id: me.id, name: me.name, phone: me.phone, email: to }).then(check)
+  const go = async () => {
+    setBusy(true)
+    const to = tidy(email)
+    const ok = await tryTo(async () => {
+      if (creator) {
+        await change(to)
+        return useStore.getState().toastWith(`You sign in with ${to} from now on.`, { label: 'Undo', run: () => void tryTo(() => change(me.email), `You sign in with ${me.email} again.`) })
+      }
+      const { error } = await db.auth.updateUser({ email: to }, { emailRedirectTo: here() })
+      if (error && (/not authorized|sending/i.test(error.message) || error.code === 'email_address_not_authorized')) throw new Error('The app cannot send emails yet. Ask whoever runs it to change your email for you: they can do it in a moment.')
+      if (error) throw error
+      say(`An email is on its way to ${to}. Open the link in it, and that is the address you sign in with.`, 9000)
+    })
+    setBusy(false)
+    if (ok) onClose()
+  }
+  return (
+    <Modal
+      title="Change your email"
+      onClose={onClose}
+      footer={
+        <button className="btn primary" disabled={busy || !goodEmail(email) || tidy(email) === me.email} onClick={() => void go()}>
+          {busy ? 'One moment…' : 'Change it'}
+        </button>
+      }
+    >
+      <div className="col gap12">
+        <Text label="New email" type="email" value={email} onChange={setEmail} />
+        <p className="small muted">
+          {creator ? 'You sign in with it from then on, with the password you have, so check that it is right.' : 'An email goes there with a link in it, to show that it is yours. What has been shared with you goes with it, and your password stays the same.'}
+        </p>
+      </div>
+    </Modal>
   )
 }
 

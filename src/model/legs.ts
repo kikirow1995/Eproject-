@@ -57,12 +57,14 @@ export function legFor(route: RouteMode, levelId: string, h: number | undefined)
   return { in: route, levelId, h }
 }
 
-const LEG_LABEL: Record<Leg['in'], string> = { ceiling: 'Ceiling void', floor: 'Under the floor', wall: 'In the wall', direct: 'On the surface' }
+/** Where a cable can be run, in the words used for it everywhere. */
+export const ROUTE_NAME: Record<RouteMode, string> = { auto: 'The usual place', ceiling: 'Above the ceiling', floor: 'Under the floor', wall: 'In the wall', direct: 'On the surface' }
+export const ROUTES = (Object.keys(ROUTE_NAME) as RouteMode[]).map((value) => ({ value, label: ROUTE_NAME[value] }))
 
 /** A stretch in a few words: "In the wall, 1.20 m up (First floor)". */
 export function legLabel(p: Project, leg: Leg | null | undefined, home?: Level): string {
   if (!leg) return 'As the cable'
-  let where = LEG_LABEL[leg.in]
+  let where = ROUTE_NAME[leg.in]
   if ((leg.in === 'wall' || leg.in === 'direct') && leg.h !== undefined) where += `, ${leg.h.toFixed(2)} m up`
   if (leg.levelId && leg.levelId !== home?.id) {
     for (const b of p.buildings) {

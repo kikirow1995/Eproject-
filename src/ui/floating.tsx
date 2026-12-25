@@ -5,6 +5,7 @@
 
 import { ChevronDown, ChevronUp, GripVertical, RotateCcw } from 'lucide-react'
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as Press, type ReactNode } from 'react'
+import { keepSmall, readSome } from '../platform/small'
 
 export interface Place {
   /** How far across and down it is, of the room left over: 0 is hard to the left or the top, 1 to the right or the bottom. */
@@ -21,20 +22,8 @@ const KEEP = 'eproject-panels'
 const GAP = 6
 const LEAST = { w: 170, h: 96 }
 
-const all = (): Record<string, Place | undefined> => {
-  try {
-    return (JSON.parse(localStorage.getItem(KEEP) ?? '{}') as Record<string, Place>) ?? {}
-  } catch {
-    return {}
-  }
-}
-const keep = (key: string, p: Place | undefined) => {
-  try {
-    localStorage.setItem(KEEP, JSON.stringify({ ...all(), [key]: p }))
-  } catch {
-    // not kept for next time, but it still moves
-  }
-}
+const all = () => readSome<Place>(KEEP)
+const keep = (key: string, p: Place | undefined) => keepSmall(KEEP, JSON.stringify({ ...all(), [key]: p }))
 
 /** Where something of this size goes, in the room there is. */
 export function spot(at: Pick<Place, 'x' | 'y'>, size: { w: number; h: number }, room: { w: number; h: number }): { left: number; top: number } {

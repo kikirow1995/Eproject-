@@ -29,3 +29,11 @@ export async function sendFile(blob: Blob, name: string, title: string, text = '
   await downloadBlob(blob, name)
   return 'saved'
 }
+
+/** For where there is no Share sheet: the file is saved, to be attached by hand to an email that opens with the words in it. A web page cannot do that part. */
+export async function writeEmail(file: { blob: Blob; name: string }, email: string, title: string, text: string): Promise<void> {
+  await downloadBlob(file.blob, file.name)
+  const a = document.createElement('a')
+  a.href = `mailto:${encodeURIComponent(email.trim()).replace(/%40/g, '@')}?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(text)}`
+  a.click()
+}

@@ -8,47 +8,16 @@ import { merge, overlap, subtract, type Region } from '../geom/regions'
 import { GROUND_KIND, groundFloor, groundPieces, heightIn, isLine, slopes, type GroundPiece, type Patch } from '../model/ground'
 import type { Ground, GroundKind, Project, Road, Vec2 } from '../model/types'
 import { mergedMesh } from './mesh'
+import { canvas, patterns, rng, speckle, tiled } from './finishes'
 import { fenceBays } from './walk'
 
 /** How far below its nominal height a surface is laid, so that paths and floors at the same height lie cleanly over it. */
 const SINK = 0.01
 
-function canvas(size: number, base: string): [HTMLCanvasElement, CanvasRenderingContext2D] {
-  const c = document.createElement('canvas')
-  c.width = c.height = size
-  const g = c.getContext('2d')!
-  g.fillStyle = base
-  g.fillRect(0, 0, size, size)
-  return [c, g]
-}
-
-function finish(c: HTMLCanvasElement, tile: number): THREE.CanvasTexture {
-  const t = new THREE.CanvasTexture(c)
-  t.wrapS = t.wrapT = THREE.RepeatWrapping
-  t.colorSpace = THREE.SRGBColorSpace
-  t.repeat.set(1 / tile, 1 / tile)
-  t.anisotropy = 4
-  return t
-}
-
-const rng = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
-
-/** Speckle that wraps cleanly at the edges of the tile. */
-function speckle(g: CanvasRenderingContext2D, size: number, n: number, seed: number, colours: string[], min = 1, max = 4) {
-  const rnd = rng(seed)
-  for (let i = 0; i < n; i++) {
-    const x = rnd() * size
-    const y = rnd() * size
-    const r = min + rnd() * (max - min)
-    g.fillStyle = colours[Math.floor(rnd() * colours.length)]
-    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) g.fillRect(x + ox, y + oy, r, r)
-  }
-}
-
 type Finish = GroundKind | 'earth' | 'brick' | 'leaf' | 'panel'
-/** Drawn once and kept: a finish thrown away with the mesh it was on is simply sent to the graphics card again. */
-const DRAWN = new Map<Finish, THREE.CanvasTexture>()
-function texture(kind: Finish): THREE.CanvasTexture {
+/** Drawn once and kept. */
+const DRAWN = patterns<Finish>()
+export function texture(kind: Finish): THREE.CanvasTexture {
   let t = DRAWN.get(kind)
   if (!t) {
     t = draw(kind)
@@ -65,7 +34,7 @@ function draw(kind: Finish): THREE.CanvasTexture {
       g.fillStyle = 'rgba(255,255,255,.07)'
       g.fillRect(0, 0, 128, 256)
       speckle(g, 256, 3200, 11, ['rgba(50,110,45,.16)', 'rgba(150,200,110,.14)', 'rgba(90,150,70,.18)'], 1, 3)
-      return finish(c, 2)
+      return tiled(c, 2)
     }
     case 'patio': {
       const [c, g] = canvas(256, '#c9c3b6')
@@ -81,7 +50,7 @@ function draw(kind: Finish): THREE.CanvasTexture {
         g.fillRect(q, 0, 3, 256)
         g.fillRect(0, q, 256, 3)
       }
-      return finish(c, 1.2)
+      return tiled(c, 1.2)
     }
     case 'decking': {
       const [c, g] = canvas(256, '#b08a5c')
@@ -98,7 +67,7 @@ function draw(kind: Finish): THREE.CanvasTexture {
         g.fillRect(0, y, 256, 2.5)
         g.fillRect((i * 97) % 256, y, 2, 256 / n)
       }
-      return finish(c, 1.12)
+      return tiled(c, 1.12)
     }
     case 'paving': {
       const [c, g] = canvas(256, '#b8846a')
@@ -114,18 +83,18 @@ function draw(kind: Finish): THREE.CanvasTexture {
           g.lineWidth = 2
           g.strokeRect(x, j * bh, bw, bh)
         }
-      return finish(c, 0.8)
+      return tiled(c, 0.8)
     }
     case 'gravel': {
       const [c, g] = canvas(256, '#cfc6ad')
       speckle(g, 256, 2600, 17, ['#a69c82', '#b9af95', '#e2dac4', '#8f866e', '#d8cfb6'], 2, 5)
-      return finish(c, 1)
+      return tiled(c, 1)
     }
     case 'bed':
     case 'earth': {
       const [c, g] = canvas(128, kind === 'bed' ? '#6b4a2e' : '#7a6046')
       speckle(g, 128, 700, 29, ['rgba(40,25,10,.3)', 'rgba(150,110,70,.25)', 'rgba(90,60,35,.3)'], 1, 4)
-      return finish(c, 1)
+      return tiled(c, 1)
     }
     case 'pond': {
       const [c, g] = canvas(256, '#4f93bb')
@@ -143,7 +112,7 @@ function draw(kind: Finish): THREE.CanvasTexture {
           g.stroke()
         }
       }
-      return finish(c, 2)
+      return tiled(c, 2)
     }
     case 'brick': {
       const [c, g] = canvas(256, '#a4553c')
@@ -159,12 +128,12 @@ function draw(kind: Finish): THREE.CanvasTexture {
           g.lineWidth = 2
           g.strokeRect(x, j * bh, bw, bh)
         }
-      return finish(c, 0.9)
+      return tiled(c, 0.9)
     }
     case 'leaf': {
       const [c, g] = canvas(128, '#48783c')
       speckle(g, 128, 900, 51, ['rgba(30,70,25,.5)', 'rgba(120,170,90,.45)', 'rgba(70,120,55,.5)'], 2, 6)
-      return finish(c, 0.8)
+      return tiled(c, 0.8)
     }
     case 'panel': {
       // feather-edge boards, upright
@@ -176,12 +145,12 @@ function draw(kind: Finish): THREE.CanvasTexture {
         g.fillStyle = 'rgba(45,28,12,.7)'
         g.fillRect(i * 16, 0, 1.5, 128)
       }
-      return finish(c, 0.96)
+      return tiled(c, 0.96)
     }
     default: {
       const [c, g] = canvas(64, '#a9a69c')
       speckle(g, 64, 160, 71, ['rgba(80,80,70,.15)', 'rgba(255,255,255,.12)'], 1, 3)
-      return finish(c, 0.6)
+      return tiled(c, 0.6)
     }
   }
 }

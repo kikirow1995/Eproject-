@@ -1,10 +1,10 @@
-// Making more of what is there: another room or floor the same, and more of an
-// item along its wall.
+// Making more of what is there: another room, floor or building the same, and
+// more of an item along its wall.
 
 import { Copy, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { kindName } from '../model/catalog'
-import type { CopyWiring } from '../model/copying'
+import { copyBuilding, type CopyWiring } from '../model/copying'
 import { repeatPlaces, repeatPoint, type Way } from '../model/repeat'
 import { useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
@@ -14,32 +14,61 @@ import { Stepper } from './StairShapes'
 
 export type FloorCopy = CopyWiring | 'walls'
 
-export function CopyCard(props: { what: 'room' | 'floor'; onCopy: (o: { mirror: boolean; wiring: FloorCopy }) => void }) {
+/** Make another of a building and go to it. Where it stands is a guess, so moving it is one press away. */
+export function anotherBuilding(id: ID, { mirror, wiring }: { mirror: boolean; wiring: FloorCopy }) {
+  const { mutate, setUi, toastUndo } = useStore.getState()
+  if (wiring === 'walls') return
+  let nid: ID | undefined
+  mutate((d) => {
+    nid = copyBuilding(d, id, { mirror, wiring })
+  })
+  const made = useStore.getState().project?.buildings.find((x) => x.id === nid)
+  if (!made) return
+  setUi({ buildingId: made.id, levelId: made.levels[0].id, selection: null, panel: 'none' })
+  toastUndo(`${made.name} added beside it`, { label: 'Move it', run: () => setUi({ tool: 'site', mode: '2d' }) })
+}
+
+/** What each has to choose from, in words, the usual one first. */
+const COPIES: Record<'room' | 'floor' | 'building', { label: string; add: string; ways: [FloorCopy, string, string][] }> = {
+  room: {
+    label: 'What to copy',
+    add: 'Add the room beside it',
+    ways: [
+      ['same', 'With its electrics, on the same circuits', 'Everything in it is copied and joined to the circuits that are there. Cookers, showers and the like get their own.'],
+      ['new', 'With its electrics, on new circuits', 'Everything in it is copied, with circuits of its own at the board.'],
+      ['none', 'The room, without electrics', 'The room, its doors and its windows are copied. Sockets, lights and boards are not.'],
+    ],
+  },
+  floor: {
+    label: 'Copy to a new floor on top',
+    add: 'Add the floor',
+    ways: [
+      ['walls', 'Just the walls and windows', 'The same walls and windows. Doors, room names and electrics are left out.'],
+      ['none', 'The rooms, without electrics', 'Rooms, doors and windows are copied. Sockets, lights and boards are not.'],
+      ['same', 'With its electrics, on the same circuits', 'Everything on it is copied and joined to the circuits that are there. Cookers, showers and the like get their own.'],
+      ['new', 'With its electrics, on new circuits', 'Everything on it is copied, with circuits of its own at the board — for a flat, or a floor wired by itself.'],
+    ],
+  },
+  building: {
+    label: 'What to copy',
+    add: 'Add the building beside it',
+    ways: [
+      ['new', 'With its electrics', 'Every floor, the roof and everything in it is copied, with boards and circuits of its own.'],
+      ['none', 'The building, without electrics', 'Every floor, the roof, the doors and the windows are copied. Sockets, lights and boards are not.'],
+    ],
+  },
+}
+
+export function CopyCard({ what, onCopy }: { what: 'room' | 'floor' | 'building'; onCopy: (o: { mirror: boolean; wiring: FloorCopy }) => void }) {
+  const { label, add, ways } = COPIES[what]
   const [mirror, setMirror] = useState(false)
-  const [wiring, setWiring] = useState<FloorCopy>(props.what === 'floor' ? 'walls' : 'same')
-  const says: Record<FloorCopy, string> = {
-    walls: 'The same walls and windows. Doors, room names and electrics are left out.',
-    same: 'Everything in it is copied and joined to the circuits that are there. Cookers, showers and the like get their own.',
-    new: 'Everything in it is copied, with circuits of its own at the board — for a flat, or a floor wired by itself.',
-    none: 'Rooms, doors and windows are copied. Sockets, lights and boards are not.',
-  }
+  const [wiring, setWiring] = useState<FloorCopy>(ways[0][0])
   return (
     <div className="card tight col gap8">
-      <Select
-        label={props.what === 'floor' ? 'Copy to a new floor on top' : 'What to copy'}
-        value={wiring}
-        onChange={(x) => setWiring(x as FloorCopy)}
-        hint={says[wiring]}
-        options={[
-          ...(props.what === 'floor' ? [{ value: 'walls', label: 'Just the walls and windows' }] : []),
-          { value: 'none', label: `The ${props.what === 'floor' ? 'rooms' : 'room'}, without electrics` },
-          { value: 'same', label: 'With its electrics, on the same circuits' },
-          { value: 'new', label: 'With its electrics, on new circuits' },
-        ]}
-      />
-      {wiring !== 'walls' && <Toggle label="The other way round, like a mirror" checked={mirror} onChange={setMirror} />}
-      <button className="btn primary" onClick={() => props.onCopy({ mirror, wiring })}>
-        <Copy size={16} /> {props.what === 'floor' ? 'Add the floor' : 'Add the room beside it'}
+      <Select label={label} value={wiring} onChange={(x) => setWiring(x as FloorCopy)} hint={ways.find(([w]) => w === wiring)?.[2]} options={ways.map(([value, name]) => ({ value, label: name }))} />
+      {wiring !== 'walls' && <Toggle label={what === 'building' ? 'The other way round and joined on, like a pair of semis' : 'The other way round, like a mirror'} checked={mirror} onChange={setMirror} />}
+      <button className="btn primary" onClick={() => onCopy({ mirror, wiring })}>
+        <Copy size={16} /> {add}
       </button>
     </div>
   )

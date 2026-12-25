@@ -15,7 +15,7 @@ function facing(p: Part, term: string): Pt | undefined {
   const spec = PART_SPEC[p.kind]
   const t = spec.terms.find((x) => x.id === term)
   if (!t) return undefined
-  const d = Math.abs(t.x) > spec.w / 2 ? { x: Math.sign(t.x), y: 0 } : { x: 0, y: Math.sign(t.y) }
+  const d = Math.abs(t.x) > spec.w / 2 ? { x: Math.sign(p.flip ? -t.x : t.x), y: 0 } : { x: 0, y: Math.sign(t.y) }
   switch (p.rot ?? 0) {
     case 1:
       return { x: -d.y, y: d.x }

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { buildDemo, fillReadings } from '../model/demo'
-import { today } from '../model/ops'
+import { defaultSupply, today } from '../model/ops'
+import { say, unsay } from '../model/supply'
 import type { CircuitTest, Project } from '../model/types'
-import { calcAll } from './calc'
-import { calcZs, dateTest, faultCounts, findings, high, ifBroken, legRows, putReading, recordReading, reworkZs, sameReading, siteFaults, takeCalcZs, testSteps, zsStale } from './readings'
+import { calcAll, locateFault, pointExpectations } from './calc'
+import { boardLeft, calcZs, dateTest, findings, fromPoints, high, ifBroken, legRows, putExpected, putReading, readBack, recordReading, reworkZs, sameReading, siteFaults, takeCalcR1R2, takeCalcZs, takeFromPoints, testSteps, zsStale } from './readings'
 
 /** The demo with sound readings everywhere, before one of them is made wrong. */
 function sound(): Project {
@@ -115,7 +116,7 @@ describe('writing readings down', () => {
     const board = p.boards.find((b) => b.id === c.boardId)!
     c.test = { r1r2: 0.2, remarks: 'Hob isolated' }
     board.zdb = undefined
-    p.supply.ze = 0.35
+    unsay(p.supply, 'ze')
     // nothing measured to add it to
     expect(calcZs(p, c)).toBeUndefined()
     board.zdb = 0.31
@@ -199,8 +200,6 @@ describe('every fault on the job', () => {
     expect(mine.target).toEqual({ t: 'point', id: pt.id })
     const rank = { fail: 0, warn: 1, info: 2 }
     expect(list.map((f) => rank[f.level])).toEqual([...list.map((f) => rank[f.level])].sort())
-    const n = faultCounts(list)
-    expect(n.fail + n.warn + n.info).toBe(list.length)
   })
 
   it('points out an item nothing reaches, and one on no circuit', () => {
@@ -247,5 +246,190 @@ describe('the day a circuit was tested', () => {
     c.test.remarks = 'Behind the freezer'
     dateTest(c.test)
     expect(c.test.date).toBeUndefined()
+  })
+})
+
+describe('what was read at the points', () => {
+  /** The demo with nothing measured yet, one of its circuits and the points on it. */
+  function bare(kind: 'cooker' | 'ring' | 'lighting') {
+    const p = sound()
+    for (const c of p.circuits) c.test = {}
+    for (const x of p.points) x.test = {}
+    const c = p.circuits.find((x) => x.kind === kind)!
+    return { p, c, pts: p.points.filter((x) => x.circuitId === c.id) }
+  }
+
+  it('gives a circuit the highest of them where its own box is empty, and says where it was', () => {
+    const { p, c, pts } = bare('lighting')
+    expect(fromPoints(p, c)).toEqual({})
+    pts.forEach((x, i) => (x.test = { r1r2: i === 2 ? 1.41 : 0.6, zs: i === 1 ? 1.9 : 1.1 }))
+    expect(fromPoints(p, c)).toEqual({ r1r2: { v: 1.41, at: pts[2].id }, zs: { v: 1.9, at: pts[1].id } })
+    takeFromPoints(p, c.id, fromPoints(p, c))
+    expect(c.test).toEqual({ r1r2: 1.41, zs: 1.9, date: today() })
+    expect(fromPoints(p, c)).toEqual({})
+  })
+
+  it('on a ring takes what was read with the ends joined across', () => {
+    const { p, c, pts } = bare('ring')
+    pts.forEach((x, i) => (x.test = { r1r2: 0.9, ringLE: i === 1 ? 0.55 : 0.46 }))
+    expect(fromPoints(p, c).r1r2).toEqual({ v: 0.55, at: pts[1].id })
+    for (const x of pts) delete x.test.ringLE
+    expect(fromPoints(p, c).r1r2?.v).toBe(0.9)
+  })
+
+  it('leaves out a break, a figure that was only expected, and a box that is filled in', () => {
+    const { p, c, pts } = bare('lighting')
+    pts[0].test = { r1r2: 0.6 }
+    pts[1].test = { r1r2: 99999 }
+    expect(fromPoints(p, c)).toEqual({})
+    pts[1].test = {}
+    putExpected(pts[1].test, 'r1r2', 0.8)
+    // the furthest is still to be measured, so the highest is not known yet
+    expect(fromPoints(p, c)).toEqual({})
+    putReading(pts[1].test, 'r1r2', 0.7)
+    expect(fromPoints(p, c).r1r2?.v).toBe(0.7)
+    c.test = { marks: { r1r2: 'LIM' } }
+    expect(fromPoints(p, c)).toEqual({})
+    c.test = { r1r2: 0.5 }
+    expect(fromPoints(p, c)).toEqual({})
+    // R2 was read on its own instead
+    c.test = { r2only: 0.4 }
+    expect(fromPoints(p, c)).toEqual({})
+  })
+
+  it('goes in place of a figure that was worked out or only expected, on the day it was tested', () => {
+    const { p, c, pts } = bare('ring')
+    c.test = { r1: 0.8, r2: 1, date: '2026-01-05' }
+    takeCalcR1R2(p, c)
+    c.test.date = '2026-01-05'
+    pts.forEach((x) => (x.test = { ringLE: 0.47 }))
+    expect(fromPoints(p, c).r1r2?.v).toBe(0.47)
+    takeFromPoints(p, c.id, fromPoints(p, c))
+    expect(c.test).toEqual({ r1: 0.8, r2: 1, r1r2: 0.47, date: '2026-01-05' })
+    c.test = {}
+    putExpected(c.test, 'r1r2', 0.5)
+    expect(fromPoints(p, c).r1r2?.v).toBe(0.47)
+  })
+
+  it('has the polarity right only when it is right at every one', () => {
+    const { p, c, pts } = bare('lighting')
+    for (const x of pts) x.test = { polarity: true }
+    expect(fromPoints(p, c)).toEqual({ polarity: true })
+    delete pts[0].test.polarity
+    expect(fromPoints(p, c)).toEqual({})
+    pts[0].test.polarity = false
+    expect(fromPoints(p, c)).toEqual({})
+    pts[0].test.polarity = true
+    takeFromPoints(p, c.id, fromPoints(p, c))
+    expect(c.test).toEqual({ polarity: true, date: today() })
+  })
+})
+
+describe('a socket that stands out from the rest of its ring', () => {
+  /** Every socket of a ring read with the ends joined across, a little higher than was drawn. */
+  function read(by = 1.1) {
+    const p = sound()
+    const c = p.circuits.find((x) => x.kind === 'ring')!
+    const pts = p.points.filter((x) => x.circuitId === c.id)
+    const exp = pointExpectations(p, resOf(p, c.id))
+    for (const x of pts) x.test = { ringLE: exp.get(`p:${x.id}`)!.ringLE! * by, ringLN: exp.get(`p:${x.id}`)!.ringLN! * by }
+    return { p, c, pts, exp }
+  }
+
+  it('is pointed at by name, and the rest are not', () => {
+    const { p, c, pts } = read()
+    expect(locateFault(p, resOf(p, c.id)).kind).toBe('ok')
+    pts[3].label = 'Socket by the window'
+    pts[3].test.ringLE! += 0.6
+    const f = locateFault(p, resOf(p, c.id))
+    expect(f).toMatchObject({ kind: 'high', pointIds: [pts[3].id] })
+    expect(f.text).toMatch(/Socket by the window/)
+    expect(siteFaults({ ...p }).find((x) => x.key === `f:${c.id}`)?.target).toEqual({ t: 'point', id: pts[3].id })
+  })
+
+  it('is told from the others, not from the lengths drawn', () => {
+    // twice as long as it was drawn, all the way round: no one socket stands out
+    const { p, c, pts } = read(2)
+    expect(locateFault(p, resOf(p, c.id)).kind).toBe('ok')
+    // so it is found on a drawing that is not to scale as well
+    p.away = { loose: true }
+    pts[2].test.ringLN = 99999
+    const f = locateFault(p, resOf(p, c.id))
+    expect(f).toMatchObject({ kind: 'open', pointIds: [pts[2].id] })
+    // open all the way round, the ends were never joined
+    for (const x of pts) x.test = { ringLE: 99999 }
+    expect(locateFault(p, resOf(p, c.id)).text).toMatch(/joined across/)
+  })
+})
+
+describe('what has been read at each stop of a circuit', () => {
+  /** What is said at a point of a circuit, or at a board. */
+  const said = (p: Project, id: string, ref: { t: 'p' | 'b'; id: string }) => {
+    const r = resOf(p, id)
+    return readBack(p, r, ref, pointExpectations(p, r).get(`${ref.t}:${ref.id}`))
+  }
+
+  it('is every reading there, in the order they are taken, and what one that is too high ought to have been', () => {
+    const p = sound()
+    const ring = p.circuits.find((c) => c.kind === 'ring')!
+    const pt = p.points.find((x) => x.circuitId === ring.id)!
+    const e = pointExpectations(p, resOf(p, ring.id)).get(`p:${pt.id}`)!
+    pt.test = { r1r2: e.r1r2, zs: 0.4, ringLN: e.ringLN!, ringLE: e.ringLE! + 1 }
+    const at = said(p, ring.id, { t: 'p', id: pt.id })
+    expect(at.map((x) => x.label)).toEqual(['R1+R2', 'Zs', 'L–N', 'L–cpc'])
+    expect(at.map((x) => x.bad)).toEqual([false, false, false, true])
+    expect(at[3].expect).toBeCloseTo(e.ringLE!, 6)
+    expect(at[2].expect).toBeUndefined()
+  })
+
+  it('leaves out what is only expected, says what was written in place of a reading, and an open circuit as the tester does', () => {
+    const p = sound()
+    const c = p.circuits.find((x) => x.kind === 'cooker')!
+    const pt = p.points.find((x) => x.circuitId === c.id)!
+    pt.test = {}
+    expect(said(p, c.id, { t: 'p', id: pt.id })).toEqual([])
+    putExpected(pt.test, 'r1r2', 0.2)
+    putReading(pt.test, 'zs', 'LIM')
+    expect(said(p, c.id, { t: 'p', id: pt.id })).toEqual([{ label: 'Zs', text: 'LIM', bad: false }])
+    putReading(pt.test, 'r1r2', Infinity)
+    expect(said(p, c.id, { t: 'p', id: pt.id })[0]).toMatchObject({ label: 'R1+R2', text: '>1999', bad: true })
+  })
+
+  it('is end to end at the board a ring starts from, and the readings of the circuit at the board a sub-main ends at', () => {
+    const p = sound()
+    const ring = p.circuits.find((c) => c.kind === 'ring')!
+    ring.test = { r1: 0.42, rn: 0.42, r2: 0.7 }
+    expect(said(p, ring.id, { t: 'b', id: ring.boardId }).map((x) => `${x.label} ${x.text}`)).toEqual(['r1 0.42', 'rn 0.42', 'r2 0.70'])
+    const sub = p.circuits.find((c) => c.kind === 'distribution')!
+    const far = p.boards.find((b) => b.fedBy === sub.id)!
+    sub.test = { r1r2: 0.1, zs: 0.45 }
+    expect(said(p, sub.id, { t: 'b', id: far.id }).map((x) => `${x.label} ${x.text}`)).toEqual(['R1+R2 0.10', 'Zs 0.45'])
+    expect(said(p, sub.id, { t: 'b', id: sub.boardId })).toEqual([])
+  })
+})
+
+describe('what is left to read at a board', () => {
+  it('is the supply too for the board it goes to, and for one further on its own', () => {
+    const p = sound()
+    const main = p.boards.find((b) => b.fedBy === 'origin')!
+    const sub = p.boards.find((b) => b.fedBy !== 'origin')!
+    p.supply = { ...defaultSupply(), said: [] }
+    Object.assign(main, { spd: true, said: true })
+    expect(boardLeft(p, main)).toEqual(['Ze', 'Ipf', 'polarity of the supply', 'the earthing conductor', 'the main bonding', 'the surge device'])
+    say(p.supply, 'ze', 'pfc')
+    Object.assign(p.supply, { polarityConfirmed: true, earthChecked: true, bondChecked: true })
+    main.spdOk = true
+    expect(boardLeft(p, main)).toEqual([])
+    Object.assign(sub, { spd: false, phases: 3 })
+    expect(boardLeft(p, sub)).toEqual(['Zdb', 'Ipf', 'polarity', 'phase sequence'])
+    Object.assign(sub, { zdb: 0.4, ipf: 1.1, polarity: true, phaseSeq: true })
+    expect(boardLeft(p, sub)).toEqual([])
+  })
+
+  it('takes the resistance of an electrode for the Ze', () => {
+    const p = sound()
+    const main = p.boards.find((b) => b.fedBy === 'origin')!
+    p.supply = { ...defaultSupply(), said: ['earthing'], earthing: 'TT', electrodeRa: 21 }
+    expect(boardLeft(p, main)).not.toContain('Ze')
   })
 })

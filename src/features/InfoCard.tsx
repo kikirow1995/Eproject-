@@ -8,31 +8,24 @@ import { expectations, isExpected, legRows, over } from '../elec/readings'
 import { cableLength, findLevel, nodeName } from '../elec/routes'
 import { andAttics, headAt, storeys } from '../geom/attic'
 import { findRoofWindow } from '../model/attic'
-import { bbox, fmtM, polyArea, roomForItem, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
+import { bbox, fmtM, polyArea, roomNameAt, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
 import { enclosedRooms, floorArea, levelFootprint, regionArea } from '../geom/regions'
-import { ASSET_CATEGORY, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
+import { ASSET_CATEGORY, BOARD_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
 import { JOINT, cableMakeup, coreLetters, canSwitch, groupOfLight, groupsOfSwitch, isSwitch, switchSummary, worked } from '../model/lighting'
-import { placeWords } from '../model/notes'
+import { NOTE_KIND, obsWhere, placeWords, subjectOf } from '../model/notes'
 import { circuitRef, findOpening, findRoom, findStair, findWall, itemName, roomContents, sameNode, today } from '../model/ops'
 import { ASSET_TYPE, ROAD_KIND, buildingCode } from '../model/site'
 import { useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Circuit, ID, Placed, Point, Project, Selection } from '../model/types'
-import { KindIcon, OBS_COLOR } from '../plan/symbols'
+import { ItemIcon, OBS_COLOR } from '../plan/symbols'
 import { fmtDate, fmtOhm } from '../ui/kit'
 import { NotesOn } from './NoteBits'
+import { PhotosOn } from './Photos'
 
 const act = () => useStore.getState()
 
-const BOARD_KIND: Record<string, string> = {
-  'consumer-unit': 'Consumer unit',
-  'distribution-board': 'Distribution board',
-  'switch-fuse': 'Switch-fuse',
-  isolator: 'Isolator',
-  meter: 'Meter',
-  'feeder-pillar': 'Feeder pillar',
-}
 const MAIN_WORDS: Record<string, string> = { switch: 'main switch', rcd: 'RCD main switch', mcb: 'main circuit-breaker', mccb: 'main MCCB', fuse: 'main fuse' }
 const CONDITION: Record<Asset['condition'], { label: string; cls: string }> = {
   good: { label: 'Good', cls: 'ok' },
@@ -52,7 +45,7 @@ const SHAPE_WORDS: Record<string, string> = {
 /** A protective device in a few words: "32 A type B RCBO, 30 mA". */
 export function deviceWords(c: Circuit): string {
   const t = OCPD_TYPE[c.ocpd.type]
-  const name = c.ocpd.type === 'MCB' ? 'circuit-breaker' : c.ocpd.type === 'RCBO' ? 'RCBO' : c.ocpd.type === 'MCCB' ? 'MCCB' : `fuse (${t?.bs ?? c.ocpd.type})`
+  const name = c.ocpd.type === 'MCB' ? 'circuit-breaker' : c.ocpd.type === 'RCBO' ? 'RCBO' : c.ocpd.type === 'MCCB' ? 'MCCB' : `${t?.fuse ? 'fuse' : 'circuit-breaker'} (${t?.bs ?? c.ocpd.type})`
   const curve = t?.curves ? ` type ${c.ocpd.curve}` : ''
   const rcd = c.rcd ? `, ${c.rcdIdn} mA RCD` : ''
   return `${c.ocpd.rating} A${curve} ${name}${rcd}`
@@ -218,7 +211,7 @@ function PointInfo({ pt }: { pt: Point }) {
   const res = c ? calcAll(p).get(c.id) : undefined
   const exp = res ? expectations(p, res).get(`p:${pt.id}`) : undefined
   const loc = findLevel(p, pt.buildingId, pt.levelId)
-  const room = loc ? roomForItem(loc.l, pt)?.name : undefined
+  const room = loc ? roomNameAt(loc.l, pt) : undefined
   const asset = p.assets.find((a) => a.pointId === pt.id)
   const me = { t: 'p' as const, id: pt.id }
   const cables = p.cables.filter((x) => sameNode(x.a, me) || sameNode(x.b, me))
@@ -332,10 +325,10 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       const loc = findLevel(p, b.buildingId, b.levelId)
       return (
         <>
-          <Where p={p} at={b} room={loc ? roomForItem(loc.l, b)?.name : undefined} />
+          <Where p={p} at={b} room={loc ? roomNameAt(loc.l, b) : undefined} />
           <Facts
             rows={[
-              ['What it is', [BOARD_KIND[b.kind] ?? 'Board', b.make].filter(Boolean).join(' · ')],
+              ['What it is', [BOARD_KIND_LABEL[b.kind] ?? 'Board', b.make].filter(Boolean).join(' · ')],
               ['Main switch', b.mainRating ? `${b.mainRating} A ${MAIN_WORDS[b.mainType] ?? 'main switch'}${b.mainType === 'rcd' && b.mainIdn ? `, ${b.mainIdn} mA` : ''}` : ''],
               ['Supply', `${b.phases === 3 ? 'Three-phase' : 'Single-phase'}${b.fedBy === 'origin' ? ` · ${p.supply.earthing}` : ''}`],
               ['Fed from', feed ? `${feed.name} (${p.boards.find((x) => x.id === feed.boardId)?.name ?? 'board'})` : 'The incoming supply'],
@@ -400,7 +393,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
                 const c = p.circuits.find((x) => x.id === pt.circuitId)
                 return (
                   <div key={pt.id} className="tree-row" style={{ paddingLeft: 4 }} onClick={() => act().goTo({ t: 'point', id: pt.id })}>
-                    <KindIcon kind={pt.kind} color={c?.color ?? 'var(--muted)'} size={18} />
+                    <ItemIcon p={p} pt={pt} color={c?.color ?? 'var(--muted)'} size={18} />
                     <div className="grow ellipsis small">{itemName(p, pt)}</div>
                     {c && <span className="tiny muted ellipsis">{c.name}</span>}
                   </div>
@@ -490,7 +483,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       const loc = findLevel(p, a.buildingId, a.levelId)
       return (
         <>
-          <Where p={p} at={a} room={loc ? roomForItem(loc.l, a)?.name : undefined} />
+          <Where p={p} at={a} room={loc ? roomNameAt(loc.l, a) : undefined} />
           <AssetFacts a={a} />
           <Remark text={a.notes} />
           <NotesOn on={{ t: 'asset', id: a.id }} />
@@ -556,15 +549,33 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
       return (
         <>
           <div className="row" style={{ gap: 8 }}>
-            <span className="dot" style={{ background: OBS_COLOR[o.code], width: 12, height: 12 }} />
-            <span className="bold">{o.code === 'NOTE' ? 'Note' : `Code ${o.code}`}</span>
+            <span className="dot" style={{ background: OBS_COLOR[o.code || 'NOTE'], width: 12, height: 12 }} />
+            <span className="bold">{o.code === 'NOTE' ? 'Note' : o.code ? `Code ${o.code}` : 'No code yet'}</span>
             {o.resolved && <span className="chip ok">put right</span>}
           </div>
           <div className="small" style={{ whiteSpace: 'pre-wrap' }}>
             {o.text}
           </div>
-          <Facts rows={[['Where', o.where]]} />
+          <Facts rows={[['Where', obsWhere(p, o)]]} />
           {c && <CircuitRow p={p} c={c} />}
+        </>
+      )
+    }
+    case 'note': {
+      const n = p.notebook?.find((x) => x.id === sel.id)
+      if (!n) return null
+      return (
+        <>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="dot" style={{ background: NOTE_KIND[n.kind].color, width: 12, height: 12 }} />
+            <span className="bold">{n.kind === 'waiting' && n.who ? `Waiting on ${n.who}` : NOTE_KIND[n.kind].label}</span>
+            {n.done && <span className="chip ok">done</span>}
+          </div>
+          <div className="small" style={{ whiteSpace: 'pre-wrap' }}>
+            {n.text}
+          </div>
+          <Facts rows={[['About', n.on.t === 'job' ? '' : subjectOf(p, n.on)?.name]]} />
+          <PhotosOn on={{ t: 'note', id: n.id }} />
         </>
       )
     }

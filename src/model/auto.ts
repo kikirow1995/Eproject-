@@ -6,13 +6,14 @@
 import { graphOf, ringInfo } from '../elec/network'
 import { findLevel, nodeItem, worldPos } from '../elec/routes'
 import { storeys } from '../geom/attic'
-import { bbox, closestOnSeg, dist3, fromSite, levelBelow, pointInPoly, roomForItem, round, toSite } from '../geom/geom'
-import { POINT_KIND, pointKind } from './catalog'
+import { bbox, closestOnSeg, dist, dist3, fromSite, levelBelow, pointInPoly, roomAt, roomForItem, round, toSite, v } from '../geom/geom'
+import { CIRCUIT_TEMPLATES, kindName, POINT_KIND, pointKind } from './catalog'
 import { legsOf } from './legs'
 import { autoSwitch, isLighting, isSwitch, rewireLighting, setSize, tidySwitching } from './lighting'
 import { headOver } from './place'
 import { addCircuit, addPoint, chainTail, connect, isRingClosed, ringGap, takeOut, uid } from './ops'
 import type { Board, Cable, Circuit, CircuitKind, ID, Leg, NodeRef, Placed, Point, Project, Vec2 } from './types'
+import { uniqueName } from './ways'
 
 export interface Family {
   id: string
@@ -22,8 +23,9 @@ export interface Family {
   kinds: CircuitKind[]
   /** What a new circuit is called. */
   name: string
-  /** Names for circuits started by particular items. */
+  /** Names for circuits started by particular items, and templates where theirs is not the usual one. */
   names?: Record<string, string>
+  templates?: Record<string, string>
   /** One circuit per storey, one for the building, or one for each appliance. */
   share: 'level' | 'building' | 'each'
   items: string[]
@@ -32,27 +34,30 @@ export interface Family {
 }
 
 export const FAMILIES: Family[] = [
-  { id: 'sockets', template: 'ring', kinds: ['ring', 'radial'], name: 'Sockets', share: 'level', items: ['socket1', 'socket2', 'socket-floor', 'fcu', 'fcu-unsw', 'flex-outlet', 'socket-out'] },
+  { id: 'sockets', template: 'ring', kinds: ['ring', 'radial'], name: 'Sockets', share: 'level', items: ['socket1', 'socket2', 'socket-usb', 'socket-appliance', 'socket-floor', 'fcu', 'fcu-unsw', 'grid-switch', 'flex-outlet', 'socket-out', 'cooker-hood', 'hand-dryer', 'alarm-panel', 'data-cabinet'] },
   {
     id: 'lighting',
     template: 'lights',
     kinds: ['lighting'],
     name: 'Lighting',
     share: 'level',
-    items: ['light', 'downlight', 'batten', 'wall-light', 'ceiling-fan', 'ceiling-fan-light', 'fan-control', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch3', 'switch-2way', 'dimmer', 'pull-cord', 'pir', 'fan-isolator', 'extractor', 'shaver', 'jb', 'spike-light', 'post-lantern', 'deck-light'],
+    items: ['light', 'downlight', 'batten', 'panel-light', 'high-bay', 'strip-light', 'wall-light', 'bulkhead', 'ceiling-fan', 'ceiling-fan-light', 'fan-control', 'outside-light', 'floodlight', 'emergency-light', 'exit-sign', 'switch1', 'switch2', 'switch3', 'switch4', 'switch-2way', 'switch-int', 'dimmer', 'pull-cord', 'pir', 'photocell', 'fan-isolator', 'extractor', 'shaver', 'jb', 'spike-light', 'post-lantern', 'deck-light'],
   },
-  { id: 'fire', template: 'smoke', kinds: ['fire'], name: 'Smoke alarms', share: 'building', items: ['smoke', 'heat', 'co', 'call-point', 'sounder'] },
-  { id: 'heating', template: 'heating', kinds: ['heating'], name: 'Heating', share: 'building', items: ['boiler', 'thermostat', 'timer', 'heater', 'towel-rail'] },
+  { id: 'fire', template: 'smoke', kinds: ['fire'], name: 'Smoke alarms', share: 'building', items: ['smoke', 'heat', 'co', 'call-point', 'sounder', 'fire-panel'] },
+  { id: 'heating', template: 'heating', kinds: ['heating'], name: 'Heating', share: 'building', items: ['boiler', 'thermostat', 'timer', 'heater', 'towel-rail', 'ufh', 'ufh-stat', 'cylinder-stat', 'wiring-centre', 'motor-valve', 'heating-pump'] },
   { id: 'cooker', template: 'cooker', kinds: ['cooker'], name: 'Cooker', share: 'each', items: ['cooker-switch', 'cooker-outlet', 'hob'] },
-  { id: 'shower', template: 'shower', kinds: ['shower'], name: 'Shower', share: 'each', items: ['shower'] },
-  { id: 'immersion', template: 'immersion', kinds: ['immersion'], name: 'Immersion heater', share: 'each', items: ['dp-switch', 'immersion'] },
+  { id: 'shower', template: 'shower', kinds: ['shower'], name: 'Shower', share: 'each', items: ['shower', 'pull-cord-45'] },
+  { id: 'immersion', template: 'immersion', kinds: ['immersion'], name: 'Immersion heater', names: { 'water-heater': 'Water heater' }, share: 'each', items: ['immersion', 'water-heater'], one: ['immersion', 'water-heater'] },
   { id: 'ev', template: 'ev', kinds: ['ev'], name: 'EV charger', share: 'each', items: ['ev', 'ev-post'], one: ['ev', 'ev-post'] },
-  { id: 'motor', template: 'motor', kinds: ['motor'], name: 'Motor', names: { 'heat-pump': 'Heat pump', 'gate-motor': 'Gate', pump: 'Pump' }, share: 'each', items: ['isolator', 'contactor', 'motor', 'heat-pump', 'gate-motor', 'pump'], one: ['motor', 'heat-pump', 'gate-motor', 'pump'] },
+  { id: 'motor', template: 'motor', kinds: ['motor'], name: 'Motor', names: { 'heat-pump': 'Heat pump', 'gate-motor': 'Gate', pump: 'Pump', 'air-con': 'Air conditioning' }, templates: { 'heat-pump': 'heat-pump' }, share: 'each', items: ['contactor', 'motor', 'heat-pump', 'gate-motor', 'pump', 'air-con'], one: ['motor', 'heat-pump', 'gate-motor', 'pump', 'air-con'] },
   // columns and bollards are looped one to the next on a buried armoured radial
   { id: 'street', template: 'street', kinds: ['radial'], name: 'Site lighting', share: 'building', items: ['lamp-post', 'bollard-light', 'flood-mast', 'sign-light', 'cctv-column'] },
   { id: 'site-power', template: 'site-power', kinds: ['radial'], name: 'Site power', share: 'building', items: ['hook-up', 'pond-pump'] },
   { id: 'industrial', template: 'radial20', kinds: ['radial'], name: 'Industrial socket', share: 'each', items: ['commando'] },
-  { id: 'pv', template: 'radial20', kinds: ['radial'], name: 'Solar PV', names: { battery: 'Battery storage' }, share: 'each', items: ['inverter', 'battery'], one: ['inverter', 'battery'] },
+  // for anything at all: with nothing beside them to switch off, they start a plain 20 A circuit, or use an empty one set up for the usual thing
+  { id: 'isolator', template: 'radial20', kinds: ['motor'], name: 'Isolator', share: 'each', items: ['isolator'], one: ['isolator'] },
+  { id: 'dp-switch', template: 'radial20', kinds: ['immersion'], name: '20 A switch', share: 'each', items: ['dp-switch'], one: ['dp-switch'] },
+  { id: 'pv', template: 'solar', kinds: ['solar', 'radial'], name: 'Solar PV', names: { battery: 'Battery storage' }, templates: { battery: 'battery' }, share: 'each', items: ['inverter', 'battery', 'pv-isolator'], one: ['inverter', 'battery'] },
 ]
 
 const FAMILY_OF = new Map<string, Family>()
@@ -61,14 +66,27 @@ for (const f of FAMILIES) for (const k of f.items) FAMILY_OF.set(k, f)
 /** The kind of circuit an item goes on; nothing for data, TV and other extra-low-voltage points. */
 export const familyOf = (kind: string): Family | undefined => FAMILY_OF.get(kind)
 
-type Where = { buildingId: ID; levelId: ID; x?: number; y?: number }
+/** What can be put up beside anything to switch it off, and goes on the circuit of whatever that is. */
+const ISOLATES = new Set(['isolator', 'dp-switch'])
+/** Everything that stands in the cable to one thing, to switch it off. */
+const LOCAL = new Set([...ISOLATES, 'cooker-switch', 'pull-cord-45', 'pv-isolator'])
+/** Something with a circuit to itself, that is not there to switch another thing off. */
+const hasOwn = (kind: string) => FAMILY_OF.get(kind)?.share === 'each' && !LOCAL.has(kind) && !pointKind(kind).control
+/** Whether one of these is enough for what a circuit takes. */
+const enough = (kind: string, rating: number) => kind !== 'dp-switch' || rating <= 20
+
+type Where = { buildingId: ID; levelId: ID; x?: number; y?: number; angle?: number }
 
 export interface AutoPlan {
   family?: Family
   /** A circuit already there that the item joins… */
   circuitId?: ID
+  /** …which was started for the isolator beside it, and is made into what this wants. */
+  as?: { template: string; name: string }
   /** …or the circuit that is started for it. */
   create?: { boardId: ID; template: string; name: string }
+  /** Asked before there is a place for it: it goes on the circuit of whatever it is put beside. */
+  beside?: boolean
   /** Why the item is left unwired. */
   none?: 'elv' | 'no-board'
 }
@@ -100,10 +118,27 @@ function nameFor(p: Project, fam: Family, kind: string, at: Where, board: Board)
   return uniqueName(p, name)
 }
 
-function uniqueName(p: Project, name: string): string {
-  const taken = new Set(p.circuits.map((c) => c.name.trim().toLowerCase()))
-  if (!taken.has(name.toLowerCase())) return name
-  for (let n = 2; ; n++) if (!taken.has(`${name} ${n}`.toLowerCase())) return `${name} ${n}`
+/** How near one thing is to another that it is put beside, metres. */
+const BESIDE = 4
+
+/** The nearest of these within a few steps of where something is put, in the same room or both of them out of doors. The outside of a wall is out of doors. */
+function nearestTo(p: Project, kind: string, at: Where, of: Point[]): Point | undefined {
+  if (at.x === undefined || at.y === undefined) return undefined
+  const site = (x: Where) => {
+    const b = p.buildings.find((q) => q.id === x.buildingId)
+    return b ? toSite(b, v(x.x!, x.y!)) : v(Infinity, 0)
+  }
+  const room = (k: string, x: Where) => {
+    const out = pointKind(k).mount === 'wall' ? 0.15 : 0
+    const q = v(x.x! + Math.cos(x.angle ?? 0) * out, x.y! + Math.sin(x.angle ?? 0) * out)
+    const r = roomAt(findLevel(p, x.buildingId, x.levelId)?.l, q)
+    return r && !r.open && pointInPoly(q, r.poly) ? r.id : undefined
+  }
+  const [here, mine] = [site(at), room(kind, at)]
+  return of
+    .map((o) => ({ o, d: dist(site(o), here) }))
+    .filter(({ o, d }) => d <= BESIDE && room(o.kind, o) === mine)
+    .sort((a, b) => a.d - b.d)[0]?.o
 }
 
 /** Decide, without changing anything, which circuit an item placed at `at` goes on. */
@@ -120,18 +155,32 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
   const level = home?.l
   // with nothing of its own yet, an attic is fed from the storey it is over: the loft light is off the upstairs lights
   const next = home?.l.attic ? levelBelow(home.b, home.l)?.id : undefined
-  const room = at.x !== undefined && at.y !== undefined ? roomForItem(level, { x: at.x, y: at.y, angle: 0 }) : undefined
+  const room = at.x !== undefined && at.y !== undefined ? roomForItem(level, { ...at, x: at.x, y: at.y, kind }) : undefined
   const pointsOf = (c: Circuit) => p.points.filter((o) => o.circuitId === c.id && o.id !== exceptPoint)
+  const circuitOf = (o: Point) => p.circuits.find((c) => c.id === o.circuitId)
+  if (ISOLATES.has(kind)) {
+    const load = nearestTo(
+      p,
+      kind,
+      at,
+      p.points.filter((o) => {
+        const c = hasOwn(o.kind) ? circuitOf(o) : undefined
+        return c && enough(kind, c.ocpd.rating) && !pointsOf(c).some((x) => LOCAL.has(x.kind))
+      }),
+    )
+    if (load) return { family, circuitId: load.circuitId }
+  }
   // circuits of the right kind that hold nothing from another family
   const cands = p.circuits
     .filter((c) => family.kinds.includes(c.kind) || (garden && isGardenLight(kind) && (c.kind === 'lighting' || c.kind === 'radial')))
     .map((c) => ({ c, pts: pointsOf(c) }))
-    .filter((x) => x.pts.every((o) => familyOf(o.kind) === family || (garden && isGardenLight(kind) && isGardenLight(o.kind) && o.buildingId === at.buildingId)))
+    .filter((x) => x.pts.every((o) => familyOf(o.kind) === family || (hasOwn(kind) && x.c.kind !== 'radial' && ISOLATES.has(o.kind)) || (garden && isGardenLight(kind) && isGardenLight(o.kind) && o.buildingId === at.buildingId)))
   const byWay = (a: { c: Circuit }, b: { c: Circuit }) => a.c.way - b.c.way
   // one set up beforehand and still empty: on this board, or on another in the same building, never on somebody else's
   const near = new Set(p.boards.filter((b) => b.buildingId === board.buildingId).map((b) => b.id))
   const empty = () => {
-    const free = cands.filter((x) => x.pts.length === 0 && near.has(x.c.boardId)).sort(byWay)
+    // solar on an older job is on a radial, but a radial with nothing on it yet is there for sockets
+    const free = cands.filter((x) => x.pts.length === 0 && near.has(x.c.boardId) && (family.id !== 'pv' || x.c.kind === 'solar')).sort(byWay)
     return free.find((x) => x.c.boardId === board.id) ?? free[0]
   }
 
@@ -150,15 +199,31 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
   } else if (family.share === 'building') {
     pick = cands.filter((x) => x.pts.some((o) => o.buildingId === at.buildingId)).sort(byWay)[0] ?? empty()
   } else {
-    const full = (pts: Point[]) => pts.some((o) => o.kind === kind) || (!!family.one?.includes(kind) && pts.some((o) => family.one!.includes(o.kind)))
-    pick = cands.filter((x) => x.pts.length > 0 && x.pts.some((o) => o.buildingId === at.buildingId) && !full(x.pts)).sort(byWay)[0] ?? empty()
+    // solar has an isolator either side of its inverter
+    const full = (pts: Point[]) => pts.filter((o) => o.kind === kind).length > (kind === 'pv-isolator' ? 1 : 0) || (!!family.one?.includes(kind) && pts.some((o) => family.one!.includes(o.kind)))
+    const near = (x: { pts: Point[] }) => (x.pts.some((o) => o.levelId === at.levelId && roomForItem(level, o)?.id === room?.id) ? 0 : 1)
+    pick = cands.filter((x) => x.pts.length > 0 && x.pts.some((o) => o.buildingId === at.buildingId) && !full(x.pts)).sort((a, b) => near(a) - near(b) || byWay(a, b))[0] ?? empty()
   }
   if (pick) return { family, circuitId: pick.c.id }
   // out in a garden a new circuit is a small buried armoured one, not the house's twin and earth or a site's street lighting
-  const template = garden && family.id === 'lighting' ? 'garden' : garden && (family.id === 'site-power' || family.id === 'street') ? (family.id === 'street' ? 'garden' : 'garden-power') : family.template
+  const template = garden && family.id === 'lighting' ? 'garden' : garden && (family.id === 'site-power' || family.id === 'street') ? (family.id === 'street' ? 'garden' : 'garden-power') : (family.templates?.[kind] ?? family.template)
   const made = { boardId: board.id, template, name: nameFor(p, family, kind, at, board) }
   if (garden && (family.id === 'site-power' || family.id === 'street' || family.id === 'lighting')) made.name = uniqueName(p, family.id === 'site-power' ? 'Garden power' : 'Garden lighting')
-  return { family, create: made }
+  if (hasOwn(kind)) {
+    // its isolator was put up first: the plain circuit started for that and nothing else is this one's
+    const rating = CIRCUIT_TEMPLATES.find((t) => t.id === template)?.ocpd.rating ?? 0
+    const lone = nearestTo(
+      p,
+      kind,
+      at,
+      p.points.filter((o) => {
+        const c = ISOLATES.has(o.kind) && enough(o.kind, rating) ? circuitOf(o) : undefined
+        return c?.kind === 'radial' && c.name.replace(/ \d+$/, '') === familyOf(o.kind)!.name && pointsOf(c).length === 1
+      }),
+    )
+    if (lone) return { family, circuitId: lone.circuitId, as: { template, name: made.name } }
+  }
+  return { family, create: made, ...(ISOLATES.has(kind) && at.x === undefined ? { beside: true } : {}) }
 }
 
 const itemOf = (p: Project, n: NodeRef): Placed | undefined => (n.t === 'b' ? p.boards.find((b) => b.id === n.id) : p.points.find((o) => o.id === n.id))
@@ -265,6 +330,26 @@ export function assignCircuit(p: Project, pointId: ID, circuitId: ID | undefined
   if (tail) connect(p, next.id, tail, me, control ? 'switch' : 'feed')
 }
 
+/** The cable that brings the supply to something on a circuit: the last of the way from the board. */
+function feedTo(p: Project, c: Circuit, id: ID): Cable | undefined {
+  const feeds = p.cables.filter((x) => x.circuitId === c.id && x.role === 'feed')
+  const by = new Map<ID, Cable>()
+  const queue = [c.boardId]
+  while (queue.length) {
+    const at = queue.shift()!
+    for (const k of feeds) {
+      const next = k.a.id === at ? k.b.id : k.b.id === at ? k.a.id : c.boardId
+      if (next === c.boardId || by.has(next)) continue
+      by.set(next, k)
+      queue.push(next)
+    }
+  }
+  return by.get(id)
+}
+
+/** What something is called in the middle of a sentence: "heat pump", but "EV charger". */
+const inSentence = (kind: string) => (/^[A-Z]{2}/.test(kindName(kind)) ? kindName(kind) : lowerFirst(kindName(kind)))
+
 /** Connect a point into a circuit the way an electrician would run it. */
 export function joinCircuit(p: Project, pt: Point, c: Circuit): string | undefined {
   pt.circuitId = c.id
@@ -284,13 +369,21 @@ export function joinCircuit(p: Project, pt: Point, c: Circuit): string | undefin
   const mates = p.points.filter((o) => o.id !== pt.id && o.circuitId === c.id && !pointKind(o.kind).control)
   const level = findLevel(p, pt.buildingId, pt.levelId)?.l
 
+  // what switches one thing off goes in the cable that feeds it
+  const loads = LOCAL.has(pt.kind) && !mates.some((o) => o.kind === pt.kind) ? mates.filter((o) => hasOwn(o.kind)) : []
+  const feed = loads.length ? feedTo(p, c, near(loads).id) : undefined
+  if (feed) {
+    p.cables.splice(p.cables.indexOf(feed), 1, ...cutInto(p, feed, me))
+    return `In the supply to the ${inSentence(near(loads).kind)}`
+  }
+
   if (k.control) {
     // a switch drops from the thing it controls: the nearest in its room, else on its storey
-    const loads = c.kind === 'lighting' ? mates.filter((o) => POINT_KIND[o.kind]?.group === 'Lighting') : mates
-    const here = loads.filter((o) => o.levelId === pt.levelId)
+    const works = c.kind === 'lighting' ? mates.filter((o) => POINT_KIND[o.kind]?.group === 'Lighting') : mates
+    const here = works.filter((o) => o.levelId === pt.levelId)
     const room = roomForItem(level, pt)
     const inRoom = here.filter((o) => roomForItem(level, o)?.id === room?.id)
-    const pool = inRoom.length ? inRoom : here.length ? here : loads
+    const pool = inRoom.length ? inRoom : here.length ? here : works
     if (pool.length) {
       connect(p, c.id, { t: 'p', id: near(pool).id }, me, 'switch')
       return undefined
@@ -316,18 +409,25 @@ export interface AutoResult {
   note?: string
 }
 
+/** Make a circuit started for something else what a new one of this sort would be, on the way that it has. */
+function become(c: Circuit, { template, name }: { template: string; name: string }) {
+  const t = CIRCUIT_TEMPLATES.find((x) => x.id === template)
+  if (t) Object.assign(c, { name, kind: t.kind, ocpd: { ...t.ocpd }, rcd: t.rcd, cable: t.cable, csa: t.csa, cpc: t.cpc, method: t.method, ib: t.ib })
+}
+
 /** Wire an unwired point to wherever it belongs, starting a circuit for it if there is none. */
 export function wireAuto(p: Project, pt: Point): AutoResult {
   const plan = planFor(p, pt.kind, pt, pt.id)
   if (plan.none) return { plan, created: false }
   const c = plan.circuitId ? p.circuits.find((x) => x.id === plan.circuitId) : addCircuit(p, plan.create!.boardId, plan.create!.template, { name: plan.create!.name })
   if (!c) return { plan, created: false }
+  if (plan.as) become(c, plan.as)
   // a new lighting circuit is wired the way the last one was
   if (!plan.circuitId && isLighting(c)) {
     const last = [...p.circuits].reverse().find((x) => x.id !== c.id && isLighting(x) && x.lightWiring)
     if (last) c.lightWiring = last.lightWiring
   }
-  const note = joinCircuit(p, pt, c)
+  const note = joinCircuit(p, pt, c) ?? (plan.as && `Wired after its isolator, whose circuit is now ${c.name}`)
   return { plan, circuitId: c.id, circuitName: c.name, created: !plan.circuitId, note }
 }
 

@@ -1,0 +1,112 @@
+/* A customer's fuse board: the switches in a row as they are on the wall, and a line for each. */
+.fuse-say {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.fuse-say > div {
+  flex-basis: 260px;
+}
+.fuse-at {
+  font-weight: 400;
+}
+.fuse-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.fuse-box > * {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 38px;
+  min-width: 29px;
+  padding: 6px 2px 5px;
+  border: 1px solid var(--line);
+  border-bottom: 3px solid var(--c, var(--line));
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+.fuse-box > button {
+  cursor: pointer;
+}
+.fuse-box > button:hover {
+  border-color: var(--c);
+}
+/* the switch itself, up */
+.fuse-box i {
+  width: 14px;
+  height: 26px;
+  border-radius: 3px;
+  background: linear-gradient(var(--c, var(--faint)) 46%, var(--line-2) 46%);
+}
+.fuse-box .fuse-main {
+  flex-basis: 52px;
+  --c: var(--bad);
+}
+.fuse-main i {
+  width: 26px;
+}
+.fuse-box .fuse-none {
+  opacity: 0.6;
+}
+.fuse-box .dim {
+  opacity: 0.4;
+}
+.fuse-none i {
+  background: var(--line);
+}
+.fuse-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.fuse-list > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fuse-list > button + button {
+  border-top: 1px solid var(--line);
+}
+.fuse-list > button:hover {
+  background: var(--accent-soft);
+}
+.fuse-list .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fuse-no {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 5px;
+  border-radius: 7px;
+  border: 1px solid var(--c);
+  background: color-mix(in srgb, var(--c) 18%, transparent);
+  font-weight: 700;
+}

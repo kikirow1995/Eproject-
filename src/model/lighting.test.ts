@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildGraph } from '../elec/network'
 import { rectPoly, v } from '../geom/geom'
 import { assignCircuit, placeAuto } from './auto'
-import { addGang, addSwitchTo, cableMakeup, deriveSwitching, groupLetter, groupOfLight, groupsOfSwitch, lightingIssues, relay, removeSwitchFrom, setLightGroup, switchSummary, terminations, toggleLight, wayOf } from './lighting'
+import { addGang, addSwitchTo, asWired, cableMakeup, deriveSwitching, groupLetter, groupOfLight, groupsOfSwitch, lightingIssues, relay, removeSwitchFrom, setLightGroup, switchSummary, switchWays, terminations, toggleLight, wayOf } from './lighting'
 import { addBoard, addCircuit, addLevel, addRoom, newProject, removePoint } from './ops'
 import type { Cable, ID, Placed, Project } from './types'
 
@@ -87,6 +87,34 @@ describe('which switch works which light', () => {
     expect(between(p, l1, l2)!.role).toBe('switched')
   })
 
+  it('gives a light on the outside of the wall a switch of its own, from the room behind it', () => {
+    const { p, b, g, put } = house()
+    put('light', 2.5, 2)
+    put('switch1', 5, 3, 1.2)
+    // on the outer face of the back wall of the lounge
+    const out = placeAuto(p, 'outside-light', { buildingId: b.id, levelId: g.id, x: 2, y: 0, h: 2.2, angle: -Math.PI / 2 })
+    expect(out.note).toBeUndefined()
+    expect(groupOfLight(p, out.pointId)).toBeUndefined()
+    const inside = { buildingId: b.id, levelId: g.id, x: 1, y: 0, h: 1.2, angle: Math.PI / 2 }
+    const sw = placeAuto(p, 'switch1', inside)
+    expect(sw.note).toBe('Works the 1 light outside (b)')
+    expect(groupOfLight(p, out.pointId)?.switches).toEqual([sw.pointId])
+    // another one beside it comes on with it, and a second light indoors with the first
+    const two = placeAuto(p, 'outside-light', { buildingId: b.id, levelId: g.id, x: 3.5, y: 0, h: 2.2, angle: -Math.PI / 2 })
+    expect(two.note).toBe('Comes on with the other 1 light on switch b')
+    expect(groupOfLight(p, put('light', 1, 2))?.switches).not.toContain(sw.pointId)
+  })
+
+  it('takes a light put up outside for the switch that is waiting for one inside', () => {
+    const { p, b, g, put } = house()
+    put('light', 6.5, 2)
+    put('switch1', 6, 0, 1.2, g.id, Math.PI / 2)
+    const idle = placeAuto(p, 'switch1', { buildingId: b.id, levelId: g.id, x: 1, y: 0, h: 1.2, angle: Math.PI / 2 })
+    const out = placeAuto(p, 'outside-light', { buildingId: b.id, levelId: g.id, x: 2, y: 0, h: 2.2, angle: -Math.PI / 2 })
+    expect(out.note).toBe('Worked by the switch inside (b)')
+    expect(groupOfLight(p, out.pointId)?.switches).toEqual([idle.pointId])
+  })
+
   it('makes a second switch in the room two-way, with 3-core & earth between the two', () => {
     const { p, put } = house()
     const l1 = put('light', 2.5, 2)
@@ -112,6 +140,58 @@ describe('which switch works which light', () => {
     expect(wayOf(p.switching[0], mid)).toBe('intermediate')
     expect([s1, s2, s3]).toContain(mid)
     expect(p.cables.filter((k) => k.role === 'strap')).toHaveLength(2)
+    expect(lightingIssues(p, p.circuits[0].id)).toEqual([])
+  })
+
+  it('says what each switch is once it is wired, which is what it is drawn and ordered as', () => {
+    const { p, put } = house()
+    put('light', 2.5, 2)
+    const as = (id: ID) => asWired(kindOf(p, id), switchWays(p).get(id)).kind
+    const s1 = put('switch1', 5, 3, 1.2)
+    expect(as(s1)).toBe('switch1')
+    const s2 = put('switch1', 0, 3, 1.2)
+    expect([as(s1), as(s2)]).toEqual(['switch-2way', 'switch-2way'])
+    put('switch1', 2.5, 0, 1.2)
+    const [one, mid, two] = p.switching[0].switches
+    expect([as(one), as(mid), as(two)]).toEqual(['switch-2way', 'switch-int', 'switch-2way'])
+    // what it was put in as is left alone, and it goes back to that when the others have gone
+    for (const id of [one, mid]) removePoint(p, id)
+    expect(as(two)).toBe('switch1')
+  })
+
+  it('goes by the most that any gang of a plate calls for', () => {
+    const { p, put } = house()
+    put('light', 1.5, 2)
+    const lamp = put('light', 3.5, 2)
+    const a = put('switch1', 5, 3, 1.2)
+    const g = addGang(p, a)!
+    setLightGroup(p, lamp, g.id)
+    expect(asWired(kindOf(p, a), switchWays(p).get(a))).toMatchObject({ kind: 'switch2', key: 'switch2' })
+    const b = put('switch1', 0, 3, 1.2)
+    // it took the other light to begin with: with both, it is a two-gang plate as well
+    addSwitchTo(p, g.id, b)
+    expect(asWired(kindOf(p, a), switchWays(p).get(a))).toEqual({ kind: 'switch2', way: 'two-way', key: 'switch2:two-way', label: 'Light switch, 2 gang, two-way' })
+    expect(asWired(kindOf(p, b), switchWays(p).get(b)).key).toBe('switch2:two-way')
+  })
+
+  it('leaves what is put in as a two-way or an intermediate as that, and a detector as it is', () => {
+    expect(asWired('switch-2way').kind).toBe('switch-2way')
+    expect(asWired('switch-int', 'two-way').kind).toBe('switch-int')
+    expect(asWired('dimmer', 'two-way')).toMatchObject({ kind: 'dimmer', way: 'two-way', key: 'dimmer:two-way' })
+    for (const k of ['pir', 'photocell', 'fan-control', 'socket2']) expect(asWired(k, 'two-way')).toEqual({ kind: k, key: k, label: asWired(k).label })
+  })
+
+  it('puts an intermediate between the two switches there are, wherever it is in the room', () => {
+    const { p, put } = house()
+    const lamp = put('light', 2.5, 2)
+    const s1 = put('switch-2way', 5, 3, 1.2)
+    const s2 = put('switch-2way', 5, 1, 1.2)
+    // at the far end of the room: by distance alone it would come last
+    const mid = put('switch-int', 0, 3, 1.2)
+    const g = groupOfLight(p, lamp)!
+    expect(g.switches[1]).toBe(mid)
+    expect(wayOf(g, mid)).toBe('intermediate')
+    expect([wayOf(g, s1), wayOf(g, s2)]).toEqual(['two-way', 'two-way'])
     expect(lightingIssues(p, p.circuits[0].id)).toEqual([])
   })
 

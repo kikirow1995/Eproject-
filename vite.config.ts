@@ -35,7 +35,9 @@ export default defineConfig((({ mode }: { mode: string }) => ({
     react(),
     accounts(mode) && headers,
     mode !== 'embed' && VitePWA({
-      registerType: 'autoUpdate',
+      // a newer version waits until it is asked for, or until the app is next opened: one that took over by itself
+      // would take the rest of the open one's files away from under it (src/platform/newer.ts)
+      registerType: 'prompt',
       injectRegister: null,
       includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png'],
       manifest: {
@@ -57,12 +59,28 @@ export default defineConfig((({ mode }: { mode: string }) => ({
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,ttf}'],
+        // come with jsPDF for putting web pages into a PDF, which this app never does
+        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*'],
+        // the very first visit is kept on the device too, without the page being opened again
+        clientsClaim: true,
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
       },
     }),
   ],
   build: {
     chunkSizeWarningLimit: 1500,
+    rolldownOptions: {
+      output: {
+        // what comes from elsewhere hardly ever changes: in files of its own it is not fetched again with every new version of the app
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|zustand|immer|use-sync-external-store)[\\/]/, priority: 3 },
+            { name: 'three', test: /node_modules[\\/]three[\\/]/, priority: 2 },
+            { name: 'supabase', test: /node_modules[\\/]@supabase[\\/]/, priority: 2 },
+          ],
+        },
+      },
+    },
     outDir: mode === 'embed' ? 'dist-embed' : 'dist',
   },
   test: {

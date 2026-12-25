@@ -1,8 +1,9 @@
 import { produce } from 'immer'
 import { describe, expect, it } from 'vitest'
+import { circuitRow } from '../certs/gives'
 import { rewireLighting } from '../model/lighting'
 import { addBoard, addCircuit, addPoint, closeRing, connect, feedBoard, newProject, removeCircuit, setBoardPhases } from '../model/ops'
-import type { Placed, Project } from '../model/types'
+import type { Circuit, Placed, Project } from '../model/types'
 import { mvPerAm, R20, tempFactor } from './bs7671'
 import { boardDemand, boardZdb, calcAll, calcCircuit, designCurrent, incomingRating, judgeZs, locateFault, measuredZdb, pointExpectations, pointToPoint, suggestSize, turnedDown } from './calc'
 import { ifBroken, testSteps } from './readings'
@@ -217,6 +218,25 @@ describe('a TT supply', () => {
     p.supply.ze = 21
     expect(calcCircuit(p, c).zdb).toBe(21)
   })
+
+  it('has an RCD disconnect a final circuit in 0.2 s and a sub-main in 1 s, where an ordinary supply gives them 0.4 s and 5 s', () => {
+    const { p, cu, sub } = twoBoards()
+    const c = addCircuit(p, cu.id, 'radial20', { rcd: true, rcdIdn: 30, lengthOverride: 10 })
+    Object.assign(sub, { rcd: true, rcdIdn: 100 })
+    const times = () => [calcCircuit(p, c).within, calcCircuit(p, sub).within]
+    expect(times()).toEqual([0.4, 5])
+    p.supply.earthing = 'TT'
+    p.supply.electrodeRa = 80
+    expect(times()).toEqual([0.2, 1])
+    // the limit is that of the RCD all the same, and it is the shorter time that is spoken of
+    p.supply.electrodeRa = 2000
+    expect(calcCircuit(p, c).zsMax).toBe(1667)
+    expect(calcCircuit(p, c).issues.find((i) => i.code === 'zs')!.text).toMatch(/for 0\.2 s disconnection/)
+    // with no RCD it is down to the fuse or breaker, which is held to the ordinary times
+    Object.assign(c, { rcd: false })
+    Object.assign(sub, { rcd: false })
+    expect(times()).toEqual([0.4, 5])
+  })
 })
 
 describe('the RCD that covers a circuit', () => {
@@ -367,6 +387,30 @@ describe('cable and device', () => {
     c.rcd = true
     c.rcdIdn = 300
     expect(calcCircuit(p, c)).toMatchObject({ zsMax: 167, zsByRcd: true, checks: { zs: 'pass' } })
+  })
+
+  it('works out a circuit on an older breaker or fuse, and puts it on the certificate as it is marked', () => {
+    const { p, at } = mk()
+    const cu = addBoard(p, at(0, 0))
+    const on = (o: Partial<Circuit['ocpd']> & Pick<Circuit['ocpd'], 'type' | 'rating'>, id = 'ring') => addCircuit(p, cu.id, id, { rcd: false, lengthOverride: 40, ocpd: { curve: 'B', ka: 0, ...o } })
+    const says = (c: Circuit) => calcCircuit(p, c).issues.map((i) => i.code)
+    const cols = (c: Circuit) => {
+      const r = circuitRow(p, c)
+      return [r.bs, r.type, r.rating, r.ka, r.maxZs]
+    }
+    const two = on({ type: 'BS3871', curve: '2', rating: 30 })
+    expect(calcCircuit(p, two)).toMatchObject({ zsMax: 1.04, checks: { zs: 'pass' } })
+    // the earth of old 2.5 mm² twin and earth will do for it, and nothing is said of a breaking capacity nobody has read
+    expect(says({ ...two, cpc: 1 })).not.toEqual(expect.arrayContaining([expect.stringMatching(/earth-size|breaking|zs/)]))
+    expect(cols(two)).toEqual(['BS 3871', '2', '30', '', '1.04'])
+    // nobody but its maker can say for a type 4
+    const four = on({ type: 'BS3871', curve: '4', rating: 30, ka: 6 })
+    expect(says(four)).toContain('zs-none')
+    expect(cols(four)).toEqual(['BS 3871', '4', '30', '6', ''])
+    four.ocpd.maxZs = 0.15
+    expect(says(four)).not.toContain('zs-none')
+    expect(cols(on({ type: 'BS1361', rating: 30, ka: 16.5 }))).toEqual(['BS 1361', '', '30', '16.5', '1.09'])
+    expect(cols(on({ type: 'BS3036', rating: 45, ka: 2 }, 'cooker'))).toEqual(['BS 3036', '', '45', '2', '1.51'])
   })
 
   it('leaves the earth of ordinary twin and earth alone, and speaks up for one that is too small', () => {

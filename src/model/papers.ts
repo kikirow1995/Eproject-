@@ -6,8 +6,8 @@ import { uid } from './ops'
 import { localToday, moveOn } from './progress'
 import { who } from '../platform/who'
 import { produce } from 'immer'
-import { addDays, byOthers, heldOf, hold, isOut, makeInvoice, newQuote, priceUp, type Sums } from './quote'
-import type { ID, Party, PaperLine, Project, ProjectMeta, Quote, Trade } from './types'
+import { addDays, byOthers, goesOn, heldOf, hold, isOut, makeInvoice, newQuote, numberFor, priceUp, type Sums } from './quote'
+import type { ID, JobStatus, Party, PaperLine, Project, ProjectMeta, Quote, Trade } from './types'
 
 export type PaperKind = 'quote' | 'invoice'
 
@@ -58,12 +58,24 @@ export function dropInvoice(p: Project, q: Quote): void {
   delete q.invoice
 }
 
+/** Put one back as it was, in place of what it has become or, where it has gone, with the rest. */
+export function putBack(p: Project, was: Quote): void {
+  const id = paperId(was)
+  if (p.quote && paperId(p.quote) === id) p.quote = was
+  else if (p.quotes?.some((q) => paperId(q) === id)) p.quotes = p.quotes.map((q) => (paperId(q) === id ? was : q))
+  else if (p.quote) (p.quotes ??= []).push(was)
+  else p.quote = was
+}
+
 /** The same again under a new number: not sent, not answered, not paid. */
 export function copyPaper(p: Project, id: ID, t: Trade): Quote | undefined {
   const was = papersOf(p).find((q) => paperId(q) === id)
   if (!was) return undefined
-  const { sent: _s, accepted: _a, declined: _d, invoice: _i, answered: _n, held: _h, ...rest } = JSON.parse(JSON.stringify(was)) as Quote
+  const { sent: _s, accepted: _a, declined: _d, invoice: _i, answered: _n, asked: _q, dated: _t, held: _h, ...rest } = JSON.parse(JSON.stringify(was)) as Quote
   const { id: own, number, date } = newQuote(t)
+  // a part of another quote is asked for once: the same again is an invoice like any other
+  delete rest.of
+  delete rest.part
   const q: Quote = { ...rest, id: own, number: was.direct ? '' : number, date, lines: rest.lines.map((l) => ({ ...l, id: uid() })) }
   if (was.direct) makeInvoice(q, t)
   if (p.quote) (p.quotes ??= []).push(q)
@@ -103,8 +115,13 @@ function out(p: Project, q: Quote, now: Sums, t: Trade, had: boolean): void {
 export function setQuoteStep(p: Project, q: Quote, to: QuoteStep, now: Sums, t: Trade, today = localToday()): void {
   const had = quoteStep(q)
   const gone = isOut(q)
-  if (to === 'draft') delete q.sent
-  else q.sent ??= { at: today, total: now.total }
+  if (to === 'draft') {
+    delete q.sent
+    delete q.asked
+  } else {
+    q.date = goesOn(q, 'quote', today).date
+    q.sent ??= { at: today, total: now.total }
+  }
   if (to === 'accepted') q.accepted ??= today
   else delete q.accepted
   if (to === 'declined') q.declined ??= today
@@ -136,7 +153,9 @@ export function setInvoiceStep(p: Project, q: Quote, to: InvoiceStep, now: Sums,
   if (to === 'draft') {
     delete i.sent
     delete i.total
+    delete i.asked
   } else {
+    i.date = goesOn(q, 'invoice', today).invoice!.date
     i.sent ??= today
     i.total ??= now.total
   }
@@ -146,10 +165,84 @@ export function setInvoiceStep(p: Project, q: Quote, to: InvoiceStep, now: Sums,
 
 /** The job goes along with its invoices: paid for once they all are. */
 function jobGoes(p: Project, q: Quote, to: InvoiceStep): void {
+  // money asked for on the way says nothing about how far on the work is, until the last of it has been charged for
+  if (q.part && p.status !== 'invoiced' && p.status !== 'paid') return
   if (to === 'paid' && !another(p, q, (x) => !!x.invoice?.sent && !paidUp(x))) return moveOn(p, 'paid')
   if (p.status === 'paid') p.status = 'invoiced'
   if (to !== 'draft') moveOn(p, 'invoiced')
-  else if (p.status === 'invoiced' && !another(p, q, (x) => !!x.invoice?.sent)) p.status = 'finished'
+  else if (p.status === 'invoiced' && !q.part && !another(p, q, (x) => !!x.invoice?.sent)) p.status = 'finished'
+}
+
+/**
+ * Say where a job has got to. Once it is said to be paid for, so are the invoices that went out for it, and it is not to be
+ * said again on each of them. Gives back which those were.
+ */
+export function setStage(p: Project, to: JobStatus | undefined, t: Trade, today = localToday()): Quote[] {
+  const paid: Quote[] = []
+  if (to === 'paid')
+    for (const q of papersOf(p)) {
+      const now = sumsFor(p, q, 'invoice', t.prices)
+      if (!q.invoice?.sent || invoiceStep(q, now.total) === 'paid') continue
+      setInvoiceStep(p, q, 'paid', now, t, today)
+      paid.push(q)
+    }
+  if (to) p.status = to
+  else delete p.status
+  return paid
+}
+
+// ───────────────────────── money asked for on the way ─────────────────────────
+
+/** The deposits and part payments that have been asked for on a quote, each on an invoice of its own. */
+export const partsOf = (p: Pick<Project, 'quote' | 'quotes'>, q: Quote): Quote[] => papersOf(p).filter((x) => x.of === paperId(q) && x !== q && !!x.invoice)
+
+/** What an invoice comes to, and what is taken off it because it has been asked for already. */
+export interface Bill extends Sums {
+  less: { no: string; part?: Quote['part']; date: string; net: number; total: number }[]
+}
+const pence = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+/** The sums on the invoice of a quote: the whole of it, less what has been asked for on the way. Every page, list and PDF goes by this. */
+export function billOf(p: Project, q: Quote, sum: Sums, prices: Trade['prices']): Bill {
+  const less = partsOf(p, q).map((x) => ({ x, s: priceUp(p, x, prices) }))
+  const off = (f: (s: Sums) => number) => less.reduce((a, { s }) => a + f(s), 0)
+  return {
+    ...sum,
+    net: pence(sum.net - off((s) => s.net)),
+    // what is left of the VAT, not VAT on what is left, so that all of them together come to the quote to the penny
+    vat: pence(sum.vat - off((s) => s.vat)),
+    total: pence(sum.total - off((s) => s.total)),
+    less: less.map(({ x, s }) => ({ no: x.invoice!.number, ...(x.part ? { part: x.part } : {}), date: x.invoice!.date, net: s.net, total: s.total })),
+  }
+}
+
+/** What this one comes to, as a quote or as an invoice. */
+export const sumsFor = (p: Project, q: Quote, kind: PaperKind, prices: Trade['prices']): Sums => (kind === 'invoice' ? billOf(p, q, priceUp(p, q, prices), prices) : priceUp(p, q, prices))
+
+/**
+ * Ask for some of a quote now: a deposit before the work starts, or a part of it as it goes. An invoice of its own, with
+ * the same VAT as the quote, which the last invoice takes off. `net` is before VAT.
+ */
+export function addPart(p: Project, q: Quote, part: NonNullable<Quote['part']>, net: number, text: string, t: Trade): Quote {
+  const x = addPaper(p, 'invoice', t, q.title)
+  Object.assign(x, { plain: true, of: paperId(q), part, detail: 'total', terms: '', lines: [{ id: uid(), text, qty: 1, price: pence(net) }] })
+  delete x.vat
+  delete x.reverse
+  if (q.vat !== undefined) x.vat = q.vat
+  if (q.reverse) x.reverse = true
+  return x
+}
+
+// ───────────────────────── hours from the daily log ─────────────────────────
+
+/** The days in the log that are on no invoice yet. Those of an invoice that has been deleted are free again. */
+const unbilled = (p: Project) => (p.progress?.days ?? []).filter((d) => d.hours > 0 && !(d.billed && papersOf(p).some((x) => paperId(x) === d.billed)))
+export const hoursToBill = (p: Project): number => Math.round(unbilled(p).reduce((a, d) => a + d.hours, 0) * 100) / 100
+
+/** Put them on this invoice, on top of any hours already on it. `add` is false where they are only to be left off. */
+export function billHours(p: Project, q: Quote, add = true): void {
+  if (add) q.hours = pence((q.hours ?? 0) + hoursToBill(p))
+  for (const d of unbilled(p)) d.billed = paperId(q)
 }
 
 /** What has been paid so far, typed in. Once that is all of it, it is paid, and it stops being if the figure is put right. */
@@ -192,7 +285,9 @@ export function keepPrices(p: Project, t: Trade): Project {
 /** A line for each quote, kept with the job's own line so that a list of them all does not mean opening every job. */
 export function linesOf(p: Project, t: Trade): PaperLine[] {
   return papersOf(p).map((q) => {
-    const total = priceUp(p, q, t.prices).total
+    const sum = priceUp(p, q, t.prices)
+    const { total } = sum
+    const bill = q.invoice && billOf(p, q, sum, t.prices)
     return {
       id: paperId(q),
       title: q.title ?? '',
@@ -205,7 +300,21 @@ export function linesOf(p: Project, t: Trade): PaperLine[] {
       ...(q.sent ? { sent: q.sent.at } : {}),
       ...(q.accepted || q.declined ? { answer: q.accepted ?? q.declined } : {}),
       ...(q.answered ? { answered: q.answered } : {}),
-      ...(q.invoice ? { invoice: { no: q.invoice.number, date: q.invoice.date, due: addDays(q.invoice.date, q.invoice.dueDays), step: invoiceStep(q, total), paid: q.invoice.paid ?? 0 } } : {}),
+      ...(q.asked ? { asked: q.asked } : {}),
+      ...(q.of ? { of: q.of } : {}),
+      ...(q.invoice && bill
+        ? {
+            invoice: {
+              no: q.invoice.number,
+              date: q.invoice.date,
+              due: addDays(q.invoice.date, q.invoice.dueDays),
+              step: invoiceStep(q, bill.total),
+              paid: q.invoice.paid ?? 0,
+              ...(bill.less.length ? { total: bill.total } : {}),
+              ...(q.invoice.asked ? { asked: q.invoice.asked } : {}),
+            },
+          }
+        : {}),
     }
   })
 }
@@ -243,6 +352,7 @@ export function paperRows(index: readonly ProjectMeta[], today = localToday()): 
     if (job.sharedBy) continue
     for (const line of job.papers ?? []) {
       const title = line.title || job.name
+      const comes = (kind: PaperKind) => (kind === 'invoice' ? (line.invoice!.total ?? line.total) : line.total)
       const row = (kind: PaperKind): PaperRow => ({
         key: `${job.id}:${line.id}:${kind}`,
         kind,
@@ -252,8 +362,8 @@ export function paperRows(index: readonly ProjectMeta[], today = localToday()): 
         who: job.clientName,
         no: kind === 'invoice' ? line.invoice!.no : line.no,
         date: kind === 'invoice' ? line.invoice!.date : line.date,
-        total: line.total,
-        left: kind === 'invoice' ? Math.max(0, Math.round((line.total - line.invoice!.paid) * 100) / 100) : 0,
+        total: comes(kind),
+        left: kind === 'invoice' ? Math.max(0, Math.round((comes(kind) - line.invoice!.paid) * 100) / 100) : 0,
         state: stateOf(line, kind, today),
       })
       if (line.invoice) out.push(row('invoice'))
@@ -272,8 +382,23 @@ export function findPapers(rows: PaperRow[], typed: string): PaperRow[] {
   })
 }
 
-/** What is out there: asked for and not answered, owed, and owed for too long. */
-export function owing(rows: PaperRow[]): { waiting: number; owed: number; late: number } {
+/** The numbers that more than one of the same sort has: two devices that were both without a signal can give out the same one. */
+export function usedTwice(rows: readonly PaperRow[]): Set<string> {
+  const by = new Map<string, string[]>()
+  for (const r of rows) if (r.no.trim()) by.set(`${r.kind}:${r.no.trim().toLowerCase()}`, [...(by.get(`${r.kind}:${r.no.trim().toLowerCase()}`) ?? []), r.key])
+  return new Set([...by.values()].filter((x) => x.length > 1).flat())
+}
+
+/** The first number from this one on that nothing here has. Everybody in a firm counts from their own, and a colleague may have used some. */
+export function freeSeq(index: readonly ProjectMeta[], kind: PaperKind, from: number): number {
+  const has = new Set(index.flatMap((m) => (m.sharedBy ? [] : (m.papers ?? []).map((l) => (kind === 'invoice' ? l.invoice?.no : l.direct ? undefined : l.no)?.trim().toLowerCase()))))
+  let n = from
+  while (has.has(numberFor(kind, n).toLowerCase())) n++
+  return n
+}
+
+/** What is out there: asked for and not answered, whether or not it still stands, owed, and owed for too long. */
+export function owing(rows: readonly PaperRow[]): { waiting: number; owed: number; late: number } {
   const sum = (s: PaperState[], f: (r: PaperRow) => number) => Math.round(rows.filter((r) => s.includes(r.state)).reduce((a, r) => a + f(r), 0) * 100) / 100
-  return { waiting: sum(['waiting'], (r) => r.total), owed: sum(['owed', 'late'], (r) => r.left), late: sum(['late'], (r) => r.left) }
+  return { waiting: sum(['waiting', 'old'], (r) => r.total), owed: sum(['owed', 'late'], (r) => r.left), late: sum(['late'], (r) => r.left) }
 }

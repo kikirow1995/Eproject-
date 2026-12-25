@@ -3,17 +3,20 @@
 // lighting wiring, the observations and the asset register, each with the place
 // to go to.
 
-import { roomForItem } from '../geom/geom'
+import { type Put, roomNameAt } from '../geom/geom'
+import { familyOf } from '../model/auto'
 import { isAway } from '../model/away'
-import { ASSET_CATEGORY, POINT_KIND, kindName } from '../model/catalog'
+import { ASSET_CATEGORY, kindName } from '../model/catalog'
 import { lightingIssues, wireKey, wireKind } from '../model/lighting'
-import { placeWords } from '../model/notes'
+import { obsSubject, placeWords } from '../model/notes'
 import { circuitRef, today as todayHere } from '../model/ops'
 import { fmtDate } from '../model/progress'
 import type { Target } from '../model/store'
-import type { Cable, Circuit, CircuitTest, ID, NodeRef, PointTest, Project, ReadingKey, ReadingMark } from '../model/types'
+import { boardSaid, saidOf, ticked } from '../model/supply'
+import type { Board, Cable, Circuit, CircuitTest, ID, NodeRef, Point, PointTest, Project, ReadingKey, ReadingMark } from '../model/types'
 import { IR_MIN_MOHM, RCD_MAX_MS, RCD_S_MAX_MS, high, isOpen, readingText, type ReadingKind } from './bs7671'
-import { calcAll, checkRing, issueKey, issueKind, judgeZs, locateFault, measuredZdb, pointExpectations, type CircuitResult } from './calc'
+import { calcAll, checkRing, issueKey, issueKind, judgeZs, locateFault, measuredZdb, oncePer, pointExpectations, pointsOf, r1r2Read, zeOf, type CircuitResult, type PointExpectation } from './calc'
+import { intakeIssues } from './intake'
 import { lengthsFrom, orderedNodes, weighted } from './network'
 import { ringApart, ringR1R2 } from './ring'
 import { nodeKey, nodeName } from './routes'
@@ -47,7 +50,7 @@ export interface LegRow {
 }
 
 /** Every cable of a circuit in the order it is wired, with what each should read on its own. */
-export function legRows(p: Project, res: CircuitResult): LegRow[] {
+export const legRows = oncePer((p: Project, res: CircuitResult): LegRow[] => {
   const g = res.graph
   const { order, closing } = orderedNodes(g)
   const exp = expectations(p, res)
@@ -81,7 +84,7 @@ export function legRows(p: Project, res: CircuitResult): LegRow[] {
   for (const o of order) if (o.viaEdge >= 0) add(o.viaEdge, o.parent, o.node, o.depth, false)
   for (const ei of closing) add(ei, g.edges[ei].a, g.edges[ei].b, 0, true)
   return rows
-}
+})
 
 export interface BreakRow {
   ref: NodeRef
@@ -168,7 +171,7 @@ export function expectedReadings(r: CircuitResult): Partial<Record<ReadingKey, n
     put('rn', r.ring.rn)
     put('r2', r.ring.r2)
   }
-  if (r.r1m + r.r2m > 0) put('r1r2', r.r1r2)
+  if (r.r1m + r.r2m > 0) put('r1r2', r1r2Read(r))
   // with a sub-main on the way that has no length yet, Zs would leave it out
   if (!r.upMissing?.z) put('zs', r.zsExpected)
   return out
@@ -180,10 +183,11 @@ export function lengthFor(r: CircuitResult, r1r2: number): number | undefined {
   if (!(perM > 0) || !(r1r2 > 0) || isOpen(r1r2)) return undefined
   const m = (r1r2 * 1000) / perM
   if (r.circuit.kind !== 'ring') return Math.round(m * 10) / 10
-  // round a ring and back: the reading is a quarter of the way, and then along its longest spur
   const spur = r.circuit.spurLength ?? 0
-  const share = Math.max(0.25, r.ring ? (r.designLength - spur) / r.ring.loop : 0)
-  return m > spur ? Math.round(((m - spur) / share) * 10) / 10 : undefined
+  // the spurs that are drawn are as much longer as the ring is
+  if (r.ring && !spur) return Math.round(((r.ring.loop * r1r2) / r.ring.top) * 10) / 10
+  // round a ring and back: the reading is a quarter of the way, and then along the spur that was typed in
+  return m > spur ? Math.round((m - spur) * 4 * 10) / 10 : undefined
 }
 
 /** The expected figures on a circuit, or at a point, are what was measured after all. */
@@ -320,6 +324,108 @@ export function recordReading(p: Project, circuitId: ID, key: ReadingKey, v: num
   dateTest(c.test)
 }
 
+// ── At one stop of a circuit ──
+
+/** What is read at a point, in the order it is taken. The last two only round a ring, with its ends joined across. */
+export const AT_POINT = [
+  { key: 'r1r2', label: 'R1+R2', short: 'R1+R2' },
+  { key: 'zs', label: 'Zs', short: 'Zs' },
+  { key: 'ringLN', label: 'Ring L–N', short: 'L–N' },
+  { key: 'ringLE', label: 'Ring L–cpc', short: 'L–cpc' },
+] as const
+export type AtPoint = (typeof AT_POINT)[number]['key']
+
+/** Whether what was read at a point is more than its cable, or for Zs its device, ought to give. */
+export function pointBad(r: CircuitResult, key: AtPoint, v: number | undefined, e: PointExpectation | undefined): boolean {
+  if (key === 'zs') return judgeZs(r, v)?.level === 'fail'
+  const x = e?.connected ? e[key] : undefined
+  return isOpen(v) || (x !== undefined && over(r, v, x))
+}
+
+export interface ReadBack {
+  label: string
+  /** The figure, or what was written down in place of one. */
+  text: string
+  bad: boolean
+  /** What it should have been, for one that is said nowhere else. */
+  expect?: number
+}
+
+/**
+ * What has been read at a stop of a circuit: at a point, at the board a ring goes out from and comes back to, or at the board
+ * that a sub-main ends at. An expected figure carried over is not a reading, so it is not here.
+ */
+export function readBack(p: Project, r: CircuitResult, ref: NodeRef, e?: PointExpectation): ReadBack[] {
+  const say = (t: Pick<CircuitTest, 'marks' | 'expected'>, key: ReadingKey, v: number | undefined, label: string, bad: boolean, expect?: number): ReadBack[] => {
+    const text = isExpected(t, key) ? undefined : v === undefined ? t.marks?.[key] : readingText('ohm', v)
+    return text ? [{ label, text, bad, ...(bad && expect !== undefined ? { expect } : {}) }] : []
+  }
+  if (ref.t === 'p') {
+    const t = p.points.find((x) => x.id === ref.id)?.test
+    return t ? AT_POINT.flatMap(({ key, short }) => say(t, key, t[key], short, pointBad(r, key, t[key], e), key === 'ringLN' || key === 'ringLE' ? e?.[key] : undefined)) : []
+  }
+  const t = r.circuit.test
+  const here: readonly TestKey[] = ref.id === r.circuit.boardId ? ['r1', 'rn', 'r2'] : ['r1r2', 'zs']
+  return testSteps(r).flatMap((s) => (here.includes(s.key) ? say(t, s.key as 'r1', t[s.key as 'r1'], s.short.replace(' Ω', ''), s.bad) : []))
+}
+
+// ── From the points to the circuit's own line on the schedule ──
+
+/** The highest reading of its kind at the points of a circuit, and the point it was read at. */
+export interface Highest {
+  v: number
+  at: ID
+}
+
+/** What has been read at the points of a circuit, and is not in its own boxes yet. */
+export interface FromPoints {
+  r1r2?: Highest
+  zs?: Highest
+  /** It is right at every one. */
+  polarity?: true
+}
+
+/**
+ * The highest R1+R2 or Zs there is at these points, the points of one circuit. On a ring R1+R2 is what is read at its sockets
+ * with the ends joined across, wherever that has been read.
+ */
+export function highestAt(pts: readonly Point[], c: Pick<Circuit, 'kind'>, key: 'r1r2' | 'zs'): (Highest & { expected?: boolean }) | undefined {
+  const top = (k: 'r1r2' | 'zs' | 'ringLE') => {
+    let best: Point | undefined
+    for (const pt of pts) if (pt.test[k] !== undefined && (!best || pt.test[k]! > best.test[k]!)) best = pt
+    return best && { v: best.test[k]!, at: best.id, ...(isExpected(best.test, k) ? { expected: true } : {}) }
+  }
+  return (key === 'r1r2' && c.kind === 'ring' ? top('ringLE') : undefined) ?? top(key)
+}
+
+/** What the points of a circuit have to give it. Nothing for a box that somebody has filled in: only one that is empty, or has a figure in it that was worked out or is only expected. */
+export function fromPoints(p: Project, c: Circuit): FromPoints {
+  const t = c.test
+  const pts = pointsOf(p, c.id)
+  const out: FromPoints = {}
+  for (const k of ['r1r2', 'zs'] as const) {
+    const free = (t[k] === undefined && !t.marks?.[k]) || isExpected(t, k) || (k === 'zs' ? t.zsCalc : t.rrCalc)
+    // R2 on its own is instead of R1+R2
+    if (!free || (k === 'r1r2' && t.r2only !== undefined && !isExpected(t, 'r2only'))) continue
+    const top = highestAt(pts, c, k)
+    if (top && !top.expected && !isOpen(top.v)) out[k] = { v: top.v, at: top.at }
+  }
+  if (t.polarity === undefined && pts.length && pts.every((x) => x.test.polarity)) out.polarity = true
+  return out
+}
+
+/** Put it in the circuit's own boxes. It was read when the points were: a day that is there already stays. */
+export function takeFromPoints(p: Project, circuitId: ID, got: FromPoints): void {
+  const c = p.circuits.find((x) => x.id === circuitId)
+  if (!c) return
+  const day = c.test.date
+  if (got.r1r2) recordReading(p, circuitId, 'r1r2', got.r1r2.v)
+  if (got.zs) recordReading(p, circuitId, 'zs', got.zs.v)
+  if (got.polarity) c.test.polarity = true
+  dateTest(c.test)
+  if (day) c.test.date = day
+}
+
 export type TestKey = Exclude<ReadingKey, 'ringLN' | 'ringLE'> | 'polarity' | 'rcdButton' | 'afddButton'
 
 export interface TestStep {
@@ -341,8 +447,41 @@ export interface TestStep {
   carried?: boolean
 }
 
+/** What is still to be read or looked at where a board is, in a few words each. For the board the supply goes to, that is the supply's own readings too. */
+export function boardLeft(p: Project, b: Board): string[] {
+  const s = p.supply
+  const further = p.circuits.some((c) => c.id === b.fedBy)
+  const list: [string, boolean][] = further
+    ? [
+        ['Zdb', b.zdb !== undefined],
+        ['Ipf', b.ipf !== undefined],
+        ['polarity', !!b.polarity],
+      ]
+    : [
+        ['Ze', saidOf(s, 'ze') || zeOf(p).from === 'electrode'],
+        ['Ipf', saidOf(s, 'pfc')],
+        ['polarity of the supply', ticked(s, 'polarityConfirmed')],
+        ['the earthing conductor', ticked(s, 'earthChecked')],
+        ['the main bonding', ticked(s, 'bondChecked')],
+      ]
+  if (b.phases === 3) list.push(['phase sequence', !!b.phaseSeq])
+  if (b.spd && boardSaid(b)) list.push(['the surge device', !!b.spdOk])
+  return list.filter(([, had]) => !had).map(([what]) => what)
+}
+
+const stepsOf = new WeakMap<CircuitResult, TestStep[]>()
+
 /** Every test that applies to a circuit, in the order they are done, with what has been recorded and what is looked for. */
 export function testSteps(r: CircuitResult): TestStep[] {
+  // a saved circuit is never written to, so its list is made once
+  const known = stepsOf.get(r)
+  if (known) return known
+  const steps = listSteps(r)
+  if (Object.isFrozen(r.circuit)) stepsOf.set(r, steps)
+  return steps
+}
+
+function listSteps(r: CircuitResult): TestStep[] {
   const c = r.circuit
   const t = c.test
   const wired = r.lengthSource !== 'none'
@@ -359,8 +498,9 @@ export function testSteps(r: CircuitResult): TestStep[] {
     add('rn', 'ohm', 'Ring rn (neutral)', 'rn', { ...rn, bad: rn.bad || (t.r1 !== undefined && t.rn !== undefined && ringApart(t.r1, t.rn)) })
     add('r2', 'ohm', 'Ring r2 (cpc)', 'r2', far('r2', r.ring?.r2))
   }
-  add('r1r2', 'ohm', 'R1+R2', 'R1+R2 Ω', far('r1r2', wired ? r.r1r2 : undefined))
-  add('r2only', 'ohm', 'R2 on its own', 'R2 Ω', { extra: true, ...far('r2only', wired && r.r1m + r.r2m > 0 ? (r.r1r2 * r.r2m) / (r.r1m + r.r2m) : undefined) })
+  const read = r1r2Read(r)
+  add('r1r2', 'ohm', 'R1+R2', 'R1+R2 Ω', far('r1r2', wired ? read : undefined))
+  add('r2only', 'ohm', 'R2 on its own', 'R2 Ω', { extra: true, ...far('r2only', wired && r.r1m + r.r2m > 0 ? (read * r.r2m) / (r.r1m + r.r2m) : undefined) })
   add('irLL', 'ir', 'Insulation L–L', 'IR L–L MΩ', { limit: IR_MIN_MOHM, bad: t.irLL !== undefined && t.irLL < IR_MIN_MOHM })
   add('irLE', 'ir', 'Insulation L–E', 'IR L–E MΩ', { limit: IR_MIN_MOHM, bad: t.irLE !== undefined && t.irLE < IR_MIN_MOHM })
   add('polarity', 'tick', 'Polarity', 'Pol.')
@@ -392,12 +532,12 @@ export interface Finding {
 export const rcdMaxMs = (r: CircuitResult) => (r.rcd?.delayed ? RCD_S_MAX_MS : RCD_MAX_MS)
 
 /** Plain-language findings for one circuit from everything recorded so far. */
-export function findings(p: Project, r: CircuitResult): Finding[] {
+export const findings = oncePer((p: Project, r: CircuitResult): Finding[] => {
   const out: Finding[] = []
   const t = onlyMeasured(r.circuit.test)
   for (const x of checkRing(t === r.circuit.test ? r : { ...r, circuit: { ...r.circuit, test: t } })) if (x.level !== 'pass') out.push(x)
   if (isOpen(t.r1r2)) out.push({ code: 'r1r2-open', level: 'fail', text: 'R1+R2 reads open circuit: the line or the cpc is broken, or was not joined at the board for the test.' })
-  else if (t.r1r2 !== undefined && r.lengthSource !== 'none' && !r.loose && high(t.r1r2, r.r1r2)) out.push({ code: 'r1r2-high', level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r.r1r2)} Ω expected from the cable lengths.` })
+  else if (t.r1r2 !== undefined && r.lengthSource !== 'none' && !r.loose && high(t.r1r2, r1r2Read(r))) out.push({ code: 'r1r2-high', level: 'warn', text: `R1+R2 ${fmt(t.r1r2)} Ω is above the ${fmt(r1r2Read(r))} Ω expected from the cable lengths.` })
   if (isOpen(t.r2only)) out.push({ code: 'r2-open', level: 'fail', text: 'R2 reads open circuit: the cpc is broken somewhere.' })
   const zs = judgeZs(r, t.zs)
   if (zs) out.push(zs)
@@ -416,7 +556,7 @@ export function findings(p: Project, r: CircuitResult): Finding[] {
   const f = locateFault(p, r)
   if (f.kind === 'open' || f.kind === 'high') out.push({ code: 'finder', level: 'fail', text: f.text })
   return out
-}
+})
 
 const fmt = (n: number | undefined, dp = 2) => (n === undefined ? '—' : readingText('ohm', n, dp))
 
@@ -461,13 +601,73 @@ const BY_LENGTH = new Set(['ring-length', 'r1r2-high'])
 /** What a finding about a circuit's readings is put away under. */
 export const findingKey = (c: ID, x: Finding) => `t:${c}:${x.code}`
 
+/** A fault of a circuit, with the item it is at in place of the words for where that is: a room may be given another name without anything on the circuit changing. */
+type AtItem = Omit<Fault, 'where'> & { at?: Board | Point; where?: string }
+
+/** What the checks and the readings say is wrong with one circuit. Kept with its result, so that a figure typed on one circuit does not go through all the others again. */
+const circuitFaults = oncePer((p: Project, r: CircuitResult): AtItem[] => {
+  const out: AtItem[] = []
+  const c = r.circuit
+  const title = `${circuitRef(p, c)}. ${c.name}`
+  const pts = pointsOf(p, c.id)
+  const item = (n: NodeRef) => (n.t === 'b' ? p.boards.find((x) => x.id === n.id) : pts.find((x) => x.id === n.id))
+  const base = { title, circuitId: c.id, color: c.color, where: r.board?.name ?? '', target: { t: 'circuit', id: c.id } as Target }
+
+  for (const x of [...r.issues, ...r.away]) {
+    if (x.level === 'info') continue
+    out.push({ ...base, key: issueKey(c.id, x), kind: issueKind(x), measured: x.measured, level: x.level, group: 'design', text: x.text, reg: x.reg })
+  }
+
+  // what the fault finder makes of the readings along the run
+  const f = locateFault(p, r)
+  if (f.kind !== 'ok' && f.kind !== 'nodata') {
+    const pt = pts.find((x) => x.id === f.pointIds[0])
+    const low = f.kind === 'low'
+    const target: Target = pt ? { t: 'point', id: pt.id } : !low && f.cableIds[0] ? { t: 'cable', id: f.cableIds[0] } : base.target
+    out.push({ ...base, key: `f:${c.id}`, kind: `f:${f.kind}`, measured: f.kind !== 'open' && !f.apart, level: low ? 'warn' : 'fail', group: 'test', text: f.text, ...(low ? {} : { cableIds: f.cableIds }), at: pt, target })
+  }
+  for (const x of findings(p, r)) {
+    // the fault finder's own line is given above, with the place to go to
+    if (x.level === 'pass' || x.text === f.text) continue
+    out.push({ ...base, key: findingKey(c.id, x), kind: `t:${x.code}`, measured: r.lengthSource === 'model' && BY_LENGTH.has(x.code), level: x.level, group: 'test', text: x.text })
+  }
+
+  for (const row of legRows(p, r)) {
+    if (row.status === 'none' || row.status === 'ok') continue
+    const name = `${nodeName(p, row.from)} to ${nodeName(p, row.to)}`
+    out.push({
+      ...base,
+      key: `l:${row.cable.id}`, kind: `l:${row.status}`,
+      measured: row.status === 'high',
+      level: 'fail',
+      group: 'test',
+      title: `${title} — ${name}`,
+      text: row.status === 'open' ? 'This leg reads open circuit end to end.' : row.status === 'low-ir' ? `Insulation resistance on this leg is ${row.cable.test?.ir} MΩ — below the ${IR_MIN_MOHM} MΩ minimum.` : `This leg reads ${fmt(row.excess)} Ω above what its ${row.length.toFixed(1)} m should — suspect a joint or damage along it.`,
+      cableIds: [row.cable.id],
+      at: item(row.to),
+      target: { t: 'cable', id: row.cable.id },
+    })
+  }
+
+  const exp = expectations(p, r)
+  for (const pt of pts) {
+    const say = (x: Pick<Fault, 'key' | 'kind' | 'level' | 'group' | 'text'>) => out.push({ ...base, title: `${pt.label || kindName(pt.kind)} — ${title}`, where: '', at: pt, target: { t: 'point', id: pt.id }, ...x })
+    const zs = judgeZs(r, onlyMeasured(pt.test).zs)
+    if (zs) say({ key: `pz:${pt.id}`, kind: 'pz', level: zs.level, group: 'test', text: zs.text })
+    if (pt.test.polarity === false) say({ key: `pp:${pt.id}`, kind: 'pp', level: 'fail', group: 'test', text: 'Polarity is recorded as incorrect here.' })
+    if (!exp.get(nodeKey({ t: 'p', id: pt.id }))?.connected) say({ key: `pu:${pt.id}`, kind: 'pu', level: 'warn', group: 'unfinished', text: 'On this circuit, but no cable reaches it from the board.' })
+  }
+  return out
+})
+
 type Sorted = { on: Fault[]; away: Fault[] }
 const caches = { plain: new WeakMap<Project, Sorted>(), hints: new WeakMap<Project, Sorted>() }
 
 /**
  * Every fault, failed check and loose end on the job, worst first. Worked out
  * once for each state of the job. What the app makes of the way the lighting is
- * wired is left out unless `hints` are wanted: the wiring is taken as drawn.
+ * wired, and of the sizes of the tails, the earth and the bonding, is left out
+ * unless `hints` are wanted: they are taken as drawn, and as put in.
  * What has been put away is left out too: see `awayFaults`.
  */
 export const siteFaults = (p: Project, hints = false): Fault[] => sortFaults(p, hints).on
@@ -481,69 +681,18 @@ function sortFaults(p: Project, hints: boolean): Sorted {
   if (hit) return hit
   const out: Fault[] = []
   const res = calcAll(p)
-  const whereOf = (it: { buildingId: ID; levelId: ID; x: number; y: number; angle?: number } | undefined) => {
+  const whereOf = (it: (Put & { buildingId: ID; levelId: ID }) | undefined) => {
     if (!it) return ''
     const b = p.buildings.find((x) => x.id === it.buildingId)
     const l = b?.levels.find((x) => x.id === it.levelId)
-    return placeWords(p, b, l, roomForItem(l, { x: it.x, y: it.y, angle: it.angle ?? 0 })?.name)
+    return placeWords(p, b, l, roomNameAt(l, it))
   }
-  const item = (n: NodeRef) => (n.t === 'b' ? p.boards.find((x) => x.id === n.id) : p.points.find((x) => x.id === n.id))
 
   for (const c of p.circuits) {
     const r = res.get(c.id)
     if (!r) continue
-    const title = `${circuitRef(p, c)}. ${c.name}`
-    const board = p.boards.find((b) => b.id === c.boardId)
-    const base = { title, circuitId: c.id, color: c.color, where: board?.name ?? '', target: { t: 'circuit', id: c.id } as Target }
-
-    for (const x of [...r.issues, ...r.away]) {
-      if (x.level === 'info') continue
-      out.push({ ...base, key: issueKey(c.id, x), kind: issueKind(x), measured: x.measured, level: x.level, group: 'design', text: x.text, reg: x.reg })
-    }
-
-    // what the fault finder makes of the readings along the run
-    const f = locateFault(p, r)
-    if (f.kind === 'open' || f.kind === 'high') {
-      const pt = p.points.find((x) => x.id === f.pointIds[0])
-      out.push({ ...base, key: `f:${c.id}`, kind: `f:${f.kind}`, measured: f.kind === 'high', level: 'fail', group: 'test', text: f.text, cableIds: f.cableIds, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : f.cableIds[0] ? { t: 'cable', id: f.cableIds[0] } : base.target })
-    } else if (f.kind === 'low') {
-      const pt = p.points.find((x) => x.id === f.pointIds[0])
-      out.push({ ...base, key: `f:${c.id}`, kind: `f:${f.kind}`, measured: true, level: 'warn', group: 'test', text: f.text, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : base.target })
-    }
-    findings(p, r).forEach((x) => {
-      // the fault finder's own line is given above, with the place to go to
-      if (x.level === 'pass' || x.text === f.text) return
-      out.push({ ...base, key: findingKey(c.id, x), kind: `t:${x.code}`, measured: r.lengthSource === 'model' && BY_LENGTH.has(x.code), level: x.level, group: 'test', text: x.text })
-    })
-
-    for (const row of legRows(p, r)) {
-      if (row.status === 'none' || row.status === 'ok') continue
-      const name = `${nodeName(p, row.from)} to ${nodeName(p, row.to)}`
-      out.push({
-        ...base,
-        key: `l:${row.cable.id}`, kind: `l:${row.status}`,
-        measured: row.status === 'high',
-        level: 'fail',
-        group: 'test',
-        title: `${title} — ${name}`,
-        text: row.status === 'open' ? 'This leg reads open circuit end to end.' : row.status === 'low-ir' ? `Insulation resistance on this leg is ${row.cable.test?.ir} MΩ — below the ${IR_MIN_MOHM} MΩ minimum.` : `This leg reads ${fmt(row.excess)} Ω above what its ${row.length.toFixed(1)} m should — suspect a joint or damage along it.`,
-        cableIds: [row.cable.id],
-        where: whereOf(item(row.to)) || base.where,
-        target: { t: 'cable', id: row.cable.id },
-      })
-    }
-
-    const exp = expectations(p, r)
-    for (const pt of p.points) {
-      if (pt.circuitId !== c.id) continue
-      const e = exp.get(nodeKey({ t: 'p', id: pt.id }))
-      const name = pt.label || kindName(pt.kind)
-      const at = { ...base, title: `${name} — ${title}`, where: whereOf(pt), target: { t: 'point', id: pt.id } as Target }
-      const zs = judgeZs(r, onlyMeasured(pt.test).zs)
-      if (zs) out.push({ ...at, key: `pz:${pt.id}`, kind: 'pz', level: zs.level, group: 'test', text: zs.text })
-      if (pt.test.polarity === false) out.push({ ...at, key: `pp:${pt.id}`, kind: 'pp', level: 'fail', group: 'test', text: 'Polarity is recorded as incorrect here.' })
-      if (!e || !e.connected) out.push({ ...at, key: `pu:${pt.id}`, kind: 'pu', level: 'warn', group: 'unfinished', text: 'On this circuit, but no cable reaches it from the board.' })
-    }
+    for (const { at, where, ...f } of circuitFaults(p, r)) out.push({ ...f, where: whereOf(at) || where || '' })
+    const base = { title: `${circuitRef(p, c)}. ${c.name}`, circuitId: c.id, color: c.color, where: r.board?.name ?? '', target: { t: 'circuit', id: c.id } as Target }
 
     for (const x of hints ? lightingIssues(p, c.id) : []) {
       if (x.level === 'info') continue
@@ -552,24 +701,26 @@ function sortFaults(p: Project, hints: boolean): Sorted {
     }
   }
 
+  for (const x of hints ? intakeIssues(p.supply) : []) out.push({ key: `s:${x.code}`, kind: `s:${x.code}`, level: x.level, group: 'design', title: 'Supply', text: x.text, where: '', reg: x.reg })
+
   for (const pt of p.points) {
-    // aerial, data and bell points are extra-low voltage: they never go on a circuit
-    if (pt.circuitId || POINT_KIND[pt.kind]?.group === 'Data & ELV') continue
+    // aerial, data and bell points are extra-low voltage, and earthing is not wired from a way: they never go on a circuit
+    if (pt.circuitId || !familyOf(pt.kind)) continue
     out.push({ key: `nw:${pt.id}`, kind: 'nw', level: 'info', group: 'unfinished', title: pt.label || kindName(pt.kind), text: 'Not wired to a circuit yet.', where: whereOf(pt), target: { t: 'point', id: pt.id } })
   }
 
   for (const o of p.observations) {
     if (o.resolved || o.code === 'NOTE') continue
     const c = o.circuitId ? p.circuits.find((x) => x.id === o.circuitId) : undefined
-    const b = p.buildings.find((x) => x.id === o.buildingId)
-    const l = b?.levels.find((x) => x.id === o.levelId)
+    const s = obsSubject(p, o)
     out.push({
       key: `o:${o.id}`, kind: 'o',
-      level: o.code === 'C3' ? 'warn' : 'fail',
+      // with no code yet nobody has said how much it matters
+      level: !o.code ? 'info' : o.code === 'C3' ? 'warn' : 'fail',
       group: 'observation',
-      title: o.where || (c ? c.name : 'Observation'),
+      title: o.where || s?.name || (c ? c.name : 'Observation'),
       text: o.text || 'No description yet.',
-      where: placeWords(p, b, l, l && o.x !== undefined && o.y !== undefined ? roomForItem(l, { x: o.x, y: o.y, angle: 0 })?.name : undefined),
+      where: s?.where ?? '',
       code: o.code,
       circuitId: o.circuitId,
       color: c?.color,
@@ -594,9 +745,4 @@ function sortFaults(p: Project, hints: boolean): Sorted {
   for (const f of out) now[isAway(p, f.key, f.kind, f.measured) ? 'away' : 'on'].push(f)
   cache.set(p, now)
   return now
-}
-
-/** How many faults there are at each level. */
-export function faultCounts(list: Fault[]) {
-  return { fail: list.filter((x) => x.level === 'fail').length, warn: list.filter((x) => x.level === 'warn').length, info: list.filter((x) => x.level === 'info').length }
 }

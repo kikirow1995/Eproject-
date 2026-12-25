@@ -1,21 +1,21 @@
 // Materials and prices: what the drawing takes, what each thing costs and how long it takes to fit,
-// and from those the quote for the customer and the invoice after it.
+// and from those the quote for the customer and the invoices after it.
 
-import { Check, ChevronDown, Copy, Download, Eye, FileText, Plus, ReceiptText, Send, Trash2, TriangleAlert, Undo2 } from 'lucide-react'
+import { CalendarClock, Check, ChevronRight, Copy, DraftingCompass, Eye, FileText, Plus, ReceiptText, Send, Trash2, TriangleAlert, X } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
-import { safeName, saveCsv } from '../model/actions'
-import { MAT_GROUPS, orderText, type MatRow } from '../model/materials'
-import { circuitRef } from '../model/ops'
-import { addPaper, copyPaper, invoiceStep, paperId, paperIn, papersOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
+import { billExtras, logToBill } from '../model/extras'
+import { addPaper, addPart, billHours, billOf, invoiceStep, paperId, paperIn, paperRows, papersOf, partsOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, usedTwice, type Bill, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
 import { fmtDate, localToday } from '../model/progress'
-import { addDays, byOthers, chargeAgreed, differs, hold, isOut, makeInvoice, money, newLine, paidTo, priceNow, priceUp, quoteRows, recount, tradeOf, usualMins, type Sums } from '../model/quote'
+import { addDays, byOthers, chargeAgreed, differs, goesOn, hold, isOut, money, paidTo, priceNow, priceUp, quoteRows, tradeOf, type Sums } from '../model/quote'
 import { useProject, useStore, useUi } from '../model/store'
-import type { Project, Quote, Trade } from '../model/types'
-import { sendFile } from '../platform/send'
+import type { ID, Project, Quote, Trade } from '../model/types'
 import { twice } from '../ui/lazy'
-import { useCompany } from '../ui/Company'
-import { Empty, Field, Num, NumInput, Seg, Select, Text, Toggle } from '../ui/kit'
-import { deletePaper, lookAtPaper, sendPaper, setTrade, type PaperAt } from './papers'
+import { Empty, Field, Fold, Modal, Num, Seg, Select, Text } from '../ui/kit'
+import { BookedFor } from './Booking'
+import { DateBox, edit, Figures } from './Figures'
+import { run } from './jobs'
+import { Materials } from './Materials'
+import { anotherMonth, deletePaper, lookAtPaper, makeInvoiceOf, newNumber, sameAgain, sendPaper, setTrade, took, tradeNext, type PaperAt } from './papers'
 import { NewPaper } from './Papers'
 import './work.css'
 
@@ -23,6 +23,11 @@ const InAccount = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Paper
 
 const act = () => useStore.getState()
 type Page = 'materials' | PaperKind
+const PART = { deposit: 'Deposit', part: 'Part payment' } as const
+
+/** Show another of the ones on this job. */
+const show = (kind: PaperKind, id: ID) => act().setUi({ pricePage: kind, paperId: id })
+const spot = (p: Project, q: Quote, kind: PaperKind): PaperAt => ({ job: p.id, paper: paperId(q), kind })
 
 export function PricesView() {
   const p = useProject()
@@ -32,138 +37,77 @@ export function PricesView() {
   const papers = papersOf(p)
   const q = paperIn(p, ui.paperId)
   const [adding, setAdding] = useState<PaperKind>()
-  // here for a quote or an invoice alone, there is nothing drawn to count
-  const counts = p.only !== 'paper'
-  const asked: Page = ui.pricePage ?? (counts ? 'materials' : 'quote')
-  const page: Page = !counts && asked === 'materials' ? 'quote' : asked
-  const go = (v: Page) => act().setUi({ pricePage: v })
-  const pick = (id: string) => {
-    const [kind, one] = [id.slice(0, 1) === 'i' ? ('invoice' as const) : ('quote' as const), id.slice(2)]
-    act().setUi({ pricePage: kind, paperId: one })
-  }
+  // with nothing drawn there is nothing to count, and the quote is what somebody has come for
+  const drawn = !p.only && p.circuits.length + p.points.length > 0
+  // here for a quote or an invoice alone, there is no job to get things in for
+  const gets = p.only !== 'paper' || !!p.extras?.length
+  const asked: Page = ui.pricePage ?? (drawn ? 'materials' : 'quote')
+  const page: Page = !gets && asked === 'materials' ? 'quote' : asked
   // counted again only when the drawing or what is covered has changed, not for every figure typed
   const covers = q?.covers
   const plain = !!q?.plain
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const all = useMemo(() => (counts ? quoteRows(p, {}) : []), [counts, p.cables, p.points, p.circuits, p.boards, p.buildings, p.switching, p.slackPct])
+  const all = useMemo(() => (p.only === 'paper' ? [] : quoteRows(p, {})), [p.only, p.cables, p.points, p.circuits, p.boards, p.buildings, p.switching, p.slackPct])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const mine = useMemo(() => (plain ? [] : covers ? quoteRows(p, { covers }) : all), [all, covers, plain])
   const sum = useMemo(() => (q ? priceUp(p, q, t.prices, mine) : undefined), [p, q, t.prices, mine])
   // what it would come to now, where it goes by something else: how things were when it was sent, or somebody else's prices
   const now = useMemo(() => (q && (isOut(q) || byOthers(p, q)) ? priceNow(p, q, t.prices, mine) : undefined), [p, q, t.prices, mine])
+  const bill = useMemo(() => (q?.invoice && sum ? billOf(p, q, sum, t.prices) : undefined), [p, q, sum, t.prices])
   const shown: PaperKind = q?.direct ? 'invoice' : page === 'invoice' ? 'invoice' : 'quote'
-  const names = papers.flatMap((x) => [...(x.direct ? [] : [{ value: `q:${paperId(x)}`, label: `Quote ${x.number}${x.title ? ` — ${x.title}` : ''}` }]), ...(x.invoice ? [{ value: `i:${paperId(x)}`, label: `Invoice ${x.invoice.number}${x.title ? ` — ${x.title}` : ''}` }] : [])])
+  const names = papers.flatMap((x) => [
+    ...(x.direct ? [] : [{ value: `q:${paperId(x)}`, label: `Quote ${x.number}${x.title ? ` — ${x.title}` : ''}` }]),
+    ...(x.invoice ? [{ value: `i:${paperId(x)}`, label: `Invoice ${x.invoice.number}${x.part ? ` — ${PART[x.part].toLowerCase()}` : x.title ? ` — ${x.title}` : ''}` }] : []),
+  ])
+  const tabs: { value: Page; label: string }[] = [
+    ...(gets ? [{ value: 'materials' as const, label: 'Materials' }] : []),
+    ...(q?.direct && page !== 'materials' ? [] : [{ value: 'quote' as const, label: 'Quote' }]),
+    { value: 'invoice', label: 'Invoice' },
+  ]
 
   return (
     <>
-      <div className="row wrap">
-        <Seg<Page>
-          value={page === 'materials' ? 'materials' : shown}
-          onChange={go}
-          options={[...(counts ? [{ value: 'materials' as const, label: 'Materials' }] : []), ...(q?.direct && page !== 'materials' ? [] : [{ value: 'quote' as const, label: 'Quote' }]), { value: 'invoice' as const, label: 'Invoice' }]}
-        />
-      </div>
-      {page === 'materials' && <Materials rows={all} t={t} />}
-      {page !== 'materials' && papers.length > 0 && (
-        <div className="paper-pick">
-          {names.length > 1 && <Select label="Showing" value={`${shown === 'invoice' && q?.invoice ? 'i' : 'q'}:${q ? paperId(q) : ''}`} options={names} onChange={pick} />}
-          <button className="btn" onClick={() => setAdding('quote')}>
-            <Plus size={16} /> Another
-          </button>
+      {(tabs.length > 1 || page !== 'materials') && (
+        <div className="row" style={{ gap: 8 }}>
+          {tabs.length > 1 && <Seg<Page> value={page === 'materials' ? 'materials' : shown} onChange={(v) => act().setUi({ pricePage: v })} options={tabs} />}
+          <span className="grow" />
+          {page !== 'materials' && papers.length > 0 && (
+            <button className="btn sm ghost" onClick={() => setAdding(shown)} title={`Another quote or invoice for ${p.name}`} aria-label={`Another quote or invoice for ${p.name}`}>
+              <Plus size={16} /> <span className="price-another">Another</span>
+            </button>
+          )}
         </div>
       )}
-      {page !== 'materials' && (q && sum ? shown === 'quote' ? <QuotePage key={paperId(q)} q={q} sum={sum} now={now} t={t} /> : <InvoicePage key={paperId(q)} q={q} sum={sum} now={now} t={t} onQuote={() => go('quote')} /> : <Start t={t} kind={page} />)}
-      {adding && <NewPaper kind={adding} job={p.only === 'paper' ? undefined : p.id} onClose={() => setAdding(undefined)} />}
+      {page === 'materials' && <Materials rows={all} t={t} />}
+      {page !== 'materials' && names.length > 1 && <Select label="Showing" value={`${shown === 'invoice' && q?.invoice ? 'i' : 'q'}:${q ? paperId(q) : ''}`} options={names} onChange={(id) => show(id[0] === 'i' ? 'invoice' : 'quote', id.slice(2))} />}
+      {page !== 'materials' &&
+        (q && sum ? (
+          shown === 'quote' ? (
+            <QuotePage key={paperId(q)} q={q} sum={sum} now={now} t={t} />
+          ) : bill ? (
+            <InvoicePage key={paperId(q)} q={q} sum={sum} bill={bill} now={now} t={t} />
+          ) : (
+            <ToInvoice q={q} sum={sum} t={t} />
+          )
+        ) : (
+          <Start kind={page} />
+        ))}
+      {adding && <NewPaper kind={adding} job={p.id} onClose={() => setAdding(undefined)} />}
     </>
   )
 }
 
-function Materials({ rows, t }: { rows: MatRow[]; t: Trade }) {
-  const p = useProject()
-  const cost = rows.reduce((a, r) => a + r.qty * (t.prices[r.key]?.cost ?? 0), 0)
-  const blank = rows.filter((r) => r.group !== 'connector' && t.prices[r.key]?.cost === undefined).length
-  const csv = () => {
-    const lines: (string | number)[][] = [['Section', 'Item', 'Quantity', 'Unit', 'Cost each £', 'Cost £']]
-    for (const g of MAT_GROUPS) for (const r of rows.filter((x) => x.group === g.id)) {
-      const c = t.prices[r.key]?.cost
-      lines.push([g.title, r.label, r.qty, g.unit || 'no.', c ?? '', c === undefined ? '' : Math.round(c * r.qty * 100) / 100])
-    }
-    saveCsv(lines, `${safeName(p.name)}-materials.csv`)
-  }
-  if (!rows.length) return <Empty icon={<FileText size={30} />} title="Nothing to count yet" text="Put items and circuits on the drawing, and everything it takes is listed here." />
-  return (
-    <>
-      <div className="card row wrap gap12">
-        <div className="grow">
-          <div className="tiny muted">Cost of materials, before mark-up</div>
-          <div className="price-big">{money(cost)}</div>
-          {blank > 0 && <div className="tiny muted">{blank === 1 ? 'One line has' : `${blank} lines have`} no price yet</div>}
-        </div>
-        <button className="btn" onClick={() => void sendFile(new Blob([orderText(p, rows)], { type: 'text/plain' }), `${safeName(p.name)}-order.txt`, `Materials for ${p.name}`)}>
-          <Send size={16} /> Send the list
-        </button>
-        <button className="btn" onClick={csv}>
-          <Download size={16} /> Spreadsheet
-        </button>
-      </div>
-      <p className="small muted" style={{ margin: 0 }}>
-        Type what you pay for each. Prices are kept on this device and used again on every job. They are yours alone: they never go in the client’s copy.
-      </p>
-      {MAT_GROUPS.map((g) => {
-        const list = rows.filter((r) => r.group === g.id)
-        if (!list.length) return null
-        return (
-          <div key={g.id} className="col gap8">
-            <div className="section-title">{g.title}</div>
-            <div className="price-list">
-              {list.map((r) => {
-                const c = t.prices[r.key]?.cost
-                return (
-                  <div key={r.key} className="price-row">
-                    <span className="price-name">{r.label}</span>
-                    <span className="price-qty">
-                      {r.qty} {g.unit}
-                    </span>
-                    <label className="price-in">
-                      <span>£</span>
-                      <NumInput
-                        value={c}
-                        min={0}
-                        allowEmpty
-                        placeholder={g.unit ? `per ${g.unit}` : 'each'}
-                        title={`What you pay for ${r.label}`}
-                        onChange={(v) =>
-                          setTrade((x) => {
-                            x.prices[r.key] = { ...x.prices[r.key], cost: v }
-                          })
-                        }
-                      />
-                    </label>
-                    <span className="price-sum">{c === undefined ? '—' : money(c * r.qty)}</span>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )
-      })}
-      <p className="tiny faint">
-        Cable lengths are measured along the drawn runs, with {p.slackPct}% added. Treat them as an estimate and allow for waste and drum sizes.
-      </p>
-    </>
-  )
-}
-
-function Start({ t, kind }: { t: Trade; kind: PaperKind }) {
+/** Nothing has been made for this job yet. */
+function Start({ kind }: { kind: PaperKind }) {
   const p = useProject()
   const start = (what: PaperKind) => {
-    let id: string | undefined
+    let id: ID | undefined
+    const t = tradeNext()
     act().mutate((d) => void (id = paperId(addPaper(d, what, t))))
     if (!id) return
-    setTrade((x) => void (what === 'invoice' ? x.invoiceSeq++ : x.quoteSeq++))
-    act().setUi({ pricePage: what, paperId: id })
+    took(what, t)
+    show(what, id)
   }
-  const drawn = p.circuits.length > 0
   return kind === 'invoice' ? (
     <Empty icon={<ReceiptText size={30} />} title="No invoice yet" text="Make one now, with or without a quote before it.">
       <div className="row wrap gap8" style={{ justifyContent: 'center' }}>
@@ -176,41 +120,17 @@ function Start({ t, kind }: { t: Trade; kind: PaperKind }) {
       </div>
     </Empty>
   ) : (
-    <Empty icon={<FileText size={30} />} title="No quote yet" text={drawn ? 'It is made from the drawing: everything counted, at your prices, with the time to fit it. You choose how much of that the customer sees.' : 'Type in what the work is and what it costs. You choose how much of that the customer sees.'}>
-      <button className="btn primary" onClick={() => start('quote')}>
-        <Plus size={16} /> Start a quote
-      </button>
+    <Empty icon={<FileText size={30} />} title="No quote yet" text={p.circuits.length > 0 ? 'It is made from the drawing: everything counted, at your prices, with the time to fit it. You choose how much of that the client sees.' : 'Type in what the work is and what it costs. You choose how much of that the client sees.'}>
+      <div className="row wrap gap8" style={{ justifyContent: 'center' }}>
+        <button className="btn primary" onClick={() => start('quote')}>
+          <Plus size={16} /> Start a quote
+        </button>
+        <button className="btn" onClick={() => start('invoice')}>
+          Straight to an invoice
+        </button>
+      </div>
     </Empty>
   )
-}
-
-/** Change the one on the screen. */
-const edit = (fn: (q: Quote, job: Project) => void, key?: string) => {
-  const id = act().ui.paperId
-  act().mutate((d) => {
-    const q = paperIn(d, id)
-    if (q) fn(q, d)
-  }, key && `quote:${id ?? ''}:${key}`)
-}
-/** The same, for a change to what is counted in it. */
-const counted = (fn: (q: Quote) => void) =>
-  edit((q) => {
-    fn(q)
-    recount(act().project!, q, tradeOf(act().settings).prices)
-  })
-const spot = (p: Project, q: Quote, kind: PaperKind): PaperAt => ({ job: p.id, paper: paperId(q), kind })
-
-/** The same again, under a new number. */
-function again(q: Quote, t: Trade) {
-  let id: string | undefined
-  act().mutate((d) => {
-    const c = copyPaper(d, paperId(q), t)
-    if (c) id = paperId(c)
-  })
-  if (!id) return
-  setTrade((x) => void (q.direct ? x.invoiceSeq++ : x.quoteSeq++))
-  act().setUi({ paperId: id, pricePage: q.direct ? 'invoice' : 'quote' })
-  act().toastUndo('Copied. This is the new one')
 }
 
 function PdfButton({ at }: { at: PaperAt }) {
@@ -230,16 +150,16 @@ function PdfButton({ at }: { at: PaperAt }) {
 }
 
 /** What they have been told, where the figures have been changed since. */
-function Moved({ sum, told, children, keep, onKeep, onFine }: { sum: Sums; told: number; children: ReactNode; keep: string; onKeep: () => void; onFine: () => void }) {
+function Moved({ now, told, children, keep, onKeep, onFine }: { now: number; told: number; children: ReactNode; keep: string; onKeep: () => void; onFine: () => void }) {
   return (
     <div className="note-line warn">
       <TriangleAlert size={16} />
-      <span className="grow">{children}</span>
+      <span>{children}</span>
       <button className="btn sm" onClick={onKeep}>
         {keep} {money(told)}
       </button>
       <button className="btn sm" onClick={onFine}>
-        {money(sum.total)} is right
+        {money(now)} is right
       </button>
     </div>
   )
@@ -254,14 +174,14 @@ function Behind({ q, sum, now, t, kind }: { q: Quote; sum: Sums; now?: Sums; t: 
   if (theirs && !now.rows.some((r) => r.cost !== undefined)) return null
   return (
     <div className="note-line soft">
-      <span className="grow">{theirs ? `This goes by the prices of whoever made it. At yours it would come to ${money(now.total)}.` : `It stays at what you ${kind === 'invoice' && q.invoice?.total === undefined ? 'quoted' : 'sent'}. With the drawing and your prices as they are now it would come to ${money(now.total)}.`}</span>
+      <span>{theirs ? `This goes by the prices of whoever made it. At yours it would come to ${money(now.total)}.` : `It stays at what you ${kind === 'invoice' && q.invoice?.total === undefined ? 'quoted' : 'sent'}. With the drawing and your prices as they are now it would come to ${money(now.total)}.`}</span>
       <button
         className="btn sm"
         onClick={() => {
           edit((d, job) => {
             hold(job, d, now, t, true)
             if (d.sent) d.sent.total = now.total
-            if (d.invoice?.total !== undefined) d.invoice.total = now.total
+            if (d.invoice?.total !== undefined) d.invoice.total = billOf(job, d, now, t.prices).total
           })
           act().toastUndo(`Changed to ${money(now.total)}`)
         }}
@@ -272,30 +192,239 @@ function Behind({ q, sum, now, t, kind }: { q: Quote; sum: Sums; now?: Sums; t: 
   )
 }
 
+/** Things that are in it with nothing put against them. One line, however many of them there are. */
+function Unpriced({ sum, q }: { sum: Sums; q: Quote }) {
+  const p = useProject()
+  const n = sum.unpriced
+  if (n) {
+    const them = n === 1 ? 'it' : 'them'
+    return (
+      <div className="note-line soft">
+        <span>{sum.cost ? `${n === 1 ? 'One thing' : `${n} things`} from the drawing ${n === 1 ? 'has' : 'have'} no price yet, so only the time to fit ${them} is in this.` : 'None of the materials has a price yet, so this is the labour alone.'}</span>
+        {!p.only && (
+          <button className="btn sm" onClick={() => act().setUi({ pricePage: 'materials' })}>
+            Put prices in
+          </button>
+        )}
+      </div>
+    )
+  }
+  const typed = q.direct ? q.lines.filter((l) => l.text.trim() && !l.price).length : 0
+  if (!typed) return null
+  return (
+    <div className="note-line soft">
+      <span>
+        {typed === 1 ? 'One line has' : `${typed} lines have`} no price. The client sees “Included” beside {typed === 1 ? 'it' : 'them'}.
+      </span>
+    </div>
+  )
+}
+
+/** Another has the same number: two devices that had no signal can each give out the same one. */
+function Twice({ at, no }: { at: PaperAt; no: string }) {
+  const index = useStore((s) => s.index)
+  const same = useMemo(() => usedTwice(paperRows(index)).has(`${at.job}:${at.paper}:${at.kind}`), [index, at.job, at.paper, at.kind])
+  if (!same) return null
+  return (
+    <div className="note-line soft">
+      <span>
+        Another {at.kind} is number {no} too.
+      </span>
+      <button className="btn sm" onClick={() => run(newNumber(at, no))}>
+        Give this one a new number
+      </button>
+    </div>
+  )
+}
+
+/** The deposits and part payments asked for on a quote, each to be gone to. */
+function Parts({ q, t }: { q: Quote; t: Trade }) {
+  const p = useProject()
+  const parts = partsOf(p, q)
+  if (!parts.length) return null
+  return (
+    <div className="part-list">
+      {parts.map((x) => {
+        const { total } = priceUp(p, x, t.prices)
+        const step = invoiceStep(x, total)
+        return (
+          <button key={paperId(x)} className="part-row" onClick={() => show('invoice', paperId(x))}>
+            <span className="grow ellipsis">
+              {x.part ? PART[x.part] : 'Invoice'} <span className="muted">· {x.invoice!.number}</span>
+            </span>
+            <b>{money(total)}</b>
+            <span className={`chip ${step === 'paid' ? 'ok' : step === 'sent' ? 'warn' : ''}`}>{step === 'paid' ? 'Paid' : step === 'sent' ? 'To be paid' : 'Not sent'}</span>
+            <ChevronRight size={16} color="var(--muted)" />
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Ask for some of it now, on an invoice of its own: before the work starts, or as it goes. */
+function AskPart({ q, sum, t, onClose }: { q: Quote; sum: Sums; t: Trade; onClose: () => void }) {
+  const p = useProject()
+  const left = billOf(p, q, sum, t.prices)
+  const [part, setPart] = useState<NonNullable<Quote['part']>>(left.less.length || p.status === 'on' || p.status === 'finished' ? 'part' : 'deposit')
+  const cut = (share: number) => Math.round(sum.net * share) / 100
+  const [share, setShare] = useState<number | undefined>(30)
+  const [net, setNet] = useState<number | undefined>(cut(30))
+  const [own, setOwn] = useState<string>()
+  const words = own ?? `${PART[part]}${share ? `, ${share}%` : ''} ${part === 'deposit' ? 'on' : 'for'} quote ${q.number}`
+  const vat = q.vat === undefined || q.reverse ? 0 : Math.round((net ?? 0) * q.vat) / 100
+  const make = () => {
+    const next = tradeNext()
+    let id: ID | undefined
+    edit((d, job) => void (id = paperId(addPart(job, d, part, net ?? 0, words, next))))
+    onClose()
+    if (!id) return
+    took('invoice', next)
+    show('invoice', id)
+    act().toastUndo(`${PART[part]} put on an invoice of its own`)
+  }
+  return (
+    <Modal
+      title="Ask for some of it now"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!net} onClick={make}>
+            Make the invoice
+          </button>
+        </>
+      }
+    >
+      <div className="col gap12">
+        <Seg
+          value={part}
+          onChange={setPart}
+          options={[
+            { value: 'deposit', label: 'A deposit' },
+            { value: 'part', label: 'A part of it' },
+          ]}
+        />
+        <div className="grid c2 day-two">
+          <Num
+            label="How much of the quote"
+            unit="%"
+            value={share}
+            min={0}
+            onChange={(v) => {
+              setShare(v)
+              if (v !== undefined) setNet(cut(v))
+            }}
+          />
+          <Num
+            label={q.vat === undefined ? 'Or how much' : 'Or how much, before VAT'}
+            unit="£"
+            value={net}
+            min={0}
+            onChange={(v) => {
+              setNet(v)
+              setShare(undefined)
+            }}
+          />
+        </div>
+        <Text label="What it says on the invoice" value={words} onChange={setOwn} />
+        <p className="small" style={{ margin: 0 }}>
+          They pay <b>{money((net ?? 0) + vat)}</b>
+          {vat > 0 ? `, with ${money(vat)} VAT in it` : ''}. That leaves {money(Math.max(0, left.net - (net ?? 0)))}
+          {q.vat === undefined ? '' : ' before VAT'} for the last invoice, which takes this off by itself.
+        </p>
+      </div>
+    </Modal>
+  )
+}
+
+/** Now that they have said yes: a day for it, and what to do with a job that is only a quote so far. */
+function SaidYes() {
+  const p = useProject()
+  const started = !!p.status && p.status !== 'quoted' && p.status !== 'booked'
+  if (started && p.only !== 'paper') return null
+  return (
+    <div className="row wrap gap8">
+      {!started && <BookedFor m={p} />}
+      {p.only === 'paper' && (
+        <>
+          <button
+            className="btn"
+            onClick={() => {
+              act().mutate((d) => void delete d.only)
+              act().jump({ tab: 'model' })
+            }}
+          >
+            <DraftingCompass size={16} /> Draw it
+          </button>
+          <button className="btn" onClick={() => act().jump({ tab: 'certs', certId: undefined })}>
+            <FileText size={16} /> Start the certificate
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
 function QuotePage({ q, sum, now, t }: { q: Quote; sum: Sums; now?: Sums; t: Trade }) {
   const p = useProject()
+  const [asking, setAsking] = useState(false)
   const step = quoteStep(q)
-  const old = step === 'sent' && addDays(q.date, q.validDays) < localToday()
+  const at = spot(p, q, 'quote')
+  const until = addDays(goesOn(q, 'quote', localToday()).date, q.validDays)
+  const old = step === 'sent' && until < localToday()
+  const some = partsOf(p, q).length > 0
   const said: Record<QuoteStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', accepted: 'Marked as accepted', declined: 'Marked as turned down' }
+  const invoice = (first: boolean) =>
+    q.invoice ? (
+      <button className={`btn ${first ? 'primary' : ''}`} onClick={() => show('invoice', paperId(q))}>
+        <ReceiptText size={16} /> See its invoice
+      </button>
+    ) : (
+      <button className={`btn ${first ? 'primary' : ''}`} onClick={() => run(makeInvoiceOf(at))}>
+        <ReceiptText size={16} /> {some ? 'Invoice what is left' : 'Make the invoice'}
+      </button>
+    )
   return (
     <>
       <div className="card col gap12">
         <div className="row wrap gap12">
           <div className="grow">
             <div className="tiny muted">
-              {q.number} · {q.accepted ? `accepted ${fmtDate(q.accepted)}` : q.declined ? `turned down ${fmtDate(q.declined)}` : q.sent ? `sent ${fmtDate(q.sent.at)}${old ? ', and now out of date' : ''}` : 'not sent yet'}
+              {q.number} · {q.accepted ? `accepted ${fmtDate(q.accepted)}` : q.declined ? `turned down ${fmtDate(q.declined)}` : q.sent ? `sent ${fmtDate(q.sent.at)}${q.asked ? `, asked again ${fmtDate(q.asked)}` : ''}` : 'not sent yet'}
             </div>
             <div className="price-big">{money(sum.total)}</div>
-            <div className="tiny muted">{q.vat === undefined ? 'No VAT' : q.reverse ? `plus ${money(sum.vat)} VAT for the customer to account for` : `${money(sum.net)} + ${money(sum.vat)} VAT`}</div>
+            <div className="tiny muted">{q.vat === undefined ? 'No VAT' : q.reverse ? `plus ${money(sum.vat)} VAT for them to account for` : `${money(sum.net)} + ${money(sum.vat)} VAT`}</div>
           </div>
-          <PdfButton at={spot(p, q, 'quote')} />
-          <button className="btn primary" onClick={() => sendPaper(spot(p, q, 'quote'))}>
-            <Send size={16} /> Send the quote
-          </button>
+          <div className="paper-do">
+            <PdfButton at={at} />
+            {step === 'draft' && (
+              <button className="btn primary" onClick={() => sendPaper(at)}>
+                <Send size={16} /> Send the quote
+              </button>
+            )}
+            {step === 'sent' && (
+              <button className={`btn ${old ? 'primary' : ''}`} onClick={() => sendPaper({ ...at, again: true })}>
+                <Send size={16} /> Ask them
+              </button>
+            )}
+            {step === 'accepted' && invoice(true)}
+          </div>
         </div>
-        <Unpriced sum={sum} />
+        <Unpriced sum={sum} q={q} />
+        <Twice at={at} no={q.number} />
+        {old && (
+          <div className="note-line soft">
+            <span>It stood until {fmtDate(until)}.</span>
+            <button className="btn sm" onClick={() => run(anotherMonth(at, q.number))}>
+              <CalendarClock size={15} /> Give it another 30 days
+            </button>
+          </div>
+        )}
         {q.sent && differs(q.sent.total, sum.total) && (
-          <Moved sum={sum} told={q.sent.total} keep="Keep it at" onKeep={() => edit((d) => chargeAgreed(d, sum))} onFine={() => edit((d) => void (d.sent && (d.sent.total = sum.total)))}>
+          <Moved now={sum.total} told={q.sent.total} keep="Keep it at" onKeep={() => edit((d) => chargeAgreed(d, sum))} onFine={() => edit((d) => void (d.sent && (d.sent.total = sum.total)))}>
             This was {money(q.sent.total)} when you sent it, and now comes to {money(sum.total)}.
           </Moved>
         )}
@@ -319,446 +448,140 @@ function QuotePage({ q, sum, now, t }: { q: Quote; sum: Sums; now?: Sums; t: Tra
         </div>
         {InAccount && (
           <Suspense>
-            <InAccount at={spot(p, q, 'quote')} />
+            <InAccount at={at} />
           </Suspense>
         )}
+        {step === 'accepted' && <SaidYes />}
+        <Parts q={q} t={t} />
         <div className="row wrap gap8">
-          {!q.invoice && (
-            <button
-              className="btn"
-              onClick={() => {
-                edit((d) => makeInvoice(d, t))
-                setTrade((x) => void x.invoiceSeq++)
-                act().setUi({ pricePage: 'invoice', paperId: paperId(q) })
-                act().toastUndo('Invoice made from the quote')
-              }}
-            >
-              <ReceiptText size={16} /> Make the invoice
+          {step !== 'accepted' && invoice(false)}
+          {!q.invoice && (step === 'sent' || step === 'accepted') && (
+            <button className="btn" onClick={() => setAsking(true)}>
+              <Plus size={16} /> {some ? 'Ask for another part' : 'Ask for a deposit'}
             </button>
           )}
-          <button className="btn ghost" onClick={() => again(q, t)}>
+          {step !== 'draft' && (
+            <button className="btn ghost" onClick={() => sendPaper(at)}>
+              <Send size={16} /> Send it again
+            </button>
+          )}
+          <button className="btn ghost" onClick={() => run(sameAgain(at))}>
             <Copy size={16} /> Copy
           </button>
-          <button className="btn ghost" onClick={() => void deletePaper(spot(p, q, 'quote'))}>
+          <button className="btn ghost" onClick={() => run(deletePaper(at))}>
             <Trash2 size={16} /> Delete{q.invoice ? ', with its invoice' : ''}
           </button>
         </div>
       </div>
       <Figures q={q} sum={sum} t={t} kind="quote" />
+      {asking && <AskPart q={q} sum={sum} t={t} onClose={() => setAsking(false)} />}
     </>
   )
 }
 
-function Unpriced({ sum }: { sum: Sums }) {
-  if (!sum.unpriced) return null
-  return (
-    <div className="note-line warn">
-      <TriangleAlert size={16} />
-      <span>
-        {sum.unpriced === 1 ? 'One thing in it has' : `${sum.unpriced} things in it have`} no price, so {sum.unpriced === 1 ? 'it is' : 'they are'} counted as free. Put the prices in under Materials, or take {sum.unpriced === 1 ? 'it' : 'them'} out below.
-      </span>
-    </div>
-  )
-}
-
-/** What this one does differently from the electrician's usual, and a way to make it the usual, or go back to it. */
-function Usual({ q, t }: { q: Quote; t: Trade }) {
+/** A quote with no invoice made from it yet. */
+function ToInvoice({ q, sum, t }: { q: Quote; sum: Sums; t: Trade }) {
   const p = useProject()
-  // somebody else's usual is not one's own
-  if (byOthers(p, q)) return null
-  const odd = [
-    q.rate !== t.rate && `${money(q.rate)} an hour`,
-    q.markup !== t.markup && `${q.markup}% mark-up`,
-    (q.vat !== t.vat || !!q.reverse !== !!t.reverse) && (q.vat === undefined ? 'no VAT' : q.reverse ? 'reverse charge' : `VAT at ${q.vat}%`),
-    q.detail !== t.detail && 'how the price is shown',
-    q.terms !== t.terms && 'the terms',
-    q.validDays !== t.validDays && `good for ${q.validDays} days`,
-  ].filter(Boolean)
-  if (!odd.length) return null
-  const [last, rest] = [odd[odd.length - 1], odd.slice(0, -1)]
-  return (
-    <div className="note-line soft">
-      <span>
-        Only on this one: {rest.length ? `${rest.join(', ')} and ${last}` : last}.
-      </span>
-      <button
-        className="btn sm"
-        onClick={() =>
-          act().changeSettings('These are now your usual for every new one', (s) => {
-            const x = (s.trade = tradeOf(s))
-            Object.assign(x, { rate: q.rate, markup: q.markup, detail: q.detail, terms: q.terms, validDays: q.validDays })
-            if (q.vat === undefined) delete x.vat
-            else x.vat = q.vat
-            if (q.reverse) x.reverse = true
-            else delete x.reverse
-          })
-        }
-      >
-        <Check size={15} /> Use for every new one
-      </button>
-      <button
-        className="btn sm ghost"
-        onClick={() => {
-          edit((d) => {
-            Object.assign(d, { rate: t.rate, markup: t.markup, detail: t.detail, terms: t.terms, validDays: t.validDays })
-            if (t.vat === undefined) delete d.vat
-            else d.vat = t.vat
-            if (t.reverse) d.reverse = true
-            else delete d.reverse
-          })
-          act().toastUndo('Back to your usual')
-        }}
-      >
-        <Undo2 size={15} /> Back to my usual
-      </button>
-    </div>
-  )
-}
-
-/** Everything the price is made of, and what is said about it. The same for a quote and for an invoice. */
-function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: PaperKind }) {
-  const p = useProject()
-  const [open, setOpen] = useState(false)
-  const company = useCompany().name.trim()
-  const drawn = p.only !== 'paper' && p.circuits.length > 0
-  const both = <K extends 'rate' | 'markup' | 'detail' | 'terms' | 'validDays'>(k: K, v: Quote[K]) => edit((d) => void ((d as Pick<Quote, K>)[k] = v), k)
-  const qty = (r: Sums['rows'][number], v: number | undefined) =>
-    edit((d) => {
-      d.qty = { ...d.qty }
-      if (v === undefined || v === r.counted) delete d.qty[r.key]
-      else d.qty[r.key] = v
-      if (!Object.keys(d.qty).length) delete d.qty
-    }, `qty${r.key}`)
-  const vat = q.vat === undefined ? 'none' : q.reverse ? 'reverse' : 'vat'
-  // with nothing counted, what is typed in is all there is to it, so that comes first
-  const typed = !sum.rows.length
-  const extras = (
-      <div className="card col gap12">
-        <div className="section-title">{typed ? 'What you are charging for' : 'Anything else to charge for'}</div>
-        {q.lines.map((l) => (
-          <div key={l.id} className="extra-row">
-            <input value={l.text} placeholder="Such as: making good, skip, parking, certificate" aria-label="What it is" onChange={(e) => edit((d) => void (d.lines.find((x) => x.id === l.id)!.text = e.target.value), `lt${l.id}`)} />
-            <NumInput value={l.qty} title="How many" onChange={(v) => edit((d) => void (d.lines.find((x) => x.id === l.id)!.qty = v ?? 0), `lq${l.id}`)} />
-            <label className="price-in">
-              <span>£</span>
-              <NumInput value={l.price} title="Price each" onChange={(v) => edit((d) => void (d.lines.find((x) => x.id === l.id)!.price = v ?? 0), `lp${l.id}`)} />
-            </label>
-            <button
-              className="icon-btn"
-              aria-label="Remove this line"
-              onClick={() => {
-                edit((d) => void (d.lines = d.lines.filter((x) => x.id !== l.id)))
-                act().toastUndo('Line removed')
-              }}
-            >
-              <Trash2 size={17} />
-            </button>
-          </div>
-        ))}
-        <div>
-          <button className={`btn ${typed && !q.lines.length ? 'primary' : ''}`} onClick={() => edit((d) => void d.lines.push(newLine()))}>
-            <Plus size={16} /> Add a line
-          </button>
-        </div>
-        {typed && <div className="tiny muted">Put a price on each line, or add your hours below, or both.</div>}
-      </div>
-  )
-
+  const [asking, setAsking] = useState(false)
+  const bill = billOf(p, q, sum, t.prices)
+  const some = bill.less.length > 0
   return (
     <>
-      {typed && extras}
-      <div className="card col gap12">
-        <div className="section-title">What it comes to</div>
-        <div className="sum-list">
-          {!typed && <SumRow name="Materials at cost" value={sum.cost} />}
-          {!typed && <SumRow name={`Mark-up, ${q.markup}%`} value={sum.materials - sum.cost} />}
-          <SumRow name={`Labour, ${sum.hours} hours at ${money(q.rate)}`} value={sum.labour} />
-          {sum.extras !== 0 && <SumRow name={typed ? 'Your lines' : 'Added by you'} value={sum.extras} />}
-          {sum.discount > 0 && <SumRow name="Discount" value={-sum.discount} />}
-          <SumRow name={q.vat === undefined ? 'Total' : 'Total before VAT'} value={sum.net} bold />
-          {!typed && <SumRow name="Left for you after paying for materials" value={sum.margin} quiet />}
-        </div>
-        <div className="grid c2">
-          <Num label="Labour, an hour" unit="£" value={q.rate} min={0} required onChange={(v) => both('rate', v ?? 0)} />
-          {!typed && <Num label="Mark-up on materials" unit="%" value={q.markup} min={0} required onChange={(v) => both('markup', v ?? 0)} />}
-          <Num
-            label="Hours to charge"
-            value={q.hours}
-            min={0}
-            placeholder={typed ? 'None' : `${Math.ceil(sum.autoHours * 2 - 1e-6) / 2} worked out`}
-            hint={typed ? 'Leave empty if your lines have the labour in them' : 'Leave empty to use the time worked out from the list below'}
-            onChange={(v) => edit((d) => void (v === undefined ? delete d.hours : (d.hours = v)), 'hours')}
-          />
-          <Num label="Discount" unit="£" value={q.discount} min={0} onChange={(v) => edit((d) => void (v ? (d.discount = v) : delete d.discount), 'disc')} />
-          <Select
-            label="VAT"
-            className="span2"
-            value={vat}
-            options={[
-              { value: 'none', label: 'Not VAT registered' },
-              { value: 'vat', label: 'Add VAT' },
-              { value: 'reverse', label: 'Reverse charge (working for another builder)' },
-            ]}
-            onChange={(v) => {
-              const set = (d: { vat?: number; reverse?: boolean }) => {
-                if (v === 'none') delete d.vat
-                else d.vat ??= 20
-                if (v === 'reverse') d.reverse = true
-                else delete d.reverse
-              }
-              edit(set)
-            }}
-          />
-          {q.vat !== undefined && (
-            <Num
-              label="VAT rate"
-              unit="%"
-              value={q.vat}
-              min={0}
-              required
-              onChange={(v) => edit((d) => void (d.vat = v ?? 0), 'vat')}
-            />
-          )}
-        </div>
-      </div>
-
-      {!typed && extras}
-
-      <Usual q={q} t={t} />
-
-      {drawn && (
-        <div className="card tight">
-          <Toggle
-            label="Count what is on the drawing"
-            checked={!q.plain}
-            onChange={(v) => {
-              counted((d) => void (v ? delete d.plain : (d.plain = true)))
-              act().toastUndo(v ? 'Priced from the drawing' : 'Only what you type in')
-            }}
-          />
-        </div>
-      )}
-
-      {!typed || q.covers ? (
-      <div className="card col gap12">
-        <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="grow">
-            <b>What is in the price</b>
-            <span className="tiny muted">
-              {sum.rows.filter((r) => !r.off).length} of {sum.rows.length} lines · take things out, change how many, set the time to fit each
-            </span>
-          </span>
-          <ChevronDown size={18} style={{ rotate: open ? '180deg' : undefined }} />
-        </button>
-        {open && (
-          <>
-            <Covers q={q} />
-            <p className="small muted" style={{ margin: 0 }}>
-              The minutes are a rough guess to start you off. Change one and your own figure is used from then on, for every job.
-            </p>
-            {MAT_GROUPS.map((g) => {
-              const list = sum.rows.filter((r) => r.group === g.id)
-              if (!list.length) return null
-              return (
-                <div key={g.id} className="col gap8">
-                  <div className="section-title">{g.title}</div>
-                  <div className="price-list">
-                    {list.map((r) => (
-                      <div key={r.key} className={`price-row fit ${r.off ? 'off' : ''}`}>
-                        <label className="price-name tick">
-                          <input
-                            type="checkbox"
-                            checked={!r.off}
-                            onChange={() =>
-                              edit((d) => {
-                                const s = new Set(d.skip)
-                                if (!s.delete(r.key)) s.add(r.key)
-                                if (s.size) d.skip = [...s]
-                                else delete d.skip
-                              })
-                            }
-                          />
-                          {r.label}
-                        </label>
-                        <label className="price-in">
-                          <NumInput value={r.qty} min={0} title={`How many: ${r.counted} on the drawing`} onChange={(v) => qty(r, v)} />
-                          <span>{g.unit || 'off'}</span>
-                        </label>
-                        <label className={`price-in ${r.guess ? 'guess' : ''}`}>
-                          <NumInput
-                            value={r.mins}
-                            min={0}
-                            title={`Minutes to fit one${r.guess ? ' (a guess)' : ''}`}
-                            onChange={(v) => {
-                              const mins = v ?? usualMins(r)
-                              setTrade((x) => void (x.prices[r.key] = { ...x.prices[r.key], mins }))
-                              // one that no longer goes by the price list has a figure of its own
-                              edit((d) => {
-                                const own = d.held?.rows.find((x) => x.key === r.key)
-                                if (own) {
-                                  own.mins = mins
-                                  delete own.guess
-                                } else if (d.held && byOthers(p, q)) d.held.rows.push({ key: r.key, group: r.group, label: r.label, ...(r.kind ? { kind: r.kind } : {}), qty: r.counted, mins })
-                              }, `mins${r.key}`)
-                            }}
-                          />
-                          <span>min</span>
-                        </label>
-                        <span className="price-sum">{r.off ? 'left out' : money(r.materials + r.labour)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
-          </>
-        )}
-      </div>
-      ) : null}
-
-      <div className="card col gap12">
-        <div className="section-title">What the customer sees</div>
-        <Text label="What it is for" value={q.title} placeholder={p.name} onChange={(v) => edit((d) => void (v ? (d.title = v) : delete d.title), 'title')} />
-        <Select
-          label="How the price is shown"
-          value={q.detail}
-          options={[
-            { value: 'total', label: 'One price for the job' },
-            { value: 'sections', label: 'Labour and materials separately' },
-            { value: 'lines', label: 'Every line, with its price' },
-          ]}
-          onChange={(v) => both('detail', v)}
-        />
-        <Text label="The work" area rows={3} value={q.intro} placeholder="Such as: rewire the ground floor, new consumer unit, test and certify." onChange={(v) => edit((d) => void (v ? (d.intro = v) : delete d.intro), 'intro')} />
-        {kind === 'quote' && <Text label="Not included" area rows={2} value={q.excludes} placeholder="Such as: making good, decorating, light fittings." onChange={(v) => edit((d) => void (v ? (d.excludes = v) : delete d.excludes), 'exc')} />}
-        <Text label="Terms" area rows={2} value={q.terms} placeholder="Such as: 30% deposit, the rest on completion." onChange={(v) => both('terms', v)} />
-        <div className="grid c2">
-          {kind === 'quote' && <Text label="Date" type="date" value={q.date} onChange={(v) => v && edit((d) => void (d.date = v), 'date')} />}
-          {kind === 'quote' && <Num label="Good for" unit="days" value={q.validDays} min={1} required onChange={(v) => both('validDays', v ?? 30)} />}
-          {kind === 'quote' && <Text label="Quote number" value={q.number} onChange={(v) => edit((d) => void (d.number = v), 'no')} />}
-          {q.vat !== undefined && !byOthers(p, q) && <Text label="Your VAT number" value={t.vatNo} onChange={(v) => setTrade((d) => void (d.vatNo = v))} />}
-        </div>
-        {!company && (
-          <div className="tiny muted">
-            Your name, address and logo go at the top, and are not filled in yet.{' '}
-            <button className="link" style={{ padding: '6px 0' }} onClick={() => act().jump({ screen: 'settings' })}>
-              Fill them in
-            </button>
-          </div>
-        )}
-      </div>
-
-      <Who />
-    </>
-  )
-}
-
-/** Who it is for and where the work is, to be put right from here. */
-function Who() {
-  const p = useProject()
-  const [open, setOpen] = useState(!p.client.name.trim())
-  const set = (k: 'name' | 'email' | 'phone' | 'address' | 'postcode') => (v: string) => act().mutate((d) => void (d.client[k] = v), `cl${k}`)
-  const line = [p.client.name, p.client.email, p.client.address.replace(/\s*\n\s*/g, ', '), p.client.postcode].map((x) => x.trim()).filter(Boolean).join(' · ')
-  return (
-    <div className="card col gap12">
-      <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="grow">
-          <b>Who it is for</b>
-          <span className="tiny muted">{line || 'Nobody yet. Add their name and address.'}</span>
-        </span>
-        <ChevronDown size={18} style={{ rotate: open ? '180deg' : undefined }} />
-      </button>
-      {open && (
-        <div className="grid c2">
-          <Text label="Name" value={p.client.name} onChange={set('name')} />
-          <Text label="Email" type="email" value={p.client.email} onChange={set('email')} />
-          <Text label="Phone" type="tel" value={p.client.phone} onChange={set('phone')} />
-          <Text label="Postcode" value={p.client.postcode} onChange={set('postcode')} />
-          <Text label="Address" className="span2" area rows={2} value={p.client.address} onChange={set('address')} />
-          <Text label="Where the work is, if not there" className="span2" area rows={2} value={p.siteAddress} onChange={(v) => act().mutate((d) => void (d.siteAddress = v), 'clsite')} />
-        </div>
-      )}
-    </div>
-  )
-}
-
-function SumRow({ name, value, bold, quiet }: { name: string; value: number; bold?: boolean; quiet?: boolean }) {
-  return (
-    <div className={`sum-row ${bold ? 'bold' : ''} ${quiet ? 'quiet' : ''}`}>
-      <span>{name}</span>
-      <span>{money(value)}</span>
-    </div>
-  )
-}
-
-/** The whole job, or some of its circuits: an addition, or a price for one part of the work. */
-function Covers({ q }: { q: Quote }) {
-  const p = useProject()
-  const on = new Set(q.covers)
-  return (
-    <div className="col gap8">
-      <Toggle label="The whole job" checked={!q.covers} onChange={(v) => counted((d) => void (v ? delete d.covers : (d.covers = p.circuits.map((c) => c.id))))} />
-      {q.covers && (
-        <div className="cover-list">
-          {p.circuits.map((c) => (
-            <button
-              key={c.id}
-              className={`cover ${on.has(c.id) ? 'on' : ''}`}
-              aria-pressed={on.has(c.id)}
-              onClick={() =>
-                counted((d) => {
-                  const s = new Set(d.covers)
-                  if (!s.delete(c.id)) s.add(c.id)
-                  d.covers = p.circuits.filter((x) => s.has(x.id)).map((x) => x.id)
-                })
-              }
-            >
-              <i style={{ background: c.color }} />
-              <span className="ellipsis">
-                {circuitRef(p, c)} {c.name}
-              </span>
-              {on.has(c.id) && <Check size={15} />}
-            </button>
-          ))}
-        </div>
-      )}
-      {q.covers && <div className="tiny muted">Boards are part of the whole job, so they are left out of a price for some of the circuits. Add one as a line of its own if you are changing it.</div>}
-    </div>
-  )
-}
-
-function InvoicePage({ q, sum, now, t, onQuote }: { q: Quote; sum: Sums; now?: Sums; t: Trade; onQuote: () => void }) {
-  const p = useProject()
-  const [figures, setFigures] = useState(!!q.direct)
-  const inv = q.invoice
-  if (!inv)
-    return (
-      <Empty icon={<ReceiptText size={30} />} title={`${money(sum.total)} to invoice`} text={q.accepted ? `They accepted your quote on ${fmtDate(q.accepted)}.` : 'The invoice uses the same figures as the quote. Check those first.'}>
+      <Empty
+        icon={<ReceiptText size={30} />}
+        title={`${money(bill.total)} ${some ? 'left ' : ''}to invoice`}
+        text={some ? `Of ${money(sum.total)}, ${money(sum.total - bill.total)} has been asked for already.` : q.accepted ? `They accepted your quote on ${fmtDate(q.accepted)}.` : 'The invoice uses the same figures as the quote. Check those first.'}
+      >
         <div className="row wrap gap8" style={{ justifyContent: 'center' }}>
-          <button className="btn" onClick={onQuote}>
-            Look at the quote
+          <button className="btn primary" onClick={() => run(makeInvoiceOf(spot(p, q, 'quote')))}>
+            <Plus size={16} /> {some ? 'Invoice what is left' : 'Make the invoice'}
           </button>
-          <button
-            className="btn primary"
-            onClick={() => {
-              edit((d) => makeInvoice(d, t))
-              setTrade((x) => void x.invoiceSeq++)
-            }}
-          >
-            <Plus size={16} /> Make the invoice
+          <button className="btn" onClick={() => setAsking(true)}>
+            {some ? 'Ask for another part' : 'Ask for a deposit'}
+          </button>
+          <button className="btn ghost" onClick={() => show('quote', paperId(q))}>
+            Look at the quote
           </button>
         </div>
       </Empty>
-    )
-  const step = invoiceStep(q, sum.total)
-  const left = Math.max(0, Math.round((sum.total - (inv.paid ?? 0)) * 100) / 100)
-  const due = addDays(inv.date, inv.dueDays)
+      <Parts q={q} t={t} />
+      {asking && <AskPart q={q} sum={sum} t={t} onClose={() => setAsking(false)} />}
+    </>
+  )
+}
+
+/** What has been written down on the job and is on no invoice yet: the hours in the daily log, and what was used. */
+function FromLog({ q, t }: { q: Quote; t: Trade }) {
+  const p = useProject()
+  if (!q.direct || q.part || q.invoice?.sent || byOthers(p, q)) return null
+  const { hours, used } = logToBill(p)
+  const one = hours === 1
+  return (
+    <>
+      {hours > 0 && (
+        <div className="note-line soft">
+          <span>
+            The daily log has {hours} hour{one ? ' that is' : 's that are'} on no invoice.
+          </span>
+          <button
+            className="btn sm"
+            onClick={() => {
+              edit((d, job) => billHours(job, d))
+              act().toastUndo(`${hours} hour${one ? '' : 's'} put on it`)
+            }}
+          >
+            Use {one ? 'it' : 'them'}
+          </button>
+          <button
+            className="icon-btn sm"
+            aria-label="Leave the hours off"
+            title="Leave them off"
+            onClick={() => {
+              edit((d, job) => billHours(job, d, false))
+              act().toastUndo('Left off')
+            }}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {used.length > 0 && (
+        <div className="note-line soft">
+          <span>
+            Used on the job: {used.slice(0, 3).map((x) => x.text).join(', ')}
+            {used.length > 3 ? ` and ${used.length - 3} more` : ''}.
+          </span>
+          <button
+            className="btn sm"
+            onClick={() => {
+              edit((d, job) => billExtras(job, d, t))
+              act().toastUndo(used.length === 1 ? 'Put on as a line of its own' : 'Put on, each as a line of its own')
+            }}
+          >
+            Add {used.length === 1 ? 'it' : 'them'}
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
+function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill; now?: Sums; t: Trade }) {
+  const p = useProject()
+  const inv = q.invoice!
+  const at = spot(p, q, 'invoice')
+  const step = invoiceStep(q, bill.total)
+  const left = Math.max(0, Math.round((bill.total - (inv.paid ?? 0)) * 100) / 100)
+  const { date } = goesOn(q, 'invoice', localToday()).invoice!
+  const due = addDays(date, inv.dueDays)
   const paid = step === 'paid'
   const late = step === 'sent' && due < localToday()
   const set = (fn: (x: NonNullable<Quote['invoice']>) => void, key?: string) => edit((d) => void (d.invoice && fn(d.invoice)), key)
-  // what they have been told: on the invoice once it has gone, and on the quote until then
-  const told = inv.total ?? q.sent?.total
+  // what they have been told: on the invoice once it has gone, and on the quote until then, less what was asked for on the way
+  const less = Math.round((sum.total - bill.total) * 100) / 100
+  const told = inv.total ?? (q.sent && Math.round((q.sent.total - less) * 100) / 100)
   const pay = paidTo(p, q, t).payTo
+  const from = q.of ? papersOf(p).find((x) => paperId(x) === q.of) : undefined
   const said: Record<InvoiceStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', paid: 'Marked as paid' }
   return (
     <>
@@ -767,32 +590,58 @@ function InvoicePage({ q, sum, now, t, onQuote }: { q: Quote; sum: Sums; now?: S
           <div className="grow">
             <div className="tiny muted">
               {inv.number} · {paid ? 'paid' : step === 'draft' ? 'not sent yet' : late ? `overdue since ${fmtDate(due)}` : `to be paid by ${fmtDate(due)}`}
+              {inv.asked && !paid ? `, reminded ${fmtDate(inv.asked)}` : ''}
             </div>
             <div className="price-big" style={{ color: paid ? 'var(--ok)' : late ? 'var(--bad)' : undefined }}>
-              {money(paid ? sum.total : left)}
+              {money(paid ? bill.total : left)}
             </div>
-            <div className="tiny muted">{paid ? 'Paid in full' : inv.paid ? `left of ${money(sum.total)}` : 'to pay'}</div>
+            <div className="tiny muted">{paid ? 'Paid in full' : inv.paid ? `left of ${money(bill.total)}` : less ? `left of the ${money(sum.total)} quoted` : 'to pay'}</div>
           </div>
-          <PdfButton at={spot(p, q, 'invoice')} />
-          <button className="btn primary" onClick={() => sendPaper(spot(p, q, 'invoice'))}>
-            <Send size={16} /> Send the invoice
-          </button>
+          <div className="paper-do">
+            <PdfButton at={at} />
+            {step === 'draft' && (
+              <button className="btn primary" onClick={() => sendPaper(at)}>
+                <Send size={16} /> Send the invoice
+              </button>
+            )}
+            {step === 'sent' && (
+              <button className={`btn ${late ? 'primary' : ''}`} onClick={() => sendPaper({ ...at, again: true })}>
+                <Send size={16} /> Remind them
+              </button>
+            )}
+          </div>
         </div>
-        <Unpriced sum={sum} />
-        {told !== undefined && differs(told, sum.total) && (
+        {from && (
+          <button className="part-row" onClick={() => show('quote', paperId(from))}>
+            <span className="grow ellipsis">
+              {q.part ? PART[q.part] : 'Part'} of quote {from.number}
+            </span>
+            <ChevronRight size={16} color="var(--muted)" />
+          </button>
+        )}
+        <FromLog q={q} t={t} />
+        <Unpriced sum={sum} q={q} />
+        <Twice at={at} no={inv.number} />
+        {told !== undefined && differs(told, bill.total) && (
           <Moved
-            sum={sum}
+            now={bill.total}
             told={told}
             keep={inv.total === undefined ? 'Charge' : 'Keep it at'}
-            onKeep={() => edit((d) => chargeAgreed(d, sum, told))}
+            onKeep={() =>
+              edit((d, job) => {
+                chargeAgreed(d, sum, Math.round((told + less) * 100) / 100)
+                // with VAT there may be no sum that comes to it to the penny: the nearest is what it is
+                if (d.invoice?.total !== undefined) d.invoice.total = billOf(job, d, priceUp(job, d, t.prices), t.prices).total
+              })
+            }
             onFine={() =>
               edit((d) => {
                 if (d.sent) d.sent.total = sum.total
-                if (d.invoice?.total !== undefined) d.invoice.total = sum.total
+                if (d.invoice?.total !== undefined) d.invoice.total = bill.total
               })
             }
           >
-            {inv.total === undefined ? `Your quote was ${money(told)}. The job now comes to ${money(sum.total)}.` : `This was ${money(told)} when you sent it, and now comes to ${money(sum.total)}.`}
+            {inv.total === undefined ? `Your quote was ${money(told + less)}. The job now comes to ${money(sum.total)}.` : `This was ${money(told)} when you sent it, and now comes to ${money(bill.total)}.`}
           </Moved>
         )}
         <Behind q={q} sum={sum} now={now} t={t} kind="invoice" />
@@ -802,7 +651,7 @@ function InvoicePage({ q, sum, now, t, onQuote }: { q: Quote; sum: Sums; now?: S
             value={step}
             onChange={(v) => {
               if (v === step) return
-              edit((d, job) => setInvoiceStep(job, d, v, sum, t))
+              edit((d, job) => setInvoiceStep(job, d, v, bill, t))
               act().toastUndo(said[v])
             }}
             options={[
@@ -814,36 +663,44 @@ function InvoicePage({ q, sum, now, t, onQuote }: { q: Quote; sum: Sums; now?: S
         </div>
         {InAccount && (
           <Suspense>
-            <InAccount at={spot(p, q, 'invoice')} />
+            <InAccount at={at} />
           </Suspense>
         )}
+        {!q.part && <Parts q={q} t={t} />}
         <div className="row wrap gap8">
-          {q.direct && (
-            <button className="btn ghost" onClick={() => again(q, t)}>
+          {step !== 'draft' && (
+            <button className="btn ghost" onClick={() => sendPaper(at)}>
+              <Send size={16} /> Send it again
+            </button>
+          )}
+          {q.direct && !q.part && (
+            <button className="btn ghost" onClick={() => run(sameAgain(at))}>
               <Copy size={16} /> Copy
             </button>
           )}
-          <button className="btn ghost" onClick={() => void deletePaper(spot(p, q, 'invoice'))}>
+          <button className="btn ghost" onClick={() => run(deletePaper(at))}>
             <Trash2 size={16} /> Delete the invoice
           </button>
         </div>
       </div>
-      {!q.direct && (
-        <button className="btn" style={{ alignSelf: 'flex-start' }} aria-expanded={figures} onClick={() => setFigures(!figures)}>
-          <ChevronDown size={16} style={{ rotate: figures ? '180deg' : undefined }} /> {figures ? 'Put the figures away' : 'Change the figures or the wording'}
-        </button>
+      {q.direct ? (
+        <Figures q={q} sum={sum} t={t} kind="invoice" />
+      ) : (
+        <div className="figures-fold">
+          <Fold title="The figures and the words" say="Extra work, hours, VAT and what it says. They are the quote’s own, so changing them here changes both">
+            <Figures q={q} sum={sum} t={t} kind="invoice" />
+          </Fold>
+        </div>
       )}
-      {!q.direct && figures && <p className="small muted" style={{ margin: 0 }}>The quote and its invoice share these, so changing them here changes both.</p>}
-      {figures && <Figures q={q} sum={sum} t={t} kind="invoice" />}
       <div className="card col gap12">
         <div className="section-title">Paying it</div>
         <div className="grid c2">
           <Text label="Invoice number" value={inv.number} onChange={(v) => set((x) => void (x.number = v), 'ino')} />
-          <Text label="Date" type="date" value={inv.date} onChange={(v) => v && set((x) => void (x.date = v), 'idate')} />
+          <DateBox value={date} own={!!inv.dated || !!inv.sent} onChange={(v) => set((x) => void Object.assign(x, { date: v, dated: true }), 'idate')} />
           <Num label="To be paid within" unit="days" value={inv.dueDays} min={0} required onChange={(v) => set((x) => void (x.dueDays = v ?? 14), 'idue')} />
-          <Num label="Paid so far" unit="£" value={inv.paid} min={0} hint="A deposit, or a part payment" onChange={(v) => edit((d, job) => setPaid(job, d, v, sum, t), 'ipaid')} />
+          <Num label="Paid so far" unit="£" value={inv.paid} min={0} onChange={(v) => edit((d, job) => setPaid(job, d, v, bill, t), 'ipaid')} />
         </div>
-        {inv.dueDays !== t.dueDays && (
+        {inv.dueDays !== t.dueDays && !byOthers(p, q) && (
           <div>
             <button className="btn sm" onClick={() => act().changeSettings(`${inv.dueDays} days is now your usual`, (s) => void ((s.trade = tradeOf(s)).dueDays = inv.dueDays))}>
               <Check size={15} /> Give {inv.dueDays} days on every new one

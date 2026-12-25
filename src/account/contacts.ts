@@ -15,22 +15,29 @@ export interface Contact {
   id: ID | null
   /** In the same company: they have every job already. */
   ours: boolean
+  /** Where they have given it to whoever is looking. */
+  phone?: string
 }
 export type Which = 'all' | Contact['kind']
 
 const isEmail = (x: string) => /^[^\s@,<>"]+@[^\s@,<>"]+\.[^\s@,<>"]+$/.test(x)
 export const tidy = (x: string) => x.trim().toLowerCase()
 
-/** What was typed in the search box, as the start of somebody who is not in the list. */
+/** What was typed in the search box, as the start of somebody who is not in the list. The two may come together, as they do out of an email: Ann Lee <ann@example.com>. */
 export const startOf = (typed: string): { email: string; name: string } => {
-  const x = typed.trim()
-  return x.includes('@') ? { email: tidy(x), name: '' } : { email: '', name: x }
+  const words = wordsOf(typed)
+  const at = words.findIndex((w) => w.includes('@'))
+  return { email: tidy(words[at] ?? ''), name: words.filter((_, i) => i !== at).join(' ') }
 }
+const wordsOf = (typed: string) =>
+  typed
+    .split(/[\s<>,;"]+/)
+    .filter(Boolean)
 export const goodEmail = (x: string) => isEmail(tidy(x))
 
 /** Everybody who matches all of what was typed, with whoever the job is for at the top and then by name. */
 export function findPeople(list: Contact[], typed: string, which: Which, client?: string): Contact[] {
-  const words = typed.toLowerCase().split(/\s+/).filter(Boolean)
+  const words = wordsOf(typed.toLowerCase())
   const first = tidy(client ?? '')
   const by = (c: Contact) => c.name || c.email
   return list

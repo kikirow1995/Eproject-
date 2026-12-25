@@ -6,9 +6,11 @@ import { IR_MIN_MOHM, maxZsRcd, MEASURED_ZS_FACTOR, OPEN_OHMS, RCD_MAX_MS, RCD_S
 import { rcdOf } from '../elec/calc'
 import { today as localToday } from '../model/ops'
 import type { Certificate, Project, ReadingKey, Settings } from '../model/types'
-import { fieldIds, supplyOffer, supplyState, TO_PUT_RIGHT } from './autofill'
+import { fieldIds, TO_PUT_RIGHT } from './autofill'
+import { FORM_BOX, unsaidFor, type Unsaid } from './both'
 import { movedOn, takesCircuits } from './covers'
-import { REMEDIAL_DONE } from './forms'
+import { supplyOffer, supplyState } from './gives'
+import { REMEDIAL_DONE } from './names'
 import { duplicateNumbers, isDuplicate } from './numbering'
 import { allItems, blank, boards, chkKey, codeFor, EXPECTED_MARK, expectedIn, isAdded, isCode, isSpare, itemLabel, observations, OPTIONAL_ROLES, reading, rows, sigKey, str, type FieldDef, type FormDef, type ObsRow } from './schema'
 
@@ -22,6 +24,8 @@ export interface CheckRow {
   fix?: { label: string; values: Record<string, unknown>; alone?: boolean; /** What it fills and with what, for a list of several. */ says?: string }
   /** Opens the pull from the project rather than a box. */
   pull?: boolean
+  /** What the job has never been told is there: one press says so on the job, and fills the boxes here. */
+  say?: Unsaid
 }
 
 /** Boxes a form cannot go out without, and ones it should not. The rest of the forms fall back on a short general list. */
@@ -87,19 +91,34 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
     if (gaps.length) add('warn', `It does not give your company’s ${list(gaps.map(([, w]) => w))}. Put ${gaps.length === 1 ? 'it' : 'them'} in once and ${gaps.length === 1 ? 'it goes' : 'they go'} on every certificate.`, 'company', `co-${gaps[0][0]}`)
   }
 
-  // ── boxes that have to be filled in ──
-  const need = NEED[form.id] ?? GENERAL
-  for (const id of need.must) if (empty(id)) add('error', `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id)
-  for (const id of need.should) if (empty(id)) add('warn', `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id, id === 'departures' ? { fix: { label: 'None', values: { departures: 'None' }, says: 'Departures: None' } } : {})
-
-  // ── the supply: nothing is carried across unless it was entered, so say what is still to be confirmed ──
+  // ── what a new job starts with, which nobody has said is what is there ──
   const st = supplyState(p)
-  const offer = supplyOffer(p)
-  const sec = (id: string) => where.get(id)?.section ?? first
   // a job with no build has nothing to offer: the figures it starts with are for calculations nobody has asked for
   const bare = !!p.only && !st.known
+  // an amendment holds what went out, so it is not filled in from the job by a press for all of it
+  const u = bare || cert.rev ? undefined : unsaidFor(p, cert)
+  if (u?.text.length) {
+    const box = u.supply.length ? FORM_BOX[u.supply[0]]! : 'mainBs'
+    add('warn', `The job starts with these, and nobody has said yet that they are what is there: ${u.text.join('; ')}.`, where.get(box)?.section ?? first, where.has(box) ? box : undefined, { say: u })
+  }
+
+  // ── boxes that have to be filled in ──
+  const need = NEED[form.id] ?? GENERAL
+  /** What a press can put in one of them: the day it was done, more often than not, is today. */
+  const offerFor = (id: string): Partial<CheckRow> => {
+    if (id === 'departures') return { fix: { label: 'None', values: { departures: 'None' }, says: 'Departures: None' } }
+    if (where.get(id)!.def.type !== 'date' || /^(next|last)/.test(id)) return {}
+    return { fix: { label: 'Today', values: { [id]: today, ...(id === 'inspDateFrom' && empty('inspDateTo') ? { inspDateTo: today } : {}) }, alone: true } }
+  }
+  for (const [level, wanted] of [['error', need.must], ['warn', need.should]] as const)
+    for (const id of wanted) if (empty(id)) add(level, `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id, offerFor(id))
+
+  // ── the supply: nothing is carried across unless it was entered, so say what is still to be confirmed ──
+  const offer = supplyOffer(p)
+  const sec = (id: string) => where.get(id)?.section ?? first
   const orUse = (fix: CheckRow['fix']): Partial<CheckRow> => (bare ? {} : { fix })
-  const unconfirmed = st.known || bare ? '' : ' The job still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
+  // said once for all of them, where there is one press for all of them
+  const unconfirmed = st.known || bare || u?.text.length ? '' : ' The job still holds the figures a new job starts with, which nobody has confirmed: use them only if they are what you found.'
   const reading2 = (id: 'ze' | 'ipf', name: string, unit: string, known: boolean) => {
     if (!ids.has(id)) return
     const startOnly = `The job only holds the figure a new job starts with (${offer[id]} ${unit}); use it only if it is what you measured or were told.`

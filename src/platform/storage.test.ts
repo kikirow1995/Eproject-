@@ -19,6 +19,7 @@ function device() {
       },
       del: async (k: string) => void kept.delete(k),
       keys: async (prefix: string) => [...kept.keys()].filter((k) => k.startsWith(prefix)),
+      all: async (prefix: string) => new Map([...kept].filter(([k]) => k.startsWith(prefix))) as never,
     } as KV,
   }
   return d
@@ -73,6 +74,24 @@ describe('saving to the device', () => {
     expect(d.kept.get('project:a')).toBe(2)
   })
 
+  it('lists what is held and leaves out what has been deleted, whether or not the device knows of it yet', async () => {
+    const d = device()
+    const kv = guarded(d.kv)
+    await kv.setMany([
+      ['meta:a', 1],
+      ['meta:b', 2],
+      ['project:a', 'x'],
+    ])
+    d.full = true
+    await kv.set('meta:c', 3)
+    await kv.set('meta:a', 4)
+    await kv.del('meta:b')
+    expect([...(await kv.all('meta:'))].sort()).toEqual([
+      ['meta:a', 4],
+      ['meta:c', 3],
+    ])
+  })
+
   it('does not bring back what has been deleted since', async () => {
     const d = device()
     const kv = guarded(d.kv)
@@ -102,6 +121,7 @@ describe('saving to the device', () => {
       },
       del: async (k) => void kept.delete(k),
       keys: async () => [...kept.keys()],
+      all: async () => new Map(kept) as never,
     })
     await kv.set('project:new', 'y'.repeat(60))
     expect(said).toEqual(['problem'])

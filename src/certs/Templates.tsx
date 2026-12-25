@@ -115,7 +115,7 @@ export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
                   <LayoutTemplate size={18} />
                 </span>
                 <div className="grow" style={{ minWidth: 0 }}>
-                  <div className="bold ellipsis">{t.name || 'No name'}</div>
+                  <div className="bold two-lines">{t.name || 'No name'}</div>
                   <div className="tiny muted ellipsis">{FORM[t.formId]?.short}</div>
                 </div>
               </div>

@@ -161,12 +161,17 @@ export async function letterhead(
   return to + 5
 }
 
-/** A colour made to read on white paper: the bright ones chosen for a dark screen are brought down. */
-export function onPaper(colour: string): RGB {
+/** A colour as it is, or so much of it on white paper. */
+export function rgbOf(colour: string, solid = 1): RGB {
   const m = /^#?([0-9a-f]{6})$/i.exec(colour.trim())
   if (!m) return INK
   const n = parseInt(m[1], 16)
-  let c: RGB = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => Math.round(255 - (255 - c) * solid)) as RGB
+}
+
+/** A colour made to read on white paper: the bright ones chosen for a dark screen are brought down. */
+export function onPaper(colour: string): RGB {
+  let c = rgbOf(colour)
   for (let i = 0; i < 12 && 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 118; i++) c = [c[0] * 0.9, c[1] * 0.9, c[2] * 0.9]
   return [Math.round(c[0]), Math.round(c[1]), Math.round(c[2])]
 }

@@ -2,15 +2,14 @@
 // this device from one visit to the next, and go nowhere else: a phone and a laptop may want different ones.
 
 import { useState } from 'react'
+import { keepSmall, readSome } from './small'
 
 const KEEP = 'eproject-looks'
-const all = (): Record<string, unknown> => {
-  try {
-    return (JSON.parse(localStorage.getItem(KEEP) ?? '{}') as Record<string, unknown>) ?? {}
-  } catch {
-    return {}
-  }
-}
+const all = () => readSome<unknown>(KEEP)
+
+/** Something small to remember on this device, by name: when a page was last looked at. */
+export const kept = <T>(key: string): T | undefined => all()[key] as T | undefined
+export const keep = (key: string, v: unknown): void => keepSmall(KEEP, JSON.stringify({ ...all(), [key]: v }))
 
 /** One of a few ways of showing something. `of`: the ones there are; anything else that was kept is left alone. */
 export function useKept<T extends string>(key: string, first: T, of: readonly T[]): [T, (v: T) => void] {
@@ -22,11 +21,7 @@ export function useKept<T extends string>(key: string, first: T, of: readonly T[
     v,
     (x) => {
       set(x)
-      try {
-        localStorage.setItem(KEEP, JSON.stringify({ ...all(), [key]: x }))
-      } catch {
-        // not kept for next time, but it still changes
-      }
+      keep(key, x)
     },
   ]
 }

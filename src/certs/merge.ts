@@ -6,11 +6,12 @@
 // one that was typed over on the certificate.
 
 import type { Certificate, ID, Project, Settings } from '../model/types'
-import { autofill, circuitValues, DAY_READINGS, fieldIds, gave, minorWorksValues, MW_BOX, projectObservations, withoutReadings, wording } from './autofill'
+import { autofill, boxesAbout, DAY_READINGS, fieldIds, gave, selfOf, withoutReadings, wording } from './autofill'
 import { readingsMark, takesCircuits } from './covers'
-import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, chkKey, codeFor, isExpectedIn, markExpected, NA_BOARD, NA_COLS, observations, RESULT_COLS, rows, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row, type SectionDef } from './schema'
+import { minorWorksValues, MW_BOX, projectObservations } from './gives'
+import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, isExpectedIn, keepCode, markExpected, NA_BOARD, NA_COLS, notHere, observations, RESULT_COLS, rows, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
 
-type ObsPart = 'code' | 'text' | 'where'
+type ObsPart = 'code' | 'text' | 'where' | 'circuit' | 'item'
 
 export type Place =
   | { kind: 'field'; id: string }
@@ -54,8 +55,8 @@ export interface PullPlan {
 export interface PullOpts {
   /** The circuits to fill it for, where they are being changed at the same time. */
   covers?: ID[]
-  /** A form that names a circuit without being for one (EV, safe isolation): the circuit picked. */
-  circuit?: ID
+  /** What a form that is not for circuits is about, where another is picked at the same time: a circuit (safe isolation), or a piece of equipment (EV, fire alarm). */
+  of?: ID
   /** List the description of the work wherever it differs, even where it was written by hand: what the certificate is for has just been changed. */
   worded?: boolean
 }
@@ -73,6 +74,12 @@ export function newObservations(p: Project, data: Record<string, unknown>): ObsR
   return projectObservations(p).filter((x) => !have.some((o) => (o.oid ? o.oid === x.oid : o.text.trim() === x.text.trim())))
 }
 
+/** Put observations of the job on a certificate, and against the items they stand for. */
+export function bringIn(data: Record<string, unknown>, list: readonly ObsRow[]): void {
+  data.obs = [...observations(data), ...list.map((o) => ({ ...o }))]
+  for (const o of list) keepCode(data, o.item)
+}
+
 /** The line of a table that stands for the same thing: by what it was filled from, or for one typed by hand by how it reads. */
 function lineFor(list: readonly Row[], x: Row, taken: ReadonlySet<number>): number {
   const byId = list.findIndex((r) => !!r.rid && r.rid === x.rid)
@@ -85,8 +92,9 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
   const plan: PullPlan = { fills: [], diffs: [], before: [], newRows: [], newBoards: [], gone: [], tables: [], newObs: [], goneObs: [] }
   const data = cert.data
   const covers = opts.covers ?? cert.covers
-  const switched = !!opts.circuit || (!!opts.covers && opts.covers.join() !== (cert.covers ?? []).join())
-  const fresh = { ...autofill(form, p, s, covers), ...(opts.circuit ? circuitValues(form, p, opts.circuit) : {}) }
+  const other = !!opts.of && opts.of !== cert.data.of
+  const switched = other || (!!opts.covers && opts.covers.join() !== (cert.covers ?? []).join())
+  const fresh = autofill(form, p, s, covers, { ...selfOf(cert), ...(opts.of ? { of: opts.of } : {}) })
   const got = cert.pulled?.got
   const labels = new Map<string, string>()
   for (const sec of form.sections) if (sec.kind === 'fields') for (const f of sec.fields) if (!labels.has(f.id)) labels.set(f.id, f.label)
@@ -105,7 +113,7 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
   }
 
   // ── boxes ──
-  const ofCircuit = new Set(switched ? Object.keys(opts.circuit ? circuitValues(form, p, opts.circuit) : minorWorksValues(p, covers?.[0] ?? '')) : [])
+  const ofCircuit = new Set(switched ? (other ? boxesAbout(form, p, opts.of!) : Object.keys(minorWorksValues(p, covers?.[0] ?? ''))) : [])
   ofCircuit.delete('ze')
   for (const id of fieldIds(form)) {
     if ((WORDED as readonly string[]).includes(id)) continue
@@ -113,6 +121,8 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
     const cur = data[id]
     const label = labels.get(id) ?? id
     if (none(nv) && none(cur)) continue
+    // which tester was used is for whoever used it to say
+    if (id.startsWith('inst') && !none(cur)) continue
     // a tick taken off by hand stays off
     if (cur === false && nv === true) continue
     // a tick the project had, and has no longer
@@ -214,8 +224,10 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
         ['code', 'code'],
         ['text', 'wording'],
         ['where', 'location'],
+        ['circuit', 'circuit'],
+        ['item', 'item of the schedule'],
       ]
-      for (const [id, word] of parts) if (!blank(nv[id])) weigh({ kind: 'obs', oid: nv.oid, id }, `Observation “${o.text.length > 50 ? `${o.text.slice(0, 48).trimEnd()}…` : o.text}” — ${word}`, o[id], nv[id], had?.[id])
+      for (const [id, word] of parts) if (!blank(nv[id])) weigh({ kind: 'obs', oid: nv.oid, id }, `Observation “${o.text.length > 50 ? `${o.text.slice(0, 48).trimEnd()}…` : o.text}” — ${word}`, o[id] ?? '', nv[id] ?? '', had?.[id])
     })
   }
   return plan
@@ -244,7 +256,7 @@ export interface Take {
   before?: boolean
 }
 
-function put(form: FormDef, data: Record<string, unknown>, at: Place, to: string, raw?: unknown) {
+function put(data: Record<string, unknown>, at: Place, to: string, raw?: unknown) {
   if (at.kind === 'field') {
     data[at.id] = raw ?? (to === '' && typeof data[at.id] === 'boolean' ? false : to)
     return
@@ -257,8 +269,9 @@ function put(form: FormDef, data: Record<string, unknown>, at: Place, to: string
   if (at.kind === 'obs') {
     const o = observations(data).find((x) => x.oid === at.oid)
     if (!o) return
+    const was = o.item
     o[at.id] = to
-    if (at.id === 'code') keepCode(form, data, o.item)
+    if (at.id === 'code' || at.id === 'item') for (const item of new Set([was, o.item])) keepCode(data, item)
     return
   }
   const b = boards(data).find((x) => x.id === at.board)
@@ -267,25 +280,12 @@ function put(form: FormDef, data: Record<string, unknown>, at: Place, to: string
   else if (b.circuits[at.row]) b.circuits[at.row][at.col] = to
 }
 
-/** The inspection schedule observations are made against, where the form has one. */
-export const codedSchedule = (form: FormDef): Extract<SectionDef, { kind: 'checklist' }> | undefined => form.sections.find((x): x is Extract<SectionDef, { kind: 'checklist' }> => x.kind === 'checklist' && x.outcomes.includes('C1'))
-
-/** Bring an item on the inspection schedule into step with the observations made against it. */
-export function keepCode(form: FormDef, data: Record<string, unknown>, item: string): void {
-  const sec = codedSchedule(form)
-  if (!sec || !item) return
-  const code = codeFor(observations(data), item)
-  const k = chkKey(sec.id, item)
-  if (code) data[k] = code
-  // nothing coded against it any more: it is left to be recorded afresh
-  else if (['C1', 'C2', 'C3', 'FI'].includes(str(data[k]))) data[k] = ''
-}
-
 /** Carry a plan out on a certificate (inside a store change): the blanks, and whatever else was chosen. */
 export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take: Take, p: Project, s: Settings, opts: PullOpts = {}): void {
   if (opts.covers) cert.covers = [...opts.covers]
   const data = cert.data
-  const fresh = { ...autofill(form, p, s, cert.covers), ...(opts.circuit ? circuitValues(form, p, opts.circuit) : {}) }
+  if (opts.of) data.of = opts.of
+  const fresh = autofill(form, p, s, cert.covers, selfOf(cert))
   // observations matched by how they read are tied to the project from here on
   for (const o of observations(data)) {
     const oid = o.oid ? undefined : projectObservations(p).find((x) => x.text.trim() === o.text.trim())?.oid
@@ -293,10 +293,10 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
   }
   // ticks keep their own kind (true, not "Yes")
   const raw = (at: Place) => (at.kind === 'field' && typeof fresh[at.id] === 'boolean' ? fresh[at.id] : undefined)
-  for (const ch of plan.fills) put(form, data, ch.at, ch.to, raw(ch.at))
-  if (take.before) for (const ch of plan.before) put(form, data, ch.at, ch.to, raw(ch.at))
+  for (const ch of plan.fills) put(data, ch.at, ch.to, raw(ch.at))
+  if (take.before) for (const ch of plan.before) put(data, ch.at, ch.to, raw(ch.at))
   plan.diffs.forEach((ch, i) => {
-    if (take.diffs.has(i)) put(form, data, ch.at, ch.to, raw(ch.at))
+    if (take.diffs.has(i)) put(data, ch.at, ch.to, raw(ch.at))
   })
   // an expected figure is marked as one wherever it is put, and one measured since is not
   const filled = new Set([...plan.fills, ...plan.diffs.filter((_, i) => take.diffs.has(i))].map((ch) => JSON.stringify(ch.at)))
@@ -380,10 +380,21 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
     const drop = new Set(plan.goneObs.map((o) => o.oid))
     const items = observations(data).flatMap((o) => (o.oid && drop.has(o.oid) ? [o.item] : []))
     data.obs = observations(data).filter((o) => !o.oid || !drop.has(o.oid))
-    for (const item of items) keepCode(form, data, item)
+    for (const item of items) keepCode(data, item)
   }
-  if (take.obs && plan.newObs.length) data.obs = [...observations(data), ...plan.newObs.map((o) => ({ ...o }))]
+  if (take.obs && plan.newObs.length) bringIn(data, plan.newObs)
   cert.pulled = { at: new Date().toISOString(), mark: takesCircuits(form.id) ? readingsMark(p, cert.covers, form.id) : '', got: gave(fresh), ...(cert.pulled?.afresh && !take.before ? { afresh: true } : {}) }
+}
+
+/**
+ * Bring it up to date in one go: what is empty is filled, what still says what the job said takes what it says now, and
+ * anything written by hand is left. An amendment does not take on what has been added to the job since it went out. Gives
+ * back how many boxes were left saying something else.
+ */
+export function catchUp(plan: PullPlan, cert: Certificate, form: FormDef, p: Project, s: Settings): number {
+  const diffs = startTicked(plan)
+  applyPull(cert, form, plan, { diffs, added: !cert.rev, gone: true, tables: true, obs: !cert.rev }, p, s)
+  return plan.diffs.length - diffs.size
 }
 
 /**
@@ -415,6 +426,6 @@ export function rescope(cert: Certificate, form: FormDef, p: Project, s: Setting
 /** Take the readings off a certificate to test again. The project keeps them; from here on only readings changed there are offered. */
 export function startAfresh(cert: Certificate, form: FormDef, p: Project, s: Settings): void {
   cert.data.boards = withoutReadings(boards(cert.data))
-  for (const id of DAY_READINGS) if (cert.data[id] !== undefined) delete cert.data[id]
-  cert.pulled = { at: new Date().toISOString(), mark: takesCircuits(form.id) ? readingsMark(p, cert.covers, form.id) : '', got: gave(autofill(form, p, s, cert.covers)), afresh: true }
+  for (const id of DAY_READINGS) if (cert.data[id] !== undefined && !notHere(cert.data[id])) delete cert.data[id]
+  cert.pulled = { at: new Date().toISOString(), mark: takesCircuits(form.id) ? readingsMark(p, cert.covers, form.id) : '', got: gave(autofill(form, p, s, cert.covers, selfOf(cert))), afresh: true }
 }

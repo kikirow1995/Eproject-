@@ -117,10 +117,11 @@ export async function countFeedback(): Promise<void> {
     .eq(creator ? 'new_to_creator' : 'new_to_them', true)
   // not there to be asked yet, or out of reach: it is asked again next time round
   if (error || count === null) return
-  const was = useAccount.getState().told ?? 0
+  const was = useAccount.getState().told
   useAccount.setState({ told: count })
   const s = useStore.getState()
-  if (count > was && s.ui.screen !== 'feedback') s.toastWith(creator ? (count - was > 1 ? `${count - was} new things have been said about the app.` : 'Somebody has said something about the app.') : 'You have an answer to something you said about the app.', { label: 'Look', run: () => useStore.getState().setUi({ screen: 'feedback' }) })
+  // what was there already as the app came up is on the menu, and in Home's list
+  if (was !== undefined && count > was && s.ui.screen !== 'feedback' && s.ui.screen !== 'home') s.toastWith(creator ? (count - was > 1 ? `${count - was} new things have been said about the app.` : 'Somebody has said something about the app.') : 'You have an answer to something you said about the app.', { label: 'Look', run: () => useStore.getState().setUi({ screen: 'feedback' }) })
 }
 
 /** Next time round: send what is waiting, then see what has come. */

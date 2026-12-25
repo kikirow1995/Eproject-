@@ -21,6 +21,11 @@ describe('picking who to send a job to', () => {
   it('starts somebody new from what was typed', () => {
     expect(startOf(' New@Example.com ')).toEqual({ email: 'new@example.com', name: '' })
     expect(startOf('New Person')).toEqual({ email: '', name: 'New Person' })
+    expect(startOf('')).toEqual({ email: '', name: '' })
+    // the two together, typed or out of an email
+    expect(startOf('Ann O’Neil ann@Example.com')).toEqual({ email: 'ann@example.com', name: 'Ann O’Neil' })
+    expect(startOf('"Ann Lee" <ann@example.com>, ')).toEqual({ email: 'ann@example.com', name: 'Ann Lee' })
+    expect(names(findPeople(list, 'Ann Lee <ann@example.com>', 'all'))).toEqual(['Ann Lee'])
     expect([goodEmail(' a@b.co '), goodEmail('a@b'), goodEmail('a b@c.de')]).toEqual([true, false, false])
   })
   it('has the client of the job in hand, once', () => {

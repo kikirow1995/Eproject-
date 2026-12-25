@@ -1,11 +1,13 @@
-import { Check, Copy, Download, HardDriveDownload, Laptop, Share, Smartphone, Tablet, Upload } from 'lucide-react'
-import { useRef, useState, type ReactNode } from 'react'
+import { Check, Copy, Download, HardDriveDownload, Laptop, Share, Smartphone, Tablet, Upload, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useAccount } from '../account/state'
 import { ACCEPT, importFiles } from '../certs/importing'
 import { backupAll } from '../model/backup'
-import { useHints, useStore } from '../model/store'
+import { useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { APP_URL, install, thisDevice, useInstall } from '../platform/install'
-import { fmtDate, Toggle } from '../ui/kit'
+import { useKept } from '../platform/kept'
+import { fmtDate } from '../ui/kit'
 import { whatWentWrong } from './feedback'
 
 /** How long a backup is good for before the app suggests a new one, days. */
@@ -35,8 +37,8 @@ export function useImport(job?: ID): { pick: () => void; box: ReactNode } {
   }
 }
 
-/** Keeping the app and the jobs on this phone, tablet or computer: install it, back every job up, restore a backup. */
-export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only there to look: nothing of theirs to back up. */ look?: boolean }) {
+/** Keeping the app and the jobs on this phone, tablet or computer: install it, back every job up, restore a backup. `look`: only there to look, with nothing of their own to back up. */
+export function OnThisDevice({ look }: { look?: boolean }) {
   const how = useInstall()
   const it = thisDevice()
   const desk = it === 'computer'
@@ -49,9 +51,11 @@ export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only th
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
   const { pick, box } = useImport()
+  const signedIn = useAccount((s) => s.phase === 'in')
+  const onlyHere = useOnlyHere()
   const age = last ? (Date.now() - Date.parse(last)) / 86400000 : Infinity
-  // worth asking for only when there is work that is in no backup
-  const stale = since > 0 && age > STALE_DAYS
+  // worth asking for only when there is work that is nowhere else: what is in the account is safe there
+  const stale = signedIn ? onlyHere > 0 : since > 0 && age > STALE_DAYS
 
   const backup = () => {
     setBusy(true)
@@ -82,7 +86,7 @@ export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only th
               ? 'This browser is not letting the app save — back up before you close it.'
               : look
                 ? `Put the app ${desk ? 'with your others' : 'on your home screen'}. Your builds stay on this device, and open with no signal.`
-                : 'Every job saves on this device by itself as you work, and works with no signal.'}
+                : `Every job saves on this device by itself as you work, and works with no signal.${signedIn ? ' It goes to your account as well whenever there is one.' : ''}`}
           </div>
         </div>
       </div>
@@ -106,7 +110,7 @@ export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only th
           <b>Put it on your home screen:</b> tap <Share size={14} style={{ verticalAlign: '-2px' }} /> <b>Share</b> at the bottom of Safari, then <b>Add to Home Screen</b>. It then opens full screen and works with no signal.
         </div>
       )}
-      {how === 'manual' && !compact && (
+      {how === 'manual' && (
         <div className="tiny muted">
           To install it, use your browser’s menu: <b>Install app</b> or <b>{desk ? 'Add to Dock' : 'Add to Home screen'}</b>.
         </div>
@@ -138,6 +142,10 @@ export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only th
         <span className={`tiny ${stale ? 'warn-text' : 'muted'}`}>
           {count === 0
             ? 'Nothing to back up yet.'
+            : signedIn && onlyHere
+              ? `${onlyHere === 1 ? '1 job is' : `${onlyHere} jobs are`} only on this ${it} so far`
+              : signedIn && !last
+                ? 'Your jobs are in your account. A backup is a file of your own to keep as well'
             : last
               ? `Last backup ${fmtDate(last)}${stale ? `. ${since === 1 ? '1 job has' : `${since} jobs have`} changed since: time for a new one` : since ? '' : '. Nothing has changed since'}`
               : 'Not backed up yet — save a copy to Files, iCloud or Google Drive'}
@@ -147,25 +155,77 @@ export function OnThisDevice({ compact, look }: { compact?: boolean; /** Only th
   )
 }
 
-/** Whether the app may remark on wiring that looks unusual. */
-function WiringHints() {
-  const hints = useHints()
-  const { setSettings } = useStore.getState()
-  return (
-    <div className="card col gap8">
-      <div className="section-title">Wiring</div>
-      <Toggle label="Tell me when something looks wrong" checked={hints} onChange={(v) => setSettings((s) => void (s.hints = v))} />
-      <div className="tiny muted">Off: cables, switching and routes are taken just as you draw them, with nothing marked or questioned. On: anything unusual is pointed out on the plan and in the panels. Test results and the design figures for each circuit are not affected.</div>
-    </div>
-  )
+/** How many jobs are on this device only, as they stand: with an account, those that have not gone up to it yet. */
+function useOnlyHere(): number {
+  const behind = useAccount((s) => s.phase === 'in' && (s.offline || s.sync === 'waiting'))
+  const index = useStore((s) => s.index)
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (!behind) return setN(0)
+    let live = true
+    if (__ACCOUNTS__)
+      void import('../account/sync')
+        .then((m) => m.unsentIds())
+        .then((ids) => live && setN(ids.length))
+        .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [behind, index])
+  return n
 }
 
-/** What is set for this device whichever job is open: the same on the Settings screen and under More. */
-export function DeviceSettings() {
+/** Where the work is kept, in a line at the foot of the front page, and how to have the app on the home screen until that is done or put away. */
+export function KeepLines() {
+  const how = useInstall()
+  const it = thisDevice()
+  const signedIn = useAccount((s) => s.phase === 'in')
+  const onlyHere = useOnlyHere()
+  const last = useStore((s) => s.settings.lastBackup)
+  const since = useStore((s) => s.index.filter((m) => !m.sharedBy && (!last || m.updated > last)).length)
+  const gone = useStore((s) => s.storageKind === 'memory')
+  const [line, setInstall] = useKept('install-line', 'on', ['on', 'off'])
+  const [busy, setBusy] = useState(false)
+  const { toast, jump } = useStore.getState()
+  const old = since > 0 && (!last || Date.now() - Date.parse(last) > STALE_DAYS * 86400000)
+  const words = signedIn
+    ? onlyHere
+      ? `${onlyHere === 1 ? '1 job is' : `${onlyHere} jobs are`} only on this ${it} so far. ${onlyHere === 1 ? 'It goes' : 'They go'} to your account when there is a signal.`
+      : `Saved on this ${it} and to your account.`
+    : gone
+      ? 'This browser is not letting the app save. Back up before you close it.'
+      : `Saved on this ${it}. ${!last ? 'Not backed up yet.' : since ? `${since === 1 ? '1 job' : `${since} jobs`} changed since the last backup, ${fmtDate(last)}.` : `Backed up ${fmtDate(last)}.`}`
+  const warn = signedIn ? onlyHere > 0 : gone || (!!last && old)
   return (
-    <>
-      <OnThisDevice compact />
-      <WiringHints />
-    </>
+    <footer className="keep-lines">
+      <div>
+        <span className={warn ? 'warn-text' : ''}>{words}</span>
+        {!signedIn && since > 0 && (
+          <button
+            className="btn sm"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              void backupAll()
+                .catch((e: unknown) => toast(`The backup did not work. ${whatWentWrong(e, '')}`.trim(), 7000))
+                .finally(() => setBusy(false))
+            }}
+          >
+            <HardDriveDownload size={15} /> {busy ? 'Making…' : 'Back up'}
+          </button>
+        )}
+      </div>
+      {line === 'on' && how !== 'installed' && how !== 'manual' && (
+        <div>
+          <span>{it === 'computer' ? 'Put the app with your others, in a window of its own.' : 'Put the app on your home screen.'}</span>
+          <button className="btn sm" onClick={() => (how === 'prompt' ? void install() : jump({ screen: 'settings' }))}>
+            {how === 'prompt' ? 'Install' : 'How'}
+          </button>
+          <button className="icon-btn sm" onClick={() => setInstall('off')} aria-label="Put this away" title="Put this away">
+            <X size={15} />
+          </button>
+        </div>
+      )}
+    </footer>
   )
 }

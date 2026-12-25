@@ -6,8 +6,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { inWords, KINDS, tellUs, type FeedbackKind } from '../features/feedback'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
+import { Some } from '../ui/Arrange'
 import { copyWords } from '../ui/copy'
 import { confirmDialog, Empty, fmtDate, Modal, Seg, Text } from '../ui/kit'
+import { useNear } from '../ui/near'
 import { tryTo } from './Account'
 import './account.css'
 import '../features/work.css'
@@ -127,7 +129,7 @@ export default function FeedbackScreen() {
             <div key={x.id} className="card who" data-feedback={x.id}>
               <div className="who-line">
                 <span className={`chip ${TONE[x.kind]}`}>{KINDS[x.kind].label}</span>
-                <span className="grow small muted ellipsis">{x.place}</span>
+                <span className="grow small muted two-lines">{x.place}</span>
                 <span className="chip warn">Waiting for a signal</span>
               </div>
               <p className="said">{x.words}</p>
@@ -142,9 +144,9 @@ export default function FeedbackScreen() {
           {list && !shown.length && !waiting.length && (
             <Empty icon={<MessageSquareWarning size={28} />} title={list.length ? (q ? 'Nothing matches' : which === 'open' ? 'All dealt with' : 'Nothing here') : creator ? 'Nobody has said anything yet' : 'You have not said anything yet'} text={list.length ? undefined : creator ? 'Engineers and customers can do it from any page: More, then Feedback.' : 'It goes straight to whoever runs the app.'} />
           )}
-          {shown.map((x) => (
-            <Item key={x.id} x={x} who={creator ? who[x.user_id] : undefined} mine={x.user_id === me.id} creator={!!creator} fresh={fresh.has(x.id)} onChange={load} onCopy={() => void copyWords(asWords(x))} />
-          ))}
+          <Some rows={shown} first={20} every={`${which}:${q}`}>
+            {(rows) => rows.map((x) => <Item key={x.id} x={x} who={creator ? who[x.user_id] : undefined} mine={x.user_id === me.id} creator={!!creator} fresh={fresh.has(x.id)} onChange={load} onCopy={() => void copyWords(asWords(x))} />)}
+          </Some>
         </div>
       </div>
     </>
@@ -173,8 +175,8 @@ function Item({ x, who, mine, creator, fresh, onChange, onCopy }: { x: FeedbackI
       <div className="who-line">
         <span className={`chip ${TONE[x.kind]}`}>{KINDS[x.kind].label}</span>
         <div className="grow" style={{ minWidth: 0 }}>
-          {who && <div className="bold ellipsis">{mine ? 'You' : who.name}</div>}
-          <div className="tiny muted ellipsis">{[!mine && who?.what, x.place, fmtDate(x.made_at)].filter(Boolean).join(' · ')}</div>
+          {who && <div className="bold two-lines">{mine ? 'You' : who.name}</div>}
+          <div className="tiny muted two-lines">{[!mine && who?.what, x.place, fmtDate(x.made_at)].filter(Boolean).join(' · ')}</div>
         </div>
         <span className={`chip ${step.tone}`}>{creator ? step.ours : step.theirs}</span>
       </div>
@@ -266,10 +268,11 @@ function Item({ x, who, mine, creator, fresh, onChange, onCopy }: { x: FeedbackI
   )
 }
 
-/** The picture, fetched when it is shown. Null: it could not be. */
-function usePicture(id: ID, n: number): string | null | undefined {
+/** The picture, fetched when it is wanted. Null: it could not be. */
+function usePicture(id: ID, n: number, wanted = true): string | null | undefined {
   const [src, setSrc] = useState<string | null>()
   useEffect(() => {
+    if (!wanted) return
     let url: string | undefined
     let live = true
     void feedbackPicture(id, n)
@@ -283,14 +286,15 @@ function usePicture(id: ID, n: number): string | null | undefined {
       live = false
       if (url) URL.revokeObjectURL(url)
     }
-  }, [id, n])
+  }, [id, n, wanted])
   return src
 }
 
 function Shot({ id, n, onOpen }: { id: ID; n: number; onOpen: () => void }) {
-  const src = usePicture(id, n)
+  const [box, near] = useNear<HTMLButtonElement>()
+  const src = usePicture(id, n, near)
   return (
-    <button className="photo-thumb" onClick={onOpen} disabled={!src} aria-label={`Picture ${n}`}>
+    <button ref={box} className="photo-thumb" onClick={onOpen} disabled={!src} aria-label={`Picture ${n}`}>
       {src ? <img src={src} alt="" /> : <span className="photo-none tiny">{src === null ? 'Not here yet' : ''}</span>}
     </button>
   )

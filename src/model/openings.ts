@@ -1,8 +1,8 @@
 // Doors, windows and archways, and the walls they are in: keeping them on their
 // wall, clear of its ends and of each other, and keeping fittings out of them.
 
-import { closestOnSeg, dist, levelWalls, norm, sub, v } from '../geom/geom'
-import type { ID, Level, Opening, Vec2 } from './types'
+import { closestOnSeg, dist, levelWalls, norm, roomAt, sub, v } from '../geom/geom'
+import type { ID, Level, Opening, Project, RoomType, Vec2 } from './types'
 
 /** A straight length of wall, however many stretches it is made up of. */
 interface Run {
@@ -94,6 +94,30 @@ export function fitOpening(l: Level, o: Pick<Opening, 'x' | 'y' | 'angle' | 'wid
 function keepWay(angle: number, dir: Vec2): number {
   const flip = Math.cos(angle) * dir.x + Math.sin(angle) * dir.y < -1e-9
   return Math.atan2(flip ? -dir.y : dir.y, flip ? -dir.x : dir.x)
+}
+
+const STANDARD = { door: { width: 0.76, height: 2, sill: 0 }, window: { width: 1.2, height: 1.2, sill: 0.9 } }
+/** Wider than this it is patio doors or a garage door, and the next one is not like it. */
+const SINGLE = 1.25
+const WET = new Set<RoomType>(['bathroom', 'ensuite', 'wc'])
+
+/** Doors out of doors are not the size of those between rooms, and nor are bathroom windows that of the rest. */
+function sortOf(l: Level, o: Pick<Opening, 'kind' | 'x' | 'y' | 'angle'>): boolean {
+  const n = v(-Math.sin(o.angle) * 0.3, Math.cos(o.angle) * 0.3)
+  const sides = [roomAt(l, v(o.x + n.x, o.y + n.y)), roomAt(l, v(o.x - n.x, o.y - n.y))].filter((r) => r && !r.open)
+  return o.kind === 'door' ? sides.length > 1 : sides.some((r) => WET.has(r!.type))
+}
+
+/** The size a new door or window starts at: that of the last one of its sort on this storey, or else anywhere on the job; and no taller than there is the height for. */
+export function sizeLike(p: Pick<Project, 'buildings'>, l: Level, o: Pick<Opening, 'x' | 'y' | 'angle'> & { kind: 'door' | 'window' }): Pick<Opening, 'width' | 'height' | 'sill'> {
+  const sort = sortOf(l, o)
+  const last = (lv: Level) => [...lv.openings].reverse().find((x) => x.kind === o.kind && !(x.kind === 'door' && x.width > SINGLE) && sortOf(lv, x) === sort)
+  const others = p.buildings.flatMap((b) => b.levels.filter((x) => x.id !== l.id && !x.attic))
+  let like = last(l)
+  for (const lv of others.reverse()) like ??= last(lv)
+  const { width, sill, ...of } = like ?? STANDARD[o.kind]
+  const height = Math.min(of.height, l.height - 0.05)
+  return { width, height, sill: Math.max(0, Math.min(sill, l.height - 0.05 - height)) }
 }
 
 /** The opening a place on a wall falls within, if it does. */

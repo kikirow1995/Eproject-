@@ -3,8 +3,9 @@
 // however far the drawing is zoomed into or blown up.
 
 import type { jsPDF } from 'jspdf'
-import { isValidElement, type ReactNode } from 'react'
+import { Fragment, isValidElement, type ReactNode } from 'react'
 import type { Vec2 } from '../model/types'
+import type { WordsAt } from '../plan/marks'
 import { INK, onPaper, type RGB } from './kit'
 
 /** a c e / b d f, as in SVG. */
@@ -24,6 +25,18 @@ interface Pen {
   dash?: number[]
   /** How solid the fill is. */
   solid?: number
+}
+
+interface Words {
+  /** In points. */
+  size: number
+  bold?: boolean
+  colour?: RGB
+  align?: 'left' | 'center' | 'right'
+  /** With an edge of the paper round it. */
+  halo?: boolean
+  /** Written up the page, with its middle here. */
+  up?: boolean
 }
 
 type Seg = { t: 'M' | 'L'; p: Vec2 } | { t: 'C'; a: Vec2; b: Vec2; p: Vec2 } | { t: 'Z' }
@@ -68,35 +81,34 @@ export class Board2D {
     this.path([...pts.map((q, i): Seg => ({ t: i ? 'L' : 'M', p: q })), ...(closed ? [{ t: 'Z' } as Seg] : [])], p)
   }
 
-  text(s: string, x: number, y: number, o: { size: number; bold?: boolean; colour?: RGB; align?: 'left' | 'center' | 'right'; halo?: boolean; /** Written up the page, with its middle here. */ up?: boolean }) {
+  text(s: string, x: number, y: number, o: Words) {
     const d = this.doc
     d.setFont(this.font, o.bold ? 'bold' : 'normal')
     d.setFontSize(o.size)
-    if (o.up) {
-      const w = d.getTextWidth(s)
-      const h = o.size * 0.3528
-      if (o.halo) {
-        d.setFillColor(255, 255, 255)
-        d.rect(x - h * 0.78, y - w / 2 - 0.3, h, w + 0.6, 'F')
-      }
-      d.setTextColor(...(o.colour ?? INK))
-      d.text(s, x, y + w / 2, { angle: 90 })
-      return
-    }
+    const how = o.up ? { angle: 90 } : { align: o.align ?? 'left' }
+    if (o.up) y += d.getTextWidth(s) / 2
     if (o.halo) {
       // the paper shows round the letters, so that a line behind them does not run through them
-      const w = d.getTextWidth(s)
-      const h = o.size * 0.3528
-      const left = o.align === 'center' ? x - w / 2 : o.align === 'right' ? x - w : x
-      d.setFillColor(255, 255, 255)
-      d.rect(left - 0.3, y - h * 0.78, w + 0.6, h, 'F')
+      d.setDrawColor(255, 255, 255)
+      d.setLineWidth(Math.min(1.1, o.size * 0.12))
+      d.setLineJoin('round')
+      d.setLineDashPattern([], 0)
+      d.text(s, x, y, { ...how, renderingMode: 'stroke' })
     }
     d.setTextColor(...(o.colour ?? INK))
-    d.text(s, x, y, { align: o.align ?? 'left' })
+    d.text(s, x, y, how)
+  }
+
+  /** Words beside something on the plan, where the screen has them: `at` is from the middle of it, in mm. */
+  beside(s: string, c: Vec2, at: WordsAt, o: Words) {
+    const down = at.dominantBaseline === 'hanging' ? 0.73 : at.dominantBaseline === 'middle' ? 0.365 : 0
+    this.text(s, c.x + at.x, c.y + at.y + down * o.size * 0.3528, { ...o, align: at.textAnchor === 'start' ? 'left' : at.textAnchor === 'end' ? 'right' : 'center' })
   }
 
   /** Draw one of the plan's own symbols. `k` is how many mm one unit of it is. */
   symbol(node: ReactNode, m: Mat, k: number, tint: RGB) {
+    this.doc.setLineCap('round')
+    this.doc.setLineJoin('round')
     const colour = (c: unknown): RGB | undefined => {
       if (typeof c !== 'string' || c === 'none' || c === 'transparent') return undefined
       if (c.startsWith('var(--plan-bg')) return [255, 255, 255]
@@ -111,6 +123,7 @@ export class Board2D {
       const mm = typeof own.transform === 'string' ? times(m, readTransform(own.transform)) : m
       const kids = own.children as ReactNode
       if (typeof n.type === 'function') return walk((n.type as (p: unknown) => ReactNode)(n.props), mm, up)
+      if ((n.type as unknown) === Fragment) return walk(kids, mm, up)
       const pen: Pen = {
         stroke: colour(q.stroke),
         // on the screen these widths are pixels; on paper a pixel is about an eighth of a millimetre
@@ -129,14 +142,12 @@ export class Board2D {
           return this.path([{ t: 'M', p: at(mm, num(own.x1), num(own.y1)) }, { t: 'L', p: at(mm, num(own.x2), num(own.y2)) }], { ...pen, fill: undefined })
         case 'circle':
           return this.path(ring(num(own.cx), num(own.cy), num(own.r), mm), pen)
-        case 'rect': {
-          const [x, y, w, h] = [num(own.x), num(own.y), num(own.width), num(own.height)]
-          return this.poly([at(mm, x, y), at(mm, x + w, y), at(mm, x + w, y + h), at(mm, x, y + h)], pen)
-        }
+        case 'rect':
+          return this.path(box(num(own.x), num(own.y), num(own.width), num(own.height), num(own.rx), mm), pen)
         case 'text': {
           const c = at(mm, num(own.x), num(own.y))
           const size = num(own.fontSize) * k * 2.835
-          return this.text(String(Array.isArray(kids) ? kids.join('') : (kids ?? '')), c.x, c.y + size * 0.12, { size, bold: true, colour: colour(own.fill) ?? tint, align: 'center' })
+          return this.text(String(Array.isArray(kids) ? kids.join('') : (kids ?? '')), c.x, c.y + size * 0.109, { size, bold: true, colour: colour(own.fill) ?? tint, align: 'center' })
         }
       }
     }
@@ -165,6 +176,27 @@ export function ring(cx: number, cy: number, r: number, m: Mat = [1, 0, 0, 1, 0,
     { t: 'C', a: q(-c, r), b: q(-r, c), p: q(-r, 0) },
     { t: 'C', a: q(-r, -c), b: q(-c, -r), p: q(0, -r) },
     { t: 'C', a: q(c, -r), b: q(r, -c), p: q(r, 0) },
+    { t: 'Z' },
+  ]
+}
+
+/** A box, with its corners rounded off by so much. */
+export function box(x: number, y: number, w: number, h: number, round = 0, m: Mat = [1, 0, 0, 1, 0, 0]): Seg[] {
+  const r = Math.min(round, w / 2, h / 2)
+  const q = (u: number, v: number) => at(m, x + u, y + v)
+  if (r <= 0) return [{ t: 'M', p: q(0, 0) }, { t: 'L', p: q(w, 0) }, { t: 'L', p: q(w, h) }, { t: 'L', p: q(0, h) }, { t: 'Z' }]
+  // how far short of the corner a curve is drawn towards
+  const c = r * 0.4477
+  return [
+    { t: 'M', p: q(r, 0) },
+    { t: 'L', p: q(w - r, 0) },
+    { t: 'C', a: q(w - c, 0), b: q(w, c), p: q(w, r) },
+    { t: 'L', p: q(w, h - r) },
+    { t: 'C', a: q(w, h - c), b: q(w - c, h), p: q(w - r, h) },
+    { t: 'L', p: q(r, h) },
+    { t: 'C', a: q(c, h), b: q(0, h - c), p: q(0, h - r) },
+    { t: 'L', p: q(0, r) },
+    { t: 'C', a: q(0, c), b: q(c, 0), p: q(r, 0) },
     { t: 'Z' },
   ]
 }

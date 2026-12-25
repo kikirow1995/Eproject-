@@ -1,11 +1,88 @@
 // UI-level actions shared by the inspector, keyboard shortcuts and menus.
 
 import { findRoofWindow } from './attic'
-import { confirmDialog } from '../ui/kit'
-import { removeGround } from './ground'
-import { findOpening, findRoom, findStair, removeBoard, removeBuilding, removeCable, removePoint, removeRoom, removeWall } from './ops'
+import { confirmDialog, confirmTick } from '../ui/kit'
+import { laidOut, removeGround } from './ground'
+import { removeNote } from './notes'
+import { circuitRef, fedFrom, findOpening, findRoom, findStair, inWords, plural, removeBoard, removeBuilding, removeCable, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, roomContents } from './ops'
+import { putOnRegister } from './site'
 import { useStore } from './store'
-import type { Selection } from './types'
+import type { ID, Level, Project, Selection } from './types'
+
+/** Ask before something goes that items elsewhere are wired from: `kept` says whether those are to stay, waiting to be wired again. Undefined: called off. */
+const askKeep = async (title: string, text: string, n: number, which: string): Promise<{ keep: boolean } | undefined> => {
+  if (!n) return (await confirmDialog(title, text)) ? { keep: false } : undefined
+  const keep = await confirmTick(title, text, { label: `Keep ${n === 1 ? `the item ${which}` : `the ${n} items ${which}`}, not wired`, on: true })
+  return keep === undefined ? undefined : { keep }
+}
+const loose = (n: number, keep: boolean) => (n && keep ? `. ${plural(n, 'item')} now ${n === 1 ? 'waits' : 'wait'} to be wired` : '')
+
+/** Ask before whole storeys go, saying what is on them. Nothing on them: nothing to ask. */
+function askLevels(p: Project, title: string, levels: Level[], also: string[] = [], more = '') {
+  const going = new Set(levels.map((l) => l.id))
+  const on = <T extends { levelId?: ID }>(list: T[]) => list.filter((x) => x.levelId && going.has(x.levelId))
+  const boards = on(p.boards)
+  const count = (n: number, one: string, many?: string) => (n ? [plural(n, one, many)] : [])
+  const what = [
+    ...count(levels.reduce((n, l) => n + l.rooms.length, 0), 'room'),
+    ...also,
+    ...count(on(p.points).length, 'item'),
+    ...count(boards.length, 'board'),
+    ...count(on(p.assets).length, 'asset'),
+    ...count(on(p.observations).length, 'observation'),
+  ]
+  if (!what.length && !more && levels.every((l) => !l.walls?.length && !l.openings.length && !l.stairs.length)) return Promise.resolve({ keep: false })
+  const words = what.length ? `Its ${inWords(what)} ${what.length === 1 && what[0].startsWith('1 ') ? 'goes' : 'go'} too.` : 'What is drawn on it goes too.'
+  return askKeep(title, [words, more, 'You can undo this.'].filter(Boolean).join(' '), fedFrom(p, boards, going).length, `elsewhere that ${boards.length === 1 ? 'its board feeds' : 'its boards feed'}`)
+}
+
+/** Take a storey out, saying first what goes with it. */
+export async function deleteLevel(buildingId: ID, levelId: ID) {
+  const { project: p, mutate, setUi, toastUndo } = useStore.getState()
+  const b = p?.buildings.find((x) => x.id === buildingId)
+  const l = b?.levels.find((x) => x.id === levelId)
+  if (!p || !b || !l) return
+  const levels = b.levels.filter((x) => x === l || x.attic?.over === l.id)
+  const go = await askLevels(p, l.attic ? 'Take the attic out?' : `Delete ${l.name}?`, levels, [], levels.length > 1 ? 'The attic over its lower roof goes with it.' : '')
+  if (!go) return
+  const n = fedFrom(p, p.boards.filter((x) => levels.some((q) => q.id === x.levelId)), new Set(levels.map((x) => x.id))).length
+  mutate((d) => removeLevel(d, buildingId, levelId, go.keep))
+  const now = useStore.getState()
+  if (now.project === p) return
+  toastUndo(`${l.attic ? 'Attic taken out' : `${l.name} deleted`}${loose(n, go.keep)}`)
+  const left = now.project?.buildings.find((x) => x.id === buildingId)
+  if (left && !now.project?.buildings.some((x) => x.levels.some((q) => q.id === now.ui.levelId))) setUi({ buildingId, levelId: left.levels[0].id, selection: null })
+}
+
+/** Delete a circuit, and the items on it if they are to go. `first` is done once that is settled, before anything goes. */
+export async function deleteCircuit(id: ID, first?: () => void) {
+  const { project: p, mutate, toastUndo } = useStore.getState()
+  const c = p?.circuits.find((x) => x.id === id)
+  if (!p || !c) return
+  const n = p.points.filter((x) => x.circuitId === id).length
+  const go = await askKeep(`Delete ${circuitRef(p, c)}. ${c.name}?`, 'Its cables go too. You can undo this.', n, 'on it')
+  if (!go) return
+  first?.()
+  mutate((d) => removeCircuit(d, id, !go.keep))
+  toastUndo(`${c.name} deleted${loose(n, go.keep)}`)
+}
+
+/** Put what is drawn on the asset register, and say so with the way to fill in its record. */
+export function onRegister(...of: Parameters<typeof putOnRegister>[1][]) {
+  const had = new Set(useStore.getState().project?.assets.map((a) => a.id))
+  const ids: ID[] = []
+  useStore.getState().mutate((d) => {
+    for (const x of of) {
+      const a = putOnRegister(d, x)
+      if (a) ids.push(a.id)
+    }
+  })
+  const { project, jump, toastUndo } = useStore.getState()
+  const a = project?.assets.find((x) => x.id === ids[0])
+  if (!a) return
+  if (ids.length > 1) return toastUndo(`${ids.length} put on the asset register`)
+  toastUndo(had.has(a.id) ? `${a.name} was on the register by itself. The two are one now` : `${a.name} is on the asset register`, { label: 'Add its details', run: () => jump({ tab: 'assets', assetId: a.id }) })
+}
 
 /** Delete one thing, asking first where a lot goes with it: what is named, or else what is selected on the plan. */
 export async function deleteSelection(of?: Selection) {
@@ -18,9 +95,15 @@ export async function deleteSelection(of?: Selection) {
     if (a?.pointId) sel = { t: 'point', id: a.pointId }
     else if (a?.boardId) sel = { t: 'board', id: a.boardId }
   }
-  if (sel.t === 'board') {
-    const n = p.circuits.filter((c) => c.boardId === sel.id).length
-    if (n > 0 && !(await confirmDialog('Delete this board?', `Its ${n} circuit${n === 1 ? '' : 's'} and their points will be removed too. You can undo this.`))) return
+  let keep = false
+  let fed = 0
+  const board = sel.t === 'board' ? p.boards.find((x) => x.id === sel.id) : undefined
+  if (board) {
+    const n = p.circuits.filter((c) => c.boardId === board.id).length
+    fed = fedFrom(p, [board]).length
+    const go = n ? await askKeep(`Delete ${board.name}?`, `Its ${n === 1 ? 'circuit goes' : `${n} circuits go`} too. You can undo this.`, fed, `on ${n === 1 ? 'it' : 'them'}`) : { keep }
+    if (!go) return
+    keep = go.keep
   }
   if (sel.t === 'building') {
     const b = p.buildings.find((x) => x.id === sel.id)
@@ -32,10 +115,15 @@ export async function deleteSelection(of?: Selection) {
       toast('A job needs at least one building.')
       return
     }
-    if (!(await confirmDialog('Delete this building?', 'All of its levels, rooms, boards, points and assets will be removed. You can undo this.'))) return
+    const go = b && (await askLevels(p, `Delete ${b.name}?`, b.levels, b.grounds ? laidOut(p) : []))
+    if (!go) return
+    keep = go.keep
+    fed = fedFrom(p, p.boards.filter((x) => x.buildingId === b.id), new Set(b.levels.map((l) => l.id))).length
   }
   // a space traced from walls exists for as long as the walls close it in
-  const traced = sel.t === 'room' && findRoom(p, sel.id)?.r.source === 'walls'
+  const room = sel.t === 'room' ? findRoom(p, sel.id) : undefined
+  const traced = room?.r.source === 'walls'
+  const inIt = room && !traced && room.r.source !== 'zone' ? roomContents(p, room.l.id, room.l, room.r.id, true) : undefined
   mutate((d) => {
     switch (sel.t) {
       case 'room':
@@ -63,7 +151,7 @@ export async function deleteSelection(of?: Selection) {
         removePoint(d, sel.id)
         break
       case 'board':
-        removeBoard(d, sel.id)
+        removeBoard(d, sel.id, keep)
         break
       case 'asset':
         d.assets = d.assets.filter((a) => a.id !== sel.id)
@@ -74,8 +162,11 @@ export async function deleteSelection(of?: Selection) {
       case 'obs':
         d.observations = d.observations.filter((o) => o.id !== sel.id)
         break
+      case 'note':
+        removeNote(d, sel.id)
+        break
       case 'building':
-        removeBuilding(d, sel.id)
+        removeBuilding(d, sel.id, keep)
         break
       case 'road':
         d.roads = (d.roads ?? []).filter((r) => r.id !== sel.id)
@@ -90,13 +181,29 @@ export async function deleteSelection(of?: Selection) {
   })
   if (!of || ui.selection?.id === of.id) select(null)
   if (useStore.getState().project === p) return
-  if (sel.t === 'building') {
+  if (sel.t === 'building' && ui.buildingId === sel.id) {
     const np = useStore.getState().project
     const b = np?.buildings.find((x) => !x.grounds) ?? np?.buildings[0]
     if (b) setUi({ buildingId: b.id, levelId: b.levels[0].id })
   }
   if (ui.target?.id === sel.id) setUi({ target: undefined })
-  toastUndo(traced ? 'Label cleared. The walls still close this space in — delete a wall to open it up.' : 'Deleted')
+  const n = inIt ? inIt.points.length + inIt.boards.length + inIt.assets.length : 0
+  // what stands in a room is not part of it: it stays, and going after it is one press
+  if (inIt && n)
+    return toastUndo('Room deleted', {
+      label: n === 1 ? 'Its item too' : `Its ${n} items too`,
+      run: () => {
+        mutate((d) => {
+          for (const x of inIt.points) removePoint(d, x.id)
+          for (const x of inIt.boards) removeBoard(d, x.id, true)
+          const gone = new Set([...inIt.assets, ...inIt.observations].map((x) => x.id))
+          d.assets = d.assets.filter((x) => !gone.has(x.id))
+          d.observations = d.observations.filter((x) => !gone.has(x.id))
+        })
+        toastUndo(`${plural(n, 'item')} deleted too`)
+      },
+    })
+  toastUndo(traced ? 'Label cleared. The walls still close this space in — delete a wall to open it up.' : board || sel.t === 'building' ? `${(board ?? p.buildings.find((x) => x.id === sel.id))?.name ?? 'It'} deleted${loose(fed, keep)}` : 'Deleted')
 }
 
 interface HostDownloads {

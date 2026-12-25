@@ -3,6 +3,7 @@
 // new-certificate flow and the tests all ask the same questions.
 
 import { POINT_KIND } from '../model/catalog'
+import { isWritten, obsWhere } from '../model/notes'
 import { circuitRef } from '../model/ops'
 import type { Board, Certificate, Circuit, ID, Project } from '../model/types'
 
@@ -165,12 +166,14 @@ export function readingsMark(p: Project, scope: readonly ID[] | undefined, formI
   const points = pointCounts(p)
   const parts = [
     [p.client, p.siteAddress, p.sitePostcode, p.occupier, p.premises],
-    p.supply,
+    // that a figure has been said to be right does not make it another figure
+    { ...p.supply, said: undefined },
     p.boards
       .filter((b) => !only || on.has(b.id) || b.fedBy === 'origin')
       .map((b) => [b.id, b.name, b.kind, b.fedBy, b.levelId, b.phases, b.mainType, b.mainRating, b.mainBs, b.mainIdn, b.mainRcdType, b.mainDelay, b.zdb, b.ipf, b.spd, b.spdType]),
     circuits.map((c) => [c.id, c.boardId, c.way, c.phase, c.name, c.kind, c.ocpd, c.cable, c.csa, c.cpc, c.method, c.rcd, c.rcdType, c.rcdIdn, c.afdd, c.test, points.get(c.id)]),
-    formId === 'eicr' ? p.observations.map((o) => [o.id, o.code, o.text, o.where, o.resolved]) : [],
+    // one that is only begun is on no report yet
+    formId === 'eicr' ? p.observations.filter((o) => o.code === 'NOTE' || isWritten(o)).map((o) => [o.id, o.code, o.text, o.on ? obsWhere(p, o) : o.where, o.resolved, ...(o.item ? [o.item] : [])]) : [],
   ]
   return `2:${hash(JSON.stringify(parts))}`
 }

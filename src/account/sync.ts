@@ -3,15 +3,16 @@
 
 import { DEMO_ID } from '../model/demoid'
 import { pictureIds } from '../model/photos'
-import { nowIso } from '../model/ops'
+import { nowIso, uid } from '../model/ops'
 import { bothChanged, threeWays, tookIn, words } from '../model/settle'
-import { takeFromAccount, useStore } from '../model/store'
+import { isAside, nextVersion, takeFromAccount, useStore } from '../model/store'
 import type { ID, Project, ProjectMeta, Settings } from '../model/types'
+import { kept } from '../platform/kept'
 import { LENT, lookElsewhere } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { check, db } from './api'
 import { type Base, clean, decide, noSignal, onlyAnswered, type There } from './decide'
-import { type Offer, useAccount } from './state'
+import { type Offer, type Standing, useAccount } from './state'
 
 export const FILES = 'files'
 const BASE = 'sync:'
@@ -72,20 +73,65 @@ async function answersTo(at: { firm: ID; id: ID }): Promise<string[]> {
   return (data as { answered_at: string | null }[]).map((x) => x.answered_at ?? '')
 }
 
+/** Put a job in the account as it stands here, over the version that was there when it was last looked at: `rev`, or none for a new one. False: that is not the version there now. */
+async function send(m: ProjectMeta, firm: ID, rev: number | undefined): Promise<boolean> {
+  const kv = await storage()
+  const open = useStore.getState()
+  const cur = open.own ?? open.project
+  const p = cur?.id === m.id ? cur : await kv.get<Project>(`project:${m.id}`)
+  if (!p) return true
+  const at = addressOf(m, firm)
+  const row = { meta: clean(useStore.getState().index.find((x) => x.id === m.id) ?? {}), data: forAccount(p, at.id), updated: p.updated, deleted_at: null }
+  const { data, error } =
+    rev === undefined
+      ? await db.from('jobs').insert({ ...row, firm_id: at.firm, id: at.id }).select('rev')
+      : await db.from('jobs').update(row).eq('firm_id', at.firm).eq('id', at.id).eq('rev', rev).select('rev')
+  if (error) throw new Error(error.message)
+  if (!data?.[0]) return false
+  await kv.set(BASE + m.id, { rev: (data[0] as { rev: number }).rev, updated: p.updated } satisfies Base)
+  return true
+}
+
+const mine = () => useStore.getState().index.filter((m) => !m.sharedBy && m.id !== DEMO_ID)
+
+/**
+ * Only the jobs that have been changed here since they were last sent. That is nearly always all there is to do when somebody
+ * stops for a moment. False: something is not as it was left (one is new, or has been deleted, or was changed on another
+ * device), and everything has to be looked at.
+ */
+async function sendChanged(firm: ID): Promise<boolean> {
+  const kv = await storage()
+  await useStore.getState().save()
+  const bases = await kv.all<Base>(BASE)
+  const list = mine()
+  if (bases.size !== list.length || !list.every((m) => bases.has(BASE + m.id))) return false
+  for (const m of list) {
+    const base = bases.get(BASE + m.id)!
+    if (base.updated !== m.updated && !(await send(m, firm, base.rev))) return false
+  }
+  return !(await syncPictures(firm)).length
+}
+
 /** Bring the jobs here and in the account together, and give back the names of any that would not go. */
 async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   const kv = await storage()
   await useStore.getState().save()
   const lines = await everything<Line>((a, b) => db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', firm).order('id').range(a, b))
   const there = new Map(lines.map((x) => [x.id, x]))
-  const list = () => useStore.getState().index.filter((m) => !m.sharedBy && m.id !== DEMO_ID)
+  const list = mine
   for (const m of list()) {
     if (!m.from) continue
     const { data, error } = await db.from('jobs').select('firm_id,id,rev,updated,deleted_at').eq('firm_id', m.from.firm).eq('id', m.from.id).maybeSingle()
     if (error) throw new Error(error.message)
     if (data) there.set(m.id, data as Line)
   }
-  const bases = (await kv.keys(BASE)).map((x) => x.slice(BASE.length))
+  const bases = await kv.all<Base>(BASE)
+  /** The same here, there, and when it was last looked at: that is nearly all of them, nearly every time. */
+  const settled = (id: ID): boolean => {
+    const base = bases.get(BASE + id)
+    const line = there.get(id)
+    return !!base && !!line && !line.deleted_at && line.rev === base.rev && list().find((m) => m.id === id)?.updated === base.updated
+  }
   const one = async (id: ID): Promise<void> => {
     const m = list().find((x) => x.id === id)
     const base = await kv.get<Base>(BASE + id)
@@ -98,12 +144,13 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
     if (step === 'both' && base && onlyAnswered(base, other!, await answersTo(at))) step = 'push'
     if (step === 'both') {
       // worked on here and on another device at once. Nobody's work is thrown away: this one carries on under a name of its own
-      const to = await useStore.getState().moveProject(id, `${m!.name} (second version)`)
+      const name = nextVersion(m!.name)
+      const to = await useStore.getState().moveProject(id, name)
       if (!to) return
       await kv.del(BASE + id)
       // the one that has just been given a name of its own goes up next time round
       again = true
-      useStore.getState().toast(`${m!.name} was changed on another device as well. Both are kept: the one from here now has “(second version)” after its name.`, 9000)
+      useStore.getState().toast(`${m!.name} was changed on another device as well. Both are kept: the one from here is now called ${name}.`, 9000)
       step = m!.from ? 'forget' : 'pull'
     }
     if (step === 'note') await note(other!.rev, other!.updated)
@@ -120,23 +167,17 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
       const { data, error } = await db.from('jobs').update({ deleted_at: nowIso() }).eq('firm_id', firm).eq('id', id).eq('rev', base!.rev).select('rev')
       if (error) throw new Error(error.message)
       if (data?.length) await kv.del(BASE + id)
-    } else if (step === 'add' || step === 'push') {
-      const open = useStore.getState()
-      const cur = open.own ?? open.project
-      const p = cur?.id === id ? cur : await kv.get<Project>(`project:${id}`)
-      if (!p) return
-      const row = { meta: clean(useStore.getState().index.find((x) => x.id === id) ?? {}), data: forAccount(p, at.id), updated: p.updated, deleted_at: null }
-      const { data, error } =
-        step === 'add'
-          ? await db.from('jobs').insert({ ...row, firm_id: at.firm, id: at.id }).select('rev')
-          : await db.from('jobs').update(row).eq('firm_id', at.firm).eq('id', at.id).eq('rev', other!.rev).select('rev')
-      if (error) throw new Error(error.message)
-      // nothing taken: somebody else got in first, which is looked at next time round
-      if (data?.[0]) await note((data[0] as { rev: number }).rev, p.updated)
     }
+    // where nothing is taken somebody else got in first, which is looked at next time round
+    else if (step === 'add' || step === 'push') await send(m!, firm, step === 'add' ? undefined : other!.rev)
   }
   const stuck: string[] = []
-  for (const id of new Set([...list().map((m) => m.id), ...there.keys(), ...bases])) {
+  // the ones worked on last come first: on a new phone those are what somebody is waiting for
+  const when = new Map(lines.map((x) => [x.id, x.updated ?? '']))
+  for (const m of list()) if (m.updated > (when.get(m.id) ?? '')) when.set(m.id, m.updated)
+  const all = [...new Set([...when.keys(), ...there.keys(), ...[...bases.keys()].map((x) => x.slice(BASE.length))])]
+  for (const id of all.sort((a, b) => (when.get(b) ?? '').localeCompare(when.get(a) ?? ''))) {
+    if (settled(id)) continue
     try {
       await one(id)
     } catch (e) {
@@ -266,7 +307,8 @@ async function pictureFrom(id: string): Promise<string | undefined> {
 
 // ───────────────────────── a customer's copies ─────────────────────────
 
-async function syncCopies(): Promise<void> {
+/** Bring what has been shared with a customer on to this device, and take off what no longer is. */
+export async function syncCopies(): Promise<void> {
   const kv = await storage()
   const { data, error } = await db.from('copies').select('id,name,by_name,shared_at').order('shared_at', { ascending: false })
   if (error) throw new Error(error.message)
@@ -308,27 +350,53 @@ interface Kept {
   text: string
   /** The company's details as the account had them then. The creator may put them right from the People page. */
   company?: string
+  /** The mark of the badge that is in them. */
+  badge?: string
+}
+
+/** The company's details with its badge, which is a picture: it is only fetched when it is not the one that is here already. */
+async function companyOf(firm: NonNullable<Standing['firm']>, base: Kept | undefined): Promise<Partial<Settings['company']>> {
+  // it came with the rest
+  if (firm.badge === undefined || firm.company.logo !== undefined) return firm.company
+  if (base?.company && base.badge === firm.badge) return { ...firm.company, logo: (JSON.parse(base.company) as Settings['company']).logo ?? '' }
+  const { data, error } = await db.from('firms').select('company').eq('id', firm.id).maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as { company: Partial<Settings['company']> } | null)?.company ?? firm.company
+}
+
+/** Only where nothing has been filled in: it is all in Settings, to change or to take out again. */
+export function startWith(s: Settings, me: Pick<Standing, 'name' | 'phone' | 'email' | 'firm'>): Settings {
+  const { company: co, engineers } = s
+  return {
+    ...s,
+    ...(me.firm?.owner ? { company: { ...co, phone: co.phone || me.phone, email: co.email || me.email } } : {}),
+    ...(!engineers.length && me.name.trim() ? { engineers: [{ id: uid(), name: me.name.trim(), position: 'Electrician', signature: '' }] } : {}),
+  }
 }
 
 async function syncSettings(): Promise<void> {
   const me = useAccount.getState().me
   if (!me) return
   const kv = await storage()
-  const { data, error } = await db.from('settings').select('data,updated_at').eq('user_id', me.id).maybeSingle()
+  const base = await kv.get<Kept>('sync-settings')
+  const look = (cols: string) => db.from('settings').select(cols).eq('user_id', me.id).maybeSingle()
+  // when they were last changed is asked first: they are only fetched if that was not here
+  let { data, error } = await look('updated_at')
+  if (!error && data && (data as unknown as { updated_at: string }).updated_at !== base?.at) ({ data, error } = await look('data,updated_at'))
   // not to be had just now is not the same as not there: what is in the account would be written over
   if (error) throw new Error(error.message)
-  const row = data as { data: Settings; updated_at: string } | null
-  const base = await kv.get<Kept>('sync-settings')
+  const row = data as unknown as { data?: Settings; updated_at: string } | null
   const mine = useStore.getState().settings
   const text = words(mine)
+  const inAccount = row?.data ? words(row.data) : row ? base!.text : undefined
   let next = mine
-  if (row && row.updated_at !== base?.at) {
+  if (row?.data) {
     // theirs as it is, if nothing was changed here; put together with ours if something was
     if (!base) next = tookIn(mine, row.data)
     else if (base.text === text) next = { ...row.data, certSeq: Math.max(row.data.certSeq ?? 1, mine.certSeq) }
     else next = bothChanged(JSON.parse(base.text) as Settings, mine, row.data)
   }
-  const co = me.firm?.company
+  const co = me.firm ? await companyOf(me.firm, base) : undefined
   // the badge and details go by the firm: whoever set it up keeps them, and everybody else has the same
   if (co && Object.keys(co).length) {
     const was = base?.company ? (JSON.parse(base.company) as Settings['company']) : undefined
@@ -337,8 +405,10 @@ async function syncSettings(): Promise<void> {
     else if (was) next = { ...next, company: threeWays(was, next.company, { ...was, ...co }) }
     else if (!next.company.name && !next.company.logo) next = { ...next, company: { ...next.company, ...co } }
   }
+  // the first time they sign in anywhere, what they said to join is what their company and their signature start with
+  if (!row && me.role !== 'customer') next = startWith(next, me)
   // a phone new to the app has not been shown round, but whoever is holding it has
-  if (row?.data.welcomed && !next.welcomed) next = { ...next, welcomed: true }
+  if (row?.data?.welcomed && !next.welcomed) next = { ...next, welcomed: true }
   if (words(next) !== text)
     useStore.getState().setSettings((s) => {
       for (const k of Object.keys(s)) if (!(k in next)) delete (s as unknown as Record<string, unknown>)[k]
@@ -348,7 +418,7 @@ async function syncSettings(): Promise<void> {
   inStep = now
   const nowText = words(now)
   let at = row?.updated_at ?? ''
-  if (!row || words(row.data) !== nowText) {
+  if (!row || inAccount !== nowText) {
     const put = { data: clean(now), updated_at: nowIso() }
     const sent = await (row ? db.from('settings').update(put).eq('user_id', me.id).eq('updated_at', row.updated_at).select('updated_at') : db.from('settings').insert({ ...put, user_id: me.id }).select('updated_at'))
     if (sent.error && sent.error.code !== '23505') throw new Error(sent.error.message)
@@ -358,26 +428,34 @@ async function syncSettings(): Promise<void> {
     at = got.updated_at
   }
   const company = words(now.company)
-  const kept: Kept = { at, text: nowText, ...(words(co) === company ? { company } : base?.company ? { company: base.company } : {}) }
-  await kv.set('sync-settings', kept)
-  if (me.firm?.owner && me.may && words(co) !== company) {
+  const same = words(co) === company
+  const badge = me.firm?.badge
+  const keeping: Kept = { at, text: nowText, ...(same ? { company, badge } : base?.company ? { company: base.company, badge: base.badge } : {}) }
+  await kv.set('sync-settings', keeping)
+  if (me.firm?.owner && me.may && !same) {
     const name = now.company.name.trim() || me.firm.name
     const { data: done, error: no } = await db.from('firms').update({ company: clean(now.company), name }).eq('id', me.firm.id).select('id')
     if (no) throw new Error(no.message)
     if (!done?.length) return
     useAccount.setState((s) => ({ me: s.me && { ...s.me, firm: s.me.firm && { ...s.me.firm, company: now.company, name } } }))
-    await kv.set('sync-settings', { ...kept, company })
+    // what mark the new badge has is not known until the account is next asked
+    await kv.set('sync-settings', { ...keeping, company, badge: co?.logo === now.company.logo ? badge : undefined })
   }
 }
 
 // ───────────────────────── when ─────────────────────────
 
-/** How many requests are waiting: to be answered by an electrician, or for a customer to arrange a visit. */
+/** Where a customer's own requests were last looked at on this device, by when the last answer to any of them was given. */
+export const SEEN = 'requests-seen:'
+
+/** How many requests have something for whoever is signed in: one for an electrician to answer, or an answer that the customer has not seen. */
 export async function countAsks(): Promise<void> {
   const me = useAccount.getState().me
   if (!me) return
   const q = db.from('requests').select('id', { count: 'exact', head: true })
-  const { count, error } = await (me.role === 'customer' ? q.eq('status', 'visit') : q.eq('firm_id', me.firm!.id).in('status', ['sent', 'visit']))
+  // on a device new to them, only the last few weeks can be news
+  const since = kept<string>(SEEN + me.id) ?? new Date(Date.now() - 21 * 86400000).toISOString()
+  const { count, error } = await (me.role === 'customer' ? q.in('status', ['visit', 'accepted', 'declined']).gt('answered_at', since) : q.eq('firm_id', me.firm!.id).in('status', ['sent', 'visit']))
   if (!error) useAccount.setState({ asks: count ?? 0 })
 }
 
@@ -391,8 +469,8 @@ export async function lookForOffers(): Promise<void> {
   const known = useAccount.getState().offers
   const fresh = offers.filter((x) => !known?.some((y) => y.id === x.id))
   useAccount.setState({ offers })
-  // on the projects page it is there to be seen
-  if (fresh.length && useStore.getState().project) useStore.getState().toast(fresh.length > 1 ? `You have been sent ${fresh.length} jobs. They are on your Jobs page.` : `${fresh[0].by_name || fresh[0].by_firm} has sent you a job: ${fresh[0].name}. It is on your Jobs page.`, 8000)
+  // on the front page it is there to be seen
+  if (fresh.length && useStore.getState().project) useStore.getState().toast(fresh.length > 1 ? `You have been sent ${fresh.length} jobs. They are at the top of Home.` : `${fresh[0].by_name || fresh[0].by_firm} has sent you a job: ${fresh[0].name}. It is at the top of Home.`, 8000)
 }
 
 /** Fetched when it is wanted: it has the quotes and invoices with it, which most of this does without. */
@@ -403,10 +481,18 @@ let running: Promise<void> | undefined
 let again = false
 /** Something was changed while it was at it, which may or may not have gone up. */
 let moved = false
-let nudge = (_ms: number): void => {}
+let nudge = (_ms: number, _sent?: boolean): void => {}
 
-/** Bring this device and the account together now. Never two at once: asked again meanwhile, it goes round once more. */
-export function syncNow(): Promise<void> {
+/** When everything was last looked at, and nothing was wrong. */
+let allRound = 0
+
+/**
+ * Bring this device and the account together now. Never two at once: asked again meanwhile, it goes round once more.
+ * `sent`: somebody has only stopped for a moment, so what they changed is sent, and the rest is left for the round that is made every minute.
+ */
+export function syncNow(sent = false): Promise<void> {
+  // a demo is on: what is on the screen is made up, and none of it is for the account
+  if (isAside()) return Promise.resolve()
   if (running) {
     again = true
     return running
@@ -427,6 +513,9 @@ export function syncNow(): Promise<void> {
       }
     }
     try {
+      const { me: known, offline, phase } = useAccount.getState()
+      const quick = sent && Date.now() - allRound < 90_000 && known?.firm && known.may && known.role !== 'customer' && !offline && phase === 'in' && useStore.getState().settings === inStep
+      if (quick && (await sendChanged(known.firm!.id).catch(() => false)) && !again) return void useAccount.setState({ sync: 'idle', stuck: undefined, synced: Date.now() })
       let go = 0
       do {
         again = false
@@ -452,17 +541,23 @@ export function syncNow(): Promise<void> {
         await part('feedback', lookForFeedback)
         // sooner or later it has to stop and say how it got on: there is another go in a minute
       } while (again && ++go < 5)
+      if (!lost && !stuck.length) allRound = Date.now()
       useAccount.setState({ sync: lost || stuck.length ? 'waiting' : 'idle', stuck: stuck.length ? [...new Set(stuck)] : undefined, ...(lost ? {} : { synced: Date.now() }) })
     } catch (e) {
       if (!(e instanceof Error && e.message === 'out of reach')) console.warn('Not in step with the account yet:', e)
       useAccount.setState({ sync: 'waiting', stuck: undefined })
     } finally {
       running = undefined
-      if (moved) nudge(3000)
+      if (moved) nudge(3000, true)
       moved = false
     }
   })()
   return running
+}
+
+/** Wait for anything still going to or from the account, so that a demo does not start in the middle of it. */
+export const syncDone = async (): Promise<void> => {
+  while (running) await running
 }
 
 let started = false
@@ -471,9 +566,15 @@ export function startSync(): void {
   started = true
   lookElsewhere(pictureFrom)
   let soon: ReturnType<typeof setTimeout> | undefined
-  nudge = (ms: number): void => {
+  let all = false
+  nudge = (ms, sent = false): void => {
     clearTimeout(soon)
-    soon = setTimeout(() => void syncNow(), ms)
+    // one that wants everything looked at is not put off by one that does not
+    all ||= !sent
+    soon = setTimeout(() => {
+      void syncNow(!all)
+      all = false
+    }, ms)
   }
   // another company's job is held on to while it is open, so that no other window clears it away
   let held: ID | undefined
@@ -495,7 +596,7 @@ export function startSync(): void {
     if (was.project?.from && s.project?.id !== was.project.id) return nudge(300)
     if (s.index === was.index && (s.settings === was.settings || s.settings === inStep)) return
     if (running) moved = true
-    else nudge(3000)
+    else nudge(3000, true)
   })
   window.addEventListener('online', () => nudge(200))
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && nudge(200))
@@ -505,10 +606,9 @@ export function startSync(): void {
 
 /** The jobs here that the account has not got as they stand. */
 export async function unsentIds(): Promise<ID[]> {
-  const kv = await storage()
-  const out: ID[] = []
-  for (const m of useStore.getState().index) if (!m.sharedBy && m.id !== DEMO_ID && (await kv.get<Base>(BASE + m.id))?.updated !== m.updated) out.push(m.id)
-  return out
+  if (isAside()) return []
+  const bases = await (await storage()).all<Base>(BASE)
+  return mine().flatMap((m) => (bases.get(BASE + m.id)?.updated === m.updated ? [] : [m.id]))
 }
 
 /** Another firm's job, opened by the creator: it is saved back to that firm. */

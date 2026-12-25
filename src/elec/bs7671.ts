@@ -395,19 +395,39 @@ export function mvPerAm(cable: CableTypeId, csa: number, phases: 1 | 3): number 
 
 // ───────────────────────── Protective devices ─────────────────────────
 
-export const OCPD_TYPES: { id: Ocpd['type']; label: string; bs: string; ratings: number[]; curves?: boolean }[] = [
-  { id: 'MCB', label: 'Circuit-breaker (MCB)', bs: 'BS EN 60898', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125], curves: true },
-  { id: 'RCBO', label: 'RCBO', bs: 'BS EN 61009', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63], curves: true },
-  { id: 'MCCB', label: 'Moulded-case circuit-breaker', bs: 'BS EN 60947-2', ratings: [16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400], curves: false },
-  { id: 'BS88-2', label: 'Fuse BS 88-2 (gG)', bs: 'BS 88-2', ratings: [2, 4, 6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200] },
-  { id: 'BS88-3', label: 'Fuse BS 88-3 (cartridge)', bs: 'BS 88-3', ratings: [5, 16, 20, 32, 45, 63, 80, 100] },
-  { id: 'BS3036', label: 'Fuse BS 3036 (rewireable)', bs: 'BS 3036', ratings: [5, 15, 20, 30, 45, 60, 100] },
-  { id: 'BS1362', label: 'Fuse BS 1362 (plug/FCU)', bs: 'BS 1362', ratings: [3, 13] },
+type Curve = Ocpd['curve']
+const LETTERS: readonly Curve[] = ['B', 'C', 'D']
+
+/** `curves`: what a breaker may be marked with, for how fast it trips. The older two are last: BS 7671 has no figures for them any more, but they are still there to be tested. */
+export const OCPD_TYPES: { id: Ocpd['type']; label: string; bs: string; ratings: number[]; curves?: readonly Curve[]; fuse?: true }[] = [
+  { id: 'MCB', label: 'Circuit-breaker (MCB)', bs: 'BS EN 60898', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125], curves: LETTERS },
+  { id: 'RCBO', label: 'RCBO', bs: 'BS EN 61009', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63], curves: LETTERS },
+  { id: 'MCCB', label: 'Moulded-case circuit-breaker', bs: 'BS EN 60947-2', ratings: [16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400] },
+  { id: 'BS88-2', label: 'Fuse BS 88-2 (gG)', bs: 'BS 88-2', ratings: [2, 4, 6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200], fuse: true },
+  { id: 'BS88-3', label: 'Fuse BS 88-3 (cartridge)', bs: 'BS 88-3', ratings: [5, 16, 20, 32, 45, 63, 80, 100], fuse: true },
+  { id: 'BS3036', label: 'Fuse BS 3036 (rewireable)', bs: 'BS 3036', ratings: [5, 15, 20, 30, 45, 60, 100], fuse: true },
+  { id: 'BS1362', label: 'Fuse BS 1362 (plug/FCU)', bs: 'BS 1362', ratings: [3, 13], fuse: true },
+  { id: 'BS3871', label: 'Older breaker BS 3871', bs: 'BS 3871', ratings: [5, 6, 10, 15, 16, 20, 25, 30, 32, 40, 45, 50, 60, 63, 80, 100], curves: ['1', '2', '3', '4'] },
+  { id: 'BS1361', label: 'Older fuse BS 1361 (cartridge)', bs: 'BS 1361', ratings: [5, 15, 20, 30, 45, 60, 80, 100], fuse: true },
 ]
 export const OCPD_TYPE = Object.fromEntries(OCPD_TYPES.map((o) => [o.id, o])) as Record<Ocpd['type'], (typeof OCPD_TYPES)[number]>
 
-/** The breaking capacity each kind of device usually has, kA: to start from, until the one on the device is typed in. */
-export const KA_USUAL: Record<Ocpd['type'], number> = { MCB: 6, RCBO: 6, MCCB: 25, 'BS88-2': 80, 'BS88-3': 31.5, BS3036: 2, BS1362: 6 }
+/** The breaking capacity each kind of device usually has, kA: to start from, until the one on the device is typed in. 0 where there is no usual one: it is on the front of an older breaker, as M3, M6 or M9. */
+export const KA_USUAL: Record<Ocpd['type'], number> = { MCB: 6, RCBO: 6, MCCB: 25, 'BS88-2': 80, 'BS88-3': 31.5, BS3036: 2, BS1362: 6, BS3871: 0, BS1361: 16.5 }
+
+/** The older breaker nearest to each of the new ones, and the other way about. */
+const NEAREST: Record<Curve, Curve> = { B: '2', C: '3', D: '4', '1': 'B', '2': 'B', '3': 'C', '4': 'D' }
+/** How fast a breaker trips, as this kind of device is marked for it. */
+export const curveFor = (type: Ocpd['type'], curve: Curve): Curve => (OCPD_TYPE[type].curves?.includes(curve) === false ? NEAREST[curve] : curve)
+
+/** What a device is marked with: B32, or 30 A for a fuse, or type 2 32 A for an older breaker. */
+export const ratedAs = (o: Pick<Ocpd, 'type' | 'curve' | 'rating'>): string => (o.type === 'BS3871' ? `type ${o.curve} ${o.rating} A` : OCPD_TYPE[o.type].curves ? `${o.curve}${o.rating}` : `${o.rating} A`)
+
+/** The same with the kind of device it is: RCBO B32, BS 3036 30 A. */
+export const deviceShort = (o: Pick<Ocpd, 'type' | 'curve' | 'rating'>): string => `${/^BS/.test(o.type) ? OCPD_TYPE[o.type].bs : o.type} ${ratedAs(o)}`
+
+/** How far one rating is from another, as a share of it: 30 is nearer to 32 than 45 is. */
+const apart = (a: number, b: number) => Math.abs(Math.log(a / b))
 
 /**
  * Change the kind, rating or curve of a device. The figures that went with the
@@ -418,10 +438,11 @@ export function setDevice(o: Ocpd, to: Partial<Pick<Ocpd, 'type' | 'curve' | 'ra
   if (to.type && to.type !== o.type) {
     if (o.ka === KA_USUAL[o.type]) o.ka = KA_USUAL[to.type]
     const has = OCPD_TYPE[to.type].ratings
-    if (!has.includes(o.rating)) o.rating = has.find((q) => q >= o.rating) ?? has[has.length - 1]
+    if (!has.includes(o.rating)) o.rating = has.reduce((a, q) => (apart(q, o.rating) < apart(a, o.rating) ? q : a))
   }
   if (Object.entries(to).some(([k, v]) => v !== o[k as 'rating'])) delete o.maxZs
   Object.assign(o, to)
+  o.curve = curveFor(o.type, o.curve)
 }
 
 /** Nominal voltage factor Cmin applied to maximum Zs values. */
@@ -445,27 +466,36 @@ const ZS_FUSE: Record<string, { 0.4: Record<number, number>; 5: Record<number, n
     0.4: { 3: 15.6, 13: 2.3 },
     5: { 3: 22, 13: 3.64 },
   },
+  // no longer in the tables: the last figures that were, × Cmin. For 60 A and over there is only the maker's
+  BS1361: {
+    0.4: { 5: 9.93, 15: 3.12, 20: 1.61, 30: 1.09 },
+    5: { 5: 15.6, 15: 4.75, 20: 2.66, 30: 1.75, 45: 0.91 },
+  },
 }
 
-const MCB_MULT = { B: 5, C: 10, D: 20 } as const
+/** The most it may take to trip a breaker at once, × its rating. Type 4 is not here: it may be anything from 10 to 50. */
+const MCB_MULT: Partial<Record<Curve, number>> = { B: 5, C: 10, D: 20, '1': 4, '2': 7, '3': 10 }
 /** A type D breaker is only held to its instantaneous trip (20 × In) for 0.4 s: within 5 s it opens at 10 × In (Table 41.3). */
 const MCB_MULT_D_5S = 10
 
 /**
  * Maximum Zs for the device at conductor operating temperature
- * (Tables 41.2–41.4, Cmin = 0.95). Where they say nothing — an MCCB — it is the
- * maker's figure, if that has been typed in.
+ * (Tables 41.2–41.4, Cmin = 0.95). Where they say nothing — an MCCB, an older
+ * type 4 — it is the maker's figure, if that has been typed in.
  */
 export function maxZs(o: Ocpd, time: 0.4 | 5, u0 = 230): number | undefined {
-  if (o.type === 'MCB' || o.type === 'RCBO') {
+  if (OCPD_TYPE[o.type].curves) {
     const mult = o.curve === 'D' && time === 5 ? MCB_MULT_D_5S : MCB_MULT[o.curve]
-    return Math.round(((u0 * CMIN) / (mult * o.rating)) * 100) / 100
+    return mult ? Math.round(((u0 * CMIN) / (mult * o.rating)) * 100) / 100 : o.maxZs || undefined
   }
   const t = ZS_FUSE[o.type]
   if (!t) return o.maxZs || undefined
   const z = t[time][o.rating]
   return z === undefined ? o.maxZs || undefined : Math.round(z * (u0 / 230) * 100) / 100
 }
+
+/** The tables have nothing for it in this time, or in either: its maker's figure is the only one there is. */
+export const noZs = (o: Omit<Ocpd, 'ka'>, time?: 0.4 | 5): boolean => (time ? [time] : ([0.4, 5] as const)).every((t) => maxZs({ ...o, ka: 0, maxZs: undefined }, t) === undefined)
 
 /** Table 41.5 — maximum Zs for RCD fault protection (50 V touch voltage). */
 export function maxZsRcd(idnMa: number): number {
@@ -489,7 +519,7 @@ export function adiabaticCsa(faultA: number, seconds: number, k: number): number
  * instantaneous range.
  */
 export function breakerCpc(o: Ocpd, faultA: number, k: number): number {
-  const trip = MCB_MULT[o.curve] * o.rating
+  const trip = MCB_MULT[o.curve]! * o.rating
   const slow = adiabaticCsa(trip, 0.1, k)
   const fast = adiabaticCsa(faultA, 0.01, k)
   const small = o.rating <= 16

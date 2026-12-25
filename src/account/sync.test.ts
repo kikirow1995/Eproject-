@@ -179,6 +179,82 @@ describe('settings on two devices', () => {
   })
 })
 
+describe('stopping for a moment', () => {
+  const two = async () => {
+    const a = person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const laptop = await page()
+    await laptop.st().createProject('Shop')
+    await laptop.st().createProject('House')
+    await laptop.sync.syncNow()
+    signIn(s, A, newDevice())
+    const phone = await page()
+    await phone.sync.syncNow()
+    return { a, laptop, phone }
+  }
+  const notes = (name: string) => [...s.jobs.values()].find((r) => r.data.name === name)?.data.notes
+
+  it('sends the job that was changed, and asks about nothing else', async () => {
+    const { laptop } = await two()
+    laptop.st().mutate((p) => void (p.notes = 'Key under the mat'))
+    s.log.length = 0
+    await laptop.sync.syncNow(true)
+    expect(notes('House')).toBe('Key under the mat')
+    expect(s.log.length).toBe(1)
+    expect(laptop.who().sync).toBe('idle')
+    expect(await laptop.sync.unsentIds()).toEqual([])
+    // and with nothing changed, it asks for nothing at all
+    s.log.length = 0
+    await laptop.sync.syncNow(true)
+    expect(s.log).toEqual([])
+  })
+
+  it('looks at everything where a job is new, has been deleted, or was changed on another device', async () => {
+    const { a, laptop, phone } = await two()
+    await laptop.st().createProject('Barn')
+    await laptop.sync.syncNow(true)
+    expect(jobsOf(a.firm)).toEqual(['Barn', 'House', 'Shop'])
+    await laptop.st().binProject(laptop.st().index.find((m) => m.name === 'Shop')!.id)
+    await laptop.sync.syncNow(true)
+    expect(jobsOf(a.firm)).toEqual(['Barn', 'House'])
+
+    const house = laptop.st().index.find((m) => m.name === 'House')!.id
+    await laptop.st().openProject(house)
+    await phone.st().openProject(house)
+    phone.st().mutate((p) => void (p.notes = 'From the phone'))
+    await phone.sync.syncNow(true)
+    laptop.st().mutate((p) => void (p.notes = 'From the laptop'))
+    await laptop.sync.syncNow(true)
+    // nobody's work is thrown away
+    expect(jobsOf(a.firm)).toEqual(['Barn', 'House', 'House (second version)'])
+    expect([notes('House'), notes('House (second version)')].sort()).toEqual(['From the laptop', 'From the phone'])
+  })
+})
+
+describe('a new phone', () => {
+  it('has the jobs worked on last first', async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const laptop = await page()
+    for (const name of ['Old', 'Latest', 'Middle']) await laptop.st().createProject(name)
+    await laptop.sync.syncNow()
+    const on: Record<string, string> = { Old: '2025-03-01T09:00:00.000Z', Latest: '2026-12-24T09:00:00.000Z', Middle: '2026-06-01T09:00:00.000Z' }
+    for (const r of s.jobs.values()) r.updated = r.data.updated = on[r.data.name]
+    signIn(s, A, newDevice())
+    const phone = await page()
+    s.log.length = 0
+    const came: string[] = []
+    s.refuse = (_m, p, q) => {
+      const one = p === '/rest/v1/jobs' && q.get('id')?.startsWith('eq.') && [...s.jobs.values()].find((r) => r.id === q.get('id')!.slice(3))
+      if (one) came.push(one.data.name)
+      return undefined
+    }
+    await phone.sync.syncNow()
+    expect(came).toEqual(['Latest', 'Middle', 'Old'])
+    expect(phone.st().index.map((m) => m.name).sort()).toEqual(['Latest', 'Middle', 'Old'])
+  })
+})
+
 describe('what the account will not take', () => {
   it('holds nothing else up, and is named', async () => {
     const a = person(s, A, 'engineer', 'Alan')
@@ -318,7 +394,7 @@ describe('a job sent by another engineer', () => {
     const one = await page()
     await one.st().createProject('Sent')
     const { from: _f, ...job } = one.st().project!
-    s.handed.push({ id: 'cccccccc-0000-4000-8000-00000000000c', to_email: 'alan@example.com', status: 'waiting', ready: true, data: { ...job, id: 'x', name: 'From Bob', photos: [{ id: 'pic', w: 1, h: 1, on: { t: 'job' } }] }, sent_at: s.stamp() })
+    s.handed.push({ id: 'cccccccc-0000-4000-8000-00000000000c', to_email: 'alan@example.com', status: 'waiting', ready: true, data: { ...job, id: 'x', name: 'From Bob', updated: '2026-01-05T09:00:00.000Z', photos: [{ id: 'pic', w: 1, h: 1, on: { t: 'job' } }] }, sent_at: s.stamp() })
     s.files.set('handed/cccccccc-0000-4000-8000-00000000000c/pic', 'kept')
     const { takeOffer } = await import('./share')
     d.room = 0
@@ -326,6 +402,8 @@ describe('a job sent by another engineer', () => {
     d.room = Infinity
     expect([...s.files.keys()]).toEqual([`jobs/${a.firm}/pic`])
     expect(one.st().index.map((m) => m.name)).toContain('From Bob')
+    // new to him today, so it is not somewhere down the list
+    expect(one.st().index.find((m) => m.name === 'From Bob')!.updated > one.st().index.find((m) => m.name === 'Sent')!.updated).toBe(true)
   })
 })
 
@@ -361,7 +439,7 @@ describe('a customer’s answer to a quote', () => {
     const { a, id, on, phone, laptop, yes } = await sent()
     yes()
     // each has taken it in before the other has sent it on
-    for (const x of [laptop, phone]) expect((await on(x)).st().ui.toast?.text).toMatch(/has accepted quote Q0041/)
+    for (const x of [laptop, phone]) expect((await on(x)).st().said?.text).toMatch(/has accepted quote Q0041/)
     for (const x of [laptop, phone, laptop, phone]) expect((await on(x)).st().index.map((m) => [m.name, m.status])).toEqual([['Rewire, 12 High Street', 'booked']])
     expect(jobsOf(a.firm)).toEqual(['Rewire, 12 High Street'])
     expect(inAccount(id)).toMatchObject({ status: 'booked', quote: { accepted: expect.any(String) } })

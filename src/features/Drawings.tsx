@@ -3,13 +3,15 @@
 import { FileText, PanelTop, Printer } from 'lucide-react'
 import { useState } from 'react'
 import { safeName } from '../model/actions'
-import { settingsOn } from '../model/company'
-import { useProject, useStore } from '../model/store'
-import type { ID } from '../model/types'
+import { today } from '../model/ops'
+import { readOnly, useProject, useStore } from '../model/store'
+import type { DrawingInfo, ID } from '../model/types'
+import { whoIsHere } from '../platform/me'
 import { showPdf } from '../ui/pdf'
-import { defaultChartOpts, defaultPlanOpts, sheets } from '../print/sheets'
+import { printAs, showDoorChart } from '../print/doorChart'
+import { defaultChartOpts, defaultPlanOpts, drawnAs, nextRev, sheets } from '../print/sheets'
 import { twice } from '../ui/lazy'
-import { Empty, Seg, Toggle } from '../ui/kit'
+import { Empty, Fold, Seg, Text, Toggle } from '../ui/kit'
 import './work.css'
 
 const without = (all: ID[], off: Set<ID>) => all.filter((x) => !off.has(x))
@@ -37,26 +39,61 @@ function Pick({ items, off, onChange }: { items: { id: ID; name: string }[]; off
   )
 }
 
+/** What is written in the corner of every sheet. It is kept with the job, and what is left blank is filled in as it says. */
+function Corner({ by }: { by?: string }) {
+  const p = useProject()
+  const mutate = useStore((s) => s.mutate)
+  const now = drawnAs(p, by)
+  const set = (more: DrawingInfo) =>
+    mutate((d) => {
+      const all = { ...d.drawings, ...more }
+      for (const k of Object.keys(all) as (keyof DrawingInfo)[]) if (!all[k]) delete all[k]
+      if (Object.keys(all).length) d.drawings = all
+      else delete d.drawings
+    }, `drawings-${Object.keys(more)[0]}`)
+  // a revision is dated the day it is made
+  const revise = (rev: string) => set({ rev, date: rev ? today() : '' })
+  return (
+    <Fold title="Drawing number and revision" say={`${now.no}, revision ${now.rev}${now.by ? `, drawn by ${now.by}` : ''}`}>
+      <div className="grid c2">
+        <Text label="Drawing number" value={p.drawings?.no} placeholder={now.no} onChange={(no) => set({ no })} />
+        <Text label="Drawn by" value={p.drawings?.by} placeholder={now.by || 'Name'} onChange={(v) => set({ by: v })} />
+        <Text label="Revision" value={p.drawings?.rev} placeholder={now.rev} onChange={revise} />
+        <Text label="Date of the revision" type="date" value={now.date} onChange={(date) => set({ date })} />
+      </div>
+      <div>
+        <button className="btn" onClick={() => revise(nextRev(now.rev))}>
+          Start revision {nextRev(now.rev)}
+        </button>
+      </div>
+    </Fold>
+  )
+}
+
 export function DrawingsView() {
   const p = useProject()
+  // a copy that was handed over was drawn by somebody else, and so was another firm's job
+  const engineers = useStore((s) => s.settings.engineers)
+  const by = p.shared || p.from ? undefined : whoIsHere({ engineers })?.name
+  const looking = useStore(readOnly)
   const [busy, setBusy] = useState<'plan' | 'chart'>()
   const [plan, setPlan] = useState(defaultPlanOpts)
-  const [offLevels, setOffLevels] = useState(new Set<ID>())
+  // an attic with nothing in it can be asked for, and is not printed unless it is
+  const [offLevels, setOffLevels] = useState(() => new Set<ID>(without(sheets(p, true).map((s) => s.l.id), new Set(sheets(p).map((s) => s.l.id)))))
   const [chart, setChart] = useState(defaultChartOpts)
   const [offBoards, setOffBoards] = useState(new Set<ID>())
-  const floors = sheets(p).map((s) => ({ id: s.l.id, name: s.title }))
+  const floors = sheets(p, true).map((s) => ({ id: s.l.id, name: s.title }))
   const boards = p.boards.filter((b) => b.kind !== 'meter').map((b) => ({ id: b.id, name: b.name }))
   const levels = without(floors.map((x) => x.id), offLevels)
   const doors = without(boards.map((x) => x.id), offBoards)
 
   const make = async (what: 'plan' | 'chart') => {
-    const { settings: own, toast } = useStore.getState()
-    // on a copy that was handed over, the drawings carry the name of whoever drew them
-    const settings = p.shared ? { ...own, company: { ...own.company, address: '', postcode: '', ...p.shared.by } } : settingsOn(p, own)
+    const { settings, toast } = useStore.getState()
     setBusy(what)
     try {
-      const doc = what === 'plan' ? await twice(() => import('../print/planPdf')).then((m) => m.buildPlanPdf(p, settings, { ...plan, levels })) : await twice(() => import('../print/chartPdf')).then((m) => m.buildChartPdf(p, settings, { ...chart, boards: doors }))
-      showPdf({ blob: doc.output('blob'), name: `${safeName(p.name)}-${what === 'plan' ? 'drawings' : 'circuit-chart'}.pdf`, title: `${what === 'plan' ? 'Drawings' : 'Circuit chart'} — ${p.name}` })
+      if (what === 'chart') return await showDoorChart({ ...chart, boards: doors })
+      const doc = await twice(() => import('../print/planPdf')).then((m) => m.buildPlanPdf(p, printAs(p, settings), { ...plan, levels, by }))
+      showPdf({ blob: doc.output('blob'), name: `${safeName(p.name)}-drawings.pdf`, title: `Drawings — ${p.name}` })
     } catch {
       toast('The PDF could not be made. Please try again.')
     } finally {
@@ -69,10 +106,10 @@ export function DrawingsView() {
     <>
       <div className="card col gap12">
         <div className="row gap12">
-          <FileText size={22} style={{ color: 'var(--accent)' }} />
+          <FileText size={22} style={{ color: 'var(--accent)', flex: '0 0 auto' }} />
           <div className="grow">
             <b>Floor plans</b>
-            <div className="small muted">Each floor on its own sheet, to scale, with a key, the circuits and your name in the corner.</div>
+            <div className="small muted">Each floor on its own sheet, to scale, with a key to what is on it, the circuits, and the job and your name in the corner.</div>
           </div>
         </div>
         <Pick items={floors} off={offLevels} onChange={setOffLevels} />
@@ -89,6 +126,7 @@ export function DrawingsView() {
           <Toggle label="Circuit numbers" checked={plan.numbers} onChange={(numbers) => setPlan({ ...plan, numbers })} />
           <Toggle label="Room sizes" checked={plan.sizes} onChange={(sizes) => setPlan({ ...plan, sizes })} />
         </div>
+        {!looking && <Corner by={by} />}
         <div>
           <button className="btn primary" disabled={!levels.length || !!busy} onClick={() => void make('plan')}>
             <Printer size={16} /> {busy === 'plan' ? 'Drawing…' : levels.length === 1 ? 'Make the drawing' : `Make ${levels.length} drawings`}
@@ -99,7 +137,7 @@ export function DrawingsView() {
       {boards.length > 0 && (
         <div className="card col gap12">
           <div className="row gap12">
-            <PanelTop size={22} style={{ color: 'var(--accent)' }} />
+            <PanelTop size={22} style={{ color: 'var(--accent)', flex: '0 0 auto' }} />
             <div className="grow">
               <b>Circuit chart for the board door</b>
               <div className="small muted">What each way feeds and what protects it, with the notices to go beside it.</div>

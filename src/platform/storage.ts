@@ -1,6 +1,7 @@
 // Small async key-value store. IndexedDB where available, falling back to
 // localStorage and finally to memory so the app always runs.
 
+import { pretendSmall } from './small'
 import { setWho } from './who'
 
 export interface KV {
@@ -11,6 +12,8 @@ export interface KV {
   setMany(entries: [string, unknown][]): Promise<void>
   del(key: string): Promise<void>
   keys(prefix: string): Promise<string[]>
+  /** Everything kept under names that start like this, in one go: asked for one at a time, a long list keeps the first page waiting. */
+  all<T>(prefix: string): Promise<Map<string, T>>
   /** Change one thing, going by what is there at that moment: no other window can write in between. `fn` may be run more than once. */
   change?<T>(key: string, fn: (now: T | undefined) => T): Promise<void>
   /** Write one thing now, or fail: unlike the others, nothing is held back to be tried again. For pictures, which are too big to hold on to. */
@@ -143,6 +146,16 @@ function idbKV(first: IDBDatabase): KV {
         true,
       ).then(() => undefined),
     keys: (prefix) => run('readonly', (s) => s.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))).then((ks) => ks as string[]),
+    async all(prefix) {
+      const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`)
+      let names: IDBRequest<IDBValidKey[]> | undefined
+      // the names are asked for first, so they are here by the time that what is kept under them is
+      const got = await run('readonly', (s) => {
+        names = s.getAllKeys(range)
+        return s.getAll(range)
+      })
+      return new Map(names!.result.map((k, i) => [k as string, got[i]]))
+    },
   }
 }
 
@@ -172,7 +185,14 @@ function localKV(): KV {
       }
       return out
     },
+    all: (prefix) => oneByOne(localKV(), prefix),
   }
+}
+
+const oneByOne = async <T>(kv: Pick<KV, 'keys' | 'get'>, prefix: string): Promise<Map<string, T>> => {
+  const out = new Map<string, T>()
+  for (const k of await kv.keys(prefix)) out.set(k, (await kv.get<T>(k)) as T)
+  return out
 }
 
 function memoryKV(): KV {
@@ -193,6 +213,9 @@ function memoryKV(): KV {
     },
     async keys(prefix) {
       return [...m.keys()].filter((k) => k.startsWith(prefix))
+    },
+    async all(prefix) {
+      return new Map([...m].filter(([k]) => k.startsWith(prefix))) as never
     },
   }
 }
@@ -312,6 +335,12 @@ export function guarded(inner: KV): KV {
       const stored = await inner.keys(prefix)
       return [...new Set([...stored.filter((k) => !removed.has(k)), ...own])]
     },
+    async all(prefix) {
+      const out = dead ? new Map<string, unknown>() : await inner.all<unknown>(prefix)
+      for (const k of removed) out.delete(k)
+      for (const [k, v] of unsaved) if (k.startsWith(prefix)) out.set(k, v)
+      return out as never
+    },
     async change<T>(key: string, fn: (now: T | undefined) => T) {
       if (!dead && inner.change && !unsaved.has(key) && !removed.has(key)) {
         try {
@@ -388,6 +417,20 @@ export function storage(): Promise<KV> {
     })()
   }
   return kvPromise
+}
+
+/**
+ * For a while nothing is read from the device or written to it: what is kept is kept in this page only, and is
+ * gone when it ends. For the demos that play on jobs and people that were made up for them. Gives back the way out.
+ */
+export function pretendStorage(): () => void {
+  const real = kvPromise
+  kvPromise = Promise.resolve(memoryKV())
+  pretendSmall(true)
+  return () => {
+    kvPromise = real
+    pretendSmall(false)
+  }
 }
 
 /** Anything saved in the stand-in store on a day the database would not open, to be brought back in with the rest. */

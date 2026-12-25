@@ -36,13 +36,6 @@
   gap: 12px;
   align-items: flex-start;
 }
-.cx-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-top: 12px;
-}
 .cx-banner {
   display: flex;
   flex-wrap: wrap;
@@ -73,6 +66,36 @@
   min-width: 0;
 }
 
+/* where the job says something else: a line, and no more than that */
+.cx-differs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.cx-differs > .cx-grow {
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+.cx-differs b {
+  color: var(--text);
+}
+.cx-word-btn {
+  border: 0;
+  padding: 4px 2px;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
 /* the box the check sent you to */
 .cx-flash {
   animation: cx-flash 1.6s ease-out 1;
@@ -88,6 +111,14 @@
     box-shadow: 0 0 0 3px transparent;
     background: transparent;
   }
+}
+
+/* ───────── Who signs ───────── */
+.cx-self {
+  align-self: flex-start;
+}
+.cx-as {
+  width: 150px;
 }
 
 /* ───────── Chips to tap a value in ───────── */
@@ -257,7 +288,7 @@
   place-items: center;
   font-size: 11.5px;
   font-weight: 750;
-  color: #fff;
+  color: var(--bg);
   background: var(--faint);
 }
 .cx-code.cx-c1,
@@ -267,7 +298,47 @@
 .cx-code.cx-c3,
 .cx-code.cx-fi {
   background: var(--warn);
-  color: #1a1203;
+}
+
+/* one observation: on a report, or in the panel of its mark on the plan */
+.cx-obs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  container: obs / inline-size;
+}
+.cx-obs > .btn {
+  align-self: flex-start;
+}
+.cx-obs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cx-obs-head > .outcomes {
+  flex: 0 0 auto;
+}
+.cx-obs-head > .cx-grow {
+  line-height: 1.25;
+}
+.cx-obs-where {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+}
+/* what the code means goes under the codes where there is no room beside them */
+@container obs (max-width: 400px) {
+  .cx-obs-head {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .cx-obs-head > .cx-grow {
+    order: 1;
+    flex: 0 0 100%;
+  }
+  .cx-obs-head > .icon-btn {
+    margin-left: auto;
+  }
 }
 
 /* ───────── The check before issue ───────── */
@@ -282,6 +353,11 @@
 }
 .cx-check:last-child {
   border-bottom: 0;
+}
+/* the one that was gone to last */
+.cx-check.cx-last {
+  background: var(--accent-soft);
+  border-radius: 9px;
 }
 .cx-check .cx-ico {
   flex: 0 0 auto;
@@ -305,6 +381,20 @@
   cursor: pointer;
   font: inherit;
 }
+/* one with a lot to say has its button under the words, which then have the whole width */
+.cx-check.cx-long {
+  flex-wrap: wrap;
+}
+.cx-check.cx-long .cx-ico {
+  align-self: flex-start;
+}
+.cx-check.cx-long .cx-go {
+  flex: 1 1 calc(100% - 90px);
+}
+.cx-check.cx-long .btn {
+  order: 1;
+  margin-left: 27px;
+}
 .cx-check .cx-go:hover {
   text-decoration: underline;
 }
@@ -318,15 +408,14 @@
   font-size: 11.5px;
   font-weight: 750;
   background: var(--warn);
-  color: #1a1203;
+  color: var(--bg);
 }
 .cx-count.cx-bad {
   background: var(--bad);
-  color: #fff;
 }
 .cx-count.cx-ok {
   background: var(--ok);
-  color: #04130c;
+  color: var(--bg);
 }
 
 /* ───────── Choosing what a certificate is for ───────── */
@@ -412,6 +501,26 @@
   font-weight: 650;
 }
 
+/* ───────── After it is issued ───────── */
+.cx-next {
+  margin: 0 -10px;
+}
+.cx-next .list-item:disabled {
+  cursor: default;
+  background: transparent;
+}
+.cx-next .list-item > .grow > span {
+  display: block;
+  line-height: 1.35;
+}
+.cx-next .list-item > svg {
+  flex: 0 0 auto;
+}
+.cx-next .cx-did {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
 /* ───────── The list ───────── */
 .cx-card.cx-old-issue {
   opacity: 0.62;
@@ -486,10 +595,6 @@
   .cx-root .cx-sched .cx-tick {
     width: 100%;
   }
-  .cx-root .chip.cx-tap {
-    min-height: 40px;
-    padding: 0 12px;
-  }
   .cx-head {
     gap: 10px;
   }
@@ -539,18 +644,188 @@
 }
 .cx-forms {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
 }
-/* on a phone the list of sections stays to hand while the page moves under it */
-select.input.cx-jump {
+.cx-form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cx-form:hover {
+  border-color: var(--line-2);
+}
+.cx-form > svg {
+  flex: 0 0 auto;
+  color: var(--accent-text);
+}
+.cx-form > span {
+  min-width: 0;
+}
+.cx-form small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+.cx-warned {
+  color: var(--warn);
+}
+/* the heading of a part, all of which folds it away or opens it out */
+.cx-part {
+  margin-bottom: 8px;
+}
+.cx-part h2 {
+  margin: 0;
+  font-size: inherit;
+}
+.cx-part button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.cx-part small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cx-part svg {
+  flex: 0 0 auto;
+}
+.cx-part .cx-done {
+  color: var(--ok);
+}
+.cx-part svg:last-child {
+  color: var(--muted);
+  transition: rotate 0.15s;
+}
+.cx-part [aria-expanded='true'] > svg:last-child {
+  rotate: 180deg;
+}
+/* folded away it is a line, so that what is still to do is what is seen */
+.cx-folded {
+  padding-block: 4px;
+  margin-bottom: 8px;
+}
+.cx-folded .cx-part {
+  margin: 0;
+}
+.cx-folded .cx-part button {
+  min-height: 42px;
+  font-size: 14.5px;
+}
+
+/* where there is no list of the parts beside the form, this stays at the top while the page moves under it */
+.cx-jump {
   position: sticky;
   top: 0;
   z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
   margin-bottom: 12px;
-  background-color: var(--panel-2);
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
   /* what slides under it does not show again in the gap above it */
   box-shadow: 0 -16px 0 var(--bg);
+}
+.cx-jump > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.cx-parts {
+  display: grid;
+  gap: 2px 10px;
+}
+.cx-parts button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.cx-parts button:hover {
+  background: var(--panel-2);
+}
+.cx-parts button.cx-on {
+  background: var(--accent-soft);
+  font-weight: 650;
+}
+.cx-parts .dot {
+  flex: 0 0 auto;
+}
+/* down the one side and then the other, as the form goes */
+@media (min-width: 600px) and (max-height: 520px) {
+  .cx-parts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(var(--half), auto);
+    grid-auto-flow: column;
+  }
+}
+
+/* going through what the check found: under the form, and in the way of none of it */
+.cx-walk {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--line-2);
+  background: var(--bg-2);
+  font-size: 13px;
+  line-height: 1.3;
+}
+.cx-walk > .cx-grow {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 /* a figure the certificate counts for itself: shown like a box, but not one to type in */
@@ -719,10 +994,19 @@ select.input.cx-jump {
 .cx-acts .seg {
   flex: 1 1 auto;
 }
+.cx-acts .seg button {
+  flex: 1 1 auto;
+}
 .cx-acts > .btn {
   width: 42px;
   padding: 0;
   justify-content: center;
+}
+/* the narrowest: the words on the buttons are enough, and leave room to say which certificate it is */
+@media (max-width: 379px) {
+  .cx-ed-top .btn > svg {
+    display: none;
+  }
 }
 /* a phone on its side: the choice of certificates or templates says where this is */
 @media (min-width: 600px) and (max-width: 940px) {

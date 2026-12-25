@@ -107,6 +107,7 @@ export function tookIn(mine: Settings, theirs: Partial<Settings>): Settings {
     out.phrases = { ...mine.phrases }
     for (const [k, v] of Object.entries(theirs.phrases)) if (Array.isArray(v)) out.phrases[k] = together(mine.phrases?.[k], v)
   }
+  if (theirs.usual) out.usual = { ...theirs.usual, ...mine.usual }
   if (theirs.templates?.length) out.templates = joinTemplates(mine.templates, theirs.templates).list
   // folders, what is in them and what is pinned: whichever was changed last, one at a time
   if (theirs.filing) out.filing = joinFiling(mine.filing, theirs.filing)

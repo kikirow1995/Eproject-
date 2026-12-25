@@ -8,11 +8,10 @@ import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { openPdf } from '../platform/pdf'
 import { getPdf, putPdf } from '../platform/pictures'
-import { canSend } from '../platform/send'
 import { fmtDate } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
 import { UndoRedo } from '../ui/Undo'
-import { covering, deleteCertificate, sendPdf, startRemedial, toCalendar } from './actions'
+import { covering, deleteCertificate, startRemedial, toCalendar } from './actions'
 import { detailsOf, readIn, setDetails, type Details } from './bring'
 import { MoveCert } from './ChangeForm'
 import './certs.css'
@@ -22,6 +21,7 @@ import { called, certShort, certTitle } from './names'
 import { certNo } from './numbering'
 import { registerRow, remedialsFor, statusChip, statusLabel, unsettled } from './register'
 import { str } from './schema'
+import { sendCert } from './sending'
 
 export function FileCert({ cert }: { cert: Certificate }) {
   const p = useProject()
@@ -33,7 +33,6 @@ export function FileCert({ cert }: { cert: Certificate }) {
   const [gone, setGone] = useState(false)
   const [move, setMove] = useState(false)
   const [busy, setBusy] = useState(false)
-  const share = canSend()
 
   // got ready straight away: a phone only opens its Share sheet straight after a tap
   useEffect(() => {
@@ -114,11 +113,9 @@ export function FileCert({ cert }: { cert: Certificate }) {
           <div className="tiny muted ellipsis">{certNo(cert) || file.name}</div>
         </div>
         {!viewer && <UndoRedo />}
-        {share && (
-          <button className="btn" disabled={!named} onClick={() => named && void sendPdf(cert, p, named)}>
-            <Send size={16} /> Send
-          </button>
-        )}
+        <button className="btn" disabled={!named} onClick={() => named && sendCert({ cert, p, file: named })}>
+          <Send size={16} /> Send
+        </button>
         <button className="btn primary" disabled={!named} onClick={open}>
           <FileDown size={16} /> Look at it
         </button>

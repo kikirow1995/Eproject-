@@ -6,9 +6,10 @@
 import * as THREE from 'three'
 import type { ID, Vec2 } from '../model/types'
 
-/** Lights drawn at once, and the sides of all their rooms together. */
-const MOST = 10
-const SIDES = 72
+/** Lights drawn at once, and the sides of all their rooms together. Every one of them is reckoned with at every spot on the screen, so a phone is given fewer. */
+const small = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+const MOST = small ? 5 : 10
+const SIDES = small ? 40 : 72
 
 export interface LampSource {
   at: THREE.Vector3
@@ -27,6 +28,7 @@ const HEAD = /* glsl */ `
 uniform vec4 lampSide[ ${SIDES} ];
 uniform vec4 lampRoom[ ${MOST} ];
 uniform vec4 lampFace[ ${MOST} ];
+uniform float lampSoft;
 float lampReaches( const in int n, const in vec3 w ) {
   vec4 r = lampRoom[ n ];
   if ( r.y <= r.x ) return step( lampFace[ n ].w, dot( lampFace[ n ].xyz, w ) );
@@ -52,14 +54,15 @@ function lit(): string {
   if (from < 0 || hit < 0) return src
   return (
     src.slice(0, from) +
-    `${LOOP}\n directLight.color *= lampReaches( UNROLLED_LOOP_INDEX, lampPos );\n` +
+    // a hand's breadth out from each surface, and as much again towards the lamp: a window frame is in the thickness of the
+    // wall, but it is the room that lights it — and the far side of the wall is still in the next room
+    // close up to a lamp the light is held back: a ceiling a hand's breadth from one would be nothing but white
+    `${LOOP}\n directLight.color *= lampReaches( UNROLLED_LOOP_INDEX, lampPos + ( vec4( geometryNormal * 0.12 + directLight.direction * 0.14, 0.0 ) * viewMatrix ).xyz ) * lampSoft;\n directLight.color /= 1.0 + 0.55 * max( directLight.color.r, max( directLight.color.g, directLight.color.b ) );\n` +
     src.slice(from + LOOP.length, hit) +
     `${HIT}\n reflectedLight.indirectDiffuse += directLight.color * 0.3 * BRDF_Lambert( material.diffuseColor );\n` +
     src.slice(hit + HIT.length)
   ).replace('PointLight pointLight;', 'PointLight pointLight;\n vec3 lampPos = ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;')
 }
-
-const plain = THREE.Material.prototype.onBeforeCompile
 
 export class LampLight {
   private lights: THREE.PointLight[] = []
@@ -70,15 +73,18 @@ export class LampLight {
   private side = { value: Array.from({ length: SIDES }, () => new THREE.Vector4()) }
   private room = { value: Array.from({ length: MOST }, () => new THREE.Vector4()) }
   private face = { value: Array.from({ length: MOST }, () => new THREE.Vector4(0, 0, 0, -1)) }
+  /** How much there is to see of them: by daylight a lamp that is on makes little odds to a room. */
+  private soft = { value: 1 }
   private chunk = lit()
-  private dressed = new WeakSet<THREE.Material>()
+  /** What each material did to its shader before it was told of the lamps. */
+  private dressed = new Map<THREE.Material, THREE.Material['onBeforeCompile']>()
 
   /**
    * One of these for as long as the scene is there: a material keeps the outlines it was first made with, so with a
    * second one it would go on lighting the rooms of the first.
    */
   constructor(private scene: THREE.Scene) {
-    for (let i = 0; i < MOST; i++) this.lights.push(new THREE.PointLight(0xffd9a0, 0, 16, 1.15))
+    for (let i = 0; i < MOST; i++) this.lights.push(new THREE.PointLight(0xffddab, 0, 16, 1.15))
   }
 
   /** The switches are no longer being worked: no lamps, and nothing spent on drawing them. */
@@ -91,7 +97,8 @@ export class LampLight {
   }
 
   /** The lamps that are on. A room with several has them drawn as fewer, brighter ones where there would be too many. */
-  set(from: LampSource[]) {
+  set(from: LampSource[], day: boolean) {
+    this.soft.value = day ? 0.4 : 1
     // all of the lights go in together, dark: a change in how many there are would have every shader made again
     if (!this.on) for (const l of this.lights) this.scene.add(l)
     this.on = true
@@ -105,7 +112,7 @@ export class LampLight {
     const each = from.length <= MOST
     this.lamps = []
     for (const mine of rooms.values()) {
-      const whole = (mine.some((s) => s.big) ? 7 : 4.6) * Math.min(1.7, Math.sqrt(mine.length))
+      const whole = (mine.some((s) => s.big) ? 7.8 : 5.4) * Math.min(1.7, Math.sqrt(mine.length))
       if (each || mine.length === 1) for (const s of mine) this.lamps.push({ ...s, power: whole / mine.length })
       else {
         const mid = mine.reduce((m, s) => m.add(s.at), new THREE.Vector3()).divideScalar(mine.length)
@@ -170,28 +177,32 @@ export class LampLight {
     })
   }
 
-  /** Have everything in the scene that takes light take it this way. */
+  /** Have everything in the scene that takes light take it this way, besides whatever is done to it already. */
   dress() {
-    this.each((m) => {
-      if (this.dressed.has(m)) return
-      this.dressed.add(m)
-      m.onBeforeCompile = this.compile
-      m.needsUpdate = true
+    this.scene.traverse((o) => {
+      const of = (o as THREE.Mesh).material
+      for (const m of Array.isArray(of) ? of : of ? [of] : []) {
+        if (!(m as THREE.MeshLambertMaterial).isMeshLambertMaterial || this.dressed.has(m)) continue
+        const own = m.onBeforeCompile
+        this.dressed.set(m, own)
+        m.onBeforeCompile = (shader, gl) => {
+          own.call(m, shader, gl)
+          this.compile(shader)
+        }
+        // a material is told from another by what is done to it, and those done to in turn all look alike: they are marked instead
+        m.defines = { ...m.defines, LAMPS: '' }
+        m.needsUpdate = true
+        m.addEventListener('dispose', () => this.dressed.delete(m))
+      }
     })
   }
 
-  private compile = (shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }) => {
+  private compile(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }) {
     shader.uniforms.lampSide = this.side
     shader.uniforms.lampRoom = this.room
     shader.uniforms.lampFace = this.face
+    shader.uniforms.lampSoft = this.soft
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${HEAD}`).replace('#include <lights_fragment_begin>', this.chunk)
-  }
-
-  private each(fn: (m: THREE.Material) => void) {
-    this.scene.traverse((o) => {
-      const m = (o as THREE.Mesh).material
-      for (const x of Array.isArray(m) ? m : m ? [m] : []) if ((x as THREE.MeshLambertMaterial).isMeshLambertMaterial) fn(x)
-    })
   }
 
   dispose() {
@@ -199,10 +210,11 @@ export class LampLight {
       this.scene.remove(l)
       l.dispose()
     }
-    this.each((m) => {
-      if (!this.dressed.has(m)) return
-      m.onBeforeCompile = plain
+    for (const [m, own] of this.dressed) {
+      m.onBeforeCompile = own
+      delete m.defines?.LAMPS
       m.needsUpdate = true
-    })
+    }
+    this.dressed.clear()
   }
 }

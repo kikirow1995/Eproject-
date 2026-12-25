@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildDemo } from './demo'
 import { newProject } from './ops'
-import { addPaper, copyPaper, dropInvoice, dropPaper, findPapers, invoiceStep, keepPrices, linesOf, owing, paperId, paperIn, paperJob, paperRows, papersOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep } from './papers'
+import { addPaper, copyPaper, dropInvoice, dropPaper, findPapers, invoiceStep, keepPrices, linesOf, owing, paperId, paperIn, paperJob, paperRows, papersOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, setStage } from './papers'
 import { byOthers, chargeAgreed, hold, makeInvoice, newQuote, paidTo, priceNow, priceUp, tradeOf, type Sums } from './quote'
 import { setWho } from '../platform/who'
 import type { Project, ProjectMeta } from './types'
@@ -270,6 +270,18 @@ describe('the job goes along with what is paid', () => {
     expect([invoiceStep(b, 400), p.status]).toEqual(['paid', 'paid'])
     setPaid(p, b, undefined, comes(400), T())
     expect([invoiceStep(b, 400), p.status]).toEqual(['sent', 'invoiced'])
+  })
+  it('takes the invoices that went out along when the job is said to be paid for', () => {
+    const { p, a, b } = two()
+    a.lines = [{ id: 'x', text: 'Work', qty: 1, price: 100 }]
+    setInvoiceStep(p, a, 'sent', comes(100), T())
+    expect(setStage(p, 'finished', T())).toEqual([])
+    expect(setStage(p, 'paid', T()).map(paperId)).toEqual([paperId(a)])
+    // one that was never sent is not asked for, so it is not paid either
+    expect([p.status, a.invoice!.paid, b.invoice!.paid]).toEqual(['paid', 100, undefined])
+    expect(setStage(p, 'paid', T())).toEqual([])
+    setStage(p, undefined, T())
+    expect(p.status).toBeUndefined()
   })
   it('comes back when an invoice is deleted, unless there is another', () => {
     const { p, a, b } = two()

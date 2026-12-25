@@ -1,22 +1,16 @@
 // The garden on plan: lawns, patios, decking, beds, ponds and steps drawn as
 // what they are, with their heights; fences, hedges and walls as lines.
 
-import { bbox, interiorPoint } from '../geom/geom'
-import { GROUND_KIND, isLine, slopes, stepsIn } from '../model/ground'
+import { memo, useMemo } from 'react'
+import { GROUND_KIND, isLine, slopes } from '../model/ground'
 import type { Ground, GroundKind, ID, Vec2 } from '../model/types'
+import { climbOf, gardenNames, risers, roomy } from './garden'
+import { bandOf, roughWidth, rowsOf, scalesOf } from './names'
 
 const path = (pts: Vec2[], close: boolean) => pts.map((q, i) => `${i ? 'L' : 'M'} ${q.x} ${q.y}`).join(' ') + (close ? ' Z' : '')
 
-/** +300 mm, −150 mm, 1.2 m */
-function levelTag(m: number): string {
-  const mm = Math.round(m * 1000)
-  const a = Math.abs(mm)
-  const s = a >= 1000 ? `${(a / 1000).toFixed(2).replace(/\.?0+$/, '')} m` : `${a} mm`
-  return mm === 0 ? '±0' : `${mm > 0 ? '+' : '−'}${s}`
-}
-
 /** The fills each kind of surface is drawn with. Sizes are in metres: the plan is drawn in metres. */
-export function GardenDefs() {
+export const GardenDefs = memo(function GardenDefs() {
   return (
     <>
       <pattern id="g-lawn" width={1.2} height={1.2} patternUnits="userSpaceOnUse">
@@ -57,7 +51,7 @@ export function GardenDefs() {
       </pattern>
     </>
   )
-}
+})
 
 const FILL: Partial<Record<GroundKind, string>> = {
   lawn: 'url(#g-lawn)',
@@ -70,55 +64,30 @@ const FILL: Partial<Record<GroundKind, string>> = {
   steps: '#a9a69c',
 }
 
-/** The lines across a flight of steps, one for each riser, and an arrow that points up it. */
-function StepLines({ g, px }: { g: Ground; px: (n: number) => number }) {
-  const b = bbox(g.pts)
-  const n = stepsIn(g)
-  const d = (((g.dir ?? 0) % 4) + 4) % 4
-  const lines: string[] = []
-  for (let i = 1; i < n; i++) {
-    const t = i / n
-    if (d === 1 || d === 3) {
-      const x = d === 1 ? b.minX + (b.maxX - b.minX) * t : b.maxX - (b.maxX - b.minX) * t
-      lines.push(`M ${x} ${b.minY} V ${b.maxY}`)
-    } else {
-      const y = d === 2 ? b.minY + (b.maxY - b.minY) * t : b.maxY - (b.maxY - b.minY) * t
-      lines.push(`M ${b.minX} ${y} H ${b.maxX}`)
-    }
-  }
-  return <path d={lines.join(' ')} stroke="#5d5a52" strokeWidth={px(1.2)} fill="none" clipPath={`url(#gclip-${g.id})`} />
-}
+const lines = (list: Vec2[][]) => list.map((q) => path(q, false)).join(' ')
+
+/** The letters of a name out here, in pixels. */
+const LETTERS = 11
 
 /** An arrow across a sloping surface, pointing the way it climbs. */
 function Climb({ g, px }: { g: Ground; px: (n: number) => number }) {
-  const b = bbox(g.pts)
-  const cx = (b.minX + b.maxX) / 2
-  const cy = (b.minY + b.maxY) / 2
-  const d = (((g.dir ?? 0) % 4) + 4) % 4
-  const up = (g.to ?? g.level) >= g.level
-  // the arrow points up the slope whichever end is the higher
-  const dirV = [
-    { x: 0, y: -1 },
-    { x: 1, y: 0 },
-    { x: 0, y: 1 },
-    { x: -1, y: 0 },
-  ][d]
-  const s = up ? 1 : -1
-  const L = Math.min(Math.max(px(26), ((d % 2 ? b.maxX - b.minX : b.maxY - b.minY) * 0.3)), px(70))
-  const a = { x: cx - dirV.x * L * s * 0.5, y: cy - dirV.y * L * s * 0.5 }
-  const e = { x: cx + dirV.x * L * s * 0.5, y: cy + dirV.y * L * s * 0.5 }
-  const h = px(7)
-  const nx = -dirV.y
-  const ny = dirV.x
+  const { a, e, head } = climbOf(g, px(LETTERS))
   return (
     <g pointerEvents="none" className="garden-climb">
-      <path d={`M ${a.x} ${a.y} L ${e.x} ${e.y} M ${e.x - dirV.x * s * h + nx * h * 0.6} ${e.y - dirV.y * s * h + ny * h * 0.6} L ${e.x} ${e.y} L ${e.x - dirV.x * s * h - nx * h * 0.6} ${e.y - dirV.y * s * h - ny * h * 0.6}`} fill="none" strokeWidth={px(2)} strokeLinecap="round" strokeLinejoin="round" />
+      <path d={lines([[a, e], head])} fill="none" strokeWidth={px(2)} strokeLinecap="round" strokeLinejoin="round" />
     </g>
   )
 }
 
-export function GardenLayer({ list, selId, hit, px, k, labels, dim }: { list: Ground[]; selId?: ID; hit: boolean; px: (n: number) => number; k: number; labels: boolean; dim?: boolean }) {
+/** Drawn again only when something in it has changed, and not for every move of an item. `over`: the buildings that stand on it. */
+export const GardenLayer = memo(function GardenLayer({ list, over, selId, hit, k, labels, dim }: { list: Ground[]; over: Vec2[][]; selId?: ID; hit: boolean; k: number; labels: boolean; dim?: boolean }) {
+  const band = bandOf(k)
+  const names = useMemo(() => {
+    const size = LETTERS / scalesOf(band)[0]
+    return labels ? gardenNames(list, over, { size, sub: size, wide: roughWidth }) : undefined
+  }, [labels, list, over, band])
   if (!list.length) return null
+  const px = (n: number) => n / k
   return (
     <g className={`plan-garden ${dim ? 'dim' : ''}`}>
       {list.map((g) => {
@@ -143,39 +112,33 @@ export function GardenLayer({ list, selId, hit, px, k, labels, dim }: { list: Gr
         }
         if (g.pts.length < 3) return null
         const d = path(g.pts, true)
-        const at = interiorPoint(g.pts)
-        const b = bbox(g.pts)
-        const roomy = (b.maxX - b.minX) * k > 70 && (b.maxY - b.minY) * k > 34
         const sloping = slopes(g)
-        const tag = sloping ? `${levelTag(g.level)} → ${levelTag(g.to!)}` : Math.abs(g.level) > 0.0005 ? levelTag(g.level) : ''
         return (
           <g key={g.id} data-hit={hitName} style={style}>
-            {g.kind === 'steps' && (
-              <clipPath id={`gclip-${g.id}`}>
-                <path d={d} />
-              </clipPath>
-            )}
             <path d={d} fill={FILL[g.kind] ?? info.color} className={`plan-ground ${g.kind} ${isSel ? 'sel' : ''}`} strokeWidth={px(isSel ? 2.5 : 1)} />
             {/* a raised edge is drawn heavier on the side that would cast a shadow */}
             {g.level > 0.05 && !sloping && <path d={d} fill="none" stroke="rgba(0,0,0,.35)" strokeWidth={px(2.2)} transform={`translate(${px(1.4)} ${px(1.4)})`} pointerEvents="none" opacity={0.5} />}
-            {g.kind === 'steps' && sloping && <StepLines g={g} px={px} />}
-            {sloping && roomy && <Climb g={g} px={px} />}
-            {labels && roomy && (
-              <text x={at.x} y={at.y - (sloping ? px(12) : 0)} textAnchor="middle" fontSize={px(11)} className="plan-ground-label" pointerEvents="none">
-                {g.name}
-                {tag && (
-                  <tspan x={at.x} dy={px(13)} className="lvl">
-                    {tag}
-                  </tspan>
-                )}
-              </text>
-            )}
+            {g.kind === 'steps' && sloping && <path d={lines(risers(g))} stroke="#5d5a52" strokeWidth={px(1.2)} fill="none" />}
+            {/* which way it climbs */}
+            {sloping && roomy(g, px(LETTERS)) && <Climb g={g} px={px} />}
           </g>
         )
       })}
+      {names &&
+        list.map((g) => {
+          const n = names.get(g.id)
+          return (
+            n &&
+            rowsOf(n, px(LETTERS), px(LETTERS)).map((row, i) => (
+              <text key={g.id + i} x={n.x} y={row.y} textAnchor="middle" fontSize={row.size} className={`plan-ground-label ${row.sub ? 'lvl' : ''}`} pointerEvents="none">
+                {row.text}
+              </text>
+            ))
+          )
+        })}
     </g>
   )
-}
+})
 
 /** A piece of garden part-way through being drawn. */
 export function GardenDraft({ kind, pts, tip, px }: { kind: GroundKind; pts: Vec2[]; tip?: Vec2; px: (n: number) => number }) {

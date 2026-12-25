@@ -9,6 +9,9 @@ import { addObservation } from '../model/ops'
 import { useHints, useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { RidButton } from '../ui/Heed'
+import { useIsPhone } from '../ui/kit'
+import { toTests } from './onPlan'
+import './circuits.css'
 
 /**
  * The faults the app can see. Observations are left out: they are written down by hand, and listed
@@ -48,11 +51,35 @@ export function writeUp(f: Fault): ID {
   return id
 }
 
+/** The page where a fault is put right: the supply's own sheet, the circuit's panel or its readings. */
+function toRight(f: Fault): { label: string; short: string; go: () => void } | undefined {
+  const { jump } = useStore.getState()
+  const id = f.circuitId
+  if (f.key.startsWith('s:')) return { label: 'Open the supply', short: 'Supply', go: () => jump({ tab: 'circuits', labId: undefined, circuitDetail: undefined, supplySheet: 'sizes' }) }
+  if (id && f.group === 'design') return { label: 'Open the circuit', short: 'Circuit', go: () => jump({ tab: 'circuits', labId: undefined, circuitDetail: id }) }
+  if (id && f.group === 'test') return { label: 'See its readings', short: 'Readings', go: () => toTests(id) }
+  return undefined
+}
+
 export function FaultCard({ f, ro, onWriteUp }: { f: Fault; ro: boolean; onWriteUp: (id: ID) => void }) {
   const p = useProject()
   const had = p.observations.find((o) => o.from === f.key)
+  const right = toRight(f)
+  const phone = useIsPhone()
+  const write = !ro && f.level !== 'info' ? { label: had ? 'Open its observation' : 'Write it up as an observation', short: had ? 'Its observation' : 'Write it up', go: () => onWriteUp(had?.id ?? writeUp(f)) } : undefined
+  const ways = [right, write].filter((x) => x !== undefined)
+  const place = (f.target || f.circuitId) && (
+    <>
+      <button className={phone ? 'btn sm' : 'icon-btn sm'} title="Show it on the plan" aria-label="Show it on the plan" onClick={() => showFault(f)}>
+        <MapPin size={16} />
+      </button>
+      <button className={phone ? 'btn sm' : 'icon-btn sm'} title="Teleport there in 3D" aria-label="Teleport there in 3D" onClick={() => showFault(f, true)}>
+        <Footprints size={16} />
+      </button>
+    </>
+  )
   return (
-    <div className={`fault ${f.level}`}>
+    <div className={`fault ${f.level} ${phone ? 'fault-up' : ''}`}>
       <span className="swatch" style={{ background: f.color ?? 'var(--line-2)', marginTop: 3 }} />
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="bold">{f.title}</div>
@@ -60,24 +87,26 @@ export function FaultCard({ f, ro, onWriteUp }: { f: Fault; ro: boolean; onWrite
         <div className="note-meta">
           <span className="note-tag">Fault</span>
           <span>{[FAULT_GROUP[f.group], f.where, f.reg && `Reg. ${f.reg}`].filter(Boolean).join(' · ')}</span>
-          {!ro && f.level !== 'info' && (
-            <button className="link" onClick={() => onWriteUp(had?.id ?? writeUp(f))}>
-              {had ? 'Open its observation' : 'Write it up as an observation'}
-            </button>
-          )}
+          {!phone &&
+            ways.map((w) => (
+              <button key={w.label} className="link fault-way" onClick={w.go}>
+                {w.label}
+              </button>
+            ))}
         </div>
       </div>
-      {(f.target || f.circuitId) && (
-        <>
-          <button className="icon-btn sm" title="Show it on the plan" aria-label="Show it on the plan" onClick={() => showFault(f)}>
-            <MapPin size={16} />
-          </button>
-          <button className="icon-btn sm" title="Teleport there in 3D" aria-label="Teleport there in 3D" onClick={() => showFault(f, true)}>
-            <Footprints size={16} />
-          </button>
-        </>
-      )}
+      {!phone && place}
       <RidButton k={f.key} kind={f.kind} title={f.title} text={f.text} measured={f.measured} />
+      {phone && (place || ways.length > 0) && (
+        <div className="fault-do">
+          {place}
+          {ways.map((w) => (
+            <button key={w.label} className="btn sm" title={w.label} onClick={w.go}>
+              {w.short}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

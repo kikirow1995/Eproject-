@@ -24,7 +24,10 @@ export interface PaperSent {
   kind: PaperKind
   number: string
   title: string
+  /** The whole of it. */
   total_pence: number
+  /** Of an invoice, so far. */
+  paid_pence?: number
   until: string | null
   paid: boolean
   customer_email: string
@@ -35,31 +38,35 @@ export interface PaperSent {
   answer: 'yes' | 'no' | null
   answered_at: string | null
 }
-const ALL = 'id,firm_id,job_id,paper_id,kind,number,title,total_pence,until,paid,customer_email,by_name,ready,sent_at,seen_at,answer,answered_at'
 
 const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
   if (r.error) throw new Error(r.error.message)
   return r.data
 }
-const fileOf = (x: Pick<PaperSent, 'id' | 'kind'>) => `papers/${x.id}/${x.kind}.pdf`
-
 /** The ones known of, whichever side of them is signed in: for a firm those it has sent, for a customer those sent to them. */
 export const usePapers = create<{ list?: PaperSent[] }>(() => ({}))
+
+/** What the account keeps of one: `total` is what it comes to in pounds. */
+export function paperRow(job: Project, q: Quote, kind: PaperKind, total: number, by: string) {
+  const inv = kind === 'invoice' ? q.invoice : undefined
+  return {
+    number: (kind === 'invoice' ? (inv?.number ?? '') : q.number).slice(0, 60),
+    title: (q.title?.trim() || job.name).slice(0, 300),
+    total_pence: Math.round(total * 100),
+    paid_pence: Math.max(0, Math.round((inv?.paid ?? 0) * 100)),
+    until: inv ? addDays(inv.date, inv.dueDays) : addDays(q.date, q.validDays),
+    paid: inv?.paid !== undefined && inv.paid >= total - 0.004,
+    by_name: by.slice(0, 200),
+  }
+}
+export const fileOf = (x: Pick<PaperSent, 'id' | 'kind'>) => `papers/${x.id}/${x.kind}.pdf`
 
 /** Put it in a customer's account, or bring the one that is there up to date. */
 export async function putPaper(job: Project, q: Quote, kind: PaperKind, total: number, email: string, pdf: Blob): Promise<void> {
   await allUp([job.id])
   const at = placeOf(job.id)
   const to = tidy(email)
-  const inv = q.invoice
-  const row = {
-    number: (kind === 'invoice' ? (inv?.number ?? '') : q.number).slice(0, 60),
-    title: (q.title?.trim() || job.name).slice(0, 300),
-    total_pence: Math.round((kind === 'invoice' ? Math.max(0, total - (inv?.paid && inv.paid < total ? inv.paid : 0)) : total) * 100),
-    until: kind === 'invoice' && inv ? addDays(inv.date, inv.dueDays) : addDays(q.date, q.validDays),
-    paid: kind === 'invoice' && inv?.paid !== undefined && inv.paid >= total - 0.004,
-    by_name: (sharedBy(settingsOn(job, useStore.getState().settings)).name || useAccount.getState().me?.name || '').slice(0, 200),
-  }
+  const row = paperRow(job, q, kind, total, sharedBy(settingsOn(job, useStore.getState().settings)).name || useAccount.getState().me?.name || '')
   const had = fine(await db.from('papers').select('id').eq('firm_id', at.firm).eq('job_id', at.id).eq('paper_id', paperId(q)).eq('kind', kind).eq('customer_email', to).maybeSingle()) as { id: ID } | null
   const id = had?.id ?? (fine(await db.from('papers').insert({ ...row, firm_id: at.firm, job_id: at.id, paper_id: paperId(q), kind, customer_email: to }).select('id').single()) as { id: ID }).id
   // out of their sight while it is changed over, so that the figure and the PDF are never of two different ones
@@ -139,7 +146,7 @@ export async function lookForPapers(): Promise<void> {
   const me = useAccount.getState().me
   if (!me) return
   if (me.role !== 'customer' && !me.firm) return
-  const q = db.from('papers').select(ALL).order('sent_at', { ascending: false }).limit(1000)
+  const q = db.from('papers').select('*').order('sent_at', { ascending: false }).limit(1000)
   const { data, error } = await (me.role === 'customer' ? q.eq('customer_email', tidy(me.email)) : q.eq('firm_id', me.firm!.id))
   if (error) return console.warn('Quotes and invoices could not be looked for:', error.message)
   const list = data as PaperSent[]
@@ -154,8 +161,13 @@ export async function lookForPapers(): Promise<void> {
     if (x.kind === 'quote' && x.answer && x.answered_at && (line.answered ?? '') < x.answered_at) await answered(at, x.answer, x.answered_at, x.customer_email)
     // they took it back, and nobody else they were sent it has answered
     else if (x.kind === 'quote' && !x.answer && line.answered && !list.some((y) => y.job_id === x.job_id && y.paper_id === x.paper_id && y.answer)) await answered(at, null, '', x.customer_email)
-    const paid = line.invoice?.step === 'paid'
-    if (x.kind === 'invoice' && line.invoice && paid !== x.paid) await db.from('papers').update({ paid }).eq('id', x.id)
+    const inv = x.kind === 'invoice' ? line.invoice : undefined
+    if (!inv) continue
+    const got = Math.round((inv.paid ?? 0) * 100)
+    const all = Math.round((inv.total ?? line.total) * 100)
+    // one from when only what was left to pay was sent: the whole of it is said now, with what has been paid
+    const left = !x.paid_pence && got > 0 && x.total_pence === all - got
+    if ((inv.step === 'paid') !== x.paid || got !== (x.paid_pence ?? 0)) await db.from('papers').update({ paid: inv.step === 'paid', paid_pence: got, ...(left ? { total_pence: all } : {}) }).eq('id', x.id)
   }
 }
 

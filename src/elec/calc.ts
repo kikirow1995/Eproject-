@@ -3,8 +3,8 @@
 import { roomForItem } from '../geom/geom'
 import { whileStill } from '../geom/still'
 import { isAway } from '../model/away'
-import { isLuminaire, pointKind } from '../model/catalog'
-import { defaultSupply } from '../model/ops'
+import { hasBath, isLuminaire, pointKind } from '../model/catalog'
+import { saidOf } from '../model/supply'
 import type { Board, Cable, Circuit, ID, NodeRef, Point, Project, RcdType } from '../model/types'
 import {
   CABLE_TYPE,
@@ -14,6 +14,7 @@ import {
   MEASURED_ZS_FACTOR,
   MIN_POWER,
   MIN_RING,
+  OCPD_TYPE,
   R20,
   VD_LIMIT,
   adiabaticCsa,
@@ -33,10 +34,12 @@ import {
   tempFactor,
 } from './bs7671'
 import { cableSize, ownSize, usualCpc } from './cables'
+import { cookerAmps, forSockets, givesBack, isSocket, onlyGives, plateLoad } from './load'
 import { buildGraph, effectiveLength, lengthsFrom, pathEdges, pathsFrom, ringInfo, weighted, type CircuitGraph, type RingInfo } from './network'
 import { ringChecks, ringLoad, ringSum, spurDraw, SPUR_A, type RingCheck } from './ring'
 import { cableLength, findLevel, nodeKey, nodeName } from './routes'
 import { lampRuns, type LampRun } from './switched'
+import { COOKER_SOCKET, faultAlong, shareOf } from './tools'
 
 export interface Issue {
   level: 'fail' | 'warn' | 'info'
@@ -105,12 +108,18 @@ export interface CircuitResult {
   zsDesign: number
   /** Zs expected from a loop test at ambient temperature. */
   zsExpected: number
+  /** The disconnection time its limit of Zs is taken for, seconds. */
   time: 0.4 | 5
+  /** The longest it may take to disconnect, as it is said and written down: shorter than `time` where an RCD does it on a TT supply (Table 41.1, 411.3.2.4). */
+  within: 0.2 | 0.4 | 1 | 5
   zsMax?: number
   zsMaxMeasured?: number
   zsByRcd: boolean
-  /** A ring: metres round it, what it reads end to end, and at every socket on it once the ends are joined across. */
-  ring?: { loop: number; r1: number; rn: number; r2: number; crossLN: number; crossLE: number; spur?: RingSpur }
+  /**
+   * A ring: metres round it, what it reads end to end, and at every socket on it once the ends are joined across. `top`: the
+   * highest line to earth of those, which is one on a spur where there is a spur. It is what goes down as the R1+R2 of the ring.
+   */
+  ring?: { loop: number; r1: number; rn: number; r2: number; crossLN: number; crossLE: number; top: number; spur?: RingSpur }
   /** Set as a radial, but it goes out from the board and back to it, and is worked out as the ring it is. */
   looped?: boolean
   cpcMin?: number
@@ -178,8 +187,6 @@ export function rcdOf(c: Circuit, board: Board | undefined, p?: Pick<Project, 'b
   return undefined
 }
 
-const isSocket = (kind: string) => kind.startsWith('socket') || kind === 'commando'
-
 // ───────────────────────── What is on what ─────────────────────────
 
 /** One state of the job, sorted by circuit and by board, with what has been worked out for its boards. */
@@ -231,6 +238,20 @@ function jobOf(p: Project): Job {
   return j
 }
 
+/** The points of a circuit. The job is gone through once for all of its circuits. */
+export const pointsOf = (p: Project, circuitId: ID): readonly Point[] => jobOf(p).points.get(circuitId) ?? NONE
+
+/** Something that follows from a circuit's result alone, worked out once for as long as the result stands: nothing it goes by has changed until then. */
+export function oncePer<T>(work: (p: Project, r: CircuitResult) => T): (p: Project, r: CircuitResult) => T {
+  const kept = new WeakMap<CircuitResult, { v: T }>()
+  return (p, r) => {
+    if (!Object.isFrozen(p)) return work(p, r)
+    let was = kept.get(r)
+    if (!was) kept.set(r, (was = { v: work(p, r) }))
+    return was.v
+  }
+}
+
 /** Each cable is measured once for each state of the job. */
 const measured = (p: Project, j: Job, c: Circuit) => (k: Cable) => {
   let L = j.lengths.get(k)
@@ -264,7 +285,7 @@ interface Upstream {
  */
 export function zeOf(p: Project): { z: number; from: 'ze' | 'electrode' | 'none' } {
   const s = p.supply
-  if (s.earthing !== 'TT' || s.ze !== defaultSupply().ze) return { z: s.ze, from: 'ze' }
+  if (s.earthing !== 'TT' || saidOf(s, 'ze')) return { z: s.ze, from: 'ze' }
   return s.electrodeRa ? { z: s.electrodeRa, from: 'electrode' } : { z: s.ze, from: 'none' }
 }
 
@@ -303,8 +324,6 @@ function upstream(p: Project, j: Job, board: Board | undefined, trail: ID[] = []
     const r = (run.line * (R20[feeder.csa] ?? 0) + run.earth * (R20[feeder.cpc] ?? 0)) / 1000
     const z = measured ?? up.z + r
     const phases = phasesOf(feeder)
-    // both conductors of a single-phase fault, one of a three-phase one
-    const inFault = ((phases === 3 ? 1 : 2) * run.line * (R20[feeder.csa] ?? 0)) / 1000
     const lost = ((mvPerAm(feeder.cable, feeder.csa, phases) ?? 0) * currentOf(p, j, feeder) * run.drop) / 1000
     out = {
       z,
@@ -314,7 +333,7 @@ function upstream(p: Project, j: Job, board: Board | undefined, trail: ID[] = []
       drop: up.drop + (lost / volts(p, phases)) * 100,
       noZ: measured === undefined && (!known || up.noZ),
       noDrop: !known || up.noDrop,
-      ipf: board.ipf || (up.ipf > 0 ? p.supply.u0 / (p.supply.u0 / up.ipf + inFault * 1000) : 0),
+      ipf: board.ipf || faultAlong(up.ipf, run.line, feeder.csa, phases, p.supply.u0),
     }
   }
   if (j.boards.get(board.id) === board && !trail.length) j.up.set(board.id, out)
@@ -338,7 +357,7 @@ export function measuredZdb(p: Project, board: Board | undefined): number | unde
   if (p.circuits.some((c) => c.id === board.fedBy)) return undefined
   const { z, from } = zeOf(p)
   if (from === 'none') return undefined
-  return from === 'electrode' || z !== defaultSupply().ze || ('confirmed' in p.supply && p.supply.confirmed === true) ? z : undefined
+  return from === 'electrode' || saidOf(p.supply, 'ze') ? z : undefined
 }
 
 /** Default design current where none is entered. */
@@ -348,17 +367,24 @@ export function designCurrent(p: Project, c: Circuit): number {
 
 const currentOf = (p: Project, j: Job, c: Circuit, trail: ID[] = []): number => loadOf(p, j, c, trail).ib
 
-/** What a circuit draws, and how much of it is chargers that turn themselves down. */
-function loadOf(p: Project, j: Job, c: Circuit, trail: ID[] = []): { ib: number; managed: Charger[]; plainEv: boolean } {
+/** What a circuit draws, how much of it is chargers that turn themselves down, and what the board it is on has to find for it: with all of it on, and as it is used. */
+function loadOf(p: Project, j: Job, c: Circuit, trail: ID[] = []): { ib: number; managed: Charger[]; plainEv: boolean; all: number; used: number } {
   const typed = c.ib !== undefined && c.ib > 0 ? c.ib : undefined
   // A sub-main carries the after-diversity demand of what it feeds: on three phases, that of the busiest.
   const fed = (j.fed.get(c.id) ?? NONE).filter((b) => j.onBoard.get(b.id)?.length)
   if (!fed.length || (c.kind === 'ring' && c.ocpd.rating > 20 && !typed)) {
+    const pts = j.points.get(c.id) ?? NONE
+    const plate = plateLoad(c, pts, p.supply.u0)
     // Ring finals: 20 A at the far point with the balance evenly distributed
     // (IET On-Site Guide convention), i.e. 26 A equivalent for a 32 A device.
-    const ib = typed ?? (c.kind === 'ring' ? ringLoad(c.ocpd.rating) : c.ocpd.rating)
+    const ib = typed ?? plate?.amps ?? (c.kind === 'ring' ? ringLoad(c.ocpd.rating) : c.ocpd.rating)
     const ev = c.kind === 'ev'
-    return { ib, managed: ev && c.loadManaged ? [{ amps: ib, full: ib, on: c.phase === '3P' ? PHASES : [c.phase] }] : NONE, plainEv: ev && !c.loadManaged }
+    return {
+      ib,
+      managed: ev && c.loadManaged ? [{ amps: ib, full: ib, on: c.phase === '3P' ? PHASES : [c.phase] }] : NONE,
+      plainEv: ev && !c.loadManaged,
+      ...onBoardAs(c, pts, typed, ib, plate?.full),
+    }
   }
   const each = { L1: 0, L2: 0, L3: 0 }
   let all = 0
@@ -373,14 +399,28 @@ function loadOf(p: Project, j: Job, c: Circuit, trail: ID[] = []): { ib: number;
     for (const x of d.managed) managed.push({ ...x, on: c.phase !== '3P' ? [c.phase] : b.phases === 3 ? x.on : PHASES })
   }
   const ib = typed ?? Math.min(c.ocpd.rating * 2, Math.max(1, Math.round(c.phase === '3P' ? Math.max(each.L1, each.L2, each.L3) : all)))
-  if (!managed.length) return { ib, managed, plainEv }
+  if (!managed.length) return { ib, managed, plainEv, all: ib, used: ib }
   // where the figure for the sub-main is less than what it feeds comes to, the chargers are what gives
   const part = (k: Phase) => managed.reduce((t, x) => t + (x.on.includes(k) ? x.amps : 0), 0)
   const fits = (k: Phase) => {
     const m = part(k)
     return m > 0 ? Math.min(1, Math.max(0, ib - ((c.phase === '3P' ? each[k] : all) - m)) / m) : 1
   }
-  return { ib, managed: managed.map((x) => ({ ...x, amps: x.amps * Math.min(...x.on.map(fits)) })), plainEv }
+  return { ib, managed: managed.map((x) => ({ ...x, amps: x.amps * Math.min(...x.on.map(fits)) })), plainEv, all: ib, used: ib }
+}
+
+/**
+ * What one circuit adds to its board, before its share of the sockets is taken.
+ * A ring counts for the whole of its device, which is what can be drawn
+ * through it: the 26 A its cable is worked out for is that load shared round it.
+ */
+function onBoardAs(c: Circuit, pts: readonly Point[], typed: number | undefined, ib: number, full = ib): { all: number; used: number } {
+  if (onlyGives(c, pts)) return { all: 0, used: 0 }
+  if (c.kind === 'ring') return { all: typed ?? c.ocpd.rating, used: typed ?? c.ocpd.rating }
+  if (c.kind === 'cooker') return { all: full + (c.cookerSocket ? COOKER_SOCKET : 0), used: cookerAmps(full, c.cookerSocket) }
+  if (c.kind === 'lighting') return { all: ib, used: ib * shareOf('lighting') }
+  if (c.kind === 'fire') return { all: ib, used: Math.min(ib, 1) }
+  return { all: ib, used: ib }
 }
 
 /** Rating of whatever protects the supply into a board: the feeder device, or the supply fuse at the origin. */
@@ -406,12 +446,6 @@ export function feedsItself(p: Project, boardId: ID, fedBy?: string): boolean {
   return false
 }
 
-export function connectedLoadW(p: Project, c: Circuit): number {
-  let w = 0
-  for (const pt of p.points) if (pt.circuitId === c.id) w += pointKind(pt.kind).watts
-  return w
-}
-
 export const isBuried = (c: Pick<Circuit, 'method'>) => c.method === 'D1' || c.method === 'D2'
 
 /** The temperature round the cable: of the ground for a buried one (20 °C unless told otherwise), of the air for any other. */
@@ -422,7 +456,7 @@ export function calcCircuit(p: Project, c: Circuit): CircuitResult {
 }
 
 /** Circuits that are plainly for power. Alarms, and whatever is put down as "other", may be wired as lighting is. */
-const POWER = new Set<Circuit['kind']>(['radial', 'cooker', 'shower', 'immersion', 'heating', 'ev', 'motor', 'distribution'])
+const POWER = new Set<Circuit['kind']>(['radial', 'cooker', 'shower', 'immersion', 'heating', 'ev', 'motor', 'solar', 'distribution'])
 
 const putBy = (p: Project, c: Circuit, i: Issue) => isAway(p, issueKey(c.id, i), issueKind(i), i.measured)
 
@@ -643,9 +677,12 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   const zsExpected = zb.z + r1r2
   const zsDesign = zb.hot + r1r2 * tempFactor(cable.temp)
   const tt = p.supply.earthing === 'TT'
-  const socketCircuit = c.kind === 'ring' || c.kind === 'radial' || pts.some((pt) => isSocket(pt.kind))
+  // only what is fixed to it: a radial with nothing on it yet is taken to be for sockets
+  const socketCircuit = c.kind === 'ring' || (c.kind === 'radial' && !pts.length) || pts.some((pt) => isSocket(pt.kind) || pt.kind === 'hook-up')
   const time: 0.4 | 5 = c.kind === 'distribution' || In > 63 || (In > 32 && !socketCircuit) ? 5 : 0.4
   const rcd = rcdOf(c, board, p)
+  // a fuse or breaker that disconnects by itself on a TT supply is held to the ordinary times, given the bonding is in place (note to Table 41.1)
+  const within = !tt || !rcd ? time : time === 5 ? 1 : 0.2
   const rcdZs = rcd?.idn ? maxZsRcd(rcd.idn) : undefined
   let zsMax = maxZs(c.ocpd, time, p.supply.u0)
   let zsByRcd = false
@@ -680,7 +717,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       })
       zsMax = rz
     } else {
-      issues.push({ code: 'zs', measured: byDrawing, level: 'fail', text: `Zs ${zsDesign.toFixed(2)} Ω exceeds the maximum ${zsMax.toFixed(2)} Ω for ${time} s disconnection.`, reg: '411.4.4' })
+      issues.push({ code: 'zs', measured: byDrawing, level: 'fail', text: `Zs ${zsDesign.toFixed(2)} Ω exceeds the maximum ${zsMax.toFixed(2)} Ω for ${within} s disconnection.`, reg: '411.4.4' })
     }
   }
   // to the two places it is read and shown to: a reading that is the limit is within it
@@ -699,8 +736,8 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       }
     } else if (c.ocpd.type !== 'MCB' && c.ocpd.type !== 'RCBO' && zsMax !== undefined && !zsByRcd) {
       const ia = (p.supply.u0 * CMIN) / zsMax
-      // the maker's figure for a moulded-case breaker is for its instantaneous trip
-      const t = c.ocpd.type === 'MCCB' ? 0.1 : time
+      // a breaker is held to its instantaneous trip: how much of a bigger fault gets through these two is for their makers to say
+      const t = OCPD_TYPE[c.ocpd.type].fuse ? time : 0.1
       cpcMin = adiabaticCsa(ia, t, cable.k)
       if (c.cpc < cpcMin) {
         issues.push({ code: 'earth-size', level: 'warn', text: `cpc ${c.cpc} mm² is below the ${cpcMin.toFixed(1)} mm² adiabatic minimum at ${Math.round(ia)} A for ${t} s.`, reg: '543.1.3' })
@@ -729,8 +766,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     }
     const inBath = pts.some((pt) => {
       const loc = findLevel(p, pt.buildingId, pt.levelId)
-      const room = roomForItem(loc?.l, pt)
-      return room?.type === 'bathroom'
+      return hasBath(roomForItem(loc?.l, pt)?.type)
     })
     if (inBath) issues.push({ code: 'rcd-bath', level: 'warn', text: 'Circuits serving a location containing a bath or shower need 30 mA RCD protection.', reg: '701.411.3.3' })
   }
@@ -739,6 +775,14 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
   }
   if (c.kind === 'ev' && rcd?.type === 'AC') {
     issues.push({ code: 'ev-rcd', level: 'warn', text: 'EV charging needs a Type A RCD with DC fault protection, or a Type B RCD.', reg: '722.531.3.101' })
+  }
+  if (givesBack(c, pts)) {
+    // a fuse does not mind which way it goes
+    const breaker = OCPD_TYPE[c.ocpd.type].fuse ? '' : c.ocpd.type === 'RCBO' ? 'the RCBO' : 'the breaker'
+    const both = [breaker, rcd && c.ocpd.type !== 'RCBO' ? 'the RCD' : ''].filter(Boolean).join(' and ')
+    if (both) {
+      issues.push({ code: 'both-ways', level: 'info', text: `Power comes back to the board along this circuit, so ${both} must be made for it to flow either way. One marked “in” and “out”, or “line” and “load”, is not.${rcd ? ' The maker of the inverter says which type of RCD it needs.' : ''}`, reg: '530.3.201' })
+    }
   }
   if (rcd?.type === 'AC') {
     issues.push({ code: 'type-ac', level: 'info', text: 'Type AC RCDs suit only loads with no DC components; Type A is the usual minimum.', reg: '531.3.3' })
@@ -754,7 +798,13 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
       const r1 = ((mixed ? ringInfo(weighted(g, 'line'))!.loop : loop) * k * r1m) / 1000
       const r2 = ((mixed ? ringInfo(weighted(g, 'earth'))!.loop : loop) * k * r2m) / 1000
       const all = ringSum({ r1, rn: r1, r2 }, spur && { m: spur.m, r1m, r2m })
-      ringOut = { loop: loop * k, r1, rn: r1, r2, crossLN: all.ln, crossLE: all.le, ...(spur ? { spur: { ...spur, ln: all.spurLn, le: all.spurLe } } : {}) }
+      let top = all.spurLe
+      // a spur typed in with the length is the longest there is; otherwise it is whichever of those drawn reads the most
+      if (ring && !(lengthSource === 'manual' && c.spurLength)) {
+        const [sl, se] = mixed ? [ringInfo(weighted(g, 'line'))!.spur, ringInfo(weighted(g, 'earth'))!.spur] : [ring.spur, ring.spur]
+        sl.forEach((m, i) => isFinite(m) && (top = Math.max(top, all.le + (k * (m * r1m + se[i] * r2m)) / 1000)))
+      }
+      ringOut = { loop: loop * k, r1, rn: r1, r2, crossLN: all.ln, crossLE: all.le, top, ...(spur ? { spur: { ...spur, ln: all.spurLn, le: all.spurLe } } : {}) }
     }
   }
 
@@ -806,6 +856,7 @@ function calc(p: Project, j: Job, c: Circuit): CircuitResult {
     zsDesign,
     zsExpected,
     time,
+    within,
     zsMax,
     zsMaxMeasured,
     zsByRcd,
@@ -943,6 +994,12 @@ export function pointExpectations(_p: Project, res: CircuitResult): Map<string, 
   return out
 }
 
+/**
+ * What the R1+R2 of a circuit ought to be read as: at its furthest point, or the highest at the sockets of a ring with the ends
+ * joined across. One on a spur near the board reads more like that than anything does with the ring closed.
+ */
+export const r1r2Read = (r: CircuitResult): number => r.ring?.top ?? r.r1r2
+
 /** What to make of a measured Zs: nothing where it is within the limit. Above it, an RCD may still do the disconnecting. */
 export function judgeZs(r: CircuitResult, zs: number | undefined): { code: string; level: 'fail' | 'warn'; text: string } | undefined {
   if (zs === undefined || r.zsMaxMeasured === undefined || zs <= r.zsMaxMeasured) return undefined
@@ -1000,6 +1057,8 @@ export interface FaultFinding {
   cableIds: ID[]
   /** Point ids either side of the suspected fault. */
   pointIds: ID[]
+  /** It was told from the other readings, not from the lengths drawn. */
+  apart?: boolean
 }
 
 interface Reading {
@@ -1089,18 +1148,70 @@ function ringFault(p: Project, res: CircuitResult, rows: Reading[], badRows: Rea
 }
 
 /**
+ * With the ends of a ring joined across, every socket on it reads much the same, and one on a spur that much more. So a reading
+ * that stands out from the rest is at fault where it was taken. They are held against each other: a ring that is longer than it
+ * was drawn reads higher all the way round, and that says nothing about any one socket.
+ */
+function oddSocket(p: Project, res: CircuitResult, exp: Map<string, PointExpectation>): FaultFinding | undefined {
+  const g = res.graph
+  let worst: { id: ID; what: string; v: number; rest: number } | undefined
+  let read = 0
+  for (const [key, cross, what] of [
+    ['ringLE', res.ring?.crossLE, 'Line to cpc'],
+    ['ringLN', res.ring?.crossLN, 'Line to neutral'],
+  ] as const) {
+    const rows = pointsOf(p, res.circuit.id).flatMap((pt) => {
+      const v = pt.test[key]
+      if (v === undefined) return []
+      const e = exp.get(`p:${pt.id}`)?.[key]
+      return [{ id: pt.id, v, spur: e === undefined || cross === undefined ? 0 : Math.max(0, e - cross) }]
+    })
+    read += rows.length
+    const sound = rows.filter((r) => !isOpen(r.v)).map((r) => r.v - r.spur).sort((a, b) => a - b)
+    if (!sound.length) {
+      if (rows.length > 1) return { kind: 'open', apart: true, text: `${what} reads open circuit at every socket: see that the ends of the ring are joined across at the board.`, cableIds: [], pointIds: [] }
+      if (!rows.length) continue
+    }
+    // the middle one of them; one on its own has only the length to go by
+    const rest = sound.length > 1 || rows.length > 1 ? sound[(sound.length - 1) >> 1] : res.loose ? undefined : cross
+    for (const r of rows) {
+      if (!isOpen(r.v) && (rest === undefined || !high(r.v, rest + r.spur))) continue
+      if (!worst || (isOpen(r.v) ? !isOpen(worst.v) : !isOpen(worst.v) && r.v > worst.v)) worst = { id: r.id, what, v: r.v, rest: (rest ?? 0) + r.spur }
+    }
+  }
+  if (worst) {
+    const ref = { t: 'p', id: worst.id } as const
+    const i = g.index.get(nodeKey(ref))
+    const open = isOpen(worst.v)
+    const text = open
+      ? `${worst.what} reads open circuit at ${nodeName(p, ref)}, with the ends of the ring joined across: a conductor is out of its terminal there, or it is not on the ring.`
+      : `${worst.what} reads ${worst.v.toFixed(2)} Ω at ${nodeName(p, ref)}, where about ${worst.rest.toFixed(2)} Ω is what the rest of the ring gives: a loose connection there, or a spur that is not drawn.`
+    return { kind: open ? 'open' : 'high', apart: true, text, cableIds: g.edges.filter((e) => e.a === i || e.b === i).map((e) => e.cable.id), pointIds: [worst.id] }
+  }
+  return read ? { kind: 'ok', text: read === 1 ? 'The one ring reading recorded is about what it should be.' : `The ${read} readings round the ring agree with each other.`, cableIds: [], pointIds: [] } : undefined
+}
+
+/**
  * Compare measured R1+R2 values recorded at points against the model and
  * point at the stretch of cable where the readings first depart from it.
+ * On a ring with nothing wrong there, what was read with its ends joined
+ * across is gone through too.
  */
-export function locateFault(p: Project, res: CircuitResult): FaultFinding {
-  const g = res.graph
+export const locateFault = oncePer((p: Project, res: CircuitResult): FaultFinding => {
   const exp = pointExpectations(p, res)
+  const f = alongRuns(p, res, exp)
+  const odd = res.circuit.kind === 'ring' && f.kind !== 'open' && f.kind !== 'high' ? oddSocket(p, res, exp) : undefined
+  return odd && (odd.kind !== 'ok' || f.kind === 'nodata') ? odd : f
+})
+
+function alongRuns(p: Project, res: CircuitResult, exp: Map<string, PointExpectation>): FaultFinding {
+  const g = res.graph
   /** The cables a reading goes through, nearest the board first. */
   const rows: Reading[] = []
   let tree: ReturnType<typeof pathsFrom> | undefined
-  for (const pt of p.points) {
+  for (const pt of pointsOf(p, res.circuit.id)) {
     // an expected figure carried over says nothing about the wiring
-    if (pt.circuitId !== res.circuit.id || pt.test.r1r2 === undefined || pt.test.expected?.includes('r1r2')) continue
+    if (pt.test.r1r2 === undefined || pt.test.expected?.includes('r1r2')) continue
     const i = g.index.get(`p:${pt.id}`)
     const e = exp.get(`p:${pt.id}`)
     if (i === undefined || !e || !e.connected) continue
@@ -1208,6 +1319,15 @@ export function boardDemand(p: Project, boardId: ID): Demand {
   return demandOf(p, jobOf(p), boardId)
 }
 
+/** What each circuit of a board adds to it, amperes: with all of it on, and as it is used, before the sockets take their share. */
+export function boardLoads(p: Project, boardId: ID): { c: Circuit; all: number; used: number }[] {
+  const j = jobOf(p)
+  return (j.onBoard.get(boardId) ?? NONE).map((c) => {
+    const { all, used } = loadOf(p, j, c, [boardId])
+    return { c, all, used }
+  })
+}
+
 /** What the chargers with load management are down to when everything else is on, of what they can draw. Undefined: there are none, or they need not turn down. */
 export function turnedDown(d: Demand): { to: number; of: number; count: number } | undefined {
   const to = d.managed.reduce((s, x) => s + x.amps, 0)
@@ -1223,10 +1343,11 @@ function demandOf(p: Project, j: Job, boardId: ID, trail: ID[] = []): Demand {
   if (trail.includes(boardId)) return out
   const three = j.boards.get(boardId)?.phases === 3
   const list = (j.onBoard.get(boardId) ?? NONE).map((c) => ({ c, ...loadOf(p, j, c, [...trail, boardId]) }))
-  // of the socket circuits the largest counts in full and the rest at 40 %, phase by phase
+  const sockets = (c: Circuit) => forSockets(c, j.points.get(c.id) ?? NONE)
+  // of the socket circuits the largest counts in full and the rest for their share, phase by phase
   const largest = new Map<string, Circuit>()
-  for (const x of [...list].sort((a, b) => b.ib - a.ib)) {
-    if (x.c.kind !== 'ring' && x.c.kind !== 'radial') continue
+  for (const x of [...list].sort((a, b) => b.used - a.used)) {
+    if (!sockets(x.c)) continue
     const on = three ? x.c.phase : ''
     if (!largest.has(on)) largest.set(on, x.c)
   }
@@ -1234,13 +1355,9 @@ function demandOf(p: Project, j: Job, boardId: ID, trail: ID[] = []): Demand {
   const full = { L1: 0, L2: 0, L3: 0 }
   let connected = 0
   let diversified = 0
-  for (const { c, ib, managed, plainEv } of list) {
-    let d = ib
-    if (c.kind === 'lighting') d = ib * 0.66
-    else if (c.kind === 'ring' || c.kind === 'radial') d = top.has(c) ? ib : ib * 0.4
-    else if (c.kind === 'cooker') d = Math.min(ib, 10) + Math.max(0, ib - 10) * 0.3
-    else if (c.kind === 'fire') d = Math.min(ib, 1)
-    connected += ib
+  for (const { c, ib, all, used, managed, plainEv } of list) {
+    const d = sockets(c) && !top.has(c) ? used * shareOf('sockets', 1) : used
+    connected += all
     // chargers that turn themselves down come last, below
     const later = managed.map((x) => ({ ...x, amps: ib > 0 ? (x.amps * d) / ib : 0 }))
     out.managed.push(...later)
@@ -1249,7 +1366,7 @@ function demandOf(p: Project, j: Job, boardId: ID, trail: ID[] = []): Demand {
     for (const k of PHASES)
       if (c.phase === '3P' || c.phase === k) {
         out.perPhase[k] += later.reduce((t, x) => t - (x.on.includes(k) ? x.amps : 0), d)
-        full[k] += ib
+        full[k] += all
       }
   }
   if (out.managed.length) {

@@ -139,7 +139,7 @@ export function makeAttic(b: Building, levelId: ID): boolean {
 }
 
 /** Nothing has been put in it, drawn in it or written about it: it can come and go with the roof. */
-function untouched(p: Project, l: Level): boolean {
+export function untouched(p: Project, l: Level): boolean {
   if (l.walls.length || l.openings.length || l.stairs.length || l.underlay || l.roofWindows?.length) return false
   if (l.rooms.some((r) => r.notes || !AS_LAID.test(r.name))) return false
   const on = (list: { levelId?: ID }[]) => list.some((x) => x.levelId === l.id)

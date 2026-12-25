@@ -4,18 +4,22 @@
 import { create } from 'zustand'
 import { buildOf } from '../model/backup'
 import { settingsOn } from '../model/company'
-import { dropInvoice, dropPaper, paperId, papersOf, type PaperKind } from '../model/papers'
-import { fmtDate } from '../model/progress'
-import { addDays, money, priceUp, tradeOf } from '../model/quote'
+import { addPaper, copyPaper, dropInvoice, dropPaper, freeSeq, paperId, paperJob, papersOf, putBack, setInvoiceStep, setQuoteStep, sumsFor, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
+import { noParty, only } from '../model/party'
+import { fmtDate, localToday } from '../model/progress'
+import { addDays, goesOn, makeInvoice, money, newLine, numberFor, paidTo, standsFor, tradeOf } from '../model/quote'
 import { migrate, useStore, wayBack } from '../model/store'
-import type { ID, Project, Quote, Trade } from '../model/types'
+import type { ID, Party, Project, Quote, Trade } from '../model/types'
 import { twice } from '../ui/lazy'
 import { showPdf } from '../ui/pdf'
+import { changeJob, openAt, run } from './jobs'
 
 export interface PaperAt {
   job: ID
   paper: ID
   kind: PaperKind
+  /** They have had it: this is to ask for an answer, or for the money. */
+  again?: boolean
 }
 const st = () => useStore.getState()
 const openId = () => (st().own ?? st().project)?.id
@@ -29,7 +33,8 @@ export async function readPaper(at: Pick<PaperAt, 'job' | 'paper'>): Promise<{ p
 
 export const paperNo = (q: Quote, kind: PaperKind) => (kind === 'invoice' ? (q.invoice?.number ?? '') : q.number)
 export const trade = () => tradeOf(st().settings)
-export const sumOf = (p: Project, q: Quote) => priceUp(p, q, trade().prices)
+/** What it comes to: as an invoice, less what has been asked for on it already. */
+export const sumOf = (p: Project, q: Quote, kind: PaperKind = 'quote') => sumsFor(p, q, kind, trade().prices)
 
 /** The PDF of it, as it would be sent now. */
 export async function makePaper(p: Project, q: Quote, kind: PaperKind): Promise<{ blob: Blob; name: string } | undefined> {
@@ -45,9 +50,10 @@ export async function makePaper(p: Project, q: Quote, kind: PaperKind): Promise<
 }
 
 /** What it is called, and the few words that go with it. */
-export function coverOf(p: Project, q: Quote, kind: PaperKind): { title: string; text: string } {
+export function coverOf(p: Project, as: Quote, kind: PaperKind): { title: string; text: string } {
+  const q = goesOn(as, kind, localToday())
   const company = settingsOn(p, st().settings).company.name.trim()
-  const { total } = sumOf(p, q)
+  const { total } = sumOf(p, q, kind)
   const what = q.title?.trim() || p.name
   const hello = p.client.name.trim() ? `Hello ${p.client.name.trim()},\n\n` : ''
   const end = company ? `\n\n${company}` : ''
@@ -80,6 +86,15 @@ export const setTrade = (fn: (t: Trade) => void) =>
     fn(s.trade)
   })
 
+/** The same, with the next numbers to give out being ones that nothing here has. */
+export function tradeNext(): Trade {
+  const t = trade()
+  const { index } = st()
+  return { ...t, quoteSeq: freeSeq(index, 'quote', t.quoteSeq), invoiceSeq: freeSeq(index, 'invoice', t.invoiceSeq) }
+}
+/** The number of this sort that `t` had next has been used. */
+export const took = (kind: PaperKind, t: Trade) => setTrade((x) => void (kind === 'invoice' ? (x.invoiceSeq = t.invoiceSeq + 1) : (x.quoteSeq = t.quoteSeq + 1)))
+
 export async function lookAtPaper(at: PaperAt): Promise<void> {
   const got = await readPaper(at)
   if (!got) return st().toast('That one could not be found.')
@@ -87,12 +102,43 @@ export async function lookAtPaper(at: PaperAt): Promise<void> {
   if (file) showPdf({ ...file, ...coverOf(got.p, got.q, at.kind), send: () => sendPaper(at), sendLabel: at.kind === 'invoice' ? 'Send the invoice' : 'Send the quote' })
 }
 
-/** Go to where it is written, with a way straight back to here. */
-export async function openPaper(at: PaperAt): Promise<void> {
+/**
+ * A new quote or invoice, opened to be filled in, with a way straight back to here. On a job where there is one, and
+ * otherwise on one of its own for `who`. `title` is what it is for; `details` go on it as what the work is, and `lines` are what
+ * is to be priced, one by one.
+ */
+export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; title?: string; details?: string; lines?: string[] }): Promise<{ job: ID; paper: ID } | undefined> {
   const from = wayBack(st())
-  if (openId() !== at.job) await st().openProject(at.job)
-  if (openId() === at.job) st().setUi({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: at.kind, paperId: at.paper, from })
+  const t = tradeNext()
+  const title = o.title?.trim() ?? ''
+  let id: ID | undefined
+  const put = (d: Project) => {
+    // a job of its own is called what the paper is for, and need not say it twice
+    const q = addPaper(d, kind, t, o.job ? title : '')
+    if (o.details?.trim()) q.intro = o.details.trim()
+    for (const text of o.lines ?? []) q.lines.push({ ...newLine(), text })
+    // what is charged for has been said line by line: none of it is worked out from the drawing
+    if (o.lines?.length) q.plain = true
+    id = paperId(q)
+  }
+  if (o.job) {
+    if (openId() !== o.job) await st().openProject(o.job)
+    if (openId() !== o.job) return undefined
+    st().mutate(put)
+  } else
+    await st().createProject('', false, undefined, (d) => {
+      paperJob(d, only(o.who ?? noParty(), ['name', 'email', 'phone', 'address', 'postcode']), title)
+      put(d)
+    })
+  const job = openId()
+  if (!id || !job) return undefined
+  took(kind, t)
+  st().setUi({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: kind, paperId: id, from })
+  return { job, paper: id }
 }
+
+/** Go to where it is written, with a way straight back to here. */
+export const openPaper = (at: PaperAt): Promise<boolean> => openAt(at.job, { tab: 'more', moreView: 'prices', pricePage: at.kind, paperId: at.paper })
 
 /** Delete one, with a way to have it back. */
 export async function deletePaper(at: PaperAt): Promise<void> {
@@ -114,23 +160,112 @@ export async function deletePaper(at: PaperAt): Promise<void> {
     return key ? st().toastWith(`${what} deleted`, { label: 'Undo', run: () => void st().unbin(key) }) : st().toast(`${what} deleted`)
   }
   await changePaper(at, drop)
-  st().toastWith(`${what} deleted`, {
-    label: 'Undo',
-    run: () =>
-      void (async () => {
-        const back = JSON.parse(was) as Quote
-        const put = (d: Project) => {
-          if (d.quote && paperId(d.quote) === at.paper) d.quote = back
-          else if (d.quotes?.some((q) => paperId(q) === at.paper)) d.quotes = d.quotes.map((q) => (paperId(q) === at.paper ? back : q))
-          else if (d.quote) (d.quotes ??= []).push(back)
-          else d.quote = back
-          if (status) d.status = status
-          else delete d.status
-        }
-        if (openId() === at.job) st().mutate(put)
-        else await st().changeOther(at.job, put)
-      })(),
+  st().toastWith(`${what} deleted`, { label: 'Undo', run: () => run(asItWas(at.job, was, status)) })
+}
+
+/** A quote or an invoice put back in a job that may not be open, with how far the job had got. */
+const asItWas = (job: ID, was: string, status: Project['status']) =>
+  changeJob(job, (d) => {
+    putBack(d, JSON.parse(was) as Quote)
+    if (status) d.status = status
+    else delete d.status
   })
+
+// ───────────────────────── what is said of one from a list of them ─────────────────────────
+
+/** Change one, and say what was done with a way back. */
+async function did(at: Pick<PaperAt, 'job' | 'paper'>, words: string, fn: (q: Quote, job: Project) => void): Promise<void> {
+  const got = await readPaper(at)
+  if (!got) return st().toast('That one could not be found.')
+  const was = JSON.stringify(got.q)
+  const { status } = got.p
+  if (!(await changePaper(at, fn))) return
+  if (openId() === at.job) return st().toastUndo(words)
+  st().toastWith(words, { label: 'Undo', run: () => run(asItWas(at.job, was, status)) })
+}
+const named = (at: PaperAt, no: string) => `${at.kind === 'invoice' ? 'Invoice' : 'Quote'} ${no}`.trim()
+
+/** Where a quote has got to: they said yes, or no, or have not answered after all. */
+export function answerIs(at: PaperAt, no: string, to: QuoteStep): Promise<void> {
+  const words: Record<QuoteStep, string> = { accepted: `They said yes to quote ${no}`, declined: `They said no to quote ${no}`, sent: `Quote ${no} is waiting for an answer`, draft: `Quote ${no} is not sent` }
+  return did(at, words[to], (q, job) => setQuoteStep(job, q, to, sumOf(job, q), trade()))
+}
+
+/** Where an invoice has got to. */
+export const invoiceIs = (at: PaperAt, no: string, to: InvoiceStep): Promise<void> =>
+  did(at, `${named(at, no)} is ${to === 'paid' ? 'paid' : to === 'sent' ? 'still to be paid' : 'not sent'}`, (q, job) => setInvoiceStep(job, q, to, sumOf(job, q, 'invoice'), trade()))
+
+/** Asked for an answer, or reminded of what is owed, today. `longer`: a quote then stands for another month. */
+export const askedToday = (at: PaperAt, no: string, longer = false): Promise<void> =>
+  did(at, at.kind === 'invoice' ? `${named(at, no)}: reminded today` : `${named(at, no)}: asked today`, (q) => {
+    if (at.kind === 'invoice') q.invoice!.asked = localToday()
+    else q.asked = localToday()
+    if (longer) standsFor(q, MONTH, localToday())
+  })
+
+const MONTH = 30
+export const anotherMonth = (at: PaperAt, no: string): Promise<void> => did(at, `${named(at, no)} stands until ${fmtDate(addDays(localToday(), MONTH))}`, (q) => standsFor(q, MONTH, localToday()))
+
+/** The whole of a quote on an invoice, or what is left of it, opened to be looked over and sent. */
+export async function makeInvoiceOf(at: Pick<PaperAt, 'job' | 'paper'>): Promise<void> {
+  // from the quote's own page it is only the other half of the same thing, and the way back is still to where they came from
+  if (openId() === at.job && st().ui.screen === 'project') st().setUi({ tab: 'more', moreView: 'prices', pricePage: 'invoice', paperId: at.paper })
+  else if (!(await openPaper({ ...at, kind: 'invoice' }))) return
+  const t = tradeNext()
+  if (!(await changePaper(at, (q) => makeInvoice(q, t)))) return
+  took('invoice', t)
+  st().toastUndo('Invoice made from the quote')
+}
+
+/** A number of its own, where another has the one it was given. */
+export async function newNumber(at: PaperAt, no: string): Promise<void> {
+  const t = tradeNext()
+  const next = numberFor(at.kind, at.kind === 'invoice' ? t.invoiceSeq : t.quoteSeq)
+  await did(at, `${named(at, no)} is now ${next}`, (q) => {
+    if (at.kind === 'invoice') q.invoice!.number = next
+    else q.number = next
+  })
+  took(at.kind, t)
+}
+
+/** The same again under a new number, opened. */
+export async function sameAgain(at: PaperAt): Promise<void> {
+  const from = wayBack(st())
+  if (openId() !== at.job) await st().openProject(at.job)
+  if (openId() !== at.job) return
+  const t = tradeNext()
+  let id: ID | undefined
+  let direct = false
+  st().mutate((d) => {
+    const q = copyPaper(d, at.paper, t)
+    id = q && paperId(q)
+    direct = !!q?.direct
+  })
+  if (!id) return
+  const kind: PaperKind = direct ? 'invoice' : 'quote'
+  took(kind, t)
+  st().setUi({ screen: 'project', tab: 'more', moreView: 'prices', pricePage: kind, paperId: id, from })
+  st().toastUndo(`The same again, as ${numberFor(kind, kind === 'invoice' ? t.invoiceSeq : t.quoteSeq)}`)
+}
+
+/** Polite words to go with asking for an answer, or for the money. */
+export function askingOf(p: Project, q: Quote, kind: PaperKind, longer = false): { title: string; text: string } {
+  const { company } = settingsOn(p, st().settings)
+  const what = q.title?.trim() || p.name
+  const { total } = sumOf(p, q, kind)
+  const today = localToday()
+  const inv = kind === 'invoice' ? q.invoice : undefined
+  const until = longer ? addDays(today, MONTH) : addDays(q.date, q.validDays)
+  const said = inv
+    ? [
+        `This is a reminder that invoice ${inv.number} for ${what} ${addDays(inv.date, inv.dueDays) < today ? 'was' : 'is'} due by ${fmtDate(addDays(inv.date, inv.dueDays))}, and ${money(Math.round((total - (inv.paid ?? 0)) * 100) / 100)} is still to pay. If you have paid it in the last day or two, thank you, and please ignore this.`,
+        paidTo(p, q, trade()).payTo.trim() && `How to pay:\n${paidTo(p, q, trade()).payTo.trim()}`,
+      ]
+    : [`Have you had a chance to look at quote ${q.number} for ${what}, ${money(total)}? ${until < today ? `It stood until ${fmtDate(until)}.` : `It stands until ${fmtDate(until)}.`} If you would like to go ahead, or want anything changed, just let me know.`]
+  return {
+    title: inv ? `Invoice ${inv.number} — ${what}` : `Quote ${q.number} — ${what}`,
+    text: [p.client.name.trim() ? `Hello ${p.client.name.trim()},` : 'Hello,', ...said, [company.name, company.phone].map((x) => x.trim()).filter(Boolean).join('\n')].filter(Boolean).join('\n\n'),
+  }
 }
 
 /** The one being sent: its sheet opens over whatever is on the screen. */

@@ -135,7 +135,7 @@ export function GardenEditor({ id }: { id: ID }) {
           </>
         )}
       </dl>
-      <Text label="Remarks" value={g.notes ?? ''} area rows={2} onChange={(v) => set((x) => void (x.notes = v), `gno${id}`)} />
+
       <NotesOn on={{ t: 'ground', id }} />
       <div className="tiny faint">
         Drag a corner to move it, a hollow handle to make a new corner, or the middle to move the whole thing.

@@ -1,7 +1,7 @@
 // Pure operations on a (draft) project. Used by the store inside immer
 // producers and by the demo builder.
 
-import { BELOW_GROUND, bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomForItem, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
+import { type Put, BELOW_GROUND, bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomBehind, roomForItem, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
 import { overlap } from '../geom/regions'
 import { keepOpenings } from './openings'
 import { CABLE_TYPE } from '../elec/bs7671'
@@ -9,6 +9,7 @@ import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catal
 import { mergeSpec, usualCpc } from '../elec/cables'
 import { graphOf, ringInfo } from '../elec/network'
 import { autoSwitch, isLighting, isSwitch, noteCut, rewireLighting, roleFor, tidySwitching, tieDrawn, unCut } from './lighting'
+import { uniqueName, wayRef } from './ways'
 import type {
   Asset,
   AssetCategory,
@@ -35,6 +36,12 @@ import type {
 } from './types'
 
 export const uid = (): ID => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+/** "1 room", "3 rooms". */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+/** "a, b and c". */
+export const inWords = (xs: readonly string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : (xs[0] ?? ''))
+/** More than one building on the job, not counting its garden: only then is the building said along with the room. */
+export const severalBuildings = (p: Project) => p.buildings.filter((b) => !b.grounds).length > 1
 export const nowIso = () => new Date().toISOString()
 /** Today's date where the engineer is (not in UTC, which is yesterday or tomorrow for part of the day), yyyy-mm-dd. */
 export const today = () => {
@@ -70,6 +77,7 @@ export function defaultSupply(): Supply {
     dno: '',
     mpan: '',
     polarityConfirmed: false,
+    said: [],
   }
 }
 
@@ -278,6 +286,11 @@ export function addLevelLike(p: Project, buildingId: ID, levelId: ID): Level | u
   const nl = addLevel(p, buildingId)
   if (!src || !nl) return nl
   nl.height = src.height
+  return wallsLike(src, nl)
+}
+
+/** Give a storey with nothing on it the walls and windows of another. */
+export function wallsLike(src: Level, nl: Level): Level {
   nl.walls = (src.walls ?? []).map((w) => ({ ...w, id: uid(), a: { ...w.a }, b: { ...w.b } }))
   // the same shapes, but left unlabelled: the rooms upstairs are rarely the rooms downstairs
   nl.rooms = src.rooms
@@ -494,7 +507,8 @@ export function addBoard(p: Project, at: Placed, opts: Partial<Board> = {}): Boa
     id: uid(),
     name: n === 0 ? 'Consumer unit' : `DB${n + 1}`,
     kind: n === 0 ? 'consumer-unit' : 'distribution-board',
-    phases: 1,
+    // on as many phases as the supply it comes straight off
+    phases: opts.fedBy && opts.fedBy !== 'origin' ? 1 : p.supply.phases,
     ways: 12,
     mainType: 'switch',
     mainRating: 100,
@@ -502,6 +516,8 @@ export function addBoard(p: Project, at: Placed, opts: Partial<Board> = {}): Boa
     fedBy: 'origin',
     spd: true,
     spdType: 'T2',
+    // made with its main device given, it is somebody's word; made bare, it is only what a new board starts with
+    said: opts.mainRating !== undefined || opts.mainType !== undefined,
     make: '',
     notes: '',
     ...at,
@@ -650,11 +666,14 @@ export function addCircuit(p: Project, boardId: ID, templateId: string, opts: Pa
   const slot = nextSlot(p, boardId, opts.phase)
   const usedColors = new Set(p.circuits.map((c) => c.color))
   const color = CIRCUIT_COLORS.find((c) => !usedColors.has(c)) ?? CIRCUIT_COLORS[p.circuits.length % CIRCUIT_COLORS.length]
+  // what is on it, rather than how it goes round or what it is buried in
+  const [what, more] = t.label.split(',')[0].split(' — ')
+  const name = more && /^(ring|radial)/i.test(what) ? more.replace(/^./, (m) => m.toUpperCase()) : what.split(' / ')[0]
   const c: Circuit = {
     id: uid(),
     boardId,
     ...slot,
-    name: t.label.split(',')[0].split(' — ').pop()!.replace(/^./, (m) => m.toUpperCase()),
+    name: uniqueName(p, name),
     kind: t.kind,
     color,
     ocpd: { ...t.ocpd },
@@ -692,7 +711,7 @@ export function duplicateCircuit(p: Project, id: ID): Circuit | undefined {
     ...rest,
     ...nextSlot(p, src.boardId, src.phase === '3P' ? '3P' : undefined),
     id: uid(),
-    name: `${src.name} (copy)`,
+    name: uniqueName(p, src.name),
     notes: '',
     test: {},
     ocpd: { ...src.ocpd },
@@ -1013,20 +1032,29 @@ export function removeCircuit(p: Project, id: ID, withPoints = true) {
   tidySwitching(p)
 }
 
-export function removeBoard(p: Project, id: ID) {
-  for (const c of p.circuits.filter((x) => x.boardId === id)) removeCircuit(p, c.id)
+/** The items on the circuits of these boards, but for any that are on a storey that is going itself. */
+export function fedFrom(p: Project, boards: readonly Board[], going: ReadonlySet<ID> = new Set()): Point[] {
+  const theirs = new Set(boards.map((b) => b.id))
+  const circuits = new Set(p.circuits.filter((c) => theirs.has(c.boardId)).map((c) => c.id))
+  return p.points.filter((x) => x.circuitId && circuits.has(x.circuitId) && !going.has(x.levelId))
+}
+
+/** `keep`: what was wired from it stays where it is, waiting to be wired again. */
+export function removeBoard(p: Project, id: ID, keep = false) {
+  for (const c of p.circuits.filter((x) => x.boardId === id)) removeCircuit(p, c.id, !keep)
   p.cables = p.cables.filter((c) => !(c.a.t === 'b' && c.a.id === id) && !(c.b.t === 'b' && c.b.id === id))
   p.boards = p.boards.filter((b) => b.id !== id)
 }
 
-export function removeLevelItems(p: Project, levelId: ID) {
+/** `keep`: what its boards feed on other storeys stays, waiting to be wired again. */
+function removeLevelItems(p: Project, levelId: ID, keep: boolean) {
   for (const pt of p.points.filter((x) => x.levelId === levelId)) removePoint(p, pt.id)
-  for (const b of p.boards.filter((x) => x.levelId === levelId)) removeBoard(p, b.id)
+  for (const b of p.boards.filter((x) => x.levelId === levelId)) removeBoard(p, b.id, keep)
   p.assets = p.assets.filter((a) => a.levelId !== levelId)
   p.observations = p.observations.filter((o) => o.levelId !== levelId)
 }
 
-export function removeLevel(p: Project, buildingId: ID, levelId: ID) {
+export function removeLevel(p: Project, buildingId: ID, levelId: ID, keep = false) {
   const b = p.buildings.find((x) => x.id === buildingId)
   const going = b?.levels.find((l) => l.id === levelId)
   // a building keeps at least one storey, not counting its attic
@@ -1035,7 +1063,7 @@ export function removeLevel(p: Project, buildingId: ID, levelId: ID) {
   else if (going.attic) b.noAttic = true
   // the attic over its lower roofs goes with it
   const gone = b.levels.filter((l) => l.id === levelId || l.attic?.over === levelId).map((l) => l.id)
-  for (const id of gone) removeLevelItems(p, id)
+  for (const id of gone) removeLevelItems(p, id, keep)
   if (!going.attic) closeUp(b, going)
   b.levels = b.levels.filter((l) => !gone.includes(l.id))
 }
@@ -1057,14 +1085,17 @@ function closeUp(b: Building, going: Level) {
   for (const l of usual) l.name = storeyName(left, l.elevation, l.id)
 }
 
-export function removeBuilding(p: Project, buildingId: ID) {
+export function removeBuilding(p: Project, buildingId: ID, keep = false) {
   const b = p.buildings.find((x) => x.id === buildingId)
   if (!b) return
   // a project keeps at least one building, and a site keeps its grounds
   if (b.grounds ? p.kind === 'site' : p.buildings.filter((x) => !x.grounds).length <= 1) return
-  for (const l of b.levels) removeLevelItems(p, l.id)
+  for (const l of b.levels) removeLevelItems(p, l.id, keep)
   p.buildings = p.buildings.filter((x) => x.id !== buildingId)
-  if (b.grounds) p.roads = []
+  if (b.grounds) {
+    p.roads = []
+    delete p.ground
+  }
   if (p.progress) p.progress.stages = p.progress.stages.filter((s) => s.buildingId !== buildingId)
 }
 
@@ -1093,8 +1124,9 @@ export function addAsset(p: Project, at: Placed, name: string, category: AssetCa
   return a
 }
 
+/** An observation has no code until somebody has chosen one. */
 export function addObservation(p: Project, o: Partial<Observation>): Observation {
-  const ob: Observation = { id: uid(), code: 'C3', text: '', where: '', created: nowIso(), resolved: false, ...o }
+  const ob: Observation = { id: uid(), code: '', text: '', where: '', created: nowIso(), resolved: false, ...o }
   p.observations.push(ob)
   return ob
 }
@@ -1124,7 +1156,7 @@ export function normaliseCable(c: Circuit) {
 
 export function circuitRef(p: Project, c: Circuit): string {
   const b = p.boards.find((x) => x.id === c.boardId)
-  return b && b.phases === 3 && c.phase !== '3P' ? `${c.way}${c.phase}` : String(c.way)
+  return b ? wayRef(b, c) : String(c.way)
 }
 
 export function itemName(p: Project, pt: Point): string {
@@ -1141,10 +1173,10 @@ export function findOpening(p: Project, id: ID): { b: Building; l: Level; o: Ope
   return undefined
 }
 
-/** Everything that sits inside a room. */
-export function roomContents(p: Project, levelId: ID, level: Level, roomId: ID | undefined) {
-  const inRoom = (it: { levelId?: ID; x?: number; y?: number; angle?: number }) =>
-    it.levelId === levelId && it.x !== undefined && it.y !== undefined && roomForItem(level, { x: it.x, y: it.y, angle: it.angle ?? 0 })?.id === roomId
+/** Everything that sits inside a room. With `walls`, what is on the outside of its walls as well: that goes when they do. */
+export function roomContents(p: Project, levelId: ID, level: Level, roomId: ID | undefined, walls = false) {
+  const of = walls ? roomBehind : roomForItem
+  const inRoom = (it: Partial<Put> & { levelId?: ID }) => it.levelId === levelId && it.x !== undefined && it.y !== undefined && of(level, it as Put)?.id === roomId
   return {
     boards: p.boards.filter(inRoom),
     points: p.points.filter(inRoom),
