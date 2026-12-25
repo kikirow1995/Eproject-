@@ -5,15 +5,16 @@ import { settleAttics } from '../model/attic'
 import { defaultSettings } from '../model/store'
 import { buildDemo, buildSiteDemo } from '../model/demo'
 import { POINT_KINDS } from '../model/catalog'
+import { newProject } from '../model/ops'
 import { lastInspection } from '../certs/follow'
 import { newQuote, makeInvoice, tradeOf } from '../model/quote'
-import type { Certificate } from '../model/types'
+import type { Certificate, Project } from '../model/types'
 import { PointSymbol } from '../plan/symbols'
 import { buildChartPdf } from './chartPdf'
 import { box, Board2D, grow, readPath, ring } from './draw'
-import { onPaper } from './kit'
+import { folded, onPaper } from './kit'
 import { buildPlanPdf } from './planPdf'
-import { buildQuotePdf } from './quotePdf'
+import { buildQuotePdf, headOf } from './quotePdf'
 import { defaultChartOpts, defaultPlanOpts, drawnAs, nextRev, sheets } from './sheets'
 
 const s = defaultSettings()
@@ -193,5 +194,51 @@ describe('the quote and the invoice', () => {
     const doc = await buildQuotePdf(p, q, s, 'invoice')
     expect(doc.getNumberOfPages()).toBeGreaterThan(1)
     expect(text(doc)).not.toMatch(/NaN|undefined/)
+  })
+
+  /** Pat's job, with the postcode in the box for the address and in its own, as it is very often typed. */
+  const pats = (more: Partial<Project> = {}): Project => {
+    const p = newProject('14 Orchard Road, Westbury, BA13 4XX')
+    const at = { address: '14 Orchard Road\nWestbury, BA13 4XX', postcode: 'BA13 4XX' }
+    return Object.assign(p, { client: { name: 'Pat Lowe', ...at, phone: '', email: 'pat@example.com' }, siteAddress: at.address, sitePostcode: at.postcode }, more)
+  }
+  it('has an address on it once, and each postcode once', async () => {
+    const co = { ...s, company: { ...s.company, name: 'Carter Electrical', address: 'Carter Electrical\nUnit 4, Mill Lane\nWestbury BA13 1AA', postcode: 'BA13 1AA' } }
+    const q = newQuote(tradeOf(s))
+    makeInvoice(q, tradeOf(s))
+    for (const kind of ['quote', 'invoice'] as const) {
+      const said = words(await buildQuotePdf(pats(), q, co, kind)).join('\n')
+      for (const once of ['BA13 1AA', 'BA13 4XX', '14 Orchard Road', 'Pat Lowe', 'Unit 4']) expect(said.split(once).length - 1, `${once} on the ${kind}`).toBe(1)
+    }
+  })
+  it('says what the work is, and where only if that is somewhere else', () => {
+    const q = newQuote(tradeOf(s))
+    const [home, there] = ['14 Orchard Road, Westbury, BA13 4XX', '22 High Street, Trowbridge, BA14 8AA']
+    expect(headOf(pats(), q)).toEqual({ who: { bold: 'Pat Lowe', at: home, more: 'pat@example.com' }, work: { bold: '', at: '', more: '' } })
+    expect(headOf(pats({ name: 'New consumer unit', ref: '114' }), q).work).toEqual({ bold: 'New consumer unit', at: '', more: 'Job 114' })
+    // what was typed for it goes before what the job is called
+    expect(headOf(pats(), { ...q, title: 'Cooker circuit' }).work.bold).toBe('Cooker circuit')
+    expect(headOf(pats({ name: 'Pat Lowe' }), q).work.bold).toBe('')
+    const away = { name: '22 High Street', siteAddress: '22 High Street, Trowbridge', sitePostcode: 'BA14 8AA' }
+    expect(headOf(pats(away), q)).toMatchObject({ who: { at: home }, work: { bold: '', at: there } })
+    // the client has no address of their own yet, or the job has none
+    const none = { name: 'Pat Lowe', address: '', postcode: '', phone: '', email: '' }
+    expect(headOf(pats({ client: none }), q)).toMatchObject({ who: { at: '' }, work: { at: home } })
+    expect(headOf(pats({ siteAddress: '', sitePostcode: '' }), q)).toMatchObject({ who: { at: home }, work: { at: '' } })
+    // only one of the two has its postcode
+    expect(headOf(pats({ client: { ...none, address: '14 Orchard Road, Westbury' } }), q)).toMatchObject({ who: { at: home }, work: { at: '' } })
+  })
+  it('breaks an address after a comma, and never in the middle of a postcode', () => {
+    const doc = new jsPDF()
+    doc.setFontSize(9)
+    const long = 'Flat 3, The Old Corn Exchange, 17 Station Parade, Westbury Leigh, Wiltshire, BA13 4XX'
+    for (let w = 20; w < 150; w += 1) {
+      const lines = folded(doc, long, w)
+      expect(lines.join(' '), `${w} mm`).toBe(long)
+      expect(lines.some((x) => x.includes('BA13 4XX')), `${w} mm`).toBe(true)
+      expect(Math.max(...lines.map((x) => doc.getTextWidth(x)))).toBeLessThanOrEqual(w)
+    }
+    expect(folded(doc, 'Llanfairpwllgwyngyll', 12).join('')).toBe('Llanfairpwllgwyngyll')
+    expect(folded(doc, '', 40)).toEqual([])
   })
 })

@@ -29,6 +29,13 @@ describe('starting a job', () => {
     expect(p.client.address).toBe(PAT.address)
     expect(p.siteAddress).toBe('14 Elm Road')
   })
+  it('takes a postcode typed in both boxes out of the address, and out of the name', () => {
+    const v = { ...noJob(), client: { ...PAT, address: '', postcode: '' }, address: '14 Elm Road, Leeds, LS1 4AB', postcode: 'ls14ab' }
+    const p = newProject(startName(v))
+    fillJob(p, v)
+    expect([p.name, p.siteAddress, p.sitePostcode]).toEqual(['14 Elm Road, Leeds', '14 Elm Road, Leeds', 'LS1 4AB'])
+    expect([p.client.address, p.client.postcode]).toEqual(['14 Elm Road, Leeds', 'LS1 4AB'])
+  })
   it('leaves what is not known blank', () => {
     const p = newProject('x')
     fillJob(p, noJob())
@@ -44,6 +51,10 @@ describe('with a client picked', () => {
   it('asks where it is when their other jobs were somewhere else', () => {
     const [c] = clientsOf([jobAt('14 Elm Road', 'LS1 4AB'), jobAt('16 Elm Road', 'LS1 4AB')])
     expect(forClient(noJob(), PAT, c)).toMatchObject({ address: '', there: false, client: { address: PAT.address } })
+  })
+  it('does not take their own address for another one because of how it was typed', () => {
+    const [c] = clientsOf([jobAt(`${PAT.address}, ${PAT.postcode}`, PAT.postcode), jobAt(PAT.address, '')])
+    expect(forClient(noJob(), PAT, c).there).toBe(true)
   })
   it('leaves an address that was put in first, and knows that they do not live there', () => {
     const v = { ...noJob(), address: '14 Elm Road', postcode: 'LS1 4AB' }
@@ -123,6 +134,12 @@ describe('the same boxes on a job there is already', () => {
     expect([p.sitePostcode, p.client.postcode]).toEqual(['ZZ1 3CD', 'ZZ1 3CD'])
     // to be typed in by itself after all, it starts as it was
     expect(askedOf(p, true).there).toBe(false)
+  })
+  it('has one for both where one of them has the postcode in the address as well', () => {
+    const p = job({ ...at, address: `${at.address}, ${at.postcode}` }, at)
+    expect(askedOf(p).there).toBe(true)
+    // one with no postcode is still asked for it: the other would be lost with the two in one box
+    expect(askedOf(job({ ...at, postcode: '' }, at)).there).toBe(false)
   })
   it('takes the one there is for the other, and leaves two different ones alone', () => {
     const p = job({ address: '', postcode: '' }, { name: 'Pat Lowe', ...at })

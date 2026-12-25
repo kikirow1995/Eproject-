@@ -4,9 +4,10 @@
 
 import { jsPDF } from 'jspdf'
 import { __createTable, __drawTable, type CellDef, type RowInput, type Table, type UserOptions } from 'jspdf-autotable'
+import { addressLines, inLines } from '../model/address'
 import type { Certificate, Project, Settings } from '../model/types'
 import { getPicture } from '../platform/pictures'
-import { ACCENT, AMBER, BAR, clip as clipTo, GREEN, INK, LINE, MUTED, RED, appFont, loadImage, penFor, type RGB } from '../print/kit'
+import { ACCENT, AMBER, BAR, clip as clipTo, folded, GREEN, INK, LINE, MUTED, RED, appFont, loadImage, penFor, type RGB } from '../print/kit'
 import { fileName, frontOf } from './front'
 import { certPhotos, changesIn, issuer } from './life'
 import { certNo, revLabel } from './numbering'
@@ -231,7 +232,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     const pad = 4
     const room = full - 2 * pad - (side ? side + 5 : 0)
     font(13, true)
-    const at = wrap(T(f.address || 'No address given'), room).slice(0, 2)
+    const at = folded(doc, T(f.address || 'No address given'), room).slice(0, 2)
     // what stands side by side is set smaller where it would not all go in
     let size = 9.6
     const wide = () => f.facts.map(([label, v]) => {
@@ -320,7 +321,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   frontStrip()
 
   // who it is from, on every form: a box left blank is there to be seen, not left out
-  const from: Record<string, string> = { ...co, address: [co.address.trim(), co.postcode.trim()].filter(Boolean).join('\n') }
+  const from: Record<string, string> = { ...co, address: inLines(co.address, co.postcode) }
   const firm = layBoxes(
     [
       { id: 'name', label: 'Company name', type: 'text', w: 6 },
@@ -676,11 +677,11 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     const lines = wrap(name, leftW)
     doc.text(lines, x, lines.length > 1 ? 11.6 : 13)
     const below = 16.8 + (lines.length > 1 ? 1.6 : 0)
-    const contact = [[co.address.replace(/\n+/g, ', '), co.postcode].filter(Boolean).join(' '), [co.phone, co.email, co.website].filter(Boolean).join(' · '), [co.scheme, co.registration && `Reg. no. ${co.registration}`].filter(Boolean).join(' · ')].filter(Boolean)
+    const contact = [addressLines(co.address, co.postcode, co.name).join(', '), [co.phone, co.email, co.website].filter(Boolean).join(' · '), [co.scheme, co.registration && `Reg. no. ${co.registration}`].filter(Boolean).join(' · ')].filter(Boolean)
     // everything there is to say, set a little smaller where it would run past the line beneath
     let small = 6.8
     font(small, false, MUTED)
-    const said = () => contact.flatMap((c) => wrap(T(c), leftW))
+    const said = () => contact.flatMap((c) => folded(doc, T(c), leftW))
     while (small > 5 && below + (said().length - 1) * lineH(small) > 27.8) font((small -= 0.2), false, MUTED)
     // the first page has it all in the box beneath
     if (i > 1) doc.text(said(), x, below)

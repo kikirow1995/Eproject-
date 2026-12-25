@@ -3,6 +3,7 @@
 import boldUrl from 'dejavu-fonts-ttf/ttf/DejaVuSansCondensed-Bold.ttf?url'
 import regularUrl from 'dejavu-fonts-ttf/ttf/DejaVuSansCondensed.ttf?url'
 import type { jsPDF } from 'jspdf'
+import { addressLines } from '../model/address'
 import type { Settings } from '../model/types'
 
 export type RGB = [number, number, number]
@@ -114,6 +115,25 @@ export function clip(doc: jsPDF, text: string, width: number, dots = '…'): str
   return t.trimEnd() + dots
 }
 
+/** An address in as few lines as it takes, broken after a comma where it can be: a postcode is never left half on one line and half on the next. */
+export function folded(doc: jsPDF, words: string, width: number): string[] {
+  const out: string[] = []
+  let line = ''
+  for (const part of words.split(/,\s+/)) {
+    const on = line ? `${line}, ${part}` : part
+    if (doc.getTextWidth(`${on},`) <= width) {
+      line = on
+      continue
+    }
+    if (line) out.push(`${line},`)
+    // one too long for a line of its own is broken where it can be, with room left for the comma after it
+    const bits = doc.splitTextToSize(part || ' ', Math.max(4, width - doc.getTextWidth(','))) as string[]
+    out.push(...bits.slice(0, -1))
+    line = bits[bits.length - 1]
+  }
+  return line ? [...out, line] : out
+}
+
 /** The head of a page that goes to a customer: whose it is on the left, what it is on the right. Gives back how far down it came. */
 export async function letterhead(
   doc: jsPDF,
@@ -148,9 +168,9 @@ export async function letterhead(
   }
   ly -= 0.8
   font(8.2, false, MUTED)
-  const lines = [[co.address.replace(/\s*\n\s*/g, ', '), co.postcode].filter(Boolean).join(', '), [co.phone, co.email].filter(Boolean).join('  ·  '), co.website, o.extra ?? ''].filter(Boolean)
+  const lines = [addressLines(co.address, co.postcode, co.name).join(', '), [co.phone, co.email].filter(Boolean).join('  ·  '), co.website, o.extra ?? ''].filter(Boolean)
   for (const ln of lines)
-    for (const part of doc.splitTextToSize(T(ln), room) as string[]) {
+    for (const part of folded(doc, T(ln), room)) {
       doc.text(part, left, ly)
       ly += 3.9
     }

@@ -4,17 +4,42 @@
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { safeName } from '../model/actions'
+import { addressLines, inOneLine, isOnlyWhere, isSamePlace } from '../model/address'
 import { MAT_GROUPS } from '../model/materials'
 import { sumsFor, type Bill } from '../model/papers'
+import { nameKey } from '../model/party'
 import { fmtDate, localToday } from '../model/progress'
 import { addDays, goesOn, included, money, paidTo, priceUp, tradeOf, type Sums } from '../model/quote'
 import type { Project, Quote, Settings } from '../model/types'
-import { ACCENT, BAR, clip, INK, LINE, MUTED, appFont, letterhead, penFor } from './kit'
+import { ACCENT, BAR, clip, folded, INK, LINE, MUTED, appFont, letterhead, penFor } from './kit'
 
 const M = 16
 
 /** What it is for: in its own words, or else the job. */
 const workOf = (p: Project, q: Quote): string => q.title?.trim() || p.name
+
+/** Some words at the top of the page: the first in bold, then an address, then what else there is. */
+interface Said {
+  bold: string
+  at: string
+  more: string
+}
+/**
+ * Who it is for and, beside that, what the work is and where. Nothing is on it twice: a job is mostly called after its
+ * address, or after the client, and mostly it is where they live. Where it is somewhere else, that is said.
+ */
+export function headOf(p: Project, q: Quote): { who: Said; work: Said } {
+  const name = p.client.name.trim()
+  const there = isSamePlace({ address: p.siteAddress, postcode: p.sitePostcode }, p.client)
+  const theirs = addressLines(p.client.address, p.client.postcode || (there ? p.sitePostcode : ''), name).join(', ')
+  const at = inOneLine(p.siteAddress, p.sitePostcode)
+  const what = workOf(p, q).trim()
+  const known = isOnlyWhere(what, at) || isOnlyWhere(what, theirs) || nameKey(what) === nameKey(name)
+  return {
+    who: { bold: name || 'The client', at: theirs, more: p.client.email.trim() },
+    work: { bold: known ? '' : what, at: there ? '' : at, more: p.ref.trim() && `Job ${p.ref.trim()}` },
+  }
+}
 
 /** The lines the client sees, as set out, with what has been asked for already taken off an invoice. They always add up to the net. */
 export function clientLines(p: Project, q: Quote, s: Settings, sum: Sums & Partial<Pick<Bill, 'less'>> = priceUp(p, q, tradeOf(s).prices)): { text: string; qty?: string; amount?: number }[] {
@@ -87,27 +112,25 @@ export async function buildQuotePdf(p: Project, as: Quote, s: Settings, kind: 'q
     facts: inv ? [inv.number, fmtDate(inv.date), `Pay by ${fmtDate(addDays(inv.date, inv.dueDays))}`] : [q.number, fmtDate(q.date), `Valid until ${fmtDate(addDays(q.date, q.validDays))}`],
     extra: [s.company.registration.trim() && [s.company.scheme.trim(), s.company.registration.trim()].filter(Boolean).join(' '), vatNo && q.vat !== undefined && `VAT number ${vatNo}`].filter(Boolean).join('  ·  '),
   })
-  const flat = (x: string) => x.replace(/\s*\n\s*/g, ', ')
 
-  // who it is for, and where the work is
+  // who it is for, and what and where the work is
   const half = (W - 2 * M - 8) / 2
-  const block = (x: number, head: string, lines: string[]) => {
+  const block = (x: number, head: string, { bold, at, more }: Said) => {
+    if (!bold && !at && !more) return y
     font(7.6, true, MUTED)
     doc.text(head.toUpperCase(), x, y + 2)
     let yy = y + 6.6
-    lines.forEach((ln, i) => {
-      font(9.4, i === 0)
-      for (const part of doc.splitTextToSize(T(ln), half) as string[]) {
+    for (const [ln, big] of [[bold, true], [at], [more]] as [string, boolean?][]) {
+      font(9.4, big)
+      for (const part of ln ? folded(doc, T(ln), half) : []) {
         doc.text(part, x, yy)
         yy += 4.4
       }
-    })
+    }
     return yy
   }
-  const site = [flat(p.siteAddress), p.sitePostcode].filter(Boolean).join(', ')
-  const a = block(M, 'For', [p.client.name || 'The client', flat(p.client.address), p.client.postcode, p.client.email].filter(Boolean))
-  const b = block(M + half + 8, 'The work', [workOf(p, q), site, p.ref ? `Job ${p.ref}` : ''].filter(Boolean))
-  y = Math.max(a, b) + 3
+  const top = headOf(p, q)
+  y = Math.max(block(M, 'For', top.who), block(M + half + 8, 'The work', top.work)) + 3
 
   if (q.intro?.trim()) {
     para(q.intro.trim(), 9.4)

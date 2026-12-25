@@ -4,6 +4,7 @@
 import { Check, Copy, Eye, FileDown, Send } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { safeName } from '../model/actions'
+import { inOneLine } from '../model/address'
 import { hasWords, onlyPaper } from '../model/arrange'
 import { clientFile } from '../model/backup'
 import { defaultShare, sameShare, sayShare, shareCounts, shareFor } from '../model/share'
@@ -221,7 +222,7 @@ export function AlsoJobs({ p, client, value, onChange }: { p: Project; client: {
           {m.name}
         </span>
         <span className="ellipsis tiny muted" style={{ display: 'block' }}>
-          {m.siteAddress.replace(/\s*\n\s*/g, ', ') || m.clientName || 'No address yet'}
+          {inOneLine(m.siteAddress, m.postcode) || m.clientName || 'No address yet'}
         </span>
       </span>
     </label>

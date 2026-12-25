@@ -5,9 +5,8 @@ import { Calculator, ChevronLeft, CirclePlay, ClipboardList, DraftingCompass, Fo
 import { useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
-import { askedOf, putAsked } from '../model/jobstart'
+import { inOneLine } from '../model/address'
 import { invoiceStep, paperId, papersOf, setStage, sumsFor } from '../model/papers'
-import { inOneLine } from '../model/party'
 import { JOB_STATUSES, overall } from '../model/progress'
 import { emptyPages } from '../model/share'
 import { setBuildKind } from '../model/site'
@@ -21,7 +20,7 @@ import { BookedFor } from './Booking'
 import { DrawingsView } from './Drawings'
 import { tellUs } from './feedback'
 import { FilesView } from './Files'
-import { JobBoxes } from './JobBoxes'
+import { JobWho } from './JobBoxes'
 import { jobMenu, openSettings, run } from './jobs'
 import { invoiceIs, trade } from './papers'
 import { PhotosView } from './Photos'
@@ -160,9 +159,6 @@ const PREMISES = { domestic: 'Domestic', commercial: 'Commercial', industrial: '
 /** What the job is called, how far it has got, who it is for and where it is. */
 function Details({ p }: { p: Project }) {
   const { mutate, toastUndo } = useStore.getState()
-  // the client's address is the same as the job's until somebody says that it is to be another one
-  const [apart, setApart] = useState(false)
-  const asked = askedOf(p, apart)
   const bare = !!p.only
   const owed = p.status === 'paid' ? papersOf(p).find((q) => q.invoice?.sent && invoiceStep(q, sumsFor(p, q, 'invoice', trade().prices).total) !== 'paid') : undefined
   return (
@@ -197,15 +193,7 @@ function Details({ p }: { p: Project }) {
       </div>
       <div className="card col gap12">
         <div className="section-title">Who it is for, and where</div>
-        <JobBoxes
-          job={p.id}
-          value={asked}
-          onChange={(v, box) => {
-            setApart(!v.there && asked.there)
-            mutate((d) => putAsked(d, v), box && `jd-${box}`)
-          }}
-        />
-        <Reach phone={p.client.phone} email={p.client.email} address={[p.siteAddress, p.sitePostcode].filter((x) => x.trim()).join('\n')} name={p.client.name} />
+        <JobWho p={p} />
       </div>
       <div className="card col gap12">
         <Fold title="More about the job" say={[PREMISES[p.premises], bare ? (p.only === 'paper' ? 'only a quote or an invoice' : 'certificates only') : p.kind === 'site' ? 'a site of several buildings' : 'one building', p.occupier?.trim() && `occupied by ${p.occupier}`].filter(Boolean).join(' · ')}>

@@ -2,12 +2,13 @@
 // to, and where it has got to. A quote and the invoice made from it are kept as one, so that they never
 // come to different amounts by accident; an invoice that never had a quote is one on its own.
 
+import { fillJob, type JobStart } from './jobstart'
 import { uid } from './ops'
 import { localToday, moveOn } from './progress'
 import { who } from '../platform/who'
 import { produce } from 'immer'
 import { addDays, byOthers, goesOn, heldOf, hold, isOut, makeInvoice, newQuote, numberFor, priceUp, type Sums } from './quote'
-import type { ID, JobStatus, Party, PaperLine, Project, ProjectMeta, Quote, Trade } from './types'
+import type { ID, JobStatus, PaperLine, Project, ProjectMeta, Quote, Trade } from './types'
 
 export type PaperKind = 'quote' | 'invoice'
 
@@ -84,10 +85,10 @@ export function copyPaper(p: Project, id: ID, t: Trade): Quote | undefined {
 }
 
 /** A quote or an invoice for somebody there is no job for: kept as a job of its own, which can become a whole one later. */
-export function paperJob(p: Project, client: Partial<Party>, title: string): void {
+export function paperJob(p: Project, v: JobStart, title: string): void {
   p.only = 'paper'
-  p.client = { ...p.client, ...client }
-  p.name = title.trim() || client.name?.trim() || p.name
+  fillJob(p, v)
+  p.name = title.trim() || p.client.name.trim() || p.name
 }
 
 // ───────────────────────── where each has got to ─────────────────────────

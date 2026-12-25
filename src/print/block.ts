@@ -1,7 +1,7 @@
 // The title block in the corner of every drawing: whose it is, where the work is, what is drawn, and how it is numbered.
 
 import type { jsPDF } from 'jspdf'
-import { INK, LINE, MUTED, clip, type Img, type RGB } from './kit'
+import { INK, LINE, MUTED, clip, folded, type Img, type RGB } from './kit'
 
 export interface BlockFacts {
   /** Who the drawing is from. */
@@ -63,7 +63,7 @@ export function titleBlock(doc: jsPDF, by: { font: Font; T: (v: unknown) => stri
 
   const who = f.who.flatMap(([head, words]) => {
     font(7.2)
-    const lines = flat(words) ? (doc.splitTextToSize(T(flat(words)), inside - 11) as string[]).slice(0, 3) : []
+    const lines = flat(words) ? folded(doc, T(flat(words)), inside - 11).slice(0, 3) : []
     return lines.map((ln, i) => ({ head: i ? '' : head, ln }))
   })
   if (who.length)

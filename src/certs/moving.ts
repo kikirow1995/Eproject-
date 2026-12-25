@@ -1,6 +1,7 @@
 // A certificate started on the wrong job, put on the right one. What was typed on it goes with it. What only the first job
 // had told it is not so there: who and where, the supply and the circuits drawn are taken from the job it goes to.
 
+import { isSamePlace } from '../model/address'
 import { keepPhotos, photosOn } from '../model/photos'
 import { uid } from '../model/ops'
 import type { Certificate, Photo, Observation, Project, Settings } from '../model/types'
@@ -22,7 +23,8 @@ export function onto(cert: Certificate, form: FormDef, from: Project, to: Projec
   // one from outside is what it is
   if (c.file) return c
   // the same place under another name, with nothing drawn there: what was drawn on the first is of it too, and goes along
-  const twin = !to.circuits.length && !blank(from.siteAddress) && alike(from.siteAddress, to.siteAddress)
+  const [here, there] = [from, to].map((p) => ({ address: p.siteAddress, postcode: p.sitePostcode }))
+  const twin = !to.circuits.length && !blank(from.siteAddress) && isSamePlace(here, there)
   const had = copyOf(cert.pulled?.got ?? gave(autofill(form, from, s, cert.covers, selfOf(cert))))
   delete d.of
   // typed on this, and only then on the job

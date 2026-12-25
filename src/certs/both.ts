@@ -5,13 +5,14 @@
 
 import { produce } from 'immer'
 import { reworkZs } from '../elec/readings'
+import { splitAddress } from '../model/address'
 import { certObservations } from '../model/notes'
 import { addObservation } from '../model/ops'
 import { anySaid, boardSaid, saidOf, say, startOf, unsaid, unsay } from '../model/supply'
 import type { Board, Certificate, Circuit, Earthing, ID, Observation, Project, Supply, SupplyBox } from '../model/types'
 import { movedOn, readingsMark, takesCircuits } from './covers'
 import { boardSays, circuitRow, circuitWords, jobSays, jobSums, mainBoard, minorWorksValues, obsRow, supplyOffer, zeAt } from './gives'
-import { jobName, splitAddress } from './jobs'
+import { jobName } from './jobs'
 import { mainBsOf } from './mainDevice'
 import { blank, boards, isAdded, isCode, isExpectedIn, keepCode, markExpected, observations, str, type BoardSched, type ObsRow, type Row } from './schema'
 

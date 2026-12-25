@@ -4,7 +4,7 @@
 import { CalendarDays, CalendarPlus, Check, ClipboardCheck, ExternalLink, FileText, Gift, HandHelping, Inbox, Pencil, Plus, ReceiptText, TriangleAlert, Wrench } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { startImport } from '../certs/importing'
-import { splitAddress } from '../certs/jobs'
+import { splitAddress } from '../model/address'
 import { bookIn, changeJob, run } from '../features/jobs'
 import { NewJob } from '../features/NewJob'
 import { startPaper } from '../features/papers'
@@ -336,7 +336,7 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
     })
   const price = (kind: 'quote' | 'invoice') =>
     work(async () => {
-      const made = await startPaper(kind, { ...(job ? { job: job.id } : { who: { ...party, ...splitAddress(at) } }), title: r.title, details: about })
+      const made = await startPaper(kind, { ...(job ? { job: job.id } : { who: party, at: splitAddress(at) }), title: r.title, details: about })
       if (made && !job && !r.job_id) putOnJob(r, made.job, r.title)
     })
   const upToDate = () =>

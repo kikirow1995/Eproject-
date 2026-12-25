@@ -5,6 +5,7 @@ import { certLines } from '../certs/lines'
 import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
 import { merged, threeWays, tookIn } from './settle'
+import { settleAddresses } from './address'
 import { settleAttics } from './attic'
 import { create } from 'zustand'
 import { keep, kept } from '../platform/kept'
@@ -863,6 +864,7 @@ function upgrade(p: Project): Project {
     d.schematics ??= []
     for (const n of d.notebook) n.on ??= { t: 'job' }
     keepRegister(d)
+    settleAddresses(d)
   })
 }
 

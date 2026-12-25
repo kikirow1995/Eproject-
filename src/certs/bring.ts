@@ -4,6 +4,7 @@
 
 import { whatWentWrong } from '../features/feedback'
 import { safeName } from '../model/actions'
+import { inLines, splitAddress } from '../model/address'
 import { buildOf } from '../model/backup'
 import { newProject, today, uid } from '../model/ops'
 import { addQuietly, useStore } from '../model/store'
@@ -12,7 +13,7 @@ import { isPdf, openPdf, type Bit, type Pdf } from '../platform/pdf'
 import { gatherPictures, putPdf, putPictures, readPicture } from '../platform/pictures'
 import { sendFile } from '../platform/send'
 import { twice } from '../ui/lazy'
-import { jobName, splitAddress } from './jobs'
+import { jobName } from './jobs'
 import { dropCert, issuer } from './life'
 import { called, formShort, OTHER } from './names'
 import { parseNumber } from './numbering'
@@ -247,7 +248,7 @@ export function incomingOf(raw: CertParcel, name: string): Incoming {
       number: called(c),
       issued: c.issued ?? '',
       client: text(c.data.clientName) || (j?.client?.name ?? ''),
-      address: text(c.data.siteAddress) || [j?.siteAddress, j?.sitePostcode].filter(Boolean).join('\n'),
+      address: text(c.data.siteAddress) || inLines(j?.siteAddress, j?.sitePostcode),
       by: raw.by ?? '',
     },
   }
@@ -400,7 +401,7 @@ export async function bringIn(list: readonly Incoming[]): Promise<Brought> {
 export function jobFor(x: Incoming): Project {
   const d = x.said
   const site = splitAddress(d.address)
-  const p = newProject(jobName(d.client, d.address))
+  const p = newProject(jobName(d.client, site.address))
   p.only = 'certs'
   p.client.name = d.client.trim()
   p.siteAddress = site.address

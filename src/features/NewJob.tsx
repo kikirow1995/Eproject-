@@ -1,7 +1,7 @@
 // Starting a job: a new one, or a copy of one for another place.
 
 import { useState, type ReactNode } from 'react'
-import { splitAddress } from '../certs/jobs'
+import { isSamePlace, splitAddress } from '../model/address'
 import type { Bring } from '../model/again'
 import { atPlace, forClient } from '../model/jobstart'
 import { BOXES, clientNamed, clientsOf, only } from '../model/party'
@@ -84,7 +84,7 @@ const BRING: { id: keyof Bring; label: string }[] = [
 export function CopyJob({ m, onClose }: { m: ProjectMeta; onClose: () => void }) {
   const [v, setV] = useState(() => {
     // a builder or a landlord has the next one done too; somebody who lived at the first does not
-    const theirs = m.client && (m.client.address || m.client.postcode) && m.siteAddress && m.client.address.trim() !== m.siteAddress.trim()
+    const theirs = m.client && (m.client.address || m.client.postcode) && m.siteAddress && !isSamePlace(m.client, { address: m.siteAddress, postcode: m.postcode })
     return { ...noJob(), ...(theirs ? { client: m.client!, there: false } : {}) }
   })
   const quoted = !!m.papers?.some((x) => !x.direct)

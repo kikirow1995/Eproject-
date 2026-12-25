@@ -1,6 +1,7 @@
 // The people work is done for, as the jobs here have them. There is no list of clients to keep up: whoever a job says
 // it is for is one, typed once and offered again wherever a client is asked for.
 
+import { bare, hasCode, inOneLine } from './address'
 import type { ID, Party, ProjectMeta } from './types'
 
 export type PartyBox = keyof Party
@@ -11,12 +12,7 @@ export const noParty = (): Party => ({ name: '', address: '', postcode: '', phon
 /** The same name, however its capitals and spaces were typed. */
 export const nameKey = (name: string): string => name.trim().replace(/\s+/g, ' ').toLowerCase()
 
-/** An address as one line, with its postcode. */
-export const inOneLine = (address = '', postcode = ''): string => [...address.split('\n'), postcode].map((x) => x.trim().replace(/,$/, '')).filter(Boolean).join(', ')
-
 type Job = Pick<ProjectMeta, 'name' | 'clientName' | 'siteAddress' | 'postcode'>
-/** Only the letters and figures of it, so that a comma or a capital makes no difference. */
-const bare = (x: string) => ` ${x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
 
 /**
  * Who a job is for and where it is, leaving out what its name says already: "14 Orchard Close: EV charger" is not said
@@ -29,7 +25,7 @@ export function whoWhere(m: Job, whole = false): string {
   const [first, ...rest] = m.siteAddress.split('\n')
   const street = first.split(',').map((x) => x.trim()).filter(fresh).join(', ')
   const who = fresh(m.clientName) ? m.clientName.trim() : ''
-  const where = whole ? inOneLine([street, ...rest].join('\n'), m.postcode) : street
+  const where = whole ? inOneLine([street, ...rest.filter(fresh)].join('\n'), hasCode(m.name, m.postcode ?? '') ? '' : m.postcode) : street
   return [who, where !== who && where].filter(Boolean).join(' · ')
 }
 

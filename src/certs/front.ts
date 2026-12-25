@@ -1,6 +1,7 @@
 // The front of a certificate in a few words: where it is, how it came out, and the dates that count. It is at the top of the
 // first page, and in what is said when it is sent. No forms are loaded for it.
 
+import { inOneLine } from '../model/address'
 import type { Certificate, Project } from '../model/types'
 import { addMonths, nextDue } from './due'
 import { REMEDIAL_DONE } from './names'
@@ -112,7 +113,7 @@ export function frontOf(c: Certificate, p?: Pick<Project, 'siteAddress' | 'siteP
   const own = (FACTS[c.formId]?.(d) ?? []).filter(([, v]) => v.trim())
   const issued = c.issued ? dayInFull(c.issued) : ''
   return {
-    address: on(d.siteAddress) || on([p?.siteAddress, p?.sitePostcode].filter(Boolean).join('\n')),
+    address: inOneLine(str(d.siteAddress)) || inOneLine(p?.siteAddress, p?.sitePostcode),
     who: on(d.clientName) || p?.client.name.trim() || '',
     result: verdictOf(c),
     ...(c.formId === 'eicr' ? { codes: codesOn(d) } : {}),

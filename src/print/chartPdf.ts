@@ -6,6 +6,7 @@ import autoTable, { type RowInput } from 'jspdf-autotable'
 import { lastInspection } from '../certs/follow'
 import { OCPD_TYPE, ratedAs } from '../elec/bs7671'
 import { rcdOf } from '../elec/calc'
+import { inOneLine } from '../model/address'
 import { fmtDate } from '../model/progress'
 import { boardSaid } from '../model/supply'
 import type { Circuit, Project, Settings } from '../model/types'
@@ -141,7 +142,8 @@ export async function buildChartPdf(p: Project, s: Settings, o: ChartOpts): Prom
 
   const pages = doc.getNumberOfPages()
   const who = [s.company.name, s.company.phone].filter(Boolean).join(' · ')
-  const place = [p.name, p.sitePostcode].filter(Boolean).join(', ')
+  // most are called after their address, and some of those have the postcode in the name
+  const place = inOneLine(p.name, p.sitePostcode)
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     font(7.4 * k, false, MUTED)

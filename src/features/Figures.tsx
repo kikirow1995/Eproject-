@@ -2,10 +2,10 @@
 
 import { Check, Plus, Trash2, Undo2 } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
+import { inOneLine, isSamePlace } from '../model/address'
 import { MAT_GROUPS } from '../model/materials'
 import { circuitRef } from '../model/ops'
 import { paperIn, type PaperKind } from '../model/papers'
-import { inOneLine } from '../model/party'
 import { chargeFor, costOf } from '../model/pricelist'
 import { localToday } from '../model/progress'
 import { byOthers, goesOn, included, money, newLine, recount, tradeOf, usualMins, workedOut, type Sums } from '../model/quote'
@@ -13,10 +13,10 @@ import { useProject, useStore } from '../model/store'
 import type { Project, Quote, Trade } from '../model/types'
 import { useCompany } from '../ui/Company'
 import { Field, Fold, Num, NumInput, Select, Text, Toggle } from '../ui/kit'
+import { JobWho } from './JobBoxes'
 import { openSettings } from './jobs'
 import { PriceNames } from './Materials'
 import { setTrade } from './papers'
-import { Reach, WhoBox } from './Who'
 import './work.css'
 
 const act = () => useStore.getState()
@@ -408,16 +408,17 @@ export function DateBox({ value, own, onChange }: { value: string; own: boolean;
   )
 }
 
-/** Who it is for and where the work is, to be put right from here. */
+/** Who it is for and where the work is, to be put right from here: the same boxes as in the job's details. */
 function WhoFor() {
   const p = useProject()
   const c = p.client
+  const site = { address: p.siteAddress, postcode: p.sitePostcode }
+  const at = isSamePlace(site, c) ? '' : inOneLine(p.siteAddress, p.sitePostcode)
+  const say = [c.name, c.email, inOneLine(c.address, c.postcode), at && (inOneLine(c.address, c.postcode) ? `the work is at ${at}` : at)]
   return (
     <div className="card col gap12">
-      <Fold title="Who it is for" say={[c.name, c.email, inOneLine(c.address, c.postcode)].map((x) => x.trim()).filter(Boolean).join(' · ') || 'Nobody yet. Add their name and address.'} start={!c.name.trim()}>
-        <WhoBox job={p.id} value={c} onChange={(v, box) => act().mutate((d) => void (d.client = v), box && `cl${box}`)} />
-        <Text label="Where the work is, if not there" area rows={2} value={p.siteAddress} onChange={(v) => act().mutate((d) => void (d.siteAddress = v), 'clsite')} />
-        <Reach phone={c.phone} email={c.email} address={[c.address, c.postcode].filter((x) => x.trim()).join('\n')} name={c.name} />
+      <Fold title="Who it is for, and where" say={say.map((x) => x.trim()).filter(Boolean).join(' · ') || 'Nobody yet. Add their name and address.'} start={!c.name.trim()}>
+        <JobWho p={p} />
       </Fold>
     </div>
   )

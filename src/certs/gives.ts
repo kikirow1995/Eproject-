@@ -6,6 +6,7 @@ import { CABLE_TYPE, isOpen, OCPD_TYPE, readingText } from '../elec/bs7671'
 import { boardDemand, boardZdb, incomingRating, rcdOf, resultFor } from '../elec/calc'
 import { findLevel } from '../elec/routes'
 import { roomNameAt } from '../geom/geom'
+import { inLines } from '../model/address'
 import { isWritten, obsWhere, placeWords } from '../model/notes'
 import { circuitRef } from '../model/ops'
 import { anySaid, boardSaid, saidOf, ticked } from '../model/supply'
@@ -254,10 +255,10 @@ export function jobSays(p: Project, formId = ''): Record<string, unknown> {
   const ofRcd = (v: number | undefined) => (rcd ? num(v, 0) : known ? none : '')
   return {
     clientName: p.client.name,
-    clientAddress: [p.client.address, p.client.postcode].filter(Boolean).join('\n'),
+    clientAddress: inLines(p.client.address, p.client.postcode),
     clientPhone: p.client.phone,
     clientEmail: p.client.email,
-    siteAddress: [p.siteAddress, p.sitePostcode].filter(Boolean).join('\n'),
+    siteAddress: inLines(p.siteAddress, p.sitePostcode),
     occupier: p.occupier,
     premises: p.premises.charAt(0).toUpperCase() + p.premises.slice(1),
     jobRef: p.ref,

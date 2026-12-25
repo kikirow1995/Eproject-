@@ -2,9 +2,9 @@
 // service or test. Worth having in the engineer's own calendar as well.
 
 import type { CalendarEvent } from '../platform/calendar'
+import { inOneLine } from './address'
 import { typeName } from './assets'
 import { allNotes } from './notes'
-import { inOneLine } from './party'
 import { addDays } from './quote'
 import type { Booked, Project, ProjectMeta } from './types'
 

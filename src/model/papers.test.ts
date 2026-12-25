@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildDemo } from './demo'
+import { noJob } from './jobstart'
 import { newProject } from './ops'
 import { addPaper, copyPaper, dropInvoice, dropPaper, findPapers, invoiceStep, keepPrices, linesOf, owing, paperId, paperIn, paperJob, paperRows, papersOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, setStage } from './papers'
+import { noParty } from './party'
 import { byOthers, chargeAgreed, hold, makeInvoice, newQuote, paidTo, priceNow, priceUp, tradeOf, type Sums } from './quote'
 import { setWho } from '../platform/who'
 import type { Project, ProjectMeta } from './types'
@@ -94,7 +96,7 @@ describe('all of them in one list', () => {
   const job = (name: string, total: number, f: (p: Project) => void) => {
     const p = plain()
     p.id = name
-    paperJob(p, { name: 'Mrs Test' }, name)
+    paperJob(p, { ...noJob(), client: { ...noParty(), name: 'Mrs Test' } }, name)
     const q = addPaper(p, 'quote', T())
     q.date = '2026-12-01'
     q.lines = [{ id: 'a', text: 'Work', qty: 1, price: total }]

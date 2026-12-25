@@ -1,8 +1,9 @@
 // What is asked when a job is started, however it is started: who it is for, where it is and what there is to draw. All of
 // it is wanted later by certificates, quotes and the lists of jobs, and all of it can be left until then.
 
-import { jobName, splitAddress } from '../certs/jobs'
-import { inOneLine, noParty, only, type Client } from './party'
+import { jobName } from '../certs/jobs'
+import { isSamePlace, sameAddress, splitAddress } from './address'
+import { noParty, only, type Client } from './party'
 import type { Booked, Party, Project } from './types'
 
 export interface JobStart {
@@ -19,9 +20,8 @@ export interface JobStart {
 
 export const noJob = (kind: JobStart['kind'] = 'house'): JobStart => ({ name: '', client: noParty(), address: '', postcode: '', there: true, kind })
 
-const where = (v: JobStart) => (v.postcode.trim() ? { address: v.address.trim(), postcode: v.postcode.trim() } : splitAddress(v.address))
+const where = (v: JobStart) => splitAddress(v.address, v.postcode)
 const isPlace = (x: { address: string; postcode: string }) => !!(x.address.trim() || x.postcode.trim())
-const samePlace = (a: { address: string; postcode: string }, b: { address: string; postcode: string }) => inOneLine(a.address, a.postcode).toLowerCase() === inOneLine(b.address, b.postcode).toLowerCase()
 
 /** What the job is called when nobody has named it. Empty until there is something to go by. */
 export function startName(v: JobStart): string {
@@ -36,21 +36,21 @@ export function startName(v: JobStart): string {
 export function forClient(v: JobStart, client: Party, known?: Client): JobStart {
   const next = { ...v, client }
   // an address already put in for this job stands, unless it was the last client's
-  if (isPlace(v) && !samePlace(v, v.client)) return isPlace(client) ? { ...next, there: samePlace(v, client) } : next
-  const elsewhere = isPlace(client) && !!known?.jobs.some((m) => m.siteAddress.trim() && !samePlace({ address: m.siteAddress, postcode: m.postcode ?? '' }, client))
+  if (isPlace(v) && !sameAddress(v, v.client)) return isPlace(client) ? { ...next, there: sameAddress(v, client) } : next
+  const elsewhere = isPlace(client) && !!known?.jobs.some((m) => m.siteAddress.trim() && !isSamePlace({ address: m.siteAddress, postcode: m.postcode }, client))
   return elsewhere ? { ...next, address: '', postcode: '', there: false } : { ...next, address: client.address, postcode: client.postcode, there: true }
 }
 
 /** With another address for the work. Where it is known that the client lives somewhere else, theirs is left as it is. */
 export function atPlace(v: JobStart, place: { address?: string; postcode?: string }): JobStart {
   const next = { ...v, ...place }
-  return v.there && isPlace(v.client) && isPlace(next) ? { ...next, there: samePlace(next, v.client) } : next
+  return v.there && isPlace(v.client) && isPlace(next) ? { ...next, there: sameAddress(next, v.client) } : next
 }
 
 /** A job there is already, in the same boxes. `apart`: the client's address is to be put in by itself, though it is still the same one. */
 export function askedOf(p: Pick<Project, 'name' | 'client' | 'siteAddress' | 'sitePostcode'>, apart = false): JobStart {
   const at = { address: p.siteAddress, postcode: p.sitePostcode }
-  return { ...noJob(), name: p.name, client: p.client, ...at, there: !apart && samePlace(at, p.client) }
+  return { ...noJob(), name: p.name, client: p.client, ...at, there: !apart && sameAddress(at, p.client) }
 }
 
 /** What was changed in the boxes put back on the job, just as it was typed. */

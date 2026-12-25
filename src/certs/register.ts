@@ -2,6 +2,7 @@
 // inspection falls due, and anything about it that wants looking at. No screen
 // code: the list for one job, the library for all of them and the CSV use it.
 
+import { inOneLine } from '../model/address'
 import { today as localToday } from '../model/ops'
 import type { Certificate, CertLine, ID, Project, ProjectMeta } from '../model/types'
 import { checkCertificate, checkCounts } from './check'
@@ -173,7 +174,7 @@ export function registerCsv(list: readonly RegisterRow[]): string {
     p.name,
     p.ref,
     str(c.data.clientName) || p.client.name,
-    str(c.data.siteAddress) || [p.siteAddress, p.sitePostcode].filter(Boolean).join(', '),
+    inOneLine(str(c.data.siteAddress)) || inOneLine(p.siteAddress, p.sitePostcode),
     c.file?.by ?? '',
     c.updated.slice(0, 10),
     c.notice ? (c.notice.needed ? 'Yes' : 'No') : '',
@@ -188,7 +189,7 @@ export function registerCsv(list: readonly RegisterRow[]): string {
 export function dueEvents(list: readonly RegisterRow[]): { uid: string; date: string; title: string; note?: string }[] {
   return list.flatMap(({ p, c, form, due }) => {
     if (!due || c.status !== 'issued') return []
-    const address = (str(c.data.siteAddress) || [p.siteAddress, p.sitePostcode].filter(Boolean).join('\n')).replace(/\s*\n\s*/g, ', ')
+    const address = inOneLine(str(c.data.siteAddress)) || inOneLine(p.siteAddress, p.sitePostcode)
     const client = str(c.data.clientName) || p.client.name
     const phone = str(c.data.clientPhone) || p.client.phone
     let first = c

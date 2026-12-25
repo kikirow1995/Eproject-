@@ -81,9 +81,6 @@ export type JobsShow = 'all' | 'pinned' | 'late' | 'shared' | JobStatus
 
 export const lateOn = (m: ProjectMeta, today: string): number => (m.dues ?? []).filter((d) => d < today).length
 
-/** The first line of an address: enough to know it by. */
-export const firstLine = (address: string): string => address.split('\n')[0].trim()
-
 export function findJobs(rows: readonly ProjectMeta[], typed: string, f: Filing): ProjectMeta[] {
   if (!words(typed).length) return [...rows]
   return rows.filter((m) =>

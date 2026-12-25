@@ -1,12 +1,15 @@
 // What a new job is asked, the same whichever way it is started: from the front page, from a certificate, or as a copy.
 
 import { Building2, FileText, House } from 'lucide-react'
+import { useState } from 'react'
+import { inOneLine } from '../model/address'
 import { clientNamed } from '../model/party'
-import { atPlace, forClient, startName, type JobStart } from '../model/jobstart'
-import type { ID } from '../model/types'
+import { askedOf, atPlace, forClient, putAsked, startName, type JobStart } from '../model/jobstart'
+import { useStore } from '../model/store'
+import type { ID, Project } from '../model/types'
 import { Text, Toggle } from '../ui/kit'
 import '../ui/arrange.css'
-import { useClients, WhoBox } from './Who'
+import { Reach, useClients, WhoBox } from './Who'
 
 export { fillJob, noJob, startName, type JobStart } from '../model/jobstart'
 
@@ -46,5 +49,25 @@ export function JobBoxes({ value: v, onChange, kinds, job }: { value: JobStart; 
       </div>
       {!job && <Text label="Name of the job" value={v.name} placeholder={startName(v) || 'Named after the address'} onChange={(name) => onChange({ ...v, name })} />}
     </div>
+  )
+}
+
+/** Who the open job is for and where it is, to be put right on whichever page that is wanted. */
+export function JobWho({ p }: { p: Project }) {
+  // the client's address is the same as the job's until somebody says that it is to be another one
+  const [apart, setApart] = useState(false)
+  const asked = askedOf(p, apart)
+  return (
+    <>
+      <JobBoxes
+        job={p.id}
+        value={asked}
+        onChange={(v, box) => {
+          setApart(!v.there && asked.there)
+          useStore.getState().mutate((d) => putAsked(d, v), box && `jd-${box}`)
+        }}
+      />
+      <Reach phone={p.client.phone} email={p.client.email} address={inOneLine(p.siteAddress, p.sitePostcode) || inOneLine(p.client.address, p.client.postcode)} name={p.client.name} />
+    </>
   )
 }

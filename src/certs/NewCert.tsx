@@ -6,6 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { JobBoxes, noJob } from '../features/JobBoxes'
 import { openAt, run, startJob } from '../features/jobs'
 import '../features/work.css'
+import { inLines } from '../model/address'
 import { hasWords } from '../model/arrange'
 import { useProject, useStore } from '../model/store'
 import type { Certificate, CertTemplate, ID, ProjectMeta } from '../model/types'
@@ -197,7 +198,7 @@ function ForWhom({ form, tpl, onBack, onClose }: Rest) {
   const [v, setV] = useState(() => noJob('none'))
   const [from, setFrom] = useState(tpl?.id ?? '')
   const [busy, setBusy] = useState(false)
-  const there = way === 'new' ? jobAt([v.address, v.postcode].filter(Boolean).join('\n'), jobs) : undefined
+  const there = way === 'new' ? jobAt(inLines(v.address, v.postcode), jobs) : undefined
   const same = there && jobs.find((m) => m.id === there)
   const go = (work: Promise<unknown>) => {
     setBusy(true)

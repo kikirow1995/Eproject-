@@ -1,6 +1,7 @@
 // A certificate as it is listed, without opening the job it is in: kept with the job's own line in the list of jobs, so that
 // what is due, waiting or just issued can be shown for every job at once. No forms are loaded for it.
 
+import { isSamePlace } from '../model/address'
 import type { Certificate, CertLine, Project } from '../model/types'
 import { coverSummary, movedOn } from './covers'
 import { stillDue } from './follow'
@@ -40,7 +41,7 @@ export function certLines(p: Project): CertLine[] {
       ...(covers ? { covers } : {}),
       // only where they are not simply the job's
       ...(client && client !== p.client.name.trim() ? { client } : {}),
-      ...(address && address !== [p.siteAddress, p.sitePostcode].filter(Boolean).join('\n') ? { address } : {}),
+      ...(address && !isSamePlace({ address }, { address: p.siteAddress, postcode: p.sitePostcode }) ? { address } : {}),
       ...(c.replacedBy ? { old: true as const } : {}),
       ...(c.file ? { file: c.file.kind || true, by: c.file.by ?? '' } : {}),
       ...(c.status !== 'issued' && !c.replacedBy && movedOn(p, c) ? { moved: true as const } : {}),

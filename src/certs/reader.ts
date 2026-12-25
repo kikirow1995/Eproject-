@@ -4,7 +4,7 @@
 // it is not sure of it leaves blank.
 
 import type { Bit } from '../platform/pdf'
-import { splitAddress } from './jobs'
+import { addressLines } from '../model/address'
 import { OTHER } from './names'
 
 export interface Found {
@@ -357,8 +357,7 @@ export function readCertificate(pages: readonly (readonly Bit[])[], fileName: st
   }
   if (out.address) {
     // one long line is easier to read broken up, with the postcode on a line of its own
-    const a = splitAddress(out.address)
-    out.address = [a.address, a.postcode.toUpperCase()].filter(Boolean).join('\n')
+    out.address = addressLines(out.address).join('\n')
   }
 
   out.by = answer(front, ASK.by, person, undefined, /number|\bno\b|address|registration|logo|details\s+of/i)?.v ?? answer(front, ASK.name, person, (c) => part(rows, c) === 'firm')?.v

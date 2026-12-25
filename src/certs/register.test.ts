@@ -50,6 +50,24 @@ describe('the library, by the lines kept with the list of jobs', () => {
     expect(metaOf(jobs()[1]).certs![0]).not.toHaveProperty('by')
   })
 
+  it('takes one from before, with the postcode on it twice, to be of the same place', () => {
+    const p = job(
+      'Four',
+      [
+        cert('old', 'eicr', 'EICR-0001', { issued: '2021-01-10', data: { siteAddress: '8 Orchard Road, Westbury, BA13 2BB\nBA13 2BB', nextInspectionDate: '2026-01-10' } }),
+        cert('new', 'eicr', 'EICR-0002', { data: { siteAddress: '8 Orchard Road, Westbury\nBA13 2BB', nextInspectionDate: '2031-01-10' } }),
+        cert('next door', 'eicr', 'EICR-0003', { issued: '2026-02-10', data: { siteAddress: '9 Orchard Road, Westbury\nBA13 2BB', nextInspectionDate: '2031-02-10' } }),
+      ],
+      { siteAddress: '8 Orchard Road, Westbury', sitePostcode: 'BA13 2BB' },
+    )
+    // the new one has done what the old one said was due, and only the one next door is listed as being anywhere else
+    expect(metaOf(p).certs!.map((c) => [c.id, c.due, c.address])).toEqual([
+      ['old', undefined, undefined],
+      ['new', '2031-01-10', undefined],
+      ['next door', '2031-02-10', '9 Orchard Road, Westbury\nBA13 2BB'],
+    ])
+  })
+
   it('finds the same numbers used twice', () => {
     const all = jobs()
     const twice = numberedTwice(all.flatMap((p) => listed(metaOf(p), undefined, DAY)))

@@ -3,9 +3,11 @@
 
 import { create } from 'zustand'
 import { buildOf } from '../model/backup'
+import type { Place } from '../model/address'
 import { settingsOn } from '../model/company'
+import { atPlace, forClient, noJob } from '../model/jobstart'
 import { addPaper, copyPaper, dropInvoice, dropPaper, freeSeq, paperId, paperJob, papersOf, putBack, setInvoiceStep, setQuoteStep, sumsFor, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
-import { noParty, only } from '../model/party'
+import { BOXES, clientNamed, clientsOf, nameKey, noParty, only } from '../model/party'
 import { fmtDate, localToday } from '../model/progress'
 import { addDays, goesOn, makeInvoice, money, newLine, numberFor, paidTo, standsFor, tradeOf } from '../model/quote'
 import { migrate, useStore, wayBack } from '../model/store'
@@ -49,20 +51,25 @@ export async function makePaper(p: Project, q: Quote, kind: PaperKind): Promise<
   }
 }
 
+/** What it is for, in the words sent with it. A job that is only called after whoever it is for is not for them twice. */
+const forWhat = (p: Project, q: Quote): string => q.title?.trim() || (nameKey(p.name) === nameKey(p.client.name) ? '' : p.name)
+const about = (paper: string, what: string) => (what ? `${paper} — ${what}` : paper)
+
 /** What it is called, and the few words that go with it. */
 export function coverOf(p: Project, as: Quote, kind: PaperKind): { title: string; text: string } {
   const q = goesOn(as, kind, localToday())
   const company = settingsOn(p, st().settings).company.name.trim()
   const { total } = sumOf(p, q, kind)
-  const what = q.title?.trim() || p.name
+  const what = forWhat(p, q)
+  const on = what && ` for ${what}`
   const hello = p.client.name.trim() ? `Hello ${p.client.name.trim()},\n\n` : ''
   const end = company ? `\n\n${company}` : ''
   const inv = kind === 'invoice' ? q.invoice : undefined
   if (inv) {
     const left = Math.round((total - (inv.paid ?? 0)) * 100) / 100
-    return { title: `Invoice ${inv.number} — ${what}`, text: `${hello}Here is invoice ${inv.number} for ${what}. ${left > 0 ? `${money(left)} to pay by ${fmtDate(addDays(inv.date, inv.dueDays))}.` : 'It is paid in full, thank you.'}${end}` }
+    return { title: about(`Invoice ${inv.number}`, what), text: `${hello}Here is invoice ${inv.number}${on}. ${left > 0 ? `${money(left)} to pay by ${fmtDate(addDays(inv.date, inv.dueDays))}.` : 'It is paid in full, thank you.'}${end}` }
   }
-  return { title: `Quote ${q.number} — ${what}`, text: `${hello}Here is quote ${q.number} for ${what}: ${money(total)}. It stands until ${fmtDate(addDays(q.date, q.validDays))}.${end}` }
+  return { title: about(`Quote ${q.number}`, what), text: `${hello}Here is quote ${q.number}${on}: ${money(total)}. It stands until ${fmtDate(addDays(q.date, q.validDays))}.${end}` }
 }
 
 /** Change one, in the open job or in one that is not. Gives back whether it was there to change. */
@@ -104,10 +111,10 @@ export async function lookAtPaper(at: PaperAt): Promise<void> {
 
 /**
  * A new quote or invoice, opened to be filled in, with a way straight back to here. On a job where there is one, and
- * otherwise on one of its own for `who`. `title` is what it is for; `details` go on it as what the work is, and `lines` are what
- * is to be priced, one by one.
+ * otherwise on one of its own for `who`: the work is taken to be where they live, as it is for any new job, unless `at` says
+ * where. `title` is what it is for; `details` go on it as what the work is, and `lines` are what is to be priced, one by one.
  */
-export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; title?: string; details?: string; lines?: string[] }): Promise<{ job: ID; paper: ID } | undefined> {
+export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at?: Place; title?: string; details?: string; lines?: string[] }): Promise<{ job: ID; paper: ID } | undefined> {
   const from = wayBack(st())
   const t = tradeNext()
   const title = o.title?.trim() ?? ''
@@ -125,11 +132,15 @@ export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; ti
     if (openId() !== o.job) await st().openProject(o.job)
     if (openId() !== o.job) return undefined
     st().mutate(put)
-  } else
+  } else {
+    const who = o.who ?? noParty()
+    const theirs = forClient(noJob('none'), only(who, BOXES) as Party, clientNamed(clientsOf(st().index), who.name))
+    const own = o.at?.address ? atPlace(theirs, o.at) : theirs
     await st().createProject('', false, undefined, (d) => {
-      paperJob(d, only(o.who ?? noParty(), ['name', 'email', 'phone', 'address', 'postcode']), title)
+      paperJob(d, own, title)
       put(d)
     })
+  }
   const job = openId()
   if (!id || !job) return undefined
   took(kind, t)
@@ -251,19 +262,20 @@ export async function sameAgain(at: PaperAt): Promise<void> {
 /** Polite words to go with asking for an answer, or for the money. */
 export function askingOf(p: Project, q: Quote, kind: PaperKind, longer = false): { title: string; text: string } {
   const { company } = settingsOn(p, st().settings)
-  const what = q.title?.trim() || p.name
+  const what = forWhat(p, q)
+  const on = what && ` for ${what}`
   const { total } = sumOf(p, q, kind)
   const today = localToday()
   const inv = kind === 'invoice' ? q.invoice : undefined
   const until = longer ? addDays(today, MONTH) : addDays(q.date, q.validDays)
   const said = inv
     ? [
-        `This is a reminder that invoice ${inv.number} for ${what} ${addDays(inv.date, inv.dueDays) < today ? 'was' : 'is'} due by ${fmtDate(addDays(inv.date, inv.dueDays))}, and ${money(Math.round((total - (inv.paid ?? 0)) * 100) / 100)} is still to pay. If you have paid it in the last day or two, thank you, and please ignore this.`,
+        `This is a reminder that invoice ${inv.number}${on} ${addDays(inv.date, inv.dueDays) < today ? 'was' : 'is'} due by ${fmtDate(addDays(inv.date, inv.dueDays))}, and ${money(Math.round((total - (inv.paid ?? 0)) * 100) / 100)} is still to pay. If you have paid it in the last day or two, thank you, and please ignore this.`,
         paidTo(p, q, trade()).payTo.trim() && `How to pay:\n${paidTo(p, q, trade()).payTo.trim()}`,
       ]
-    : [`Have you had a chance to look at quote ${q.number} for ${what}, ${money(total)}? ${until < today ? `It stood until ${fmtDate(until)}.` : `It stands until ${fmtDate(until)}.`} If you would like to go ahead, or want anything changed, just let me know.`]
+    : [`Have you had a chance to look at quote ${q.number}${on}, ${money(total)}? ${until < today ? `It stood until ${fmtDate(until)}.` : `It stands until ${fmtDate(until)}.`} If you would like to go ahead, or want anything changed, just let me know.`]
   return {
-    title: inv ? `Invoice ${inv.number} — ${what}` : `Quote ${q.number} — ${what}`,
+    title: about(inv ? `Invoice ${inv.number}` : `Quote ${q.number}`, what),
     text: [p.client.name.trim() ? `Hello ${p.client.name.trim()},` : 'Hello,', ...said, [company.name, company.phone].map((x) => x.trim()).filter(Boolean).join('\n')].filter(Boolean).join('\n\n'),
   }
 }

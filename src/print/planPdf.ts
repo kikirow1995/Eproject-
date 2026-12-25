@@ -8,6 +8,7 @@ import { doorOpen, hungOn } from '../geom/doors'
 import { bbox, buildingFootprint, centroid, fromSite, levelBelow, levelPoints, levelWalls, polyArea, sideAttic, stairCount, stairLayout, stairRise, toSite, throughWall } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { roofForm } from '../geom/roof'
+import { inOneLine, isOnlyWhere } from '../model/address'
 import { BOARD_KIND_LABEL, FAN_SWEEP, POINT_GROUPS, POINT_KINDS, pointKind } from '../model/catalog'
 import { GROUND_KIND, isLine, slopes } from '../model/ground'
 import { asWired, cableMakeup, isCeilingFan, switchLetters, switchWays } from '../model/lighting'
@@ -87,8 +88,7 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
   const circuits = new Map(p.circuits.map((c) => [c.id, c]))
   const info = drawnAs(p, o.by)
   const day = new Date(`${info.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-  const flat = (x: string) => x.trim().replace(/\s*\n\s*/g, ', ')
-  const address = [flat(p.siteAddress), p.sitePostcode].filter(Boolean).join(', ')
+  const address = inOneLine(p.siteAddress, p.sitePostcode)
   /** How wide words come out, mm. */
   const wide = (words: string, size: number, bold = true) => {
     font(size, bold)
@@ -215,7 +215,7 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
           who: [
             ['Client', p.client.name],
             // a job is mostly called by its address, and is not said twice
-            ['Job', address.toLowerCase().includes(flat(p.name).toLowerCase()) ? '' : p.name],
+            ['Job', isOnlyWhere(p.name, address) ? '' : p.name],
             ['Site', address],
           ],
           title: sh.title,

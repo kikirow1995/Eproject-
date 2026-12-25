@@ -3,9 +3,10 @@
 
 import { formShort, OTHER } from '../certs/names'
 import { dueState } from '../certs/due'
+import { inOneLine } from './address'
 import { byName, isAway } from './filing'
 import { bookedWord, daysOf, daysTo, dayTitle, dayWord } from './dates'
-import { inOneLine, whoWhere } from './party'
+import { whoWhere } from './party'
 import { paperRows, type PaperKind, type PaperRow } from './papers'
 import { money } from './quote'
 import type { CertLine, Filing, ID, ProjectMeta } from './types'

@@ -8,6 +8,7 @@ import { certNo } from '../certs/numbering'
 import { andAttics, storeys } from '../geom/attic'
 import { roomForItem, roomNameAt } from '../geom/geom'
 import { floorArea } from '../geom/regions'
+import { inOneLine } from './address'
 import { ASSET_CATEGORY, BOARD_KIND_LABEL, CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName, pointKind } from './catalog'
 import { GROUND_KIND } from './ground'
 import { otherNames } from './itemsearch'
@@ -94,7 +95,7 @@ const jobEntry = (j: Pick<ProjectMeta, 'id' | 'name' | 'ref' | 'siteAddress' | '
   id: j.id,
   title: j.name,
   sub: ['Job', j.clientName && j.clientName !== j.name && `for ${j.clientName}`, j.status && JOB_STATUS[j.status].label].filter(Boolean).join(' · '),
-  where: [j.siteAddress.replace(/\s*\n\s*/g, ', '), j.postcode].filter(Boolean).join(', '),
+  where: inOneLine(j.siteAddress, j.postcode),
   code: j.ref || undefined,
   // a postcode or a phone number is found however it was spaced
   words: lower(j.client?.address, j.client?.postcode, j.client?.email, j.client?.phone, words, [j.postcode, j.client?.postcode, j.client?.phone].map((x) => (x ?? '').replace(/\s+/g, '')).join(' '), 'client customer address job project'),

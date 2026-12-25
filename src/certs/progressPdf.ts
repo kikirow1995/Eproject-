@@ -4,11 +4,12 @@
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { safeName } from '../model/actions'
+import { inOneLine, isOnlyWhere } from '../model/address'
 import { showPdf } from '../ui/pdf'
 import { fmtDate, forecast, groups, history, localToday } from '../model/progress'
 import { buildingCode } from '../model/site'
 import type { Project, Settings } from '../model/types'
-import { ACCENT, BAR, GREEN, INK, LINE, MUTED, RED, appFont, letterhead, penFor, type RGB } from '../print/kit'
+import { ACCENT, BAR, folded, GREEN, INK, LINE, MUTED, RED, appFont, letterhead, penFor, type RGB } from '../print/kit'
 
 const M = 14
 
@@ -50,18 +51,22 @@ export async function buildProgressPdf(p: Project, s: Settings): Promise<jsPDF> 
 
   // heading
   y = await letterhead(doc, { font, T }, s.company, { M, y, title: 'Progress report', facts: [`As of ${fmtDate(localToday())}`] })
+  // a job called after its address has the whole of that for its name, and not the two one under the other
+  const where = inOneLine(p.siteAddress, p.sitePostcode)
+  const same = !!where && isOnlyWhere(p.name, where)
   font(11, true)
-  doc.text(T(p.name), M, y + 4)
-  y += 6
-  font(8.6, false, MUTED)
-  const where = [p.siteAddress.replace(/\s*\n\s*/g, ', '), p.sitePostcode].filter(Boolean).join(', ')
-  const lines = [where, [p.ref && `Job ${p.ref}`, p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   ')].filter(Boolean)
-  for (const ln of lines) {
-    // a long address runs on to further lines: move down by as many as were drawn
-    const drawn = doc.splitTextToSize(T(ln), W - 2 * M) as string[]
-    doc.text(drawn, M, y + 3.4)
-    y += 4.4 * drawn.length
+  // a long one runs on to further lines: move down by as many as were drawn
+  for (const part of folded(doc, T(same ? where : p.name), W - 2 * M)) {
+    doc.text(part, M, y + 4)
+    y += 5
   }
+  y += 1
+  font(8.6, false, MUTED)
+  for (const ln of [same ? '' : where, [p.ref && `Job ${p.ref}`, p.client.name && `Client: ${p.client.name}`].filter(Boolean).join('   ·   ')].filter(Boolean))
+    for (const part of folded(doc, T(ln), W - 2 * M)) {
+      doc.text(part, M, y + 3.4)
+      y += 4.4
+    }
   y += 3
   doc.setDrawColor(...LINE)
   doc.setLineWidth(0.2)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clientNamed, clientsOf, findClients, inOneLine, isAllThere, noParty, pickClient, stillSay, underName, whoWhere, withPeople } from './party'
+import { clientNamed, clientsOf, findClients, isAllThere, noParty, pickClient, stillSay, underName, whoWhere, withPeople } from './party'
 import type { Party, ProjectMeta } from './types'
 
 const PAT: Party = { name: 'Pat Lowe', address: '8 Orchard Road\nWestbury', postcode: 'BA13 4XX', phone: '01632 960001', email: 'pat@example.com' }
@@ -102,5 +102,3 @@ describe('their other jobs, when one is put right', () => {
     expect(stillSay(index, 'here', PAT, { ...PAT, name: 'Sam Reed' }).jobs).toEqual([])
   })
 })
-
-it('puts an address on one line', () => expect(inOneLine('8 Orchard Road,\nWestbury\n', ' BA13 4XX')).toBe('8 Orchard Road, Westbury, BA13 4XX'))

@@ -1,6 +1,7 @@
 // Which certificate takes over from which, and so which dates still stand, and when the whole of it was last looked at. Kept
 // apart from the forms, so that the list of jobs can say when the next inspection is due without loading them.
 
+import { isSamePlace } from '../model/address'
 import type { Certificate, Project } from '../model/types'
 import { coveredBy } from './covers'
 import { nextDue } from './due'
@@ -24,8 +25,8 @@ export function followedBy(p: Project, c: Certificate): Certificate | undefined 
   return p.certificates
     .filter((n) => {
       if (n.id === c.id || n.status !== 'issued' || n.replacedBy || family(n) !== family(c) || (n.issued ?? '') <= (c.issued ?? '')) return false
-      const [a, b] = [plain(c.data.siteAddress), plain(n.data.siteAddress)]
-      if (a && b && a !== b) return false
+      const [a, b] = [c, n].map((x) => ({ address: str(x.data.siteAddress) }))
+      if (a.address.trim() && b.address.trim() && !isSamePlace(a, b)) return false
       if (family(c) === 'circuits') {
         // one from outside does not say which circuits are on it, and a report is on all there was, unless somebody has said otherwise
         if (n.whole || (n.file && n.formId === 'eicr' && !n.covers)) return true
