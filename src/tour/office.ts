@@ -91,6 +91,7 @@ const FIND: Section = {
   set: async () => ({ screen: 'jobs' }),
   steps: [
     { title: 'Every job', say: 'Each one says where it has got to and has the next thing to do beside it. List them by folder, by client, or by what they are waiting for.', at: T('jobs-arrange') },
+    { title: 'Builds and certificates apart', say: 'What has a drawing is under Builds. What is a certificate and nothing more is under Certs only, with the kind of certificate on it. Look at both, or at one of them.', at: first(T('jobs-sides'), T('jobs-arrange')) },
     { title: 'Folders', say: 'Keep your landlords together, or a site, or a year. Pin the ones you open most, and put the finished ones in the archive.', at: T('jobs-folders'), act: (h) => h.tap(`${T('jobs-folders')} button{Landlords}`), then: '' },
     {
       title: 'Find anything',
@@ -214,8 +215,9 @@ const CERTS: Section = {
   pages: ['screen:library'],
   set: async () => ({ screen: 'library' }),
   steps: [
-    { title: 'All of them', say: 'Every certificate from every job is here, with its result and when the next one is due. Search by number, client or address.', at: T('lib-arrange') },
-    { title: 'What is due', say: 'A test that is due is work waiting to be asked for. Tell the client from here, or put all the dates in your calendar.', at: '.page .find-chip{Due soon}', act: (h) => h.tap('.page .find-chip{Due soon}'), then: '.page .list' },
+    { title: 'A drawer for each kind', say: 'Every certificate from every job is here, and each kind has its own drawer, picture and colour: EICRs in one, Minor Works in another. The colour is the same on every page. Tap one to see what is in it.', at: T('lib-drawers') },
+    { title: 'All of them', say: 'Each has its result and when the next one is due. Search by number, client or address, or list them by date or by client instead.', at: T('lib-arrange') },
+    { title: 'What is due', say: 'A test that is due is work waiting to be asked for. Tell the client from here, or put all the dates in your calendar.', at: '.page .find-chip{Due soon}', act: (h) => h.tap('.page .find-chip{Due soon}'), then: '.page .job-line' },
     {
       title: 'Only a certificate',
       say: 'Nothing has to be drawn. Pick the form, say who and where, and start. A template of your own puts in what you always write.',

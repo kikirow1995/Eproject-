@@ -3,6 +3,7 @@
 import { ClipboardList, DatabaseBackup, Eye, FileDown, FileText, FolderOpen, Images, PanelTop, Printer, ReceiptText, ScanLine } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { lookAtPdf } from '../certs/actions'
+import { nameAndNo } from '../certs/names'
 import { registerRow, statusChip, statusLabel, type RegisterRow } from '../certs/register'
 import { hasWords } from '../model/arrange'
 import { exportProject } from '../model/backup'
@@ -13,17 +14,18 @@ import { readOnly, useProject, useStore } from '../model/store'
 import type { ID, ProjectMeta } from '../model/types'
 import { sheets } from '../print/sheets'
 import { FindBox, Some, Under } from '../ui/Arrange'
+import { CertIcon, PaperIcon } from '../ui/Kind'
 import { Empty, fmtDate } from '../ui/kit'
 import { run } from './jobs'
 import { lookAtPaper, openPaper } from './papers'
 import { PhotoViewer, Thumb } from './Photos'
 import './work.css'
 
-function Row({ icon, title, sub, chips, onClick, look }: { icon: ReactNode; title: string; sub: string; chips?: ReactNode; onClick: () => void; look?: () => void }) {
+function Row({ mark, icon, title, sub, chips, onClick, look }: { /** The whole square at the front, where it has a colour of its own. */ mark?: ReactNode; icon?: ReactNode; title: string; sub: string; chips?: ReactNode; onClick: () => void; look?: () => void }) {
   return (
     <div className="job-line">
       <button className="job-main" onClick={onClick}>
-        <span className="proj-ico">{icon}</span>
+        {mark ?? <span className="proj-ico">{icon}</span>}
         <span className="job-words">
           <span className="bold two-lines">{title}</span>
           {sub && <span className="tiny muted two-lines">{sub}</span>}
@@ -39,7 +41,7 @@ function Row({ icon, title, sub, chips, onClick, look }: { icon: ReactNode; titl
   )
 }
 
-const certWords = (r: RegisterRow) => [r.form.short, r.c.issued ? `${r.c.file ? 'dated' : 'issued'} ${fmtDate(r.c.issued)}` : `edited ${fmtDate(r.c.updated)}`, r.covers].filter(Boolean).join(' · ')
+const certWords = (r: RegisterRow) => [r.c.issued ? `${r.c.file ? 'dated' : 'issued'} ${fmtDate(r.c.issued)}` : `edited ${fmtDate(r.c.updated)}`, r.covers].filter(Boolean).join(' · ')
 const paperWords = (r: PaperRow) => [`${r.kind === 'invoice' ? 'Invoice' : 'Quote'} ${r.no}`.trim(), fmtDate(r.date), money(r.kind === 'invoice' && r.left ? r.left : r.total)].join(' · ')
 
 export function FilesView() {
@@ -67,7 +69,7 @@ export function FilesView() {
 
   const has = (...all: (string | undefined)[]) => hasWords(typed, all.filter(Boolean).join(' '))
   const looking = !!typed.trim()
-  const c = certs.filter((r) => has('certificate', r.no, r.form.title, certWords(r), statusLabel(r.c), r.outcome?.label, r.c.file?.by, r.c.file?.name))
+  const c = certs.filter((r) => has('certificate', r.no, r.form.title, r.form.short, certWords(r), statusLabel(r.c), r.outcome?.label, r.c.file?.by, r.c.file?.name))
   const q = papers.filter((r) => has(r.title, r.who, paperWords(r), STATE_WORD[r.state]))
   const x = photos.filter((v) => {
     const s = v.on.t === 'job' ? undefined : photoSubject(p, v.on)
@@ -97,8 +99,8 @@ export function FilesView() {
                 {some.map((r) => (
                   <Row
                     key={r.c.id}
-                    icon={<FileText size={18} />}
-                    title={r.no}
+                    mark={<CertIcon formId={r.c.formId} />}
+                    title={nameAndNo(r.c)}
                     sub={certWords(r)}
                     chips={
                       <>
@@ -120,7 +122,7 @@ export function FilesView() {
           <div className="col gap8">
             {q.map((r) => {
               const at = { job: p.id, paper: r.line.id, kind: r.kind }
-              return <Row key={r.key} icon={r.kind === 'invoice' ? <ReceiptText size={18} /> : <FileText size={18} />} title={r.title} sub={paperWords(r)} chips={<span className="chip">{STATE_WORD[r.state]}</span>} onClick={() => run(openPaper(at))} look={() => run(lookAtPaper(at))} />
+              return <Row key={r.key} mark={<PaperIcon kind={r.kind} />} title={r.title} sub={paperWords(r)} chips={<span className="chip">{STATE_WORD[r.state]}</span>} onClick={() => run(openPaper(at))} look={() => run(lookAtPaper(at))} />
             })}
           </div>
         </Under>

@@ -1,7 +1,7 @@
 // Everything there is for one client, on one page: how to reach them, their jobs, their certificates and when the next
 // test is due, and what they have been quoted and still owe.
 
-import { FileText, Plus, ReceiptText } from 'lucide-react'
+import { Plus, ReceiptText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { dueState } from '../certs/due'
 import { inOneLine } from '../model/address'
@@ -15,7 +15,7 @@ import type { CertLine, ProjectMeta } from '../model/types'
 import { Some } from '../ui/Arrange'
 import { Modal } from '../ui/kit'
 import { openCert, run, shutClient, useClientPage } from './jobs'
-import { JobIcon } from './JobLine'
+import { CertIcon, JobIcon, PaperIcon } from '../ui/Kind'
 import { NewJob } from './NewJob'
 import { NewPaper } from './Papers'
 import { openPaper } from './papers'
@@ -76,7 +76,7 @@ function ClientPage({ name }: { name: string }) {
             <Some rows={certs} first={6}>
               {(rows) =>
                 rows.map(({ m, x }) => (
-                  <Row key={`${m.id}:${x.id}`} icon={<FileText size={18} />} name={certName(x)} say={[x.address ? inOneLine(x.address) : inOneLine(m.siteAddress) || m.name, x.issued ? fmtDate(x.issued) : 'Not issued yet'].join(' · ')} side={<Due x={x} today={today} />} onClick={() => go(openCert(m.id, x.id))} />
+                  <Row key={`${m.id}:${x.id}`} icon={<CertIcon formId={x.formId} />} name={certName(x)} say={[x.address ? inOneLine(x.address) : inOneLine(m.siteAddress) || m.name, x.issued ? fmtDate(x.issued) : 'Not issued yet'].join(' · ')} side={<Due x={x} today={today} />} onClick={() => go(openCert(m.id, x.id))} />
                 ))
               }
             </Some>
@@ -85,7 +85,7 @@ function ClientPage({ name }: { name: string }) {
         {papers.length > 0 && (
           <Part title="Quotes and invoices" n={papers.length}>
             <Some rows={papers} first={6}>
-              {(rows) => rows.map((r) => <Row key={r.key} icon={r.kind === 'invoice' ? <ReceiptText size={18} /> : <FileText size={18} />} name={`${r.kind === 'invoice' ? 'Invoice' : 'Quote'} ${r.no}`.trim()} say={[r.title, fmtDate(r.date)].join(' · ')} side={<span className="tiny muted nowrap">{money(r.left || r.total)} · {STATE_WORD[r.state].toLowerCase()}</span>} onClick={() => go(openPaper({ job: r.job.id, paper: r.line.id, kind: r.kind }))} />)}
+              {(rows) => rows.map((r) => <Row key={r.key} icon={<PaperIcon kind={r.kind} />} name={`${r.kind === 'invoice' ? 'Invoice' : 'Quote'} ${r.no}`.trim()} say={[r.title, fmtDate(r.date)].join(' · ')} side={<span className="tiny muted nowrap">{money(r.left || r.total)} · {STATE_WORD[r.state].toLowerCase()}</span>} onClick={() => go(openPaper({ job: r.job.id, paper: r.line.id, kind: r.kind }))} />)}
             </Some>
           </Part>
         )}

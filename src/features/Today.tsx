@@ -4,6 +4,7 @@
 import { CalendarCheck, CalendarClock, CalendarPlus, CalendarX, ChevronRight, ClipboardList, FileText, ListTodo, Package, PoundSterling, ReceiptText, ThumbsUp, X, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, type ComponentType, type ReactNode } from 'react'
 import { create } from 'zustand'
+import { kindOfForm } from '../certs/kinds'
 import { downloadText } from '../model/actions'
 import { bookedDates } from '../model/dates'
 import { owing, paperRows } from '../model/papers'
@@ -14,6 +15,7 @@ import { putAwayToo, toDo, type DayLine, type Next } from '../model/today'
 import type { ProjectMeta } from '../model/types'
 import { calendarFile } from '../platform/calendar'
 import { Some } from '../ui/Arrange'
+import { KindMark } from '../ui/Kind'
 import { useIsPhone } from '../ui/kit'
 import { twice } from '../ui/lazy'
 import '../ui/arrange.css'
@@ -122,11 +124,11 @@ export function SomeLines({ rows }: { rows: readonly ReactNode[] }) {
  * One thing to see to: what it is, a few words about it, and the button that does what comes next. `onClick` goes to
  * what it is about, and `onAway` puts the line away for good.
  */
-export function SeeLine({ icon, name, say, tone, side, acts, onClick, onAway, kind }: { icon: ReactNode; name: string; say?: string; tone?: 'bad' | 'warn' | 'ok'; side?: ReactNode; acts?: ReactNode; onClick: () => void; onAway?: () => void; kind?: string }) {
+export function SeeLine({ icon, name, say, tone, look, side, acts, onClick, onAway, kind }: { icon: ReactNode; name: string; say?: string; tone?: 'bad' | 'warn' | 'ok'; /** Its square in a colour of its own, where nothing is pressing. */ look?: string; side?: ReactNode; acts?: ReactNode; onClick: () => void; onAway?: () => void; kind?: string }) {
   return (
     <div className="today-row" data-line={kind}>
       <button className="today-main" onClick={onClick}>
-        <span className={`today-ico ${tone ?? ''}`}>{icon}</span>
+        <span className={`today-ico ${tone ?? look ?? ''}`}>{icon}</span>
         <span className="today-words">
           <b>{name}</b>
           {say && <span className="tiny muted two-lines">{say}</span>}
@@ -145,10 +147,13 @@ export function SeeLine({ icon, name, say, tone, side, acts, onClick, onAway, ki
 
 function Line({ x }: { x: DayLine }) {
   const Icon = ICON[x.about]
+  // one that is being written looks like what it is
+  const form = x.about === 'draft' ? x.m.certs?.find((c) => c.id === x.next.cert)?.formId : undefined
   return (
     <SeeLine
       kind={x.about}
-      icon={<Icon size={17} />}
+      icon={form ? <KindMark kind={kindOfForm(form)} size={17} /> : <Icon size={17} />}
+      look={form && `fk fk-${kindOfForm(form)}`}
       name={x.title}
       say={x.say}
       tone={x.tone}

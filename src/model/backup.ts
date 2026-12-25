@@ -2,6 +2,7 @@
 // one build on its own, or a copy for the client. Kept somewhere safe (Files, iCloud, Google Drive,
 // an email to yourself), and read back in to restore them, here or on a new phone.
 
+import { type Side, sideOf } from '../certs/kinds'
 import { gatherPictures } from '../platform/pictures'
 import { sendFile } from '../platform/send'
 import { storage } from '../platform/storage'
@@ -102,10 +103,13 @@ export async function backupSome(ids: ID[]): Promise<void> {
 }
 
 /** Save one build to a file, to keep or to pass to a colleague. */
+/** What a job's file starts with, so that builds and certificates are apart wherever they are kept. */
+const FILED: Record<Side, string> = { build: 'Build', certs: 'Certificates', paper: 'Quote' }
+
 export async function exportProject(id: ID): Promise<void> {
   const p = await buildOf(id)
   if (!p) return useStore.getState().toast('That job could not be loaded.')
-  await sendFile(await packFile({ app: 'eproject', version: 1 }, [p], true), `${safeName(p.name)}.eproject.json`, p.name)
+  await sendFile(await packFile({ app: 'eproject', version: 1 }, [p], true), `${FILED[sideOf({ only: p.only, counts: { certificates: p.certificates.length } })]}-${safeName(p.name)}.eproject.json`, p.name)
 }
 
 /** The client's copy of the open build, and of any others picked to go with it, in one file. */

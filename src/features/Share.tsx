@@ -13,6 +13,7 @@ import type { ID, Project, ProjectMeta, ShareOpts } from '../model/types'
 import { APP_URL } from '../platform/install'
 import { canSend, sendFile } from '../platform/send'
 import { FindBox, Some } from '../ui/Arrange'
+import { JobIcon } from '../ui/Kind'
 import { Fold, Modal, Seg, Toggle } from '../ui/kit'
 import { twice } from '../ui/lazy'
 
@@ -217,6 +218,7 @@ export function AlsoJobs({ p, client, value, onChange }: { p: Project; client: {
   const row = (m: ProjectMeta) => (
     <label key={m.id} className="share-pick">
       <input type="checkbox" checked={value.includes(m.id)} onChange={(e) => onChange(e.target.checked ? [...value, m.id] : value.filter((x) => x !== m.id))} />
+      <JobIcon m={m} />
       <span className="grow" style={{ minWidth: 0 }}>
         <span className="ellipsis bold" style={{ display: 'block' }}>
           {m.name}

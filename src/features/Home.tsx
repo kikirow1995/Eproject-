@@ -1,24 +1,27 @@
 // The front page: what there is to do today, the jobs that are being worked on, and how to begin something. Everything
 // else is a page of its own on the menu.
 
-import { Archive, ChevronRight, CirclePlay, FileText, Folders, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
+import { Archive, ChevronRight, CirclePlay, FileText, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { onTeam, useAccount } from '../account/state'
 import { TeamCard } from '../account/TeamBits'
+import { CertRow } from '../certs/CertRow'
+import { SIDE, sideOf } from '../certs/kinds'
 import { inOrder, isListed } from '../model/arrange'
 import { isAway, isPinned } from '../model/filing'
 import type { PaperKind } from '../model/papers'
 import { localToday } from '../model/progress'
 import { useStore } from '../model/store'
 import { nextStep } from '../model/today'
+import type { CertLine, ProjectMeta } from '../model/types'
 import { offerDemos, openTourMenu } from '../tour/state'
 import { CompanyStrip } from '../ui/Company'
 import { useIsPhone } from '../ui/kit'
 import { twice } from '../ui/lazy'
 import '../ui/arrange.css'
 import { JobLine } from './JobLine'
-import { showJobs, useFiling } from './jobs'
+import { openCert, run, showJobs, useFiling } from './jobs'
 import { Examples, NewJob } from './NewJob'
 import { KeepLines, useImport } from './OnThisDevice'
 import { NewPaper } from './Papers'
@@ -48,17 +51,47 @@ export function Home() {
   const archived = index.some((m) => !m.from && isAway(f, m.id))
   // another company's, still on its way back to them
   const theirs = index.filter((m) => m.from)
+  const room = 3
+  // one over is no reason to send anybody to another page for it
+  const some = <T,>(list: readonly T[]) => (list.length <= room + 1 ? list : list.slice(0, room))
   // the pinned ones, and then the ones worked on last. A job that has been paid for is over
   const ordered = inOrder(mine, 'worked', f)
-  const going = ordered.filter((m) => m.status !== 'paid' || isPinned(f, m.id))
-  const list = going.length ? going : ordered
-  const room = phone ? 4 : 6
-  // one over is no reason to send anybody to another page for it
-  const shown = list.length <= room + 1 ? list : list.slice(0, room)
+  const going = (list: readonly ProjectMeta[]) => {
+    const now = list.filter((m) => m.status !== 'paid' || isPinned(f, m.id))
+    return some(now.length ? now : list)
+  }
+  const builds = ordered.filter((m) => sideOf(m) === 'build')
+  const quoted = ordered.filter((m) => sideOf(m) === 'paper')
+  // every certificate, whichever job it is on, and any place that is down for one with none started yet
+  const certs = mine.flatMap((m): { m: ProjectMeta; c?: CertLine; at: string }[] => {
+    const lines = (m.certs ?? []).filter((c) => !c.old)
+    return lines.length ? lines.map((c) => ({ m, c, at: c.updated })) : sideOf(m) === 'certs' ? [{ m, at: m.updated }] : []
+  })
+  const written = certs.filter((x) => x.c).length
+  const latest = some(certs.sort((a, b) => b.at.localeCompare(a.at)))
   const lines = useToDo()
   const said = new Set(lines.map((x) => `${x.m.id}:${x.next.does}`))
   // a quote or an invoice that is not among the jobs is still something to go back to
   const any = index.length > 0
+
+  const job = (m: ProjectMeta) => <JobLine key={m.id} m={m} f={f} said={said.has(`${m.id}:${nextStep(m, localToday())?.does}`)} />
+  // the way to look for something is beside the first of them
+  const first = builds.length ? SIDE.build : certs.length ? 'Certificates' : quoted.length ? SIDE.paper : 'Jobs'
+  const head = (title: string, n?: number, onAll?: () => void) => (
+    <div className="today-head">
+      <h2 className="grow">{title}</h2>
+      {phone && title === first && (
+        <button className="icon-btn" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find" aria-label="Find a job, or anything in one" title="Find a job, or anything in one">
+          <Search size={18} />
+        </button>
+      )}
+      {onAll && (
+        <button className="btn sm ghost" onClick={onAll} aria-label={`All ${n}: ${title}`}>
+          All {n} <ChevronRight size={15} />
+        </button>
+      )}
+    </div>
+  )
 
   const begin = (
     <div className="begin">
@@ -94,32 +127,36 @@ export function Home() {
             {begin}
             <div className="home-two">
               <TodayList lines={lines} />
-              <section className="home-jobs" data-tour="home-jobs">
-                <div className="today-head">
-                  <h2 className="grow">Jobs</h2>
-                  {phone && (
-                    <button className="icon-btn" onClick={() => setUi({ explorer: true, findFocus: true })} data-tour="home-find" aria-label="Find a job, or anything in one" title="Find a job, or anything in one">
-                      <Search size={18} />
-                    </button>
-                  )}
-                  {mine.length > 0 && (
-                    <button className="btn sm ghost" onClick={() => showJobs()}>
-                      All {mine.length} <ChevronRight size={15} />
-                    </button>
-                  )}
-                </div>
-                <div className="col gap8">
-                  {shown.map((m) => (
-                    <JobLine key={m.id} m={m} f={f} said={said.has(`${m.id}:${nextStep(m, localToday())?.does}`)} />
-                  ))}
-                </div>
-                {!mine.length &&
-                  (archived ? (
-                    <Nothing icon={<Archive size={18} />} text="Every job is in the archive." onClick={() => showJobs('away')} />
-                  ) : (
-                    <Nothing icon={<Folders size={18} />} text="No jobs yet, only what is under Quotes." onClick={() => setUi({ screen: 'papers' })} />
-                  ))}
-              </section>
+              <div className="home-files">
+                {builds.length > 0 && (
+                  <section className="home-jobs" data-tour="home-jobs">
+                    {head(SIDE.build, builds.length, () => showJobs(undefined, undefined, 'build'))}
+                    <div className="col gap8">{going(builds).map(job)}</div>
+                  </section>
+                )}
+                {certs.length > 0 && (
+                  <section className="home-jobs" data-tour="home-certs">
+                    {written ? head('Certificates', written, () => setUi({ screen: 'library', libView: 'certs', libKind: undefined })) : head('Certificates', certs.length, () => showJobs(undefined, undefined, 'certs'))}
+                    <div className="col gap8">{latest.map(({ m, c }) => (c ? <CertRow key={`${m.id}:${c.id}`} m={m} c={c} onOpen={() => run(openCert(m.id, c.id))} /> : job(m)))}</div>
+                  </section>
+                )}
+                {quoted.length > 0 && (
+                  <section className="home-jobs">
+                    {head(SIDE.paper, quoted.length, () => showJobs(undefined, undefined, 'paper'))}
+                    <div className="col gap8">{going(quoted).map(job)}</div>
+                  </section>
+                )}
+                {!mine.length && (
+                  <section className="home-jobs">
+                    {head('Jobs')}
+                    {archived ? (
+                      <Nothing icon={<Archive size={18} />} text="Every job is in the archive." onClick={() => showJobs('away')} />
+                    ) : (
+                      <Nothing icon={<ReceiptText size={18} />} text="No jobs yet, only what is under Quotes." onClick={() => setUi({ screen: 'papers' })} />
+                    )}
+                  </section>
+                )}
+              </div>
             </div>
           </>
         )}

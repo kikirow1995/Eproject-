@@ -1,8 +1,9 @@
 // A job in a list of them: as one line, or as a card.
 
-import { Archive, Building2, CalendarDays, Check, Clock, Ellipsis, Eye, FileText, Folder, House, NotebookText, Pin, ReceiptText, Send } from 'lucide-react'
+import { Archive, CalendarDays, Check, Clock, Ellipsis, Eye, Folder, NotebookText, Pin, Send } from 'lucide-react'
 import type { DragEvent } from 'react'
 import { accountsOn } from '../account/config'
+import { kindsOn, sideOf } from '../certs/kinds'
 import { lateOn } from '../model/arrange'
 import { bookedWord, dayShort, daysOf, dayTitle } from '../model/dates'
 import { folderOf, isAway, isPinned, pathName } from '../model/filing'
@@ -12,6 +13,7 @@ import { JOB_STATUS } from '../model/progress'
 import { useStore } from '../model/store'
 import { nextStep } from '../model/today'
 import type { Filing, ProjectMeta } from '../model/types'
+import { JobIcon, KindTag } from '../ui/Kind'
 import { fmtDate } from '../ui/kit'
 import { jobMenu, run, sendJob } from './jobs'
 import { ProgressBar } from './ProgressTab'
@@ -37,13 +39,8 @@ export interface LineProps {
 
 const open = (m: ProjectMeta) => run(useStore.getState().openProject(m.id))
 
-export function JobIcon({ m, size = 18 }: { m: ProjectMeta; size?: number }) {
-  return (
-    <span className="proj-ico" title={m.only === 'paper' ? 'Only a quote or an invoice' : m.only ? 'Certificates only' : m.kind === 'site' ? 'A site of several buildings' : undefined}>
-      {m.only === 'paper' ? <ReceiptText size={size} /> : m.only ? <FileText size={size} /> : m.kind === 'site' ? <Building2 size={size} /> : <House size={size} />}
-    </span>
-  )
-}
+/** Which kinds of certificate there are on one that is nothing else. */
+const kindsShown = (m: ProjectMeta) => (sideOf(m) === 'certs' ? kindsOn(m) : [])
 
 /** The day it is booked in for, while that is still to come or is on now. */
 const dayOn = (m: ProjectMeta, now: string): string => {
@@ -59,8 +56,13 @@ function Marks({ m, f, where, notes = true }: { m: ProjectMeta; f: Filing; where
   const day = dayOn(m, now)
   const folder = where ? pathName(f, folderOf(f, m.id)) : ''
   const away = where && isAway(f, m.id)
+  const kinds = kindsShown(m)
   return (
     <>
+      {kinds.slice(0, kinds.length > 4 ? 3 : 4).map((k) => (
+        <KindTag key={k} kind={k} />
+      ))}
+      {kinds.length > 4 && <span className="chip">{kinds.length - 3} more</span>}
       {m.sharedBy && (
         <span className="chip blue" title="A read-only copy that was shared with you">
           <Eye size={12} /> {m.sharedBy}
@@ -100,7 +102,7 @@ export function JobLine({ m, f, where, said, picking, on, onPick, onDrag, draggi
   const now = today()
   const next = picking || said ? undefined : nextStep(m, now)
   const under = underName(m)
-  const marks = !!m.sharedBy || !!m.status || !!dayOn(m, now) || lateOn(m, now) > 0 || !!m.open || (where && (!!folderOf(f, m.id) || isAway(f, m.id)))
+  const marks = kindsShown(m).length > 0 || !!m.sharedBy || !!m.status || !!dayOn(m, now) || lateOn(m, now) > 0 || !!m.open || (where && (!!folderOf(f, m.id) || isAway(f, m.id)))
   return (
     <div className={`job-line ${on ? 'on' : ''} ${picking ? 'picking' : ''} ${dragging ? 'drag' : ''}`} data-job={m.id} draggable={!!onDrag} onDragStart={onDrag} onDragEnd={onDragEnd}>
       <button className="job-main" onClick={() => (picking ? onPick?.() : open(m))} role={picking ? 'checkbox' : undefined} aria-checked={picking ? !!on : undefined}>

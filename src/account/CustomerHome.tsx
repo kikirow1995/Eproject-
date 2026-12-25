@@ -1,7 +1,7 @@
-import { Building2, CalendarClock, CirclePlay, ClipboardCheck, Footprints, FileText, House as HouseIcon, X } from 'lucide-react'
+import { CalendarClock, CirclePlay, Footprints, FileText, House as HouseIcon, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { certShort } from '../certs/names'
 import { dueState } from '../certs/due'
+import { kindOfForm, lineShort, SIDE, sideOf } from '../certs/kinds'
 import { inOneLine } from '../model/address'
 import { hasWords } from '../model/arrange'
 import { byName } from '../model/filing'
@@ -12,6 +12,7 @@ import { OnThisDevice } from '../features/OnThisDevice'
 import { keep, kept, useKept } from '../platform/kept'
 import { openTour } from '../tour/state'
 import { FindBox, Pick, Some } from '../ui/Arrange'
+import { JobIcon, KindMark } from '../ui/Kind'
 import { Empty, fmtDate } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
@@ -29,6 +30,19 @@ export default function CustomerHome() {
   const [order, setOrder] = useKept<'new' | 'name'>('builds-order', 'new', ['new', 'name'])
   const shown = index.filter((m) => hasWords(typed, `${m.name} ${m.siteAddress} ${m.postcode ?? ''} ${m.sharedBy ?? ''}`)).sort((a, b) => (order === 'name' ? byName(a.name, b.name) : (b.sharedAt ?? '').localeCompare(a.sharedAt ?? '')))
   const first = me?.name.trim().split(' ')[0]
+  // somewhere to look round is one thing, and certificates by themselves are another
+  const builds = index.filter((m) => sideOf(m) === 'build').length
+  const cards = (rows: ProjectMeta[]) => (
+    <Some rows={rows} every={`${order}:${typed}`}>
+      {(some) => (
+        <div className="grid cards">
+          {some.map((m) => (
+            <Build key={m.id} m={m} />
+          ))}
+        </div>
+      )}
+    </Some>
+  )
   return (
     <div className="page">
       <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
@@ -37,7 +51,7 @@ export default function CustomerHome() {
         <MyPapers only="waiting" />
         <Asked />
         <div className="col gap12" data-tour="builds">
-          <h2>{index.length === 1 ? 'Your build' : 'Your builds'}</h2>
+          {(builds || !index.length) && <h2>{builds === 1 ? 'Your build' : 'Your builds'}</h2>}
           {!index.length && <Empty icon={<HouseIcon size={28} />} title={synced ? 'Nothing here yet' : 'Fetching your builds…'} text={synced ? `Your electrician has to share it with ${me?.email}. It will show here as soon as they do.` : undefined} />}
           {index.length > 4 && (
             <div className="arr wide">
@@ -54,16 +68,14 @@ export default function CustomerHome() {
             </div>
           )}
           {index.length > 0 && !shown.length && <p className="small muted">Nothing matches that.</p>}
-          <Some rows={shown} every={`${order}:${typed}`}>
-            {(some) => (
-              <div className="grid cards">
-                {some.map((m) => (
-                  <Build key={m.id} m={m} />
-                ))}
-              </div>
-            )}
-          </Some>
+          {cards(shown.filter((m) => sideOf(m) === 'build'))}
         </div>
+        {builds < index.length && (
+          <div className="col gap12" data-tour="only-certs">
+            <h2>{builds ? SIDE.certs : 'Your certificates'}</h2>
+            {cards(shown.filter((m) => sideOf(m) !== 'build'))}
+          </div>
+        )}
         <YourElectrician />
         <MyPapers only="rest" />
         <OnThisDevice look />
@@ -158,7 +170,6 @@ function Build({ m }: { m: ProjectMeta }) {
   // most are called after where they are, which is said once
   const at = inOneLine(m.siteAddress, m.postcode)
   const where = at.toLowerCase().startsWith(`${m.name.trim().toLowerCase()}, `) ? at.slice(m.name.trim().length + 2) : at
-  const nameOf = (c: CertLine) => certShort({ formId: c.formId, file: typeof c.file === 'string' ? ({ kind: c.file } as never) : undefined })
   const open = (tab: 'model' | 'certs') =>
     tryTo(async () => {
       const { openProject, setUi, setLayers } = useStore.getState()
@@ -173,7 +184,7 @@ function Build({ m }: { m: ProjectMeta }) {
   return (
     <div className="card who" data-build={m.id}>
       <div className="who-line">
-        <span className="proj-ico">{m.only ? <FileText size={18} /> : m.kind === 'site' ? <Building2 size={18} /> : <HouseIcon size={18} />}</span>
+        <JobIcon m={m} />
         <div className="grow" style={{ minWidth: 0 }}>
           <div className="bold two-lines" style={{ fontSize: 15 }}>
             {m.name}
@@ -184,9 +195,9 @@ function Build({ m }: { m: ProjectMeta }) {
       </div>
       {last && (
         <div className="row small" style={{ gap: 8 }}>
-          <ClipboardCheck size={16} color="var(--muted)" />
+          <KindMark kind={kindOfForm(last.formId)} />
           <span className="grow">
-            {nameOf(last)}, {fmtDate(last.issued)}
+            {lineShort(last)}, {fmtDate(last.issued)}
           </span>
           {/* one for new work has no result: it is what was put in, not what was found */}
           {last.result && <span className={`chip ${RESULT[last.result][0]}`}>{RESULT[last.result][1]}</span>}

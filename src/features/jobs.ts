@@ -100,7 +100,7 @@ export async function logToday(job: ID): Promise<void> {
 }
 
 /** The list on the Jobs page, at a folder, at the archive, or with only some of them showing. */
-export const showJobs = (at?: ID | 'away', only?: Parameters<ReturnType<typeof useStore.getState>['setUi']>[0]['jobsShow']) => st().setUi({ screen: 'jobs', jobsAt: at, jobsShow: only })
+export const showJobs = (at?: ID | 'away', only?: UI['jobsShow'], side = st().ui.jobsSide) => st().setUi({ screen: 'jobs', jobsAt: at, jobsShow: only, jobsSide: side })
 
 // ───────────────────────── where they are kept ─────────────────────────
 

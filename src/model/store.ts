@@ -1,6 +1,7 @@
 import { produce } from 'immer'
 import { draftsFollow } from '../certs/both'
 import { draftsForCopy, keepIssued } from '../certs/life'
+import type { CertKind, Side } from '../certs/kinds'
 import { certLines } from '../certs/lines'
 import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
@@ -114,8 +115,12 @@ export interface UI {
   /** Which folder the list of jobs is showing, or the archive; and which of the jobs in it. */
   jobsAt?: ID | 'away'
   jobsShow?: JobsShow
+  /** Only the builds, or only the certificates with nothing drawn. Not set: whichever was last chosen on this device. */
+  jobsSide?: 'all' | Side
   /** Which page of the certificate library is showing, and the template being written. */
   libView?: 'certs' | 'templates'
+  /** Which drawer of it is open: one kind of certificate. */
+  libKind?: CertKind
   /** A certificate asked for from somewhere else: which form, which template, and what it is about. */
   certStart?: { formId: string; template?: ID; of?: ID }
   templateId?: ID
@@ -882,7 +887,7 @@ function show(p: Project) {
     // typing on in the next job is not part of what was being typed in the last one
     coalesceKey: undefined,
     // a site opens on the whole site, a house on its ground floor
-    ui: { ...baseUi(), jobsAt: useStore.getState().ui.jobsAt, screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : p.only === 'paper' ? { tab: 'more' as const, moreView: 'prices' as const, pricePage: p.quote?.direct ? ('invoice' as const) : ('quote' as const) } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
+    ui: { ...baseUi(), jobsAt: useStore.getState().ui.jobsAt, jobsSide: useStore.getState().ui.jobsSide, screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : p.only === 'paper' ? { tab: 'more' as const, moreView: 'prices' as const, pricePage: p.quote?.direct ? ('invoice' as const) : ('quote' as const) } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
   })
 }
 
@@ -905,7 +910,7 @@ const PAGE: Record<Tab, string> = { model: 'the plan', circuits: 'Circuits', tes
 /** The page that is showing, to come straight back to. */
 export function wayBack(s: { ui: UI; project: Project | null; own: Project | null }): NonNullable<UI['from']> {
   const u = s.ui
-  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow, calc, person } = u
+  const { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, libKind, jobsAt, jobsShow, jobsSide, calc, person } = u
   const page = () => {
     if (tab === 'certs' && certId) return 'the certificate'
     if (tab !== 'more') return PAGE[tab]
@@ -913,7 +918,7 @@ export function wayBack(s: { ui: UI; project: Project | null; own: Project | nul
     return moreView === 'photos' ? 'the photos' : moreView === 'files' ? 'the files' : PAGE.more
   }
   const label = screen === 'project' ? page() : SCREEN[screen]
-  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, jobsAt, jobsShow, calc, person } }
+  return { label, project: (s.own ?? s.project)?.id, ui: { screen, tab, moreView, pricePage, paperId, certId, labId, testView, guideBoard, noteShow, libView, libKind, jobsAt, jobsShow, jobsSide, calc, person } }
 }
 
 /** A phone drops an app that has been put aside, and it then starts afresh: for this long it comes back to the page that was left. The next morning it starts at the beginning. */
@@ -1314,7 +1319,7 @@ export const useStore = create<State>((set, get) => ({
     await get().save()
     leaveClientView()
     // the folder it was picked from is the one that is open when the list is gone back to
-    set((s) => ({ project: null, past: [], future: [], ui: { ...baseUi(), jobsAt: s.ui.jobsAt, screen: 'home' } }))
+    set((s) => ({ project: null, past: [], future: [], ui: { ...baseUi(), jobsAt: s.ui.jobsAt, jobsSide: s.ui.jobsSide, screen: 'home' } }))
     const kv = await storage()
     await kv.del('last')
   },

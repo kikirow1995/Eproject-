@@ -1,9 +1,9 @@
-// The register: every certificate in every job on this device, to find one
-// again, and to see what falls due for its next inspection. It is listed by
-// what is kept with the list of jobs: a job is read only for what that does
-// not hold, once somebody asks for it.
+// The register: every certificate in every job on this device, in a drawer for
+// each kind, to find one again and to see what falls due for its next
+// inspection. It is listed by what is kept with the list of jobs: a job is read
+// only for what that does not hold, once somebody asks for it.
 
-import { AlertTriangle, CalendarClock, CalendarPlus, FileDown, FileText, FolderOpen, Plus, Table2, Upload } from 'lucide-react'
+import { CalendarPlus, ChevronLeft, FileText, Plus, Table2, Upload } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { openCert, run } from '../features/jobs'
 import { downloadText } from '../model/actions'
@@ -11,21 +11,20 @@ import { hasWords, monthOf, underHeadings, whenOf, type Heading } from '../model
 import { buildOf } from '../model/backup'
 import { filingOf, folderOf, isAway, pathName } from '../model/filing'
 import { today } from '../model/ops'
-import { whoWhere } from '../model/party'
 import { migrate, useStore } from '../model/store'
 import type { Certificate, CertLine, CertTemplate, Filing, ID, Project, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
 import { Chips, FindBox, Pick, Some, Under } from '../ui/Arrange'
-import { Empty, fmtDate, Seg, useIsPhone } from '../ui/kit'
+import { KindMark } from '../ui/Kind'
+import { Empty, Seg, useIsPhone } from '../ui/kit'
 import { useImport } from '../features/OnThisDevice'
 import { lookAtPdf, toCalendar } from './actions'
+import { CertRow } from './CertRow'
 import './certs.css'
-import { FORMS } from './forms'
+import { CERT_KINDS, certKind, kindAt, kindOfForm, saysAll, type CertKind } from './kinds'
 import { certLines } from './lines'
 import NewCertificate from './NewCert'
-import { OTHER } from './names'
-import { listed, numberedTwice, registerCsv, registerRow, statusChip, statusLabel, type Listed, type RegisterRow } from './register'
-import { sentTo } from './sending'
+import { listed, numberedTwice, registerCsv, registerRow, statusLabel, type Listed, type RegisterRow } from './register'
 import { TemplateEditor, TemplateList } from './Templates'
 import { CompanyStrip } from '../ui/Company'
 
@@ -37,13 +36,13 @@ const SORT: { value: Sort; label: string }[] = [
   { value: 'number', label: 'Number' },
   { value: 'client', label: 'Client, A to Z' },
 ]
-type By = 'when' | 'client' | 'job' | 'folder' | 'type' | 'status' | 'due' | 'none'
+type By = 'type' | 'when' | 'client' | 'job' | 'folder' | 'status' | 'due' | 'none'
 const BY: { value: By; label: string }[] = [
+  { value: 'type', label: 'Type' },
   { value: 'when', label: 'Date' },
   { value: 'client', label: 'Client' },
   { value: 'job', label: 'Job' },
   { value: 'folder', label: 'Folder' },
-  { value: 'type', label: 'Type' },
   { value: 'status', label: 'Status' },
   { value: 'due', label: 'Next due' },
   { value: 'none', label: 'One long list' },
@@ -54,11 +53,12 @@ type Show = 'all' | 'overdue' | 'soon' | 'notify' | 'twice' | 'old' | 'in' | Cer
 const clientOf = (r: Listed) => r.c.client || r.m.clientName.trim()
 const STATUS = ['Draft', 'Complete', 'Issued', 'Imported', 'Superseded']
 
-function headingOf(r: Listed, by: Exclude<By, 'none'>, f: Filing): Heading {
+/** `kind`: the drawer that is open. Inside it a type is the form itself. */
+function headingOf(r: Listed, by: Exclude<By, 'none'>, f: Filing, kind?: CertKind): Heading {
   if (by === 'when') return whenOf(r.c.issued || r.c.updated)
   if (by === 'client') return clientOf(r) ? { label: clientOf(r) } : { label: 'No client on it', at: 1 }
   if (by === 'job') return { label: r.m.name || 'No name', key: r.m.id }
-  if (by === 'type') return { label: r.form.short }
+  if (by === 'type') return kind ? { label: r.form.short } : { label: certKind(kindOfForm(r.c.formId)).name, key: kindOfForm(r.c.formId), at: kindAt(kindOfForm(r.c.formId)) }
   if (by === 'status') return { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }
   if (by === 'due') return r.state === 'overdue' ? { label: 'Overdue', at: -1 } : monthOf(r.c.status === 'issued' ? r.c.due : undefined, true, 'Nothing due')
   const at = folderOf(f, r.m.id)
@@ -69,7 +69,7 @@ function headingOf(r: Listed, by: Exclude<By, 'none'>, f: Filing): Heading {
 export function LibraryScreen() {
   const view = useStore((s) => s.ui.libView ?? 'certs')
   const editing = useStore((s) => (s.settings.templates?.some((t) => t.id === s.ui.templateId) ? s.ui.templateId : undefined))
-  const [starting, setStarting] = useState<{ template?: CertTemplate }>()
+  const [starting, setStarting] = useState<{ template?: CertTemplate; formId?: string }>()
   const phone = useIsPhone()
   const use = (t: CertTemplate) => setStarting({ template: t })
   const nav = (
@@ -101,7 +101,7 @@ export function LibraryScreen() {
           </div>
         </>
       ) : (
-        <Register nav={nav} phone={phone} onNew={() => setStarting({})} />
+        <Register nav={nav} phone={phone} onNew={(formId) => setStarting({ formId })} />
       )}
       {starting && <NewCertificate apart start={starting} onClose={() => setStarting(undefined)} />}
     </>
@@ -147,15 +147,23 @@ function useListed(): Listed[] | undefined {
   }, [index, open?.id, now, read, without])
 }
 
-function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew: () => void }) {
+/** How many of the ones worked on last are under the drawers. */
+const LATELY = 6
+
+function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew: (formId?: string) => void }) {
   const entries = useListed()
+  const kind = useStore((s) => s.ui.libKind)
+  const { setUi } = useStore.getState()
   const [q, setQ] = useState('')
-  const [formId, setFormId] = useState('all')
   const [show, setShow] = useState<Show>('all')
   const [sort, setSort] = useKept<Sort>('certs-order', 'edited', values(SORT))
-  const [by, setBy] = useKept<By>('certs-by', 'when', values(BY))
+  const [by, setBy] = useKept<By>('certs-shown', 'type', values(BY))
   const f = useStore((s) => filingOf(s.settings))
   const { pick, box } = useImport()
+  const open = (libKind?: CertKind) => {
+    setUi({ libKind })
+    setShow('all')
+  }
 
   const twice = useMemo(() => numberedTwice(entries ?? []), [entries])
   const is = (r: Listed, v: Show): boolean => {
@@ -168,10 +176,10 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
     if (v === 'issued' && r.c.file) return false
     return r.c.status === v && !r.c.old
   }
-  // what was looked for, of the type asked for: the figure on each of the chips is out of these
+  // what was looked for, in the drawer that is open: the figure on each of the chips is out of these
   const found = useMemo(
-    () => (entries ?? []).filter((r) => (formId === 'all' || r.c.formId === formId) && hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.m.name} ${r.m.ref} ${r.m.siteAddress} ${r.m.postcode ?? ''} ${r.m.clientName} ${r.c.client ?? ''} ${r.c.address ?? ''} ${r.c.by ?? ''} ${pathName(f, folderOf(f, r.m.id))}`)),
-    [entries, q, formId, f],
+    () => (entries ?? []).filter((r) => (!kind || kindOfForm(r.c.formId) === kind) && hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.m.name} ${r.m.ref} ${r.m.siteAddress} ${r.m.postcode ?? ''} ${r.m.clientName} ${r.c.client ?? ''} ${r.c.address ?? ''} ${r.c.by ?? ''} ${pathName(f, folderOf(f, r.m.id))}`)),
+    [entries, q, kind, f],
   )
   const list = useMemo(() => {
     const hits = found.filter((r) => is(r, show))
@@ -187,12 +195,16 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
     return hits.sort(by[sort])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found, show, sort, twice])
-  const groups = useMemo(() => (by === 'none' || q.trim() ? undefined : underHeadings(list, (r) => headingOf(r, by, f))), [list, by, f, q])
 
-  const types = useMemo(() => {
-    const n = (id: string) => (entries ?? []).filter((e) => e.c.formId === id).length
-    return [{ value: 'all', label: 'All types' }, ...FORMS.filter((x) => n(x.id)).map((x) => ({ value: x.id, label: `${x.short} (${n(x.id)})` })), ...(n(OTHER) ? [{ value: OTHER, label: `Something else (${n(OTHER)})` }] : [])]
-  }, [entries])
+  const looking = !!q.trim()
+  // the drawers themselves, until one of them is opened or something is asked for
+  const drawers = by === 'type' && !kind && !looking && show === 'all'
+  // one drawer may hold several forms, such as a fire alarm put in and the same one serviced
+  const several = !!kind && !saysAll(certKind(kind).forms[0])
+  const flat = by === 'none' || looking || (by === 'type' && !!kind && !several)
+  const groups = useMemo(() => (flat || drawers ? undefined : underHeadings(list, (r) => headingOf(r, by as Exclude<By, 'none'>, f, kind))), [flat, drawers, list, by, f, kind])
+  /** What the page or the heading says already is not said again on each line. */
+  const said = (r: Listed) => (kind && several && groups && by === 'type') || ((!!kind || (!!groups && by === 'type')) && saysAll(r.c.formId))
   const count = (v: Show) => found.filter((r) => is(r, v)).length
 
   // back from it is back to this list, not to the certificates of the job it is on
@@ -201,56 +213,19 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
     const [row] = await whole([r])
     if (row) await lookAtPdf(row.c, row.p)
   }
-
-  const line = (r: Listed) => (
-    <div key={`${r.m.id}:${r.c.id}`} className="list-item" role="button" tabIndex={0} onClick={() => go(r)} onKeyDown={(ev) => ev.target === ev.currentTarget && ev.key === 'Enter' && go(r)}>
-      <span className="proj-ico">
-        <FileText size={18} />
-      </span>
-      <div className="grow" style={{ minWidth: 0 }}>
-        <div className="bold two-lines">
-          {r.no} · {r.form.short}
-        </div>
-        <div className="small muted two-lines">
-          {[r.m.name, whoWhere(r.m)].filter(Boolean).join(' · ')}
-        </div>
-        <div className="row wrap tiny faint" style={{ gap: 6, marginTop: 2 }}>
-          <span className={`chip ${statusChip(r.c)}`}>{statusLabel(r.c)}</span>
-          {r.outcome && <span className={`chip ${r.outcome.cls}`}>{r.outcome.label}</span>}
-          {r.c.notify && <span className="chip warn">To notify</span>}
-          {is(r, 'twice') && (
-            <span className="row" style={{ gap: 4, color: 'var(--warn)' }}>
-              <AlertTriangle size={12} /> number used twice
-            </span>
-          )}
-          {r.c.due && r.c.status === 'issued' && (
-            <span className="row" style={{ gap: 4, color: r.state === 'overdue' ? 'var(--bad)' : r.state === 'soon' ? 'var(--warn)' : undefined }}>
-              <CalendarClock size={12} /> {r.state === 'overdue' ? 'was due' : 'due'} {fmtDate(r.c.due)}
-            </span>
-          )}
-          <span>{r.c.issued ? `${r.c.file ? 'dated' : 'issued'} ${fmtDate(r.c.issued)}` : `edited ${fmtDate(r.c.updated)}`}</span>
-          {r.c.sent && <span>sent {sentTo(r.c)}</span>}
-        </div>
-      </div>
-      <button
-        className="icon-btn"
-        title="Download PDF"
-        aria-label={`Download ${r.no} as a PDF`}
-        onClick={(ev) => {
-          ev.stopPropagation()
-          run(pdf(r))
-        }}
-      >
-        <FileDown size={17} />
-      </button>
-      <FolderOpen size={16} style={{ color: 'var(--faint)', flex: '0 0 auto' }} />
-    </div>
-  )
   const lines = (rows: readonly Listed[]) => (
-    <Some rows={rows} every={`${by}:${sort}:${show}:${formId}:${q}`}>
-      {(some) => <div className="list">{some.map(line)}</div>}
+    <Some rows={rows} every={`${by}:${sort}:${show}:${kind}:${q}`}>
+      {(some) => (
+        <div className="col gap8">
+          {some.map((r) => (
+            <CertRow key={`${r.m.id}:${r.c.id}`} m={r.m} c={r.c} said={said(r)} twice={is(r, 'twice')} onOpen={() => go(r)} onPdf={() => run(pdf(r))} />
+          ))}
+        </div>
+      )}
     </Some>
   )
+  // with one kind of form in it, the drawer is a list and nothing more
+  const ways = kind && !several ? BY.filter((x) => x.value !== 'none').map((x) => (x.value === 'type' ? { ...x, label: 'One long list' } : x)) : BY
 
   // in the bar where there is room for them, and under it on a phone
   const others = (
@@ -260,7 +235,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
           <CalendarPlus size={16} /> <span className="cx-word">Calendar</span>
         </button>
       )}
-      {!!entries?.length && (
+      {!!list.length && (
         <button className="btn" title="Save this list as a spreadsheet" aria-label="Save this list as a spreadsheet" onClick={() => run(whole(list).then((rows) => downloadText(registerCsv(rows), `certificate-register-${today()}.csv`, 'text/csv')))}>
           <Table2 size={16} /> <span className="cx-word">CSV</span>
         </button>
@@ -270,36 +245,51 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
       </button>
     </>
   )
+  const search = <FindBox value={q} onChange={setQ} placeholder={kind ? `Search ${certKind(kind).name}` : 'Number, client, address, job…'} label="Search certificates" />
+  // the one form there is of that kind, to start another of the same
+  const forms = kind && kind !== 'other' ? certKind(kind).forms : []
 
   return (
     <>
       <div className="topbar cx-top">
-        <div className="title ellipsis desk-only">Certificate library</div>
-        {!phone && nav}
-        <FindBox value={q} onChange={setQ} placeholder="Number, client, address, job…" label="Search certificates" />
-        <span className="desk-only" style={{ flex: 1 }} />
+        {kind && (
+          <button className="icon-btn" onClick={() => open()} aria-label="Back to every kind of certificate">
+            <ChevronLeft size={20} />
+          </button>
+        )}
+        {kind ? (
+          <div className="title ellipsis drawer-title">
+            <KindMark kind={kind} size={19} /> <span className="ellipsis">{certKind(kind).name}</span>
+          </div>
+        ) : (
+          <div className="title ellipsis desk-only">Certificates</div>
+        )}
+        {!phone && !kind && nav}
+        {(!phone || !kind) && search}
+        <span className={kind ? 'grow' : 'desk-only'} style={{ flex: 1 }} />
         {!phone && others}
         {box}
-        <button className="btn primary" onClick={onNew} title="New certificate" aria-label="New certificate" data-tour="lib-new">
+        <button className="btn primary" onClick={() => onNew(forms.length === 1 ? forms[0] : undefined)} title="New certificate" aria-label="New certificate" data-tour="lib-new">
           <Plus size={16} /> <span className="desk-only cx-word">New certificate</span>
         </button>
       </div>
-      <div className="page cx-root">
+      {/* each drawer starts at the top of what is in it */}
+      <div className="page cx-root" key={kind ?? 'all'}>
         <div className="page-inner col gap12">
           {phone && (
             <div className="cx-acts">
-              {nav}
+              {kind ? search : nav}
               {others}
             </div>
           )}
-          <CompanyStrip ask />
+          {!kind && <CompanyStrip ask />}
           {!entries ? (
             <div className="muted">Loading…</div>
           ) : entries.length === 0 ? (
             <div className="card">
               <Empty icon={<FileText size={26} />} title="No certificates stored yet" text="Every certificate you write in any job is kept here, so you can find it by number, client or address and open or download it again. You do not need to draw anything to write one.">
                 <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
-                  <button className="btn primary" onClick={onNew}>
+                  <button className="btn primary" onClick={() => onNew()}>
                     New certificate
                   </button>
                   <button className="btn" onClick={pick}>
@@ -330,24 +320,65 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
                 ).map(([id, label]) => ({ id, label, n: count(id) }))}
               />
               <div className="arr" data-tour="lib-arrange">
-                <Pick label="Show by" value={by} onChange={setBy} options={BY} />
+                <Pick label="Show by" value={ways.some((x) => x.value === by) ? by : 'type'} onChange={setBy} options={ways} />
                 <Pick label="Order" value={sort} onChange={setSort} options={SORT} />
-                {types.length > 2 && <Pick label="Type" value={formId} onChange={setFormId} options={types} />}
               </div>
               {show === 'twice' && <p className="small muted">These numbers are on more than one certificate. Give a draft the next free number from inside it. One already issued keeps its number: amend it if it has to be told apart.</p>}
               {show === 'notify' && <p className="small muted">Issued work marked as notifiable, with no date yet for telling building control. Open one to put the date in.</p>}
-              {groups
-                ? groups.map((g) => (
-                    <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length}>
-                      {lines(g.rows)}
-                    </Under>
-                  ))
-                : lines(list)}
-              {list.length === 0 && <div className="muted small">{q.trim() ? 'Nothing matches that search.' : 'There are none of those.'}</div>}
+              {drawers && (
+                <>
+                  <div className="folders drawers" data-tour="lib-drawers">
+                    {CERT_KINDS.map((k) => ({ k, rows: found.filter((r) => kindOfForm(r.c.formId) === k.id) })).map(
+                      ({ k, rows }) =>
+                        rows.length > 0 && (
+                          <div key={k.id} className={`folder fk fk-${k.id}`}>
+                            <button className="folder-main" onClick={() => open(k.id)}>
+                              <KindMark kind={k.id} size={22} />
+                              <span className="drawer-words">
+                                <span className="folder-name">{k.name}</span>
+                                <Waiting rows={rows} say={k.say} />
+                              </span>
+                              <span className="under-n">{rows.length}</span>
+                            </button>
+                          </div>
+                        ),
+                    )}
+                  </div>
+                  <Under label={list.length > LATELY + 1 ? SORTED[sort] : 'All of them'} n={list.length > LATELY + 1 ? undefined : list.length}>
+                    {lines(list.slice(0, list.length > LATELY + 1 ? LATELY : undefined))}
+                  </Under>
+                </>
+              )}
+              {groups?.map((g) => (
+                <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} icon={by === 'type' && !kind ? <KindMark kind={g.key as CertKind} /> : undefined}>
+                  {lines(g.rows)}
+                </Under>
+              ))}
+              {!groups && !drawers && lines(list)}
+              {list.length === 0 && <div className="muted small">{looking ? 'Nothing matches that search.' : 'There are none of those.'}</div>}
             </>
           )}
         </div>
       </div>
     </>
+  )
+}
+
+/** The first few of them all, by the order that was asked for. */
+const SORTED: Record<Sort, string> = { edited: 'Worked on last', issued: 'Issued last', due: 'Due next', number: 'By number', client: 'By client' }
+
+/** What in a drawer is waiting for something, or else what the drawer is for. */
+function Waiting({ rows, say }: { rows: readonly Listed[]; say: string }) {
+  const n = (is: (r: Listed) => boolean) => rows.filter(is).length
+  const [late, soon, open] = [n((r) => r.state === 'overdue'), n((r) => r.state === 'soon'), n((r) => r.c.status !== 'issued' && !r.c.old)]
+  if (!late && !soon && !open) return <small className="desk-only">{say}</small>
+  return (
+    <small>
+      {late > 0 && <b style={{ color: 'var(--bad)' }}>{late} overdue</b>}
+      {late > 0 && (soon > 0 || open > 0) && ', '}
+      {soon > 0 && <b style={{ color: 'var(--warn)' }}>{soon} due soon</b>}
+      {soon > 0 && open > 0 && ', '}
+      {open > 0 && `${open} not issued`}
+    </small>
   )
 }

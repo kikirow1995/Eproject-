@@ -1,6 +1,7 @@
 // Putting a long list in order and under headings, so that what is wanted can be found in it: jobs,
 // certificates, quotes and invoices, all in the same way.
 
+import { certKind, kindAt, kindOfForm, kindsOn, lineShort, SIDE, sideOf, type Side } from '../certs/kinds'
 import { byName, folderOf, isAway, isPinned, pathName } from './filing'
 import { JOB_STATUSES, JOB_STATUS } from './progress'
 import type { Filing, JobStatus, ProjectMeta } from './types'
@@ -81,10 +82,12 @@ export type JobsShow = 'all' | 'pinned' | 'late' | 'shared' | JobStatus
 
 export const lateOn = (m: ProjectMeta, today: string): number => (m.dues ?? []).filter((d) => d < today).length
 
+const SIDE_WORDS: Record<Side, string> = { build: 'build', certs: 'certificates only', paper: '' }
+
 export function findJobs(rows: readonly ProjectMeta[], typed: string, f: Filing): ProjectMeta[] {
   if (!words(typed).length) return [...rows]
   return rows.filter((m) =>
-    hasWords(typed, [m.name, m.ref, m.siteAddress, m.postcode, m.postcode?.replace(/\s/g, ''), m.clientName, m.sharedBy, m.status && JOB_STATUS[m.status]?.label, pathName(f, folderOf(f, m.id)), isAway(f, m.id) && 'archive', ...(m.papers ?? []).flatMap((l) => [l.no, l.title, l.invoice?.no])].filter(Boolean).join(' ')),
+    hasWords(typed, [m.name, m.ref, m.siteAddress, m.postcode, m.postcode?.replace(/\s/g, ''), m.clientName, m.sharedBy, m.status && JOB_STATUS[m.status]?.label, pathName(f, folderOf(f, m.id)), isAway(f, m.id) && 'archive', SIDE_WORDS[sideOf(m)], ...(m.certs ?? []).flatMap((c) => [lineShort(c), c.no, certKind(kindOfForm(c.formId)).name]), ...(m.papers ?? []).flatMap((l) => [l.no, l.title, l.invoice?.no])].filter(Boolean).join(' ')),
   )
 }
 
@@ -110,13 +113,19 @@ export function inOrder(rows: readonly ProjectMeta[], order: JobsOrder, f: Filin
   return [...rows].sort((a, b) => Number(isPinned(f, b.id)) - Number(isPinned(f, a.id)) || by[order](a, b) || later(a.updated, b.updated))
 }
 
-/** What a job is, in the words of the list. */
+/** What a job is, in the words of the list: the builds first, then the certificates with nothing drawn by what they are. */
 export function kindOf(m: ProjectMeta): Heading {
-  if (m.sharedBy) return { label: 'Copies shared with you', at: 5 }
-  if (m.only === 'paper') return { label: 'Only a quote or an invoice', at: 4 }
-  if (m.only === 'certs') return { label: 'Certificates only', at: 3 }
-  return m.kind === 'site' ? { label: 'Sites', at: 2 } : { label: 'Houses and single buildings', at: 1 }
+  if (m.sharedBy) return { label: 'Copies shared with you', at: 99 }
+  const side = sideOf(m)
+  if (side === 'paper') return { label: SIDE.paper, at: 98 }
+  if (side === 'build') return m.kind === 'site' ? { label: 'Sites', at: 2 } : { label: 'Houses and single buildings', at: 1 }
+  const kinds = kindsOn(m)
+  if (kinds.length === 1) return { label: certKind(kinds[0]).name, at: 10 + kindAt(kinds[0]) }
+  return kinds.length ? { label: 'More than one kind of certificate', at: 50 } : { label: 'No certificate on it yet', at: 51 }
 }
+
+/** The jobs put apart: the builds, the ones that are only certificates, and what has come of a quote. Empty ones are left out. */
+export const bySide = (rows: readonly ProjectMeta[]): { side: Side; rows: ProjectMeta[] }[] => (['build', 'certs', 'paper'] as const).map((side) => ({ side, rows: rows.filter((m) => sideOf(m) === side) })).filter((x) => x.rows.length > 0)
 
 export function jobHeading(m: ProjectMeta, by: Exclude<JobsBy, 'folders' | 'none'>): Heading {
   if (by === 'client') return m.clientName.trim() ? { label: m.clientName } : { label: 'No client yet', at: 1 }

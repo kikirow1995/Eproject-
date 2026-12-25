@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findJobs, hasWords, inOrder, isListed, isShown, jobHeading, monthOf, underHeadings, whenOf } from './arrange'
+import { bySide, findJobs, hasWords, inOrder, isListed, isShown, jobHeading, monthOf, underHeadings, whenOf } from './arrange'
 import { archiveJobs, fileJobs, filingOf, makeFolder, pinJobs } from './filing'
 import type { Filing, ProjectMeta } from './types'
 
@@ -107,5 +107,30 @@ describe('which to show', () => {
   it('has the stages in the order a job goes through them', () => {
     const g = underHeadings([job('1'), job('2', { status: 'paid' }), job('3', { status: 'quoted' })], (m) => jobHeading(m, 'status'))
     expect(g.map((x) => x.label)).toEqual(['Quoted', 'Paid', 'Not set'])
+  })
+})
+
+describe('builds and certificates', () => {
+  const eicr = { id: 'c', formId: 'eicr', no: 'EICR-0013', status: 'issued', updated: '2026-12-01' } as NonNullable<ProjectMeta['certs']>[number]
+  const rows = [job('Flat 2', { only: 'certs', certs: [eicr] }), job('Rewire', { certs: [eicr] }), job('A quote', { only: 'paper' }), job('Garage')]
+
+  it('are put apart, each in the order it came, with nothing for a side that has none', () => {
+    expect(bySide(rows).map((x) => [x.side, names(x.rows)])).toEqual([
+      ['build', ['Rewire', 'Garage']],
+      ['certs', ['Flat 2']],
+      ['paper', ['A quote']],
+    ])
+    expect(bySide(rows.slice(3)).map((x) => x.side)).toEqual(['build'])
+  })
+
+  it('go under a heading for what they are', () => {
+    const heads = underHeadings(rows, (m) => jobHeading(m, 'kind')).map((g) => g.label)
+    expect(new Set(heads).size).toBe(heads.length)
+    expect(jobHeading(rows[0], 'kind').label).not.toBe(jobHeading(rows[1], 'kind').label)
+  })
+
+  it('are found by the kind of certificate and by its number', () => {
+    expect(names(findJobs(rows, 'eicr-0013', NONE))).toEqual(['Flat 2', 'Rewire'])
+    expect(names(findJobs(rows, 'condition report', NONE)).length + names(findJobs(rows, 'eicr', NONE)).length).toBeGreaterThan(1)
   })
 })

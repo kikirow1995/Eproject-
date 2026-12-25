@@ -11,6 +11,7 @@ import { alreadyHere, bringIn, incomingOf, isCertificateFile, jobAt, jobFor, kin
 import './certs.css'
 import { DetailBoxes } from './DetailBoxes'
 import { doneImporting, useImporting, type Asked } from './importing'
+import { kindOfForm } from './kinds'
 import { isPdf } from '../platform/pdf'
 
 /** Choosing files, for anywhere that takes certificates only. */
@@ -153,7 +154,7 @@ function Sheet({ at }: { at: Asked }) {
             <span className="proj-ico">{x.wrong ? <AlertTriangle size={18} /> : <FileText size={18} />}</span>
           )}
           <div className="cx-grow">
-            <div className="bold">{x.wrong ? x.name : [what, x.said.number.trim()].filter(Boolean).join(' ')}</div>
+            <div className={x.wrong ? 'bold' : `bold fk-word fk fk-${kindOfForm(x.said.formId)}`}>{x.wrong ? x.name : [what, x.said.number.trim()].filter(Boolean).join(' ')}</div>
             {!shown && !x.wrong && <div className="small muted">{[x.said.issued && fmtDate(x.said.issued), x.said.address.split('\n')[0] || x.said.client].filter(Boolean).join(' · ') || x.name}</div>}
             {shown && !x.wrong && <div className="tiny faint cx-name">{x.name}{x.pdf ? ` · ${x.pdf.pages} page${x.pdf.pages === 1 ? '' : 's'}` : ''}</div>}
             {x.wrong ? (

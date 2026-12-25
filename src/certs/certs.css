@@ -988,6 +988,19 @@
   align-items: center;
   gap: 6px;
 }
+/* which job it is the certificates of */
+.cx-here {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cx-here svg {
+  flex: 0 0 auto;
+}
+.cx-acts .find-in {
+  flex: 1 1 120px;
+}
 .cx-acts .cx-word {
   display: none;
 }

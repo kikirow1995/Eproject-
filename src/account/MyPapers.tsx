@@ -1,12 +1,13 @@
 // What a customer sees of the quotes and invoices sent to them: to open, to keep, and to say yes or no to.
 // They are there whether or not they pay for a membership.
 
-import { Check, Eye, FileText, HandHelping, ReceiptText, X } from 'lucide-react'
+import { Check, Eye, HandHelping, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { money } from '../model/quote'
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
 import { Some } from '../ui/Arrange'
+import { PaperIcon } from '../ui/Kind'
 import { fmtDate } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
 import { tryTo } from './Account'
@@ -76,7 +77,7 @@ export default function MyPapers({ only }: { only?: 'waiting' | 'rest' }) {
             return (
               <div key={x.id} className="card who" data-sent={x.id}>
                 <div className="who-line">
-                  <span className="proj-ico">{x.kind === 'invoice' ? <ReceiptText size={18} /> : <FileText size={18} />}</span>
+                  <PaperIcon kind={x.kind} />
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="bold two-lines">{x.title}</div>
                     <div className="small muted">

@@ -95,7 +95,7 @@ export function DoPick<T extends string>({ icon, label, say, value, onChange, op
 }
 
 /** A heading with what is under it, which folds away with a tap. */
-export function Under({ label, n, icon, extra, children }: { label: string; n: number; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
+export function Under({ label, n, icon, extra, children }: { label: string; n?: number; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
   const [shut, setShut] = useState(false)
   return (
     <section className="under">
@@ -104,7 +104,7 @@ export function Under({ label, n, icon, extra, children }: { label: string; n: n
           <ChevronDown size={16} style={{ rotate: shut ? '-90deg' : undefined }} />
           {icon}
           <h3 className="two-lines">{label}</h3>
-          <span className="under-n">{n}</span>
+          {n !== undefined && <span className="under-n">{n}</span>}
         </button>
         {extra}
       </div>

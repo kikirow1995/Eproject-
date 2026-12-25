@@ -7,6 +7,7 @@ import { hasWords } from '../model/arrange'
 import { underName } from '../model/party'
 import type { ProjectMeta } from '../model/types'
 import { FindBox, Some } from '../ui/Arrange'
+import { JobIcon } from '../ui/Kind'
 
 export function JobPick({ jobs, onPick, busy }: { jobs: readonly ProjectMeta[]; onPick: (m: ProjectMeta) => void; busy?: boolean }) {
   const [typed, setTyped] = useState('')
@@ -18,6 +19,7 @@ export function JobPick({ jobs, onPick, busy }: { jobs: readonly ProjectMeta[]; 
         {(rows) =>
           rows.map((m) => (
             <button key={m.id} type="button" className="pick-job" disabled={busy} onClick={() => onPick(m)}>
+              <JobIcon m={m} />
               <span className="paper-words">
                 <span className="bold two-lines">{m.name}</span>
                 <span className="tiny muted two-lines">{underName(m, true)}</span>

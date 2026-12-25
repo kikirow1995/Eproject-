@@ -1,7 +1,7 @@
 // Quotes and invoices for every job, in one list: what is out, what is owed, and what is late. A new one
 // can be for a job, or go straight to somebody there is no job for.
 
-import { Building2, CalendarClock, ChevronRight, Copy, Eye, FileText, Hash, House, ListChecks, MoreHorizontal, Plus, ReceiptText, Send, Trash2, UserRound } from 'lucide-react'
+import { Building2, CalendarClock, ChevronRight, Copy, Eye, Hash, House, ListChecks, MoreHorizontal, Plus, ReceiptText, Send, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { monthOf, onlyPaper, underHeadings, type Heading } from '../model/arrange'
 import { byName, folderOf, isAway, pathName } from '../model/filing'
@@ -14,6 +14,7 @@ import type { Filing, ID, Party, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
 import { Chips, Do, DoPick, FindBox, Pick, Some, Under } from '../ui/Arrange'
 import { CompanyStrip } from '../ui/Company'
+import { PaperIcon } from '../ui/Kind'
 import { Empty, Modal, Seg, Text } from '../ui/kit'
 import { jobSheet, openAt, run, showClient, useFiling } from './jobs'
 import { anotherMonth, answerIs, deletePaper, invoiceIs, lookAtPaper, makeInvoiceOf, newNumber, openPaper, sameAgain, sendPaper, startPaper, type PaperAt } from './papers'
@@ -197,7 +198,7 @@ export function PapersScreen() {
     return (
       <div key={r.key} className="card tight paper-row" data-paper={r.key}>
         <button className="paper-main" onClick={() => run(openPaper(at(r)))}>
-          <span className="proj-ico">{r.kind === 'invoice' ? <ReceiptText size={18} /> : <FileText size={18} />}</span>
+          <PaperIcon kind={r.kind} />
           <span className="paper-words">
             <span className="bold two-lines">{r.title}</span>
             <span className="tiny muted two-lines">{[nameOf(r), r.who, r.line.title ? r.job.name : '', fmtDate(r.date)].filter(Boolean).join(' · ')}</span>

@@ -1,7 +1,7 @@
 // What there is to do, for every job at once and without opening any of them: it is all drawn from the jobs' own lines.
 // Each thing has one button that does what comes next. And the same for one job: the next thing to do on it.
 
-import { formShort, OTHER } from '../certs/names'
+import { lineTitle } from '../certs/kinds'
 import { dueState } from '../certs/due'
 import { inOneLine } from './address'
 import { byName, isAway } from './filing'
@@ -22,7 +22,10 @@ export interface Next {
 }
 
 /** What a certificate in the list is called: its form, or what was said of one from outside, and its number. */
-export const certName = (c: Pick<CertLine, 'formId' | 'file' | 'no'>): string => `${c.formId === OTHER && typeof c.file === 'string' ? c.file : formShort(c.formId)} ${c.no}`.trim()
+export const certName = (c: Pick<CertLine, 'formId' | 'file' | 'no'>): string => {
+  const { what, no } = lineTitle(c)
+  return `${what} ${no}`.trim()
+}
 
 const paperName = (r: PaperRow) => `${r.kind === 'invoice' ? 'invoice' : 'quote'} ${r.no}`.trim()
 const isOurs = (m: ProjectMeta) => !m.sharedBy && !m.from

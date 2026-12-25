@@ -245,4 +245,4 @@ export async function buildQuotePdf(p: Project, as: Quote, s: Settings, kind: 'q
   return doc
 }
 
-export const quoteFile = (p: Project, q: Quote, kind: 'quote' | 'invoice'): string => `${safeName(workOf(p, q))}-${kind === 'invoice' && q.invoice ? q.invoice.number : q.number}.pdf`
+export const quoteFile = (p: Project, q: Quote, kind: 'quote' | 'invoice'): string => `${kind === 'invoice' ? 'Invoice' : 'Quote'}-${safeName(`${kind === 'invoice' && q.invoice ? q.invoice.number : q.number} ${workOf(p, q)}`)}.pdf`

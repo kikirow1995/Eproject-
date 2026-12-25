@@ -1,0 +1,104 @@
+/* one colour for each kind of file, the same wherever it is listed: a build is in the app's own colour */
+.fk {
+  --fk: var(--muted);
+  --fk-soft: color-mix(in srgb, var(--fk) 16%, transparent);
+}
+.fk-certs {
+  --fk: #9fc3e6;
+}
+.fk-paper,
+.fk-safety {
+  --fk: #aebacb;
+}
+.fk-eicr {
+  --fk: #5cc4ff;
+}
+.fk-remedial {
+  --fk: #a3aeff;
+}
+.fk-eic {
+  --fk: #38d6bd;
+}
+.fk-minor {
+  --fk: #cf9dff;
+}
+.fk-fire {
+  --fk: #ff8f7a;
+}
+.fk-emergency {
+  --fk: #a9da5c;
+}
+.fk-ev {
+  --fk: #ff93cf;
+}
+.fk-solar {
+  --fk: #ffdc5e;
+}
+.fk-pat {
+  --fk: #dcb18a;
+}
+.fk-build {
+  --fk: var(--accent-text);
+}
+/* dark enough to be read on a light page */
+:root[data-theme='light'] .fk-certs {
+  --fk: #33597f;
+}
+:root[data-theme='light'] .fk-paper,
+:root[data-theme='light'] .fk-safety {
+  --fk: #4a5668;
+}
+:root[data-theme='light'] .fk-eicr {
+  --fk: #075f9e;
+}
+:root[data-theme='light'] .fk-remedial {
+  --fk: #4a4fb8;
+}
+:root[data-theme='light'] .fk-eic {
+  --fk: #08695f;
+}
+:root[data-theme='light'] .fk-minor {
+  --fk: #7535bd;
+}
+:root[data-theme='light'] .fk-fire {
+  --fk: #ac3216;
+}
+:root[data-theme='light'] .fk-emergency {
+  --fk: #446708;
+}
+:root[data-theme='light'] .fk-ev {
+  --fk: #a3246f;
+}
+:root[data-theme='light'] .fk-solar {
+  --fk: #735800;
+}
+:root[data-theme='light'] .fk-pat {
+  --fk: #7a4d24;
+}
+/* one that has been replaced by a later issue */
+.cx-gone {
+  opacity: 0.62;
+}
+.proj-ico.fk,
+.today-ico.fk {
+  background: var(--fk-soft);
+  color: var(--fk);
+}
+svg.fk.fk,
+.fk-word {
+  color: var(--fk);
+}
+/* what kind it is, in a word, on the line of a job */
+.fk-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  background: var(--fk-soft);
+  color: var(--fk);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}

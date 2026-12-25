@@ -19,7 +19,7 @@ import { closePdf, showPdf } from '../ui/pdf'
 import { newCertificate, remedialValues, type Start } from './autofill'
 import { equipmentAt, toRegister } from './equipment'
 import { FORM, formOf } from './forms'
-import { coverText, dayInFull, frontOf } from './front'
+import { coverText, dayInFull, fileName, frontOf } from './front'
 import { amendCert, amendmentOf, changeForm, copyCert, dropCert, issuer, type Carry } from './life'
 import { foundOn, landOn, liftOff, onto, putBack } from './moving'
 import { called, certShort, certTitle, nameAndNo } from './names'
@@ -36,7 +36,7 @@ export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: B
     // one from outside is a PDF already: it goes out just as it came in
     const blob = await getPdf(c.file.id).catch(() => undefined)
     if (!blob) return void toast(accountsOn ? 'That PDF is not on this device, and could not be fetched. Try again with a connection.' : 'That PDF is not on this device. It is on the one it was imported on.', 6000)
-    return { blob, name: `${safeName([called(c), called(c) === certShort(c) ? '' : certShort(c)].filter(Boolean).join('-'))}.pdf` }
+    return { blob, name: `${fileName(c, certShort(c), str(c.data.siteAddress).split('\n')[0])}.pdf` }
   }
   const form = FORM[c.formId]
   const p = from ?? project

@@ -7,12 +7,14 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { produce } from 'immer'
 import { useStore } from '../model/store'
 import type { Certificate, CertTemplate, ID } from '../model/types'
+import { CertIcon } from '../ui/Kind'
 import { Empty, fmtDate, Modal } from '../ui/kit'
 import { sendTemplates } from './actions'
 import { Boards } from './CertEditor'
 import './certs.css'
 import { Checklist, Fields, Observations, type SetFn } from './EditorParts'
 import { FORM, FORM_CATEGORIES, FORMS } from './forms'
+import { kindAt, kindOfForm } from './kinds'
 import { SchedGrid } from './SchedGrid'
 import { rows, tblKey } from './schema'
 import { newTemplate, saysTemplate, templateSection } from './templates'
@@ -72,7 +74,9 @@ export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: 
 }
 
 export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
-  const list = useStore((s) => s.settings.templates) ?? []
+  const kept = useStore((s) => s.settings.templates)
+  // the ones for one kind of certificate are side by side
+  const list = useMemo(() => [...(kept ?? [])].sort((a, b) => kindAt(kindOfForm(a.formId)) - kindAt(kindOfForm(b.formId)) || a.formId.localeCompare(b.formId)), [kept])
   const { setUi, setSettings, changeSettings, toast } = useStore.getState()
   const [adding, setAdding] = useState(false)
   const stop = (e: MouseEvent, fn: () => void) => {
@@ -111,9 +115,7 @@ export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
           {list.map((t) => (
             <div key={t.id} className="card click col gap4 cx-card" role="button" tabIndex={0} onClick={() => open(t)} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && open(t)}>
               <div className="row" style={{ alignItems: 'flex-start' }}>
-                <span className="proj-ico">
-                  <LayoutTemplate size={18} />
-                </span>
+                <CertIcon formId={t.formId} />
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="bold two-lines">{t.name || 'No name'}</div>
                   <div className="tiny muted ellipsis">{FORM[t.formId]?.short}</div>

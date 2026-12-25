@@ -54,7 +54,7 @@ describe('the front of a certificate', () => {
 
   it('gives its file a name to look for it by', () => {
     expect(fileName({ number: 'EICR-0001' }, 'EICR', '8 Orchard Road')).toBe('EICR-0001 8 Orchard Road')
-    expect(fileName({ number: 'MW-0003', rev: 1 }, 'Minor Works', 'Unit 4/5: the yard')).toBe('MW-0003 Rev A Minor Works Unit 4 5 the yard')
+    expect(fileName({ number: 'MW-0003', rev: 1 }, 'Minor Works', 'Unit 4/5: the yard')).toBe('Minor Works MW-0003 Rev A Unit 4 5 the yard')
   })
 })
 

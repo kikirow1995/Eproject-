@@ -15,8 +15,8 @@ export interface Place {
 export function placeOf(s: { ui: UI; project: { id: ID } | null; own: { id: ID } | null }): Place {
   const u = s.ui
   const project = (s.own ?? s.project)?.id
-  if (u.screen === 'jobs') return { project, ui: { screen: 'jobs', jobsAt: u.jobsAt, jobsShow: u.jobsShow } }
-  if (u.screen !== 'project' || !project) return { project: u.screen === 'home' ? undefined : project, ui: { screen: u.screen === 'project' ? 'home' : u.screen, libView: u.libView, templateId: u.templateId, ...(u.screen === 'tools' ? { calc: u.calc } : {}) } }
+  if (u.screen === 'jobs') return { project, ui: { screen: 'jobs', jobsAt: u.jobsAt, jobsShow: u.jobsShow, jobsSide: u.jobsSide } }
+  if (u.screen !== 'project' || !project) return { project: u.screen === 'home' ? undefined : project, ui: { screen: u.screen === 'project' ? 'home' : u.screen, libView: u.libView, ...(u.screen === 'library' ? { libKind: u.libKind } : {}), templateId: u.templateId, ...(u.screen === 'tools' ? { calc: u.calc } : {}) } }
   const more: Partial<UI> =
     u.tab === 'more'
       ? { moreView: u.moreView, ...(u.moreView === 'prices' ? { pricePage: u.pricePage, paperId: u.paperId } : {}) }

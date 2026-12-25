@@ -74,6 +74,9 @@ const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. 
   { id: 'more', label: 'More', icon: <Ellipsis size={20} />, phone: true },
 ]
 
+/** Pressed while that page is showing, its button goes to the start of it. */
+const TOP: Partial<Record<UI['screen'], Partial<UI>>> = { tools: { calc: undefined }, jobs: { jobsAt: undefined }, library: { libKind: undefined, libView: 'certs', templateId: undefined } }
+
 /** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. `team`: only for the people at Certiphase. */
 const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; team?: boolean; phone?: boolean }[] = [
   { id: 'certiphase', label: 'Certiphase', icon: <Building2 size={20} />, team: true },
@@ -297,7 +300,7 @@ export default function App() {
         ) : (
           <>
             {screens.map((t) => (
-              <button key={t.id} className={`nav-item ${screen === t.id ? 'on' : ''} ${t.phone || few ? '' : 'desk-only'}`} onClick={() => setUi({ screen: t.id, ...(t.id === 'tools' && screen === 'tools' ? { calc: undefined } : {}) })} data-tour={(t.who || t.id === 'jobs') && `nav-${t.id}`}>
+              <button key={t.id} className={`nav-item ${screen === t.id ? 'on' : ''} ${t.phone || few ? '' : 'desk-only'}`} onClick={() => setUi({ screen: t.id, ...(screen === t.id ? TOP[t.id] : {}) })} data-tour={(t.who || t.id === 'jobs') && `nav-${t.id}`}>
                 {t.icon}
                 {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}

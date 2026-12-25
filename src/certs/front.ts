@@ -164,9 +164,9 @@ export function coverText(c: Certificate, p: Pick<Project, 'siteAddress' | 'site
   return [who && `Hello ${who},`, said.filter(Boolean).join(' '), company.trim()].filter(Boolean).join('\n\n')
 }
 
-/** What its file goes by: its number, what it is where the number does not say, and where it is. */
+/** What its file goes by: what it is first, so that in a folder on a phone each kind is together, then its number and where it is. */
 export function fileName(c: Pick<Certificate, 'number' | 'rev'>, short: string, place: string): string {
   const no = certNo(c).trim()
   const what = no.toLowerCase().includes(short.toLowerCase()) ? '' : short
-  return [no, what, place].filter(Boolean).join(' ').replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 120) || 'Certificate'
+  return [what, no, place].filter(Boolean).join(' ').replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 120) || 'Certificate'
 }

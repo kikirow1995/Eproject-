@@ -130,11 +130,14 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Photos are made smaller as they come in, kept on the device with the job, and go with it into a backup. Photos of defects can be printed with a condition report. A client's copy has the photos unless you leave them out, and any one photo can be kept out of it.
 
 **Keeping jobs and files in order**
+- **Builds and certificates are kept apart.** A build has a drawing; a job may also be only certificates, or only a quote. The Jobs page has a switch for looking at one or the other, and lists each under its own heading. The home screen has the latest builds and the latest certificates in lists of their own.
+- **Each kind of certificate has its own drawer, picture and colour**: EICR, remedial work, EIC, Minor Works, fire alarms, emergency lighting, EV charge points, solar, PAT, and safety and site forms. The certificate library opens on the drawers, with what is overdue or not issued yet on the front of each. The picture and colour are the same on every page.
+- Files you save start with what they are, so they sort together in a folder on your phone or computer: `EICR-0001 8 Orchard Road.pdf`, `Minor Works MW-0003 …`, `Quote-…`, `Invoice-…`, `Build-…`, `Certificates-…`.
 - **Jobs**, in the main menu, has every job. Keep them in folders (and folders inside folders), pin the ones you are on to the top, and put the finished ones in the archive, out of the way but never deleted. The three dots by a job move it, pin it, book it in, rename it, copy it to another address, send it, save it to a file or delete it; with a mouse it can be dragged onto a folder.
 - **New folder** can also make them for you: one for each customer, each year or each stage, from what the app already knows about the jobs that are in none. **Choose** picks several jobs, to do something with all of them. All of it can be undone.
-- Find a job by any part of its name, customer, address or postcode, in every folder and the archive at once. Group them by folder, customer, stage, date or type of job, put them in the order you like, and look at them as lines or as cards. The app remembers how you like it.
+- Find a job by any part of its name, customer, address or postcode, or by a certificate on it, in every folder and the archive at once. Group them by folder, customer, stage, date or type, put them in the order you like, and look at them as lines or as cards. The app remembers how you like it.
 - Everything for one client is on one page: their jobs, certificates, quotes and what they owe. Put their details right on one job and it offers to put them right on the others.
-- The home screen has what wants doing today, your folders, what is pinned and the few jobs you were last on, and not a pile of everything.
+- The home screen has what wants doing today, then the few builds and certificates you were last on, and not a pile of everything.
 - **More → Files** on a job has everything that belongs to it in one place, a tap away: certificates, quotes and invoices, photos, the drawings and board charts to print, the plan you traced over, the register of assets, and the whole job as one file.
 - Quotes and invoices, the certificate library and the photos can be searched, grouped and put in order the same way.
 

@@ -1,7 +1,7 @@
 // Everything about one customer, or one company of engineers, on a card of its own: how to reach them, what they have,
 // what they pay, and everything that can be done for them.
 
-import { Building2, FileText, HardHat, House, KeyRound, Link as LinkIcon, Package as PackageIcon, Pencil, Plus, ReceiptText, Send, UserX } from 'lucide-react'
+import { FileText, HardHat, KeyRound, Link as LinkIcon, Package as PackageIcon, Pencil, Plus, ReceiptText, Send, UserX } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { JobPick } from '../certs/JobPick'
 import { NewJob } from '../features/NewJob'
@@ -11,8 +11,9 @@ import '../features/work.css'
 import { clientNamed, clientsOf } from '../model/party'
 import { localToday } from '../model/progress'
 import { useStore } from '../model/store'
-import type { ID, Party, ProjectMeta } from '../model/types'
+import type { ID, Party } from '../model/types'
 import { Some } from '../ui/Arrange'
+import { JobMark } from '../ui/Kind'
 import { confirmDialog, Field, fmtDate, Modal } from '../ui/kit'
 import { Stands, tryTo } from './Account'
 import './account.css'
@@ -32,9 +33,6 @@ interface Card {
   onJob: (j: Pick<Job, 'id' | 'firm_id'>) => void
   onClose: () => void
 }
-
-/** What a job is, in front of its name in a list. */
-export const JobMark = ({ m, size = 18 }: { m: Partial<ProjectMeta>; size?: number }) => (m.only ? <FileText size={size} /> : m.kind === 'site' ? <Building2 size={size} /> : <House size={size} />)
 
 const Part = ({ title, side, children }: { title: string; side?: ReactNode; children: ReactNode }) => (
   <section className="col gap8">

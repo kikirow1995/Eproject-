@@ -2,7 +2,7 @@
 // Type a few words, or browse the building room by room; tap to see it on the
 // plan, tap the footprints to be stood next to it in 3D.
 
-import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, FileText, FolderOpen, Footprints, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
+import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, Footprints, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from '../account/state'
 import { type Put, roomForItem } from '../geom/geom'
@@ -11,6 +11,8 @@ import { circuitRef } from '../model/ops'
 import { FIND_GROUPS, buildIndex, find, lineFound, papersFound, tally, terms, type FindGroup, type Found } from '../model/search'
 import { ROAD_KIND, buildingCode, isLinked } from '../model/site'
 import { migrate, readOnly, useStore, wayBack, type Target } from '../model/store'
+import { kindOfForm } from '../certs/kinds'
+import { JobMark, KindMark } from '../ui/Kind'
 import { PHONE, useLayer } from '../ui/kit'
 import type { Asset, Board, ID, Level, Observation, Point, Project, ProjectMeta, Road, Room } from '../model/types'
 import { ItemIcon, KindIcon, OBS_COLOR } from '../plan/symbols'
@@ -143,7 +145,7 @@ function FoundIcon({ f }: { f: Found }) {
         </span>
       )
     case 'cert':
-      return <FileText size={16} color="var(--blue)" />
+      return <KindMark kind={kindOfForm(f.kind ?? '')} size={17} />
     case 'quote':
     case 'invoice':
       return <PoundSterling size={16} color="var(--ok)" />
@@ -154,7 +156,7 @@ function FoundIcon({ f }: { f: Found }) {
     case 'diagram':
       return <Workflow size={16} color={col} />
     case 'job':
-      return <FolderOpen size={17} color="var(--accent)" />
+      return <JobMark m={f.job ?? {}} size={17} />
     case 'page':
       return f.icon ? <f.icon size={17} color="var(--muted)" /> : null
   }

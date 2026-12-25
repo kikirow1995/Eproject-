@@ -10,11 +10,13 @@ import { coverSummary, movedOn } from './covers'
 import { dueState, type DueState } from './due'
 import { followedBy, stillDue } from './follow'
 import { FORM, formOf } from './forms'
+import { lineFile } from './kinds'
 import { REMEDIAL_DONE } from './names'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
 import { chkKey, str, type FormDef } from './schema'
+import { resultWord, statusChip, statusLabel } from './standing'
 
-export { followedBy, stillDue }
+export { followedBy, statusChip, statusLabel, stillDue }
 
 /** Changed in the project since the certificate was filled from it, or since it was issued. */
 export const isStale = (p: Project, c: Certificate): boolean => !c.replacedBy && movedOn(p, c)
@@ -91,10 +93,6 @@ export function outcomeOf(form: FormDef, c: Certificate): { label: string; cls: 
   return undefined
 }
 
-type Standing = Pick<Certificate, 'status' | 'replacedBy'> & Pick<CertLine, 'old'> & { file?: unknown }
-export const statusChip = (c: Standing) => (c.replacedBy || c.old ? '' : c.file ? 'blue' : c.status === 'issued' ? 'ok' : c.status === 'complete' ? 'blue' : '')
-export const statusLabel = (c: Standing) => (c.replacedBy || c.old ? 'Superseded' : c.file ? 'Imported' : c.status === 'issued' ? 'Issued' : c.status === 'complete' ? 'Complete' : 'Draft')
-
 export interface RegisterRow {
   p: Project
   c: Certificate
@@ -126,10 +124,10 @@ export interface Listed {
 
 export function listed(m: ProjectMeta, lines: readonly CertLine[] = m.certs ?? [], today = localToday()): Listed[] {
   return lines.flatMap((c) => {
-    const form = formOf({ formId: c.formId, file: c.file ? ({ kind: c.file === true ? undefined : c.file } as Certificate['file']) : undefined })
+    const form = formOf({ formId: c.formId, file: lineFile(c) })
     if (!form) return []
-    const label = c.formId === 'remedial' ? { ok: 'Put right', warn: 'Part done', bad: '' } : { ok: 'SATISFACTORY', warn: 'SATISFACTORY', bad: 'UNSATISFACTORY' }
-    return [{ m, c, no: c.no || 'No number', form, state: c.status === 'issued' ? dueState(c.due, today) : 'none', ...(c.result ? { outcome: { label: label[c.result], cls: c.result } } : {}) }]
+    const outcome = resultWord(c)
+    return [{ m, c, no: c.no || 'No number', form, state: c.status === 'issued' ? dueState(c.due, today) : 'none', ...(outcome ? { outcome } : {}) }]
   })
 }
 

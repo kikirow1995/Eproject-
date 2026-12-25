@@ -1,7 +1,7 @@
 // Starting a certificate: which form, who or what it is for, or which earlier one it starts from. It is the same window
 // from the front page, from the library and inside a job. Only there it is known already which job it is for.
 
-import { ArrowLeft, Building2, Copy, FileText, LayoutTemplate, UserRound } from 'lucide-react'
+import { ArrowLeft, Building2, Copy, UserRound } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { JobBoxes, noJob } from '../features/JobBoxes'
 import { openAt, run, startJob } from '../features/jobs'
@@ -11,6 +11,7 @@ import { hasWords } from '../model/arrange'
 import { useProject, useStore } from '../model/store'
 import type { Certificate, CertTemplate, ID, ProjectMeta } from '../model/types'
 import { FindBox } from '../ui/Arrange'
+import { KindMark } from '../ui/Kind'
 import { fmtDate, Modal, Toggle } from '../ui/kit'
 import { startCertificate, startFrom } from './actions'
 import { DAY_READINGS } from './autofill'
@@ -22,6 +23,7 @@ import { equipmentAt, equipmentFor, equipmentWord } from './equipment'
 import { FORM, FORM_CATEGORIES, FORMS } from './forms'
 import { jobSays } from './gives'
 import { JobPick } from './JobPick'
+import { kindOfForm } from './kinds'
 import { asksFirst, earlierOn, samePlace, type Carry } from './life'
 import { nameAndNo } from './names'
 import { statusLabel } from './register'
@@ -68,9 +70,9 @@ function usedLately(index: readonly ProjectMeta[]): FormDef[] {
     .filter((f) => f.category !== FORM_CATEGORIES[0])
 }
 
-const Row = ({ icon, title, small, onClick, tip }: { icon?: ReactNode; title: string; small: string; onClick: () => void; tip?: string }) => (
+const Row = ({ icon, title, small, onClick, tip }: { icon: ReactNode; title: string; small: string; onClick: () => void; tip?: string }) => (
   <button type="button" className="cx-form" onClick={onClick} title={tip}>
-    {icon ?? <FileText size={18} />}
+    {icon}
     <span>
       <b>{title}</b>
       <small>{small}</small>
@@ -85,7 +87,7 @@ function PickForm({ onPick, onFrom, onClose }: { onPick: (f: FormDef, t?: CertTe
   const typed = q.trim()
   const mine = templates.filter((t) => FORM[t.formId] && hasWords(q, `${t.name} ${FORM[t.formId].short} ${FORM[t.formId].title}`))
   const lately = useMemo(() => usedLately(index), [index])
-  const row = (f: FormDef) => <Row key={f.id} title={f.short} small={f.title} tip={f.description} onClick={() => onPick(f)} />
+  const row = (f: FormDef) => <Row key={f.id} icon={<KindMark kind={kindOfForm(f.id)} size={20} />} title={f.short} small={f.title} tip={f.description} onClick={() => onPick(f)} />
   const lists: [string, FormDef[]][] = [...(typed ? [] : [['Used lately', lately] as [string, FormDef[]]]), ...FORM_CATEGORIES.map((cat): [string, FormDef[]] => [cat, FORMS.filter((f) => f.category === cat && hasWords(q, `${f.title} ${f.short} ${f.standard} ${f.description}`))])]
   const none = !mine.length && !lists.some(([, l]) => l.length)
   return (
@@ -98,7 +100,7 @@ function PickForm({ onPick, onFrom, onClose }: { onPick: (f: FormDef, t?: CertTe
             <div className="section-title">Your templates</div>
             <div className="cx-forms">
               {mine.map((t) => (
-                <Row key={t.id} icon={<LayoutTemplate size={18} />} title={t.name || 'No name'} small={`${FORM[t.formId].short} · ${saysTemplate(FORM[t.formId], t.data)}`} onClick={() => onPick(FORM[t.formId], t)} />
+                <Row key={t.id} icon={<KindMark kind={kindOfForm(t.formId)} size={20} />} title={t.name || 'No name'} small={`${FORM[t.formId].short} · ${saysTemplate(FORM[t.formId], t.data)}`} onClick={() => onPick(FORM[t.formId], t)} />
               ))}
             </div>
           </section>
@@ -132,7 +134,7 @@ function Earlier({ onPick }: { onPick: (c: Certificate) => void }) {
       {open && (
         <div className="cx-forms">
           {list.map((c) => (
-            <Row key={c.id} icon={<Copy size={18} />} title={nameAndNo(c)} small={[statusLabel(c), c.issued && fmtDate(c.issued), coverSummary(p, c)].filter(Boolean).join(' · ')} onClick={() => onPick(c)} />
+            <Row key={c.id} icon={<KindMark kind={kindOfForm(c.formId)} size={20} />} title={nameAndNo(c)} small={[statusLabel(c), c.issued && fmtDate(c.issued), coverSummary(p, c)].filter(Boolean).join(' · ')} onClick={() => onPick(c)} />
           ))}
         </div>
       )}

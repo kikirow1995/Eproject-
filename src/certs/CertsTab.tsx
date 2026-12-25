@@ -6,6 +6,7 @@ import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Certificate, CertTemplate, ID } from '../model/types'
 import { useKept } from '../platform/kept'
 import { Chips, FindBox, Pick, Under } from '../ui/Arrange'
+import { CertIcon, JobMark, KindMark } from '../ui/Kind'
 import { Empty, fmtDate, useIsPhone } from '../ui/kit'
 import { useImport } from '../features/OnThisDevice'
 import { amend, deleteCertificate, lookAtPdf, startCertificate } from './actions'
@@ -14,6 +15,7 @@ import './certs.css'
 import { addedSince } from './covers'
 import { FORM } from './forms'
 import { IssuedModal } from './Issued'
+import { kindAt, kindOfForm, ONE_OF } from './kinds'
 import { asksFirst } from './life'
 import { certNo, duplicateNumbers } from './numbering'
 import NewCertificate, { NewFrom } from './NewCert'
@@ -81,7 +83,7 @@ export function CertsTab() {
     in: (r) => !!r.c.file,
   }
   const list = all.filter(is[show]).filter((r) => hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)} ${r.c.file?.by ?? ''}`))
-  const groups = by === 'none' || q.trim() || all.length < 5 ? undefined : underHeadings(list, (r) => (by === 'when' ? whenOf(r.c.issued || r.c.updated) : by === 'type' ? { label: r.form.short } : { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }))
+  const groups = by === 'none' || q.trim() || all.length < 5 ? undefined : underHeadings(list, (r) => (by === 'when' ? whenOf(r.c.issued || r.c.updated) : by === 'type' ? { label: r.form.short, at: kindAt(kindOfForm(r.c.formId)) } : { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }))
   const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['in', 'Imported'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
 
   const send = sending ? p.certificates.find((c) => c.id === sending) : undefined
@@ -97,9 +99,7 @@ export function CertsTab() {
         return (
           <div key={c.id} className={`card click col gap4 cx-card ${c.replacedBy ? 'cx-old-issue' : ''}`} role="button" tabIndex={0} onClick={() => setUi({ certId: c.id })} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setUi({ certId: c.id })}>
             <div className="row" style={{ alignItems: 'flex-start' }}>
-              <span className="proj-ico">
-                <FileText size={18} />
-              </span>
+              <CertIcon formId={c.formId} />
               <div className="grow" style={{ minWidth: 0 }}>
                 <div className="bold two-lines">{form.short}</div>
                 <div className="tiny muted ellipsis">{no}</div>
@@ -209,6 +209,14 @@ export function CertsTab() {
       <div className="page cx-root">
         <div className="page-inner col gap12">
           {phone && !viewer && <div className="row wrap" style={{ gap: 8 }}>{others}</div>}
+          {/* these are the ones on this job, not all of them as the page of the same name off the main menu has */}
+          {!viewer && (
+            <div className="cx-here">
+              <JobMark m={{ only: p.only, kind: p.kind, certs: p.certificates.map((c) => ({ formId: c.formId, old: c.replacedBy ? true : undefined })), counts: { certificates: all.length } }} />
+              <b className="two-lines">{p.name || 'No name'}</b>
+              <span className="small muted nowrap">{ONE_OF[p.only ? 'certs' : 'build']}</span>
+            </div>
+          )}
           <CompanyStrip ask />
           {added && (
             <div className="cx-prompt">
@@ -280,7 +288,7 @@ export function CertsTab() {
               )}
               {groups
                 ? groups.map((g) => (
-                    <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length}>
+                    <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} icon={by === 'type' ? <KindMark kind={kindOfForm(g.rows[0].c.formId)} /> : undefined}>
                       {cards(g.rows)}
                     </Under>
                   ))

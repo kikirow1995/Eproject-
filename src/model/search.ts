@@ -3,8 +3,8 @@
 // words and gone to.
 
 import type { LucideIcon } from 'lucide-react'
-import { certShort, certTitle, formShort, formTitle, OTHER } from '../certs/names'
-import { certNo } from '../certs/numbering'
+import { ONE_OF, sideOf } from '../certs/kinds'
+import { certTitle, formTitle, nameAndNo, OTHER } from '../certs/names'
 import { andAttics, storeys } from '../geom/attic'
 import { roomForItem, roomNameAt } from '../geom/geom'
 import { floorArea } from '../geom/regions'
@@ -21,7 +21,8 @@ import { fmtDate, JOB_STATUS } from './progress'
 import { money } from './quote'
 import { ASSET_TYPE, ROAD_KIND, buildingCode, isLinked } from './site'
 import type { Target } from './store'
-import type { Circuit, ID, NodeRef, Party, Project, ProjectMeta } from './types'
+import { certName } from './today'
+import type { CertLine, Circuit, ID, NodeRef, Party, Project, ProjectMeta } from './types'
 
 export type FoundType = 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'ground' | 'road' | 'note' | 'issue' | 'cert' | 'diagram' | 'quote' | 'invoice' | 'day' | 'photo' | 'job' | 'page'
 export type FindGroup = 'jobs' | 'places' | 'circuits' | 'items' | 'assets' | 'outside' | 'notes' | 'issues' | 'certs' | 'papers' | 'days' | 'photos' | 'app'
@@ -65,6 +66,8 @@ export interface Found {
   hay: string
   /** How early it comes among equals: places before items, items before cables. */
   rank: number
+  /** Of a job: what its picture goes by. */
+  job?: { only?: ProjectMeta['only']; kind?: ProjectMeta['kind']; certs?: readonly Pick<CertLine, 'formId' | 'old'>[]; counts?: Pick<ProjectMeta['counts'], 'certificates'> }
   /** Set when searching every build: the one it is in. */
   projectId?: ID
   projectName?: string
@@ -89,16 +92,17 @@ export const entered = ({ words, ...f }: Entry): Found => ({ ...f, key: `${f.typ
 const into = (out: Found[]) => (f: Entry) => void out.push(entered(f))
 
 /** The job itself, as well known from its line in the list as from the whole of it. */
-const jobEntry = (j: Pick<ProjectMeta, 'id' | 'name' | 'ref' | 'siteAddress' | 'postcode' | 'clientName' | 'status'> & { client?: Party }, words?: string): Entry => ({
+const jobEntry = (j: Pick<ProjectMeta, 'id' | 'name' | 'ref' | 'siteAddress' | 'postcode' | 'clientName' | 'status'> & NonNullable<Found['job']> & { client?: Party }, words?: string): Entry => ({
   type: 'job',
   group: 'jobs',
   id: j.id,
+  job: j,
   title: j.name,
-  sub: ['Job', j.clientName && j.clientName !== j.name && `for ${j.clientName}`, j.status && JOB_STATUS[j.status].label].filter(Boolean).join(' · '),
+  sub: [ONE_OF[sideOf(j)], j.clientName && j.clientName !== j.name && `for ${j.clientName}`, j.status && JOB_STATUS[j.status].label].filter(Boolean).join(' · '),
   where: inOneLine(j.siteAddress, j.postcode),
   code: j.ref || undefined,
   // a postcode or a phone number is found however it was spaced
-  words: lower(j.client?.address, j.client?.postcode, j.client?.email, j.client?.phone, words, [j.postcode, j.client?.postcode, j.client?.phone].map((x) => (x ?? '').replace(/\s+/g, '')).join(' '), 'client customer address job project'),
+  words: lower('job', j.client?.address, j.client?.postcode, j.client?.email, j.client?.phone, words, [j.postcode, j.client?.postcode, j.client?.phone].map((x) => (x ?? '').replace(/\s+/g, '')).join(' '), 'client customer address job project'),
 })
 
 /** The quotes and invoices of a job, as its line in the list has them. */
@@ -130,7 +134,8 @@ export function lineFound(m: ProjectMeta): Found[] {
       type: 'cert',
       group: 'certs',
       id: c.id,
-      title: `${kind ?? formShort(c.formId)} ${c.no}`.trim(),
+      kind: c.formId,
+      title: certName(c),
       sub: [kind ?? formTitle(c.formId), c.old ? 'superseded' : c.file ? 'imported' : c.status].join(' · '),
       where: (c.issued ?? c.updated).slice(0, 10),
       code: c.no || undefined,
@@ -177,7 +182,7 @@ export function buildIndex(p: Project): Found[] {
 
   // what is still to be got for it, or was used on no day in particular, is found as the job
   const more = (p.extras ?? []).filter((x) => x.text.trim())
-  push(jobEntry({ ...p, postcode: p.sitePostcode, clientName: p.client.name }, lower(p.occupier, ...more.filter((x) => !p.progress?.days.some((d) => d.date === x.day)).map((x) => x.text))))
+  push(jobEntry({ ...p, postcode: p.sitePostcode, clientName: p.client.name, certs: p.certificates.map((c) => ({ formId: c.formId, old: c.replacedBy ? (true as const) : undefined })), counts: { certificates: p.certificates.length } }, lower(p.occupier, ...more.filter((x) => !p.progress?.days.some((d) => d.date === x.day)).map((x) => x.text))))
 
   for (const b of p.buildings) {
     const code = site ? buildingCode(p, b) : undefined
@@ -335,7 +340,8 @@ export function buildIndex(p: Project): Found[] {
       type: 'cert',
       group: 'certs',
       id: c.id,
-      title: `${certShort(c)} ${certNo(c)}`.trim(),
+      kind: c.formId,
+      title: nameAndNo(c),
       sub: [certTitle(c), c.replacedBy ? 'superseded' : c.file ? 'imported' : c.status === 'issued' ? 'issued' : c.status === 'complete' ? 'complete' : 'draft'].join(' · '),
       where: (c.issued ?? c.updated ?? c.created ?? '').slice(0, 10),
       code: c.number,
