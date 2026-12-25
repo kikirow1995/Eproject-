@@ -15,7 +15,8 @@ export type Params = { [key: string]: string | number | boolean | undefined | nu
 
 export interface Person {
   id: string
-  role: 'creator' | 'engineer' | 'customer'
+  /** An employee works for the creator, and is only let into the Certiphase section. */
+  role: 'creator' | 'engineer' | 'customer' | 'employee'
   email: string
   name: string
   status: string

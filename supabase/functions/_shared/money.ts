@@ -199,7 +199,7 @@ async function shutOpen(k: Kit, customer: string): Promise<void> {
 /** Start paying: gives back the address of the card company's own page, so that no card number ever comes near the app. */
 export async function begin(k: Kit, who: Person, pack?: Package): Promise<{ url?: string; done?: boolean }> {
   const firm = who.role === 'customer' ? undefined : await firmBy(k, who.firm_id)
-  if (who.role === 'creator' || firm?.free || (who.free && !pack)) throw new Fail('There is nothing for you to pay.')
+  if (who.role === 'creator' || who.role === 'employee' || firm?.free || (who.free && !pack)) throw new Fail('There is nothing for you to pay.')
   if (firm && firm.owner_id !== who.id) throw new Fail('Your membership is paid by whoever set up your company’s account.')
   const kind = firm ? ('firm' as const) : ('customer' as const)
   const id = firm ? firm.id : who.id

@@ -39,7 +39,7 @@ export default defineConfig((({ mode }: { mode: string }) => ({
       // would take the rest of the open one's files away from under it (src/platform/newer.ts)
       registerType: 'prompt',
       injectRegister: null,
-      includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png'],
+      includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png', 'certiphase-192.png', 'certiphase-512.png', 'certiphase-180.png', 'certiphase-maskable.png'],
       manifest: {
         name: 'EProject — Build, Wire, Certify',
         short_name: 'EProject',
@@ -51,6 +51,8 @@ export default defineConfig((({ mode }: { mode: string }) => ({
         orientation: 'any',
         start_url: './',
         scope: './',
+        // held down on a home screen, it can be opened on that side straight away. That side can be put there on its own as well: see public/certiphase.webmanifest
+        ...(accounts(mode) ? { shortcuts: [{ name: 'Certiphase', url: './#certiphase', icons: [{ src: 'certiphase-192.png', sizes: '192x192', type: 'image/png' }] }] } : {}),
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

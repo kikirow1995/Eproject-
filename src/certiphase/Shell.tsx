@@ -1,0 +1,239 @@
+// The frame round every page: the logo, the menu, the bar along the top, what somebody is clocked in to, and
+// whatever is open over the page.
+
+import { ArrowLeft, Bell, Ellipsis, Moon, Plus, Search, Sun } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { readAbout, useOn } from './data/acts'
+import { freshen, onTrouble, theHost, useCp, useMe, useRow, useRows } from './data/store'
+import { running } from './model/when'
+import { useCounts } from './ui/counts'
+import { Logo } from './ui/brand'
+import { Held } from './ui/drag'
+import { Guard } from './ui/Guard'
+import { Btn, cls, Face, useNow } from './ui/kit'
+import { back, canGoBack, go, hush, open, say, shutOne, useNav } from './ui/nav'
+import { Offline, phoneWays, titleOf, toEProject, type Way, waysFor } from './ui/ways'
+import { Alerts } from './pages/Alerts'
+import { Find, QuickAdd } from './pages/QuickAdd'
+import { ClockOff } from './pages/WrapUp'
+import { PAGES } from './pages'
+
+function OnNow({ bar }: { bar?: boolean }) {
+  const on = useOn()
+  const job = useRow('jobs', on?.job_id)
+  const now = useNow(1000)
+  if (!on) return null
+  return (
+    <div className={bar ? 'cp-bar-on' : 'cp-strip'}>
+      <span className="cp-live" />
+      <button type="button" className="cp-grow" onClick={() => (job ? go('job', { id: job.id }) : go('home'))}>
+        <div className="cp-b cp-cut">{job ? job.title || job.number : 'Clocked in'}</div>
+        <div className="cp-xs cp-num cp-2">
+          {job && `${job.number} · `}
+          {running(now - Date.parse(on.starts))}
+        </div>
+      </button>
+      <Btn small onClick={() => open(<ClockOff />)}>
+        Clock out
+      </Btn>
+    </div>
+  )
+}
+
+function Bellring() {
+  const n = useCounts().alerts
+  return (
+    <button type="button" className="cp-round" aria-label={n ? `Notifications: ${n} unread` : 'Notifications'} title="Notifications" onClick={() => open(<Alerts />)}>
+      <Bell size={19} />
+      {n > 0 && <span className="cp-dot">{n > 99 ? '99+' : n}</span>}
+    </button>
+  )
+}
+
+export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
+  const me = useMe()
+  const { at, sheets, toasts } = useNav()
+  const online = useCp((s) => s.online)
+  const waiting = useCp((s) => s.queue.length)
+  const counts = useCounts()
+  const main = useRef<HTMLElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
+  const rail = useRef<HTMLDivElement>(null)
+  const groups = waysFor(me.boss)
+  const host = theHost()
+  const who = useRow('staff', me.id)
+  useEffect(() => onTrouble((w) => say(w, undefined, true)), [])
+  // Ctrl and K, or a / when nothing is being typed, to search
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest?.('input, textarea, select')
+      if (useNav.getState().sheets.length || !(((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing))) return
+      e.preventDefault()
+      open(<Find />)
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [])
+  // each page is started at its top, and somebody listening to the page is taken to it
+  const first = useRef(true)
+  useEffect(() => {
+    main.current?.scrollTo(0, 0)
+    if (first.current) first.current = false
+    else main.current?.focus({ preventScroll: true })
+  }, [at.page, at.id])
+  useEffect(freshen, [at.page, at.id, at.tab])
+  useEffect(() => {
+    if (frame.current) frame.current.inert = sheets.length > 0
+  }, [sheets.length])
+  // where they are is always in view in the menu down the side, which on a small screen is longer than there is room for
+  useEffect(() => void rail.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }), [at.page])
+  // gone to see for themselves what they were told about. The calendar shows more than the one thing, so that is left to be read
+  const alerts = useRows('alerts')
+  useEffect(() => readAbout((a) => (a.page === 'job' ? at.page === 'job' && at.id === a.ref : a.page === 'papers' ? at.page === 'papers' || (at.page === 'me' && at.tab === 'papers') : a.page === at.page && a.page !== 'calendar')), [at, alerts])
+  const here = (w: Way) => w.page === at.page || !!w.has?.includes(at.page)
+  const phone = phoneWays(me.boss)
+  const PageNow = PAGES[at.page]
+  const deep = at.page === 'job' || at.page === 'client' || at.page === 'person' || (at.page !== 'more' && !phone.some((w) => w?.page === at.page))
+  const more = groups.flatMap((g) => g.ways).filter((w) => !phone.includes(w)).reduce((n, w) => n + (w.count ? counts[w.count] : 0), 0)
+  return (
+    <>
+      <div className="cp-frame" ref={frame}>
+        <aside className="cp-rail">
+          <button type="button" className="cp-rail-logo" onClick={() => go('home')} aria-label="Certiphase Electrical: dashboard">
+            <Logo />
+            <span>
+              <b>Certiphase</b>
+              <span>Electrical</span>
+            </span>
+          </button>
+          <div className="cp-rail-ways" ref={rail}>
+            {groups.map((g) => (
+              <nav className="cp-nav" key={g.name} aria-label={g.name}>
+                <h2>{g.name}</h2>
+                {g.ways.map((w) => (
+                  <button type="button" key={w.page} className={cls(here(w) && 'on')} aria-current={here(w) ? 'page' : undefined} onClick={() => go(w.page)}>
+                    <w.icon size={17} strokeWidth={1.9} />
+                    {w.name}
+                    {w.count && counts[w.count] > 0 && <span className="cp-count">{counts[w.count]}</span>}
+                  </button>
+                ))}
+              </nav>
+            ))}
+          </div>
+          {(!online || host.eproject) && (
+            <div className="cp-rail-foot">
+              {!online && <Offline n={waiting} />}
+              {host.eproject && (
+                <nav className="cp-nav" style={{ padding: 0 }} aria-label="EProject">
+                  <button type="button" onClick={toEProject}>
+                    <ArrowLeft size={17} strokeWidth={1.9} />
+                    Back to EProject
+                  </button>
+                </nav>
+              )}
+            </div>
+          )}
+        </aside>
+        {/* along the top of a computer */}
+        <header className="cp-bar">
+          <button type="button" className="cp-bar-find" onClick={() => open(<Find />)}>
+            <Search size={16} />
+            {me.boss ? 'Search jobs, clients and employees' : 'Search jobs and contacts'}
+            <kbd>/</kbd>
+          </button>
+          <span className="cp-grow" />
+          <OnNow bar />
+          <Btn small onClick={() => open(<QuickAdd />)}>
+            <Plus size={16} />
+            New
+          </Btn>
+          <button type="button" className="cp-round" onClick={flip} aria-label={night ? 'Switch to light mode' : 'Switch to dark mode'} title={night ? 'Light mode' : 'Dark mode'}>
+            {night ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <Bellring />
+          <button type="button" className="cp-bar-me" onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})}>
+            <Face who={me.id} />
+            <span>
+              <span className="cp-b cp-sm">{me.name}</span>
+              <span className="cp-xs cp-3">{who?.title || (me.boss ? 'Creator' : 'Employee')}</span>
+            </span>
+          </button>
+        </header>
+        {/* along the top of a phone */}
+        <header className="cp-top">
+          <button type="button" className="cp-top-logo" onClick={() => go('home')} aria-label="Certiphase Electrical: dashboard">
+            <Logo />
+          </button>
+          {deep && (
+            <button type="button" className="cp-round" onClick={() => (canGoBack() ? back() : go('home'))} aria-label="Back">
+              <ArrowLeft size={20} />
+            </button>
+          )}
+          <h1 className="cp-grow cp-cut">{titleOf(at.page, me.boss)}</h1>
+          <button type="button" className="cp-round" onClick={() => open(<Find />)} aria-label="Search">
+            <Search size={20} />
+          </button>
+          <Bellring />
+          {!deep && (
+            <button type="button" className="cp-round" onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})} aria-label={me.name}>
+              <Face who={me.id} />
+            </button>
+          )}
+        </header>
+        <main className="cp-main" ref={main} tabIndex={-1}>
+          <Guard key={`${at.page}${at.id ?? ''}`}>
+            <PageNow />
+          </Guard>
+        </main>
+        {/* an employee's dashboard says it already */}
+        {(me.boss || at.page !== 'home') && <OnNow />}
+        <nav className="cp-tabs" aria-label="Main">
+          {phone.map((w) =>
+            w ? (
+              <button type="button" key={w.page} className={cls('cp-tab', here(w) && 'on')} aria-current={here(w) ? 'page' : undefined} onClick={() => go(w.page)}>
+                <w.icon size={20} strokeWidth={1.9} />
+                {w.name}
+                {w.count && counts[w.count] > 0 && <span className="cp-dot">{counts[w.count]}</span>}
+              </button>
+            ) : (
+              <button type="button" key="add" className="cp-tab plus" aria-label="New" onClick={() => open(<QuickAdd />)}>
+                <i>
+                  <Plus size={20} />
+                </i>
+              </button>
+            ),
+          )}
+          <button type="button" className={cls('cp-tab', (at.page === 'more' || !phone.some((w) => w && here(w))) && 'on')} onClick={() => go('more')}>
+            <Ellipsis size={20} strokeWidth={1.9} />
+            More
+            {more > 0 && <span className="cp-dot">{more}</span>}
+          </button>
+        </nav>
+      </div>
+      {sheets.map((s) => (
+        <div key={s.key} style={{ display: 'contents' }}>
+          <Guard gone={() => shutOne(s.key)}>{s.node}</Guard>
+        </div>
+      ))}
+      <Held />
+      <div className="cp-toasts" role="status" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.key} className={cls('cp-toast', t.bad && 'bad')}>
+            <span className="cp-grow">{t.words}</span>
+            {t.press && (
+              <button
+                type="button"
+                onClick={() => {
+                  t.press!.act()
+                  hush(t.key)
+                }}
+              >
+                {t.press.name}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}

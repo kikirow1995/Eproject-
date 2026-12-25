@@ -1,0 +1,93 @@
+/* The ways in to the Certiphase section from the rest of the app. They are cards like any other here, with the
+   company's logo on them. */
+.team-card,
+.team-way {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.team-card {
+  padding: 14px 16px;
+}
+.team-way {
+  padding: 12px 14px;
+}
+.team-card:hover,
+.team-way:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+/* on white in either theme, as the lettering is black */
+.team-card > img,
+.team-way > img {
+  flex: none;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  object-fit: contain;
+}
+.team-card > span,
+.team-way > span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.team-card b,
+.team-way b {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.team-card > em {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+}
+.team-card > svg,
+.team-way > svg {
+  flex: none;
+}
+
+/* as the section is before it is drawn, so that nothing flashes */
+.team-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #f4f5f7;
+}
+.team-wait[data-look='dark'] {
+  background: #0f1114;
+}
+.team-wait > img {
+  width: 96px;
+}
+.team-wait > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

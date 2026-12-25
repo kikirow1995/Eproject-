@@ -154,7 +154,7 @@ export function fakeServer() {
       for (const f of hit) Object.assign(f, structuredClone(body))
       return answer(hit, new URLSearchParams([['select', q.get('select') ?? '*']]), accept)
     }
-    if (path === '/rest/v1/requests') return new Response(null, { status: 200, headers: { 'content-range': '*/0' } })
+    if (path === '/rest/v1/requests' || path === '/rest/v1/cp_alerts') return new Response(null, { status: 200, headers: { 'content-range': '*/0' } })
     if (path === '/rest/v1/handed') return answer(seen(s.handed.filter((x) => x.to_email === s.users.get(who!)?.email), q), q, accept)
     if (path === '/rest/v1/papers') {
       const hit = seen(s.papers, q)

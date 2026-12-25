@@ -1,0 +1,175 @@
+// Photos and papers. A photo is brought down to a sensible size as it is added, with a small copy for lists;
+// both are kept on the device at once and sent when there is signal. Anything not here yet is fetched the
+// first time it is looked at.
+
+import { useEffect, useState } from 'react'
+import type { Filed, FileKind, ID } from '../model/types'
+import { Refused } from './backend'
+import { newId } from './rules'
+import { act, add, readKept, theHost, theKept, useCp } from './store'
+
+const SIDE = 2000
+const SMALL = 480
+/** The most the account will take. */
+const MOST = 25 * 1024 * 1024
+export const TAKES = 'image/*,application/pdf,.docx,.xlsx'
+const OFFICE = /officedocument\.(wordprocessingml|spreadsheetml)/
+
+const loadImage = (src: string): Promise<HTMLImageElement> =>
+  new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('That file could not be read as an image.'))
+    img.src = src
+  })
+
+async function drawn(img: HTMLImageElement, side: number, quality: number): Promise<Blob> {
+  const w = img.naturalWidth || 1200
+  const h = img.naturalHeight || 900
+  const k = Math.min(1, side / Math.max(w, h))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(w * k))
+  c.height = Math.max(1, Math.round(h * k))
+  const g = c.getContext('2d')
+  if (!g) throw new Error('This browser could not read the image.')
+  // a drawing saved with nothing behind it would otherwise come out black
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, c.width, c.height)
+  g.imageSmoothingQuality = 'high'
+  g.drawImage(img, 0, 0, c.width, c.height)
+  const out = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', quality))
+  // phones are slow to give the memory of a canvas back unless it is emptied
+  c.width = c.height = 0
+  if (!out) throw new Error('There is not enough storage on this device to save that image.')
+  return out
+}
+/** A picture at the size it is kept, and a small one for lists. */
+export async function shrink(file: Blob): Promise<{ full: Blob; small: Blob }> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await loadImage(url)
+    return { full: await drawn(img, SIDE, 0.82), small: await drawn(img, SMALL, 0.74) }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** Whose it is, which is also where it is kept. */
+export type Where = { job_id: ID } | { staff_id: ID } | { all: true } | { boss: true }
+const folder = (w: Where) => ('job_id' in w ? `jobs/${w.job_id}` : 'staff_id' in w ? `staff/${w.staff_id}` : 'all' in w ? 'team/all' : 'boss/papers')
+const endOf = (type: string, name: string) => (type === 'application/pdf' ? 'pdf' : (/\.([a-z0-9]{2,5})$/i.exec(name)?.[1].toLowerCase() ?? 'bin'))
+
+/** Keep a file here and put it on the list to be sent, without a line about it anywhere. Where it went. */
+export async function putBlob(where: string, blob: Blob, end = 'jpg'): Promise<string> {
+  const path = `${where}/${newId()}.${end}`
+  await theKept().set(`file:${path}`, blob)
+  hold(path, blob)
+  act({ id: newId(), do: 'up', path })
+  return path
+}
+
+/** A photo or a paper that has been looked over and brought down to size, but not put anywhere yet. */
+export interface Ready {
+  full: Blob
+  /** A small copy, for a picture. */
+  small?: Blob
+  name: string
+}
+export async function ready(file: Blob): Promise<Ready> {
+  const name = file instanceof File ? file.name : ''
+  if (file.type.startsWith('image/')) return { ...(await shrink(file)), name }
+  if (file.type !== 'application/pdf' && !OFFICE.test(file.type)) throw new Refused('That file type is not supported. Use an image, a PDF, or a Word or Excel file.')
+  if (file.size > MOST) throw new Refused('That file is too large. The maximum size is 25 MB.')
+  return { full: file, name }
+}
+
+/** Add a photo or a paper. It is there to see as soon as this has come back. */
+export async function addFile(file: Blob | Ready, where: Where, kind: FileKind, more: Partial<Pick<Filed, 'name' | 'caption' | 'hidden' | 'must_read'>> = {}): Promise<ID> {
+  const { full, small, name: called } = file instanceof Blob ? await ready(file) : file
+  const name = more.name ?? called
+  const to = folder(where)
+  const { type, size } = full
+  const path = await putBlob(to, full, small ? 'jpg' : endOf(type, name))
+  const thumb = small ? await putBlob(to, small) : null
+  return add('files', { job_id: 'job_id' in where ? where.job_id : null, staff_id: 'staff_id' in where ? where.staff_id : null, kind, path, thumb, name: name.slice(0, 200), type, size, caption: more.caption ?? '', hidden: more.hidden ?? 'boss' in where, must_read: more.must_read ?? false })
+}
+
+// ── looking at them ──
+
+/** Addresses of the ones on the screen lately. The oldest are let go of. */
+const urls = new Map<string, string>()
+function hold(path: string, blob: Blob): string {
+  const had = urls.get(path)
+  if (had) return had
+  const url = URL.createObjectURL(blob)
+  urls.set(path, url)
+  if (urls.size > 400) {
+    const [oldest, old] = urls.entries().next().value!
+    urls.delete(oldest)
+    setTimeout(() => URL.revokeObjectURL(old), 30000)
+  }
+  return url
+}
+const asked = new Map<string, Promise<Blob>>()
+export function blobOf(path: string): Promise<Blob> {
+  const now = asked.get(path)
+  if (now) return now
+  const p = (async () => {
+    const here = await readKept(path)
+    if (here) return here
+    const got = await theHost().backend.getFile(path)
+    // small ones are kept for next time, with or without signal; big ones only as long as they are looked at
+    if (got.size < 1500000) void theKept().set(`file:${path}`, got).catch(() => {})
+    return got
+  })()
+  asked.set(path, p)
+  void p.finally(() => asked.delete(path)).catch(() => {})
+  return p
+}
+/** The address of a file, once it is here. `null`: it could not be had. */
+export function useFile(path: string | null | undefined): string | null | undefined {
+  const [got, setGot] = useState<{ path: string; url: string | null }>()
+  // what could not be had without signal is asked for again when there is some
+  const online = useCp((s) => s.online)
+  const held = path ? urls.get(path) : undefined
+  useEffect(() => {
+    if (!path || urls.has(path)) return
+    let on = true
+    blobOf(path).then(
+      (b) => on && setGot({ path, url: hold(path, b) }),
+      () => on && setGot({ path, url: null }),
+    )
+    return () => void (on = false)
+  }, [path, online])
+  return held ?? (got && got.path === path ? got.url : undefined)
+}
+/** Forget the addresses: somebody else is looking now. */
+export function letGo(): void {
+  for (const u of urls.values()) URL.revokeObjectURL(u)
+  urls.clear()
+}
+
+/** Hand a file over: the phone's own Share sheet where there is one, and a download everywhere else. */
+export async function handOver(blob: Blob, name: string, title = name): Promise<void> {
+  const own = theHost().save
+  if (own) return own(blob, name)
+  const file = new File([blob], name, { type: blob.type || 'application/octet-stream' })
+  if (window.top === window.self && matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title })
+      return
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return
+    }
+  }
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000)
+}
+export async function openFile(f: Pick<Filed, 'path' | 'name' | 'type'>): Promise<void> {
+  await handOver(await blobOf(f.path), f.name || `Certiphase.${endOf(f.type, f.path)}`)
+}

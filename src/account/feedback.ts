@@ -7,6 +7,7 @@ import { useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { storage } from '../platform/storage'
 import { db } from './api'
+import { useSide } from './side'
 import { useAccount } from './state'
 import { blobOf, FILES } from './sync'
 
@@ -120,8 +121,8 @@ export async function countFeedback(): Promise<void> {
   const was = useAccount.getState().told
   useAccount.setState({ told: count })
   const s = useStore.getState()
-  // what was there already as the app came up is on the menu, and in Home's list
-  if (was !== undefined && count > was && s.ui.screen !== 'feedback' && s.ui.screen !== 'home') s.toastWith(creator ? (count - was > 1 ? `${count - was} new things have been said about the app.` : 'Somebody has said something about the app.') : 'You have an answer to something you said about the app.', { label: 'Look', run: () => useStore.getState().setUi({ screen: 'feedback' }) })
+  // what was there already as the app came up is on the menu, and in Home's list. On the Certiphase side it would be in the way
+  if (was !== undefined && count > was && s.ui.screen !== 'feedback' && s.ui.screen !== 'home' && useSide.getState().side !== 'certiphase') s.toastWith(creator ? (count - was > 1 ? `${count - was} new things have been said about the app.` : 'Somebody has said something about the app.') : 'You have an answer to something you said about the app.', { label: 'Look', run: () => useStore.getState().setUi({ screen: 'feedback' }) })
 }
 
 /** Next time round: send what is waiting, then see what has come. */

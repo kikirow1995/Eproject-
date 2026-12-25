@@ -1,27 +1,44 @@
 // The door to the app where there are accounts: nobody is past it until they have signed in, and
 // what is on the device is kept apart for each person who has.
 
-import { useEffect, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
 import { isAside, useStore } from '../model/store'
 import { setSpaceOf } from '../platform/storage'
+import { ErrorBoundary } from '../ui/ErrorBoundary'
 import { Hosts } from '../ui/Hosts'
 import { Loading } from '../ui/Loading'
-import { fetchTheRest, soon } from '../ui/lazy'
-import { backFromPaying, begin, check, chosen, leave } from './api'
+import { fetchTheRest, soon, twice } from '../ui/lazy'
+import { backFromPaying, begin, check, chosen, lastRole, leave } from './api'
 import './account.css'
 import { CONTACT } from './config'
 import { FromLink, Front, SignIn, Welcome } from './SignIn'
-import { useAccount } from './state'
+import { useSide } from './side'
+import { onTeam, useAccount } from './state'
 import { startSync } from './sync'
+import { Waiting } from './TeamBits'
 
 const App = soon(() => import('../App').then((m) => m.default), Loading)
 const Paywall = soon(() => import('./Paywall').then((m) => m.default), Loading)
+
+const doors = () => twice(() => import('./CertiphaseDoor'))
+const TeamSignIn = lazy(() => doors().then((m) => ({ default: m.TeamSignIn })))
+const TeamWelcome = lazy(() => doors().then((m) => ({ default: m.TeamWelcome })))
+const TeamClosed = lazy(() => doors().then((m) => ({ default: m.TeamClosed })))
+const NotOnTeam = lazy(() => doors().then((m) => ({ default: m.NotOnTeam })))
+const CertiphaseScreen = lazy(() => twice(() => import('./Certiphase')))
+/** One of the pages that are Certiphase's own. */
+const theirs = (page: ReactNode) => (
+  <ErrorBoundary>
+    <Suspense fallback={<Waiting />}>{page}</Suspense>
+  </ErrorBoundary>
+)
 
 let space: string | undefined
 
 export default function Gate() {
   const phase = useAccount((s) => s.phase)
   const me = useAccount((s) => s.me)
+  const { side, door } = useSide()
   const [word, setWord] = useState<string>()
   useEffect(() => {
     void (async () => {
@@ -35,11 +52,13 @@ export default function Gate() {
       setTimeout(() => setWord(undefined), 12000)
     })()
   }, [])
-  const inside = phase === 'in' && !!me && (me.role !== 'customer' || me.may)
-  // while they sign in, or choose a password, the rest is on its way
+  // somebody who works for the creator has the Certiphase part, and nothing of the rest
+  const inside = phase === 'in' && !!me && me.role !== 'employee' && (me.role !== 'customer' || me.may)
+  // while they sign in, or choose a password, the rest is on its way. An employee has no use for it
+  const wanted = phase !== 'loading' && me?.role !== 'employee' && (!!me || door !== 'certiphase')
   useEffect(() => {
-    if (phase !== 'loading') void fetchTheRest()
-  }, [phase])
+    if (wanted) void fetchTheRest()
+  }, [wanted])
   // somebody made up for a demo has nowhere of their own on the device
   if (inside && space !== me.id && !isAside()) {
     // before the app reads anything: whose it is decides where it looks
@@ -53,19 +72,22 @@ export default function Gate() {
     if (go()) return
     return useStore.subscribe((s, was) => void (s.ready && !was.ready && go()))
   }, [inside])
+  const was = phase === 'loading' ? lastRole() : undefined
+  if (phase === 'loading' && (side === 'certiphase' || was === 'employee' || (!was && door === 'certiphase'))) return <Waiting />
   if (phase === 'loading') return <Loading />
   if (phase === 'link') return <FromLink />
-  if (phase === 'out') return <SignIn />
-  if (phase === 'new')
-    return (
-      <Welcome
-        onDone={() => {
-          chosen()
-          useAccount.setState((s) => ({ phase: 'in', me: s.me && { ...s.me, agreed: true } }))
-          void check()
-        }}
-      />
-    )
+  if (phase === 'out') return door === 'certiphase' ? theirs(<TeamSignIn />) : <SignIn />
+  if (phase === 'new') {
+    const onDone = () => {
+      chosen()
+      useAccount.setState((s) => ({ phase: 'in', me: s.me && { ...s.me, agreed: true } }))
+      void check()
+    }
+    if (!me && side === 'certiphase') return <Waiting />
+    // an engineer who is joining has the terms of the app to agree to, whichever way they came
+    return me && (me.role === 'employee' || (side === 'certiphase' && me.agreed)) ? theirs(<TeamWelcome me={me} onDone={onDone} />) : <Welcome onDone={onDone} />
+  }
+  if ((phase === 'closed' || !me) && door === 'certiphase') return theirs(<TeamClosed />)
   if (phase === 'closed' || !me)
     return (
       <Front>
@@ -76,6 +98,8 @@ export default function Gate() {
         </button>
       </Front>
     )
+  if (me.role === 'employee') return theirs(<CertiphaseScreen />)
+  if (side === 'certiphase' && !onTeam(me) && !me.madeUp) return theirs(<NotOnTeam me={me} />)
   if (!inside)
     return (
       <>

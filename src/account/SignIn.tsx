@@ -1,9 +1,13 @@
 import { Eye, EyeOff, HardHat, House as HouseIcon, LogIn, MailCheck, Zap } from 'lucide-react'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Field, Text } from '../ui/kit'
+import { twice } from '../ui/lazy'
 import { db, followLink, here, leaveLink, linkTrouble, sorry, whoseLink } from './api'
 import { pounds, type Standing, useAccount } from './state'
+import { TeamWay, Waiting } from './TeamBits'
 import { Terms } from './Terms'
+
+const TeamLink = lazy(() => twice(() => import('./CertiphaseDoor')).then((m) => ({ default: m.TeamLink })))
 
 type View = 'in' | 'pick' | 'engineer' | 'customer' | 'forgot' | 'sent'
 
@@ -84,6 +88,7 @@ export function SignIn() {
               New here? Sign up
             </button>
           </div>
+          <TeamWay />
         </form>
       )}
       {view === 'pick' && (
@@ -172,6 +177,14 @@ export function FromLink() {
       setBusy(false)
     }
   }
+  // whose page it will be is not known yet
+  if (!who && !wrong) return <div className="row center muted" style={{ height: '100%' }}>Loading…</div>
+  if (who?.team)
+    return (
+      <Suspense fallback={<Waiting />}>
+        <TeamLink who={who} />
+      </Suspense>
+    )
   return (
     <Front>
       {wrong && (
@@ -179,7 +192,6 @@ export function FromLink() {
           {wrong}
         </div>
       )}
-      {!who && !wrong && <p className="muted">Loading…</p>}
       {who && (
         <div className="col gap12">
           <h2>{who.name ? `Hello ${who.name.split(' ')[0]}` : 'Hello'}</h2>

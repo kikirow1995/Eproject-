@@ -6,7 +6,7 @@ import type { ID, ProjectMeta } from '../model/types'
 import { db } from './api'
 import { tidy } from './contacts'
 import { type JobLine, type Pack } from './packs'
-import { useAccount } from './state'
+import { type Role, useAccount } from './state'
 import { everything } from './sync'
 
 export interface Firm {
@@ -18,7 +18,7 @@ export interface Firm {
 }
 export interface Person {
   id: ID
-  role: 'creator' | 'engineer' | 'customer'
+  role: Role
   email: string
   name: string
   phone: string

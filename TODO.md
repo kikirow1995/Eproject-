@@ -8,7 +8,8 @@ These are what is left. None of it can be done from the code alone.
 
 - Follow `ACCOUNTS.md`: it needs accounts opening with Supabase, Fly and Stripe, in your own name. An email sender is only needed for people to sign themselves up: you can send them a link yourself.
 - **Not tried on the real services yet.** It has been tested against Supabase running on a computer and stand-ins for Stripe, so go through step 6 of `ACCOUNTS.md` with pretend cards before opening it to anybody.
-- The terms and privacy notice are a draft to be checked.
+- The terms and privacy notice are a draft to be checked. They now have a part about the people who work for you.
+- The Certiphase section comes with accounts. If they were set up before it was added, run **Set up accounts** once more, then add your employees: see "The Certiphase section" in `ACCOUNTS.md`.
 
 ## Could come later
 

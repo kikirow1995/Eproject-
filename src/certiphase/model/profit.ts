@@ -1,0 +1,52 @@
+// What each job is worth, what it has cost, and what is left of it.
+
+import { worked } from './hours'
+import type { All, ID } from './types'
+
+export interface Profit {
+  worth: number
+  labour: number
+  parts: number
+  costs: number
+  left: number
+  hours: number
+  /** Some of the time on it is by somebody with no cost an hour put in, so it looks better than it is. */
+  short: boolean
+}
+let last: { all?: All; are: Map<ID, Profit> } = { are: new Map() }
+
+/** For every job, worked out in one go. */
+export function profits(all: All): Map<ID, Profit> {
+  if (last.all === all) return last.are
+  const are = new Map<ID, Profit>()
+  for (const j of Object.values(all.jobs)) {
+    const m = all.money[j.id]
+    are.set(j.id, { worth: Number(m?.invoice_pence ?? m?.quote_pence ?? 0), labour: 0, parts: 0, costs: 0, left: 0, hours: 0, short: false })
+  }
+  for (const t of Object.values(all.times)) {
+    const p = t.job_id && t.ends ? are.get(t.job_id) : undefined
+    if (!p) continue
+    const rate = Number(all.pay[t.staff_id]?.cost_pence ?? 0)
+    const h = worked(t)
+    p.hours += h
+    p.labour += h * rate
+    if (!rate) p.short = true
+  }
+  for (const b of Object.values(all.bills)) {
+    const p = b.job_id ? are.get(b.job_id) : undefined
+    if (p) p.parts += Number(b.net_pence ?? 0)
+  }
+  // anything put on a job with a price but not on an invoice, such as from the van
+  for (const m of Object.values(all.materials)) {
+    const p = are.get(m.job_id)
+    if (p && !m.bill_id && m.state !== 'needed' && m.state !== 'spare') p.parts += Number(m.pence ?? 0) * Number(m.qty)
+  }
+  for (const c of Object.values(all.costs)) {
+    const p = c.job_id && c.state !== 'declined' ? are.get(c.job_id) : undefined
+    if (p) p.costs += Number(c.pence)
+  }
+  for (const p of are.values()) p.left = p.worth - p.labour - p.parts - p.costs
+  last = { all, are }
+  return are
+}
+export const NONE: Profit = { worth: 0, labour: 0, parts: 0, costs: 0, left: 0, hours: 0, short: false }

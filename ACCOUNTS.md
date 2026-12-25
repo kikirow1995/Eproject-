@@ -8,18 +8,19 @@ Allow an afternoon. Nothing here needs any programming: it is opening accounts, 
 
 ## What each sign-in can do
 
-| | Creator (you) | Engineer | Customer |
-|---|---|---|---|
-| Costs | Nothing | £15 a month for the first in a company, £5 for each other one | £10 a month |
-| Draw, wire, test, certify, as many as they like | Yes | Yes | No |
-| Their own badge and company details on certificates | Yes | Yes, one for the whole company | – |
-| See jobs | Everyone's, with prices, and can change them | Their own company's | Only what is shared with them, without prices |
-| Send a job to a customer to look round | Yes, free or paying | Yes, the customer pays | No |
-| Send a job to an engineer in another company | Yes | Yes, without prices. It waits until they add it | No |
-| Who is in the list to send to | Everybody | Their own customers and clients, their company, and engineers they have sent to or been sent something by | – |
-| Ask for new work, a fault to be looked at, or a test | – | Answers with a day or a quote | Free |
-| Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate |
-| Add people, remove them, let them in free, set prices and packages | Yes | Adds and removes engineers in their own company | No |
+| | Creator (you) | Engineer | Customer | Your employee |
+|---|---|---|---|---|
+| Costs | Nothing | £15 a month for the first in a company, £5 for each other one | £10 a month | Nothing |
+| Draw, wire, test, certify, as many as they like | Yes | Yes | No | Only if you let them |
+| Their own badge and company details on certificates | Yes | Yes, one for the whole company | – | Yours, if you let them |
+| See jobs | Everyone's, with prices, and can change them | Their own company's | Only what is shared with them, without prices | The Certiphase jobs they are assigned to, without your prices |
+| Send a job to a customer to look round | Yes, free or paying | Yes, the customer pays | No | No |
+| Send a job to an engineer in another company | Yes | Yes, without prices. It waits until they add it | No | No |
+| Who is in the list to send to | Everybody | Their own customers and clients, their company, and engineers they have sent to or been sent something by | – | – |
+| Ask for new work, a fault to be looked at, or a test | – | Answers with a day or a quote | Free | – |
+| Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate | – |
+| Add people, remove them, let them in free, set prices and packages | Yes | Adds and removes engineers in their own company | No | No |
+| The Certiphase section | Yes, all of it | No, unless you add them as an employee | No | Yes, their own records |
 
 You choose free or paying for every engineer and customer when you add them, and can switch it whenever you like: press their name in **People**, then **Pays** or **Free**.
 
@@ -99,6 +100,22 @@ If one of your engineers sends a job to somebody who has no account, they are un
 **With emails that the app sends.** You need this only if you want people to sign themselves up, to get their own new password, or to be asked by your engineers. Until it is done Supabase only sends a few emails an hour, and [only to people in your own Supabase team](https://supabase.com/docs/guides/auth/auth-smtp).
 
 Open an account with an email sender, then in Supabase under **Authentication → Emails → SMTP settings** put in the details that it gives you.
+
+## The Certiphase section, for your own company
+
+This is the section for you and your employees: jobs, calendars, timesheets, leave and bonuses. It comes with step 2, needs nothing else, and does not need Stripe. If your accounts were set up before it was added, run **Actions → Set up accounts** once more. Until that is done, opening it says so.
+
+1. Open **Certiphase** in the menu. Under **Settings** there, set your company details, the format of your job numbers and the next one, your working hours, and the holiday allowance.
+2. **Employees → Add employee**. Enter their name, email and job title, and send them the link it gives you. They choose a password and can then sign in.
+3. They open the app at its usual address, or add it to their phone's home screen. On the sign-in page they choose **Certiphase employee sign-in**. After the first time it opens there by itself.
+
+- **Who can get in.** You and your employees. Nobody else can, whatever they pay, and the rule is in the database as well as on the screen. Only you can add an employee, change their pay, or remove them.
+- **What they can see.** Their own jobs, calendar, timesheets, leave, bonus and documents. Not your prices, nor what anybody else is paid. They can see their colleagues' names and phone numbers, but not their timesheets or leave.
+- **Receipts and invoices.** They photograph them from the dashboard, a job or the **+** button, and say how it was paid for. What is on a supplier's account waits for you under **Supplier invoices**; what they paid for themselves waits under **Expenses**.
+- **Bonuses.** Under **Bonuses → New bonus scheme** you choose what is measured, the targets, how much each pays and how it is paid. Only you can set or change them. When a period ends, award what has been earned under **Payouts**, and mark it as paid there once it has been.
+- **The rest of the app.** They cannot open it unless you allow it: **Employees → their name → Details → Access to EProject**. They can then draw, test and certify under your company's name, on every job of yours, at no charge. One of your own engineers can be made an employee in the same way, from the list under **Add employee**.
+- **When somebody leaves.** **Employees → their name → Details → Remove employee access**. They are signed out and lose access from that moment. Their timesheets, notes and photos are kept.
+- **What it holds about them**, such as their phone number, pay, sickness and fit notes, is only for you and for them. Tell them what you keep and why: the terms in the app have a part about it, to be checked with the rest.
 
 ## 5. Stripe, for the payments
 
@@ -180,6 +197,8 @@ Accounts are compiled in only when `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` a
 
 A push puts up a new copy of the app, but does not touch the database. Anybody with the app open sees that there is a newer version, and has it when they press **Load it** or next open the app. When something under `supabase/` has changed, run **Actions → Set up accounts** as well: it puts in only what is new, and nothing that is there is lost.
 
+**The Certiphase section** is in `src/certiphase/`, its database in `supabase/migrations/20261230120000_certiphase.sql` (every table starts `cp_`), and what lets it in is `src/account/Certiphase.tsx`, `CertiphaseDoor.tsx` and `side.ts`. The section, its migration and its checks are written in the `certiphase-employ` repository, where it can be run by itself with made-up people, and copied here by `node scripts/join.mjs <this folder> --only` there. So change it there, not here. It asks the rest of the app for things only through `src/certiphase/host.ts`, and a test in `src/account/certiphase.test.ts` makes sure that neither one's styles reach the other.
+
 To run all of it on one computer (needs Docker):
 
 ```bash
@@ -192,5 +211,6 @@ END
 npx supabase@3.8.0 start             # prints the keys; emails arrive at http://127.0.0.1:54324
 node supabase/tests/cards.mjs &      # stands in for Stripe
 ANON=… SERVICE=… node supabase/tests/rules.mjs   # who can see and do what: the publishable and secret keys printed above
+ANON=… SERVICE=… node supabase/tests/certiphase.mjs   # the same for the Certiphase section
 VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_KEY=… npx vite --port 5190
 ```

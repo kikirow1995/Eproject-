@@ -6,7 +6,8 @@ import type { ID, Settings } from '../model/types'
 import type { Asking } from './requests'
 import type { LinkTo } from './SendLink'
 
-export type Role = 'creator' | 'engineer' | 'customer'
+/** `employee`: works for the creator, and is only let into the Certiphase part of the app. */
+export type Role = 'creator' | 'engineer' | 'customer' | 'employee'
 
 export interface Standing {
   id: string
@@ -23,7 +24,14 @@ export interface Standing {
   /** `badge`: a mark that changes when the company's badge does. The badge itself is only fetched then. */
   firm: { id: ID; name: string; owner: boolean; company: Partial<Settings['company']>; badge?: string } | null
   membership: { status: string; seats: number; monthly: number; until: string | null; ending: boolean } | null
+  /** On the team at Certiphase. */
+  team?: boolean
+  /** Somebody in a demo. There is no Certiphase part in one: it holds only real records. */
+  madeUp?: boolean
 }
+
+/** Whether the Certiphase part is theirs to go into. The creator always can: before it has been set up, it says there how to. */
+export const onTeam = (me: Standing | undefined): boolean => !!me && !me.madeUp && (me.role === 'creator' || me.role === 'employee' || !!me.team)
 
 export interface Prices {
   engineer_first: number
@@ -56,6 +64,8 @@ export interface AccountState {
   asks?: number
   /** Things said about the app with something on them that the person signed in has not seen. */
   told?: number
+  /** What has happened in the Certiphase part that the person signed in has not read. */
+  news?: number
   /** Jobs that engineers in other companies have sent, waiting to be added or turned down. */
   offers?: Offer[]
   /** When everything here was last the same as in the account. */

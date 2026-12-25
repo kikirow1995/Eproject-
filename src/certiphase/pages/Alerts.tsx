@@ -1,0 +1,66 @@
+// Notifications: everything somebody has been told, newest first.
+
+import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, FileText, BriefcaseBusiness, Megaphone, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { readAlerts } from '../data/acts'
+import { del, useCp, useMe, useRows } from '../data/store'
+import type { Alert } from '../model/types'
+import { ago, dayOf, today } from '../model/when'
+import { Btn, cls, Empty, Sheet, useSome } from '../ui/kit'
+import { go, open } from '../ui/nav'
+import { LeaveSheet } from './Leave'
+
+const ICON: Record<string, typeof Bell> = { finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck }
+
+/** To whatever it is about. */
+function follow(a: Alert, boss: boolean): void {
+  const { all } = useCp.getState()
+  const ref = a.ref ?? undefined
+  if (a.page === 'job') return ref && all.jobs[ref] ? go('job', { id: ref }) : go('jobs')
+  if (a.page === 'calendar') {
+    const v = ref ? all.visits[ref] : undefined
+    return go('calendar', v ? { day: dayOf(v.starts) } : {})
+  }
+  if (a.page === 'times') return boss ? go('times', { id: ref, day: dayOf(a.at) }) : go('times', { day: ref && all.times[ref] ? dayOf(all.times[ref].starts) : today() })
+  if (a.page === 'papers') return boss ? go('papers') : go('me', { tab: 'papers' })
+  if (a.page === 'leave') {
+    go('leave')
+    if (ref && all.leave[ref]) open(<LeaveSheet id={ref} />)
+    return
+  }
+  if (a.page === 'costs' || a.page === 'bills' || a.page === 'board' || a.page === 'bonus' || a.page === 'kit') return go(a.page)
+  go('home')
+}
+
+export function Alerts() {
+  const me = useMe()
+  const alerts = useRows('alerts').slice().sort((a, b) => (a.at < b.at ? 1 : -1))
+  // the ones that were new as this was opened stay marked while it is looked at
+  const [fresh] = useState(() => new Set(alerts.filter((a) => !a.read_at).map((a) => a.id)))
+  useEffect(() => readAlerts(), [])
+  const [shown, more] = useSome(alerts, 40)
+  return (
+    <Sheet title="Notifications" more={alerts.length > 0 && <Btn small as="plain" onClick={() => alerts.forEach((a) => del('alerts', a.id))}>Clear all</Btn>}>
+      {alerts.length ? (
+        <div className="cp-alerts">
+          {shown.map((a) => {
+            const Icon = ICON[a.kind] ?? Banknote
+            return (
+              <button key={a.id} type="button" className={cls(fresh.has(a.id) && 'new')} onClick={() => follow(a, me.boss)}>
+                <i><Icon size={16} /></i>
+                <span className="cp-grow">
+                  <b className="cp-b">{a.title}</b>
+                  {a.text && <span className="cp-2 cp-sm cp-cut2">{a.text}</span>}
+                  <span className="cp-3 cp-xs">{ago(a.at)}</span>
+                </span>
+              </button>
+            )
+          })}
+          {more}
+        </div>
+      ) : (
+        <Empty icon={<Bell />} title="No notifications">{me.boss ? 'Completed jobs, submitted timesheets and leave requests will be listed here.' : 'New visits, approvals and announcements will be listed here.'}</Empty>
+      )}
+    </Sheet>
+  )
+}

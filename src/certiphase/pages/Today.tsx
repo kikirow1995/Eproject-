@@ -1,0 +1,313 @@
+// The dashboard for somebody who works here: clocking in and out, what is on today, and how they are doing.
+
+import { CalendarDays, CalendarOff, Camera, CheckCheck, ChevronRight, CircleAlert, ClipboardCheck, Clock, FileText, IdCard, LogOut, NotebookPen, ReceiptText, Replace, Stethoscope } from 'lucide-react'
+import { useMemo } from 'react'
+import { balanceOf, clockOn, sawIt, useOn, usual } from '../data/acts'
+import { listOf, useCp, useMe, useRow, useRows } from '../data/store'
+import { dayHours, expected, weekFor } from '../model/hours'
+import { called, inTurn, isLive, oneLine, placeOf } from '../model/jobs'
+import { days as inDays, holidayLeft, needsFitNote } from '../model/leave'
+import { pounds } from '../model/money'
+import { TIME_KIND } from '../model/choices'
+import type { Job } from '../model/types'
+import { addDays, brief, dayOf, daysBetween, long, monday, near, running, saying, span, timeOf, today, weekOf } from '../model/when'
+import { BonusTrack, iconOf, scoreOf, Stars, toGo, useDoing } from '../ui/bonusbits'
+import { Btn, Card, cls, Empty, Head, Item, Name, Pill, useNow } from '../ui/kit'
+import { useClientOf, VisitRow, Ways } from '../ui/jobbits'
+import { go, open } from '../ui/nav'
+import { OnPhoneOnce } from '../ui/OnPhone'
+import { ClockOff, ClockOnTo, openWrap } from './WrapUp'
+import { AskLeave } from './Leave'
+import { AddNote, PhotosFor } from './JobSheets'
+import { ReceiptForm } from './Receipt'
+
+export function Today() {
+  const me = useMe()
+  const visits = useRows('visits')
+  const now = useNow()
+  const on = useOn()
+  const day = today()
+  const mine = useMemo(() => visits.filter((v) => v.staff.includes(me.id)).sort((a, b) => (a.starts < b.starts ? -1 : 1)), [visits, me.id])
+  const onDay = (d: string) => mine.filter((v) => dayOf(v.starts) <= d && dayOf(v.ends) >= d)
+  const todays = onDay(day)
+  const next = mine.find((v) => dayOf(v.starts) > day)
+  const nowISO = new Date(now).toISOString()
+  return (
+    <div className="cp-page">
+      <Head title="Dashboard" under={long(day)}>
+        <Btn onClick={() => open(<AskLeave />)}>
+          <CalendarOff size={16} />
+          Request leave
+        </Btn>
+      </Head>
+      <Clocking />
+      {!on && (
+        <div className="cp-quick">
+          <Btn onClick={() => open(<PhotosFor />)}><Camera size={16} />Add photos</Btn>
+          <Btn onClick={() => open(<ReceiptForm />)}><ReceiptText size={16} />Add receipt</Btn>
+        </div>
+      )}
+      <div className="cp-cols">
+        <div className="cp-col">
+          <Reminders />
+          <Card className="none" title="Today’s schedule" more={<Btn small as="plain" onClick={() => go('calendar')}>Open calendar<ChevronRight size={15} /></Btn>}>
+            {todays.length ? (
+              <div className="cp-list">
+                {todays.map((v) => (
+                  <VisitRow key={v.id} v={v} now={nowISO} press={() => go(v.job_id ? 'job' : 'calendar', v.job_id ? { id: v.job_id } : { day })} />
+                ))}
+              </div>
+            ) : (
+              <Empty icon={<CalendarDays />} title="No visits scheduled today">
+                {next ? `Your next visit is ${saying(dayOf(next.starts))}.` : 'Visits scheduled for you will be shown here.'}
+              </Empty>
+            )}
+          </Card>
+          {next && (
+            <Card className="none" title={daysBetween(day, dayOf(next.starts)) === 1 ? 'Tomorrow' : `Next: ${near(dayOf(next.starts))}`} more={<span className="cp-3 cp-sm">{long(dayOf(next.starts))}</span>}>
+              <div className="cp-list">
+                {onDay(dayOf(next.starts)).map((v) => (
+                  <VisitRow key={v.id} v={v} press={() => go(v.job_id ? 'job' : 'calendar', v.job_id ? { id: v.job_id } : { day: dayOf(v.starts) })} />
+                ))}
+              </div>
+            </Card>
+          )}
+        </div>
+        <div className="cp-col">
+          <BonusCard />
+          <Notices />
+          <WeekCard />
+          <OnPhoneOnce />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Clocking in and out, and what there is to do with the job they are on. */
+function Clocking() {
+  const me = useMe()
+  const on = useOn()
+  const now = useNow(1000)
+  const job = useRow('jobs', on?.job_id)
+  const all = useCp((s) => s.all)
+  const day = today()
+  const jobs = useMemo(() => {
+    const seen = new Set<string>()
+    const out: Job[] = []
+    for (const v of listOf(all, 'visits').filter((x) => x.staff.includes(me.id) && x.job_id && dayOf(x.starts) <= day && dayOf(x.ends) >= day).sort((a, b) => (a.starts < b.starts ? -1 : 1))) {
+      const j = all.jobs[v.job_id!]
+      if (j && isLive(j) && !seen.has(j.id)) {
+        seen.add(j.id)
+        out.push(j)
+      }
+    }
+    return out
+  }, [all, day, me.id])
+  const next = jobs[0]
+  const shown = on ? job : next
+  const c = useClientOf(shown)
+  const first = listOf(all, 'visits').find((v) => v.job_id === next?.id && v.staff.includes(me.id) && dayOf(v.starts) === day)
+  const others = () => {
+    const today_ = jobs.filter((j) => j.id !== on?.job_id)
+    const rest = listOf(all, 'jobs').filter((j) => isLive(j) && j.staff.includes(me.id) && j.id !== on?.job_id && !jobs.includes(j)).sort(inTurn(listOf(all, 'visits')))
+    open(<ClockOnTo jobs={today_} rest={rest} instead={!!on} />)
+  }
+  const under = shown && [c?.name, oneLine(placeOf(shown, c))].filter(Boolean).join(' · ')
+  return (
+    <section className={cls('cp-card cp-clock', on && 'on')} aria-label="Time clock">
+      <div style={{ minWidth: 0 }}>
+        <div className="cp-clock-state">
+          {on ? <><span className="cp-live" />Clocked in at {timeOf(on.starts)}{dayOf(on.starts) !== day && `, ${saying(dayOf(on.starts))}`}</> : <><Clock size={16} />Not clocked in</>}
+        </div>
+        {on && <div className="cp-clock-time" role="timer">{running(now - Date.parse(on.starts))}</div>}
+        {shown ? (
+          <>
+            <button type="button" className="cp-clock-job" onClick={() => go('job', { id: shown.id })}>{called(shown, c)}</button>
+            <p className="cp-2">
+              {!on && first && !first.all_day && <span className="cp-b cp-num">{timeOf(first.starts)} to {timeOf(first.ends)} · </span>}
+              {under}
+            </p>
+          </>
+        ) : (
+          <div className="cp-clock-job">{on ? TIME_KIND[on.kind] : 'No jobs scheduled for the rest of today'}</div>
+        )}
+      </div>
+      <div className="cp-clock-acts">
+        {on ? (
+          <>
+            {job && <Btn as="lead" big className="full" onClick={() => openWrap(job, 'finished')}><CheckCheck size={16} />Complete job</Btn>}
+            {job && <Btn onClick={() => open(<PhotosFor job={job} />)}><Camera size={16} />Add photos</Btn>}
+            {job && <Btn onClick={() => open(<ReceiptForm job={job.id} />)}><ReceiptText size={16} />Add receipt</Btn>}
+            {job && <Btn onClick={() => open(<AddNote job={job.id} />)}><NotebookPen size={16} />Add note</Btn>}
+            {!job && <Btn as="lead" big className="full" onClick={() => open(<ClockOff />)}><LogOut size={16} />Clock out</Btn>}
+            <Btn onClick={others}><Replace size={16} />Switch job</Btn>
+            {job ? <Btn className="full" onClick={() => open(<ClockOff />)}><LogOut size={16} />Clock out</Btn> : <Btn onClick={() => open(<ReceiptForm />)}><ReceiptText size={16} />Add receipt</Btn>}
+          </>
+        ) : (
+          <>
+            <Btn as="lead" big className="full" onClick={() => (next ? clockOn(next.id) : others())}><Clock size={16} />Clock in</Btn>
+            {next && <Ways job={next} />}
+            <Btn onClick={others} className={next ? undefined : 'full'}><Replace size={16} />Other activity</Btn>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** Things that want doing, that only they can do. */
+function Reminders() {
+  const me = useMe()
+  const all = useCp((s) => s.all)
+  const day = today()
+  const list: { key: string; icon: typeof FileText; words: string; under: string; act: () => void }[] = []
+  const last = weekFor(listOf(all, 'times'), me.id, addDays(monday(day), -1))
+  if (last.state === 'open') list.push({ key: 'week', icon: ClipboardCheck, words: 'Submit last week’s timesheet', under: `${span(last.hours)} recorded`, act: () => go('times', { day: addDays(monday(day), -7) }) })
+  for (const t of listOf(all, 'times')) if (t.state === 'queried') list.push({ key: t.id, icon: CircleAlert, words: `Query on your timesheet for ${saying(dayOf(t.starts))}`, under: t.query, act: () => go('times', { day: dayOf(t.starts) }) })
+  for (const l of listOf(all, 'leave')) if (l.staff_id === me.id && needsFitNote(l) && daysBetween(l.to_on, day) < 28) list.push({ key: l.id, icon: Stethoscope, words: 'Fit note required', under: `Sickness of more than seven days from ${brief(l.from_on)}`, act: () => go('leave') })
+  for (const q of listOf(all, 'quals')) if (q.staff_id === me.id && q.until_on && daysBetween(day, q.until_on) <= 42) list.push({ key: q.id, icon: IdCard, words: `${q.name} ${q.until_on < day ? 'has expired' : 'expires soon'}`, under: q.until_on < day ? `Expired on ${brief(q.until_on)}` : `${inDays(daysBetween(day, q.until_on))} remaining`, act: () => go('me', { tab: 'cards' }) })
+  const seen = new Set(listOf(all, 'seen').map((s) => s.what))
+  for (const f of listOf(all, 'files')) if (f.must_read && !f.job_id && !seen.has(f.id)) list.push({ key: f.id, icon: FileText, words: `Read and acknowledge: ${f.name.replace(/\.\w+$/, '')}`, under: 'Company document', act: () => go('me', { tab: 'papers' }) })
+  if (!list.length) return null
+  return (
+    <Card className="none" title="Requires attention" more={<span className="cp-count">{list.length}</span>}>
+      <div className="cp-list">
+        {list.slice(0, 5).map((x) => (
+          <Item key={x.key} press={x.act}>
+            <x.icon size={16} />
+            <span className="cp-grow">
+              <span className="cp-b">{x.words}</span>
+              <span className="cp-2 cp-sm" style={{ display: 'block' }}>{x.under}</span>
+            </span>
+          </Item>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+function BonusCard() {
+  const me = useMe()
+  const doing = useDoing(me.id)
+  const reviews = useRows('reviews')
+  const best = doing[0]
+  const praise = useMemo(() => [...reviews].filter((r) => r.stars === 5 && r.text).sort((a, b) => (a.on_day < b.on_day ? 1 : -1))[0], [reviews])
+  if (!best) return null
+  const sum = doing.reduce((n, d) => n + d.result.pence, 0)
+  return (
+    <Card title="Bonus" more={<Btn small as="plain" onClick={() => go('bonus')}>View details<ChevronRight size={15} /></Btn>}>
+      <div className="cp-row far" style={{ alignItems: 'flex-end', marginBottom: 16 }}>
+        <div>
+          <div className="cp-big">{pounds(sum)}</div>
+          <div className="cp-2 cp-sm" style={{ marginTop: 2 }}>earned to date</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div className="cp-b">{scoreOf(best.bonus, best.result)}</div>
+          <div className="cp-2 cp-sm">{toGo(best)}</div>
+        </div>
+      </div>
+      <BonusTrack b={best.bonus} steps={best.steps} value={best.result.value} />
+      {doing.length > 1 && (
+        <div className="cp-list" style={{ marginTop: 16 }}>
+          {doing.slice(1).map((d) => {
+            const Icon = iconOf(d.bonus)
+            return (
+              <Item key={d.bonus.id} press={() => go('bonus')} go={false}>
+                <Icon size={16} />
+                <span className="cp-grow">
+                  <span className="cp-b">{d.bonus.name}</span>
+                  <span className="cp-2 cp-sm" style={{ display: 'block' }}>{toGo(d)}</span>
+                </span>
+                <span className="cp-b cp-num">{pounds(d.result.pence)}</span>
+              </Item>
+            )
+          })}
+        </div>
+      )}
+      {praise && (
+        <blockquote className="cp-quote">
+          <Stars n={praise.stars} size={14} />
+          <p>{praise.text}</p>
+          <cite>{praise.who}</cite>
+        </blockquote>
+      )}
+    </Card>
+  )
+}
+
+function Notices() {
+  const posts = useRows('posts')
+  const seen = useRows('seen')
+  const me = useMe()
+  const list = useMemo(() => [...posts].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.created_at < b.created_at ? 1 : -1)).slice(0, 2), [posts])
+  if (!list.length) return null
+  return (
+    <Card title="Announcements" more={<Btn small as="plain" onClick={() => go('board')}>View all<ChevronRight size={15} /></Btn>}>
+      <div className="cp-col">
+        {list.map((p) => {
+          const read = seen.some((s) => s.what === p.id && s.staff_id === me.id)
+          return (
+            <div key={p.id}>
+              <div className="cp-row far">
+                <span className="cp-b">{p.title}</span>
+                {p.pinned && <Pill>Pinned</Pill>}
+              </div>
+              <p className="cp-2 cp-sm" style={{ marginTop: 2 }}>{p.text}</p>
+              <div className="cp-3 cp-xs" style={{ marginTop: 4 }}>
+                <Name who={p.by_id} />, {saying(dayOf(p.created_at))}
+              </div>
+              {p.must_read && !read && (
+                <Btn small style={{ marginTop: 10 }} onClick={() => sawIt(p.id)}>
+                  Mark as read
+                </Btn>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </Card>
+  )
+}
+
+/** The week so far, a day at a time, and what is left of the holidays. */
+function WeekCard() {
+  const me = useMe()
+  const times = useRows('times')
+  const p = useRow('people', me.id)
+  const now = useNow()
+  const w = weekFor(times, me.id, today(), now)
+  const u = usual()
+  const full = p ? dayHours(p) : 8
+  useCp((s) => s.all.leave)
+  const b = balanceOf(me.id)
+  const most = Math.max(full, ...w.days.map((d) => d.hours))
+  return (
+    <Card title="Hours this week" more={<Btn small as="plain" onClick={() => go('times')}>Open timesheet<ChevronRight size={15} /></Btn>}>
+      <div className="cp-row far" style={{ alignItems: 'flex-end' }}>
+        <div>
+          <div className="cp-big">{span(w.hours)}</div>
+          <div className="cp-2 cp-sm" style={{ marginTop: 2 }}>of {span(p ? expected(p) : 40)}</div>
+        </div>
+        <div className="cp-week" aria-hidden="true">
+          {weekOf(today()).map((d, i) => (
+            <span key={d} className={cls(d === today() && 'now', !u.days.includes(i + 1) && !w.days[i].hours && 'off')} title={`${near(d)}: ${span(w.days[i].hours)}`}>
+              <i style={{ height: `${(w.days[i].hours / most) * 100}%` }} />
+              <b>{'MTWTFSS'[i]}</b>
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="cp-row far" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+        <div className="cp-row">
+          <CalendarOff size={16} className="cp-3" />
+          <div>
+            <div className="cp-b">{holidayLeft(b.left)}</div>
+            {b.asked > 0 && <div className="cp-2 cp-sm">{inDays(b.asked)} awaiting approval</div>}
+          </div>
+        </div>
+        <Btn small as="plain" onClick={() => go('leave')}>View leave<ChevronRight size={15} /></Btn>
+      </div>
+    </Card>
+  )
+}

@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, ArrowLeft, Building2, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobMenuHost } from './features/JobMenu'
@@ -21,7 +21,9 @@ import FeedbackSheet from './features/FeedbackSheet'
 import { doneSending, useSending } from './features/papers'
 import { doneSendingCert, useSendingCert } from './certs/sending'
 import { Logo, useCompany } from './ui/Company'
-import { doneAsking, doneSaying, useAccount, type Role } from './account/state'
+import { useSide, setSide } from './account/side'
+import { doneAsking, doneSaying, onTeam, useAccount, type Role } from './account/state'
+import { Waiting } from './account/TeamBits'
 
 // Home comes with the app; every other page follows it, the ones used most first
 const ModelTab = soon(() => import('./features/ModelTab').then((m) => m.ModelTab))
@@ -48,6 +50,7 @@ const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').
 const FeedbackScreen = __ACCOUNTS__ ? soon(() => import('./account/Feedback').then((m) => m.default)) : nothing
 const AskHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/AskFor'))) : nothing
 const WordsHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/SendLink'))) : nothing
+const CertiphaseScreen = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/Certiphase'))) : nothing
 const ImportHost = lazy(() => twice(() => import('./certs/ImportCerts')))
 const SendPaperHost = lazy(() => twice(() => import('./features/SendPaper')))
 const SendCertHost = lazy(() => twice(() => import('./certs/SendCert')))
@@ -71,8 +74,9 @@ const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. 
   { id: 'more', label: 'More', icon: <Ellipsis size={20} />, phone: true },
 ]
 
-/** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
-const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
+/** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. `team`: only for the people at Certiphase. */
+const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; team?: boolean; phone?: boolean }[] = [
+  { id: 'certiphase', label: 'Certiphase', icon: <Building2 size={20} />, team: true },
   { id: 'jobs', label: 'Jobs', icon: <Folders size={20} />, not: ['customer'], phone: true },
   { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
   { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
@@ -134,6 +138,8 @@ export default function App() {
   const role = useAccount((s) => s.me?.role)
   const asks = useAccount((s) => s.asks)
   const told = useAccount((s) => s.told)
+  const news = useAccount((s) => s.news)
+  const team = useAccount((s) => onTeam(s.me))
   const offers = useAccount((s) => s.offers?.length)
   const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
   const customer = role === 'customer'
@@ -147,6 +153,16 @@ export default function App() {
   // a demo of the pages starts each of its parts with none of them half used
   const pages = useTour((s) => s.pages)
   const { setUi } = useStore.getState()
+  // it opens on the side that was asked for, or that it was on before it was loaded again
+  const [landing, setLanding] = useState(() => team && useSide.getState().side === 'certiphase')
+  useEffect(() => {
+    if (!ready) return
+    if (!landing) return setSide(screen === 'certiphase' && team ? 'certiphase' : 'eproject')
+    setUi({ screen: 'certiphase' })
+    setLanding(false)
+  }, [ready, landing, screen, team, setUi])
+  // a link to it was followed while the app was open
+  useEffect(() => useSide.subscribe((s, was) => void (s.side === 'certiphase' && was.side !== 'certiphase' && onTeam(useAccount.getState().me) && useStore.getState().setUi({ screen: 'certiphase' }))), [])
 
   useEffect(() => {
     startBack()
@@ -169,6 +185,8 @@ export default function App() {
       const mod = e.ctrlKey || e.metaKey
       if ((mod && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !mod && !e.altKey)) {
         const s = useStore.getState()
+        // the Certiphase part finds its own things
+        if (s.ui.screen === 'certiphase') return
         // Find counts as a dialog itself, and the same keys put it away again
         if (!s.ready || (dialogOpen() && !s.ui.explorer)) return
         e.preventDefault()
@@ -188,11 +206,26 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  if (landing) return <Waiting />
   if (!ready) return <Loading />
+
+  // all of the screen is its own, with a way back here in its menu
+  if (screen === 'certiphase' && team)
+    return (
+      <>
+        <ErrorBoundary leaveLabel="Back to EProject" onLeave={() => setUi({ screen: 'home' })} onTell={tellUs}>
+          <Suspense fallback={<Waiting />}>
+            <CertiphaseScreen />
+          </Suspense>
+        </ErrorBoundary>
+        {telling && <FeedbackSheet />}
+        <Hosts />
+      </>
+    )
 
   const inProject = screen === 'project' && hasProject
   const fallback = <div className="page muted">Loading…</div>
-  const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who))
+  const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) && (!t.team || team) : !t.who && !t.team))
   // on a phone there is room for so many along the bottom
   const few = screens.length <= 5
   /** Another company's, opened by the creator. */
@@ -269,6 +302,7 @@ export default function App() {
                 {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
                 {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
+                {t.id === 'certiphase' && !!news && <span className="badge">{news}</span>}
               </button>
             ))}
             {few ? (
@@ -280,7 +314,7 @@ export default function App() {
               <button className={`nav-item phone-only ${screens.some((t) => t.id === screen && !t.phone) ? 'on' : ''}`} onClick={() => setMenu(true)} aria-haspopup="dialog">
                 <Ellipsis size={20} />
                 More
-                {!!told && <span className="badge">{told}</span>}
+                {!!(told || news) && <span className="badge">{(told ?? 0) + (news ?? 0)}</span>}
               </button>
             )}
             {demos}
@@ -385,6 +419,7 @@ export default function App() {
                 <button key={t.id} className={`go-item ${screen === t.id ? 'on' : ''}`} onClick={() => (setMenu(false), setUi({ screen: t.id }))}>
                   {t.icon} {t.label}
                   {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
+                  {t.id === 'certiphase' && !!news && <span className="badge">{news}</span>}
                 </button>
               ))}
             <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>

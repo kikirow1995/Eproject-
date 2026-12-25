@@ -1,0 +1,36 @@
+// How the company likes things done, before anybody has changed any of it.
+
+import type { Choices, ClientKind, CostKind, FileKind, KitKind, MaterialState, Settings, TimeKind, VisitKind } from './types'
+
+export const CHOICES: Choices = {
+  company: { name: 'Certiphase Electrical', phone: '', email: '', address: '', web: '' },
+  day: { start: '08:00', end: '16:30', break_mins: 30, days: [1, 2, 3, 4, 5] },
+  leave: { starts: '01-01', days: 28, banks: true, where: 'england' },
+  shut: [],
+  kinds: ['Consumer unit', 'Rewire', 'Inspection and test', 'Fault finding', 'Lighting', 'Sockets and power', 'EV charger', 'Solar and battery', 'Kitchen or bathroom', 'Outdoor', 'Fire and smoke alarms', 'Commercial', 'New build', 'Call-back', 'Other'],
+  wrap: ['Testing completed and results recorded', 'Work area left clean and tidy', 'Installation demonstrated to the customer', 'Completion photos taken'],
+  tasks: [],
+  suppliers: [],
+  mile_pence: 45,
+  review: '',
+}
+
+/** What the company has chosen, with the usual for anything it has not. */
+export function choicesOf(s: Settings | undefined): Choices {
+  const d = s?.data ?? {}
+  return { ...CHOICES, ...d, company: { ...CHOICES.company, ...d.company }, day: { ...CHOICES.day, ...d.day }, leave: { ...CHOICES.leave, ...d.leave } }
+}
+
+export const CLIENT_KIND: Record<ClientKind, string> = { home: 'Homeowner', business: 'Business', landlord: 'Landlord', builder: 'Builder', agent: 'Letting agent', other: 'Other' }
+export const VISIT_KIND: Record<VisitKind, string> = { job: 'Job', quote: 'Quotation visit', training: 'Training', meeting: 'Meeting', other: 'Other', own: 'Personal' }
+export const TIME_KIND: Record<TimeKind, string> = { job: 'Job', travel: 'Travel', yard: 'Yard / office', training: 'Training', other: 'Other' }
+export const MATERIAL_STATE: Record<MaterialState, string> = { needed: 'Required', ordered: 'On order', got: 'Received', used: 'Used', spare: 'To return' }
+export const COST_KIND: Record<CostKind, string> = { mileage: 'Mileage', parking: 'Parking', fuel: 'Fuel', materials: 'Materials', tools: 'Tools', food: 'Meals', stay: 'Accommodation', other: 'Other' }
+export const KIT_KIND: Record<KitKind, string> = { van: 'Vehicle', tester: 'Test instrument', tool: 'Tool', ladder: 'Access equipment', key: 'Keys', other: 'Other' }
+export const FILE_KIND: Record<FileKind, string> = {
+  photo: 'Photo', before: 'Before', during: 'During', after: 'After', signature: 'Signature', certificate: 'Certificate', drawing: 'Drawing', invoice: 'Invoice', receipt: 'Receipt',
+  payslip: 'Payslip', contract: 'Contract', policy: 'Policy', safety: 'Health and safety', training: 'Training', sick: 'Fit note', other: 'Other',
+}
+/** What an electrician here is usually asked to hold, to pick from. */
+export const CARDS = ['ECS gold card', 'ECS JIB approved electrician', '18th Edition (BS 7671)', '2391 Inspection and testing', '2919 EV charging', 'AM2', 'NVQ Level 3', 'Solar PV and battery', 'First aid at work', 'SSSTS', 'SMSTS', 'IPAF', 'PASMA', 'Asbestos awareness', 'Working at height', 'Manual handling', 'Driving licence', 'DBS check']
+export const CERT_KINDS = ['Electrical Installation Certificate (EIC)', 'Minor Works Certificate (MEIWC)', 'Condition Report (EICR)', 'Fire alarm certificate', 'Emergency lighting certificate', 'EV charger certificate', 'Solar PV certificate', 'PAT test report', 'Building control notice', 'Other']
