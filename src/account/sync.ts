@@ -12,7 +12,7 @@ import { LENT, lookElsewhere } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { check, db } from './api'
 import { type Base, clean, decide, noSignal, onlyAnswered, type There } from './decide'
-import { type Offer, type Standing, useAccount } from './state'
+import { type Offer, onTeam, type Standing, useAccount } from './state'
 
 export const FILES = 'files'
 const BASE = 'sync:'
@@ -459,6 +459,13 @@ export async function countAsks(): Promise<void> {
   if (!error) useAccount.setState({ asks: count ?? 0 })
 }
 
+/** What has happened in the Certiphase part that has not been read. It is no trouble if that cannot be counted: it may not have been set up yet. */
+export async function countNews(): Promise<void> {
+  if (!onTeam(useAccount.getState().me)) return
+  const { count, error } = await db.from('cp_alerts').select('id', { count: 'exact', head: true }).is('read_at', null)
+  if (!error) useAccount.setState({ news: count ?? 0 })
+}
+
 /** Jobs sent by engineers in other companies. Never in the way of the rest: it is looked at again next time round. */
 export async function lookForOffers(): Promise<void> {
   const me = useAccount.getState().me
@@ -539,6 +546,8 @@ export function syncNow(sent = false): Promise<void> {
         await part('jobs sent to you', lookForOffers)
         await part('quotes and invoices', lookForPapers)
         await part('feedback', lookForFeedback)
+        // nothing here waits for it: how that part is getting on is no reason to hold up saving
+        void countNews().catch(() => {})
         // sooner or later it has to stop and say how it got on: there is another go in a minute
       } while (again && ++go < 5)
       if (!lost && !stuck.length) allRound = Date.now()

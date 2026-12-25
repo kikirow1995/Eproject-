@@ -168,6 +168,14 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 - Quotes and invoices can be put in a customer's account, whether or not they pay for a membership. You see when they have opened one and what they said.
 - Memberships and requests are paid by card on Stripe's own page.
 
+**Certiphase: a section for your own company, when accounts are switched on**
+- A separate sign-in and section for the creator and their employees. Nobody else can open it, only the creator can add employees, and there is no charge for it. It is on the same website and in the same installed app: **Certiphase** in the menu, or *Certiphase employee sign-in* on the sign-in page.
+- **Employees** clock in and out, see their own calendar and jobs, add notes, photos and materials, photograph receipts and wholesalers' invoices, and mark each job completed or incomplete with the reason. The customer can sign on the screen. Their timesheet is filled in from this, to check and submit each week. They also have leave and sickness, expenses, bonus progress, past jobs, certificates issued, payslips, qualifications, vehicles and equipment, announcements and company documents.
+- **The creator** has all of that for every employee: one calendar where jobs are scheduled by dragging them; new jobs in one form, with the job number allocated automatically; approvals for timesheets, leave, expenses and invoices; the value and cost of each job; job reports as PDFs; and exports for accounts and payroll.
+- **Bonus schemes.** Choose the measure (jobs completed, value, hours, first-time completion, punctuality, certificates, reviews, or one of your own), the targets, how much each pays, and how it is paid: with wages, by bank transfer, in cash, as a voucher or another way. It can be for each employee or the team, by week, month, quarter or year. A preview shows what it would have paid in the last period before you save, and any employee can have individual targets.
+- **Linked to EProject.** A job can be set up here to be drawn, tested and certified, opened from the Certiphase section, and its certificates added back to it.
+- It works offline and catches up afterwards, like the rest of the app.
+
 **Something wrong with the app, or an idea for it?**
 - **More → Feedback** (or **Feedback** in the main menu, with accounts on): say what it is and which page it is about, and add a screenshot. With accounts on it goes to the creator, whose menu shows how many are new; the answer comes back to the same page. With no signal it is kept and goes by itself later. Without accounts, it is put together for you to copy and send to whoever gave you the app. Nothing from your jobs goes with it.
 
@@ -229,6 +237,8 @@ The app is an aid to a competent person, not a replacement for one. The tabulate
 | `src/tour` | The demos: their steps as plain data, the made-up company they run on, the player, and the bar, ring and menu it puts on screen |
 | `src/certs` | Certificate definitions, autofill from the job, editor, library and PDF export |
 | `src/print` | Everything else that goes on paper: floor plans to scale, circuit charts, quotes and invoices, and the parts all the PDFs share |
+| `src/account` | Signing in, who may do what, keeping jobs in the account, customers' builds, and the way into the Certiphase section. See [ACCOUNTS.md](ACCOUNTS.md) |
+| `src/certiphase` | The part for the creator's own company: its pages, its store and its own look. It is written in the `certiphase-employ` repository and copied here |
 | `src/ui`, `src/platform` | Shared interface pieces, device storage, pictures, and sending files |
 
 Built with React, TypeScript, Vite, three.js, Zustand and jsPDF.

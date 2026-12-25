@@ -1,0 +1,79 @@
+// The Certiphase part of the app: jobs, calendar, hours, time off and bonuses for the creator and the people who
+// work for the company. All of it is in src/certiphase, which knows nothing of the rest of the app. Here it is
+// given what it needs from it: who is signed in, the way to the account system, and the jobs and certificates.
+
+import { useMemo } from 'react'
+import { Certiphase, type Host } from '../certiphase'
+import { live } from '../certiphase/data/live'
+import { addQuietly, migrate, putIn, useStore } from '../model/store'
+import type { ID, Project } from '../model/types'
+import { install, installState } from '../platform/install'
+import { storage } from '../platform/storage'
+import { ask, db, here, leave, sorry } from './api'
+import { drawnFrom, projectFor } from './certiphaseJobs'
+import { ADDRESS } from './side'
+import { lookNow, setLook, useSkin } from './skin'
+import { type Standing, useAccount } from './state'
+import { countNews } from './sync'
+
+const now = useStore.getState
+/** A job with everything in it, whether or not it is the one that is open. */
+async function jobAt(id: ID): Promise<Project | undefined> {
+  const open = now().own ?? now().project
+  if (open?.id === id) return open
+  const raw = await (await storage()).get<Project>(`project:${id}`).catch(() => undefined)
+  return raw && migrate(raw)
+}
+
+const eproject: NonNullable<Host['eproject']> = {
+  back() {
+    now().setUi({ screen: 'home' })
+    void countNews()
+  },
+  jobs: () => drawnFrom(now().index),
+  client: async (id) => (await jobAt(id))?.client,
+  async open(id) {
+    await now().openProject(id)
+    if ((now().own ?? now().project)?.id === id) now().setUi({ from: { label: 'Certiphase', ui: { screen: 'certiphase' } } })
+  },
+  async make(job, client) {
+    const p = projectFor(job, client)
+    if (!(await addQuietly(p))) throw new Error('The job could not be created in EProject because your membership is not active.')
+    return p.id
+  },
+  number: async (id, ref) => void (await putIn(id, (p) => void (p.ref = ref))),
+  async certs(id) {
+    const p = await jobAt(id)
+    // the forms are a good deal to fetch, and are only wanted once a certificate is
+    return p ? (await import('./certiphaseCerts')).issuedOn(p) : []
+  },
+  async pdf(id, cert) {
+    const p = await jobAt(id)
+    const c = p?.certificates.find((x) => x.id === cert)
+    const made = c && (await (await import('../certs/actions')).makePdf(c, p))
+    if (!made) throw new Error('The PDF could not be created on this device. Open the job in EProject and send it from there.')
+    return made
+  },
+}
+
+const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role'>): Host => ({
+  me: { id: me.id, name: me.name, email: me.email, boss: me.role === 'creator' },
+  backend: live(db, ask),
+  // somebody who works for the company has this part of the app, and no other
+  ...(me.role === 'employee' ? {} : { eproject }),
+  signOut: () => void leave(),
+  async password(to) {
+    const { error } = await db.auth.updateUser({ password: to })
+    if (error) throw new Error(sorry(error))
+  },
+  door: here() + ADDRESS,
+  install: { now: installState, go: install },
+  theme: { now: lookNow, set: setLook },
+})
+
+export default function CertiphaseScreen() {
+  const { id, name, email, role } = useAccount((s) => s.me)!
+  useSkin()
+  const host = useMemo(() => hostFor({ id, name, email, role }), [id, name, email, role])
+  return <Certiphase host={host} />
+}

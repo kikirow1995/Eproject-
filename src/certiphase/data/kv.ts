@@ -1,0 +1,93 @@
+// What is kept on the device: the last of everything that was fetched, what is waiting to be sent, and
+// photos. In a place of its own for each person, which is emptied when they sign out.
+
+export interface Kept {
+  get<T>(key: string): Promise<T | undefined>
+  set(key: string, value: unknown): Promise<void>
+  del(key: string): Promise<void>
+  keys(prefix: string): Promise<string[]>
+  /** Everything, gone. */
+  clear(): Promise<void>
+}
+
+/** A small choice remembered in this browser. Where it will not have it, it is forgotten, and nothing else goes wrong. */
+export const remembered = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+export const remember = (key: string, value: string): void => {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // only a preference
+  }
+}
+
+export function inMemory(): Kept {
+  const m = new Map<string, unknown>()
+  return {
+    get: async <T>(k: string) => m.get(k) as T | undefined,
+    set: async (k, v) => void m.set(k, v),
+    del: async (k) => void m.delete(k),
+    keys: async (p) => [...m.keys()].filter((k) => k.startsWith(p)),
+    clear: async () => m.clear(),
+  }
+}
+
+const NAME = 'certiphase'
+const STORE = 'kept'
+
+export function onDevice(who: string): Kept {
+  if (typeof indexedDB === 'undefined') return inMemory()
+  let open: Promise<IDBDatabase> | undefined
+  const connect = () =>
+    (open ??= new Promise<IDBDatabase>((resolve, reject) => {
+      const r = indexedDB.open(`${NAME}-${who}`, 1)
+      // a phone that never answers must not leave the page waiting for ever
+      const slow = setTimeout(() => reject(new Error('The device did not answer')), 6000)
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE)
+      r.onsuccess = () => {
+        clearTimeout(slow)
+        const db = r.result
+        // phones drop the connection while the page is in the background: the next one asked for opens it again
+        db.onclose = () => (open = undefined)
+        db.onversionchange = () => {
+          db.close()
+          open = undefined
+        }
+        resolve(db)
+      }
+      r.onerror = () => {
+        clearTimeout(slow)
+        reject(r.error)
+      }
+    }).catch((e) => {
+      open = undefined
+      throw e
+    }))
+  const once = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) =>
+    connect().then(
+      (db) =>
+        new Promise<T>((resolve, reject) => {
+          const tx = db.transaction(STORE, mode)
+          const r = fn(tx.objectStore(STORE))
+          tx.oncomplete = () => resolve(r.result)
+          tx.onerror = tx.onabort = () => reject(tx.error ?? r.error ?? new Error('It could not be saved'))
+        }),
+    )
+  const run = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) =>
+    once(mode, fn).catch(() => {
+      open = undefined
+      return once(mode, fn)
+    })
+  return {
+    get: <T>(k: string) => run('readonly', (s) => s.get(k) as IDBRequest<T | undefined>),
+    set: async (k, v) => void (await run('readwrite', (s) => s.put(v, k))),
+    del: async (k) => void (await run('readwrite', (s) => s.delete(k))),
+    keys: async (p) => (await run('readonly', (s) => s.getAllKeys(p ? IDBKeyRange.bound(p, `${p}￿`) : undefined))).map(String),
+    clear: async () => void (await run('readwrite', (s) => s.clear())),
+  }
+}

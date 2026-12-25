@@ -1,0 +1,361 @@
+// The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
+
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, Clock, FilePlus, type LucideIcon, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { type CSSProperties, type ReactNode, useMemo } from 'react'
+import { decideLeave } from '../data/acts'
+import { listOf, useCp, useRows, useTeam } from '../data/store'
+import { nextPeriod, periodOf, resultFor, isFor } from '../model/bonus'
+import { isDone } from '../model/jobs'
+import { measure } from '../model/measure'
+import { pounds, poundsShort } from '../model/money'
+import type { All, Day, ID, Staff, Visit } from '../model/types'
+import { addMonths, ago, between, dayOf, daysBetween, firstOf, long, minutes, monday, month, monthShort, saying, timeOf, today } from '../model/when'
+import { comingUp, dayFor, happened, whereIs } from '../model/whereabouts'
+import { Tag } from '../ui/brand'
+import { useDoing, BonusTrack, scoreOf, toGo } from '../ui/bonusbits'
+import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, useNow, useSome } from '../ui/kit'
+import { go, open, say } from '../ui/nav'
+import { BookIn } from './BookIn'
+import { NewJob } from './JobForm'
+import { AddPerson } from './Team'
+
+export function BossHome() {
+  const staff = useRows('staff')
+  const team = useMemo(() => staff.filter((s) => s.active).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff])
+  const hands = team.filter((s) => !s.boss)
+  return (
+    <div className="cp-page">
+      <Head title="Dashboard" under={long(today())}>
+        <Btn onClick={() => open(<BookIn />)}>
+          <CalendarPlus size={16} />
+          Schedule
+        </Btn>
+        <Btn onClick={() => open(<NewJob />)} as="lead">
+          <Plus size={16} />
+          New job
+        </Btn>
+      </Head>
+      <Month />
+      {!hands.length && (
+        <Card>
+          <Empty icon={<UserPlus />} title="Add your employees" more={<Btn as="lead" onClick={() => open(<AddPerson />)}>Add employee</Btn>}>
+            Each employee has their own sign-in, with access to their jobs, calendar, timesheets, leave and bonus. There is no charge for employee accounts.
+          </Empty>
+        </Card>
+      )}
+      <div className="cp-cols">
+        <div className="cp-col">
+          <TodayBoard team={team} />
+          <Waiting />
+        </div>
+        <div className="cp-col">
+          <TeamBonus />
+          <Card title="Recent activity">
+            <Feed />
+          </Card>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+interface Thing {
+  key: string
+  icon: LucideIcon
+  words: ReactNode
+  under?: ReactNode
+  act: () => void
+  more?: ReactNode
+  look?: string
+}
+/** Bonuses for stretches that have ended, which nobody has been given yet. */
+export function unpaidBonuses(all: All, day: Day): { name: string; page: Day; pence: number } | undefined {
+  const measures = new Map<string, ReturnType<typeof measure>>()
+  const awards = listOf(all, 'awards')
+  let pence = 0
+  let name = ''
+  let page = day
+  for (const b of listOf(all, 'bonuses')) {
+    if (!b.active) continue
+    const p = nextPeriod(b.period, periodOf(b.period, day), -1)
+    // one made since then has nothing to pay for the time before it
+    if (dayOf(b.created_at) > p.to) continue
+    const key = `${p.from}/${p.to}`
+    if (!measures.has(key)) measures.set(key, measure(all, p.from, p.to))
+    for (const s of listOf(all, 'staff')) {
+      if (s.boss || !isFor(b, s.id) || awards.some((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)) continue
+      const r = resultFor(b, s.id, measures.get(key)!, listOf(all, 'targets'), listOf(all, 'counts'), p)
+      if (!r.pence) continue
+      pence += r.pence
+      name = p.name
+      page = p.from
+    }
+  }
+  return pence ? { name, page, pence } : undefined
+}
+
+function Waiting() {
+  const all = useCp((s) => s.all)
+  const day = today()
+  const list = useMemo(() => {
+    const out: Thing[] = []
+    const jobs = listOf(all, 'jobs')
+    const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`
+    for (const k of listOf(all, 'kit')) if (k.fault && !k.retired) out.push({ key: k.id, icon: Truck, look: 'var(--bad)', words: `${k.name}: ${k.fault}`, under: k.fault_by ? `Fault reported by ${firstName(all.staff[k.fault_by])}` : 'Fault reported', act: () => go('kit') })
+    for (const l of listOf(all, 'leave').filter((x) => x.state === 'asked'))
+      out.push({
+        key: l.id, icon: CalendarOff, words: `Leave request: ${all.staff[l.staff_id]?.name ?? 'Former employee'}`, under: `${between(l.from_on, l.to_on)}${l.note ? ` · ${l.note}` : ''}`, act: () => go('leave'),
+        more: (
+          <Btn
+            small
+            onClick={() => {
+              decideLeave(l, true)
+              say('Leave approved. The employee has been notified.')
+            }}
+          >
+            Approve
+          </Btn>
+        ),
+      })
+    const fresh = jobs.filter((j) => j.status === 'new')
+    if (fresh.length) out.push({ key: 'new', icon: CalendarPlus, words: `${n(fresh.length, 'unscheduled job', 'unscheduled jobs')}`, under: fresh.some((j) => j.urgent) ? `Urgent: ${fresh.find((j) => j.urgent)!.title}` : fresh.slice(0, 2).map((j) => j.title).join(', '), look: fresh.some((j) => j.urgent) ? 'var(--bad)' : undefined, act: () => go('calendar') })
+    const back = jobs.filter((j) => j.status === 'unfinished')
+    if (back.length) out.push({ key: 'back', icon: RotateCcw, look: 'var(--bad)', words: `${n(back.length, 'job needs', 'jobs need')} a return visit`, under: back.map((j) => j.number).slice(0, 3).join(', '), act: () => go('jobs', { tab: 'unfinished' }) })
+    const sent = new Map<string, ID>()
+    for (const t of listOf(all, 'times')) if (t.state === 'sent') sent.set(`${t.staff_id} ${monday(dayOf(t.starts))}`, t.staff_id)
+    if (sent.size) out.push({ key: 'times', icon: Clock, words: `${n(sent.size, 'timesheet', 'timesheets')} awaiting approval`, under: [...new Set(sent.values())].map((id) => firstName(all.staff[id])).join(', '), act: () => go('times', { day: [...sent.keys()][0].split(' ')[1] }) })
+    const due = unpaidBonuses(all, day)
+    if (due) out.push({ key: 'bonus', icon: Award, words: `Bonus payouts for ${due.name} to approve`, under: `${pounds(due.pence)} in total`, act: () => go('bonus', { tab: 'give', day: due.page }) })
+    const done = jobs.filter((j) => j.status === 'finished')
+    if (done.length) {
+      const worth = done.reduce((s, j) => s + Number(all.money[j.id]?.quote_pence ?? 0), 0)
+      out.push({ key: 'done', icon: CheckCheck, words: `${n(done.length, 'completed job', 'completed jobs')} to review and invoice`, under: worth ? `${pounds(worth)} to invoice` : undefined, act: () => go('jobs', { tab: 'finished' }) })
+    }
+    const costs = listOf(all, 'costs').filter((c) => c.state === 'asked')
+    if (costs.length) out.push({ key: 'costs', icon: Wallet, words: `${n(costs.length, 'expense claim', 'expense claims')} awaiting approval`, under: pounds(costs.reduce((s, c) => s + Number(c.pence), 0)), act: () => go('costs') })
+    const bills = listOf(all, 'bills').filter((b) => b.state === 'new')
+    if (bills.length) out.push({ key: 'bills', icon: ReceiptText, words: `${n(bills.length, 'supplier invoice', 'supplier invoices')} to check`, under: pounds(bills.reduce((s, b) => s + Number(b.net_pence) + Number(b.vat_pence), 0)), act: () => go('bills') })
+    for (const c of comingUp(all, day, 30)) {
+      const d = daysBetween(day, c.on)
+      out.push({ key: c.key, icon: CalendarClock, look: d < 0 ? 'var(--bad)' : undefined, words: d < 0 ? `${c.what} expired` : `${c.what} due ${d < 2 ? saying(c.on) : `in ${d} days`}`, under: c.whose, act: () => go(c.page, { id: c.page === 'person' ? c.id : undefined, tab: c.page === 'person' ? 'cards' : undefined }) })
+    }
+    return out
+  }, [all, day])
+  const [shown, more] = useSome(list, 7)
+  return (
+    <Card className="none" title="Requires attention" more={list.length > 0 && <span className="cp-count">{list.length}</span>}>
+      {list.length ? (
+        <div className="cp-list">
+          {shown.map((x) => (
+            <div key={x.key} className="cp-item press">
+              <x.icon size={16} style={{ color: x.look }} />
+              <button type="button" className="cp-grow cp-stretch" onClick={x.act}>
+                <span className="cp-b">{x.words}</span>
+                {x.under && <span className="cp-2 cp-sm" style={{ display: 'block' }}>{x.under}</span>}
+              </button>
+              {x.more ?? <ChevronRight size={16} className="cp-go" />}
+            </div>
+          ))}
+          {more}
+        </div>
+      ) : (
+        <Empty icon={<CircleCheck />} title="Nothing requires your attention">
+          Unscheduled jobs, timesheets, leave requests and invoices that need a decision are listed here.
+        </Empty>
+      )}
+    </Card>
+  )
+}
+
+/** Everybody's day, side by side, on one line of hours, with whether each of them is clocked in. */
+export function TodayBoard({ team, day = today() }: { team: Staff[]; day?: Day }) {
+  const all = useCp((s) => s.all)
+  const now = useNow()
+  const rows = useMemo(() => team.map((s) => ({ s, visits: dayFor(all, s.id, day), w: whereIs(all, s.id, new Date(now).toISOString()) })).filter((r) => !r.s.boss || r.visits.length || r.w.on), [all, team, day, now])
+  const working = rows.filter((r) => r.w.on).length
+  const mins = (v: Visit): [number, number] => [v.all_day || dayOf(v.starts) < day ? 0 : minutes(timeOf(v.starts)), v.all_day || dayOf(v.ends) > day ? 1440 : minutes(timeOf(v.ends))]
+  const each = rows.flatMap((r) => r.visits.filter((v) => !v.all_day).map(mins))
+  const from = Math.min(7 * 60, ...each.map((x) => Math.floor(x[0] / 60) * 60))
+  const to = Math.max(17 * 60, ...each.map((x) => Math.ceil(x[1] / 60) * 60))
+  const pc = (m: number) => `${((Math.min(to, Math.max(from, m)) - from) / (to - from)) * 100}%`
+  const at = day === today() ? minutes(timeOf(new Date(now))) : -1
+  const marks = Array.from({ length: Math.floor((to - from) / 180) + 1 }, (_, i) => from + i * 180)
+  return (
+    <Card title={<>Today’s schedule <span className="cp-3 cp-sm" style={{ display: 'inline-block', fontWeight: 400, marginLeft: 6 }}>{working ? `${working} clocked in` : 'No one clocked in'}</span></>} more={<Btn small as="plain" onClick={() => go('calendar')}>Open calendar<ChevronRight size={15} /></Btn>}>
+      <div className="cp-lines">
+        <div className="cp-lines-hours" aria-hidden="true">
+          {marks.map((m) => (
+            <span key={m} style={{ left: pc(m) }}>{String(Math.floor(m / 60)).padStart(2, '0')}:00</span>
+          ))}
+        </div>
+        {rows.map(({ s, visits, w }) => (
+          <div className="cp-line" key={s.id}>
+            <button type="button" className="cp-line-who" onClick={() => go('person', { id: s.id })}>
+              <Face who={s.id} />
+              <span>
+                <span className="cp-b cp-cut">{s.name}</span>
+                <span className={cls('cp-line-state', w.on && 'on')}><i />{w.on ? `Clocked in ${timeOf(w.on.starts)}` : w.words}</span>
+              </span>
+            </button>
+            <div className="cp-line-track">
+              {marks.map((m) => (
+                <i key={m} style={{ left: pc(m) }} />
+              ))}
+              {visits.map((v) => {
+                const j = v.job_id ? all.jobs[v.job_id] : undefined
+                const [a, z] = mins(v)
+                return (
+                  <button
+                    type="button"
+                    key={v.id}
+                    className={cls('cp-block', j && isDone(j) && 'done', j?.status === 'going' && 'going')}
+                    style={{ left: pc(a), width: `calc(${pc(z)} - ${pc(a)} - 2px)`, '--who': colourOf(s) } as CSSProperties}
+                    title={`${v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`} ${j ? `${j.number} ${j.title}` : v.title}`}
+                    onClick={() => (j ? go('job', { id: j.id }) : go('calendar', { day }))}
+                  >
+                    <b>{j ? j.title || j.number : v.title || 'Other'}</b>
+                  </button>
+                )
+              })}
+              {!visits.length && <span className="cp-line-none">{w.off ? `On leave: ${w.words.toLowerCase()}` : 'No visits scheduled'}</span>}
+              {at >= from && at <= to && <u style={{ left: pc(at) }} />}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+const LOOKS = { made: FilePlus, booked: CalendarPlus, status: Zap, note: NotebookPen, photo: Camera, leave: CalendarOff }
+export function Feed({ job, most = 8 }: { job?: ID; most?: number }) {
+  const all = useCp((s) => s.all)
+  useNow()
+  const list = useMemo(() => happened(all, job, most), [all, job, most])
+  if (!list.length) return <Empty title="No activity recorded" />
+  return (
+    <ol className="cp-feed">
+      {list.map((h) => {
+        const Icon = h.status === 'finished' && h.look === 'status' ? CheckCheck : h.status === 'unfinished' && h.look === 'status' ? RotateCcw : LOOKS[h.look]
+        const j = all.jobs[h.job ?? '']
+        const body = (
+          <>
+            <span className={cls('cp-feed-dot', h.look === 'status' && h.status)}>
+              <Icon size={14} />
+            </span>
+            <span className="cp-grow">
+              <span>
+                <b className="cp-b"><Name who={h.who} first /></b> {h.words}
+              </span>
+              {h.text && <span className="cp-2 cp-sm cp-cut2">{h.text}</span>}
+              {!job && j && (
+                <span className="cp-row tight" style={{ marginTop: 4 }}>
+                  <Tag>{j.number}</Tag>
+                  <span className="cp-2 cp-sm cp-cut">{j.title}</span>
+                </span>
+              )}
+            </span>
+            <span className="cp-3 cp-xs" style={{ whiteSpace: 'nowrap' }}>{ago(h.at)}</span>
+          </>
+        )
+        return <li key={h.key}>{job ? <div>{body}</div> : <button type="button" onClick={() => j && go('job', { id: j.id })}>{body}</button>}</li>
+      })}
+    </ol>
+  )
+}
+/** A figure, what it is, and how it compares. */
+export const Figure = ({ name, value, than, press }: { name: string; value: ReactNode; than?: { up: boolean; words: string } | ReactNode; press?: () => void }) => {
+  const x = than && typeof than === 'object' && 'words' in than ? than : undefined
+  const inside = (
+    <>
+      <span className="cp-label">{name}</span>
+      <span className="cp-big cp-num">{value}</span>
+      {x ? (
+        <span className="cp-row tight cp-sm cp-2">
+          {x.up ? <TrendingUp size={14} className="cp-up" /> : <TrendingDown size={14} className="cp-3" />}
+          {x.words}
+        </span>
+      ) : (
+        than && <span className="cp-sm cp-2">{than as ReactNode}</span>
+      )}
+    </>
+  )
+  return press ? (
+    <button type="button" className="cp-figure" onClick={press}>
+      {inside}
+    </button>
+  ) : (
+    <div className="cp-figure">{inside}</div>
+  )
+}
+
+/** The figures along the top: this month against as far into the last one, and what there is to be paid. */
+function Month() {
+  const all = useCp((s) => s.all)
+  const day = today()
+  const f = useMemo(() => {
+    const a = measure(all, firstOf(day), day)
+    // as far into last month as we are into this one, so that it is like for like
+    const b = measure(all, firstOf(addMonths(day, -1)), addMonths(day, -1))
+    const of = (m: typeof a, k: string) => m.find((x) => !x.staff_id && x.metric === k)?.value ?? 0
+    const toBill = listOf(all, 'jobs').filter((j) => isDone(j) && !all.money[j.id]?.invoiced_on)
+    const sent = listOf(all, 'money').filter((m) => m.invoiced_on && !m.paid_on)
+    return {
+      jobs: of(a, 'jobs'), was: of(b, 'jobs'), worth: of(a, 'value') * 100, before: of(b, 'value') * 100,
+      toBill: toBill.length, unbilled: toBill.reduce((n, j) => n + Number(all.money[j.id]?.quote_pence ?? 0), 0),
+      sent: sent.length, owed: sent.reduce((n, m) => n + Number(m.invoice_pence ?? 0), 0),
+    }
+  }, [all, day])
+  const last = monthShort(addMonths(day, -1))
+  const cmp = (now: number, then: number, words: (n: number) => string) => (now === then ? `Level with ${last} to date` : { up: now > then, words: `${words(Math.abs(now - then))} ${now > then ? 'up' : 'down'} on ${last} to date` })
+  const jobs = (n: number, what: string) => `${n} ${n === 1 ? what : `${what}s`}`
+  return (
+    <section className="cp-kpis" aria-label={month(day)}>
+      <Figure name={`Jobs completed in ${month(day).split(' ')[0]}`} value={f.jobs} than={cmp(f.jobs, f.was, String)} press={() => go('reports')} />
+      <Figure name="Value of completed work" value={poundsShort(f.worth)} than={cmp(Math.round(f.worth / 100), Math.round(f.before / 100), (n) => `£${n.toLocaleString('en-GB')}`)} press={() => go('reports')} />
+      <Figure name="Ready to invoice" value={poundsShort(f.unbilled)} press={() => go('jobs', { tab: 'finished' })} than={jobs(f.toBill, 'completed job')} />
+      <Figure name="Outstanding invoices" value={poundsShort(f.owed)} press={() => go('jobs', { tab: 'owed' })} than={jobs(f.sent, 'unpaid invoice')} />
+    </section>
+  )
+}
+
+/** How each of them is doing at the first bonus, and everybody at the shared one. */
+function TeamBonus() {
+  const bonuses = useRows('bonuses').filter((b) => b.active)
+  const staff = useTeam().filter((s) => !s.boss)
+  if (!bonuses.length)
+    return (
+      <Card>
+        <Empty icon={<Award />} title="No bonus scheme set up" more={<Btn onClick={() => go('bonus')}>Set up a bonus</Btn>}>
+          Set targets and payments for your employees. Progress is calculated automatically and targets can be changed at any time.
+        </Empty>
+      </Card>
+    )
+  return (
+    <Card title="Bonus progress" more={<Btn small as="plain" onClick={() => go('bonus')}>View all<ChevronRight size={15} /></Btn>}>
+      <div className="cp-col">
+        {staff.map((s) => (
+          <PersonBonus key={s.id} s={s} />
+        ))}
+      </div>
+    </Card>
+  )
+}
+function PersonBonus({ s }: { s: Staff }) {
+  const doing = useDoing(s.id)
+  const d = doing.find((x) => x.bonus.who === 'each')
+  if (!d) return null
+  return (
+    <div>
+      <button type="button" className="cp-row far" style={{ width: '100%', marginBottom: 9 }} onClick={() => go('bonus', { id: s.id })}>
+        <span className="cp-row">
+          <Face who={s.id} size="s" />
+          <span className="cp-b">{firstName(s)}</span>
+          <span className="cp-2 cp-sm">{scoreOf(d.bonus, d.result)}</span>
+        </span>
+        <span className="cp-3 cp-sm">{toGo(d)}</span>
+      </button>
+      <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} />
+    </div>
+  )
+}

@@ -25,6 +25,13 @@ export interface Handed {
   link: string
   kind: 'join' | 'password'
 }
+/** What the page for a link needs to say whose it is. `team`: they work for the creator, so it looks like the company's own page. */
+export interface Whose {
+  name: string
+  email: string
+  kind: string
+  team?: true
+}
 
 const fingerprint = async (code: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)))].map((x) => x.toString(16).padStart(2, '0')).join('')
 
@@ -46,7 +53,7 @@ async function linkFor(k: Kit, by: Person, who: Person | undefined): Promise<Han
 }
 
 /** Somebody with a link: first to see whose it is, then, once they press the button, a pass to sign in with. */
-export async function follow(k: Kit, body: { code?: unknown; go?: unknown }): Promise<{ name: string; email: string; kind: string } | { token_hash: string; type: string }> {
+export async function follow(k: Kit, body: { code?: unknown; go?: unknown }): Promise<Whose | { token_hash: string; type: string }> {
   const old = new Fail('This link has been used, or is too old. Ask whoever sent it to you for a new one.', 410)
   if (typeof body.code !== 'string' || !/^[\w-]{32}$/.test(body.code)) throw old
   const hash = await fingerprint(body.code)
@@ -55,7 +62,7 @@ export async function follow(k: Kit, body: { code?: unknown; go?: unknown }): Pr
   const who = await personBy(k, row.user_id)
   if (!who || who.status !== 'active') throw old
   if (row.kind === 'join' && who.agreed_at) throw new Fail('You have joined already. Sign in with your email address and the password you chose.', 410)
-  if (!body.go) return { name: who.name, email: who.email, kind: row.kind }
+  if (!body.go) return { name: who.name, email: who.email, kind: row.kind, ...(who.role === 'employee' ? { team: true as const } : {}) }
   // one to choose a password works once. One to join can be opened again until they have finished
   if (row.kind === 'password' && !(await k.db<unknown[]>(`links?code_hash=eq.${hash}&used_at=is.null`, { method: 'PATCH', body: { used_at: new Date().toISOString() } })).length) throw old
   const user = await k.auth<{ email_confirmed_at?: string | null }>(`admin/users/${who.id}`)
@@ -65,7 +72,7 @@ export async function follow(k: Kit, body: { code?: unknown; go?: unknown }): Pr
 }
 
 /** Make somebody's account, and send them an email with a link to join (or, by hand, make it and send nothing). What they will be is written down first, so their account is right from the moment it is made. */
-async function ask(k: Kit, by: Person, email: string, as: { role: 'engineer' | 'customer'; firm_id?: string; free?: boolean }, said: { name?: string; company?: string } = {}, byHand = false): Promise<void> {
+async function ask(k: Kit, by: Person, email: string, as: { role: 'engineer' | 'customer' | 'employee'; firm_id?: string; free?: boolean }, said: { name?: string; company?: string } = {}, byHand = false): Promise<void> {
   await k.db(`invites?email=eq.${encodeURIComponent(email)}&used_at=is.null`, { method: 'DELETE' })
   await k.db('invites', { method: 'POST', body: { email, role: as.role, firm_id: as.firm_id ?? null, free: !!as.free, invited_by: by.id } })
   try {
@@ -90,7 +97,7 @@ async function notTooMany(k: Kit, by: Person) {
  */
 export async function inviteCustomer(k: Kit, by: Person, body: { email?: unknown; name?: unknown }): Promise<{ already?: boolean; unsent?: boolean }> {
   const email = tidyEmail(body.email)
-  if (by.role === 'customer') throw new Fail('Only an electrician can do that.', 403)
+  if (by.role === 'customer' || by.role === 'employee') throw new Fail('Only an electrician can do that.', 403)
   if (by.role === 'engineer') {
     const [firm, m] = [await firmBy(k, by.firm_id), by.firm_id ? await membershipOf(k, { firm: by.firm_id }) : undefined]
     if (!firm?.free && !paid(m?.status)) throw new Fail('Your membership has stopped. Start it again to invite customers.', 403)
@@ -132,6 +139,29 @@ async function ownFirm(k: Kit, by: Person): Promise<Firm> {
   return firm
 }
 
+/**
+ * Somebody who works for the creator, for the Certiphase section. Only the creator can add them, and nobody pays
+ * for them. An engineer in the creator's own company has an account already, and only needs a place in it.
+ */
+async function addEmployee(k: Kit, by: Person, email: string, body: { name?: unknown; link?: unknown }): Promise<{ id?: string; already?: true } | ({ id: string } & Handed)> {
+  const byHand = !!body.link
+  const send = async (who: Person) => (byHand ? { id: who.id, ...(await linkFor(k, by, who)) } : (await sendLink(k, email), { id: who.id }))
+  const there = await anyone(k, email)
+  if (there?.role === 'engineer' && there.firm_id === by.firm_id) {
+    if (!(await k.db<unknown[]>(`cp_staff?id=eq.${there.id}`, { method: 'PATCH', body: { active: true } })).length) await k.db('cp_staff', { method: 'POST', body: { id: there.id } })
+    return there.agreed_at ? { id: there.id, already: true } : send(there)
+  }
+  if (there?.role === 'employee') {
+    if (there.status !== 'active') throw new Fail('This person is a former employee. Restore their access from their page under Employees.')
+    if (there.agreed_at) throw new Fail('This person is already an employee.')
+    return send(there)
+  }
+  if (there) throw new Fail('This email address already has a separate account in the app. Ask the employee for a different address to use for work.')
+  await ask(k, by, email, { role: 'employee' }, { name: String(body.name ?? '').slice(0, 200) }, byHand)
+  const made = await anyone(k, email)
+  return byHand && made ? { id: made.id, ...(await linkFor(k, by, made)) } : { id: made?.id }
+}
+
 /** Let one of the firm's engineers in or out. */
 export async function setEngineer(k: Kit, by: Person, body: { id?: unknown; on?: unknown }): Promise<void> {
   const firm = await ownFirm(k, by)
@@ -155,6 +185,7 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
   switch (body.do) {
     case 'invite': {
       const email = tidyEmail(body.email)
+      if (body.role === 'employee') return addEmployee(k, by, email, body)
       if (body.role !== 'engineer' && body.role !== 'customer') throw new Fail('Choose whether they are an engineer or a customer.')
       const byHand = !!body.link
       const there = await anyone(k, email)
@@ -205,7 +236,9 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
       if (!who) throw new Fail('That person could not be found.', 404)
       if (who.role === 'creator') throw new Fail('You cannot remove yourself.')
       await shut(k, who, closed)
-      return who.role === 'customer' ? syncCustomer(k, who.id) : syncFirm(k, who.firm_id!)
+      if (who.role === 'customer') return syncCustomer(k, who.id)
+      // an employee is in nobody's firm, and nothing is paid for them
+      return who.firm_id ? syncFirm(k, who.firm_id) : undefined
     }
     case 'package': {
       const email = tidyEmail(body.email)
@@ -253,6 +286,7 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
       if (!who) throw new Fail('That person could not be found.', 404)
       // the creator's own is changed under Account
       if (who.role === 'creator' && who.id !== by.id) throw new Fail('That is another creator’s own account.', 403)
+      if (who.role === 'employee' && body.role && body.role !== 'employee') throw new Fail('This person is a Certiphase employee. Change their access from their page in the Certiphase section.')
       const email = tidyEmail(body.email)
       if (email !== who.email) {
         if (await anyone(k, email)) throw new Fail('There is already an account with that address.')

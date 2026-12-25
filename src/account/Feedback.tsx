@@ -39,7 +39,7 @@ async function peopleFor(ids: ID[]): Promise<Record<ID, Who>> {
   if (!ids.length) return {}
   const [{ data: people }, { data: firms }] = await Promise.all([db.from('profiles').select('id,name,email,phone,role,firm_id').in('id', ids), db.from('firms').select('id,name')])
   const firm = Object.fromEntries(((firms as { id: ID; name: string }[] | null) ?? []).map((f) => [f.id, f.name]))
-  return Object.fromEntries(((people as { id: ID; name: string; email: string; phone: string; role: string; firm_id: ID | null }[] | null) ?? []).map((p) => [p.id, { name: p.name || p.email, email: p.email, phone: p.phone, what: p.role === 'customer' ? 'Customer' : [p.role === 'creator' ? 'You' : 'Engineer', p.firm_id && firm[p.firm_id]].filter(Boolean).join(', ') }]))
+  return Object.fromEntries(((people as { id: ID; name: string; email: string; phone: string; role: string; firm_id: ID | null }[] | null) ?? []).map((p) => [p.id, { name: p.name || p.email, email: p.email, phone: p.phone, what: p.role === 'customer' ? 'Customer' : [p.role === 'creator' ? 'You' : p.role === 'employee' ? 'Certiphase' : 'Engineer', p.firm_id && firm[p.firm_id]].filter(Boolean).join(', ') }]))
 }
 
 export default function FeedbackScreen() {

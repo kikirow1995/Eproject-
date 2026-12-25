@@ -1,0 +1,113 @@
+// Bonuses: what can be aimed for, over how long, and what reaching it pays. The database counts how
+// everybody has done (cp_measures); what that comes to is worked out here, in one place, so that what the
+// creator sees while changing a bonus is what the person will see, and what is paid.
+
+import type { Bonus, Count, Day, Measure, Metric, PaidBy, Span, Step, Target } from './types'
+import { addDays, addMonths, brief, dateOf, firstOf, lastOf, monday, month } from './when'
+
+export const METRICS: Record<Metric, { name: string; goal: string; many: string; one: string; about: string; /** The same, to the person it is about. */ mine: string; percent?: true; money?: true }> = {
+  jobs: { name: 'Jobs completed', goal: 'jobs completed', many: 'jobs', one: 'job', about: 'Counts each completed job the employee worked on.', mine: 'Counts each completed job you worked on.' },
+  value: { name: 'Value of completed jobs', goal: 'of completed work', many: 'pounds', one: 'pound', money: true, about: 'The value of each completed job, shared in proportion to the hours each employee recorded. Employees see a running total, from which the value of a job could be worked out.', mine: 'The value of completed jobs, shared in proportion to recorded hours.' },
+  hours: { name: 'Hours on jobs', goal: 'hours on jobs', many: 'hours', one: 'hour', about: 'Hours recorded against jobs, excluding breaks.', mine: 'Hours you recorded against jobs, excluding breaks.' },
+  first_time: { name: 'First-time completion', goal: 'of jobs completed first time', many: '%', one: '%', percent: true, about: 'The share of jobs completed without a return visit.', mine: 'The share of your jobs completed without a return visit.' },
+  on_time: { name: 'Completed on time', goal: 'of jobs completed on time', many: '%', one: '%', percent: true, about: 'The share completed on or before the due date. Only jobs with a due date are counted.', mine: 'The share of your jobs completed on or before the due date.' },
+  photos: { name: 'Before and after photos', goal: 'of jobs with before and after photos', many: '%', one: '%', percent: true, about: 'The share of completed jobs with both a before and an after photo.', mine: 'The share of your completed jobs with both a before and an after photo.' },
+  certs: { name: 'Certificates issued', goal: 'certificates issued', many: 'certificates', one: 'certificate', about: 'Certificates issued in the employee’s name, by date of issue.', mine: 'Certificates issued in your name, by date of issue.' },
+  reviews: { name: 'Five-star reviews', goal: 'five-star reviews', many: 'reviews', one: 'review', about: 'Five-star customer reviews you have recorded against the employee.', mine: 'Five-star customer reviews recorded for your jobs.' },
+  count: { name: 'Custom measure', goal: '', many: '', one: '', about: 'A figure you enter yourself, for anything the system does not record.', mine: 'Recorded by your manager.' },
+}
+export const SPANS: Record<Span, { name: string; each: string }> = {
+  week: { name: 'Week', each: 'every week' }, month: { name: 'Month', each: 'every month' }, quarter: { name: 'Quarter', each: 'every quarter' }, year: { name: 'Year', each: 'every year' },
+}
+
+export const PAID_BY: Record<PaidBy, string> = { wages: 'With wages', bank: 'Bank transfer', cash: 'Cash', voucher: 'Voucher', other: 'Other' }
+/** How it is paid, in words: "With wages, last Friday of the month". The database says it the same way when it tells them. */
+export const paidBy = (b: Pick<Bonus, 'paid_by' | 'paid_how'>): string => (b.paid_by === 'other' && b.paid_how ? b.paid_how : [PAID_BY[b.paid_by], b.paid_how].filter(Boolean).join(', '))
+/** The same where there is only room for a word or two. */
+export const paidShort = (b: Pick<Bonus, 'paid_by' | 'paid_how'>): string => (b.paid_by === 'other' && b.paid_how ? b.paid_how : PAID_BY[b.paid_by])
+
+export interface Period {
+  from: Day
+  to: Day
+  name: string
+}
+export function periodOf(span: Span, day: Day): Period {
+  if (span === 'week') return { from: monday(day), to: addDays(monday(day), 6), name: `Week commencing ${brief(monday(day))}` }
+  if (span === 'month') return { from: firstOf(day), to: lastOf(day), name: month(day) }
+  const y = day.slice(0, 4)
+  if (span === 'year') return { from: `${y}-01-01`, to: `${y}-12-31`, name: y }
+  const q = Math.floor(dateOf(day).getMonth() / 3)
+  const from = `${y}-${String(q * 3 + 1).padStart(2, '0')}-01`
+  return { from, to: lastOf(addMonths(from, 2)), name: `${['January to March', 'April to June', 'July to September', 'October to December'][q]} ${y}` }
+}
+/** The one before, or after. */
+export const nextPeriod = (span: Span, p: Period, n: 1 | -1): Period => periodOf(span, n === 1 ? addDays(p.to, 1) : addDays(p.from, -1))
+
+/** Lowest first, with anything that is not a step left out. */
+export const tidy = (steps: Step[]): Step[] =>
+  steps
+    .map((s) => ({ ...s, at: Number(s.at), pence: Math.round(Number(s.pence)) }))
+    .filter((s) => Number.isFinite(s.at) && Number.isFinite(s.pence))
+    .sort((a, b) => a.at - b.at)
+
+export interface Result {
+  value: number
+  pence: number
+  /** The highest step reached, or -1. */
+  step: number
+  /** The next one there is to reach. */
+  next?: Step
+  /** How far there is to go to it. */
+  toGo: number
+  /** Too few jobs for a percentage to mean anything yet. */
+  tooFew: boolean
+}
+
+/** What a score is worth. */
+export function worth(b: Pick<Bonus, 'pays' | 'per_pence' | 'at_least' | 'metric'>, raw: Step[], value: number, of = 0): Result {
+  const steps = tidy(raw)
+  const tooFew = !!METRICS[b.metric].percent && of < b.at_least
+  let step = -1
+  if (!tooFew && (value > 0 || !METRICS[b.metric].percent || of > 0)) steps.forEach((s, i) => value >= s.at && (step = i))
+  const next = steps[step + 1]
+  let pence = 0
+  if (step >= 0) {
+    if (b.pays === 'sum') pence = steps.slice(0, step + 1).reduce((n, s) => n + s.pence, 0)
+    else if (b.pays === 'per') pence = steps[0].pence + Math.round(Math.max(0, value - steps[0].at) * b.per_pence)
+    else pence = steps[step].pence
+  }
+  return { value, pence, step, next, toGo: next ? Math.max(0, next.at - value) : 0, tooFew }
+}
+
+export const stepsFor = (b: Bonus, who: string | null, targets: Target[]): Step[] => {
+  const own = who && targets.find((t) => t.bonus_id === b.id && t.staff_id === who)
+  return own && own.steps.length ? own.steps : b.steps
+}
+export const isFor = (b: Pick<Bonus, 'staff'>, who: string): boolean => !b.staff.length || b.staff.includes(who)
+
+/** How somebody has done at one bonus, from what the database measured and anything counted by hand. */
+export function resultFor(b: Bonus, who: string, measures: Measure[], targets: Target[], counts: Count[], p: Period): Result {
+  const theirs = (c: Count) => c.bonus_id === b.id && c.on_day >= p.from && c.on_day <= p.to && (b.who === 'team' || c.staff_id === who)
+  const byHand = counts.filter(theirs).reduce((n, c) => n + Number(c.value), 0)
+  const m = measures.find((x) => x.metric === b.metric && x.staff_id === (b.who === 'team' ? null : who))
+  return worth(b, stepsFor(b, b.who === 'team' ? null : who, targets), (b.metric === 'count' ? 0 : Number(m?.value ?? 0)) + byHand, m?.of ?? 0)
+}
+
+/** 14 jobs, £12,400, 92%, 3 toolbox talks. */
+export function amount(b: Pick<Bonus, 'metric' | 'unit'>, value: number): string {
+  const m = METRICS[b.metric]
+  const n = Math.round(value * 10) / 10
+  if (m.money) return `£${Math.round(value).toLocaleString('en-GB')}`
+  if (m.percent) return `${Math.round(value)}%`
+  return `${n.toLocaleString('en-GB')} ${b.metric === 'count' ? b.unit || 'recorded' : n === 1 ? m.one : m.many}`
+}
+/** What it is for, in a few words: "jobs finished". */
+export const goalOf = (b: Pick<Bonus, 'metric' | 'unit'>): string => (b.metric === 'count' ? b.unit || 'recorded manually' : METRICS[b.metric].goal)
+
+/** Some to start from, for a creator with none yet. */
+export const READY_MADE: { name: string; about: string; bonus: Pick<Bonus, 'name' | 'metric' | 'period' | 'who' | 'steps' | 'pays' | 'per_pence' | 'at_least' | 'unit' | 'icon' | 'note'> }[] = [
+  { name: 'Jobs completed', about: 'Three monthly targets', bonus: { name: 'Jobs completed', metric: 'jobs', period: 'month', who: 'each', steps: [{ at: 12, pence: 5000 }, { at: 16, pence: 10000 }, { at: 20, pence: 17500 }], pays: 'top', per_pence: 0, at_least: 0, unit: '', icon: 'job', note: '' } },
+  { name: 'First-time completion', about: 'Rewards work completed without a return visit', bonus: { name: 'First-time completion', metric: 'first_time', period: 'month', who: 'each', steps: [{ at: 85, pence: 4000 }, { at: 95, pence: 8000 }], pays: 'top', per_pence: 0, at_least: 5, unit: '', icon: 'target', note: 'Applies once five jobs have been completed in the month.' } },
+  { name: 'Five-star reviews', about: 'A set amount for each review', bonus: { name: 'Five-star reviews', metric: 'reviews', period: 'month', who: 'each', steps: [{ at: 1, pence: 1500 }], pays: 'per', per_pence: 1500, at_least: 0, unit: '', icon: 'star', note: '' } },
+  { name: 'Team target', about: 'One shared target for the whole team', bonus: { name: 'Team target', metric: 'jobs', period: 'quarter', who: 'team', steps: [{ at: 120, pence: 15000 }, { at: 150, pence: 30000 }], pays: 'top', per_pence: 0, at_least: 0, unit: '', icon: 'team', note: '' } },
+]

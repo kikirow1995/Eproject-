@@ -1,0 +1,138 @@
+// A receipt or a supplier's invoice, photographed as it is handed over. Who paid decides what becomes of it: on the
+// company's account it is an invoice to check and pay; on the company's card it is already paid; and out of
+// somebody's own pocket it is an expense to give back to them.
+
+import { Camera, FileText, Paperclip, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useOn } from '../data/acts'
+import { addFile, type Ready, ready, type Where } from '../data/files'
+import { add, useMe, useRows } from '../data/store'
+import { COST_KIND } from '../model/choices'
+import { toPick } from '../model/jobs'
+import { pounds } from '../model/money'
+import type { CostKind, ID } from '../model/types'
+import { today } from '../model/when'
+import { Btn, Choose, Field, Named, Note, Pounds, Seg, Sheet, Text } from '../ui/kit'
+import { close, oops, open, say } from '../ui/nav'
+import { FileBtn, HELD } from '../ui/photos'
+import { AddMaterial, Supplier } from './JobSheets'
+
+type Paid = 'account' | 'card' | 'own'
+const PAID: Record<Paid, [name: string, about: string, boss: string]> = {
+  account: ['Supplier account', 'The supplier will invoice the company. Your manager will check it.', 'To be paid to the supplier. Added to invoices to pay.'],
+  card: ['Company card', 'Already paid by the company. Your manager will check it.', 'Already paid. Recorded against the job.'],
+  own: ['Own money', 'Submitted as an expense. You will be reimbursed once it is approved.', 'Added to your expenses, to be reimbursed.'],
+}
+/** A page that has been photographed and not yet saved. */
+interface Page extends Ready {
+  url: string
+}
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+export function ReceiptForm({ job }: { job?: ID }) {
+  const me = useMe()
+  const now = useOn()
+  const jobs = useRows('jobs')
+  const bills = useRows('bills')
+  const [pages, setPages] = useState<Page[]>([])
+  const [paid, setPaid] = useState<Paid>('account')
+  const [supplier, setSupplier] = useState('')
+  const [number, setNumber] = useState('')
+  const [day, setDay] = useState(today())
+  const [total, setTotal] = useState<number | null>(null)
+  const [vat, setVat] = useState<number | null>(null)
+  const [ownVat, setOwnVat] = useState(false)
+  const [kind, setKind] = useState<Exclude<CostKind, 'mileage'>>('materials')
+  const [on, setOn] = useState<ID | ''>(job ?? now?.job_id ?? '')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const made = useRef<string[]>([])
+  useEffect(() => () => made.current.forEach((u) => URL.revokeObjectURL(u)), [])
+  const own = paid === 'own'
+  const tax = ownVat ? vat : total === null ? null : Math.round(total / 6)
+  const again = number.trim() && !own ? bills.find((b) => plain(b.number) === plain(number) && plain(b.supplier) === plain(supplier)) : undefined
+  const take = async (files: File[]) => {
+    for (const f of files)
+      try {
+        const r = await ready(f)
+        const url = URL.createObjectURL(r.small ?? r.full)
+        made.current.push(url)
+        setPages((p) => [...p, { ...r, url }])
+      } catch (e) {
+        oops(e)
+      }
+  }
+  const save = async () => {
+    setBusy(true)
+    try {
+      // somebody's own expenses are between them and the creator, so the receipt goes with them and not on the job
+      const where: Where = own ? { staff_id: me.id } : on ? { job_id: on } : me.boss ? { boss: true } : { staff_id: me.id }
+      const ids: ID[] = []
+      for (const p of pages) ids.push(await addFile(p, where, own ? 'receipt' : 'invoice'))
+      const shared = { job_id: on || null, file_id: ids[0] ?? null, pages: ids.slice(1) }
+      if (own) {
+        add('costs', { ...shared, staff_id: me.id, kind, on_day: day, pence: total ?? 0, note: [supplier.trim(), note.trim()].filter(Boolean).join(', '), ...(me.boss ? { state: 'agreed' as const } : {}) })
+        close()
+        return say(me.boss ? 'Expense added' : 'Expense submitted for approval')
+      }
+      const bill = add('bills', {
+        ...shared, supplier: supplier.trim(), number: number.trim(), dated: day, card: paid === 'card', note: note.trim(),
+        net_pence: total === null ? null : total - (tax ?? 0), vat_pence: total === null ? null : (tax ?? 0),
+        // what the creator puts in with an amount has been looked at already
+        ...(me.boss && total !== null ? { state: 'checked' as const } : {}),
+      })
+      close()
+      say(paid === 'card' ? 'Receipt added' : 'Invoice added', on ? { name: 'List materials', act: () => open(<AddMaterial job={on} bill={bill} />) } : undefined)
+    } catch (e) {
+      setBusy(false)
+      oops(e)
+    }
+  }
+  const enough = own ? !!total : pages.length > 0 || !!supplier.trim()
+  return (
+    <Sheet
+      title="Add receipt or invoice"
+      loses={!busy && (pages.length > 0 || total !== null || !!supplier.trim() || !!note.trim())}
+      foot={<Btn as="lead" big disabled={!enough} busy={busy} onClick={() => void save()}>{own && !me.boss ? `Submit ${total ? pounds(total) : 'expense'}` : 'Save'}</Btn>}
+    >
+      {pages.length > 0 && (
+        <div className="cp-shots">
+          {pages.map((p, i) => (
+            <div key={p.url} className="cp-shot">
+              {p.small ? <img src={p.url} alt={`Page ${i + 1}`} /> : <span className="cp-paper"><FileText size={24} /><span className="cp-xs">{p.name || 'Document'}</span></span>}
+              <button type="button" className="cp-shot-off" aria-label={`Remove page ${i + 1}`} title="Remove" onClick={() => setPages(pages.filter((x) => x !== p))}><X size={16} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="cp-two half">
+        <FileBtn take={take} camera one full as={pages.length ? undefined : 'lead'}><Camera size={17} />{pages.length ? 'Add page' : 'Take photo'}</FileBtn>
+        <FileBtn take={take} any full as={pages.length || HELD ? undefined : 'lead'}><Paperclip size={16} />{pages.length ? 'Upload page' : 'Upload file'}</FileBtn>
+      </div>
+      <Named label="Paid with">
+        <Seg full label="Paid with" value={paid} set={setPaid} options={(Object.keys(PAID) as Paid[]).map((k) => [k, PAID[k][0]])} />
+        <p className="cp-hint">{PAID[paid][me.boss ? 2 : 1]}</p>
+      </Named>
+      <Supplier value={supplier} set={setSupplier} fresh />
+      <div className="cp-two half">
+        <Pounds label="Total including VAT" value={total} set={setTotal} />
+        <Text label="Date" type="date" value={day} max={today()} set={(v) => v && setDay(v)} />
+      </div>
+      {own ? (
+        <Choose label="Expense type" value={kind} set={setKind} options={(Object.keys(COST_KIND) as CostKind[]).filter((k): k is typeof kind => k !== 'mileage').map((k) => [k, COST_KIND[k]])} />
+      ) : (
+        <div className="cp-two half">
+          <Text label={paid === 'card' ? 'Receipt number' : 'Invoice number'} optional value={number} set={setNumber} />
+          {ownVat ? <Pounds label="VAT" value={vat} set={setVat} /> : (
+            <Field label="VAT">
+              {(id) => <button id={id} type="button" className="cp-input" style={{ textAlign: 'left' }} onClick={() => (setVat(tax), setOwnVat(true))}>{tax === null ? 'Calculated at 20%' : `${pounds(tax)} at 20%`}</button>}
+            </Field>
+          )}
+        </div>
+      )}
+      {again && <Note as="warn">Invoice {again.number} from {again.supplier} has already been added.</Note>}
+      <Choose label="Job" value={on} set={setOn} options={[['', own ? 'Not linked to a job' : 'Not allocated to a job'], ...toPick(jobs, on)]} />
+      <Text label="Note" optional value={note} set={setNote} />
+    </Sheet>
+  )
+}

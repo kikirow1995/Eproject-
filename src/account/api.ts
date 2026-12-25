@@ -6,7 +6,8 @@ import { notBackHere, useStore } from '../model/store'
 import { STANDING } from '../platform/been'
 import { signedInAs } from '../platform/me'
 import { SERVER } from './config'
-import { type Prices, type Standing, useAccount } from './state'
+import { setSide, watchAddress } from './side'
+import { onTeam, type Prices, type Standing, useAccount } from './state'
 
 /** What the address said when the page was opened, before the sign-in library tidies it away. */
 const opened = typeof location === 'undefined' ? '' : location.hash
@@ -40,6 +41,14 @@ export const here = () => `${location.origin}${location.pathname}`
 /** How long somebody can carry on with no signal before they have to be back online. */
 const TRUST = 21 * 86400000
 
+/** What whoever is signed in here was the last time that was known, before it can be asked again. */
+export const lastRole = (): Standing['role'] | undefined => {
+  try {
+    return (JSON.parse(localStorage.getItem(STANDING) ?? '') as { me: Standing }).me.role
+  } catch {
+    return undefined
+  }
+}
 const remembered = (id: string): Standing | undefined => {
   try {
     const x = JSON.parse(localStorage.getItem(STANDING) ?? '') as { at: number; me: Standing }
@@ -96,6 +105,12 @@ function notTheirs(id: string | undefined): boolean {
   return true
 }
 
+/** Nothing of the company's stays on a device that nobody is signed in on, or that belongs to somebody who has left. */
+async function putAway(id: string, forGood: boolean): Promise<void> {
+  const slow = new Promise<void>((done) => setTimeout(done, 2500))
+  await Promise.race([slow, import('../certiphase/data/store').then((m) => m.putAway(id, forGood)).catch(() => {})])
+}
+
 /** Find out again where they stand, and show the right screens for it. */
 export async function check(): Promise<Standing | undefined> {
   // who is signed in for a demo is not up to the account
@@ -119,6 +134,7 @@ export async function check(): Promise<Standing | undefined> {
   if (now && now.id !== id && notTheirs(now.id)) return undefined
   if (now === null || now?.status === 'removed') {
     useAccount.setState({ phase: 'closed', me: undefined })
+    void putAway(id, true)
     return undefined
   }
   const me = now ?? remembered(id)
@@ -138,7 +154,7 @@ export async function check(): Promise<Standing | undefined> {
 }
 function letIn(me: Standing, offline: boolean): void {
   // an electrician who has not paid can look at and print all they have, and change none of it
-  useStore.setState({ locked: me.role !== 'customer' && !me.may })
+  useStore.setState({ locked: me.role !== 'customer' && me.role !== 'employee' && !me.may })
   signedInAs(me.name)
   useAccount.setState({ me, offline, phase: useAccount.getState().phase === 'new' || !me.agreed ? 'new' : 'in' })
 }
@@ -148,6 +164,7 @@ export async function begin(): Promise<void> {
   if (begun) return
   begun = true
   addEventListener('hashchange', () => location.hash.startsWith('#join=') && location.reload())
+  watchAddress()
   void db
     .from('prices')
     .select('*')
@@ -174,15 +191,23 @@ export async function begin(): Promise<void> {
   if (/^#(access_token|error)/.test(opened)) history.replaceState(null, '', here() + location.search)
 }
 
+/** `team`: they work for the creator, so the pages they join by are Certiphase's own. */
+export interface Whose {
+  name: string
+  email: string
+  kind: 'join' | 'password'
+  team?: boolean
+  instead?: string
+}
 /** Whose link it is, and who is signed in here already, if that is somebody else. */
-export async function whoseLink(): Promise<{ name: string; email: string; kind: 'join' | 'password'; instead?: string }> {
-  const who = await ask<{ name: string; email: string; kind: 'join' | 'password' }>('join', { code })
+export async function whoseLink(): Promise<Whose> {
+  const who = await ask<Omit<Whose, 'instead'>>('join', { code })
   const here = (await db.auth.getSession()).data.session?.user.email
   return { ...who, instead: here && here !== who.email ? here : undefined }
 }
 
 /** Sign in with the link, and start again from the top: what is on the device is kept apart for each person. */
-export async function followLink(): Promise<void> {
+export async function followLink(team = false): Promise<void> {
   const { token_hash, type } = await ask<{ token_hash: string; type: 'invite' | 'recovery' }>('join', { code, go: true })
   const { error } = await db.auth.verifyOtp({ token_hash, type })
   if (error) throw error
@@ -191,6 +216,7 @@ export async function followLink(): Promise<void> {
   } catch {
     // the link says so too, for as long as this page is up
   }
+  if (team) setSide('certiphase')
   leaveLink()
 }
 export const leaveLink = () => {
@@ -263,6 +289,8 @@ export async function backFromPaying(): Promise<string | undefined> {
 
 export async function leave(): Promise<void> {
   if (madeUp) return useStore.getState().toast('This is the demo, so there is nobody to sign out. You are still signed in to your own account.', 6000)
+  const { me } = useAccount.getState()
+  if (me && onTeam(me)) await putAway(me.id, false)
   chosen()
   // signing in again starts at the beginning, not on the page where Sign out is
   notBackHere()

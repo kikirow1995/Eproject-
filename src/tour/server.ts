@@ -183,7 +183,7 @@ const standing = (): Row => {
   const customer = me.role === 'customer'
   const free = customer ? !!me.free : boss() || !!f?.free
   return {
-    ...{ id: me.id, role: me.role, email: me.email, name: me.name, phone: me.phone, status: me.status, agreed: !!me.agreed_at, free, may: free || paidUp(m?.status) },
+    ...{ id: me.id, role: me.role, email: me.email, name: me.name, phone: me.phone, status: me.status, agreed: !!me.agreed_at, madeUp: true, free, may: free || paidUp(m?.status) },
     firm: f ? { id: f.id, name: f.name, owner: f.owner_id === me.id, company: f.company, badge: '' } : null,
     membership: m && (customer || f?.owner_id === me.id) ? { status: m.status, seats: m.seats, monthly: m.monthly_pence, until: m.period_end, ending: m.ending } : null,
   }

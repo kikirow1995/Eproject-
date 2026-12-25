@@ -43,6 +43,10 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
             <p>
               <b>The creator of the app can see every job engineers make, with everything in it</b>, including the names and addresses of the people the work is for. Engineers: tell your customers this. Otherwise a job is seen only by the engineers in the company that made it, the customers it is shared with, who see a copy, and any engineer in another company that it is sent to, who gets a job of their own. Prices are left out of both. What you say about the app is seen only by you and the creator. Whoever is sent a job sees the name, company and email address of whoever sent it.
             </p>
+            <h3>If you work for Certiphase</h3>
+            <p>
+              The Certiphase section holds your name, phone number, email address and photo, your emergency contact, your timesheets, leave and sickness records, your qualifications, your bonuses and expenses, and the notes and photos you add to jobs. The creator can see all of it. Colleagues can see your name, number and photo, which of their jobs you are assigned to, and what you add to those jobs. They cannot see your timesheets, pay, leave or the reason for it.
+            </p>
             <h3>Who else handles it</h3>
             <p>It is stored for us by Supabase. Payments are taken by Stripe: your card number goes straight to them and never comes to us.</p>
             <h3>Your rights</h3>

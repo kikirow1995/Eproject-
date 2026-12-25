@@ -1,0 +1,249 @@
+// Money going out: the invoices from suppliers, and what people have paid for themselves.
+
+import { Camera, Check, CircleX, Download, Paperclip, Plus, ReceiptText, Trash2, Wallet } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { csv } from '../data/csv'
+import { add, del, set, useChoices, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
+import { COST_KIND } from '../model/choices'
+import { byNewest, matches, toPick } from '../model/jobs'
+import { pounds } from '../model/money'
+import type { Bill, Cost, CostKind, ID } from '../model/types'
+import { brief, today } from '../model/when'
+import { Btn, Card, Chip, Choose, Empty, Face, firstName, Group, Head, Item, Name, Named, Note, oneOf, Pill, Pounds, Search, Seg, Sheet, Text, useSome, Who, cls } from '../ui/kit'
+import { close, open, say, turn, useNav } from '../ui/nav'
+import { AddPhotos, Shots } from '../ui/photos'
+import { BILL_STATE, BillRow, inFull } from './JobSheets'
+import { ReceiptForm } from './Receipt'
+
+// ── suppliers ──
+
+export function Bills() {
+  const me = useMe()
+  const at = useNav((s) => s.at)
+  const bills = useRows('bills')
+  const jobs = useCp((s) => s.all.jobs)
+  const fresh = bills.filter((b) => b.state === 'new').length
+  const tab = oneOf<Bill['state'] | 'all' | 'none'>(at.tab, ['new', 'checked', 'paid', 'all', 'none'], fresh ? 'new' : 'checked')
+  const [find, setFind] = useState('')
+  const [from, setFrom] = useState('')
+  const list = bills
+    .filter((b) => (find ? true : tab === 'all' ? true : tab === 'none' ? !b.job_id : b.state === tab) && (!from || b.supplier === from) && matches(find, b.supplier, b.number, b.note, jobs[b.job_id ?? '']?.number, jobs[b.job_id ?? '']?.title))
+    .sort((a, b) => ((a.dated ?? a.created_at) < (b.dated ?? b.created_at) ? 1 : -1))
+  const [shown, more] = useSome(list, 40)
+  const sum = (some: Bill[]) => some.reduce((n, b) => n + inFull(b), 0)
+  const unpaid = bills.filter((b) => b.state !== 'paid' && !b.card)
+  const suppliers = useMemo(() => {
+    const by = new Map<string, number>()
+    for (const b of unpaid) by.set(b.supplier || 'Supplier not entered', (by.get(b.supplier || 'Supplier not entered') ?? 0) + inFull(b))
+    return [...by].sort((a, b) => b[1] - a[1])
+  }, [unpaid])
+  const save = () =>
+    csv('Supplier invoices', ['Supplier', 'Invoice number', 'Invoice date', 'Net', 'VAT', 'Total', 'Paid with', 'Status', 'Job', 'Note'], list.map((b) => [b.supplier, b.number, b.dated, Number(b.net_pence ?? 0) / 100, Number(b.vat_pence ?? 0) / 100, inFull(b) / 100, b.card ? 'Company card' : 'Supplier account', BILL_STATE[b.state][0], jobs[b.job_id ?? '']?.number, b.note]))
+  return (
+    <div className="cp-page">
+      <Head title="Supplier invoices">
+        {me.boss && <Btn icon="Export to spreadsheet" onClick={save}><Download size={16} /></Btn>}
+        <Btn as="lead" onClick={() => open(<ReceiptForm />)}><Plus size={17} />Add receipt or invoice</Btn>
+      </Head>
+      {!find && (
+        <Seg
+          full
+          label="Invoices shown"
+          value={tab}
+          set={(t) => turn({ tab: t })}
+          options={[['new', <>To check {fresh > 0 && <span className="cp-count">{fresh}</span>}</>], ['checked', 'To pay'], ['paid', 'Paid'], ['none', 'Not allocated'], ['all', 'All']]}
+        />
+      )}
+      <div style={{ maxWidth: 460 }}><Search value={find} set={setFind} placeholder="Search by supplier, invoice number or job" /></div>
+      <div className="cp-cols">
+        <Card className="none">
+          {list.length > 0 && (
+            <div className="cp-row far wrap" style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>
+              <span className="cp-2">{list.length} {list.length === 1 ? 'invoice' : 'invoices'}{from && ` from ${from}`}</span>
+              <span className="cp-row"><b className="cp-b cp-num">{pounds(sum(list))}</b>{me.boss && !find && tab === 'checked' && <Btn small onClick={() => (list.forEach((b) => set('bills', b.id, { state: 'paid' })), say(`${list.length} ${list.length === 1 ? 'invoice' : 'invoices'} marked as paid`, { name: 'Undo', act: () => list.forEach((b) => set('bills', b.id, { state: 'checked' })) }))}><Check size={16} />Mark all as paid</Btn>}</span>
+            </div>
+          )}
+          {list.length ? <div className="cp-list">{shown.map((b) => <BillRow key={b.id} bill={b} where plain={tab !== 'all' && tab !== 'none'} />)}</div> : <Empty icon={<ReceiptText />} title={find ? 'No invoices found' : 'No invoices'}>{!bills.length && 'Upload supplier invoices and allocate them to jobs to track job costs.'}</Empty>}
+          {more}
+        </Card>
+        <Card title="Outstanding">
+          <div className="cp-big">{pounds(sum(unpaid))}</div>
+          <p className="cp-2 cp-sm" style={{ margin: '2px 0 14px' }}>Including VAT, {unpaid.length} {unpaid.length === 1 ? 'invoice' : 'invoices'}</p>
+          <div className="cp-col tight">
+            {suppliers.map(([name, pence]) => (
+              <button key={name} type="button" className="cp-row far cp-owe" aria-pressed={from === name} onClick={() => setFrom(from === name ? '' : name)}>
+                <span className="cp-cut">{name}</span>
+                <b className="cp-b cp-num">{pounds(pence)}</b>
+              </button>
+            ))}
+          </div>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+// ── expenses ──
+
+const COST_STATE: Record<Cost['state'], [string, 'warn' | 'info' | 'bad' | 'good']> = { asked: ['Awaiting approval', 'warn'], agreed: ['Approved', 'info'], declined: ['Declined', 'bad'], paid: ['Paid', 'good'] }
+
+export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
+  const me = useMe()
+  const choices = useChoices()
+  const now = useRow('costs', was?.id) ?? was
+  const people = useTeam()
+  const jobs = useRows('jobs')
+  const [who, setWho] = useState<ID>(was?.staff_id ?? me.id)
+  const [kind, setKind] = useState<CostKind>(was?.kind ?? 'mileage')
+  const [day, setDay] = useState(was?.on_day ?? today())
+  const [pence, setPence] = useState<number | null>(was && was.kind !== 'mileage' ? was.pence : null)
+  const [miles, setMiles] = useState(was?.miles ? String(Number(was.miles)) : '')
+  const [on, setOn] = useState<ID | ''>(was?.job_id ?? job ?? '')
+  const [note, setNote] = useState(was?.note ?? '')
+  const [file, setFile] = useState<ID | null>(was?.file_id ?? null)
+  const [reply, setReply] = useState<string>()
+  const picture = useRow('files', file)
+  const files = useCp((s) => s.all.files)
+  const far = kind === 'mileage'
+  const due = far ? Math.round((Number(miles) || 0) * choices.mile_pence) : (pence ?? 0)
+  const mine = me.boss || !was || now?.state === 'asked' || now?.state === 'declined'
+  const save = () => {
+    const row = { staff_id: who, kind, on_day: day, pence: due, miles: far ? Number(miles) || 0 : null, job_id: on || null, note: note.trim(), file_id: picture?.id ?? null }
+    if (was) set('costs', was.id, { ...row, ...(me.boss ? {} : { state: 'asked' as const, reply: '' }) })
+    else add('costs', { ...row, ...(me.boss ? { state: 'agreed' as const } : {}) })
+    close()
+    say(was ? 'Expense updated' : me.boss ? 'Expense added' : 'Expense submitted for approval')
+  }
+  const put = (state: Cost['state'], words = '') => {
+    set('costs', was!.id, { state, ...(words ? { reply: words } : {}) })
+    close()
+    say(state === 'agreed' ? 'Expense approved' : state === 'paid' ? 'Paid' : 'Expense declined')
+  }
+  return (
+    <Sheet
+      title={was ? 'Expense' : 'Add expense'}
+      more={now && <Pill look={COST_STATE[now.state][1]}>{COST_STATE[now.state][0]}</Pill>}
+      foot={
+        me.boss && now?.state === 'asked' ? (
+          <>
+            <Btn onClick={() => setReply('')}>Decline</Btn>
+            <Btn as="lead" onClick={() => put('agreed')}><Check size={16} />Approve {pounds(now.pence)}</Btn>
+          </>
+        ) : me.boss && now?.state === 'agreed' ? (
+          <Btn as="lead" big onClick={() => put('paid')}>Mark as paid</Btn>
+        ) : (
+          mine && now?.state !== 'paid' && <Btn as="lead" big disabled={!due} onClick={save}>{was ? (now?.state === 'declined' ? 'Resubmit' : 'Save') : `${me.boss ? 'Add' : 'Submit'} ${due ? pounds(due) : ''}`}</Btn>
+        )
+      }
+    >
+      {now?.reply && <Note as={now.state === 'declined' ? 'bad' : 'info'}>{now.reply}</Note>}
+      {reply !== undefined && (
+        <Card>
+          <div className="cp-col">
+            <Text label="Reason" value={reply} set={setReply} autoFocus placeholder="Shown to the employee" />
+            <Btn as="stop" onClick={() => put('declined', reply.trim())}><CircleX size={16} />Decline</Btn>
+          </div>
+        </Card>
+      )}
+      {me.boss && !was && <Named label="Employee"><Who one value={[who]} set={([w]) => setWho(w)} among={people} /></Named>}
+      {was && me.boss && <div className="cp-row"><Face who={was.staff_id} /><b className="cp-b"><Name who={was.staff_id} /></b></div>}
+      <Group label="Expense type">
+        {(Object.keys(COST_KIND) as CostKind[]).map((k) => <Chip key={k} on={k === kind} press={() => mine && setKind(k)}>{COST_KIND[k]}</Chip>)}
+      </Group>
+      <div className="cp-two half">
+        {far ? <Text label="Miles" inputMode="decimal" value={miles} set={(v) => /^\d*\.?\d*$/.test(v) && setMiles(v)} hint={due ? `${pounds(due)} at ${choices.mile_pence}p per mile` : `${choices.mile_pence}p per mile, own vehicle`} disabled={!mine} /> : <Pounds label="Amount" value={pence} set={setPence} hint="Including VAT" />}
+        <Text label="Date" type="date" value={day} max={today()} set={(v) => v && setDay(v)} disabled={!mine} />
+      </div>
+      <Text label={far ? 'Journey' : 'Description'} value={note} set={setNote} disabled={!mine} />
+      <Choose label="Job" optional value={on} set={setOn} options={[['', 'Not linked to a job'], ...toPick(jobs, on)]} />
+      {!far && (picture ? <Shots files={[picture, ...(was?.pages ?? []).map((id) => files[id]).filter(Boolean)]} /> : mine && (
+        <div className="cp-two half">
+          <AddPhotos where={{ staff_id: who }} kind="receipt" camera one full done={([id]) => setFile(id)}><Camera size={16} />Photograph receipt</AddPhotos>
+          <AddPhotos where={{ staff_id: who }} kind="receipt" any one full done={([id]) => setFile(id)}><Paperclip size={16} />Upload file</AddPhotos>
+        </div>
+      ))}
+      {me.boss && was && (now?.state === 'agreed' || now?.state === 'asked') && <Btn as="soft" onClick={save}>Save changes</Btn>}
+      {was && (me.boss || now?.state === 'asked' || now?.state === 'declined') && <Btn as="bad" onClick={() => (del('costs', was.id), close(), say('Expense deleted', { name: 'Undo', act: () => add('costs', was) }))}><Trash2 size={16} />Delete expense</Btn>}
+    </Sheet>
+  )
+}
+function CostRow({ c, who, plain }: { c: Cost; who?: boolean; plain?: boolean }) {
+  const j = useRow('jobs', c.job_id)
+  return (
+    <Item press={() => open(<CostForm was={c} />)}>
+      {who ? <Face who={c.staff_id} /> : <Wallet size={18} />}
+      <span className="cp-spread">
+      <span className="cp-grow">
+        <span className="cp-b cp-cut" style={{ display: 'block' }}>{c.kind === 'mileage' && c.miles ? `${Number(c.miles)} miles` : COST_KIND[c.kind]}</span>
+        <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{who && <><Name who={c.staff_id} first />, </>}{[brief(c.on_day), c.note, j?.number].filter(Boolean).join(' · ')}</span>
+      </span>
+      {!plain && <Pill look={COST_STATE[c.state][1]}>{COST_STATE[c.state][0]}</Pill>}
+      </span>
+      <b className="cp-b cp-num" style={{ minWidth: 62, textAlign: 'right' }}>{pounds(c.pence)}</b>
+    </Item>
+  )
+}
+
+export function Costs() {
+  const me = useMe()
+  const at = useNav((s) => s.at)
+  const costs = useRows('costs').slice().sort((a, b) => (a.on_day < b.on_day ? 1 : a.on_day > b.on_day ? -1 : byNewest(a, b)))
+  const bills = useRows('bills').filter((b) => b.by_id === me.id).sort(byNewest)
+  const [shownBills, moreBills] = useSome(bills, 10)
+  const staff = useCp((s) => s.all.staff)
+  const asked = costs.filter((c) => c.state === 'asked')
+  const owed = costs.filter((c) => c.state === 'agreed')
+  const tab = oneOf(at.tab, ['asked', 'agreed', 'all'], me.boss && asked.length ? 'asked' : me.boss && owed.length ? 'agreed' : 'all')
+  const sum = (some: Cost[]) => some.reduce((n, c) => n + Number(c.pence), 0)
+  const list = tab === 'all' ? costs : tab === 'asked' ? asked : owed
+  const [shown, more] = useSome(list, 40)
+  const year = today().slice(0, 4)
+  const save = () => csv('Expenses', ['Name', 'Date', 'Type', 'Miles', 'Amount', 'Description', 'Status'], list.map((c) => [staff[c.staff_id]?.name, c.on_day, COST_KIND[c.kind], c.miles, c.pence / 100, c.note, COST_STATE[c.state][0]]))
+  // what each person is owed, for paying them in one go
+  const each = [...new Set(owed.map((c) => c.staff_id))].map((id) => ({ id, some: owed.filter((c) => c.staff_id === id) }))
+  return (
+    <div className="cp-page">
+      <Head title={me.boss ? 'Expenses' : 'Receipts & expenses'}>
+        {me.boss && <Btn icon="Export to spreadsheet" onClick={save}><Download size={16} /></Btn>}
+        <Btn as={me.boss ? 'lead' : undefined} onClick={() => open(<CostForm />)}><Plus size={17} />{me.boss ? 'Add expense' : 'Claim expense'}</Btn>
+        {!me.boss && <Btn as="lead" onClick={() => open(<ReceiptForm />)}><Camera size={17} />Add receipt</Btn>}
+      </Head>
+      {me.boss && <Seg full label="Expenses shown" value={tab} set={(t) => turn({ tab: t })} options={[['asked', <>To approve {asked.length > 0 && <span className="cp-count">{asked.length}</span>}</>], ['agreed', 'To pay'], ['all', 'All']]} />}
+      <div className={cls('cp-cols', !me.boss && 'even')}>
+        <Card className="none" title={me.boss ? undefined : 'Your expenses'}>
+          {list.length ? <div className="cp-list">{shown.map((c) => <CostRow key={c.id} c={c} who={me.boss} plain={tab !== 'all'} />)}</div> : <Empty icon={<Wallet />} title={me.boss && costs.length ? 'No expenses in this list' : 'No expenses'}>{!costs.length && 'Claim mileage in your own vehicle, parking and items bought for a job. Attach a photo of the receipt.'}</Empty>}
+          {more}
+        </Card>
+        <div className="cp-col">
+          {!me.boss && (
+            <Card className="none" title="Invoices and receipts submitted">
+              {bills.length ? <div className="cp-list">{shownBills.map((b) => <BillRow key={b.id} bill={b} where />)}</div> : <Empty icon={<ReceiptText />} title="No invoices or receipts">Supplier invoices and company card receipts you add are listed here.</Empty>}
+              {moreBills}
+            </Card>
+          )}
+          <Card title={me.boss ? 'Summary' : 'Expenses summary'}>
+            <dl className="cp-dl cp-sums">
+              <dt>Awaiting approval</dt><dd>{pounds(sum(asked))}</dd>
+              <dt>{me.boss ? 'Approved, to be paid' : 'Due to you'}</dt><dd>{pounds(sum(owed))}</dd>
+              <dt>Paid in {year}</dt><dd>{pounds(sum(costs.filter((c) => c.state === 'paid' && c.on_day.startsWith(year))))}</dd>
+            </dl>
+          </Card>
+          {me.boss && each.length > 0 && (
+            <Card className="none" title="Reimbursements due">
+              <div className="cp-list">
+                {each.map(({ id, some }) => (
+                  <Item key={id}>
+                    <Face who={id} />
+                    <span className="cp-grow"><span className="cp-b">{firstName(staff[id])}</span><span className="cp-2 cp-sm" style={{ display: 'block' }}>{some.length} {some.length === 1 ? 'expense' : 'expenses'}</span></span>
+                    <b className="cp-b cp-num">{pounds(sum(some))}</b>
+                    <Btn small onClick={() => (some.forEach((c) => set('costs', c.id, { state: 'paid' })), say(`Expenses marked as paid to ${firstName(staff[id])}`, { name: 'Undo', act: () => some.forEach((c) => set('costs', c.id, { state: 'agreed' })) }))}>Mark as paid</Btn>
+                  </Item>
+                ))}
+              </div>
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

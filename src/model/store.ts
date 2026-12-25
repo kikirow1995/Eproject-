@@ -77,7 +77,7 @@ export interface ToastMore {
 }
 
 export interface UI {
-  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'feedback' | 'account'
+  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'feedback' | 'account' | 'certiphase'
   tab: Tab
   mode: Mode
   buildingId: ID
@@ -887,6 +887,7 @@ function show(p: Project) {
 /** What each page is called, in "Back to …": the app's own, and those of a job. */
 const SCREEN: Record<Exclude<UI['screen'], 'project'>, string> = {
   home: 'Home',
+  certiphase: 'Certiphase',
   jobs: 'your jobs',
   papers: 'Quotes and invoices',
   library: 'the certificate library',
