@@ -183,8 +183,10 @@ npm run dev        # development server
 npm run build      # production build in dist/
 npm run build:embed  # copy for a hosted viewer frame (no service worker), in dist-embed/
 npm run preview    # serve the production build
-npm test           # unit tests for the calculation engine and the plan geometry
+npm test           # the tests: calculations, the plan, certificates, accounts and the demos
 ```
+
+Run the tests both ways before pushing. The copy on GitHub Pages is tested without the sign-ins and the one on Fly with them, and a test that fails stops that copy from being updated. With them: `VITE_SUPABASE_URL=https://example.supabase.co VITE_SUPABASE_KEY=none npm test`.
 
 The production build uses relative paths, so the contents of `dist/` can be hosted from any folder on any static web host.
 

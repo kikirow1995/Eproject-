@@ -219,4 +219,16 @@ describe('when it is over', () => {
     expect(usePapers.getState().list).toBeUndefined()
     expect(who()).not.toContain('0000')
   })
+
+  it('leaves what was built only with somebody who can have jobs of their own', async () => {
+    const canKeep = async (me?: Standing) => {
+      useAccount.setState({ me })
+      const w = await makeWorld()
+      return w.canKeep
+    }
+    expect(await canKeep({ ...ME, role: 'engineer' })).toBe(true)
+    expect(await canKeep({ ...ME, role: 'engineer', may: false })).toBe(false)
+    expect(await canKeep({ ...ME, role: 'customer', firm: null })).toBe(false)
+    expect(await canKeep(undefined)).toBe(false)
+  })
 })

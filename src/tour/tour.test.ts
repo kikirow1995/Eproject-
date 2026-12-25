@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { type Standing, useAccount } from '../account/state'
 import { DEMO_ID } from '../model/demoid'
 import { newProject } from '../model/ops'
 import { tradeOf } from '../model/quote'
@@ -15,6 +16,8 @@ import { leaveTour, next, pauseTour, playTour, prev, startAt, startTour } from '
 const S = () => useStore.getState()
 const names = () => S().index.map((m) => m.name).sort()
 const LAST = JOB.steps.length - 1
+/** Whoever is watching. These are run with and without accounts, and where people sign in, only somebody with jobs of their own can keep a house. */
+const ME: Standing = { id: 'own', role: 'engineer', email: 'own@example.com', name: 'Own Person', phone: '', status: 'active', agreed: true, free: true, may: true, firm: { id: 'own-firm', name: 'Own firm', owner: true, company: {} }, membership: null }
 /** What is on the device, as it would be found if the app were opened again now. */
 const onDevice = async (kv: Awaited<ReturnType<typeof storage>>) => (await Promise.all((await kv.keys('project:')).map((k) => kv.get<Project>(k)))).map((p) => p!.name).sort()
 
@@ -24,6 +27,7 @@ describe('a demo, and the work of whoever is watching it', () => {
     for (const k of await kv.keys('')) await kv.del(k)
     useTour.setState({ on: false, menu: false, leaving: false, busy: false, playing: false, step: 0, seen: [] })
     useStore.setState((s) => ({ ready: true, index: [], bin: [], project: null, own: null, past: [], future: [], dirty: false, settings: { ...s.settings, welcomed: true } }))
+    useAccount.setState({ me: ME, phase: 'in' })
   })
 
   it('finds a name that is not taken', () => {
