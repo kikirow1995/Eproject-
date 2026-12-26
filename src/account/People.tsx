@@ -19,6 +19,7 @@ import { type All, type Firm, type Job, jobsOf, lookAtPeople, noAccount, type Pe
 import { CompanyCard, CustomerCard, type Doing } from './PersonCard'
 import { paidUp, pounds, type Prices, useAccount } from './state'
 import { openTheirs } from './sync'
+import { Yours } from './Yours'
 
 const has = (q: string, ...words: (string | null | undefined)[]) => {
   const all = words.join(' ').toLowerCase()
@@ -261,6 +262,7 @@ function Customers({ all, list: buyers, q, show, onShow, onOpen, onAdd, onLone }
       ) : (
         (!lone.length || show !== 'all') && <Nobody q={q} what="customer" icon={<UserRound size={28} />} text="Customers can sign themselves up, or you can add them. You can also share a job with somebody, and get their link there." onAdd={onAdd} />
       )}
+      {show === 'all' && <Yours q={q} />}
     </>
   )
 }

@@ -8,7 +8,7 @@ import { handOver } from '../data/files'
 import { ics } from '../data/ics'
 import { choicesNow, del, listOf, set, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
 import { daysOff } from '../model/holidays'
-import { byNewest, isDone, nextVisit, placeOf, town } from '../model/jobs'
+import { byNewest, isDone, nextVisit, placeOf, town, clientOf } from '../model/jobs'
 import { LEAVE, offOn } from '../model/leave'
 import type { All, Day, ID, Job, Staff, Visit } from '../model/types'
 import { addDays, addMonths, at, brief, clock, dateOf, dayOf, long, minutes, monday, month, monthOf, near, short, timeOf, today, weekday, weekOf } from '../model/when'
@@ -167,7 +167,7 @@ function Tray({ jobs, small }: { jobs: Job[]; small?: boolean }) {
       {!small && <p className="cp-2 cp-sm">Drag a job onto the calendar, or select it to schedule.</p>}
       <div>
         {jobs.map((j) => {
-          const c = clients[j.client_id ?? '']
+          const c = clientOf(j, clients)
           const card = (
             <>
               <span className="cp-row far">
@@ -193,7 +193,7 @@ function Tray({ jobs, small }: { jobs: Job[]; small?: boolean }) {
 /** Something in a cell. */
 function Entry({ v, all, from, who }: { v: Visit; all: All; from?: ID; who?: boolean }) {
   const j = v.job_id ? all.jobs[v.job_id] : undefined
-  const c = j?.client_id ? all.clients[j.client_id] : undefined
+  const c = clientOf(j, all.clients)
   const s = all.staff[from ?? v.staff[0]]
   const Icon = j && isDone(j) ? Check : j?.status === 'going' ? Clock : j?.status === 'unfinished' ? RotateCcw : undefined
   const words = (
@@ -486,7 +486,7 @@ function Own() {
 }
 function OwnEntry({ v, all, press }: { v: Visit; all: All; press: () => void }) {
   const j = v.job_id ? all.jobs[v.job_id] : undefined
-  const c = j?.client_id ? all.clients[j.client_id] : undefined
+  const c = clientOf(j, all.clients)
   const mate = v.staff.filter((s) => s !== useCp.getState().me.id)
   return (
     <button type="button" className={cls('cp-ev', j && isDone(j) && 'done', j?.status === 'going' && 'going', !j && 'other')} style={{ '--who': j ? colourOf(all.staff[useCp.getState().me.id]) : 'var(--line-2)' } as CSSProperties} onClick={press}>

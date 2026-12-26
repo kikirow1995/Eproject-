@@ -52,7 +52,7 @@ export function More() {
           {night ? <Sun size={16} /> : <Moon size={16} />}
           {night ? 'Light mode' : 'Dark mode'}
         </Btn>
-        {host.eproject && (
+        {host.eproject && !host.eproject.bar && (
           <Btn onClick={toEProject}>
             <ArrowLeft size={16} />
             Back to EProject

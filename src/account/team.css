@@ -1,6 +1,5 @@
-/* The ways in to the Certiphase section from the rest of the app. They are cards like any other here, with the
-   company's logo on them. */
-.team-card,
+/* The ways in to the Certiphase section from the rest of the app: a card on the sign-in page, and the bar along the
+   top of every page. */
 .team-way {
   display: flex;
   align-items: center;
@@ -14,19 +13,14 @@
   text-align: left;
   cursor: pointer;
 }
-.team-card {
-  padding: 14px 16px;
-}
 .team-way {
   padding: 12px 14px;
 }
-.team-card:hover,
 .team-way:hover {
   border-color: var(--line-2);
   background: var(--panel-2);
 }
 /* on white in either theme, as the lettering is black */
-.team-card > img,
 .team-way > img {
   flex: none;
   box-sizing: border-box;
@@ -38,7 +32,6 @@
   background: #ffffff;
   object-fit: contain;
 }
-.team-card > span,
 .team-way > span {
   flex: 1;
   min-width: 0;
@@ -49,25 +42,143 @@
   font-size: 13px;
   line-height: 1.4;
 }
-.team-card b,
 .team-way b {
   color: var(--text);
   font-size: 14px;
   font-weight: 600;
 }
-.team-card > em {
-  flex: none;
-  padding: 2px 9px;
-  border-radius: 99px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
-}
-.team-card > svg,
 .team-way > svg {
   flex: none;
+}
+
+/* the two sides, along the top of every page of both. It is the same on each, light or dark */
+.sides {
+  --bar: 40px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.side-bar {
+  position: relative;
+  flex: none;
+  display: flex;
+  gap: 4px;
+  box-sizing: border-box;
+  height: calc(var(--bar) + var(--safe-t));
+  padding: var(--safe-t) calc(8px + var(--safe-r)) 0 calc(8px + var(--safe-l));
+  border-bottom: 1px solid #2c3239;
+  background: #0c0e11;
+}
+.side-bar > button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 132px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: #aab2bd;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.side-bar > button:hover {
+  color: #ffffff;
+}
+.side-bar > button:focus-visible {
+  outline: 2px solid #fbce0a;
+  outline-offset: -3px;
+}
+.side-bar > button[aria-current] {
+  background: #1d2126;
+  color: #ffffff;
+  cursor: default;
+}
+.side-bar > button[aria-current]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: #fbce0a;
+}
+.side-bar > button > img {
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 1px;
+  border-radius: 3px;
+  background: #ffffff;
+  object-fit: contain;
+}
+.side-bar > button > span {
+  min-width: 18px;
+  padding: 1px 5px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  background: #d92d20;
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.side-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+/* the bar has made room for the clock already */
+.side-page :is(.main, .nav),
+.side-page .cp {
+  --safe-t: 0px;
+  --cp-notch: 0px;
+}
+/* something is open over the page there: the bar waits behind it with everything else */
+.sides:has(.cp-over, .cp-look) > .side-bar {
+  pointer-events: none;
+}
+.sides:has(.cp-over, .cp-look) > .side-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgb(16 20 26 / 0.45);
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+  .sides {
+    --bar: 45px;
+  }
+  .side-bar {
+    gap: 0;
+    padding-inline: var(--safe-l) var(--safe-r);
+  }
+  .side-bar > button {
+    flex: 1;
+    min-width: 0;
+  }
+  /* what is said on a phone is said clear of it */
+  body:has(.side-bar) .toast {
+    margin-top: 45px;
+  }
+}
+@media (max-height: 520px) {
+  .sides {
+    --bar: 32px;
+  }
+}
+/* with a keyboard up there is no height to spare; and a demo has the top of the page to itself */
+.kb .side-bar,
+.touring .side-bar {
+  display: none;
+}
+@media print {
+  .side-bar {
+    display: none;
+  }
 }
 
 /* as the section is before it is drawn, so that nothing flashes */

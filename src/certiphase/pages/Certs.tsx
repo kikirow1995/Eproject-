@@ -4,7 +4,7 @@ import { Download, FileBadge, Phone, Plus } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { useCp, useMe, useRows } from '../data/store'
-import { byNewest, callTo, matches, oneLine, placeOf, town } from '../model/jobs'
+import { byNewest, callTo, clientOf, matches, oneLine, placeOf, town } from '../model/jobs'
 import type { Cert } from '../model/types'
 import { addDays, full, today } from '../model/when'
 import { Btn, Card, Empty, Head, Item, LinkBtn, Pill, Search, Seg, useSome } from '../ui/kit'
@@ -36,9 +36,9 @@ export function Certs() {
   const latest = useMemo(() => {
     const by = new Map<string, Cert>()
     for (const c of certs) {
-      if (!c.next_on) continue
-      const j = jobs[c.job_id]
-      const key = `${c.kind}|${j?.client_id}|${j?.address || j?.site || ''}`
+      if (!c.next_on || c.superseded) continue
+      const j = jobs[c.job_id ?? '']
+      const key = `${c.kind}|${c.client_id ?? j?.client_id}|${j?.address || j?.site || ''}`
       const had = by.get(key)
       if (!had || (had.issued_on ?? '') < (c.issued_on ?? '')) by.set(key, c)
     }
@@ -46,25 +46,24 @@ export function Certs() {
   }, [certs, jobs])
   const soon = latest.filter((c) => c.next_on! <= addDays(today(), 90)).length
   const kinds = [...new Set(certs.map((c) => c.kind))].filter(Boolean)
+  /** The job it is on, who it is for, and where. */
+  const about = (c: Cert) => {
+    const j = jobs[c.job_id ?? '']
+    const x = j ? clientOf(j, clients) : clients[c.client_id ?? '']
+    return { j, x, p: j ? placeOf(j, x) : x }
+  }
   const list = (due ? latest : [...certs].sort((a, b) => ((a.issued_on ?? '') < (b.issued_on ?? '') ? 1 : (a.issued_on ?? '') > (b.issued_on ?? '') ? -1 : byNewest(a, b)))).filter((c) => {
-    const j = jobs[c.job_id]
-    const x = clients[j?.client_id ?? '']
+    const { j, x } = about(c)
     return (!kind || c.kind === kind) && matches(find, c.kind, c.number, j?.number, j?.title, j?.address, j?.postcode, j?.site, x?.name, x?.address, x?.postcode)
   })
   const [shown, more] = useSome(list, 60)
-  const about = (c: Cert) => {
-    const j = jobs[c.job_id]
-    const x = clients[j?.client_id ?? '']
-    return { j, x, p: j && placeOf(j, x) }
-  }
   const renew = (c: Cert) => {
     const { j, x } = about(c)
     return <Btn small onClick={(e) => (e.stopPropagation(), open(<NewJob client={x?.id} like={{ title: `${shortKind(c.kind) === 'EICR' ? 'EICR' : c.kind} renewal`, kind: 'Inspection and test', site: j?.site, address: j?.address, postcode: j?.postcode, contact: j?.contact, contact_phone: j?.contact_phone, access: j?.access, due_on: c.next_on }} />))}>Create job</Btn>
   }
   const save = () => csv(due ? 'Certificates due for renewal' : 'Certificates', ['Type', 'Number', 'Outcome', 'Issued', 'Next due', 'Job', 'Client', 'Phone', 'Address'], list.map((c) => {
-    const j = jobs[c.job_id]
-    const x = clients[j?.client_id ?? '']
-    return [c.kind, c.number, c.outcome && c.outcome[0].toUpperCase() + c.outcome.slice(1), c.issued_on, c.next_on, j?.number, x?.name, x?.phone, j ? oneLine(placeOf(j, x)) : '']
+    const { j, x, p } = about(c)
+    return [c.kind, c.number, c.outcome && c.outcome[0].toUpperCase() + c.outcome.slice(1), c.issued_on, c.next_on, j?.number, x?.name, x?.phone, p ? oneLine(p) : '']
   }))
   return (
     <div className="cp-page" ref={ref}>
@@ -102,7 +101,7 @@ export function Certs() {
                           <td onClick={(e) => e.stopPropagation()}>{j && <button type="button" className="cp-link cp-num" onClick={() => go('job', { id: j.id })}>{j.number}</button>}</td>
                           {!due && <td className="cp-num">{c.issued_on ? full(c.issued_on) : '–'}</td>}
                           <td>{c.next_on ? <Due on={c.next_on} plain={!due} /> : '–'}</td>
-                          {!due && <td>{c.outcome ? <Outcome of={c.outcome} /> : '–'}</td>}
+                          {!due && <td>{c.superseded ? <Pill>Superseded</Pill> : c.outcome ? <Outcome of={c.outcome} /> : '–'}</td>}
                           {due && <td className="n" onClick={(e) => e.stopPropagation()}><span className="cp-row tight" style={{ justifyContent: 'flex-end' }}>{x?.phone && <LinkBtn small icon={`Call ${x.name}`} href={callTo(x.phone)}><Phone size={16} /></LinkBtn>}{renew(c)}</span></td>}
                         </tr>
                       )
@@ -121,7 +120,7 @@ export function Certs() {
                         <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{[c.number, p && town(p), !due && c.issued_on && full(c.issued_on)].filter(Boolean).join(' · ')}</span>
                         {due && <span className="cp-row tight" style={{ marginTop: 6 }}><Due on={c.next_on!} /></span>}
                       </Words>
-                      {due ? renew(c) : c.outcome === 'unsatisfactory' && <Outcome of={c.outcome} />}
+                      {due ? renew(c) : c.superseded ? <Pill>Superseded</Pill> : c.outcome === 'unsatisfactory' && <Outcome of={c.outcome} />}
                     </Item>
                   )
                 })}

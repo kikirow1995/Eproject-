@@ -6,6 +6,7 @@ import { type Account, Away, type Backend, NotOnTeam, NotSetUp, type Pulled, Ref
 import type { Op } from './rules'
 
 const BUCKET = 'certiphase'
+const SAME: Table[] = ['answers', 'ticks', 'links']
 interface Wrong {
   code?: string
   message?: string
@@ -48,7 +49,14 @@ export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<str
     pull: (since, only) => rpc<Pulled>('cp_pull', { since: since ?? null, only_these: only ?? null }),
     async send(op: Op) {
       if (op.do === 'add') {
-        const { error, status } = await db.from(table(op.t)).insert({ ...op.row, id: op.key })
+        const row = { ...op.row, id: op.key }
+        // these go by what they are about, so another device may have put the same one in already: the last word is the one that counts
+        if (SAME.includes(op.t)) {
+          const { error, status } = await db.from(table(op.t)).upsert(row)
+          if (error) throw whatWrong(error, status)
+          return
+        }
+        const { error, status } = await db.from(table(op.t)).insert(row)
         // it had gone the last time after all, and only the answer was lost
         if (error && !(error.code === '23505' && /\(id\)/.test(`${error.details}`))) throw whatWrong(error, status)
         return

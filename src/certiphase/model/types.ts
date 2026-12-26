@@ -37,6 +37,8 @@ export interface Choices {
   tasks: string[]
   suppliers: string[]
   mile_pence: number
+  /** Measures to pick from for a bonus, kept from the ones that have been made. */
+  measures: Omit<Check, 'pence'>[]
   /** Where a customer can leave a review, to send them once a job is finished. */
   review: string
 }
@@ -99,6 +101,8 @@ export interface Client extends Row {
   archived: boolean
 }
 
+/** Who a job was for, as they were when it was put away. */
+export type AsFiled = Pick<Client, 'name' | 'kind' | 'contact' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode'>
 export type Status = 'new' | 'booked' | 'going' | 'unfinished' | 'finished' | 'closed' | 'cancelled'
 export interface Job extends Row {
   number: string
@@ -122,17 +126,33 @@ export interface Job extends Row {
   finished_at: Moment | null
   finished_by: ID | null
   closed_at: Moment | null
+  /** Only on one that is put away. */
+  filed: AsFiled | null
   by_id: ID | null
 }
 
 export interface Money extends Row {
   quote_pence: number | null
   invoice_number: string
+  /** Before VAT. */
   invoice_pence: number | null
+  vat_pence: number | null
   invoiced_on: Day | null
+  /** Once there are payments, the day that the last of it came in. */
   paid_on: Day | null
   po_number: string
   notes: string
+}
+
+export type PayWay = 'bank' | 'card' | 'cash' | 'cheque' | 'other'
+/** What a customer has paid. Less than nothing is money given back. */
+export interface Payment extends Row {
+  job_id: ID
+  on_day: Day
+  pence: number
+  how: PayWay
+  note: string
+  by_id: ID | null
 }
 
 export interface Task extends Row {
@@ -196,6 +216,8 @@ export interface Filed extends Row {
   caption: string
   hidden: boolean
   must_read: boolean
+  /** What somebody said about a measure, that this is a photo for. */
+  for_id: ID | null
   by_id: ID | null
 }
 
@@ -230,7 +252,9 @@ export interface Material extends Row {
 }
 
 export interface Cert extends Row {
-  job_id: ID
+  /** It is on a job, or for a client, and never both. */
+  job_id: ID | null
+  client_id: ID | null
   kind: string
   number: string
   outcome: 'satisfactory' | 'unsatisfactory' | null
@@ -238,7 +262,20 @@ export interface Cert extends Row {
   next_on: Day | null
   file_id: ID | null
   eproject: string | null
+  /** Another has been issued in its place. */
+  superseded: boolean
   by_id: ID | null
+}
+
+/** The same client, or the same certificate, here and in the rest of the app. With nothing beside it, the one here was deleted, and is not to be brought back. */
+export interface Link extends Row {
+  kind: 'client' | 'cert'
+  /** What it goes by there. */
+  eproject: string
+  client_id: ID | null
+  cert_id: ID | null
+  /** What each side said when they were last looked at. Only what keeps them the same has a use for it. */
+  said: Record<string, unknown>
 }
 
 export type LeaveKind = 'holiday' | 'sick' | 'unpaid' | 'family' | 'compassionate' | 'appointment' | 'other'
@@ -267,6 +304,21 @@ export interface Step {
   pence: number
   name?: string
 }
+/**
+ * One of the measures of a bonus that has several. With a metric it is counted, and met once it comes to `at`. Without one, whoever is
+ * doing it says when it is done, and the creator ticks it off.
+ */
+export interface Check {
+  id: ID
+  name: string
+  about: string
+  /** A photo is needed to say that it is done. */
+  photo: boolean
+  metric?: Exclude<Metric, 'count'>
+  at?: number
+  /** What it pays by itself. */
+  pence: number
+}
 /** How somebody is given their bonus. */
 export type PaidBy = 'wages' | 'bank' | 'cash' | 'voucher' | 'other'
 export interface Bonus extends Row {
@@ -287,6 +339,8 @@ export interface Bonus extends Row {
   icon: string
   active: boolean
   sort: number
+  /** The measures, where there are several. Then `steps` has one line: what all of them pay together. */
+  checks: Check[]
 }
 export interface Target extends Row {
   bonus_id: ID
@@ -299,6 +353,27 @@ export interface Count extends Row {
   on_day: Day
   value: number
   note: string
+}
+/** What somebody says about one of their measures, for the week or the month that starts on `from_on`. */
+export interface Answer extends Row {
+  bonus_id: ID
+  check_id: ID
+  staff_id: ID
+  from_on: Day
+  said: 'done' | 'not'
+  note: string
+  said_at: Moment
+}
+/** The creator's tick, or that it has been sent back. */
+export interface Ticked extends Row {
+  bonus_id: ID
+  check_id: ID
+  staff_id: ID
+  from_on: Day
+  passed: boolean
+  reply: string
+  ticked_at: Moment
+  by_id: ID | null
 }
 export interface Award extends Row {
   staff_id: ID
@@ -398,6 +473,7 @@ export interface Tables {
   clients: Client
   jobs: Job
   money: Money
+  payments: Payment
   tasks: Task
   visits: Visit
   times: Time
@@ -406,10 +482,13 @@ export interface Tables {
   bills: Bill
   materials: Material
   certs: Cert
+  links: Link
   leave: Leave
   bonuses: Bonus
   targets: Target
   counts: Count
+  answers: Answer
+  ticks: Ticked
   awards: Award
   reviews: Review
   posts: Post
@@ -423,7 +502,11 @@ export interface Tables {
 export type Table = keyof Tables
 export type All = { [T in Table]: Record<ID, Tables[T]> }
 
-export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'leave', 'bonuses', 'targets', 'counts', 'awards', 'reviews', 'posts', 'seen', 'quals', 'kit', 'costs', 'alerts', 'log']
+export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'posts', 'seen', 'quals', 'kit', 'costs', 'alerts', 'log']
+/** The ones that came later. An account that has not been brought up to date has none of them, and nothing is sent to it for them. */
+export const LATER: Table[] = ['payments', 'links', 'answers', 'ticks']
+/** And the columns. */
+export const LATER_IN: Partial<Record<Table, string[]>> = { money: ['vat_pence'], files: ['for_id'], certs: ['client_id', 'superseded'], bonuses: ['checks'], jobs: ['filed'] }
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 
 /** How somebody has done: one of these for each person and thing measured, and one with nobody's name for the whole team. */

@@ -1,11 +1,11 @@
 // Everything there is for one client, on one page: how to reach them, their jobs, their certificates and when the next
 // test is due, and what they have been quoted and still owe.
 
-import { Plus, ReceiptText } from 'lucide-react'
+import { Building2, Plus, ReceiptText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { dueState } from '../certs/due'
 import { inOneLine } from '../model/address'
-import { clientNamed, clientsOf } from '../model/party'
+import { clientNamed } from '../model/party'
 import { owing, paperRows, STATE_WORD, type PaperKind } from '../model/papers'
 import { fmtDate, JOB_STATUS, localToday } from '../model/progress'
 import { money } from '../model/quote'
@@ -19,7 +19,8 @@ import { CertIcon, JobIcon, PaperIcon } from '../ui/Kind'
 import { NewJob } from './NewJob'
 import { NewPaper } from './Papers'
 import { openPaper } from './papers'
-import { Reach } from './Who'
+import { openCustomer } from '../account/Sides'
+import { Reach, useAllClients } from './Who'
 import './work.css'
 
 export function ClientHost() {
@@ -28,8 +29,8 @@ export function ClientHost() {
 }
 
 function ClientPage({ name }: { name: string }) {
-  const index = useStore((s) => s.index)
-  const c = useMemo(() => clientNamed(clientsOf(index), name), [index, name])
+  const all = useAllClients()
+  const c = useMemo(() => clientNamed(all, name), [all, name])
   const [making, setMaking] = useState<'job' | PaperKind>()
   const today = localToday()
   if (!c) return null
@@ -58,6 +59,11 @@ function ClientPage({ name }: { name: string }) {
             <button className="btn" onClick={() => setMaking('quote')}>
               <ReceiptText size={16} /> New quote
             </button>
+            {c.there && (
+              <button className="btn" onClick={() => (shutClient(), openCustomer(c.there!))}>
+                <Building2 size={16} /> Open in Certiphase
+              </button>
+            )}
           </div>
         </div>
         {(sums.owed > 0 || sums.waiting > 0) && (
@@ -66,11 +72,14 @@ function ClientPage({ name }: { name: string }) {
             {sums.waiting > 0 && <Sum label="Quoted, waiting for an answer" value={sums.waiting} />}
           </div>
         )}
-        <Part title="Jobs" n={c.jobs.length}>
-          <Some rows={c.jobs} first={8}>
-            {(rows) => rows.map((m) => <Row key={m.id} icon={<JobIcon m={m} />} name={m.name || 'No name'} say={jobSays(m)} side={m.status && <span className={`chip ${JOB_STATUS[m.status].tone}`}>{JOB_STATUS[m.status].label}</span>} onClick={() => go(useStore.getState().openProject(m.id))} />)}
-          </Some>
-        </Part>
+        {!c.jobs.length && <p className="small muted">There is no job for them in EProject yet. Their details came from Certiphase.</p>}
+        {c.jobs.length > 0 && (
+          <Part title="Jobs" n={c.jobs.length}>
+            <Some rows={c.jobs} first={8}>
+              {(rows) => rows.map((m) => <Row key={m.id} icon={<JobIcon m={m} />} name={m.name || 'No name'} say={jobSays(m)} side={m.status && <span className={`chip ${JOB_STATUS[m.status].tone}`}>{JOB_STATUS[m.status].label}</span>} onClick={() => go(useStore.getState().openProject(m.id))} />)}
+            </Some>
+          </Part>
+        )}
         {certs.length > 0 && (
           <Part title="Certificates" n={certs.length}>
             <Some rows={certs} first={6}>

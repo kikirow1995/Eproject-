@@ -384,8 +384,8 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  height: calc(58px + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) calc(6px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px));
+  height: calc(58px + var(--cp-notch, env(safe-area-inset-top, 0px)));
+  padding: var(--cp-notch, env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px));
   background: var(--rail);
   color: #fff;
 }
@@ -1595,7 +1595,7 @@ select.cp-input.mini {
 .cp-sheet {
   display: flex;
   flex-direction: column;
-  max-height: calc(100% - 24px - env(safe-area-inset-top, 0px));
+  max-height: calc(100% - 24px - var(--cp-notch, env(safe-area-inset-top, 0px)));
   border-radius: 14px 14px 0 0;
   background: var(--card);
   box-shadow: var(--lift);
@@ -1906,7 +1906,7 @@ button.cp-shot:hover img {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px 18px;
+  padding: calc(8px + var(--cp-notch, env(safe-area-inset-top, 0px))) 10px 8px 18px;
 }
 .cp-look > footer {
   flex-wrap: wrap;
@@ -4154,7 +4154,7 @@ button.cp-shot:hover img {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: calc(22px + env(safe-area-inset-top, 0px)) 24px 20px;
+  padding: calc(22px + var(--cp-notch, env(safe-area-inset-top, 0px))) 24px 20px;
   background: #16191d;
   color: #fff;
   text-align: center;
@@ -4424,4 +4424,262 @@ button.cp-shot:hover img {
   .cp-book .cp-cut {
     max-width: 43cqi;
   }
+}
+
+/* ── the measures of a bonus ── */
+.cp-measures {
+  display: flex;
+  flex-direction: column;
+}
+.cp-track + .cp-measures,
+.cp-row + .cp-measures {
+  margin-top: 12px;
+}
+.cp-measures > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.cp-measures > .cp-check {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.cp-measures.edit > li:first-child,
+.cp-measures > .cp-check:first-child {
+  border-top: 0;
+}
+.cp-measures > li > .cp-grow {
+  min-width: 0;
+  text-align: left;
+}
+.cp-measures > li > .cp-grow > .cp-b,
+.cp-measures > li > .cp-grow > .cp-2 {
+  display: block;
+}
+.cp-measures > li > .cp-grow > .cp-2 {
+  margin-top: 1px;
+  overflow-wrap: anywhere;
+}
+.cp-measures > li > button.cp-grow:hover:enabled > .cp-b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cp-mark-i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  color: var(--ink-3);
+}
+.met > .cp-mark-i {
+  color: var(--good);
+}
+.back > .cp-mark-i {
+  color: var(--bad);
+}
+/* the creator's own box to tick: as big as a finger wants, however small it looks */
+.cp-mark {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 1px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 6px;
+  background: var(--card);
+  color: transparent;
+}
+.cp-mark::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+.cp-mark:hover {
+  border-color: var(--good);
+  color: var(--good);
+}
+.cp-mark[aria-checked='true'] {
+  border-color: var(--good);
+  background: var(--good);
+  color: var(--card);
+}
+.cp-answer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  background: var(--card);
+  color: var(--ink-2);
+  font-weight: 550;
+}
+.cp-answer:hover {
+  border-color: var(--ink-3);
+}
+.cp-answer[aria-checked='true'] {
+  border-color: var(--good);
+  background: var(--good-soft);
+  color: var(--good);
+}
+.cp-answer.not[aria-checked='true'] {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.cp-shots > .cp-shot-add {
+  flex-direction: column;
+  height: auto;
+  aspect-ratio: 1;
+  padding: 6px;
+  border-style: dashed;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+/* ── the job archive ── */
+.cp-folders + .cp-folders {
+  margin-top: 6px;
+}
+.cp-folders > h2 {
+  margin-bottom: 8px;
+}
+.cp-folders > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: 8px;
+}
+.cp-folder {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: var(--shade);
+  text-align: left;
+}
+.cp-folder:hover {
+  border-color: var(--ink-3);
+}
+.cp-folder > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.cp-folder > .cp-grow > * {
+  display: block;
+}
+.cp-found {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  white-space: normal;
+}
+.cp-found > b {
+  font-weight: 550;
+  color: var(--ink);
+}
+.cp-archived {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+  background: var(--well-2);
+}
+.cp-archived > .cp-grow {
+  flex: 1 1 220px;
+}
+.cp-filing {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.cp-filing-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 9px 12px 9px 14px;
+}
+.cp-filing-line + .cp-filing-line {
+  border-top: 1px solid var(--line);
+}
+.cp-filing-line > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.cp-filing-line > .cp-grow > .cp-b {
+  display: block;
+}
+.cp-filing-line > .cp-grow > .cp-sm {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.cp-filing-line > .cp-grow > .cp-sm > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--good);
+}
+.cp-filing-line.short > .cp-grow > .cp-sm,
+.cp-filing-line.short > .cp-grow > .cp-sm > svg {
+  color: var(--warn);
+}
+.cp-sum {
+  padding: 9px 12px;
+  border-radius: var(--r-s);
+  background: var(--well);
+}
+.cp-card.cp-ready {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+
+/* what there is to know about something, a line for each */
+.cp-notes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--well);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  list-style: none;
+}
+
+/* what can be picked out of the other app, with a button on each */
+.cp-offer {
+  display: grid;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  list-style: none;
+}
+.cp-offer > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+}
+.cp-offer > li + li {
+  border-top: 1px solid var(--line);
 }

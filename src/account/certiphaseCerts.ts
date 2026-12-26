@@ -7,22 +7,8 @@ import { certTitle } from '../certs/names'
 import { certNo } from '../certs/numbering'
 import { outcomeOf, stillDue } from '../certs/register'
 import type { Certificate, Project } from '../model/types'
+import { KIND } from './certiphasePlan'
 
-/** What the ones on the list there are called. Anything else goes by its own name. */
-const KIND: Record<string, string> = {
-  eic: 'Electrical Installation Certificate (EIC)',
-  meiwc: 'Minor Works Certificate (MEIWC)',
-  eicr: 'Condition Report (EICR)',
-  'fire-install': 'Fire alarm certificate',
-  'fire-commission': 'Fire alarm certificate',
-  'fire-service': 'Fire alarm certificate',
-  'fire-domestic': 'Fire alarm certificate',
-  'el-completion': 'Emergency lighting certificate',
-  'el-periodic': 'Emergency lighting certificate',
-  ev: 'EV charger certificate',
-  pv: 'Solar PV certificate',
-  pat: 'PAT test report',
-}
 const outcome = (c: Certificate): Issued['outcome'] => {
   const form = FORM[c.formId]
   const cls = form && outcomeOf(form, c)?.cls

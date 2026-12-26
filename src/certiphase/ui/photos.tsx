@@ -37,7 +37,7 @@ export function FileBtn({ take, camera, any, one, children, ...btn }: Omit<BtnPr
   )
 }
 /** A button that takes photos or files, and puts them where they belong. */
-export function AddPhotos({ where, kind = 'photo', children, as, small, camera, any, one, full, done, more, className }: { where: Where; kind?: FileKind; children?: ReactNode; as?: BtnProps['as']; small?: boolean; full?: boolean; /** Straight to the camera, on a phone. */ camera?: boolean; /** Papers as well as photos. */ any?: boolean; one?: boolean; done?: (ids: ID[]) => void; more?: Partial<Pick<Filed, 'caption' | 'hidden' | 'must_read' | 'name'>>; className?: string }) {
+export function AddPhotos({ where, kind = 'photo', children, as, small, camera, any, one, full, done, more, className }: { where: Where; kind?: FileKind; children?: ReactNode; as?: BtnProps['as']; small?: boolean; full?: boolean; /** Straight to the camera, on a phone. */ camera?: boolean; /** Papers as well as photos. */ any?: boolean; one?: boolean; done?: (ids: ID[]) => void; more?: Partial<Pick<Filed, 'caption' | 'hidden' | 'must_read' | 'name' | 'for_id'>>; className?: string }) {
   const take = async (files: File[]) => {
     const ids: ID[] = []
     for (const f of files)

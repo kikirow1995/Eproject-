@@ -25,6 +25,7 @@ import { choicesNow } from '../data/store'
 import { BookIn } from './BookIn'
 import { GiveAward } from './Bonus'
 import { Mine } from './Leave'
+import { Marks } from './Measures'
 import { Access, Reach } from './Team'
 
 const TABS = ['now', 'jobs', 'leave', 'cards', 'papers', 'details'] as const
@@ -139,6 +140,7 @@ function TheirBonus({ s }: { s: Staff }) {
                   </div>
                   <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} />
                   <div className="cp-2 cp-sm" style={{ marginTop: 6 }}>{toGo(d)}</div>
+                  {d.all.length > 0 && <Marks b={d.bonus} who={s.id} p={d.period} all={d.all} />}
                 </div>
               ))}
             </div>
@@ -397,7 +399,7 @@ const THEIRS: FileKind[] = ['payslip', 'contract', 'training', 'sick', 'other']
 export function Papers({ who }: { who: ID }) {
   const me = useMe()
   const s = useRow('staff', who)
-  const files = useRows('files').filter((f) => f.staff_id === who && f.kind !== 'receipt' && !(f.kind === 'photo' && !f.name)).sort(byNewest)
+  const files = useRows('files').filter((f) => f.staff_id === who && !f.for_id && f.kind !== 'receipt' && !(f.kind === 'photo' && !f.name)).sort(byNewest)
   const [kind, setKind] = useState<FileKind>('payslip')
   const mine = who === me.id
   return (
@@ -489,7 +491,7 @@ export function MyFile() {
   if (!s || !p) return <div className="cp-page"><Empty title="Loading…" /></div>
   return (
     <div className="cp-page">
-      <Head title="My profile" under={[s.title, p.started_on && `started ${full(p.started_on)}`].filter(Boolean).join(', ')} />
+      <Head title="My profile" under={s.title ? [s.title, p.started_on && `started ${full(p.started_on)}`].filter(Boolean).join(', ') : p.started_on && `Started ${full(p.started_on)}`} />
       <Seg full label="Profile sections" value={tab} set={(t) => turn({ tab: t })} options={[['about', 'Personal details'], ['cards', 'Qualifications'], ['papers', <>Documents{toRead.length > 0 && <span className="cp-count">{toRead.length}</span>}</>]]} />
       {tab === 'cards' && <Cards who={me.id} />}
       {tab === 'papers' && (

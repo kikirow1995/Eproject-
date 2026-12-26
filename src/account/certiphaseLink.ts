@@ -1,0 +1,361 @@
+// Keeps the customers and the certificates here and in the Certiphase part the same. It is run on the creator's own
+// devices, whichever side is on the screen, each time everything has been gone through with the account
+// (src/account/sync.ts). What there is to do is worked out in certiphasePlan.ts.
+//
+// A certificate goes there as the PDF of it, and comes here as one brought in from outside. They are done a few at a time,
+// so that a phone is never held up by them. Anything half done is done again the next time: whatever is made goes by a
+// name that is worked out from what it is of, so nothing is ever in twice.
+
+import { issuedPdf } from '../certs/issuedPdf'
+import type { Linked } from '../certiphase/host'
+import { idFor } from '../certiphase/model/ids'
+import { placeOf } from '../certiphase/model/jobs'
+import { DEMO_ID } from '../model/demoid'
+import { newProject } from '../model/ops'
+import { nameKey } from '../model/party'
+import { addQuietly, isAside, migrate, putIn, useStore } from '../model/store'
+import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
+import { storage } from '../platform/storage'
+import { db } from './api'
+import { type CertPlan, type CertRow, type ClientPlan, certLink, everybody, factsOf, formFor, type JobRow, type LinkRow, planCerts, planClients, type Row } from './certiphasePlan'
+import { noSignal } from './decide'
+import { useAccount } from './state'
+import { everything } from './sync'
+import { putAt, setTheirs, useTheirs } from './theirs'
+
+/** Certificates done in one go, before the app is left to get on with something else. */
+const FEW = 4
+const OFTEN = 5 * 60_000
+/** With no such thing in the account yet, it is a while before it is worth asking again. */
+const SELDOM = 15 * 60_000
+
+type FullJob = JobRow & { number: string; title: string; site: string; address: string; postcode: string }
+interface There {
+  clients: (Row & { archived: boolean })[]
+  links: LinkRow[]
+  jobs: FullJob[]
+  certs: CertRow[]
+}
+class NotThere extends Error {}
+
+const now = useStore.getState
+const mine = (): ProjectMeta[] => now().index.filter((m) => !m.sharedBy && !m.from && m.id !== DEMO_ID)
+/** Whether it is any of this device's business just now. */
+function ours(): { id: ID; firm: ID } | undefined {
+  const { me, offline, phase } = useAccount.getState()
+  return me?.role === 'creator' && !me.madeUp && me.may && me.firm && !offline && phase === 'in' && now().ready && !isAside() ? { id: me.id, firm: me.firm.id } : undefined
+}
+
+const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
+  if (r.error) throw new Error(r.error.message)
+  return r.data
+}
+const table = <T>(name: string, cols: string) => everything<T>((a, b) => db.from(name).select(cols).order('id').range(a, b))
+
+async function lookThere(): Promise<There> {
+  let links: LinkRow[]
+  try {
+    links = await table<LinkRow>('cp_links', 'id,kind,eproject,client_id,cert_id,said')
+  } catch (e) {
+    if (/cp_links|schema cache|does not exist/i.test(String(e))) throw new NotThere()
+    throw e
+  }
+  const [clients, jobs, certs] = await Promise.all([
+    table<There['clients'][number]>('cp_clients', 'id,name,kind,phone,phone2,email,address,postcode,archived,created_at'),
+    table<FullJob>('cp_jobs', 'id,number,title,status,client_id,eproject,site,address,postcode,created_at'),
+    table<CertRow>('cp_certs', 'id,job_id,client_id,kind,number,outcome,issued_on,next_on,file_id,eproject,superseded'),
+  ])
+  return { links, clients, jobs, certs }
+}
+
+/** The customers with an account who are this company's own: one of its jobs has been shared with them, or the creator has asked them in or looks after their tests. The rest are other companies’. */
+let asked: { at: number; got: { name: string; email: string; phone: string }[] } | undefined
+async function accounts(me: { id: ID; firm: ID }): Promise<{ name: string; email: string; phone: string }[]> {
+  if (asked && Date.now() - asked.at < 10 * 60_000) return asked.got
+  type Of = { customer_email: string }
+  const [copies, packs, invites] = await Promise.all([
+    everything<Of & { to_name: string }>((a, b) => db.from('copies').select('customer_email,to_name').eq('firm_id', me.firm).order('id').range(a, b)),
+    everything<Of>((a, b) => db.from('packages').select('customer_email').order('id').range(a, b)),
+    everything<{ email: string }>((a, b) => db.from('invites').select('email').eq('role', 'customer').eq('invited_by', me.id).order('id').range(a, b)),
+  ])
+  const names = new Map(copies.map((c) => [c.customer_email, c.to_name]))
+  const emails = [...new Set([...names.keys(), ...packs.map((p) => p.customer_email), ...invites.map((i) => i.email)])]
+  const people = new Map<string, { name: string; phone: string }>()
+  for (let i = 0; i < emails.length; i += 100)
+    for (const p of fine(await db.from('profiles').select('email,name,phone').eq('role', 'customer').in('email', emails.slice(i, i + 100))) as { email: string; name: string; phone: string }[]) people.set(p.email, p)
+  const got = emails.map((email) => ({ email, name: people.get(email)?.name || names.get(email) || '', phone: people.get(email)?.phone ?? '' }))
+  asked = { at: Date.now(), got }
+  return got
+}
+
+/** Put some lines in, all at once if they will go: if one of them is not taken, the rest still are. The ids of the ones that were not. */
+async function putAll<T extends { id: ID }>(name: string, rows: T[], how: { onConflict?: string; ignoreDuplicates?: boolean } = {}): Promise<Set<ID>> {
+  const out = new Set<ID>()
+  for (let i = 0; i < rows.length; i += 200) {
+    const some = rows.slice(i, i + 200)
+    const { error } = await db.from(name).upsert(some, how)
+    if (!error) continue
+    if (noSignal(new Error(error.message))) throw new Error(error.message)
+    for (const r of some) {
+      const one = await db.from(name).upsert(r, how)
+      if (!one.error) continue
+      if (noSignal(new Error(one.error.message))) throw new Error(one.error.message)
+      console.warn(`${name} would not take one:`, one.error.message)
+      out.add(r.id)
+    }
+  }
+  return out
+}
+const putLinks = (rows: LinkRow[]) => putAll('cp_links', rows, { onConflict: 'kind,eproject' })
+
+/** A moment on from when it was last changed: it goes to the account, and stays where it was in the lists. */
+const barely = (was: string) => {
+  const at = Date.parse(was)
+  return Number.isNaN(at) ? new Date().toISOString() : new Date(at + 1).toISOString()
+}
+
+/** Do what there is to do for the customers. Whether anything was changed there. */
+async function doClients(plan: ClientPlan): Promise<boolean> {
+  const refused = await putAll('cp_clients', plan.add, { ignoreDuplicates: true })
+  const left = new Set<ID>()
+  for (const x of plan.fix) {
+    const { error } = await db.from('cp_clients').update(x.to).eq('id', x.id)
+    if (!error) continue
+    if (noSignal(new Error(error.message))) throw new Error(error.message)
+    console.warn('A customer could not be put right there:', error.message)
+    left.add(x.id)
+  }
+  for (const x of plan.put) await putIn(x.job, (p) => void Object.assign(p.client, x.to), barely)
+  await putLinks(plan.links.filter((l) => !refused.has(l.client_id!) && !left.has(l.client_id!)))
+  if (plan.drop.length) fine(await db.from('cp_links').delete().in('id', plan.drop))
+  for (const [key, id] of plan.who) if (refused.has(id)) plan.who.delete(key)
+  return plan.add.length + plan.fix.length > 0
+}
+
+async function jobAt(id: ID): Promise<Project | undefined> {
+  const open = now().own ?? now().project
+  if (open?.id === id) return open
+  const raw = await (await storage()).get<Project>(`project:${id}`).catch(() => undefined)
+  return raw && migrate(raw)
+}
+
+/** Who at the company did it, going by the name it was signed in. */
+let staff: { id: ID; name: string }[] | undefined
+async function byWhom(c: Certificate): Promise<ID | null> {
+  const name = nameKey(c.snapshot?.engineer?.name ?? '')
+  if (!name) return null
+  staff ??= await table<{ id: ID; name: string }>('cp_staff', 'id,name')
+  return staff.find((s) => nameKey(s.name) === name)?.id ?? null
+}
+
+const BUCKET = 'certiphase'
+/** One from here, put there with its PDF. */
+async function send(x: CertPlan['send'][number]): Promise<void> {
+  const p = await jobAt(x.project)
+  const c = p?.certificates.find((y) => y.id === x.cert)
+  // gone since: there is nothing to send
+  if (!p || !c) return
+  const pdf = await issuedPdf(c, p)
+  const [file, id, by_id] = [idFor('pdf', c.id), idFor('cert', c.id), await byWhom(c)]
+  const path = `boss/certs/${file}.pdf`
+  fine(await db.storage.from(BUCKET).upload(path, pdf.blob, { contentType: 'application/pdf', upsert: true, cacheControl: '31536000' }))
+  fine(await db.from('cp_files').upsert({ id: file, job_id: x.job_id, staff_id: null, kind: 'certificate', path, name: pdf.name.slice(0, 200), type: 'application/pdf', size: pdf.blob.size, hidden: !x.job_id, by_id }))
+  fine(await db.from('cp_certs').upsert({ id, job_id: x.job_id, client_id: x.client_id, ...x.facts, file_id: file, eproject: c.id, by_id }))
+  await putLinks([certLink(c.id, id, x.project, x.facts, x.facts)])
+}
+
+/** One from there, put on a job here as a certificate brought in from outside. */
+async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob }): Promise<void> {
+  const file = fine(await db.from('cp_files').select('path,name,type').eq('id', x.row.file_id!).maybeSingle()) as { path: string; name: string; type: string } | null
+  if (!file || !/^image\/|^application\/pdf$/.test(file.type)) throw new Error('That is not a PDF or a photo.')
+  const blob = fine(await db.storage.from(BUCKET).download(file.path)) as Blob
+  const [{ fileOf, jobAt: atPlace, readIn }, { putPdf }, { jobName }] = await Promise.all([import('../certs/bring'), import('../platform/pictures'), import('../certs/jobs')])
+  const ending = file.type === 'application/pdf' ? 'pdf' : 'jpg'
+  const got = await readIn([new File([blob], file.name || `certificate.${ending}`, { type: file.type })])
+  if (!got.pdf) throw new Error(got.wrong ?? 'That could not be opened.')
+  const { row, client } = x
+  const place = x.job ? placeOf(x.job as never, client as never) : { name: '', address: client.address, postcode: client.postcode }
+  const site = [place.name, place.address].map((s) => s.trim()).filter(Boolean).join('\n')
+  const formId = formFor(row.kind)
+  const said = { formId, kind: row.kind, number: row.number, issued: row.issued_on ?? '', due: row.next_on ?? '', result: row.outcome === 'unsatisfactory' ? ('bad' as const) : row.outcome === 'satisfactory' ? ('ok' as const) : ('' as const), client: client.name.trim(), address: [site, place.postcode].filter(Boolean).join('\n'), by: '' }
+  const [id, pdf] = [idFor('from', row.id), idFor('pdf from', row.id)]
+  await putPdf(pdf, got.pdf.blob)
+  const at = new Date().toISOString()
+  const cert: Certificate = {
+    id,
+    formId,
+    number: row.number.trim(),
+    status: 'issued',
+    created: at,
+    updated: at,
+    ...(row.issued_on ? { issued: row.issued_on } : {}),
+    data: { clientName: said.client, siteAddress: said.address },
+    file: fileOf(said, pdf, got.name, got.pdf),
+  }
+  const key = nameKey(client.name)
+  const theirs = mine().filter((m) => nameKey(m.clientName) === key)
+  // the job it is on there if that is drawn up here, or one for the same customer at the same place, or the one that was made for their last certificate
+  const to = x.project ?? atPlace(said.address, theirs) ?? theirs.find((m) => m.only === 'certs' && !m.siteAddress.trim() === !site)?.id
+  let project = to
+  if (to) {
+    if (!(await putIn(to, (d) => void (d.certificates.some((c) => c.id === id) || d.certificates.unshift(cert)), barely))) throw new Error('That job could not be opened.')
+  } else {
+    const p = newProject(jobName(client.name, place.address))
+    p.id = project = idFor('job for', row.id)
+    p.only = 'certs'
+    p.client = { name: client.name.trim(), phone: client.phone || client.phone2, email: client.email, address: client.address, postcode: client.postcode }
+    p.siteAddress = site
+    p.sitePostcode = place.postcode
+    if (client.kind === 'business') p.premises = 'commercial'
+    p.certificates = [cert]
+    if (!(await addQuietly(p))) throw new Error('Nothing can be added here just now.')
+  }
+  // its line here says it in the same way as it will the next time
+  const line = now().index.find((m) => m.id === project)?.certs?.find((c) => c.id === id)
+  const facts = { kind: row.kind, number: row.number, outcome: row.outcome, issued_on: row.issued_on, next_on: row.next_on, superseded: false }
+  fine(await db.from('cp_certs').update({ eproject: id }).eq('id', row.id))
+  await putLinks([certLink(id, row.id, project!, line ? factsOf(line) : facts, facts)])
+}
+
+/** What was put right there about one that is a file, put right here. */
+async function correct(x: CertPlan['put'][number]): Promise<void> {
+  const { detailsOf, setDetails } = await import('../certs/bring')
+  await putIn(
+    x.project,
+    (d) => {
+      const c = d.certificates.find((y) => y.id === x.cert)
+      if (!c?.file) return
+      const { kind, number, issued_on, next_on, outcome } = x.row
+      setDetails(c, { ...detailsOf(c), formId: formFor(kind), kind, number, issued: issued_on ?? '', due: next_on ?? '', result: outcome === 'unsatisfactory' ? 'bad' : outcome === 'satisfactory' ? 'ok' : '' })
+      c.updated = new Date().toISOString()
+    },
+    barely,
+  )
+}
+
+/** Ones that could not be done, not tried again until the app is next opened. */
+const failed = new Set<ID>()
+
+async function round(me: { id: ID; firm: ID }): Promise<{ changed: boolean; left: number }> {
+  const there = await lookThere()
+  const people = await accounts(me).catch((e) => {
+    if (noSignal(e)) throw e
+    return []
+  })
+  const plan = planClients(everybody(mine(), people), there.clients, there.links)
+  let changed = await doClients(plan)
+  const rows = new Map(there.clients.map((c) => [c.id, c]))
+  for (const c of plan.add) if ([...plan.who.values()].includes(c.id)) rows.set(c.id, { ...c, archived: false })
+  for (const x of plan.fix) rows.set(x.id, { ...rows.get(x.id)!, ...x.to })
+  setTheirs([...rows.values()])
+
+  const certs = planCerts(mine(), plan.who, { clients: [...rows.values()], jobs: there.jobs, certs: there.certs, links: there.links })
+  for (const x of certs.put) await correct(x)
+  for (const x of certs.fix) fine(await db.from('cp_certs').update(x.to).eq('id', x.id))
+  await putLinks([...certs.pair, ...certs.links])
+  changed ||= certs.fix.length > 0
+
+  const jobs = new Map(there.jobs.map((j) => [j.id, j]))
+  const todo = [
+    ...certs.send.map((x) => ({ id: x.cert, run: () => send(x) })),
+    ...certs.bring.map((x) => ({ id: x.row.id, run: () => bring({ ...x, job: x.job && jobs.get(x.job.id) }) })),
+  ].filter((x) => !failed.has(x.id))
+  let done = 0
+  const tell = () => putAt({ clients: [...rows.values()].filter((c) => !c.archived).length, certs: there.links.filter((l) => l.kind === 'cert' && l.cert_id).length + certs.pair.length + done, left: todo.length - done, unnamed: certs.unnamed, bare: certs.bare, failed: failed.size, gone: there.links.filter((l) => !l.client_id && !l.cert_id).length })
+  tell()
+  let tried = 0
+  for (const x of todo.slice(0, FEW)) {
+    // a demo has begun, or somebody has signed out
+    if (!ours()) break
+    tried++
+    try {
+      await x.run()
+      done++
+      changed = true
+    } catch (e) {
+      if (noSignal(e)) throw e
+      console.warn('A certificate could not be copied:', e)
+      failed.add(x.id)
+    }
+    tell()
+  }
+  return { changed, left: todo.length - tried }
+}
+
+/** Told when something has been changed there, if that part of the app is open: it fetches it at once. */
+let told: (() => void) | undefined
+export const onChanged = (fn: typeof told): void => void (told = fn)
+
+let running = false
+let again = false
+let looked = 0
+let wait = 0
+let seen = ''
+let soon: ReturnType<typeof setTimeout> | undefined
+
+/** What there is here that has anything to do with it. */
+const looks = () => JSON.stringify(mine().map((m) => [m.id, m.clientName, m.client, m.certs?.filter((c) => c.status === 'issued').map((c) => [c.id, c.no, c.issued, c.due, c.result, c.old, c.file, c.client])]))
+
+/** Go through them, if there is anything new here or it is some time since they were. `must`: whether or not. */
+export async function linkUp(must = false): Promise<void> {
+  const me = ours()
+  if (!me) return
+  if (running) {
+    again ||= must
+    return
+  }
+  const here = looks()
+  if (!must && Date.now() < wait) return
+  if (!must && here === seen && Date.now() - looked < OFTEN) return
+  running = true
+  putAt({ busy: true })
+  let left = 0
+  try {
+    const go = async () => {
+      const got = await round(me)
+      left = got.left
+      seen = looks()
+      looked = Date.now()
+      if (got.changed) told?.()
+      putAt({ at: Date.now(), wrong: undefined })
+    }
+    // never in two windows at once
+    const lock = typeof navigator === 'undefined' ? undefined : navigator.locks
+    if (lock) await lock.request('certiphase-link', { ifAvailable: true }, (got) => (got ? go() : undefined))
+    else await go()
+  } catch (e) {
+    if (e instanceof NotThere) {
+      wait = Date.now() + SELDOM
+      putAt({ wrong: 'An account update is required before customers and certificates can be linked.' })
+    } else {
+      console.warn('The two sides could not be gone through:', e)
+      putAt({ wrong: noSignal(e) ? 'No connection. This will continue when you are back online.' : 'The last check could not be completed. It will be tried again.' })
+    }
+  } finally {
+    running = false
+    putAt({ busy: false })
+    if (again || left > 0) linkSoon(again ? 500 : 2500)
+    again = false
+  }
+}
+/** The same in a moment, once whatever is being done has been. */
+export function linkSoon(ms = 3000): void {
+  clearTimeout(soon)
+  soon = setTimeout(() => void linkUp(true), ms)
+}
+
+/** For the page there that shows how it is getting on. */
+export const link = {
+  now: (): Linked => useTheirs.getState().at,
+  watch: (fn: () => void) => useTheirs.subscribe(fn),
+  go: () => {
+    wait = 0
+    failed.clear()
+    asked = undefined
+    void linkUp(true)
+  },
+  async again() {
+    fine(await db.from('cp_links').delete().is('client_id', null).is('cert_id', null))
+    link.go()
+  },
+}

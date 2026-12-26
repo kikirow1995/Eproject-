@@ -1,19 +1,21 @@
 // Bonuses. The creator says what to aim for and what it pays, for everybody or for one person, and can change
 // it whenever they like. Everybody sees how close they are.
 
-import { Award as AwardIcon, Banknote, ChevronLeft, ChevronRight, CircleDollarSign, Pencil, Plus, Star, Target, Trash2 } from 'lucide-react'
+import { Award as AwardIcon, Banknote, ChevronLeft, ChevronRight, CircleDollarSign, ListChecks, Pencil, Plus, Star, Target, Trash2 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
-import { add, del, listOf, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
-import { amount, isFor, METRICS, nextPeriod, PAID_BY, paidBy, paidShort, type Period, periodOf, READY_MADE, type Result, resultFor, SPANS, stepsFor, tidy, worth } from '../model/bonus'
-import { byNewest, isDone, toPick } from '../model/jobs'
+import { add, del, listOf, set, useCp, useFull, useMe, useRow, useRows, useTeam } from '../data/store'
+import { amount, isFor, METRICS, nextPeriod, PAID_BY, paidBy, paidShort, type Period, periodOf, READY_MADE, type Result, resultFor, SPANS, tidy, worth } from '../model/bonus'
+import { isMany, waitingFor } from '../model/checks'
+import { byNewest, isDone, toPick, clientOf } from '../model/jobs'
 import { measure } from '../model/measure'
 import { pounds } from '../model/money'
 import type { Award, Bonus, Day, ID, Metric, PaidBy, Row, Span, Staff, Step } from '../model/types'
 import { addMonths, brief, daysBetween, full, month, today } from '../model/when'
-import { BonusTrack, iconOf, ICONS, scoreOf, Stars, toGo, useDoing, useMeasures } from '../ui/bonusbits'
+import { BonusTrack, type Doing, doingOf, iconOf, ICONS, scoreOf, Stars, toGo, useDoing, useMarks, useMeasures } from '../ui/bonusbits'
 import { Area, Btn, Card, Chip, Choose, cls, Empty, Face, Field, firstName, Head, Item, Name, Named, Note, oneOf, Pill, Pounds, Seg, Sheet, Stepper, sure, Text, Toggle, useSome, Who } from '../ui/kit'
 import { close, go, open, say, turn, useNav } from '../ui/nav'
 import { Figure } from './BossHome'
+import { CheckList, Library, levelOf, Marks, saveMeasures, ToCheck } from './Measures'
 
 const TABS = ['now', 'give', 'set', 'reviews'] as const
 export function BonusPage() {
@@ -22,11 +24,10 @@ export function BonusPage() {
 }
 
 /** One bonus over one stretch of time, for one person. */
-function useOne(b: Bonus, who: ID, p: Period): { r: Result; steps: Step[] } {
+function useOne(b: Bonus, who: ID, p: Period): { r: Result; steps: Step[]; all: Doing['all'] } {
   const m = useMeasures([p]).get(`${p.from}/${p.to}`) ?? []
-  const targets = useRows('targets')
-  const counts = useRows('counts')
-  return { r: resultFor(b, who, m, targets, counts, p), steps: tidy(stepsFor(b, b.who === 'team' ? null : who, targets)) }
+  const { result: r, steps, all } = doingOf(b, who, p, m, useMarks())
+  return { r, steps, all }
 }
 const Turn = ({ b, p, set: to }: { b: Bonus; p: Period; set: (d: Day) => void }) => (
   <div className="cp-row tight">
@@ -94,9 +95,10 @@ function MyOne({ b }: { b: Bonus }) {
   const me = useMe()
   const [day, setDay] = useState(today())
   const p = periodOf(b.period, day)
-  const { r, steps } = useOne(b, me.id, p)
+  const { r, steps, all } = useOne(b, me.id, p)
   const Icon = iconOf(b)
   const over = p.to < today()
+  const many = isMany(b)
   return (
     <Card>
       <div className="cp-row far wrap" style={{ marginBottom: 14 }}>
@@ -118,7 +120,8 @@ function MyOne({ b }: { b: Bonus }) {
         <span className="cp-b">{over ? '' : toGo({ bonus: b, result: r, steps })}</span>
         <span className="cp-2 cp-sm">{left(p)}</span>
       </div>
-      <p className="cp-2 cp-sm" style={{ marginTop: 4 }}>{b.note || METRICS[b.metric].mine}</p>
+      {many && <Marks b={b} who={me.id} p={p} all={all} />}
+      <p className="cp-2 cp-sm" style={{ marginTop: 4 }}>{b.note || (many ? 'Your manager checks each measure before it counts towards your bonus.' : METRICS[b.metric].mine)}</p>
       <p className="cp-row tight cp-sm" style={{ marginTop: 10 }}><Banknote size={16} /><span><span className="cp-2">Paid: </span><b className="cp-b">{paidBy(b)}</b></span></p>
     </Card>
   )
@@ -164,7 +167,12 @@ const useHands = (): Staff[] => useTeam().filter((s) => !s.boss)
 function Now() {
   const bonuses = useRows('bonuses').filter((b) => b.active).sort((a, b) => a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1))
   if (!bonuses.length) return <Card><Empty icon={<Target />} title="No bonus schemes" more={<Btn as="lead" onClick={() => open(<Start />)}>Create bonus scheme</Btn>}>Set targets and payment amounts for your employees. Schemes can be changed at any time.</Empty></Card>
-  return <div className="cp-cols even">{bonuses.map((b) => <Going key={b.id} b={b} />)}</div>
+  return (
+    <>
+      <ToCheck />
+      <div className="cp-cols even">{bonuses.map((b) => <Going key={b.id} b={b} />)}</div>
+    </>
+  )
 }
 function Going({ b }: { b: Bonus }) {
   const [day, setDay] = useState(today())
@@ -181,17 +189,17 @@ function Going({ b }: { b: Bonus }) {
         <Turn b={b} p={p} set={setDay} />
         <span className="cp-2 cp-sm">{left(p)}</span>
       </div>
-      {b.who === 'team' ? <Whole b={b} p={p} n={team.length} /> : (
+      {b.who === 'team' ? <Whole b={b} p={p} n={team.length} team={team[0]?.id ?? ''} /> : (
         <div className="cp-scores">
-          {team.map((s) => <Score key={s.id} b={b} s={s} p={p} />)}
+          {team.map((s) => <Score key={s.id} b={b} s={s} p={p} shut={team.length > 3} />)}
           {!team.length && <p className="cp-3">No employees included.</p>}
         </div>
       )}
     </Card>
   )
 }
-function Whole({ b, p, n }: { b: Bonus; p: Period; n: number }) {
-  const { r, steps } = useOne(b, '', p)
+function Whole({ b, p, n, team }: { b: Bonus; p: Period; n: number; /** Whoever a tick is put beside, where nobody has said that they did it. */ team: ID }) {
+  const { r, steps, all } = useOne(b, '', p)
   return (
     <>
       <div className="cp-row far" style={{ alignItems: 'flex-end', marginBottom: 12 }}>
@@ -200,12 +208,16 @@ function Whole({ b, p, n }: { b: Bonus; p: Period; n: number }) {
       </div>
       <BonusTrack b={b} steps={steps} value={r.value} />
       {r.pence > 0 && <p className="cp-2 cp-sm" style={{ marginTop: 12 }}>{pounds(r.pence * n)} in total for {n} {n === 1 ? 'employee' : 'employees'}.</p>}
-      {b.metric === 'count' && <Counter b={b} who={null} p={p} />}
+      {all.length > 0 && <Marks b={b} who={team} p={p} all={all} />}
+      {b.metric === 'count' && !all.length && <Counter b={b} who={null} p={p} />}
     </>
   )
 }
-function Score({ b, s, p }: { b: Bonus; s: Staff; p: Period }) {
-  const { r, steps } = useOne(b, s.id, p)
+function Score({ b, s, p, shut }: { b: Bonus; s: Staff; p: Period; shut: boolean }) {
+  const { r, steps, all } = useOne(b, s.id, p)
+  const waiting = all.filter((x) => x.state === 'said').length
+  const [seen, setSeen] = useState<boolean>()
+  const shown = seen ?? (!shut || waiting > 0)
   const own = useRows('targets').some((t) => t.bonus_id === b.id && t.staff_id === s.id && t.steps.length)
   return (
     <div>
@@ -218,8 +230,12 @@ function Score({ b, s, p }: { b: Bonus; s: Staff; p: Period }) {
         <span className="cp-b cp-num">{pounds(r.pence)}</span>
       </div>
       <BonusTrack b={b} steps={steps} value={r.value} />
-      <div className="cp-2 cp-sm" style={{ marginTop: 5 }}>{toGo({ bonus: b, result: r, steps })}</div>
-      {b.metric === 'count' && <Counter b={b} who={s.id} p={p} />}
+      <div className="cp-row far wrap" style={{ marginTop: 5 }}>
+        <span className="cp-2 cp-sm">{toGo({ bonus: b, result: r, steps })}{waiting > 0 && `, ${waiting} to sign off`}</span>
+        {all.length > 0 && <Btn small as="plain" aria-expanded={shown} onClick={() => setSeen(!shown)}>{shown ? 'Hide measures' : 'Show measures'}</Btn>}
+      </div>
+      {all.length > 0 && shown && <Marks b={b} who={s.id} p={p} all={all} />}
+      {b.metric === 'count' && !all.length && <Counter b={b} who={s.id} p={p} />}
     </div>
   )
 }
@@ -257,7 +273,7 @@ function Give() {
       if (!kept.has(key)) kept.set(key, measure(all, p.from, p.to))
       for (const s of team) {
         if (!isFor(b, s.id)) continue
-        const r = resultFor(b, s.id, kept.get(key)!, listOf(all, 'targets'), listOf(all, 'counts'), p)
+        const r = resultFor(b, s.id, kept.get(key)!, { targets: listOf(all, 'targets'), counts: listOf(all, 'counts'), answers: listOf(all, 'answers'), ticks: listOf(all, 'ticks') }, p)
         const given = listOf(all, 'awards').find((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)
         if (r.pence || given) out.push({ b, p, s, r, given })
       }
@@ -274,7 +290,11 @@ function Give() {
   const unpaid = by ? due.filter((a) => a.paid_by === by) : due
   const [shown, more] = useSome(by ? unpaid : awards, 30)
   const sum = (a: { pence: number }[]) => a.reduce((n, x) => n + Number(x.pence), 0)
+  // one that is still to be looked at could change what somebody is due
+  const late = waitingFor(all).filter((w) => periodOf(w.b.period, w.from).to < today()).length
   return (
+    <>
+    {late > 0 && <Note more={<Btn small onClick={() => turn({ tab: 'now' })}>Review measures</Btn>}>{late === 1 ? 'One measure from a completed period is' : `${late} measures from completed periods are`} waiting for you to sign off. Do this before awarding the bonuses.</Note>}
     <div className="cp-cols even">
       <Card className="none" title="Earned in completed periods" more={todo.length > 1 && <Btn small as="lead" onClick={() => (todo.forEach(give), say(`${todo.length} bonuses awarded`))}>Award all {pounds(sum(todo.map((x) => x.r)))}</Btn>}>
         <div className="cp-btns" style={{ padding: '12px 16px' }}>
@@ -318,6 +338,7 @@ function Give() {
         {more}
       </Card>
     </div>
+    </>
   )
 }
 
@@ -387,6 +408,7 @@ function SetUp() {
   const bonuses = useRows('bonuses').slice().sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1))
   const staff = useCp((s) => s.all.staff)
   const targets = useRows('targets')
+  const full = useFull()
   return (
     <>
       {bonuses.length > 0 && (
@@ -403,7 +425,9 @@ function SetUp() {
                 </div>
                 <p className="cp-2 cp-sm">{b.who === 'team' ? 'Whole team' : b.staff.length ? b.staff.map((s) => firstName(staff[s])).join(', ') : 'All employees'}, {SPANS[b.period].each}</p>
                 <ul className="cp-steps">
-                  {b.pays === 'per' ? <li><b>{pounds(b.per_pence)}</b> per {b.metric === 'count' ? b.unit || 'unit' : METRICS[b.metric].one}{b.steps[0]?.at > 1 && `, from number ${b.steps[0].at}`}</li> : tidy(b.steps).map((s, i) => <li key={i}><b>{pounds(s.pence)}</b> at {amount(b, s.at)}</li>)}
+                  {b.checks.map((c) => <li key={c.id}>{c.pence > 0 && <><b>{pounds(c.pence)}</b> </>}{c.name}{c.metric && c.name.toLowerCase() !== levelOf(c).toLowerCase() && <span className="cp-2"> ({levelOf(c)})</span>}</li>)}
+                  {isMany(b) ? b.steps[0]?.pence > 0 && <li><b>{pounds(b.steps[0].pence)}</b> {b.checks.some((c) => c.pence) ? 'extra ' : ''}when {b.checks.length === 1 ? 'completed' : `all ${b.checks.length} are completed`}</li> : null}
+                  {isMany(b) ? null : b.pays === 'per' ? <li><b>{pounds(b.per_pence)}</b> per {b.metric === 'count' ? b.unit || 'unit' : METRICS[b.metric].one}{b.steps[0]?.at > 1 && `, from number ${b.steps[0].at}`}</li> : tidy(b.steps).map((s, i) => <li key={i}><b>{pounds(s.pence)}</b> at {amount(b, s.at)}</li>)}
                 </ul>
                 <p className="cp-2 cp-sm">Paid: {paidBy(b)}</p>
                 {own.length > 0 && <p className="cp-2 cp-sm">{own.map((t) => firstName(staff[t.staff_id])).join(', ')} {own.length === 1 ? 'has individual targets' : 'have individual targets'}</p>}
@@ -413,16 +437,25 @@ function SetUp() {
           })}
         </div>
       )}
+      {full && <Library />}
       <Ready />
     </>
   )
 }
 /** Some to begin with. */
 function Ready({ pick }: { pick?: () => void }) {
+  const full_ = useFull()
   return (
     <section className="cp-col">
       <h2 className="cp-h">Templates</h2>
       <div className="cp-cards">
+        {full_ && (
+          <button type="button" className="cp-card cp-col tight cp-ready" onClick={() => (pick?.(), open(<BonusForm many />))}>
+            <ListChecks size={18} />
+            <b className="cp-h">Several measures</b>
+            <span className="cp-2 cp-sm">Create your own list of measures, and sign off each one when it is completed</span>
+          </button>
+        )}
         {READY_MADE.map((r) => {
           const Icon = iconOf(r.bonus)
           return (
@@ -436,7 +469,7 @@ function Ready({ pick }: { pick?: () => void }) {
         <button type="button" className="cp-card cp-col tight cp-ready" onClick={() => (pick?.(), open(<BonusForm />))}>
           <Plus size={18} />
           <b className="cp-h">Custom scheme</b>
-          <span className="cp-2 cp-sm">Define your own measure, targets and payments</span>
+          <span className="cp-2 cp-sm">Choose one measure, with your own targets and payments</span>
         </button>
       </div>
     </section>
@@ -445,7 +478,7 @@ function Ready({ pick }: { pick?: () => void }) {
 const Start = () => <Sheet wide title="New bonus scheme"><Ready pick={close} /></Sheet>
 
 type Draft = Omit<Bonus, keyof Row>
-const BLANK: Draft = { name: '', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 10, pence: 5000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0 }
+const BLANK: Draft = { name: '', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 10, pence: 5000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, checks: [] }
 const USUAL: Record<Metric, Step[]> = {
   jobs: [{ at: 12, pence: 5000 }, { at: 16, pence: 10000 }], value: [{ at: 8000, pence: 10000 }, { at: 12000, pence: 20000 }], hours: [{ at: 140, pence: 5000 }, { at: 160, pence: 10000 }], first_time: [{ at: 85, pence: 4000 }, { at: 95, pence: 8000 }],
   on_time: [{ at: 85, pence: 4000 }, { at: 95, pence: 8000 }], photos: [{ at: 80, pence: 2500 }, { at: 100, pence: 5000 }], certs: [{ at: 5, pence: 2500 }, { at: 10, pence: 6000 }], reviews: [{ at: 1, pence: 1500 }, { at: 3, pence: 6000 }], count: [{ at: 1, pence: 2500 }],
@@ -489,11 +522,16 @@ function Money({ value, set: to }: { value: number; set: (p: number) => void }) 
   return <input className="cp-input cp-num" inputMode="decimal" value={text} onFocus={(e) => e.target.select()} onChange={(e) => /^\d*\.?\d{0,2}$/.test(e.target.value) && (setText(e.target.value), to(Math.round(Number(e.target.value) * 100) || 0))} />
 }
 
-export function BonusForm({ was, from }: { was?: Bonus; from?: Partial<Draft> }) {
+export function BonusForm({ was, from, many: startMany }: { was?: Bonus; from?: Partial<Draft>; many?: boolean }) {
   const all = useCp((s) => s.all)
   const team = useHands()
-  const many = useRows('bonuses').length
-  const [b, setB] = useState<Draft>(() => (was ? (({ id: _i, created_at: _c, updated_at: _u, ...x }) => x)(was) : { ...BLANK, sort: many, ...from }))
+  const last_ = useRows('bonuses').length
+  const full = useFull()
+  const [many, setMany] = useState(was ? isMany(was) : !!startMany)
+  const [each, setEach] = useState(!!was?.checks.some((c) => c.pence > 0))
+  // what all of them pay together
+  const [whole, setWhole] = useState<number | null>(was && isMany(was) ? Number(was.steps[0]?.pence ?? 0) || null : null)
+  const [b, setB] = useState<Draft>(() => (was ? (({ id: _i, created_at: _c, updated_at: _u, ...x }) => x)(was) : { ...BLANK, sort: last_, ...from }))
   const put = (x: Partial<Draft>) => setB((y) => ({ ...y, ...x }))
   const had = useRows('targets').filter((t) => t.bonus_id === was?.id)
   const [own, setOwn] = useState<Record<ID, Step[]>>(() => Object.fromEntries(had.filter((t) => t.steps.length).map((t) => [t.staff_id, t.steps])))
@@ -511,18 +549,23 @@ export function BonusForm({ was, from }: { was?: Bonus; from?: Partial<Draft> })
     const ms = measure(all, last.from, last.to)
     const asBonus = { ...b, steps, id: was?.id ?? '', created_at: '', updated_at: '' } as Bonus
     const targets = Object.entries(own).map(([staff_id, x]) => ({ id: staff_id, bonus_id: asBonus.id, staff_id, steps: x, created_at: '', updated_at: '' }))
-    return team.filter((s) => isFor(b, s.id)).map((s) => ({ s, r: resultFor(asBonus, s.id, ms, targets, listOf(all, 'counts'), last) }))
+    return team.filter((s) => isFor(b, s.id)).map((s) => ({ s, r: resultFor(asBonus, s.id, ms, { targets, counts: listOf(all, 'counts'), answers: [], ticks: [] }, last) }))
   }, [all, b, own, last.from, last.to, team.length])
   const cost = before.reduce((n, x) => n + x.r.pence, 0)
-  const ready = b.name.trim() && steps.length > 0 && (!some || b.staff.length > 0) && (b.paid_by !== 'other' || !!b.paid_how.trim())
+  const paying = each ? b.checks.some((c) => c.pence > 0) : !!whole
+  const ready = b.name.trim() && (many ? b.checks.length > 0 && paying : steps.length > 0) && (!some || b.staff.length > 0) && (b.paid_by !== 'other' || !!b.paid_how.trim())
   const save = () => {
     if (!ready) return
-    const row = { ...b, name: b.name.trim(), note: b.note.trim(), paid_how: b.paid_how.trim(), steps, staff: some ? b.staff : [] }
+    const checks = many ? b.checks.map((c) => ({ ...c, pence: each ? c.pence : 0 })) : []
+    // several measures are kept as something counted by hand, which is what an older version of the app takes them for
+    const kind = many ? { metric: 'count' as const, unit: checks.length === 1 ? 'measure' : 'measures', pays: 'top' as const, per_pence: 0, steps: [{ at: checks.length, pence: whole ?? 0 }] } : { steps }
+    const row = { ...b, name: b.name.trim(), note: b.note.trim(), paid_how: b.paid_how.trim(), ...kind, checks, staff: some ? b.staff : [] }
     const id = was?.id ?? add('bonuses', row)
     if (was) set('bonuses', was.id, row)
+    if (checks.length) saveMeasures(checks, id)
     for (const s of team) {
       const t = had.find((x) => x.staff_id === s.id)
-      const theirs = b.who === 'each' && own[s.id] ? tidy(own[s.id]) : []
+      const theirs = !many && b.who === 'each' && own[s.id] ? tidy(own[s.id]) : []
       if (t && !theirs.length) del('targets', t.id)
       else if (t && JSON.stringify(t.steps) !== JSON.stringify(theirs)) set('targets', t.id, { steps: theirs })
       else if (!t && theirs.length) add('targets', { bonus_id: id, staff_id: s.id, steps: theirs })
@@ -533,7 +576,32 @@ export function BonusForm({ was, from }: { was?: Bonus; from?: Partial<Draft> })
   }
   return (
     <Sheet wide title={was ? was.name : 'New bonus scheme'} foot={<Btn as="lead" big disabled={!ready} onClick={save}>{was ? 'Save' : 'Create scheme'}</Btn>}>
-      <Text label="Scheme name" value={b.name} set={(name) => put({ name })} placeholder="Jobs completed" />
+      <Text label="Scheme name" value={b.name} set={(name) => put({ name })} placeholder={many ? 'Monthly standards' : 'Jobs completed'} />
+      {full && (
+        <Named label="What it is based on">
+          <Seg full label="What it is based on" value={many ? 'many' : 'one'} set={(v) => setMany(v === 'many')} options={[['one', 'One measure with targets'], ['many', 'Several measures']]} />
+        </Named>
+      )}
+      {many && (
+        <>
+          <Named label={b.checks.length ? `Measures (${b.checks.length})` : 'Measures'}>
+            <p className="cp-hint" style={{ marginBottom: 8 }}>Add everything that you want completed. Employees mark each one as completed or not and can add photos. Only you can sign them off.</p>
+            <CheckList checks={b.checks} set={(checks) => put({ checks })} each={each} />
+          </Named>
+          <div className="cp-two">
+            <Choose label="Period" value={b.period} set={(period: Span) => put({ period })} options={(Object.keys(SPANS) as Span[]).map((k) => [k, SPANS[k].each[0].toUpperCase() + SPANS[k].each.slice(1)])} />
+            <Choose label="Applies to" value={b.who} set={(who) => put({ who })} options={[['each', 'Each employee individually'], ['team', 'The team as a whole']]} />
+          </div>
+          <Named label="Amount payable">
+            <Seg full label="Amount payable" value={each ? 'each' : 'all'} set={(v) => setEach(v === 'each')} options={[['all', 'One amount for all'], ['each', 'Amount for each']]} />
+            {each && <p className="cp-hint">Enter the amount beside each measure above.</p>}
+          </Named>
+          <Pounds label={each ? 'Extra when all of them are completed' : 'Amount when all of them are completed'} optional={each} value={whole} set={setWhole} />
+          <HowPaid value={b} set={({ paid_by, paid_how }) => put({ paid_by, paid_how })} />
+          {paying && b.checks.length > 0 && <Note as="info">Up to <b className="cp-b">{pounds((whole ?? 0) + (each ? b.checks.reduce((n, c) => n + c.pence, 0) : 0))}</b> per employee, {SPANS[b.period].each}. {paidShort(b)}.</Note>}
+        </>
+      )}
+      {!many && (<>
       <div className="cp-field">
         <span className="cp-label">Measure</span>
         <div className="cp-chips" role="group" aria-label="Measure">
@@ -577,9 +645,10 @@ export function BonusForm({ was, from }: { was?: Bonus; from?: Partial<Draft> })
         <p className="cp-2 cp-sm">Move the slider to preview the payment at each level.</p>
       </section>
       {m.percent && <div className="cp-row far"><div><div className="cp-b">Minimum number of jobs</div><div className="cp-hint">Percentages are only counted once this many jobs are completed.</div></div><Stepper label="At least" value={b.at_least} max={50} show={(v) => `${v} jobs`} set={(at_least) => put({ at_least })} /></div>}
+      </>)}
       <Toggle on={some} set={(v) => (setSome(v), !v && put({ staff: [] }))} hint="When off, the scheme includes all current and future employees.">Limit to selected employees</Toggle>
       {some && <Who value={b.staff} set={(staff) => put({ staff })} among={team} />}
-      {b.who === 'each' && b.pays !== 'per' && team.length > 0 && (
+      {!many && b.who === 'each' && b.pays !== 'per' && team.length > 0 && (
         <div className="cp-field">
           <span className="cp-label">Individual targets</span>
           <div className="cp-col">
@@ -599,7 +668,7 @@ export function BonusForm({ was, from }: { was?: Bonus; from?: Partial<Draft> })
         <span className="cp-label">Icon</span>
         <div className="cp-chips">{Object.entries(ICONS).map(([k, Icon]) => <button key={k} type="button" className="cp-chip" aria-pressed={iconOf(b) === Icon} aria-label={k} onClick={() => put({ icon: k })}><Icon size={17} /></button>)}</div>
       </div>
-      {b.metric !== 'count' && before.length > 0 && (
+      {!many && b.metric !== 'count' && before.length > 0 && (
         <Note as="info">
           <b className="cp-b">Based on {last.name}, this scheme would have paid {pounds(cost)} in total</b>
           <div className="cp-sm">{before.map((x) => `${firstName(x.s)}: ${pounds(x.r.pence)} (${amount(b, x.r.value)})`).join(', ')}</div>
@@ -645,7 +714,7 @@ export function AddReview({ job, was }: { job?: ID; was?: import('../model/types
   const j = useRow('jobs', on)
   const [stars, setStars] = useState(was?.stars ?? 5)
   const [text, setText] = useState(was?.text ?? '')
-  const [who, setWho] = useState(was?.who ?? clients[j?.client_id ?? '']?.name ?? '')
+  const [who, setWho] = useState(was?.who ?? clientOf(j, clients)?.name ?? '')
   const [place, setPlace] = useState(was?.place ?? '')
   const [staff, setStaff] = useState<ID[]>(was?.staff ?? j?.staff ?? [])
   const [day, setDay] = useState(was?.on_day ?? today())
@@ -654,7 +723,7 @@ export function AddReview({ job, was }: { job?: ID; was?: import('../model/types
     const x = jobs.find((y) => y.id === id)
     if (!x) return
     setStaff(x.staff)
-    setWho(clients[x.client_id ?? '']?.name ?? who)
+    setWho(clientOf(x, clients)?.name ?? who)
   }
   const save = () => {
     const row = { job_id: on || null, stars, text: text.trim(), who: who.trim(), place: place.trim(), staff, on_day: day }

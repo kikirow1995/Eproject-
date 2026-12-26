@@ -1,30 +1,11 @@
-// What there is of the Certiphase section in the rest of the app: the ways in to it, and what is shown while it
-// is fetched. The section itself is in src/certiphase.
+// What there is of the Certiphase section in the rest of the app: the way in to it on the sign-in page, and what is
+// shown while it is fetched. (Between the two there is a bar: Sides.tsx.) The section itself is in src/certiphase.
 
 import { ChevronRight } from 'lucide-react'
 import logo from '../certiphase/ui/logo.svg'
-import { useStore } from '../model/store'
 import { setSide } from './side'
 import { lookNow } from './skin'
-import { useAccount } from './state'
 import './team.css'
-
-/** On the front page, for whoever may go in. */
-export function TeamCard() {
-  const boss = useAccount((s) => s.me?.role === 'creator')
-  const news = useAccount((s) => s.news)
-  return (
-    <button className="team-card" onClick={() => useStore.getState().setUi({ screen: 'certiphase' })} data-tour="home-certiphase">
-      <img src={logo} alt="" />
-      <span>
-        <b>Certiphase Electrical</b>
-        <span>{boss ? 'Jobs, scheduling, timesheets, leave and bonuses for your employees' : 'Your jobs, calendar, timesheet, leave and bonus'}</span>
-      </span>
-      {!!news && <em>{news} unread</em>}
-      <ChevronRight size={18} />
-    </button>
-  )
-}
 
 /** On EProject's own sign-in page. */
 export const TeamWay = () => (

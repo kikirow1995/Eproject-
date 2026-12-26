@@ -12,6 +12,7 @@ import { Tag } from '../ui/brand'
 import { Btn, Card, Choose, Empty, Field, Head, Item, Live, oneOf, Seg, Stepper, Text, Toggle, WorkDays } from '../ui/kit'
 import { go, say, turn, useNav } from '../ui/nav'
 import { useNight } from '../ui/ways'
+import { LinkCard } from './Linked'
 
 const TABS = ['company', 'numbers', 'day', 'lists'] as const
 /** Change some of what is chosen, and leave the rest as it is. */
@@ -62,6 +63,7 @@ function Company() {
         </div>
       </Card>
       <div className="cp-col">
+        <LinkCard />
         <Card title="Customer reviews">
           <Line label="Review page link" hint="For example, your Google review page. You can send this link to customers from a completed job."><Live value={c.review} save={(review) => put({ review })} placeholder="https://" /></Line>
         </Card>

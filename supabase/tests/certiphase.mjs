@@ -65,7 +65,7 @@ const ago = (h) => new Date(Date.now() - h * 3600000).toISOString()
 const today = (n = 0) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
 // what the last run left behind, which some of the counts below would take for their own
-sql('delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits')
+sql('delete from cp_links; delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits')
 
 // ── the creator adds people ──
 const boss = await join('boss', { role: 'engineer', company: 'Certiphase Electrical' })
@@ -105,7 +105,7 @@ const jo = await (async () => {
 })()
 
 // ── nobody else gets anywhere near it ──
-const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'leave', 'bonuses', 'targets', 'counts', 'awards', 'reviews', 'posts', 'seen', 'quals', 'kit', 'costs', 'alerts', 'log']
+const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'posts', 'seen', 'quals', 'kit', 'costs', 'alerts', 'log']
 for (const t of tables) {
   is(`signed out: nothing in ${t}`, (await call(`/rest/v1/cp_${t}?select=*`)).ok, false)
   is(`an outsider: nothing in ${t}`, [(await outsider.get(`cp_${t}?select=id`)).rows, (await customer.get(`cp_${t}?select=id`)).rows], [0, 0])
@@ -405,6 +405,133 @@ is('what they did is kept', [(await boss.get(`cp_times?staff_id=eq.${sam.id}&sel
 is('let back in', [(await boss.fn('people', { do: 'restore', id: sam.id })).ok, (await as(sam.email)).signedIn, (await (await as(sam.email, sam.id)).stand()).team], [true, true, true])
 is('nobody can take the creator off', (await boss.fn('people', { do: 'remove', id: boss.id })).ok, false)
 is('nor can they take themselves off', (await boss.set(`cp_staff?id=eq.${boss.id}`, { active: false, boss: false })).data.map((x) => [x.active, x.boss])[0], [true, true])
+
+// ── what customers pay ──
+const sam2 = await as(sam.email, sam.id)
+{
+  const j = (await boss.add('cp_jobs', { title: 'To be paid for', client_id: client.id, staff: [sam.id] })).data[0]
+  const paid = async () => (await boss.get(`cp_money?id=eq.${j.id}&select=paid_on`)).data[0]?.paid_on ?? null
+  await boss.add('cp_money', { id: j.id, invoice_pence: 10000, vat_pence: 2000, invoiced_on: today(-9) })
+  await boss.add('cp_payments', { job_id: j.id, on_day: today(-8), pence: 4000, note: 'Deposit' })
+  is('a deposit is not the whole of it', await paid(), null)
+  const last = (await boss.add('cp_payments', { job_id: j.id, on_day: today(-2), pence: 8000, how: 'card' })).data[0]
+  is('it is paid on the day that the last of it came in', await paid(), today(-2))
+  is('and who wrote it down is kept', last.by_id, boss.id)
+  const back = (await boss.add('cp_payments', { job_id: j.id, on_day: today(-1), pence: -1000 })).data[0]
+  is('and not once some has been given back', await paid(), null)
+  await boss.del(`cp_payments?id=eq.${back.id}`)
+  is('or it has been put right', await paid(), today(-2))
+  await boss.set(`cp_money?id=eq.${j.id}`, { invoice_pence: 20000 })
+  is('a bigger invoice is not paid by it', await paid(), null)
+  await boss.set(`cp_money?id=eq.${j.id}`, { invoice_pence: 10000, paid_on: null })
+  is('the payments say so, and not a date typed in beside them', await paid(), today(-2))
+  await boss.del(`cp_payments?job_id=eq.${j.id}`)
+  is('with none left it is unpaid again', await paid(), null)
+  await boss.set(`cp_money?id=eq.${j.id}`, { paid_on: today(-3) })
+  is('with none ever kept, the date is as it was typed', await paid(), today(-3))
+  is('nothing is not a payment', (await boss.add('cp_payments', { job_id: j.id, on_day: today(), pence: 0 })).ok, false)
+  await boss.add('cp_payments', { job_id: j.id, on_day: today(), pence: 12000 })
+  is('an employee on the job sees none of it, and cannot add to it', [(await sam2.get('cp_payments?select=id')).rows, (await sam2.add('cp_payments', { job_id: j.id, on_day: today(), pence: 1 })).ok, (await sam2.set(`cp_payments?job_id=eq.${j.id}`, { pence: 1 })).rows, (await sam2.del(`cp_payments?job_id=eq.${j.id}`)).rows], [0, false, 0, 0])
+}
+
+// ── the archive ──
+{
+  const c = (await boss.add('cp_clients', { name: 'Miss Winters', phone: '07700 900456', address: '9 Mill Lane', postcode: 'LS2 7AA' })).data[0]
+  const j = (await boss.add('cp_jobs', { title: 'Garden lights', client_id: c.id, staff: [sam.id] })).data[0]
+  const filed = async () => (await boss.get(`cp_jobs?id=eq.${j.id}&select=filed`)).data[0].filed
+  const note = (await sam2.add('cp_notes', { job_id: j.id, text: 'Keys are with next door' })).data[0]
+  const path = `jobs/${j.id}/${id()}.jpg`
+  await sam2.put(path, 'image/jpeg')
+  const photo = (await sam2.add('cp_files', { job_id: j.id, kind: 'after', path, name: 'After.jpg', type: 'image/jpeg' })).data[0]
+  is('a job that is going on has its client as they are', await filed(), null)
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'finished' })
+  is('and one that is finished', await filed(), null)
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'closed' })
+  is('put away, it keeps them as they were', [(await filed()).name, (await filed()).phone, (await filed()).postcode], ['Miss Winters', '07700 900456', 'LS2 7AA'])
+  await boss.set(`cp_clients?id=eq.${c.id}`, { name: 'Mrs Hill', phone: '07700 900789' })
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { access: 'Side gate', filed: { name: 'Made up' } })
+  is('whatever happens to them, or to the job, afterwards', (await filed()).name, 'Miss Winters')
+  is('what is on it cannot be changed by whoever did it', [(await sam2.set(`cp_notes?id=eq.${note.id}`, { text: 'x' })).ok, (await sam2.del(`cp_notes?id=eq.${note.id}`)).ok, (await sam2.del(`cp_files?id=eq.${photo.id}`)).ok, (await sam2.set(`cp_files?id=eq.${photo.id}`, { caption: 'x' })).ok], [false, false, false, false])
+  is('nor its photos taken out of the store', [(await sam2.drop(path)).ok, (await sam2.file(path)).ok], [false, true])
+  is('and they are told why', /archived, so its records/.test((await sam2.del(`cp_notes?id=eq.${note.id}`)).data.message ?? ''))
+  is('one that was written with no signal still goes in', (await sam2.add('cp_notes', { job_id: j.id, text: 'Late' })).ok)
+  is('the creator can still add a certificate and put things right', [(await boss.add('cp_certs', { job_id: j.id, kind: 'EIC' })).ok, (await boss.set(`cp_notes?id=eq.${note.id}`, { text: 'Keys are with number 7' })).rows], [true, 1])
+  const no = await boss.del(`cp_jobs?id=eq.${j.id}`)
+  is('it cannot be deleted, even by the creator, until it is brought back out', [no.ok, /Restore it before/.test(no.data.message ?? ''), (await boss.get(`cp_jobs?id=eq.${j.id}`)).rows], [false, true, 1])
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'finished' })
+  is('brought back out, it goes by the client as they are now', await filed(), null)
+  is('and is theirs to change again', (await sam2.set(`cp_notes?id=eq.${note.id}`, { text: 'Keys are back' })).rows, 1)
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'closed' })
+  is('put away again, it is as they are by then', (await filed()).name, 'Mrs Hill')
+  const gone = await boss.del(`cp_clients?id=eq.${c.id}`)
+  is('nor can whoever it was for', [gone.ok, /Archive the client instead/.test(gone.data.message ?? '')], [false, true])
+}
+
+// ── certificates that are for a client, and what is linked ──
+{
+  const c = (await boss.add('cp_clients', { name: 'Dr Shaw' })).data[0]
+  const j = (await boss.add('cp_jobs', { title: 'EICR', client_id: c.id, staff: [sam.id] })).data[0]
+  const path = `boss/certs/${id()}.pdf`
+  await boss.put(path, 'application/pdf')
+  const f = (await boss.add('cp_files', { kind: 'certificate', path, name: 'EICR.pdf', type: 'application/pdf', hidden: true })).data[0]
+  const x = (await boss.add('cp_certs', { client_id: c.id, kind: 'EICR', number: 'E-1', file_id: f.id, eproject: 'ep-1' })).data[0]
+  is('one can be on file for a client with no job', [x.job_id, x.client_id], [null, c.id])
+  is('it is for one or the other', [(await boss.add('cp_certs', { kind: 'EICR' })).ok, (await boss.add('cp_certs', { kind: 'EICR', client_id: c.id, job_id: j.id })).ok], [false, false])
+  is('and nobody else sees it, or its PDF', [(await sam2.get(`cp_certs?id=eq.${x.id}`)).rows, (await sam2.get(`cp_files?id=eq.${f.id}`)).rows, (await sam2.file(path)).ok], [0, 0, false])
+  await boss.set(`cp_certs?id=eq.${x.id}`, { client_id: null, job_id: j.id })
+  is('put with a job, whoever is on it can read it', [(await sam2.get(`cp_certs?id=eq.${x.id}`)).rows, (await sam2.get(`cp_files?id=eq.${f.id}&select=job_id,hidden`)).data, (await sam2.file(path)).ok], [1, [{ job_id: j.id, hidden: false }], true])
+  await boss.set(`cp_certs?id=eq.${x.id}`, { client_id: c.id, job_id: null })
+  is('and taken off it again, they cannot', [(await sam2.get(`cp_files?id=eq.${f.id}`)).rows, (await sam2.file(path)).ok], [0, false])
+  is('a client with a certificate stays', (await boss.del(`cp_clients?id=eq.${c.id}`)).ok, false)
+  const link = (await boss.add('cp_links', { kind: 'cert', eproject: 'ep-1', cert_id: x.id })).data[0]
+  is('the same thing is linked once', (await boss.add('cp_links', { kind: 'cert', eproject: 'ep-1' })).ok, false)
+  await boss.del(`cp_certs?id=eq.${x.id}`)
+  is('and the link stays when it has been deleted, so that it is not brought back', (await boss.get(`cp_links?id=eq.${link.id}&select=eproject,cert_id`)).data, [{ eproject: 'ep-1', cert_id: null }])
+  is('employees are told nothing of links', [(await sam2.get('cp_links?select=id')).rows, (await sam2.add('cp_links', { kind: 'cert', eproject: 'mine' })).ok], [0, false])
+}
+
+// ── measures ──
+{
+  await sql('delete from cp_alerts')
+  const [van, tools, count] = [id(), id(), id()]
+  const from_on = `${today().slice(0, 8)}01`
+  const checks = [{ id: van, name: 'Van clean', about: '', photo: true, pence: 1000 }, { id: tools, name: 'Tools tagged', about: '', photo: false, pence: 500 }, { id: count, name: 'Ten certificates', about: '', photo: false, pence: 0, metric: 'certs', at: 10 }]
+  const b = (await boss.add('cp_bonuses', { name: 'Standards', metric: 'count', steps: [{ at: 3, pence: 0 }], checks })).data[0]
+  const one = { bonus_id: b.id, check_id: van, staff_id: sam.id, from_on }
+  is('an employee sees the measures', (await sam2.get(`cp_bonuses?id=eq.${b.id}&select=checks`)).data[0].checks.map((c) => c.name), ['Van clean', 'Tools tagged', 'Ten certificates'])
+  is('but cannot change them', (await sam2.set(`cp_bonuses?id=eq.${b.id}`, { checks: [] })).rows, 0)
+  is('and is told how they are doing at the ones that are counted', (await sam2.rpc('cp_measures', { from_on: today(-30), to_on: today() })).data.some((m) => m.metric === 'certs'), (await boss.rpc('cp_measures', { from_on: today(-30), to_on: today() })).data.some((m) => m.metric === 'certs' && m.staff_id === sam.id))
+  const said = await sam2.add('cp_answers', { ...one, said: 'not', note: 'Rained off' })
+  is('they say that it is not done', [said.ok, (await boss.told('measure')).map((x) => [x.title, x.text])], [true, [['Sam did not complete: Van clean', 'Rained off']]])
+  const a = said.data[0]
+  is('and then that it is', [(await sam2.set(`cp_answers?id=eq.${a.id}`, { said: 'done', note: '' })).rows, (await boss.told('measure'))[0].title], [1, 'Sam completed: Van clean'])
+  const path = `staff/${sam.id}/${id()}.jpg`
+  await sam2.put(path, 'image/jpeg')
+  const photo = await sam2.add('cp_files', { staff_id: sam.id, kind: 'photo', path, name: 'Van.jpg', type: 'image/jpeg', for_id: a.id })
+  is('with a photo to show it, which the creator sees', [photo.ok, (await boss.get(`cp_files?for_id=eq.${a.id}`)).rows, (await boss.file(path)).ok], [true, 1, true])
+  is('and the others do not', [(await jo.get(`cp_files?for_id=eq.${a.id}`)).rows, (await jo.file(path)).ok, (await jo.get(`cp_answers?id=eq.${a.id}`)).rows], [0, false, 0])
+  is('they cannot tick it off themselves', [(await sam2.add('cp_ticks', { ...one, passed: true })).ok, (await boss.get(`cp_ticks?bonus_id=eq.${b.id}`)).rows], [false, 0])
+  is('or say it for somebody else', (await sam2.add('cp_answers', { ...one, staff_id: jo.id, said: 'done' })).ok, false)
+  is('or for one that is counted, or that there is not', [(await sam2.add('cp_answers', { ...one, check_id: count, said: 'done' })).ok, (await sam2.add('cp_answers', { ...one, check_id: id(), said: 'done' })).ok], [false, false])
+  const t = (await boss.add('cp_ticks', { ...one, passed: false, reply: 'The racking is still untidy' })).data[0]
+  is('sent back, they are told why', [t.by_id, (await sam2.told('measure')).map((x) => [x.title, x.text])], [boss.id, [['Not signed off: Van clean', 'The racking is still untidy']]])
+  is('and cannot change what was said', [(await sam2.set(`cp_ticks?id=eq.${t.id}`, { passed: true })).rows, (await sam2.del(`cp_ticks?id=eq.${t.id}`)).rows, (await boss.get(`cp_ticks?id=eq.${t.id}&select=passed`)).data[0].passed], [0, 0, false])
+  is('they can answer it again', (await sam2.set(`cp_answers?id=eq.${a.id}`, { note: 'Tidied' })).rows, 1)
+  await boss.set(`cp_ticks?id=eq.${t.id}`, { passed: true, reply: '' })
+  is('ticked off, they are told', (await sam2.told('measure'))[0].title, 'Signed off: Van clean')
+  is('and it is as it was from then on, with its photos', [(await sam2.set(`cp_answers?id=eq.${a.id}`, { said: 'not' })).ok, (await sam2.del(`cp_files?id=eq.${photo.data[0].id}`)).ok, (await sam2.drop(path)).ok, (await boss.file(path)).ok], [false, false, false, true])
+  is('nobody else is told how they did', (await jo.get(`cp_ticks?bonus_id=eq.${b.id}`)).rows, 0)
+  await boss.set(`cp_bonuses?id=eq.${b.id}`, { who: 'team' })
+  is('unless the team shares it', [(await jo.get(`cp_ticks?bonus_id=eq.${b.id}`)).rows, (await jo.get(`cp_answers?bonus_id=eq.${b.id}`)).rows], [1, 1])
+  await boss.set(`cp_bonuses?id=eq.${b.id}`, { who: 'each', staff: [jo.id] })
+  is('one that is not for them is not theirs to answer', (await sam2.add('cp_answers', { ...one, check_id: tools, said: 'done' })).ok, false)
+  await boss.del(`cp_bonuses?id=eq.${b.id}`)
+  is('with the bonus gone, so is all that was said about it', [(await boss.get('cp_answers?select=id')).rows, (await boss.get('cp_ticks?select=id')).rows], [0, 0])
+}
+{
+  const got = (await boss.rpc('cp_pull')).data
+  is('all of it is fetched at once', ['payments', 'links', 'answers', 'ticks'].every((t) => t in got.counts))
+}
 
 // ── a job is taken away ──
 is('a job goes, with what was on it, and the hours are kept', [(await boss.del(`cp_jobs?id=eq.${j1.id}`)).rows, (await boss.get(`cp_notes?job_id=eq.${j1.id}`)).rows, (await boss.get(`cp_times?staff_id=eq.${sam.id}&select=job_id`)).data], [1, 0, [{ job_id: null }, { job_id: null }]])

@@ -16,6 +16,7 @@ import { Btn, Card, cls, Empty, Head, Item, Name, Pill, useNow } from '../ui/kit
 import { useClientOf, VisitRow, Ways } from '../ui/jobbits'
 import { go, open } from '../ui/nav'
 import { OnPhoneOnce } from '../ui/OnPhone'
+import { Marks } from './Measures'
 import { ClockOff, ClockOnTo, openWrap } from './WrapUp'
 import { AskLeave } from './Leave'
 import { AddNote, PhotosFor } from './JobSheets'
@@ -208,6 +209,7 @@ function BonusCard() {
         </div>
       </div>
       <BonusTrack b={best.bonus} steps={best.steps} value={best.result.value} />
+      {best.all.length > 0 && <Marks b={best.bonus} who={me.id} p={best.period} all={best.all} />}
       {doing.length > 1 && (
         <div className="cp-list" style={{ marginTop: 16 }}>
           {doing.slice(1).map((d) => {

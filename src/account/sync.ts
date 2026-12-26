@@ -550,7 +550,11 @@ export function syncNow(sent = false): Promise<void> {
         void countNews().catch(() => {})
         // sooner or later it has to stop and say how it got on: there is another go in a minute
       } while (again && ++go < 5)
-      if (!lost && !stuck.length) allRound = Date.now()
+      if (!lost && !stuck.length) {
+        allRound = Date.now()
+        // everything is as it is in the account: now it can be told what the Certiphase part has not got
+        if (useAccount.getState().me?.role === 'creator') void import('./certiphaseLink').then((m) => m.linkUp()).catch((e) => console.warn('The two sides could not be gone through:', e))
+      }
       useAccount.setState({ sync: lost || stuck.length ? 'waiting' : 'idle', stuck: stuck.length ? [...new Set(stuck)] : undefined, ...(lost ? {} : { synced: Date.now() }) })
     } catch (e) {
       if (!(e instanceof Error && e.message === 'out of reach')) console.warn('Not in step with the account yet:', e)

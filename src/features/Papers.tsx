@@ -5,7 +5,7 @@ import { Building2, CalendarClock, ChevronRight, Copy, Eye, Hash, House, ListChe
 import { useEffect, useMemo, useState } from 'react'
 import { monthOf, onlyPaper, underHeadings, type Heading } from '../model/arrange'
 import { byName, folderOf, isAway, pathName } from '../model/filing'
-import { clientNamed, clientsOf, noParty, underName } from '../model/party'
+import { clientNamed, noParty, underName } from '../model/party'
 import { findPapers, owing, paperRows, STATE_WORD, usedTwice, type InvoiceStep, type PaperKind, type PaperRow, type QuoteStep } from '../model/papers'
 import { fmtDate } from '../model/progress'
 import { money } from '../model/quote'
@@ -18,7 +18,7 @@ import { PaperIcon } from '../ui/Kind'
 import { Empty, Modal, Seg, Text } from '../ui/kit'
 import { jobSheet, openAt, run, showClient, useFiling } from './jobs'
 import { anotherMonth, answerIs, deletePaper, invoiceIs, lookAtPaper, makeInvoiceOf, newNumber, openPaper, sameAgain, sendPaper, startPaper, type PaperAt } from './papers'
-import { AllForThem, WhoBox } from './Who'
+import { AllForThem, useAllClients, WhoBox } from './Who'
 import './work.css'
 
 const TONE: Record<PaperRow['state'], string> = { draft: '', waiting: 'blue', accepted: 'ok', invoiced: '', declined: '', old: 'warn', owed: 'warn', late: 'bad', paid: 'ok' }
@@ -310,7 +310,8 @@ const JobWords = ({ m }: { m: ProjectMeta }) => (
 export function NewPaper({ kind: first, job, client, who: given, onClose }: { kind: PaperKind; job?: ID; /** The name of who it is for, where that is known already. */ client?: string; /** The same, for somebody who may be on no job yet. */ who?: Party; onClose: () => void }) {
   const index = useStore((s) => s.index)
   const here = useStore((s) => (s.ui.screen === 'project' && s.project && !s.project.shared ? s.project.id : undefined))
-  const theirs = useMemo(() => (client || given?.name ? clientNamed(clientsOf(index), client || given!.name) : undefined), [index, client, given])
+  const list = useAllClients()
+  const theirs = useMemo(() => (client || given?.name ? clientNamed(list, client || given!.name) : undefined), [list, client, given])
   const jobs = (theirs?.jobs ?? (given ? [] : index)).filter((m) => !m.sharedBy && (!onlyPaper(m) || m.id === job))
   const [kind, setKind] = useState(first)
   const [way, setWay] = useState<'job' | 'client'>(jobs.length ? 'job' : 'client')

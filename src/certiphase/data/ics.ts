@@ -1,6 +1,6 @@
 // Somebody's calendar as a file that a phone, Outlook or Google will take in.
 
-import { oneLine, placeOf } from '../model/jobs'
+import { oneLine, placeOf, clientOf } from '../model/jobs'
 import type { All, Visit } from '../model/types'
 import { addDays, dayOf } from '../model/when'
 
@@ -26,7 +26,7 @@ export const fold = (l: string): string => {
 export function ics(all: All, visits: Visit[]): Blob {
   const rows = visits.flatMap((v) => {
     const j = v.job_id ? all.jobs[v.job_id] : undefined
-    const c = j?.client_id ? all.clients[j.client_id] : undefined
+    const c = clientOf(j, all.clients)
     const p = j ? placeOf(j, c) : undefined
     const when = v.all_day ? [`DTSTART;VALUE=DATE:${dayOf(v.starts).replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(dayOf(v.ends), 1).replace(/-/g, '')}`] : [`DTSTART:${stamp(v.starts)}`, `DTEND:${stamp(v.ends)}`]
     return [

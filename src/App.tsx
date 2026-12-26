@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, Building2, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobMenuHost } from './features/JobMenu'
@@ -23,6 +23,7 @@ import { doneSendingCert, useSendingCert } from './certs/sending'
 import { Logo, useCompany } from './ui/Company'
 import { useSide, setSide } from './account/side'
 import { doneAsking, doneSaying, onTeam, useAccount, type Role } from './account/state'
+import { Sides, toCertiphase } from './account/Sides'
 import { Waiting } from './account/TeamBits'
 
 // Home comes with the app; every other page follows it, the ones used most first
@@ -77,9 +78,8 @@ const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. 
 /** Pressed while that page is showing, its button goes to the start of it. */
 const TOP: Partial<Record<UI['screen'], Partial<UI>>> = { tools: { calc: undefined }, jobs: { jobsAt: undefined }, library: { libKind: undefined, libView: 'certs', templateId: undefined } }
 
-/** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. `team`: only for the people at Certiphase. */
-const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; team?: boolean; phone?: boolean }[] = [
-  { id: 'certiphase', label: 'Certiphase', icon: <Building2 size={20} />, team: true },
+/** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
+const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
   { id: 'jobs', label: 'Jobs', icon: <Folders size={20} />, not: ['customer'], phone: true },
   { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
   { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
@@ -121,7 +121,18 @@ function BackBar({ inProject, theirs }: { inProject: boolean; /** The bar of ano
 
 const openFind = (focus = true) => useStore.getState().setUi({ explorer: true, findFocus: focus })
 
+/** Whoever has the Certiphase part as well as this one has a bar along the top of both, to go from one to the other. */
 export default function App() {
+  const both = useAccount((s) => onTeam(s.me) && s.me!.role !== 'employee')
+  if (!__ACCOUNTS__ || !both) return <Inside />
+  return (
+    <Sides>
+      <Inside />
+    </Sides>
+  )
+}
+
+function Inside() {
   const ready = useStore((s) => s.ready)
   const screen = useStore((s) => s.ui.screen)
   const tab = useStore((s) => s.ui.tab)
@@ -141,7 +152,6 @@ export default function App() {
   const role = useAccount((s) => s.me?.role)
   const asks = useAccount((s) => s.asks)
   const told = useAccount((s) => s.told)
-  const news = useAccount((s) => s.news)
   const team = useAccount((s) => onTeam(s.me))
   const offers = useAccount((s) => s.offers?.length)
   const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
@@ -161,11 +171,11 @@ export default function App() {
   useEffect(() => {
     if (!ready) return
     if (!landing) return setSide(screen === 'certiphase' && team ? 'certiphase' : 'eproject')
-    setUi({ screen: 'certiphase' })
+    toCertiphase()
     setLanding(false)
   }, [ready, landing, screen, team, setUi])
   // a link to it was followed while the app was open
-  useEffect(() => useSide.subscribe((s, was) => void (s.side === 'certiphase' && was.side !== 'certiphase' && onTeam(useAccount.getState().me) && useStore.getState().setUi({ screen: 'certiphase' }))), [])
+  useEffect(() => useSide.subscribe((s, was) => void (s.side === 'certiphase' && was.side !== 'certiphase' && onTeam(useAccount.getState().me) && toCertiphase())), [])
 
   useEffect(() => {
     startBack()
@@ -212,11 +222,11 @@ export default function App() {
   if (landing) return <Waiting />
   if (!ready) return <Loading />
 
-  // all of the screen is its own, with a way back here in its menu
+  // the page is all its own, under the bar with both of them on it
   if (screen === 'certiphase' && team)
     return (
       <>
-        <ErrorBoundary leaveLabel="Back to EProject" onLeave={() => setUi({ screen: 'home' })} onTell={tellUs}>
+        <ErrorBoundary leaveLabel="Go to EProject" onLeave={() => setUi({ screen: 'home' })} onTell={tellUs}>
           <Suspense fallback={<Waiting />}>
             <CertiphaseScreen />
           </Suspense>
@@ -228,7 +238,7 @@ export default function App() {
 
   const inProject = screen === 'project' && hasProject
   const fallback = <div className="page muted">Loading…</div>
-  const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) && (!t.team || team) : !t.who && !t.team))
+  const screens = SCREENS.filter((t) => (role ? !t.not?.includes(role) && (!t.who || t.who.includes(role)) : !t.who))
   // on a phone there is room for so many along the bottom
   const few = screens.length <= 5
   /** Another company's, opened by the creator. */
@@ -305,7 +315,6 @@ export default function App() {
                 {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
                 {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
-                {t.id === 'certiphase' && !!news && <span className="badge">{news}</span>}
               </button>
             ))}
             {few ? (
@@ -317,7 +326,7 @@ export default function App() {
               <button className={`nav-item phone-only ${screens.some((t) => t.id === screen && !t.phone) ? 'on' : ''}`} onClick={() => setMenu(true)} aria-haspopup="dialog">
                 <Ellipsis size={20} />
                 More
-                {!!(told || news) && <span className="badge">{(told ?? 0) + (news ?? 0)}</span>}
+                {!!told && <span className="badge">{told}</span>}
               </button>
             )}
             {demos}
@@ -422,7 +431,6 @@ export default function App() {
                 <button key={t.id} className={`go-item ${screen === t.id ? 'on' : ''}`} onClick={() => (setMenu(false), setUi({ screen: t.id }))}>
                   {t.icon} {t.label}
                   {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
-                  {t.id === 'certiphase' && !!news && <span className="badge">{news}</span>}
                 </button>
               ))}
             <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>

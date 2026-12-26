@@ -29,7 +29,7 @@ function Completed({ job }: { job: Job }) {
   const c = useClientOf(job)
   const b = listOf(all, 'bonuses').find((x) => x.active && x.metric === 'jobs' && x.who === 'each' && isFor(x, me.id))
   const p = b && periodOf(b.period, today())
-  const r = b && p && resultFor(b, me.id, measure(all, p.from, p.to), listOf(all, 'targets'), listOf(all, 'counts'), p)
+  const r = b && p && resultFor(b, me.id, measure(all, p.from, p.to), { targets: listOf(all, 'targets'), counts: listOf(all, 'counts'), answers: [], ticks: [] }, p)
   return (
     <Sheet mid title="Job completed" loses={false} foot={<Btn as="lead" onClick={close}>Done</Btn>}>
       <div className="cp-row" style={{ gap: 14 }}>

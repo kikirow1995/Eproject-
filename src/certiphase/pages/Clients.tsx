@@ -1,20 +1,24 @@
 // Who the work is for.
 
-import { Archive, ArchiveRestore, Building2, Download, Mail, MapPin, MessageSquare, Pencil, Phone, Plus } from 'lucide-react'
+import { Archive, ArchiveRestore, Building2, Download, Mail, MapPin, MessageSquare, Pencil, Phone, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { csv } from '../data/csv'
-import { set, useCp, useRow, useRows } from '../data/store'
+import { del, set, useCp, useFull, useRow, useRows } from '../data/store'
+import { bitsOf, isPutAway } from '../model/archive'
 import { CLIENT_KIND } from '../model/choices'
 import { byNewest, callTo, isDone, isLive, mapTo, matches, oneLine, textTo } from '../model/jobs'
-import { pounds, poundsShort } from '../model/money'
-import type { ClientKind } from '../model/types'
+import { balance, pounds, poundsShort } from '../model/money'
+import type { Cert, ClientKind, ID } from '../model/types'
 import { addDays, today, full } from '../model/when'
-import { Btn, Card, Empty, Head, Item, LinkBtn, Live, Pill, Search, useSome } from '../ui/kit'
+import { Btn, Card, Empty, Head, Item, LinkBtn, Live, Pill, Search, sure, useSome } from '../ui/kit'
 import { useWidth } from '../ui/brand'
 import { JobRow } from '../ui/jobbits'
 import { go, open, say, useNav } from '../ui/nav'
+import { drawerFor } from './Archive'
 import { Figure } from './BossHome'
 import { ClientForm, NewJob } from './JobForm'
+import { CertForm } from './JobSheets'
+import { DrawnFor } from './Linked'
 
 export function Clients() {
   const clients = useRows('clients')
@@ -124,12 +128,16 @@ export function ClientPage() {
   const live = theirs.filter(isLive)
   const past = theirs.filter((j) => !isLive(j))
   const worth = theirs.filter(isDone).reduce((n, j) => n + Number(all.money[j.id]?.invoice_pence ?? all.money[j.id]?.quote_pence ?? 0), 0)
-  const owed = theirs.filter((j) => all.money[j.id]?.invoiced_on && !all.money[j.id]?.paid_on).reduce((n, j) => n + Number(all.money[j.id]?.invoice_pence ?? 0), 0)
-  const due = certs.filter((x) => x.next_on && theirs.some((j) => j.id === x.job_id)).sort((a, b) => (a.next_on! < b.next_on! ? -1 : 1))
+  const owed = theirs.reduce((n, j) => n + balance(all.money[j.id], bitsOf(all).payments.get(j.id) ?? []), 0)
+  const mine = new Set(theirs.map((j) => j.id))
+  const papers = certs.filter((x) => x.client_id === c.id || mine.has(x.job_id ?? '')).sort((a, b) => ((a.issued_on ?? '') < (b.issued_on ?? '') ? 1 : -1))
+  const filed = theirs.filter(isPutAway).length
+  const keep = theirs.length + papers.length > 0
   return (
     <div className="cp-page">
       <Head always title={c.name} under={[CLIENT_KIND[c.kind], c.contact && `contact: ${c.contact}`].filter(Boolean).join(', ')}>
         <Btn onClick={() => open(<ClientForm was={c} />)}><Pencil size={16} />Edit</Btn>
+        {filed > 0 && <Btn onClick={() => go('archive', drawerFor('client', c.id))}><Archive size={16} />Archive <span className="cp-3 cp-num">{filed}</span></Btn>}
         <Btn as="lead" onClick={() => open(<NewJob client={c.id} />)}><Plus size={17} />New job</Btn>
       </Head>
       <div className="cp-cols">
@@ -143,6 +151,7 @@ export function ClientPage() {
           <Card className="none" title="Job history">
             {past.length ? <div className="cp-list">{past.map((j) => <JobRow key={j.id} job={j} theirs more={<span className="cp-b cp-num">{all.money[j.id]?.quote_pence ? pounds(all.money[j.id].quote_pence) : ''}</span>} />)}</div> : <Empty title="No completed jobs" />}
           </Card>
+          <DrawnFor client={c} jobs={theirs} />
         </div>
         <div className="cp-col">
           <Card title="Contact details">
@@ -162,26 +171,42 @@ export function ClientPage() {
             </div>
           </Card>
           <Card title="Client notes"><Live area value={c.notes} save={(notes) => set('clients', c.id, { notes })} placeholder="Access, billing arrangements and other information" aria-label="Client notes" /></Card>
-          {due.length > 0 && (
-            <Card className="none" title="Certificates due">
-              <div className="cp-list">
-                {due.slice(0, 6).map((x) => (
-                  <Item key={x.id} press={() => go('job', { id: x.job_id })}>
-                    <span className="cp-grow"><span className="cp-b cp-cut" style={{ display: 'block' }}>{x.kind}</span><span className="cp-2 cp-sm">{x.number}</span></span>
-                    <Pill look={x.next_on! < today() ? 'bad' : x.next_on! < addDays(today(), 60) ? 'warn' : undefined}>{full(x.next_on!)}</Pill>
-                  </Item>
-                ))}
-              </div>
-            </Card>
-          )}
+          <Papers client={c.id} list={papers} />
           <div className="cp-btns">
             <Btn onClick={() => (set('clients', c.id, { archived: !c.archived }), say(c.archived ? 'Client restored' : 'Client archived. Job records are kept.', c.archived ? undefined : { name: 'Undo', act: () => set('clients', c.id, { archived: false }) }))}>
               {c.archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}
               {c.archived ? 'Restore client' : 'Archive client'}
             </Btn>
+            {!keep && <Btn as="bad" onClick={() => sure({ title: `Delete ${c.name}?`, children: 'This client has no jobs or certificates. Their contact details will be permanently deleted.', yes: 'Delete client', as: 'stop', act: () => (go('clients'), del('clients', c.id), say(`${c.name} deleted`)) })}><Trash2 size={16} />Delete client</Btn>}
           </div>
         </div>
       </div>
     </div>
+  )
+}
+
+/** Every certificate in their name: on their jobs, and on file for them with no job of its own. */
+function Papers({ client, list }: { client: ID; list: Cert[] }) {
+  const jobs = useCp((s) => s.all.jobs)
+  const full_ = useFull()
+  const [shown, more] = useSome(list, 6)
+  if (!list.length && !full_) return null
+  return (
+    <Card className="none" title="Certificates" more={full_ && <Btn small onClick={() => open(<CertForm client={client} />)}><Plus size={16} />Add</Btn>}>
+      {list.length ? (
+        <div className="cp-list">
+          {shown.map((x) => (
+            <Item key={x.id} press={() => open(<CertForm was={x} />)}>
+              <span className="cp-grow">
+                <span className="cp-b cp-cut" style={{ display: 'block' }}>{x.kind}</span>
+                <span className="cp-2 cp-sm">{[x.number, x.issued_on && full(x.issued_on), jobs[x.job_id ?? '']?.number].filter(Boolean).join(' · ')}</span>
+              </span>
+              {x.superseded ? <Pill>Superseded</Pill> : x.next_on && <Pill look={x.next_on < today() ? 'bad' : x.next_on < addDays(today(), 60) ? 'warn' : undefined}>{x.next_on < today() ? 'Overdue' : `Due ${full(x.next_on)}`}</Pill>}
+            </Item>
+          ))}
+        </div>
+      ) : <Empty title="No certificates">Certificates on this client’s jobs, and any in their name, are listed here.</Empty>}
+      {more}
+    </Card>
   )
 }

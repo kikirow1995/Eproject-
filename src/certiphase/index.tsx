@@ -15,8 +15,9 @@ import { startLook, useNight } from './ui/look'
 import { Btn } from './ui/kit'
 import { leaveFor, startNav } from './ui/nav'
 
-export type { Host } from './host'
-export { putAway } from './data/store'
+export type { Host, Linked } from './host'
+export { putAway, useCp, wake } from './data/store'
+export { arriveAt, leaveFor } from './ui/nav'
 
 export function Certiphase({ host }: { host: Host }) {
   const [night, flip] = useNight()
@@ -82,7 +83,7 @@ function Shut({ phase, host }: { phase: 'first' | 'setup' | 'closed'; host: Host
           )}
           <Btn big onClick={out}>
             <LogOut size={18} />
-            {host.eproject ? 'Back to EProject' : 'Sign out'}
+            {host.eproject ? 'Go to EProject' : 'Sign out'}
           </Btn>
         </div>
       }

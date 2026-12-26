@@ -145,7 +145,8 @@ describe('hours', () => {
 })
 
 describe('bonuses', () => {
-  const b = (x: Partial<Bonus>): Bonus => ({ id: 'b', created_at: '', updated_at: '', name: 'Jobs', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 20, pence: 17500 }, { at: 12, pence: 5000 }, { at: 16, pence: 10000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, ...x })
+  const none = { targets: [], counts: [], answers: [], ticks: [] }
+  const b = (x: Partial<Bonus>): Bonus => ({ id: 'b', created_at: '', updated_at: '', name: 'Jobs', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 20, pence: 17500 }, { at: 12, pence: 5000 }, { at: 16, pence: 10000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, checks: [], ...x })
   it('pays the highest step reached', () => {
     expect([0, 11, 12, 15.9, 16, 40].map((v) => worth(b({}), b({}).steps, v).pence)).toEqual([0, 0, 5000, 5000, 10000, 17500])
     expect(worth(b({}), b({}).steps, 14)).toMatchObject({ step: 0, toGo: 2, next: { at: 16 } })
@@ -173,10 +174,10 @@ describe('bonuses', () => {
     const m = [{ staff_id: 'a', metric: 'jobs' as const, value: 8, of: 8 }, { staff_id: null, metric: 'jobs' as const, value: 30, of: 30 }]
     const own = [{ id: 't', created_at: '', updated_at: '', bonus_id: 'b', staff_id: 'a', steps: [{ at: 8, pence: 700 }] }]
     const count = { id: 'c', created_at: '', updated_at: '', bonus_id: 'b', staff_id: 'a', on_day: '2027-01-31', value: 4, note: '' }
-    expect(resultFor(b({}), 'a', m, own, [], p).pence).toBe(700)
-    expect(resultFor(b({}), 'a', m, [], [count], p)).toMatchObject({ value: 12, pence: 5000 })
-    expect(resultFor(b({}), 'a', m, [], [{ ...count, on_day: '2027-02-01' }], p).value).toBe(8)
-    expect(resultFor(b({ who: 'team' }), 'a', m, own, [], p)).toMatchObject({ value: 30, pence: 17500 })
+    expect(resultFor(b({}), 'a', m, { ...none, targets: own }, p).pence).toBe(700)
+    expect(resultFor(b({}), 'a', m, { ...none, targets: [], counts: [count] }, p)).toMatchObject({ value: 12, pence: 5000 })
+    expect(resultFor(b({}), 'a', m, { ...none, counts: [{ ...count, on_day: '2027-02-01' }] }, p).value).toBe(8)
+    expect(resultFor(b({ who: 'team' }), 'a', m, { ...none, targets: own, counts: [] }, p)).toMatchObject({ value: 30, pence: 17500 })
   })
   it('knows its periods', () => {
     expect(periodOf('quarter', '2027-05-10')).toEqual({ from: '2027-04-01', to: '2027-06-30', name: 'April to June 2027' })

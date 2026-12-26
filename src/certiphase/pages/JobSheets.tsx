@@ -3,14 +3,14 @@
 import { Camera, FileText, ImagePlus, Paperclip, Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useOn } from '../data/acts'
-import { add, del, set, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
+import { add, del, set, useChoices, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import { CERT_KINDS, FILE_KIND, MATERIAL_STATE } from '../model/choices'
 import { howMany, matches, toPick } from '../model/jobs'
 import { pounds } from '../model/money'
 import type { Bill, Cert, FileKind, ID, Job, Material, MaterialState } from '../model/types'
 import { addMonths, today } from '../model/when'
 import { Tag } from '../ui/brand'
-import { Area, Btn, Chip, Choose, Field, Item, Named, Pill, Pounds, Seg, Sheet, Stepper, sure, Text, Toggle } from '../ui/kit'
+import { Area, Btn, Chip, Choose, Field, Item, Named, Note, Pill, Pounds, Seg, Sheet, Stepper, sure, Text, Toggle } from '../ui/kit'
 import { close, open, say } from '../ui/nav'
 import { AddPhotos, HELD, isPhoto, PHOTO_KINDS, Shots } from '../ui/photos'
 
@@ -305,30 +305,45 @@ export function BillRow({ bill, where, plain }: { bill: Bill; where?: boolean; /
 }
 export { inFull }
 
-export function CertForm({ job, was }: { job?: ID; was?: Cert }) {
+export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Cert }) {
   const me = useMe()
   const jobs = useRows('jobs')
+  const clients = useRows('clients')
+  const full_ = useFull()
   const [on, setOn] = useState(was?.job_id ?? job ?? '')
+  // with a job, or on file for a client when it belongs to no job here
+  const [whose, setWhose] = useState(was?.client_id ?? client ?? '')
+  const [by, setBy] = useState<'job' | 'client'>(whose ? 'client' : 'job')
+  const home = by === 'job' ? { job_id: on || null, ...(full_ ? { client_id: null } : {}) } : { job_id: null, client_id: whose || null }
+  const placed = by === 'job' ? on : whose
   const [kind, setKind] = useState(was?.kind ?? '')
   const [number, setNumber] = useState(was?.number ?? '')
-  const [outcome, setOutcome] = useState<Cert['outcome']>(was?.outcome ?? 'satisfactory')
+  const [outcome, setOutcome] = useState<Cert['outcome']>(was?.outcome ?? null)
   const [issued, setIssued] = useState(was?.issued_on ?? today())
   const [next, setNext] = useState(was?.next_on ?? '')
   const [file, setFile] = useState<ID | null>(was?.file_id ?? null)
   const picture = useRow('files', file)
   const mine = !was || me.boss || was.by_id === me.id
+  // only a report has an outcome of its own, and it is for whoever adds it to say which: it is never filled in for them
   const report = /EICR|report/i.test(kind)
   const save = () => {
-    const row = { job_id: on, kind, number: number.trim(), outcome: report ? outcome : 'satisfactory' as const, issued_on: issued || null, next_on: next || null, file_id: picture?.id ?? null }
+    const row = { ...home, kind, number: number.trim(), outcome: report || kind === was?.kind ? outcome : null, issued_on: issued || null, next_on: next || null, file_id: picture?.id ?? null }
     if (was) set('certs', was.id, row)
     else add('certs', row)
     close()
     say(was ? 'Saved' : 'Certificate added')
   }
   return (
-    <Sheet title={was ? was.kind || 'Certificate' : 'Add certificate'} foot={mine && <Btn as="lead" big disabled={!on || !kind} onClick={save}>Save</Btn>}>
-      {!job && !was && <Choose label="Job" value={on} set={setOn} options={[['', 'Select'], ...toPick(jobs, on)]} />}
-      <Choose label="Certificate type" value={kind} set={setKind} options={[['', 'Select'], ...CERT_KINDS.map((k): [string, string] => [k, k])]} />
+    <Sheet title={was ? was.kind || 'Certificate' : 'Add certificate'} foot={mine && <Btn as="lead" big disabled={!placed || !kind || (report && !was && !outcome)} onClick={save}>Save</Btn>}>
+      {was?.superseded && <Note as="info">Another certificate has been issued in place of this one.</Note>}
+      {me.boss && full_ && !job && (
+        <Named label="File under">
+          <Seg full label="File under" value={by} set={setBy} options={[['job', 'A job'], ['client', 'A client']]} />
+        </Named>
+      )}
+      {!job && (!was || (me.boss && full_)) && by === 'job' && <Choose label="Job" value={on} set={setOn} options={[['', 'Select'], ...toPick(jobs, on)]} />}
+      {!job && by === 'client' && <Choose label="Client" value={whose} set={setWhose} options={[['', 'Select'], ...clients.filter((c) => !c.archived || c.id === whose).sort((a, b) => a.name.localeCompare(b.name)).map((c): [string, string] => [c.id, c.name])]} />}
+      <Choose label="Certificate type" value={kind} set={setKind} options={[['', 'Select'], ...(kind && !CERT_KINDS.includes(kind) ? [[kind, kind] as [string, string]] : []), ...CERT_KINDS.map((k): [string, string] => [k, k])]} />
       <div className="cp-two half">
         <Text label="Certificate number" value={number} set={setNumber} disabled={!mine} />
         <Text label="Date issued" type="date" value={issued} set={setIssued} disabled={!mine} />
@@ -336,7 +351,7 @@ export function CertForm({ job, was }: { job?: ID; was?: Cert }) {
       {report && (
         <div className="cp-field">
           <span className="cp-label">Outcome</span>
-          <Seg full label="Outcome" value={outcome ?? 'satisfactory'} set={(v) => setOutcome(v)} options={[['satisfactory', 'Satisfactory'], ['unsatisfactory', 'Unsatisfactory']]} />
+          <Seg full label="Outcome" value={outcome ?? ''} set={(v) => setOutcome(v || null)} options={[['satisfactory', 'Satisfactory'], ['unsatisfactory', 'Unsatisfactory']]} />
         </div>
       )}
       <div className="cp-field">
@@ -359,8 +374,8 @@ export function CertForm({ job, was }: { job?: ID; was?: Cert }) {
           <span className="cp-2">{picture.name}</span>
         </div>
       ) : (
-        on && mine && (
-          <AddPhotos where={{ job_id: on }} kind="certificate" any one done={([id]) => setFile(id)}>
+        placed && mine && (
+          <AddPhotos where={by === 'job' ? { job_id: on } : { boss: true }} kind="certificate" any one done={([id]) => setFile(id)}>
             <FileText size={16} />
             Attach certificate
           </AddPhotos>

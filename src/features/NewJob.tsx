@@ -4,10 +4,11 @@ import { useState, type ReactNode } from 'react'
 import { isSamePlace, splitAddress } from '../model/address'
 import type { Bring } from '../model/again'
 import { atPlace, forClient } from '../model/jobstart'
-import { BOXES, clientNamed, clientsOf, only } from '../model/party'
+import { BOXES, clientNamed, only } from '../model/party'
 import { useStore } from '../model/store'
 import type { ID, Party, ProjectMeta } from '../model/types'
 import { Modal, Toggle } from '../ui/kit'
+import { allClients } from '../account/theirs'
 import { JobBoxes, noJob } from './JobBoxes'
 import { copyJob, run, startJob } from './jobs'
 
@@ -18,7 +19,7 @@ import { copyJob, run, startJob } from './jobs'
  */
 export function NewJob({ into, client, who, at, onMade, onClose }: { into?: ID; client?: string; who?: Party; at?: string; onMade?: (id: ID, name: string) => void; onClose: () => void }) {
   const [v, setV] = useState(() => {
-    const c = clientNamed(clientsOf(useStore.getState().index), client ?? who?.name ?? '')
+    const c = clientNamed(allClients(), client ?? who?.name ?? '')
     // what is known of them already stands wherever nothing newer has been given
     const party = { ...(c && only(c, BOXES)), ...(who && only(who, BOXES.filter((b) => !c || who[b].trim()))) } as Party
     const job = c || who ? forClient(noJob(), party, c) : noJob()

@@ -1,6 +1,6 @@
 // Where everything is: the pages there are for the creator, and for everybody else.
 
-import { BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, CloudOff, FileBadge, FolderOpen, IdCard, LayoutDashboard, type LucideIcon, Megaphone, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
+import { Archive, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, CloudOff, FileBadge, FolderOpen, IdCard, LayoutDashboard, type LucideIcon, Megaphone, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { stop, theHost, useCp } from '../data/store'
 import type { Counts } from './counts'
@@ -28,6 +28,7 @@ const BOSS: Group[] = [
       { page: 'home', name: 'Dashboard', icon: LayoutDashboard },
       { page: 'calendar', name: 'Calendar', icon: CalendarDays },
       { page: 'jobs', name: 'Jobs', icon: BriefcaseBusiness, has: ['job'], count: 'jobs' },
+      { page: 'archive', name: 'Job archive', icon: Archive },
       { page: 'clients', name: 'Clients', icon: UserRound, has: ['client'] },
       { page: 'certs', name: 'Certificates', icon: FileBadge },
     ],
@@ -38,7 +39,7 @@ const BOSS: Group[] = [
       { page: 'team', name: 'Employees', icon: Users, has: ['person'] },
       { page: 'times', name: 'Timesheets', icon: Clock, count: 'times' },
       { page: 'leave', name: 'Leave', icon: CalendarOff, count: 'leave' },
-      { page: 'bonus', name: 'Bonuses', icon: Target },
+      { page: 'bonus', name: 'Bonuses', icon: Target, count: 'bonus' },
     ],
   },
   {
@@ -73,7 +74,7 @@ const REST: Group[] = [
   {
     name: 'My account',
     ways: [
-      { page: 'bonus', name: 'Bonus', icon: Target },
+      { page: 'bonus', name: 'Bonus', icon: Target, count: 'bonus' },
       { page: 'leave', name: 'Leave', icon: CalendarOff },
       { page: 'costs', name: 'Receipts & expenses', icon: Wallet },
       { page: 'me', name: 'My profile', icon: IdCard, count: 'papers' },

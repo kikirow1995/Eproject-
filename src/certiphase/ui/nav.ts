@@ -6,7 +6,7 @@ import { create } from 'zustand'
 import type { Day, ID } from '../model/types'
 
 export type Page =
-  | 'home' | 'calendar' | 'jobs' | 'job' | 'clients' | 'client' | 'team' | 'person' | 'times' | 'leave' | 'bonus' | 'bills' | 'costs' | 'papers' | 'board' | 'kit' | 'certs' | 'reports' | 'settings' | 'me' | 'more' | 'alerts'
+  | 'home' | 'calendar' | 'jobs' | 'job' | 'archive' | 'clients' | 'client' | 'team' | 'person' | 'times' | 'leave' | 'bonus' | 'bills' | 'costs' | 'papers' | 'board' | 'kit' | 'certs' | 'reports' | 'settings' | 'me' | 'more' | 'alerts'
 export interface Place {
   page: Page
   id?: ID
@@ -58,6 +58,9 @@ export function back(): void {
 
 /** Where it was left to look at something in the rest of the app, to come back to. */
 let left: Place | undefined
+
+/** Come in on this page, the next time the section is opened. */
+export const arriveAt = (to: Place): void => void (left = to)
 
 /** The list that a page is one of, which Back goes to if there is nothing before it. */
 const LIST: Partial<Record<Page, Page>> = { job: 'jobs', client: 'clients', person: 'team' }

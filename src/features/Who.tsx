@@ -4,6 +4,7 @@
 import { Mail, MessageSquare, Navigation, Phone, UserRound, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
+import { clientsIn, readTheirs, useTheirs } from '../account/theirs'
 import { inOneLine } from '../model/address'
 import { clientsOf, findClients, isAllThere, nameKey, only, pickClient, stillSay, withPeople, type Client, type PartyBox } from '../model/party'
 import { useStore } from '../model/store'
@@ -34,9 +35,17 @@ function fromAccount() {
   return asked.got
 }
 
+/** Everybody there is a job for, and those there are in the Certiphase part, for whoever has that. */
+export function useAllClients(not?: ID): Client[] {
+  const index = useStore((s) => s.index)
+  const theirs = useTheirs((s) => s.list)
+  useEffect(() => void (accountsOn && readTheirs()), [])
+  return useMemo(() => clientsIn(not ? index.filter((m) => m.id !== not) : index, theirs), [index, theirs, not])
+}
+
 /** Everybody to pick from. A job's own line is left out, so that it does not offer what is being typed on it. */
 export function useClients(not?: ID): Client[] {
-  const index = useStore((s) => s.index)
+  const list = useAllClients(not)
   const [people, setPeople] = useState<{ name: string; email: string }[]>([])
   useEffect(() => {
     if (!accountsOn) return
@@ -46,7 +55,7 @@ export function useClients(not?: ID): Client[] {
       live = false
     }
   }, [])
-  return useMemo(() => withPeople(clientsOf(not ? index.filter((m) => m.id !== not) : index), people), [index, people, not])
+  return useMemo(() => withPeople(list, people), [list, people])
 }
 
 const jobsWord = (n: number) => `${n} job${n === 1 ? '' : 's'}`
@@ -170,7 +179,7 @@ export function WhoBox(props: {
                 <UserRound size={16} />
                 <span className="paper-words">
                   <span className="bold two-lines">{c.name || c.email}</span>
-                  <span className="tiny muted two-lines">{[c.jobs.length ? jobsWord(c.jobs.length) : 'In your account', inOneLine(c.address, c.postcode) || c.phone || (c.name && c.email)].filter(Boolean).join(' · ')}</span>
+                  <span className="tiny muted two-lines">{[c.jobs.length ? jobsWord(c.jobs.length) : c.there ? 'In Certiphase' : 'In your account', inOneLine(c.address, c.postcode) || c.phone || (c.name && c.email)].filter(Boolean).join(' · ')}</span>
                 </span>
               </button>
             ))}

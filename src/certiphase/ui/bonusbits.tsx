@@ -2,8 +2,9 @@
 
 import { Award, Camera, Clock, FileBadge, Gauge, ListChecks, type LucideIcon, PoundSterling, Star, Target as TargetIcon, Users } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { listOf, measuresOf, useCp, useRows } from '../data/store'
-import { amount, goalOf, isFor, METRICS, type Period, periodOf, type Result, resultFor, stepsFor, tidy } from '../model/bonus'
+import { measuresOf, useCp, useRows } from '../data/store'
+import { amount, goalOf, isFor, METRICS, type Marks, type Period, periodOf, type Result, resultFor, stepsFor, tidy } from '../model/bonus'
+import { isMany, type Stand, stands } from '../model/checks'
 import { measure } from '../model/measure'
 import { pounds } from '../model/money'
 import type { Bonus, Day, ID, Measure, Metric, Step } from '../model/types'
@@ -48,21 +49,30 @@ export interface Doing {
   period: Period
   steps: Step[]
   result: Result
+  /** How each of its measures stands, where it has several. */
+  all: Stand[]
 }
+/** Everything that a result is worked out from, as it is on the device. */
+export const useMarks = (): Marks => ({ targets: useRows('targets'), counts: useRows('counts'), answers: useRows('answers'), ticks: useRows('ticks') })
 /** How somebody is doing at each of their bonuses, in the stretch that a day falls in. */
 export function useDoing(who: ID, day: Day = today()): Doing[] {
   const bonuses = useRows('bonuses')
   const mine = useMemo(() => bonuses.filter((b) => b.active && isFor(b, who)).sort((a, b) => a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1)), [bonuses, who])
   const measured = useMeasures(mine.map((b) => periodOf(b.period, day)))
-  const all = useCp((s) => s.all)
+  const marks = useMarks()
   return mine.map((bonus) => {
     const period = periodOf(bonus.period, day)
-    return { bonus, period, steps: tidy(stepsFor(bonus, bonus.who === 'team' ? null : who, listOf(all, 'targets'))), result: resultFor(bonus, who, measured.get(`${period.from}/${period.to}`) ?? [], listOf(all, 'targets'), listOf(all, 'counts'), period) }
+    return doingOf(bonus, who, period, measured.get(`${period.from}/${period.to}`) ?? [], marks)
   })
 }
+export const doingOf = (bonus: Bonus, who: ID, period: Period, m: Measure[], marks: Marks): Doing => ({
+  bonus, period, steps: tidy(stepsFor(bonus, bonus.who === 'team' ? null : who, marks.targets)), result: resultFor(bonus, who, m, marks, period), all: stands(bonus, who, period.from, m, marks.answers, marks.ticks),
+})
 
 /** How near they are to each target, as a bar with a part for each. So much for each one has nothing to fill, and shows none. */
-export function BonusTrack({ b, steps, value }: { b: Pick<Bonus, 'metric' | 'unit' | 'pays' | 'per_pence'>; steps: Step[]; value: number }) {
+export function BonusTrack({ b, steps, value }: { b: Pick<Bonus, 'metric' | 'unit' | 'pays' | 'per_pence'> & { checks?: Bonus['checks'] }; steps: Step[]; value: number }) {
+  // one part for each measure
+  if (b.checks?.length) return <Track parts={b.checks.map((_, i) => (i < value ? 1 : 0))} label={amount(b, value)} />
   if (!steps.length || b.pays === 'per') return null
   let sum = 0
   const marks = steps.map((s) => {
@@ -80,6 +90,10 @@ const short = (b: Pick<Bonus, 'metric' | 'unit'>, at: number) => (b.metric === '
 /** How far there is to go, in words. */
 export function toGo(d: Pick<Doing, 'bonus' | 'result' | 'steps'>): string {
   const { bonus: b, result: r } = d
+  if (isMany(b)) {
+    if (!r.toGo) return b.checks.length === 1 ? 'Measure completed' : 'All measures completed'
+    return `${r.toGo} ${r.value ? 'more ' : ''}to complete${r.next ? ` for ${pounds(b.checks.some((c) => c.pence) ? r.next.pence + b.checks.reduce((n, c) => n + Number(c.pence), 0) : r.next.pence)}` : ''}`
+  }
   if (r.tooFew) return `Applies from ${b.at_least} completed jobs`
   if (b.pays === 'per') return r.value < (d.steps[0]?.at ?? 1) ? `${pounds(d.steps[0]?.pence)} for the first, then ${pounds(b.per_pence)} each` : `${pounds(b.per_pence)} for each one`
   if (!r.next) return d.steps.length ? 'All targets reached' : 'No targets set'

@@ -2,8 +2,8 @@
 
 import { MapPin, MessageSquare, Navigation, Phone } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useRow, useRows } from '../data/store'
-import { called, callTo, isLive, mapTo, nextVisit, oneLine, placeOf, STATUS, textTo, town } from '../model/jobs'
+import { useCp, useRow, useRows } from '../data/store'
+import { called, callTo, clientOf, isLive, mapTo, nextVisit, oneLine, placeOf, STATUS, textTo, town } from '../model/jobs'
 import type { Client, ID, Job, Visit } from '../model/types'
 import { dayOf, near, timeOf } from '../model/when'
 import { VISIT_KIND } from '../model/choices'
@@ -11,7 +11,7 @@ import { Tag } from './brand'
 import { cls, Faces, Item, LinkBtn, StatusPill } from './kit'
 import { go } from './nav'
 
-export const useClientOf = (j: Job | undefined): Client | undefined => useRow('clients', j?.client_id)
+export const useClientOf = (j: Job | undefined): Client | undefined => clientOf(j, useCp((s) => s.all.clients))
 
 export function JobRow({ job, press, more, when = true, theirs }: { job: Job; press?: () => void; more?: ReactNode; when?: boolean; /** On the client's own page, where their name need not be said again. */ theirs?: boolean }) {
   const c = useClientOf(job)

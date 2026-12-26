@@ -1,28 +1,32 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, Clock, FilePlus, type LucideIcon, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, Clock, FilePlus, ListChecks, type LucideIcon, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave } from '../data/acts'
-import { listOf, useCp, useRows, useTeam } from '../data/store'
+import { listOf, useCp, useFull, useRows, useTeam } from '../data/store'
 import { nextPeriod, periodOf, resultFor, isFor } from '../model/bonus'
+import { waitingFor } from '../model/checks'
 import { isDone } from '../model/jobs'
 import { measure } from '../model/measure'
-import { pounds, poundsShort } from '../model/money'
+import { balance, pounds, poundsShort } from '../model/money'
+import { bitsOf } from '../model/archive'
 import type { All, Day, ID, Staff, Visit } from '../model/types'
 import { addMonths, ago, between, dayOf, daysBetween, firstOf, long, minutes, monday, month, monthShort, saying, timeOf, today } from '../model/when'
 import { comingUp, dayFor, happened, whereIs } from '../model/whereabouts'
 import { Tag } from '../ui/brand'
 import { useDoing, BonusTrack, scoreOf, toGo } from '../ui/bonusbits'
-import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, useNow, useSome } from '../ui/kit'
+import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, useNow, useSome } from '../ui/kit'
 import { go, open, say } from '../ui/nav'
 import { BookIn } from './BookIn'
 import { NewJob } from './JobForm'
+import { MeasureSheet } from './Measures'
 import { AddPerson } from './Team'
 
 export function BossHome() {
   const staff = useRows('staff')
   const team = useMemo(() => staff.filter((s) => s.active).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff])
   const hands = team.filter((s) => !s.boss)
+  const full = useFull()
   return (
     <div className="cp-page">
       <Head title="Dashboard" under={long(today())}>
@@ -35,6 +39,7 @@ export function BossHome() {
           New job
         </Btn>
       </Head>
+      {!full && <Note as="info"><b className="cp-b">Account update required</b><div>The job archive, customer payments, linked clients and bonus measures need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
       <Month />
       {!hands.length && (
         <Card>
@@ -84,7 +89,7 @@ export function unpaidBonuses(all: All, day: Day): { name: string; page: Day; pe
     if (!measures.has(key)) measures.set(key, measure(all, p.from, p.to))
     for (const s of listOf(all, 'staff')) {
       if (s.boss || !isFor(b, s.id) || awards.some((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)) continue
-      const r = resultFor(b, s.id, measures.get(key)!, listOf(all, 'targets'), listOf(all, 'counts'), p)
+      const r = resultFor(b, s.id, measures.get(key)!, { targets: listOf(all, 'targets'), counts: listOf(all, 'counts'), answers: listOf(all, 'answers'), ticks: listOf(all, 'ticks') }, p)
       if (!r.pence) continue
       pence += r.pence
       name = p.name
@@ -124,6 +129,12 @@ function Waiting() {
     const sent = new Map<string, ID>()
     for (const t of listOf(all, 'times')) if (t.state === 'sent') sent.set(`${t.staff_id} ${monday(dayOf(t.starts))}`, t.staff_id)
     if (sent.size) out.push({ key: 'times', icon: Clock, words: `${n(sent.size, 'timesheet', 'timesheets')} awaiting approval`, under: [...new Set(sent.values())].map((id) => firstName(all.staff[id])).join(', '), act: () => go('times', { day: [...sent.keys()][0].split(' ')[1] }) })
+    const marks = waitingFor(all)
+    if (marks.length)
+      out.push({
+        key: 'marks', icon: ListChecks, words: `${n(marks.length, 'measure', 'measures')} to sign off`, under: `${marks[0].s.check.name}${marks.length === 1 ? `, ${firstName(all.staff[marks[0].who])}` : ` and ${marks.length - 1} more`}`,
+        act: () => (marks.length === 1 ? open(<MeasureSheet bonus={marks[0].b.id} check={marks[0].s.check.id} who={marks[0].who} p={periodOf(marks[0].b.period, marks[0].from)} />) : go('bonus', { tab: 'now' })),
+      })
     const due = unpaidBonuses(all, day)
     if (due) out.push({ key: 'bonus', icon: Award, words: `Bonus payouts for ${due.name} to approve`, under: `${pounds(due.pence)} in total`, act: () => go('bonus', { tab: 'give', day: due.page }) })
     const done = jobs.filter((j) => j.status === 'finished')
@@ -303,7 +314,7 @@ function Month() {
     return {
       jobs: of(a, 'jobs'), was: of(b, 'jobs'), worth: of(a, 'value') * 100, before: of(b, 'value') * 100,
       toBill: toBill.length, unbilled: toBill.reduce((n, j) => n + Number(all.money[j.id]?.quote_pence ?? 0), 0),
-      sent: sent.length, owed: sent.reduce((n, m) => n + Number(m.invoice_pence ?? 0), 0),
+      sent: sent.length, owed: sent.reduce((n, m) => n + balance(m, bitsOf(all).payments.get(m.id) ?? []), 0),
     }
   }, [all, day])
   const last = monthShort(addMonths(day, -1))

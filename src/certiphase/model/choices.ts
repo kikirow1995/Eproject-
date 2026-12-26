@@ -1,6 +1,6 @@
 // How the company likes things done, before anybody has changed any of it.
 
-import type { Choices, ClientKind, CostKind, FileKind, KitKind, MaterialState, Settings, TimeKind, VisitKind } from './types'
+import type { Choices, ClientKind, CostKind, FileKind, KitKind, MaterialState, PayWay, Settings, TimeKind, VisitKind } from './types'
 
 export const CHOICES: Choices = {
   company: { name: 'Certiphase Electrical', phone: '', email: '', address: '', web: '' },
@@ -12,6 +12,7 @@ export const CHOICES: Choices = {
   tasks: [],
   suppliers: [],
   mile_pence: 45,
+  measures: [],
   review: '',
 }
 
@@ -25,6 +26,7 @@ export const CLIENT_KIND: Record<ClientKind, string> = { home: 'Homeowner', busi
 export const VISIT_KIND: Record<VisitKind, string> = { job: 'Job', quote: 'Quotation visit', training: 'Training', meeting: 'Meeting', other: 'Other', own: 'Personal' }
 export const TIME_KIND: Record<TimeKind, string> = { job: 'Job', travel: 'Travel', yard: 'Yard / office', training: 'Training', other: 'Other' }
 export const MATERIAL_STATE: Record<MaterialState, string> = { needed: 'Required', ordered: 'On order', got: 'Received', used: 'Used', spare: 'To return' }
+export const PAY_WAY: Record<PayWay, string> = { bank: 'Bank transfer', card: 'Card', cash: 'Cash', cheque: 'Cheque', other: 'Other' }
 export const COST_KIND: Record<CostKind, string> = { mileage: 'Mileage', parking: 'Parking', fuel: 'Fuel', materials: 'Materials', tools: 'Tools', food: 'Meals', stay: 'Accommodation', other: 'Other' }
 export const KIT_KIND: Record<KitKind, string> = { van: 'Vehicle', tester: 'Test instrument', tool: 'Tool', ladder: 'Access equipment', key: 'Keys', other: 'Other' }
 export const FILE_KIND: Record<FileKind, string> = {

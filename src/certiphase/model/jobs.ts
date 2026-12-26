@@ -9,7 +9,7 @@ export const STATUS: Record<Status, { name: string; about: string }> = {
   going: { name: 'In progress', about: 'Work has started' },
   unfinished: { name: 'Return visit required', about: 'Work is incomplete and another visit is needed' },
   finished: { name: 'Completed', about: 'Work is complete and ready for review' },
-  closed: { name: 'Closed', about: 'Reviewed and closed' },
+  closed: { name: 'Archived', about: 'Complete, and filed in the job archive' },
   cancelled: { name: 'Cancelled', about: 'The job will not go ahead' },
 }
 export const STATUSES = Object.keys(STATUS) as Status[]
@@ -27,6 +27,19 @@ export function nextNumber(s: Settings | undefined, year = new Date().getFullYea
 /** Whether there is more of it in the calendar after somebody leaves: another visit, or one that goes on the next day. */
 export const goesOn = (visits: Visit[], job: string, left: string): boolean => visits.some((v) => v.job_id === job && (Date.parse(v.starts) > Date.parse(left) || dayOf(v.ends) > dayOf(left)))
 
+const NOBODY: Client = { id: '', created_at: '', updated_at: '', name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '', archived: false }
+const as = new WeakMap<object, { now?: Client; are: Client }>()
+/** Who a job is for. One in the archive has them as they were when it was filed, however their details have changed since. */
+export function clientOf(j: Pick<Job, 'client_id' | 'filed'> | undefined, clients: Record<string, Client>): Client | undefined {
+  const now = clients[j?.client_id ?? '']
+  if (!j?.filed) return now
+  const had = as.get(j.filed)
+  if (had && had.now === now) return had.are
+  const are = { ...(now ?? { ...NOBODY, id: j.client_id ?? '' }), ...j.filed }
+  as.set(j.filed, { now, are })
+  return are
+}
+
 /** Where to go: the job's own address if it has one, and the client's if not. */
 export function placeOf(j: Job, c: Client | undefined): { name: string; address: string; postcode: string; contact: string; phone: string; own: boolean } {
   const own = !!(j.address || j.postcode)
@@ -39,6 +52,9 @@ export function placeOf(j: Job, c: Client | undefined): { name: string; address:
     own,
   }
 }
+/** A name with the capitals and the spaces taken as they come, to tell the same one by. EProject tells its own clients apart in the same way. */
+export const plainName = (name: string): string => name.trim().replace(/\s+/g, ' ').toLowerCase()
+
 export const oneLine = (p: { address: string; postcode: string }): string => [...p.address.split(/\n+/).map((x) => x.trim().replace(/,$/, '')), p.postcode].filter(Boolean).join(', ')
 export const town = (p: { address: string; postcode: string }): string => {
   const lines = p.address.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean)
@@ -51,7 +67,7 @@ export const textTo = (phone: string): string => `sms:${digits(phone)}`
 /** 07700 900123 as WhatsApp wants it. */
 export const whatsappTo = (phone: string): string => `https://wa.me/${digits(phone).replace(/^\+/, '').replace(/^0/, '44')}`
 
-const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ’']/g, '')
+export const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ’']/g, '')
 /** Every word typed is somewhere in it. */
 export function matches(typed: string, ...parts: (string | null | undefined)[]): boolean {
   const words = plain(typed).split(/\s+/).filter(Boolean)

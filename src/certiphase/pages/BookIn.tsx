@@ -6,7 +6,7 @@ import { book, clashes, usual } from '../data/acts'
 import { add, choicesNow, del, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { VISIT_KIND } from '../model/choices'
 import { daysOff } from '../model/holidays'
-import { byNewest, isLive, jobMatches } from '../model/jobs'
+import { byNewest, isLive, jobMatches, clientOf } from '../model/jobs'
 import type { Day, ID, Visit, VisitKind } from '../model/types'
 import { addDays, at, clock, dayOf, long, minutes, short, timeOf, today, weekday } from '../model/when'
 import { Tag } from '../ui/brand'
@@ -167,7 +167,7 @@ function PickJob({ pick, fresh }: { pick: (id: ID) => void; fresh: () => void })
   const [find, setFind] = useState('')
   const list = useMemo(() => {
     const order = { new: 0, unfinished: 1, going: 2, booked: 3 } as Record<string, number>
-    return jobs.filter((j) => (find ? j.status !== 'cancelled' : isLive(j)) && jobMatches(find, j, clients[j.client_id ?? ''])).sort((a, b) => Number(b.urgent) - Number(a.urgent) || (order[a.status] ?? 9) - (order[b.status] ?? 9) || byNewest(a, b)).slice(0, 7)
+    return jobs.filter((j) => (find ? j.status !== 'cancelled' : isLive(j)) && jobMatches(find, j, clientOf(j, clients))).sort((a, b) => Number(b.urgent) - Number(a.urgent) || (order[a.status] ?? 9) - (order[b.status] ?? 9) || byNewest(a, b)).slice(0, 7)
   }, [jobs, clients, find])
   return (
     <div className="cp-col" style={{ gap: 10 }}>

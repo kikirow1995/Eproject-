@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { listOf, useCp, useRows } from '../data/store'
 import { total } from '../model/hours'
-import { isDone } from '../model/jobs'
+import { isDone, clientOf } from '../model/jobs'
 import { pounds, poundsShort } from '../model/money'
 import { NONE, profits } from '../model/profit'
 import type { All, Day } from '../model/types'
@@ -100,7 +100,7 @@ export function Reports() {
     return [...list.slice(0, 6), { k: `${rest.length} others`, rest: true, n: rest.reduce((n, x) => n + x.n, 0), worth: rest.reduce((n, x) => n + x.worth, 0) }]
   }
   const kinds = group((j) => j.kind || 'Not set')
-  const clients = group((j) => all.clients[j.client_id ?? '']?.name ?? 'No client')
+  const clients = group((j) => clientOf(j, all.clients)?.name ?? 'No client')
   const people = staff
     .map((x) => {
       const theirs = now.times.filter((t) => t.staff_id === x.id)
@@ -112,7 +112,7 @@ export function Reports() {
   const [shown, more] = useSome(book, 15)
   const short = book.some((x) => x.p.short)
   const save = () =>
-    csv(`Jobs ${s.from} to ${s.to}`, ['Number', 'Job', 'Client', 'Completed', 'Value', 'Labour', 'Materials', 'Expenses', 'Margin', 'Hours'], book.map(({ j, p }) => [j.number, j.title, all.clients[j.client_id ?? '']?.name, dayOf(j.finished_at!), p.worth / 100, Math.round(p.labour) / 100, p.parts / 100, p.costs / 100, Math.round(p.left) / 100, Math.round(p.hours * 100) / 100]))
+    csv(`Jobs ${s.from} to ${s.to}`, ['Number', 'Job', 'Client', 'Completed', 'Value', 'Labour', 'Materials', 'Expenses', 'Margin', 'Hours'], book.map(({ j, p }) => [j.number, j.title, clientOf(j, all.clients)?.name, dayOf(j.finished_at!), p.worth / 100, Math.round(p.labour) / 100, p.parts / 100, p.costs / 100, Math.round(p.left) / 100, Math.round(p.hours * 100) / 100]))
   const jobsWord = (v: number) => `${v} ${v === 1 ? 'job' : 'jobs'}`
   return (
     <div className="cp-page">

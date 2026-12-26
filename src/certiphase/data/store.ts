@@ -7,10 +7,10 @@
 import { create } from 'zustand'
 import type { Host } from '../host'
 import { choicesOf } from '../model/choices'
-import { type All, type Choices, type Day, type ID, type Measure, type Moment, nothing, type Row, type Settings, type Staff, type Table, TABLES, type Tables } from '../model/types'
+import { type All, type Choices, type Day, type ID, LATER, LATER_IN, type Measure, type Moment, nothing, type Row, type Settings, type Staff, type Table, TABLES, type Tables } from '../model/types'
 import { type Account, Away, NotOnTeam, NotSetUp, Refused } from './backend'
 import { inMemory, type Kept, onDevice } from './kv'
-import { carry, newId, type Op as Change, type Who } from './rules'
+import { carry, newId, type Op as Change, type Who, whole } from './rules'
 
 /** A photo to send up. It is on the device under file:<path>. */
 type Send = { id: string; do: 'up'; path: string; at?: string }
@@ -26,8 +26,10 @@ export interface State {
   busy: boolean
   /** When it was last heard from. */
   heard?: number
+  /** The account has everything that this version of the app knows of. Until it has been brought up to date, what came later is not offered. */
+  full: boolean
 }
-export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], online: true, busy: false }))
+export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], online: true, busy: false, full: false }))
 
 let host: Host
 let kv: Kept
@@ -64,13 +66,13 @@ export async function start(h: Host): Promise<void> {
   sent = new Set()
   going = again = false
   tries = 0
-  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined })
+  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false })
   try {
-    const [rows, queue, at] = await Promise.all([Promise.all(TABLES.map((t) => kv.get<All[Table]>(`base:${t}`))), kv.get<Doing[]>('queue'), kv.get<Moment>('since')])
+    const [rows, queue, at, full] = await Promise.all([Promise.all(TABLES.map((t) => kv.get<All[Table]>(`base:${t}`))), kv.get<Doing[]>('queue'), kv.get<Moment>('since'), kv.get<boolean>('full')])
     if (mine !== turn) return
-    TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = rows[i]))
+    TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
     since = at
-    if (since) useCp.setState({ phase: 'ready', queue: queue ?? [], all: seen(queue ?? []) })
+    if (since) useCp.setState({ phase: 'ready', full: !!full, queue: queue ?? [], all: seen(queue ?? []) })
   } catch {
     // nothing can be kept on this device: everything is fetched each time instead
     since = undefined
@@ -213,6 +215,15 @@ async function tidy(): Promise<void> {
   if (mine === turn && me.boss) await host.backend.tidy()
 }
 
+/** For an account that has not been brought up to date: without what it has nowhere to put. Nothing, if that is all there was. */
+function older(o: Change): Change | undefined {
+  if (LATER.includes(o.t)) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
+  const off = LATER_IN[o.t]
+  if (o.do === 'del' || !off || !off.some((k) => k in o.row)) return o
+  const row = Object.fromEntries(Object.entries(o.row).filter(([k]) => !off.includes(k)))
+  return o.do === 'set' && !Object.keys(row).length ? undefined : { ...o, row }
+}
+
 async function send(mine: number): Promise<void> {
   let said = false
   let lost = false
@@ -221,7 +232,8 @@ async function send(mine: number): Promise<void> {
     if (!o) return
     flying = o.id
     try {
-      if (isChange(o)) await host.backend.send(o)
+      const change = isChange(o) ? (useCp.getState().full ? o : older(o)) : undefined
+      if (isChange(o)) change && (await host.backend.send(change))
       else {
         const file = await readKept(o.path)
         if (file) await host.backend.putFile(o.path, file)
@@ -258,7 +270,7 @@ async function fetchIn(mine: number): Promise<void> {
     const rows = got.rows[t] as Row[] | undefined
     if (!rows?.length) continue
     next[t] = { ...next[t] }
-    for (const r of rows) next[t][r.id] = r
+    for (const r of rows) next[t][r.id] = whole(t, r as never)
     changed.add(t)
   }
   // something has gone, or is no longer theirs to see: that table is fetched again from the beginning
@@ -267,11 +279,16 @@ async function fetchIn(mine: number): Promise<void> {
     const all = await host.backend.pull(undefined, off)
     if (mine !== turn) return
     for (const t of off) {
-      next[t] = Object.fromEntries(((all.rows[t] ?? []) as Row[]).map((r) => [r.id, r]))
+      next[t] = Object.fromEntries(((all.rows[t] ?? []) as Row[]).map((r) => [r.id, whole(t, r as never)]))
       changed.add(t)
     }
   }
   since = got.at
+  const full = LATER.every((t) => got.counts[t] !== undefined)
+  if (full !== useCp.getState().full) {
+    useCp.setState({ full })
+    void kv.set('full', full).catch(() => {})
+  }
   for (const id of gone) sent.delete(id)
   const queue = useCp.getState().queue.filter((o) => !gone.has(o.id))
   if (changed.size || queue.length !== useCp.getState().queue.length) {
@@ -301,6 +318,8 @@ export function listOf<T extends Table>(all: All, t: T): Tables[T][] {
 export const useRows = <T extends Table>(t: T): Tables[T][] => useCp((s) => listOf(s.all, t))
 export const useRow = <T extends Table>(t: T, id: ID | null | undefined): Tables[T] | undefined => useCp((s) => (id ? (s.all[t][id] as Tables[T] | undefined) : undefined))
 export const useMe = () => useCp((s) => s.me)
+/** Whether the account has been brought up to date with this version of the app. */
+export const useFull = () => useCp((s) => s.full)
 export const useStaff = (): Staff[] => useRows('staff')
 /** Everybody who works here, by name, with the creator last. Somebody who has left can be kept in. */
 export const useTeam = (and: ID[] = []): Staff[] =>

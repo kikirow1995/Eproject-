@@ -1,0 +1,78 @@
+// Everything there is about a job, to keep outside the app: a full record as a PDF, and with it every photo,
+// certificate, invoice and paper, in folders. Only the creator has this, as it has the money in it.
+
+import { bitsOf } from '../model/archive'
+import { called, clientOf } from '../model/jobs'
+import type { Filed, FileKind, ID } from '../model/types'
+import { dayOf } from '../model/when'
+import { blobOf } from './files'
+import { jobRecord } from './report'
+import { useCp } from './store'
+import { apart, fileName, type Packed, zip } from './zip'
+
+const FOLDER: Partial<Record<FileKind, [folder: string, name: string]>> = {
+  before: ['Photos', 'Before'], during: ['Photos', 'During'], after: ['Photos', 'After'], photo: ['Photos', 'Photo'], certificate: ['Certificates', 'Certificate'], drawing: ['Drawings', 'Drawing'],
+  signature: ['Customer signature', 'Signature'], invoice: ['Supplier invoices', 'Invoice'], receipt: ['Expenses', 'Receipt'],
+}
+const endOf = (f: Filed) => (/\.([a-z0-9]{2,5})$/i.exec(f.path) ?? /\.([a-z0-9]{2,5})$/i.exec(f.name))?.[1].toLowerCase() ?? 'bin'
+/** What a camera or a phone calls a photo says nothing about it. */
+const meansNothing = (s: string) => !s || /^(img|dsc|pxl|image|photo|scan|screenshot|whatsapp image)?[\s_()-]*[\d\s_.()-]*$/i.test(s)
+
+/** Every file on a job, and what each is to be called. */
+export function filesOf(id: ID): { f: Filed; name: string }[] {
+  const { all } = useCp.getState()
+  const bits = bitsOf(all)
+  const out: { f: Filed; name: string }[] = []
+  const names = new Set<string>()
+  const used = new Set<ID>()
+  const put = (file: ID | null | undefined, name: (f: Filed) => string) => {
+    const f = file ? all.files[file] : undefined
+    if (!f || used.has(f.id)) return
+    used.add(f.id)
+    out.push({ f, name: apart(names, `${name(f)}.${endOf(f)}`) })
+  }
+  for (const c of bits.certs.get(id) ?? []) put(c.file_id, () => `Certificates/${fileName([/\(([^)]+)\)/.exec(c.kind)?.[1] ?? c.kind, c.number, c.superseded && '(superseded)'].filter(Boolean).join(' '))}`)
+  for (const b of bits.bills.get(id) ?? []) [b.file_id, ...b.pages].forEach((p, i) => put(p, () => `Supplier invoices/${fileName([b.supplier || 'Supplier', b.number || b.dated].filter(Boolean).join(' '))}${i ? ` page ${i + 1}` : ''}`))
+  for (const c of bits.costs.get(id) ?? []) [c.file_id, ...c.pages].forEach((p, i) => put(p, () => `Expenses/${fileName([c.on_day, all.staff[c.staff_id]?.name, c.note].filter(Boolean).join(' '))}${i ? ` page ${i + 1}` : ''}`))
+  const count = new Map<string, number>()
+  for (const f of [...(bits.files.get(id) ?? [])].sort((a, b) => (a.created_at < b.created_at ? -1 : 1))) {
+    const [folder, plain] = FOLDER[f.kind] ?? ['Documents', 'Document']
+    const n = (count.get(plain) ?? 0) + 1
+    const own = f.name.replace(/\.\w{2,5}$/, '')
+    // photos are numbered in the order they were taken, and anything else goes by its own name
+    const words = folder === 'Photos' ? [plain, String(n).padStart(2, '0'), f.caption] : [meansNothing(own) ? `${plain} ${n}` : own]
+    put(f.id, () => (count.set(plain, n), `${folder}/${fileName(words.filter(Boolean).join(' '))}`))
+  }
+  return out
+}
+
+/** The whole of a job, as one file. What could not be had is named, so that nobody takes it for complete when it is not. */
+export async function jobFile(id: ID, step: (done: number, of: number) => void = () => {}): Promise<{ blob: Blob; name: string; files: number; lost: string[] }> {
+  const { all } = useCp.getState()
+  const j = all.jobs[id]
+  const top = fileName([j.number, clientOf(j, all.clients)?.name, called(j)].filter(Boolean).join(' - '), 110)
+  const files = filesOf(id)
+  const got: Packed[] = []
+  const lost: string[] = []
+  let done = 0
+  step(0, files.length + 1)
+  // a few at a time, so that a phone is not asked to hold them all twice over
+  const line = [...files]
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      for (let x = line.shift(); x; x = line.shift()) {
+        try {
+          got.push({ name: `${top}/${x.name}`, blob: await blobOf(x.f.path), at: new Date(x.f.created_at) })
+        } catch {
+          lost.push(x.name)
+        }
+        step(++done, files.length + 1)
+      }
+    }),
+  )
+  const record = await jobRecord(id)
+  const missed: Packed[] = lost.length ? [{ name: `${top}/Files not included.txt`, blob: new Blob([`These files could not be downloaded when this copy was made. They are still in the app.\r\n\r\n${lost.join('\r\n')}\r\n`], { type: 'text/plain' }) }] : []
+  const blob = await zip([{ name: `${top}/Job record.pdf`, blob: record.blob }, ...got.sort((a, b) => (a.name < b.name ? -1 : 1)), ...missed])
+  step(files.length + 1, files.length + 1)
+  return { blob, name: `${top} ${dayOf(new Date().toISOString())}.zip`, files: got.length + 1, lost }
+}

@@ -1,6 +1,7 @@
 // How many of each thing are waiting for whoever is looking.
 
 import { listOf, useCp } from '../data/store'
+import { waitingFor } from '../model/checks'
 import type { All, ID } from '../model/types'
 import { dayOf, monday } from '../model/when'
 
@@ -14,7 +15,10 @@ export interface Counts {
   papers: number
   kit: number
   jobs: number
+  bonus: number
 }
+const sentBack = (all: All, me: ID) =>
+  listOf(all, 'ticks').filter((t) => !t.passed && t.staff_id === me && all.bonuses[t.bonus_id]?.active && !listOf(all, 'answers').some((a) => a.bonus_id === t.bonus_id && a.check_id === t.check_id && a.staff_id === me && a.from_on === t.from_on && a.said_at > t.ticked_at)).length
 let last: { all?: All; who?: ID; are?: Counts } = {}
 export function countsIn(all: All, me: ID, boss: boolean): Counts {
   if (last.all === all && last.who === me) return last.are!
@@ -31,6 +35,8 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     papers: boss ? 0 : listOf(all, 'files').filter((f) => f.must_read && !f.job_id && !seen.has(f.id)).length,
     kit: boss ? listOf(all, 'kit').filter((k) => k.fault && !k.retired).length : 0,
     jobs: boss ? listOf(all, 'jobs').filter((j) => j.status === 'new' || j.status === 'unfinished').length : 0,
+    // for the creator, measures to sign off; for the rest, theirs that have been sent back
+    bonus: boss ? waitingFor(all).length : sentBack(all, me),
   }
   last = { all, who: me, are }
   return are

@@ -1,16 +1,18 @@
 // Notifications: everything somebody has been told, newest first.
 
-import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, FileText, BriefcaseBusiness, Megaphone, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
+import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, FileText, BriefcaseBusiness, ListChecks, Megaphone, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { readAlerts } from '../data/acts'
 import { del, useCp, useMe, useRows } from '../data/store'
+import { periodOf } from '../model/bonus'
 import type { Alert } from '../model/types'
 import { ago, dayOf, today } from '../model/when'
 import { Btn, cls, Empty, Sheet, useSome } from '../ui/kit'
 import { go, open } from '../ui/nav'
 import { LeaveSheet } from './Leave'
+import { MeasureSheet } from './Measures'
 
-const ICON: Record<string, typeof Bell> = { finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck }
+const ICON: Record<string, typeof Bell> = { finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks }
 
 /** To whatever it is about. */
 function follow(a: Alert, boss: boolean): void {
@@ -26,6 +28,13 @@ function follow(a: Alert, boss: boolean): void {
   if (a.page === 'leave') {
     go('leave')
     if (ref && all.leave[ref]) open(<LeaveSheet id={ref} />)
+    return
+  }
+  if (a.page === 'bonus' && a.kind === 'measure') {
+    const m = ref ? (all.answers[ref] ?? all.ticks[ref]) : undefined
+    const b = m && all.bonuses[m.bonus_id]
+    go('bonus', boss ? { tab: 'now' } : {})
+    if (m && b) open(<MeasureSheet bonus={b.id} check={m.check_id} who={m.staff_id} p={periodOf(b.period, m.from_on)} />)
     return
   }
   if (a.page === 'costs' || a.page === 'bills' || a.page === 'board' || a.page === 'bonus' || a.page === 'kit') return go(a.page)

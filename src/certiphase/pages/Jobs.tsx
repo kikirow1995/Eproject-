@@ -1,11 +1,11 @@
 // All the jobs, as a list or on a board, and finding one.
 
-import { BriefcaseBusiness, Columns3, FileInput, List, Plus } from 'lucide-react'
+import { Archive, BriefcaseBusiness, Columns3, FileInput, List, Plus } from 'lucide-react'
 import { type CSSProperties, useMemo, useState } from 'react'
 import { remember, remembered } from '../data/kv'
 import { add, listOf, set, theHost, useCp, useMe, useRows, useTeam } from '../data/store'
-import { byFinished, byNewest, called, inTurn, isDone, isLive, jobMatches, nextVisit, placeOf, STATUS, town } from '../model/jobs'
-import { pounds } from '../model/money'
+import { byFinished, byNewest, called, clientOf, inTurn, isDone, isLive, jobMatches, nextVisit, placeOf, STATUS, town } from '../model/jobs'
+import { balance, pounds } from '../model/money'
 import type { All, ID, Job, Status } from '../model/types'
 import { brief, dayOf, month, near, short, timeOf, today } from '../model/when'
 import { Tag, useWidth } from '../ui/brand'
@@ -16,10 +16,10 @@ import { close, go, open, say, turn, useNav } from '../ui/nav'
 import { BookIn } from './BookIn'
 import { NewJob } from './JobForm'
 
-const WHICH = ['open', 'new', 'unfinished', 'finished', 'owed', 'closed', 'all'] as const
+const WHICH = ['open', 'new', 'unfinished', 'finished', 'owed', 'all'] as const
 type Which = (typeof WHICH)[number]
 const owed = (all: All, j: Job) => !!all.money[j.id]?.invoiced_on && !all.money[j.id]?.paid_on
-const fits = (all: All, j: Job, w: Which): boolean => (w === 'open' ? isLive(j) : w === 'owed' ? owed(all, j) : w === 'all' ? true : j.status === w || (w === 'closed' && j.status === 'cancelled'))
+const fits = (all: All, j: Job, w: Which): boolean => (w === 'open' ? isLive(j) : w === 'owed' ? owed(all, j) : w === 'all' ? true : j.status === w)
 
 export function Jobs() {
   const me = useMe()
@@ -39,12 +39,12 @@ function Every() {
   const wide = w > 900
   const host = theHost()
   const list = useMemo(() => {
-    const some = jobs.filter((j) => (find ? true : fits(all, j, which)) && (!who || j.staff.includes(who)) && jobMatches(find, j, all.clients[j.client_id ?? '']))
+    const some = jobs.filter((j) => (find ? true : fits(all, j, which)) && (!who || j.staff.includes(who)) && jobMatches(find, j, clientOf(j, all.clients)))
     return some.sort((a, b) => Number(b.urgent && isLive(b)) - Number(a.urgent && isLive(a)) || (isDone(a) && isDone(b) ? (a.finished_at! < b.finished_at! ? 1 : -1) : byNewest(a, b)))
   }, [all, jobs, which, find, who])
   const [shown, more] = useSome(list, 60)
   const n = (x: Which) => jobs.filter((j) => fits(all, j, x)).length
-  const sum = list.reduce((s, j) => s + Number(which === 'owed' ? (all.money[j.id]?.invoice_pence ?? 0) : (all.money[j.id]?.quote_pence ?? 0)), 0)
+  const sum = list.reduce((s, j) => s + Number(which === 'owed' ? balance(all.money[j.id], listOf(all, 'payments').filter((p) => p.job_id === j.id)) : (all.money[j.id]?.quote_pence ?? 0)), 0)
   const show = (b: boolean) => {
     setBoard(b)
     remember('cp-jobs', b ? 'board' : 'list')
@@ -59,6 +59,7 @@ function Every() {
             Import from EProject
           </Btn>
         )}
+        <Btn onClick={() => go('archive')}><Archive size={16} />Archive</Btn>
         <Btn as="lead" onClick={() => open(<NewJob />)}>
           <Plus size={17} />
           New job
@@ -70,7 +71,7 @@ function Every() {
           label="Job status"
           value={which}
           set={(tab) => turn({ tab })}
-          options={[['open', <>Open <N n={n('open')} /></>], ['new', <>Unscheduled <N n={n('new')} /></>], ['unfinished', <>Return visit <N n={n('unfinished')} /></>], ['finished', <>Completed <N n={n('finished')} /></>], ['owed', <>Awaiting payment <N n={n('owed')} /></>], ['closed', 'Closed'], ['all', 'All']]}
+          options={[['open', <>Open <N n={n('open')} /></>], ['new', <>Unscheduled <N n={n('new')} /></>], ['unfinished', <>Return visit <N n={n('unfinished')} /></>], ['finished', <>Completed <N n={n('finished')} /></>], ['owed', <>Awaiting payment <N n={n('owed')} /></>], ['all', 'All']]}
         />
       )}
       <div className="cp-row wrap">
@@ -118,7 +119,7 @@ function JobTable({ jobs }: { jobs: Job[] }) {
         <thead><tr><th>Job no.</th><th>Job</th><th>Client</th><th>Status</th><th>Next visit</th><th>Assigned</th>{boss && <th className="n">Value</th>}</tr></thead>
         <tbody>
           {jobs.map((j) => {
-            const c = all.clients[j.client_id ?? '']
+            const c = clientOf(j, all.clients)
             const next = nextVisit(visits, j.id)
             const worth = all.money[j.id]?.quote_pence
             const late = !!j.due_on && j.due_on < today() && isLive(j)
@@ -209,7 +210,7 @@ function Mine() {
   const at = useNav((s) => s.at)
   const done = at.tab === 'done'
   const [find, setFind] = useState('')
-  const list = useMemo(() => jobs.filter((j) => j.status !== 'cancelled' && (done ? isDone(j) : isLive(j)) && jobMatches(find, j, clients[j.client_id ?? ''])).sort(done ? byFinished : inTurn(visits)), [jobs, visits, clients, done, find])
+  const list = useMemo(() => jobs.filter((j) => j.status !== 'cancelled' && (done ? isDone(j) : isLive(j)) && jobMatches(find, j, clientOf(j, clients))).sort(done ? byFinished : inTurn(visits)), [jobs, visits, clients, done, find])
   // past ones under the month they were finished in
   const months = useMemo(() => {
     const out: { name: string; jobs: Job[] }[] = []

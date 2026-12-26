@@ -2,7 +2,8 @@
 // everybody has done (cp_measures); what that comes to is worked out here, in one place, so that what the
 // creator sees while changing a bonus is what the person will see, and what is paid.
 
-import type { Bonus, Count, Day, Measure, Metric, PaidBy, Span, Step, Target } from './types'
+import { isMany, pays, stands } from './checks'
+import type { Answer, Bonus, Check, Count, Day, Measure, Metric, PaidBy, Span, Step, Target, Ticked } from './types'
 import { addDays, addMonths, brief, dateOf, firstOf, lastOf, monday, month } from './when'
 
 export const METRICS: Record<Metric, { name: string; goal: string; many: string; one: string; about: string; /** The same, to the person it is about. */ mine: string; percent?: true; money?: true }> = {
@@ -85,16 +86,30 @@ export const stepsFor = (b: Bonus, who: string | null, targets: Target[]): Step[
 }
 export const isFor = (b: Pick<Bonus, 'staff'>, who: string): boolean => !b.staff.length || b.staff.includes(who)
 
-/** How somebody has done at one bonus, from what the database measured and anything counted by hand. */
-export function resultFor(b: Bonus, who: string, measures: Measure[], targets: Target[], counts: Count[], p: Period): Result {
+/** What a result is worked out from, besides what the database measured. */
+export interface Marks {
+  targets: Target[]
+  counts: Count[]
+  answers: Answer[]
+  ticks: Ticked[]
+}
+/** How somebody has done at one bonus, from what the database measured, anything counted by hand, and what has been ticked off. */
+export function resultFor(b: Bonus, who: string, measures: Measure[], { targets, counts, answers, ticks }: Marks, p: Period): Result {
+  if (isMany(b)) {
+    const { met, pence } = pays(b, stands(b, who, p.from, measures, answers, ticks))
+    const n = b.checks.length
+    const extra = Number(b.steps[0]?.pence ?? 0)
+    return { value: met, pence, step: met === n ? 0 : -1, toGo: n - met, tooFew: false, ...(met < n && extra ? { next: { at: n, pence: extra } } : {}) }
+  }
   const theirs = (c: Count) => c.bonus_id === b.id && c.on_day >= p.from && c.on_day <= p.to && (b.who === 'team' || c.staff_id === who)
   const byHand = counts.filter(theirs).reduce((n, c) => n + Number(c.value), 0)
   const m = measures.find((x) => x.metric === b.metric && x.staff_id === (b.who === 'team' ? null : who))
   return worth(b, stepsFor(b, b.who === 'team' ? null : who, targets), (b.metric === 'count' ? 0 : Number(m?.value ?? 0)) + byHand, m?.of ?? 0)
 }
 
-/** 14 jobs, £12,400, 92%, 3 toolbox talks. */
-export function amount(b: Pick<Bonus, 'metric' | 'unit'>, value: number): string {
+/** 14 jobs, £12,400, 92%, 3 toolbox talks, 2 of 5 measures. */
+export function amount(b: Pick<Bonus, 'metric' | 'unit'> & { checks?: Check[] }, value: number): string {
+  if (b.checks?.length) return `${value} of ${b.checks.length} ${b.checks.length === 1 ? 'measure' : 'measures'}`
   const m = METRICS[b.metric]
   const n = Math.round(value * 10) / 10
   if (m.money) return `£${Math.round(value).toLocaleString('en-GB')}`

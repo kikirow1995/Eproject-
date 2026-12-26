@@ -4,8 +4,7 @@
 import { Archive, ChevronRight, CirclePlay, FileText, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
-import { onTeam, useAccount } from '../account/state'
-import { TeamCard } from '../account/TeamBits'
+import { useAccount } from '../account/state'
 import { CertRow } from '../certs/CertRow'
 import { SIDE, sideOf } from '../certs/kinds'
 import { inOrder, isListed } from '../model/arrange'
@@ -46,7 +45,6 @@ export function Home() {
     if (known && !useStore.getState().settings.welcomed) void offerDemos()
   }, [known])
 
-  const team = useAccount((s) => onTeam(s.me))
   const mine = index.filter((m) => isListed(m, f))
   const archived = index.some((m) => !m.from && isAway(f, m.id))
   // another company's, still on its way back to them
@@ -115,7 +113,6 @@ export function Home() {
       <div className="page-inner col gap16 home">
         <CompanyStrip phone ask={any} />
         {box}
-        {team && <TeamCard />}
         {!any && (
           <>
             <TodayList quiet lines={lines} />

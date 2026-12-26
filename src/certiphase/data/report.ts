@@ -1,10 +1,14 @@
 // A job written up as a PDF, with the company's name and logo on it: to send to the customer, or to keep.
 
 import type { jsPDF } from 'jspdf'
+import { bitsOf } from '../model/archive'
+import { COST_KIND, MATERIAL_STATE, PAY_WAY } from '../model/choices'
 import { total } from '../model/hours'
-import { byNewest, called, howMany, placeOf, STATUS } from '../model/jobs'
+import { byNewest, called, clientOf, howMany, placeOf, STATUS } from '../model/jobs'
+import { owed, pounds, received } from '../model/money'
 import type { Filed, ID } from '../model/types'
-import { dayOf, full, span, today } from '../model/when'
+import { dayOf, full, span, timeOf, today } from '../model/when'
+import { happened } from '../model/whereabouts'
 import { LOGO } from '../ui/brand'
 import { blobOf } from './files'
 import { choicesNow, listOf, useCp } from './store'
@@ -23,6 +27,7 @@ const YELLOW: [number, number, number] = [251, 206, 10]
 const plain = (s: string): string =>
   s
     .replace(/\s?Ω/g, ' ohms')
+    .replace(/−/g, '-')
     .replace(/≤/g, '<=')
     .replace(/≥/g, '>=')
     .replace(/[^\x20-\x7e\n\xa0-\xff‘’“”–—•…€]/g, (c) => c.normalize('NFD').replace(/[^\x20-\x7e]/g, ''))
@@ -56,10 +61,14 @@ async function photo(f: Filed) {
   }
 }
 
-export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; name: string }> {
+/** All of it, with the money and what is private, to be kept and not sent. */
+export const jobRecord = (id: ID) => jobReport(id, ['about', 'done', 'notes', 'photos', 'materials', 'time', 'certs', 'signed'], true)
+
+export async function jobReport(id: ID, parts: Part[], whole = false): Promise<{ blob: Blob; name: string }> {
   const { all } = useCp.getState()
   const j = all.jobs[id]
-  const c = all.clients[j.client_id ?? '']
+  const c = clientOf(j, all.clients)
+  const bits = bitsOf(all)
   const p = placeOf(j, c)
   const co = choicesNow().company
   const has = (x: Part) => parts.includes(x)
@@ -102,7 +111,7 @@ export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; na
     // it is still a report without it
   }
   y = 16
-  text('Job report', { size: 11, bold: true, rgb: SOFT, w: 110, gap: 1.5 })
+  text(whole ? 'Complete job record' : 'Job report', { size: 11, bold: true, rgb: SOFT, w: 110, gap: 1.5 })
   text(called(j, c), { size: 21, bold: true, w: 112, gap: 3 })
   d.setFont('courier', 'bold').setFontSize(13)
   const tag = d.getTextWidth(plain(j.number)) + 8
@@ -114,7 +123,7 @@ export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; na
   // ── who, where and when ──
   const done = j.finished_at ? full(dayOf(j.finished_at)) : ''
   const facts: [string, string][] = [
-    ['Client', [c?.name, c?.contact].filter(Boolean).join('\n')],
+    ['Client', [c?.name, c?.contact, ...(whole ? [c?.phone, c?.phone2, c?.email] : [])].filter(Boolean).join('\n')],
     ['Site', [j.site, p.address, p.postcode].filter(Boolean).join('\n')],
     [done ? 'Completed' : 'Status', done || STATUS[j.status].name],
     ['Carried out by', j.staff.map((s) => all.staff[s]?.name).filter(Boolean).join('\n')],
@@ -132,32 +141,36 @@ export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; na
   y = after() + 3
   d.setDrawColor(200, 201, 192).setLineWidth(0.25).line(M, y, W - M, y)
 
-  if (has('about') && j.about) {
+  if (whole) text([[j.kind, `Created ${full(dayOf(j.created_at))}`].filter(Boolean).join('. '), j.closed_at && `archived ${full(dayOf(j.closed_at))}`, j.status === 'cancelled' && 'cancelled', `this copy made ${full(today())}`].filter(Boolean).join(', '), { size: 9, rgb: SOFT, gap: 0 })
+  if (has('about') && (j.about || (whole && j.access))) {
     heading('Description of work')
-    text(j.about)
+    if (j.about) text(j.about)
+    if (whole && j.access) text(`Access: ${j.access}`)
   }
-  const tasks = listOf(all, 'tasks').filter((t) => t.job_id === id && t.done_at).sort((a, b) => a.sort - b.sort)
+  const tasks = listOf(all, 'tasks').filter((t) => t.job_id === id && (whole || t.done_at)).sort((a, b) => a.sort - b.sort)
   if (has('done') && tasks.length) {
-    heading('Work completed')
+    heading(whole ? 'Checklist' : 'Work completed')
     for (const t of tasks) {
       room(6)
-      d.setDrawColor(...INK).setLineWidth(0.7).lines([[1.1, 1.3], [2.1, -2.9]], M + 0.6, y + 2.6)
-      text(t.text, { x: M + 6, w: W - 2 * M - 6, gap: 1.2 })
+      if (t.done_at) d.setDrawColor(...INK).setLineWidth(0.7).lines([[1.1, 1.3], [2.1, -2.9]], M + 0.6, y + 2.6)
+      text(t.done_at ? t.text : `${t.text} (not completed)`, { x: M + 6, w: W - 2 * M - 6, gap: 1.2 })
     }
   }
-  const notes = listOf(all, 'notes').filter((n) => n.job_id === id && !n.hidden).sort((a, b) => -byNewest(a, b))
+  const notes = listOf(all, 'notes').filter((n) => n.job_id === id && (whole || !n.hidden)).sort((a, b) => -byNewest(a, b))
   if (has('notes') && notes.length) {
     heading('Notes')
     for (const n of notes) {
-      text(`${all.staff[n.by_id ?? '']?.name ?? co.name}, ${full(dayOf(n.created_at))}`, { size: 9, rgb: SOFT, gap: 0.4 })
+      text(`${all.staff[n.by_id ?? '']?.name ?? co.name}, ${full(dayOf(n.created_at))}${whole ? `, ${timeOf(n.created_at)}${n.outcome ? (n.outcome === 'finished' ? ', job completed' : ', job not completed') : ''}${n.hidden ? ', private' : ''}` : ''}`, { size: 9, rgb: SOFT, gap: 0.4 })
       text(n.text, { gap: 3 })
     }
   }
-  const files = listOf(all, 'files').filter((f) => f.job_id === id && !f.hidden && f.type.startsWith('image/'))
+  const files = listOf(all, 'files').filter((f) => f.job_id === id && (whole || !f.hidden) && f.type.startsWith('image/'))
   if (has('photos')) {
     interface Shot { f: Filed; pic: Awaited<ReturnType<typeof photo>> }
+    // so many of each, so that it can still be sent by email. The rest of them are beside it in the job file
+    const most = whole ? 24 : 12
     const got = async (kind: Filed['kind']): Promise<Shot[]> => {
-      const some = files.filter((f) => f.kind === kind).sort((a, b) => -byNewest(a, b)).slice(0, 12)
+      const some = files.filter((f) => f.kind === kind).sort((a, b) => -byNewest(a, b)).slice(0, most)
       return (await Promise.all(some.map((f) => photo(f).then((pic) => ({ f, pic }), () => undefined)))).filter((x) => !!x)
     }
     const w = (W - 2 * M - 6) / 2
@@ -188,8 +201,10 @@ export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; na
     else if (before.length || after_.length) rows(before.length ? 'Before' : 'After', twos(before.length ? before : after_), (s) => s.f.caption)
     if (during.length) rows('During the work', twos(during), (s) => s.f.caption)
     if (other.length) rows('Photos', twos(other), (s) => s.f.caption)
+    const out = files.filter((f) => ['before', 'during', 'after', 'photo'].includes(f.kind)).length - before.length - during.length - after_.length - other.length
+    if (whole && out > 0) text(`${out} more ${out === 1 ? 'photo is' : 'photos are'} kept with the job, and in the Photos folder of its job file.`, { size: 9, rgb: SOFT })
   }
-  const table = (name: string, head: string[], body: (string | number)[][], right: number[] = []) => {
+  const table = (name: string, head: string[], body: (string | number)[][], right: number[] = [], widths: number[] = []) => {
     heading(name)
     autoTable(d, {
       startY: y,
@@ -197,21 +212,43 @@ export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; na
       theme: 'plain',
       styles: { font: 'helvetica', fontSize: 10, textColor: INK, cellPadding: { top: 1.7, right: 3, bottom: 1.7, left: 0 }, lineColor: [219, 221, 211], lineWidth: { bottom: 0.2 } },
       headStyles: { textColor: SOFT, fontStyle: 'normal', fontSize: 9 },
-      columnStyles: Object.fromEntries(right.map((i) => [i, { halign: 'right' as const }])),
+      columnStyles: Object.fromEntries([...right.map((i) => [i, { halign: 'right' as const }]), ...widths.map((w, i) => [i, { cellWidth: w }])]),
       didParseCell: (h) => {
         if (h.section === 'head' && right.includes(h.column.index)) h.cell.styles.halign = 'right'
       },
-      head: [head],
+      head: head.some(Boolean) ? [head] : undefined,
       body: body.map((r) => r.map((x) => plain(String(x)))),
     })
     y = after() + 2
   }
   const parts_ = listOf(all, 'materials').filter((m) => m.job_id === id && (m.state === 'used' || m.state === 'got'))
-  if (has('materials') && parts_.length) table('Materials used', ['Item', 'Code', 'Quantity'], parts_.map((m) => [m.name, m.code, howMany(m)]), [2])
+  if (whole) {
+    const m = all.money[id]
+    const paid = [...(bits.payments.get(id) ?? [])].sort((a, b) => (a.on_day < b.on_day ? -1 : 1))
+    const due = owed(m)
+    const lines: [string, string][] = m
+      ? ([
+          ['Agreed price, before VAT', m.quote_pence !== null && pounds(m.quote_pence)], ['Customer PO number', m.po_number], ['Invoice number', m.invoice_number], ['Invoice date', m.invoiced_on && full(m.invoiced_on)],
+          ['Invoice amount, before VAT', m.invoice_pence !== null && pounds(m.invoice_pence)], ['VAT', m.vat_pence !== null && pounds(m.vat_pence)], ['Invoice total', m.vat_pence !== null && pounds(due)],
+          ['Paid in full', m.paid_on && full(m.paid_on)], ['Outstanding', !m.paid_on && m.invoiced_on && pounds(Math.max(0, due - received(paid)))], ['Notes', m.notes],
+        ] as [string, string | false | null][]).filter((x): x is [string, string] => !!x[1])
+      : []
+    if (lines.length) table('Price and invoice', ['', ''], lines, [], [70])
+    if (paid.length) table('Payments received', ['Date', 'Method', 'Note', 'Amount'], [...paid.map((p) => [full(p.on_day), PAY_WAY[p.how], p.note || (p.pence < 0 ? 'Refund' : ''), pounds(p.pence)]), ['Total', '', '', pounds(received(paid))]], [3])
+    const stuff = bits.materials.get(id) ?? []
+    if (stuff.length) table('Materials', ['Item', 'Code', 'Status', 'Quantity', 'Cost'], stuff.map((x) => [x.name, x.code, MATERIAL_STATE[x.state], howMany(x), x.pence === null ? '' : pounds(Number(x.pence) * Number(x.qty))]), [3, 4])
+    const bills = bits.bills.get(id) ?? []
+    if (bills.length) table('Supplier invoices', ['Supplier', 'Number', 'Date', 'Before VAT', 'Total'], bills.map((b) => [b.supplier, b.number, b.dated ? full(b.dated) : '', pounds(Number(b.net_pence)), pounds(Number(b.net_pence) + Number(b.vat_pence))]), [3, 4])
+    const costs = bits.costs.get(id) ?? []
+    if (costs.length) table('Expenses', ['Date', 'Employee', 'Item', 'Amount'], costs.map((x) => [full(x.on_day), all.staff[x.staff_id]?.name ?? '', [COST_KIND[x.kind], x.note].filter(Boolean).join(': '), pounds(x.pence)]), [3])
+    const visits = [...(bits.visits.get(id) ?? [])].sort((a, b) => (a.starts < b.starts ? -1 : 1))
+    if (visits.length) table('Visits', ['Date', 'Time', 'Employees', 'Notes'], visits.map((v) => [full(dayOf(v.starts)), v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`, v.staff.map((s) => all.staff[s]?.name).filter(Boolean).join(', '), v.notes]))
+  }
+  if (!whole && has('materials') && parts_.length) table('Materials used', ['Item', 'Code', 'Quantity'], parts_.map((m) => [m.name, m.code, howMany(m)]), [2])
   const times = listOf(all, 'times').filter((t) => t.job_id === id && t.ends).sort((a, b) => (a.starts < b.starts ? -1 : 1))
   if (has('time') && times.length) table('Labour', ['Date', 'Employee', 'Hours'], [...times.map((t) => [full(dayOf(t.starts)), all.staff[t.staff_id]?.name ?? '', span(total([t]))]), ['Total', '', span(total(times))]], [2])
   const certs = listOf(all, 'certs').filter((x) => x.job_id === id)
-  if (has('certs') && certs.length) table('Certificates', ['Item', 'Number', 'Issued', 'Next due'], certs.map((x) => [x.kind, x.number, x.issued_on ? full(x.issued_on) : '', x.next_on ? full(x.next_on) : '']))
+  if (has('certs') && certs.length) table('Certificates', ['Item', 'Number', 'Issued', 'Next due'], certs.map((x) => [x.superseded ? `${x.kind} (superseded)` : x.kind, x.number, x.issued_on ? full(x.issued_on) : '', x.next_on ? full(x.next_on) : '']))
   const signed = files.filter((f) => f.kind === 'signature').sort(byNewest)[0]
   if (has('signed') && signed) {
     room(46)
@@ -229,6 +266,11 @@ export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; na
     text(`${signed.caption || c?.name || 'The customer'}, ${full(dayOf(signed.created_at))}`, { size: 9.5, rgb: SOFT })
   }
 
+  if (whole) {
+    const log = happened(all, id, 400).reverse()
+    if (log.length) table('Activity', ['Date', 'Employee', 'What happened'], log.map((h) => [`${full(dayOf(h.at))}, ${timeOf(h.at)}`, all.staff[h.who ?? '']?.name ?? '', h.words[0].toUpperCase() + h.words.slice(1)]), [], [48, 44])
+  }
+
   // ── the foot of every page ──
   const n = d.getNumberOfPages()
   for (let i = 1; i <= n; i++) {
@@ -238,5 +280,5 @@ export async function jobReport(id: ID, parts: Part[]): Promise<{ blob: Blob; na
     d.text(plain([co.name, co.phone, co.email, co.web].filter(Boolean).join('  ·  ')), M, H - 9)
     d.text(`${i} of ${n}`, W - M, H - 9, { align: 'right' })
   }
-  return { blob: d.output('blob'), name: `${j.number.replace(/[^\w-]+/g, '-')} job report ${today()}.pdf` }
+  return { blob: d.output('blob'), name: `${j.number.replace(/[^\w-]+/g, '-')} job ${whole ? 'record' : 'report'} ${today()}.pdf` }
 }

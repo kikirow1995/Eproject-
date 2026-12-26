@@ -5,9 +5,10 @@ import { create } from 'zustand'
 import { buildOf } from '../model/backup'
 import type { Place } from '../model/address'
 import { settingsOn } from '../model/company'
+import { allClients } from '../account/theirs'
 import { atPlace, forClient, noJob } from '../model/jobstart'
 import { addPaper, copyPaper, dropInvoice, dropPaper, freeSeq, paperId, paperJob, papersOf, putBack, setInvoiceStep, setQuoteStep, sumsFor, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
-import { BOXES, clientNamed, clientsOf, nameKey, noParty, only } from '../model/party'
+import { BOXES, clientNamed, nameKey, noParty, only } from '../model/party'
 import { fmtDate, localToday } from '../model/progress'
 import { addDays, goesOn, makeInvoice, money, newLine, numberFor, paidTo, standsFor, tradeOf } from '../model/quote'
 import { migrate, useStore, wayBack } from '../model/store'
@@ -134,7 +135,7 @@ export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at
     st().mutate(put)
   } else {
     const who = o.who ?? noParty()
-    const theirs = forClient(noJob('none'), only(who, BOXES) as Party, clientNamed(clientsOf(st().index), who.name))
+    const theirs = forClient(noJob('none'), only(who, BOXES) as Party, clientNamed(allClients(), who.name))
     const own = o.at?.address ? atPlace(theirs, o.at) : theirs
     await st().createProject('', false, undefined, (d) => {
       paperJob(d, own, title)

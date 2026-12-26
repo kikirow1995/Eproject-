@@ -84,14 +84,14 @@ export async function ready(file: Blob): Promise<Ready> {
 }
 
 /** Add a photo or a paper. It is there to see as soon as this has come back. */
-export async function addFile(file: Blob | Ready, where: Where, kind: FileKind, more: Partial<Pick<Filed, 'name' | 'caption' | 'hidden' | 'must_read'>> = {}): Promise<ID> {
+export async function addFile(file: Blob | Ready, where: Where, kind: FileKind, more: Partial<Pick<Filed, 'name' | 'caption' | 'hidden' | 'must_read' | 'for_id'>> = {}): Promise<ID> {
   const { full, small, name: called } = file instanceof Blob ? await ready(file) : file
   const name = more.name ?? called
   const to = folder(where)
   const { type, size } = full
   const path = await putBlob(to, full, small ? 'jpg' : endOf(type, name))
   const thumb = small ? await putBlob(to, small) : null
-  return add('files', { job_id: 'job_id' in where ? where.job_id : null, staff_id: 'staff_id' in where ? where.staff_id : null, kind, path, thumb, name: name.slice(0, 200), type, size, caption: more.caption ?? '', hidden: more.hidden ?? 'boss' in where, must_read: more.must_read ?? false })
+  return add('files', { job_id: 'job_id' in where ? where.job_id : null, staff_id: 'staff_id' in where ? where.staff_id : null, kind, path, thumb, name: name.slice(0, 200), type, size, caption: more.caption ?? '', hidden: more.hidden ?? 'boss' in where, must_read: more.must_read ?? false, ...(more.for_id ? { for_id: more.for_id } : {}) })
 }
 
 // ── looking at them ──

@@ -35,6 +35,8 @@ export const underName = (m: Job, whole = false): string => whoWhere(m, whole) |
 export interface Client extends Party {
   /** The jobs that are for them, the one worked on last first. */
   jobs: ProjectMeta[]
+  /** Which customer they are in the Certiphase part, where they are one. */
+  there?: string
 }
 
 /** A copy from somebody else is for a customer of theirs, and so is a job opened from another company's account. */
@@ -99,7 +101,7 @@ export function pickClient(v: Party, c: Party, list: readonly Client[]): Party {
 }
 
 /** Whether one name is likely to be the other put right, and not somebody else: "P Lowe" and "Pat Lowe", "Pat Low" and "Pat Lowe". */
-function isPutRight(was: string, now: string): boolean {
+export function isPutRight(was: string, now: string): boolean {
   const [a, b] = [nameKey(was), nameKey(now)]
   if (!a || !b || a === b) return !!a && a === b
   const words = new Set(a.split(' ').filter((w) => w.length > 1 && !TITLES.has(w)))

@@ -26,6 +26,26 @@ export interface Issued {
   outcome: 'satisfactory' | 'unsatisfactory' | null
 }
 
+/** How the two are getting on with being kept the same: customers, and certificates with whoever they are for. */
+export interface Linked {
+  busy: boolean
+  /** When they were last gone through, and nothing was wrong. */
+  at?: number
+  /** Why they could not be. */
+  wrong?: string
+  /** How many of each are in both. */
+  clients: number
+  certs: number
+  /** Certificates still to be copied, one way or the other. */
+  left: number
+  /** Certificates that cannot be, until something is put right: nobody is named on it there, there is no document with it here, or it could not be read. */
+  unnamed: number
+  bare: number
+  failed: number
+  /** Deleted here since, and so not copied again. */
+  gone: number
+}
+
 export interface Host {
   me: { id: ID; name: string; email: string; boss: boolean }
   backend: Backend
@@ -33,6 +53,17 @@ export interface Host {
   eproject?: {
     /** Go back to it. */
     back(): void
+    /** Both are named along the top of every page there, so no way back is wanted on the pages here. */
+    bar?: boolean
+    /** Customers and certificates, which go from one to the other by themselves. Only for the creator. */
+    link?: {
+      now(): Linked
+      watch(told: () => void): () => void
+      /** Go through them now. */
+      go(): void
+      /** Copy what was deleted here once more. */
+      again(): Promise<void>
+    }
     jobs(): Drawn[]
     /** Who one of them is for, and all that is written down about them. */
     client(id: string): Promise<Pick<Client, 'name' | 'phone' | 'email' | 'address' | 'postcode'> | undefined>
