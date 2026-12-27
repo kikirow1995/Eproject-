@@ -60,6 +60,18 @@ describe('where the name of a room is written', () => {
     for (const x of [n.x - hw, n.x + hw]) for (const y of [n.y - t.size, n.y + t.size]) expect(pointInPoly({ x, y }, l)).toBe(true)
   })
 
+  it('is written round a room built inside it, and not over that', () => {
+    const [t] = at(60)
+    for (const inner of [box(3, 2, 5, 4), box(1.5, 1, 6.5, 5), box(0, 0, 8, 3)]) {
+      const n = placeName(box(0, 0, 8, 6), 'Barn', '40.0 m²', [t], [], undefined, [inner])!
+      const hw = Math.max(t.wide('Barn', t.size), t.wide('40.0 m²', t.sub)) / 2
+      for (const x of [n.x - hw, n.x, n.x + hw]) for (const y of [n.y - t.size / 2, n.y, n.y + t.size + t.sub]) {
+        expect(pointInPoly({ x, y }, inner)).toBe(false)
+        expect(pointInPoly({ x, y }, box(0, 0, 8, 6))).toBe(true)
+      }
+    }
+  })
+
   it('takes two lines in a narrow room, then is shortened, and is left out when it cannot be read', () => {
     const narrow = box(0, 0, 1.2, 3)
     expect(placeName(narrow, 'Dining room', undefined, at(60), [])!.lines).toEqual(['Dining room'])

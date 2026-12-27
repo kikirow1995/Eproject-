@@ -220,6 +220,25 @@ describe('what is put down on the plan', () => {
     expect(obsWhere(p, o)).toBe('Over the front door')
   })
 
+  it('keeps the height it was put at in 3D, and goes to another storey when it is taken to one', () => {
+    const { p, pt, place } = started()
+    const b = p.buildings.find((x) => x.id === pt.buildingId)!
+    const up = b.levels.find((x) => x.id !== pt.levelId)!
+    const n = addNote(p, { text: 'Crack over the door', on: aboutAt(p, place), at: { ...place, h: 2.1 } })
+    expect(p.notebook!.find((x) => x.id === n.id)?.at).toMatchObject({ h: 2.1, levelId: pt.levelId })
+    // moved on the plan, it stays as high up as it was
+    const mine = () => p.notebook!.find((x) => x.id === n.id)!
+    setNotePlace(p, mine(), { x: place.x + 0.5, y: place.y })
+    expect(mine().at).toMatchObject({ x: place.x + 0.5, h: 2.1 })
+    setNotePlace(p, mine(), { x: 1, y: 1, h: 0.4, buildingId: b.id, levelId: up.id })
+    expect(mine().at).toEqual({ x: 1, y: 1, h: 0.4, buildingId: b.id, levelId: up.id })
+    // and as an observation, and as a note again
+    noteToObs(p, n.id)
+    expect(p.observations.find((o) => o.id === n.id)).toMatchObject({ h: 0.4, levelId: up.id })
+    obsToNote(p, n.id)
+    expect(mine().at).toMatchObject({ h: 0.4, levelId: up.id })
+  })
+
   it('is about the place where there is no item in reach, and not about one through the wall', () => {
     const { p, pt, place } = started()
     const l = p.buildings.find((b) => b.id === pt.buildingId)!.levels.find((x) => x.id === pt.levelId)!

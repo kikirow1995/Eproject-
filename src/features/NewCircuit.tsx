@@ -8,6 +8,7 @@ import { useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { SORTS, wayRef, type Way } from '../model/ways'
 import { Modal, Select } from '../ui/kit'
+import { atDrawing } from './onPlan'
 import './circuits.css'
 
 /** Pick a circuit type from the templates; the new circuit becomes the active one. `at`: the spare way of the board it was asked for on. */
@@ -27,7 +28,7 @@ export function NewCircuitModal(props: { boardId?: ID; at?: Way; onClose: () => 
             className="btn primary"
             data-edit
             onClick={() => {
-              useStore.getState().jump({ tab: 'model', mode: '2d', face: 'plan', tool: 'board' })
+              useStore.getState().jump({ tab: 'model', ...atDrawing(), face: 'plan', tool: 'board' })
               props.onClose()
             }}
           >

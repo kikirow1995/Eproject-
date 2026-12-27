@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { levelWalls, nearestWall, rectPoly, v } from '../geom/geom'
+import { pointKind } from './catalog'
 import { addLevel, addRoom, newProject } from './ops'
-import { placedIn3D, sideOf, type Hit3D } from './place'
+import { headOver, placedIn3D, sideOf, type Hit3D } from './place'
+import { ensureGrounds } from './site'
 import type { Placed } from './types'
 
 /** Two rooms side by side, the wall between them at x = 4. */
@@ -49,13 +51,38 @@ describe('an item tapped onto a wall in 3D', () => {
     const at = (up: number) => (placedIn3D(p, 'socket2', hit(2, 0.05, v(0, 1), up), () => 1.1) as Placed).h
     expect(at(1.3)).toBeCloseTo(1.1)
     expect(at(0.4)).toBeCloseTo(0.4)
-    expect((placedIn3D(p, 'board', hit(2, 0.05, v(0, 1), 1.5), () => 1.1) as Placed).h).toBeCloseTo(1.6)
+    expect((placedIn3D(p, 'board', hit(2, 0.05, v(0, 1), 1.5)) as Placed).h).toBeCloseTo(1.6)
+  })
+
+  it('is slid along a wall at the height it was at, unless it is taken well up or down', () => {
+    const { p, hit } = house()
+    const to = (kind: string, h: number, up: number) => (placedIn3D(p, kind, hit(2, 0.05, v(0, 1), up), () => h, 0.12) as Placed).h
+    expect(to('socket2', 1.12, 1.03)).toBeCloseTo(1.12)
+    expect(to('socket2', 1.12, 0.9)).toBeCloseTo(0.9)
+    expect(to('board', 1.45, 1.52)).toBeCloseTo(1.45)
+    expect(to('board', 1.45, 2)).toBeCloseTo(2)
   })
 
   it('says so where it cannot go', () => {
     const { p, hit } = house()
     expect(placedIn3D(p, 'downlight', hit(2, 0.05, v(0, 1)))).toHaveProperty('error')
     expect(placedIn3D(p, 'socket2', { ...hit(2, 1.5), surface: 'floor' })).toHaveProperty('error')
+  })
+})
+
+describe('an item tapped down out of doors, or up under a roof', () => {
+  it('stands on the ground where it was tapped, at the height it stands at', () => {
+    const { p } = house()
+    const g = ensureGrounds(p)
+    const at = placedIn3D(p, 'lamp-post', { buildingId: g.id, levelId: g.levels[0].id, x: 12.02, y: -3.01, up: 0, surface: 'floor' })
+    expect(at).toMatchObject({ buildingId: g.id, x: 12, y: -3, h: pointKind('lamp-post').h })
+    // what goes on a wall indoors has none to look for
+    expect(placedIn3D(p, 'socket-out', { buildingId: g.id, levelId: g.levels[0].id, x: 3, y: 9, up: 0, surface: 'floor' })).toMatchObject({ x: 3, y: 9 })
+  })
+  it('goes on the ceiling over the floor that was tapped', () => {
+    const { p, g, hit } = house()
+    expect(placedIn3D(p, 'light', { ...hit(2, 1.5), up: 0, surface: 'floor' })).toMatchObject({ x: 2, y: 1.5, h: headOver(p.buildings[0], g, v(2, 1.5)) })
+    expect(placedIn3D(p, 'light', { ...hit(2, 1.5), up: g.height, surface: 'ceiling' })).toMatchObject({ h: headOver(p.buildings[0], g, v(2, 1.5)) })
   })
 })
 

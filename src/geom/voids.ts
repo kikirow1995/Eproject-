@@ -5,7 +5,8 @@
 
 import type { Building, JoistDir, Level, Room, Vec2 } from '../model/types'
 import { bbox, closestOnSeg, dist, insetPoly, levelAbove, levelBelow, levelWalls, pointInPoly, v } from './geom'
-import { enclosedRooms, inRegions, merge, stairWells, type Region } from './regions'
+import { enclosedRooms, inRegions, merge, type Region } from './regions'
+import { stairWells } from './stairs'
 import { kept, keptFor } from './still'
 
 /** Joists are set out at 400 mm centres. */

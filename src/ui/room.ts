@@ -8,14 +8,22 @@ import { PHONE } from './kit'
 const GAP = 10
 const STOREYS = 52
 const DETAILS = 292
+/** The least that the tray of electrical items can be used at. */
+const TRAY = 184
+/** The stick for walking with, and the buttons down the right-hand side: in one column, and in two where there is not the height for that. */
+const STICK = 138
+const BUTTONS = 78
+const TWO = 128
 /** How wide the switch along the top is (plan, ceiling, floor, wall), with its words and with only its pictures. */
 const WORDS = 395
 const PICTURES = 165
 /** Less height than this, and the buttons down the right-hand side do not fit one over the other. */
 const LOW = 272
-/** On an upright phone in 3D, the same of the heading, the small map and the buttons: with those in one column, and in two. */
+/** On an upright phone, less than this and what is over the plan is set closer. */
 const SHORT = 472
-const MAP = 356
+/** In 3D there, what is needed over the tools for the heading, the small map and the buttons: with those in one column, and in two. */
+const COLUMN = 430
+const MAP = 344
 /** The wiring diagram and the small map one over the other: on an upright phone, with a heading over the map, and anywhere else. */
 const BOTH = 600
 const PAIR = 350
@@ -35,9 +43,16 @@ export function sayRoom(ws: HTMLElement, gone?: Element): void {
   ws.toggleAttribute('data-tight', left - STOREYS - GAP < WORDS)
   ws.toggleAttribute('data-cramped', left - STOREYS - DETAILS < PICTURES)
   ws.toggleAttribute('data-jammed', left - STOREYS - DETAILS < 0)
-  // a small phone, or any with a strip over the page: the demo, or the way back to where somebody was
+  // a small phone, or any with a strip over the page: the demo, or the way back to where somebody was. In 3D what there is of it is what is over the tools
   const upright = window.matchMedia(PHONE).matches
-  ws.toggleAttribute('data-short', ws.clientHeight < SHORT)
-  ws.toggleAttribute('data-snug', ws.clientHeight < (upright ? BOTH : PAIR))
-  ws.toggleAttribute('data-low', ws.clientHeight - (down ?? 0) < (!dock && upright ? MAP : LOW))
+  const plan = ws.classList.contains('plan2d')
+  const tall = ws.clientHeight - (down ?? 0)
+  ws.toggleAttribute('data-short', plan ? ws.clientHeight < SHORT : tall < COLUMN)
+  ws.toggleAttribute('data-snug', (plan ? ws.clientHeight : tall) < (upright ? BOTH : PAIR))
+  const low = tall < (upright && !plan ? MAP : LOW)
+  ws.toggleAttribute('data-low', low)
+  // on foot, the stick beside the details of something; and beside the tray
+  const free = left - STICK - (low ? TWO : BUTTONS)
+  ws.toggleAttribute('data-narrow', free < DETAILS)
+  ws.toggleAttribute('data-tiny', free < TRAY)
 }

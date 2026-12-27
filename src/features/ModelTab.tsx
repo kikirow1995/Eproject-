@@ -1,32 +1,33 @@
-import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, Trash2, Trees } from 'lucide-react'
+import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, Trash2, Trees } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
 import { AtticRow, RoofIcon, RoofSheet } from './Roof'
 import { CablePen } from './CablePick'
-import { another, Dock, OUTDOORS, STRUCTURE, takeUp, TOOLS, WALL_TOOLS } from './Dock'
+import { another, Dock, IN_HAND, OUTDOORS, STRUCTURE, takeUp, TOOLS, WALL_TOOLS } from './Dock'
 import { GROUND_KIND, GROUND_KINDS, laidOut } from '../model/ground'
 import { roofSummary } from '../geom/roof'
 import { ratedAs } from '../elec/bs7671'
 import { calcAll } from '../elec/calc'
 import { atticOf, storeys } from '../geom/attic'
-import { fmtM, levelTags } from '../geom/geom'
+import { fmtM, goingUp, levelTags, theStorey } from '../geom/geom'
 import { ceilingJoists, floorJoists, floorType } from '../geom/voids'
 import { deleteLevel, deleteSelection } from '../model/actions'
 import { ROOM_TYPES, pointKind } from '../model/catalog'
 import { faceAt, faceFor, faceOf, type Face } from '../model/faces'
 import { ASSET_TYPES, ROAD_KINDS, buildingCode, setBuildingCode } from '../model/site'
-import { addBuilding, addLevel, addLevelLike, circuitRef, inWords, plural, severalBuildings, wallsLike } from '../model/ops'
+import { addBuilding, addLevel, addLevelLike, circuitRef, inWords, outsideLike, plural, severalBuildings, wallsLike } from '../model/ops'
 import { copyFloor } from '../model/copying'
 import { placeHint } from '../model/place'
-import { nudge } from '../model/placing'
+import { ARROWS, nudge, paceOf } from '../model/placing'
 import { WALL_THICKNESS } from '../model/rooms'
 import { addBasement, levelOf, setStoreyHeight } from '../model/storeys'
 import { chooseLayers, readOnly, useProject, useStore, useUi, type Layers, type Mode, type Tool } from '../model/store'
-import type { Building, GroundKind, ID, JoistDir, RouteMode } from '../model/types'
+import type { Building, GroundKind, ID, JoistDir, Level, RouteMode } from '../model/types'
 import { ElevationView, WallHead } from '../plan/ElevationView'
 import { BackToWalk } from '../three/BackToWalk'
 import { PlanView } from '../plan/PlanView'
+import { DRAGGED } from '../plan/tools'
 import { DrawingPicker, pickDrawing } from '../plan/Tracing'
 import { dialogOpen, Drawer, Modal, NumInput, Seg, Toggle } from '../ui/kit'
 import { useKept } from '../platform/kept'
@@ -53,15 +54,26 @@ const FACES: { id: Face; label: string; short: string; icon: ReactNode; title: s
   { id: 'wall', label: 'Wall', short: 'Wall', icon: <BrickWall size={15} />, title: 'One wall, square-on: put things at the height you want and draw cables up, down and along it' },
 ]
 
-/** Which way each arrow key goes: across the screen, and down it. */
-const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
-
 const WALL_HINT: Partial<Record<Tool, string>> = {
   select: 'Tap something on the wall, then drag it along, up or down',
   point: 'Tap the wall where it goes — at the height you want',
   board: 'Tap the wall where the board goes',
   connect: 'Tap the item the cable starts at — or a loose end to carry it on',
   asset: 'Tap the wall where the asset is: its middle goes at the height you tap',
+}
+
+/** What to do with a tool where it is not done as it is on the plan. */
+const HINT_3D: Partial<Record<Tool, string>> = {
+  wall: 'Tap the floor from corner to corner',
+  room: 'Drag a room out on the floor',
+  poly: 'Tap the floor at each corner of the room, then Finish',
+  stairs: 'Pick a shape, then tap where the bottom step is — or drag from it the way you climb',
+  measure: '',
+}
+/** With a tool that is drawn with, the view is turned another way than usual. */
+const turnWith = (mode: Mode) => {
+  const fingers = window.matchMedia('(pointer: coarse)').matches
+  return `${fingers ? 'Use two fingers' : 'Hold the right mouse button'} to ${mode === 'walk' ? 'look round' : fingers ? 'move or turn the view' : 'turn the view'}`
 }
 
 const LEG_CHIPS: { value: RouteMode; label: string; title: string }[] = [
@@ -120,16 +132,17 @@ export function ModelTab() {
         void deleteSelection()
         return
       }
-      if (st.ui.mode !== '2d') return
+      // on foot the arrows and the letters are for walking about with
+      if (st.ui.mode === 'walk') return
       const way = ARROWS[e.key]
       if (way) {
-        // in the panel they go up and down it
-        if (st.ui.tool === 'select' && !el?.closest('.inspector') && nudge(way[0], way[1], e.shiftKey ? 0.01 : 0.05)) e.preventDefault()
+        // in the panel they go up and down it; and in 3D it is for the view to say which way is across the screen
+        if (st.ui.mode === '2d' && st.ui.tool === 'select' && !el?.closest('.inspector') && nudge(way[0], way[1], paceOf(e))) e.preventDefault()
         return
       }
       const t = TOOLS.find((x) => x.key === e.key.toLowerCase())?.id
       // looking at a wall, only the tools that work on one
-      if (t && (st.ui.face !== 'wall' || WALL_TOOLS.includes(t))) takeUp(t)
+      if (t && (st.ui.mode !== '2d' || st.ui.face !== 'wall' || WALL_TOOLS.includes(t))) takeUp(t)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -141,11 +154,11 @@ export function ModelTab() {
     if (onGrounds ? STRUCTURE.includes(ui.tool) : OUTDOORS.includes(ui.tool) || (!!level?.attic && ui.tool === 'stairs')) setUi({ tool: 'select' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onGrounds, !!level?.attic, ui.tool])
-  // Choosing lights is done on the plan with the Select tool: any other tool, or leaving the plan, ends it.
+  // Choosing lights is done with the Select tool: any other tool ends it.
   useEffect(() => {
-    if (ui.pickGroup && (ui.tool !== 'select' || ui.mode !== '2d')) setUi({ pickGroup: undefined })
+    if (ui.pickGroup && ui.tool !== 'select') setUi({ pickGroup: undefined })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ui.tool, ui.mode, ui.pickGroup])
+  }, [ui.tool, ui.pickGroup])
 
   // The wall being looked at, if there is one to look at.
   const face: Face = !onGrounds && ui.tool !== 'site' ? ui.face : 'plan'
@@ -170,7 +183,7 @@ export function ModelTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [level?.id, ui.elev, ui.face])
 
-  // in 3D, and in a copy that is only to look at, there are no tools to say how much room there is
+  // in a copy that is only to look at there are no tools to say how much room there is; and it is said again in going from the plan to 3D
   const holder = useRef<HTMLDivElement>(null)
   const there = !!building && !!level
   useLayoutEffect(() => {
@@ -181,7 +194,7 @@ export function ModelTab() {
     const ro = new ResizeObserver(tell)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [there])
+  }, [there, ui.mode])
 
   if (!building || !level)
     return (
@@ -209,7 +222,7 @@ export function ModelTab() {
   const tool = TOOLS.find((t) => t.id === ui.tool)!
   const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
   const hasBar =
-    is2d && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
+    !ui.operate && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
   /** The storey has walls to look at, and a ceiling and a floor. */
   const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
 
@@ -263,17 +276,28 @@ export function ModelTab() {
   const solo = ui.solo ? p.circuits.find((c) => c.id === ui.solo) : undefined
 
   let hint = ro ? (tip === 'on' ? 'Tap anything to see what it is and what was measured there' : '') : tool.hint
-  if (is2d && tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, false, onGrounds, ui.placeH?.kind === ui.placeKind ? ui.placeH.h : undefined)
+  if (tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, !is2d, onGrounds, ui.placeH?.kind === ui.placeKind ? ui.placeH.h : undefined)
+  if (!is2d && !ro) hint = HINT_3D[ui.tool] ?? hint
   if (onWall) hint = ro ? '' : (WALL_HINT[ui.tool] ?? '')
   else if (voidFace && ui.tool === 'select')
     hint = voidFace === 'ceiling' ? 'Above the ceiling. Runs up here are drawn in full, the rest dotted — a dot marks where each comes up a wall' : 'Under the floor. Runs down here are drawn in full, the rest dotted — a dot marks where each comes down'
   else if (voidFace && ui.tool === 'connect')
     hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
   // with a drawing under it there is something to look at, and the card would be in the way
-  const empty = is2d && !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
+  const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
   // the storey nearest to an empty one, the one below first, that has walls to start it from
   const like = empty ? [...building.levels].filter((l) => !l.attic && (l.walls.length > 0 || l.rooms.length > 0)).sort((a, b) => Math.abs(a.elevation - level.elevation) - Math.abs(b.elevation - level.elevation) || a.elevation - b.elevation)[0] : undefined
-  const bareGrounds = is2d && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !(p.ground ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
+  /** Start an empty storey off with something of that one. */
+  const startFrom = (what: (from: Level, to: Level) => void, said: string) => {
+    const s = useStore.getState()
+    s.mutate((d) => {
+      const [from, to] = [like?.id, level.id].map((id) => (id ? levelOf(d, building.id, id)?.l : undefined))
+      if (from && to) what(from, to)
+    })
+    s.toastUndo(said)
+  }
+  // on foot it would be in the way of the garden itself
+  const bareGrounds = ui.mode !== 'walk' && onGrounds && ui.tool === 'select' && !(p.roads ?? []).length && !(p.ground ?? []).length && !p.points.some((x) => x.buildingId === building.id) && !p.boards.some((x) => x.buildingId === building.id)
 
   return (
     <>
@@ -301,8 +325,8 @@ export function ModelTab() {
         <span className="grow desk-only" />
         <Seg<Mode>
           value={ui.mode}
-          // an item or a board in hand stays there: it can be put in from any of them
-          onChange={(m) => setUi({ mode: m, tool: ui.tool === 'point' || ui.tool === 'board' ? ui.tool : 'select' })}
+          // on the plan of a copy that is only to look at there is nothing to put the tape measure down with
+          onChange={(m) => setUi({ mode: m, tool: IN_HAND.includes(ui.tool) && !(ro && m === '2d') ? ui.tool : 'select' })}
           options={[
             { value: '2d', label: 'Plan' },
             { value: '3d', label: '3D' },
@@ -310,8 +334,8 @@ export function ModelTab() {
           ]}
         />
         <span className="grow tb-gap" />
-        {/* the tools have it to hand on a phone's plan */}
-        <UndoRedo className={ui.mode === '2d' ? 'desk-only' : ''} />
+        {/* the tools have it to hand on a phone */}
+        <UndoRedo className={ui.operate ? '' : 'desk-only'} />
         <button className={`icon-btn ${hiddenCount ? 'on' : ''}`} onClick={() => setUi({ panel: 'circuits' })} aria-label="Filter circuits" title="Show or hide circuits">
           <ListFilter size={18} />
         </button>
@@ -343,7 +367,7 @@ export function ModelTab() {
           </Suspense>
         )}
 
-        {is2d && !ro && !ui.operate && <Dock onWall={onWall} onGrounds={onGrounds} />}
+        {!ro && !ui.operate && <Dock onWall={onWall} onGrounds={onGrounds} />}
 
         {showFaces && (
           <div className="float facebar" role="group" aria-label="What to look at">
@@ -364,12 +388,17 @@ export function ModelTab() {
         )}
         <BackToWalk />
 
-        {is2d && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && <div className="float hint">{hint}</div>}
+        {(is2d || !ro) && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && (
+          <div className="float hint">
+            {hint}
+            {!is2d && !ro && DRAGGED.has(ui.tool) && <div className="muted">{turnWith(ui.mode)}</div>}
+          </div>
+        )}
 
         {is2d && building.levels.length > 1 && ui.tool !== 'site' && !onWall && (
           <div className="float levelpills" role="group" aria-label="Level">
             {[...building.levels]
-              .sort((a, c) => c.elevation - a.elevation)
+              .sort((a, c) => goingUp(c, a))
               .map((l) => (
                 <button key={l.id} className={l.id === level.id ? 'on' : ''} title={l.name} aria-label={l.name} aria-pressed={l.id === level.id} onClick={() => setUi({ levelId: l.id, selection: null })}>
                   {levelTags(building).get(l.id)}
@@ -419,22 +448,13 @@ export function ModelTab() {
             </div>
             <div className="muted small" style={{ marginBottom: 12 }}>
               {like
-                ? `Start with the walls and windows of the ${like.name.toLowerCase()} and change what is different, or draw it from nothing.`
+                ? `Lay it out however you like: draw it from nothing, or start with the outside walls or all the rooms of ${theStorey(like)}.`
                 : 'Start with the walls: tap from corner to corner and every area they close in becomes a space you can label. Or drag out whole rooms and they snap together.'}
             </div>
             <div className="row center" style={{ gap: 8, flexWrap: 'wrap' }}>
               {like && (
-                <button
-                  className="btn primary"
-                  onClick={() => {
-                    useStore.getState().mutate((d) => {
-                      const [from, to] = [like.id, level.id].map((id) => levelOf(d, building.id, id)?.l)
-                      if (from && to) wallsLike(from, to)
-                    })
-                    useStore.getState().toastUndo(`The same walls as the ${like.name.toLowerCase()}. Use Label to name the spaces`)
-                  }}
-                >
-                  <Copy size={16} /> Same walls as {like.name}
+                <button className="btn primary" onClick={() => startFrom(outsideLike, `Outside walls as on ${theStorey(like)}, with one open space inside. Draw walls to divide it up`)}>
+                  <Frame size={16} /> Just the outside walls
                 </button>
               )}
               <button className={`btn ${like ? '' : 'primary'}`} onClick={() => setUi({ tool: 'wall' })}>
@@ -443,6 +463,11 @@ export function ModelTab() {
               <button className="btn" onClick={() => setUi({ tool: 'room' })}>
                 <Square size={16} /> Drag out a room
               </button>
+              {like && (
+                <button className="btn" onClick={() => startFrom(wallsLike, `The same rooms as ${theStorey(like)}. Use Label to name them`)}>
+                  <Copy size={16} /> The same rooms
+                </button>
+              )}
               <button className="btn" onClick={pickDrawing}>
                 <ImageIcon size={16} /> Trace a drawing
               </button>
@@ -859,7 +884,7 @@ function LevelsPanel() {
     })
     if (!nid) return setCopying(undefined)
     show(buildingId, nid)
-    toastUndo(wiring === 'walls' ? 'Level added with the same walls. Use Label to name its spaces' : 'Level added on top, the same as this one')
+    toastUndo(wiring === 'walls' ? 'Level added on top with the same walls. Use Label to name its spaces' : 'Level added on top, the same as this one')
   }
 
   // a copy that cannot be changed: just the places to go
@@ -882,7 +907,7 @@ function LevelsPanel() {
                 </div>
                 {!b.grounds &&
                   [...b.levels]
-                    .sort((a, c) => c.elevation - a.elevation)
+                    .sort((a, c) => goingUp(c, a))
                     .map((l) => {
                       const on = ui.buildingId === b.id && ui.levelId === l.id
                       const n = p.points.filter((x) => x.levelId === l.id).length
@@ -907,7 +932,7 @@ function LevelsPanel() {
     <Modal title="Buildings and levels" onClose={close}>
       <div className="col gap16">
         {p.buildings.map((b) => {
-          const levels = [...b.levels].sort((a, c) => c.elevation - a.elevation)
+          const levels = [...b.levels].sort((a, c) => goingUp(c, a))
           if (b.grounds) {
             const n = p.points.filter((x) => x.buildingId === b.id).length + p.boards.filter((x) => x.buildingId === b.id).length
             const has = [...laidOut(p), ...(n ? [plural(n, 'item')] : [])]
@@ -1102,7 +1127,8 @@ function LevelsPanel() {
           <button
             className="btn"
             onClick={() => {
-              setUi({ tool: 'site', mode: '2d', panel: 'none' })
+              setUi({ panel: 'none' })
+              takeUp('site')
             }}
           >
             <LandPlot size={16} /> Arrange the site

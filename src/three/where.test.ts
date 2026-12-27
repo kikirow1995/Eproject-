@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { levelWalls, v } from '../geom/geom'
 import { faceAt, faceLooks, frame } from '../model/faces'
-import { addAsset, addLevel, addOpening, addPoint, addRoom, newProject } from '../model/ops'
+import { addAsset, addBoard, addLevel, addOpening, addPoint, addRoom, addStair, addWall, connect, newProject } from '../model/ops'
 import { addBasement } from '../model/storeys'
 import type { Vec2 } from '../model/types'
-import { facingWall, placeOf, roomAt, roundOf, sayWhat, wallAt, whatIsIn } from './where'
+import { facingWall, homeOf, picked, placeOf, roomAt, roundOf, sayWhat, wallAt, whatIsIn } from './where'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 
@@ -138,5 +138,33 @@ describe('where things are', () => {
     b.origin = v(5, 0)
     const a = addAsset(p, { buildingId: b.id, levelId: g.id, x: 1, y: 1, h: 1, angle: 0 }, 'Boiler', 'hvac')
     expect(placeOf(p, { t: 'asset', id: a.id })?.pos.x).toBeCloseTo(6)
+  })
+})
+
+describe('something picked in 3D', () => {
+  it('is what can be selected, and which part of it', () => {
+    expect(picked('point:abc')).toEqual({ t: 'point', id: 'abc' })
+    expect(picked('roof:abc:2')).toEqual({ t: 'roof', id: 'abc', part: 2 })
+  })
+  it('is changed on the storey that it is on', () => {
+    const { p, b, g, up, hall, bed } = house()
+    const on = (levelId: string) => ({ buildingId: b.id, levelId })
+    const upstairs = { ...on(up.id), x: 0, y: 1, h: 0.45, angle: 0 }
+    expect(homeOf(p, { t: 'room', id: hall.id })).toEqual(on(g.id))
+    expect(homeOf(p, { t: 'room', id: bed.id })).toEqual(on(up.id))
+    const socket = addPoint(p, 'socket2', upstairs)
+    expect(homeOf(p, { t: 'point', id: socket.id })).toEqual(on(up.id))
+    const board = addBoard(p, { ...upstairs, ...on(g.id) })
+    expect(homeOf(p, { t: 'board', id: board.id })).toEqual(on(g.id))
+    const window = addOpening(p, b.id, up.id, { kind: 'window', x: 2, y: 0, angle: 0, width: 1.2, height: 1.2, sill: 0.9 })!
+    expect(homeOf(p, { t: 'opening', id: window.id })).toEqual(on(up.id))
+    const wall = addWall(p, b.id, up.id, v(0, 2), v(4, 2))!
+    expect(homeOf(p, { t: 'wall', id: wall.id })).toEqual(on(up.id))
+    const stairs = addStair(p, b.id, g.id, { x: 5, y: 0.5, angle: Math.PI / 2 })!
+    expect(homeOf(p, { t: 'stair', id: stairs.id })).toEqual(on(g.id))
+    // a cable may go through any number of them
+    const cable = connect(p, 'x', { t: 'b', id: board.id }, { t: 'p', id: socket.id })!
+    expect(homeOf(p, { t: 'cable', id: cable.id })).toBeUndefined()
+    expect(homeOf(p, { t: 'room', id: 'gone' })).toBeUndefined()
   })
 })

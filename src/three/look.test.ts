@@ -114,7 +114,7 @@ describe('seeing a room', () => {
   for (const turn of [0, 130])
     it(`stands in the room, clear of its walls, and looks across it, in a building turned ${turn}°`, () => {
       const { p, b, l, living } = house(turn)
-      const s = roomView(p, b, l, living.poly, barriers(p))!
+      const s = roomView(p, b, l, living, barriers(p))!
       const at = fromSite(b, s.at)
       expect(pointInPoly(at, living.poly)).toBe(true)
       for (const w of levelWalls(l)) expect(closestOnSeg(at, w.a, w.b).d).toBeGreaterThan(0.25)
@@ -127,6 +127,6 @@ describe('seeing a room', () => {
   it('gives nothing for a cupboard there is no standing in', () => {
     const { p, b, l } = house()
     const small = addRoom(p, b.id, l.id, box(11, 0, 11.4, 0.5), 'cupboard')!
-    expect(roomView(p, b, l, small.poly, barriers(p))).toBeUndefined()
+    expect(roomView(p, b, l, small, barriers(p))).toBeUndefined()
   })
 })

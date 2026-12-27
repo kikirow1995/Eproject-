@@ -1,5 +1,6 @@
 // UI-level actions shared by the inspector, keyboard shortcuts and menus.
 
+import { roofForm, setPartRoof } from '../geom/roof'
 import { findRoofWindow } from './attic'
 import { confirmDialog, confirmTick } from '../ui/kit'
 import { laidOut, removeGround } from './ground'
@@ -168,6 +169,14 @@ export async function deleteSelection(of?: Selection) {
       case 'building':
         removeBuilding(d, sel.id, keep)
         break
+      case 'roof': {
+        const b = d.buildings.find((x) => x.id === sel.id)
+        const part = b && roofForm(b)?.parts[sel.part]
+        // the main roof takes the rest with it; another goes back to the one worked out for it
+        if (b && part && !part.main) setPartRoof(b, part, null)
+        else if (b) delete b.roof
+        break
+      }
       case 'road':
         d.roads = (d.roads ?? []).filter((r) => r.id !== sel.id)
         break
@@ -180,7 +189,9 @@ export async function deleteSelection(of?: Selection) {
     }
   })
   if (!of || ui.selection?.id === of.id) select(null)
-  if (useStore.getState().project === p) return
+  const now = useStore.getState().project
+  if (sel.t === 'roof' && now?.buildings.find((x) => x.id === sel.id)?.roof) return now === p ? toast('This roof goes with the building’s main roof. Take that off, or change what kind this one is.') : toastUndo('Back to the roof worked out for it')
+  if (now === p) return
   if (sel.t === 'building' && ui.buildingId === sel.id) {
     const np = useStore.getState().project
     const b = np?.buildings.find((x) => !x.grounds) ?? np?.buildings[0]

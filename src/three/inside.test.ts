@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { dist, levelWalls, openingsOnWall, v } from '../geom/geom'
+import { dist, less, levelWalls, openingsOnWall, v } from '../geom/geom'
 import { addOpening, addRoom, newProject } from '../model/ops'
 import type { Opening, Vec2 } from '../model/types'
-import { facesOf, gapsIn, leavesOf, less, overWell, tooLow, type Face } from './inside'
+import { facesOf, gapsIn, leavesOf, overWell, tooLow, type Face } from './inside'
 
 const box = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 const door = (o: Partial<Opening> = {}): Opening => ({ id: 'd', kind: 'door', x: 4, y: 0, angle: 0, width: 0.9, height: 2, sill: 0, ...o })
@@ -37,6 +37,18 @@ describe('the plaster round a room', () => {
   it('goes the same way about it whichever way round the room was drawn', () => {
     const { faces } = room(box(0, 0, 8, 6).reverse())
     for (const f of faces()) expect((4 - (f.a.x + f.b.x) / 2) * f.n.x + (3 - (f.a.y + f.b.y) / 2) * f.n.y).toBeGreaterThan(0)
+  })
+  it('goes round the outside of something standing in the room as well', () => {
+    const { p, b, l } = room()
+    const inner = addRoom(p, b.id, l.id, box(3, 2, 5, 4), 'store')!
+    const all = facesOf(levelWalls(l), inner.poly, true)
+    expect(all).toHaveLength(4)
+    for (const f of all) {
+      // out into the room, and past the corner at both ends
+      expect((4 - (f.a.x + f.b.x) / 2) * f.n.x + (3 - (f.a.y + f.b.y) / 2) * f.n.y).toBeLessThan(0)
+      expect(f.ends).toEqual(['out', 'out'])
+      expect(dist(f.a, f.b)).toBeCloseTo(2.1)
+    }
   })
   it('is broken by a doorway where the doorway is', () => {
     const { p, b, l, faces } = room()

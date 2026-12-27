@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { centroid, collisionSegs, crossesItself, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, roomBehind, roomForItem, roomNameAt, soundOutline, spotsIn, v } from './geom'
-import { addBuilding, addOpening, addRoom, newProject } from '../model/ops'
+import { centroid, collisionSegs, crossesItself, interiorPoint, levelWalls, openingsOnWall, pointInPoly, rectPoly, roomAt, roomBehind, roomForItem, roomNameAt, snapAlong, soundOutline, spotsIn, v } from './geom'
+import { floorArea, roomMiddle } from './regions'
+import { addBuilding, addOpening, addRoom, addWall, newProject } from '../model/ops'
 
 describe('somewhere inside a room', () => {
   // a thin L: the middle of its outline falls in the corner it wraps round, outside the room
@@ -25,6 +26,23 @@ describe('somewhere inside a room', () => {
     const box = rectPoly(v(0, 0), v(4, 3))
     expect(spotsIn(box)[0]).toEqual(v(2, 1.5))
     expect(spotsIn([])).toEqual([])
+  })
+})
+
+describe('a place picked along a wall', () => {
+  const at = (q: { x: number; y: number }) => [Number(q.x.toFixed(4)), Number(q.y.toFixed(4))]
+  it('goes by the same 5 cm as the rest of the plan, and stays on the wall', () => {
+    expect(at(snapAlong(v(1.23, 0.12), v(0.12, 0.12), v(4, 0.12), 0.05))).toEqual([1.25, 0.12])
+    expect(at(snapAlong(v(3.01, 2.18), v(3.01, 4), v(3.01, 0), 0.05))).toEqual([3.01, 2.2])
+    // never past either end of it, wherever those are
+    expect(at(snapAlong(v(0.13, 0), v(0.12, 0), v(4, 0), 0.05))).toEqual([0.15, 0])
+    expect(at(snapAlong(v(3.98, 0), v(0, 0), v(3.98, 0), 0.05))).toEqual([3.98, 0])
+  })
+  it('is measured from the end of a wall at a slant', () => {
+    const q = snapAlong(v(1.02, 1.02), v(0, 0), v(3, 3), 0.05)
+    expect(q.x).toBeCloseTo(q.y)
+    expect(Math.hypot(q.x, q.y) / 0.05).toBeCloseTo(Math.round(Math.hypot(q.x, q.y) / 0.05))
+    expect(at(snapAlong(v(3, 3), v(0, 0), v(3, 3), 0.05))).toEqual([3, 3])
   })
 })
 
@@ -97,6 +115,70 @@ describe('a door beside a change in the wall', () => {
     const side = collisionSegs(l).filter((s) => Math.abs(s.a.x - 5) < 1e-6 && Math.abs(s.b.x - 5) < 1e-6)
     const total = side.reduce((n, s) => n + Math.abs(s.b.y - s.a.y), 0)
     expect(total).toBeCloseTo(6, 6)
+  })
+})
+
+describe('a room built inside another', () => {
+  const plan = (...rooms: [number, number, number, number][]) => {
+    const p = newProject('t')
+    const b = addBuilding(p, 'House')
+    for (const [x0, y0, x1, y1] of rooms) addRoom(p, b.id, b.levels[0].id, rectPoly(v(x0, y0), v(x1, y1)))
+    return b.levels[0]
+  }
+  const thick = (l: ReturnType<typeof plan>) => [...new Set(levelWalls(l).map((w) => `${w.thickness} ${w.a.x > 0.5 && w.a.x < 7.5 && w.a.y > 0.5 && w.a.y < 5.5 ? 'inner' : 'outer'}`))].sort()
+
+  it('has thin walls round it, as there is floor both sides of them, and the house has its thick ones', () => {
+    expect(thick(plan([0, 0, 8, 6], [3, 2, 5, 4]))).toEqual(['0.1 inner', '0.22 outer'])
+    // whichever of them was drawn first
+    expect(thick(plan([3, 2, 5, 4], [0, 0, 8, 6]))).toEqual(['0.1 inner', '0.22 outer'])
+  })
+
+  it('in the corner of it has thick walls where it is against the outside', () => {
+    const walls = levelWalls(plan([0, 0, 8, 6], [0, 0, 2, 1.5]))
+    for (const w of walls) {
+      const out = [0, 8].some((x) => Math.abs(w.a.x - x) < 1e-6 && Math.abs(w.b.x - x) < 1e-6) || [0, 6].some((y) => Math.abs(w.a.y - y) < 1e-6 && Math.abs(w.b.y - y) < 1e-6)
+      expect(w.thickness).toBe(out ? 0.22 : 0.1)
+    }
+  })
+
+  it('half outside it has thick walls only where it is outside', () => {
+    const walls = levelWalls(plan([0, 0, 8, 6], [6, 2, 10, 4]))
+    const at = (x: number, y: number) => walls.find((w) => Math.min(w.a.x, w.b.x) - 1e-6 <= x && x <= Math.max(w.a.x, w.b.x) + 1e-6 && Math.min(w.a.y, w.b.y) - 1e-6 <= y && y <= Math.max(w.a.y, w.b.y) + 1e-6)!.thickness
+    expect([at(7, 2), at(9, 2), at(6, 3), at(10, 3)]).toEqual([0.1, 0.22, 0.1, 0.22])
+  })
+
+  it('or a few centimetres from the next one is outside wherever there is nothing beside it', () => {
+    for (const gap of [0.03, 0.1, 0.14, 0.2]) {
+      // a long wall with a small room along the middle of it: thin or thick there, and an outside wall past both ends of it
+      const walls = levelWalls(plan([0, 0, 8, 4], [3, 4 + gap, 5, 6])).filter((w) => Math.abs(w.a.y - 4) < 1e-6 && Math.abs(w.b.y - 4) < 1e-6)
+      const at = (x: number) => walls.find((w) => Math.min(w.a.x, w.b.x) < x && x < Math.max(w.a.x, w.b.x))!
+      for (const x of [0.5, 2.8, 5.2, 7.5]) expect(at(x), `${gap} at ${x}`).toMatchObject({ shared: 1, thickness: 0.22, out: 1 })
+      if (gap < 0.15) expect(at(4)).toMatchObject({ shared: 2, thickness: 0.1 })
+    }
+  })
+
+  it('knows an outside wall at a slant, where the corners worked out from it are a hair to one side', () => {
+    const p = newProject('t')
+    const b = addBuilding(p, 'House')
+    const l = b.levels[0]
+    const wall = (x0: number, y0: number, x1: number, y1: number) => addWall(p, b.id, l.id, v(x0, y0), v(x1, y1))
+    // a triangle, and a wall across it that meets the slope between whole millimetres
+    wall(0, 0, 9, 0)
+    wall(9, 0, 0, 7)
+    wall(0, 7, 0, 0)
+    wall(0, 3, 5.143, 3)
+    expect(l.rooms).toHaveLength(2)
+    for (const w of levelWalls(l)) expect([w.shared, w.thickness]).toEqual(Math.abs(w.a.y - 3) < 1e-3 && Math.abs(w.b.y - 3) < 1e-3 ? [2, 0.1] : [1, 0.22])
+  })
+
+  it('is the one an item in it is in, and has the middle of its own floor to itself', () => {
+    const l = plan([0, 0, 8, 6], [3, 2, 5, 4])
+    const [big, small] = l.rooms
+    expect(roomAt(l, v(4, 3))).toBe(small)
+    expect(roomAt(l, v(1, 1))).toBe(big)
+    expect(roomMiddle(l, small)).toEqual(v(4, 3))
+    expect(roomAt(l, roomMiddle(l, big))).toBe(big)
+    expect([floorArea(l, big), floorArea(l, small)]).toEqual([44, 4])
   })
 })
 

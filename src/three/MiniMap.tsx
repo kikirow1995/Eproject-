@@ -3,7 +3,8 @@
 import { useFloating } from '../ui/floating'
 import { Maximize2, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useState } from 'react'
-import { bbox, fromSite, interiorPoint, levelPoints, pointInPoly, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
+import { bbox, fromSite, levelPoints, roomsAt, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
+import { roomFloor, roomMiddle } from '../geom/regions'
 import { ROOM_TYPE } from '../model/catalog'
 import { GROUND_KIND, isLine } from '../model/ground'
 import type { Building, Level, Project, Vec2 } from '../model/types'
@@ -49,11 +50,13 @@ const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; 
         )}
       {l.rooms.map((r) => {
         const loose = r.open || r.source === 'zone'
+        // the floor that is its own: another room inside it is drawn by itself
+        const d = roomFloor(l, r).flatMap((reg) => reg.map((ring) => `M ${str(ring.map((q) => toSite(b, q)))} Z`)).join(' ')
         return (
-          <g key={r.id}>
-            {!loose && out && <polygon points={str(r.poly.map((q) => toSite(b, q)))} fill="var(--panel)" />}
-            <polygon
-              points={str(r.poly.map((q) => toSite(b, q)))}
+          <g key={r.id} fillRule="evenodd">
+            {!loose && out && <path d={d} fill="var(--panel)" />}
+            <path
+              d={d}
               fill={ROOM_TYPE[r.type]?.color ?? '#999'}
               fillOpacity={0.35}
               stroke="var(--plan-wall)"
@@ -82,7 +85,7 @@ const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; 
       ))}
       {big &&
         roomsBySize({ ...l, rooms: l.rooms.filter((r) => r.poly.length >= 3) }).map((r) => {
-          const c = toSite(b, interiorPoint(r.poly))
+          const c = toSite(b, roomMiddle(l, r))
           const bb = bbox(r.poly)
           // as big as the room has space for, and left off where that would be too small to read
           const fit = Math.min(size, (Math.max(bb.maxX - bb.minX, 0.1) * 1.5) / Math.max(3, r.name.length))
@@ -153,7 +156,7 @@ export function MiniMap({ p, b, l, target, low, onGo }: { p: Project; b: Buildin
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
   }, [base, px, pz])
   const span = Math.max(box.w, box.h)
-  const room = useWalking(({ pose }) => (pose ? l.rooms.find((r) => !r.open && pointInPoly(fromSite(b, v(pose.x, pose.z)), r.poly))?.name : undefined))
+  const room = useWalking(({ pose }) => (pose ? roomsAt(l, fromSite(b, v(pose.x, pose.z))).find((r) => !r.open)?.name : undefined))
 
   useEffect(() => {
     if (!big) return

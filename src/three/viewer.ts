@@ -4,35 +4,45 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { findLevel } from '../elec/routes'
-import { bbox, closestOnSeg, fromSite, insetPoly, levelBelow, levelPoints, pointInPoly, roomForItem, spotsIn, toSite, v } from '../geom/geom'
-import { enclosedRooms, levelFootprint, merge, onFloor, overlap, type Region } from '../geom/regions'
+import { bbox, closestOnSeg, fromSite, insetPoly, levelBelow, levelPoints, pointInPoly, roomForItem, roomsAt, spotsIn, toSite, v } from '../geom/geom'
+import { enclosedRooms, levelFootprint, merge, onFloor, overlap, roomsIn, type Region } from '../geom/regions'
 import { roofForm } from '../geom/roof'
-import { headAt } from '../geom/attic'
 import { groundHeight, groundPieces, isLine, slopes } from '../model/ground'
 import { pointKind } from '../model/catalog'
+import { findOpening } from '../model/ops'
 import type { Hit3D } from '../model/place'
+import { type Box, clearPlace, roomLeft } from '../plan/clear'
+import type { Ink } from '../plan/ink'
 import type { Layers, Target } from '../model/store'
-import type { Building, ID, Level, Project, Road, Selection, Vec2, Vec3 } from '../model/types'
+import type { Building, ID, Level, Project, Road, Room, Selection, Vec2, Vec3 } from '../model/types'
 import { guardTap } from '../plan/hit'
 import { PointerSet, isMouseWheel } from '../plan/pointers'
 import { TURF, letGo, pattern } from './finishes'
+import { type Stand, standClear } from './fit'
 import { facing } from './fitted'
 import { buildGarden, drape, drapedShape, roadArea } from './garden'
-import { meantOf, type Grip, type Met } from './grip'
+import { meantOf, type Grip, type Met, type Ray } from './grip'
 import { Heap, rgb } from './heap'
 import { LampLight } from './lamps'
 import { justInside, lookFrom, roomByWall, roomView } from './look'
 import { mergedMesh } from './mesh'
+import { solidInk } from './pen'
+import { roofOn, wallAlong, wallOn } from './parts'
 import { RANK } from './names'
 import { Paint } from './paint'
 import { Scenery } from './scenery'
 import { plain, plate } from './solid'
-import { EYE, crosses, groundLevel, inTheWay, nearest, outsideOf, recall, remember, roomsBySize, standingAt, startOnGrounds, stepTo, underFlight, type Spot, type Standing, type Stood } from './walk'
-import { facingWall, placeOf, roomAt, wallAt } from './where'
+import { Floorcloth, type Underfoot } from './underfoot'
+import { EYE, crosses, groundLevel, inTheWay, nearest, outsideOf, recall, remember, roomsBySize, roomOverhead, standingAt, startOnGrounds, stepTo, type Spot, type Standing, type Stood } from './walk'
+import { facingWall, picked, placeOf, roomAt, wallAt } from './where'
 
 export interface ViewOpts {
   mode: '3d' | 'walk'
   layers: Layers
+  /** The whole building was asked for, and not only shown for what is in hand: the view stands back to take it in. */
+  whole: boolean
+  /** The buildings of the site are being arranged: the view stands back to take in all of them. */
+  site?: boolean
   hidden: Record<ID, boolean>
   solo?: ID
   selection: Selection
@@ -42,14 +52,51 @@ export interface ViewOpts {
   levelId: ID
   ghost: boolean
   theme: 'dark' | 'light'
-  /** Taps put an item down on whatever surface they land on, rather than selecting. */
-  placing?: boolean
   /** The job's own switches are being worked: what is lit and turning, which gangs are pressed (a switch and which of its gangs, `id:0`), and whether it is by daylight. */
   work?: { lit: ReadonlySet<ID>; spin: ReadonlySet<ID>; pressed: ReadonlySet<string>; day: boolean }
   /** The tape measure is out: taps mark where to measure from and to. */
   measuring?: boolean
   /** Whoever asked for this is about to say where to look: the view does not go anywhere of its own accord. */
   hold?: boolean
+  /** A floor is being drawn on. */
+  floor?: Underfoot
+}
+
+/** Somewhere on the view, as it is pointed at: what is there, and where that is. */
+export interface Found {
+  /** What is meant, as the tools know it: `point:<id>`, `opening:<id>`, `wall:<id>`, `room:<id>`, `roof:<building>:<which of its roofs>`, `ground:<id>`. Nothing, for bare grass and for the sky. */
+  hit: string | null
+  /** It is one of the small things, and the place is right on it and not just beside. */
+  right?: boolean
+  /** The wall, floor or ceiling there. Out of doors the ground is the floor of the grounds, where the site has any. */
+  on: Hit3D | null
+  /** Where on the site it is, and how high. */
+  at?: Vec3
+  /** A floor seen from above, to go and stand on. `best`: somewhere better to stand in the room it is in. */
+  floor?: { b: Building; l: Level; best?: Spot }
+  /** The ground outside, to go and stand on. */
+  outdoors?: boolean
+  /** The wall there, to be looked at or behind. */
+  wall?: WallSpot
+}
+
+/**
+ * The tools that things are drawn and changed with, while they have the view to work in. They are asked first about every finger,
+ * pen and mouse that comes down on it; places are in dots from its top left corner.
+ */
+export interface Hands {
+  /** Something has come down on the view, or on one of the handles drawn over it. Says whether a tool takes hold: where it goes is then no longer the view's to follow. */
+  down(x: number, y: number, handle?: string): boolean
+  move(x: number, y: number): void
+  up(x: number, y: number): void
+  /** What was in hand has been dropped: by a second finger, or because the screen took the touch for something else. `keep`: only the letting go was missed. */
+  drop(keep?: boolean): void
+  /** The mouse, with no button down — or nowhere, when it has left the view. */
+  hover(x?: number, y?: number): void
+  /** A tap. `wide` is how far off something small it can land and still be meant for it. Says whether the tools have dealt with it. */
+  tap(x: number, y: number, wide: number): boolean
+  /** The view has been drawn afresh, from wherever it is seen now. */
+  drawn(): void
 }
 
 /** What the tape measure says: straight from one mark to the other, along the level, up or down, and each mark's height off the floor under it. */
@@ -77,11 +124,10 @@ export interface Pose {
 }
 
 export interface ViewerEvents {
+  /** Something was tapped to be picked, or nothing was. */
   onPick(sel: Selection): void
   onPose(p: Pose | null): void
   onLevel(buildingId: ID, levelId: ID): void
-  /** A tap while placing: where it landed, or null when it missed the building. */
-  onPlace?(hit: Hit3D | null): void
   /** Close enough to what was being looked for to call it found. */
   onArrive?(t: Target): void
   /** What is under the cross in the middle of the view, whenever that changes. */
@@ -89,8 +135,8 @@ export interface ViewerEvents {
   /** A place on the floor has been marked to walk to, or is no longer. */
   onAim?(on: boolean): void
   onMeasure?(m: Measured | null): void
-  /** A wall was tapped. */
-  onWall?(w: WallSpot): void
+  /** On foot, a floor, a wall or a ceiling was tapped: what it is part of, which may be wanted to change it, or the wall to look behind. */
+  onNear?(f: Found): void
   /** A floor was tapped while looking in from outside: how somebody would stand there, to walk on from it. Nothing, once it is no longer marked; `go` when it has been asked to go there. */
   onFloor?(at: Stood | undefined, go?: boolean): void
   /** The graphics have been taken away, and have not been given back. */
@@ -115,6 +161,8 @@ function disposeTree(o: THREE.Object3D) {
 
 /** How much the camera takes in from top to bottom, in degrees. */
 const LENS = 62
+/** What of all that lies over the view a building is to be clear of when it is stood back from: what stays there while it is worked on. */
+const TOOLS = '.dock, .tray, .wirebar, .hint, .pick-bar, .hud-actions'
 
 /** How much less sharply it is drawn while moving, in steps, on something that cannot otherwise keep up. */
 const SHARP = [1, 0.8, 0.62, 0.5]
@@ -134,8 +182,9 @@ export class Viewer {
   private roads = new THREE.Group()
   /** The garden: lawns, patios, decking, beds and the rest, each at its own height. */
   private garden = new THREE.Group()
-  /** Garden surfaces that can be tapped to walk to. */
+  /** Garden surfaces that can be tapped to walk to, and the fences and hedges, which cannot. */
   private gardenTops: THREE.Object3D[] = []
+  private fences: THREE.Object3D[] = []
   /** Lays the rough grass round about a garden, with holes in it for any cellars. */
   private roughGrass?: (holes: Vec2[][]) => THREE.Group
   private gardenRough: THREE.Object3D[] = []
@@ -146,6 +195,7 @@ export class Viewer {
   private grid: THREE.GridHelper
   /** The sides of the hole a cellar is dug in, and the rough grass round a garden, which has to be cut away for it. */
   private lid = new THREE.Group()
+  private cloth = new Floorcloth()
   private p: Project | null = null
   private opts: ViewOpts | null = null
   private raf = 0
@@ -158,6 +208,16 @@ export class Viewer {
   private back = false
   /** The size of what the view from outside was last set to take in. */
   private framed = ''
+  /** What lies over the view that is no part of it: the tools, their bars, the details of something. All of it, or only of a kind. */
+  atop: (what?: string) => Box[] = () => []
+  /** Where that was taken from, and whether of the one building by itself: it is kept clear of the tools for as long as nobody has moved it. */
+  private posed: (Stand & { alone: boolean }) | null = null
+  /** The view from outside on its way from one place to another. */
+  private swing: { from: Stand; to: Stand; t: number } | null = null
+  /** Slid over for what was picked not to lie under its own details: from where, and to where. */
+  private aside: { from: Stand; to: Stand } | null = null
+  /** The last tap, and when. */
+  private tapped: (Vec2 & { when: number }) | null = null
   private disposed = false
   // walk state
   pos = new THREE.Vector3(2, EYE, 2)
@@ -179,7 +239,19 @@ export class Viewer {
   private ptrs = new PointerSet()
   /** A second finger has joined the first: whatever this turns out to be, it is no tap. */
   private many = false
+  /** Two fingers down: which way they lie from each other, how far round they have gone, and whether that is far enough to be meant. */
+  private twist: { lie: number; by: number; on: boolean } | null = null
   private lastTap = 0
+  /** The tools, while there are any in use. */
+  hands: Hands | null = null
+  /** The finger, pen or mouse one of them has hold of, and where it has got to. */
+  private held: { id: number; x: number; y: number; moved: boolean } | null = null
+  /** Where the mouse is, over the view with nothing held down, until the tools have been told. */
+  private over: Vec2 | null = null
+  /** The handle a press has landed on, until it has been handed on with it. */
+  private handle?: string
+  /** A finger is being given over to the camera's own controls. */
+  private passing = false
   private targetPos: THREE.Vector3 | null = null
   private beacon: THREE.Group | null = null
   private beaconSig = ''
@@ -214,6 +286,8 @@ export class Viewer {
     this.renderer.setPixelRatio(this.full())
     this.camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 600)
     this.camera.position.set(12, 12, 14)
+    // before the camera's own controls: what a tool takes hold of is not to turn the view about as well
+    this.renderer.domElement.addEventListener('pointerdown', this.onDown)
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
     this.orbit.enableDamping = true
     this.orbit.dampingFactor = 0.12
@@ -221,6 +295,11 @@ export class Viewer {
     this.orbit.minDistance = 1.5
     this.orbit.maxDistance = 220
     this.orbit.zoomToCursor = true
+    // slid about, it goes along the ground, as far as the fingers do: left to itself it goes up and down as well, and before long is underneath
+    this.orbit.screenSpacePanning = false
+    const own = this.orbit as unknown as { _pan(x: number, y: number): void }
+    const pan = own._pan.bind(own)
+    own._pan = (x, y) => pan(x, y / Math.max(0.25, Math.cos(this.orbit.getPolarAngle())))
     this.orbit.addEventListener('change', () => (this.dirty = true))
 
     const sky = new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.15)
@@ -262,13 +341,13 @@ export class Viewer {
     this.sky = new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }))
     this.sky.renderOrder = -1
     this.scene.add(this.sky)
-    this.scene.add(this.garden, this.roads, this.scenery.group, this.marks, this.lid)
+    this.scene.add(this.garden, this.roads, this.scenery.group, this.marks, this.lid, this.cloth.group)
 
     const dom = this.renderer.domElement
-    dom.addEventListener('pointerdown', this.onDown)
     dom.addEventListener('pointermove', this.onMove)
     dom.addEventListener('pointerup', this.onUp)
     dom.addEventListener('pointercancel', this.onCancel)
+    dom.addEventListener('pointerleave', this.onLeave)
     dom.addEventListener('wheel', this.onWheel, { passive: false })
     dom.addEventListener('contextmenu', (e) => e.preventDefault())
     // a graphics context that was lost and has come back is blank until something is drawn on it
@@ -305,7 +384,8 @@ export class Viewer {
     this.dropFound()
     this.joy = { x: 0, y: 0 }
     this.keys.clear()
-    this.drag = null
+    this.drag = this.held = this.over = null
+    this.hands = null
     this.markerEl = null
     this.away = true
     cancelAnimationFrame(this.raf)
@@ -392,6 +472,7 @@ export class Viewer {
         const built = buildGarden(p, () => pattern('grass'))
         this.garden.add(built.group)
         this.gardenTops = built.tops
+        this.fences = built.lines
         this.roughGrass = built.rough
         if (moved) this.lie++
       }
@@ -416,6 +497,7 @@ export class Viewer {
     this.buildBeacon()
     this.applyWork()
     this.grid.visible = !out && !this.grid.userData.off
+    this.cloth.lay(o.floor, () => (this.dirty = true))
     for (const m of this.lid.children) if (m instanceof THREE.Group) m.visible = out
 
     const back = this.back
@@ -481,16 +563,83 @@ export class Viewer {
       if ((other || storey) && (o.buildingId !== this.walkBuilding || o.levelId !== this.walkLevel)) this.setLevel(o.buildingId, o.levelId)
       return
     }
+    if (o.site && !prev.site) return this.frameBuilding()
     if (other) return this.frameBuilding(true)
-    if (o.layers.allLevels && !prev.layers.allLevels) return this.frameBuilding()
+    if (o.whole && !prev.whole) return this.frameBuilding()
     if (!storey || o.layers.allLevels) return
     // the same view, of the floor above or below
     const b = this.p!.buildings.find((x) => x.id === o.buildingId)
     const at = (id: ID) => b?.levels.find((l) => l.id === id)?.elevation ?? 0
     const up = at(o.levelId) - at(prev.levelId)
+    this.land()
+    const kept = this.untouched()
     this.orbit.target.y += up
     this.camera.position.y += up
     this.orbit.update()
+    if (kept) this.posed = { ...this.stood(), alone: this.posed!.alone }
+  }
+
+  // ───────────────────────── Where it is seen from outside ─────────────────────────
+
+  private stood = (): Stand => ({ cam: this.camera.position.clone(), at: this.orbit.target.clone() })
+  /** Look from somewhere else: there and then, or going over to it for the eye to follow. */
+  private goStand(to: Stand, slowly: boolean) {
+    this.swing = slowly && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? { from: this.stood(), to, t: 0 } : null
+    if (!this.swing) this.seeFrom(to)
+    this.dirty = true
+  }
+  private seeFrom({ cam, at }: Stand) {
+    this.orbit.target.copy(at)
+    this.camera.position.copy(cam)
+    this.orbit.update()
+    this.dirty = true
+  }
+  /** Get there at once, where it is on its way. */
+  private land() {
+    const to = this.swing?.to
+    this.swing = null
+    if (to) this.seeFrom(to)
+  }
+  private swingOn(dt: number) {
+    const s = this.swing
+    if (!s) return
+    s.t = Math.min(1, s.t + dt / 0.24)
+    if (s.t >= 1) return this.land()
+    const e = 1 - (1 - s.t) ** 3
+    this.seeFrom({ cam: s.from.cam.clone().lerp(s.to.cam, e), at: s.from.at.clone().lerp(s.to.at, e) })
+  }
+  /** Nobody has moved the view since it was put there. */
+  private stillAt(q: Stand | null | undefined): boolean {
+    const now = this.swing?.to ?? this.stood()
+    return !!q && now.cam.distanceTo(q.cam) < 0.02 && now.at.distanceTo(q.at) < 0.02
+  }
+  private untouched = () => this.stillAt(this.posed)
+
+  /** The tools over the view have changed: a building that nobody has yet looked at any closer goes on being clear of them. `slowly`: for the eye to follow. */
+  keepClear(slowly = true) {
+    if (this.away || this.opts?.mode !== '3d' || this.held || this.drag || !this.untouched()) return
+    this.frameBuilding(this.posed!.alone, slowly)
+  }
+  /** What was tapped just now has come to lie under something, as a rule its own details: the view is slid over the ground until it does not. */
+  clearTap() {
+    const t = this.tapped
+    if (this.away || this.opts?.mode !== '3d' || this.held || this.drag || !t || performance.now() - t.when > 700) return
+    this.land()
+    const to = clearPlace(t, this.el.clientWidth, this.el.clientHeight, this.atop())
+    if (!to) return
+    const high = this.meet(this.ray(t.x, t.y), [...this.scenery.solid, ...this.outside()])[0]?.point.y ?? 0
+    const [a, b] = [this.flat(t.x, t.y, high), this.flat(to.x, to.y, high)]
+    if (!a || !b || Math.hypot(a.x - b.x, a.y - b.y) > 40 * this.big) return
+    const from = this.stood()
+    const by = new THREE.Vector3(a.x - b.x, 0, a.y - b.y)
+    this.aside = { from: this.aside && this.stillAt(this.aside.to) ? this.aside.from : from, to: { cam: from.cam.clone().add(by), at: from.at.clone().add(by) } }
+    this.goStand(this.aside.to, true)
+  }
+  /** It has been let go of again: back to where the view was, unless it has been moved since. */
+  slideBack() {
+    const was = this.aside
+    this.aside = null
+    if (was && this.opts?.mode === '3d' && !this.held && this.stillAt(was.to)) this.goStand(was.from, true)
   }
 
   /** The ground is opened up over a cellar: under the building, for the stairs down to it, and all of it while the cellar is the storey being looked into. */
@@ -558,8 +707,8 @@ export class Viewer {
       parking: new THREE.MeshLambertMaterial({ color: 0x4a5059 }),
     }
     const line = new THREE.MeshBasicMaterial({ color: 0xe9edf2 })
-    const flat = (parts: THREE.BufferGeometry[], mat: THREE.Material, y: number) => {
-      const m = mergedMesh(parts, mat, { t: 'ground' })
+    const flat = (parts: THREE.BufferGeometry[], mat: THREE.Material, y: number, r: Road) => {
+      const m = mergedMesh(parts, mat, { t: 'ground', hit: `road:${r.id}` })
       if (!m) return
       m.rotation.x = -Math.PI / 2
       m.position.y = y
@@ -581,14 +730,14 @@ export class Viewer {
           for (const d of (raised && drape([[mark]], pieces)) || [{ patch: [mark], height: () => 0 }]) marks.push(drapedShape(d.patch, d.height, y + 0.006))
         }
       }
-      flat(marks, line, 0)
+      flat(marks, line, 0, r)
     }
     for (const r of list) {
       // over a bank, a terrace or a ramp the road goes up and down with the ground
       const draped = raised && r.pts.length >= (r.kind === 'parking' ? 3 : 2) ? drape(roadArea(r), pieces) : null
       if (draped) {
         const lift = r.kind === 'parking' ? 0.012 : r.kind === 'road' ? 0.016 : 0.02
-        flat(draped.map((d) => drapedShape(d.patch, d.height, lift)), mats[r.kind], 0)
+        flat(draped.map((d) => drapedShape(d.patch, d.height, lift)), mats[r.kind], 0, r)
         dashes(r, lift)
         continue
       }
@@ -596,7 +745,7 @@ export class Viewer {
       if (r.kind === 'parking') {
         if (r.pts.length < 3) continue
         const sh = new THREE.Shape(r.pts.map((q) => new THREE.Vector2(q.x, -q.y)))
-        flat([new THREE.ShapeGeometry(sh)], mats.parking, 0.012)
+        flat([new THREE.ShapeGeometry(sh)], mats.parking, 0.012, r)
         continue
       }
       const y = r.kind === 'road' ? 0.016 : 0.02
@@ -618,7 +767,7 @@ export class Viewer {
         c.translate(r.pts[i].x, -r.pts[i].y, 0)
         parts.push(c)
       }
-      flat(parts, mats[r.kind], y)
+      flat(parts, mats[r.kind], y, r)
     }
   }
 
@@ -696,6 +845,7 @@ export class Viewer {
     const tw = this.targetWorld(t)
     if (!tw) return
     if (o.mode === '3d') {
+      this.swing = null
       const d = this.camera.position.clone().sub(this.orbit.target)
       const want = t.t === 'building' ? 26 : t.t === 'room' ? 9 : 6
       d.setLength(Math.min(Math.max(d.length(), 3), want))
@@ -738,15 +888,15 @@ export class Viewer {
       const ahead = toSite(loc.b, v(st.x + d.x * 1.2, st.y + d.y * 1.2))
       stand = new THREE.Vector3(s.x, floorY + EYE, s.y)
       this.flyTo(stand, new THREE.Vector3(ahead.x, floorY + 1.1, ahead.y))
-    } else if (tw.roomPoly) {
+    } else if (tw.room) {
       // the room the front door opens into is seen the way it is on coming in, and any other from a corner of it or from its doorway
       const door = loc.l === groundLevel(loc.b) ? justInside(p, loc.b, this.scenery.barriers) : undefined
-      const best = door && pointInPoly(fromSite(loc.b, door.at), tw.roomPoly) ? door : loc.b.grounds ? undefined : roomView(p, loc.b, loc.l, tw.roomPoly, this.scenery.barriers)
+      const best = door && pointInPoly(fromSite(loc.b, door.at), tw.room.poly) ? door : loc.b.grounds ? undefined : roomView(p, loc.b, loc.l, tw.room, this.scenery.barriers)
       if (best) this.flyTo(new THREE.Vector3(best.at.x, best.y + EYE, best.at.y), new THREE.Vector3(best.look.x, best.look.y, best.look.z))
       else {
         // stand well inside the room, on its own floor, and look at the far end
-        const c = toSite(loc.b, this.standIn(loc.b, loc.l, tw.roomPoly))
-        const far = tw.roomPoly.map((q) => toSite(loc.b, q)).reduce((m, q) => (Math.hypot(q.x - c.x, q.y - c.y) > Math.hypot(m.x - c.x, m.y - c.y) ? q : m))
+        const c = toSite(loc.b, this.standIn(loc.b, loc.l, tw.room))
+        const far = tw.room.poly.map((q) => toSite(loc.b, q)).reduce((m, q) => (Math.hypot(q.x - c.x, q.y - c.y) > Math.hypot(m.x - c.x, m.y - c.y) ? q : m))
         this.flyTo(new THREE.Vector3(c.x, floorY + EYE, c.y), new THREE.Vector3(far.x, floorY + 1.2, far.y))
       }
     } else {
@@ -762,7 +912,7 @@ export class Viewer {
       const a = (it?.angle ?? 0) + rot
       if (it && wallish) for (const d of [1.7, 1.1, 0.7]) candidates.push(new THREE.Vector3(tw.pos.x + Math.cos(a) * d, 0, tw.pos.z + Math.sin(a) * d))
       if (room) {
-        const c = toSite(loc.b, this.standIn(loc.b, loc.l, room.poly))
+        const c = toSite(loc.b, this.standIn(loc.b, loc.l, room))
         const dir = new THREE.Vector3(c.x - tw.pos.x, 0, c.y - tw.pos.z)
         const L = dir.length()
         if (L > 0.3) {
@@ -811,8 +961,12 @@ export class Viewer {
    * where the flight from the storey below comes up — clear of the walls, and
    * as near the middle as that allows. In the building's own plan.
    */
-  private standIn(b: Building, l: Level, poly: Vec2[]): Vec2 {
-    const spots = spotsIn(poly)
+  private standIn(b: Building, l: Level, r: Room): Vec2 {
+    // not in a smaller room that stands inside it
+    const inner = roomsIn(l.rooms, r)
+    const all = spotsIn(r.poly, inner.length ? 14 : undefined)
+    const free = all.filter((q) => !inner.some((o) => pointInPoly(q, o.poly)))
+    const spots = free.length ? free : all
     const walls = this.scenery.walls.filter((g) => g.levelId === l.id)
     const own = (q: Vec2, stoop = false) => {
       if (b.grounds) return true
@@ -858,8 +1012,11 @@ export class Viewer {
     for (const m of [this.grass, this.ground, this.grid]) m.scale.set(this.big, 1, this.big)
   }
 
-  /** Set the camera to take in the building, and its neighbours if they stand close: or that one alone, when it has been picked from among them. */
-  private frameBuilding(alone = false) {
+  /**
+   * Set the camera to take in the building, and its neighbours if they stand close: or that one alone, when it has been picked from among
+   * them. It goes in what the tools leave of the view.
+   */
+  private frameBuilding(alone = false, slowly = false) {
     const p = this.p!
     const o = this.opts!
     const b = p.buildings.find((x) => x.id === o.buildingId) ?? p.buildings[0]
@@ -868,13 +1025,15 @@ export class Viewer {
     const lv = b.levels.find((l) => l.id === o.levelId) ?? b.levels[0]
     const whole = o.layers.allLevels
     // the grounds are the whole site: every building, the roads, and whatever stands out of doors
-    const sitePts = b.grounds
-      ? [
-          ...p.buildings.flatMap((x) => levelPoints(x.levels[0]).map((q) => toSite(x, q))),
-          ...[...(p.roads ?? []), ...(p.ground ?? [])].flatMap((r) => r.pts),
-          ...[...p.points, ...p.boards].filter((it) => it.buildingId === b.id).map((it) => toSite(b, v(it.x, it.y))),
-        ]
-      : undefined
+    const grounds = b.grounds ? b : p.buildings.find((x) => x.grounds)
+    const sitePts =
+      b.grounds || o.site
+        ? [
+            ...p.buildings.flatMap((x) => levelPoints(x.levels[0]).map((q) => toSite(x, q))),
+            ...[...(p.roads ?? []), ...(p.ground ?? [])].flatMap((r) => r.pts),
+            ...(grounds ? [...p.points, ...p.boards].filter((it) => it.buildingId === grounds.id).map((it) => toSite(grounds, v(it.x, it.y))) : []),
+          ]
+        : undefined
     const pts = sitePts ?? (whole ? b.levels.flatMap((l) => levelPoints(l, b)) : levelPoints(levelPoints(lv).length ? lv : b.levels[0])).map((q) => toSite(b, q))
     let bb = bbox(pts.length ? pts : [toSite(b, v(0, 0)), toSite(b, v(8, 6))])
     const own = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY, 5)
@@ -888,17 +1047,22 @@ export class Viewer {
     // Pull back far enough for the plan to fit a narrow (phone) or a wide view.
     const aspect = this.camera.aspect || 1
     const span = Math.max(d, w / Math.max(0.55, aspect) * 0.95, 5)
-    if (whole) {
-      // the whole building from outside: stand further off and lower down, so the walls and roof are seen
-      const top = Math.max(roofForm(b)?.top ?? 0, ...b.levels.map((l) => l.elevation + l.height))
-      const reach = Math.max(span, top * 1.6)
-      this.orbit.target.set(cx, top * 0.45, cz)
-      this.camera.position.set(cx + reach * 0.75, top * 0.9 + reach * 0.5, cz + reach * 1.15)
-    } else {
-      this.orbit.target.set(cx, lv.elevation + 0.5, cz)
-      this.camera.position.set(cx + span * 0.5, lv.elevation + span * 0.95, cz + span * 0.95)
-    }
-    this.orbit.update()
+    const top = Math.max(roofForm(b)?.top ?? 0, ...b.levels.map((l) => l.elevation + l.height))
+    // the whole building from outside: stand further off and lower down, so the walls and roof are seen
+    const reach = Math.max(span, top * 1.6)
+    const to: Stand = whole
+      ? { at: new THREE.Vector3(cx, top * 0.45, cz), cam: new THREE.Vector3(cx + reach * 0.75, top * 0.9 + reach * 0.5, cz + reach * 1.15) }
+      : { at: new THREE.Vector3(cx, lv.elevation + 0.5, cz), cam: new THREE.Vector3(cx + span * 0.5, lv.elevation + span * 0.95, cz + span * 0.95) }
+    const [low, high] = whole ? [0, top] : [lv.elevation, lv.elevation + lv.height]
+    const corners = [bb.minX, bb.maxX].flatMap((x) => [bb.minY, bb.maxY].flatMap((z) => [low, high].map((y) => ({ x, y, z }))))
+    const eye = this.camera.clone()
+    eye.position.copy(to.cam)
+    const [wide, tall] = [this.el.clientWidth, this.el.clientHeight]
+    const clear = standClear(eye, to.at, corners, wide, tall, roomLeft(wide, tall, this.atop(TOOLS)), this.orbit.maxDistance) ?? to
+    this.posed = { ...clear, alone }
+    this.aside = null
+    if (slowly && this.stillAt(clear)) return
+    this.goStand(clear, slowly)
   }
 
   /** Stand somewhere, there and then. */
@@ -951,7 +1115,7 @@ export class Viewer {
     const r = roomsBySize(l)[0]
     const all = levelPoints(l)
     if (r) {
-      const c = toSite(b, this.standIn(b, l, r.poly))
+      const c = toSite(b, this.standIn(b, l, r))
       this.put(c.x, c.y, l.elevation, b.id, l.id)
       const bb = bbox(r.poly)
       this.yaw = (bb.maxX - bb.minX > bb.maxY - bb.minY ? Math.PI / 2 : 0) - (b.rotation * Math.PI) / 180
@@ -992,13 +1156,7 @@ export class Viewer {
   /** Put the camera at one place looking at another: from outside in the 3D view, or stood on the floor there when walking. */
   shot(from: [number, number, number], to: [number, number, number]) {
     if (!this.p || !this.opts) return
-    if (this.opts.mode === '3d') {
-      this.orbit.target.set(to[0], to[1], to[2])
-      this.camera.position.set(from[0], from[1], from[2])
-      this.orbit.update()
-      this.dirty = true
-      return
-    }
+    if (this.opts.mode === '3d') return this.goStand({ cam: new THREE.Vector3(...from), at: new THREE.Vector3(...to) }, false)
     this.dropAim()
     const at = nearest(this.standing(from[0], from[2]), from[1])
     if (at) this.setWalkLevel(at.buildingId, at.levelId)
@@ -1018,10 +1176,7 @@ export class Viewer {
   private eyeAt(x: number, z: number, levelId: ID, buildingId: ID): number {
     const loc = this.p ? findLevel(this.p, buildingId, levelId) : undefined
     if (!loc || loc.b.grounds || !(loc.l.attic || loc.l.stairs?.length)) return EYE
-    const at = fromSite(loc.b, v(x, z))
-    const up = this.floorY - loc.l.elevation
-    const head = Math.min(loc.l.attic ? headAt(loc.b, loc.l, at) - up : Infinity, Math.abs(up) < 0.05 ? underFlight(loc.b, loc.l, at) : Infinity)
-    return Math.max(0.45, Math.min(EYE, head - 0.22))
+    return Math.max(0.45, Math.min(EYE, roomOverhead(loc.b, loc.l, fromSite(loc.b, v(x, z)), this.floorY) - 0.22))
   }
 
   private applyWalkCamera() {
@@ -1047,28 +1202,92 @@ export class Viewer {
   }
   private onBlur = () => this.keys.clear()
 
-  private onDown = (e: PointerEvent) => {
-    const now = performance.now()
-    if (this.ptrs.palm(e.pointerType, now)) return
-    this.ptrs.down(e.pointerId, e.pointerType, e.isPrimary, e.clientX, e.clientY, now)
-    if (this.opts?.mode === 'walk') {
-      try {
-        this.renderer.domElement.setPointerCapture(e.pointerId)
-      } catch {
-        // a pointer that has already gone cannot be held on to: the look just ends where it leaves the view
-      }
+  /** Where something on the page is on the view, from its top left corner. */
+  private within(cx: number, cy: number): Vec2 {
+    const r = this.renderer.domElement.getBoundingClientRect()
+    return v(cx - r.left, cy - r.top)
+  }
+
+  /** A press on one of the handles drawn over the view: the same as one on the view itself, but for what it has landed on. */
+  press(e: PointerEvent, handle: string) {
+    this.handle = handle
+    this.renderer.domElement.dispatchEvent(new PointerEvent('pointerdown', e))
+    this.handle = undefined
+  }
+  /** A tap at a place on the view that a tool had taken hold of, and turned out to have no use for. */
+  poke(x: number, y: number) {
+    const r = this.renderer.domElement.getBoundingClientRect()
+    this.tap(x + r.left, y + r.top, false, 8)
+  }
+  /** Hand a finger over to the camera's own controls, which have been told nothing of it so far. */
+  private pass(q: { id: number; type: string; x: number; y: number }) {
+    this.passing = true
+    this.renderer.domElement.dispatchEvent(new PointerEvent('pointerdown', { pointerId: q.id, pointerType: q.type, isPrimary: true, clientX: q.x, clientY: q.y, button: 0, buttons: 1 }))
+    this.passing = false
+  }
+  /** What a tool had hold of has been dropped. `keep`: it was only the letting go that nothing was heard of. */
+  private letGo(keep = false) {
+    this.held = null
+    this.hands?.drop(keep)
+  }
+  /** Everything done with this finger from now on is for the view, wherever it goes. */
+  private capture(id: number) {
+    try {
+      this.renderer.domElement.setPointerCapture(id)
+    } catch {
+      // a pointer that has already gone cannot be held on to: whatever it was doing just ends where it leaves the view
     }
+  }
+
+  private onDown = (e: PointerEvent) => {
+    if (this.passing) return
+    const now = performance.now()
+    // the side of the hand that holds the pen does nothing at all, to the camera either
+    if (this.ptrs.palm(e.pointerType, now)) return e.stopImmediatePropagation()
+    const walk = this.opts?.mode === 'walk'
+    this.swing = null
+    this.ptrs.down(e.pointerId, e.pointerType, e.isPrimary, e.clientX, e.clientY, now)
+    if (this.held && (this.held.id === e.pointerId || !this.ptrs.has(this.held.id))) this.letGo(true)
     if (this.ptrs.size > 1) {
+      const lie = this.pairWay()
+      this.twist = lie === undefined ? null : { lie, by: 0, on: false }
       // a second finger: a pinch or a two-finger turn, never a tap. The first finger keeps the look.
       this.many = true
+      const first = this.held && this.ptrs.get(this.held.id)
+      if (first) {
+        // a tool had hold of the first: it is the two of them together that are meant, and they move the view
+        this.letGo()
+        if (walk) this.drag = { id: first.id, x: first.x, y: first.y, sx: first.x, sy: first.y, moved: true, t: 0 }
+        else this.pass(first)
+      }
+      if (walk) this.capture(e.pointerId)
       return
     }
     this.many = false
+    const at = this.within(e.clientX, e.clientY)
+    if (e.button === 0 && this.hands?.down(at.x, at.y, this.handle)) {
+      e.stopImmediatePropagation()
+      this.drag = null
+      this.held = { id: e.pointerId, ...at, moved: false }
+      this.capture(e.pointerId)
+      return
+    }
+    if (walk) this.capture(e.pointerId)
     this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, t: now }
   }
   private onMove = (e: PointerEvent) => {
     if (e.pointerType === 'pen') this.ptrs.penSeen(performance.now())
     this.ptrs.move(e.pointerId, e.clientX, e.clientY, performance.now())
+    this.turnWith()
+    if (this.held) {
+      if (this.held.id !== e.pointerId) return
+      // the button came up somewhere else, and nothing was heard of it
+      if (e.pointerType === 'mouse' && !e.buttons) return this.letGo(true)
+      // seen to once a frame, however often it is told of
+      Object.assign(this.held, this.within(e.clientX, e.clientY), { moved: true })
+      return
+    }
+    if (e.pointerType === 'mouse' && !e.buttons && this.hands) this.over = this.within(e.clientX, e.clientY)
     // the first of two fingers has lifted: the one still down carries on looking round
     if (!this.drag && this.many && this.ptrs.has(e.pointerId)) this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: true, t: 0 }
     const d = this.drag
@@ -1087,22 +1306,64 @@ export class Viewer {
   }
   private onUp = (e: PointerEvent) => {
     this.ptrs.up(e.pointerId)
+    const h = this.held
+    if (h?.id === e.pointerId) {
+      this.held = null
+      guardTap(e, this.renderer.domElement)
+      const at = this.within(e.clientX, e.clientY)
+      this.tapped = { ...at, when: performance.now() }
+      this.hands?.move(at.x, at.y)
+      this.hands?.up(at.x, at.y)
+      return
+    }
     const d = this.drag
     if (!d || d.id !== e.pointerId) return
     this.drag = null
     guardTap(e, this.renderer.domElement)
-    if (this.many || d.moved || performance.now() - d.t > 600) return
+    // the other buttons of a mouse only ever move the view
+    if (this.many || d.moved || e.button > 0 || performance.now() - d.t > 600) return
     const now = performance.now()
     const dbl = now - this.lastTap < 340
     this.lastTap = now
+    this.tapped = { ...this.within(e.clientX, e.clientY), when: now }
     this.tap(e.clientX, e.clientY, dbl, e.pointerType === 'touch' ? 17 : 8)
   }
   /** The system took the touch for something of its own — a scroll, a swipe from the edge: whatever it was, it was no tap. */
   private onCancel = (e: PointerEvent) => {
     this.ptrs.up(e.pointerId)
+    if (this.held?.id === e.pointerId) this.letGo()
     if (this.drag?.id === e.pointerId) this.drag = null
   }
+  private onLeave = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse' || this.held) return
+    this.over = null
+    this.hands?.hover()
+  }
+
+  /** While the button of the mouse is for drawing with, it is the other one that turns the view about. Two fingers move it and turn it whatever is in hand. */
+  drawing(on: boolean) {
+    this.orbit.mouseButtons.RIGHT = on ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN
+    this.orbit.mouseButtons.MIDDLE = on ? THREE.MOUSE.PAN : THREE.MOUSE.DOLLY
+  }
+  /** Which way two fingers lie from each other. */
+  private pairWay(): number | undefined {
+    const [a, b, more] = this.ptrs.touches()
+    return a && b && !more ? Math.atan2(b.y - a.y, b.x - a.x) : undefined
+  }
+  /** Two fingers turned round each other turn what they are on, once it is plain that they are doing so and not only sliding or pinching it. */
+  private turnWith() {
+    const lie = this.opts?.mode === '3d' ? this.pairWay() : undefined
+    if (lie === undefined || !this.twist) return
+    const d = Math.atan2(Math.sin(lie - this.twist.lie), Math.cos(lie - this.twist.lie))
+    this.twist = { lie, by: this.twist.by + d, on: this.twist.on || Math.abs(this.twist.by + d) > 0.15 }
+    if (this.twist.on) this.orbit.rotateLeft(-d)
+  }
+  /** The wheel turned over something drawn on top of the view: it is meant for the view. */
+  wheel(e: WheelEvent) {
+    this.renderer.domElement.dispatchEvent(new WheelEvent('wheel', e))
+  }
   private onWheel = (e: WheelEvent) => {
+    this.swing = null
     if (this.opts?.mode !== 'walk') return
     e.preventDefault()
     // on the way to somewhere: not to be knocked off course, nor stood at the height of whatever is passed on the way
@@ -1119,120 +1380,144 @@ export class Viewer {
     return true
   }
 
-  /** `wide` is how far off something small a tap can land and still be meant for it, in pixels. */
+  /** The ground outside, and whatever is laid or stands on it. */
+  private outside = () => [this.grass, this.ground, ...this.gardenRough, ...this.gardenTops, ...this.fences, ...this.roads.children]
+
+  /**
+   * What is there at a place on the view. `wide` is how far off something small it can be and still be meant for that, in dots;
+   * `solid`, that walls being seen through are still walls, and the cables in them are in nobody's way, for something to be put on them;
+   * `tails`, that a loose end of a cable is still looked for there; `names`, that the name of a thing is as good as the thing.
+   */
+  find(x: number, y: number, { wide = 8, solid: whole, tails, names }: { wide?: number; solid?: boolean; tails?: boolean; names?: boolean } = {}): Found {
+    const { mode, layers } = this.opts!
+    const walk = mode === 'walk'
+    const [w, h] = [this.el.clientWidth || 1, this.el.clientHeight || 1]
+    // from outside everything is small, and what is tapped is as likely to be the room it is in
+    const slack = walk ? (wide * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / h : 0
+    const rc = this.ray(x, y)
+    // a name is written over whatever is behind it, and is as good as what it is the name of
+    const said = names && this.scenery.names.at(this.camera, h, x - w / 2, h / 2 - y)
+    const named = said && this.called(said.key)
+    if (named) return named
+    /** Looking upwards: at a ceiling, or at the underside of a floor. */
+    const rising = rc.ray.direction.y > 0
+    const { floors, ceilings, solid } = this.scenery
+    // what is in the way: floors and whatever ceilings are on show, and — unless they are being seen through — walls, stairs and roofs
+    const over = layers.xray && !whole ? floors : [...solid, ...ceilings]
+    const hits = this.meet(rc, over)
+    const first: THREE.Intersection | undefined = hits[0]
+    // out of doors, the ground: nearer than anything of a building — or over the top of it, where there is a cellar below
+    const ground = this.meet(rc, this.outside())[0]
+    const outdoors = ground && (!walk || ground.distance < 60) && (!first || ground.distance < first.distance) ? ground : undefined
+    const cover = outdoors ?? first
+    const on = outdoors ? this.onGrounds(outdoors.point) : this.placeAt(rc, hits, rising)
+    const floor = !outdoors && first?.object.userData.t === 'floor' && !rising
+    const line = { from: rc.ray.origin, way: rc.ray.direction }
+
+    const meant = this.meant(rc, over, hits, slack)
+    // a window or a door is as good as solid, but for the glass: what is seen through that and tapped right on is what is meant
+    const part = this.scenery.partAt(line)
+    const seen = part && part.far < (cover?.distance ?? Infinity) + 0.35 ? part : undefined
+    if (meant && !(seen && !seen.glass && seen.far < meant.far - 0.05)) return { hit: `${meant.it.t}:${meant.it.id}`, right: meant.on, on, at: meant.at }
+    // Walking, a cable is picked in the wall or the ceiling it runs in. Under a floor it is only in the way of going there.
+    const cable = whole && !tails ? undefined : this.scenery.cableAt(line, whole)
+    if (cable && (!walk || ((!cover || cable.far < cover.distance + (floor || outdoors ? 0 : 0.3)) && !(seen && !seen.glass && seen.far < cable.far)))) return { hit: cable.hit, on, at: rc.ray.at(cable.far, new THREE.Vector3()) }
+    if (seen) {
+      // what is put on a window or a door is on the wall that is in, and not on whatever is seen through it
+      const [kind, id] = seen.hit.split(':')
+      const o = kind === 'opening' ? findOpening(this.p!, id) : undefined
+      return { hit: seen.hit, on: (o && wallAlong(o.b, o.l, line, o.o)) ?? on, at: rc.ray.at(seen.far, new THREE.Vector3()) }
+    }
+    const { t, hit } = (cover?.object.userData ?? {}) as { t?: string; hit?: string }
+    if (outdoors) return { hit: hit ?? null, on, at: outdoors.point, outdoors: t === 'ground' }
+    if (!first) return { hit: null, on }
+    const at = first.point
+    if (t === 'roof') {
+      const b = this.p?.buildings.find((q) => q.id === first.object.userData.id)
+      return { hit: b ? (roofOn(b, fromSite(b, v(at.x, at.z)), at.y) ?? `building:${b.id}`) : null, on, at }
+    }
+    const wall = this.wallOf(first)
+    const loc = findLevel(this.p!, (on ?? wall)?.buildingId ?? '', (on ?? wall)?.levelId ?? '')
+    if (!loc) return { hit: null, on, at }
+    const { b, l } = loc
+    if (wall) return { hit: wallOn(l, wall.at, wall.out ?? v(0, 0)) ?? null, on, at, wall }
+    const room = on && roomsAt(l, v(on.x, on.y))[0]
+    return { hit: room ? `room:${room.id}` : null, on, at, ...(floor && { floor: { b, l } }) }
+  }
+
+  /** `wide` is how far off something small a tap can land and still be meant for it, in dots. */
   private tap(cx: number, cy: number, dbl: boolean, wide: number) {
     const o = this.opts
     if (!o) return
-    const r = this.renderer.domElement.getBoundingClientRect()
-    // from outside everything is small, and what is tapped is as likely to be the room it is in
-    const slack = o.mode === 'walk' ? (wide * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / r.height : 0
-    const rc = this.pointing(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1)
-    if (o.measuring) return this.mark(rc)
-    // a name is written over whatever is behind it, and is as good as what it is the name of
-    const said = o.placing ? undefined : this.scenery.names.at(this.camera, r.height, cx - r.left - r.width / 2, r.height / 2 - (cy - r.top))
-    if (said && this.called(said.key, dbl)) return
-    /** Looking upwards: at a ceiling, or at the underside of a floor. */
-    const rising = rc.ray.direction.y > 0
-    const flat = (h: THREE.Intersection) => h.object.userData.t === 'floor' || h.object.userData.t === 'ceiling'
-    const { floors, ceilings, solid } = this.scenery
-    // what is in the way: floors and whatever ceilings are on show, and — unless they are being seen through — walls, stairs and roofs.
-    // A wall that is being seen through is still a wall when it comes to putting something on it.
-    const over = o.layers.xray && !o.placing ? floors : [...solid, ...ceilings]
-    const hits = this.meet(rc, over)
-    const meant = this.meant(rc, over, hits, slack)
-    if (o.placing) {
-      // an item already there, tapped right on it, is picked so that it can be changed; anything else is somewhere to put the new one
-      if (meant?.on && meant.it.t !== 'stair') return this.ev.onPick({ t: meant.it.t, id: meant.it.id } as Selection)
-      return this.ev.onPlace?.(this.placeAt(rc, hits, rising))
+    const { x, y } = this.within(cx, cy)
+    if (o.measuring) return this.mark(this.ray(x, y))
+    if (this.hands?.tap(x, y, wide)) return
+    const f = this.find(x, y, { wide, names: true })
+    const walk = o.mode === 'walk'
+    const [t, id] = f.hit?.split(':') ?? []
+    if (t === 'building' && dbl) {
+      // a second tap goes to it
+      const b = this.p!.buildings.find((q) => q.id === id)
+      if (b && !walk) return this.ev.onLevel(b.id, groundLevel(b).id)
     }
-    if (meant) {
-      const { it, at } = meant
-      if (it.t !== 'stair' || !dbl || o.mode !== 'walk') return this.ev.onPick({ t: it.t, id: it.id } as Selection)
-      // double tap a step to go and stand on it
-      const on = nearest(
-        this.standing(at.x, at.z).filter((c) => c.buildingId === it.buildingId),
-        at.y,
-      )
-      if (!on) return
-      this.dropAim()
-      this.setWalkLevel(on.buildingId, on.levelId)
-      const stand = new THREE.Vector3(at.x, on.y + EYE, at.z)
-      return this.flyTo(stand, stand.clone().add(new THREE.Vector3(Math.sin(this.yaw), Math.sin(this.pitch), Math.cos(this.yaw))))
-    }
-    // out of doors, the ground: nearer than anything of a building — or over the top of it, where there is a cellar below
-    const ground = o.mode === 'walk' ? this.meet(rc, [this.grass, this.ground, ...this.gardenRough, ...this.gardenTops])[0] : undefined
-    const outdoors = ground && ground.distance < 60 && (!hits[0] || ground.distance < hits[0].distance) ? ground : undefined
-    // somewhere to walk to: a floor in plain view, seen from above — not one behind a wall, nor the underside of the storey overhead
-    const floor = !outdoors && hits[0]?.object.userData.t === 'floor' && !rising ? hits[0] : undefined
-    // Walking, a cable is picked in the wall or the ceiling it runs in. Under a floor it is only in the way of going there.
-    const cover = outdoors ?? hits[0]
-    const cable = dbl ? undefined : this.scenery.cableAt({ from: rc.ray.origin, way: rc.ray.direction })
-    if (cable && (o.mode !== 'walk' || !cover || cable.far < cover.distance + (floor || outdoors ? 0 : 0.3))) return this.ev.onPick({ t: 'cable', id: cable.id })
-    if (outdoors) {
-      // out on the grass: walk over to wherever was tapped
-      this.aimAt(outdoors.point, dbl, () => this.moveTo(outdoors.point.x, outdoors.point.z, outdoors.point.y))
-      if (!dbl) this.ev.onPick(null)
-      return
-    }
-    if (floor) {
-      const ud = floor.object.userData as { buildingId: ID; levelId: ID }
-      const loc = findLevel(this.p!, ud.buildingId, ud.levelId)
-      const at = new THREE.Vector3(floor.point.x, loc?.l.elevation ?? floor.point.y, floor.point.z)
-      if (loc && o.mode === 'walk')
+    if (walk && t === 'stair' && dbl && f.at) return this.climb(f.at, id)
+    if (f.hit && t !== 'room' && t !== 'wall' && !f.outdoors) return this.ev.onPick(picked(f.hit))
+    if (walk) {
+      // on foot a floor is first of all somewhere to go, and a wall something to look at or behind. To change it is offered beside that
+      const near = f.wall && f.at && this.pos.distanceTo(new THREE.Vector3(f.at.x, f.at.y, f.at.z)) > 6 ? { ...f, wall: undefined } : f
+      if (f.outdoors && f.at) {
+        const { x: ax, y: ay, z: az } = f.at
+        this.aimAt(new THREE.Vector3(ax, ay, az), dbl, () => this.moveTo(ax, az, ay))
+      } else if (f.floor && f.at) {
+        const { b, l } = f.floor
+        const at = new THREE.Vector3(f.at.x, l.elevation, f.at.z)
         this.aimAt(at, dbl, () => {
-          this.setWalkLevel(ud.buildingId, ud.levelId)
+          this.setWalkLevel(b.id, l.id)
           const stand = at.clone().setY(at.y + EYE)
           const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw))
           this.flyTo(stand, stand.clone().add(fwd).setY(stand.y + Math.sin(this.pitch)))
         })
-      else if (loc) this.offer(loc.b, loc.l, v(at.x, at.z), dbl)
-      if (!dbl) this.ev.onPick(null)
-      return
+      } else this.dropAim()
+      if (dbl) return
+      this.ev.onPick(null)
+      return this.ev.onNear?.(near)
     }
-    const first = hits[0]
-    if (first?.object.userData.t === 'roof') {
-      if (!dbl) this.ev.onPick({ t: 'building', id: first.object.userData.id as ID })
-      return
-    }
-    if (o.mode === 'walk') this.dropAim()
-    if (dbl && o.mode === 'walk') return
-    const w = first && !flat(first) && (o.mode === '3d' || first.distance < 6) ? this.wallOf(first) : undefined
-    if (w && o.mode === 'walk') this.ev.onWall?.(w)
-    else if (w) {
-      // looked into from outside, most of the floors are behind a wall: the wall of a room, inside or out, is as good a place to tap
-      const loc = findLevel(this.p!, w.buildingId, w.levelId)
-      const q = loc && w.out && roomByWall(loc.l, w.at, w.out)
-      if (q) this.offer(loc.b, loc.l, toSite(loc.b, q), dbl)
-      else this.dropAim()
-    } else this.dropAim()
-    if (!dbl) this.ev.onPick(null)
+    // From outside, a floor can be walked on as well as picked. Most floors are behind a wall: that of a room, inside or out, is as good a place to tap.
+    const loc = f.wall && findLevel(this.p!, f.wall.buildingId, f.wall.levelId)
+    const q = loc && f.wall!.out && roomByWall(loc.l, f.wall!.at, f.wall!.out)
+    if (f.floor && f.at) this.offer(f.floor.b, f.floor.l, v(f.at.x, f.at.z), dbl, f.floor.best)
+    else if (q) this.offer(loc.b, loc.l, toSite(loc.b, q), dbl)
+    else this.dropAim()
+    if (!dbl) this.ev.onPick(f.hit ? picked(f.hit) : null)
+  }
+  /** Go and stand on a step. */
+  private climb(at: Vec3, stairId: ID) {
+    const b = this.p!.buildings.find((q) => q.levels.some((l) => l.stairs?.some((st) => st.id === stairId)))
+    const on = nearest(
+      this.standing(at.x, at.z).filter((c) => c.buildingId === b?.id),
+      at.y,
+    )
+    if (!on) return
+    this.dropAim()
+    this.setWalkLevel(on.buildingId, on.levelId)
+    const stand = new THREE.Vector3(at.x, on.y + EYE, at.z)
+    this.flyTo(stand, stand.clone().add(new THREE.Vector3(Math.sin(this.yaw), Math.sin(this.pitch), Math.cos(this.yaw))))
   }
 
-  /** The name of something has been tapped. Says whether there was anything to be done about it. */
-  private called(id: ID, dbl: boolean): boolean {
+  /** What the name of something stands for, if there is anything to be done about it. */
+  private called(id: ID): Found | undefined {
     const p = this.p!
-    for (const [t, list] of [['board', p.boards], ['asset', p.assets], ['point', p.points]] as const) {
-      if (!list.some((x) => x.id === id)) continue
-      this.ev.onPick({ t, id })
-      return true
-    }
-    if (this.opts!.mode !== '3d') return false
-    const whole = p.buildings.find((b) => b.id === id)
-    if (whole) {
-      // a second tap goes to it
-      if (dbl) this.ev.onLevel(whole.id, groundLevel(whole).id)
-      else this.ev.onPick({ t: 'building', id })
-      return true
-    }
+    for (const [t, list] of [['board', p.boards], ['asset', p.assets], ['point', p.points]] as const) if (list.some((x) => x.id === id)) return { hit: `${t}:${id}`, on: null }
+    if (this.opts!.mode !== '3d') return undefined
+    if (p.buildings.some((b) => b.id === id)) return { hit: `building:${id}`, on: null }
     for (const b of p.buildings)
       for (const l of b.levels) {
         const r = l.rooms.find((x) => x.id === id)
         if (!r) continue
-        this.offer(b, l, toSite(b, this.standIn(b, l, r.poly)), dbl, b.grounds || r.open ? undefined : roomView(p, b, l, r.poly, this.scenery.barriers))
-        if (!dbl) this.ev.onPick(null)
-        return true
+        const at = toSite(b, this.standIn(b, l, r))
+        return { hit: `room:${id}`, on: null, at: { x: at.x, y: l.elevation, z: at.y }, floor: { b, l, best: b.grounds || r.open ? undefined : roomView(p, b, l, r, this.scenery.barriers) } }
       }
-    return false
+    return undefined
   }
 
   /** Mark a floor that has been tapped from outside, for it to be walked on, or go straight there. `best` is somewhere better to stand, when it is the whole room that is wanted. */
@@ -1264,6 +1549,74 @@ export class Viewer {
     const rc = new THREE.Raycaster()
     rc.setFromCamera(new THREE.Vector2(x, y), this.camera)
     return rc
+  }
+  /** The way a place on the view points, in dots from the top left corner of it. */
+  private ray(x: number, y: number): THREE.Raycaster {
+    return this.pointing((x / (this.el.clientWidth || 1)) * 2 - 1, 1 - (y / (this.el.clientHeight || 1)) * 2)
+  }
+  /** The same as a line, for the sums. */
+  line(x: number, y: number): Ray {
+    const { origin, direction } = this.ray(x, y).ray
+    return { from: origin, way: direction }
+  }
+  /** Where a place on the view is on the flat, so high over the site: nowhere, when it looks out over the top of that, or so far that it could be anywhere. */
+  flat(x: number, y: number, high: number): Vec2 | undefined {
+    const { from, way } = this.line(x, y)
+    const far = (high - from.y) / way.y
+    return far > 0 && far < (this.opts?.mode === 'walk' ? 40 : 900) ? v(from.x + way.x * far, from.z + way.z * far) : undefined
+  }
+  /** On foot, where on the floor of a storey is being pointed at: on the floor itself, or at the foot of the wall that is in the way. */
+  foot(x: number, y: number, levelId: ID, high: number): Vec2 | undefined {
+    const h = this.meet(this.ray(x, y), this.scenery.solid)[0]
+    const home = h?.object.parent?.userData as { levelId?: ID } | undefined
+    const own = h && (h.object.userData.levelId ?? home?.levelId) === levelId && h.object.userData.t !== 'stair'
+    return own ? v(h.point.x, h.point.z) : this.flat(x, y, high)
+  }
+  /** Where on the outside of a roof, or on the slope over an attic, is being pointed at. */
+  slope(x: number, y: number): Vec3 | undefined {
+    return this.meet(this.ray(x, y), this.scenery.solid).find((h) => h.object.userData.t === 'roof')?.point
+  }
+  /** How far round it is looking from the way the plan is drawn, with the top of that straight ahead. */
+  heading(): number {
+    const way = this.camera.getWorldDirection(new THREE.Vector3())
+    return Math.atan2(way.x, -way.z)
+  }
+  /** Which way on the site is across the screen and down it, to the nearest quarter of a turn. */
+  turned(across: number, down: number): Vec2 {
+    const q = Math.round(this.heading() / (Math.PI / 2)) * (Math.PI / 2)
+    const [c, s] = [Math.round(Math.cos(q)), Math.round(Math.sin(q))]
+    return v(across * c - down * s, across * s + down * c)
+  }
+  /** How many dots there are to a metre held up at a place, facing the camera. */
+  scale(at: Vec2, high: number): number {
+    const away = new THREE.Vector3(at.x, high, at.y).sub(this.camera.position)
+    const deep = Math.max(0.2, away.dot(this.camera.getWorldDirection(new THREE.Vector3())))
+    return (this.el.clientHeight || 1) / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * deep)
+  }
+  /** What the marks of the tools are drawn with, as the view stands. `floor`: how high the floor being worked on is at a place. */
+  pen(floor: (q: Vec2) => number): Ink {
+    return solidInk(this.camera, this.el.clientWidth || 1, this.el.clientHeight || 1, floor)
+  }
+  /** The item or board that a place on the view is right beside, if it is on show there. `not` is left out. */
+  near(x: number, y: number, not?: string): string | null {
+    const over = [...this.scenery.solid, ...this.scenery.ceilings]
+    const ink = this.pen(() => 0)
+    let best: { hit: string; off: number } | undefined
+    for (const g of this.scenery.grips()) {
+      const hit = `${g.t}:${g.id}`
+      if ((g.t !== 'point' && g.t !== 'board') || hit === not) continue
+      const c = ink.at(v(g.at.x, g.at.z), g.at.y)
+      const off = c ? Math.hypot(c.x - x, c.y - y) : Infinity
+      if (off < 15 + g.r * this.scale(v(g.at.x, g.at.z), g.at.y) && (!best || off < best.off) && !this.hidden(g, over)) best = { hit, off }
+    }
+    return best?.hit ?? null
+  }
+  /** Out on the site, the ground is the floor of the grounds: somewhere to put a lamp post, or a note. */
+  private onGrounds(at: THREE.Vector3): Hit3D | null {
+    const g = this.p?.buildings.find((b) => b.grounds)
+    if (!g) return null
+    const q = fromSite(g, v(at.x, at.z))
+    return { buildingId: g.id, levelId: g.levels[0].id, x: q.x, y: q.y, up: 0, surface: 'floor' }
   }
   /** What of these it comes to, nearest first, leaving out whatever is not on show. */
   private meet = (rc: THREE.Raycaster, of: THREE.Object3D[]) => rc.intersectObjects(of, false).filter((h) => this.seen(h.object))
@@ -1505,7 +1858,10 @@ export class Viewer {
     const o = this.opts
     if (!o || !this.p) return
     if (o.mode === 'walk') this.walkOn(dt, o)
-    else this.orbit.update()
+    else {
+      this.swingOn(dt)
+      this.orbit.update()
+    }
     if (this.beacon && now < this.throbTill + 100) {
       const halo = this.beacon.getObjectByName('halo')
       halo?.scale.setScalar(now < this.throbTill ? 1 + 0.25 * Math.sin(now / 260) : 1)
@@ -1519,6 +1875,15 @@ export class Viewer {
       }
     }
     if (this.aim && now > this.aim.till) this.dropAim()
+    if (this.held?.moved) {
+      this.held.moved = false
+      this.hands?.move(this.held.x, this.held.y)
+    }
+    if (this.over) {
+      const { x, y } = this.over
+      this.over = null
+      this.hands?.hover(x, y)
+    }
     if (this.scenery.turn(dt)) this.dirty = true
     if (this.scenery.names.due(now)) this.dirty = true
     this.keepUp(now, gap)
@@ -1632,6 +1997,7 @@ export class Viewer {
     this.renderer.render(this.scene, this.camera)
     this.dirty = more
     this.updateMarker()
+    this.hands?.drawn()
   }
 
   /** Say what is under the cross in the middle of the view, if the view has moved since it was last looked at. */

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { rectPoly, toSite, v } from '../geom/geom'
-import { addAsset, addBoard, addBuilding, addCircuit, addLevel, addOpening, addPoint, addRoom, fedFrom, newProject, removeBoard, removeBuilding, removeCircuit, removeLevel, wallsLike } from './ops'
+import { goingUp, levelAbove, levelBelow, levelTags, levelWalls, rectPoly, stairTo, toSite, v } from '../geom/geom'
+import { floorArea } from '../geom/regions'
+import { settleAttics } from './attic'
+import { addAsset, addBoard, addBuilding, addCircuit, addLevel, addOpening, addPoint, addRoom, addStair, addWall, fedFrom, newProject, outsideLike, removeBoard, removeBuilding, removeCircuit, removeLevel, wallsLike } from './ops'
 import { addGround, laidOut } from './ground'
 import { ensureGrounds } from './site'
 import { addBasement, setStoreyHeight, turnBuilding } from './storeys'
@@ -166,6 +168,78 @@ describe('a garden', () => {
 })
 
 describe('an empty storey', () => {
+  const wall = (p: ReturnType<typeof newProject>, levelId: string, x0: number, y0: number, x1: number, y1: number) => addWall(p, p.buildings[0].id, levelId, v(x0, y0), v(x1, y1))
+
+  it('can be given just the outside walls of another, with one open space inside to divide up', () => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    // an L of three rooms, one of them drawn a few centimetres off the others
+    addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(5, 4)), 'living')
+    addRoom(p, b.id, g.id, rectPoly(v(5, 0), v(9, 4)), 'kitchen')
+    addRoom(p, b.id, g.id, rectPoly(v(0, 4.08), v(3, 7)), 'hall')
+    addRoom(p, b.id, g.id, rectPoly(v(1, 1), v(2, 2)), 'store', 'Cupboard')
+    addOpening(p, b.id, g.id, { kind: 'window', x: 3, y: 0, angle: 0, width: 1.2, height: 1.2, sill: 0.9 })
+    const up = addLevel(p, b.id)!
+    expect([up.rooms, up.walls, up.openings]).toEqual([[], [], []])
+    outsideLike(g, up)
+    expect(up.walls).toHaveLength(6)
+    expect(up.rooms.map((r) => r.name)).toEqual(['Space 1'])
+    expect(floorArea(up, up.rooms[0])).toBeCloseTo(9 * 4 + 3 * 3, 1)
+    expect(up.openings).toEqual([])
+    for (const w of levelWalls(up)) expect([w.shared, w.thickness]).toEqual([1, 0.22])
+    // and a wall across it makes two of it
+    wall(p, up.id, 4, 0, 4, 4)
+    expect(up.rooms).toHaveLength(2)
+  })
+
+  it('has its walls as thick as the ones they stand on, and goes round a courtyard', () => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, rectPoly(v(0, 0), v(10, 3)), 'living')
+    addRoom(p, b.id, g.id, rectPoly(v(0, 7), v(10, 10)), 'living')
+    addRoom(p, b.id, g.id, rectPoly(v(0, 3), v(3, 7)), 'hall')
+    addRoom(p, b.id, g.id, rectPoly(v(7, 3), v(10, 7)), 'hall')
+    g.walls.push({ id: 'w', a: v(0, 0), b: v(10, 0), thickness: 0.3 })
+    const up = addLevel(p, b.id)!
+    outsideLike(g, up)
+    expect(up.walls).toHaveLength(8)
+    const at = (y: number) => levelWalls(up).find((w) => Math.abs(w.a.y - y) < 1e-6 && Math.abs(w.b.y - y) < 1e-6)!
+    expect(at(0).thickness).toBe(0.3)
+    expect(at(10).thickness).toBe(0.22)
+    expect(at(3).thickness).toBe(0.22)
+    expect(up.rooms.map((r) => [r.name, r.open])).toEqual([['Space 1', undefined], ['Courtyard', true]])
+    expect(floorArea(up, up.rooms[0])).toBeCloseTo(100 - 16)
+  })
+
+  it('goes on under the attic, which is always the last of them', () => {
+    let p = newProject('t')
+    addRoom(p, p.buildings[0].id, p.buildings[0].levels[0].id, rectPoly(v(0, 0), v(9, 7)), 'living')
+    p.buildings[0].roof = { kind: 'gable', pitch: 40, overhang: 0.3 }
+    p = structuredClone(settleAttics(p))
+    let b = p.buildings[0]
+    const attic = () => b.levels.find((l) => l.attic)!
+    // something has been put in it, so it stays there whatever is added
+    addPoint(p, 'light', { buildingId: b.id, levelId: attic().id, x: 4, y: 3.5, angle: 0, h: 1 })
+    addLevel(p, b.id)
+    p = structuredClone(settleAttics(p))
+    b = p.buildings[0]
+    const [g, up] = b.levels.filter((l) => !l.attic)
+    expect(up.rooms).toEqual([])
+    expect([...b.levels].sort(goingUp).map((l) => levelTags(b).get(l.id))).toEqual(['G', '1', 'A'])
+    expect(levelAbove(b, g)?.id).toBe(up.id)
+    expect(levelBelow(b, up)?.id).toBe(g.id)
+    expect(levelAbove(b, attic())).toBeUndefined()
+    // stairs put in now are for the storey that is about to be drawn
+    const st = addStair(p, b.id, g.id, { x: 2, y: 5, angle: -Math.PI / 2, width: 0.9, going: 0.22 })!
+    expect(stairTo(b, g, st)?.id).toBe(up.id)
+    // and once there is something on it the roof and its attic are over that
+    addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(9, 7)), 'bedroom')
+    b = settleAttics(p).buildings[0]
+    expect(attic().elevation).toBeGreaterThan(up.elevation + up.height)
+  })
+
   it('can be given the walls and windows of another, with nothing named', () => {
     const { p, b, ground, first } = house()
     addOpening(p, b.id, ground.id, { kind: 'window', x: 3, y: 0, angle: 0, width: 1.2, height: 1.2, sill: 0.9 })

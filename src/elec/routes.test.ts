@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { fromSite, pointInPoly, rectPoly, v } from '../geom/geom'
-import { stairWells } from '../geom/regions'
+import { stairWells } from '../geom/stairs'
 import { floorType, joistsCrossed, routeInVoid, voidAbove, voidUnder, wallRoute } from '../geom/voids'
 import { addBoard, addLevel, addPoint, addRoom, addStair, connect, newProject } from '../model/ops'
 import type { ID, Placed, Project, Vec3 } from '../model/types'
-import { cableLength, routeOf } from './routes'
+import { cableLength, highOn, routeOf } from './routes'
 
 /** Two storeys, 8 × 6 m, with a straight flight of stairs going up in the middle of the ground floor. */
 function house() {
@@ -169,6 +169,23 @@ describe('where cables are run', () => {
     // level along the wall from the socket, then up to the spur
     expect(path.slice(0, -1).every((q) => Math.abs(q.y - 0.45) < 1e-6)).toBe(true)
     expect(path[path.length - 1].y).toBeCloseTo(1.2)
+  })
+})
+
+describe('how high a run is where it is taken hold of in 3D', () => {
+  const run: Vec3[] = [
+    { x: 0, y: 0.45, z: 0 },
+    { x: 0, y: 2.5, z: 0 },
+    { x: 4, y: 2.5, z: 0 },
+    { x: 4, y: 2.5, z: 3 },
+    { x: 4, y: 1.2, z: 3 },
+  ]
+  it('is the height it runs at there, and where it drops down a wall the height that it came to it at', () => {
+    expect(highOn(run, v(2, 0))).toBeCloseTo(2.5)
+    expect(highOn(run, v(2, 0.3))).toBeCloseTo(2.5)
+    expect(highOn(run, v(4, 3))).toBeCloseTo(2.5)
+    expect(highOn([{ x: 0, y: 0, z: 0 }, { x: 2, y: 1, z: 0 }], v(1, 0))).toBeCloseTo(0.5)
+    expect(highOn([], v(1, 0))).toBe(0)
   })
 })
 

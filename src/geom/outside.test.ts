@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { bbox, rectPoly, v } from './geom'
-import { cutOut, inRegions, levelFootprint, merge, onFloor, regionArea, stairWells, uncovered } from './regions'
-import { defaultRoof, roofForm, roofLevel, roofRects, setPartRoof } from './roof'
+import { cutOut, inRegions, levelFootprint, merge, onFloor, regionArea, uncovered } from './regions'
+import { stairWells } from './stairs'
+import { defaultRoof, roofForm, roofLevel, roofRects, setPartRoof, setRoofEach } from './roof'
 import { addBuilding, addLevel, addRoom, addStair, newProject } from '../model/ops'
 
 const house = () => {
@@ -157,7 +158,7 @@ describe('roofs', () => {
     expect(f.rect.x1).toBeLessThan(4.5)
     // under a flat main roof the lower part is flat as well
     b.roof = defaultRoof('flat')
-    const lower = roofForm(b)!.flats.filter((x) => !x.main)
+    const lower = roofForm(b)!.flats.filter((x) => x.part > 0)
     expect(lower).toHaveLength(1)
     expect(lower[0].h).toBeCloseTo(2.4, 5)
   })
@@ -192,7 +193,10 @@ describe('roofs over porches, extensions and wings', () => {
   it('gives a porch under a higher wall a lean-to that falls away from the house', () => {
     const { b, g, up } = withPorch(2)
     const f = roofForm(b)!
-    expect(f.parts.map((x) => x.name)).toEqual(['Main roof', 'Porch'])
+    expect(f.parts.map((x) => [x.title, x.over, x.name])).toEqual([
+      [`${up!.name} roof`, 'the Bedroom', 'Bedroom'],
+      ['Ground floor roof', 'the Porch', 'Porch'],
+    ])
     const porch = f.parts[1]
     expect(porch).toMatchObject({ levelId: g.id, lower: true, main: false, own: false, leans: true })
     expect(porch.roof.kind).toBe('mono')
@@ -236,7 +240,7 @@ describe('roofs over porches, extensions and wings', () => {
     expect(b.roofParts).toHaveLength(1)
     f = roofForm(b)!
     expect(f.flats).toHaveLength(1)
-    expect(f.flats[0]).toMatchObject({ main: false, h: g.elevation + g.height })
+    expect(f.flats[0]).toMatchObject({ part: 1, h: g.elevation + g.height })
     // the flat roof stops at the house wall and oversails the other three sides
     const fb = bbox(f.flats[0].region[0])
     expect(fb.minY).toBeGreaterThan(5.9)
@@ -248,10 +252,16 @@ describe('roofs over porches, extensions and wings', () => {
     expect(porch().roof.kind).toBe('mono')
   })
 
-  it('roofs a porch on a bungalow by itself, and keeps the main roof to the main walls', () => {
+  it('roofs a porch on a bungalow by itself where it is asked to, and keeps the main roof to the main walls', () => {
     const { b, g } = withPorch(1)
-    const f = roofForm(b)!
-    expect(f.parts.map((x) => x.name)).toEqual(['Main roof', 'Porch'])
+    expect(roofForm(b)!.parts.map((x) => x.title)).toEqual(['Ground floor roof'])
+    setRoofEach(b, g.id, true)
+    b.roof = defaultRoof('gable')
+    const f = roofForm({ ...b })!
+    expect(f.parts.map((x) => [x.title, x.over])).toEqual([
+      ['Ground floor roof 1 of 2', 'the Living room'],
+      ['Ground floor roof 2 of 2', 'the Porch'],
+    ])
     expect(f.parts[1]).toMatchObject({ lower: false, leans: true })
     expect(f.parts[1].roof.kind).toBe('gable')
     // the main roof no longer reaches out over the porch
@@ -272,7 +282,7 @@ describe('roofs over porches, extensions and wings', () => {
     expect(mainThere - ridge).toBeLessThan(0.15)
     // with a hipped main roof the porch is hipped too
     b.roof = defaultRoof('hip')
-    expect(roofForm(b)!.parts[1].roof.kind).toBe('hip')
+    expect(roofForm({ ...b })!.parts[1].roof.kind).toBe('hip')
   })
 
   it('leaves a plain building exactly as it was, and forgets choices for storeys that have gone', () => {
@@ -281,7 +291,7 @@ describe('roofs over porches, extensions and wings', () => {
     expect(roofForm(b)!.parts).toHaveLength(1)
     b.roofParts = [{ levelId: 'gone', at: v(1, 1), roof: defaultRoof('flat') }]
     expect(roofForm(b)!.parts[0].roof.kind).toBe('gable')
-    setPartRoof(b, { levelId: b.levels[0].id, rect: { x0: 50, y0: 50, x1: 51, y1: 51 }, at: v(50.5, 50.5) }, null)
+    setPartRoof(b, { levelId: b.levels[0].id, rect: { x0: 50, y0: 50, x1: 51, y1: 51 }, area: [rectPoly(v(50, 50), v(51, 51))], at: v(50.5, 50.5), all: true, several: false }, null)
     expect(b.roofParts).toBeUndefined()
   })
 })

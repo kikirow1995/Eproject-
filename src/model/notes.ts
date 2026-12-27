@@ -151,15 +151,19 @@ export function itemBeside(p: Project, at: Spot): Observation['on'] {
 const circuitOn = (p: Project, on: Observation['on']): ID | undefined =>
   on?.t === 'point' ? p.points.find((x) => x.id === on.id)?.circuitId : on?.t === 'asset' ? p.assets.find((x) => x.id === on.id)?.circuitId : undefined
 
+/** How high up a mark is that was put down on the plan, which says nothing of that, metres. */
+export const MARK_H = 1.2
+/** Where a mark is put, or moved to: across the plan and, in 3D, how high up and on which storey as well. */
+type MarkAt = Vec2 & { h?: number; buildingId?: ID; levelId?: ID }
+
 /**
- * Put an observation down on the plan, or move it to another place. It is about
- * `on`, or else the item it is beside, and goes on that item's circuit unless
- * another has been chosen for it.
+ * Put an observation down, or move it to another place. It is about `on`, or
+ * else the item it is beside, and goes on that item's circuit unless another
+ * has been chosen for it.
  */
-export function setObsPlace(p: Project, o: Observation, at: Vec2, on = itemBeside(p, { ...o, x: at.x, y: at.y })) {
+export function setObsPlace(p: Project, o: Observation, at: MarkAt, on = itemBeside(p, { ...o, ...at })) {
   const chosen = o.circuitId !== circuitOn(p, o.on)
-  o.x = at.x
-  o.y = at.y
+  Object.assign(o, at)
   if (on) o.on = on
   else delete o.on
   if (chosen) return
@@ -184,11 +188,11 @@ export function aboutAt(p: Project, at: Spot): Note['on'] {
   return g ? { t: 'ground', id: g.id } : { t: 'building', id: b.id }
 }
 
-/** Move a note that was put down on the plan. What it is about goes with where it is, unless something else has been chosen. */
-export function setNotePlace(p: Project, n: Note, at: Vec2) {
+/** Move a note that was put down somewhere. What it is about goes with where it is, unless something else has been chosen. */
+export function setNotePlace(p: Project, n: Note, at: MarkAt) {
   if (!n.at) return
   const was = aboutAt(p, n.at)
-  n.at = { ...n.at, x: at.x, y: at.y }
+  n.at = { ...n.at, ...at }
   if (n.on.t === was.t && n.on.id === was.id) n.on = aboutAt(p, n.at)
 }
 
@@ -247,7 +251,7 @@ export const isWritten = (o: Pick<Observation, 'code' | 'text'>): boolean => !!o
 export function obsToNote(p: Project, id: ID, kind: NoteKind = 'note') {
   const o = p.observations.find((x) => x.id === id)
   if (!o) return
-  const at = o.buildingId && o.levelId && o.x !== undefined && o.y !== undefined ? { buildingId: o.buildingId, levelId: o.levelId, x: o.x, y: o.y } : undefined
+  const at = o.buildingId && o.levelId && o.x !== undefined && o.y !== undefined ? { buildingId: o.buildingId, levelId: o.levelId, x: o.x, y: o.y, ...(o.h !== undefined && { h: o.h }) } : undefined
   const on: Note['on'] = o.on ?? (at ? aboutAt(p, at) : o.circuitId ? { t: 'circuit', id: o.circuitId } : { t: 'job' })
   // a note has no box for where it is: what was typed there is kept with the words
   const text = [o.where.trim(), o.text.trim()].filter(Boolean).join(': ')
@@ -262,7 +266,7 @@ export function noteToObs(p: Project, id: ID) {
   if (!n) return
   const item = n.on.t === 'point' ? p.points.find((x) => x.id === n.on.id) : n.on.t === 'board' ? p.boards.find((x) => x.id === n.on.id) : n.on.t === 'asset' ? p.assets.find((x) => x.id === n.on.id) : undefined
   const at = n.at ?? (item && { buildingId: item.buildingId, levelId: item.levelId, ...spotBeside(p, item, n.on.t !== 'asset', 0.4) })
-  const o = addObservation(p, { id, text: n.text, created: n.created, ...(at ?? {}), ...(item ? { h: item.h } : {}) })
+  const o = addObservation(p, { id, text: n.text, created: n.created, ...(item ? { h: item.h } : {}), ...(at ?? {}) })
   if (at) setObsPlace(p, o, at, item ? { t: n.on.t as 'point', id: item.id } : undefined)
   else if (n.on.t !== 'job') o.where = subjectOf(p, n.on)?.name ?? ''
   if (n.on.t === 'circuit') o.circuitId = n.on.id

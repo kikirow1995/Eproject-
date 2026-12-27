@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { polyArea, rectPoly, v } from '../geom/geom'
-import { floorArea, levelFootprint, regionArea } from '../geom/regions'
+import { polyArea, rectPoly, roomAt, v } from '../geom/geom'
+import { floorArea, levelFootprint, regionArea, roomMiddle } from '../geom/regions'
 import { addRoom, addWall, newProject, removeWall, syncSpaces } from './ops'
 import { setRoomSize } from './rooms'
 import type { Room } from './types'
@@ -76,12 +76,33 @@ describe('floor is counted once', () => {
     expect(floors()).toEqual({ Kitchen: 9, WC: 3, 'Space 1': 8 })
   })
 
-  it('with a hall dragged out from one side of a room to the other', () => {
-    const { drag, wall, floors } = storey()
-    drag(0, 0, 5, 4, 'Kitchen')
+  it('with a hall dragged out from one side of a room to the other: what is cut off by it is a space of its own', () => {
+    const { l, drag, floors } = storey()
+    const kitchen = drag(0, 0, 6, 4, 'Kitchen')
     drag(2, 0, 3, 4, 'Hall')
-    wall(20, 0, 22, 0)
-    expect(floors()).toEqual({ Kitchen: 16, Hall: 4 })
+    expect(floors()).toEqual({ Kitchen: 12, Hall: 4, 'Space 1': 8 })
+    // it was drawn as a room and still is one, to be pulled about by its corners
+    expect(l.rooms.find((r) => r.id === kitchen.id)!.source).toBeUndefined()
+  })
+
+  it('with two rooms lapping over each other, unless that is only a slip', () => {
+    const one = storey()
+    one.drag(0, 0, 5, 4, 'Lounge')
+    one.drag(3, 3, 7, 7, 'Study')
+    expect(one.floors()).toEqual({ Lounge: 18, Study: 14, 'Space 1': 2 })
+    const two = storey()
+    two.drag(0, 0, 5, 4, 'Lounge')
+    two.drag(4.8, 0, 8, 4, 'Study')
+    expect(two.floors()).toEqual({ Lounge: 19.2, Study: 12.8 })
+  })
+
+  it('with a room built right inside another, and one inside that', () => {
+    const { l, drag, floors } = storey()
+    const names = ['Barn', 'Office', 'Store']
+    names.forEach((n, i) => drag(i * 2, i * 2, 14 - i * 2, 10 - i * 2, n))
+    expect(floors()).toEqual({ Barn: 140 - 60, Office: 60 - 12, Store: 12 })
+    // each is where it says it is, and not in the one inside it
+    for (const r of l.rooms) expect(roomAt(l, roomMiddle(l, r))?.name).toBe(r.name)
   })
 
   it('with a room dragged out in the corner of one made of walls, over the middle of it', () => {

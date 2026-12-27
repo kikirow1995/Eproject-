@@ -21,16 +21,18 @@ import {
   stairAt,
   stairCount,
   stairLayout,
+  stairRise,
   stairTo,
   sub,
   toSite,
   v,
 } from '../geom/geom'
 import { enclosedRooms, onFloor } from '../geom/regions'
+import { wellOf } from '../geom/stairs'
 import { pointKind } from '../model/catalog'
 import { GROUND_KIND, groundAt, groundHeight, isArea, isLine } from '../model/ground'
 import { isLinked } from '../model/site'
-import type { Building, Ground, ID, Level, Project, Vec2 } from '../model/types'
+import type { Building, Ground, ID, Level, Project, Stair, Vec2 } from '../model/types'
 
 /** The height of the eye over the floor. */
 export const EYE = 1.62
@@ -86,8 +88,7 @@ export function nearest(list: Standing[], y: number): Standing | undefined {
 export function underFlight(b: Building, l: Level, local: Vec2): number {
   let head = Infinity
   for (const st of l.stairs ?? []) {
-    const up = stairTo(b, l, st)
-    const rise = up ? up.elevation - l.elevation : l.height
+    const rise = stairRise(b, l, st)
     const lay = stairLayout(st, stairCount(st, rise))
     const t = stairAt(lay, local)
     if (t) head = Math.min(head, (t.i * rise) / lay.n - FLIGHT - rise / lay.n)
@@ -95,12 +96,29 @@ export function underFlight(b: Building, l: Level, local: Vec2): number {
   return head
 }
 
+/** How much room there is over a step of a flight, `y` up from the floor of its storey. Where the floor above is open for it, there is no end to that either. */
+function overStep(b: Building, l: Level, st: Stair, local: Vec2, y: number): number {
+  const up = stairTo(b, l, st)
+  const well = up && wellOf(b, l, st)
+  return !up || (well && pointInPoly(local, well)) ? Infinity : Math.min(l.height, up.elevation - l.elevation) - y
+}
+
+/** How much room there is over somebody at a place on a storey, with their feet at a height: under the slope of a roof, a flight of stairs, or the floor above the foot of one. */
+export function roomOverhead(b: Building, l: Level, local: Vec2, feet: number): number {
+  const y = feet - l.elevation
+  const roof = l.attic ? headAt(b, l, local) - y : Infinity
+  if (Math.abs(y) < 0.05) return Math.min(roof, underFlight(b, l, local))
+  const on = (l.stairs ?? []).find((st) => stairAt(stairLayout(st, stairCount(st, stairRise(b, l, st))), local))
+  return Math.min(roof, on ? overStep(b, l, on, local, y) : Infinity)
+}
+
 /**
  * Every height someone could be standing at for a place on the site: the
  * ground outside, each floor that reaches that far, and any step or landing
- * of a flight that passes over it. A floor is left out where a flight comes
- * up through it, and where there is not the headroom to get to it even on
- * hands and knees — unless it is only being asked what floor is down there.
+ * of a flight that passes over it. A floor is left out where it is open for a
+ * flight to come up through, and it and a step alike where there is not the
+ * headroom to get there even on hands and knees — unless it is only being
+ * asked what floor is down there.
  * The ground outside is reckoned to belong to the building being walked round.
  */
 export function standingAt(p: Project, x: number, z: number, round: ID, anyHead = false): Standing[] {
@@ -125,19 +143,21 @@ export function standingAt(p: Project, x: number, z: number, round: ID, anyHead 
       for (const st of under?.stairs ?? []) {
         if (stairTo(b, under!, st)?.id !== l.id) continue
         const lay = stairLayout(st, stairCount(st, underRise))
-        if (stairAt(lay, local)) plain = false
+        const well = wellOf(b, under!, st)
+        if (well && pointInPoly(local, well)) plain = false
         else if (!floor && dist(local, { x: lay.head.x + lay.headDir.x * 0.45, y: lay.head.y + lay.headDir.y * 0.45 }) < 1) floor = true
       }
       if (floor && Math.abs(l.elevation) < 0.6) indoors = true
       for (const st of l.stairs ?? []) {
-        const up = stairTo(b, l, st)
-        const rise = up ? up.elevation - l.elevation : l.height
+        const rise = stairRise(b, l, st)
         const lay = stairLayout(st, stairCount(st, rise))
         const t = stairAt(lay, local)
         if (!t) continue
-        const f = t.i / lay.n
-        out.push({ y: l.elevation + f * rise, levelId: f > 0.5 && up ? up.id : l.id, buildingId: b.id, rise: rise / lay.n })
         if (Math.abs(l.elevation) < 0.6) indoors = true
+        const f = t.i / lay.n
+        const head = overStep(b, l, st, local, f * rise)
+        if (head < CRAWL && !anyHead) continue
+        out.push({ y: l.elevation + f * rise, levelId: f > 0.5 ? (stairTo(b, l, st)?.id ?? l.id) : l.id, buildingId: b.id, rise: rise / lay.n, ...(head < UPRIGHT ? { head } : {}) })
       }
       if (!plain || !floor) continue
       // in an attic, and in under the stairs, as far as there is room to crawl
@@ -334,15 +354,10 @@ export function outsideOf(p: Project, b: Building, barriers: Barrier[]): Spot | 
   if (!ground || !isFinite(bb.minX)) return undefined
   const mid = v((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2)
   const dirs: Vec2[] = []
-  const indoors = enclosedRooms(ground)
   for (const w of levelWalls(ground)) {
-    if (w.shared !== 1) continue
-    const door = openingsOnWall(ground, w).find((x) => x.o.kind === 'door')
-    if (!door) continue
+    if (!w.out || !openingsOnWall(ground, w).some((x) => x.o.kind === 'door')) continue
     const along = norm(sub(w.b, w.a))
-    const n = v(-along.y, along.x)
-    const probe = v(w.a.x + along.x * door.t + n.x * 0.5, w.a.y + along.y * door.t + n.y * 0.5)
-    dirs.push(indoors.some((r) => pointInPoly(probe, r.poly)) ? v(-n.x, -n.y) : n)
+    dirs.push(v(-along.y * w.out, along.x * w.out))
   }
   // with no way in drawn yet, the bottom edge of the plan; the other sides only if there is no room there
   dirs.push(v(0, 1), v(0, -1), v(1, 0), v(-1, 0))

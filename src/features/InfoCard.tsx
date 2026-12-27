@@ -10,6 +10,7 @@ import { andAttics, headAt, storeys } from '../geom/attic'
 import { findRoofWindow } from '../model/attic'
 import { bbox, fmtM, polyArea, roomNameAt, spotsIn, stairCount, stairRise, stairShape } from '../geom/geom'
 import { enclosedRooms, floorArea, levelFootprint, regionArea } from '../geom/regions'
+import { partSummary, roofForm } from '../geom/roof'
 import { ASSET_CATEGORY, BOARD_KIND_LABEL, ROOM_TYPE, WALL_FINISH, kindName, pointKind } from '../model/catalog'
 import { faceFor } from '../model/faces'
 import { GROUND_KIND } from '../model/ground'
@@ -604,6 +605,19 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
           <Go target={{ t: 'building', id: b.id }} />
         </>
       )
+    }
+    case 'roof': {
+      const part = roofForm(p.buildings.find((x) => x.id === sel.id)!)?.parts[sel.part]
+      return part ? (
+        <Facts
+          rows={[
+            ['What it is', partSummary(part)],
+            ['Over', part.over],
+            ['Overhang', `${Math.round(part.roof.overhang * 1000)} mm`],
+            ['Highest point', `${part.top.toFixed(1)} m above the ground`],
+          ]}
+        />
+      ) : null
     }
     case 'road': {
       const r = (p.roads ?? []).find((x) => x.id === sel.id)

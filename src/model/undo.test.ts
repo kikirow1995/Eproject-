@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addBoard, addCircuit, addLevel, addPoint, addRoom, circuitRef, duplicateCircuit, feedBoard, newProject, nextSlot, removeCircuit, sameWay, setBoardPhases, setCable, setCircuitKind, waysUsed } from './ops'
 import { rectPoly, v } from '../geom/geom'
+import { defaultRoof, roofForm, setPartRoof } from '../geom/roof'
 import { deleteSelection } from './actions'
 import { placeAuto } from './auto'
 import { addCableCorners, cancelCable, finishCable, placeItem, startCable } from './placing'
@@ -387,6 +388,46 @@ describe('undo part-way through drawing', () => {
     S().undo()
     expect(corners).toBe(1)
     expect(S().project!.name).toBe(was)
+  })
+})
+
+describe('a roof picked in 3D and taken off', () => {
+  const started = () => {
+    vi.useFakeTimers()
+    const p = newProject('Roofs')
+    const b = p.buildings[0]
+    addRoom(p, b.id, b.levels[0].id, rectPoly(v(0, 0), v(6, 5)), 'living', 'Living room')
+    addRoom(p, b.id, b.levels[0].id, rectPoly(v(6, 0), v(9, 4)), 'kitchen', 'Kitchen')
+    const up = addLevel(p, b.id)!
+    addRoom(p, b.id, up.id, rectPoly(v(0, 0), v(6, 5)), 'bedroom', 'Bedroom')
+    b.roof = defaultRoof('gable')
+    useStore.setState({ project: p, past: [], future: [], own: null, coalesceKey: undefined, said: undefined })
+    const parts = () => roofForm(S().project!.buildings[0])?.parts ?? []
+    return { b, parts, low: parts().findIndex((x) => !x.main), main: parts().findIndex((x) => x.main) }
+  }
+
+  it('takes the whole of it off where it is the main one, and brings it back with one Undo', async () => {
+    const { b, parts, main } = started()
+    expect(parts().map((x) => x.title).sort()).toEqual(['First floor roof', 'Ground floor roof'])
+    S().select({ t: 'roof', id: b.id, part: main })
+    await deleteSelection()
+    expect(parts()).toEqual([])
+    expect(S().ui.selection).toBeNull()
+    S().undo()
+    expect(parts()).toHaveLength(2)
+  })
+
+  it('goes back to the one worked out for a lower part, and says so where there is nothing to go back to', async () => {
+    const { b, parts, low } = started()
+    const own = parts()[low].roof.kind
+    S().mutate((d) => setPartRoof(d.buildings[0], roofForm(d.buildings[0])!.parts[low], defaultRoof('flat')))
+    expect(parts()[low].roof.kind).toBe('flat')
+    await deleteSelection({ t: 'roof', id: b.id, part: low })
+    expect(parts()[low].roof.kind).toBe(own)
+    const before = S().past.length
+    await deleteSelection({ t: 'roof', id: b.id, part: low })
+    expect(S().past).toHaveLength(before)
+    expect(S().said?.text).toMatch(/goes with the building’s main roof/)
   })
 })
 

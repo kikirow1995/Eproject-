@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Box, BrickWall, Cable as CableIcon, Grid2x2, Spline, ChevronDown, ChevronUp, ClipboardList, Copy, Ellipsis, FlipHorizontal2, FlipVertical2, Footprints, LandPlot, Link2, MapPin, Network, Plus, RotateCw, Route, Tag, Trash2, Trees, X, Zap } from 'lucide-react'
-import { PartRoof, RoofControls, seeRoof, SeeRoof } from './Roof'
+import { PartRoof, RoofControls, RoofIcon, seeRoof, SeeRoof } from './Roof'
 import { GardenEditor } from './GardenEditor'
 import { AssetFields, PutOnRegister, RecordLink } from './AssetBits'
 import { BoardForm } from './BoardEditor'
@@ -17,7 +17,8 @@ import { cableSize, ownSize, sizeText } from '../elec/cables'
 import { boardDemand, calcAll, judgeZs, pointExpectations } from '../elec/calc'
 import { isExpected, over, putReading } from '../elec/readings'
 import { cableLength, nodeName } from '../elec/routes'
-import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, v, type StairShape } from '../geom/geom'
+import { STAIR_MAX_STEPS, add, bbox, fmtM, mul, norm, polyArea, reverseStair, round, shapeTurns, stairCount, stairLayout, stairRise, stairShape, stairSteps, stairTo, sub, theStorey, v, type StairShape } from '../geom/geom'
+import { cutMirrored, cutOf, cutSize } from '../geom/stairs'
 import { floorArea } from '../geom/regions'
 import { deleteSelection } from '../model/actions'
 import { addGrid, assignCircuit, familyOf, wireAuto } from '../model/auto'
@@ -28,7 +29,7 @@ import { legLabel } from '../model/legs'
 import { cableMakeup, relay } from '../model/lighting'
 import { landTail, removeTail, resumeTail, tailNear } from '../model/placing'
 import { count, several } from '../model/included'
-import { addLevelLike, circuitRef, findOpening, findRoom, findStair, findWall, plural, roomContents, rotateStair, sameNode, seatStair, syncSpaces, today, waysUsed } from '../model/ops'
+import { addLevel, circuitRef, findOpening, findRoom, findStair, findWall, plural, roomContents, rotateStair, sameNode, seatStair, syncSpaces, today, waysUsed } from '../model/ops'
 import { ROAD_KIND, ROAD_KINDS, buildingCode, isLinked, setBuildingCode } from '../model/site'
 import { NOTE_KIND } from '../model/notes'
 import { swapKind } from '../model/place'
@@ -36,7 +37,7 @@ import { readOnly, useProject, useStore, useUi, type Target } from '../model/sto
 import type { Asset, Cable, Circuit, ID, JoistDir, Opening, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
 import { ItemIcon, KindIcon, OBS_COLOR } from '../plan/symbols'
 import { useTourFolds } from '../tour/state'
-import { Field, Fold, Num, Seg, Select, Text, Toggle, fmtOhm, useIsPhone } from '../ui/kit'
+import { Field, Fold, Num, Seg, SIDEWAYS, Select, Text, Toggle, fmtOhm, useIsPhone, useScreen } from '../ui/kit'
 import { roomNameOf } from './Diagram'
 import { another } from './Dock'
 import { pickKind } from './ItemTray'
@@ -258,8 +259,7 @@ function RoomEditor({ id }: { id: ID }) {
       )}
       {b && over && (
         <div className="col gap4">
-          <div className="section-title">Roof over this {over.lower ? 'part' : 'wing'}</div>
-          <PartRoof buildingId={b.id} part={over} named={false} />
+          <PartRoof buildingId={b.id} part={over} all={roofForm(b)!.parts.filter((x) => !x.fixed)} />
           <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => seeRoof(b.id)}>
             <Box size={15} /> See it in 3D
           </button>
@@ -463,6 +463,8 @@ function StairEditor({ id }: { id: ID }) {
   const rise = stairRise(b, l, s)
   const n = stairCount(s, rise)
   const lay = stairLayout(s, n)
+  const { stages, start } = cutOf(b, l, s)
+  const opening = up && cutSize(b, l, s)
   /**
    * `seat` slides the staircase back against the wall beside its bottom steps after a change of shape or width. `over`:
    * a number still being typed, worked out from where the stairs were before the first figure of it.
@@ -612,7 +614,10 @@ function StairEditor({ id }: { id: ID }) {
           <RotateCw size={15} /> Rotate
         </button>
         {s.turns.length > 0 && (
-          <button className="btn sm" onClick={() => set((x) => x.turns.forEach((t) => void (t.dir = t.dir === 'left' ? 'right' : 'left')), undefined, true)} title="Swap left turns for right turns">
+          <button className="btn sm" onClick={() => set((x) => {
+            for (const t of x.turns) t.dir = t.dir === 'left' ? 'right' : 'left'
+            if (x.cut) x.cut = cutMirrored(x.cut)
+          }, undefined, true)} title="Swap left turns for right turns">
             <FlipHorizontal2 size={15} /> Mirror
           </button>
         )}
@@ -638,22 +643,60 @@ function StairEditor({ id }: { id: ID }) {
           {l.name} → {up ? up.name : 'no level above yet'}
         </dd>
       </dl>
+      {up && (
+        <div className="turn-card">
+          <span className="bold small">Opening up into {theStorey(up)}</span>
+          <Seg<string>
+            value={typeof s.cut === 'object' ? ('shape' in s.cut ? 'own' : 'from') : (s.cut ?? 'usual')}
+            onChange={(v) => set((x) => void (v === 'usual' ? delete x.cut : (x.cut = v as 'all' | 'none')))}
+            options={[
+              { value: 'usual', label: 'Where it’s needed' },
+              { value: 'all', label: 'All the stairs' },
+              { value: 'none', label: 'None' },
+            ]}
+          />
+          {start !== undefined && stages.length > 1 && (
+            <Stepper
+              label="Starts over step"
+              say={start > 0 && stages[start - 1].turn ? 'after the turn' : stages[start].turn ? 'at the turn' : undefined}
+              value={stages[start].first}
+              min={stages[0].first}
+              max={stages[stages.length - 1].first}
+              onChange={(v) => {
+                // a turn is under the opening as a whole or not at all: on to the next of the steps it can start at
+                const to = stages[start + (v > stages[start].first ? 1 : -1)]
+                if (to) set((x) => void (x.cut = { from: to.first }), `stcut${id}`)
+              }}
+            />
+          )}
+          <div className="tiny muted">
+            {opening ? `${opening.long.toFixed(2)} × ${opening.wide.toFixed(2)} m${typeof s.cut === 'object' && 'shape' in s.cut ? ', your own size' : ''}. ` : `The floor of ${theStorey(up)} carries on right over them. `}
+            {opening && 'To make it any size, drag a side of the dashed line, on either floor.'}
+          </div>
+        </div>
+      )}
+      <div className="col" style={{ gap: 8 }}>
+        <Toggle label="Banister up the sides with no wall" checked={!s.noBanister} onChange={(on) => set((x) => void (on ? delete x.noBanister : (x.noBanister = true)))} />
+        {up && opening && <Toggle label={`Rail round the opening on ${theStorey(up)}`} checked={!s.noGuard} onChange={(on) => set((x) => void (on ? delete x.noGuard : (x.noGuard = true)))} />}
+      </div>
       {!up && (
         <button
           className="btn"
           onClick={() => {
-            let nid = ''
+            let [nid, name] = ['', '']
             act().mutate((d) => {
-              nid = addLevelLike(d, b.id, l.id)?.id ?? ''
+              const made = addLevel(d, b.id)
+              nid = made?.id ?? ''
+              name = made?.name ?? ''
             })
-            if (nid) act().toast('Level added above with the same walls — the stairs now lead up to it')
+            if (nid) act().toastUndo(`An empty ${name.toLowerCase()} added for these stairs to lead to`)
           }}
         >
           <Plus size={16} /> Add the level these stairs lead to
         </button>
       )}
 
-      <div className="tiny faint">Drag the stairs on the plan to move them; the dot is the bottom step and the arrow points up. Steps are numbered on the plan while the stairs are selected. In Walk mode you can climb them to the next level.</div>
+      <div className="tiny faint">Drag the stairs to move them. On the plan the dot is the bottom step and the arrow points up, and the steps are numbered while they are selected. In Walk you can climb them.</div>
       <NotesOn on={{ t: 'stair', id }} />
       <Actions target={{ t: 'stair', id }} />
     </>
@@ -730,7 +773,7 @@ function OpeningEditor({ id }: { id: ID }) {
           </button>
         </div>
       )}
-      <div className="tiny faint">Drag it along its wall on the plan, or on the wall itself, to move it.</div>
+      <div className="tiny faint">Drag it along its wall to move it.</div>
       <Actions />
     </>
   )
@@ -783,7 +826,7 @@ function RoofWindowEditor({ id }: { id: ID }) {
       ) : dormer && hole.eaves < l.elevation + w.height - 0.02 ? (
         <div className="tiny faint">Built at {fmtM(hole.eaves - l.elevation)}: it cannot stand higher than the ridge behind it.</div>
       ) : null}
-      <div className="tiny faint">Drag it on the plan to move it. {dormer ? 'The blue line is its front window; it runs back from there into the slope.' : ''}</div>
+      <div className="tiny faint">Drag it to move it. {dormer ? 'On the plan the blue line is its front window; it runs back from there into the slope.' : ''}</div>
       <Actions />
     </>
   )
@@ -985,7 +1028,7 @@ function PointEditor({ id }: { id: ID }) {
             <button
               className="btn sm"
               title="Carry on wiring this circuit from here, by hand"
-              onClick={() => act().setUi({ tool: 'point', autoWire: false, activeCircuitId: c.id, chainFrom: me, mode: '2d', selection: null })}
+              onClick={() => act().setUi({ tool: 'point', autoWire: false, activeCircuitId: c.id, chainFrom: me, selection: null })}
             >
               <Link2 size={15} /> Wire on
             </button>
@@ -1258,6 +1301,30 @@ function BuildingEditor({ id }: { id: ID }) {
   )
 }
 
+// ───────── Roof ─────────
+
+/** One of the roofs of a building, picked by tapping it: the main one brings the rest with it, and another is changed by itself. */
+function RoofEditor({ id, part: at }: { id: ID; part: number }) {
+  const p = useProject()
+  const b = p.buildings.find((x) => x.id === id)
+  if (!b) return null
+  const parts = roofForm(b)?.parts ?? []
+  const part = parts[at]
+  const other = part && !part.main && !part.fixed
+  return (
+    <>
+      {other ? <PartRoof buildingId={id} part={part} all={parts.filter((x) => !x.fixed)} /> : <RoofControls buildingId={id} />}
+      <Actions>
+        {other && (
+          <button className="btn sm" onClick={() => act().select({ t: 'roof', id, part: parts.findIndex((x) => x.main) })}>
+            <RoofIcon size={15} /> All the roofs
+          </button>
+        )}
+      </Actions>
+    </>
+  )
+}
+
 // ───────── Road, path or yard ─────────
 
 function RoadEditor({ id }: { id: ID }) {
@@ -1320,7 +1387,7 @@ export function Inspector() {
   const p = useProject()
   const ui = useUi()
   const sel = ui.selection
-  const picking = !!ui.pickGroup && ui.mode === '2d'
+  const picking = !!ui.pickGroup
   const tourFolds = useTourFolds()
   const ro = useStore(readOnly)
   if (!sel) return null
@@ -1421,6 +1488,14 @@ export function Inspector() {
       body = <BuildingEditor id={sel.id} />
       break
     }
+    case 'roof': {
+      const b = p.buildings.find((x) => x.id === sel.id)
+      if (!b?.roof) return null
+      title = roofForm(b)?.parts[sel.part]?.title || 'Roof'
+      icon = <RoofIcon size={18} />
+      body = <RoofEditor id={sel.id} part={sel.part} />
+      break
+    }
     case 'road': {
       const r = (p.roads ?? []).find((x) => x.id === sel.id)
       if (!r) return null
@@ -1445,10 +1520,10 @@ export function Inspector() {
       break
     }
   }
-  // out of the way while lights are being chosen on the plan
+  // out of the way while lights are being chosen
   if (picking) return null
   return (
-    <Sheet key={`${sel.t}:${sel.id}:${tourFolds}`} title={title} icon={icon} startShut={tourFolds || ui.mode !== '2d' || ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground'}>
+    <Sheet key={`${sel.t}:${sel.id}:${sel.t === 'roof' ? sel.part : ''}:${tourFolds}`} title={title} icon={icon} startShut={tourFolds || ui.mode !== '2d' || ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground'}>
       {ro ? <InfoBody sel={sel} /> : body}
     </Sheet>
   )
@@ -1456,13 +1531,14 @@ export function Inspector() {
 
 /**
  * The panel itself. On a phone it is a sheet over the bottom of the plan, so it can be folded down to its heading:
- * while buildings are being moved about the site it starts folded, leaving the plan and the site buttons clear.
+ * in 3D, and while buildings are being moved about the site, it starts folded, and what was tapped can be seen and moved.
  */
 function Sheet({ title, icon, startShut, children }: { title: string; icon: ReactNode; startShut: boolean; children: ReactNode }) {
   const phone = useIsPhone()
+  const sideways = useScreen(SIDEWAYS)
   const [shut, setShut] = useState(startShut)
   // on a phone it is a sheet along the bottom; anywhere else it can be put where it is wanted
-  const f = useFloating('details', { off: phone })
+  const f = useFloating('details', { off: phone, small: sideways && startShut })
   const folded = phone ? shut : f.shut
   const panel = f.ref
   useEffect(() => (panel.current ? holdStill(panel.current) : undefined), [panel])

@@ -83,7 +83,7 @@ const STEPS: Step[] = [
   },
   {
     title: 'See it standing',
-    say: 'Put a roof on it, and there it is in 3D. Drag to turn it round, and pinch or scroll to come closer.',
+    say: 'Put a roof on it, and there it is in 3D. Drag to turn it round, and pinch or scroll to come closer. You can build and change it in here too, with the same tools.',
     ui: scene('g', { mode: '3d', layers: { ...defaultLayers, allLevels: true } }),
     run: (p, c) => {
       house(p, c).roof = defaultRoof('mono')

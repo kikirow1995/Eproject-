@@ -7,7 +7,7 @@
 import { faceAt } from '../model/faces'
 import { atticOf } from '../geom/attic'
 import { defaultRoof, roofOver, setPartRoof } from '../geom/roof'
-import { rectPoly, v } from '../geom/geom'
+import { pointInPoly, rectPoly, v } from '../geom/geom'
 import { addGrid } from '../model/auto'
 import { pointKind } from '../model/catalog'
 import { fillReadings } from '../model/demo'
@@ -260,7 +260,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Add a storey',
-        say: 'Buildings and levels: add a storey on top, or copy the one below with all its rooms. Each storey has its own height and floor: timber joists or solid.',
+        say: 'Buildings and levels: a storey added on top starts empty, or you can copy the one below with all its rooms. Each has its own height and floor: timber joists or solid.',
         at: '.level-row',
         ui: { panel: 'levels', selection: null },
         run: (p, c) => {
@@ -292,7 +292,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Doors and windows upstairs',
-        say: 'Doors and windows go in the same way. Notice the stairs have cut their own opening through this floor.',
+        say: 'Doors and windows go in the same way. The stairs have cut their own opening through this floor, only as big as they need: select them to make it bigger, move it or leave it out.',
         at: T('tool-door'),
         ui: { tool: 'door' },
         run: (p, c) => {
@@ -325,7 +325,7 @@ const SECTIONS: Section[] = [
     steps: [
       {
         title: 'Put the roof on',
-        say: 'Roof: choose gable, hipped, lean-to or flat, then set the pitch and how far it overhangs the walls. The house gets a gable roof.',
+        say: 'Roof: choose gable, hipped, lean-to or flat, then set the pitch and how far it overhangs the walls. It is one roof over the whole building unless you ask for more.',
         at: first(T('tool-roof'), '.modal .stair-shapes'),
         ui: scene('g', { panel: 'roof' }),
         run: (p, c) => {
@@ -334,7 +334,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'A roof for each part',
-        say: 'A lower part of the building — a garage, a porch, an extension — has a roof of its own. Tap the part in the list and choose: the garage gets a lean-to.',
+        say: 'A lower part — a garage, a porch, an extension — can have a roof of its own, and each is named by the floor it covers. Here the ground floor roof, over the garage, becomes a lean-to.',
         run: (p, c) => {
           const b = house(p, c)
           const part = roofOver(b, c.id.g, box(9, 0, 12, 5.6))
@@ -486,7 +486,7 @@ const SECTIONS: Section[] = [
   {
     id: 'walk',
     title: '3D and walking through',
-    blurb: 'Turn the model, take the roof off, walk the house and garden',
+    blurb: 'Turn the model, build and change things in it, and walk the house and garden',
     steps: [
       {
         title: 'The 3D model',
@@ -507,10 +507,39 @@ const SECTIONS: Section[] = [
         shot: { from: [4.5, 19, 15.5], to: [5.2, 0, 3.9] },
       },
       {
+        title: 'Build in 3D',
+        say: 'The tools are all here too. Tap the floor from corner to corner for a wall, or tap a wall for a door. Three walls against the side of the garage close in a cupboard, and that is a space of its own.',
+        at: T('tool-wall'),
+        ui: { tool: 'wall' },
+        run: (p, c) => {
+          const corners = [v(12, 3.2), v(11, 3.2), v(11, 4.6), v(12, 4.6)]
+          for (let i = 0; i < 3; i++) addWall(p, c.id.house, c.id.g, corners[i], corners[i + 1])
+          const l = level(p, c, 'g')
+          const r = l.rooms.find((x) => pointInPoly(v(11.5, 3.9), x.poly) && x.id !== c.id.garage)
+          if (r) Object.assign(r, { name: uniqueRoomName(l, 'Garage cupboard', r.id), named: true, type: 'cupboard' })
+          door(p, c, 'g', 'cupDoor', 11, 3.9, N, 0.76)
+        },
+        // put down again, the walls are solid and what was built can be seen
+        after: { tool: 'select' },
+        then: first(T('tool-wall'), T('dock')),
+        shot: { from: [6.4, 8.2, 6.2], to: [10.5, 0.4, 3.3] },
+      },
+      {
+        title: 'Change it in 3D',
+        say: 'Tap anything with Select and it has handles, as it does on the plan. Here the living room window is slid along its wall. Turn the view with two fingers, or the right mouse button, while a tool is in hand.',
+        ui: pick('opening', 'w1'),
+        run: (p, c) => {
+          const o = level(p, c, 'g').openings.find((x) => x.id === c.id.w1)
+          if (o) o.x = 1.6
+        },
+        then: hit('hold:opening', 'w1'),
+        shot: { from: [-0.6, 3.6, -7.2], to: [2.2, 1.2, 0.6] },
+      },
+      {
         title: 'Walk in',
         say: 'Walk puts you inside at eye height. Push the joystick or use the arrow keys to move, and drag to look round. Or tap the floor and then the ring that shows there.',
         at: '.joystick',
-        ui: { mode: 'walk', layers: { ...defaultLayers } },
+        ui: { mode: 'walk', selection: null, layers: { ...defaultLayers } },
         go: (c) => ({ t: 'room', id: c.id.kitchen }),
       },
       {
@@ -525,9 +554,21 @@ const SECTIONS: Section[] = [
         go: (c) => ({ t: 'room', id: c.id.bed1 }),
       },
       {
-        title: 'More to do in here',
-        say: 'The three dots hold the rest: take a picture for the job, see what is behind the wall in front of you, measure with a tape, or show someone round room by room.',
+        title: 'Change it on foot',
+        say: 'You can do it all from in here as well: pick up a tool and tap the wall or the floor, or tap what is there already to move it, size it or take it out. This window is made wider from inside the room.',
+        at: '.inspector',
+        ui: pick('opening', 'fw6'),
+        run: (p, c) => {
+          const o = level(p, c, 'f').openings.find((x) => x.id === c.id.fw6)
+          if (o) o.width = 2.1
+        },
+        shot: { from: [2.5, 2.7, 5], to: [2.5, 3.9, 7.6] },
+      },
+      {
+        title: 'Pictures and showing round',
+        say: 'The three dots hold the rest: take a picture for the job, see what is behind the wall in front of you, walk through walls, or show someone round room by room.',
         at: T('more-3d'),
+        ui: { selection: null },
       },
       {
         title: 'Out in the garden',
@@ -602,9 +643,16 @@ const SECTIONS: Section[] = [
         ui: (c, p) => ({ selection: null, tool: 'select', face: 'wall', pickWall: false, elev: faceAt(level(p, c, 'g'), v(5, 7.3)) }),
       },
       {
+        title: 'Or stand in the room',
+        say: 'Walk is just as exact. Stand where it goes, tap the wall, and it is fitted there at that height. Here is a socket for a television, up on the living room wall and on the same ring.',
+        ui: scene('g', { mode: 'walk', tool: 'point', placeKind: 'socket2' }),
+        run: (p, c) => void put(p, c, 'sTv', 'socket2', G(c, 2.1, 4.4, 1.4, S), 'Television socket'),
+        shot: { from: [2.1, 0, 1.5], to: [2.1, 1.4, 4.4] },
+      },
+      {
         title: 'A spur off the ring',
         say: 'To wire by hand instead, select an item and choose Wire on, then place the next one: a fused spur for the boiler, taken off the utility socket.',
-        ui: { face: 'plan', elev: undefined, tool: 'point', placeKind: 'fcu' },
+        ui: scene('g', { tool: 'point', placeKind: 'fcu' }),
         run: (p, c) => {
           c.id.fcu = addPoint(p, 'fcu', G(c, 9, 2.4, 1.2, W), c.id.ringG, { t: 'p', id: c.id.sUtil2 }, { label: 'Boiler spur' }).id
         },

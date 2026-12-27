@@ -8,6 +8,7 @@ import { doorOpen, hungOn } from '../geom/doors'
 import { bbox, buildingFootprint, centroid, fromSite, levelBelow, levelPoints, levelWalls, polyArea, sideAttic, stairCount, stairLayout, stairRise, toSite, throughWall } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { roofForm } from '../geom/roof'
+import { stepsIn, wellOf } from '../geom/stairs'
 import { inOneLine, isOnlyWhere } from '../model/address'
 import { BOARD_KIND_LABEL, FAN_SWEEP, POINT_GROUPS, POINT_KINDS, pointKind } from '../model/catalog'
 import { GROUND_KIND, isLine, slopes } from '../model/ground'
@@ -378,8 +379,11 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
     for (const [lv, down] of [...(below && !sideAttic(l) ? [[below, true] as const] : []), [l, false] as const])
       for (const st of lv.stairs ?? []) {
         const lay = stairLayout(st, stairCount(st, stairRise(b, lv, st)))
-        for (const t of lay.treads) draw.poly(all(t.poly), { stroke: FAINT, width: 0.15, ...(down ? { dash: [1, 0.8] } : {}) })
-        draw.poly(all(lay.outline), { stroke: MUTED, width: 0.25, ...(down ? { dash: [1.4, 1] } : {}) })
+        // from above, as much of them as can be seen through the opening
+        const well = down ? wellOf(b, lv, st) : lay.outline
+        if (!well) continue
+        for (const t of down ? stepsIn(lay, well) : lay.treads.map((x) => x.poly)) draw.poly(all(t), { stroke: FAINT, width: 0.15, ...(down ? { dash: [1, 0.8] } : {}) })
+        draw.poly(all(well), { stroke: MUTED, width: 0.25, ...(down ? { dash: [1.4, 1] } : {}) })
         const c = at(lay.path[down ? lay.path.length - 1 : 0])
         draw.text(down ? 'DN' : 'UP', c.x, c.y, { size: 6, bold: true, colour: MUTED, align: 'center', halo: true })
       }

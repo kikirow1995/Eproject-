@@ -5,7 +5,7 @@
 import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, Footprints, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from '../account/state'
-import { type Put, roomForItem } from '../geom/geom'
+import { type Put, goingUp, roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
 import { circuitRef } from '../model/ops'
 import { FIND_GROUPS, buildIndex, find, lineFound, papersFound, tally, terms, type FindGroup, type Found } from '../model/search'
@@ -479,7 +479,7 @@ function Tree({ p }: { p: Project }) {
   const { setUi, goTo } = useStore.getState()
   const [open, setOpen] = useState<Record<string, boolean>>(() => ({ [ui.buildingId]: true, [ui.levelId]: true }))
   const toggle = (id: string) => setOpen((o) => ({ ...o, [id]: !o[id] }))
-  const tree = useMemo(() => p.buildings.map((b) => ({ b, levels: [...b.levels].sort((a, c) => a.elevation - c.elevation).map((l) => ({ l, rooms: indexLevel(p, l) })) })), [p])
+  const tree = useMemo(() => p.buildings.map((b) => ({ b, levels: [...b.levels].sort(goingUp).map((l) => ({ l, rooms: indexLevel(p, l) })) })), [p])
   const selId = ui.selection && 'id' in ui.selection ? ui.selection.id : ui.target?.id
 
   const itemRows = (n: RoomNode, pad: number) => (

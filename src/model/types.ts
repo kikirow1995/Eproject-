@@ -91,6 +91,13 @@ export interface StairTurn {
   steps: 0 | 1 | 2 | 3
 }
 
+/**
+ * How much of the floor above is cut out for a staircase: over the whole of it, none of it, from a step up, or a shape
+ * of its own. That is set out from where the stairs arrive, so that it stays there whatever is done to the foot of
+ * them: `x` is on the way they are going at the top, and `y` to the right of it.
+ */
+export type StairCut = 'all' | 'none' | { from: number } | { shape: Vec2[] }
+
 /** A staircase from this level up to the next one: straight runs of steps with turns between them. */
 export interface Stair {
   id: ID
@@ -108,6 +115,11 @@ export interface Stair {
   turns: StairTurn[]
   /** Number of rises from floor to floor. Undefined: worked out from the storey height. */
   steps?: number
+  /** The opening for it in the floor above. Undefined: over the steps that have not the headroom without one. */
+  cut?: StairCut
+  /** Done without: the banister up the open sides of it, and the rail round the opening upstairs. */
+  noBanister?: boolean
+  noGuard?: boolean
   notes?: string
 }
 
@@ -220,7 +232,9 @@ export interface Building {
    * where they are to differ from the one worked out for them. Each belongs to
    * the part of its storey that `at` falls in.
    */
-  roofParts?: { levelId: ID; at: Vec2; roof: Roof }[]
+  roofParts?: { levelId: ID; at: Vec2; roof: Roof; /** For the one roof over the whole of an outline, and not one of several over parts of it. */ all?: boolean }[]
+  /** For a storey whose outline could take either: whether it has a roof for each part of it, or the one over all of it. Until somebody says, it is the one. */
+  roofEach?: Record<ID, boolean>
   /** The attic was taken out on purpose: it is not to be put back. */
   noAttic?: boolean
   /** The same for the attics over lower roofs: the storeys they were over. */
@@ -1183,8 +1197,8 @@ export interface Note {
   done?: boolean
   doneAt?: string
   on: { t: NoteOn; id?: ID }
-  /** Where it was put down on the plan, if that is how it was made. */
-  at?: { buildingId: ID; levelId: ID; x: number; y: number }
+  /** Where it was put down, if that is how it was made: on the plan, or in 3D with how high up. */
+  at?: { buildingId: ID; levelId: ID; x: number; y: number; h?: number }
   /** Shown in the copy shared with the client. */
   client?: boolean
   due?: string
@@ -1392,6 +1406,8 @@ export type Selection =
   /** A note put down on the plan. */
   | { t: 'note'; id: ID }
   | { t: 'building'; id: ID }
+  /** One of the roofs of a building: `part` is which of them, in the list of them that `roofForm` makes. */
+  | { t: 'roof'; id: ID; part: number }
   | { t: 'wall'; id: ID }
   | { t: 'stair'; id: ID }
   | { t: 'road'; id: ID }

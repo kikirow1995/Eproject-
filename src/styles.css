@@ -32,6 +32,8 @@
   --tie: #ffcf4a;
   --leg-ceiling: #ffb020;
   --leg-floor: #4aa8ff;
+  --leg-wall: #c39bff;
+  --leg-direct: #45cf9a;
   --tie-soft: rgba(255, 207, 74, 0.16);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   --radius: 12px;
@@ -76,6 +78,8 @@
   --tie: #b77900;
   --leg-ceiling: #c97800;
   --leg-floor: #1769c4;
+  --leg-wall: #7a49d0;
+  --leg-direct: #13805a;
   --tie-soft: rgba(183, 121, 0, 0.14);
   --shadow: 0 10px 30px rgba(30, 50, 80, 0.16);
   color-scheme: light;
@@ -1343,11 +1347,8 @@ body:has(.scrim) .toast {
   gap: 6px;
   padding: 6px;
 }
-.walking .tray {
-  left: 150px;
-  max-width: calc(100% - 158px - var(--acts, 68px));
-}
 .tray-hint {
+  display: none;
   font-size: 12.5px;
   font-weight: 650;
   text-align: center;
@@ -1589,21 +1590,10 @@ body:has(.scrim) .toast {
   .has-wirebar .zoombar {
     bottom: calc(var(--dock-b, 70px) + 58px + var(--sheet, 0px));
   }
-  .tray,
-  .walking .tray {
+  .tray {
     left: 8px;
-    right: 76px;
     max-width: none;
     width: auto;
-  }
-  /* walking on a phone: the tray takes the map's place at the top, leaving the view and the stick clear */
-  .walking .tray {
-    top: 8px;
-    bottom: auto;
-    right: 8px;
-  }
-  .walking.has-tray .minimap {
-    display: none;
   }
   .plan2d .tray {
     right: 8px;
@@ -1676,19 +1666,14 @@ body:has(.scrim) .toast {
 
 /* 3D HUD */
 .hud-top {
-  left: 50%;
   top: 10px;
-  transform: translateX(-50%);
   padding: 8px 10px 8px 14px;
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: calc(100% - 20px);
 }
 .joystick {
   position: absolute;
-  left: 18px;
-  bottom: 22px;
   width: 120px;
   height: 120px;
   border-radius: 50%;
@@ -1725,7 +1710,6 @@ body:has(.scrim) .toast {
 }
 .hud-actions {
   right: 10px;
-  bottom: 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1740,10 +1724,6 @@ body:has(.scrim) .toast {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-.walk .diagram-hud {
-  left: 150px;
-  width: min(380px, calc(100% - 156px - var(--acts, 68px)));
 }
 /* a panel over the drawing: dragged by its heading, sized from its corner (see ui/floating.tsx) */
 .float-head {
@@ -1839,12 +1819,10 @@ body:has(.scrim) .toast {
     width: 120px;
     height: 120px;
   }
-  .walk .diagram-hud,
   .diagram-hud {
     left: 8px;
     right: 8px;
     width: auto;
-    bottom: calc(var(--dock-b, 70px) + 80px + var(--sheet, 0px));
     max-height: 42%;
   }
   /* on the plan, beside the buttons for the storeys and in the place of the ones that zoom: two fingers do that */
@@ -1862,10 +1840,6 @@ body:has(.scrim) .toast {
   .plan2d:has(> .diagram-hud:not([data-moved])) .zoombar,
   .plan2d:has(> .diagram-hud:not([data-moved])) .diagram-fab {
     display: none;
-  }
-  .hud-actions,
-  .joystick {
-    bottom: calc(22px + var(--sheet, 0px));
   }
 }
 
@@ -3805,9 +3779,50 @@ button.chip.on {
 }
 .part-roof-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.part-roof-name {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.part-roof-head > .tiny {
+  text-align: right;
+}
+/* the building looked down on, and the part of it a roof is over */
+.roof-above {
+  flex: 0 0 auto;
+}
+.roof-above-all {
+  fill: var(--line);
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.roof-above-on {
+  fill: var(--accent);
+  fill-opacity: 0.55;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+/* one roof, or one for each part */
+.roof-ask {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.roof-ask.asking {
+  border-color: var(--accent);
+}
+.roof-ask-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 .stair-shapes.part-kinds {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -4020,11 +4035,8 @@ button.chip.on {
     bottom: 8px;
     padding: 4px;
   }
-  .tray-hint {
-    flex: 1 0 100%;
-  }
   .tray-items {
-    flex: 1 1 200px;
+    flex: 99 1 200px;
     min-width: 0;
   }
   .tray-item {
@@ -4039,24 +4051,26 @@ button.chip.on {
     height: 22px;
     margin: 0 !important;
   }
+  /* where there is not the width for both it has a row of its own, and all of that. What is in it is as wide as that is, and never the reason for it to be any wider */
   .tray-foot {
-    flex: 0 0 auto;
+    flex: 1 1 196px;
     display: grid;
-    grid-template-columns: 132px auto;
+    grid-template-columns: minmax(104px, 1fr) auto;
     grid-auto-flow: column;
     grid-template-rows: 28px 18px;
     gap: 3px 6px;
   }
   .tray-wiring {
-    width: 132px;
-    min-width: 0;
+    width: 0;
+    min-width: 100%;
     height: 28px;
     padding-block: 0;
     font-size: 11.5px;
   }
   .tray-status {
     font-size: 11px;
-    max-width: 132px;
+    width: 0;
+    min-width: 100%;
   }
   .tray-foot > .btn {
     grid-row: 1 / span 2;
@@ -5134,6 +5148,14 @@ fieldset.bare {
   stroke-width: 1.4;
   stroke-dasharray: 14 5 3 5;
   opacity: 0.6;
+}
+/* the opening in the floor above, over the stairs that are selected */
+.plan-well {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 7 4;
+  stroke-linejoin: round;
 }
 .plan-headroom {
   stroke: var(--accent);

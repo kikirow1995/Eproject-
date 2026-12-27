@@ -6,6 +6,9 @@ import {
   bbox,
   closestOnSeg,
   dist,
+  insetPoly,
+  isYard,
+  less,
   levelAbove,
   levelBelow,
   levelWalls,
@@ -19,9 +22,11 @@ import {
   sub,
   throughWall,
   v,
+  type Length,
 } from '../geom/geom'
 import { PAIR } from '../geom/doors'
-import { cutOut, enclosedRooms, inRegions, onFloor, stairWells, subtract, type Region } from '../geom/regions'
+import { enclosedRooms, inRegions, levelFootprint, onFloor, roomFloor, subtract, type Region } from '../geom/regions'
+import { banisterOf, guardOf, stairWells, wellOf, type Banister } from '../geom/stairs'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { FLAT_THICK, ROOF_THICK, roofForm, slopeShown, type RoofFace } from '../geom/roof'
 import { planeOf } from '../geom/roofwindows'
@@ -29,7 +34,7 @@ import { atticUnder, atticsOf, headUnder, slopeBreaks, underTiles } from '../geo
 import type { Building, ID, Opening, Vec2 } from '../model/types'
 import { floorOf, type FloorFinish } from './finishes'
 import { Heap, rgb, type Rgb } from './heap'
-import { facesOf, gapsIn, leavesOf, less, overWell, tooLow, type Length } from './inside'
+import { facesOf, gapsIn, leavesOf, overWell, tooLow } from './inside'
 import { frontDoor } from './look'
 import { mergedMesh } from './mesh'
 import type { Paint } from './paint'
@@ -146,6 +151,26 @@ function placed(at: Vec2, d: Vec2, y = 0): THREE.Matrix4 {
   return new THREE.Matrix4().makeBasis(new THREE.Vector3(d.x, 0, d.y), UP, new THREE.Vector3(-d.y, 0, d.x)).setPosition(at.x, y, at.y)
 }
 
+/** A banister, or the rail upstairs round the opening: a wooden rail on white spindles, between posts with a cap on. */
+function railed(into: Heap, x: Banister) {
+  const facing = (q: { at: Vec2; angle: number }) => placed(q.at, v(Math.cos(q.angle), Math.sin(q.angle)))
+  for (const r of x.rails) {
+    const flat = dist(r.a, r.b)
+    if (flat < 0.01) continue
+    const d = norm(sub(r.b, r.a))
+    const L = Math.hypot(flat, r.yb - r.ya)
+    const [c, up] = [flat / L, (r.yb - r.ya) / L]
+    const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(d.x * c, up, d.y * c), new THREE.Vector3(-d.x * up, c, -d.y * up), new THREE.Vector3(-d.y, 0, d.x)).setPosition(r.a.x, r.ya, r.a.y)
+    into.block(m, 0, -0.05, -0.03, L, 0, 0.03, OAK)
+  }
+  for (const s of x.spindles) into.block(facing(s), -0.013, s.foot, -0.013, 0.013, s.top, 0.013, WHITE)
+  for (const s of x.posts) {
+    const m = facing(s)
+    into.block(m, -0.045, s.foot, -0.045, 0.045, s.top, 0.045, WHITE)
+    into.block(m, -0.055, s.top, -0.055, 0.055, s.top + 0.025, 0.055, OAK)
+  }
+}
+
 /** Every corner of a shape given one colour. */
 function toned(g: THREE.BufferGeometry, of: (up: number) => Rgb): THREE.BufferGeometry {
   const n = g.getAttribute('normal')
@@ -216,13 +241,18 @@ export function build(b: Building, paint: Paint): Built {
     for (const r of l.rooms) {
       if (r.poly.length < 3) continue
       all.push(...r.poly)
-      const cut = subtract(cutOut(r.poly, floorWells), tiles)
+      // a courtyard is open all the way up: there is nothing in it to stand on but the ground
+      if (under && isYard(l.rooms, r)) continue
+      // its own floor and ceiling, and not those of a smaller room that stands in it
+      const own = roomFloor(l, r)
+      const through = (wells: Vec2[][]) => subtract(own, wells.map((w) => [w]))
+      const cut = subtract(through(floorWells), tiles)
       const geo = sheet(cut)
       if (!geo) continue
       const indoor = !r.open && r.source !== 'zone'
       if (indoor) {
         // in an attic the roof itself is what is overhead
-        const cg = l.attic ? null : ceilWells.length ? sheet(cutOut(r.poly, ceilWells)) : geo.clone()
+        const cg = l.attic ? null : sheet(through(ceilWells))
         // a hair under the top of the walls: level with it, the ceiling and the underside of whatever sits on the walls — a flat roof, the wall above — flicker through each other
         if (cg) over.push(cg.translate(0, l.height - CEIL_DROP, 0))
         if (timber) {
@@ -231,7 +261,7 @@ export function build(b: Building, paint: Paint): Built {
           joists.push(...joistBoxes(cut, dir, -zone + PLASTER, -BOARD))
         } else if (under) for (const reg of cut) slabs.push(deck(reg, zone - PLASTER).translate(0, -0.002, 0))
         // ceiling joists where there is only the roof above
-        if (!up && !l.attic) joists.push(...joistBoxes(cutOut(r.poly, []), ceilingJoists(l), l.height + PLASTER, l.height + 0.11))
+        if (!up && !l.attic) joists.push(...joistBoxes(own, ceilingJoists(l), l.height + PLASTER, l.height + 0.11))
       }
       const f = floorOf(r)
       laid(geo, r.poly, f)
@@ -264,35 +294,28 @@ export function build(b: Building, paint: Paint): Built {
     const walls = levelWalls(l)
     all.push(...walls.flatMap((w) => [w.a, w.b]))
     const indoors = enclosedRooms(l)
-    const inside = (q: Vec2) => indoors.some((r) => inRegions(q, [[r.poly]]))
+    const print = levelFootprint(l)
+    const inside = (q: Vec2) => inRegions(q, print)
     /** Skirting and doors indoors, which are lost sight of from a way off; and what is seen from outside. */
     const small = new Heap()
     const outer = new Heap()
 
-    // round each stairwell: the cut edge of the floor, and a guard rail everywhere but where the stairs arrive and where a wall is hard by
+    // round each stairwell: the cut edge of the floor, and a rail wherever there is floor to walk off
     if (under) {
       // down past the ceiling below, which hangs a hair under the top of its walls
       const depth = Math.max(0.05, l.elevation - (under.elevation + under.height)) + CEIL_DROP + 0.002
-      ;(under.stairs ?? []).forEach((st, k) => {
-        const well = floorWells[k]
-        if (stairTo(b, under, st)?.id !== l.id) return
-        const lay = stairLayout(st, stairCount(st, stairRise(b, under, st)))
-        // nothing to fence off where the floor up here does not reach the stairs
-        if (!well || !well.some((q) => onFloor(l, q, 0.05))) return
+      for (const st of under.stairs ?? []) {
+        const hole = stairTo(b, under, st)?.id === l.id ? wellOf(b, under, st) : undefined
+        // nothing to edge where the floor up here does not reach the stairs
+        if (!hole || !hole.some((q) => onFloor(l, q, 0.05))) continue
+        const well = insetPoly(hole, 0.02)
         well.forEach((a, i) => {
           const c = well[(i + 1) % well.length]
           const L = dist(a, c)
-          if (L < 0.02) return
-          const m = placed(a, norm(sub(c, a)))
-          outer.block(m, 0, -depth, -0.006, L, 0.012, 0.006, WHITE)
-          if (closestOnSeg(lay.head, a, c).d < 0.08 || walls.some((w) => closestOnSeg(a, w.a, w.b).d < 0.3 && closestOnSeg(c, w.a, w.b).d < 0.3)) return
-          small.block(m, 0, 0.87, -0.03, L, 0.92, 0.03, OAK)
-          small.block(m, 0, 0.07, -0.02, L, 0.1, 0.02, WHITE)
-          for (const x of [0, L]) small.block(m, x - 0.04, 0, -0.04, x + 0.04, 0.96, 0.04, WHITE)
-          const n = Math.max(1, Math.round(L / 0.13))
-          for (let j = 1; j < n; j++) small.block(m, (L * j) / n - 0.013, 0.1, -0.013, (L * j) / n + 0.013, 0.87, 0.013, WHITE)
+          if (L > 0.02) outer.block(placed(a, norm(sub(c, a))), 0, -depth, -0.006, L, 0.012, 0.006, WHITE)
         })
-      })
+        railed(small, guardOf(b, under, st))
+      }
     }
 
     // the band of wall between the ceiling below and this floor
@@ -308,11 +331,14 @@ export function build(b: Building, paint: Paint): Built {
     const beside = sideAttic(l) && under ? levelAbove(b, under) : undefined
     const house = beside ? levelWalls(beside) : []
     for (const w of walls) {
-      if (house.length) {
-        const mid = v((w.a.x + w.b.x) / 2, (w.a.y + w.b.y) / 2)
-        if (house.some((h) => closestOnSeg(mid, h.a, h.b).d < 0.1 && closestOnSeg(v((mid.x + w.a.x) / 2, (mid.y + w.a.y) / 2), h.a, h.b).d < 0.1)) continue
-      }
       const L = dist(w.a, w.b)
+      // only as far as that goes: past the corner of the house it is a wall like any other
+      const theirs = house.flatMap((h): Length[] => {
+        const on = [h.a, h.b].map((q) => ((q.x - w.a.x) * (w.b.x - w.a.x) + (q.y - w.a.y) * (w.b.y - w.a.y)) / L)
+        const [s0, s1] = [Math.max(0, Math.min(...on)), Math.min(L, Math.max(...on))]
+        const at = (s: number) => v(w.a.x + ((w.b.x - w.a.x) * s) / L, w.a.y + ((w.b.y - w.a.y) * s) / L)
+        return s1 - s0 > 0.05 && [s0, s1].every((s) => closestOnSeg(at(s), h.a, h.b).d < 0.1) ? [[s0 < 0.05 ? -1 : s0, s1 > L - 0.05 ? L + 1 : s1]] : []
+      })
       const ang = Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x)
       q.setFromAxisAngle(UP, -ang)
       const ext = w.thickness / 2
@@ -334,6 +360,10 @@ export function build(b: Building, paint: Paint): Built {
           }
         : undefined
       const put = (list: THREE.BufferGeometry[], s0: number, s1: number, y0: number, y1: number, t: number) => {
+        if (theirs.length) for (const [r0, r1] of less([s0, s1], theirs)) lay(list, r0, r1, y0, y1, t)
+        else lay(list, s0, s1, y0, y1, t)
+      }
+      const lay = (list: THREE.BufferGeometry[], s0: number, s1: number, y0: number, y1: number, t: number) => {
         if (s1 - s0 < 0.005 || y1 - y0 < 0.005) return
         if (roofOver && y1 > 0) {
           // cut into lengths at every change of slope, each with a top that follows the roof
@@ -360,16 +390,8 @@ export function build(b: Building, paint: Paint): Built {
         g.applyMatrix4(m)
         list.push(g)
       }
-      // which face of an outside wall looks outwards, if it is one
-      let face = 0
-      // the outside of an attic's end walls is the gable, which goes on with the roof
-      if (w.shared === 1 && indoors.length && !l.attic) {
-        const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }
-        const reach = ext + 0.12
-        const a = inside({ x: mid.x + nx * reach, y: mid.y + ny * reach })
-        const c = inside({ x: mid.x - nx * reach, y: mid.y - ny * reach })
-        face = a === c ? 0 : a ? -1 : 1
-      }
+      // which face of an outside wall looks outwards, if it is one. The outside of an attic's end walls is the gable, which goes on with the roof
+      const face = l.attic ? 0 : (w.out ?? 0)
       /** Where the wall is open: along it, and up it. */
       const gaps: { s0: number; s1: number; y0: number; y1: number; o: Opening }[] = []
       let cur = -ext
@@ -545,7 +567,7 @@ export function build(b: Building, paint: Paint): Built {
     for (const r of indoors) {
       const kind = floorOf(r).pattern
       const y = (r.source === 'walls' ? 0.013 : 0.01) + 0.0025
-      for (const f of facesOf(walls, r.poly)) {
+      for (const f of roomFloor(l, r).flatMap((reg) => reg.flatMap((ring, k) => facesOf(walls, ring, k > 0)))) {
         const L = dist(f.a, f.b)
         const d = norm(sub(f.b, f.a))
         const on = (at: number, off = 0) => v(f.a.x + d.x * at + f.n.x * off, f.a.y + d.y * at + f.n.y * off)
@@ -604,6 +626,13 @@ export function build(b: Building, paint: Paint): Built {
       lg.add(mesh)
       out.solid.push(mesh)
       out.stairs.push(mesh)
+      const rails = new Heap()
+      railed(rails, banisterOf(b, l, st))
+      const beside = rails.made(paint.joinery, { t: 'stair', id: st.id, buildingId: b.id })
+      if (!beside) continue
+      lg.add(beside)
+      out.solid.push(beside)
+      out.stairs.push(beside)
     }
   }
 

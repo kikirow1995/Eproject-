@@ -7,6 +7,7 @@ import { headAt } from '../geom/attic'
 import { PAIR } from '../geom/doors'
 import { bbox, closestOnSeg, dist, dot, interiorPoint, levelBelow, levelWalls, pointInPoly, roomAt, roomForItem, stairCount, stairLayout, stairRise, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
+import { stairWells } from '../geom/stairs'
 import { placeAuto } from './auto'
 import { POINT_KIND, POINT_KINDS, pointKind } from './catalog'
 import { faceAngle, faceOpenings, frame, fromFace, onFace, roomSides, toFace, type Frame } from './faces'
@@ -333,10 +334,11 @@ function lookRound(b: Building, l: Level, r: Room) {
   })
   doors.sort((x, y) => x.rank - y.rank)
   const first = doors[0] ? sides[doors[0].side].from + doors[0].s : 0
-  // stairs stand against a wall, and over the ones that come up from below there is no floor to stand on
+  // stairs stand against a wall, and where the floor is open for the ones that come up from below there is nothing to stand on
+  const under = levelBelow(b, l)
   const flights = (lv: Level | undefined) => (lv?.stairs ?? []).map((st) => stairLayout(st, stairCount(st, stairRise(b, lv!, st))))
-  const below = flights(levelBelow(b, l))
-  const stairs = [...flights(l), ...below].map((x) => x.outline)
+  const below = flights(under)
+  const stairs = [...flights(l).map((x) => x.outline), ...(under ? stairWells(b, under, 0) : [])]
   /** Where somebody coming up the stairs gets to, in a room that has no hall or front door to come in by. */
   const landing = doors[0] && doors[0].rank <= 0 ? undefined : below.map((x) => x.head).find((q) => pointInPoly(q, r.poly) || r.poly.some((a, i) => closestOnSeg(q, a, r.poly[(i + 1) % r.poly.length]).d < 0.1))
   // a label over part of an open space has walls on some of its sides only

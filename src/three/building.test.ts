@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import { headAt } from '../geom/attic'
 import { v } from '../geom/geom'
 import { addAttic, settleAttics } from '../model/attic'
 import { addLevel, addOpening, addRoom, newProject } from '../model/ops'
@@ -103,6 +104,82 @@ describe('a building as it is drawn', () => {
       }
     }
     expect(looked).toBeGreaterThan(20)
+  })
+})
+
+describe('a room built inside another', () => {
+  it('has a floor and a ceiling of its own, and nothing is laid twice', () => {
+    const p = newProject('Test')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, box(0, 0, 8, 6), 'garage', 'Barn')
+    addRoom(p, b.id, g.id, box(3, 2, 5, 4), 'bathroom', 'WC')
+    addRoom(p, b.id, addLevel(p, b.id)!.id, box(0, 0, 8, 6), 'bedroom', 'Loft')
+    const { group } = build(b, paint())
+    group.updateMatrixWorld(true)
+    const laid = meshes(group).filter((m) => ['floor', 'ceiling'].includes(m.userData.t))
+    for (const m of laid) (m.material as THREE.Material).side = THREE.DoubleSide
+    const ray = new THREE.Raycaster()
+    const kinds = [[4.21, 2.87], [1.13, 0.91], [7.09, 5.23], [3.57, 5.11], [2.51, 3.17]].map(([x, z]) => {
+      ray.set(new THREE.Vector3(x, 1.2, z), new THREE.Vector3(0, -1, 0))
+      const down = ray.intersectObjects(laid, false)
+      ray.set(new THREE.Vector3(x, 1.2, z), new THREE.Vector3(0, 1, 0))
+      const up = ray.intersectObjects(laid, false).filter((h) => h.point.y < 2.5)
+      expect([down.length, up.length], `at ${x},${z}`).toEqual([1, 1])
+      return down[0].object
+    })
+    // tiles in the one, and concrete all round it
+    expect(kinds.slice(1).every((k) => k === kinds[1] && k !== kinds[0])).toBe(true)
+  })
+})
+
+describe('every wall on the plan', () => {
+  /** What is met looking at a wall square on from a little way off it: nothing, plaster, or what the outside is faced with. */
+  const looker = (b: Building) => {
+    const brick = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })
+    const own = paint()
+    const { group, storeys } = build(b, new Proxy(own, { get: (t, k) => (k === 'clad' ? { brick } : t[k as keyof Paint]) }))
+    group.updateMatrixWorld(true)
+    const all = (id?: string) => (id ? meshes(storeys.find((s) => s.id === id)!.group) : meshes(group)).filter((m) => m.userData.t === 'wall')
+    const ray = new THREE.Raycaster()
+    return (x: number, y: number, z: number, way: [number, number], id?: string) => {
+      ray.set(new THREE.Vector3(x, y, z), new THREE.Vector3(way[0], 0, way[1]))
+      ray.far = 0.4
+      const h = ray.intersectObjects(all(id), false)[0]
+      return !h ? 'nothing' : (h.object as THREE.Mesh).material === brick ? 'brick' : 'plaster'
+    }
+  }
+
+  it('is faced on the outside for all of its length, whatever is built near a part of it', () => {
+    const p = newProject('Test')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, box(0, 0, 8, 4), 'living', 'Living room')
+    addRoom(p, b.id, g.id, box(0, 0, 2, 1.5), 'store', 'Cupboard')
+    addRoom(p, b.id, g.id, box(3, 4.2, 5, 6), 'store', 'Shed')
+    const see = looker(b)
+    for (const x of [0.5, 1.7, 2.5, 6]) expect(see(x, 1.2, -0.3, [0, 1]), `top at ${x}`).toBe('brick')
+    for (const x of [0.5, 2.5, 5.4, 7]) expect(see(x, 1.2, 4.3, [0, -1]), `bottom at ${x}`).toBe('brick')
+    for (const z of [0.5, 1.2, 2, 3.5]) expect(see(-0.3, 1.2, z, [1, 0]), `left at ${z}`).toBe('brick')
+    expect(see(1, 1.2, 1.8, [0, -1])).toBe('plaster')
+  })
+
+  it('is there in the attic of an extension, on past the corner of the house it is built against', () => {
+    const p = newProject('Test')
+    const b = p.buildings[0]
+    const g = b.levels[0]
+    addRoom(p, b.id, g.id, box(0, 0, 8, 6), 'living')
+    // it sticks out beyond the back of the house, along the side of it
+    addRoom(p, b.id, g.id, box(8, 2, 14, 12), 'garage', 'Garage')
+    addRoom(p, b.id, addLevel(p, b.id)!.id, box(0, 0, 8, 6), 'bedroom')
+    b.roof = { kind: 'gable', pitch: 45, overhang: 0.3 }
+    b.roofParts = [{ levelId: g.id, at: v(11, 7), roof: { kind: 'mono', pitch: 30, overhang: 0.3, turn: 1 } }]
+    const done = settleAttics(p).buildings[0]
+    const side = done.levels.find((l) => l.attic?.over)!
+    expect(side).toBeDefined()
+    const see = looker(done)
+    const y = side.elevation + 0.3
+    for (const z of [2.5, 4, 5.5, 6.5, 8, 10, 11.5]) if (headAt(done, side, v(8.1, z)) > 0.7) expect(see(8.35, y, z, [-1, 0]), `at ${z}`).not.toBe('nothing')
   })
 })
 

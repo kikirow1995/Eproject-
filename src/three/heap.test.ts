@@ -71,7 +71,7 @@ describe('many shapes in one', () => {
 })
 
 describe('a run of cable', () => {
-  const run = (o: Partial<Run> = {}): Run => ({ id: 'c', path: [{ x: 0, y: 0, z: 0 }, undefined, { x: 1, y: 0, z: 0 }], r: 0.01, colour: '#f00', through: 0.4, ...o })
+  const run = (o: Partial<Run> = {}): Run => ({ path: [{ x: 0, y: 0, z: 0 }, undefined, { x: 1, y: 0, z: 0 }], r: 0.01, colour: '#f00', through: 0.4, ...o })
   it('is the same run as long as it goes the same way and looks the same', () => {
     expect(sameRun(run(), run())).toBe(true)
     expect(sameRun(run(), run({ colour: '#0f0' }))).toBe(false)

@@ -5,6 +5,7 @@ import { memo, useMemo } from 'react'
 import { GROUND_KIND, isLine, slopes } from '../model/ground'
 import type { Ground, GroundKind, ID, Vec2 } from '../model/types'
 import { climbOf, gardenNames, risers, roomy } from './garden'
+import type { Ink } from './ink'
 import { bandOf, roughWidth, rowsOf, scalesOf } from './names'
 
 const path = (pts: Vec2[], close: boolean) => pts.map((q, i) => `${i ? 'L' : 'M'} ${q.x} ${q.y}`).join(' ') + (close ? ' Z' : '')
@@ -141,48 +142,22 @@ export const GardenLayer = memo(function GardenLayer({ list, over, selId, hit, k
 })
 
 /** A piece of garden part-way through being drawn. */
-export function GardenDraft({ kind, pts, tip, px }: { kind: GroundKind; pts: Vec2[]; tip?: Vec2; px: (n: number) => number }) {
+export function GardenDraft({ kind, pts, tip, ink }: { kind: GroundKind; pts: Vec2[]; tip?: Vec2; ink: Ink }) {
   const info = GROUND_KIND[kind]
   const all = tip ? [...pts, tip] : pts
   const line = !!info.line
-  const d = path(all, !line && all.length > 2)
+  const d = ink.path(all, !line && all.length > 2)
   return (
     <g pointerEvents="none">
       {line ? (
-        <path d={d} fill="none" stroke={info.color} opacity={0.8} strokeWidth={Math.max(info.thick ?? 0.1, px(3))} strokeLinejoin="round" />
+        <path d={d} fill="none" stroke={info.color} opacity={0.8} strokeWidth={ink.flat ? Math.max(info.thick ?? 0.1, ink.px(3)) : 4} strokeLinejoin="round" />
       ) : (
-        all.length > 2 && <path d={d} fill={FILL[kind] ?? info.color} opacity={0.6} />
+        all.length > 2 && <path d={d} fill={(ink.flat && FILL[kind]) || info.color} opacity={0.6} />
       )}
-      <path d={d} fill="none" stroke="var(--accent)" strokeWidth={px(2)} strokeDasharray={`${px(6)} ${px(4)}`} />
-      {pts.map((q, i) => (
-        <circle key={i} cx={q.x} cy={q.y} r={px(5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={px(1.5)} />
-      ))}
-    </g>
-  )
-}
-
-/** Handles on the corners of the piece that is selected, and half-way along each side to make a new corner. */
-export function GardenHandles({ g, px }: { g: Ground; px: (n: number) => number }) {
-  const closed = !isLine(g)
-  return (
-    <g>
-      {g.pts.map((q, i) => {
-        const n = g.pts[(i + 1) % g.pts.length]
-        const hasNext = closed || i < g.pts.length - 1
-        return (
-          <g key={i}>
-            {hasNext && (
-              <g data-hit={`gm:${g.id}:${i}`} style={{ cursor: 'copy' }}>
-                <circle cx={(q.x + n.x) / 2} cy={(q.y + n.y) / 2} r={px(14)} fill="transparent" />
-                <circle cx={(q.x + n.x) / 2} cy={(q.y + n.y) / 2} r={px(4.5)} fill="var(--plan-bg)" stroke="var(--accent)" strokeWidth={px(1.5)} />
-              </g>
-            )}
-            <g data-hit={`gv:${g.id}:${i}`} style={{ cursor: 'move' }}>
-              <circle cx={q.x} cy={q.y} r={px(16)} fill="transparent" />
-              <circle cx={q.x} cy={q.y} r={px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={px(1.5)} />
-            </g>
-          </g>
-        )
+      <path d={d} fill="none" stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+      {pts.map((q, i) => {
+        const c = ink.at(q)
+        return c && <circle key={i} cx={c.x} cy={c.y} r={ink.px(5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
       })}
     </g>
   )

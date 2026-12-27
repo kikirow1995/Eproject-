@@ -1,7 +1,7 @@
 // The walls of a room as they are seen from inside it: where the plaster is, what is cut out of it, and how a door stands
 // open. Skirting, shadows and door frames all go by these. Worked out from the drawing alone, so that it can be tested.
 
-import { closestOnSeg, dist, dot, norm, openingsOnWall, polyArea, sub, v, type WallSeg } from '../geom/geom'
+import { closestOnSeg, dist, dot, norm, openingsOnWall, polyArea, sub, v, type Length, type WallSeg } from '../geom/geom'
 import { hungOn } from '../geom/doors'
 import type { Level, Opening, Vec2 } from '../model/types'
 
@@ -16,8 +16,11 @@ export interface Face {
 }
 export type End = 'in' | 'out' | 'free'
 
-/** The faces of the walls round a room, in order round it. Where a side of it is open there is none. */
-export function facesOf(walls: WallSeg[], poly: Vec2[]): Face[] {
+/**
+ * The faces of the walls round a room, in order round it. Where a side of it is open there is none. With `round`, the
+ * outline is that of something standing in the room, and they are the faces that look out from it.
+ */
+export function facesOf(walls: WallSeg[], poly: Vec2[], round = false): Face[] {
   interface Run {
     at: Vec2
     d: Vec2
@@ -28,7 +31,7 @@ export function facesOf(walls: WallSeg[], poly: Vec2[]): Face[] {
     side: number
     wall: WallSeg
   }
-  const turn = Math.sign(polyArea(poly)) || 1
+  const turn = (Math.sign(polyArea(poly)) || 1) * (round ? -1 : 1)
   const runs: Run[] = []
   poly.forEach((at, side) => {
     const to = poly[(side + 1) % poly.length]
@@ -66,16 +69,6 @@ export function facesOf(walls: WallSeg[], poly: Vec2[]): Face[] {
     const on = (s: number) => v(r.at.x + r.d.x * s + r.n.x * half(r), r.at.y + r.d.y * s + r.n.y * half(r))
     return [{ a: on(s0), b: on(s1), n: r.n, wall: r.wall, ends: [before ? before[2] : 'free', after ? after[2] : 'free'] }]
   })
-}
-
-/** A length of something, from one distance along a face to another. */
-export type Length = [number, number]
-
-/** What is left of a length once some others are taken out of it. */
-export function less(whole: Length, gaps: Length[]): Length[] {
-  let left: Length[] = [whole]
-  for (const [g0, g1] of gaps) left = left.flatMap(([s, e]) => (g1 <= s || g0 >= e ? [[s, e] as Length] : ([[s, g0], [g1, e]] as Length[]).filter(([x, y]) => y - x > 0.01)))
-  return left
 }
 
 /** The openings in a face, as lengths along it. `reach` is how much wider than the opening each is to be taken for. */

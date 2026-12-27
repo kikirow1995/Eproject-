@@ -21,6 +21,14 @@ export const rot = (a: Vec2, rad: number): Vec2 => {
 }
 export const round = (n: number, step = 0.05) => Math.round(n / step) * step
 export const snapV = (p: Vec2, step = 0.05): Vec2 => ({ x: round(p.x, step), y: round(p.y, step) })
+/** A place on a wall from `a` to `b`, to the nearest step along it: in line with the rest of the plan, or for a wall at a slant measured from the end of it. */
+export function snapAlong(q: Vec2, a: Vec2, b: Vec2, step: number): Vec2 {
+  const g = snapV(q, step)
+  const between = (x: number, p: number, r: number) => Math.max(Math.min(p, r), Math.min(Math.max(p, r), x))
+  if (Math.abs(a.y - b.y) < 1e-6) return v(between(g.x, a.x, b.x), a.y)
+  if (Math.abs(a.x - b.x) < 1e-6) return v(a.x, between(g.y, a.y, b.y))
+  return lerp(a, b, Math.min(1, round(dist(a, q), step) / dist(a, b)))
+}
 export const dist3 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 
 export function polyArea(poly: Vec2[]): number {
@@ -98,14 +106,22 @@ export function rectPoly(a: Vec2, b: Vec2): Vec2[] {
 export interface WallSeg {
   a: Vec2
   b: Vec2
-  /** Number of rooms sharing this stretch of wall (1 = external). */
+  /** How many sides of it have the floor of a room against them: one is an outside wall, and two a partition. */
   shared: number
+  /** The side of an outside wall that is out of doors: to the left of it going from `a` to `b` on the plan (−1), or to the right (1). */
+  out?: 1 | -1
   thickness: number
 }
 
 const QA = 1e-3
 
 /** True for rooms that build their own walls from their outline. */
+/** An area open to the sky that has been walled off inside a room: a courtyard, or a lightwell. It is no part of the floor of the room round it. */
+export const isYard = (rooms: Room[], r: Room): boolean =>
+  !!r.open &&
+  r.source === 'walls' &&
+  rooms.some((x) => x !== r && !x.open && x.source !== 'zone' && x.poly.length >= 3 && Math.abs(polyArea(x.poly)) > Math.abs(polyArea(r.poly)) && r.poly.every((q) => pointInPoly(q, x.poly) || x.poly.some((a, i) => closestOnSeg(q, a, x.poly[(i + 1) % x.poly.length]).d < 0.02)))
+
 export const hasOwnWalls = (r: Room) => !r.open && !r.source
 
 const wallCache = new WeakMap<Level, WallSeg[]>()
@@ -159,19 +175,49 @@ function deriveWalls(level: Level): WallSeg[] {
   }
   for (const w of level.walls ?? []) put(w.a, w.b, 'wall', w.thickness)
 
+  const edges = (list: Room[]) => list.map((r) => ({ poly: r.poly, bb: bbox(r.poly) }))
+  const closed = edges(level.rooms.filter((r) => !r.open && r.source !== 'zone' && r.poly.length >= 3))
+  const yards = edges(level.rooms.filter((r) => isYard(level.rooms, r)))
+  const within = (list: typeof closed, q: Vec2) => list.some(({ poly, bb }) => q.x > bb.minX && q.x < bb.maxX && q.y > bb.minY && q.y < bb.maxY && pointInPoly(q, poly))
+  const indoors = (q: Vec2) => within(closed, q) && !within(yards, q)
+  /** Where the floor beside a stretch of wall starts or stops: `beside` is how far to the side of it, each way. */
+  const changes = (a: Vec2, b: Vec2, beside: Vec2[]): number[] => {
+    const at: number[] = []
+    for (const off of beside.flatMap((o) => [o, mul(o, -1)])) {
+      const [p, q] = [add(a, off), add(b, off)]
+      const [x0, x1, y0, y1] = [Math.min(p.x, q.x), Math.max(p.x, q.x), Math.min(p.y, q.y), Math.max(p.y, q.y)]
+      for (const { poly, bb } of [...closed, ...yards]) {
+        if (bb.minX > x1 || bb.maxX < x0 || bb.minY > y1 || bb.maxY < y0) continue
+        poly.forEach((c, i) => {
+          const t = crossing(p, q, c, poly[(i + 1) % poly.length])
+          if (t !== undefined) at.push(t)
+        })
+      }
+    }
+    return at.sort((p, q) => p - q)
+  }
+
   const out: WallSeg[] = []
   for (const line of lines.values()) {
     if (!line.ivs.some((iv) => iv.kind !== 'side')) continue
     const cuts = Array.from(new Set(line.ivs.flatMap((iv) => [iv.s, iv.e]).map((t) => Math.round(t * 1000) / 1000))).sort((p, q) => p - q)
     const nrm = v(-line.dir.y, line.dir.x)
     const base = mul(nrm, line.off)
-    const mk = (c: { t0: number; t1: number; shared: number; thickness: number }): WallSeg => ({
+    interface Stretch {
+      t0: number
+      t1: number
+      shared: number
+      out?: 1 | -1
+      thickness: number
+    }
+    const mk = (c: Stretch): WallSeg => ({
       a: add(base, mul(line.dir, c.t0)),
       b: add(base, mul(line.dir, c.t1)),
       shared: c.shared,
+      ...(c.out && { out: c.out }),
       thickness: c.thickness,
     })
-    let cur: { t0: number; t1: number; shared: number; thickness: number } | null = null
+    let cur: Stretch | null = null
     for (let i = 0; i < cuts.length - 1; i++) {
       const t0 = cuts[i]
       const t1 = cuts[i + 1]
@@ -182,14 +228,35 @@ function deriveWalls(level: Level): WallSeg[] {
         cur = null
         continue
       }
-      // spaces lying against this stretch: one means an outside wall, two a partition
-      const shared = over.filter((iv) => iv.kind !== 'wall').length
+      const lie = over.filter((iv) => iv.kind !== 'wall').length
       const set = over.filter((iv) => iv.kind === 'wall' && iv.thickness).map((iv) => iv.thickness!)
-      const thickness = set.length ? Math.max(...set) : shared === 1 ? 0.22 : 0.1
-      if (cur && cur.shared === shared && cur.thickness === thickness && Math.abs(cur.t1 - t0) < 1e-6) cur.t1 = t1
-      else {
-        if (cur) out.push(mk(cur))
-        cur = { t0, t1, shared, thickness }
+      const at = (t: number) => add(base, mul(line.dir, t))
+      // Floor on both sides of it is a partition, and on one side only an outside wall. How many rooms have a side along it
+      // does not say which: a cupboard built in the corner of a room has two of them up against the same outside wall, and
+      // a room in the middle of a bigger one has only its own. Hard by the wall is where to look, as another may meet it at a
+      // slant; and a hand's breadth off, over the gap to a room that was drawn not quite up against this one.
+      const beside = (lie > 1 ? [0.015, 0.04] : [0.015, 0.15]).map((o) => mul(nrm, o))
+      const parts = [0, ...changes(at(t0), at(t1), beside), 1].map((t) => t0 + (t1 - t0) * t)
+      let s0 = t0
+      for (let k = 1; k < parts.length; k++) {
+        const s1 = parts[k]
+        // too short to be anything of its own: it goes with what comes next, or with what came before
+        if (s1 - s0 < 0.06 && k < parts.length - 1) continue
+        if (s1 - s0 < 0.06 && k > 1 && cur && Math.abs(cur.t1 - s0) < 2e-3) {
+          cur.t1 = s1
+          continue
+        }
+        const c = at((s0 + s1) / 2)
+        const [right, left] = [beside.some((o) => indoors(add(c, o))), beside.some((o) => indoors(sub(c, o)))]
+        const shared = Number(right) + Number(left)
+        const side = right === left ? undefined : right ? -1 : 1
+        const thickness = set.length ? Math.max(...set) : shared === 1 ? 0.22 : 0.1
+        if (cur && cur.shared === shared && cur.out === side && cur.thickness === thickness && Math.abs(cur.t1 - s0) < 2e-3) cur.t1 = s1
+        else {
+          if (cur) out.push(mk(cur))
+          cur = { t0: cur && Math.abs(cur.t1 - s0) < 2e-3 ? cur.t1 : s0, t1: s1, shared, out: side, thickness }
+        }
+        s0 = s1
       }
     }
     if (cur) out.push(mk(cur))
@@ -219,10 +286,16 @@ export function nearestWall(
 /** How thick the wall is that a door or a window is in: the gap for it goes right through. */
 export const throughWall = (walls: WallSeg[], o: Vec2): number => walls.reduce((t, w) => (w.thickness > t && closestOnSeg(o, w.a, w.b).d < 0.06 ? w.thickness : t), 0)
 
+/** Every room that a place is inside, the one it is properly in first: closed in before open, and a smaller one before the bigger one round it. */
+export const roomsAt = (level: Level, p: Vec2): Room[] => {
+  const hits = level.rooms.filter((r) => pointInPoly(p, r.poly))
+  const last = (r: Room) => Number(!!r.open && !isYard(level.rooms, r))
+  return hits.length < 2 ? hits : hits.sort((a, b) => last(a) - last(b) || Math.abs(polyArea(a.poly)) - Math.abs(polyArea(b.poly)))
+}
+
 export function roomAt(level: Level | undefined, p: Vec2): Room | undefined {
   if (!level) return undefined
-  // Prefer enclosed rooms over open zones, and smaller rooms over larger.
-  const hits = level.rooms.filter((r) => pointInPoly(p, r.poly))
+  const hits = roomsAt(level, p)
   if (hits.length === 0) {
     // Wall-mounted items sit exactly on an edge: accept a small tolerance.
     let best: { r: Room; d: number } | null = null
@@ -234,7 +307,6 @@ export function roomAt(level: Level | undefined, p: Vec2): Room | undefined {
     }
     return best?.r
   }
-  hits.sort((a, b) => Number(!!a.open) - Number(!!b.open) || Math.abs(polyArea(a.poly)) - Math.abs(polyArea(b.poly)))
   return hits[0]
 }
 
@@ -273,7 +345,7 @@ export function roomForItem(level: Level | undefined, it: Put): Room | undefined
   if (!by) return undefined
   // on the line of a wall it looks into whatever is in front of it, further out where the wall is a thick one
   const far = [ahead(0.3), ahead(0.5)]
-  const on = level.rooms.find((r) => far.some((q) => pointInPoly(q, r.poly)))
+  const on = roomsAt(level, far[0])[0] ?? roomsAt(level, far[1])[0]
   // turned along the wall, or on the edge of a lawn, it does not look out of a building
   return on ?? (by.open || fromEdge(by.poly, far[1]) < 0.25 ? by : undefined)
 }
@@ -366,6 +438,16 @@ export function openingsOnWall(level: Level, w: WallSeg): { o: Opening; t: numbe
   return res.sort((p, q) => p.t - q.t)
 }
 
+/** A length of something, from one distance along it to another. */
+export type Length = [number, number]
+
+/** What is left of a length once some others are taken out of it. */
+export function less(whole: Length, gaps: Length[]): Length[] {
+  let left: Length[] = [whole]
+  for (const [g0, g1] of gaps) left = left.flatMap(([s, e]) => (g1 <= s || g0 >= e ? [[s, e] as Length] : ([[s, g0], [g1, e]] as Length[]).filter(([x, y]) => y - x > 0.01)))
+  return left
+}
+
 export function fmtM(n: number, dp = 2): string {
   return `${n.toFixed(dp)} m`
 }
@@ -454,7 +536,8 @@ function buildStair(s: Stair, n: number): StairLayout {
     // a turn that takes steps needs at least one left to take
     if (t.steps > 0 && left - k <= 0) break
     straight(k)
-    const ts = Math.min(t.steps, left) as StairTurn['steps']
+    // a turn that does not say, in a file from somewhere else, is one flat landing
+    const ts = Math.min(t.steps ?? 1, left) as StairTurn['steps']
     const A = sub(c, mul(r, hw))
     const B = add(c, mul(r, hw))
     const C = add(B, mul(d, w))
@@ -579,10 +662,13 @@ export const sideAttic = (l: Level): boolean => l.attic?.over !== undefined
 /** The attic over the parts of a storey that have nothing else built on them. */
 export const sideAtticOver = (b: Building, l: Level): Level | undefined => b.levels.find((x) => x.attic?.over === l.id)
 
+/** Storeys from the bottom of a building up. The attic is always the last: one just added, with nothing on it yet for the roof to go over, can have its floor the higher of the two. */
+export const goingUp = (p: Level, q: Level): number => Number(!!p.attic && !sideAttic(p)) - Number(!!q.attic && !sideAttic(q)) || p.elevation - q.elevation
+
 /** The storey over this one, if the building has one. */
 export function levelAbove(b: Building, level: Level): Level | undefined {
-  if (sideAttic(level)) return undefined
-  return b.levels.filter((l) => !sideAttic(l) && l.elevation > level.elevation + 0.01).sort((p, q) => p.elevation - q.elevation)[0]
+  if (level.attic) return undefined
+  return b.levels.filter((l) => !sideAttic(l) && l.elevation > level.elevation + 0.01).sort(goingUp)[0]
 }
 /** The storey a stair on `level` climbs to: the attic over a lower roof where that is what it comes up in. */
 export function stairTo(b: Building, level: Level, st: Stair): Level | undefined {
@@ -600,7 +686,7 @@ export function stairRise(b: Building, level: Level, st?: Stair): number {
 
 /** Lift-button names for a building's levels: G for the one at ground, 1, 2… above it and B1, B2… below. */
 export function levelTags(b: Building): Map<string, string> {
-  const sorted = b.levels.filter((l) => !sideAttic(l)).sort((p, q) => p.elevation - q.elevation)
+  const sorted = b.levels.filter((l) => !sideAttic(l)).sort(goingUp)
   const g = sorted.reduce((best, l, i) => (Math.abs(l.elevation) < Math.abs(sorted[best].elevation) ? i : best), 0)
   const tags = new Map(sorted.map((l, i) => [l.id, l.attic ? 'A' : i === g ? 'G' : i > g ? String(i - g) : `B${g - i}`]))
   // over a lower roof: GA is the attic over part of the ground floor
@@ -623,9 +709,12 @@ export function storeyName(b: Building, elevation: number, exceptId?: string): s
   return STOREYS[n] ?? `Level ${n}`
 }
 
+/** A storey as it is spoken of in the middle of a sentence: the ground floor, or Flat 2 where it has been given a name of its own. */
+export const theStorey = (l: Pick<Level, 'name'>): string => (/^((ground|first|second|third|fourth|fifth|sixth) floor|basement|attic)$/i.test(l.name.trim()) ? `the ${l.name.trim().toLowerCase()}` : l.name)
+
 export function levelBelow(b: Building, level: Level): Level | undefined {
   if (sideAttic(level)) return b.levels.find((l) => l.id === level.attic!.over)
-  return b.levels.filter((l) => !sideAttic(l) && l.elevation < level.elevation - 0.01).sort((p, q) => q.elevation - p.elevation)[0]
+  return b.levels.filter((l) => !l.attic && l.elevation < level.elevation - 0.01).sort((p, q) => q.elevation - p.elevation)[0]
 }
 
 /** Whether two stretches cross, other than by meeting at an end. */
@@ -709,11 +798,36 @@ function crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2): number | undefined {
 }
 
 /**
+ * Somewhere in the middle of an outline that is in none of the smaller ones inside it: the middle itself where that is
+ * clear of them, and otherwise the place with the most room round it. For the name of a room with another inside it,
+ * and for somewhere to stand in it.
+ */
+export function clearMiddle(poly: Vec2[], inner: Vec2[][] = []): Vec2 {
+  const mid = interiorPoint(poly)
+  if (!inner.length) return mid
+  const space = (q: Vec2) => (inner.some((o) => pointInPoly(q, o)) ? -1 : Math.min(...[poly, ...inner].map((o) => Math.min(...o.map((a, i) => closestOnSeg(q, a, o[(i + 1) % o.length]).d)))))
+  if (space(mid) > 0.6) return mid
+  let best = { q: mid, worth: 0 }
+  for (const q of spotsIn(poly, 16)) {
+    const worth = Math.min(space(q), 1.5) - dist(q, mid) * 0.02
+    if (worth > best.worth) best = { q, worth }
+  }
+  return best.q
+}
+
+/** About how far it is across an outline the narrow way: exactly that for a box, whatever its length. Less than the thickness of a wall or so, it is the gap between two walls and not somewhere. */
+export function acrossOf(poly: Vec2[]): number {
+  const half = poly.reduce((s, a, i) => s + dist(a, poly[(i + 1) % poly.length]), 0) / 2
+  return (half - Math.sqrt(Math.max(0, half * half - 4 * Math.abs(polyArea(poly))))) / 2
+}
+
+/**
  * Find every area that a set of wall lines closes in. Walls may cross, meet
  * part-way along each other, overlap or stop short; loose ends are ignored.
  * Each area comes back as a polygon wound the same way as a hand-drawn room.
+ * However small it is it counts, down to the boxing round a pipe.
  */
-export function detectFaces(input: { a: Vec2; b: Vec2 }[], minArea = 0.25): Vec2[][] {
+export function detectFaces(input: { a: Vec2; b: Vec2 }[], narrowest = 0.15): Vec2[][] {
   const Q = 0.012 // ends closer than this are the same corner
   const segs = input.filter((s) => dist(s.a, s.b) > Q)
 
@@ -814,7 +928,7 @@ export function detectFaces(input: { a: Vec2; b: Vec2 }[], minArea = 0.25): Vec2
       let poly = loop.map((i) => nodes[i])
       // the walk goes the "wrong" way round real areas and the right way round the outside
       const area = polyArea(poly)
-      if (area >= 0 || -area < minArea) continue
+      if (area >= 0 || acrossOf(poly) < narrowest) continue
       poly = poly.reverse()
       // drop corners that are only a junction on a straight run
       const clean = poly.filter((q, i) => {

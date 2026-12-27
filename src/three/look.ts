@@ -1,8 +1,8 @@
 // Where to stand so as to see something at its best, and which way to look: on coming in at the front door, in a room that
 // somebody is being shown, and at a place that has been picked out from above.
 
-import { centroid, closestOnSeg, dist, levelWalls, norm, openingsOnWall, pointInPoly, sub, toSite, v } from '../geom/geom'
-import { enclosedRooms } from '../geom/regions'
+import { centroid, clearMiddle, closestOnSeg, dist, levelWalls, norm, openingsOnWall, pointInPoly, sub, toSite, v } from '../geom/geom'
+import { enclosedRooms, roomsIn } from '../geom/regions'
 import type { Building, Level, Opening, Project, Room, RoomType, Vec2 } from '../model/types'
 import { leavesOf, meets } from './inside'
 import { BODY, EYE, groundLevel, standingAt, type Barrier, type Spot } from './walk'
@@ -100,8 +100,11 @@ export function justInside(p: Project, b: Building, barriers: Barrier[]): Spot |
  * Where to stand to see most of a room, and which way to look: in one of its corners or just inside a doorway, looking
  * across. A door standing open is in the way of that as much as a wall is. Nothing, where the room is too small or too odd for it.
  */
-export function roomView(p: Project, b: Building, l: Level, poly: Vec2[], barriers: Barrier[]): Spot | undefined {
+export function roomView(p: Project, b: Building, l: Level, room: Room, barriers: Barrier[]): Spot | undefined {
+  const { poly } = room
   if (poly.length < 3) return undefined
+  // whoever is in a smaller room that stands inside it is not in this one
+  const inner = roomsIn(l.rooms, room).map((x) => x.poly)
   const near = wallsOn(barriers, l)
   const own = levelWalls(l)
   const spots: { q: Vec2; k: number }[] = []
@@ -118,12 +121,12 @@ export function roomView(p: Project, b: Building, l: Level, poly: Vec2[], barrie
       for (const side of [-1, 1]) spots.push({ q: v(o.x + n.x * side * (w.thickness / 2 + 0.5), o.y + n.y * side * (w.thickness / 2 + 0.5)), k: 1.1 })
       if (o.kind === 'door') for (const f of leavesOf(o, w.thickness, own)) leaves.push({ a: toSite(b, f.hinge), b: toSite(b, v(f.hinge.x + f.dir.x * f.long, f.hinge.y + f.dir.y * f.long)) })
     }
-  const mid = toSite(b, centroid(poly))
+  const mid = toSite(b, inner.length ? clearMiddle(poly, inner) : centroid(poly))
   let best: { at: Vec2; yaw: number } | undefined
   let most = 0
   for (const { q, k } of spots) {
     const at = toSite(b, q)
-    if (!pointInPoly(q, poly) || dist(at, mid) < 0.4 || !roomFor(p, b, l, at, near, 0.08) || leaves.some((s) => closestOnSeg(at, s.a, s.b).d < BODY)) continue
+    if (!pointInPoly(q, poly) || inner.some((o) => pointInPoly(q, o)) || dist(at, mid) < 0.4 || !roomFor(p, b, l, at, near, 0.08) || leaves.some((s) => closestOnSeg(at, s.a, s.b).d < BODY)) continue
     const yaw = Math.atan2(mid.x - at.x, mid.y - at.y)
     let seen = 0
     for (let i = -4; i <= 4; i++) seen += sight(at, facing(yaw + i * 0.17), [...near, ...leaves], 8)

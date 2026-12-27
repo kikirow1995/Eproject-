@@ -2,9 +2,13 @@
 // each on the way past. Shared by the 3D view, the map in its corner and whatever else asks.
 
 import { cablePath, worldPos } from '../elec/routes'
-import { type Put, bbox, centroid, closestOnSeg, dist, dot, fromSite, interiorPoint, levelPoints, levelWalls, norm, pointInPoly, polyArea, roomForItem, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
+import { type Put, bbox, centroid, closestOnSeg, dist, dot, fromSite, goingUp, levelPoints, levelWalls, norm, polyArea, roomForItem, roomsAt, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
+import { roomMiddle } from '../geom/regions'
+import { findRoofWindow } from '../model/attic'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
+import { MARK_H } from '../model/notes'
+import { findOpening, findRoom, findStair, findWall } from '../model/ops'
 import type { Target } from '../model/store'
 import type { Building, ID, Level, Placed, Project, Room, Selection, Stair, Vec2, Vec3 } from '../model/types'
 import { frontDoor } from './look'
@@ -14,7 +18,7 @@ export interface Place {
   item?: Placed
   levelId?: ID
   buildingId?: ID
-  roomPoly?: Vec2[]
+  room?: Room
   stair?: Stair
 }
 
@@ -36,11 +40,11 @@ export function placeOf(p: Project, t: Target): Place | null {
     case 'obs': {
       const ob = p.observations.find((x) => x.id === t.id)
       if (!ob || !ob.buildingId || !ob.levelId || ob.x === undefined || ob.y === undefined) return null
-      return of({ buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? 1.2, angle: 0 })
+      return of({ buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? MARK_H, angle: 0 })
     }
     case 'note': {
       const at = p.notebook?.find((x) => x.id === t.id)?.at
-      return at ? of({ ...at, h: 1.2, angle: 0 }) : null
+      return at ? of({ ...at, h: at.h ?? MARK_H, angle: 0 }) : null
     }
     case 'cable': {
       const c = p.cables.find((x) => x.id === t.id)
@@ -55,9 +59,9 @@ export function placeOf(p: Project, t: Target): Place | null {
         for (const l of b.levels) {
           const r = l.rooms.find((x) => x.id === t.id)
           if (!r) continue
-          // somewhere in the room itself: the middle of an L-shaped one is outside it
-          const c = toSite(b, interiorPoint(r.poly))
-          return { pos: { x: c.x, y: l.elevation + 1.2, z: c.y }, levelId: l.id, buildingId: b.id, roomPoly: r.poly }
+          // somewhere in the room itself: the middle of an L-shaped one is outside it, and there may be another room in the middle of it
+          const c = toSite(b, roomMiddle(l, r))
+          return { pos: { x: c.x, y: l.elevation + 1.2, z: c.y }, levelId: l.id, buildingId: b.id, room: r }
         }
       return null
     case 'stair':
@@ -85,8 +89,8 @@ export function placeOf(p: Project, t: Target): Place | null {
         // the middle of its biggest room, so that walking there lands indoors
         const big = [...l.rooms].filter((r) => !r.open).sort((a, c) => Math.abs(polyArea(c.poly)) - Math.abs(polyArea(a.poly)))[0]
         const pts = big ? big.poly : levelPoints(l, b)
-        const c = toSite(b, big ? interiorPoint(big.poly) : pts.length ? centroid(pts) : v(4, 3))
-        return { pos: { x: c.x, y: l.elevation + 1.2, z: c.y }, levelId: l.id, buildingId: b.id, roomPoly: big?.poly }
+        const c = toSite(b, big ? roomMiddle(l, big) : pts.length ? centroid(pts) : v(4, 3))
+        return { pos: { x: c.x, y: l.elevation + 1.2, z: c.y }, levelId: l.id, buildingId: b.id, room: big }
       }
       return null
     case 'circuit': {
@@ -104,6 +108,22 @@ export function placeOf(p: Project, t: Target): Place | null {
     }
   }
   return null
+}
+
+/** What a place on the view comes to — `point:<id>` — as something that can be selected. */
+export function picked(hit: string): NonNullable<Selection> {
+  const [t, id, part] = hit.split(':')
+  return (part ? { t, id, part: Number(part) } : { t, id }) as NonNullable<Selection>
+}
+
+/** The storey that something picked is on. Nothing for what is laid out of doors, or for a cable, which may go through any number of them. */
+export function homeOf(p: Project, { t, id }: NonNullable<Selection>): { buildingId: ID; levelId: ID } | undefined {
+  const f = t === 'room' ? findRoom(p, id) : t === 'opening' ? findOpening(p, id) : t === 'wall' ? findWall(p, id) : t === 'stair' ? findStair(p, id) : t === 'roofwin' ? findRoofWindow(p, id) : undefined
+  if (f) return { buildingId: f.b.id, levelId: f.l.id }
+  if (t === 'note') return p.notebook?.find((n) => n.id === id)?.at
+  const list: { id: ID; buildingId?: ID; levelId?: ID }[] = t === 'point' ? p.points : t === 'board' ? p.boards : t === 'asset' ? p.assets : t === 'obs' ? p.observations : []
+  const it = list.find((x) => x.id === id)
+  return it?.buildingId && it.levelId ? { buildingId: it.buildingId, levelId: it.levelId } : undefined
 }
 
 export function targetName(p: Project, t: Target): string {
@@ -184,10 +204,10 @@ export function roundOf(p: Project): Stop[] {
   const out: Stop[] = []
   for (const b of p.buildings) {
     if (b.grounds) continue
-    const up = b.levels.slice().sort((x, y) => x.elevation - y.elevation)
+    const up = b.levels.slice().sort(goingUp)
     let at: Vec2 | undefined
     for (const l of [...up.filter((x) => x.elevation > -0.6), ...up.filter((x) => x.elevation <= -0.6).reverse()]) {
-      const left = l.rooms.filter((r) => r.poly.length >= 3).map((r) => ({ r, c: interiorPoint(r.poly) }))
+      const left = l.rooms.filter((r) => r.poly.length >= 3).map((r) => ({ r, c: roomMiddle(l, r) }))
       // in at the front door, or else at the hall if there is one
       if (!at) {
         const door = frontDoor(b)?.room.id
@@ -217,8 +237,7 @@ export function whatIsIn(p: Project, s: Stop): string[] {
 
 /** The room at a place on the site. */
 export function roomAt(b: Building, l: Level | undefined, at: { x: number; z: number }): Room | undefined {
-  const q = fromSite(b, v(at.x, at.z))
-  return l?.rooms.find((r) => pointInPoly(q, r.poly))
+  return l && roomsAt(l, fromSite(b, v(at.x, at.z)))[0]
 }
 
 /** A place by a wall, and the way the side of the wall it is on looks. In the building's own plan. */

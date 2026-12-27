@@ -447,6 +447,8 @@ export function there(p: Project, sel: NonNullable<Selection>): boolean {
       return has(p.notebook)
     case 'building':
       return has(p.buildings)
+    case 'roof':
+      return p.buildings.some((b) => b.id === sel.id && b.roof)
     case 'road':
       return has(p.roads)
     case 'ground':
@@ -1533,8 +1535,8 @@ export const useStore = create<State>((set, get) => ({
         // another page chosen: the way back to where this one was jumped to from is done with
         ...((patch.tab && patch.tab !== s.ui.tab) || (patch.screen && patch.screen !== s.ui.screen) ? { from: undefined } : {}),
         ...patch,
-        // in a copy that cannot be changed there is one tool: the one that picks things out
-        ...(patch.tool && patch.tool !== 'select' && readOnly(s) ? { tool: 'select' as const } : {}),
+        // in a copy that cannot be changed there are two tools: the one that picks things out, and the tape measure
+        ...(patch.tool && patch.tool !== 'select' && patch.tool !== 'measure' && readOnly(s) ? { tool: 'select' as const } : {}),
         // working the switches gives way to anything else taken up
         ...(s.ui.operate && patch.operate === undefined && ((patch.tool && patch.tool !== 'select') || patch.selection || patch.diagram || patch.pickWall || patch.pickGroup || patch.face === 'wall') ? { operate: false, opAt: undefined } : {}),
       },

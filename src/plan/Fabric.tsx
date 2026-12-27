@@ -3,12 +3,16 @@
 
 import { memo } from 'react'
 import { hungOn } from '../geom/doors'
-import { add, bbox, centroid, dist, lerp, levelPoints, levelWalls, mul, norm, stairCount, stairLayout, sub, throughWall, v, type WallSeg } from '../geom/geom'
+import { add, bbox, centroid, dist, lerp, levelPoints, levelWalls, mul, norm, polyArea, stairCount, stairLayout, sub, throughWall, v, type WallSeg } from '../geom/geom'
+import { stepsIn, wayDown } from '../geom/stairs'
+import { roomFloor } from '../geom/regions'
 import { ROOM_TYPE } from '../model/catalog'
-import type { Building, ID, Level, Opening, Road, Stair, Vec2, Wall } from '../model/types'
+import type { Building, ID, Level, Opening, Road, Room, Stair, Vec2, Wall } from '../model/types'
 
 const deg = (r: number) => (r * 180) / Math.PI
 const corners = (poly: Vec2[]) => poly.map((q) => `${q.x},${q.y}`).join(' ')
+/** An outline, and any holes in it, as one shape to fill. */
+const outline = (rings: Vec2[][]) => rings.map((r) => `M ${r.map((q) => `${q.x} ${q.y}`).join(' L ')} Z`).join(' ')
 /** Where a building stands and which way it is turned: everything in it is drawn from there. */
 export const standsAt = (b: Building) => `translate(${b.origin.x} ${b.origin.y}) rotate(${b.rotation})`
 
@@ -24,22 +28,27 @@ interface RoomsProps {
 }
 export const Rooms = memo(function Rooms({ level, as, sel, naming, target }: RoomsProps) {
   const ghost = as === 'below'
+  const loose = (r: Room) => !!r.open || r.source === 'zone'
+  // each is the floor that is its own, so that one inside another can be seen and pressed whichever was drawn first; and
+  // over those the spaces that are only marked out, the smallest on top
+  const size = (r: Room) => Math.abs(polyArea(r.poly))
+  const order = [...level.rooms].sort((a, b) => Number(loose(a)) - Number(loose(b)) || size(b) - size(a))
   return (
     <g opacity={ghost ? 0.4 : as === 'here' ? 1 : 0.45}>
-      {level.rooms.map((r) => {
+      {order.map((r) => {
         const isSel = sel === r.id || naming === r.id
         const ring = isSel || target === r.id
-        const loose = r.open || r.source === 'zone'
         return (
-          <polygon
+          <path
             key={r.id}
             data-hit={as === 'here' ? `room:${r.id}` : undefined}
-            points={corners(r.poly)}
+            d={outline(ghost ? [r.poly] : roomFloor(level, r).flat())}
+            fillRule="evenodd"
             fill={ghost ? 'none' : ROOM_TYPE[r.type]?.color ?? '#bbb'}
-            fillOpacity={ghost ? 0 : isSel ? 0.42 : loose ? 0.16 : 0.24}
-            stroke={ghost ? 'var(--faint)' : ring ? 'var(--accent)' : loose ? 'var(--faint)' : 'none'}
+            fillOpacity={ghost ? 0 : isSel ? 0.42 : loose(r) ? 0.16 : 0.24}
+            stroke={ghost ? 'var(--faint)' : ring ? 'var(--accent)' : loose(r) ? 'var(--faint)' : 'none'}
             strokeWidth={ring ? 2.5 : 1}
-            strokeDasharray={ghost || loose ? '5 4' : undefined}
+            strokeDasharray={ghost || loose(r) ? '5 4' : undefined}
             vectorEffect="non-scaling-stroke"
           />
         )
@@ -94,20 +103,22 @@ interface StairProps {
   /** From this floor to the one it goes up to, metres. */
   rise: number
   k: number
-  /** Coming up from the storey below: on show, but not to be pressed here. */
-  down?: boolean
+  /** Coming up from the storey below: the opening they come up through here, which is as much of them as is drawn. */
+  well?: Vec2[]
+  /** There to be pressed. */
+  live?: boolean
   sel?: boolean
   target?: boolean
 }
 /** A staircase: every step, landing and winder, a line of travel with its arrow, and UP or DN. */
-export const StairMark = memo(function StairMark({ st, rise, k, down, sel, target }: StairProps) {
+export const StairMark = memo(function StairMark({ st, rise, k, well, live, sel, target }: StairProps) {
   const px = (n: number) => n / k
   const lay = stairLayout(st, stairCount(st, rise))
+  const down = !!well
   const line = sel || target ? 'var(--accent)' : 'var(--muted)'
-  // start the line of travel a little way onto the bottom step
-  const path = [...lay.path]
+  // start the line of travel a little way onto the first step there is
+  const path = well ? wayDown(lay, well) : [...lay.path]
   if (path.length > 1) path[0] = add(path[0], mul(norm(sub(path[1], path[0])), Math.min(0.12, dist(path[0], path[1]) / 3)))
-  if (down) path.reverse()
   const tip = path[path.length - 1]
   const from = path[path.length - 2] ?? tip
   const ad = norm(sub(tip, from))
@@ -115,20 +126,23 @@ export const StairMark = memo(function StairMark({ st, rise, k, down, sel, targe
   const ah = Math.min(0.2, st.width * 0.28)
   const head = [tip, add(sub(tip, mul(ad, ah)), mul(an, ah * 0.5)), sub(sub(tip, mul(ad, ah)), mul(an, ah * 0.5))]
   const start = path[0]
+  // the way down starts at the edge of the opening: its letters go on the inside of that, clear of the name of the landing
+  const said = down && path[1] ? add(start, mul(norm(sub(path[1], start)), px(11))) : start
   return (
     <g opacity={down ? 0.75 : 1}>
-      <g data-hit={down ? undefined : `stair:${st.id}`} style={{ cursor: down ? undefined : 'pointer' }}>
-        <polygon points={corners(lay.outline)} fill="var(--plan-bg)" fillOpacity={down ? 0.5 : 0.92} stroke="none" />
-        {lay.treads.map((t, i) => (
-          <polygon key={i} points={corners(t.poly)} fill={t.kind === 'landing' && !down ? 'var(--accent-soft)' : 'none'} fillOpacity={0.5} stroke="var(--faint)" strokeWidth={1} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      <g data-hit={live ? `stair:${st.id}` : undefined} style={{ cursor: live ? 'pointer' : undefined }}>
+        <polygon points={corners(well ?? lay.outline)} fill="var(--plan-bg)" fillOpacity={down ? 0.5 : 0.92} stroke="none" />
+        {(well ? stepsIn(lay, well).map((poly) => ({ poly, kind: 'step' })) : lay.treads).map((t, i) => (
+          <polygon key={i} points={corners(t.poly)} fill={t.kind === 'landing' ? 'var(--accent-soft)' : 'none'} fillOpacity={0.5} stroke="var(--faint)" strokeWidth={1} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         ))}
-        <polygon points={corners(lay.outline)} fill="none" stroke={line} strokeWidth={sel || target ? 2.5 : 1.4} strokeDasharray={down ? '5 4' : undefined} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        <polygon points={corners(well ?? lay.outline)} fill="none" stroke={line} strokeWidth={sel || target ? 2.5 : 1.4} strokeDasharray={down ? '5 4' : undefined} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         <polyline points={corners(path)} fill="none" stroke={line} strokeWidth={1.4} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         <polygon points={corners(head)} fill={line} />
         <circle cx={start.x} cy={start.y} r={Math.min(0.05, st.width * 0.08)} fill={line} />
       </g>
       {/* step numbers while it is being edited, so "one step, then the turn" can be checked at a glance */}
       {sel &&
+        !down &&
         st.going * k > 9 &&
         lay.treads.map((t, i) => {
           const c = centroid(t.poly)
@@ -139,7 +153,7 @@ export const StairMark = memo(function StairMark({ st, rise, k, down, sel, targe
           )
         })}
       {k > 22 && (
-        <text x={start.x} y={start.y} dy={-px(6)} textAnchor="middle" fontSize={px(9.5)} className="plan-dim" pointerEvents="none">
+        <text x={said.x} y={said.y} dy={down ? 0 : -px(6)} textAnchor="middle" dominantBaseline={down ? 'central' : undefined} fontSize={px(9.5)} className="plan-dim" pointerEvents="none">
           {down ? 'DN' : 'UP'}
         </text>
       )}

@@ -20,7 +20,7 @@ import { BIG_WALL, Turn, asMetres } from '../ui/size'
 const SIDE = 2400
 
 /** The picture of a drawing: undefined while it is being fetched, null if it is not on this device. */
-function useDrawing(id: string | undefined): string | null | undefined {
+export function useDrawing(id: string | undefined): string | null | undefined {
   const [got, setGot] = useState<{ id: string; data: string | null }>()
   useEffect(() => {
     if (!id) return
@@ -77,7 +77,7 @@ async function lay(pic: Picture, name: string, on: ReturnType<typeof here>) {
     const to = levelOf(d, at.b.id, at.l.id)
     if (to) layDrawing(to.l, { id, w: pic.w, h: pic.h, name }, { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }, Math.max(6, bb.maxX - bb.minX, bb.maxY - bb.minY) * 1.2)
   })
-  st.setUi({ buildingId: at.b.id, levelId: at.l.id, mode: '2d', face: 'plan', tool: 'trace', selection: null, pickWall: false, fitNonce: (st.ui.fitNonce ?? 0) + 1 })
+  st.setUi({ buildingId: at.b.id, levelId: at.l.id, face: 'plan', tool: 'trace', selection: null, pickWall: false, fitNonce: (st.ui.fitNonce ?? 0) + 1 })
 }
 
 /** Stands by, unseen, to take a file and show the pages of a PDF. */

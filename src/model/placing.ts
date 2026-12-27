@@ -11,7 +11,7 @@ import { kindName, pointKind } from './catalog'
 import { faceOf, frame } from './faces'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
-import { aboutAt, addNote, removeNote, setNotePlace, setObsPlace, shiftItem, writer } from './notes'
+import { MARK_H, aboutAt, addNote, removeNote, setNotePlace, setObsPlace, shiftItem, writer } from './notes'
 import { fitOpening, openingAt } from './openings'
 import { addBoard, addCircuit, addObservation, addPoint, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, plural, ringTail, sameNode, uid } from './ops'
 import { addAssetOfType, drawnThere } from './site'
@@ -142,12 +142,17 @@ export function openIt(sel: NonNullable<Selection>) {
   if (st.project && there(st.project, sel)) st.setUi({ tool: 'select', selection: sel })
 }
 
+/** Which way each arrow key goes: across the screen, and down it. */
+export const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+/** How far one press goes: less with Shift held. */
+export const paceOf = (e: { shiftKey: boolean }) => (e.shiftKey ? 0.01 : 0.05)
+
 /** The last thing moved with the arrow keys: one go at it is one step of Undo. */
 let nudged = { id: '', at: 0, key: '' }
 
 /**
- * Move what is selected a little way, `dx` and `dy` across and down the screen: along its wall for something fixed to
- * one, and up and down it where the wall is being looked at. Gives back whether it is something that can be moved so.
+ * Move what is selected a little way, `dx` and `dy` across and down the plan of the site: along its wall for something fixed
+ * to one, and up and down it where the wall is being looked at. Gives back whether it is something that can be moved so.
  */
 export function nudge(dx: number, dy: number, step: number): boolean {
   const st = useStore.getState()
@@ -156,7 +161,7 @@ export function nudge(dx: number, dy: number, step: number): boolean {
   const b = p?.buildings.find((x) => x.id === ui.buildingId)
   const l = b?.levels.find((x) => x.id === ui.levelId)
   if (!p || !sel || !b || !l || readOnly(st)) return false
-  const face = ui.face === 'wall' ? faceOf(l, ui.elev) : undefined
+  const face = ui.mode === '2d' && ui.face === 'wall' ? faceOf(l, ui.elev) : undefined
   const f = face && frame(face)
   // across the screen, which a building standing at an angle on its site is not square with
   const way = f ? mul(f.d, dx) : sub(fromSite(b, v(dx, dy)), fromSite(b, v(0, 0)))
@@ -246,10 +251,9 @@ const putKey = (id: ID) => `put:${id}`
 export function placeMark(t: 'obs' | 'note', at: { buildingId: ID; levelId: ID; x: number; y: number; h?: number }, on?: Observation['on']) {
   const { mutate, select, setUi, settings } = useStore.getState()
   const id = uid()
-  const { h = 1.2, ...place } = at
   mutate((d) => {
-    if (t === 'note') return void addNote(d, { id, text: '', by: writer(settings), on: on ?? aboutAt(d, place), at: place })
-    setObsPlace(d, addObservation(d, { id, ...place, h }), place, on)
+    if (t === 'note') return void addNote(d, { id, text: '', by: writer(settings), on: on ?? aboutAt(d, at), at })
+    setObsPlace(d, addObservation(d, { id, h: MARK_H, ...at }), at, on)
   }, putKey(id))
   setUi({ tool: 'select' })
   select({ t, id })

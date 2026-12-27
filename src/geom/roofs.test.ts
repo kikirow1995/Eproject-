@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { addLevel, addRoom, newProject } from '../model/ops'
 import type { Building, Level, RoofKind, Vec2 } from '../model/types'
-import { atticLines, headTags, headUnder, underTiles } from './attic'
+import { atticLines, headTags, headUnder, slopeBreaks, underTiles } from './attic'
 import { dist, polyArea, v } from './geom'
-import { cutOut, inRegions, levelFootprint, overlap, regionArea } from './regions'
-import { ROOF_THICK, defaultRoof, endShown, roofForm, setPartRoof, slopeShown, type RoofForm } from './roof'
+import { cutOut, inRegions, levelFootprint, moved, overlap, regionArea } from './regions'
+import { ROOF_THICK, defaultRoof, endShown, roofChoices, roofForm, roofOver, setPartRoof, setRoofEach, slopeShown, type RoofForm } from './roof'
 import { planeOf } from './roofwindows'
 
 type Box = [number, number, number, number]
 const poly = ([x0, y0, x1, y1]: Box): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
 
-/** A building of so many rooms on the ground, and on the floor over it if there is one. */
-function built(kind: RoofKind, ground: Box[], first: Box[] = []): Building {
+/** A building of so many rooms on the ground, and on the floor over it if there is one, with a roof for each part of it or the one over all of it. */
+function built(kind: RoofKind, ground: Box[], first: Box[] = [], each = true): Building {
   const p = newProject('Test')
   const b = p.buildings[0]
   for (const r of ground) addRoom(p, b.id, b.levels[0].id, poly(r), 'living')
@@ -20,6 +20,7 @@ function built(kind: RoofKind, ground: Box[], first: Box[] = []): Building {
     for (const r of first) addRoom(p, b.id, up.id, poly(r), 'bedroom')
   }
   b.roof = defaultRoof(kind)
+  if (each) b.roofEach = Object.fromEntries(b.levels.map((l) => [l.id, true]))
   return b
 }
 
@@ -186,6 +187,184 @@ describe('roofs that run into each other', () => {
   })
 })
 
+describe('one roof over all of it', () => {
+  const at = (...q: [number, number][]) => q.map(([x, y]) => v(x, y))
+  /** Outlines that no few boxes make. */
+  const OUTLINES: Record<string, Vec2[]> = {
+    'a front door set back in the wall': at([0, 0], [10, 0], [10, 6], [6, 6], [6, 5.2], [5, 5.2], [5, 6], [0, 6]),
+    'a bay with splayed sides': at([0, 0], [8, 0], [8, 6], [5.5, 6], [5, 6.7], [3.5, 6.7], [3, 6], [0, 6]),
+    'one wall at a slant': at([0, 0], [9, 0], [7, 6], [0, 6]),
+    'a passage in from the front, too narrow for eaves': at([0, 0], [11, 0], [11, 8], [6, 8], [6, 3], [5.3, 3], [5.3, 8], [0, 8]),
+    'five sides': at([0, 2], [5, 0], [10, 3], [8, 9], [1, 8]),
+    'a wall a few centimetres out of line': at([0, 0], [8, 0], [8, 6], [3, 6], [3, 6.06], [0, 6.06]),
+  }
+  const whole = (kind: RoofKind, name: string, turn = 0): Building => {
+    const p = newProject('Test')
+    const b = p.buildings[0]
+    if (SHAPES[name]) for (const r of SHAPES[name]) addRoom(p, b.id, b.levels[0].id, poly(r), 'living')
+    else addRoom(p, b.id, b.levels[0].id, OUTLINES[name], 'living')
+    b.roof = { ...defaultRoof(kind), turn }
+    return b
+  }
+
+  for (const kind of ['gable', 'hip', 'mono'] as const)
+    for (const name of [...Object.keys(SHAPES), ...Object.keys(OUTLINES)])
+      it(`${kind}, ${name}: all of it is covered, out as far as the eaves and no further, and the walls go up to it`, () => {
+        for (const turn of kind === 'mono' ? [0, 1, 2, 3] : kind === 'gable' ? [0, 1] : [0]) {
+          const b = whole(kind, name, turn)
+          const l = b.levels[0]
+          const f = roofForm(b)!
+          expect(f.parts).toHaveLength(1)
+          expect(f.parts[0].title).toBe('Ground floor roof')
+          const shown = f.faces.map((x, i) => (x.kind === 'slope' ? slopeShown(f, i) : []))
+          const print = levelFootprint(l)
+          const out = moved(print, 0.12 + 0.3 + 0.05)
+          const attic = { ...l, attic: { over: l.id }, elevation: f.base, height: 20 } as unknown as Level
+          const highest = (q: Vec2) => f.faces.flatMap((x, i) => (x.kind === 'slope' && inRegions(q, shown[i]) ? [planeOf(x)!.at(q)] : []))
+          let places = 0
+          const wrong: string[] = []
+          for (let x = -1.063; x < 14; x += 0.37)
+            for (let y = -1.081; y < 14; y += 0.39) {
+              const q = v(x, y)
+              const hs = highest(q)
+              if (inRegions(q, print)) {
+                places++
+                // one covering, where the headroom says it is
+                if (hs.length !== 1 || Math.abs(hs[0] - f.base - headUnder(f, attic, q)) > 0.002) wrong.push(`${x.toFixed(2)},${y.toFixed(2)}: ${hs.map((h) => h.toFixed(2))} and headroom ${headUnder(f, attic, q).toFixed(2)}`)
+              } else if (hs.length && !inRegions(q, out) && !['a front door set back in the wall', 'a passage in from the front, too narrow for eaves'].includes(name)) wrong.push(`${x.toFixed(2)},${y.toFixed(2)}: a roof over nothing`)
+            }
+          expect(places).toBeGreaterThan(150)
+          expect(wrong.slice(0, 5).join('\n')).toBe('')
+          // from the top of each outside wall to the underside of the roof there is a wall, and it stops there
+          const ends = f.faces.filter((x) => x.kind === 'wall')
+          for (const ring of moved(print, 0.124).flat())
+            ring.forEach((a, i) => {
+              const c = ring[(i + 1) % ring.length]
+              if (dist(a, c) < 0.3) return
+              for (const s of [0.07, 0.31, 0.5, 0.77, 0.94]) {
+                const q = v(a.x + (c.x - a.x) * s, a.y + (c.y - a.y) * s)
+                const h = Math.min(...highest(q))
+                const up = ends.flatMap((x) => {
+                  const [p, r] = x.pts
+                  const L = dist(p, r)
+                  const [u, off] = [((q.x - p.x) * (r.x - p.x) + (q.y - p.y) * (r.y - p.y)) / L, Math.abs((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)) / L]
+                  if (off > 0.02 || u < 0 || u > L) return []
+                  // how high it is there: along the top of it
+                  const top = x.pts.slice(2).map((k) => ({ u: ((k.x - p.x) * (r.x - p.x) + (k.y - p.y) * (r.y - p.y)) / L, h: k.h }))
+                  const line = [...top, ...[0, L].filter((e) => !top.some((m) => Math.abs(m.u - e) < 1e-6)).map((e) => ({ u: e, h: f.base }))].sort((m, n) => m.u - n.u)
+                  const k = line.findIndex((m) => m.u >= u)
+                  return k < 1 ? [] : [line[k - 1].h + ((line[k].h - line[k - 1].h) * (u - line[k - 1].u)) / Math.max(1e-9, line[k].u - line[k - 1].u)]
+                })
+                if (h - f.base > 0.05 && !up.some((m) => Math.abs(m - h) < 0.03)) wrong.push(`${name}: wall at ${q.x.toFixed(2)},${q.y.toFixed(2)} should go up to ${h.toFixed(2)}, not ${up.map((m) => m.toFixed(2))}`)
+              }
+            })
+          expect(wrong.slice(0, 5).join('\n')).toBe('')
+        }
+      })
+
+  it('is what a building has until it is asked for a roof for each part, and each of those says which it is', () => {
+    const b = whole('gable', 'L')
+    b.levels[0].rooms[0].name = 'Living room'
+    b.levels[0].rooms[1].name = 'Kitchen'
+    const [c] = roofChoices(b)
+    expect(roofChoices(b)).toHaveLength(1)
+    expect(c).toMatchObject({ each: false, said: false })
+    expect(c.level.id).toBe(b.levels[0].id)
+    expect(c.parts.map((x) => x.over)).toEqual(['the Living room', 'the Kitchen'])
+    setRoofEach(b, b.levels[0].id, true)
+    const f = deriveAgain(b)
+    expect(f.parts.map((x) => [x.title, x.over])).toEqual([
+      ['Ground floor roof 1 of 2', 'the Living room'],
+      ['Ground floor roof 2 of 2', 'the Kitchen'],
+    ])
+    // one of them changed, and then the one roof again: what was picked for it is not lost
+    setPartRoof(b, f.parts[1], defaultRoof('flat'))
+    expect(deriveAgain(b).parts[1].roof.kind).toBe('flat')
+    setRoofEach(b, b.levels[0].id, false)
+    expect(deriveAgain(b).parts).toHaveLength(1)
+    setRoofEach(b, b.levels[0].id, true)
+    expect(deriveAgain(b).parts[1].roof.kind).toBe('flat')
+  })
+
+  it('is spoken of by the rooms under it, as anybody would say them', () => {
+    const said = (...names: string[]) => {
+      const p = newProject('Test')
+      const [b] = p.buildings
+      // the first is the biggest, and each after it a little smaller
+      names.forEach((n, i) => addRoom(p, b.id, b.levels[0].id, poly([i * 3, 0, i * 3 + 3, 4 - i * 0.01]), 'living', n))
+      b.roof = defaultRoof('flat')
+      return roofForm(b)!.parts[0].over
+    }
+    expect(said('Garage')).toBe('the Garage')
+    expect(said('Kitchen', 'Utility')).toBe('the Kitchen and Utility')
+    expect(said('Bedroom 2')).toBe('Bedroom 2')
+    expect(said('Bedroom 2', 'Bathroom', 'Landing')).toBe('Bedroom 2, Bathroom and Landing')
+    expect(said("Jo's room", 'Hall')).toBe("Jo's room and Hall")
+    expect(said('Lounge', 'Kitchen', 'Hall', 'Utility')).toBe('the Lounge, Kitchen and 2 more rooms')
+  })
+
+  it('leaves a build that was given roofs of its own before there was the choice as it was', () => {
+    const b = whole('gable', 'L')
+    b.roofParts = [{ levelId: b.levels[0].id, at: v(8, 8), roof: defaultRoof('hip') }]
+    const f = roofForm(b)!
+    expect(f.parts.map((x) => x.roof.kind)).toEqual(['gable', 'hip'])
+    expect(roofChoices(b)[0]).toMatchObject({ each: true, said: false })
+    // and it stays with a roof for each part when the last of those picked by hand goes back to automatic
+    setPartRoof(b, f.parts[1], null)
+    expect(b.roofParts).toBeUndefined()
+    expect(deriveAgain(b).parts.map((x) => x.roof.kind)).toEqual(['gable', 'gable'])
+  })
+
+  it('keeps the roof picked for an extension when that is made into another shape, and still has only the one over it', () => {
+    const b = built('gable', [[0, 0, 8, 6], [8, 0, 12, 6]], [[0, 0, 8, 6]], false)
+    const g = b.levels.find((l) => l.elevation === 0)!
+    setPartRoof(b, roofForm(b)!.parts[1], defaultRoof('flat'))
+    expect(deriveAgain(b).parts.map((x) => x.roof.kind)).toEqual(['gable', 'flat'])
+    const p = newProject('Test')
+    p.buildings = [b]
+    addRoom(p, b.id, g.id, poly([8, 6, 10, 9]), 'utility')
+    expect(deriveAgain(b).parts.map((x) => [x.title, x.roof.kind])).toEqual([['First roof', 'gable'], ['Ground floor roof', 'flat']])
+    expect(roofChoices(b)).toMatchObject([{ each: false, said: false }])
+  })
+
+  it('says which floor each is over where one part is lower than another', () => {
+    const b = built('gable', [[0, 0, 8, 6], [8, 0, 12, 6]], [[0, 0, 8, 6]], false)
+    const g = b.levels.find((l) => l.elevation === 0)!
+    g.rooms[1].name = 'Garage'
+    const f = roofForm(b)!
+    expect(f.parts.map((x) => [x.title, x.over])).toEqual([
+      ['First roof', 'the Bedroom'],
+      ['Ground floor roof', 'the Garage'],
+    ])
+    expect(roofOver(b, g.id, g.rooms[1].poly)?.title).toBe('Ground floor roof')
+    // nothing to choose between: each floor has the one plain part
+    expect(roofChoices(b)).toEqual([])
+  })
+
+  it('goes round the corner of a taller part, falling away from both sides of it', () => {
+    // two storeys at 0 to 7 by 0 to 5, and a single one round the back and one side of it
+    const b = built('gable', [[0, 0, 7, 5], [7, 0, 10, 8], [0, 5, 7, 8]], [[0, 0, 7, 5]], false)
+    const f = roofForm(b)!
+    expect(f.parts.map((x) => x.title)).toEqual(['First roof', 'Ground floor roof'])
+    const part = f.parts[1]
+    expect(part).toMatchObject({ lower: true, leans: true, all: true, several: true })
+    const shown = f.faces.map((x, i) => (x.kind === 'slope' && x.part === 1 ? slopeShown(f, i) : []))
+    const h = (x: number, y: number) => {
+      const hs = f.faces.flatMap((g, i) => (inRegions(v(x, y), shown[i]) ? [planeOf(g)!.at(v(x, y))] : []))
+      expect(hs).toHaveLength(1)
+      return hs[0]
+    }
+    // high against the walls, low at the outside, and level all along each side
+    expect(h(7.3, 2)).toBeGreaterThan(h(9.8, 2) + 0.4)
+    expect(h(3, 5.3)).toBeGreaterThan(h(3, 7.8) + 0.4)
+    expect(h(9.5, 1)).toBeCloseTo(h(9.5, 6), 3)
+    expect(h(1, 7.5)).toBeCloseTo(h(6, 7.5), 3)
+    expect(h(9.7, 7.4)).toBeLessThan(h(8, 6))
+    // and none of it is in the rooms upstairs
+    for (const reg of shown.flat()) expect(regionArea(overlap([reg], levelFootprint(b.levels.find((l) => l.name === 'First')!)))).toBeLessThan(0.01)
+  })
+})
+
 describe('a lower roof beside a taller part', () => {
   // a house, a wing two storeys high at the back of it, and between them a long extension of one
   const GROUND: Box[] = [[0, 0, 6, 4], [0, 4, 2.5, 7.5], [2.5, 4, 6, 12]]
@@ -248,6 +427,21 @@ describe('a lower roof beside a taller part', () => {
 it('an outline with nothing to cut out of it comes back whole', () => {
   const q = poly([0, 0, 2, 3])
   expect(cutOut(q, [])).toEqual([[q]])
+})
+
+it('finds where the roof over a wall changes, however gently and however long the wall is', () => {
+  // level for 55 m, and then down by 26 mm in every metre; and a ridge, with a step down to a lower roof
+  const gentle = (q: Vec2) => (q.x < 55 ? 1.63 : 1.63 - (q.x - 55) * 0.026)
+  const at = slopeBreaks(v(0, 0), v(100, 0), gentle).map((q) => q.x)
+  expect(at).toHaveLength(3)
+  expect(at[1]).toBeCloseTo(55, 0)
+  const steep = (q: Vec2) => (q.x < 3 ? q.x * 0.7 : q.x < 6 ? 4.2 - q.x * 0.7 : -0.5)
+  const all = slopeBreaks(v(0, 0), v(8, 0), steep)
+  for (let i = 1; i < all.length; i++)
+    for (const s of [0.25, 0.5, 0.75]) {
+      const [a, c] = [all[i - 1], all[i]]
+      if (c.x - a.x > 0.06) expect(steep(a) + (steep(c) - steep(a)) * s).toBeCloseTo(steep(v(a.x + (c.x - a.x) * s, 0)), 2)
+    }
 })
 
 describe('saying what the headroom lines are', () => {

@@ -55,14 +55,22 @@ export function sideOf(level: Level, on: { pt: Vec2; normal: Vec2; d: number }, 
   return here !== there && here === (!!kind && OUT_OF_DOORS.has(kind)) ? v(-normal.x, -normal.y) : normal
 }
 
-/** Turn a tap in the 3D view into a place for an item, or say why it cannot go there. `high`: how high one of these goes at a place on a wall, where that depends on the room it is in. */
-export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Placed) => number): Placed | { error: string } {
+/**
+ * Turn a tap in the 3D view into a place for an item, or say why it cannot go there. `high`: how high one of these goes at a
+ * place on a wall, where that depends on the room it is in, and `near`: how far from that it can be tapped and still go there.
+ */
+export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Placed) => number, near = 0.45): Placed | { error: string } {
   const loc = findLevel(p, hit.buildingId, hit.levelId)
   if (!loc) return { error: 'Tap a wall, the floor or the ceiling inside a building.' }
   const base = { buildingId: hit.buildingId, levelId: hit.levelId }
   const local = v(hit.x, hit.y)
   const board = kind === 'board'
   const k = pointKind(kind)
+  // out of doors there are no walls to go on: everything stands on the ground where it was tapped, as it does on the plan
+  if (loc.b.grounds) {
+    const at = { ...base, ...snapV(local, 0.05), h: board ? 0.6 : k.mount === 'ceiling' ? headOver(loc.b, loc.l, local) : k.h, angle: !board && k.mount === 'wall' ? Math.PI / 2 : 0 }
+    return high && !board && k.mount === 'wall' ? { ...at, h: high(at) } : at
+  }
   if (board || k.mount === 'wall') {
     const walls = levelWalls(loc.l)
     const { out } = hit
@@ -72,11 +80,11 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Pla
     if (!nw) return { error: 'That goes on a wall — tap a wall, or the floor right beside one.' }
     const n = out && nw.normal.x * out.x + nw.normal.y * out.y < -0.1 ? v(-nw.normal.x, -nw.normal.y) : nw.normal
     const at = { ...base, x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), h: board ? 1.6 : k.h, angle: Math.atan2(n.y, n.x) }
-    if (high && !board) at.h = high(at)
+    if (high) at.h = high(at)
     if (hit.surface === 'wall') {
       // the standard height when tapped near it, else wherever was tapped (above a worktop, say)
       const up = round(hit.up, 0.05)
-      if (Math.abs(up - at.h) > 0.45) at.h = Math.max(0.05, Math.min(headAt(loc.b, loc.l, nw.pt) - 0.05, up))
+      if (Math.abs(up - at.h) > near) at.h = Math.max(0.05, Math.min(headAt(loc.b, loc.l, nw.pt) - 0.05, up))
     }
     return at
   }

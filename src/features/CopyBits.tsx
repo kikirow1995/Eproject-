@@ -10,6 +10,7 @@ import { useProject, useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { Field, Seg, Select, Toggle } from '../ui/kit'
 import { Size } from '../ui/size'
+import { takeUp } from './Dock'
 import { Stepper } from './StairShapes'
 
 export type FloorCopy = CopyWiring | 'walls'
@@ -25,7 +26,7 @@ export function anotherBuilding(id: ID, { mirror, wiring }: { mirror: boolean; w
   const made = useStore.getState().project?.buildings.find((x) => x.id === nid)
   if (!made) return
   setUi({ buildingId: made.id, levelId: made.levels[0].id, selection: null, panel: 'none' })
-  toastUndo(`${made.name} added beside it`, { label: 'Move it', run: () => setUi({ tool: 'site', mode: '2d' }) })
+  toastUndo(`${made.name} added beside it`, { label: 'Move it', run: () => takeUp('site') })
 }
 
 /** What each has to choose from, in words, the usual one first. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { detectFaces, insetPoly, levelWalls, polyArea, rectPoly, reverseStair, shapeTurns, stairAt, stairLayout, stairShape, v } from '../geom/geom'
-import { addBuilding, addRoom, addStair, addWall, enclosureAt, newProject, removeWall, rotateStair, upgradeStair } from './ops'
+import { acrossOf, clearMiddle, detectFaces, insetPoly, interiorPoint, levelWalls, pointInPoly, polyArea, rectPoly, reverseStair, roomAt, shapeTurns, stairAt, stairLayout, stairShape, v } from '../geom/geom'
+import { floorArea, levelFootprint, regionArea } from '../geom/regions'
+import { addBuilding, addLevel, addRoom, addStair, addWall, carryUp, enclosureAt, newProject, removeWall, rotateStair, syncSpaces, upgradeStair } from './ops'
 import type { Stair, Vec2 } from './types'
 
 const seg = (x0: number, y0: number, x1: number, y1: number) => ({ a: v(x0, y0), b: v(x1, y1) })
@@ -113,6 +114,149 @@ describe('walls and spaces on a level', () => {
     wall(0, 4, 0, 0)
     expect(enclosureAt(l, v(2, 2))).toBeDefined()
     expect(enclosureAt(l, v(8, 2))).toBeUndefined()
+  })
+})
+
+describe('walls that do not quite meet', () => {
+  const storey = (w = 10, h = 8) => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    const l = b.levels[0]
+    const wall = (x0: number, y0: number, x1: number, y1: number) => addWall(p, b.id, l.id, v(x0, y0), v(x1, y1))
+    for (const s of box(0, 0, w, h)) addWall(p, b.id, l.id, s.a, s.b)
+    return { p, b, l, wall }
+  }
+
+  it('three walls drawn up to an outside wall make a space, stopping at its face, at its far side or a hand short of it', () => {
+    for (const off of [0, 0.05, 0.11, 0.2, 0.3, -0.05, -0.14])
+      for (const own of ['walls', 'room'] as const) {
+        const { p, b, l, wall } = storey()
+        if (own === 'room') {
+          l.walls = []
+          l.rooms = []
+          addRoom(p, b.id, l.id, rectPoly(v(0, 0), v(10, 8)), 'other', 'Landing')
+        }
+        wall(3, off, 3, 3)
+        wall(3, 3, 6, 3)
+        expect(l.rooms).toHaveLength(1)
+        wall(6, 3, 6, off)
+        expect(areas(l.rooms.map((r) => r.poly)), `${own} ${off}`).toEqual([9, 71])
+        // and they are built right up to it
+        for (const w of l.walls.slice(-3)) for (const q of [w.a, w.b]) if (q.y < 1) expect(q.y).toBe(0)
+      }
+  })
+
+  it('a wall is left where it was drawn to when there is nothing just in front of it', () => {
+    const { l, wall } = storey()
+    wall(3, 0, 3, 7.4)
+    wall(5, 0.6, 5, 4)
+    expect(l.walls.slice(-2).map((w) => [w.a.y, w.b.y])).toEqual([[0, 7.4], [0.6, 4]])
+    expect(l.rooms).toHaveLength(1)
+  })
+
+  it('the last wall goes to the loose ends of the others, and they to it', () => {
+    const { l, wall } = storey()
+    wall(3, 0, 3, 2.9)
+    wall(6, 0, 6, 2.85)
+    // short of one at one end, and past the line of the other
+    wall(3.1, 3, 5.8, 3)
+    expect(areas(l.rooms.map((r) => r.poly))).toEqual([9, 71])
+  })
+
+  it('walls drawn before now that stop just short close a space in too, once anything is done there', () => {
+    const { l, wall } = storey()
+    for (const [a, c] of [[v(3, 0.2), v(3, 3)], [v(3, 3), v(6, 3)], [v(6, 3), v(6, 0.12)]]) l.walls.push({ id: `${a.x}${c.y}`, a, b: c })
+    expect(enclosureAt(l, v(4, 1))).toBeDefined()
+    wall(8, 8, 8, 6)
+    expect(areas(l.rooms.map((r) => r.poly))).toEqual([9, 71])
+  })
+
+  it('a duct or a riser is a space, and the gap between two walls back to back is not', () => {
+    const { l, wall } = storey()
+    wall(0.3, 0, 0.3, 0.3)
+    wall(0.3, 0.3, 0, 0.3)
+    expect(areas(l.rooms.map((r) => r.poly))).toEqual([0.09, 79.91])
+    wall(5, 0, 5, 8)
+    wall(5.12, 0, 5.12, 8)
+    expect(l.rooms).toHaveLength(3)
+  })
+})
+
+describe('every area closed in is a space of its own', () => {
+  it('whatever is drawn over what', () => {
+    // the same every time, but as mixed as it comes
+    let seed = 7
+    const rnd = (n: number) => ((seed = (seed * 48271) % 2147483647) / 2147483647) * n
+    for (let go = 0; go < 60; go++) {
+      const p = newProject('t')
+      const b = p.buildings[0]
+      const l = b.levels[0]
+      const step = () => Math.round(rnd(12) * 2) / 2
+      for (let i = 0; i < 9; i++) {
+        const [x, y, w, h] = [step(), step(), 1 + Math.round(rnd(6)), 1 + Math.round(rnd(5))]
+        if (rnd(1) < 0.5) {
+          addRoom(p, b.id, l.id, rectPoly(v(x, y), v(x + w, y + h)))
+          syncSpaces(l)
+        } else addWall(p, b.id, l.id, v(x, y), rnd(1) < 0.5 ? v(x + w, y) : v(x, y + h))
+      }
+      const sides = l.rooms.filter((r) => !r.source).flatMap((r) => r.poly.map((a, i) => ({ a, b: r.poly[(i + 1) % r.poly.length] })))
+      const faces = detectFaces([...l.walls, ...sides]).filter((f) => acrossOf(f) > 0.41)
+      // somewhere in each that is not in another built inside it
+      const size = (f: Vec2[]) => Math.abs(polyArea(f))
+      const own = faces.map((f) => roomAt(l, clearMiddle(f, faces.filter((g) => size(g) < size(f) && pointInPoly(interiorPoint(g), f))))!.id)
+      expect(new Set(own).size, `layout ${go}`).toBe(faces.length)
+      expect(l.rooms.reduce((s, r) => s + (r.source === 'zone' ? 0 : floorArea(l, r)), 0)).toBeCloseTo(regionArea(levelFootprint(l)), 1)
+    }
+  })
+})
+
+describe('walls drawn up to the line of the storey below', () => {
+  const house = () => {
+    const p = newProject('t')
+    const b = p.buildings[0]
+    addRoom(p, b.id, b.levels[0].id, rectPoly(v(0, 0), v(10, 8)), 'living')
+    const l = addLevel(p, b.id)!
+    const wall = (x0: number, y0: number, x1: number, y1: number) => carryUp(p, b.id, l.id, addWall(p, b.id, l.id, v(x0, y0), v(x1, y1))!.id)
+    return { p, b, l, wall }
+  }
+
+  it('have the outside wall between them carried up', () => {
+    const { l, wall } = house()
+    expect(wall(3, 0, 3, 3)).toEqual([])
+    expect(wall(3, 3, 6, 3)).toEqual([])
+    const [up, ...more] = wall(6, 3, 6, 0)
+    expect(more).toEqual([])
+    expect([up.a.y, up.b.y, Math.abs(up.a.x - up.b.x)]).toEqual([0, 0, 3])
+    expect(areas(l.rooms.map((r) => r.poly))).toEqual([9])
+  })
+
+  it('go round a corner of it as well', () => {
+    const { l, wall } = house()
+    wall(0, 3, 4, 3)
+    expect(wall(4, 3, 4, 0)).toHaveLength(2)
+    expect(areas(l.rooms.map((r) => r.poly))).toEqual([12])
+  })
+
+  it('go on from a room that is up there already', () => {
+    const { p, b, l, wall } = house()
+    addRoom(p, b.id, l.id, rectPoly(v(0, 0), v(4, 4)), 'bedroom')
+    expect(wall(4, 4, 7, 4)).toEqual([])
+    expect(wall(7, 4, 7, 0)).toHaveLength(1)
+    expect(areas(l.rooms.map((r) => r.poly))).toEqual([12, 16])
+  })
+
+  it('are left alone where it could be either side that was meant', () => {
+    const { l, wall } = house()
+    expect(wall(5, 0, 5, 8)).toEqual([])
+    // the outside of a storey smaller than the one below, a wall at a time: nothing is put in on the wrong side of it
+    const two = house()
+    expect(two.wall(0, 0, 7, 0)).toEqual([])
+    expect(two.wall(7, 0, 7, 4)).toEqual([])
+    expect(two.wall(7, 4, 10, 4)).toEqual([])
+    expect(two.wall(10, 4, 10, 8)).toEqual([])
+    expect(two.wall(10, 8, 0, 8)).toHaveLength(1)
+    expect(areas(two.l.rooms.map((r) => r.poly))).toEqual([68])
+    expect(l.rooms).toHaveLength(0)
   })
 })
 

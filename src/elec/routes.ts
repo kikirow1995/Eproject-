@@ -8,7 +8,7 @@
 // drawn into a duct, slung from a catenary wire or clipped to a surface. A
 // route can also be drawn by hand, corner to corner.
 
-import { dist, dist3, fromSite, levelAbove, levelBelow, levelWalls, nearestWall, toSite, v } from '../geom/geom'
+import { closestOnSeg, dist, dist3, fromSite, levelAbove, levelBelow, levelWalls, nearestWall, toSite, v } from '../geom/geom'
 import { headAt, slopeBreaks, toEaves } from '../geom/attic'
 import { merge, type Region } from '../geom/regions'
 import { kept } from '../geom/still'
@@ -770,6 +770,17 @@ export function pathLength(pts: Vec3[]): number {
   let L = 0
   for (let i = 1; i < pts.length; i++) L += dist3(pts[i - 1], pts[i])
   return L
+}
+
+/** How high a run is at a place that it passes, seen from above: where it turns down a wall there, as high as it was when it came to it. */
+export function highOn(path: Vec3[], at: Vec2): number {
+  let best = { off: Infinity, y: path[0]?.y ?? 0 }
+  for (let i = 1; i < path.length; i++) {
+    const [a, b] = [path[i - 1], path[i]]
+    const c = closestOnSeg(at, v(a.x, a.z), v(b.x, b.z))
+    if (c.d < best.off - 0.005) best = { off: c.d, y: a.y + (b.y - a.y) * c.t }
+  }
+  return best.y
 }
 
 /** Installed length of a cable in metres, including the project slack allowance. */

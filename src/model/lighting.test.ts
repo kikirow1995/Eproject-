@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildGraph } from '../elec/network'
 import { rectPoly, v } from '../geom/geom'
 import { assignCircuit, placeAuto } from './auto'
-import { addGang, addSwitchTo, asWired, cableMakeup, deriveSwitching, groupLetter, groupOfLight, groupsOfSwitch, lightingIssues, relay, removeSwitchFrom, setLightGroup, switchSummary, switchWays, terminations, toggleLight, wayOf } from './lighting'
+import { addGang, addSwitchTo, asWired, cableMakeup, deriveSwitching, groupLetter, groupOfLight, groupsOfSwitch, lightingIssues, relay, removeSwitchFrom, setLightGroup, switchSummary, switchWays, terminations, tiedTo, toggleLight, wayOf } from './lighting'
 import { addBoard, addCircuit, addLevel, addRoom, newProject, removePoint } from './ops'
 import type { Cable, ID, Placed, Project } from './types'
 
@@ -352,5 +352,25 @@ describe('which switch works which light', () => {
     expect(between(p, l1, l2)!.role).toBe('switched')
     expect(between(p, l2, sw)!.id).toBe('k3')
     expect(p.cables).toHaveLength(3)
+  })
+})
+
+describe('what goes with a switch or a light', () => {
+  it('is everything in its sets, and which switch works which light', () => {
+    const { p, up, put } = house()
+    const [l1, l2] = [put('light', 1.5, 2), put('light', 3.5, 2)]
+    const sw = put('switch1', 5, 1, 1.2)
+    const other = put('light', 4, 2, 2.4, up.id)
+    setLightGroup(p, l1, groupsOfSwitch(p, sw)[0].id)
+    setLightGroup(p, l2, groupsOfSwitch(p, sw)[0].id)
+    const all = tiedTo(p, sw)
+    expect([...all.ids].sort()).toEqual([l1, l2, sw].sort())
+    expect(all.ties.sort()).toEqual([[sw, l1], [sw, l2]].sort())
+    // the same seen from one of the lights
+    expect(tiedTo(p, l1).ties.sort()).toEqual(all.ties)
+    expect(tiedTo(p, other).ids.has(sw)).toBe(false)
+    // while the lights of a set are being chosen it is that set, whatever is selected
+    expect(tiedTo(p, other, groupsOfSwitch(p, sw)[0].id)).toEqual(tiedTo(p, sw))
+    expect(tiedTo(p, undefined)).toEqual({ ids: new Set(), ties: [] })
   })
 })

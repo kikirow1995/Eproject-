@@ -4,11 +4,11 @@
 
 import * as THREE from 'three'
 import { cablePath, findLevel, tailPath, worldPos } from '../elec/routes'
-import { centroid, pointInPoly, toSite, v } from '../geom/geom'
-import { enclosedRooms } from '../geom/regions'
+import { levelAbove, levelBelow, pointInPoly, sideAttic, toSite, v } from '../geom/geom'
+import { enclosedRooms, roomMiddle } from '../geom/regions'
 import { pointKind } from '../model/catalog'
 import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, worked } from '../model/lighting'
-import { NOTE_KIND } from '../model/notes'
+import { MARK_H, NOTE_KIND } from '../model/notes'
 import { isLinked } from '../model/site'
 import type { Board, Building, Cable, Circuit, ID, NodeRef, Placed, Point, Project, Vec2, Vec3 } from '../model/types'
 import { build, shapeOf, type Built, type Storey } from './building'
@@ -17,6 +17,7 @@ import type { Grip, Ray } from './grip'
 import type { LampSource } from './lamps'
 import { Names, RANK, type Name } from './names'
 import type { Paint } from './paint'
+import { partOn, roofWindowOn, type Part } from './parts'
 import { Runs, type Run } from './runs'
 import { clipPath } from './solid'
 import type { ViewOpts } from './viewer'
@@ -197,8 +198,13 @@ export class Scenery {
     for (const s of this.stands.values()) {
       const b = s.of
       const cur = b.id === o.buildingId ? b.levels.find((l) => l.id === o.levelId) : undefined
+      // an attic over an extension has the wall of the house beside it for one of its own, and the storey that is part of stands with it
+      const under = cur && sideAttic(cur) ? levelBelow(b, cur) : undefined
+      const upTo = cur && Math.max(cur.elevation, (under && levelAbove(b, under)?.elevation) ?? -Infinity) + 0.01
+      const attic = b.levels.find((l) => l.attic && !sideAttic(l))
       s.built.storeys.forEach((l, i) => {
-        l.group.visible = whole || (cur ? l.elevation <= cur.elevation + 0.01 : i === 0)
+        // the attic is over everything, whatever its floor is level with
+        l.group.visible = whole || (cur ? l.elevation <= upTo! && (l.id === cur.id || l.id !== attic?.id) : i === 0)
         this.dress(l, s.near[i])
       })
       // a roof would hide the storey being worked on, so it only goes on when the whole building is on show
@@ -393,13 +399,13 @@ export class Scenery {
       if (fat === undefined) this.fat.set(c.id, (fat = cableMakeup(p, c).cores > 2))
       // one that goes from building to building belongs to none of them
       const home = a.buildingId === b.buildingId && !grounds.has(a.buildingId) ? a.buildingId : 'site'
-      add(home, { id: c.id, path, r: fat ? 0.024 : 0.016, colour: of.circuit.color, through: 0.3 })
+      add(home, { hit: `cable:${c.id}`, path, r: fat ? 0.024 : 0.016, colour: of.circuit.color, through: 0.3 })
       if (hot.has(c.id)) add(home, { path, r: 0.045, colour: 0xff3b4e, through: 0.75 })
     }
     // Cables left as loose ends: drawn as far as they go, with a bead on the end still to be picked up.
     for (const t of (!plain && p.tails) || []) {
       const path = this.tailRun(t.id)
-      if (path) add(this.end(t.from)!.buildingId, { path, r: 0.016, colour: 0xf5a524, through: 0.45, bead: true })
+      if (path) add(this.end(t.from)!.buildingId, { hit: `tail:${t.id}`, path, r: 0.016, colour: 0xf5a524, through: 0.45, bead: true })
     }
     for (const id of new Set([...this.runs.keys(), ...lists.keys()])) {
       const had = this.runs.get(id)
@@ -426,13 +432,27 @@ export class Scenery {
     return clipPath(tailPath(this.p, t), this.cutHeight(from.buildingId))
   }
 
-  /** The nearest cable that a tap lands on. */
-  cableAt(r: Ray): { id: ID; far: number } | undefined {
+  /** The nearest cable, or loose end of one, that a tap lands on. */
+  cableAt(r: Ray, tails?: boolean): Part | undefined {
     if (!this.wires.visible) return undefined
-    let best: { id: ID; far: number } | undefined
+    let best: Part | undefined
     for (const w of this.runs.values()) {
-      const m = w.group.visible ? w.tapped(r) : undefined
+      const m = w.group.visible ? w.tapped(r, tails) : undefined
       if (m && (!best || m.far < best.far)) best = m
+    }
+    return best
+  }
+
+  /**
+   * The window, door, rail or window in a roof that a line comes to first, of those on show: none of them is a piece of its own, but
+   * what is seen there is what is meant. The slopes of an attic are looked through from outside and from in it, but not from a storey below.
+   */
+  partAt(r: Ray): Part | undefined {
+    let best: Part | undefined
+    for (const { of, built } of this.stands.values()) {
+      if (of.grounds) continue
+      const on = new Set(built.storeys.filter((l) => l.group.visible).map((l) => l.id))
+      for (const x of [partOn(of, r, (id) => on.has(id)), built.roof?.visible ? roofWindowOn(of, r) : undefined]) if (x && (!best || x.far < best.far)) best = x
     }
     return best
   }
@@ -520,7 +540,7 @@ export class Scenery {
             for (const r of l.rooms) {
               // with the whole building on show the rooms are shut away behind its walls
               if (allLevels && !r.open && r.source !== 'zone') continue
-              const c = toSite(b, centroid(r.poly))
+              const c = toSite(b, roomMiddle(l, r))
               say({ key: r.id, text: r.name, at: { x: c.x, y: l.elevation + 0.3, z: c.y }, rank: RANK.room, size: 0.24, look: 'room', of: b.id })
             }
           }
@@ -543,8 +563,8 @@ export class Scenery {
         list.push({ key: id, text, at: q, rank: RANK.mark, size: 0.34, look: t, colour })
         this.marks.push({ t, id, at: q, r: 0.2 })
       }
-      for (const x of p.observations) if (!x.resolved && x.buildingId && x.levelId && x.x !== undefined && x.y !== undefined) put('obs', x.id, { buildingId: x.buildingId, levelId: x.levelId, x: x.x, y: x.y, h: x.h ?? 1.2, angle: 0 }, x.code)
-      for (const n of p.notebook ?? []) if (n.at && !n.done) put('note', n.id, { ...n.at, h: 1.2, angle: 0 }, '', NOTE_KIND[n.kind].color)
+      for (const x of p.observations) if (!x.resolved && x.buildingId && x.levelId && x.x !== undefined && x.y !== undefined) put('obs', x.id, { buildingId: x.buildingId, levelId: x.levelId, x: x.x, y: x.y, h: x.h ?? MARK_H, angle: 0 }, x.code)
+      for (const n of p.notebook ?? []) if (n.at && !n.done) put('note', n.id, { ...n.at, h: n.at.h ?? MARK_H, angle: 0 }, '', NOTE_KIND[n.kind].color)
     }
     this.named = list
     this.spell()

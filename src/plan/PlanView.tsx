@@ -1,330 +1,65 @@
+// The plan: the building drawn from above, with everything in it, to look at and to draw on. This is the drawing itself and
+// how it is moved about and zoomed; what a tap or a drag does with the tool in hand is in tools.ts, which 3D shares.
+
 import { Maximize, Minus, Plus } from 'lucide-react'
-import { guardTap, hitUnder, itemNear } from './hit'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, ownSize } from '../elec/cables'
-import { nodeName, routeCorners, routeIssues, routeOf, tailPath, voidBand } from '../elec/routes'
-import {
-  add,
-  bbox,
-  buildingFootprint,
-  centroid,
-  closestOnSeg,
-  crossesItself,
-  dist,
-  fromSite,
-  levelPoints,
-  levelWalls,
-  mul,
-  levelAbove,
-  levelBelow,
-  nearestWall,
-  norm,
-  pointInPoly,
-  polyArea,
-  rectPoly,
-  round,
-  snapV,
-  soundOutline,
-  shapeTurns,
-  stairCount,
-  stairLayout,
-  stairRise,
-  stairTo,
-  stairSteps,
-  sub,
-  toSite,
-  v,
-} from '../geom/geom'
-import { doorOpen } from '../geom/doors'
-import { enclosedRooms } from '../geom/regions'
-import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
+import { routeIssues, routeOf, tailPath, voidBand } from '../elec/routes'
 import { atticLines, headTags } from '../geom/attic'
+import { doorOpen } from '../geom/doors'
+import { bbox, buildingFootprint, centroid, dist, fromSite, levelAbove, levelPoints, pointInPoly, snapV, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
+import { enclosedRooms } from '../geom/regions'
 import { roofForm } from '../geom/roof'
-import { addRoofWindow, placeInSlope } from '../model/attic'
-import { headOver, sideOf } from '../model/place'
-import { traceCorners } from '../model/trace'
-import { ASSET_CATEGORY, FAN_SWEEP, kindName, pointKind } from '../model/catalog'
-import { NOTE_KIND, setNotePlace, setObsPlace, shiftItem, spotBeside } from '../model/notes'
+import { wellOf } from '../geom/stairs'
+import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
+import { pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
-import { insertCorner, legsOf, removeCorner, sameRun } from '../model/legs'
-import { carryAll, goesWith, holdWalls, moveWalls, reshapeRoom, takeHold, type Carried, type Grasp, type Held } from '../model/carry'
-import { clearOfOpenings, fitOpening, openingAt, sizeLike } from '../model/openings'
-import { addSwitchTo, cableMakeup, canSwitch, canTakeGang, groupLetter, groupOfFan, groupOfLight, groupsOfSwitch, isCeilingFan, isSwitch, removeSwitchFrom, switchLetters, switchWays, toggleLight, worked, type Way } from '../model/lighting'
-import {
-  addOpening,
-  addRoom,
-  addLevelLike,
-  addStair,
-  addWall,
-  chainTail,
-  enclosureAt,
-  getLevel,
-  sameNode,
-  seatStair,
-  syncSpaces,
-  uid,
-  uniqueRoomName,
-} from '../model/ops'
-import { readOnly, useHints, useProject, useStore, useUi } from '../model/store'
-import type { Asset, Board, Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Point, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
+import { cableMakeup, isSwitch, switchLetters, switchWays, tiedTo } from '../model/lighting'
+import { NOTE_KIND } from '../model/notes'
+import { setIsOn, workingOf } from '../model/operate'
+import { chainTail, sameNode } from '../model/ops'
+import { isLinked } from '../model/site'
+import { useHints, useStore } from '../model/store'
+import { traceCorners } from '../model/trace'
+import type { Board, Building, ID, Level, NodeRef, Point, Vec2 } from '../model/types'
 import { useSize } from '../ui/kit'
-import { operateAt, setIsOn, workingOf } from '../model/operate'
-import { assignCircuit } from '../model/auto'
-import { addCableCorners, cancelCable, dropBlankNote, finishCable, joinTail, leaveCable, nextLeg, openRingAt, placeAsset, placeBoard, placeItem, placeMark, resumeTail, ringToBoard, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
-import { ROAD_KIND, addRoad, isLinked } from '../model/site'
-import { usualHeight } from '../model/usual'
-import { GROUND_KIND, addGround, groundSize } from '../model/ground'
-import { OtherBuilding, Roads, Rooms, StairMark, Walls, standsAt } from './Fabric'
-import { GardenDefs, GardenDraft, GardenHandles, GardenLayer } from './GardenLayer'
-import { Follow, Mouse } from './Follow'
-import { NextWall, typedLength } from './NextWall'
 import { clearPlace, glide, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
-import { PointerSet, isMouseWheel } from './pointers'
-import { useStepBack } from './stepBack'
-import { Drawing, TraceBar } from './Tracing'
-import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
-import { NAMED_FROM, boardOff, boardWords, equipAt, faceOut, letterAt, nameAt, offWall, symSize, turnOf } from './marks'
-import { RoomNames } from './RoomNames'
+import { DrawBars } from './DrawBars'
+import { OtherBuilding, Roads, Rooms, StairMark, Walls, standsAt } from './Fabric'
+import { Follow } from './Follow'
+import { GardenDefs, GardenLayer } from './GardenLayer'
+import { Handles, OutdoorHandles } from './Handles'
+import { guardTap, hitUnder, itemNear } from './hit'
+import { flatInk } from './ink'
+import { AssetItem, BoardItem, CableLine, NoteMark, PointItem, type DrawnCable } from './Items'
+import { boardOff, faceOut, offWall, symSize, turnOf } from './marks'
 import { KIT_NAMED_FROM, bandOf, blotsOf, kitOnScreen, kitSides, letterSides, onScreen, scalesOf } from './names'
+import { PointerSet, isMouseWheel } from './pointers'
+import { RoomNames } from './RoomNames'
+import { BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
+import { usePlanTools } from './tools'
+import { Drawing } from './Tracing'
 
-type Gesture =
+/** What a hand on the plan is doing: moving the drawing about, zooming it with two fingers, or using the tool in hand. */
+type Hand =
   | { kind: 'pan'; sx: number; sy: number; view: View; moved: boolean; tapHit?: string | null }
   | { kind: 'pinch'; ids: [number, number]; d0: number; mx: number; my: number; view: View }
-  | { kind: 'rect'; a: Vec2 }
-  | { kind: 'measure'; a: Vec2 }
-  | { kind: 'vertex'; roomId: ID; i: number; grab: Vec2; held: Grasp; sx: number; sy: number; moved: boolean }
-  | { kind: 'edge'; roomId: ID; i: number; start: Vec2; held: Grasp; sx: number; sy: number; moved: boolean }
-  | { kind: 'room'; roomId: ID; start: Vec2; carried: Carried; sx: number; sy: number; moved: boolean }
-  | { kind: 'item'; t: 'point' | 'board' | 'asset' | 'obs' | 'note' | 'opening' | 'stair' | 'roofwin'; id: ID; sx: number; sy: number; moved: boolean; grab?: Vec2 }
-  | { kind: 'wall'; a: Vec2; fresh: boolean; sx: number; sy: number; moved: boolean }
-  | { kind: 'stairs'; a: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'zone'; a: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'wend'; held: Held; anchors: Vec2[]; grab: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'wallmove'; id: ID; start: Vec2; a: Vec2; b: Vec2; held: Held; sx: number; sy: number; moved: boolean }
-  /** The drawing being traced over, or one of the two crosses its size is set by. */
-  | { kind: 'under'; start: Vec2; at: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'mark'; i: number; grab: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'building'; id: ID; start: Vec2; origin: Vec2; sx: number; sy: number; moved: boolean }
-  /** A corner of a road, path or garden surface; `insert` makes a new one there once it is dragged. */
-  | { kind: 'rvertex'; roadId: ID; i: number; garden?: boolean; insert?: boolean; grab: Vec2; sx: number; sy: number; moved: boolean }
-  | { kind: 'gmove'; id: ID; start: Vec2; pts: Vec2[]; sx: number; sy: number; moved: boolean }
-  /** A corner of a cable; `via` is its corners as they were when the drag began, and `last` the last change it made. */
-  | { kind: 'via'; cableId: ID; i: number; insert: boolean; via?: Vec2[]; last?: (d: Project) => void; sx: number; sy: number; moved: boolean }
-  /** Drawing a cable's run freehand: `start` is the item it sets off from when no cable was under way. */
-  | { kind: 'draw'; start?: NodeRef; pts: Vec2[]; sx: number; sy: number; moved: boolean; tapHit: string | null }
-
-/** A cable as it is drawn on the plan. */
-interface DrawnCable {
-  id: ID
-  d: string
-  /** Its corners, the way of the site. */
-  pts: Vec2[]
-  /** The parts of it in the ceiling or under the floor that is being looked at. */
-  dIn: string
-  risers: { at: Vec2; up: boolean }[]
-  color: string
-  role: Cable['role']
-  cores: number
-  tag: string
-  circuitId: ID
-  issue?: 'fail' | 'warn'
-  mid: Vec2
-}
-
-/** Walls in hand, and the rooms that go with them. */
-const movingWith = (h: Held) => new Set([...h.walls, ...h.beside].map((x) => x.id))
-
-interface SnapOpt {
-  /** Rooms and walls that are on the move themselves, and so are no guide. */
-  except?: Set<ID>
-  /** Drawn walls are among them: the outlines of the spaces that follow those are no guide either. */
-  walls?: boolean
-  /** Line up square with these when nothing closer is found. */
-  anchors?: Vec2[]
-}
+  | { kind: 'tool' }
 
 /** The last jump to something found, and the last request to fit the screen, that were acted on — and where the plan was when it was last left. */
 let jumped: object | undefined
 let fittedFor: number | undefined
 let lastView: { key: string; view: View } = { key: '', view: { cx: 0, cy: 0, k: 60 } }
 
-/** Every drag is one change to the job, told apart from the one before it by its number. */
-let drags = 0
-
 /** As far out as the plan can be zoomed, in dots to the metre: a site a mile across still fits a phone. */
-/** One and the same for every job without a garden, so that nothing is worked out again for it. */
-const NOTHING_LAID: Ground[] = []
 const MIN_K = 0.25
 const MAX_K = 400
 const clampK = (k: number) => Math.max(MIN_K, Math.min(MAX_K, k))
 
 const deg = (r: number) => (r * 180) / Math.PI
-const roadLength = (pts: Vec2[]) => pts.reduce((n, q, i) => (i ? n + Math.hypot(q.x - pts[i - 1].x, q.y - pts[i - 1].y) : 0), 0)
-/** The colour a stretch of a hand-drawn run is shown in, by where it is run. */
-const legColor = (leg: Leg | null | undefined) => (leg ? `var(--leg-${leg.in})` : 'var(--accent)')
-
-/** One cable on the plan. Drawn again only when something about it has changed, not for every move of the mouse. */
-const CableLine = memo(function CableLine({ c, k, selected, lit, inVoid, work }: { c: DrawnCable; k: number; selected: boolean; lit: boolean; inVoid: boolean; work?: 'hot' | 'dead' }) {
-  const px = (n: number) => n / k
-  // a switch drop is dashed, a switched feed dash-dotted, and anything with three cores is a double line
-  const dash = c.role === 'switch' ? '5 4' : c.role === 'switched' ? '9 3 2 3' : undefined
-  const w = (selected ? 3 : 2) + (c.cores > 2 ? 2.6 : 0)
-  return (
-    <g data-hit={`cable:${c.id}`} style={{ cursor: 'pointer' }} opacity={work === 'dead' ? 0.22 : undefined}>
-      {work === 'hot' && <path d={c.d} className="op-hot" strokeWidth={w + 4.5} vectorEffect="non-scaling-stroke" />}
-      {(selected || lit) && <path d={c.d} stroke={lit ? 'var(--bad)' : '#fff'} strokeWidth={w + 5} opacity={0.55} vectorEffect="non-scaling-stroke" />}
-      {inVoid ? (
-        <>
-          {/* what is not in this space is only hinted at; what is in it is drawn in full */}
-          <path d={c.d} stroke={c.color} strokeWidth={1.2} strokeDasharray="2 5" vectorEffect="non-scaling-stroke" opacity={0.4} />
-          {c.dIn && <path d={c.dIn} stroke={c.color} strokeWidth={w + 0.6} strokeDasharray={dash} vectorEffect="non-scaling-stroke" />}
-        </>
-      ) : (
-        <path d={c.d} stroke={c.color} strokeWidth={w} strokeDasharray={dash} vectorEffect="non-scaling-stroke" opacity={0.92} />
-      )}
-      {c.cores > 2 && <path d={inVoid ? c.dIn || 'M0 0' : c.d} stroke="var(--plan-bg)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
-      <path d={c.d} stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" />
-      {c.tag && k > 55 && (
-        <text x={c.mid.x} y={c.mid.y - px(6)} textAnchor="middle" fontSize={px(9)} className="plan-cable-tag" fill={c.color}>
-          {c.tag}
-        </text>
-      )}
-      {c.issue && (
-        <g transform={`translate(${c.mid.x} ${c.mid.y}) scale(${px(1)})`}>
-          <path d="M 0 -9 L 9 7 L -9 7 Z" fill={c.issue === 'fail' ? 'var(--bad)' : 'var(--warn)'} stroke="var(--plan-bg)" strokeWidth={1.5} strokeLinejoin="round" />
-          <text x={0} y={5} textAnchor="middle" fontSize={11} fontWeight={900} fill="#111">
-            !
-          </text>
-        </g>
-      )}
-    </g>
-  )
-})
-
-/** A note put down on the plan: a slip of paper with its corner turned up, in the colour of the kind of note it is. */
-function NoteMark({ color, selected }: { color: string; selected: boolean }) {
-  return (
-    <g strokeLinejoin="round" strokeLinecap="round">
-      <path d="M -0.95 -0.95 H 0.95 V 0.3 L 0.3 0.95 H -0.95 Z" fill={color} stroke={selected ? '#fff' : 'rgba(0,0,0,.55)'} strokeWidth={selected ? 2.4 : 1} vectorEffect="non-scaling-stroke" />
-      <path d="M 0.95 0.3 H 0.3 V 0.95 Z" fill="rgba(0,0,0,.35)" />
-      <path d="M -0.5 -0.4 H 0.5 M -0.5 0 H 0.5 M -0.5 0.4 H 0" stroke="#111" strokeWidth={1.3} fill="none" vectorEffect="non-scaling-stroke" />
-    </g>
-  )
-}
-
-/** One item on the plan, drawn again only when something about it has changed. */
-const PointItem = memo(function PointItem(props: {
-  pt: Point
-  k: number
-  color: string
-  dim: boolean
-  selected: boolean
-  /** A cable is being drawn from it, or the next item will be wired from it. */
-  from: boolean
-  target: boolean
-  /** Works, or is worked by, what is selected. */
-  tied: boolean
-  letter?: string
-  /** The side of it its letter goes, where it is not the usual one. */
-  side?: number
-  /** What the wiring makes of a switch. */
-  way?: Way
-  /** From where it is held out to the face of its wall, metres. */
-  out: number
-  labels: boolean
-  inVoid: boolean
-  /** While the switches are being worked: whether it is on, off or without a supply; a switch is there to be pressed. */
-  work?: 'on' | 'off' | 'dead' | 'press' | 'pressed'
-  spin?: boolean
-}) {
-  const { pt, k, color, dim, selected, from, inVoid, work } = props
-  const px = (n: number) => n / k
-  const sym = symSize(k)
-  const wallM = pointKind(pt.kind).mount === 'wall'
-  const off = offWall(pt.kind, pt.angle, sym, props.out)
-  const name = nameAt(pt.kind, pt.angle, sym, props.letter ? px(11.5) : 0)
-  return (
-    <g data-hit={`point:${pt.id}`} transform={`translate(${pt.x + off.x} ${pt.y + off.y})`} style={{ cursor: 'pointer' }} opacity={work === 'dead' ? 0.35 : undefined}>
-      {(work === 'press' || work === 'pressed') && <circle r={sym * 1.4} className={`op-ring ${work === 'pressed' ? 'on' : ''}`} vectorEffect="non-scaling-stroke" />}
-      {work === 'on' && !props.spin && <circle r={sym * 1.5} className="op-lit" />}
-      {(selected || from || props.target) && (
-        <circle r={sym * 1.9} fill={from ? 'var(--accent-soft)' : 'var(--blue-soft)'} stroke={from ? 'var(--accent)' : 'var(--blue)'} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeDasharray={selected ? undefined : '4 3'} />
-      )}
-      {!selected && props.tied && <circle r={sym * 1.7} fill="var(--tie-soft)" stroke="var(--tie)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
-      {/* a ceiling fan: the sweep of its blades, to size */}
-      {isCeilingFan(pt.kind) && <circle r={FAN_SWEEP} fill="none" stroke={color} strokeWidth={1} strokeDasharray="5 4" opacity={dim ? 0.2 : 0.55} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
-      {/* from the ceiling, or from under the floor, what is on the walls is further off: drawn fainter */}
-      <g transform={`scale(${sym})`} opacity={inVoid && wallM ? 0.62 : 1}>
-        <PointSymbol kind={pt.kind} color={color} selected={selected} dim={dim} turn={turnOf(pt.kind, pt.angle)} way={props.way} spin={props.spin} />
-      </g>
-      <circle r={px(work ? 19 : 15)} fill="transparent" />
-      {props.letter && (
-        <text {...letterAt(pt.kind, pt.angle, sym, props.side)} fontSize={px(11.5)} className="plan-sw-letter">
-          {props.letter}
-        </text>
-      )}
-      {props.labels && k > NAMED_FROM && pt.label && !dim && !inVoid && (
-        <text {...name} fontSize={px(9.5)} className="plan-pt-label">
-          {pt.label}
-        </text>
-      )}
-      {/* seen from the ceiling or from under the floor, something on a wall is a drop: how far up the wall it is */}
-      {inVoid && wallM && k > 38 && !dim && (
-        <text {...name} fontSize={px(9.5)} className="plan-pt-label plan-drop-tag">
-          {Math.round(pt.h * 1000)} up
-        </text>
-      )}
-    </g>
-  )
-})
-
-/** A board, by its symbol against its wall. */
-const BoardItem = memo(function BoardItem({ b, k, out, selected, from, named }: { b: Board; k: number; out: number; selected?: boolean; from: boolean; named: boolean }) {
-  const sym = symSize(k)
-  const pillar = b.kind === 'feeder-pillar'
-  const off = boardOff(b, sym, out)
-  return (
-    <g data-hit={`board:${b.id}`} transform={`translate(${b.x + off.x} ${b.y + off.y})`} style={{ cursor: 'pointer' }}>
-      {(selected || from) && <circle r={sym * 2.1} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
-      <g transform={`rotate(${pillar ? 0 : deg(b.angle) - 90}) scale(${sym})`}>
-        <BoardSymbol selected={selected} pillar={pillar} />
-      </g>
-      <circle r={16 / k} fill="transparent" />
-      {named && (
-        <text {...boardWords(b, sym)} fontSize={10 / k} className="plan-pt-label" style={{ fontWeight: 800 }}>
-          {b.name}
-        </text>
-      )}
-    </g>
-  )
-})
-
-/** Something on the asset register that is not drawn as anything else: the ground it takes up, and its letter. */
-const AssetItem = memo(function AssetItem({ a, k, selected, named, side }: { a: Asset; k: number; selected: boolean; named: boolean; side?: number }) {
-  const sym = symSize(k)
-  const cat = ASSET_CATEGORY[a.category]
-  return (
-    <g data-hit={`asset:${a.id}`} transform={`translate(${a.x} ${a.y})`} style={{ cursor: 'pointer' }}>
-      <rect x={-a.w / 2} y={-a.d / 2} width={a.w} height={a.d} fill={cat.color} fillOpacity={0.18} stroke={cat.color} strokeWidth={1} vectorEffect="non-scaling-stroke" rx={0.03} />
-      <g transform={`scale(${sym * 0.95})`}>
-        <AssetSymbol color={cat.color} selected={selected} letter={cat.label[0]} />
-      </g>
-      <circle r={15 / k} fill="transparent" />
-      {named && (
-        <text {...equipAt(sym, side)} fontSize={10 / k} className="plan-pt-label">
-          {a.name}
-        </text>
-      )}
-    </g>
-  )
-})
-
 export function PlanView() {
-  const p = useProject()
-  const ui = useUi()
   const hints = useHints()
-  const { mutate, setUi, select, toast, toastWith } = useStore.getState()
   const [ref, size] = useSize<HTMLDivElement>()
   const [view, setViewState] = useState<View>({ cx: 4.5, cy: 3.5, k: 60 })
   /** The view as it will be once this frame is drawn: several moves can arrive between two frames. */
@@ -377,49 +112,37 @@ export function PlanView() {
     },
     [],
   )
-  const [draft, setDraft] = useState<{ t: 'rect' | 'measure' | 'wall' | 'stairs' | 'zone'; a: Vec2; b: Vec2 } | null>(null)
-  const [poly, setPoly] = useState<Vec2[]>([])
-  /** Places tapped on the drawing being traced over, to set its size by; and whether its size is being set again. */
-  const [marks, setMarks] = useState<Vec2[]>([])
-  const [resize, setResize] = useState(false)
-  /** The length typed for the next wall. */
-  const [nextLen, setNextLen] = useState('')
-  const [mouse] = useState(() => new Mouse())
-  /** A cable route being drawn freehand, in site plan coordinates. */
-  const [trace, setTrace] = useState<Vec2[] | null>(null)
-  /** A road, path or yard being drawn: its corners so far, in site plan coordinates. */
-  const [roadPts, setRoadPts] = useState<Vec2[]>([])
   /** Set when a tap on the plan itself changes building: the view stays where it is. */
   const keepView = useRef(false)
   const ptrs = useRef(new PointerSet())
-  const gesture = useRef<Gesture | null>(null)
+  const hand = useRef<Hand | null>(null)
   /** The pointer that a one-finger gesture belongs to. */
   const active = useRef<number | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const sizeRef = useRef(size)
   sizeRef.current = size
-  const lastTap = useRef<{ hit: string; at: number } | null>(null)
-  /** Something is being dragged: only what goes with it is drawn afresh, and the rest when it comes to rest. `was`: the job as it stood before. */
-  const [held, setHeld] = useState<{ was: Project; walls: boolean } | null>(null)
 
-  const building: Building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
-  const level: Level = building.levels.find((l) => l.id === ui.levelId) ?? building.levels[0]
-  const below = useMemo(() => levelBelow(building, level), [building, level])
-  const walls = useMemo(() => levelWalls(level), [level])
+  // ── The tools, and what they are to know of this view ──
+  const tools = usePlanTools({
+    k: () => view.k,
+    screen: (q) => {
+      const vw = viewRef.current
+      return { x: (q.x - vw.cx) * vw.k + size.w / 2, y: (q.y - vw.cy) * vw.k + size.h / 2 }
+    },
+    near: (at, not) => {
+      const r = svgRef.current?.getBoundingClientRect()
+      return r ? itemNear(svgRef.current, at.x + r.left, at.y + r.top, not) : null
+    },
+    goTo: (buildingId, levelId) => {
+      // the plan stays where it is, though it is of another building now
+      keepView.current = buildingId !== building.id
+      useStore.getState().setUi({ buildingId, levelId })
+    },
+  })
+  const { p, ui, building, level, below, walls, siteMode, drawing, grounds, onGrounds, roads, gardens, voidView, held, sel, selRoom, selWell, selCable, selRoad, selGround } = tools
   const attic = useMemo(() => (level.attic ? atticLines(building, level, 1.5) : null), [building, level])
-  const siteMode = ui.tool === 'site'
-  const drawing = level.underlay
-  /** The two places its size is worked out from are being chosen. */
-  const sizing = !!drawing && (resize || !drawing.scaled)
-  const grounds = useMemo(() => p.buildings.find((b) => b.grounds), [p.buildings])
-  const onGrounds = !!building.grounds
-  const roads = p.roads ?? []
-  const gardens = p.ground ?? NOTHING_LAID
   /** Where the buildings stand, for the names in the garden to keep clear of. */
   const footprints = useMemo(() => p.buildings.flatMap((b) => (b.grounds ? [] : buildingFootprint(b).map((r) => r.map((q) => toSite(b, q))))), [p.buildings])
-  /** Looking at what is over the ceiling, or under the floor, rather than at the room itself. */
-  const voidView: 'ceiling' | 'floor' | null = !siteMode && !onGrounds && (ui.face === 'ceiling' || ui.face === 'floor') ? ui.face : null
-
   // ── View helpers ──
   const toSiteXY = useCallback(
     // from the view as it stands this instant, which while the plan is being slid is ahead of the one last drawn
@@ -430,88 +153,9 @@ export function PlanView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [size, view],
   )
-  const toLocal = useCallback((sx: number, sy: number): Vec2 => fromSite(building, toSiteXY(sx, sy)), [building, toSiteXY])
   const evXY = (e: { clientX: number; clientY: number }) => {
     const r = ref.current!.getBoundingClientRect()
     return { x: e.clientX - r.left, y: e.clientY - r.top }
-  }
-
-  const itemOf = (proj: Project, n: NodeRef) => (n.t === 'b' ? proj.boards.find((x) => x.id === n.id) : proj.points.find((x) => x.id === n.id))
-  /** A cable's two ends and the corners between, in the plan coordinates of its 'a' end's building. */
-  const cableEnds = (proj: Project, cb: Cable): { home: Building; a: Vec2; b: Vec2 } | undefined => {
-    const a = itemOf(proj, cb.a)
-    const b = itemOf(proj, cb.b)
-    const home = proj.buildings.find((x) => x.id === a?.buildingId)
-    const far = proj.buildings.find((x) => x.id === b?.buildingId)
-    if (!a || !b || !home || !far) return undefined
-    return { home, a: v(a.x, a.y), b: fromSite(home, toSite(far, v(b.x, b.y))) }
-  }
-  /** Pull a point square with others nearby, so that runs stay parallel to the walls. */
-  const square = (q: Vec2, to: Vec2[]): Vec2 => {
-    const tol = 9 / view.k
-    let out = q
-    for (const n of to) {
-      if (Math.abs(out.x - n.x) < tol) out = v(n.x, out.y)
-      if (Math.abs(out.y - n.y) < tol) out = v(out.x, n.y)
-    }
-    return out
-  }
-  // ── The cable being drawn ──
-  const cd = ui.cableDraft
-  /** Where the cable being drawn has got to, on the site. */
-  const tipOf = (): Vec2 | undefined => (cd ? cd.pts[cd.pts.length - 1]?.at ?? siteOf(p, cd.from) : undefined)
-  /** A corner for the cable being drawn at a place on the site: on the grid, and square with where the run has got to. */
-  const cornerAt = (site: Vec2): Vec2 => {
-    const tip = tipOf()
-    const from = tip ? [fromSite(building, tip)] : []
-    let q = square(snapV(fromSite(building, site), 0.05), from)
-    if (voidView) {
-      // over a wall, the corner goes on the line of the wall: from there the run can be taken down (or up) it
-      const nw = nearestWall(walls, q, Math.max(0.12, 9 / view.k))
-      if (nw) q = square(nw.pt, from)
-    }
-    return toSite(building, q)
-  }
-  /** Turn a line drawn freehand into corners: the wobble taken out, and runs that are nearly square made square. */
-  const tidyTrace = (pts: Vec2[], from: Vec2): Vec2[] => {
-    const tol = 7 / view.k
-    // Douglas–Peucker: keep only the points the line really turns at
-    const keep = (a: number, b: number, out: number[]) => {
-      let worst = 0
-      let at = -1
-      for (let i = a + 1; i < b; i++) {
-        const d = closestOnSeg(pts[i], pts[a], pts[b]).d
-        if (d > worst) {
-          worst = d
-          at = i
-        }
-      }
-      if (at >= 0 && worst > tol) {
-        keep(a, at, out)
-        out.push(at)
-        keep(at, b, out)
-      }
-    }
-    const idx: number[] = []
-    if (pts.length > 1) keep(0, pts.length - 1, idx)
-    const rough = [...idx.map((i) => pts[i]), pts[pts.length - 1]].map((q) => fromSite(building, q))
-    const out: Vec2[] = []
-    let prev = fromSite(building, from)
-    for (const q of rough) {
-      const g = snapV(q, 0.05)
-      const dx = Math.abs(q.x - prev.x)
-      const dy = Math.abs(q.y - prev.y)
-      // within about 14° of square to the building: make it square
-      if (dx < dy * 0.25) g.x = prev.x
-      else if (dy < dx * 0.25) g.y = prev.y
-      if (dist(g, prev) < 0.12) continue
-      // a corner that turns out to be in line with the two before it is no corner
-      const before = out.length > 1 ? out[out.length - 2] : out.length === 1 ? fromSite(building, from) : undefined
-      if (before && out.length && closestOnSeg(out[out.length - 1], before, g).d < 0.03) out.pop()
-      out.push(g)
-      prev = g
-    }
-    return out.map((q) => toSite(building, q))
   }
 
   const fit = useCallback(() => {
@@ -639,481 +283,7 @@ export function PlanView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.focus?.nonce, size.w > 0])
 
-  useEffect(() => {
-    setPoly([])
-    setNextLen('')
-    setMarks([])
-    setResize(false)
-    setDraft(null)
-    setTrace(null)
-    setRoadPts([])
-    mouse.move(null)
-  }, [ui.tool, ui.levelId, mouse])
-  // a cable being drawn is kept from storey to storey, but not from tool to tool
-  useEffect(() => {
-    if (ui.tool !== 'connect' && useStore.getState().ui.cableDraft) cancelCable()
-  }, [ui.tool])
-
-
-  // ── Snapping ──
-  const snap = useCallback(
-    (pt: Vec2, o: SnapOpt = {}): Vec2 => {
-      const tol = 11 / view.k
-      const levels = below ? [level, below] : [level]
-      const segs: { a: Vec2; b: Vec2 }[] = []
-      const corners: Vec2[] = []
-      for (const l of levels) {
-        for (const r of l.rooms) {
-          if (o.except?.has(r.id)) continue
-          // the outline of a space follows its walls: with some of those on the move it is no guide
-          if (o.walls && l === level && r.source === 'walls') continue
-          for (let i = 0; i < r.poly.length; i++) {
-            corners.push(r.poly[i])
-            segs.push({ a: r.poly[i], b: r.poly[(i + 1) % r.poly.length] })
-          }
-        }
-        for (const w of l.walls ?? []) {
-          if (o.except?.has(w.id)) continue
-          corners.push(w.a, w.b)
-          segs.push({ a: w.a, b: w.b })
-        }
-        for (const st of l.stairs ?? []) corners.push(...stairLayout(st, stairCount(st, stairRise(building, l, st))).outline)
-      }
-      let best: { p: Vec2; d: number } | null = null
-      for (const q of corners) {
-        const d = dist(pt, q)
-        if (d < tol && (!best || d < best.d)) best = { p: q, d }
-      }
-      if (best) return best.p
-      let edge: { p: Vec2; d: number; a: Vec2; b: Vec2 } | null = null
-      for (const sg of segs) {
-        const c = closestOnSeg(pt, sg.a, sg.b)
-        if (c.d < tol * 0.8 && (!edge || c.d < edge.d)) edge = { p: c.pt, d: c.d, a: sg.a, b: sg.b }
-      }
-      if (edge) {
-        // meeting a wall square-on from where the line started is what is nearly always wanted
-        for (const an of o.anchors ?? []) {
-          const dx = edge.b.x - edge.a.x
-          const dy = edge.b.y - edge.a.y
-          const cands: Vec2[] = []
-          if (Math.abs(dx) > 1e-6) {
-            const t = (an.x - edge.a.x) / dx
-            if (t >= 0 && t <= 1) cands.push(v(an.x, edge.a.y + dy * t))
-          }
-          if (Math.abs(dy) > 1e-6) {
-            const t = (an.y - edge.a.y) / dy
-            if (t >= 0 && t <= 1) cands.push(v(edge.a.x + dx * t, an.y))
-          }
-          const hit = cands.find((c) => dist(c, pt) < tol)
-          if (hit) return hit
-        }
-        return edge.p
-      }
-      const g = snapV(pt, 0.05)
-      for (const an of o.anchors ?? []) {
-        if (Math.abs(g.x - an.x) < tol) g.x = an.x
-        if (Math.abs(g.y - an.y) < tol) g.y = an.y
-      }
-      return g
-    },
-    [view.k, level, below],
-  )
-
-  const wallPlace = useCallback(
-    (local: Vec2, h: number, max = 0.9, kind?: string): Placed => {
-      const nw = nearestWall(walls, local, max)
-      if (nw) {
-        // beside a door or a window, not in it
-        const at = clearOfOpenings(level, nw.pt, h, kind)
-        const out = sideOf(level, nw, kind, Math.max(nw.wall.thickness / 2, 12 / view.k))
-        return { buildingId: building.id, levelId: level.id, x: round(at.x, 0.01), y: round(at.y, 0.01), h, angle: Math.atan2(out.y, out.x) }
-      }
-      const g = snapV(local, 0.05)
-      return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h, angle: Math.PI / 2 }
-    },
-    [walls, building.id, level, view.k],
-  )
-
-  const placeFor = useCallback(
-    (kind: string, local: Vec2): Placed => {
-      const k = pointKind(kind)
-      if (k.mount === 'wall') {
-        const at = wallPlace(local, k.h, undefined, kind)
-        const h = usualHeight(p, at, kind, ui.placeH)
-        // at another height it may be clear of a window that it would have been in
-        return h === at.h ? at : wallPlace(local, h, undefined, kind)
-      }
-      const g = snapV(local, 0.05)
-      return { buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: k.mount === 'ceiling' ? headOver(building, level, g) : k.h, angle: 0 }
-    },
-    [wallPlace, building, level, p, ui.placeH],
-  )
-  /** The height last spoken of, so that it is said once and not at every tap. */
-  const spoken = useRef('')
-
-  // ── Undo, part-way through drawing something ──
-  /** Corners put down of what is being drawn. */
-  const corners = ui.tool === 'wall' || ui.tool === 'poly' ? poly.length : ui.tool === 'road' || ui.tool === 'ground' ? roadPts.length : ui.tool === 'connect' && cd ? cd.pts.length || (cd.joined ? 0 : 1) : 0
-  /** Of the run of walls being drawn, which of its corners put a wall in. One tapped along a wall that was there already did not. */
-  const laid = useRef<boolean[]>([])
-  // with a run of walls the last corner is the last wall too: there Undo goes on to do its usual work
-  useStepBack(corners, () => {
-    if (ui.tool === 'connect') undoCableCorner()
-    else if (ui.tool === 'road' || ui.tool === 'ground') setRoadPts(roadPts.slice(0, -1))
-    else {
-      setPoly(poly.slice(0, -1))
-      if (ui.tool === 'wall' && poly.length > 1) {
-        const { past, project } = useStore.getState()
-        const at = (d?: Project | null) => d?.buildings.find((b) => b.id === building.id)?.levels.find((l) => l.id === level.id)?.walls
-        // no wall went in with it, or the last thing done was not that wall: it is only the corner that goes
-        return !laid.current[poly.length - 2] || at(past[past.length - 1]) === at(project)
-      }
-    }
-    return true
-  })
-
-  // ── Walls, stairs and labels ──
-  const lvOf = (d: Project) => getLevel(d, building.id, level.id)
-
-  /** Add a wall to the run being drawn and carry on from its far end. */
-  const commitWall = (a: Vec2, b: Vec2, chain: Vec2[]) => {
-    if (dist(a, b) < 0.05) {
-      // tapping the last corner again ends the run
-      setPoly([])
-      return
-    }
-    const had = new Set(level.rooms.map((r) => r.id))
-    const was = useStore.getState().project
-    mutate((d) => void addWall(d, building.id, level.id, a, b, ui.wallThickness || undefined))
-    const run = chain.length ? chain : [a]
-    laid.current = [...laid.current.slice(0, run.length - 1), useStore.getState().project !== was]
-    const closes = run.length >= 2 && dist(b, run[0]) < 0.012
-    const made = useStore.getState().project?.buildings.find((x) => x.id === building.id)?.levels.find((x) => x.id === level.id)?.rooms.find((r) => !had.has(r.id))
-    setNextLen('')
-    // a run that has just closed something in is finished; otherwise carry on from its end
-    setPoly(closes || made ? [] : [...run, b])
-    if (made) toastWith('That closes in a new space', { label: 'Name it', run: () => setUi({ labelRoom: made.id }) })
-  }
-
-  /** Where the next wall ends, tapped at `q`: as far as was typed, if anything was — then a tap only says which way. */
-  const wallEnd = (from: Vec2, q: Vec2): Vec2 => {
-    const len = typedLength(nextLen)
-    if (!len || dist(from, q) < 0.05) return q
-    const d = norm(sub(q, from))
-    // near enough square with the building is meant to be square
-    const way = Math.abs(d.x) < 0.14 ? v(0, Math.sign(d.y)) : Math.abs(d.y) < 0.14 ? v(Math.sign(d.x), 0) : d
-    return snapV(add(from, mul(way, len)), 0.001)
-  }
-
-  /** The staircase the stairs tool would put down: bottom step at `a`, climbing towards `b` (or up the screen). */
-  const stairAtDrag = (a: Vec2, b?: Vec2): Omit<Stair, 'id' | 'name'> => {
-    const n = stairSteps(stairRise(building, level))
-    const shape = ui.stairShape ?? 'straight'
-    let going = 0.22
-    // a straight flight takes its length from the drag; a turning one only its direction
-    if (b && shape === 'straight') going = Math.max(0.1, Math.min(10, round(dist(a, b) / Math.max(1, n - 1), 0.005)))
-    return { x: round(a.x, 0.01), y: round(a.y, 0.01), angle: b ? Math.atan2(b.y - a.y, b.x - a.x) : -Math.PI / 2, width: 0.9, going, turns: shapeTurns(shape, n) }
-  }
-
-  const placeStair = (a: Vec2, b?: Vec2) => {
-    if (level.attic) return toast('There is only the roof above an attic. To bring stairs up to it, put them in on the storey below.')
-    const above = !!levelAbove(building, level)
-    mutate((d) => {
-      // stairs have to lead somewhere: with nothing above yet, the next storey goes on with them
-      const added = above ? undefined : addLevelLike(d, building.id, level.id)
-      const st = addStair(d, building.id, level.id, stairAtDrag(a, b))
-      const lv = lvOf(d)
-      if (!st) return
-      // put down beside a wall: sit against it instead of astride it
-      if (lv) seatStair(lv, st, stairCount(st, stairRise(building, level, st)))
-      const to = added ?? stairTo(building, level, st)
-      const name = to?.name ?? ''
-      const loft = to?.attic ? (to.attic.over ? 'side' : 'main') : undefined
-      setTimeout(() => {
-        // the panel is not opened for it: a tap on the stairs does that
-        setUi({ tool: 'select', selection: null })
-        toast(!above ? `Stairs placed, and ${name} added above for them to lead to. Tap the stairs to change them` : loft === 'main' ? 'Stairs placed, up to the attic. For another full storey instead, use Add level in the list of levels' : loft ? `Stairs placed, up to the ${name.toLowerCase()}` : 'Stairs placed — tap them to set the steps and turns', !above || loft ? 5000 : undefined)
-      })
-    })
-  }
-
-  /** Let a window into the slope of the roof at a place, or build a dormer out of it. */
-  const addToSlope = (kind: 'window' | 'dormer', at: Vec2) => {
-    let made = false
-    mutate((d) => {
-      const b = d.buildings.find((x) => x.id === building.id)
-      const l = lvOf(d)
-      made = !!b && !!l && !!addRoofWindow(b, l, kind, at)
-    })
-    if (!made) toast(kind === 'dormer' ? 'There is not the height for a dormer there. Tap a steeper or a taller part of the roof.' : 'There is no slope there for a window. Tap inside the attic.')
-    else if (ui.selection) select(null)
-  }
-
-  /** Name whatever space is at a position, making it a space first if walls close it in. */
-  const labelAt = (local: Vec2) => {
-    const inside = level.rooms.filter((r) => pointInPoly(local, r.poly)).sort((a, b) => Number(!!a.open) - Number(!!b.open) || Math.abs(polyArea(a.poly)) - Math.abs(polyArea(b.poly)))[0]
-    if (inside) {
-      setUi({ labelRoom: inside.id })
-      return
-    }
-    const poly = enclosureAt(level, local)
-    if (!poly) {
-      toast('Nothing closes this area in. Drag a box to label an open area.')
-      return
-    }
-    const id = uid()
-    mutate((d) => {
-      const l = lvOf(d)
-      if (l) l.rooms.push({ id, name: uniqueRoomName(l, 'Space'), type: 'other', poly, source: 'walls' })
-    })
-    setUi({ labelRoom: id })
-  }
-
-  // ── Actions on tap ──
-  /** The last place tapped, on the site, and when. */
-  const tapped = useRef<{ at: Vec2; when: number } | null>(null)
-  const tapAt = (sx: number, sy: number, hit: string | null) => {
-    const local = toLocal(sx, sy)
-    tapped.current = { at: toSiteXY(sx, sy), when: performance.now() }
-    const [ht, hid] = (hit ?? '').split(':')
-    if (ui.operate) return operateAt(ht ? { t: ht, id: hid } : null)
-    if (ui.pickWall) {
-      // choosing a wall to look at: the one tapped, seen from the side it was tapped on
-      const w = faceAt(level, local)
-      if (!w) return toast('Tap a wall — on the side you want to see it from.')
-      setUi({ face: 'wall', elev: w, pickWall: false, tool: 'select', selection: null })
-      return
-    }
-    switch (ui.tool) {
-      case 'poly': {
-        const pt = snap(local, { anchors: poly.slice(-1) })
-        if (poly.length >= 3 && dist(pt, poly[0]) < 14 / view.k) finishPoly()
-        else setPoly([...poly, pt])
-        return
-      }
-      case 'trace':
-        if (sizing && marks.length < 2) setMarks([...marks, local])
-        return
-      case 'rooflight':
-      case 'dormer':
-        return addToSlope(ui.tool === 'dormer' ? 'dormer' : 'window', local)
-      case 'door':
-      case 'window': {
-        const nw = nearestWall(walls, local, level.attic ? 0.4 : 0.8)
-        // in an attic, away from the end walls, a window is one in the slope
-        if (!nw && level.attic && ui.tool === 'window') return addToSlope('window', local)
-        if (!nw) return toast('Tap on a wall to add it there.')
-        const kind = ui.tool
-        const there = openingAt(level, nw.pt, 1.2)
-        if (there) return toast(`There is ${there.kind === 'gap' ? 'an opening' : `a ${there.kind}`} there already. Tap the wall beside it — or tap it with Select to change it.`)
-        const at = { kind, x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), angle: Math.atan2(nw.dir.y, nw.dir.x) }
-        const o = { ...at, ...sizeLike(p, level, at) }
-        mutate((d) => void addOpening(d, building.id, level.id, { ...o, ...fitOpening(level, o) }))
-        // more can be fitted straight away: its panel opens when it is tapped with Select
-        if (ui.selection) select(null)
-        return
-      }
-      case 'board': {
-        if (ht === 'point' || ht === 'board') return select({ t: ht, id: hid })
-        if (onGrounds) {
-          // out of doors a board stands on its own: a feeder pillar
-          const g = snapV(local, 0.05)
-          const n = p.boards.filter((b) => b.kind === 'feeder-pillar').length + 1
-          placeBoard({ buildingId: building.id, levelId: level.id, x: g.x, y: g.y, h: 0.6, angle: 0 }, { kind: 'feeder-pillar', name: `Feeder pillar FP${n}`, ways: 6, phases: 3 })
-        } else placeBoard(wallPlace(local, 1.6, 1.2))
-        return
-      }
-      case 'ground': {
-        const at = snapV(toSiteXY(sx, sy), 0.1)
-        const kind = ui.groundKind ?? 'lawn'
-        const line = !!GROUND_KIND[kind].line
-        const last = roadPts[roadPts.length - 1]
-        const first = roadPts[0]
-        const need = line ? 2 : 3
-        // tapping the last corner again — or, for a surface, the first — finishes it
-        if (roadPts.length >= need && ((last && dist(at, last) < 14 / view.k) || (!line && first && dist(at, first) < 14 / view.k))) return finishGround()
-        if (last && dist(at, last) < 0.08) return
-        setRoadPts([...roadPts, last ? square(at, [last]) : at])
-        return
-      }
-      case 'road': {
-        const at = snapV(toSiteXY(sx, sy), 0.25)
-        const kind = ui.roadKind ?? 'road'
-        const last = roadPts[roadPts.length - 1]
-        const first = roadPts[0]
-        const need = kind === 'parking' ? 3 : 2
-        // tapping the last corner again — or, for a yard, the first — finishes it
-        if (roadPts.length >= need && ((last && dist(at, last) < 14 / view.k) || (kind === 'parking' && first && dist(at, first) < 14 / view.k))) return finishRoad()
-        if (last && dist(at, last) < 0.2) return
-        setRoadPts([...roadPts, last ? square(at, [last]) : at])
-        return
-      }
-      case 'point': {
-        if (ht === 'point' || ht === 'board') {
-          // wiring by hand onto a chosen circuit: the next item spurs off whatever is tapped
-          if (!ui.autoWire && ui.activeCircuitId && p.circuits.some((c) => c.id === ui.activeCircuitId)) {
-            setUi({ chainFrom: { t: ht === 'board' ? 'b' : 'p', id: hid } })
-            toast('Next item will connect from here.')
-          } else select({ t: ht, id: hid })
-          return
-        }
-        const kind = ui.placeKind
-        const at = placeFor(kind, local)
-        // the line at the top has said how high these go as a rule
-        const other = pointKind(kind).mount === 'wall' && Math.abs(at.h - (ui.placeH?.kind === kind ? ui.placeH.h : pointKind(kind).h)) > 0.004
-        const say = other ? `${kindName(kind)} at ${Math.round(at.h * 1000)} mm up` : ''
-        if (placeItem(kind, at, say !== spoken.current ? say : undefined)) spoken.current = say
-        return
-      }
-      case 'asset':
-        return placeAsset(ui.placeAsset, { buildingId: building.id, levelId: level.id, ...snapV(local, 0.05), h: 0, angle: 0 })
-      case 'obs':
-      case 'note': {
-        // it is about the item tapped, or the one tapped right beside: its mark goes next to that, not over it
-        const on: Observation['on'] = ht === 'point' || ht === 'board' || ht === 'asset' ? { t: ht, id: hid } : besideTap(sx, sy)
-        const it = on && (on.t === 'point' ? p.points : on.t === 'board' ? p.boards : p.assets).find((x) => x.id === on.id && x.levelId === level.id)
-        if (!on || !it) return placeMark(ui.tool, { buildingId: building.id, levelId: level.id, ...snapV(local, 0.05) })
-        const onWall = on.t === 'board' ? !onGrounds : 'kind' in it && pointKind(it.kind ?? '')?.mount === 'wall'
-        const at = spotBeside(p, it, onWall, Math.min(0.7, Math.max(0.35, (onWall ? 2.9 : 2.4) * symSize(view.k))))
-        return placeMark(ui.tool, { buildingId: building.id, levelId: level.id, ...at, h: it.h }, on)
-      }
-      case 'connect': {
-        const cd = ui.cableDraft
-        // a tap right beside an item means the item: a cable taken to it ends there, not at a corner next to it
-        const near = ht === 'point' || ht === 'board' || ht === 'tail' ? null : nearItem(sx, sy, cd?.from)
-        if (near) return cd ? void finishCable(near) : startCable(near)
-        if (ht === 'tail') {
-          // a loose end: pick it up — or, with a cable in hand, join the two
-          if (!cd) resumeTail(hid)
-          else if (cd.tailId !== hid) joinTail(hid)
-          return
-        }
-        if (ht !== 'point' && ht !== 'board') {
-          if (!cd) return toast('Tap the item the cable starts at — or a loose end to carry it on.')
-          // a corner on the way
-          addCableCorners([cornerAt(toSiteXY(sx, sy))])
-          return
-        }
-        const node: NodeRef = { t: ht === 'board' ? 'b' : 'p', id: hid }
-        if (!cd) return startCable(node)
-        finishCable(node)
-        return
-      }
-      case 'site': {
-        if (ht === 'building') {
-          select({ t: 'building', id: hid })
-          setUi({ buildingId: hid, levelId: p.buildings.find((b) => b.id === hid)?.levels[0]?.id ?? ui.levelId })
-        } else if (ht === 'road') select({ t: 'road', id: hid })
-        else if (ht === 'ground') select({ t: 'ground', id: hid })
-        else select(null)
-        return
-      }
-      default: {
-        if (ui.pickGroup) {
-          // choosing what a switch works: taps add and take away lights, and other switches
-          const g = p.switching.find((x) => x.id === ui.pickGroup)
-          const pt = ht === 'point' ? p.points.find((x) => x.id === hid) : undefined
-          if (!g) return setUi({ pickGroup: undefined })
-          if (!pt || !(canSwitch(pt.kind) || isSwitch(pt.kind))) return toast('Tap a light, a fan or another switch — then Done.')
-          const cid = p.points.find((x) => x.id === g.switches[0])?.circuitId
-          if (!pt.circuitId || pt.circuitId !== cid) {
-            // it comes over to this circuit: that is what choosing it says
-            if (!cid) return
-            mutate((d) => {
-              assignCircuit(d, pt.id, cid)
-              if (isSwitch(pt.kind)) addSwitchTo(d, g.id, pt.id)
-              else if (!d.switching.find((x) => x.id === g.id)?.lights.includes(pt.id)) toggleLight(d, g.id, pt.id)
-            })
-            return toast(`Moved on to ${p.circuits.find((x) => x.id === cid)?.name ?? 'this circuit'}`)
-          }
-          if (canSwitch(pt.kind)) mutate((d) => toggleLight(d, g.id, pt.id))
-          else if (g.switches.includes(pt.id)) {
-            if (g.switches.length < 2) return toast('A set needs at least one switch.')
-            mutate((d) => removeSwitchFrom(d, g.id, pt.id))
-          } else if (!canTakeGang(p, pt)) toast('That switch has no gang free for another set.')
-          else mutate((d) => addSwitchTo(d, g.id, pt.id))
-          return
-        }
-        if (!hit) return select(null)
-        if (ht === 'tail') return select({ t: 'tail', id: hid })
-        if (ht === 'room' || ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'note' || ht === 'opening' || ht === 'cable' || ht === 'wall' || ht === 'stair' || ht === 'roofwin') {
-          const now = Date.now()
-          if (ht === 'room' && lastTap.current?.hit === hit && now - lastTap.current.at < 420) {
-            // a second tap on a space opens its name
-            lastTap.current = null
-            setUi({ labelRoom: hid })
-            return
-          }
-          lastTap.current = { hit: hit!, at: now }
-          // something of another building — a column outside, a board indoors: go to where it is, without moving the plan
-          const it = ht === 'point' ? p.points.find((x) => x.id === hid) : ht === 'board' ? p.boards.find((x) => x.id === hid) : undefined
-          if (it && (it.buildingId !== building.id || it.levelId !== level.id)) {
-            keepView.current = it.buildingId !== building.id
-            setUi({ buildingId: it.buildingId, levelId: it.levelId, selection: { t: ht, id: hid } as never })
-          } else select({ t: ht, id: hid } as never)
-        } else if (ht === 'road') {
-          select({ t: 'road', id: hid })
-        } else if (ht === 'ground') {
-          select({ t: 'ground', id: hid })
-        } else if (ht === 'other') {
-          const b = p.buildings.find((x) => x.id === hid)
-          if (b) setUi({ buildingId: b.id, levelId: b.levels[0].id, selection: null })
-        }
-      }
-    }
-  }
-
-  const finishRoad = () => {
-    const kind = ui.roadKind ?? 'road'
-    if (roadPts.length < (kind === 'parking' ? 3 : 2)) return
-    const pts = roadPts
-    mutate((d) => void addRoad(d, kind, pts))
-    if (ui.selection) select(null)
-    setRoadPts([])
-  }
-
-  const finishGround = () => {
-    const kind = ui.groundKind ?? 'lawn'
-    const line = !!GROUND_KIND[kind].line
-    if (roadPts.length < (line ? 2 : 3)) return
-    const pts = roadPts
-    const level = ui.groundLevel
-    mutate((d) => void addGround(d, kind, pts, level === undefined ? {} : { level, ...(kind === 'steps' ? { to: level + 0.5 } : {}) }))
-    if (ui.selection) select(null)
-    setRoadPts([])
-    toast(`${GROUND_KIND[kind].label} laid — tap it with Select to set its height`)
-  }
-
-  const finishPoly = () => {
-    if (poly.length < 3) return
-    if (crossesItself(poly)) return toast('Two of those walls cross over each other. Press Undo to go back a corner, and tap it again.')
-    if (Math.abs(polyArea(poly)) < 0.1) return toast('There is no room inside those corners yet. Tap another corner.')
-    const pts = polyArea(poly) < 0 ? [...poly].reverse() : poly
-    mutate((d) => {
-      addRoom(d, building.id, level.id, pts, ui.roomType as RoomType)
-      const l = lvOf(d)
-      if (l) syncSpaces(l)
-    })
-    if (ui.selection) select(null)
-    setPoly([])
-  }
-
-  /** Whether anything is drawn at the mouse: the plan is only drawn again for a move of it when something is. */
-  const usesHover = () => ui.pickWall || (ui.tool === 'connect' ? !!ui.cableDraft : ['point', 'board', 'road', 'ground', 'wall', 'poly'].includes(ui.tool))
-
   // ── Pointer handling ──
-  /** The item right beside a place on the screen, if there is one: what a tap that just misses it was meant for. */
-  /** The item a tap landed right beside, for something that is to be about it. */
-  const besideTap = (sx: number, sy: number): Observation['on'] => {
-    const n = nearItem(sx, sy)
-    return n && { t: n.t === 'b' ? 'board' : 'point', id: n.id }
-  }
-  const nearItem = (sx: number, sy: number, not?: NodeRef): NodeRef | undefined => {
-    const r = svgRef.current?.getBoundingClientRect()
-    const [t, id] = (r ? itemNear(svgRef.current, sx + r.left, sy + r.top, not && `${not.t === 'b' ? 'board' : 'point'}:${not.id}`) : null)?.split(':') ?? []
-    return id ? { t: t === 'board' ? 'b' : 'p', id } : undefined
-  }
-
   const hitOf = (e: React.PointerEvent): string | null => {
     if (ui.tool !== 'site') return hitUnder(e)
     // laying out the site: whatever is in a building — a room, a door, a socket — is the building
@@ -1124,23 +294,16 @@ export function PlanView() {
     return null
   }
 
-  /**
-   * Drop whatever is half done: the pointer has gone without finishing it. Nothing is placed, and what was being
-   * dragged goes back to where it was — unless it was only the letting go that was missed, when it stays where it got to.
-   */
-  const dragKey = useRef('')
+  /** The pointer has gone without finishing what it had begun: `keep` where it was only the letting go that was missed. */
   const abandon = (keep = false) => {
-    if (!keep && gesture.current) useStore.getState().takeBack(dragKey.current)
-    gesture.current = null
+    tools.drop(keep)
+    hand.current = null
     active.current = null
-    setDraft(null)
-    setTrace(null)
-    setHeld(null)
     landView()
   }
   /** After a pointer has gone: a pinch carries on as a one-finger move, anything else of that pointer's is dropped. */
   const settle = (goneId?: number, keep = false) => {
-    const g = gesture.current
+    const g = hand.current
     if (!g) return
     if (g.kind === 'pinch') {
       const a = ptrs.current.get(g.ids[0])
@@ -1149,7 +312,7 @@ export function PlanView() {
       const rest = a ?? b
       if (rest) {
         // the finger that stays carries on moving the plan, and is not taken for a tap when it lifts
-        gesture.current = { kind: 'pan', sx: rest.x, sy: rest.y, view: viewRef.current, moved: true }
+        hand.current = { kind: 'pan', sx: rest.x, sy: rest.y, view: viewRef.current, moved: true }
         active.current = rest.id
         landView()
       } else abandon(keep)
@@ -1176,489 +339,54 @@ export function PlanView() {
       // two fingers move and zoom the plan, whatever tool is in hand
       const [a, b] = fingers.slice(-2)
       // what the first finger had begun to drag before the second came down goes back
-      if (gesture.current && gesture.current.kind !== 'pinch') abandon()
-      gesture.current = { kind: 'pinch', ids: [a.id, b.id], d0: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, view: viewRef.current }
+      if (hand.current && hand.current.kind !== 'pinch') abandon()
+      hand.current = { kind: 'pinch', ids: [a.id, b.id], d0: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, view: viewRef.current }
       active.current = null
       return
     }
     active.current = e.pointerId
-    dragKey.current = `drag:${++drags}`
-    const hit = hitOf(e)
-    const [ht, hid, hx] = (hit ?? '').split(':')
-    const local = toLocal(x, y)
     if (e.button === 1 || e.button === 2) {
-      gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: true }
+      hand.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: true }
       return
     }
-    if (ui.operate || ui.pickWall || readOnly(useStore.getState())) {
-      // choosing a wall to look at — or a copy that cannot be changed: a tap picks, a drag moves the plan, whatever tool is in hand
-      gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
-      return
-    }
-    if (ui.tool === 'room') {
-      const a = snap(local)
-      gesture.current = { kind: 'rect', a }
-      setDraft({ t: 'rect', a, b: a })
-      return
-    }
-    if (ui.tool === 'trace') {
-      const i = marks.findIndex((q) => dist(q, local) < 24 / view.k)
-      if (sizing && i >= 0) gesture.current = { kind: 'mark', i, grab: sub(local, marks[i]), sx: x, sy: y, moved: false }
-      else if (!sizing && drawing?.loose) gesture.current = { kind: 'under', start: local, at: v(drawing.x, drawing.y), sx: x, sy: y, moved: false }
-      else gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: null }
-      return
-    }
-    if (ui.tool === 'measure') {
-      const a = snap(local)
-      gesture.current = { kind: 'measure', a }
-      setDraft({ t: 'measure', a, b: a })
-      return
-    }
-    if (ui.tool === 'wall') {
-      const last = poly[poly.length - 1]
-      gesture.current = { kind: 'wall', a: last ?? snap(local), fresh: !last, sx: x, sy: y, moved: false }
-      return
-    }
-    if (ui.tool === 'stairs') {
-      gesture.current = { kind: 'stairs', a: snap(local), sx: x, sy: y, moved: false }
-      return
-    }
-    if (ui.tool === 'label') {
-      gesture.current = { kind: 'zone', a: snap(local), sx: x, sy: y, moved: false }
-      return
-    }
-    /** With a finger, a drag moves the plan, wherever it begins — but for what has been chosen first with a tap. */
-    const leave = (t: string) => e.pointerType === 'touch' && !(ui.selection && 'id' in ui.selection && ui.selection.t === t && ui.selection.id === hid)
-    if (ui.tool === 'site') {
-      if (ht === 'rv') {
-        const q = roads.find((r) => r.id === hid)?.pts[Number(hx)]
-        gesture.current = { kind: 'rvertex', roadId: hid, i: Number(hx), grab: q ? sub(toSiteXY(x, y), q) : v(0, 0), sx: x, sy: y, moved: false }
-        return
-      }
-      if (ht === 'building' && !leave('building')) {
-        const b = p.buildings.find((q) => q.id === hid)!
-        gesture.current = { kind: 'building', id: hid, start: toSiteXY(x, y), origin: b.origin, sx: x, sy: y, moved: false }
-        return
-      }
-      gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
-      return
-    }
-    if (ui.tool === 'connect') {
-      // press on the item a cable starts at, or on the end of the one being drawn, and drag to draw its run
-      const onItem: NodeRef | undefined = ht === 'point' || ht === 'board' ? { t: ht === 'board' ? 'b' : 'p', id: hid } : cd || ht === 'tail' ? undefined : nearItem(x, y)
-      const tip = tipOf()
-      const tipPx = tip ? { x: (tip.x - view.cx) * view.k + size.w / 2, y: (tip.y - view.cy) * view.k + size.h / 2 } : undefined
-      const atTip = !!tipPx && Math.hypot(tipPx.x - x, tipPx.y - y) < 26
-      if ((onItem && !cd) || atTip) {
-        gesture.current = { kind: 'draw', start: cd ? undefined : onItem, pts: [], sx: x, sy: y, moved: false, tapHit: hit }
-        return
-      }
-    }
-    if (ui.tool === 'select' && ui.pickGroup) {
-      gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
-      return
-    }
-    if (ui.tool === 'select') {
-      if (ht === 'via' || ht === 'mid') {
-        gesture.current = { kind: 'via', cableId: hid, i: Number(hx), insert: ht === 'mid', sx: x, sy: y, moved: false }
-        return
-      }
-      if (ht === 'vertex') {
-        const r = level.rooms.find((q) => q.id === hid)
-        const q = r?.poly[Number(hx)]
-        if (r && q) gesture.current = { kind: 'vertex', roomId: hid, i: Number(hx), grab: sub(local, q), held: takeHold(p, building, level, r, [(Number(hx) + r.poly.length - 1) % r.poly.length, Number(hx)], Number(hx)), sx: x, sy: y, moved: false }
-        return
-      }
-      if (ht === 'gv' || ht === 'gm' || ht === 'rv' || ht === 'rm') {
-        const garden = ht[0] === 'g'
-        // a handle half-way along a stretch makes a new corner there, once it is dragged
-        const insert = ht[1] === 'm'
-        const i = Number(hx) + (insert ? 1 : 0)
-        const q = insert ? undefined : (garden ? gardens : roads).find((r) => r.id === hid)?.pts[i]
-        gesture.current = { kind: 'rvertex', roadId: hid, i, garden, insert, grab: q ? sub(toSiteXY(x, y), q) : v(0, 0), sx: x, sy: y, moved: false }
-        return
-      }
-      if (ht === 'ground' && ui.selection?.t === 'ground' && ui.selection.id === hid) {
-        const g0 = gardens.find((q) => q.id === hid)
-        if (g0) {
-          gesture.current = { kind: 'gmove', id: hid, start: toSiteXY(x, y), pts: g0.pts, sx: x, sy: y, moved: false }
-          return
-        }
-      }
-      if (ht === 'edge') {
-        const now = Date.now()
-        if (lastTap.current && lastTap.current.hit === hit && now - lastTap.current.at < 380) {
-          // double tap on an edge handle inserts a corner
-          const i = Number(hx)
-          mutate((d) => {
-            const r = d.buildings.find((b) => b.id === building.id)?.levels.find((l) => l.id === level.id)?.rooms.find((q) => q.id === hid)
-            if (!r) return
-            const a = r.poly[i]
-            const b = r.poly[(i + 1) % r.poly.length]
-            r.poly.splice(i + 1, 0, snapV(v((a.x + b.x) / 2, (a.y + b.y) / 2), 0.05))
-          })
-          lastTap.current = null
-          return
-        }
-        lastTap.current = { hit: hit!, at: now }
-        const r = level.rooms.find((q) => q.id === hid)
-        if (r) gesture.current = { kind: 'edge', roomId: hid, i: Number(hx), start: local, held: takeHold(p, building, level, r, [Number(hx)]), sx: x, sy: y, moved: false }
-        return
-      }
-      if (ht === 'wend') {
-        const w = (level.walls ?? []).find((q) => q.id === hid)
-        if (w) {
-          const at = w[hx === 'b' ? 'b' : 'a']
-          const held = holdWalls(p, level, [at])
-          const ends = held.corners[0].ends
-          gesture.current = {
-            kind: 'wend',
-            held,
-            anchors: held.walls.filter((q) => ends.some((x) => x.id === q.id)).map((q) => (dist(q.a, at) < 0.012 ? q.b : q.a)),
-            grab: sub(local, at),
-            sx: x,
-            sy: y,
-            moved: false,
-          }
-        }
-        return
-      }
-      if (ht === 'wall' && ui.selection?.t === 'wall' && ui.selection.id === hid) {
-        const w = (level.walls ?? []).find((q) => q.id === hid)
-        if (w) {
-          gesture.current = { kind: 'wallmove', id: hid, start: local, a: w.a, b: w.b, held: holdWalls(p, level, [w.a, w.b], true), sx: x, sy: y, moved: false }
-          return
-        }
-      }
-      if (['roofwin', 'stair', 'point', 'board', 'asset', 'obs', 'note', 'opening'].includes(ht) && leave(ht)) {
-        gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
-        return
-      }
-      if (ht === 'roofwin') {
-        const w = (level.roofWindows ?? []).find((q) => q.id === hid)
-        select({ t: 'roofwin', id: hid })
-        gesture.current = { kind: 'item', t: 'roofwin', id: hid, sx: x, sy: y, moved: false, grab: w ? sub(local, v(w.x, w.y)) : undefined }
-        return
-      }
-      if (ht === 'stair') {
-        const st = (level.stairs ?? []).find((q) => q.id === hid)
-        select({ t: 'stair', id: hid })
-        gesture.current = { kind: 'item', t: 'stair', id: hid, sx: x, sy: y, moved: false, grab: st ? sub(local, v(st.x, st.y)) : undefined }
-        return
-      }
-      if (ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'obs' || ht === 'note' || ht === 'opening') {
-        const it = ht === 'point' ? p.points.find((q) => q.id === hid) : ht === 'board' ? p.boards.find((q) => q.id === hid) : undefined
-        if (it && (it.buildingId !== building.id || it.levelId !== level.id)) {
-          // shown for context from another building: a tap goes to it, a drag moves the plan
-          gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
-          return
-        }
-        select({ t: ht, id: hid } as never)
-        gesture.current = { kind: 'item', t: ht, id: hid, sx: x, sy: y, moved: false }
-        return
-      }
-      if (ht === 'room' && ui.selection?.t === 'room' && ui.selection.id === hid) {
-        const r = level.rooms.find((q) => q.id === hid)
-        // a space traced from its walls is moved by moving the walls
-        if (r && r.source !== 'walls') {
-          gesture.current = { kind: 'room', roomId: hid, start: local, carried: goesWith(p, building, level, r), moved: false, sx: x, sy: y }
-          return
-        }
-      }
-    }
-    gesture.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
+    const hit = hitOf(e)
+    // with a finger, a drag moves the plan, wherever it begins — but for what has been chosen first with a tap
+    if (tools.down({ x, y, site: toSiteXY(x, y), hit }, e.pointerType === 'touch')) hand.current = { kind: 'tool' }
+    else hand.current = { kind: 'pan', sx: x, sy: y, view: viewRef.current, moved: false, tapHit: hit }
   }
 
   const onMove = (e: React.PointerEvent) => {
     const { x, y } = evXY(e)
     if (e.pointerType === 'pen') ptrs.current.penSeen(performance.now())
     ptrs.current.move(e.pointerId, x, y, performance.now())
-    const g = gesture.current
+    const g = hand.current
     if (!g) {
-      if (e.pointerType === 'mouse' && usesHover()) mouse.move(toLocal(x, y))
+      if (e.pointerType === 'mouse' && tools.usesHover()) tools.mouse.move(fromSite(building, toSiteXY(x, y)))
       return
     }
-    if (g.kind !== 'pinch') {
-      // only the pointer that began a gesture carries it on
-      if (e.pointerId !== active.current) return
-      // a mouse button let go where the plan was not told: stop, rather than drag on with nothing held
-      if (e.pointerType === 'mouse' && e.buttons === 0) return abandon(true)
+    if (g.kind === 'pinch') {
+      const a = ptrs.current.get(g.ids[0])
+      const b = ptrs.current.get(g.ids[1])
+      if (!a || !b) return
+      const d = Math.hypot(a.x - b.x, a.y - b.y)
+      const mx = (a.x + b.x) / 2
+      const my = (a.y + b.y) / 2
+      const k = clampK((g.view.k * d) / Math.max(1, g.d0))
+      // keep the site point under the original midpoint under the current midpoint
+      const wx = (g.mx - size.w / 2) / g.view.k + g.view.cx
+      const wy = (g.my - size.h / 2) / g.view.k + g.view.cy
+      zoomTo({ k, cx: wx - (mx - size.w / 2) / k, cy: wy - (my - size.h / 2) / k })
+      return
     }
-    // a press that has only wavered is still a tap: nothing is moved until it has gone a little way
-    let begins = false
-    if ('moved' in g && !g.moved) {
-      if (Math.hypot(x - g.sx, y - g.sy) < (g.kind === 'draw' ? 8 : 6)) return
-      g.moved = begins = true
-      const walls = ['vertex', 'edge', 'room', 'wend', 'wallmove', 'building'].includes(g.kind)
-      if (walls || g.kind === 'item' || g.kind === 'via') setHeld({ was: p, walls })
-    }
-    const local = toLocal(x, y)
-    switch (g.kind) {
-      case 'pinch': {
-        const a = ptrs.current.get(g.ids[0])
-        const b = ptrs.current.get(g.ids[1])
-        if (!a || !b) return
-        const d = Math.hypot(a.x - b.x, a.y - b.y)
-        const mx = (a.x + b.x) / 2
-        const my = (a.y + b.y) / 2
-        const k = clampK((g.view.k * d) / Math.max(1, g.d0))
-        // keep the site point under the original midpoint under the current midpoint
-        const wx = (g.mx - size.w / 2) / g.view.k + g.view.cx
-        const wy = (g.my - size.h / 2) / g.view.k + g.view.cy
-        zoomTo({ k, cx: wx - (mx - size.w / 2) / k, cy: wy - (my - size.h / 2) / k })
-        return
-      }
-      case 'pan': {
-        slide({ ...g.view, cx: g.view.cx - (x - g.sx) / g.view.k, cy: g.view.cy - (y - g.sy) / g.view.k })
-        return
-      }
-      case 'rect':
-        setDraft({ t: 'rect', a: g.a, b: snap(local) })
-        return
-      case 'measure':
-        setDraft({ t: 'measure', a: g.a, b: snap(local) })
-        return
-      case 'wall':
-      case 'stairs':
-        setDraft({ t: g.kind, a: g.a, b: g.kind === 'wall' ? wallEnd(g.a, snap(local, { anchors: [g.a] })) : snap(local, { anchors: [g.a] }) })
-        return
-      case 'zone':
-        setDraft({ t: 'zone', a: g.a, b: snap(local) })
-        return
-      case 'wend': {
-        const np = snap(sub(local, g.grab), { except: movingWith(g.held), walls: true, anchors: g.anchors })
-        // pushed right up to its other end there would be no wall left
-        if (g.anchors.some((q) => dist(q, np) < 0.05)) return
-        mutate(
-          (d) => {
-            const l = lvOf(d)
-            if (!l) return
-            syncSpaces(l, moveWalls(d, l, g.held, [np]))
-          },
-          dragKey.current,
-          true,
-        )
-        return
-      }
-      case 'wallmove': {
-        const first = snap(add(g.a, sub(local, g.start)), { except: movingWith(g.held), walls: true })
-        const delta = sub(first, g.a)
-        mutate(
-          (d) => {
-            const l = lvOf(d)
-            if (!l) return
-            syncSpaces(l, moveWalls(d, l, g.held, [first, add(g.b, delta)], true))
-          },
-          dragKey.current,
-          true,
-        )
-        return
-      }
-      case 'vertex': {
-        const np = snap(sub(local, g.grab), { except: g.held.moving, walls: g.held.walls.walls.length > 0 })
-        const was = g.held.c.poly
-        const poly = was.map((q, i) => (i === g.i ? np : q))
-        // not turned inside out, nor flattened to nothing: it stops at the last place it was still a room
-        if (!soundOutline(poly, was) && soundOutline(was, was)) return
-        mutate(
-          (d) => {
-            const l = lvOf(d)
-            const r = l?.rooms.find((q) => q.id === g.roomId)
-            if (!l || !r) return
-            const went = reshapeRoom(d, l, g.held, poly)
-            if (!r.source) syncSpaces(l, went)
-          },
-          dragKey.current,
-          true,
-        )
-        return
-      }
-      case 'edge': {
-        const was = g.held.c.poly
-        const a = was[g.i]
-        const b = was[(g.i + 1) % was.length]
-        const dir = norm(sub(b, a))
-        const n = v(-dir.y, dir.x)
-        const raw = (local.x - g.start.x) * n.x + (local.y - g.start.y) * n.y
-        // snap the moved edge to nearby parallel geometry via its first vertex
-        const target = snap(add(a, mul(n, raw)), { except: g.held.moving, walls: g.held.walls.walls.length > 0 })
-        const off = round((target.x - a.x) * n.x + (target.y - a.y) * n.y, 0.01)
-        const poly = was.map((q, i) => (i === g.i || i === (g.i + 1) % was.length ? add(q, mul(n, off)) : q))
-        if (!soundOutline(poly, was) && soundOutline(was, was)) return
-        mutate(
-          (d) => {
-            const l = lvOf(d)
-            const r = l?.rooms.find((q) => q.id === g.roomId)
-            if (!l || !r) return
-            const went = reshapeRoom(d, l, g.held, poly)
-            if (!r.source) syncSpaces(l, went)
-          },
-          dragKey.current,
-          true,
-        )
-        return
-      }
-      case 'room': {
-        const raw = sub(local, g.start)
-        // snap by the first vertex
-        const was = g.carried.poly
-        const first = snap(add(was[0], raw), { except: new Set([g.roomId, ...g.carried.inside.map((x) => x.id)]) })
-        const delta = sub(first, was[0])
-        mutate(
-          (d) => {
-            const l = lvOf(d)
-            const r = l?.rooms.find((q) => q.id === g.roomId)
-            if (!l || !r) return
-            r.poly = was.map((q) => add(q, delta))
-            carryAll(d, l, g.carried, delta)
-            if (!r.source) syncSpaces(l)
-          },
-          dragKey.current,
-          true,
-        )
-        return
-      }
-      case 'item': {
-        mutate((d) => {
-          if (g.t === 'point') {
-            const pt = d.points.find((q) => q.id === g.id)
-            if (!pt) return
-            const at = pointKind(pt.kind).mount === 'wall' ? wallPlace(local, pt.h, undefined, pt.kind) : placeFor(pt.kind, local)
-            shiftItem(d, 'point', pt, at)
-            if (pointKind(pt.kind).mount === 'wall') pt.angle = at.angle
-            pt.buildingId = building.id
-            pt.levelId = level.id
-          } else if (g.t === 'board') {
-            const b = d.boards.find((q) => q.id === g.id)
-            if (!b) return
-            const free = b.kind === 'feeder-pillar' || onGrounds
-            const at = free ? { ...snapV(local, 0.05), angle: b.angle } : wallPlace(local, b.h, 1.2, b.kind)
-            shiftItem(d, 'board', b, at)
-            b.angle = at.angle
-          } else if (g.t === 'asset') {
-            const a = d.assets.find((q) => q.id === g.id)
-            if (a) shiftItem(d, 'asset', a, snapV(local, 0.05))
-          } else if (g.t === 'obs') {
-            const o = d.observations.find((q) => q.id === g.id)
-            if (o) setObsPlace(d, o, snapV(local, 0.05))
-          } else if (g.t === 'note') {
-            const n = d.notebook?.find((q) => q.id === g.id)
-            if (n) setNotePlace(d, n, snapV(local, 0.05))
-          } else if (g.t === 'stair') {
-            const st = (lvOf(d)?.stairs ?? []).find((q) => q.id === g.id)
-            if (!st) return
-            const c = snapV(sub(local, g.grab ?? v(0, 0)), 0.05)
-            st.x = c.x
-            st.y = c.y
-          } else if (g.t === 'roofwin') {
-            const lv = lvOf(d)
-            const w = (lv?.roofWindows ?? []).find((q) => q.id === g.id)
-            if (!w || !lv) return
-            const to = placeInSlope(building, level, { ...w, ...snapV(sub(local, g.grab ?? v(0, 0)), 0.05) })
-            if (!to) return
-            w.x = to.x
-            w.y = to.y
-          } else if (g.t === 'opening') {
-            const lv = d.buildings.find((bb) => bb.id === building.id)?.levels.find((l) => l.id === level.id)
-            const o = lv?.openings.find((q) => q.id === g.id)
-            const nw = nearestWall(walls, local, 1.2)
-            if (!o || !nw) return
-            // still hinged on the side it was, when it is only slid along
-            const turned = Math.cos(o.angle) * nw.dir.x + Math.sin(o.angle) * nw.dir.y < -0.01
-            const angle = Math.atan2(turned ? -nw.dir.y : nw.dir.y, turned ? -nw.dir.x : nw.dir.x)
-            Object.assign(o, fitOpening(level, { ...o, x: round(nw.pt.x, 0.01), y: round(nw.pt.y, 0.01), angle }))
-          }
-        }, dragKey.current, true)
-        return
-      }
-      case 'draw': {
-        if (begins && g.start) startCable(g.start)
-        const q = toSiteXY(x, y)
-        const last = g.pts[g.pts.length - 1]
-        if (!last || dist(last, q) > 4 / view.k) {
-          g.pts.push(q)
-          setTrace([...g.pts])
-        }
-        return
-      }
-      case 'via': {
-        // the store, not this render: several moves can arrive before the next one
-        const cur = useStore.getState().project
-        const cb = cur?.cables.find((q) => q.id === g.cableId)
-        const ends = cur && cb ? cableEnds(cur, cb) : undefined
-        if (!cur || !cb || !ends) return
-        // a cable still on its automatic route starts from that route's corners
-        g.via ??= cb.manual ? cb.via : routeCorners(cur, cb, cur.circuits.find((q) => q.id === cb.circuitId))
-        const at = snapV(fromSite(ends.home, toSiteXY(x, y)), 0.05)
-        const via = [...g.via]
-        if (g.insert) via.splice(g.i, 0, at)
-        if (g.i >= via.length) return
-        const all = [ends.a, ...via, ends.b]
-        const to = square(at, [all[g.i], all[g.i + 2]])
-        g.last = (d) => {
-          const x2 = d.cables.find((q) => q.id === g.cableId)
-          if (!x2) return
-          if (!x2.manual) {
-            x2.manual = true
-            x2.via = [...via]
-            delete x2.legs
-          } else if (g.insert) insertCorner(x2, g.i, to)
-          if (g.i < x2.via.length) x2.via[g.i] = to
-        }
-        mutate(g.last, dragKey.current, true)
-        return
-      }
-      case 'rvertex': {
-        const at = snapV(sub(toSiteXY(x, y), g.grab), g.garden ? 0.1 : 0.25)
-        mutate(
-          (d) => {
-            const r = (g.garden ? d.ground : d.roads)?.find((q) => q.id === g.roadId)
-            if (!r) return
-            if (g.insert) r.pts.splice(g.i, 0, at)
-            else if (r.pts[g.i]) r.pts[g.i] = at
-          },
-          dragKey.current,
-          true,
-        )
-        return
-      }
-      case 'gmove': {
-        const s = toSiteXY(x, y)
-        const dx = Math.round((s.x - g.start.x) / 0.1) * 0.1
-        const dy = Math.round((s.y - g.start.y) / 0.1) * 0.1
-        mutate((d) => {
-          const r = d.ground?.find((q) => q.id === g.id)
-          if (r) r.pts = g.pts.map((q) => v(q.x + dx, q.y + dy))
-        }, dragKey.current, true)
-        return
-      }
-      case 'mark': {
-        const to = sub(local, g.grab)
-        setMarks((m) => m.map((q, i) => (i === g.i ? to : q)))
-        return
-      }
-      case 'under': {
-        const to = add(g.at, sub(local, g.start))
-        mutate(
-          (d) => {
-            const u = lvOf(d)?.underlay
-            if (u) Object.assign(u, { x: round(to.x, 0.001), y: round(to.y, 0.001) })
-          },
-          dragKey.current,
-          true,
-        )
-        return
-      }
-      case 'building': {
-        const s = toSiteXY(x, y)
-        const o = snapV(add(g.origin, sub(s, g.start)), 0.1)
-        mutate((d) => {
-          const b = d.buildings.find((q) => q.id === g.id)
-          if (b) b.origin = o
-        }, dragKey.current, true)
-        return
-      }
-    }
+    // only the pointer that began a gesture carries it on
+    if (e.pointerId !== active.current) return
+    // a mouse button let go where the plan was not told: stop, rather than drag on with nothing held
+    if (e.pointerType === 'mouse' && e.buttons === 0) return abandon(true)
+    if (g.kind === 'tool') return tools.move({ x, y, site: toSiteXY(x, y), hit: null })
+    // a press that has only wavered is still a tap
+    if (!g.moved && Math.hypot(x - g.sx, y - g.sy) < 6) return
+    g.moved = true
+    slide({ ...g.view, cx: g.view.cx - (x - g.sx) / g.view.k, cy: g.view.cy - (y - g.sy) / g.view.k })
   }
 
   /** A pointer taken away by the system (a swipe of its own, a call coming in): nothing is tapped or placed. */
@@ -1673,140 +401,15 @@ export function PlanView() {
     const { x, y } = evXY(e)
     ptrs.current.up(e.pointerId)
     guardTap(e, e.currentTarget)
-    const g = gesture.current
+    const g = hand.current
     if (!g) return
     if (g.kind === 'pinch') return settle(e.pointerId)
     if (e.pointerId !== active.current) return
-    gesture.current = null
+    hand.current = null
     active.current = null
-    setHeld(null)
-    if (g.kind === 'pan') {
-      if (!g.moved) tapAt(x, y, g.tapHit ?? null)
-      else landView()
-      return
-    }
-    if (g.kind === 'draw') {
-      setTrace(null)
-      if (!g.moved) return tapAt(x, y, g.tapHit)
-      const now = useStore.getState()
-      const draft = now.ui.cableDraft
-      const from = draft && now.project ? draft.pts[draft.pts.length - 1]?.at ?? siteOf(now.project, draft.from) : undefined
-      if (!draft || !from) return
-      // let go over an item: the cable ends there
-      const under = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-hit]')?.getAttribute('data-hit') ?? ''
-      const [ut, uid2] = under.split(':')
-      const end: NodeRef | undefined = ut === 'point' || ut === 'board' ? { t: ut === 'board' ? 'b' : 'p', id: uid2 } : nearItem(x, y, draft.from)
-      const stop = end && !sameNode(end, draft.from) ? end : undefined
-      let corners = tidyTrace([...g.pts, toSiteXY(x, y)], from)
-      if (stop) {
-        // the last point of the line is the item itself, not a corner beside it
-        const there = now.project ? siteOf(now.project, stop) : undefined
-        while (corners.length && there && dist(corners[corners.length - 1], there) < Math.max(0.3, 16 / view.k)) corners = corners.slice(0, -1)
-      }
-      addCableCorners(corners)
-      if (stop) finishCable(stop)
-      return
-    }
-    if (g.kind === 'via') {
-      const cur = useStore.getState().project
-      const cb = cur?.cables.find((q) => q.id === g.cableId)
-      const ends = cur && cb ? cableEnds(cur, cb) : undefined
-      if (!cur || !cb || !ends) return
-      if (!g.moved) {
-        // a second tap on a corner takes it out
-        const hit = `via:${g.cableId}:${g.i}`
-        const now = Date.now()
-        if (!g.insert && cb.manual && lastTap.current?.hit === hit && now - lastTap.current.at < 450) {
-          lastTap.current = null
-          mutate((d) => {
-            const x2 = d.cables.find((q) => q.id === g.cableId)
-            if (x2) removeCorner(x2, g.i)
-          })
-          toast('Corner removed')
-        } else {
-          lastTap.current = { hit, at: now }
-          toast(g.insert || !cb.manual ? 'Drag a handle to bend the cable where you want it.' : 'Drag to move this corner. Tap it twice to remove it.')
-        }
-        return
-      }
-      // a corner pulled back into line with its neighbours is no longer a corner — unless it is where the cable goes from one place or height to another
-      const all = [ends.a, ...cb.via, ends.b]
-      const q = cb.via[g.i]
-      const legs = legsOf(cb)
-      if (q && closestOnSeg(q, all[g.i], all[g.i + 2]).d < 0.08 && sameRun(legs[g.i], legs[g.i + 1]))
-        mutate(
-          (d) => {
-            g.last?.(d)
-            const x2 = d.cables.find((k2) => k2.id === g.cableId)
-            if (x2) removeCorner(x2, g.i)
-          },
-          dragKey.current,
-          true,
-        )
-      settleOutside(g.cableId, dragKey.current)
-      return
-    }
-    if (g.kind === 'rect') {
-      const b = snap(toLocal(x, y))
-      setDraft(null)
-      if (Math.abs(b.x - g.a.x) < 0.3 || Math.abs(b.y - g.a.y) < 0.3) {
-        if (dist(b, g.a) < 0.05) toast('Drag to draw a room.')
-        return
-      }
-      mutate((d) => {
-        addRoom(d, building.id, level.id, rectPoly(g.a, b), ui.roomType as RoomType)
-        const l = lvOf(d)
-        if (l) syncSpaces(l)
-      })
-      if (ui.selection) select(null)
-      return
-    }
-    if (g.kind === 'wall') {
-      setDraft(null)
-      const last = poly[poly.length - 1]
-      const pt = snap(toLocal(x, y), { anchors: last ? [last] : g.moved ? [g.a] : [] })
-      if (!g.moved && g.fresh) {
-        setPoly([pt])
-        return
-      }
-      commitWall(g.a, wallEnd(g.a, pt), poly)
-      return
-    }
-    if (g.kind === 'stairs') {
-      setDraft(null)
-      if (!g.moved) return placeStair(snapV(toLocal(x, y), 0.05))
-      const b = snap(toLocal(x, y), { anchors: [g.a] })
-      if (dist(g.a, b) < 0.4) return placeStair(g.a)
-      placeStair(g.a, b)
-      return
-    }
-    if (g.kind === 'zone') {
-      setDraft(null)
-      if (!g.moved) return labelAt(toLocal(x, y))
-      const b = snap(toLocal(x, y))
-      if (Math.abs(b.x - g.a.x) < 0.3 || Math.abs(b.y - g.a.y) < 0.3) return
-      const id = uid()
-      mutate((d) => {
-        const l = lvOf(d)
-        if (l) l.rooms.push({ id, name: uniqueRoomName(l, 'Area'), type: 'other', poly: rectPoly(g.a, b), source: 'zone' })
-      })
-      setUi({ labelRoom: id })
-      return
-    }
-    if (g.kind === 'wallmove' && !g.moved) return
-    if (g.kind === 'room' && !g.moved) {
-      // a tap on the room already chosen: the second of a double tap opens its name
-      tapAt(x, y, `room:${g.roomId}`)
-      return
-    }
-    if (g.kind === 'building' && !g.moved) {
-      tapAt(x, y, `building:${g.id}`)
-      return
-    }
-    if (g.kind === 'gmove' && !g.moved) {
-      tapAt(x, y, `ground:${g.id}`)
-      return
-    }
+    if (g.kind === 'tool') tools.up({ x, y, site: toSiteXY(x, y), hit: document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-hit]')?.getAttribute('data-hit') ?? null })
+    else if (g.moved) landView()
+    else tools.tapAt({ x, y, site: toSiteXY(x, y), hit: g.tapHit ?? null })
   }
 
   // Keeping count of fingers honest, the wheel, and the trackpad. These are listened for directly: React's
@@ -1903,7 +506,7 @@ export function PlanView() {
   const k = view.k
   const px = (n: number) => n / k
   const sym = symSize(k)
-  const sel = ui.selection
+  const ink = flatInk(k)
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
   const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
   // the job's own switches being worked: what is on, and what is dead
@@ -1917,8 +520,6 @@ export function PlanView() {
   }
   const circuitColor = (id?: ID) => (id && colors.get(id)) || '#9aa7b8'
   const levelIds = new Set([level.id])
-  const selRoad: Road | undefined = sel?.t === 'road' ? roads.find((r) => r.id === sel.id) : undefined
-  const selGround: Ground | undefined = sel?.t === 'ground' ? gardens.find((r) => r.id === sel.id) : undefined
   /** Out of doors the garden can be tapped; indoors it is only there to be seen. */
   const gardenLive = (onGrounds || siteMode) && !voidView
   const extra = useMemo(() => {
@@ -2069,39 +670,21 @@ export function PlanView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const ways = useMemo(() => switchWays(p), [p.switching])
   const tied = useMemo(() => {
-    const groups = ui.pickGroup ? (p.switching ?? []).filter((g) => g.id === ui.pickGroup) : sel?.t === 'point' ? [...groupsOfSwitch(p, sel.id), ...[groupOfLight(p, sel.id), groupOfFan(p, sel.id)].filter((g) => !!g)] : []
-    const ids = new Set<ID>()
-    const arcs: { a: Vec2; b: Vec2; key: string }[] = []
-    const at = (id: ID) => {
-      const pt = p.points.find((x) => x.id === id)
-      return pt && pt.levelId === level.id && pt.buildingId === building.id ? v(pt.x, pt.y) : undefined
-    }
-    for (const g of new Set(groups)) {
-      for (const id of [...worked(g), ...g.switches]) ids.add(id)
-      for (const s of g.switches) {
-        const a = at(s)
-        if (!a) continue
-        for (const l of worked(g)) {
-          const b = at(l)
-          if (b) arcs.push({ a, b, key: `${g.id}:${s}:${l}` })
-        }
-      }
-    }
-    return { ids, arcs }
+    const { ids, ties } = tiedTo(p, sel?.t === 'point' ? sel.id : undefined, ui.pickGroup)
+    const at = (id: ID) => p.points.find((x) => x.id === id && x.levelId === level.id && x.buildingId === building.id)
+    return { ids, arcs: ties.flatMap(([s, l]) => ((a, b) => (a && b ? [{ a, b, key: `${s}:${l}` }] : []))(at(s), at(l))) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.switching, p.points, sel, ui.pickGroup, level.id, building.id])
 
-  const selCable = sel?.t === 'cable' && ui.tool === 'select' ? p.cables.find((c) => c.id === sel.id) : undefined
   // looking at a ceiling or under a floor always shows the joists of that space
   const joistSide = voidView ?? ui.joistSide
   const joistLevel = joistSide === 'ceiling' ? levelAbove(building, level) : level
 
-  const selRoom = sel?.t === 'room' ? level.rooms.find((r) => r.id === sel.id) : undefined
   const targetId = (t: 'room' | 'stair' | 'point') => (ui.target?.t === t ? ui.target.id : undefined)
   const gridStep = k > 45 ? 0.5 : k > 14 ? 1 : k > 4 ? 5 : k > 1 ? 25 : 100
   const chainNode = ui.tool === 'point' && !ui.autoWire && ui.activeCircuitId ? ui.chainFrom ?? chainTail(p, ui.activeCircuitId) : undefined
   /** The next item will be wired from it, or a cable is being drawn from it. */
-  const isFrom = (n: NodeRef) => (!!chainNode && sameNode(chainNode, n)) || (!!cd && ui.tool === 'connect' && sameNode(cd.from, n))
+  const isFrom = (n: NodeRef) => (!!chainNode && sameNode(chainNode, n)) || (!!ui.cableDraft && ui.tool === 'connect' && sameNode(ui.cableDraft.from, n))
   const hl = new Set(ui.highlightCables)
 
   /** While the switches are being worked the rooms are in the dark, but for the light of the lamps that are on — which stays inside its room. */
@@ -2151,12 +734,10 @@ export function PlanView() {
     )
   }
 
-  const selWall = sel?.t === 'wall' ? (level.walls ?? []).find((w) => w.id === sel.id) : undefined
-  const chainEnd = ui.tool === 'wall' ? poly[poly.length - 1] : undefined
   /** Slides the drawing, if it has to be, for a place on the site to be clear of whatever lies over it. */
   const bringClear = (q: Vec2 | undefined, forNow = false) => {
     const svg = svgRef.current
-    if (!q || !svg || gesture.current) return
+    if (!q || !svg || hand.current) return
     const box = svg.getBoundingClientRect()
     const vw = viewRef.current
     const at = { x: (q.x - vw.cx) * vw.k + box.width / 2, y: (q.y - vw.cy) * vw.k + box.height / 2 }
@@ -2168,23 +749,16 @@ export function PlanView() {
   }
   // The bar that comes up when a drawing is begun must not lie over the corner that began it, which is the one to come
   // back to. Nor is a wall whose length was typed to end where it cannot be seen.
-  const newest = chainEnd ?? (ui.tool === 'poly' ? poly[poly.length - 1] : undefined)
-  const lastDown = newest ? toSite(building, newest) : ui.tool === 'road' || ui.tool === 'ground' ? roadPts[roadPts.length - 1] : cd?.pts.length ? tipOf() : undefined
+  const lastDown = tools.newest
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => bringClear(lastDown), [lastDown?.x, lastDown?.y])
   // nor do the details of something that has been picked lie over the thing itself
   const pickedId = sel && 'id' in sel ? `${sel.t}:${sel.id}` : ''
-  const wasNote = useRef<ID>(undefined)
-  useEffect(() => {
-    if (wasNote.current && (sel?.t !== 'note' || sel.id !== wasNote.current)) dropBlankNote(wasNote.current)
-    wasNote.current = sel?.t === 'note' ? sel.id : undefined
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickedId])
   useEffect(() => {
     if (!pickedId || !sel) {
       const was = madeRoom.current
       madeRoom.current = null
-      if (was && viewRef.current === was.to && !gesture.current) glide(glideRef, was.to, was.from, slide, landView)
+      if (was && viewRef.current === was.to && !hand.current) glide(glideRef, was.to, was.from, slide, landView)
       return
     }
     return whenSettled(() => {
@@ -2192,26 +766,20 @@ export function PlanView() {
       const id = pickedId.slice(sel.t.length + 1)
       const it = now && (sel.t === 'note' ? now.notebook?.find((x) => x.id === id)?.at : (sel.t === 'point' ? now.points : sel.t === 'board' ? now.boards : sel.t === 'asset' ? now.assets : sel.t === 'obs' ? now.observations : []).find((x) => x.id === id))
       if (it?.x !== undefined && it.y !== undefined && it.levelId === level.id) return bringClear(toSite(building, v(it.x, it.y)), true)
-      const on = sel.t === 'opening' ? level.openings.find((x) => x.id === id) : sel.t === 'stair' ? (level.stairs ?? []).find((x) => x.id === id) : undefined
+      const on = sel.t === 'opening' ? level.openings.find((x) => x.id === id) : undefined
       if (on) return bringClear(toSite(building, v(on.x, on.y)), true)
+      // stairs are clear of a panel under them or to the right of them once this corner of them is
+      if (sel.t === 'stair') {
+        const st = (level.stairs ?? []).find((x) => x.id === id)
+        const all = [...(st ? stairLayout(st, stairCount(st, stairRise(building, level, st))).outline : []), ...(selWell?.well ?? [])]
+        if (all.length) return bringClear(toSite(building, v(bbox(all).maxX, bbox(all).maxY)), true)
+      }
       // a cable, a wall or a room is not in any one place: where it was tapped is the part being looked at
-      const tap = tapped.current
+      const tap = tools.tapped.current
       if (tap && performance.now() - tap.when < 700) bringClear(tap.at, true)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickedId])
-  const lenTag = (a: Vec2, b: Vec2, color = 'var(--accent)') => {
-    const L = dist(a, b)
-    if (L * k < 30) return null
-    const dir = norm(sub(b, a))
-    return (
-      <text x={(a.x + b.x) / 2 - dir.y * px(14)} y={(a.y + b.y) / 2 + dir.x * px(14)} textAnchor="middle" dominantBaseline="middle" fontSize={px(12.5)} className="plan-dim" style={{ fill: color }}>
-        {L.toFixed(2)} m
-      </text>
-    )
-  }
-
-
   return (
     <div
       ref={ref}
@@ -2231,7 +799,7 @@ export function PlanView() {
           ptrs.current.up(e.pointerId)
           settle(e.pointerId, true)
         }}
-        onPointerLeave={() => mouse.move(null)}
+        onPointerLeave={() => tools.mouse.move(null)}
       >
         <defs>
           <pattern id="grid-minor" width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
@@ -2343,7 +911,12 @@ export function PlanView() {
                   </g>
                 )
               })()}
-            {!siteMode && below && (below.stairs ?? []).map((st) => <StairMark key={st.id} st={st} rise={stairRise(building, below, st)} k={k} down />)}
+            {!siteMode &&
+              below &&
+              (below.stairs ?? []).map((st) => {
+                const well = wellOf(building, below, st)
+                return well && <StairMark key={st.id} st={st} rise={stairRise(building, below, st)} k={k} well={well} live={ui.tool === 'select'} sel={sel?.t === 'stair' && sel.id === st.id} />
+              })}
             <Walls walls={walls} openings={level.openings} pick={ui.tool === 'select' ? level.walls : undefined} sel={sel?.t === 'opening' ? sel.id : undefined} k={k} />
             {attic &&
               headTags(attic.head, px(84), px(11), roofForm(building)?.holes.filter((h) => level.roofWindows?.some((w) => w.id === h.id)).map((h) => h.foot)).map(({ at: q, up }, i) => (
@@ -2351,13 +924,7 @@ export function PlanView() {
                   1.5 m headroom
                 </text>
               ))}
-            {(level.stairs ?? []).map((st) => <StairMark key={st.id} st={st} rise={stairRise(building, level, st)} k={k} sel={sel?.t === 'stair' && sel.id === st.id} target={targetId('stair') === st.id} />)}
-            {siteMode && sel?.t === 'building' && sel.id === building.id && (() => {
-              const pts = levelPoints(level, building)
-              if (!pts.length) return null
-              const bb = bbox(pts)
-              return <rect x={bb.minX - 0.4} y={bb.minY - 0.4} width={bb.maxX - bb.minX + 0.8} height={bb.maxY - bb.minY + 0.8} fill="none" stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" rx={0.2} />
-            })()}
+            {(level.stairs ?? []).map((st) => <StairMark key={st.id} st={st} rise={stairRise(building, level, st)} k={k} live sel={sel?.t === 'stair' && sel.id === st.id} target={targetId('stair') === st.id} />)}
           </g>
 
           {/* Cables (site coordinates) */}
@@ -2378,8 +945,8 @@ export function PlanView() {
             {/* runs left part-way, each with its loose end to pick up again */}
             {tails.map(({ t, d, end, inView, where }) => {
               const isSel = sel?.t === 'tail' && sel.id === t.id
-              const mine = cd?.tailId === t.id
-              if (mine) return null
+              // taken up again: it is drawn as the cable in hand
+              if (ui.cableDraft?.tailId === t.id) return null
               return (
                 <g key={t.id}>
                   <path d={d} className="plan-tail" vectorEffect="non-scaling-stroke" opacity={inView ? 1 : 0.55} pointerEvents="none" />
@@ -2427,59 +994,12 @@ export function PlanView() {
             </g>
           ))}
 
-          {/* A road being drawn, and the corners of the one selected */}
-          {ui.tool === 'road' && roadPts.length > 0 && (
-            <Follow mouse={mouse}>
-              {(at) => {
-                const kind = ui.roadKind ?? 'road'
-                const pts = at ? [...roadPts, snapV(toSite(building, at), 0.25)] : roadPts
-                const d = pts.map((q, i) => `${i ? 'L' : 'M'} ${q.x} ${q.y}`).join(' ')
-                return (
-                  <g pointerEvents="none">
-                    {kind === 'parking' ? (
-                      <path d={`${d} Z`} className="plan-road yard" opacity={0.7} strokeWidth={px(1.5)} />
-                    ) : (
-                      <path d={d} fill="none" className={`plan-road ${kind}`} opacity={0.7} strokeWidth={ROAD_KIND[kind].width} strokeLinejoin="round" />
-                    )}
-                    <path d={d} fill="none" stroke="var(--accent)" strokeWidth={px(2)} strokeDasharray={`${px(6)} ${px(4)}`} />
-                    {roadPts.map((q, i) => (
-                      <circle key={i} cx={q.x} cy={q.y} r={px(5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={px(1.5)} />
-                    ))}
-                  </g>
-                )
-              }}
-            </Follow>
-          )}
-          {ui.tool === 'ground' && roadPts.length > 0 && (
-            <Follow mouse={mouse}>{(at) => <GardenDraft kind={ui.groundKind ?? 'lawn'} pts={roadPts} tip={at ? snapV(toSite(building, at), 0.1) : undefined} px={px} />}</Follow>
-          )}
-          {selGround && ui.tool === 'select' && gardenLive && <GardenHandles g={selGround} px={px} />}
-          {selRoad && (ui.tool === 'select' || siteMode) && (
-            <g>
-              {selRoad.pts.map((q, i) => {
-                const n = selRoad.pts[(i + 1) % selRoad.pts.length]
-                const hasNext = selRoad.kind === 'parking' || i < selRoad.pts.length - 1
-                return (
-                  <g key={i}>
-                    {hasNext && !siteMode && (
-                      <g data-hit={`rm:${selRoad.id}:${i}`} style={{ cursor: 'copy' }}>
-                        <circle cx={(q.x + n.x) / 2} cy={(q.y + n.y) / 2} r={px(14)} fill="transparent" />
-                        <circle cx={(q.x + n.x) / 2} cy={(q.y + n.y) / 2} r={px(4.5)} fill="var(--plan-bg)" stroke="var(--accent)" strokeWidth={px(1.5)} />
-                      </g>
-                    )}
-                    <g data-hit={`rv:${selRoad.id}:${i}`} style={{ cursor: 'move' }}>
-                      <circle cx={q.x} cy={q.y} r={px(16)} fill="transparent" />
-                      <circle cx={q.x} cy={q.y} r={px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={px(1.5)} />
-                    </g>
-                  </g>
-                )
-              })}
-            </g>
-          )}
+          {/* What is being laid out of doors, and the corners of what is selected there */}
+          <OutdoorHandles t={tools} ink={ink} live={gardenLive} />
 
           {/* Choosing a wall to look at: the one a tap would pick, and the side it would be seen from */}
           {ui.pickWall && (
-            <Follow mouse={mouse}>
+            <Follow mouse={tools.mouse}>
               {(at) => {
                 const w = at && faceAt(level, at)
                 if (!w) return null
@@ -2536,13 +1056,13 @@ export function PlanView() {
               .map((b) => <BoardItem key={b.id} b={b} k={k} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
             {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={p.assets} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
             {(ui.tool === 'point' || ui.tool === 'board') && (
-              <Follow mouse={mouse}>
+              <Follow mouse={tools.mouse}>
                 {(under) => {
                   if (!under) return null
                   // where the held item would land if the mouse were clicked now
                   const board = ui.tool === 'board'
                   const pillar = board && onGrounds
-                  const at = pillar ? { ...snapV(under, 0.05), angle: 0 } : board ? wallPlace(under, 1.6, 1.2) : placeFor(ui.placeKind, under)
+                  const at = pillar ? { ...snapV(under, 0.05), angle: 0 } : board ? tools.wallPlace(under, 1.6, 1.2) : tools.placeFor(ui.placeKind, under)
                   const kd = ui.placeKind
                   const out = faceOut(level, at)
                   const off = board ? boardOff({ kind: pillar ? 'feeder-pillar' : undefined, angle: at.angle }, sym, out) : offWall(kd, at.angle, sym, out)
@@ -2575,55 +1095,6 @@ export function PlanView() {
                   ),
               )}
 
-            {/* Selected room handles and dimensions */}
-            {selRoom && ui.tool === 'select' && (
-              <g>
-                {selRoom.poly.map((a, i) => {
-                  const b = selRoom.poly[(i + 1) % selRoom.poly.length]
-                  const m = v((a.x + b.x) / 2, (a.y + b.y) / 2)
-                  const dir = norm(sub(b, a))
-                  const n = v(-dir.y, dir.x)
-                  const c = centroid(selRoom.poly)
-                  const outward = (m.x - c.x) * n.x + (m.y - c.y) * n.y > 0 ? 1 : -1
-                  const L = dist(a, b)
-                  return (
-                    <g key={i}>
-                      {ui.layers.dims && L * k > 44 && (
-                        <text x={m.x + n.x * outward * px(16)} y={m.y + n.y * outward * px(16)} textAnchor="middle" dominantBaseline="middle" fontSize={px(11)} className="plan-dim">
-                          {L.toFixed(2)}
-                        </text>
-                      )}
-                      {selRoom.source !== 'walls' && (
-                        <>
-                          <rect
-                            data-hit={`edge:${selRoom.id}:${i}`}
-                            x={m.x - px(7)}
-                            y={m.y - px(7)}
-                            width={px(14)}
-                            height={px(14)}
-                            rx={px(3)}
-                            fill="var(--plan-bg)"
-                            stroke="var(--accent)"
-                            strokeWidth={2}
-                            vectorEffect="non-scaling-stroke"
-                            style={{ cursor: 'move' }}
-                          />
-                          <circle data-hit={`edge:${selRoom.id}:${i}`} cx={m.x} cy={m.y} r={px(16)} fill="transparent" style={{ cursor: 'move' }} />
-                        </>
-                      )}
-                    </g>
-                  )
-                })}
-                {selRoom.source !== 'walls' &&
-                  selRoom.poly.map((q, i) => (
-                    <g key={`v${i}`}>
-                      <circle cx={q.x} cy={q.y} r={px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                      <circle data-hit={`vertex:${selRoom.id}:${i}`} cx={q.x} cy={q.y} r={px(16)} fill="transparent" style={{ cursor: 'grab' }} />
-                    </g>
-                  ))}
-              </g>
-            )}
-
             {/* What works what: a line from each switch to each light it switches */}
             {tied.arcs.length > 0 && (
               <g pointerEvents="none" fill="none">
@@ -2638,223 +1109,10 @@ export function PlanView() {
               </g>
             )}
 
-            {/* Selected wall: its length and a handle on each end */}
-            {selWall && ui.tool === 'select' && (
-              <g>
-                <line x1={selWall.a.x} y1={selWall.a.y} x2={selWall.b.x} y2={selWall.b.y} stroke="var(--accent)" strokeWidth={3} vectorEffect="non-scaling-stroke" pointerEvents="none" />
-                {ui.layers.dims && lenTag(selWall.a, selWall.b)}
-                {(['a', 'b'] as const).map((end) => (
-                  <g key={end}>
-                    <circle cx={selWall[end].x} cy={selWall[end].y} r={px(6.5)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                    <circle data-hit={`wend:${selWall.id}:${end}`} cx={selWall[end].x} cy={selWall[end].y} r={px(16)} fill="transparent" style={{ cursor: 'grab' }} />
-                  </g>
-                ))}
-              </g>
-            )}
-
-            {/* The two places the size of the drawing is set by */}
-            {ui.tool === 'trace' && sizing && marks.length > 0 && (
-              <g pointerEvents="none">
-                {marks.length === 2 && <line x1={marks[0].x} y1={marks[0].y} x2={marks[1].x} y2={marks[1].y} stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
-                {marks.map((q, i) => (
-                  <g key={i} transform={`translate(${q.x} ${q.y}) scale(${px(1)})`} stroke="var(--accent)" strokeWidth={2} fill="none">
-                    <circle r={13} fill="var(--accent-soft)" />
-                    <path d="M -20 0 H 20 M 0 -20 V 20" />
-                  </g>
-                ))}
-              </g>
-            )}
-
-            {/* Drafts */}
-            {draft?.t === 'rect' && (
-              <g pointerEvents="none">
-                <rect x={Math.min(draft.a.x, draft.b.x)} y={Math.min(draft.a.y, draft.b.y)} width={Math.abs(draft.b.x - draft.a.x)} height={Math.abs(draft.b.y - draft.a.y)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                <text x={(draft.a.x + draft.b.x) / 2} y={(draft.a.y + draft.b.y) / 2} textAnchor="middle" dominantBaseline="middle" fontSize={px(13)} className="plan-dim">
-                  {Math.abs(draft.b.x - draft.a.x).toFixed(2)} × {Math.abs(draft.b.y - draft.a.y).toFixed(2)} m
-                </text>
-              </g>
-            )}
-            {draft?.t === 'measure' && (
-              <g pointerEvents="none">
-                <line x1={draft.a.x} y1={draft.a.y} x2={draft.b.x} y2={draft.b.y} stroke="var(--blue)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
-                <circle cx={draft.a.x} cy={draft.a.y} r={px(4)} fill="var(--blue)" />
-                <circle cx={draft.b.x} cy={draft.b.y} r={px(4)} fill="var(--blue)" />
-                <text x={(draft.a.x + draft.b.x) / 2} y={(draft.a.y + draft.b.y) / 2 - px(10)} textAnchor="middle" fontSize={px(14)} className="plan-dim">
-                  {dist(draft.a, draft.b).toFixed(2)} m
-                </text>
-              </g>
-            )}
-            {draft?.t === 'zone' && (
-              <g pointerEvents="none">
-                <rect x={Math.min(draft.a.x, draft.b.x)} y={Math.min(draft.a.y, draft.b.y)} width={Math.abs(draft.b.x - draft.a.x)} height={Math.abs(draft.b.y - draft.a.y)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
-                <text x={(draft.a.x + draft.b.x) / 2} y={(draft.a.y + draft.b.y) / 2} textAnchor="middle" dominantBaseline="middle" fontSize={px(13)} className="plan-dim">
-                  {Math.abs(draft.b.x - draft.a.x).toFixed(2)} × {Math.abs(draft.b.y - draft.a.y).toFixed(2)} m
-                </text>
-              </g>
-            )}
-            {draft?.t === 'stairs' && dist(draft.a, draft.b) > 0.05 && (
-              <g pointerEvents="none">
-                {(() => {
-                  const ghost = stairLayout({ id: '', name: '', ...stairAtDrag(draft.a, dist(draft.a, draft.b) < 0.4 ? undefined : draft.b) }, stairSteps(stairRise(building, level)))
-                  return (
-                    <>
-                      <polygon points={ghost.outline.map((q) => `${q.x},${q.y}`).join(' ')} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                      <polyline points={ghost.path.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={1.5} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-                    </>
-                  )
-                })()}
-                <circle cx={draft.a.x} cy={draft.a.y} r={px(4.5)} fill="var(--accent)" />
-              </g>
-            )}
-            {ui.tool === 'wall' && (
-              <g pointerEvents="none">
-                {poly.length > 1 && <polyline points={poly.map((q) => `${q.x},${q.y}`).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={3} vectorEffect="non-scaling-stroke" />}
-                {draft?.t === 'wall' && (
-                  <>
-                    <line x1={draft.a.x} y1={draft.a.y} x2={draft.b.x} y2={draft.b.y} stroke="var(--accent)" strokeWidth={3} vectorEffect="non-scaling-stroke" />
-                    {lenTag(draft.a, draft.b)}
-                    <circle cx={draft.a.x} cy={draft.a.y} r={px(5)} fill="var(--accent)" />
-                    <circle cx={draft.b.x} cy={draft.b.y} r={px(5)} fill="var(--plan-bg)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                  </>
-                )}
-                {!draft && (
-                  <Follow mouse={mouse}>
-                    {(at) => {
-                      if (!at) return null
-                      // where the wall would start, and then where the next one would end
-                      const q = chainEnd ? wallEnd(chainEnd, snap(at, { anchors: [chainEnd] })) : snap(at)
-                      if (!chainEnd) return <circle cx={q.x} cy={q.y} r={px(5)} fill="none" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                      return (
-                        <>
-                          <line x1={chainEnd.x} y1={chainEnd.y} x2={q.x} y2={q.y} stroke="var(--accent)" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
-                          {lenTag(chainEnd, q)}
-                        </>
-                      )
-                    }}
-                  </Follow>
-                )}
-                {poly.map((q, i) => (
-                  <circle key={i} cx={q.x} cy={q.y} r={px(i === poly.length - 1 ? 6 : 4)} fill={i === poly.length - 1 ? 'var(--plan-bg)' : 'var(--accent)'} stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                ))}
-              </g>
-            )}
-            {ui.tool === 'poly' && poly.length > 0 && (
-              <g pointerEvents="none">
-                <Follow mouse={mouse}>
-                  {(at) => <polyline points={[...poly, ...(at ? [snap(at, { anchors: poly.slice(-1) })] : [])].map((q) => `${q.x},${q.y}`).join(' ')} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
-                </Follow>
-                {poly.map((q, i) => (
-                  <circle key={i} cx={q.x} cy={q.y} r={px(i === 0 ? 7 : 4.5)} fill={i === 0 ? 'var(--plan-bg)' : 'var(--accent)'} stroke="var(--accent)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                ))}
-              </g>
-            )}
           </g>
 
-          {/* A cable being drawn: from where it starts, round the corners put down so far, each stretch in the colour of where it runs */}
-          {ui.tool === 'connect' &&
-            cd &&
-            (() => {
-              const start = siteOf(p, cd.from)
-              if (!start) return null
-              const pts = [start, ...cd.pts.map((q) => q.at)]
-              const tip = pts[pts.length - 1]
-              const next = nextLeg()
-
-              // looking at a ceiling or under a floor: the place the run came into that space from the wall below (or above)
-              const inHere = (l: Leg | null | undefined) => (l ? l.in === voidView : voidView === 'ceiling')
-              let rise = -1
-              if (voidView && inHere(next)) {
-                rise = cd.pts.length
-                while (rise > 0 && inHere(cd.pts[rise - 1].leg)) rise--
-                const from = cd.from.t === 'p' ? p.points.find((q) => q.id === cd.from.id) : undefined
-                // a light on the ceiling is in the ceiling already
-                if (rise === 0 && from && pointKind(from.kind).mount === voidView) rise = -1
-              }
-              const riseAt = rise >= 0 ? pts[rise] : undefined
-              return (
-                <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-                  {cd.pts.map((q, i) => (
-                    <line key={i} x1={pts[i].x} y1={pts[i].y} x2={q.at.x} y2={q.at.y} stroke={legColor(q.leg)} strokeWidth={3.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
-                  ))}
-                  <Follow mouse={mouse}>
-                    {(at) => {
-                      const ahead = trace ?? (at ? [cornerAt(toSite(building, at))] : [])
-                      return ahead.length > 0 && <polyline points={[tip, ...ahead].map((q) => `${q.x},${q.y}`).join(' ')} stroke={legColor(next)} strokeWidth={trace ? 3.5 : 2.5} strokeDasharray={trace ? undefined : '6 4'} vectorEffect="non-scaling-stroke" pointerEvents="none" />
-                    }}
-                  </Follow>
-                  {cd.pts.map((q, i) => (
-                    <circle key={`c${i}`} cx={q.at.x} cy={q.at.y} r={px(4.5)} fill="var(--plan-bg)" stroke={legColor(q.leg)} strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
-                  ))}
-                  {/* the end of the run so far: press here and drag to draw on from it */}
-                  {!trace && (
-                    <g style={{ cursor: 'crosshair' }}>
-                      <circle cx={tip.x} cy={tip.y} r={px(11)} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={2} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
-                      <circle cx={tip.x} cy={tip.y} r={px(3.5)} fill="var(--accent)" />
-                    </g>
-                  )}
-                  {riseAt && (
-                    <g pointerEvents="none">
-                      <circle cx={riseAt.x} cy={riseAt.y} r={px(7)} fill="var(--accent)" stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                      <circle cx={riseAt.x} cy={riseAt.y} r={px(2.4)} fill="var(--plan-bg)" />
-                      <text x={riseAt.x + px(13)} y={riseAt.y - px(10)} fontSize={px(11.5)} className="plan-pt-label" style={{ textAnchor: 'start', fontWeight: 800 }}>
-                        {voidView === 'ceiling' ? 'Comes up here' : 'Comes down here'}
-                      </text>
-                    </g>
-                  )}
-                </g>
-              )
-            })()}
-
-          {/* The selected cable: a handle on every corner, and one between to pull a new corner out of */}
-          {selCable &&
-            !siteMode &&
-            (() => {
-              const drawn = cables.find((c) => c.id === selCable.id)
-              const ends = cableEnds(p, selCable)
-              if (!drawn || !ends) return null
-              const circuit = p.circuits.find((q) => q.id === selCable.circuitId)
-              const mids = (selCable.manual ? selCable.via : routeCorners(p, selCable, circuit)).map((q) => toSite(ends.home, q))
-              const all = [toSite(ends.home, ends.a), ...mids, toSite(ends.home, ends.b)]
-              const legs = selCable.manual ? legsOf(selCable) : []
-              return (
-                <g>
-                  {/* each stretch of a hand-drawn run in the colour of where it is run, and numbered as in the panel */}
-                  {selCable.manual &&
-                    all.slice(0, -1).map((a, i) => {
-                      const b = all[i + 1]
-                      const m = v((a.x + b.x) / 2, (a.y + b.y) / 2)
-                      const dir = norm(sub(b, a))
-                      return (
-                        <g key={`l${i}`} pointerEvents="none">
-                          {legs[i] && <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={legColor(legs[i])} strokeWidth={7} opacity={0.5} strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
-                          {all.length > 2 && dist(a, b) > 60 / k && (
-                            <text x={m.x - dir.y * px(15)} y={m.y + dir.x * px(15)} textAnchor="middle" dominantBaseline="central" fontSize={px(10.5)} className="plan-leg-no">
-                              {i + 1}
-                            </text>
-                          )}
-                        </g>
-                      )
-                    })}
-                  {all.slice(0, -1).map((a, i) => {
-                    const b = all[i + 1]
-                    if (dist(a, b) < 44 / k) return null
-                    const m = v((a.x + b.x) / 2, (a.y + b.y) / 2)
-                    return (
-                      <g key={`m${i}`}>
-                        <circle cx={m.x} cy={m.y} r={px(5)} fill="var(--plan-bg)" stroke={drawn.color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                        <circle data-hit={`mid:${selCable.id}:${i}`} cx={m.x} cy={m.y} r={px(15)} fill="transparent" style={{ cursor: 'grab' }} />
-                      </g>
-                    )
-                  })}
-                  {mids.map((q, i) => (
-                    <g key={`c${i}`}>
-                      <rect x={q.x - px(6)} y={q.y - px(6)} width={px(12)} height={px(12)} rx={px(2.5)} fill={selCable.manual ? 'var(--accent)' : drawn.color} stroke="var(--plan-bg)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                      <circle data-hit={`via:${selCable.id}:${i}`} cx={q.x} cy={q.y} r={px(16)} fill="transparent" style={{ cursor: 'grab' }} />
-                    </g>
-                  ))}
-                </g>
-              )
-            })()}
+          {/* What is in hand, and the handles on what is selected */}
+          <Handles t={tools} ink={ink} cable={cables.some((c) => c.id === selCable?.id)} />
         </g>
         {/* Scale bar */}
         <g transform={`translate(${size.w - 150} ${size.h - 22})`} pointerEvents="none" className="desk-only">
@@ -2874,157 +1132,7 @@ export function PlanView() {
         </g>
       </svg>
 
-      {ui.tool === 'connect' && cd && !ui.pickWall && (
-        <div className="float pick-bar draw-bar cable-bar" role="group" aria-label="The cable being drawn">
-          <span>
-            {cd.pts.length ? 'Tap on, or where it ends.' : cd.joined ? `Connected to ${nodeName(p, cd.from)}. To carry on from there, tap the next item.` : 'Tap each corner, or drag from the dot. Tap where it ends.'}
-          </span>
-          {(() => {
-            const ring = openRingAt(p, cd.from)
-            return ring ? (
-              <button className="btn primary sm" onClick={() => ringToBoard(ring)}>
-                Back to the board
-              </button>
-            ) : null
-          })()}
-          {!siteMode &&
-            !onGrounds &&
-            (() => {
-              // the run has reached a wall: it can be looked at square-on, and the cable taken down or up it
-              const tip = tipOf()
-              const w = tip && cd.pts.length ? faceAt(level, fromSite(building, tip), 0.2) : undefined
-              return w ? (
-                <button className="btn primary sm" onClick={() => setUi({ face: 'wall', elev: w, selection: null })}>
-                  Look at this wall
-                </button>
-              ) : null
-            })()}
-          {/* with nothing drawn since the last item there is no end to leave: that cable is in */}
-          {cd.pts.length > 0 && (
-            <button className="btn sm" onClick={() => leaveCable()} title="Leave the run where it has got to. It stays on the drawing as a loose end, to carry on or to join to another.">
-              <span className="long">Leave as a loose end</span>
-              <span className="short">Loose end</span>
-            </button>
-          )}
-          {cd.pts.length > 0 && (
-            <button className="btn sm" onClick={undoCableCorner}>
-              Undo<span className="long"> corner</span>
-            </button>
-          )}
-          <button className={`btn sm ${cd.joined && !cd.pts.length ? 'primary' : ''}`} onClick={cancelCable}>
-            {cd.joined && !cd.pts.length ? 'Done' : 'Cancel'}
-          </button>
-        </div>
-      )}
-      {ui.pickWall && (
-        <div className="float pick-bar" role="status">
-          <span>Tap the wall you want to look at — on the side you want to see it from.</span>
-          <button className="btn sm" onClick={() => setUi({ pickWall: false })}>
-            Cancel
-          </button>
-        </div>
-      )}
-      {ui.pickGroup && (
-        <div className="float pick-bar" role="status">
-          <span>
-            Tap the lights that switch <b>{groupLetter(p, ui.pickGroup)}</b> works. Tap another switch to make it two-way.
-          </span>
-          <button className="btn primary sm" onClick={() => setUi({ pickGroup: undefined })}>
-            Done
-          </button>
-        </div>
-      )}
-      {ui.layers.structure && !siteMode && !voidView && !ui.pickGroup && !ui.pickWall && ui.tool === 'select' && (
-        <div className="float joist-bar" role="group" aria-label="Which joists to show">
-          <span className="tiny muted">Joists</span>
-          <button className={`chip ${ui.joistSide === 'floor' ? 'on' : ''}`} onClick={() => setUi({ joistSide: 'floor' })}>
-            Under this floor
-          </button>
-          <button className={`chip ${ui.joistSide === 'ceiling' ? 'on' : ''}`} onClick={() => setUi({ joistSide: 'ceiling' })}>
-            Over this ceiling
-          </button>
-        </div>
-      )}
-      {ui.tool === 'ground' && roadPts.length > 0 && (() => {
-        const gk = GROUND_KIND[ui.groundKind ?? 'lawn']
-        const need = gk.line ? 2 : 3
-        return (
-          <div className="float pick-bar draw-bar" role="status">
-            <span>
-              {roadPts.length < need
-                ? gk.line
-                  ? 'Tap where it runs to next.'
-                  : `Tap each corner of the ${gk.label.toLowerCase()}.`
-                : gk.line
-                  ? `${groundSize({ kind: gk.id, pts: roadPts } as Ground).toFixed(1)} m so far — tap on, or Finish.`
-                  : `${roadPts.length} corners — tap the first one again, or Finish.`}
-            </span>
-            {roadPts.length >= need && (
-              <button className="btn primary sm" data-tour="garden-finish" onClick={finishGround}>
-                Finish
-              </button>
-            )}
-            <button className="btn sm" onClick={() => setRoadPts(roadPts.slice(0, -1))}>
-              Undo corner
-            </button>
-            <button className="btn sm ghost" onClick={() => setRoadPts([])}>
-              Cancel
-            </button>
-          </div>
-        )
-      })()}
-      {ui.tool === 'road' && roadPts.length > 0 && (
-        <div className="float pick-bar draw-bar" role="status">
-          <span>
-            {(ui.roadKind ?? 'road') === 'parking'
-              ? roadPts.length < 3
-                ? 'Tap each corner of the yard or car park.'
-                : `${roadPts.length} corners — tap the first one again, or Finish.`
-              : roadPts.length < 2
-                ? 'Tap where it goes next.'
-                : `${roadLength(roadPts).toFixed(0)} m so far — tap on, or Finish.`}
-          </span>
-          {roadPts.length >= ((ui.roadKind ?? 'road') === 'parking' ? 3 : 2) && (
-            <button className="btn primary sm" onClick={finishRoad}>
-              Finish
-            </button>
-          )}
-          <button className="btn sm" onClick={() => setRoadPts(roadPts.slice(0, -1))}>
-            Undo corner
-          </button>
-          <button className="btn sm ghost" onClick={() => setRoadPts([])}>
-            Cancel
-          </button>
-        </div>
-      )}
-      {ui.tool === 'trace' && <TraceBar key={level.id} building={building} level={level} marks={marks} setMarks={setMarks} sizing={sizing} setSizing={setResize} />}
-      {ui.tool === 'wall' && chainEnd && (
-        <NextWall
-          walls={poly.length - 1}
-          text={nextLen}
-          onText={setNextLen}
-          turned={building.rotation}
-          onGo={(by) => commitWall(chainEnd, snapV(add(chainEnd, by), 0.001), poly)}
-          onFinish={() => setPoly([])}
-          onBack={() => useStore.getState().undo()}
-        />
-      )}
-      {ui.tool === 'poly' && poly.length > 0 && (
-        <div className="float pick-bar draw-bar" role="status">
-          <span>{poly.length < 3 ? 'Tap each corner of the room.' : `${poly.length} corners — tap the first one again, or Finish.`}</span>
-          {poly.length >= 3 && (
-            <button className="btn primary sm" onClick={finishPoly}>
-              Finish room
-            </button>
-          )}
-          <button className="btn sm" onClick={() => setPoly(poly.slice(0, -1))}>
-            Undo corner
-          </button>
-          <button className="btn sm ghost" onClick={() => setPoly([])}>
-            Cancel
-          </button>
-        </div>
-      )}
+      <DrawBars t={tools} flat />
 
       <div className="float zoombar">
         <button className="icon-btn sm" onClick={() => zoomBy(1.3)} aria-label="Zoom in">

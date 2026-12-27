@@ -3,13 +3,15 @@
 
 import { Box, Minus, Plus, RotateCw, Triangle } from 'lucide-react'
 import { ATTIC_FLOOR, ATTIC_LEAST, atticOf } from '../geom/attic'
-import { fmtM, levelTags, pointInPoly, sideAtticOver } from '../geom/geom'
-import { ROOF_KINDS, defaultRoof, partSummary, roofForm, roofLevel, setPartRoof, type RoofPart } from '../geom/roof'
+import { bbox, fmtM, levelTags, pointInPoly, sideAtticOver, theStorey } from '../geom/geom'
+import type { Region } from '../geom/regions'
+import { ROOF_KINDS, defaultRoof, partSummary, roofChoices, roofForm, roofLevel, setPartRoof, setRoofEach, type RoofChoice, type RoofPart } from '../geom/roof'
 import { addAttic, addSideAttic, canHaveAttic, canHaveSideAttic, drawnLoft, makeAttic } from '../model/attic'
 import { WALL_FINISHES } from '../model/catalog'
 import { useProject, useStore } from '../model/store'
 import type { Building, ID, Roof, RoofKind, WallFinish } from '../model/types'
 import { Modal } from '../ui/kit'
+import { openStorey } from './onPlan'
 
 export const RoofIcon = ({ size = 19 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -59,6 +61,8 @@ export function seeRoof(buildingId: ID) {
 }
 
 export function SeeRoof({ buildingId }: { buildingId: ID }) {
+  // not offered to anybody who is looking at it
+  if (useStore(({ ui }) => ui.mode === '3d' && ui.layers.allLevels && ui.layers.roof)) return null
   return (
     <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => seeRoof(buildingId)}>
       <Box size={16} /> See the whole building in 3D
@@ -74,7 +78,7 @@ export function AtticRow({ buildingId }: { buildingId: ID }) {
   const { mutate, setUi, toast } = useStore.getState()
   const l = atticOf(b)
   const loft = drawnLoft(b)
-  const go = (levelId: ID) => setUi({ buildingId, levelId, mode: '2d', face: 'plan', panel: 'none', tool: 'select', selection: null })
+  const go = (levelId: ID) => openStorey(buildingId, levelId)
   if (l)
     return (
       <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => go(l.id)}>
@@ -125,7 +129,7 @@ function SideAttic({ buildingId, part }: { buildingId: ID; part: RoofPart }) {
   const under = b?.levels.find((l) => l.id === part.levelId)
   if (!b || !under || !part.lower) return null
   const { mutate, setUi, toast } = useStore.getState()
-  const go = (levelId: ID) => setUi({ buildingId, levelId, mode: '2d', face: 'plan', panel: 'none', tool: 'select', selection: null })
+  const go = (levelId: ID) => openStorey(buildingId, levelId)
   const l = sideAtticOver(b, under)
   const has = l?.rooms.some((r) => pointInPoly(part.at, r.poly))
   if (l && has)
@@ -148,7 +152,8 @@ function SideAttic({ buildingId, part }: { buildingId: ID; part: RoofPart }) {
         })
         if (!made) return
         go(made.id)
-        toast(`${made.name} added — ${levelTags(useStore.getState().project!.buildings.find((x) => x.id === buildingId)!).get(made.id)} on the level buttons`)
+        const { project, ui } = useStore.getState()
+        toast(`${made.name} added${ui.mode === '2d' ? ` — ${levelTags(project!.buildings.find((x) => x.id === buildingId)!).get(made.id)} on the level buttons` : ''}`)
       }}
     >
       <Triangle size={14} /> Add an attic
@@ -163,8 +168,71 @@ const PART_KINDS: { id: RoofKind; label: string }[] = [
   { id: 'flat', label: 'Flat' },
 ]
 
+/** Areas of a building looked down on, with some of them picked out: which part a roof is over. */
+function FromAbove({ all, on, size = 40 }: { all: Region[]; on: Region[]; size?: number }) {
+  const bb = bbox(all.flatMap((r) => r[0]))
+  const [w, h] = [bb.maxX - bb.minX, bb.maxY - bb.minY]
+  const k = 40 / Math.max(w, h, 0.1)
+  const d = (r: Region) => r.map((ring) => `M${ring.map((q) => `${((q.x - bb.minX - w / 2) * k + 24).toFixed(1)} ${((q.y - bb.minY - h / 2) * k + 24).toFixed(1)}`).join('L')}Z`).join('')
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" className="roof-above" aria-hidden="true">
+      {all.map((r, i) => (
+        <path key={`a${i}`} d={d(r)} fillRule="evenodd" className="roof-above-all" />
+      ))}
+      {on.map((r, i) => (
+        <path key={`o${i}`} d={d(r)} fillRule="evenodd" className="roof-above-on" />
+      ))}
+    </svg>
+  )
+}
+
+const boxed = ({ rect: r }: RoofChoice['parts'][number]): Region => [[{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }]]
+
+/** Which roof is which: its floor and its place in the building, and the rooms it is over. */
+function RoofHead({ part, all, sum }: { part: RoofPart; all: RoofPart[]; sum?: string }) {
+  return (
+    <div className="part-roof-head">
+      <FromAbove all={all.map((x) => x.area)} on={[part.area]} />
+      <span className="part-roof-name">
+        <b>{part.title}</b>
+        {part.over && <span className="tiny faint">Over {part.over}</span>}
+      </span>
+      {sum && <span className="tiny faint">{sum}</span>}
+    </div>
+  )
+}
+
+/** One roof over the whole of a storey, or one for each part of it: asked wherever its outline could take either. */
+function RoofAsk({ buildingId, choice: c }: { buildingId: ID; choice: RoofChoice }) {
+  const { mutate, setLayers } = useStore.getState()
+  const storey = theStorey(c.level)
+  const pick = (each: boolean) => {
+    if (c.said && each === c.each) return
+    mutate((d) => {
+      const x = d.buildings.find((q) => q.id === buildingId)
+      if (x) setRoofEach(x, c.level.id, each)
+    })
+    setLayers({ roof: true })
+  }
+  return (
+    <div className={`roof-ask ${c.said ? '' : 'asking'}`} role="group" aria-label={`Roofs over ${storey}`}>
+      <b>{c.said ? `${storey[0].toUpperCase()}${storey.slice(1)}` : `Would you like more than one roof over ${storey}?`}</b>
+      <div className="roof-ask-two">
+        <button className={`stair-shape ${c.each ? '' : 'on'}`} aria-pressed={!c.each} onClick={() => pick(false)}>
+          <FromAbove all={c.areas} on={c.areas} size={54} />
+          One roof over all of it
+        </button>
+        <button className={`stair-shape ${c.each ? 'on' : ''}`} aria-pressed={c.each} title={c.parts.map((x) => x.over && `Over ${x.over}`).filter(Boolean).join(' · ')} onClick={() => pick(true)}>
+          <FromAbove all={c.areas} on={c.parts.map(boxed)} size={54} />
+          {c.parts.length} roofs, one for each part
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** The roof over one part of a building other than its main roof: a porch, an extension, a wing. */
-export function PartRoof({ buildingId, part, named = true }: { buildingId: ID; part: RoofPart; named?: boolean }) {
+export function PartRoof({ buildingId, part, all }: { buildingId: ID; part: RoofPart; all: RoofPart[] }) {
   const p = useProject()
   const main = p.buildings.find((x) => x.id === buildingId)?.roof
   const { mutate, setLayers } = useStore.getState()
@@ -184,13 +252,8 @@ export function PartRoof({ buildingId, part, named = true }: { buildingId: ID; p
   const hang = (by: number) => put({ ...r, overhang: Math.max(0, Math.min(5, Math.round((r.overhang + by) * 100) / 100)) }, `pro${part.key}`)
   return (
     <div className="part-roof">
-      {named && (
-        <div className="part-roof-head">
-          <b>{part.name}</b>
-          <span className="tiny faint">{partSummary(part)}</span>
-        </div>
-      )}
-      <div className="stair-shapes part-kinds" role="group" aria-label={`Roof over ${part.name}`}>
+      <RoofHead part={part} all={all} sum={partSummary(part)} />
+      <div className="stair-shapes part-kinds" role="group" aria-label={part.title}>
         {PART_KINDS.map((k) => (
           <button key={k.id} className={`stair-shape ${r.kind === k.id ? 'on' : ''}`} aria-pressed={r.kind === k.id} onClick={() => pick(k.id)}>
             <RoofGlyph kind={k.id} size={34} />
@@ -242,13 +305,17 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
       setLayers({ roof: true })
       if (!roof) {
         const made = useStore.getState().project?.buildings.find((x) => x.id === buildingId)
-        toast(!on ? 'Roof chosen — it will appear once walls are drawn' : made && atticOf(made) ? `Roof added over ${on.name}, with an attic under it — A on the level buttons` : `Roof added over ${on.name} — look at it in 3D or Walk`, 4200)
+        // where to find what came with it is for somebody on the plan: in 3D it is there to be seen
+        const plan = useStore.getState().ui.mode === '2d'
+        toast(!on ? 'Roof chosen — it will appear once walls are drawn' : made && atticOf(made) ? `Roof added over ${theStorey(on)}, with an attic under it${plan ? ' — A on the level buttons' : ''}` : `Roof added over ${theStorey(on)}${plan ? ' — look at it in 3D or Walk' : ''}`, 4200)
       }
     }
   }
-  const others = form?.parts.filter((x) => !x.main && !x.fixed) ?? []
+  const all = form?.parts.filter((x) => !x.fixed) ?? []
+  const others = all.filter((x) => !x.main)
   return (
     <div className="col" style={{ gap: 12 }}>
+      {roof && others.length > 0 && <RoofHead part={all[0]} all={all} />}
       <div className="stair-shapes" role="group" aria-label="Roof shape">
         {(['none', ...ROOF_KINDS.map((k) => k.id)] as (RoofKind | 'none')[]).map((k) => (
           <button key={k} className={`stair-shape ${kind === k ? 'on' : ''}`} aria-pressed={kind === k} onClick={() => pick(k)} title={k === 'none' ? 'No roof' : ROOF_KINDS.find((q) => q.id === k)?.sub}>
@@ -257,6 +324,7 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
           </button>
         ))}
       </div>
+      {roof && roofChoices(b).map((c) => <RoofAsk key={c.level.id} buildingId={buildingId} choice={c} />)}
       {roof && roof.kind !== 'flat' && (
         <StepBy
           label="Pitch"
@@ -284,10 +352,9 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
       )}
       {roof && others.length > 0 && (
         <div className="col" style={{ gap: 8 }}>
-          <div className="section-title">Porch, extensions and other parts</div>
-          <div className="tiny faint">Each part that sticks out from the main building, or stops short of its top storey, has a roof of its own. Pick the one you want.</div>
+          <div className="section-title">{others.length > 1 ? `The other ${others.length} roofs` : 'The other roof'}</div>
           {others.map((part) => (
-            <PartRoof key={part.key} buildingId={buildingId} part={part} />
+            <PartRoof key={part.key} buildingId={buildingId} part={part} all={all} />
           ))}
         </div>
       )}
@@ -304,9 +371,7 @@ export function RoofControls({ buildingId }: { buildingId: ID }) {
       {roof && (
         <div className="tiny faint">
           {form && on
-            ? `Sits on ${on.name}, ${form.top.toFixed(1)} m above the ground at its highest. ${
-                roof.kind === 'flat' ? 'A flat roof follows the outline of the walls.' : others.length ? 'The main roof spans the main walls, corner to corner.' : 'A pitched roof spans the whole storey, corner to corner.'
-              }`
+            ? `${form.top.toFixed(1)} m above the ground at its highest, on top of ${theStorey(on)}.`
             : 'Draw the walls of the building and the roof goes on over the top storey.'}
         </div>
       )}

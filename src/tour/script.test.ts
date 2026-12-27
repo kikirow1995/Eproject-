@@ -42,7 +42,7 @@ describe('the guided demo', () => {
     expect(house.levels.map((l) => !!l.attic)).toEqual([false, false, true])
     expect(house.levels[2].roofWindows?.map((w) => w.kind).sort()).toEqual(['dormer', 'window'])
     const [g, f] = house.levels
-    expect(g.rooms.map((r) => r.name).sort()).toEqual(['Cloakroom', 'Garage', 'Hall', 'Kitchen / diner', 'Living room', 'Utility'])
+    expect(g.rooms.map((r) => r.name).sort()).toEqual(['Cloakroom', 'Garage', 'Garage cupboard', 'Hall', 'Kitchen / diner', 'Living room', 'Utility'])
     expect(g.rooms.find((r) => r.name === 'Garage')?.type).toBe('garage')
     expect(f.rooms.filter((r) => r.type === 'bedroom')).toHaveLength(3)
     expect(f.rooms.some((r) => r.type === 'bathroom')).toBe(true)

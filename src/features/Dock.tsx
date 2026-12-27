@@ -1,4 +1,4 @@
-// The tools of the plan. They are always on the screen: down the side on a
+// The tools, the same on the plan, in 3D and on foot. They are always on the screen: down the side on a
 // laptop or a tablet, along the bottom on a phone — gathered there under a few
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
@@ -72,6 +72,8 @@ export const TOOLS: ToolDef[] = [
 
 /** Tools that work on a wall looked at square-on. */
 export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset']
+/** Tools that something in hand goes in with. It stays in hand from the plan to 3D, to be put in from either; what is drawn with is put down. */
+export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'door', 'window', 'asset', 'obs', 'note', 'measure']
 /** Tools for the fabric of a building: no use out on the grounds. */
 export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'label', 'trace']
 /** Tools for the slopes of a roof: only for an attic, which has no storey above it for stairs to go to. */
@@ -86,8 +88,13 @@ const GROUPS: { id: ToolGroup; label: string; icon: ReactNode }[] = [
   { id: 'more', label: 'More', icon: <Ellipsis size={19} /> },
 ]
 
-/** Take a tool up afresh. */
-export const takeUp = (tool: Tool) => useStore.getState().setUi({ tool, chainFrom: undefined, placeH: undefined })
+/** Take a tool up afresh. Where the buildings of a site stand is seen from over it, and not on foot inside one of them. */
+export function takeUp(tool: Tool) {
+  const { ui, setUi } = useStore.getState()
+  setUi({ tool, chainFrom: undefined, placeH: undefined, ...(tool === 'site' && ui.mode === 'walk' && { mode: '3d' as const }) })
+  // what was said about the last thing done goes: its Undo is not to be under a finger that has begun on the next
+  if (tool !== 'select') useStore.setState({ said: undefined })
+}
 
 /** Take up another like the one selected: an item goes at the height that one is, and an asset is the same sort of thing. Gives back whether there is a tool for it. */
 export function another(sel: Selection): boolean {
@@ -103,8 +110,8 @@ export function another(sel: Selection): boolean {
   }
   const o = sel.t === 'opening' ? p.buildings.flatMap((b) => b.levels).map((l) => by(l.openings)).find((x) => x) : undefined
   const tool = sel.t === 'board' || sel.t === 'asset' ? sel.t : o && o.kind !== 'gap' ? o.kind : undefined
-  // only boards and items go in from the 3D view, and nothing of the building itself onto a wall seen square-on
-  if (!tool || (ui.mode !== '2d' && tool !== 'board') || (ui.face === 'wall' && !WALL_TOOLS.includes(tool))) return false
+  // nothing of the building itself goes onto a wall seen square-on
+  if (!tool || (ui.mode === '2d' && ui.face === 'wall' && !WALL_TOOLS.includes(tool))) return false
   takeUp(tool)
   setUi({ selection: null, panel: 'none', ...(sel.t === 'asset' ? { placeAsset: by(p.assets)?.kind ?? 'other' } : {}) })
   return true
@@ -120,7 +127,7 @@ function goOutdoors(tool: Tool = 'ground', more: Partial<ReturnType<typeof useSt
   if (!st.project.buildings.some((b) => b.grounds)) st.mutate((d) => void ensureGrounds(d))
   const g = useStore.getState().project?.buildings.find((b) => b.grounds)
   if (!g) return
-  st.setUi({ mode: '2d', buildingId: g.id, levelId: g.levels[0].id, tool, selection: null, face: 'plan', pickWall: false, dockGroup: 'garden', ...more })
+  st.setUi({ buildingId: g.id, levelId: g.levels[0].id, tool, selection: null, face: 'plan', pickWall: false, dockGroup: 'garden', ...more })
 }
 
 /** Back indoors: to the building last worked in. */

@@ -57,6 +57,7 @@ import { Field, Modal, Seg, Select, Toggle } from '../ui/kit'
 import { Size, SizeInput } from '../ui/size'
 import { isAway } from '../model/away'
 import { Heed, RidButton, type What } from '../ui/Heed'
+import { atDrawing } from './onPlan'
 
 const act = () => useStore.getState()
 
@@ -521,13 +522,13 @@ function names(p: Project, ids: ID[]): string {
 
 const WAY_LABEL = { 'one-way': 'One-way', 'two-way': 'Two-way', intermediate: 'Intermediate' } as const
 
-/** Start choosing what a set works, on the plan of the storey its first switch is on. */
+/** Start choosing what a set works, on the storey its first switch is on. */
 function pick(groupId: ID) {
   const st = act()
   const g = st.project?.switching.find((x) => x.id === groupId)
   const sw = st.project?.points.find((x) => x.id === g?.switches[0])
   // on the plan: looking at one wall there may be no light to tap
-  st.setUi({ pickGroup: groupId, mode: '2d', tool: 'select', face: 'plan', pickWall: false, diagram: false, ...(sw ? { buildingId: sw.buildingId, levelId: sw.levelId } : {}) })
+  st.setUi({ pickGroup: groupId, ...atDrawing(), tool: 'select', face: 'plan', pickWall: false, diagram: false, ...(sw ? { buildingId: sw.buildingId, levelId: sw.levelId } : {}) })
 }
 
 /** A switch plate: each gang, what it works and with which other switches. */
@@ -570,7 +571,7 @@ export function SwitchCard({ id }: { id: ID }) {
               </div>
               <div className="tiny muted">{setSize(g) ? [names(p, g.lights), g.fans?.length ? `the fan of ${names(p, g.fans)}` : ''].filter(Boolean).join(', ') : 'Nothing yet'}</div>
             </div>
-            <button className="btn sm" onClick={() => pick(g.id)} title="Tap lights, fans or anything else on the plan to add or take them off this gang">
+            <button className="btn sm" onClick={() => pick(g.id)} title="Tap lights, fans or anything else to add them to this gang or take them off it">
               <MousePointerClick size={14} /> Choose
             </button>
             {(groups.length > 1 || setSize(g) > 0) && (
@@ -622,7 +623,7 @@ export function SwitchCard({ id }: { id: ID }) {
           )}
         </div>
       )}
-      <div className="tiny faint">“Choose” lets you tap things on the plan. Tap another switch there to make the set two-way; a third makes an intermediate. Or draw a cable from the switch to whatever it is to work.</div>
+      <div className="tiny faint">Press “Choose” and tap what it is to work. Tap another switch to make the set two-way; a third makes an intermediate. Or draw a cable from the switch to whatever it is to work.</div>
     </div>
   )
 }
@@ -895,7 +896,7 @@ export function RingOpen({ circuitId }: { circuitId: ID | undefined }) {
           className="btn sm"
           title="Draw the run back to the board yourself, corner by corner"
           onClick={() => {
-            act().jump({ tab: 'model', mode: '2d', tool: 'connect', buildingId: pt.buildingId, levelId: pt.levelId, selection: null, circuitDetail: undefined, activeCircuitId: c.id })
+            act().jump({ tab: 'model', ...atDrawing(), tool: 'connect', buildingId: pt.buildingId, levelId: pt.levelId, selection: null, circuitDetail: undefined, activeCircuitId: c.id })
             // once the Cable tool is up
             setTimeout(() => startCable(tail))
           }}

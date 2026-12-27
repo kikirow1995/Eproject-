@@ -3,6 +3,7 @@
 
 import type { ID, Level, RoofWindow, Vec2 } from '../model/types'
 import { pointInPoly, v } from './geom'
+import { inRegions } from './regions'
 import type { RoofFace } from './roof'
 
 /** The plane a slope lies in: its height at a place on plan, and how it falls. */
@@ -62,7 +63,7 @@ const LEAST = 0.3
 export function slopeOver(faces: RoofFace[], over: ID, q: Vec2): { face: number; plane: Plane; h: number } | null {
   let best: { face: number; plane: Plane; h: number; own: boolean } | null = null
   for (const [face, f] of faces.entries()) {
-    if (f.kind !== 'slope' || f.levelId !== over || !pointInPoly(q, f.pts)) continue
+    if (f.kind !== 'slope' || f.levelId !== over || !pointInPoly(q, f.pts) || (f.cover && !inRegions(q, f.cover))) continue
     const plane = planeOf(f)
     if (!plane) continue
     const h = plane.at(q)

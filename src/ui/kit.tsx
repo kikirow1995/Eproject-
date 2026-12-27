@@ -421,6 +421,8 @@ export function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { 
 
 /** A screen laid out for one hand. A phone on its side has the width for the menu down the side, and no height to spare for it along the bottom. The same as in the styles. */
 export const PHONE = '(max-width: 760px) and (min-height: 521px), (max-width: 599px)'
+/** A phone on its side: what lies over a drawing lies over a good half of it. */
+export const SIDEWAYS = '(max-height: 520px) and (min-width: 600px)'
 
 /** Whether the screen is like that, now and whenever the phone is turned or the window pulled about. */
 export function useScreen(like: string): boolean {

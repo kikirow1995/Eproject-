@@ -3,7 +3,9 @@
 // takes two lines, or a shorter name, where the room is narrow; and is left out where it could not be read.
 
 import { hungOn } from '../geom/doors'
-import { levelBelow, levelWalls, pointInPoly, spotsIn, stairCount, stairLayout, stairRise } from '../geom/geom'
+import { clearMiddle, levelBelow, levelWalls, pointInPoly, spotsIn, stairCount, stairLayout, stairRise } from '../geom/geom'
+import { wellOf } from '../geom/stairs'
+import { roomsIn } from '../geom/regions'
 import type { Asset, Board, Building, ID, Level, Point, Room, Vec2 } from '../model/types'
 import { NAMED_FROM, boardOff, boardWords, equipAt, faceOut, letterAt, nameAt, offWall, sidesOf, spanOf, type WordsAt } from './marks'
 
@@ -139,18 +141,21 @@ function over(b: Blot, c: Vec2, hw: number, hh: number): number {
   return run ? b.cost * Math.min(1.5, 0.5 + run / (2 * hw)) : 0
 }
 
-const boxFits = (poly: Vec2[], c: Vec2, hw: number, hh: number) => poly.every((a, i) => !inBox(a, poly[(i + 1) % poly.length], c, hw, hh)) && pointInPoly(c, poly)
+const clearOf = (poly: Vec2[], c: Vec2, hw: number, hh: number) => poly.every((a, i) => !inBox(a, poly[(i + 1) % poly.length], c, hw, hh))
+const boxFits = (poly: Vec2[], c: Vec2, hw: number, hh: number) => clearOf(poly, c, hw, hh) && pointInPoly(c, poly)
 
 /**
  * The best place in a room for its name, in the first of these letters or, where there is more than one to choose from,
  * a smaller one. `last` is where it was: it stays there unless somewhere else has become clearly better, so that it does
- * not hop about while something is moved through the room.
+ * not hop about while something is moved through the room. `inner` are the rooms there are inside it: they have names of
+ * their own, and this one is written outside them.
  */
-export function placeName(poly: Vec2[], name: string, sub: string | undefined, sizes: Lettering[], blots: Blot[], last?: NameAt | null): NameAt | null {
+export function placeName(poly: Vec2[], name: string, sub: string | undefined, sizes: Lettering[], blots: Blot[], last?: NameAt | null, inner: Vec2[][] = []): NameAt | null {
   if (!name.trim() || poly.length < 3) return null
-  const spots = spotsIn(poly, 9)
-  const mid = spots[0]
-  const span = Math.max(...spots.map((q) => Math.hypot(q.x - mid.x, q.y - mid.y)), 0.1)
+  const mid = clearMiddle(poly, inner)
+  const near = (q: Vec2) => Math.hypot(q.x - mid.x, q.y - mid.y)
+  const spots = inner.length ? [mid, ...spotsIn(poly, 14).filter((q) => !inner.some((o) => pointInPoly(q, o))).sort((p, q) => near(p) - near(q))] : spotsIn(poly, 9)
+  const span = Math.max(...spots.map(near), 0.1)
   let best: { cost: number; at: NameAt } | undefined
   for (const [i, t] of sizes.entries())
     for (const w of ways(name.trim(), sub)) {
@@ -161,9 +166,9 @@ export function placeName(poly: Vec2[], name: string, sub: string | undefined, s
       const hh = tall(w.lines.length, !!w.sub, t) / 2 + t.size * 0.1
       const stay = last && last.lines.join() === w.lines.join() && last.sub === w.sub ? last : undefined
       for (const c of stay ? [stay, ...spots] : spots) {
-        const least = worse + (c === stay ? 0 : 0.35) + (Math.hypot(c.x - mid.x, c.y - mid.y) / span) * 0.6
+        const least = worse + (c === stay ? 0 : 0.35) + (near(c) / span) * 0.6
         if (best && least >= best.cost) continue
-        if (!boxFits(poly, c, hw + 0.05, hh + 0.05)) continue
+        if (!boxFits(poly, c, hw + 0.05, hh + 0.05) || inner.some((o) => pointInPoly(c, o) || !clearOf(o, c, hw + 0.05, hh + 0.05))) continue
         const most = Math.min(HIDES, best ? best.cost - least : Infinity)
         let hides = 0
         for (const b of blots) if ((hides += over(b, c, hw, hh)) >= most) break
@@ -187,7 +192,7 @@ const kept = new WeakMap<Room, { of: unknown[]; at: NameAt | null }>()
 /**
  * The names of all the rooms of a storey. Worked out once for a room and kept until something in that room changes, or
  * the plan is zoomed far enough (`band`) for it to come out differently. On paper, with no `band`, nothing is kept.
- * A space inside a room keeps clear of its name too.
+ * A space inside a room keeps clear of its name too, and the name of a room is not written in a smaller room inside it.
  */
 export function roomNames(rooms: Room[], sub: (r: Room) => string | undefined, sizes: Lettering[], blots: Blot[], band?: number): Map<ID, NameAt | null> {
   const out = new Map<ID, NameAt | null>()
@@ -197,10 +202,11 @@ export function roomNames(rooms: Room[], sub: (r: Room) => string | undefined, s
     const box = bounds(r.poly)
     const near = all.filter((x) => meets(x.box, box)).map((x) => x.b)
     const under = sub(r)
-    const of = [band, under, ...near.flatMap((b) => [b.of, b.side])]
+    const inner = roomsIn(rooms, r)
+    const of = [band, under, ...inner, ...near.flatMap((b) => [b.of, b.side])]
     const was = band === undefined ? undefined : kept.get(r)
     const same = was && was.of.length === of.length && was.of.every((x, i) => x === of[i])
-    const at = same ? was.at : placeName(r.poly, r.name, under, sizes, near, was?.at)
+    const at = same ? was.at : placeName(r.poly, r.name, under, sizes, near, was?.at, inner.map((x) => x.poly))
     if (!same && band !== undefined) kept.set(r, { of, at })
     out.set(r.id, at)
     if (at && spaces.length) {
@@ -348,8 +354,12 @@ export function blotsOf(b: Building, l: Level, items: Point[], boards: Board[], 
     const name = beside.name?.(bd)
     if (name) words(bd, c, boardWords(bd, sym), name, 8)
   }
-  for (const lv of [l, levelBelow(b, l)])
-    for (const st of lv?.stairs ?? []) out.push({ of: st, pts: stairLayout(st, stairCount(st, stairRise(b, lv!, st))).outline, r: 0, closed: true, cost: lv === l ? 8 : 5 })
+  for (const st of l.stairs ?? []) out.push({ of: st, pts: stairLayout(st, stairCount(st, stairRise(b, l, st))).outline, r: 0, closed: true, cost: 8 })
+  const under = levelBelow(b, l)
+  for (const st of under?.stairs ?? []) {
+    const well = wellOf(b, under!, st)
+    if (well) out.push({ of: st, pts: well, r: 0, closed: true, cost: 5 })
+  }
   for (const o of l.openings)
     if (o.kind === 'door') {
       const [ux, uy] = [Math.cos(o.angle), Math.sin(o.angle)]

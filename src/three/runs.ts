@@ -2,15 +2,15 @@
 // ceilings so that a run can be traced. Which of them has been tapped is told by sums, not by looking for it on the screen.
 
 import * as THREE from 'three'
-import type { ID, Vec3 } from '../model/types'
+import type { Vec3 } from '../model/types'
 import { along, pastRun, type Ray } from './grip'
 import { Heap, rgb } from './heap'
 import type { Paint } from './paint'
 
 /** One run as it is to be drawn. Where it is out of sight there is a gap in it. */
 export interface Run {
-  /** The cable it is, for one that can be picked. */
-  id?: ID
+  /** The cable or the loose end it is, for one that can be picked: `cable:<id>`, `tail:<id>`. */
+  hit?: string
   path: (Vec3 | undefined)[]
   r: number
   colour: string | number
@@ -27,7 +27,7 @@ const NEAR = 0.07
 /** Whether two runs would be drawn the same. */
 export function sameRun(a: Run, b: Run): boolean {
   if (a === b) return true
-  if (a.id !== b.id || a.r !== b.r || a.colour !== b.colour || a.through !== b.through || a.bead !== b.bead || a.path.length !== b.path.length) return false
+  if (a.hit !== b.hit || a.r !== b.r || a.colour !== b.colour || a.through !== b.through || a.bead !== b.bead || a.path.length !== b.path.length) return false
   return a.path === b.path || a.path.every((q, i) => q === b.path[i] || (!!q && !!b.path[i] && q.x === b.path[i]!.x && q.y === b.path[i]!.y && q.z === b.path[i]!.z))
 }
 
@@ -59,18 +59,18 @@ export class Runs {
     return runs.length === this.runs.length && runs.every((r, i) => sameRun(r, this.runs[i]))
   }
 
-  /** The nearest cable that a tap lands on, and how far off it is. */
-  tapped(r: Ray): { id: ID; far: number; at: Vec3 } | undefined {
-    let best: { id: ID; far: number; at: Vec3 } | undefined
-    for (const { id, path } of this.runs) {
-      if (!id) continue
+  /** The nearest cable that a tap lands on, and how far off it is. `tails`: only one with a loose end. */
+  tapped(r: Ray, tails?: boolean): { hit: string; far: number; at: Vec3 } | undefined {
+    let best: { hit: string; far: number; at: Vec3 } | undefined
+    for (const { hit, path } of this.runs) {
+      if (!hit || (tails && !hit.startsWith('tail:'))) continue
       for (let i = 1; i < path.length; i++) {
         const [a, b] = [path[i - 1], path[i]]
         if (!a || !b) continue
         const m = pastRun(r, a, b)
         // where the way it points goes into the cable, and not where it is nearest the middle of it
         const far = Math.max(0, m.far - NEAR)
-        if (m.off < NEAR && (!best || far < best.far)) best = { id, far, at: along(r, far) }
+        if (m.off < NEAR && (!best || far < best.far)) best = { hit, far, at: along(r, far) }
       }
     }
     return best

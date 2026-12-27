@@ -1,4 +1,122 @@
-/* The 3D view and the walk: what lies over them. */
+/* The 3D view and the walk: what lies over them.
+   The tools have the left-hand side or the bottom, as they do over the plan (see ui/room.ts), and the rest keeps clear of them:
+   --stick is where the joystick starts, --past what comes after it, and --over what is along the bottom, tools and all. */
+.workspace:not(.plan2d) {
+  --over: calc(var(--dock-b, 8px) + var(--sheet, 0px));
+  --past: var(--dock-l, 10px);
+}
+.workspace.walking {
+  --stick: calc(var(--dock-l, 8px) + 8px);
+  --past: calc(var(--dock-l, 8px) + 138px);
+}
+/* what the tools draw */
+.marks3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+.marks3d [data-hit] {
+  pointer-events: auto;
+  touch-action: none;
+}
+.mark-on {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2.2px;
+  stroke-linejoin: round;
+}
+.mark-on.line {
+  fill: none;
+  stroke-width: 4px;
+  stroke-linecap: round;
+}
+.mark-mover circle {
+  fill: var(--accent);
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 1px;
+}
+.mark-mover path {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 1.7px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mark-ring {
+  fill: none;
+  stroke: none;
+}
+.mark-ring.on {
+  stroke: var(--accent);
+  stroke-width: 2.5px;
+}
+.mark-tie {
+  fill: none;
+  stroke: var(--tie);
+  stroke-width: 2px;
+  stroke-dasharray: 2 5;
+  stroke-linecap: round;
+}
+.mark-tied {
+  fill: none;
+  stroke: var(--tie);
+  stroke-width: 2.5px;
+}
+.mark-cable-under {
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 6px;
+}
+.mark-cable {
+  stroke: var(--accent);
+  stroke-width: 3px;
+}
+.mark-cable.next {
+  stroke-width: 2px;
+  stroke-dasharray: 6 5;
+}
+
+/* the joystick, the buttons and whatever else is along the bottom */
+.hud-actions {
+  bottom: calc(var(--over) + var(--bar-h, 0px) + 6px);
+}
+.joystick {
+  left: var(--stick);
+  bottom: calc(var(--over) + var(--bar-h, 0px) + 10px);
+}
+.workspace:not(.plan2d) > :is(.tray, .wirebar) {
+  left: var(--past);
+  right: calc(var(--acts, 68px) + 8px);
+  bottom: calc(var(--over) + 4px);
+  max-width: calc(100% - 8px - var(--acts, 68px) - var(--past));
+}
+.workspace:not(.plan2d) .diagram-hud {
+  left: var(--past);
+  bottom: calc(var(--over) + 4px);
+  width: min(380px, calc(100% - 6px - var(--acts, 68px) - var(--past)));
+}
+/* what has just been tapped, and what can be done about it */
+.near-chips {
+  position: absolute;
+  left: var(--past);
+  right: calc(var(--acts, 68px) + 8px);
+  bottom: calc(var(--over) + 10px);
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.near-chips > .btn {
+  position: static;
+  max-width: 100%;
+  white-space: nowrap;
+  pointer-events: auto;
+}
 .look-at {
   position: absolute;
   left: 50%;
@@ -79,20 +197,33 @@
   color: var(--accent-text);
 }
 
-/* over the map if that has been put there: it has the way to go, and to stop going */
+/* What is said along the top, clear of the tools and of the map. It is over the map if that has been put there: it has the
+   way to go, and to stop going. */
+.workspace:not(.plan2d) {
+  --clear-l: var(--dock-l, 10px);
+}
+.workspace.walking {
+  --clear-r: 210px;
+}
 .hud-top {
   z-index: 27;
+  left: var(--clear-l);
+  right: var(--clear-r);
+  width: fit-content;
+  max-width: none;
+  margin-inline: auto;
+  transform: none;
 }
 .walk .hud-top {
   min-width: 230px;
 }
+.workspace:not(.plan2d) .pick-bar {
+  top: 10px;
+}
 @media (min-width: 761px) and (min-height: 521px) {
-  .walk .hud-top {
-    max-width: calc(100% - 420px);
-  }
   /* between the stick and the buttons */
   .walk .walk-hint {
-    left: 150px;
+    left: var(--past);
     right: 82px;
   }
 }
@@ -105,10 +236,15 @@
   .workspace:has(> .inspector:not([data-moved])) .minimap:not(.big, [data-moved]) {
     display: none;
   }
-  .workspace:has(> .inspector:not([data-moved])) .walk .hud-top {
-    left: 10px;
-    max-width: calc(100% - 330px - var(--acts, 68px));
-    transform: none;
+  .workspace:not(.plan2d):has(> .inspector:not([data-moved])) {
+    --clear-r: calc(322px + var(--acts, 68px));
+  }
+  .workspace[data-narrow]:has(> .inspector:not(.shut, [data-moved])) .joystick,
+  .workspace[data-tiny].has-tray .joystick {
+    display: none;
+  }
+  .workspace[data-tiny].walking.has-tray {
+    --past: var(--dock-l, 8px);
   }
 }
 @media (min-width: 1100px) and (min-height: 521px) {
@@ -116,8 +252,8 @@
     display: block;
     right: 386px;
   }
-  .workspace:has(> .inspector:not([data-moved])) .walk .hud-top {
-    max-width: calc(100% - 596px);
+  .workspace.walking:has(> .inspector:not([data-moved])) {
+    --clear-r: 586px;
   }
 }
 .hud-top.tape {
@@ -180,13 +316,6 @@
   background: var(--panel);
 }
 
-/* a wall that has been tapped */
-.wall-chip {
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  white-space: nowrap;
-}
 .back-walk {
   left: 50%;
   bottom: calc(var(--dock-b, 8px) + 10px + var(--sheet, 0px));
@@ -197,9 +326,9 @@
 
 /* showing somebody round */
 .show-round {
-  left: 152px;
+  left: var(--past);
   right: calc(var(--acts, 68px) + 6px);
-  bottom: 14px;
+  bottom: calc(var(--over) + 6px);
   max-width: 520px;
   margin-inline: auto;
   display: grid;
@@ -233,13 +362,60 @@
     width: calc(100% - 20px);
     height: min(70%, calc(100vw - 20px));
   }
-  .wall-chip {
-    bottom: calc(158px + var(--sheet, 0px));
+  /* the tools are along the bottom, and what goes with the one in hand is right over them, from side to side: the stick and
+     the buttons are above that, and in between them what has been tapped, once there is nothing in hand */
+  .workspace:not(.plan2d) {
+    --past: 8px;
+    --stick: 14px;
+    --clear-l: 8px;
+    --clear-r: 8px;
+  }
+  .workspace:not(.plan2d).has-wirebar {
+    --bar-h: 52px;
+  }
+  /* what does not fit in it is a push along */
+  .workspace:not(.plan2d) > .wirebar {
+    right: 8px;
+    bottom: var(--over);
+    max-width: calc(100% - 16px);
+  }
+  .workspace:not(.plan2d) > .tray {
+    right: 74px;
+    bottom: calc(var(--over) + 2px);
+    max-width: calc(100% - 82px);
+  }
+  .walking .near-chips,
+  .show-round {
+    bottom: calc(var(--over) + 138px);
   }
   .show-round {
     left: 8px;
     right: 74px;
-    bottom: calc(152px + var(--sheet, 0px));
+  }
+  /* on foot it has the top to itself, and says for itself what to do */
+  .workspace.walking > .tray {
+    top: 8px;
+    bottom: auto;
+    right: 8px;
+    max-width: calc(100% - 16px);
+  }
+  .walking > .tray .tray-hint,
+  [data-short]:not(.plan2d) > .tray .tray-hint {
+    display: block;
+  }
+  .walking.has-tray > .hint,
+  [data-short]:not(.plan2d).has-tray > .hint {
+    display: none;
+  }
+  .workspace:not(.plan2d) .diagram-hud {
+    width: auto;
+  }
+  .workspace.walking .diagram-hud {
+    bottom: calc(var(--over) + 138px);
+  }
+  /* the map gives way to whatever is being put in or drawn */
+  .walking.tool-out .minimap {
+    display: none;
   }
   .round-what {
     max-height: 5.8em;
@@ -263,7 +439,7 @@
   }
   .walk .hud-top {
     min-width: 0;
-    width: calc(100% - 20px);
+    width: auto;
   }
   /* it takes the whole width: the map goes under it */
   .minimap.low {
@@ -300,12 +476,13 @@
   [data-short] .show-round,
   [data-short] .view3d .diagram-hud {
     right: 8px;
-    bottom: calc(170px + var(--sheet, 0px));
+    bottom: calc(var(--over) + 148px);
   }
-  [data-short]:not(.plan2d) .tray {
+  [data-short]:not(.plan2d) > .tray {
     top: 8px;
     bottom: auto;
     right: 8px;
+    max-width: calc(100% - 16px);
   }
   [data-short] .round-what {
     max-height: 4.2em;
@@ -322,14 +499,14 @@
     display: none;
   }
   [data-low]:not(.plan2d) .joystick {
-    bottom: calc(8px + var(--sheet, 0px));
+    bottom: calc(var(--over) + var(--bar-h, 0px) + 2px);
   }
   [data-low] .view3d .diagram-hud:not(.folded) {
-    bottom: calc(8px + var(--sheet, 0px));
-    max-height: calc(100% - 16px);
+    bottom: var(--over);
+    max-height: calc(100% - 8px - var(--over));
   }
   [data-low] .view3d:has(> .hud-top) .diagram-hud:not(.folded) {
-    max-height: calc(100% - 76px);
+    max-height: calc(100% - 68px - var(--over));
   }
 }
 @media (max-height: 520px) and (min-width: 600px) {
@@ -345,18 +522,34 @@
   }
   /* beside the map */
   .walk-hint {
-    left: 10px;
-    right: calc(var(--acts, 68px) + 152px);
+    left: var(--clear-l);
+    right: var(--clear-r);
     top: 10px;
     bottom: auto;
     margin-inline: 0 auto;
     max-width: none;
     text-align: left;
   }
+  .workspace.walking {
+    --clear-r: calc(var(--acts, 68px) + 144px);
+  }
+  /* with a drawer of tools open there is not the width for the map and what is said about the one in hand: that has the room, as far as the buttons */
+  .workspace[data-narrow]:not(.plan2d).tool-out {
+    --clear-r: calc(var(--acts, 68px) + 10px);
+  }
+  .workspace[data-narrow].tool-out .minimap:not(.big, [data-moved]) {
+    display: none;
+  }
+  /* what the tool can be set to has the width there is as well, with the stick over it */
+  .workspace.walking[data-narrow].has-wirebar {
+    --past: var(--dock-l, 8px);
+  }
+  .workspace[data-narrow].has-wirebar .joystick {
+    bottom: calc(var(--over) + 58px);
+  }
   .walk .hud-top {
-    max-width: calc(100% - 172px - var(--acts, 68px));
-    left: 10px;
-    transform: none;
+    min-width: 0;
+    margin-inline: 0 auto;
   }
   .minimap.big {
     width: min(560px, calc(100% - 20px));
@@ -369,10 +562,8 @@
   [data-short] .minimap:not(.big) {
     right: calc(var(--acts, 68px) + 10px);
   }
-  [data-short] .walk .hud-top {
-    left: 10px;
-    max-width: calc(100% - 220px - var(--acts, 68px));
-    transform: none;
+  .workspace[data-short].walking {
+    --clear-r: calc(var(--acts, 68px) + 208px);
   }
 }
 .minimap .mini-corner svg {

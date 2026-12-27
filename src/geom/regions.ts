@@ -3,7 +3,7 @@
 
 import { difference, intersection, union } from 'polyclip-ts'
 import type { Building, Level, Room, Vec2 } from '../model/types'
-import { bbox, closestOnSeg, insetPoly, levelAbove, pointInPoly, polyArea, stairCount, stairLayout, stairRise } from './geom'
+import { bbox, clearMiddle, closestOnSeg, dist, insetPoly, isYard, levelAbove, pointInPoly, polyArea } from './geom'
 import { kept } from './still'
 
 /** One piece of floor: its outline first, then any holes in it. */
@@ -93,6 +93,53 @@ export function cutOut(poly: Vec2[], holes: Vec2[][]): Region[] {
   }
 }
 
+/** An outline without the corners it goes straight on at, and without steps in it too small to see. */
+export const straightened = (poly: Vec2[]): Vec2[] => {
+  let out = poly.filter((q, i) => dist(q, poly[(i + poly.length - 1) % poly.length]) > 0.005)
+  for (let n = 0; n < out.length && out.length > 3; ) {
+    const [a, b] = [out[(n + out.length - 1) % out.length], out[(n + 1) % out.length]]
+    if (closestOnSeg(out[n], a, b).d < 0.004) out = out.filter((_, i) => i !== n)
+    else n++
+  }
+  return out
+}
+
+/**
+ * Areas taken out by so much all round (or in, for less than nothing), with square corners. However tight it is anywhere:
+ * a gap that closes up on the way out is filled, and a neck too thin for it on the way in is gone.
+ */
+export function moved(area: Region[], d: number): Region[] {
+  if (Math.abs(d) < 1e-6 || !area.length) return area
+  const strips: Vec2[][] = []
+  for (const reg of area)
+    reg.forEach((ring, k) => {
+      // which side of each edge the strip goes on
+      const s = Math.sign(polyArea(ring)) * (k ? -1 : 1) * d
+      const sides = ring.map((a, i) => {
+        const c = ring[(i + 1) % ring.length]
+        const L = Math.max(1e-9, dist(a, c))
+        return { x: ((c.y - a.y) / L) * s, y: (-(c.x - a.x) / L) * s }
+      })
+      ring.forEach((p, i) => {
+        const c = ring[(i + 1) % ring.length]
+        const [m, n] = [sides[(i + ring.length - 1) % ring.length], sides[i]]
+        strips.push([p, c, { x: c.x + n.x, y: c.y + n.y }, { x: p.x + n.x, y: p.y + n.y }])
+        // the corner between it and the one before, where they leave one open: no further than a very sharp one would need
+        if ((m.x * n.y - m.y * n.x) * s <= 1e-9) return
+        const by = 1 + (m.x * n.x + m.y * n.y) / (d * d)
+        const tip = by > 0.06 ? [{ x: p.x + (m.x + n.x) / by, y: p.y + (m.y + n.y) / by }] : []
+        strips.push([p, { x: p.x + m.x, y: p.y + m.y }, ...tip, { x: p.x + n.x, y: p.y + n.y }])
+      })
+    })
+  try {
+    const [whole, parts] = [toGeom(area), strips.filter((q) => Math.abs(polyArea(q)) > 1e-9).map((q) => [[ring(q)]] as Shape)]
+    const out = fromGeom(d > 0 ? cutting(union, whole, ...parts) : cutting(difference, whole, ...parts))
+    return out.map((reg) => reg.map((r) => straightened(r.map((q) => ({ x: Math.round(q.x * 1e4) / 1e4, y: Math.round(q.y * 1e4) / 1e4 })))).filter((r) => r.length > 2))
+  } catch {
+    return area.map((reg) => [insetPoly(reg[0], -d), ...reg.slice(1)])
+  }
+}
+
 /** A piece of floor with a hole in it — a house round a courtyard — as outlines with none: cut across at the middle of the hole, the shorter way. */
 export function inPieces(reg: Region): Vec2[][] {
   if (reg.length < 2) return reg
@@ -118,48 +165,56 @@ export const enclosedRooms = (l: Level) => l.rooms.filter((r) => !r.open && r.so
 const prints = new WeakMap<Level, Region[]>()
 /** The indoor area of a storey as one shape. */
 export function levelFootprint(l: Level): Region[] {
-  return kept(prints, l, () => merge(enclosedRooms(l).map((r) => r.poly)))
+  return kept(prints, l, () => subtract(merge(enclosedRooms(l).map((r) => r.poly)), l.rooms.filter((r) => isYard(l.rooms, r)).map((r) => [r.poly])))
 }
 
-const floors = new WeakMap<Level, Map<string, number>>()
-/** The floor of a room, m². What is also a smaller room within it is that room's: a bathroom in the corner of a bedroom is counted once. */
-export function floorArea(l: Level, r: Room): number {
-  const work = () => {
-    const area = Math.abs(polyArea(r.poly))
-    if (r.open || r.source === 'zone') return area
-    const bb = bbox(r.poly)
-    const within = enclosedRooms(l).filter((x) => {
-      if (x.id === r.id || Math.abs(polyArea(x.poly)) > area - 0.01) return false
-      const o = bbox(x.poly)
-      return Math.min(bb.maxX, o.maxX) - Math.max(bb.minX, o.minX) > 0.01 && Math.min(bb.maxY, o.maxY) - Math.max(bb.minY, o.minY) > 0.01
-    })
-    return within.length
-      ? regionArea(
-          subtract(
-            [[r.poly]],
-            within.map((x) => [x.poly]),
-          ),
-        )
-      : area
+const areas = new WeakMap<Level, Region[]>()
+/** The indoor area of a storey as it is built: rooms that were drawn a hand's breadth apart are the one building, with no gap between them. */
+export function builtArea(l: Level): Region[] {
+  return kept(areas, l, () => {
+    const own = levelFootprint(l)
+    return own.length === 1 && own[0].length === 1 && own[0][0].length <= 4 ? own : moved(moved(own, 0.15), -0.15)
+  })
+}
+
+/** The smaller closed-in rooms that take up some of the floor of a bigger one: a cupboard in its corner, or an office or a courtyard in the middle of it. Of two the same size, the one drawn first. */
+export function roomsIn(rooms: Room[], r: Room): Room[] {
+  if (r.open || r.source === 'zone' || r.poly.length < 3) return []
+  const area = Math.abs(polyArea(r.poly))
+  const bb = bbox(r.poly)
+  const own = rooms.findIndex((x) => x.id === r.id)
+  return rooms.filter((x, i) => {
+    if (i === own || (x.open && !isYard(rooms, x)) || x.source === 'zone' || x.poly.length < 3) return false
+    const size = Math.abs(polyArea(x.poly))
+    if (size > area || (size === area && i > own)) return false
+    const o = bbox(x.poly)
+    return Math.min(bb.maxX, o.maxX) - Math.max(bb.minX, o.minX) > 0.01 && Math.min(bb.maxY, o.maxY) - Math.max(bb.minY, o.minY) > 0.01
+  })
+}
+
+const floors = new WeakMap<Level, Map<string, Region[]>>()
+/** The floor that is a room's own. What is also a smaller room within it is that room's: each bit of floor is in one room, and only one. */
+export function roomFloor(l: Level, r: Room): Region[] {
+  const seen = kept(floors, l, () => new Map<string, Region[]>())
+  if (!seen.has(r.id)) {
+    const within = roomsIn(l.rooms, r)
+    seen.set(r.id, within.length ? subtract([[r.poly]], within.map((x) => [x.poly])) : [[r.poly]])
   }
-  const seen = kept(floors, l, () => new Map<string, number>())
-  if (!seen.has(r.id)) seen.set(r.id, work())
   return seen.get(r.id)!
 }
-
-/** The openings the stairs on a storey need in whatever is above them. */
-export function stairWells(b: Building, l: Level, shrink = 0.02): Vec2[][] {
-  return (l.stairs ?? []).map((st) => insetPoly(stairLayout(st, stairCount(st, stairRise(b, l, st))).outline, shrink))
-}
+/** The size of it, m²: a bathroom in the corner of a bedroom is counted once. */
+export const floorArea = (l: Level, r: Room): number => regionArea(roomFloor(l, r))
+/** The middle of a room, or as near that as its own floor goes where another room stands there. */
+export const roomMiddle = (l: Level, r: Room): Vec2 => clearMiddle(r.poly, roomsIn(l.rooms, r).map((x) => x.poly))
 
 /** The part of a storey with nothing built over it — where a lower roof goes. */
 export function uncovered(b: Building, l: Level): Region[] {
   const up = levelAbove(b, l)
-  const own = levelFootprint(l)
+  const own = builtArea(l)
   if (!up) return own
   // grow what is above a touch, so walls that line up leave no sliver behind. A hole in it, a lightwell or a courtyard, is open to the sky
-  const above = levelFootprint(up).map((reg) => [insetPoly(reg[0], -0.06), ...reg.slice(1).filter((h) => regionArea([[h]]) > 0.6).map((h) => insetPoly(h, 0.06))])
-  return subtract(own, above).filter((reg) => regionArea([reg]) > 0.6)
+  const above = builtArea(up).map((reg) => [reg[0], ...reg.slice(1).filter((h) => regionArea([[h]]) > 0.6)])
+  return subtract(own, moved(above, 0.06)).filter((reg) => regionArea([reg]) > 0.6)
 }
 
 /** Whether a place on a storey has floor under it: in one of its rooms, or within a stride of one. */

@@ -1,8 +1,9 @@
 // Pure operations on a (draft) project. Used by the store inside immer
 // producers and by the demo builder.
 
-import { type Put, BELOW_GROUND, bbox, closestOnSeg, detectFaces, dist, hasOwnWalls, interiorPoint, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomBehind, roomForItem, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
-import { overlap } from '../geom/regions'
+import { type Put, BELOW_GROUND, acrossOf, bbox, clearMiddle, closestOnSeg, detectFaces, dist, hasOwnWalls, insetPoly, interiorPoint, lerp, levelBelow, levelPoints, levelWalls, nearestWall, norm, pointInPoly, polyArea, roomBehind, roomForItem, roomsAt, round, stairLayout, stairSteps, storeyName, sub, toSite, v } from '../geom/geom'
+import { carriedOn, meets, type Run } from '../geom/joins'
+import { enclosedRooms, levelFootprint, merge, moved, overlap } from '../geom/regions'
 import { keepOpenings } from './openings'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catalog'
@@ -162,16 +163,102 @@ export function addRoom(p: Project, buildingId: ID, levelId: ID, poly: Vec2[], t
 
 // ───────────────────────── Walls and the spaces they enclose ─────────────────────────
 
+const sameWall = (w: { a: Vec2; b: Vec2 }, a: Vec2, b: Vec2) => (dist(w.a, a) < 0.012 && dist(w.b, b) < 0.012) || (dist(w.a, b) < 0.012 && dist(w.b, a) < 0.012)
+
 export function addWall(p: Project, buildingId: ID, levelId: ID, a: Vec2, b: Vec2, thickness?: number): Wall | undefined {
   const l = getLevel(p, buildingId, levelId)
   if (!l || dist(a, b) < 0.05) return undefined
   l.walls ??= []
   // drawing over a wall that is already there adds nothing
-  if (l.walls.some((w) => (dist(w.a, a) < 0.012 && dist(w.b, b) < 0.012) || (dist(w.a, b) < 0.012 && dist(w.b, a) < 0.012))) return undefined
-  const w: Wall = { id: uid(), a: { ...a }, b: { ...b }, thickness }
-  l.walls.push(w)
+  if (l.walls.some((w) => sameWall(w, a, b))) return undefined
+  const id = uid()
+  l.walls.push({ id, a: { ...a }, b: { ...b }, thickness })
+  joinUp(l, id)
+  const w = l.walls[l.walls.length - 1]
+  if (l.walls.some((x) => x.id !== id && sameWall(x, w.a, w.b))) {
+    l.walls.pop()
+    return undefined
+  }
   syncSpaces(l)
   return w
+}
+
+/** The walls of a storey as lines: the ones drawn one by one first, in their order, and then the sides of its hand-drawn rooms. */
+const runsOf = (l: Level): Run[] => [...(l.walls ?? []).map((w) => ({ a: { x: w.a.x, y: w.a.y }, b: { x: w.b.x, y: w.b.y }, drawn: true })), ...outlinesOf(l.rooms.filter(hasOwnWalls))]
+
+/** Bring the ends of a wall to the walls they were heading for, and to this one any loose end of another that was heading for it. */
+export function joinUp(l: Level, id: ID) {
+  const runs = runsOf(l)
+  const k = l.walls.findIndex((w) => w.id === id)
+  if (k < 0) return
+  const put = (i: number, end: 'a' | 'b', at: Vec2) => {
+    runs[i][end] = at
+    l.walls[i][end] = { ...at }
+  }
+  for (const i of [k, ...l.walls.keys()])
+    for (const end of ['a', 'b'] as const) {
+      const m = meets(runs, i, end)
+      if (!m || (i !== k && m.on !== k)) continue
+      put(i, end, m.at)
+      if (m.and) put(m.on, m.and, m.at)
+    }
+}
+
+/** How near the line of the storey below a wall has to be to be on it. */
+const ON_LINE = 0.06
+/**
+ * Walls drawn up to where the outside wall of the storey below runs, on a storey that has no wall there: that is what
+ * they were drawn up to, so the stretch between them is built as well, and what they close in is a space. `id` is the
+ * wall that has just been drawn. Only straight along one side, or round one corner of it: further round than that it
+ * could as well be the other side that was meant. Gives back what was built.
+ */
+export function carryUp(p: Project, buildingId: ID, levelId: ID, id: ID): Wall[] {
+  const b = p.buildings.find((x) => x.id === buildingId)
+  const l = b?.levels.find((x) => x.id === levelId)
+  const below = b && l && !l.attic ? levelBelow(b, l) : undefined
+  const k = l?.walls.findIndex((w) => w.id === id) ?? -1
+  if (!l || !below || k < 0) return []
+  const runs = runsOf(l)
+  const touching = (r: Run, q: Run) => [r.a, r.b].some((e) => closestOnSeg(e, q.a, q.b).d < 0.012) || [q.a, q.b].some((e) => closestOnSeg(e, r.a, r.b).d < 0.012)
+  /** Everything joined on to a wall, itself included; with the one just drawn left out of it, or not. */
+  const joined = (from: number, without = -1) => {
+    const seen = new Set([from])
+    for (const i of seen) runs.forEach((r, j) => j !== without && !seen.has(j) && touching(runs[i], r) && seen.add(j))
+    return seen
+  }
+  const all = joined(k)
+  const here = levelWalls(l)
+  const bare = (a: Vec2, c: Vec2) => {
+    const n = Math.max(2, Math.ceil(dist(a, c) / 0.2))
+    for (let i = 0; i < n; i++) {
+      const q = lerp(a, c, (i + 0.5) / n)
+      if (here.some((w) => closestOnSeg(q, w.a, w.b).d < ON_LINE)) return false
+    }
+    return true
+  }
+  let best: { path: Vec2[]; long: number } | undefined
+  for (const ring of levelFootprint(below).flat()) {
+    const n = ring.length
+    // where what has been drawn comes to this line, and which side of it that is
+    const ends = [...all].flatMap((i) => [runs[i].a, runs[i].b].flatMap((q) => ring.flatMap((a, side) => (closestOnSeg(q, a, ring[(side + 1) % n]).d < ON_LINE ? [{ q, side, i }] : []))))
+    const outside = [...all].some((i) => runs[i].drawn && ring.some((a, side) => [0.25, 0.5, 0.75].every((t) => closestOnSeg(lerp(runs[i].a, runs[i].b, t), a, ring[(side + 1) % n]).d < ON_LINE)))
+    for (const x of ends)
+      for (const y of ends) {
+        // each way of taking two of them once: along one side, or on round the corner at the end of it
+        const round = y.side === (x.side + 1) % n && y.side !== x.side
+        if (!(x.side === y.side && ends.indexOf(x) < ends.indexOf(y)) && !(round && !outside)) continue
+        if (x.i !== k && y.i !== k && joined(x.i, k).has(y.i)) continue
+        const path = round ? [x.q, ring[y.side], y.q] : [x.q, y.q]
+        const long = path.reduce((s, q, i) => (i ? s + dist(path[i - 1], q) : 0), 0)
+        if (long < 0.3 || (best && best.path.length <= path.length && best.long <= long) || path.some((q, i) => i > 0 && (dist(path[i - 1], q) < 0.05 || !bare(path[i - 1], q)))) continue
+        best = { path, long }
+      }
+  }
+  if (!best) return []
+  const made: Wall[] = best.path.slice(1).map((q, i) => ({ id: uid(), a: { ...best.path[i] }, b: { ...q } }))
+  l.walls.push(...made)
+  syncSpaces(l)
+  return made
 }
 
 export function findWall(p: Project, id: ID): { b: Building; l: Level; w: Wall } | undefined {
@@ -301,6 +388,33 @@ export function wallsLike(src: Level, nl: Level): Level {
   return nl
 }
 
+/** Give a storey with nothing on it just the outside walls of another: one open space, to be divided up however it is wanted. */
+export function outsideLike(src: Level, nl: Level): Level {
+  const outer = levelWalls(src).filter((w) => w.out)
+  // rooms drawn a hand's breadth apart are the one building: their outline goes over the gap
+  const over = 0.08
+  const yards: Vec2[] = []
+  for (const reg of moved(moved(merge(enclosedRooms(src).map((r) => r.poly)), over), -over))
+    for (const [k, ring] of reg.entries()) {
+      const line = ring.map((q) => ({ x: round(q.x, 0.001), y: round(q.y, 0.001) }))
+      if (line.length < 3 || Math.abs(polyArea(line)) < 0.6) continue
+      if (k) yards.push(interiorPoint(line))
+      for (const { a, b } of edgesOf(line)) {
+        const mid = lerp(a, b, 0.5)
+        // as thick as it was set to be there
+        const thick = outer.find((w) => closestOnSeg(mid, w.a, w.b).d < 0.06)?.thickness
+        nl.walls.push({ id: uid(), a: { ...a }, b: { ...b }, ...(thick && Math.abs(thick - 0.22) > 1e-6 && { thickness: thick }) })
+      }
+    }
+  syncSpaces(nl)
+  // a courtyard that the storey goes round is open to the sky up here as well
+  for (const q of yards) {
+    const [yard, own] = [nl, src].map((l) => roomsAt(l, q)[0])
+    if (yard) Object.assign(yard, { type: 'outdoor', open: true, name: own?.open ? own.name : 'Courtyard' })
+  }
+  return nl
+}
+
 const nextSpaceName = (l: Level) => {
   const used = new Set(l.rooms.map((r) => r.name))
   let n = 1
@@ -323,7 +437,15 @@ const edgesOf = (poly: Vec2[]) => poly.map((a, i) => ({ a, b: poly[(i + 1) % pol
 const outlinesOf = (rooms: Room[]) => rooms.flatMap((r) => edgesOf(plain(r.poly)))
 
 /** Every area closed in by the walls of a level: the ones drawn one by one, and those of its hand-drawn rooms. */
-const facesOf = (l: Level): Vec2[][] => detectFaces([...(l.walls ?? []).map((w) => ({ a: { x: w.a.x, y: w.a.y }, b: { x: w.b.x, y: w.b.y } })), ...outlinesOf(l.rooms.filter(hasOwnWalls))])
+const facesOf = (l: Level): Vec2[][] => detectFaces(carriedOn(runsOf(l)))
+
+/** Whether any two hand-drawn rooms lap over each other. */
+const lapping = (rooms: Room[]): boolean => {
+  const bb = rooms.map((r) => bbox(r.poly))
+  return bb.some((x, i) => bb.some((y, j) => j > i && Math.min(x.maxX, y.maxX) - Math.max(x.minX, y.minX) > 0.02 && Math.min(x.maxY, y.maxY) - Math.max(x.minY, y.minY) > 0.02))
+}
+/** Hand-drawn rooms that lap over each other by less than this have been put a little out of place, and it is not somewhere between them. */
+const SLIP = 0.4
 
 interface Face {
   poly: Vec2[]
@@ -340,22 +462,29 @@ const sameOutline = (a: Vec2[], b: Vec2[]) => {
 
 /**
  * Keep the spaces of a level in step with its walls. Every area the walls close
- * in becomes a space that can be labelled; a hand-drawn room that walls now
+ * in is a space of its own that can be labelled; a hand-drawn room that walls now
  * divide is turned into walls plus the spaces either side, keeping its name.
  * `went`: where each space has gone with walls that have just been moved.
  */
 export function syncSpaces(l: Level, went?: Map<ID, Vec2[]>) {
   l.walls ??= []
   const traced = l.rooms.filter((r) => r.source === 'walls')
-  if (l.walls.length === 0 && traced.length === 0) return
   const solid = l.rooms.filter(hasOwnWalls)
+  if (l.walls.length === 0 && traced.length === 0 && !lapping(solid)) return
   // a plain copy of every outline: reading them out of an edit in progress again and again is slow
   const shape = new Map(l.rooms.map((r) => [r.id, plain(r.poly)]))
   const faces = facesOf(l).map((poly): Face => ({ poly, area: Math.abs(polyArea(poly)), at: interiorPoint(poly), taken: false }))
+  // one built right inside another is not part of it: a place that stands for the bigger of them has to be clear of the other
+  const inside = faces.map((f) => faces.filter((g) => g !== f && g.area < f.area && pointInPoly(g.at, f.poly)))
+  faces.forEach((f, i) => {
+    if (inside[i].some((g) => pointInPoly(f.at, g.poly))) f.at = clearMiddle(f.poly, inside[i].map((g) => g.poly))
+  })
 
   // only walls drawn across a hand-drawn room divide it: not another hand-drawn one in its corner, or lapping over it
   let bare: Vec2[] | undefined
   const cut: Room[] = []
+  /** The hand-drawn room an area is part of: the smallest of them, where they lap over each other. */
+  const partOf = (f: Face) => solid.filter((r) => pointInPoly(f.at, shape.get(r.id)!)).reduce<Room | undefined>((m, r) => (m && Math.abs(polyArea(shape.get(m.id)!)) <= Math.abs(polyArea(shape.get(r.id)!)) ? m : r), undefined)
   for (const r of solid) {
     const poly = shape.get(r.id)!
     const mine = faces.filter((f) => pointInPoly(f.at, poly))
@@ -365,8 +494,14 @@ export function syncSpaces(l: Level, went?: Map<ID, Vec2[]>) {
       continue
     }
     bare ??= detectFaces(outlinesOf(solid)).map(interiorPoint)
-    if (mine.length > bare.filter((q) => pointInPoly(q, poly)).length) cut.push(r)
-    else for (const f of mine) f.taken = true
+    if (mine.length > bare.filter((q) => pointInPoly(q, poly)).length) {
+      cut.push(r)
+      continue
+    }
+    // another one laps over it, and divides it as any wall would. It is the biggest piece of what is left to it that it goes on being, and it can still be pulled about by its corners
+    const left = mine.filter((f) => partOf(f) === r)
+    const main = left.reduce<Face | undefined>((m, f) => (m && m.area >= f.area ? m : f), undefined)
+    for (const f of left) if (f === main || acrossOf(f.poly) < SLIP) f.taken = true
   }
   const settled = new Set<ID>()
   for (const r of cut) {
@@ -471,8 +606,7 @@ function shareOut(spaces: { r: Room; poly: Vec2[] }[], faces: Face[]): Map<ID, F
 
 /** The smallest closed-in area around a plan position, whether or not it is a room yet. */
 export function enclosureAt(l: Level, at: Vec2): Vec2[] | undefined {
-  const faces = facesOf(l)
-  return faces.filter((f) => pointInPoly(at, f)).sort((a, b) => Math.abs(polyArea(a)) - Math.abs(polyArea(b)))[0]
+  return facesOf(l).filter((f) => pointInPoly(at, f)).sort((a, b) => Math.abs(polyArea(a)) - Math.abs(polyArea(b)))[0]
 }
 
 export function removeWall(p: Project, id: ID) {

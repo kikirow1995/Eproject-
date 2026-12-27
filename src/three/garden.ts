@@ -172,8 +172,10 @@ const SIDE: Record<GroundKind, number> = {
 
 export interface GardenBuilt {
   group: THREE.Group
-  /** The surfaces that can be walked on: a tap on one of them is somewhere to walk to. */
+  /** The surfaces that can be walked on: a tap on one of them is somewhere to walk to. Each says which piece of the garden it is. */
   tops: THREE.Object3D[]
+  /** The fences, walls and hedges, each by itself. */
+  lines: THREE.Object3D[]
   /** Lays the rough grass of the ground beyond what has been laid, less any holes in it. */
   rough?: (holes: Vec2[][]) => THREE.Group
 }
@@ -182,8 +184,9 @@ export interface GardenBuilt {
 export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBuilt {
   const group = new THREE.Group()
   const tops: THREE.Object3D[] = []
+  const lines: THREE.Object3D[] = []
   const list = p.ground ?? []
-  if (!list.length) return { group, tops }
+  if (!list.length) return { group, tops, lines }
   const floor = groundFloor(p)
   const { pieces, open } = groundPieces(p)
   const topMats = new Map<string, THREE.Material>()
@@ -206,11 +209,11 @@ export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBui
   }
 
   /** One patch of a surface: its top, and its sides carried down below everything. */
-  const lay = (patch: Patch, height: (at: Vec2) => number, top: THREE.Material, side: THREE.Material, into?: THREE.Group) => {
+  const lay = (patch: Patch, height: (at: Vec2) => number, top: THREE.Material, side: THREE.Material, into?: THREE.Group, hit?: string) => {
     const geo = drapedShape(patch, height, 0)
     geo.rotateX(-Math.PI / 2)
     const mesh = new THREE.Mesh(geo, top)
-    mesh.userData = { t: 'ground' }
+    mesh.userData = { t: 'ground', hit }
     ;(into ?? group).add(mesh)
     if (!into) tops.push(mesh)
 
@@ -281,7 +284,7 @@ export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBui
       sg.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
       sg.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3))
       const sm = new THREE.Mesh(sg, side)
-      sm.userData = { t: 'ground' }
+      sm.userData = { t: 'ground', hit }
       ;(into ?? group).add(sm)
     }
   }
@@ -289,11 +292,11 @@ export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBui
   for (const piece of pieces) {
     const g = piece.g
     const h = piece.tread !== undefined ? () => piece.tread! - SINK : (at: Vec2) => heightIn(g, at) - SINK
-    for (const patch of piece.patches) lay(patch, h, topMat(g.kind), sideMat(SIDE[g.kind]))
+    for (const patch of piece.patches) lay(patch, h, topMat(g.kind), sideMat(SIDE[g.kind]), undefined, `ground:${g.id}`)
     if (g.kind === 'bed') plant(group, piece.patches, (at) => heightIn(g, at) - SINK)
   }
 
-  for (const g of list) if (isLine(g) && g.pts.length >= 2) stand(group, p, g)
+  for (const g of list) if (isLine(g) && g.pts.length >= 2) lines.push(...stand(group, p, g))
   // the rough grass left around what has been laid, and under the buildings unless there is a cellar there
   const rough = (holes: Vec2[][]) => {
     const g = new THREE.Group()
@@ -302,7 +305,7 @@ export function buildGarden(p: Project, openMap: () => THREE.Texture): GardenBui
     for (const patch of holes.length ? open.flatMap((x) => subtract([x], merge(holes))) : open) lay(patch, () => -0.03, mat, earth, g)
     return g
   }
-  return { group, tops, rough }
+  return { group, tops, lines, rough }
 }
 
 /** The strip of ground a road or path covers, or the shape of a yard. */
@@ -405,7 +408,7 @@ function plant(group: THREE.Group, patches: Patch[], height: (at: Vec2) => numbe
 }
 
 /** A fence, hedge or garden wall, stood on whatever ground it runs over. */
-function stand(group: THREE.Group, p: Project, g: Ground) {
+function stand(group: THREE.Group, p: Project, g: Ground): THREE.Object3D[] {
   const info = GROUND_KIND[g.kind]
   const thick = info.thick ?? 0.1
   const mat =
@@ -444,10 +447,9 @@ function stand(group: THREE.Group, p: Project, g: Ground) {
       trims.push(cope)
     }
   }
-  const add = (parts: THREE.BufferGeometry[], m: THREE.Material) => {
-    const merged = mergedMesh(parts, m)
-    if (merged) group.add(merged)
-  }
-  add(bodies, mat)
-  add(trims, dark)
+  // it is something to pick, posts and all, and nowhere to walk to
+  const as = { t: 'fence', hit: `ground:${g.id}` }
+  const made = [mergedMesh(bodies, mat, as), mergedMesh(trims, dark, as)].filter((m) => !!m)
+  group.add(...made)
+  return made
 }

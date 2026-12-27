@@ -3,7 +3,7 @@
 
 import * as THREE from 'three'
 import { findLevel, worldPos } from '../elec/routes'
-import { closestOnSeg, levelWalls, nearestWall, pointInPoly, v } from '../geom/geom'
+import { closestOnSeg, levelWalls, nearestWall, roomsAt, v } from '../geom/geom'
 import { ASSET_CATEGORY, pointKind } from '../model/catalog'
 import { isLinked } from '../model/site'
 import type { Asset, Board, Building, ID, Level, Placed, Point, Project, Vec3 } from '../model/types'
@@ -74,7 +74,7 @@ export function facing(p: Project, it: Placed): { dir: Vec3; turn: number; half:
  */
 export function frontOf(l: Level, a: Pick<Asset, 'x' | 'y' | 'w' | 'd' | 'angle'>): number {
   const square = Math.abs(a.w - a.d) < 0.15 * Math.max(a.w, a.d)
-  const room = l.rooms.find((r) => pointInPoly(v(a.x, a.y), r.poly))
+  const room = roomsAt(l, v(a.x, a.y))[0]
   const mid = room && room.poly.reduce((m, q) => v(m.x + q.x / room.poly.length, m.y + q.y / room.poly.length), v(0, 0))
   const walls = levelWalls(l)
   let best = { turn: 0, k: -Infinity }

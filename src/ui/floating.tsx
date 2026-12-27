@@ -43,12 +43,17 @@ export function share(px: { left: number; top: number }, size: { w: number; h: n
 /** What is pressed for itself, not to drag the panel by. */
 const BUSY = 'button:not(.float-grip), select, input, textarea, a, [role=button]:not(.float-grip)'
 
-export function useFloating(key: string, o: { off?: boolean; whole?: boolean } = {}) {
+/** `small`: there is no room to spare, so it starts as no more than its heading each time, and is opened out for as long as it is there. */
+export function useFloating(key: string, o: { off?: boolean; whole?: boolean; small?: boolean } = {}) {
   const [place, setPlace] = useState<Place | undefined>(() => all()[key])
+  const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const off = !!o.off
   const now = useRef(place)
   now.current = place
+  const shut = !off && (o.small ? !open : !!place?.shut)
+  const folded = useRef(shut)
+  folded.current = shut
   const put = (p: Place | undefined) => {
     setPlace(p)
     keep(key, p)
@@ -70,7 +75,7 @@ export function useFloating(key: string, o: { off?: boolean; whole?: boolean } =
       const [W, H] = [room.clientWidth, room.clientHeight]
       if (p.w) st.width = `${Math.max(LEAST.w, Math.min(p.w, W - 2 * GAP))}px`
       else st.width = st.width || `${el.offsetWidth}px`
-      if (p.h && !p.shut) st.height = `${Math.max(LEAST.h, Math.min(p.h, H - 2 * GAP))}px`
+      if (p.h && !folded.current) st.height = `${Math.max(LEAST.h, Math.min(p.h, H - 2 * GAP))}px`
       else st.removeProperty('height')
       st.maxHeight = p.h ? `${H - 2 * GAP}px` : p.most ? `${Math.min(p.most, H - 2 * GAP)}px` : `min(${H - 2 * GAP}px, 62%)`
       st.zIndex = '26'
@@ -94,7 +99,7 @@ export function useFloating(key: string, o: { off?: boolean; whole?: boolean } =
     if (el.offsetParent) ro.observe(el.offsetParent)
     return () => ro.disconnect()
   }, [fit])
-  useLayoutEffect(fit, [fit, place])
+  useLayoutEffect(fit, [fit, place, shut])
 
   /** Follow a finger from where it went down until it comes up. True once it has gone far enough to be a drag. */
   const follow = (e: Press, step: (dx: number, dy: number, from: { left: number; top: number; w: number; h: number }) => void, done: () => void) => {
@@ -148,7 +153,6 @@ export function useFloating(key: string, o: { off?: boolean; whole?: boolean } =
     el.style.top = `${Math.max(GAP, Math.min(top, Math.max(GAP, r.h - s.h - GAP)))}px`
   }
 
-  const shut = !!place?.shut && !off
   const onPointerDown = (e: Press) => {
     if (off || e.button > 0 || (!o.whole && (e.target as Element).closest(BUSY))) return
     // as wide as the screen, it could only be moved up and down: it is brought in to a size that leaves room
@@ -195,6 +199,7 @@ export function useFloating(key: string, o: { off?: boolean; whole?: boolean } =
 
   const moved = !off && !!place && (place.x >= 0 || !!place.w)
   const fold = () => {
+    if (o.small) return setOpen(!open)
     const p = now.current
     put(shut ? (p!.x >= 0 || p!.w ? { ...p!, shut: undefined } : undefined) : { x: -1, y: -1, ...p, shut: true })
   }

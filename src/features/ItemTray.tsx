@@ -123,7 +123,8 @@ export function ItemTray(props: { onNewCircuit: () => void }) {
 
   return (
     <div className="float tray" role="toolbar" aria-label="Electrical items">
-      {in3d && <div className="tray-hint">{placeHint(boardTool ? 'board' : ui.placeKind, true)}</div>}
+      {/* only where there is no room for it along the top as well (see three.css) */}
+      {ui.mode !== '2d' && <div className="tray-hint">{placeHint(boardTool ? 'board' : ui.placeKind, ui.mode === 'walk', onGrounds)}</div>}
       <div
         className="tray-items"
         ref={strip}

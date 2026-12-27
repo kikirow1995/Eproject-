@@ -33,6 +33,12 @@ const passes = (kind: string) => kind === 'fan-isolator' || kind === 'jb'
 const isFan = (kind: string) => kind === 'extractor'
 /** Everything a set works, the fans of combined fans and lights included. */
 export const worked = (g: SwitchGroup): ID[] => [...g.lights, ...(g.fans ?? [])]
+/** What goes with a switch or a light — or with the set whose lights are being chosen: every one of them, and which switch works which. */
+export function tiedTo(p: Project, id: ID | undefined, choosing?: ID): { ids: Set<ID>; ties: [ID, ID][] } {
+  const sets = new Set(choosing ? p.switching.filter((g) => g.id === choosing) : id ? [...groupsOfSwitch(p, id), ...[groupOfLight(p, id), groupOfFan(p, id)].filter((g) => !!g)] : [])
+  const all = [...sets]
+  return { ids: new Set(all.flatMap((g) => [...g.switches, ...worked(g)])), ties: all.flatMap((g) => g.switches.flatMap((s) => worked(g).map((l): [ID, ID] => [s, l]))) }
+}
 /** How many things a set works, counting the fans of combined fans and lights. */
 export const setSize = (g: SwitchGroup) => g.lights.length + (g.fans?.length ?? 0)
 /** Works its lights by itself, and needs a neutral to do it. */

@@ -5,6 +5,7 @@
 import { findLevel } from '../elec/routes'
 import { bbox, buildingBounds, fromSite, levelPoints, toSite, v } from '../geom/geom'
 import { overlap, regionArea } from '../geom/regions'
+import { cutMirrored } from '../geom/stairs'
 import { familyOf, joinCircuit, wireAuto } from './auto'
 import { carriedBy, isWithin } from './carry'
 import { autoSwitch, isLighting, rewireLighting, tidySwitching } from './lighting'
@@ -390,7 +391,7 @@ export function copyBuilding(p: Project, id: ID, o: CopyOptions): ID | undefined
   const made = p.buildings.find((x) => x.id === nid)!
   const bb = buildingBounds(b)
   const s = shift(v(0, 0), mirror ? (bb.minX + bb.maxX) / 2 : undefined)
-  const { id: _id, name: _name, code: _code, notes: _notes, origin: _origin, levels, roof, roofParts, noAtticOver, ...rest } = b
+  const { id: _id, name: _name, code: _code, notes: _notes, origin: _origin, levels, roof, roofParts, roofEach, noAtticOver, ...rest } = b
   Object.assign(made, rest, { origin: beside(p, b, made.origin, mirror ? 0 : APART) })
   const to: Storeys = new Map()
   made.levels = levels.map((l) => ({ id: uid(), name: l.name, elevation: l.elevation, height: l.height, rooms: [], openings: [], walls: [], stairs: [] }))
@@ -402,13 +403,14 @@ export function copyBuilding(p: Project, id: ID, o: CopyOptions): ID | undefined
     n.stairs = l.stairs.map((x) => {
       const { notes: _said, ...stair } = x
       const turns = x.turns.map((t) => ({ ...t, dir: mirror ? (t.dir === 'left' ? 'right' : 'left') : t.dir }) as const)
-      return { ...stair, id: uid(), ...s.at(v(x.x, x.y)), angle: s.look(x.angle), turns: [...turns] }
+      return { ...stair, id: uid(), ...s.at(v(x.x, x.y)), angle: s.look(x.angle), turns: [...turns], ...(mirror && x.cut ? { cut: cutMirrored(x.cut) } : {}) }
     })
     if (l.attic) n.attic = { ...l.attic, laid: l.attic.laid.map((poly) => (mirror ? poly.map(s.at).reverse() : poly.map(s.at))), ...(l.attic.over ? { over: over(l.attic.over) } : {}) }
     if (l.roofWindows) n.roofWindows = l.roofWindows.map((x) => ({ ...x, id: uid(), ...s.at(v(x.x, x.y)) }))
   }
   if (roof) made.roof = roofLike(roof, mirror)
-  if (roofParts) made.roofParts = roofParts.map((x) => ({ levelId: over(x.levelId), at: s.at(x.at), roof: roofLike(x.roof, mirror) }))
+  if (roofParts) made.roofParts = roofParts.map((x) => ({ ...x, levelId: over(x.levelId), at: s.at(x.at), roof: roofLike(x.roof, mirror) }))
+  if (roofEach) made.roofEach = Object.fromEntries(Object.entries(roofEach).map(([x, each]) => [over(x), each]))
   if (noAtticOver) made.noAtticOver = noAtticOver.map(over)
   copyThings(p, to, new Set([...p.points, ...p.boards, ...p.assets].filter((x) => x.buildingId === id).map((x) => x.id)), s, o.wiring, made.name, new Map([[b.name, made.name]]))
   for (const l of made.levels) syncSpaces(l)

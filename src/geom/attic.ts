@@ -80,14 +80,19 @@ export function slopeBreaks(a: Vec2, b: Vec2, height: (q: Vec2) => number, step 
   const h: number[] = []
   for (let i = 0; i <= n; i++) h.push(height(at(i)))
   const out = [a]
-  let from = 0
-  for (let i = 1; i < n; i++) {
-    // still in line with where this stretch set off from?
-    const want = h[from] + ((h[i + 1] - h[from]) * (i - from)) / (i + 1 - from)
-    if (Math.abs(want - h[i]) < 0.004) continue
-    out.push(at(i))
-    from = i
+  /** The place between two where it is furthest from going straight from one to the other, and then the same in the stretch at each side of that. However gently the slope changes it is found, on a wall of any length. */
+  const split = (from: number, to: number) => {
+    let [worst, off] = [-1, 0.004]
+    for (let i = from + 1; i < to; i++) {
+      const by = Math.abs(h[from] + ((h[to] - h[from]) * (i - from)) / (to - from) - h[i])
+      if (by > off) [worst, off] = [i, by]
+    }
+    if (worst < 0) return
+    split(from, worst)
+    out.push(at(worst))
+    split(worst, to)
   }
+  split(0, n)
   out.push(b)
   return out
 }

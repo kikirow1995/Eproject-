@@ -1,6 +1,6 @@
 // Which drawings there are to print. Kept apart from the drawing of them, which is only fetched when one is made.
 
-import { levelPoints } from '../geom/geom'
+import { goingUp, levelPoints } from '../geom/geom'
 import { untouched } from '../model/attic'
 import { today } from '../model/ops'
 import { groundsOf } from '../model/site'
@@ -46,7 +46,7 @@ export function sheets(p: Project, all = false): Sheet[] {
   const out: Sheet[] = []
   for (const b of p.buildings) {
     if (b.grounds) continue
-    for (const l of [...b.levels].sort((x, y) => x.elevation - y.elevation))
+    for (const l of [...b.levels].sort(goingUp))
       if (l.attic ? l.rooms.length && (all || !untouched(p, l)) : levelPoints(l, b).length || on(l.id)) out.push({ b, l, title: [several ? b.name : '', l.name].filter(Boolean).join(' — ') })
   }
   const g = groundsOf(p)
