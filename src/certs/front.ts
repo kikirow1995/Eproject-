@@ -7,7 +7,7 @@ import { addMonths, nextDue } from './due'
 import { REMEDIAL_DONE } from './names'
 import { certNo } from './numbering'
 import { EICR_ITEMS } from './schedules'
-import { boards, chkKey, CODED, counted, extraItems, hasReadings, isCode, observations, rows, str } from './schema'
+import { allItems, boards, chkKey, CODED, counted, hasReadings, isCode, observations, placeOn, rows, str } from './schema'
 
 export type Codes = Record<'C1' | 'C2' | 'C3' | 'FI', number>
 
@@ -17,7 +17,7 @@ export function codesOn(data: Record<string, unknown>): Codes {
   const list = observations(data)
   for (const o of list) if (isCode(o.code)) n[o.code]++
   const stood = new Set(list.map((o) => o.item))
-  for (const it of [...EICR_ITEMS, ...extraItems(data, CODED)]) {
+  for (const it of allItems({ id: CODED, items: EICR_ITEMS }, data)) {
     const v = data[chkKey(CODED, it.no)]
     if (!it.head && isCode(v) && !stood.has(it.no)) n[v]++
   }
@@ -113,7 +113,7 @@ export function frontOf(c: Certificate, p?: Pick<Project, 'siteAddress' | 'siteP
   const own = (FACTS[c.formId]?.(d) ?? []).filter(([, v]) => v.trim())
   const issued = c.issued ? dayInFull(c.issued) : ''
   return {
-    address: inOneLine(str(d.siteAddress)) || inOneLine(p?.siteAddress, p?.sitePostcode),
+    address: inOneLine(placeOn(d)) || inOneLine(p?.siteAddress, p?.sitePostcode),
     who: on(d.clientName) || p?.client.name.trim() || '',
     result: verdictOf(c),
     ...(c.formId === 'eicr' ? { codes: codesOn(d) } : {}),

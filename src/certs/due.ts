@@ -41,7 +41,13 @@ export function dueFrom(c: Certificate): string | undefined {
 export function nextDue(c: Certificate): string | undefined {
   const d = c.data
   if (c.file) return isDate(c.file.due) ? c.file.due : undefined
-  if (c.formId === 'eicr') return isDate(d.nextInspectionDate) ? d.nextInspectionDate : undefined
+  if (c.formId === 'eicr') {
+    if (isDate(d.nextInspectionDate)) return d.nextInspectionDate
+    // one that says "5 years", and not a day: from the day it was inspected
+    const months = intervalMonths(String(d.nextInspectionDate ?? ''))
+    const from = [d.inspDateTo, d.inspDateFrom, c.issued].find(isDate)
+    return months && from ? addMonths(from, months) : undefined
+  }
   if (c.formId === 'eic') {
     const months = intervalMonths(String(d.nextInspection ?? ''))
     const from = dueFrom(c)

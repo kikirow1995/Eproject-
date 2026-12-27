@@ -128,7 +128,9 @@ export function circuitsOn(p: Project | null | undefined, data: Record<string, u
 function underHeads(items: readonly CheckItem[]): (CheckItem & { group: string })[] {
   let head = ''
   return items.flatMap((x) => {
+    if (x.note) return []
     if (x.head) head = x.text
+    else if (x.as?.endsWith('.0')) head = 'Other sources of supply'
     return x.head ? [] : [{ ...x, group: head }]
   })
 }
@@ -145,7 +147,7 @@ function ItemPick({ value, items, onChange, name }: { value: string; items: read
         <optgroup key={g} label={g}>
           {of.map((x) => (
             <option key={x.no} value={x.no}>
-              {itemLabel(x.no)} {x.text}
+              {x.as ?? itemLabel(x.no)} {x.text}
             </option>
           ))}
         </optgroup>

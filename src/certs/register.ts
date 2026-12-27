@@ -13,7 +13,7 @@ import { FORM, formOf } from './forms'
 import { lineFile } from './kinds'
 import { REMEDIAL_DONE } from './names'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
-import { chkKey, str, type FormDef } from './schema'
+import { allItems, chkKey, str, type FormDef } from './schema'
 import { resultWord, statusChip, statusLabel } from './standing'
 
 export { followedBy, statusChip, statusLabel, stillDue }
@@ -69,7 +69,7 @@ export function attention(p: Project, c: Certificate, today = localToday(), dup 
 }
 
 /** Whether every item on the form's inspection schedules has been given an outcome. */
-const allInspected = (form: FormDef, c: Certificate) => form.sections.every((s) => s.kind !== 'checklist' || s.items.every((i) => i.head || str(c.data[chkKey(s.id, i.no)])))
+const allInspected = (form: FormDef, c: Certificate) => form.sections.every((s) => s.kind !== 'checklist' || allItems(s, c.data).every((i) => i.head || str(c.data[chkKey(s.id, i.no)])))
 
 /**
  * The outcome in a word: the verdict of a report, or a pass or fail. The
@@ -136,7 +136,7 @@ export function numberedTwice(rows: readonly Listed[]): Set<ID> {
   const at = new Map<string, Map<ID, Listed[]>>()
   for (const r of rows) {
     const key = r.c.no.replace(/ Rev [A-Z\d]+$/, '').trim().toUpperCase()
-    if (!key || r.c.file || r.m.sharedBy) continue
+    if (!key || r.c.file || r.c.from || r.m.sharedBy) continue
     const jobs = at.get(key) ?? new Map<ID, Listed[]>()
     jobs.set(r.m.id, [...(jobs.get(r.m.id) ?? []), r])
     at.set(key, jobs)

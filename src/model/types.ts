@@ -796,6 +796,25 @@ export interface CertFile {
   due?: string
 }
 
+/** Where a certificate that was copied from one made in another app came from: every box of it is here, and the PDF it was read from is kept with it. */
+export interface CertFrom {
+  /** The app it was made in: "Tysoft EasyCert". */
+  app: string
+  /** The PDF it was read from. */
+  pdf: Pick<CertFile, 'id' | 'name' | 'pages' | 'size' | 'mark'>
+  /** The day it was copied. */
+  at: string
+  /** The edition of the Wiring Regulations it was issued to, in its own words, and the model form it was made after. */
+  standard: string
+  model?: string
+  /** Its title, where that says more than the form's own: "… up to 100A supply". */
+  title?: string
+  /** And the title of its schedule of inspections. */
+  schedule?: string
+  /** Nothing is to be printed about where it came from. */
+  quiet?: true
+}
+
 export interface Certificate {
   /** The observations it marked as put right when it was issued: taken out of the job, they are open again. */
   settled?: ID[]
@@ -833,7 +852,7 @@ export interface Certificate {
   /** It was for the whole installation: `covers` then holds the circuits there were on the day it was issued. */
   whole?: boolean
   /** The photos printed with it, settled when it is issued: which, the number of the observation each belongs to, and the words under it. */
-  photos?: { id: ID; item: number; caption: string }[]
+  photos?: { id: ID; item: number; caption: string }[] // `item` 0: of the job as a whole
   /** An amendment: why it was made, and what differs from the one it replaces, settled when it is issued. */
   reason?: string
   changes?: string[]
@@ -847,6 +866,10 @@ export interface Certificate {
   reopened?: string[]
   /** Brought in from outside: the certificate itself is this PDF, and `data` has only who and where it is for. */
   file?: CertFile
+  /** Copied, box for box, from a certificate made in another app. */
+  from?: CertFrom
+  /** Which layout of its form it went out on: 2 has the boxes and numbers of July 2026. Not set: the first (src/certs/before.ts). Settled when it is issued. */
+  laid?: 2
   /** When its PDF last went to somebody, and to whom where that is known. */
   sent?: { at: string; to?: string }
   /** While it is being written: the boxes the job took from this certificate, which it goes on taking from it. */
@@ -1270,6 +1293,8 @@ export interface CertLine {
   old?: true
   /** Brought in as a PDF: what it is, where it is not one of the forms here. */
   file?: string | true
+  /** Copied from one made in another app. */
+  from?: true
   /** Who issued one that was brought in: blank where that is not known. */
   by?: string
   /** The job has changed since it was filled in. */

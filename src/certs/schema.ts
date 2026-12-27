@@ -19,15 +19,37 @@ export interface FieldDef {
   auto?: boolean
   /** Printed only where there is something in it. */
   quiet?: boolean
+  /** A date or a tick that can also be said not to apply. */
+  na?: boolean
+  /** Asked for only once another box says so, as in "liveConductors=Other", or where it has something in it already. */
+  when?: string
+}
+/** The boxes that are there to be filled in, going by what the others say. */
+export function askedFor(fields: readonly FieldDef[], data: Record<string, unknown>): FieldDef[] {
+  return fields.filter((f) => {
+    if (f.when === undefined || !blank(data[f.id])) return true
+    const [id, v] = f.when.split('=')
+    return str(data[id]) === v
+  })
 }
 
 export interface CheckItem {
   no: string
+  /** The number it is shown and printed with, where that is not what it is kept under. */
+  as?: string
   text: string
   /** Heading row — no outcome is recorded against it. */
   head?: boolean
   /** Regulation reference shown in small print. */
   ref?: string
+  /** A heading that is only something to be read. */
+  note?: boolean
+  /** What it is is written in by hand, over the words it has here. What to say in the empty box. */
+  typed?: string
+  /** What is looked at for it: help on the screen, never printed. */
+  covers?: string
+  /** It can be crossed as well, where the rest of the list is coded. */
+  cross?: boolean
 }
 
 export interface ColumnDef {
@@ -63,7 +85,7 @@ export type SectionDef = SectionHead &
     | { kind: 'table'; columns: ColumnDef[]; addLabel?: string }
     | { kind: 'boards' }
     | { kind: 'observations' }
-    | { kind: 'signatures'; roles: SignRole[] }
+    | { kind: 'signatures'; roles: SignRole[]; /** What is printed once in place of all of them, where one person signs for the lot. */ one?: SignRole }
     | { kind: 'text'; body: string[] }
   )
 
@@ -114,6 +136,9 @@ export interface ObsRow {
   circuit?: string
   /** The observation of the job that it is: what is changed on one is changed on the other. */
   oid?: string
+  /** The number it had on a certificate it was copied from, where it is to keep it, and the board it was on a list of its own for. */
+  n?: string
+  board?: string
 }
 
 /**
@@ -139,10 +164,18 @@ export const EXPECTED_MARK = '*'
 export const EXPECTED_NOTE = '* Expected from the length and size of the cable. Not measured.'
 
 export const chkKey = (sectionId: string, no: string) => `chk:${sectionId}:${no}`
+/** What has been written in for an item that is described by hand. */
+export const sayKey = (sectionId: string, no: string) => `say:${sectionId}:${no}`
 export const tblKey = (sectionId: string) => `tbl:${sectionId}`
 export const sigKey = (roleId: string, part: 'name' | 'position' | 'date' | 'signature' | string) => `sig:${roleId}:${part}`
 
 export const str = (v: unknown): string => (v === undefined || v === null ? '' : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v))
+
+/** Where a certificate is for, by itself: some that were made elsewhere have the client as the first line of the address too. */
+export function placeOn(d: Record<string, unknown>): string {
+  const [who, at] = [str(d.clientName).trim(), str(d.siteAddress).trim()]
+  return who && at.toLowerCase().startsWith(`${who.toLowerCase()},`) ? at.slice(who.length + 1).trim() : at
+}
 
 /** A date as it is printed. */
 export const dateText = (v: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v)
@@ -205,18 +238,28 @@ export function keepCode(data: Record<string, unknown>, item: string | undefined
   else if (isCode(data[k])) data[k] = ''
 }
 
-/** Observations in the order they are printed, C1 and C2 first, each with its number and its place in the list. */
-export function numbered(list: readonly ObsRow[]): { o: ObsRow; i: number; n: number }[] {
+/** Observations in the order they are printed, C1 and C2 first, each with its number, its place in the list, and what stands for its number where it had one already. */
+export function numbered(list: readonly ObsRow[]): { o: ObsRow; i: number; n: number; says: string }[] {
   const urgent = (o: ObsRow) => o.code === 'C1' || o.code === 'C2'
   const all = list.map((o, i) => ({ o, i }))
-  return [...all.filter((x) => urgent(x.o)), ...all.filter((x) => !urgent(x.o))].map((x, k) => ({ ...x, n: k + 1 }))
+  // those that have numbers of their own are in the order of those
+  const as = list.some((o) => o.n) ? all : [...all.filter((x) => urgent(x.o)), ...all.filter((x) => !urgent(x.o))]
+  return as.map((x, k) => ({ ...x, n: k + 1, says: x.o.n || String(k + 1) }))
 }
+
+/** What each code asks for, with the observations that have it: said once under the list of them. */
+export const ASKS: [code: string, asks: string][] = [
+  ['C1', 'Immediate remedial action required for items'],
+  ['C2', 'Urgent remedial action required for items'],
+  ['C3', 'Improvement recommended for items'],
+  ['FI', 'Further investigation required for items'],
+]
 
 /** How complete a section is, for the progress ticks in the editor. */
 export function sectionProgress(sec: SectionDef, data: Record<string, unknown>): { done: number; total: number } {
   switch (sec.kind) {
     case 'fields': {
-      const f = sec.fields.filter((x) => x.type !== 'check' && !x.auto)
+      const f = sec.fields.filter((x) => x.type !== 'check' && !x.auto && !x.quiet)
       return { done: f.filter((x) => str(data[x.id]).trim() !== '').length, total: f.length }
     }
     case 'checklist': {
@@ -255,20 +298,24 @@ export const BOARD_FIELDS: FieldDef[] = [
   { id: 'name', label: 'Distribution board designation', type: 'text', w: 4 },
   { id: 'location', label: 'Location', type: 'text', w: 4 },
   { id: 'suppliedFrom', label: 'Supplied from', type: 'text', w: 4 },
-  { id: 'phases', label: 'No. of phases', type: 'select', options: ['1', '3'], w: 2 },
+  { id: 'phases', label: 'No. of phases', type: 'select', options: ['1', '2', '3'], w: 2 },
   { id: 'zdb', label: 'Zdb', type: 'text', unit: 'Ω', w: 2 },
   { id: 'ipf', label: 'Ipf', type: 'text', unit: 'kA', w: 2 },
   { id: 'ocpdBs', label: 'Supply device BS (EN)', type: 'text', w: 3 },
+  { id: 'ocpdType', label: 'Supply device type', type: 'text', w: 3 },
   { id: 'ocpdRating', label: 'Supply device rating', type: 'text', unit: 'A', w: 3 },
   { id: 'rcdBs', label: 'Board RCD BS (EN)', type: 'text', w: 3 },
   { id: 'rcdType', label: 'RCD type', type: 'select', options: ['', 'AC', 'A', 'F', 'B', 'N/A'], w: 3 },
   { id: 'rcdRating', label: 'RCD rating', type: 'text', unit: 'A', w: 3 },
   { id: 'rcdIdn', label: 'RCD IΔn', type: 'text', unit: 'mA', w: 3 },
-  { id: 'spdType', label: 'SPD type(s)', type: 'select', options: ['', 'T1', 'T2', 'T3', 'T1+2', 'T2+3', 'N/A'], w: 3 },
+  { id: 'spdType', label: 'SPD type(s)', type: 'select', options: ['', 'T1', 'T2', 'T3', 'T1+2', 'T2+3', 'T1+2+3', 'N/A'], w: 3 },
   { id: 'spdStatus', label: 'SPD status indicator checked', type: 'select', options: ['', 'Operational', 'Not operational', 'N/A'], w: 3 },
   { id: 'polarity', label: 'Supply polarity confirmed', type: 'select', options: ['', 'Yes', 'No'], w: 3 },
   { id: 'phaseSeq', label: 'Phase sequence confirmed', type: 'select', options: ['', 'Yes', 'No', 'N/A'], w: 3 },
+  { id: 'other', label: 'What O, other type of wiring, stands for', type: 'text', w: 4, quiet: true },
 ]
+/** Who tested a board, where that is not whoever signed for the testing: kept with the board, and printed at the foot of its schedule. */
+export const BOARD_TESTER = ['byName', 'byPosition', 'byDate', 'bySignature'] as const
 
 /**
  * One row per circuit: details (left) then test results (right), in the order
@@ -350,13 +397,19 @@ export const WIRING_CODES = `Type of wiring: ${WIRING_KEY.map(([k, v]) => `${k} 
 
 /** Items added on a certificate are kept as X1, X2 …, and shown and printed as A1, A2 … under a heading of their own. */
 export const isAdded = (no: string): boolean => /^X\d+$/.test(no)
-export const itemLabel = (no: string): string => (isAdded(no) ? `A${no.slice(1)}` : no === '+' ? 'A' : no)
+/** The number an item is shown and printed with. `items`: the list it is on, as some are kept under another. */
+export const itemLabel = (no: string, items?: readonly CheckItem[]): string => items?.find((x) => x.no === no)?.as ?? (isAdded(no) ? `A${no.slice(1)}` : no === '+' ? 'A' : no)
 export const extraItems = (data: Record<string, unknown>, sectionId: string): CheckItem[] => (data[`extra:${sectionId}`] as CheckItem[] | undefined) ?? []
 
+/** A certificate copied from one made elsewhere has the list that one had: the items the form has too by what they are kept under here, and any others in full. */
+export const listKey = (sectionId: string) => `items:${sectionId}`
+
 /** Built-in checklist items plus any the user added on this certificate. */
-export function allItems(sec: Extract<SectionDef, { kind: 'checklist' }>, data: Record<string, unknown>): CheckItem[] {
-  const extra = extraItems(data, sec.id)
-  return extra.length ? [...sec.items, { no: '+', text: 'Additional items', head: true }, ...extra] : sec.items
+export function allItems(sec: { id: string; items: CheckItem[] }, data: Record<string, unknown>): CheckItem[] {
+  const [extra, own] = [extraItems(data, sec.id), data[listKey(sec.id)] as (string | CheckItem)[] | undefined]
+  let list = own ? own.flatMap((x) => (typeof x === 'string' ? (sec.items.find((y) => y.no === x) ?? []) : [x])) : sec.items
+  if (list.some((x) => x.typed && str(data[sayKey(sec.id, x.no)]).trim())) list = list.map((x) => (x.typed ? { ...x, text: str(data[sayKey(sec.id, x.no)]).trim() || x.text } : x))
+  return extra.length ? [...list, { no: '+', text: 'Additional items', head: true }, ...extra] : list
 }
 
 export const isCode = (v: unknown): v is 'C1' | 'C2' | 'C3' | 'FI' => v === 'C1' || v === 'C2' || v === 'C3' || v === 'FI'

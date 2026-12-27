@@ -21,7 +21,7 @@ export function onto(cert: Certificate, form: FormDef, from: Project, to: Projec
   const c = { ...copyOf(cert), updated: new Date().toISOString() }
   const d = c.data
   // one from outside is what it is
-  if (c.file) return c
+  if (c.file || c.from) return c
   // the same place under another name, with nothing drawn there: what was drawn on the first is of it too, and goes along
   const [here, there] = [from, to].map((p) => ({ address: p.siteAddress, postcode: p.sitePostcode }))
   const twin = !to.circuits.length && !blank(from.siteAddress) && isSamePlace(here, there)
@@ -116,7 +116,7 @@ export function landOn(d: Project, c: Certificate, found: Found): void {
 export function liftOff(d: Project, id: string): void {
   const c = d.certificates.find((x) => x.id === id)
   if (!c) return
-  if (!c.file) giveUp(d, c)
+  if (!c.file && !c.from) giveUp(d, c)
   dropCert(d, id)
   // the photos of what was found go with it
   keepPhotos(d)

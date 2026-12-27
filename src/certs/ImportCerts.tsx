@@ -5,14 +5,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { uid } from '../model/ops'
 import { useStore, wayBack } from '../model/store'
 import type { ID } from '../model/types'
-import { fmtDate, Modal } from '../ui/kit'
+import { fmtDate, Modal, Toggle } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
-import { alreadyHere, bringIn, incomingOf, jobAt, jobFor, kindSaid, newJobKey, readIn, takeBack, type Details, type Incoming, type Placed } from './bring'
+import { alreadyHere, bringIn, incomingOf, jobAt, jobFor, kindSaid, newJobKey, readIn, sameNumber, takeBack, turnsHere, type Details, type Incoming, type Placed } from './bring'
 import './certs.css'
 import { DetailBoxes } from './DetailBoxes'
 import { CERTS, certFile, doneImporting, notOne, useImporting, type Asked } from './importing'
 import { kindOfForm } from './kinds'
 import { isPdf } from '../platform/pdf'
+import { boards, isSpare, observations } from './schema'
 
 /** Choosing files, for anywhere that takes certificates only. */
 export function PickCerts({ onPick, children, className = 'btn', many = true, ...rest }: { onPick: (f: File[]) => void; many?: boolean; className?: string; children: React.ReactNode; disabled?: boolean; title?: string }) {
@@ -59,10 +60,10 @@ function Sheet({ at }: { at: Asked }) {
   const here = useRef<ReturnType<typeof alreadyHere> | undefined>(undefined)
 
   const settle = async (x: Incoming): Promise<Incoming> => {
-    const { marks, ids } = await (here.current ??= alreadyHere())
+    const { marks, ids, numbers } = await (here.current ??= alreadyHere())
     const again: Placed | undefined = x.own ? ids.get(x.own.certificate.id) : x.pdf && marks.get(x.pdf.mark)
     const said = { ...x.said, ...(!x.said.by && at.known?.by ? { by: at.known.by } : {}), ...(!x.said.issued && at.known?.issued ? { issued: at.known.issued } : {}), ...(!x.said.client && at.known?.client ? { client: at.known.client } : {}) }
-    return { ...x, said, job: at.job ?? jobAt(x.said.address, jobs) ?? '', again, out: !!again }
+    return { ...x, said, job: (again?.pdf && x.copy ? again.job : at.job) ?? jobAt(x.said.address, jobs) ?? '', again, alike: again || x.own ? undefined : sameNumber(x, numbers), out: !!again && !(again.pdf && x.copy) }
   }
   const read = async (files: File[], own: Asked['own'] = []) => {
     // several photos picked together are most likely the pages of one certificate
@@ -146,6 +147,15 @@ function Sheet({ at }: { at: Asked }) {
     }
   }
 
+  /** What was found on one that becomes a certificate here, in a few words. */
+  const holds = (x: NonNullable<Incoming['copy']>) => {
+    const [all, seen] = [boards(x.data), observations(x.data).length]
+    const [n, circuits] = [all.length, all.reduce((t, b) => t + b.circuits.filter((r) => !isSpare(r)).length, 0)]
+    const many = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`
+    return [circuits && `${many(circuits, 'circuit')} on ${many(n, 'board')}`, seen && many(seen, 'observation'), x.photos.length && many(x.photos.length, 'photo')].filter(Boolean).join(', ')
+  }
+  const turning = going.filter((x) => x.copy && !x.asPdf).length
+
   const row = (x: Incoming) => {
     const shown = one || open === x.key
     const what = kindSaid(x.said)
@@ -170,7 +180,12 @@ function Sheet({ at }: { at: Asked }) {
             ) : x.out && x.again ? (
               <div className="small" style={{ color: 'var(--warn)' }}>Already here, on {x.again.name}. It will not be brought in again.</div>
             ) : (
-              !shown && <div className="tiny muted">{job ? `Goes on ${job.name}` : `Goes on a new job: ${newName(x)}`}</div>
+              !shown && (
+                <div className="tiny muted">
+                  {x.copy && !x.asPdf && !turnsHere(x) ? 'Becomes your own certificate. ' : ''}
+                  {turnsHere(x) ? `Here as a PDF, on ${x.again!.name}. It becomes your own certificate there.` : job ? `Goes on ${job.name}` : `Goes on a new job: ${newName(x)}`}
+                </div>
+              )
             )}
           </div>
           {!one && !x.wrong && (
@@ -184,6 +199,7 @@ function Sheet({ at }: { at: Asked }) {
             </button>
           )}
         </div>
+        {!x.out && !x.wrong && x.alike && <div className="small" style={{ color: 'var(--warn)', marginTop: 6 }}>There is one with this number here already, on {x.alike.name}. Leave this out if it is the same one.</div>}
         {x.out && x.again && (
           <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
             <button type="button" className="btn sm" onClick={() => change(x.key, { out: false })}>
@@ -206,7 +222,30 @@ function Sheet({ at }: { at: Asked }) {
         )}
         {shown && !x.wrong && !x.out && (
           <div className="col gap12" style={{ marginTop: 10 }}>
-            <p className="small muted">
+            {x.copy && (
+              <div className={`cx-banner ${x.asPdf ? '' : 'cx-ok'}`} style={{ marginTop: 0 }}>
+                <div className="cx-grow col gap8">
+                  <div>
+                    {x.asPdf ? (
+                      <>It stays the PDF it is. Only what is below can be changed.</>
+                    ) : (
+                      <>
+                        <b>It becomes one of your own certificates.</b> Everything on it was read{holds(x.copy) ? `: ${holds(x.copy)}, and every other box` : ''}. The original is kept with it.
+                      </>
+                    )}
+                  </div>
+                  {!x.asPdf && x.copy.see.length > 0 && (
+                    <ul className="cx-changes">
+                      {x.copy.see.map((s) => (
+                        <li key={s}>{s}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <Toggle label="Keep it as a PDF only" checked={!!x.asPdf} onChange={(on) => change(x.key, turnsHere(x) ? { asPdf: on, out: on } : { asPdf: on })} />
+                </div>
+              </div>
+            )}
+            {!(x.copy && !x.asPdf) && <p className="small muted">
               {x.own
                 ? x.own.certificate.status === 'issued'
                   ? 'Made in EProject, and issued. It comes in just as it is.'
@@ -218,7 +257,7 @@ function Sheet({ at }: { at: Asked }) {
                   : x.pdf?.shut
                     ? 'It could not be opened here, so check that it opens in another app before you rely on it. It is kept just as it is. Fill in what you want to find it by. Anything can be left blank.'
                   : 'This one is a picture, so its words cannot be read. Fill in what you want to find it by. Anything can be left blank.'}
-            </p>
+            </p>}
             {(x.photos?.length ?? 0) > 1 && (
               <div className="cx-banner" style={{ marginTop: 0 }}>
                 <div className="cx-grow">{x.photos!.length} photos, kept together as the pages of one certificate.</div>
@@ -227,20 +266,24 @@ function Sheet({ at }: { at: Asked }) {
                 </button>
               </div>
             )}
-            {!x.own && <DetailBoxes d={x.said} set={set} id={x.key} />}
-            <div className="field">
-              <label htmlFor={`in-job-${x.key}`}>Which job it goes on</label>
-              <select id={`in-job-${x.key}`} value={x.job} onChange={(e) => change(x.key, { job: e.target.value })}>
-                <option value="">A new job: {newName(x)}</option>
-                {jobs.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-              {!at.job && x.job && jobAt(x.said.address, jobs) === x.job ? <span className="tiny faint">It is at the same address.</span> : null}
-              {!x.job && list.some((y) => y !== x && !y.job && !y.out && newJobKey(y.said) === newJobKey(x.said)) ? <span className="tiny faint">Others in this list with the same address go on it too.</span> : null}
-            </div>
+            {!x.own && <DetailBoxes d={x.said} set={set} id={x.key} few={!!x.copy && !x.asPdf} />}
+            {turnsHere(x) ? (
+              <p className="small muted">It is here as a PDF already, on {x.again!.name}. That one is turned into the certificate, so there is only one of it.</p>
+            ) : (
+              <div className="field">
+                <label htmlFor={`in-job-${x.key}`}>Which job it goes on</label>
+                <select id={`in-job-${x.key}`} value={x.job} onChange={(e) => change(x.key, { job: e.target.value })}>
+                  <option value="">A new job: {newName(x)}</option>
+                  {jobs.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                {!at.job && x.job && jobAt(x.said.address, jobs) === x.job ? <span className="tiny faint">It is at the same address.</span> : null}
+                {!x.job && list.some((y) => y !== x && !y.job && !y.out && newJobKey(y.said) === newJobKey(x.said)) ? <span className="tiny faint">Others in this list with the same address go on it too.</span> : null}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -269,6 +312,11 @@ function Sheet({ at }: { at: Asked }) {
       }
     >
       <div className="cx-root col gap12">
+        {list.length > 1 && turning > 0 && (
+          <p className="small">
+            <b>{turning === going.length ? (turning === 1 ? 'It becomes' : 'They all become') : `${turning} of them become${turning === 1 ? 's' : ''}`} your own certificate{turning === 1 ? '' : 's'}</b>, with everything that was on {turning === 1 ? 'it' : 'them'}. The original{turning === 1 ? ' is' : 's are'} kept as well.
+          </p>
+        )}
         {list.length > 1 && <p className="small muted">Open any of them to check it, or to choose another job. They can all be changed afterwards.</p>}
         {list.map(row)}
         {waiting && (

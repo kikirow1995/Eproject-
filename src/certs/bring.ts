@@ -18,6 +18,8 @@ import { dropCert, issuer } from './life'
 import { called, formShort, OTHER } from './names'
 import { parseNumber } from './numbering'
 import { readCertificate } from './reader'
+import { str } from './schema'
+import { cameAs, detailsIn, fillWith, keepCopied, readCopy, type Copied } from './convert'
 
 /** What the lists go by, as it is typed in the boxes. */
 export interface Details {
@@ -37,6 +39,12 @@ export interface Incoming {
   /** What the file was called. */
   name: string
   pdf?: { blob: Blob; pages: number; mark: string; /** The first page, small. */ look?: string; /** There were words in it. */ read: boolean; /** It could not be opened here, and is kept just as it came. */ shut?: 'password' | 'unread' }
+  /** All of it, where it was made in an app whose certificates can be turned into ones here. */
+  copy?: Copied
+  /** One here already has this number. */
+  alike?: Placed
+  /** It is to stay a PDF all the same. */
+  asPdf?: boolean
   /** The photos it was made from, so that they can be split up again. */
   photos?: File[]
   /** A certificate from this app, which carries on as it was. */
@@ -121,6 +129,8 @@ export async function readIn(files: File[]): Promise<Incoming> {
     const got = readCertificate(words, made && /^(img|image|photo|dsc|pxl|\d)/i.test(name) ? '' : name, today())
     out.said = { ...out.said, ...got }
     if (!got.formId) out.said.formId = ''
+    if (!made) out.copy = await readCopy(pdf, words)
+    if (out.copy) out.said = detailsIn(out.copy)
   } catch (e) {
     if (!(e instanceof Shut)) console.error(e)
     out.wrong = whatWentWrong(e, 'That file could not be opened.')
@@ -170,22 +180,34 @@ export interface Placed {
   job: ID
   name: string
   cert: ID
+  /** It is here as a PDF and nothing more. */
+  pdf?: true
 }
+const numbered = (formId: string, no: string): string => (no.trim() ? `${formId} ${no.trim().toUpperCase()}` : '')
 /** Every certificate brought in before, and every one there is, to tell one that is here already. */
-export async function alreadyHere(): Promise<{ marks: Map<string, Placed>; ids: Map<ID, Placed> }> {
+export async function alreadyHere(): Promise<{ marks: Map<string, Placed>; ids: Map<ID, Placed>; numbers: Map<string, Placed> }> {
   const marks = new Map<string, Placed>()
+  const numbers = new Map<string, Placed>()
   const ids = new Map<ID, Placed>()
   for (const m of useStore.getState().index) {
     if (m.sharedBy || !m.counts.certificates) continue
     const p = await buildOf(m.id)
     for (const c of p?.certificates ?? []) {
-      const at = { job: m.id, name: m.name, cert: c.id }
+      const at: Placed = { job: m.id, name: m.name, cert: c.id, ...(c.file ? { pdf: true as const } : {}) }
       ids.set(c.id, at)
-      if (c.file?.mark) marks.set(c.file.mark, at)
+      if (c.file || c.from) numbers.set(numbered(c.formId, c.number), at)
+      const mark = (c.file ?? c.from?.pdf)?.mark
+      if (mark) marks.set(mark, at)
     }
   }
-  return { marks, ids }
+  return { marks, ids, numbers }
 }
+
+/** One that came in before under the same number, though not from the very same file. */
+export const sameNumber = (x: Pick<Incoming, 'said'>, numbers: Map<string, Placed>): Placed | undefined => numbers.get(numbered(x.said.formId, x.said.number) || '-')
+
+/** It is here as a PDF already, and is to be turned into a certificate where it is. */
+export const turnsHere = (x: Incoming): boolean => !!x.again?.pdf && !!x.copy && !x.asPdf && x.job === x.again.job
 
 // ───────────────────────── a certificate of this app's, as a file ─────────────────────────
 
@@ -212,7 +234,7 @@ export async function parcelOf(c: Certificate, p: Project): Promise<CertParcel> 
   const has = new Set((Array.isArray(c.data.obs) ? (c.data.obs as { oid?: ID }[]) : []).map((o) => o.oid))
   const observations = c.status === 'issued' ? [] : p.observations.filter((o) => has.has(o.id))
   const photos = (p.photos ?? []).filter((x) => x.on.t === 'obs' && observations.some((o) => o.id === x.on.id))
-  const pictures = await gatherPictures([...(c.photos ?? []).map((x) => x.id), ...photos.map((x) => x.id), ...(c.file ? [c.file.id, c.file.was ?? c.file.id] : [])])
+  const pictures = await gatherPictures([...(c.photos ?? []).map((x) => x.id), ...photos.map((x) => x.id), ...(c.file ? [c.file.id, c.file.was ?? c.file.id] : []), ...(c.from ? [c.from.pdf.id] : [])])
   const { name, client, siteAddress, sitePostcode, occupier, premises } = p
   const cert = { ...c }
   // how the electrician keeps track of it is not part of it
@@ -332,7 +354,7 @@ export function unpack(d: Project, raw: CertParcel, id: ID): void {
 
 export interface Brought {
   /** What went in, and where, in the order they were in. */
-  done: Placed[]
+  done: (Placed & { /** It was here as a PDF before, and this is what it was. */ was?: Certificate })[]
   /** Jobs made for them. */
   made: ID[]
   /** How many there was no room for, or whose job could not be opened. */
@@ -352,7 +374,7 @@ export async function bringIn(list: readonly Incoming[]): Promise<Brought> {
     by.set(key, [...(by.get(key) ?? []), x])
   }
   for (const [key, mine] of by) {
-    const adds: { cert: ID; add: (d: Project) => void }[] = []
+    const adds: { cert: ID; add: (d: Project) => void; was?: Certificate }[] = []
     for (const x of mine) {
       try {
         if (x.own) {
@@ -361,10 +383,21 @@ export async function bringIn(list: readonly Incoming[]): Promise<Brought> {
           const id = here.has(own.certificate.id) || given.has(own.certificate.id) ? uid() : own.certificate.id
           given.add(id)
           adds.push({ cert: id, add: (d) => unpack(d, own, id) })
+        } else if (turnsHere(x)) {
+          const [was, photos] = [(await buildOf(key))?.certificates.find((c) => c.id === x.again!.cert), await keepCopied(x.copy!)]
+          if (!was?.file || !photos) throw new Error('no room')
+          const [pdf, settings] = [cameAs(was.file), useStore.getState().settings]
+          adds.push({ cert: was.id, was: structuredClone(was), add: (d) => d.certificates.filter((c) => c.id === was.id).forEach((c) => (fillWith(c, x.copy!, x.said, pdf, photos, settings), (c.updated = new Date().toISOString()))) })
         } else if (x.pdf) {
           const pdfId = uid()
           await putPdf(pdfId, x.pdf.blob)
           const c = certFrom(x, pdfId)
+          if (x.copy && !x.asPdf) {
+            const { name, pages, size, mark } = c.file!
+            const photos = await keepCopied(x.copy)
+            if (!photos) throw new Error('no room')
+            fillWith(c, x.copy, x.said, { id: pdfId, name, pages, size, ...(mark ? { mark } : {}) }, photos, useStore.getState().settings)
+          }
           adds.push({ cert: c.id, add: (d) => void d.certificates.unshift(c) })
         }
       } catch (e) {
@@ -389,16 +422,15 @@ export async function bringIn(list: readonly Incoming[]): Promise<Brought> {
       const now = useStore.getState()
       name = now.index.find((m) => m.id === job)?.name ?? ''
       if ((now.own ?? now.project)?.id === job) {
-        const n = now.project?.certificates.length ?? 0
         now.mutate(put)
-        ok = (useStore.getState().project?.certificates.length ?? 0) > n
+        ok = useStore.getState().project !== now.project
       } else ok = await now.changeOther(job, put)
     }
-    if (ok) out.done.push(...adds.map((a) => ({ job, name, cert: a.cert })))
+    if (ok) out.done.push(...adds.map((a) => ({ job, name, cert: a.cert, ...(a.was ? { was: a.was } : {}) })))
     else out.missed += adds.length
   }
   // numbers given out on the way are not given out again here
-  const top = Math.max(0, ...list.filter((x) => x.own && !x.own.certificate.file).map((x) => parseNumber(x.own!.certificate.number)?.n ?? 0))
+  const top = Math.max(0, ...list.filter((x) => x.own && !x.own.certificate.file && !x.own.certificate.from).map((x) => parseNumber(x.own!.certificate.number)?.n ?? 0))
   if (top >= useStore.getState().settings.certSeq) useStore.getState().setSettings((s) => void (s.certSeq = Math.max(s.certSeq, top + 1)))
   return out
 }
@@ -410,6 +442,10 @@ export function jobFor(x: Incoming): Project {
   const p = newProject(jobName(d.client, site.address))
   p.only = 'certs'
   p.client.name = d.client.trim()
+  if (x.copy && !x.asPdf) {
+    p.client.phone = str(x.copy.data.clientPhone).trim()
+    p.client.email = str(x.copy.data.clientEmail).trim()
+  }
   p.siteAddress = site.address
   p.sitePostcode = site.postcode
   const j = x.own?.job
@@ -428,7 +464,12 @@ export async function takeBack(got: Brought): Promise<void> {
   const rest = got.done.filter((x) => !got.made.includes(x.job))
   for (const job of new Set(rest.map((x) => x.job))) {
     const mine = rest.filter((x) => x.job === job)
-    const drop = (d: Project) => mine.forEach((x) => dropCert(d, x.cert))
+    const drop = (d: Project) =>
+      mine.forEach((x) => {
+        const i = x.was ? d.certificates.findIndex((c) => c.id === x.cert) : -1
+        if (i >= 0) d.certificates[i] = structuredClone(x.was!)
+        else if (!x.was) dropCert(d, x.cert)
+      })
     const now = useStore.getState()
     if ((now.own ?? now.project)?.id === job) now.mutate(drop)
     else await now.changeOther(job, drop)

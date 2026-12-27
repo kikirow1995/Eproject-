@@ -1114,7 +1114,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Bring in the ones you have',
-        say: 'Import takes PDFs from other software and photos of paper ones. It reads what it can — number, date, address, result — for you to check, and puts each on the right job, or on a new one.',
+        say: 'Import takes PDFs from other software and photos of paper ones, reads what it can for you to check, and puts each on the right job. EICs and EICRs from Tysoft EasyCert become your own certificates, box for box.',
         at: T('cert-import'),
         ui: scene('g', { tab: 'certs' }),
       },

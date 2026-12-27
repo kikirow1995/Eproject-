@@ -14,6 +14,18 @@ export interface Bit {
   h: number
 }
 
+/** What is on a page the way it was put there, rather than as lines to be read: each piece of writing by itself, and what it stands in. All in points from the top left. */
+export interface Drawn {
+  w: number
+  h: number
+  /** `y` is the line it stands on. `tick`: a tick, which the PDF itself may have down as a letter or a figure. `up`: it stands on end. */
+  words: { s: string; x: number; y: number; w: number; size: number; tick?: true; up?: true }[]
+  /** The boxes filled with a colour. `line`: it has an edge as well. */
+  boxes: { x: number; y: number; w: number; h: number; fill: string; line: boolean }[]
+  /** The pictures on it, each in its own shape and as big as it was put in, whatever has been done to it to fit. */
+  pics: { x: number; y: number; w: number; h: number; get: () => Promise<Picture | undefined> }[]
+}
+
 export interface Pdf {
   pages: number
   /** One page as a picture, with its longer side this many dots. */
@@ -24,6 +36,7 @@ export interface Pdf {
   swap(at: readonly number[], from: Blob): Promise<Blob>
   /** The words on one page, and where each stands, with whatever has been typed into its boxes. None on a scan. */
   words(n: number): Promise<Bit[]>
+  drawn(n: number): Promise<Drawn>
   close(): void
 }
 
@@ -51,6 +64,50 @@ async function asScript(url: string): Promise<string> {
     return URL.createObjectURL(new Blob([await got.text()], { type: 'text/javascript' }))
   } catch {
     return url
+  }
+}
+
+type Way = [number, number, number, number, number, number]
+const START: Way = [1, 0, 0, 1, 0, 0]
+/** One way of moving and stretching inside another. */
+const within = (a: Way, b: Way): Way => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
+const TICKS = /[\u2713\u2714\u221a]/
+
+/** A picture as a PDF hands it over: ready to be drawn, or as its dots in one of three ways. */
+interface Dots {
+  width: number
+  height: number
+  bitmap?: CanvasImageSource
+  data?: Uint8Array | Uint8ClampedArray
+  kind?: number
+}
+function pictureOf(o: Dots | undefined): Picture | undefined {
+  if (!o?.width || !o.height || (!o.bitmap && !o.data)) return undefined
+  const canvas = document.createElement('canvas')
+  ;[canvas.width, canvas.height] = [o.width, o.height]
+  const g = canvas.getContext('2d')
+  if (!g) return undefined
+  try {
+    if (o.bitmap) g.drawImage(o.bitmap, 0, 0)
+    else {
+      const [from, all, dots] = [o.data!, o.width * o.height, g.createImageData(o.width, o.height)]
+      const wide = (o.width + 7) >> 3
+      for (let i = 0; i < all; i++) {
+        const to = i * 4
+        if (o.kind === 1) dots.data[to] = dots.data[to + 1] = dots.data[to + 2] = from[Math.floor(i / o.width) * wide + ((i % o.width) >> 3)] & (128 >> (i % o.width & 7)) ? 255 : 0
+        else {
+          const at = i * (o.kind === 3 ? 4 : 3)
+          for (let k = 0; k < 3; k++) dots.data[to + k] = from[at + k]
+        }
+        dots.data[to + 3] = o.kind === 3 ? from[i * 4 + 3] : 255
+      }
+      g.putImageData(dots, 0, 0)
+    }
+    // writing is small as a PNG, and a photo is not
+    const big = o.width * o.height > 250_000
+    return { data: big ? canvas.toDataURL('image/jpeg', 0.86) : canvas.toDataURL('image/png'), w: o.width, h: o.height }
+  } finally {
+    canvas.width = canvas.height = 0
   }
 }
 
@@ -168,6 +225,62 @@ export async function openPdf(file: Blob): Promise<Pdf> {
         lines.forEach((s, i) => s.trim() && out.push({ s, x: Math.min(x1, x2), y: top + (lines.length > 1 ? 2 + i * h * 1.2 : (tall - h) / 2), w: Math.min(Math.abs(x2 - x1), s.length * h * 0.5), h }))
       }
       page.cleanup()
+      return out
+    },
+    async drawn(n) {
+      const page = await doc.getPage(n)
+      const view = page.getViewport({ scale: 1 })
+      const { fnArray, argsArray } = await page.getOperatorList()
+      const O = lib.OPS
+      const out: Drawn = { w: view.width, h: view.height, words: [], boxes: [], pics: [] }
+      const base = view.transform as Way
+      let now: { at: Way; fill: string } = { at: base, fill: '#000000' }
+      const kept: (typeof now)[] = []
+      let [text, line, lead, size] = [START, START, 0, 10]
+      const move = (x: number, y: number) => void (text = line = within(line, [1, 0, 0, 1, x, y]))
+      const boxAt = ([a, b, c, d]: ArrayLike<number> & Iterable<number>) => {
+        const at = (x: number, y: number) => [now.at[0] * x + now.at[2] * y + now.at[4], now.at[1] * x + now.at[3] * y + now.at[5]]
+        const [[x1, y1], [x2, y2]] = [at(a, b), at(c, d)]
+        return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) }
+      }
+      const filled = new Set<number>([O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke])
+      const lined = new Set<number>([O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke])
+      for (const [i, fn] of fnArray.entries()) {
+        const a = argsArray[i] ?? []
+        if (fn === O.save) kept.push({ ...now })
+        else if (fn === O.restore) now = kept.pop() ?? now
+        else if (fn === O.transform) now.at = within(now.at, a)
+        else if (fn === O.setFillRGBColor) now.fill = String(a[0])
+        else if (fn === O.beginText) text = line = START
+        else if (fn === O.setLeading) lead = -a[0]
+        else if (fn === O.moveText) move(a[0], a[1])
+        else if (fn === O.setLeadingMoveText) {
+          lead = a[1]
+          move(a[0], a[1])
+        } else if (fn === O.nextLine) move(0, lead)
+        else if (fn === O.setTextMatrix) text = line = [...(typeof a[0] === 'number' ? a : a[0])] as Way
+        else if (fn === O.setFont) size = a[1]
+        else if (fn === O.showText) {
+          let [s, w, tick] = ['', 0, false]
+          for (const g of a[0])
+            if (typeof g === 'number') w -= (g / 1000) * size
+            else if (g) {
+              s += g.unicode
+              w += (g.width / 1000) * size
+              tick ||= TICKS.test(`${g.fontChar ?? ''}${g.unicode}`)
+            }
+          const at = within(now.at, text)
+          const k = Math.hypot(at[0], at[1])
+          if (s.trim()) out.words.push({ s, x: at[4], y: at[5], w: w * k, size: size * k, ...(tick ? { tick } : {}), ...(Math.abs(at[1]) > 0.01 ? { up: true } : {}) })
+          text = within(text, [1, 0, 0, 1, w, 0])
+        } else if (fn === O.constructPath && a[2] && filled.has(a[0])) out.boxes.push({ ...boxAt(a[2]), fill: now.fill, line: lined.has(a[0]) })
+        else if (fn === O.paintImageXObject || fn === O.paintInlineImageXObject) {
+          const id: unknown = a[0]
+          // one that is on several pages is kept with the whole of it, not with the page
+          const held = () => (typeof id !== 'string' ? Promise.resolve(id) : new Promise((done) => (id.startsWith('g_') ? page.commonObjs : page.objs).get(id, done))) as Promise<Dots | undefined>
+          out.pics.push({ ...boxAt([0, 0, 1, 1]), get: async () => pictureOf(await held()) })
+        }
+      }
       return out
     },
     close: () => void task.destroy(),

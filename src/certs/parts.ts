@@ -20,7 +20,7 @@ export function isFinished(s: SectionDef, data: Data, check: readonly CheckRow[]
   if (s.kind === 'text') return true
   if (s.kind === 'observations' || s.kind === 'table') return false
   if (check.some((r) => r.section === s.id && !r.pull)) return false
-  if (s.kind === 'fields') return s.fields.every((f) => f.auto || f.type === 'check' || MAY_BE_EMPTY.has(f.id) || !blank(data[f.id]))
+  if (s.kind === 'fields') return s.fields.every((f) => f.auto || f.quiet || f.type === 'check' || MAY_BE_EMPTY.has(f.id) || !blank(data[f.id]))
   const { done, total } = sectionProgress(s, data)
   return done >= total
 }

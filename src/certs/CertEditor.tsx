@@ -27,7 +27,8 @@ import { Boxes } from './DetailBoxes'
 import { CheckBar, MoreSheet, PartDot, PartHead, PartLeft, PartsBar, useCheck, type PartLine } from './EditorBits'
 import { Checklist, FieldInput, Fields, Observations, type Data, type SetFn } from './EditorParts'
 import { FileCert } from './FileCert'
-import { FORM } from './forms'
+import { formOf } from './forms'
+import { CopiedFrom } from './CopiedFrom'
 import { IssuedModal } from './Issued'
 import { amendmentOf, changesIn, issueCert, issuer } from './life'
 import { catchUp, planPull, startAfresh, type PullOpts } from './merge'
@@ -41,7 +42,7 @@ import { gist, isFinished, type At } from './parts'
 import { gapsIn, workedOut } from './quick'
 import { followedBy, isStale, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
 import { SchedGrid, type GoTo } from './SchedGrid'
-import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, hasReadings, isSpare, observations, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef, type Row } from './schema'
+import { askedFor, blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, hasReadings, isSpare, observations, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FieldDef, type FormDef, type Row } from './schema'
 import { freeWays, unlisted, upTo, withSpares } from './spare'
 import { sentTo } from './sending'
 import { SaveTemplate, UseTemplate } from './TemplateSheets'
@@ -56,7 +57,13 @@ const TIGHT = `${PHONE}, (max-height: 520px) and (max-width: 1000px)`
 const PLAIN_COLS = CIRCUIT_COLS.slice(0, FIRST_RESULT)
 const PLAIN_FIELDS = BOARD_FIELDS.filter((f) => !BOARD_RESULTS.has(f.id))
 
-export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, found, bare }: { /** A template: what the boards and circuits are, with nowhere for readings. */ bare?: boolean; data: Data; set: SetFn; locked: boolean; goto?: GoTo; /** Left out where the job has no circuits of its own. */ onPull?: () => void; onAcross?: () => void; onAfresh?: () => void; found: boolean }) {
+const TESTED_BY: FieldDef[] = [
+  { id: 'byName', label: 'Tested by', type: 'text' },
+  { id: 'byPosition', label: 'Position', type: 'text' },
+  { id: 'byDate', label: 'Date tested', type: 'date' },
+]
+
+export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfresh, found, bare }: { /** A template: what the boards and circuits are, with nowhere for readings. */ bare?: boolean; data: Data; set: SetFn; locked: boolean; /** Only the boxes that have been given something to say. */ only?: boolean; goto?: GoTo; /** Left out where the job has no circuits of its own. */ onPull?: () => void; onAcross?: () => void; onAfresh?: () => void; found: boolean }) {
   const list = boards(data)
   const [usual, setUsual] = useState(false)
   const readings = list.some((b) => b.circuits.some(hasReadings))
@@ -145,11 +152,21 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
                 )}
                 {details && (
                   <Boxes locked={locked}>
-                    {(bare ? PLAIN_FIELDS : BOARD_FIELDS).map((f) => (
+                    {askedFor(bare ? PLAIN_FIELDS : BOARD_FIELDS, b.f)
+                      .filter((f) => !only || b.f[f.id] !== undefined)
+                      .map((f) => (
                       <div key={f.id} className={f.w ? `w${f.w}` : ''}>
                         <FieldInput f={f} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), `b${i}${f.id}`)} />
                       </div>
                     ))}
+                    {/* somebody else tested this one, or on another day */}
+                    {b.f.byName !== undefined &&
+                      TESTED_BY.map((f) => (
+                        <div key={f.id} className="w4">
+                          <FieldInput f={f} mark={`b${i}:${f.id}`} value={b.f[f.id]} onChange={(v) => upd(i, (x) => ({ ...x, f: { ...x.f, [f.id]: str(v) } }), `b${i}${f.id}`)} />
+                        </div>
+                      ))}
+                    {b.f.bySignature && <img className="cx-signed w4" src={b.f.bySignature} alt={`Signature of ${b.f.byName || 'whoever tested it'}`} />}
                   </Boxes>
                 )}
                 <SchedGrid columns={bare ? PLAIN_COLS : CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" extra={bare ? undefined : <SpareWays board={b} onChange={(r) => upd(i, (x) => ({ ...x, circuits: r }))} />} mark={`b${i}`} split={bare ? undefined : FIRST_RESULT} gaps={bare ? undefined : gapsIn} work={bare ? undefined : (r, col) => workedOut(r, col, b.f)} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
@@ -240,7 +257,7 @@ function flash(mark: string, section: string) {
 export function CertEditor({ id }: { id: ID }) {
   const p = useProject()
   const cert = p.certificates.find((c) => c.id === id)
-  const form = cert ? FORM[cert.formId] : undefined
+  const form = cert && formOf(cert)
   if (cert?.file) return <FileCert key={id} cert={cert} />
   if (!cert || !form) return null
   // a certificate of its own: what was open and half-chosen on the last one does not follow
@@ -269,7 +286,12 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const count = useRef(0)
   const data = cert.data
   const issued = cert.status === 'issued'
-  const locked = issued || viewer
+  /** One copied from another app can be put right where it was read wrong, once that is asked for. */
+  const [fixing, setFixing] = useState(false)
+  const mend = !!cert.from && fixing && !viewer
+  /** `closed`: there is nothing left to do to it. `locked`: its boxes are only to be read. */
+  const closed = issued || viewer
+  const locked = closed && !mend
   // with nothing drawn there is nothing to fill it in from
   const build = !p.only || p.circuits.length > 0
 
@@ -277,8 +299,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     mutate(
       (d) => {
         const c = d.certificates.find((x) => x.id === id)
-        // an issued certificate does not change, whatever asks it to
-        if (!c || c.status === 'issued') return
+        // an issued certificate does not change, whatever asks it to. A copy of one is not that, and may have been read wrong
+        if (!c || (c.status === 'issued' && !c.from)) return
         const before = (original(c) ?? c).data
         fn(c)
         // typed once: what the job has nothing for goes there from here
@@ -296,16 +318,16 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const newer = cert.replacedBy ? p.certificates.find((c) => c.id === cert.replacedBy) : undefined
   const amendment = issued ? amendmentOf(p, id) : undefined
   const dup = isDuplicate(cert, useMemo(() => duplicateNumbers(p.certificates), [p.certificates]))
-  const stale = !locked && isStale(p, cert)
-  const differs = useDiffers(p, cert, !locked)
+  const stale = !closed && isStale(p, cert)
+  const differs = useDiffers(p, cert, !closed)
   const due = stillDue(p, cert)
   // on one that can still be changed, a line that says nothing yet says so
-  const covers = takesCircuits(form.id) && (p.circuits.length > 0 || cert.covers) ? coverSummary(p, cert) || (locked ? '' : 'no circuit chosen yet') : ''
+  const covers = takesCircuits(form.id) && (p.circuits.length > 0 || cert.covers) ? coverSummary(p, cert) || (closed ? '' : 'no circuit chosen yet') : ''
   const later = issued ? followedBy(p, cert) : undefined
   const about = cert.about ? p.certificates.find((c) => c.id === cert.about) : undefined
   const remedials = form.id === 'eicr' ? remedialsFor(p, cert) : []
   const changes = useMemo(() => (cert.rev ? changesIn(p, cert, form) : []), [p, cert, form])
-  const found = useCheck(form, cert, p, settings.company, !locked)
+  const found = useCheck(form, cert, p, settings.company, !closed)
   // once a check has been asked for, the list of the parts keeps count of what is left in each
   const left = useMemo(() => {
     const m = new Map<string, { n: number; bad: boolean }>()
@@ -317,6 +339,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
     return m
   }, [checked, found])
 
+  // a part that the certificate it was copied from never had is only there to be filled in
+  const sections = form.sections.filter((s) => !cert.from || mend || s.kind !== 'fields' || s.fields.some((f) => data[f.id] !== undefined))
   // ───── the parts, and which of them are folded away ─────
   const finished = useMemo(() => new Set([...(companyDone(co) ? ['company'] : []), ...form.sections.filter((s) => isFinished(s, data, found)).map((s) => s.id)]), [co, form, data, found])
   const odd = (s: FormDef['sections'][number]) => s.kind === 'fields' && differs.some((x) => s.fields.some((f) => f.id === x.id))
@@ -327,8 +351,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
   const isOpen = (sid: string, text = false) => opened[sid] ?? !(shut.has(sid) && (!locked || sid === 'company' || text))
   const turn = (sid: string, on: boolean) => setOpened((x) => ({ ...x, [sid]: on }))
   const parts: PartLine[] = [
-    { id: 'company', title: 'Company details', state: locked ? undefined : finished.has('company') ? 'done' : 'none', left: left.get('company') },
-    ...form.sections.map((s): PartLine => ({ id: s.id, title: s.kind === 'observations' && observations(data).length ? `${s.title} (${observations(data).length})` : s.title, state: locked ? undefined : finished.has(s.id) || (s.kind !== 'fields' && sectionProgress(s, data).done >= sectionProgress(s, data).total) ? 'done' : sectionProgress(s, data).done ? 'begun' : 'none', left: left.get(s.id) })),
+    { id: 'company', title: 'Company details', state: closed ? undefined : finished.has('company') ? 'done' : 'none', left: left.get('company') },
+    ...sections.map((s): PartLine => ({ id: s.id, title: s.kind === 'observations' && observations(data).length ? `${s.title} (${observations(data).length})` : s.title, state: closed ? undefined : finished.has(s.id) || (s.kind !== 'fields' && sectionProgress(s, data).done >= sectionProgress(s, data).total) ? 'done' : sectionProgress(s, data).done ? 'begun' : 'none', left: left.get(s.id) })),
   ]
 
   const openPull = (opts?: PullOpts) => {
@@ -441,8 +465,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             {phone ? '' : ` · ${form.standard}`}
           </div>
         </div>
-        {!locked && <UndoRedo />}
-        {!locked && build && !tight && (
+        {(!closed || mend) && <UndoRedo />}
+        {!closed && build && !tight && (
           <button className="btn" onClick={() => openPull()} title="Fill in what is empty from the job, and see what is different">
             <DatabaseZap size={16} /> Bring in from the job
           </button>
@@ -460,7 +484,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             <Send size={16} /> Send
           </button>
         )}
-        {!locked && (
+        {!closed && (
           <button className="btn primary" data-tour="cert-check" onClick={check}>
             <ClipboardCheck size={16} /> {phone ? 'Issue' : 'Check and issue'}
           </button>
@@ -529,7 +553,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                     </div>
                   )}
                 </div>
-                {!locked && covers && (
+                {!closed && covers && (
                   <button type="button" className="btn sm" onClick={() => setSheet('scope')} aria-label="Change what it covers">
                     Change
                   </button>
@@ -537,7 +561,8 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               </div>
             )}
 
-            {issued && !newer && (
+            {cert.from && <CopiedFrom cert={cert} viewer={viewer} fixing={mend} onFix={setFixing} onAmend={newer ? undefined : () => amend(id)} going={amendment && `Go on with Rev ${revLabel(amendment.rev)}`} set={setCert} number={tight && mend ? numberBox : undefined} />}
+            {issued && !newer && !cert.from && (
               <div className="cx-banner cx-ok">
                 <Lock size={17} />
                 <div className="cx-grow">
@@ -644,7 +669,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                 </button>
               </div>
             )}
-            {!viewer && issued && !newer && mayNotify(form.id) && (
+            {!viewer && issued && !newer && !cert.from && mayNotify(form.id) && (
               <div className={`cx-banner ${toNotify(cert) ? 'cx-warn' : ''}`}>
                 <div className="cx-grow">{toNotify(cert) ? <b>Building control has not been notified yet.</b> : cert.notice?.sent ? `Building control notified ${fmtDate(cert.notice.sent)}${cert.notice.ref ? `, reference ${cert.notice.ref}` : ''}.` : 'Does this work have to be notified to building control?'}</div>
                 <button type="button" className="btn sm" onClick={() => setSheet('send')}>
@@ -674,10 +699,10 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
 
           {tight && <PartsBar parts={parts} onGo={jump} />}
 
-          <CompanyBlock co={co} locked={locked} viewer={viewer} open={isOpen('company')} onOpen={() => turn('company', !isOpen('company'))} />
-          {form.sections.map((s) => {
+          <CompanyBlock co={co} locked={closed} viewer={viewer} open={isOpen('company')} onOpen={() => turn('company', !isOpen('company'))} />
+          {sections.map((s) => {
             const on = isOpen(s.id, s.kind === 'text')
-            const head = <PartHead title={s.title} open={on} onOpen={() => turn(s.id, !on)} finished={!locked && s.kind !== 'text' && finished.has(s.id)} say={!locked && odd(s) ? 'The job says something else' : gist(s, data)} />
+            const head = <PartHead title={s.title} open={on} onOpen={() => turn(s.id, !on)} finished={!closed && s.kind !== 'text' && finished.has(s.id)} say={!closed && odd(s) ? 'The job says something else' : gist(s, data)} />
             if (!on)
               return (
                 <section key={s.id} id={`sec-${s.id}`} className="cert-section card cx-folded">
@@ -696,14 +721,14 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               {s.kind === 'boards' || s.kind === 'table' ? (
                 <div className={locked ? 'cx-shut' : undefined}>
                   {s.kind === 'boards' ? (
-                    <Boards data={data} set={set} locked={locked} goto={goto} onPull={build ? () => openPull() : undefined} onAcross={locked || !p.circuits.length ? undefined : () => setSheet('across')} onAfresh={() => void afresh()} found={form.id === 'eicr'} />
+                    <Boards data={data} set={set} locked={locked} only={!!cert.from && !mend} goto={goto} onPull={build && !mend ? () => openPull() : undefined} onAcross={closed || !p.circuits.length ? undefined : () => setSheet('across')} onAfresh={mend ? undefined : () => void afresh()} found={form.id === 'eicr'} />
                   ) : (
                     <SchedGrid columns={s.columns} rows={rows(data, s.id)} addLabel={s.addLabel} mark={`t-${s.id}`} locked={locked} onChange={(r, key) => set((d) => void (d[tblKey(s.id)] = r), key && `tbl${s.id}${key}`)} />
                   )}
                 </div>
               ) : (
                 <fieldset className="cx-lock" disabled={locked}>
-                  {form.id === 'meiwc' && s.id === 'circuit' && !locked && cert.covers?.length === 1 && (
+                  {form.id === 'meiwc' && s.id === 'circuit' && !closed && cert.covers?.length === 1 && (
                     <div className="row wrap cx-edit" style={{ gap: 6, marginBottom: 10 }}>
                       <button type="button" className="btn sm" onClick={() => openPull()}>
                         <DatabaseZap size={14} /> Bring in from the job
@@ -715,7 +740,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
                       )}
                     </div>
                   )}
-                  {s.kind === 'fields' && <Fields fields={s.fields} data={data} set={set} formId={form.id} issued={issued} />}
+                  {s.kind === 'fields' && <Fields fields={s.fields} data={data} set={set} formId={form.id} issued={issued} only={!!cert.from && !mend} />}
                   {s.kind === 'fields' && <DiffersLine cert={cert} list={differs.filter((x) => s.fields.some((f) => f.id === x.id))} />}
                   {form.id === 'meiwc' && s.id === 'circuit' && <Carried data={data} set={set} />}
                   {s.kind === 'fields' && s.id === 'summary' && assessment && (
@@ -746,7 +771,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
             )
           })}
 
-          {!locked && (
+          {!closed && (
             <div className="cert-section row wrap" style={{ gap: 8 }}>
               <button type="button" className="btn primary" onClick={check}>
                 <ClipboardCheck size={16} /> Check and issue
@@ -755,13 +780,13 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
           )}
         </div>
       </div>
-      {at && !locked && <CheckBar list={found} at={at} onGo={go} onList={check} onClose={() => setAt(undefined)} />}
+      {at && !closed && <CheckBar list={found} at={at} onGo={go} onList={check} onClose={() => setAt(undefined)} />}
 
       {sheet === 'more' && (
         <MoreSheet
           cert={cert}
           number={tight && !locked && !cert.rev ? numberBox : undefined}
-          can={{ pull: tight && !locked && build, across: readings && p.circuits.length > 0, template: !issued && !!settings.templates?.some((x) => x.formId === form.id) }}
+          can={{ pull: tight && !closed && build, across: readings && p.circuits.length > 0, template: !issued && !!settings.templates?.some((x) => x.formId === form.id) }}
           folds={folds === 'on'}
           onFolds={(v) => setFolds(v ? 'on' : 'off')}
           onGo={(s) => (s === 'pull' ? openPull() : setSheet(s))}

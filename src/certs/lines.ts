@@ -7,7 +7,7 @@ import { coverSummary, movedOn } from './covers'
 import { stillDue } from './follow'
 import { REMEDIAL_DONE } from './names'
 import { certNo } from './numbering'
-import { observations, str } from './schema'
+import { observations, placeOn, str } from './schema'
 
 /** The result as far as it can be told without the form: what was said on it, or the codes on it, whichever is worse. */
 export function resultOf(c: Certificate): CertLine['result'] {
@@ -28,7 +28,7 @@ export function certLines(p: Project): CertLine[] {
     const result = resultOf(c)
     const covers = coverSummary(p, c)
     const client = str(c.data.clientName).trim()
-    const address = str(c.data.siteAddress).trim()
+    const address = placeOn(c.data)
     return {
       id: c.id,
       formId: c.formId,
@@ -44,6 +44,7 @@ export function certLines(p: Project): CertLine[] {
       ...(address && !isSamePlace({ address }, { address: p.siteAddress, postcode: p.sitePostcode }) ? { address } : {}),
       ...(c.replacedBy ? { old: true as const } : {}),
       ...(c.file ? { file: c.file.kind || true, by: c.file.by ?? '' } : {}),
+      ...(c.from ? { from: true as const } : {}),
       ...(c.status !== 'issued' && !c.replacedBy && movedOn(p, c) ? { moved: true as const } : {}),
       ...(c.status === 'issued' && !c.replacedBy && c.notice?.needed && !c.notice.sent ? { notify: true as const } : {}),
       ...(c.sent ? { sent: c.sent } : {}),

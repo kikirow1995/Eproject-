@@ -301,7 +301,7 @@ const CERTS: Section = {
       },
       then: '.modal',
     },
-    { title: 'The ones you had before', say: 'Bring in your old PDFs, or photos of paper ones. The number, the dates and the address are read off them for you to check.', ui: { screen: 'library' }, at: T('lib-import'), act: (h) => h.tap('.modal [aria-label="Close"]') },
+    { title: 'The ones you had before', say: 'Bring in your old PDFs, or photos of paper ones. The number, the dates and the address are read off them for you to check. EICs and EICRs from Tysoft EasyCert become your own certificates, box for box.', ui: { screen: 'library' }, at: T('lib-import'), act: (h) => h.tap('.modal [aria-label="Close"]') },
   ],
 }
 

@@ -11,8 +11,9 @@ import { ACCENT, AMBER, BAR, clip as clipTo, folded, GREEN, INK, LINE, MUTED, RE
 import { fileName, frontOf } from './front'
 import { certPhotos, changesIn, issuer } from './life'
 import { certNo, revLabel } from './numbering'
+import { BOARD_BEFORE } from './before'
 import { drawSchedule } from './schedulePdf'
-import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, dateText, EXPECTED_MARK, EXPECTED_NOTE, isCode, isExpectedIn, itemLabel, numbered, observations, OPTIONAL_ROLES, rows, sigKey, str, type FieldDef, type FormDef, type SignRole } from './schema'
+import { allItems, ASKS, askedFor, BOARD_FIELDS, BOARD_TESTER, boards, boxValue, chkKey, dateText, EXPECTED_MARK, EXPECTED_NOTE, isCode, isExpectedIn, itemLabel, numbered, observations, OPTIONAL_ROLES, placeOn, rows, sigKey, str, type CheckItem, type FieldDef, type FormDef, type SignRole } from './schema'
 
 const WHITE: RGB = [255, 255, 255]
 const PALE: RGB = [248, 249, 251]
@@ -20,6 +21,10 @@ const M = 12
 const TOP = 33
 /** On a page that lies on its side the heading is kept low, and the schedule has the rest. */
 const TOP_WIDE = 23.4
+/** It has been written with a unit of its own already: "60 kVA", "16 mm²". */
+const unitOn = (v: string): boolean => /\d\s*(?:[a-zµ%Ω]+[²2]?)$/i.test(v.trim())
+/** How tall the box is that somebody signs in. */
+const SIGNED = 21
 const FOOT = 13
 
 /** Whoever signs for the testing: they are named on the schedule of results as well. */
@@ -48,6 +53,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   const data = cert.data
   // whose certificate it is: as issued, or as the copy was handed over, or as Settings stand now
   const co = issuer(cert, p, s)
+  /** It went out on the first layout of its form, and is printed on that. */
+  const before = cert.status === 'issued' && !cert.laid && !cert.from
   const W = () => doc.internal.pageSize.getWidth()
   const H = () => doc.internal.pageSize.getHeight()
   let y = TOP
@@ -98,12 +105,14 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   }
 
   /** Label-over-value boxes packed into rows of `cols` units, each row with how tall it has to be. */
-  const layBoxes = (fields: FieldDef[], value: (f: FieldDef) => unknown, cols = 12) => {
+  const layBoxes = (fields: FieldDef[], value: (f: FieldDef) => unknown, cols = 12, ofBoard = false) => {
     const unit = (W() - 2 * M) / cols
     const line: { f: FieldDef; span: number }[][] = [[]]
     let used = 0
     for (const fd of fields) {
       if (fd.quiet && !str(value(fd)).trim()) continue
+      // a box that the certificate it was copied from never had was not left empty on it
+      if (cert.from && value(fd) === undefined) continue
       const span = Math.min(cols, fd.w ?? 6)
       if (used + span > cols) {
         line.push([])
@@ -124,7 +133,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         // an address goes on one line where there is room for it
         const raw = c.f.type === 'date' ? dateText(cur) : /address/i.test(c.f.id) ? cur.split(/\s*,?\s*\n\s*/).filter(Boolean).join(', ') : cur
         // a mark is not a measurement: "N/A", not "N/A mA"
-        const text = (raw && c.f.unit && /\d/.test(raw) ? `${raw} ${c.f.unit}` : raw) + (raw && fields !== BOARD_FIELDS && isExpectedIn(data, c.f.id) ? ` ${EXPECTED_MARK}` : '')
+        const text = (raw && c.f.unit && /\d/.test(raw) && (before || !unitOn(raw)) ? `${raw} ${c.f.unit}` : raw) + (raw && !ofBoard && isExpectedIn(data, c.f.id) ? ` ${EXPECTED_MARK}` : '')
         // one long word, such as an email address, is set a little smaller and not broken in two
         const over = /\s/.test(text) ? 1 : doc.getTextWidth(T(text)) / (c.w - 3.1)
         const size = over > 1 && over < 1.45 ? 8.8 / over : 8.8
@@ -220,6 +229,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   }
 
   const photos = certPhotos(p, cert)
+  const listed = form.sections.flatMap((s) => (s.kind === 'checklist' ? allItems(s, data) : []))
   const obsTable = (list: ReturnType<typeof numbered>) => {
     /** Which photos at the back are of it. */
     const shown = (n: number) => {
@@ -228,7 +238,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     }
     return layTable({
       head: [['No.', 'Code', 'Item', 'Observation', 'Location']],
-      body: list.map(({ o, n }) => [String(n), o.code, T(itemLabel(o.item)), T(o.text + shown(n)), T([o.where, o.circuit].filter(Boolean).join(', '))]),
+      body: list.map(({ o, n, says }) => [says, o.code === 'NOTE' ? 'Note' : o.code, T(itemLabel(o.item, listed)), T(o.text + shown(n)), T([o.where, o.circuit].filter(Boolean).join(', '))]),
       columnStyles: { 0: { cellWidth: 9, halign: 'center' }, 1: { cellWidth: 13, halign: 'center', fontStyle: 'bold' }, 2: { cellWidth: 14, halign: 'center' }, 4: { cellWidth: 46 } },
       didParseCell: (h) => {
         const c = h.section === 'body' && h.column.index === 1 && outcomeColour(str(h.cell.raw))
@@ -358,6 +368,48 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     drawBoxes(firm)
   }
 
+  /** Who signed, for whom, when, and the signature itself. */
+  async function drawSigned(role: string) {
+    const k = (part: string) => str(data[sigKey(role, part)])
+    const sig = await loadImage(k('signature'))
+    ensure(SIGNED)
+    const full = W() - 2 * M
+    const left = full * 0.58
+    const cellW = left / 2
+    const cellH = SIGNED / 2
+    const cells: [string, string][] = [
+      ['Name', k('name')],
+      ['Position', k('position')],
+      [role === 'customer' ? 'Organisation' : 'For and on behalf of', k('company') || (role === 'customer' ? '' : co.name)],
+      ['Date', dateText(k('date'))],
+    ]
+    doc.setDrawColor(...LINE)
+    doc.setLineWidth(0.2)
+    cells.forEach(([label, val], i) => {
+      const cx = M + (i % 2) * cellW
+      const cy = y + Math.floor(i / 2) * cellH
+      doc.rect(cx, cy, cellW, cellH)
+      font(6.2, false, MUTED)
+      doc.text(T(label), cx + 1.5, cy + 3.3)
+      font(8.8)
+      doc.text(wrap(T(val), cellW - 3).slice(0, 2), cx + 1.5, cy + 7.6)
+    })
+    doc.rect(M + left, y, full - left, SIGNED)
+    font(6.2, false, MUTED)
+    doc.text('Signature', M + left + 1.5, y + 3.3)
+    if (sig) {
+      const maxW = full - left - 8
+      const maxH = SIGNED - 6
+      const k2 = Math.min(maxW / sig.w, maxH / sig.h)
+      try {
+        doc.addImage(sig.data, sig.type, M + left + 4, y + 4.5 + (maxH - sig.h * k2) / 2, sig.w * k2, sig.h * k2)
+      } catch {
+        /* leave the box empty */
+      }
+    }
+    y += SIGNED + 3.5
+  }
+
   // the schedules of circuits go at the back, on pages of their own that lie on their side
   for (const sec of [...form.sections].sort((a, b) => Number(a.kind === 'boards') - Number(b.kind === 'boards'))) {
     if (part && sec.kind !== 'boards') continue
@@ -366,7 +418,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     if (sec.kind !== 'boards') orient(false)
     switch (sec.kind) {
       case 'fields': {
-        const list = layBoxes(sec.fields, (fd) => boxValue(fd, data, cert.status === 'issued'))
+        const list = layBoxes(askedFor(sec.fields, data), (fd) => boxValue(fd, data, cert.status === 'issued'))
+        if (!list.length) break
         // the heading and its note stay with the first row of boxes, or with the start of one that runs over a page
         sectionTitle(sec.title, (sec.note ? paragraphHeight(sec.note) : 0) + Math.min(list[0]?.h ?? 0, 40))
         if (sec.note) paragraph(sec.note)
@@ -379,13 +432,16 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
       }
 
       case 'checklist': {
+        const noOf = (it: CheckItem) => it.as ?? itemLabel(it.no)
         const body: RowInput[] = allItems(sec, data).map((it) =>
-          it.head
+          it.note
+            ? [{ content: T(it.text), colSpan: 3, styles: { fontSize: 6.4, textColor: MUTED } } as CellDef]
+            : it.head
             ? [
-                { content: T(itemLabel(it.no)), styles: { fontStyle: 'bold', fillColor: [244, 245, 248] } } as CellDef,
+                { content: T(noOf(it)), styles: { fontStyle: 'bold', fillColor: [244, 245, 248] } } as CellDef,
                 { content: T(it.text + (it.ref ? ` (${it.ref})` : '')), colSpan: 2, styles: { fontStyle: 'bold', fillColor: [244, 245, 248] } } as CellDef,
               ]
-            : [T(itemLabel(it.no)), T(it.text + (it.ref ? ` (${it.ref})` : '')), T(data[chkKey(sec.id, it.no)])],
+            : [T(noOf(it)), T(it.text + (it.ref ? ` (${it.ref})` : '')), T(data[chkKey(sec.id, it.no)])],
         )
         const t = layTable(
           {
@@ -407,6 +463,15 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         sectionTitle(sec.title, (sec.note ? paragraphHeight(sec.note) : 0) + topOf(t, 3))
         if (sec.note) paragraph(sec.note)
         drawTable(t)
+        // who looked: whoever signs for the inspection, unless it says somebody else
+        const by = data[sigKey(sec.id, 'name')] !== undefined ? sec.id : 'inspector'
+        if (!before && sec.outcomes.includes('C1') && str(data[sigKey(by, 'name')]).trim()) {
+          ensure(5 + SIGNED)
+          font(8.8, true)
+          doc.text('Inspected by', M, y + 3)
+          y += 4.6
+          await drawSigned(by)
+        }
         break
       }
 
@@ -453,11 +518,14 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         }
         const signed = form.sections.flatMap((x) => (x.kind === 'signatures' ? x.roles : [])).find((r) => TESTED.has(r.id))
         const by = (part: string) => str(data[sigKey(signed!.id, part)])
-        const tester = signed && { name: by('name'), position: by('position'), date: dateText(by('date')), signature: await loadImage(by('signature')) }
+        const whole = signed && { name: by('name'), position: by('position'), date: dateText(by('date')), signature: await loadImage(by('signature')) }
+        const fields = before ? BOARD_BEFORE : BOARD_FIELDS.filter((f) => f.id !== 'other')
         const used = form.sections.find((x) => x.id === 'instruments')
         for (const [n, board] of list.entries()) {
           newPage(true)
-          const about = layBoxes(BOARD_FIELDS, (fd) => board.f[fd.id], 24)
+          const about = layBoxes(fields, (fd) => board.f[fd.id], 24, true)
+          const [name, position, date, signature] = BOARD_TESTER.map((k) => board.f[k] ?? '')
+          const tester = board.f.byName !== undefined ? { name, position, date: dateText(date), signature: await loadImage(signature) } : whole
           drawSchedule({
             doc,
             font,
@@ -490,7 +558,11 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
       case 'observations': {
         const list = numbered(observations(data))
         const urgent = (x: (typeof list)[number]) => x.o.code === 'C1' || x.o.code === 'C2'
-        const parts: [string, typeof list][] = form.assess ? [['Part 1 — Observations classified C1 or C2', list.filter(urgent)], ['Part 2 — Observations classified C3 or FI', list.filter((x) => !urgent(x))]] : [['', list]]
+        // one copied from another app keeps the numbers and the lists that had
+        const own = list.some((x) => x.o.n)
+        const lists: [string, typeof list][] = own ? [...new Set(list.map((x) => x.o.board ?? ''))].map((b) => [b && `${b} — observations`, list.filter((x) => (x.o.board ?? '') === b)]) : [['', list]]
+        const parts: [string, typeof list][] =
+          form.assess && !own && (before || list.length) ? [['Part 1 — Observations classified C1 or C2', list.filter(urgent)], ['Part 2 — Observations classified C3 or FI', list.filter((x) => !urgent(x))]] : lists
         for (const [i, [title, of]] of parts.entries()) {
           const t = of.length ? obsTable(of) : undefined
           // what stands over a table goes with the first of its rows
@@ -506,7 +578,18 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
             y += 4.6
           }
           if (t) drawTable(t)
-          else paragraph(title ? 'None.' : 'No observations recorded.', 8, INK, 2.5)
+          else paragraph(title ? 'None.' : before || !form.assess ? 'No observations recorded.' : 'There are no items adversely affecting electrical safety.', 8, INK, 2.5)
+        }
+        // what each code asks for, and of which
+        if (!before && form.assess && list.length) {
+          for (const [title, of] of lists) {
+            const asks = layBoxes(
+              ASKS.map(([id, label]) => ({ id, label: title ? `${label} (${title.split(' — ')[0]})` : label, type: 'text', w: 3 })),
+              (fd) => of.filter((x) => x.o.code === fd.id).map((x) => x.says).join(', ') || 'None',
+            )
+            ensure(asks[0].h)
+            drawBoxes(asks)
+          }
         }
         paragraph('C1 Danger present: risk of injury, immediate remedial action required · C2 Potentially dangerous: urgent remedial action required · C3 Improvement recommended · FI Further investigation required', 6.6)
         break
@@ -514,8 +597,10 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
 
       case 'signatures': {
         // once it is issued, a second pair of eyes that nobody gave is left out. Whoever receives it can still sign by hand
-        const roles = sec.roles.filter((r) => cert.status !== 'issued' || !OPTIONAL_ROLES.has(r.id) || r.id === 'customer' || ['name', 'signature', 'date'].some((k) => str(data[sigKey(r.id, k)]).trim()))
-        const boxH = 21
+        const same = !before && sec.one && sec.roles.every((r) => str(data[sigKey(r.id, 'name')]).trim() && ['name', 'position', 'date', 'signature', 'company'].every((k) => str(data[sigKey(r.id, k)]) === str(data[sigKey(sec.roles[0].id, k)])))
+        // the same person for all of it signs once
+        const roles = same ? [{ ...sec.one!, id: sec.roles[0].id }] : sec.roles.filter((r) => cert.status !== 'issued' || !OPTIONAL_ROLES.has(r.id) || r.id === 'customer' || ['name', 'signature', 'date'].some((k) => str(data[sigKey(r.id, k)]).trim()))
+        const boxH = SIGNED
         const words = (r: SignRole) => {
           font(7.4, false, MUTED)
           return r.declaration ? wrap(T(r.declaration), W() - 2 * M) : []
@@ -524,8 +609,6 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         sectionTitle(sec.title, (sec.note ? paragraphHeight(sec.note) : 0) + (roles[0] ? needs(roles[0]) : 0))
         if (sec.note) paragraph(sec.note)
         for (const r of roles) {
-          const k = (part: string) => str(data[sigKey(r.id, part)])
-          const sig = await loadImage(k('signature'))
           const decl = words(r)
           ensure(needs(r))
           font(8.8, true)
@@ -538,42 +621,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
             y += lineH(7.4)
           }
           y += 1.2
-          ensure(boxH)
-          const full = W() - 2 * M
-          const left = full * 0.58
-          const cellW = left / 2
-          const cellH = boxH / 2
-          const cells: [string, string][] = [
-            ['Name', k('name')],
-            ['Position', k('position')],
-            [r.id === 'customer' ? 'Organisation' : 'For and on behalf of', k('company') || (r.id === 'customer' ? '' : co.name)],
-            ['Date', dateText(k('date'))],
-          ]
-          doc.setDrawColor(...LINE)
-          doc.setLineWidth(0.2)
-          cells.forEach(([label, val], i) => {
-            const cx = M + (i % 2) * cellW
-            const cy = y + Math.floor(i / 2) * cellH
-            doc.rect(cx, cy, cellW, cellH)
-            font(6.2, false, MUTED)
-            doc.text(T(label), cx + 1.5, cy + 3.3)
-            font(8.8)
-            doc.text(wrap(T(val), cellW - 3).slice(0, 2), cx + 1.5, cy + 7.6)
-          })
-          doc.rect(M + left, y, full - left, boxH)
-          font(6.2, false, MUTED)
-          doc.text('Signature', M + left + 1.5, y + 3.3)
-          if (sig) {
-            const maxW = full - left - 8
-            const maxH = boxH - 6
-            const k2 = Math.min(maxW / sig.w, maxH / sig.h)
-            try {
-              doc.addImage(sig.data, sig.type, M + left + 4, y + 4.5 + (maxH - sig.h * k2) / 2, sig.w * k2, sig.h * k2)
-            } catch {
-              /* leave the box empty */
-            }
-          }
-          y += boxH + 3.5
+          await drawSigned(r.id)
         }
         break
       }
@@ -581,6 +629,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
       case 'text':
         sectionTitle(sec.title)
         for (const para of sec.body) paragraph(para, 7.6, MUTED, 1.8)
+        if (cert.from?.model) paragraph(cert.from.model, 7.6, MUTED, 1.8)
+        if (cert.from && !cert.from.quiet) paragraph(`This is a copy, laid out afresh, of the certificate made in ${cert.from.app}. It says what that one says, and the original is kept with it.`, 7.6, MUTED, 1.8)
         y += 1.5
         break
     }
@@ -600,9 +650,10 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
       const row = await Promise.all(
         photos.slice(i, i + across).map(async (x, n) => {
           const img = await loadImage(await getPicture(x.id).catch(() => undefined))
-          const o = list.find((q) => q.n === x.item)?.o
+          const q = list.find((y) => y.n === x.item)
+          const o = q?.o
           font(8)
-          return { img, words: wrap(T(`Photo ${i + n + 1} — observation ${x.item}${o?.code ? ` (${o.code})` : ''}${x.caption ? `: ${x.caption}` : ''}`), maxW) }
+          return { img, words: wrap(T(`Photo ${i + n + 1}${x.item ? ` — observation ${q?.says ?? x.item}` : ''}${o?.code ? ` (${o.code})` : ''}${x.caption ? `: ${x.caption}` : ''}`), maxW) }
         }),
       )
       const upright = row.every(({ img }) => !img || img.h > img.w)
@@ -640,7 +691,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   const pages = doc.getNumberOfPages()
   const no = certNo(cert)
   // the address on the certificate itself: the project's may have been changed since
-  const address = (str(data.siteAddress) || p.siteAddress).split('\n')[0].trim()
+  const address = (placeOn(data) || p.siteAddress).split('\n')[0].trim()
   const state = cert.replacedBy
     ? `SUPERSEDED${newer ? ` by ${certNo(newer)}` : ''}`
     : cert.status === 'issued' && cert.issued
@@ -671,6 +722,9 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     font(11, true)
     let rightW = wide ? 120 : 66
     while (rightW < 108 && wrap(T(form.title.toUpperCase()), rightW).length > 2) rightW += 3
+    // on its side there is only room for one line of it
+    let head = 11
+    while (wide && head > 8 && doc.getTextWidth(T(form.title.toUpperCase())) > rightW) font((head -= 0.2), true)
     const leftW = w - x - rightW - M - 4
     // the whole of the company's name, always: smaller where it is long, and over two lines where it is longer still
     const name = T(co.name || 'Company name — add yours in Settings')
@@ -690,7 +744,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     // the first page has it all in the box beneath
     if (i > 1 || part) doc.text(said(), x, below)
 
-    font(11, true)
+    font(head, true)
     const title = wrap(T(form.title.toUpperCase()), rightW).slice(0, 2)
     doc.text(title, w - M, 12.6 - up, { align: 'right' })
     font(6.8, false, MUTED)

@@ -4,6 +4,7 @@
 
 import { uid } from '../model/ops'
 import type { CertTemplate } from '../model/types'
+import { shortList } from './schedules'
 import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, observations, RESULT_COLS, rows, tblKey, type BoardSched, type FieldDef, type FormDef, type Row, type SectionDef } from './schema'
 
 type Data = Record<string, unknown>
@@ -111,6 +112,7 @@ export interface UseOpts {
 export function putTemplate(form: FormDef, d: Data, t: CertTemplate, o: UseOpts = {}): void {
   const parts = o.parts ?? ALL_PARTS
   const from = clone(t.data)
+  shortList(form.id, from)
   // items added to an inspection schedule may get another number here, and the observations against them follow
   const now = new Map<string, string>()
   const order = [...form.sections].sort((a, b) => Number(b.kind === 'checklist') - Number(a.kind === 'checklist'))

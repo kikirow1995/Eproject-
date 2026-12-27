@@ -12,7 +12,8 @@ import { settleCovers, takesCircuits } from './covers'
 import { equipmentFor } from './equipment'
 import { inspectedBefore } from './follow'
 import { nextNumber } from './numbering'
-import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, notHere, numbered, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
+import { shortList } from './schedules'
+import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, chkKey, CIRCUIT_COLS, CODED, listKey, notHere, numbered, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type CheckItem, type FormDef, type Row } from './schema'
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -86,6 +87,7 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
         if (v !== undefined) c.data[f.id] = v
       }
   c.status = 'issued'
+  c.laid = 2
   c.issued = today
   c.firstIssued ??= today
   c.snapshot = snapshotOf(s, c, form, new Date().toISOString())
@@ -129,8 +131,8 @@ const settledBy = (certs: readonly Certificate[]) => new Set(certs.flatMap((c) =
  * written does not lose it.
  */
 export function keepIssued(from: Project, to: Project, missing: boolean): Project {
-  // one brought in from outside was not issued here: it is put on, changed and taken off like anything else
-  const out = from.certificates.filter((c) => c.status === 'issued' && !c.file)
+  // one brought in from outside, or copied from one that was, was not issued here: it is put on, changed and taken off like anything else
+  const out = from.certificates.filter((c) => c.status === 'issued' && !c.file && !c.from)
   const lost = out.filter((c) => {
     const there = to.certificates.find((x) => x.id === c.id)
     return there ? there.status !== 'issued' : missing
@@ -170,6 +172,20 @@ export function dropCert(d: Project, id: ID): void {
   for (const o of d.observations) if (back.has(o.id)) o.resolved = false
 }
 
+/** What was copied from another app, ready to go on as one of the forms here: on the list the form has, with anything more that was on theirs added to it. */
+export function onOwnForm(data: Record<string, unknown>): Record<string, unknown> {
+  const list = data[listKey(CODED)] as (string | CheckItem)[] | undefined
+  delete data[listKey(CODED)]
+  const more = (list ?? []).filter((x): x is CheckItem => typeof x !== 'string' && !x.head)
+  if (more.length) data[`extra:${CODED}`] = more.map((x, i): CheckItem => ({ no: `X${i + 1}`, text: [x.as, x.text].filter(Boolean).join(' '), ...(x.ref ? { ref: x.ref } : {}) }))
+  for (const [i, x] of more.entries()) {
+    data[chkKey(CODED, `X${i + 1}`)] = data[chkKey(CODED, x.no)]
+    delete data[chkKey(CODED, x.no)]
+  }
+  if (data.obs) data.obs = observations(data).map(({ n: _, board, ...o }) => ({ ...o, where: o.where || board || '' }))
+  return data
+}
+
 /** The amendment being written for an issued certificate, if there is one. */
 export const amendmentOf = (p: Project, id: ID): Certificate | undefined => p.certificates.find((c) => c.replaces === id && c.status !== 'issued')
 
@@ -187,6 +203,8 @@ export function amendCert(d: Project, id: ID): Certificate | undefined {
   const data = clone(old.data)
   // an amended certificate is signed again, on the day it is amended
   for (const k of Object.keys(data)) if (k.startsWith('sig:') && (k.endsWith(':signature') || k.endsWith(':date'))) delete data[k]
+  shortList(old.formId, data)
+  if (old.from) onOwnForm(data)
   const copy: Certificate = {
     id: uid(),
     formId: old.formId,
@@ -232,7 +250,7 @@ const TABLE_RESULTS = new Set(['ir', 'cont', 'earth', 'result', 'visual', 'voc',
 
 /** What an earlier certificate has that a form asks for too, as far as it is wanted. Never a signature, a date or anything that is counted. */
 function comesOver(src: Certificate, form: FormDef, carry: Carry): Record<string, unknown> {
-  const from = src.data
+  const from = src.from ? onOwnForm(clone(src.data)) : src.data
   const data: Record<string, unknown> = {}
   const schedule = carry.schedule || carry.results
   /** A result left behind. What did not apply to a circuit still does not. */
@@ -250,7 +268,9 @@ function comesOver(src: Certificate, form: FormDef, carry: Carry): Record<string
     // the same number is another item on another form
     if (sec.kind === 'checklist' && carry.obs && form.id === src.formId) {
       for (const [k, v] of Object.entries(from)) if (k.startsWith(`chk:${sec.id}:`)) data[k] = v
+      for (const [k, v] of Object.entries(from)) if (k.startsWith(`say:${sec.id}:`)) data[k] = v
       if (from[`extra:${sec.id}`]) data[`extra:${sec.id}`] = clone(from[`extra:${sec.id}`])
+      shortList(form.id, data)
     }
     if (sec.kind === 'observations' && carry.obs && from.obs) data.obs = clone(from.obs)
     if (sec.kind === 'table' && schedule && from[tblKey(sec.id)]) {

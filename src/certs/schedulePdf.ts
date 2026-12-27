@@ -304,14 +304,15 @@ export function drawSchedule(o: Sheet): void {
     middle([T('Codes for'), T('type of wiring')], 6, M, y, first, KEY)
     WIRING_KEY.forEach(([letter, text], i) => {
       const x = M + first + i * each
+      const says = letter === 'O' && board.f.other?.trim() ? `${text}: ${board.f.other.trim()}` : text
       cell(x, y, each, 3.4, BAR)
       font(6.4, true)
       middle([letter], 6.4, x, y, each, 3.4)
       cell(x, y + 3.4, each, KEY - 3.4)
       let size = 5.8
       font(size)
-      while (size > 4.6 && wrap(T(text), each - 1.6).length > 2) font((size -= 0.2))
-      middle(wrap(T(text), each - 1.6).slice(0, 2), size, x, y + 3.4, each, KEY - 3.4)
+      while (size > 4.6 && wrap(T(says), each - 1.6).length > 2) font((size -= 0.2))
+      middle(wrap(T(says), each - 1.6).slice(0, 2), size, x, y + 3.4, each, KEY - 3.4)
     })
     y += KEY + GAP
 

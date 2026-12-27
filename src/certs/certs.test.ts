@@ -8,12 +8,15 @@ import { boardSchedule, circuitRow, irText, locationOf, minorWorksValues } from 
 import { mayBeAbsent } from './absent'
 import { checkCertificate, quickFixes } from './check'
 import { addedSince, coverSummary, movedOn, uncertified } from './covers'
-import { FORM, FORMS } from './forms'
+import { BEFORE } from './before'
+import { FORM, formOf, FORMS } from './forms'
+import { buildPdf } from './pdf'
+import { shortList } from './schedules'
 import { planPull } from './merge'
 import { amendCert, certPhotos, changesIn, copyCert, draftsForCopy, dropCert, issueCert, issuer, keepIssued } from './life'
 import { certNo, duplicateNumbers, nextNumber } from './numbering'
 import { followedBy, stillDue, toNotify, unsettled } from './register'
-import { boards, boxValue, chkKey, codeFor, numbered, observations, rows, sigKey, type ObsRow } from './schema'
+import { askedFor, boards, boxValue, chkKey, codeFor, numbered, observations, rows, sigKey, type ObsRow } from './schema'
 import { USUAL, usualRows } from './usual'
 
 const settings = (): Settings => ({
@@ -734,6 +737,63 @@ describe('getting a certificate done', () => {
     c.test = { marks: { r1r2: 'LIM', irLL: 'N/A' }, zs: 0.4 }
     const r = circuitRow(again(p), c)
     expect([r.r1r2, r.irLL, r.zs]).toEqual(['LIM', 'N/A', '0.4'])
+  })
+})
+
+describe('the installation certificate and the condition report as they are laid out now', () => {
+  const text = async (c: Certificate, p: Project) => {
+    const doc = await buildPdf(c, formOf(c)!, p, settings())
+    return (doc.internal.pages as unknown as (string[] | undefined)[]).slice(1).map((x) => [...(x ?? []).join('\n').matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map((m) => m[1]).join(' ')).join(' ')
+  }
+
+  it('leave one that was issued before on the layout it went out on', async () => {
+    const p = buildDemo()
+    const c = newCertificate('eic', p, settings())
+    p.certificates = [c]
+    issueCert(p, c.id, settings(), FORM.eic)
+    expect(c.laid).toBe(2)
+    expect(formOf(c)).toBe(FORM.eic)
+    const now = await text(c, p)
+    delete c.laid
+    expect(formOf(c)).toBe(BEFORE.eic)
+    const was = await text(c, p)
+    const items = (f: string) => FORM[f].sections.flatMap((x) => (x.kind === 'checklist' ? x.items : []))
+    expect(now).toContain('Prosumer')
+    expect(was).not.toContain('Phase sequence confirmed Yes')
+    expect(was).not.toBe(now)
+    expect(items('eic').length).toBeLessThan(BEFORE.eic.sections.flatMap((x) => (x.kind === 'checklist' ? x.items : [])).length)
+  })
+
+  it('put what was ticked on the long list under the headings that take its place', () => {
+    const long = BEFORE.eic.sections.flatMap((x) => (x.kind === 'checklist' ? x.items : [])).filter((x) => !x.head)
+    const d: Record<string, unknown> = Object.fromEntries(long.map((x) => [chkKey('insp', x.no), '✓']))
+    shortList('eic', d)
+    const real = FORM.eic.sections.flatMap((x) => (x.kind === 'checklist' ? x.items : [])).filter((x) => !x.head && !x.note)
+    expect(Object.keys(d).every((k) => real.some((x) => k === chkKey('insp', x.no)))).toBe(true)
+    expect(real.filter((x) => d[chkKey('insp', x.no)] === '✓').length).toBeGreaterThan(8)
+    // and once is enough
+    const once = structuredClone(d)
+    shortList('eic', d)
+    expect(d).toEqual(once)
+  })
+
+  it('ask for some things only where they are wanted', () => {
+    const supply = FORM.eicr.sections.flatMap((x) => (x.kind === 'fields' ? x.fields : [])).filter((f) => f.id === 'liveOther')
+    expect(supply).toHaveLength(1)
+    expect(askedFor(supply, {})).toEqual([])
+    expect(askedFor(supply, { liveConductors: 'Other' })).toEqual(supply)
+    // what is there already is never hidden
+    expect(askedFor(supply, { liveOther: '2-phase, 3-wire' })).toEqual(supply)
+  })
+
+  it('do not put a unit after one that is written already', async () => {
+    const p = buildDemo()
+    const c = newCertificate('eicr', p, settings())
+    Object.assign(c.data, { supplyRating: '60 kVA', mainRating: '100' })
+    const t = await text(c, p)
+    expect(t).toContain('60 kVA')
+    expect(t).not.toContain('60 kVA A')
+    expect(t).toContain('100 A')
   })
 })
 

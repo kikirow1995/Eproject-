@@ -3,6 +3,8 @@
 
 import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, CIRCUIT_COLS, isExpectedIn, itemLabel, observations, rows, sigKey, str, type BoardSched, type FormDef, type Row } from './schema'
 
+import { shortList } from './schedules'
+
 type Data = Record<string, unknown>
 
 const say = (v: unknown) => str(v).trim()
@@ -48,22 +50,25 @@ function inBoards(a: BoardSched[], b: BoardSched[], out: string[]) {
   for (const ob of a) if (!b.some((x) => x.id === ob.id)) add(`${ob.f.name || 'Board'}: schedule taken off`)
 }
 
-export function differences(form: FormDef, a: Data, b: Data): string[] {
+export function differences(form: FormDef, was: Data, b: Data): string[] {
+  // one from when the schedule was a long list is set beside the other as a short one
+  const a = { ...was }
+  shortList(form.id, a)
   const out: string[] = []
   const add = (x: string | undefined) => x && out.push(x)
   for (const sec of form.sections) {
     if (sec.kind === 'fields') for (const f of sec.fields) add(line(f.label, figure(a, f.id, boxValue(f, a, true)), figure(b, f.id, boxValue(f, b, false))))
     if (sec.kind === 'checklist') {
       const before = new Map(allItems(sec, a).map((i) => [i.no, i]))
-      for (const i of allItems(sec, b)) if (!i.head) add(line(`${sec.title}, item ${itemLabel(i.no)}`, before.has(i.no) ? a[chkKey(sec.id, i.no)] : '', b[chkKey(sec.id, i.no)]))
+      for (const i of allItems(sec, b)) if (!i.head) add(line(`${sec.title}, item ${i.as || itemLabel(i.no)}`, before.has(i.no) ? a[chkKey(sec.id, i.no)] : '', b[chkKey(sec.id, i.no)]))
     }
     if (sec.kind === 'boards') inBoards(boards(a), boards(b), out)
     if (sec.kind === 'table') {
-      const was = rows(a, sec.id)
+      const had = rows(a, sec.id)
       const now = rows(b, sec.id)
       const text = (r: Row | undefined) => JSON.stringify(sec.columns.map((c) => say(r?.[c.id])))
-      const changed = now.filter((r, i) => i < was.length && text(r) !== text(was[i])).length
-      if (now.length !== was.length) add(`${sec.title}: ${was.length} line${was.length === 1 ? '' : 's'} → ${now.length}`)
+      const changed = now.filter((r, i) => i < had.length && text(r) !== text(had[i])).length
+      if (now.length !== had.length) add(`${sec.title}: ${had.length} line${had.length === 1 ? '' : 's'} → ${now.length}`)
       if (changed) add(`${sec.title}: ${changed} line${changed === 1 ? '' : 's'} changed`)
     }
     if (sec.kind === 'observations') {

@@ -13,6 +13,6 @@ export async function issuedPdf(c: Certificate, p: Project): Promise<{ blob: Blo
     return { blob, name: `${safeName([called(c), called(c) === certShort(c) ? '' : certShort(c)].filter(Boolean).join('-'))}.pdf` }
   }
   if (!FORM_NAME[c.formId]) throw new Error('That is not a form that is known here.')
-  const [{ FORM }, { pdfFile }] = await Promise.all([import('./forms'), import('./pdf')])
-  return pdfFile(c, FORM[c.formId], p, useStore.getState().settings)
+  const [{ formOf }, { pdfFile }] = await Promise.all([import('./forms'), import('./pdf')])
+  return pdfFile(c, formOf(c)!, p, useStore.getState().settings)
 }

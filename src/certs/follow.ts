@@ -29,7 +29,7 @@ export function followedBy(p: Project, c: Certificate): Certificate | undefined 
       if (a.address.trim() && b.address.trim() && !isSamePlace(a, b)) return false
       if (family(c) === 'circuits') {
         // one from outside does not say which circuits are on it, and a report is on all there was, unless somebody has said otherwise
-        if (n.whole || (n.file && n.formId === 'eicr' && !n.covers)) return true
+        if (n.whole || ((n.file || n.from) && n.formId === 'eicr' && !n.covers)) return true
         const theirs = new Set(coveredBy(p, n))
         return mine.length ? mine.every((id) => theirs.has(id)) : n.formId === 'eicr'
       }

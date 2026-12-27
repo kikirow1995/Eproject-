@@ -66,6 +66,30 @@
   min-width: 0;
 }
 
+/* words between the items of an inspection schedule, and what one item takes in */
+.cx-inlist {
+  padding: 6px 0;
+  line-height: 1.4;
+}
+.cx-covers {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.photo-grid.cx-few {
+  grid-template-columns: repeat(auto-fill, 84px);
+}
+.cx-signed {
+  max-height: 64px;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: left;
+  align-self: center;
+  padding: 4px;
+  border-radius: 6px;
+  background: #fff;
+}
+
 /* where the job says something else: a line, and no more than that */
 .cx-differs {
   display: flex;

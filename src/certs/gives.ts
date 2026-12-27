@@ -146,6 +146,7 @@ export function boardSays(p: Project, b: Board): Row {
     zdb: zeAt(p, b),
     ipf: b.ipf !== undefined ? num(b.ipf) : !feeder && st.pfc ? num(p.supply.pfc) : '',
     ocpdBs: feeder ? OCPD_TYPE[feeder.ocpd.type].bs : st.has('fuse') ? p.supply.fuseBs : '',
+    ocpdType: feeder ? (OCPD_TYPE[feeder.ocpd.type].curves ? feeder.ocpd.curve : 'N/A') : st.has('fuse') ? p.supply.fuseType : '',
     ocpdRating: feeder ? String(feeder.ocpd.rating) : st.has('fuse') ? String(p.supply.fuseRating) : '',
     rcdBs: mainIsRcd ? mainBsOf(b) : 'N/A',
     rcdType: mainIsRcd ? (b.mainRcdType ?? '') : 'N/A',
@@ -299,6 +300,7 @@ export function jobSays(p: Project, formId = ''): Record<string, unknown> {
     // a plain switch has no fuse in it, and nothing to set
     mainFuse: known ? (main.mainFuse ? String(main.mainFuse) : main.mainType === 'switch' ? none : '') : '',
     mainVoltage: known ? (main.phases === 3 ? '400' : '230') : '',
+    mainRcdType: main?.mainType === 'rcd' ? (main.mainRcdType ?? '') : ofRcd(undefined),
     mainIdn: ofRcd(main?.mainIdn),
     mainDelay: ofRcd(main?.mainDelay),
   }

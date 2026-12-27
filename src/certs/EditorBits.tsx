@@ -191,10 +191,12 @@ export function MoreSheet(props: {
             Save as a file
           </Do>
           {!issued && !cert.rev && (
+            <Do icon={<Repeat2 size={18} />} small="Change it, and keep what is filled in" onClick={() => props.onGo('form')} tour="cert-form">
+              Wrong form?
+            </Do>
+          )}
+          {(!issued || cert.from) && !cert.rev && (
             <>
-              <Do icon={<Repeat2 size={18} />} small="Change it, and keep what is filled in" onClick={() => props.onGo('form')} tour="cert-form">
-                Wrong form?
-              </Do>
               <Do icon={<FolderInput size={18} />} small="Move it to the right one" onClick={() => props.onGo('move')}>
                 Wrong job?
               </Do>

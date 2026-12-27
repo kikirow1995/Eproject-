@@ -52,7 +52,7 @@ export function settleCovers(p: Project, c: Certificate): ID[] | undefined {
 }
 
 /** One from outside that nobody has said covers anything here: it speaks for no circuit. */
-const unsaid = (c: Certificate): boolean => !!c.file && !c.covers
+const unsaid = (c: Certificate): boolean => !!(c.file || c.from) && !c.covers
 
 /** Circuits that no certificate standing today covers. One that has been replaced no longer speaks for anything. */
 export function uncertified(p: Project): Circuit[] {

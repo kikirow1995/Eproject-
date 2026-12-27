@@ -253,6 +253,7 @@ export const SHARED: Record<string, Box> = {
   earthMaterial: given(FULL),
   bondMaterial: given(FULL),
   mainVoltage: given(FULL),
+  mainRcdType: given(FULL),
   // these have to be worked out: see jobSums
   maxDemand: given(`${FULL} ev`),
   maxDemandBasis: given(FULL),
@@ -416,7 +417,7 @@ export const WHOSE = new Set(['clientName', 'clientPhone', 'clientEmail', 'clien
  * that is comes from here. Says whether any box went on the job.
  */
 export function followCert(p: Project, before: Readonly<Record<string, unknown>>, c: Certificate): boolean {
-  if (c.file) return false
+  if (c.file || c.from) return false
   if (c.data.obs) followObs(p, observations(before), c)
   const alone = !!p.only && !p.certificates.some((x) => x.id !== c.id)
   const changed = sharedOn(c.formId).filter((id) => SHARED[id].put && str(before[id]) !== str(c.data[id]))
@@ -467,7 +468,7 @@ export interface Differs {
 
 /** The boxes where the job says something else than this certificate, but for the ones left like that on purpose. */
 export function differs(p: Project, c: Certificate): Differs[] {
-  if (c.file) return []
+  if (c.file || c.from) return []
   const job = says(p, c)
   return sharedOn(c.formId).flatMap((id) => {
     const b = SHARED[id]

@@ -1,11 +1,12 @@
 // The two sheets that go between a certificate and the templates: keep what is
 // on this one as a template, and put a template on this one.
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { Modal, Seg, Toggle } from '../ui/kit'
 import './certs.css'
+import { onOwnForm } from './life'
 import { boards, rows, type FormDef } from './schema'
 import { ALL_PARTS, newTemplate, partsOf, putTemplate, saysTemplate, templateData, type Parts } from './templates'
 
@@ -30,14 +31,16 @@ function PartsPicker({ has, value, onChange }: { has: Parts; value: Parts; onCha
 export function SaveTemplate({ cert, form, onClose }: { cert: Certificate; form: FormDef; onClose: () => void }) {
   const mine = useStore((s) => s.settings.templates)?.filter((t) => t.formId === form.id) ?? []
   const { changeSettings } = useStore.getState()
-  const has = partsOf(form, cert.data)
+  // what was copied from another app is put the way the form here has it
+  const onIt = useMemo(() => (cert.from ? onOwnForm(structuredClone(cert.data)) : cert.data), [cert])
+  const has = partsOf(form, onIt)
   // what was found on one job is not usually what will be found on the next
   const [keep, setKeep] = useState<Parts>({ ...ALL_PARTS, outcomes: false, obs: false })
   const [over, setOver] = useState('')
   const [name, setName] = useState('')
   const some = WORDS.some(([k]) => has[k] && keep[k])
   const save = () => {
-    const data = templateData(form, cert.data, keep)
+    const data = templateData(form, onIt, keep)
     const saidIt = `${over ? 'Template brought up to date' : 'Template saved'}. It is offered whenever you start ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}.`
     if (over)
       changeSettings(saidIt, (s) => {

@@ -7,10 +7,11 @@
 
 import { STANDARD } from '../elec/bs7671'
 import type { Certificate } from '../model/types'
+import { BEFORE } from './before'
 import { codesOn } from './front'
 import { certShort, certTitle, OTHER, REMEDIAL_DONE } from './names'
 import { EICR_ITEMS, EICR_OUTCOMES, EIC_ITEMS, EIC_OUTCOMES, PASS_FAIL } from './schedules'
-import { chkKey, CODED, extraItems, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
+import { allItems, chkKey, CODED, observations, type Assessment, type CheckItem, type FieldDef, type FormDef, type SectionDef } from './schema'
 
 /** What a confirmation of remedial work can come to. */
 export const REMEDIAL_PART = 'Some of it is still to be done'
@@ -21,11 +22,11 @@ const a = (id: string, label: string, x: Partial<FieldDef> = {}): FieldDef => ({
 const d = (id: string, label: string, w: W = 3): FieldDef => ({ id, label, type: 'date', w })
 const sel = (id: string, label: string, options: string[], w: W = 4): FieldDef => ({ id, label, type: 'select', options, w })
 const yn = (id: string, label: string, w: W = 4, options = ['Yes', 'No', 'N/A']): FieldDef => ({ id, label, type: 'choice', options, w })
-const ck = (id: string, label: string, w: W = 4): FieldDef => ({ id, label, type: 'check', w })
+const ck = (id: string, label: string, w: W = 4, na?: boolean): FieldDef => ({ id, label, type: 'check', w, ...(na ? { na } : {}) })
 const items = (prefix: string, list: (string | [string, string])[]): CheckItem[] => list.map((x, i) => (typeof x === 'string' ? { no: `${prefix}${i + 1}`, text: x } : { no: `${prefix}${i + 1}`, text: x[0], ref: x[1] }))
 
 const EARTHING = ['TN-S', 'TN-C-S (PME)', 'TN-C-S (PNB)', 'TT', 'TN-C', 'IT']
-const LIVE = ['1-phase, 2-wire', '2-phase, 3-wire', '3-phase, 3-wire', '3-phase, 4-wire']
+const LIVE = ['1-phase, 2-wire', '2-phase, 3-wire', '3-phase, 3-wire', '3-phase, 4-wire', 'Other']
 
 const CLIENT: SectionDef = {
   kind: 'fields',
@@ -42,6 +43,7 @@ const SUPPLY: SectionDef = {
     sel('earthing', 'Earthing arrangement', EARTHING),
     sel('liveConductors', 'Number and type of live conductors', LIVE),
     sel('acdc', 'Nature of supply', ['AC', 'DC'], 4),
+    t('liveOther', 'Other live conductors: what they are', 12, { quiet: true, when: 'liveConductors=Other' }),
     t('u', 'Nominal voltage U (line to line)', 3, { unit: 'V' }),
     t('u0', 'Nominal voltage U0 (line to earth)', 3, { unit: 'V' }),
     t('freq', 'Nominal frequency', 3, { unit: 'Hz' }),
@@ -56,15 +58,17 @@ const SUPPLY: SectionDef = {
   ],
 }
 
+const BOTH_EARTHS = "Distributor's facility and installation earth electrode"
 const PARTICULARS: SectionDef = {
   kind: 'fields',
   id: 'particulars',
   title: 'Particulars of the installation',
   fields: [
-    sel('meansEarthing', 'Means of earthing', ["Distributor's facility", 'Installation earth electrode'], 4),
+    sel('meansEarthing', 'Means of earthing', ["Distributor's facility", 'Installation earth electrode', BOTH_EARTHS], 4),
     t('electrodeType', 'Earth electrode type (rod, tape etc.)', 4),
     t('electrodeLocation', 'Electrode location', 4),
     t('electrodeRa', 'Electrode resistance to earth', 3, { unit: 'Ω' }),
+    t('electrodeMethod', 'Electrode: method of measurement', 3),
     t('maxDemand', 'Maximum demand (load)', 3, { unit: 'A' }),
     t('maxDemandBasis', 'Demand given as', 3, { placeholder: 'A per phase or kVA' }),
     sel('earthMaterial', 'Earthing conductor material', ['Copper', 'Aluminium', 'Steel'], 3),
@@ -73,11 +77,11 @@ const PARTICULARS: SectionDef = {
     sel('bondMaterial', 'Main protective bonding material', ['Copper', 'Aluminium', 'Steel'], 3),
     t('bondCsa', 'Main protective bonding csa', 3, { unit: 'mm²' }),
     yn('bondVerified', 'Bonding connection/continuity verified', 4, ['Yes', 'No']),
-    ck('bondWater', 'Bonded: water installation pipes', 3),
-    ck('bondGas', 'Bonded: gas installation pipes', 3),
-    ck('bondOil', 'Bonded: oil installation pipes', 3),
-    ck('bondSteel', 'Bonded: structural steel', 3),
-    ck('bondLightning', 'Bonded: lightning protection', 3),
+    ck('bondWater', 'Bonded: water installation pipes', 3, true),
+    ck('bondGas', 'Bonded: gas installation pipes', 3, true),
+    ck('bondOil', 'Bonded: oil installation pipes', 3, true),
+    ck('bondSteel', 'Bonded: structural steel', 3, true),
+    ck('bondLightning', 'Bonded: lightning protection', 3, true),
     t('bondOther', 'Bonded: other (specify)', 8),
     t('mainLocation', 'Main switch / switch-fuse / circuit-breaker / RCD — location', 6),
     t('mainBs', 'BS (EN)', 3),
@@ -85,6 +89,7 @@ const PARTICULARS: SectionDef = {
     t('mainRating', 'Current rating', 3, { unit: 'A' }),
     t('mainFuse', 'Fuse / device rating or setting', 3, { unit: 'A' }),
     t('mainVoltage', 'Voltage rating', 3, { unit: 'V' }),
+    sel('mainRcdType', 'If RCD main switch: RCD type', ['AC', 'A', 'F', 'B', 'N/A'], 3),
     t('mainIdn', 'If RCD main switch: IΔn', 3, { unit: 'mA' }),
     t('mainDelay', 'Rated time delay', 3, { unit: 'ms' }),
     t('mainTime', 'Measured operating time', 3, { unit: 'ms' }),
@@ -110,6 +115,16 @@ const BOARDS: SectionDef = {
 
 const sign = (id: string, label: string, declaration: string) => ({ id, label, declaration })
 
+/** What the person who has the installation is told to do with it, on both of the forms that go with one. */
+const LOOK_AFTER = [
+  'Where the installation includes a residual current device (RCD), it should be tested six-monthly by pressing the button marked ‘T’ or ‘Test’. The device should switch off the supply and should then be switched on to restore the supply. If the device does not switch off the supply when the button is pressed, seek expert advice. For safety reasons it is important that this instruction is followed.',
+  'Where the installation includes an arc fault detection device (AFDD) with a manual test facility, it should be tested six-monthly by pressing the test button. Where an AFDD has both a test button and an automatic test function, the manufacturer’s instructions shall be followed with respect to the test button.',
+  'Where the installation includes a surge protective device (SPD), the status indicator should be checked to confirm that it is in operational condition in accordance with the manufacturer’s information. If the indication shows that the device is not operational, seek expert advice. For safety reasons it is important that this instruction is followed.',
+  'Where the installation includes alternative or additional sources of supply, warning notices should be found at the origin or meter position or, if remote from the origin, at the consumer unit or distribution board, and at all points of isolation of all sources of supply.',
+]
+/** What was on a certificate copied from another app and has no box of its own here, so that nothing of it is lost. */
+const ALSO: SectionDef = { kind: 'fields', id: 'also', title: 'Also on the original', fields: [a('also', 'What else it said', { quiet: true })] }
+
 // ───────── Electrical Installation Certificate ─────────
 
 const EIC: FormDef = {
@@ -128,7 +143,7 @@ const EIC: FormDef = {
       title: 'Details of the installation',
       fields: [
         a('siteAddress', 'Installation address'),
-        sel('workType', 'The installation is', ['New installation', 'Addition to an existing installation', 'Alteration to an existing installation'], 6),
+        sel('workType', 'The installation is', ['New installation', 'Addition to an existing installation', 'Alteration to an existing installation', 'Addition and alteration to an existing installation'], 6),
         sel('premises', 'Description of premises', ['Domestic', 'Commercial', 'Industrial', 'Other'], 6),
         a('extent', 'Description and extent of the installation covered by this certificate'),
         a('existingComments', 'Comments on the existing installation (for additions and alterations — Regulation 644.1.2)'),
@@ -139,9 +154,9 @@ const EIC: FormDef = {
       id: 'design',
       title: 'Design, departures and next inspection',
       fields: [
-        a('departures', 'Details of departures from BS 7671 (Regulations 120.3, 133.1.3 and 133.5), or “None”'),
-        yn('riskAssessment', 'Risk assessment attached where additional protection by RCD has been omitted (411.3.3)', 6),
-        yn('permittedExceptions', 'Details of permitted exceptions (411.3.3) recorded', 6),
+        a('departures', 'Details of departures from BS 7671, as amended (Regulations 120.3, 133.1.3 and 133.5), or “None”'),
+        a('permittedExceptions', 'Details of permitted exceptions (Regulation 411.3.3), or “None”'),
+        yn('riskAssessment', 'Risk assessment attached, where additional protection by RCD has been omitted (411.3.3)', 12),
         t('nextInspection', 'I/we recommend that this installation is further inspected and tested after an interval of not more than', 8, { placeholder: 'e.g. 10 years' }),
         t('schedInspections', 'Schedules of inspections attached (number)', 3),
         SCHED_TESTS,
@@ -149,13 +164,19 @@ const EIC: FormDef = {
     },
     SUPPLY,
     PARTICULARS,
-    { kind: 'checklist', id: 'insp', title: 'Schedule of inspections', note: 'Every item inspected to confirm compliance: tick when satisfactory, N/A where the item does not apply.', outcomes: EIC_OUTCOMES, items: EIC_ITEMS },
+    { kind: 'checklist', id: 'insp', title: 'Schedule of inspections', note: 'Every item has an outcome. ✓ the inspection was carried out and the result was satisfactory · ✗ it was carried out and the result was not satisfactory · N/A it does not apply to this installation · LIM exceptionally, a limitation agreed with the person ordering the work kept the inspection or test from being carried out.', outcomes: EIC_OUTCOMES, items: EIC_ITEMS },
     BOARDS,
     INSTRUMENTS,
     {
       kind: 'signatures',
       id: 'sign',
       title: 'Declarations',
+      note: 'The extent of liability of the signatory or signatories is limited to the work described above as the subject of this certificate.',
+      one: sign(
+        'one',
+        'For the design, the construction, and the inspection and testing',
+        `I/we, being the person(s) responsible for the design, construction, inspection and testing of the electrical installation (as indicated by my/our signature below), particulars of which are described above, having exercised reasonable skill and care when carrying out the design, construction, inspection and testing, hereby certify that the work for which I/we have been responsible is to the best of my/our knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`,
+      ),
       roles: [
         sign('design', 'For the design', `I/we, being the person(s) responsible for the design of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the design, hereby certify that the design work for which I/we have been responsible is to the best of my/our knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`),
         sign('construction', 'For the construction', `I, being the person responsible for the construction of the electrical installation, particulars of which are described above, having exercised reasonable skill and care when carrying out the construction, hereby certify that the construction work for which I have been responsible is to the best of my knowledge and belief in accordance with ${STANDARD}, except for the departures, if any, detailed above.`),
@@ -169,9 +190,11 @@ const EIC: FormDef = {
       body: [
         'This certificate has been issued to confirm that the electrical installation work to which it relates has been designed, constructed, inspected and tested in accordance with BS 7671 (the IET Wiring Regulations).',
         'You should have received an original certificate and the contractor should have retained a duplicate. If you were the person ordering the work, but not the owner of the installation, you should pass this certificate, or a full copy of it including the schedules, immediately to the owner.',
-        'The certificate should be retained in a safe place and be shown to any person inspecting or undertaking further work on the electrical installation in the future. If you later vacate the property, this certificate will demonstrate to the new owner that the electrical installation complied with the requirements of BS 7671 at the time the certificate was issued.',
+        'The certificate should be retained in a safe place and be shown to any person inspecting or undertaking further work on the electrical installation in the future. If you later vacate the property, this certificate will demonstrate to the new owner that the electrical installation complied with the requirements of BS 7671 at the time the certificate was issued. The Construction (Design and Management) Regulations require that, for a project covered by those Regulations, a copy of this certificate, together with its schedules, is included in the project health and safety documentation.',
         'For safety reasons the electrical installation will need to be inspected at appropriate intervals by a skilled person or persons, competent in such work. The maximum time interval recommended before the next inspection is stated above.',
         'This certificate is intended to be issued only for a new electrical installation or for new work associated with an addition or alteration to an existing installation. It should not have been issued for the inspection of an existing electrical installation — an Electrical Installation Condition Report should be issued for such an inspection.',
+        'This certificate is only valid if accompanied by the schedule(s) of inspections and the schedule(s) of test results.',
+        ...LOOK_AFTER,
       ],
     },
   ],
@@ -186,7 +209,7 @@ const EIC: FormDef = {
  */
 function assessEicr(data: Record<string, unknown>): Assessment {
   const { C1: c1, C2: c2, C3: c3, FI: fi } = codesOn(data)
-  const seen = observations(data).length || [...EICR_ITEMS, ...extraItems(data, CODED)].some((it) => !it.head && data[chkKey(CODED, it.no)])
+  const seen = observations(data).length || allItems({ id: CODED, items: EICR_ITEMS }, data).some((it) => !it.head && data[chkKey(CODED, it.no)])
   const tally = [c1 && `${c1} × C1`, c2 && `${c2} × C2`, fi && `${fi} × FI`, c3 && `${c3} × C3`].filter(Boolean).join(', ')
   if (c1 + c2 > 0) return { level: 'bad', label: 'UNSATISFACTORY', text: `${tally}. C1 or C2 observations mean the installation is unsatisfactory for continued use until they are remedied.` }
   if (fi > 0) return { level: 'warn', label: 'Check: FI recorded', text: `${tally}. Under A4:2026 the model report records C3 and FI in the advisory part of the observations. Decide whether what could not be established affects your overall assessment, and say so in the summary.` }
@@ -210,7 +233,7 @@ const EICR: FormDef = {
       kind: 'fields',
       id: 'reason',
       title: 'B. Reason for producing this report',
-      fields: [a('reason', 'Reason for producing this report', { placeholder: 'e.g. Landlord periodic inspection, change of occupancy, mortgage or insurance request' }), d('inspDateFrom', 'Inspection and testing carried out from'), d('inspDateTo', 'Inspection and testing carried out to')],
+      fields: [a('reason', 'Reason for producing this report', { placeholder: 'e.g. Landlord periodic inspection, change of occupancy, mortgage or insurance request' }), d('inspDateFrom', 'Date on which inspection and testing was carried out', 6), { ...d('inspDateTo', 'To, where it took more than a day', 6), quiet: true }],
     },
     {
       kind: 'fields',
@@ -223,15 +246,15 @@ const EICR: FormDef = {
         t('wiringAge', 'Estimated age of wiring system', 4, { unit: 'years' }),
         yn('alterations', 'Evidence of additions/alterations', 4, ['Yes', 'No', 'Not apparent']),
         t('alterationsAge', 'If yes, estimated age', 4, { unit: 'years' }),
-        yn('recordsAvailable', 'Installation records available (Regulation 651.1)', 6, ['Yes', 'No']),
-        d('lastInspection', 'Date of last inspection', 6),
+        yn('recordsAvailable', 'Installation records available (Regulation 651.1)', 6),
+        { ...d('lastInspection', 'Date of last inspection', 6), na: true },
       ],
     },
     {
       kind: 'fields',
       id: 'extent',
       title: 'D. Extent and limitations of inspection and testing',
-      note: 'The inspection and testing detailed in this report have been carried out in accordance with BS 7671. Cables concealed within trunking and conduits, under floors, in roof spaces and generally within the fabric of the building or underground have not been inspected unless specifically agreed.',
+      note: `The inspection and testing detailed in this report and the accompanying schedules have been carried out in accordance with ${STANDARD}. Cables concealed within trunking and conduits, under floors, in roof spaces and generally within the fabric of the building or underground have not been inspected unless specifically agreed between the client and the inspector before the inspection. An inspection should be made within an accessible roof space housing other electrical equipment.`,
       fields: [
         a('extent', 'Extent of the electrical installation covered by this report'),
         a('agreedLimitations', 'Agreed limitations including the reasons (Regulation 653.2)'),
@@ -243,14 +266,15 @@ const EICR: FormDef = {
       kind: 'fields',
       id: 'summary',
       title: 'E. Summary of the condition of the installation',
+      note: 'An unsatisfactory assessment indicates that dangerous (code C1) and/or potentially dangerous (code C2) conditions have been identified.',
       fields: [a('generalCondition', 'General condition of the installation (in terms of electrical safety)'), sel('overall', 'Overall assessment of the installation in terms of its suitability for continued use', ['SATISFACTORY', 'UNSATISFACTORY'], 12)],
     },
     {
       kind: 'fields',
       id: 'recommendations',
       title: 'F. Recommendations',
-      note: 'Where the overall assessment is unsatisfactory, observations classified C1 (danger present) or C2 (potentially dangerous) should be acted upon as a matter of urgency. Observations classified C3 (improvement recommended) and FI (further investigation) should be given due consideration.',
-      fields: [d('nextInspectionDate', 'Subject to the necessary remedial action being taken, further inspection and testing is recommended by', 6), t('nextReason', 'Reason for the recommended interval', 6)],
+      note: 'Where the overall assessment of the suitability of the installation for continued use is unsatisfactory, any observations classified C1 (danger present) or C2 (potentially dangerous) should be acted upon as a matter of urgency. Investigation without delay is recommended for observations identified as FI (further investigation required). Observations classified C3 (improvement recommended) should be given due consideration. The proposed date for the next inspection takes into consideration the frequency and quality of maintenance that the installation can reasonably be expected to receive during its intended life, and the period should be agreed between the relevant parties.',
+      fields: [d('nextInspectionDate', 'Subject to the necessary remedial action being taken, the installation is to be further inspected and tested by', 6), t('nextReason', 'Reason for the recommended interval', 3, { quiet: true })],
     },
     {
       kind: 'signatures',
@@ -287,12 +311,17 @@ const EICR: FormDef = {
       title: 'Guidance for recipients',
       body: [
         'This report is an important and valuable document which should be retained for future reference. Its purpose is to confirm, so far as reasonably practicable, whether or not the electrical installation is in a satisfactory condition for continued service.',
+        'The report should identify any damage, deterioration, defects or conditions which may give rise to danger. It is only valid if accompanied by the inspection schedule(s) and the schedule(s) of circuit details and test results.',
         'The person ordering the report should have received the original and the inspector should have retained a duplicate. If you were the person ordering the report but not the owner of the installation, pass this report, or a full copy including the schedules, to the owner.',
-        'C1 — Danger present. Risk of injury. The inspector will have made the danger safe or told you immediately; remedial action is required at once.',
-        'C2 — Potentially dangerous. Urgent remedial action is required.',
+        'The original should be kept in a safe place and be made available to any person inspecting or undertaking work on the electrical installation in the future. If the property is vacated, this report will give the new owner or occupier details of the condition of the electrical installation at the time it was issued.',
+        'The part on extent and limitations should identify fully the extent of the installation covered by this report and any limitations on the inspection and testing. The inspector should have agreed these with the person ordering the report, and with other interested parties such as a licensing authority, insurance company or mortgage provider, before the inspection was carried out. Some operational limitations, such as being unable to get to parts of the installation or an item of equipment, may have been met during the inspection, and should be noted there.',
+        'C1 — Danger present. The safety of those using the installation is at risk. The inspector will have made the danger safe or told you immediately, and it is recommended that a skilled person or persons competent in electrical installation work undertakes the necessary remedial work immediately.',
+        'C2 — Potentially dangerous. The safety of those using the installation may be at risk, and it is recommended that a skilled person or persons competent in electrical installation work undertakes the necessary remedial work as a matter of urgency.',
         'C3 — Improvement recommended. The installation is not unsafe as found, but an improvement would raise its safety.',
-        'FI — Further investigation. Something could not be fully established within the agreed extent of this inspection; investigating it is advised.',
+        'FI — Further investigation. The inspection has revealed an apparent deficiency which could not, because of the extent or limitations of the inspection, be fully identified, and which may result in a code C1 or C2. It should be investigated without delay, and a further examination of the installation will be needed to find out what it is and how far it goes.',
+        'For safety reasons the electrical installation should be re-inspected at appropriate intervals by a skilled person or persons, competent in such work. The recommended date by which the next inspection is due is stated in this report under Recommendations.',
         'The recommended date for the next inspection assumes that any remedial work has been carried out and that the installation is used and maintained as at present. Photographs or thermal images supporting the observations may be appended to this report.',
+        ...LOOK_AFTER,
       ],
     },
   ],
@@ -338,10 +367,10 @@ const MEIWC: FormDef = {
         yn('earthPresent', 'Earthing conductor present', 4, ['Yes', 'No']),
         t('earthCsa', 'Earthing conductor csa', 4, { unit: 'mm²' }),
         t('bondCsa', 'Main protective bonding csa', 4, { unit: 'mm²' }),
-        ck('bondWater', 'Bonded: water installation pipes', 3),
-        ck('bondGas', 'Bonded: gas installation pipes', 3),
-        ck('bondOil', 'Bonded: oil installation pipes', 3),
-        ck('bondSteel', 'Bonded: structural steel', 3),
+        ck('bondWater', 'Bonded: water installation pipes', 3, true),
+        ck('bondGas', 'Bonded: gas installation pipes', 3, true),
+        ck('bondOil', 'Bonded: oil installation pipes', 3, true),
+        ck('bondSteel', 'Bonded: structural steel', 3, true),
         t('bondOther', 'Bonded: other (specify)', 12),
       ],
     },
@@ -808,9 +837,34 @@ const REMEDIAL: FormDef = {
 
 export const FORMS: FormDef[] = [EIC, EICR, MEIWC, REMEDIAL, FIRE_INSTALL, FIRE_COMMISSION, FIRE_SERVICE, FIRE_DOMESTIC, EL_COMPLETION, EL_PERIODIC, EV, PV, DANGER, ISOLATION, RISK, HANDOVER, PAT]
 export const FORM: Record<string, FormDef> = Object.fromEntries(FORMS.map((f) => [f.id, f]))
-/** The form a certificate is on. One from outside may be on none of these: it goes by what was said of it. */
-export function formOf(c: Pick<Certificate, 'formId' | 'file'>): FormDef | undefined {
-  if (!c.file || FORM[c.formId]) return FORM[c.formId]
+
+const inWords = new Map<string, FormDef>()
+/** A form as it reads on a certificate copied from another app: with the edition of the Regulations that one was issued to, under the title it had, and a place for what has no box here. */
+function copied(form: FormDef, from: Pick<NonNullable<Certificate['from']>, 'standard' | 'title' | 'schedule'>): FormDef {
+  const key = [form.id, from.standard, from.title, from.schedule].join('|')
+  let made = inWords.get(key)
+  if (!made) {
+    made = JSON.parse(JSON.stringify(form), (_, v: unknown) => (typeof v === 'string' ? v.replaceAll(STANDARD, from.standard) : v)) as FormDef
+    Object.assign(made, { title: from.title ?? form.title }, form.assess ? { assess: form.assess } : {})
+    const list = made.sections.find((s) => s.kind === 'checklist')
+    if (list && from.schedule) list.title = from.schedule
+    // it has its own lists of what was found, and what is said of the two here is not so of those
+    if (from.schedule) for (const s of made.sections) if (s.kind === 'observations') delete s.note
+    const end = made.sections.findIndex((s) => s.kind === 'text')
+    made.sections.splice(end < 0 ? made.sections.length : end, 0, ALSO)
+    inWords.set(key, made)
+  }
+  return made
+}
+
+/** The form a certificate is on, as it was laid out when it went out. One from outside may be on none of these: it goes by what was said of it. */
+export function formOf(c: Pick<Certificate, 'formId'> & Partial<Pick<Certificate, 'file' | 'from' | 'laid' | 'status' | 'data'>>): FormDef | undefined {
+  const form = FORM[c.formId]
+  if (form && c.from) return copied(form, c.from)
+  if (form && c.status === 'issued' && !c.laid && !c.file) return BEFORE[c.formId] ?? form
+  // an amendment of one that was copied goes on having what that had no box for
+  if (form && c.data?.also) return copied(form, { standard: STANDARD })
+  if (!c.file || form) return form
   return { id: OTHER, title: certTitle(c), short: certShort(c), prefix: '', standard: '', category: 'Safety and site records', description: '', sections: [] }
 }
 export const FORM_CATEGORIES = [...new Set(FORMS.map((f) => f.category))]

@@ -4,12 +4,13 @@
 
 import type { Certificate } from '../model/types'
 
-type Numbered = Pick<Certificate, 'number' | 'file'>
+type Numbered = Pick<Certificate, 'number' | 'file' | 'from'>
 
 /** "EIC-0012" → its prefix ("EIC-"), its count (12) and how many digits it was written with. */
 export function parseNumber(number: string): { prefix: string; n: number; width: number } | undefined {
   const m = /^(.*?)(\d+)\s*$/.exec(number.trim())
-  if (!m) return undefined
+  // a number that long is a date or another app's, and nothing to go on counting from
+  if (!m || m[2].length > 8) return undefined
   return { prefix: m[1], n: Number(m[2]), width: m[2].length }
 }
 
@@ -20,7 +21,7 @@ export function highestUsed(certs: readonly Numbered[], prefix: string): number 
   let top = 0
   for (const c of certs) {
     // somebody else's numbers have nothing to do with the ones given out here
-    if (c.file) continue
+    if (c.file || c.from) continue
     const n = parseNumber(c.number)
     if (n && same(n.prefix, `${prefix}-`)) top = Math.max(top, n.n)
   }
@@ -40,7 +41,7 @@ export function nextNumber(prefix: string, certs: readonly Numbered[], seq: numb
 /** The highest count used by any certificate here, whatever its prefix. */
 export function highestAny(certs: readonly Numbered[]): number {
   let top = 0
-  for (const c of certs) if (!c.file) top = Math.max(top, parseNumber(c.number)?.n ?? 0)
+  for (const c of certs) if (!c.file && !c.from) top = Math.max(top, parseNumber(c.number)?.n ?? 0)
   return top
 }
 
@@ -72,7 +73,7 @@ export function duplicateNumbers(certs: readonly Certificate[]): Set<string> {
   const families = new Map<string, Set<string>>()
   for (const c of certs) {
     const key = c.number.trim().toUpperCase()
-    if (!key || c.file) continue
+    if (!key || c.file || c.from) continue
     const set = families.get(key) ?? new Set<string>()
     set.add(root(c, byId))
     families.set(key, set)
@@ -82,4 +83,4 @@ export function duplicateNumbers(certs: readonly Certificate[]): Set<string> {
   return out
 }
 
-export const isDuplicate = (c: Pick<Certificate, 'number' | 'file'>, dup: Set<string>): boolean => !c.file && dup.has(c.number.trim().toUpperCase())
+export const isDuplicate = (c: Pick<Certificate, 'number' | 'file' | 'from'>, dup: Set<string>): boolean => !c.file && !c.from && dup.has(c.number.trim().toUpperCase())

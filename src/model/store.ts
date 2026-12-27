@@ -5,6 +5,7 @@ import type { CertKind, Side } from '../certs/kinds'
 import { certLines } from '../certs/lines'
 import { DEMO_ID } from './demoid'
 import { highestAny } from '../certs/numbering'
+import { shortList } from '../certs/schedules'
 import { merged, threeWays, tookIn } from './settle'
 import { settleAddresses } from './address'
 import { settleAttics } from './attic'
@@ -851,6 +852,7 @@ function upgrade(p: Project): Project {
         // stairs from before they could turn
         l.stairs = l.stairs.map((st) => (Array.isArray(st.turns) ? st : upgradeStair(st as unknown as Record<string, unknown>, stairRise(b, l))))
       }
+    for (const c of d.certificates) if (c.status !== 'issued' && !c.file) shortList(c.formId, c.data)
     for (const c of d.circuits) {
       c.test ??= {}
       c.route ??= 'auto'

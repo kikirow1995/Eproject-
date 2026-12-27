@@ -20,9 +20,31 @@ export function Boxes({ children, locked }: { children: ReactNode; locked?: bool
   )
 }
 
-export function DetailBoxes({ d, set, id }: { d: Details; set: (d: Details, key?: string) => void; id: string }) {
+/** `few`: the rest of it is on the certificate itself, and is put right there. */
+export function DetailBoxes({ d, set, id, few }: { d: Details; set: (d: Details, key?: string) => void; id: string; few?: boolean }) {
   const on = (k: keyof Details) => ({ id: `in-${k}-${id}`, value: d[k], onChange: (e: { target: { value: string } }) => set({ ...d, [k]: e.target.value }, k) })
   const other = d.formId === OTHER || !d.formId
+  if (few)
+    return (
+      <Boxes>
+        <div className="w6 field">
+          <label htmlFor={`in-number-${id}`}>Its number</label>
+          <input {...on('number')} autoComplete="off" />
+        </div>
+        <div className="w6 field">
+          <label htmlFor={`in-issued-${id}`}>Date on it</label>
+          <input type="date" {...on('issued')} />
+        </div>
+        <div className="w6 field">
+          <label htmlFor={`in-client-${id}`}>Client</label>
+          <input {...on('client')} autoComplete="off" />
+        </div>
+        <div className="w6 field">
+          <label htmlFor={`in-address-${id}`}>Address</label>
+          <textarea {...on('address')} rows={2} />
+        </div>
+      </Boxes>
+    )
   return (
     <Boxes>
       <div className={`${other ? 'w6' : 'w12'} field`}>

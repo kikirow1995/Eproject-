@@ -23,6 +23,8 @@ import { CertRow } from './CertRow'
 import './certs.css'
 import { CERT_KINDS, certKind, kindAt, kindOfForm, saysAll, type CertKind } from './kinds'
 import { certLines } from './lines'
+import { convertAll, convertBack } from './convert'
+import { EASYCERT } from './easycert'
 import NewCertificate from './NewCert'
 import { listed, numberedTwice, registerCsv, registerRow, statusLabel, type Listed, type RegisterRow } from './register'
 import { TemplateEditor, TemplateList } from './Templates'
@@ -245,6 +247,18 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
       </button>
     </>
   )
+  /** The ones that came in as PDFs, turned into certificates where that can be done. */
+  const pdfs = show === 'in' ? list.filter((r) => (r.c.formId === 'eic' || r.c.formId === 'eicr') && !r.m.sharedBy && !r.m.from) : []
+  const [turning, setTurning] = useState('')
+  const convert = async () => {
+    setTurning('Reading them…')
+    const got = await convertAll([...new Set(pdfs.map((r) => r.m.id))], (n, of) => setTurning(`Reading ${n} of ${of}…`)).finally(() => setTurning(''))
+    const [n, { toast, toastWith }] = [got.done.length, useStore.getState()]
+    const rest = got.left ? ` ${got.left} ${got.left === 1 ? 'stays a PDF, as it was' : 'stay PDFs, as they were'} not made in ${EASYCERT}, or could not be read.` : ''
+    if (!n) return toast(`Nothing was converted.${rest}`, 7000)
+    setShow('all')
+    toastWith(`${n === 1 ? 'One is' : `${n} are`} your own certificate${n === 1 ? '' : 's'} now.${rest}`, { label: 'Undo', run: () => void convertBack(got).then(() => useStore.getState().toast('Back to PDFs')) })
+  }
   const search = <FindBox value={q} onChange={setQ} placeholder={kind ? `Search ${certKind(kind).name}` : 'Number, client, address, job…'} label="Search certificates" />
   // the one form there is of that kind, to start another of the same
   const forms = kind && kind !== 'other' ? certKind(kind).forms : []
@@ -323,6 +337,14 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
                 <Pick label="Show by" value={ways.some((x) => x.value === by) ? by : 'type'} onChange={setBy} options={ways} />
                 <Pick label="Order" value={sort} onChange={setSort} options={SORT} />
               </div>
+              {pdfs.length > 0 && (
+                <div className="cx-banner" style={{ marginTop: 0 }}>
+                  <div className="cx-grow">Those made in {EASYCERT} can become your own certificates, with everything that is on them. The originals are kept.</div>
+                  <button type="button" className="btn sm" disabled={!!turning} onClick={() => run(convert())}>
+                    {turning || 'Convert them'}
+                  </button>
+                </div>
+              )}
               {show === 'twice' && <p className="small muted">These numbers are on more than one certificate. Give a draft the next free number from inside it. One already issued keeps its number: amend it if it has to be told apart.</p>}
               {show === 'notify' && <p className="small muted">Issued work marked as notifiable, with no date yet for telling building control. Open one to put the date in.</p>}
               {drawers && (

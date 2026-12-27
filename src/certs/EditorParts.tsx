@@ -19,7 +19,7 @@ import { daysInFull, testedOn } from './front'
 import { bringIn, newObservations } from './merge'
 import { circuitsOn, DangerNotice, isDanger, ObsFields, ObsLibrary, type Found } from './ObsFields'
 import { phraseKey } from './phrases'
-import { allItems, blank, boxValue, chkKey, codedSchedule, codeFor, counted, extraItems, isAdded, isCode, isExpectedIn, itemLabel, keepCode, markExpected, numbered, observations, rows, str, type CheckItem, type FieldDef, type FormDef, type ObsRow, type SectionDef } from './schema'
+import { allItems, askedFor, blank, boxValue, chkKey, codedSchedule, codeFor, counted, extraItems, isAdded, isCode, isExpectedIn, itemLabel, keepCode, markExpected, numbered, observations, rows, sayKey, str, type CheckItem, type FieldDef, type FormDef, type ObsRow, type SectionDef } from './schema'
 import { said } from './said'
 import { carries, keepTester, testersKnown } from './testers'
 
@@ -40,7 +40,7 @@ const NOT_WORDING = new Set(['siteAddress', 'clientAddress'])
 
 export function FieldInput({ f, value, onChange, mark, formId, quick, expected }: { /** Only the expected figure, not a reading. */ expected?: boolean; f: FieldDef; value: unknown; onChange: (v: unknown) => void; mark?: string; formId?: string; quick?: ReactNode }) {
   const v = str(value)
-  if (f.type === 'check')
+  if (f.type === 'check' && !f.na)
     return (
       <div data-f={mark ?? f.id}>
         <Toggle label={f.label} checked={value === true || value === 'Yes'} onChange={onChange} />
@@ -60,6 +60,19 @@ export function FieldInput({ f, value, onChange, mark, formId, quick, expected }
         ))}
       </select>
     )
+  else if (f.type === 'check') {
+    // there, not there to be bonded, or nothing said yet
+    const on = value === true || value === 'Yes' ? '✓' : v
+    input = (
+      <div className="outcomes">
+        {['✓', 'N/A'].map((o) => (
+          <button key={o} type="button" className={on === o ? `on ${o === 'N/A' ? 'na' : ''}` : ''} onClick={() => onChange(on === o ? '' : o === '✓' ? true : o)}>
+            {o}
+          </button>
+        ))}
+      </div>
+    )
+  } else if (f.type === 'date' && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) input = <input type="text" value={v} onChange={(e) => onChange(e.target.value)} />
   else if (f.type === 'choice')
     input = (
       <div className="outcomes">
@@ -89,6 +102,7 @@ export function FieldInput({ f, value, onChange, mark, formId, quick, expected }
       </label>
       {input}
       {quick}
+      {!quick && f.type === 'date' && f.na && (!v || v === 'N/A') && <Chips options={['N/A']} on={v || undefined} onPick={(o) => onChange(v ? '' : o)} />}
       {!quick && f.type === 'date' && f.id !== 'lastInspection' && !v && <Chips options={['Today']} onPick={() => onChange(today())} />}
       {!quick && QUICK[f.id] && !v && <Chips options={QUICK[f.id]} onPick={onChange} />}
       {f.hint && <span className="tiny faint">{f.hint}</span>}
@@ -140,9 +154,10 @@ function WhichTester({ value, onPick, all }: { value: string; onPick: (v: string
   )
 }
 
-export function Fields({ fields, data, set, formId, issued }: { fields: FieldDef[]; data: Data; set: SetFn; formId: string; issued: boolean }) {
+/** `only`: the boxes that have been given something to say, as one copied from another app never had the rest. */
+export function Fields({ fields, data, set, formId, issued, only }: { fields: FieldDef[]; data: Data; set: SetFn; formId: string; issued: boolean; only?: boolean }) {
   // the next inspection is so many years on from this one
-  const base = /^\d{4}-\d{2}-\d{2}$/.test(str(data.inspDateTo)) ? str(data.inspDateTo) : today()
+  const base = [str(data.inspDateTo), str(data.inspDateFrom)].find((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)) ?? today()
   const years = [1, 3, 5, 10]
   // and the next service or test so many months on from this visit
   const visit = /^\d{4}-\d{2}-\d{2}$/.test(str(data.visitDate)) ? str(data.visitDate) : today()
@@ -165,7 +180,7 @@ export function Fields({ fields, data, set, formId, issued }: { fields: FieldDef
             set((d) => {
               if (o === 'Today') d[f.id] = today()
               else if (f.id === 'visitDate') d[f.id] = to
-              else for (const [id, day] of [['inspDateFrom', from], ['inspDateTo', to]]) if (blank(d[id])) d[id] = day
+              else for (const [id, day] of [['inspDateFrom', from], ...(to === from ? [] : [['inspDateTo', to]])]) if (blank(d[id])) d[id] = day
             })
           }
         />
@@ -179,7 +194,7 @@ export function Fields({ fields, data, set, formId, issued }: { fields: FieldDef
   }
   return (
     <Boxes>
-      {fields.map((f) => (
+      {askedFor(fields, data).filter((f) => !only || data[f.id] !== undefined).map((f) => (
         <div key={f.id} className={f.w ? `w${f.w}` : ''}>
           {f.auto && counted(f.id, data) !== undefined ? (
             // counted from the certificate itself, so it cannot be left wrong
@@ -256,7 +271,10 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** 
   const under = new Map<string, CheckItem[]>()
   let head = ''
   for (const it of items) {
+    if (it.note) continue
     if (it.head) head = it.no
+    // a part that is one item has nothing under it
+    else if (it.as?.endsWith('.0')) head = ''
     else if (head && !str(data[chkKey(sec.id, it.no)]) && !(isAdded(it.no) && !it.text.trim())) under.set(head, [...(under.get(head) ?? []), it])
   }
   const addItem = () =>
@@ -313,9 +331,13 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** 
         />
       )}
       {items.map((it) =>
-        it.head ? (
+        it.note ? (
+          <p key={it.no} className="tiny faint cx-inlist">
+            {it.text}
+          </p>
+        ) : it.head ? (
           <div key={`h${it.no}`} className="check-row head" style={{ gridTemplateColumns: '48px minmax(0,1fr)' }}>
-            <span className="no">{itemLabel(it.no)}</span>
+            <span className="no">{it.as ?? itemLabel(it.no)}</span>
             <span className="row wrap" style={{ gap: '4px 8px' }}>
               <span className="cx-grow">
                 {it.text}
@@ -336,7 +358,7 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** 
           </div>
         ) : (
           <div key={it.no} className="check-row" data-f={chkKey(sec.id, it.no)}>
-            <span className="no">{itemLabel(it.no)}</span>
+            <span className="no">{it.as ?? itemLabel(it.no)}</span>
             <span className="small">
               {isAdded(it.no) ? (
                 <span className="row" style={{ gap: 4 }}>
@@ -356,15 +378,25 @@ export function Checklist({ form, sec, data, set, hasObs, locked, bare }: { /** 
                     <Trash2 size={14} />
                   </button>
                 </span>
+              ) : it.typed && !locked ? (
+                <input
+                  className="input"
+                  style={{ height: 32 }}
+                  value={str(data[sayKey(sec.id, it.no)])}
+                  placeholder={it.typed}
+                  aria-label={`Item ${it.as ?? itemLabel(it.no)}: ${it.text}`}
+                  onChange={(e) => set((d) => void (d[sayKey(sec.id, it.no)] = e.target.value), `say${it.no}`)}
+                />
               ) : (
                 <>
                   {it.text}
                   {it.ref && <span className="tiny faint"> ({it.ref})</span>}
+                  {it.covers && !locked && <span className="tiny faint cx-covers">{it.covers}</span>}
                 </>
               )}
             </span>
             <span className="outcomes">
-              {sec.outcomes.map((o) => (
+              {(it.cross ? [...sec.outcomes, '✗'] : sec.outcomes).map((o) => (
                 <button key={o} type="button" className={data[chkKey(sec.id, it.no)] === o ? `on ${outcomeClass(o)}` : ''} onClick={() => pick(it, o)}>
                   {o}
                 </button>
@@ -417,7 +449,7 @@ function AbsentModal({ list, onClose, onDone }: { list: Absent[]; onClose: () =>
             <span className="grow small">
               No {x.what}
               <span className="tiny faint" style={{ display: 'block' }}>
-                {x.items.length === 1 ? 'Item' : 'Items'} {x.items.join(', ')}
+                {x.items.length === 1 ? 'Item' : 'Items'} {x.says.filter(Boolean).join(', ')}
                 {x.sure ? '' : ' · the job does not say'}
               </span>
             </span>
@@ -492,7 +524,7 @@ export function Observations({ form, cert, set, bare }: { form: FormDef; cert: C
           <span className="tiny muted">{sub}</span>
         </div>
         {mine.length === 0 && <div className="small faint">None recorded.</div>}
-        {mine.map(({ o, i, n }) => (
+        {mine.map(({ o, i, n, says }) => (
           <div key={o.oid ?? i} className="card tight" data-f={`obs:${i}`} style={{ borderLeft: `3px solid var(--${o.code === 'C1' || o.code === 'C2' ? 'bad' : 'warn'})` }}>
             <ObsFields
               v={{ code: o.code, text: o.text, where: o.where, item: o.item, circuit: o.circuit ?? '' }}
@@ -503,7 +535,7 @@ export function Observations({ form, cert, set, bare }: { form: FormDef; cert: C
               start={fresh === i}
               before={
                 <b className="small mono" title="Its number on the printed report">
-                  {n}
+                  {says}
                 </b>
               }
               after={

@@ -1,6 +1,6 @@
 // A certificate that came from outside: the PDF it is, and what the lists go by, all of which can be put right.
 
-import { ArrowLeft, ArrowUpRight, CalendarPlus, FileDown, FolderInput, History, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, CalendarPlus, FileCheck2, FileDown, FolderInput, History, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { uid } from '../model/ops'
 import { downloadBlob } from '../model/actions'
@@ -16,6 +16,8 @@ import { covering, deleteCertificate, startRemedial, toCalendar } from './action
 import { detailsOf, readIn, setDetails, type Details } from './bring'
 import { MoveCert } from './ChangeForm'
 import './certs.css'
+import { convertible } from './convert'
+import { EASYCERT, isEasyCert } from './easycert'
 import { DetailBoxes } from './DetailBoxes'
 import { PickCerts } from './ImportCerts'
 import { called, certShort, certTitle } from './names'
@@ -36,6 +38,8 @@ export function FileCert({ cert }: { cert: Certificate }) {
   const [shut, setShut] = useState('')
   const [move, setMove] = useState(false)
   const [busy, setBusy] = useState(false)
+  /** It was made in an app whose certificates can be turned into ones here. */
+  const [turnInto, setTurnInto] = useState(false)
 
   // got ready straight away: a phone only opens its Share sheet straight after a tap
   useEffect(() => {
@@ -54,6 +58,8 @@ export function FileCert({ cert }: { cert: Certificate }) {
         if (e instanceof Shut && e.password) why = 'It has a password on it'
       })
       const pic = await doc?.page(1, 1000).catch(() => undefined)
+      const words = doc && !viewer ? [await doc.words(1).catch(() => [])] : []
+      if (live) setTurnInto(isEasyCert(words))
       doc?.close()
       if (!live) return
       if (pic) setLook(pic.data)
@@ -109,6 +115,14 @@ export function FileCert({ cert }: { cert: Certificate }) {
       else delete f.was
     })
     toastUndo(again ? 'The PDF is as it came in' : 'Its circuits are laid out the new way')
+  }
+  const convert = async () => {
+    setBusy(true)
+    const into = await convertible(cert).catch(() => undefined)
+    setBusy(false)
+    if (!into) return toast('It is not laid out in a way that can be read here, so it stays a PDF.', 6000)
+    mutate((x) => void x.certificates.filter((y) => y.id === cert.id && y.file).forEach(into))
+    toastUndo('It is one of your own certificates now')
   }
   const row = registerRow(p, cert)
   const due = row?.due
@@ -190,6 +204,17 @@ export function FileCert({ cert }: { cert: Certificate }) {
                   )}
                 </div>
               </div>
+              {turnInto && (
+                <div className="cx-banner cx-ok" style={{ marginTop: 0 }}>
+                  <FileCheck2 size={17} />
+                  <div className="cx-grow">
+                    <b>Made in {EASYCERT}.</b> It can become one of your own certificates, with everything that is on it. The original is kept.
+                  </div>
+                  <button type="button" className="btn sm primary" disabled={busy} onClick={() => void convert()}>
+                    {busy ? 'Reading it…' : 'Convert it'}
+                  </button>
+                </div>
+              )}
               {faults && (
                 <div className="cx-banner cx-warn" style={{ marginTop: 0 }}>
                   <Wrench size={17} />

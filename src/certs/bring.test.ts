@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeDevice, openApp, settle } from '../platform/fakeDevice'
 import type { Certificate, ProjectMeta } from '../model/types'
 import type { Details, Incoming } from './bring'
+import type { Copied } from './convert'
 
 const PDF = '%PDF-1.4 made up'
 const job = (id: string, name: string, siteAddress: string, more: Partial<ProjectMeta> = {}) => ({ id, name, siteAddress, counts: {}, pictures: [], ...more }) as unknown as ProjectMeta
@@ -216,5 +217,68 @@ describe('a certificate from outside, with the rest', () => {
     expect([...pictureIds(p)].sort()).toEqual(p.certificates.map((c) => c.file!.id).sort())
     const { buildIndex } = await import('../model/search')
     expect(buildIndex(p).some((h) => /another firm/i.test(JSON.stringify(h)))).toBe(true)
+  })
+})
+
+describe('one made in another app that can be turned into one here', () => {
+  const COPY: Copied = {
+    formId: 'eicr',
+    number: '000100325001',
+    issued: '2025-03-12',
+    company: { name: 'Sample Electrics', address: '3 Trade Yard', postcode: 'ZZ99ZZ', phone: '01632 960101', registration: '' },
+    data: { clientName: 'Pat', clientPhone: '01632 960102', siteAddress: '7 Example Terrace\nSampleton\nZZ1 2AB', overall: 'UNSATISFACTORY', nextInspectionDate: '5 Years', inspDateFrom: '2025-03-12', boards: [] },
+    from: { app: 'Tysoft EasyCert', standard: 'BS 7671:2018 as amended to 2024' },
+    photos: [{ data: 'data:image/jpeg;base64,AAAA', caption: 'Meter' }],
+    see: [],
+  }
+  /** One of them picked to come in. */
+  const old = async (a: Awaited<ReturnType<typeof app>>, more: Partial<Incoming> = {}): Promise<Incoming> => {
+    const { detailsIn } = await import('./convert')
+    const said = detailsIn(COPY)
+    return { ...a.file(said), said, copy: structuredClone(COPY), ...more }
+  }
+
+  it('goes on a job as a certificate, with its original and its photos behind it, and comes off again', async () => {
+    const a = await app()
+    const got = await a.bringIn([await old(a)])
+    expect(got).toMatchObject({ missed: 0, done: [{ name: '7 Example Terrace' }] })
+    await a.S().openProject(got.done[0].job)
+    const p = a.S().project!
+    const [c] = p.certificates
+    expect(c).toMatchObject({ formId: 'eicr', number: '000100325001', status: 'issued', issued: '2025-03-12', laid: 2, from: { app: 'Tysoft EasyCert', pdf: { name: 'theirs.pdf', pages: 2 } }, photos: [{ item: 0, caption: 'Meter' }] })
+    expect(c.file).toBeUndefined()
+    // typed once: the job has them too
+    expect(p.client).toMatchObject({ name: 'Pat', phone: '01632 960102' })
+    expect(await (await a.getPdf(c.from!.pdf.id))!.text()).toBe(PDF)
+    expect(await a.getPicture(c.photos![0].id)).toBe(COPY.photos[0].data)
+    expect(a.S().index[0].certs?.[0]).toMatchObject({ due: '2030-03-12', result: 'bad', from: true })
+    await a.takeBack(got)
+    expect(a.S().index).toEqual([])
+  })
+
+  it('stays a PDF where that is what is wanted', async () => {
+    const a = await app()
+    const got = await a.bringIn([await old(a, { asPdf: true })])
+    await a.S().openProject(got.done[0].job)
+    expect(a.S().project!.certificates[0]).toMatchObject({ file: { due: '2030-03-12', result: 'bad' }, data: { clientName: 'Pat' } })
+    expect(a.S().project!.certificates[0].from).toBeUndefined()
+  })
+
+  it('is turned into one where it is, when it is here as a PDF already, and there is still only one', async () => {
+    const a = await app()
+    const first = await a.bringIn([await old(a, { asPdf: true })])
+    const { marks, numbers } = await a.alreadyHere()
+    const x = await old(a)
+    const again = marks.get(x.pdf!.mark)!
+    expect(again).toMatchObject({ pdf: true, cert: first.done[0].cert })
+    expect(a.sameNumber(x, numbers)).toMatchObject({ cert: first.done[0].cert })
+    const got = await a.bringIn([{ ...x, again, job: again.job }])
+    await a.S().openProject(again.job)
+    const now = () => a.S().project!.certificates
+    expect(now().map((c) => [c.id, !!c.file, c.from?.app])).toEqual([[again.cert, false, 'Tysoft EasyCert']])
+    expect((await a.alreadyHere()).marks.get(x.pdf!.mark)?.pdf).toBeUndefined()
+    // and it goes back to being what it was, not off the job
+    await a.takeBack(got)
+    expect(now().map((c) => [c.id, c.file?.result, c.from])).toEqual([[again.cert, 'bad', undefined]])
   })
 })

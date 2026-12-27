@@ -1,112 +1,63 @@
-// Inspection schedules for the BS 7671 certificates. Item wording follows the
-// model forms in Appendix 6; item numbers are the app's own running numbers.
-// Each list can be extended in the editor with site-specific items.
+// Inspection schedules for the BS 7671 certificates. The items and their numbers follow the forms electricians use for
+// Appendix 6. Each list can be extended in the editor with site-specific items.
 
-import type { CheckItem } from './schema'
+import { chkKey, str, type CheckItem } from './schema'
 
 const h = (no: string, text: string, ref?: string): CheckItem => ({ no, text, head: true, ref })
-const i = (no: string, text: string, ref?: string): CheckItem => ({ no, text, ref })
+const i = (no: string, text: string, ref?: string, more?: Partial<CheckItem>): CheckItem => ({ no, text, ref, ...more })
+/** One kept under a name of its own, with the number it is known by. */
+const as = (no: string, says: string, text: string, ref?: string, more?: Partial<CheckItem>): CheckItem => ({ no, as: says, text, ref, ...more })
 
-/** Schedule of inspections for new work (Electrical Installation Certificate). */
+/** Schedule of inspections for new work (Electrical Installation Certificate): one outcome for each part of the installation. */
 export const EIC_ITEMS: CheckItem[] = [
-  h('1.0', "Condition of consumer's intake equipment (visual inspection only)"),
-  i('1.1', 'Service cable'),
-  i('1.2', 'Service head'),
-  i('1.3', 'Earthing arrangement'),
-  i('1.4', 'Meter tails'),
-  i('1.5', 'Metering equipment'),
-  i('1.6', 'Isolator (where present)'),
-  h('2.0', 'Parallel or switched alternative sources of supply'),
-  i('2.1', 'Adequate arrangements where a generating set operates as a switched alternative to the public supply', '551.6'),
-  i('2.2', 'Adequate arrangements where a generating set operates in parallel with the public supply', '551.7'),
-  h('3.0', 'Protective measure: automatic disconnection of supply (ADS)'),
-  i('3.1', "Distributor's earthing arrangement, or installation earth electrode arrangement, present and adequate", '542.1.2'),
-  i('3.2', 'Earthing conductor and connections, including accessibility', '542.3; 543.3.2'),
-  i('3.3', 'Main protective bonding conductors and connections, including accessibility', '411.3.1.2; 543.3.2; 544.1'),
-  i('3.4', 'Safety electrical earthing and bonding labels at all appropriate locations', '514.13'),
-  i('3.5', 'RCD(s) provided for fault protection', '411.4.204; 411.5.3'),
-  h('4.0', 'Basic protection'),
-  i('4.1', 'Insulation of live parts — conductors completely covered with durable insulating material', '416.1'),
-  i('4.2', 'Barriers or enclosures — correct IP rating', '416.2'),
-  h('5.0', 'Additional protection'),
-  i('5.1', 'RCD(s) not exceeding 30 mA operating current', '415.1; Part 7'),
-  i('5.2', 'Supplementary bonding', '415.2; Part 7'),
-  h('6.0', 'Other methods of protection'),
-  i('6.1', 'SELV system, including the source and associated circuits', 'Section 414'),
-  i('6.2', 'PELV system, including the source and associated circuits', 'Section 414'),
-  i('6.3', 'Double or reinforced insulation — Class II or equivalent equipment and associated circuits', 'Section 412'),
-  i('6.4', 'Electrical separation for one item of equipment, e.g. shaver supply unit', 'Section 413'),
-  h('7.0', 'Consumer unit(s) / distribution board(s)'),
-  i('7.1', 'Adequacy of access and working space for items of electrical equipment including switchgear', '132.12'),
-  i('7.2', "Components are suitable according to the assembly manufacturer's instructions or literature", '536.4.203'),
-  i('7.3', 'Presence of linked main switch(es)', '462.1.201'),
-  i('7.4', 'Isolators, for every circuit or group of circuits and all items of equipment', '462.2'),
-  i('7.5', 'Suitability of enclosure(s) for IP and fire ratings', '416.2; 421.1.6; 421.1.201; 526.5'),
-  i('7.6', 'Protection against mechanical damage where cables enter equipment', '522.8.1; 522.8.5; 522.8.11'),
-  i('7.7', 'Confirmation that all conductor connections are correctly located in terminals and are tight and secure', '526.1'),
-  i('7.8', 'Avoidance of heating effects where cables enter ferromagnetic enclosures, e.g. steel', '521.5'),
-  i('7.9', 'Selection of correct type and rating of circuit protective devices for overcurrent and fault protection', '411.3.2; 411.4; 411.5; 411.6; 432; 433'),
-  i('7.10', 'Circuit charts, schedules or equivalent information provided', '514.9'),
-  i('7.11', 'Warning notice of method of isolation where live parts are not capable of being isolated by a single device', '514.11'),
-  i('7.12', 'Periodic inspection and testing notice', '514.12.1'),
-  i('7.13', 'RCD six-monthly test notice, where required', '514.12.2'),
-  i('7.14', 'AFDD six-monthly test notice, where required'),
-  i('7.15', 'Warning notice of non-standard (mixed) colours of conductors present', '514.14'),
-  i('7.16', 'Labels to indicate the purpose of switchgear and protective devices', '514.1.1; 514.8'),
-  i('7.17', 'Surge protective device(s) provided where required, correctly connected, status indication showing operational', '443; 534'),
-  i('7.18', 'Arc fault detection device(s) provided where required', '421.1.7'),
-  h('8.0', 'Circuits'),
-  i('8.1', 'Adequacy of conductors for current-carrying capacity with regard to the type and nature of the installation', 'Section 523'),
-  i('8.2', 'Cable installation methods suitable for the location(s) and external influences', 'Section 522'),
-  i('8.3', 'Segregation/separation of Band I (ELV) and Band II (LV) circuits, and of electrical and non-electrical services', '528'),
-  i('8.4', 'Cables correctly erected and supported throughout, with protection against abrasion', '521; 522'),
-  i('8.5', 'Provision of fire barriers and sealing arrangements where necessary', '527.2'),
-  i('8.6', 'Non-sheathed cables enclosed throughout in conduit, ducting or trunking', '521.10.1; 526.8'),
-  i('8.7', 'Cables concealed under floors, above ceilings or in walls/partitions adequately protected against damage', '522.6.201; 522.6.202; 522.6.204'),
-  i('8.8', 'Conductors correctly identified by colour, lettering or numbering', 'Section 514'),
-  i('8.9', 'Presence, adequacy and correct termination of protective conductors', '411.3.1.1; 543.1'),
-  i('8.10', 'Cables and conductors correctly connected, enclosed and with no undue mechanical strain', 'Section 526'),
-  i('8.11', 'No basic insulation of a conductor visible outside an enclosure', '526.8'),
-  i('8.12', 'Single-pole devices for switching or protection in line conductors only', '132.14.1; 530.3.3; 643.6'),
-  i('8.13', 'Accessories not damaged, securely fixed, correctly connected and suitable for external influences', '134.1.1; 512.2; 526'),
-  i('8.14', 'Additional protection by RCD not exceeding 30 mA — socket-outlets rated at 32 A or less, unless exempt', '411.3.3'),
-  i('8.15', 'Additional protection by RCD not exceeding 30 mA — mobile equipment not exceeding 32 A for use outdoors', '411.3.3'),
-  i('8.16', 'Additional protection by RCD not exceeding 30 mA — cables concealed in walls at a depth of less than 50 mm', '522.6.202; 522.6.203'),
-  i('8.17', 'Additional protection by RCD not exceeding 30 mA — cables concealed in walls/partitions containing metal parts regardless of depth', '522.6.203'),
-  i('8.18', 'Additional protection by RCD not exceeding 30 mA — final circuits supplying luminaires within domestic (household) premises', '411.3.4'),
-  i('8.19', 'Devices for isolation and switching correctly located — switching off for mechanical maintenance', '464; 537.3.2'),
-  i('8.20', 'Devices for isolation and switching correctly located — emergency switching', '465.1; 537.3.3'),
-  i('8.21', 'Devices for isolation and switching correctly located — functional switching', '463.1; 537.3.1'),
-  i('8.22', "Devices for isolation and switching correctly located — firefighter's switches", '537.4'),
-  h('9.0', 'Current-using equipment (permanently connected)'),
-  i('9.1', 'Equipment not damaged, securely fixed and suitable for external influences', '134.1.1; 416.2; 512.2'),
-  i('9.2', 'Provision of overload and/or undervoltage protection, e.g. for rotating machines, if required', '445; 552'),
-  i('9.3', 'Installed to minimise the build-up of heat and restrict the spread of fire', '421.1.4; 559.4.1'),
-  i('9.4', 'Adequacy of working space; accessibility to equipment', '132.12; 513.1'),
-  h('10.0', 'Location(s) containing a bath or shower'),
-  i('10.1', '30 mA RCD protection for all low voltage circuits, equipment suitable for the zones, supplementary bonding where required', 'Section 701'),
-  h('11.0', 'Other Part 7 special installations or locations'),
-  i('11.1', 'All other special installations or locations present listed, and the results of the particular inspections recorded'),
-  h('12.0', 'Stationary batteries and energy storage'),
-  i('12.1', 'Where stationary secondary batteries are installed: location, ventilation, isolation, protection and labelling suitable', 'Chapter 57'),
-  h('13.0', 'Extra-low voltage power and data'),
-  i('13.1', 'Where power is supplied over data cabling (PoE) or functional earthing is provided for ICT equipment: cabling, bundling and bonding suitable', '716; 545'),
-  h('14.0', "Prosumer's low voltage electrical installation(s)"),
-  i('14.1', 'Where the installation includes local generation or storage operating with the public supply: additional Chapter 82 requirements inspected and recorded', 'Chapter 82'),
+  i('1.0', 'Condition of consumer’s intake equipment (visual inspection only)', undefined, { covers: 'Service cable, service head, earthing arrangement, meter tails, metering equipment, and the isolator where there is one.' }),
+  i('2.0', 'Parallel or switched alternative sources of supply', '551.6; 551.7', { covers: 'Adequate arrangements where a generating set works as a switched alternative to the public supply, or in parallel with it.' }),
+  i('3.0', 'Protective measure: automatic disconnection of supply', 'Section 411', {
+    covers: 'Earthing arrangement or electrode, earthing conductor and main bonding with their connections and access to them, safety labels, and RCDs for fault protection.',
+  }),
+  i('4.0', 'Basic protection', '416.1; 416.2', { covers: 'Live parts covered with insulation throughout, and barriers or enclosures with the right IP rating.' }),
+  i('5.0', 'Protective measures other than ADS', 'Sections 412 to 414', { covers: 'SELV, PELV, double or reinforced insulation, and electrical separation such as a shaver supply unit.' }),
+  i('6.0', 'Additional protection', '415.1; 415.2', { covers: 'RCDs not exceeding 30 mA, and supplementary bonding.' }),
+  i('7.0', 'Distribution equipment', undefined, {
+    covers:
+      'Access and working space, security of fixing, enclosures for IP and fire rating, cable entries protected and free of heating effects, components suitable for the assembly, connections tight and in the right terminals, protective devices of the right type and rating, surge protection and AFDDs where required.',
+  }),
+  i('8.0', 'Circuits (distribution and final)', undefined, {
+    covers:
+      'Conductors sized for their current, installation methods and external influences, support and protection against damage, concealed cables, fire barriers, separation of services, cpcs, identification of conductors, accessories, and 30 mA RCD protection for sockets, outdoor equipment, cables in walls and lighting in homes.',
+  }),
+  i('9.0', 'Isolation and switching', 'Chapter 46; Section 537', { covers: 'Main linked switch, isolators, switching off for mechanical maintenance, emergency switching, functional switching and firefighter’s switches.' }),
+  i('10.0', 'Current-using equipment (permanently connected)', undefined, { covers: 'Not damaged, securely fixed, suitable for where it is, no build-up of heat, overload or undervoltage protection where needed, and room to work on it.' }),
+  i('11.0', 'Identification and notices', 'Section 514', {
+    covers: 'Circuit charts, labels on switchgear and protective devices, RCD and AFDD test notices, periodic inspection notice, isolation, mixed colours and alternative supply warnings.',
+  }),
+  i('12.0', 'Location(s) containing a bath or shower', 'Section 701', { covers: '30 mA RCD protection for low voltage circuits, equipment suitable for the zones, and supplementary bonding where required.' }),
+  i('13.0', 'Other special installations or locations', 'Part 7', { covers: 'Any others that are there, with the results of the particular inspections recorded.' }),
+  i('14.0', 'Prosumer’s low voltage electrical installation(s)', 'Chapter 82', { covers: 'Local generation or storage that works with the public supply.' }),
+  i('15.0', 'Stationary secondary batteries', 'Chapter 57', { covers: 'Location, ventilation, isolation, protection and labelling.' }),
+  i('16.0', 'Power over data cabling, and functional earthing for ICT equipment', '716; 545', { covers: 'Cabling, bundling and bonding suitable for the current carried.' }),
 ]
 
-/** Schedule of inspections for a periodic report (EICR). */
+/**
+ * Schedule of inspections for a periodic report (EICR). Some items go by another name than their number: it is the one that
+ * observations, templates and reports already written know them by.
+ */
 export const EICR_ITEMS: CheckItem[] = [
   h('1.0', 'Intake equipment (visual inspection only)'),
-  i('1.1', 'Service cable'),
-  i('1.2', 'Service head'),
-  i('1.3', 'Earthing arrangement'),
-  i('1.4', 'Meter tails'),
-  i('1.5', 'Metering equipment'),
-  i('1.6', 'Isolator (where present)'),
-  h('2.0', 'Other sources of supply'),
-  i('2.1', 'Presence of adequate arrangements for other sources such as microgenerators', '551.6; 551.7'),
-  h('3.0', 'Earthing and bonding arrangements', '411.3; Chapter 54'),
+  { no: '~1', as: '', head: true, note: true, text: 'An outcome against an item in this section, other than access to live parts, should not be used to determine the overall outcome.' },
+  { no: '1.1~', as: '1.1', head: true, text: 'Distributor/supplier intake equipment' },
+  as('1.1', '1.1.1', 'Service cable', undefined, { cross: true }),
+  as('1.2', '1.1.2', 'Service head', undefined, { cross: true }),
+  as('1.3', '1.1.3', 'Earthing arrangement', undefined, { cross: true }),
+  as('1.4', '1.1.4', 'Meter tails', undefined, { cross: true }),
+  as('1.5', '1.1.5', 'Metering equipment', undefined, { cross: true }),
+  as('1.6', '1.1.6', 'Isolator (where present)', undefined, { cross: true }),
+  { no: '~2', as: '', head: true, note: true, text: 'Where inadequacies in the intake equipment are found that may result in a dangerous or potentially dangerous situation, the person ordering the work and/or the dutyholder must be informed. It is strongly recommended that the person ordering the work informs the appropriate authority. For this section only, where inadequacies are found, a ✗ is put against the item and a comment is made in the observations.' },
+  as('told', '', 'Has the person ordering the work / dutyholder been notified?'),
+  as('1.2~', '1.2', 'Consumer’s isolator (where present)'),
+  as('1.3~', '1.3', 'Consumer’s meter tails'),
+  as('2.1', '2.0', 'Presence of adequate arrangements for other sources such as microgenerators', '551.6; 551.7'),
+  h('3.0', 'Earthing / bonding arrangements', '411.3; Chapter 54'),
   i('3.1', "Presence and condition of distributor's earthing arrangement", '542.1.2.1; 542.1.2.2'),
   i('3.2', 'Presence and condition of earth electrode connection where applicable', '542.1.2.3'),
   i('3.3', 'Provision of earthing/bonding labels at all appropriate locations', '514.13.1'),
@@ -130,7 +81,7 @@ export const EICR_ITEMS: CheckItem[] = [
   i('4.12', 'Presence of other required labelling (please specify)', 'Section 514'),
   i('4.13', 'Compatibility of protective devices, bases and other components; correct type and rating (no signs of unacceptable thermal damage, arcing or overheating)', '411.3.2; 411.4; 411.5; 411.6; 432; 433'),
   i('4.14', 'Single-pole switching or protective devices in line conductor only', '132.14.1; 530.3.3'),
-  i('4.15', 'Protection against mechanical damage where cables enter consumer unit/distribution board', '522.8.1; 522.8.5; 522.8.11'),
+  i('4.15', 'Protection against mechanical damage where cables enter consumer unit/distribution board', '132.14.1; 522.8.1; 522.8.5; 522.8.11'),
   i('4.16', 'Protection against electromagnetic effects where cables enter consumer unit/distribution board/enclosures', '521.5.1'),
   i('4.17', 'RCD(s) provided for fault protection — includes RCBOs', '411.4.204; 411.5.2; 531.2'),
   i('4.18', 'RCD(s) provided for additional protection/requirements — includes RCBOs', '411.3.3; 415.1'),
@@ -143,7 +94,8 @@ export const EICR_ITEMS: CheckItem[] = [
   i('5.1', 'Identification of conductors', '514.3.1'),
   i('5.2', 'Cables correctly supported throughout their run', '521.10.202; 522.8.5'),
   i('5.3', 'Condition of insulation of live parts', '416.1'),
-  i('5.4', 'Non-sheathed cables protected by enclosure in conduit, ducting or trunking, including the integrity of conduit and trunking systems', '521.10.1'),
+  i('5.4', 'Non-sheathed cables protected by enclosure in conduit, ducting or trunking', '521.10.1'),
+  as('5.4~', '5.4.1', 'To include the integrity of conduit and trunking systems (metallic and plastic)', '521.10.1'),
   i('5.5', 'Adequacy of cables for current-carrying capacity with regard for the type and nature of installation', 'Section 523'),
   i('5.6', 'Coordination between conductors and overload protective devices', '433.1; 533.2.1'),
   i('5.7', 'Adequacy of protective devices: type and rated current for fault protection', '411.3'),
@@ -151,23 +103,25 @@ export const EICR_ITEMS: CheckItem[] = [
   i('5.9', 'Wiring system(s) appropriate for the type and nature of the installation and external influences', 'Section 522'),
   i('5.10', 'Concealed cables installed in prescribed zones (see extent and limitations)', '522.6.202'),
   i('5.11', 'Cables concealed under floors, above ceilings or in walls/partitions adequately protected against damage (see extent and limitations)', '522.6.204'),
-  i('5.12', 'Additional protection by RCD not exceeding 30 mA — all socket-outlets of rating 32 A or less, unless an exception is permitted', '411.3.3'),
-  i('5.13', 'Additional protection by RCD not exceeding 30 mA — supply of mobile equipment not exceeding 32 A rating for use outdoors', '411.3.3'),
-  i('5.14', 'Additional protection by RCD not exceeding 30 mA — cables concealed in walls at a depth of less than 50 mm', '522.6.202; 522.6.203'),
-  i('5.15', 'Additional protection by RCD not exceeding 30 mA — cables concealed in walls/partitions containing metal parts regardless of depth', '522.6.203'),
-  i('5.16', 'Additional protection by RCD not exceeding 30 mA — final circuits supplying luminaires within domestic (household) premises', '411.3.4'),
-  i('5.17', 'Provision of fire barriers, sealing arrangements and protection against thermal effects', 'Section 527'),
-  i('5.18', 'Band II cables segregated/separated from Band I cables', '528.1'),
-  i('5.19', 'Cables segregated/separated from communications cabling', '528.2'),
-  i('5.20', 'Cables segregated/separated from non-electrical services', '528.3'),
-  i('5.21', 'Termination of cables at enclosures — connections soundly made and under no undue strain', '526.6'),
-  i('5.22', 'Termination of cables at enclosures — no basic insulation of a conductor visible outside enclosure', '526.8'),
-  i('5.23', 'Termination of cables at enclosures — connections of live conductors adequately enclosed', '526.5'),
-  i('5.24', 'Termination of cables at enclosures — adequately connected at point of entry to enclosure (glands, bushes etc.)', '522.8.5'),
-  i('5.25', 'Condition of accessories including socket-outlets, switches and joint boxes', '651.2'),
-  i('5.26', 'Suitability of accessories for external influences', '512.2'),
-  i('5.27', 'Adequacy of working space/accessibility to equipment', '132.12; 513.1'),
-  i('5.28', 'Single-pole switching or protective devices in line conductors only', '132.14.1; 530.3.3'),
+  { no: '5.12~', as: '5.12', head: true, text: 'Provision of additional requirements for protection by RCD not exceeding 30 mA' },
+  as('5.12', '5.12.1', 'All socket-outlets of rating 32 A or less, unless an exception is permitted', '411.3.3'),
+  as('5.13', '5.12.2', 'Supply of mobile equipment not exceeding 32 A rating for use outdoors', '411.3.3'),
+  as('5.14', '5.12.3', 'Cables concealed in walls at a depth of less than 50 mm', '522.6.202; 522.6.203'),
+  as('5.15', '5.12.4', 'Cables concealed in walls/partitions containing metal parts regardless of depth', '522.6.203'),
+  as('5.16', '5.12.5', 'Final circuits supplying luminaires within domestic (household) premises', '411.3.4'),
+  as('5.17', '5.13', 'Provision of fire barriers, sealing arrangements and protection against thermal effects', 'Section 527'),
+  as('5.18', '5.14', 'Band II cables segregated/separated from Band I cables', '528.1'),
+  as('5.19', '5.15', 'Cables segregated/separated from communications cabling', '528.2'),
+  as('5.20', '5.16', 'Cables segregated/separated from non-electrical services', '528.3'),
+  { no: '5.17~', as: '5.17', head: true, text: 'Termination of cables at enclosures (extent of sampling as stated in the extent of the report)', ref: 'Section 526' },
+  as('5.21', '5.17.1', 'Connections soundly made and under no undue strain', '526.6'),
+  as('5.22', '5.17.2', 'No basic insulation of a conductor visible outside enclosure', '526.8'),
+  as('5.23', '5.17.3', 'Connections of live conductors adequately enclosed', '526.5'),
+  as('5.24', '5.17.4', 'Adequately connected at point of entry to enclosure (glands, bushes etc.)', '522.8.5'),
+  as('5.25', '5.18', 'Condition of accessories including socket-outlets, switches and joint boxes', '651.2'),
+  as('5.26', '5.19', 'Suitability of accessories for external influences', '512.2'),
+  as('5.27', '5.20', 'Adequacy of working space/accessibility to equipment', '132.12; 513.1'),
+  as('5.28', '5.21', 'Single-pole switching or protective devices in line conductors only', '132.14.1; 530.3.3'),
   h('6.0', 'Location(s) containing a bath or shower'),
   i('6.1', 'Additional protection for all low voltage circuits by RCD not exceeding 30 mA', '701.411.3.3'),
   i('6.2', 'Where used as a protective measure, requirements for SELV or PELV met', '701.414.4.5'),
@@ -178,14 +132,58 @@ export const EICR_ITEMS: CheckItem[] = [
   i('6.7', 'Suitability of accessories and controlgear etc. for a particular zone', '701.512.3'),
   i('6.8', 'Suitability of current-using equipment for particular position within the location', '701.55'),
   h('7.0', 'Other Part 7 special installations or locations'),
-  i('7.1', 'All other special installations or locations present listed, and the results of the particular inspections recorded'),
+  i('7.1', 'All other special installations or locations present listed, and the results of the particular inspections recorded', undefined, { typed: 'What it is, where there is one' }),
+  i('7.2', 'A second special installation or location, where there is one', undefined, { typed: 'What it is, where there is one' }),
   h('8.0', "Prosumer's low voltage electrical installation(s)"),
-  i('8.1', 'Where the installation includes local generation or storage: additional Chapter 82 items inspected and recorded', 'Chapter 82'),
+  i('8.1', 'Where the installation includes local generation or storage: additional Chapter 82 items inspected and recorded', 'Chapter 82', { typed: 'What it is, where there is one' }),
+  i('8.2', 'A second prosumer’s installation, where there is one', 'Chapter 82', { typed: 'What it is, where there is one' }),
   h('9.0', 'Stationary batteries and extra-low voltage power'),
   i('9.1', 'Where stationary secondary batteries are installed: location, ventilation, isolation, protection and labelling suitable', 'Chapter 57'),
   i('9.2', 'Where power is supplied over data cabling (PoE): cabling and bundling suitable for the current carried', 'Section 716'),
 ]
 
 export const EICR_OUTCOMES = ['✓', 'C1', 'C2', 'C3', 'FI', 'N/V', 'LIM', 'N/A']
-export const EIC_OUTCOMES = ['✓', 'N/A']
+export const EIC_OUTCOMES = ['✓', '✗', 'LIM', 'N/A']
+export const EIC_OUTCOMES_BEFORE = ['✓', 'N/A']
 export const PASS_FAIL = ['✓', '✗', 'N/A']
+
+/** Which items of the long list there used to be on an installation certificate each part stands for now. */
+const STOOD_FOR: Record<string, RegExp> = {
+  '1.0': /^1\.[1-6]$/,
+  '2.0': /^2\.[12]$/,
+  '3.0': /^3\.[1235]$/,
+  '4.0': /^4\.[12]$/,
+  '5.0': /^6\.[1-4]$/,
+  '6.0': /^5\.[12]$/,
+  '7.0': /^7\.([1256789]|1[78])$/,
+  '8.0': /^8\.(\d|1[0-8])$/,
+  '9.0': /^(7\.[34]|8\.(19|2[0-2]))$/,
+  '10.0': /^9\.[1-4]$/,
+  '11.0': /^(3\.4|7\.1[0-6])$/,
+  '12.0': /^10\.1$/,
+  '13.0': /^11\.1$/,
+  '14.0': /^14\.1$/,
+  '15.0': /^12\.1$/,
+  '16.0': /^13\.1$/,
+}
+const LONG = /^chk:insp:(\d+\.[1-9]\d*)$/
+
+/**
+ * An installation certificate still being written, or a template for one, from when its schedule was a long list: what was
+ * recorded there goes on the short one. A part with something still open stays open, one with nothing that applied is N/A.
+ */
+export function shortList(formId: string, d: Record<string, unknown>): void {
+  if (formId !== 'eic') return
+  const had = Object.keys(d).flatMap((k) => (LONG.exec(k) ? [LONG.exec(k)![1]] : []))
+  if (!had.length) return
+  const was = EIC_LONG
+  for (const [no, of] of Object.entries(STOOD_FOR)) {
+    const said = was.filter((x) => of.test(x)).map((x) => str(d[chkKey('insp', x)]))
+    if (str(d[chkKey('insp', no)]) || said.some((x) => !x)) continue
+    d[chkKey('insp', no)] = said.every((x) => x === 'N/A') ? 'N/A' : '✓'
+  }
+  for (const no of had) delete d[chkKey('insp', no)]
+}
+/** The numbers on the long list. */
+const upTo = (head: number, n: number) => Array.from({ length: n }, (_, i) => `${head}.${i + 1}`)
+const EIC_LONG = [6, 2, 5, 2, 2, 4, 18, 22, 4, 1, 1, 1, 1, 1].flatMap((n, i) => upTo(i + 1, n))

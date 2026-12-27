@@ -4,8 +4,8 @@
 // measured is never to come out as anything but what it was.
 
 import type { Bit } from '../platform/pdf'
-import { FORM } from './forms'
-import { BOARD_FIELDS, type BoardSched, CIRCUIT_COLS, EXPECTED_NOTE, type FieldDef, type Row } from './schema'
+import { BEFORE as FORM, BOARD_BEFORE as BOARD_FIELDS } from './before'
+import { type BoardSched, CIRCUIT_COLS, EXPECTED_NOTE, type FieldDef, type Row } from './schema'
 
 /** In points, as the words are: an A4 page on its side, and its margins. */
 const MM = 72 / 25.4

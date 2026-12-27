@@ -12,7 +12,7 @@ import { movedOn, takesCircuits } from './covers'
 import { supplyOffer, supplyState } from './gives'
 import { REMEDIAL_DONE } from './names'
 import { duplicateNumbers, isDuplicate } from './numbering'
-import { allItems, blank, boards, chkKey, codeFor, EXPECTED_MARK, expectedIn, isAdded, isCode, isSpare, itemLabel, observations, OPTIONAL_ROLES, reading, rows, sigKey, str, type FieldDef, type FormDef, type ObsRow } from './schema'
+import { allItems, blank, boards, chkKey, codedSchedule, codeFor, EXPECTED_MARK, expectedIn, isAdded, isCode, isSpare, itemLabel, observations, OPTIONAL_ROLES, reading, rows, sigKey, str, type FieldDef, type FormDef, type ObsRow } from './schema'
 
 export interface CheckRow {
   level: 'error' | 'warn'
@@ -31,7 +31,7 @@ export interface CheckRow {
 /** Boxes a form cannot go out without, and ones it should not. The rest of the forms fall back on a short general list. */
 const NEED: Record<string, { must: string[]; should: string[] }> = {
   eic: { must: ['siteAddress', 'workType', 'extent'], should: ['clientName', 'departures', 'nextInspection', 'zeHow', 'mainLocation', 'mainBs', 'mainRating'] },
-  eicr: { must: ['siteAddress', 'extent'], should: ['clientName', 'reason', 'inspDateFrom', 'inspDateTo', 'agreedLimitations', 'generalCondition', 'nextInspectionDate', 'zeHow', 'mainLocation', 'mainBs', 'mainRating'] },
+  eicr: { must: ['siteAddress', 'extent'], should: ['clientName', 'reason', 'inspDateFrom', 'agreedLimitations', 'generalCondition', 'nextInspectionDate', 'zeHow', 'mainLocation', 'mainBs', 'mainRating'] },
   meiwc: { must: ['siteAddress', 'extent'], should: ['clientName', 'dateCompleted', 'earthingAdequate', 'dbRef', 'circuitRef', 'devBs', 'devRating', 'liveCsa', 'cpcCsa'] },
   remedial: { must: ['siteAddress', 'reportNo', 'remedialResult'], should: ['clientName', 'reportDate'] },
 }
@@ -108,7 +108,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   const offerFor = (id: string): Partial<CheckRow> => {
     if (id === 'departures') return { fix: { label: 'None', values: { departures: 'None' }, says: 'Departures: None' } }
     if (where.get(id)!.def.type !== 'date' || /^(next|last)/.test(id)) return {}
-    return { fix: { label: 'Today', values: { [id]: today, ...(id === 'inspDateFrom' && empty('inspDateTo') ? { inspDateTo: today } : {}) }, alone: true } }
+    return { fix: { label: 'Today', values: { [id]: today }, alone: true } }
   }
   for (const [level, wanted] of [['error', need.must], ['warn', need.should]] as const)
     for (const id of wanted) if (empty(id)) add(level, `Nothing entered for “${short(where.get(id)!.def.label)}”.`, where.get(id)!.section, id, offerFor(id))
@@ -201,7 +201,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
           const v = data[chkKey(s.id, i.no)]
           if (isCode(v) && !obs.some((o) => o.item === i.no)) {
             const row: ObsRow = { code: v, text: i.text, where: '', item: i.no }
-            add('warn', `Item ${itemLabel(i.no)} is coded ${v} on the inspection schedule, but there is no observation for it.`, s.id, chkKey(s.id, i.no), { fix: { label: 'Add the observation', values: { obs: [...obs, row] }, says: `An observation for item ${itemLabel(i.no)}, coded ${v}` } })
+            add('warn', `Item ${i.as || itemLabel(i.no)} is coded ${v} on the inspection schedule, but there is no observation for it.`, s.id, chkKey(s.id, i.no), { fix: { label: 'Add the observation', values: { obs: [...obs, row] }, says: `An observation for item ${i.as || itemLabel(i.no)}, coded ${v}` } })
           }
         }
     }
@@ -218,12 +218,12 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
       obs.forEach((o, i) => {
         if (blank(o.text)) add('error', `An observation coded ${o.code} has no description.`, s.id, `obs:${i}`)
         if (!o.item) return
-        const sched = form.sections.find((x) => x.kind === 'checklist' && x.outcomes.includes('C1'))
+        const sched = codedSchedule(form)
         if (!sched) return
         // where an item has several observations it carries the most serious, and is spoken of once
         const code = codeFor(obs, o.item)
         const v = str(data[chkKey(sched.id, o.item)])
-        if (v !== code && obs.findIndex((x) => x.item === o.item) === i) add('warn', `The observation for item ${itemLabel(o.item)} is ${code}, but the inspection schedule shows ${v || 'no outcome'} for that item.`, sched.id, chkKey(sched.id, o.item), { fix: { label: `Mark the item ${code}`, values: { [chkKey(sched.id, o.item)]: code }, says: `Item ${itemLabel(o.item)}: ${code}` } })
+        if (v !== code && obs.findIndex((x) => x.item === o.item) === i) add('warn', `The observation for item ${itemLabel(o.item, sched.items)} is ${code}, but the inspection schedule shows ${v || 'no outcome'} for that item.`, sched.id, chkKey(sched.id, o.item), { fix: { label: `Mark the item ${code}`, values: { [chkKey(sched.id, o.item)]: code }, says: `Item ${itemLabel(o.item, sched.items)}: ${code}` } })
       })
       const loose = obs.flatMap((o, i) => (o.item ? [] : [{ o, i }]))
       if (loose.length && form.sections.some((x) => x.kind === 'checklist' && x.outcomes.includes('C1')))
@@ -351,7 +351,7 @@ export function checkCertificate(form: FormDef, cert: Certificate, p: Project, t
   if (isDate(from) && isDate(to) && to < from) add('error', 'The inspection ends before it starts.', sec('inspDateTo'), 'inspDateTo')
   for (const id of ['inspDateTo', 'dateCompleted', 'visitDate']) if (ids.has(id) && isDate(data[id]) && (data[id] as string) > today) add('warn', `“${short(where.get(id)!.def.label)}” is in the future.`, sec(id), id)
   const next = data.nextInspectionDate
-  if (ids.has('nextInspectionDate') && isDate(next) && next <= (isDate(to) ? to : today)) add('warn', 'The next inspection is recommended for a date that has already passed, or is not after this one.', sec('nextInspectionDate'), 'nextInspectionDate')
+  if (ids.has('nextInspectionDate') && isDate(next) && next <= (isDate(to) ? to : isDate(from) ? from : today)) add('warn', 'The next inspection is recommended for a date that has already passed, or is not after this one.', sec('nextInspectionDate'), 'nextInspectionDate')
 
   // ── the project has moved on since the certificate was filled from it ──
   if (movedOn(p, cert))

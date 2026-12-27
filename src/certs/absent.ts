@@ -5,7 +5,7 @@
 import { hasBath } from '../model/catalog'
 import type { Project } from '../model/types'
 import { supplyState } from './gives'
-import { chkKey, str, type FormDef, type SectionDef } from './schema'
+import { chkKey, itemLabel, str, type FormDef, type SectionDef } from './schema'
 
 type Checklist = Extract<SectionDef, { kind: 'checklist' }>
 
@@ -29,20 +29,22 @@ const isBath = (p: Project) => p.buildings.some((b) => b.levels.some((l) => l.ro
 const isRcd = (p: Project) => p.circuits.some((c) => c.rcd) || p.boards.some((b) => b.mainType === 'rcd')
 
 const THINGS: Thing[] = [
-  { eic: ['2.1', '2.2'], eicr: ['2.1', '4.11', '4.21', '4.22'], what: 'solar panels, generator or other supply', has: (p) => said(isGenerator(p) || isBattery(p), fitted(p)) },
-  { eic: ['14.1'], eicr: ['8.1'], what: 'solar panels or battery working with the mains', has: (p) => said(isGenerator(p) || isBattery(p), fitted(p)) },
-  { eic: ['12.1'], eicr: ['9.1'], what: 'battery', has: (p) => said(isBattery(p), fitted(p)) },
-  { eic: ['10.1'], eicr: ['6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8'], what: 'bath or shower room', has: (p) => said(isBath(p), drawn(p)) },
+  { eic: ['2.0'], eicr: ['2.1', '4.11', '4.21', '4.22'], what: 'solar panels, generator or other supply', has: (p) => said(isGenerator(p) || isBattery(p), fitted(p)) },
+  { eic: ['14.0'], eicr: ['8.1', '8.2'], what: 'solar panels or battery working with the mains', has: (p) => said(isGenerator(p) || isBattery(p), fitted(p)) },
+  { eic: ['15.0'], eicr: ['9.1'], what: 'battery', has: (p) => said(isBattery(p), fitted(p)) },
+  { eic: ['12.0'], eicr: ['6.1', '6.2', '6.3', '6.4', '6.5', '6.6', '6.7', '6.8'], what: 'bath or shower room', has: (p) => said(isBath(p), drawn(p)) },
   { eic: [], eicr: ['3.2'], what: 'earth electrode', has: (p) => said(p.supply.earthing === 'TT' || p.supply.earthing === 'IT' || p.points.some((x) => x.kind === 'earth-rod'), supplyState(p).has('earthing')) },
-  { eic: ['7.13'], eicr: ['4.10'], what: 'RCD', has: (p) => said(isRcd(p), p.circuits.length > 0) },
-  { eic: ['7.14'], eicr: [], what: 'AFDD', has: (p) => said(p.circuits.some((c) => c.afdd), p.circuits.length > 0) },
-  { eic: ['13.1'], eicr: ['9.2'], what: 'equipment powered over its data cable', has: () => undefined },
-  { eic: ['8.22'], eicr: [], what: 'firefighter’s switch', has: () => undefined },
+  { eic: [], eicr: ['4.10'], what: 'RCD', has: (p) => said(isRcd(p), p.circuits.length > 0) },
+  { eic: [], eicr: ['4.23'], what: 'AFDD', has: (p) => said(p.circuits.some((c) => c.afdd), p.circuits.length > 0) },
+  { eic: ['13.0'], eicr: ['7.1', '7.2'], what: 'other special installation, such as a pool, a sauna or a caravan', has: () => undefined },
+  { eic: ['16.0'], eicr: ['9.2'], what: 'equipment powered over its data cable', has: () => undefined },
 ]
 
 export interface Absent {
   what: string
   items: string[]
+  /** The numbers they are known by. */
+  says: string[]
   /** The project shows there is none, so it is ticked to start with. */
   sure: boolean
 }
@@ -54,6 +56,6 @@ export function mayBeAbsent(form: FormDef, sec: Checklist, data: Record<string, 
   return THINGS.flatMap((t) => {
     const has = t.has(p)
     const items = t[key].filter((no) => !str(data[chkKey(sec.id, no)]))
-    return has || !items.length ? [] : [{ what: t.what, items, sure: has === false }]
+    return has || !items.length ? [] : [{ what: t.what, items, says: items.map((no) => itemLabel(no, sec.items)), sure: has === false }]
   })
 }

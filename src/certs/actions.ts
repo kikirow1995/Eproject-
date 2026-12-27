@@ -39,7 +39,7 @@ export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: B
     if (!blob) return void toast(accountsOn ? 'That PDF is not on this device, and could not be fetched. Try again with a connection.' : 'That PDF is not on this device. It is on the one it was imported on.', 6000)
     return { blob, name: `${fileName(c, certShort(c), str(c.data.siteAddress).split('\n')[0])}.pdf` }
   }
-  const form = FORM[c.formId]
+  const form = formOf(c)
   const p = from ?? project
   if (!p || !form) return undefined
   try {
@@ -131,7 +131,7 @@ export function toCalendar(list: readonly RegisterRow[], name: string): void {
 /** Ask, then take a certificate out of the open job. True when it went. */
 export async function deleteCertificate(c: Certificate): Promise<boolean> {
   const no = called(c)
-  const text = c.file ? `${no} and its PDF will be taken off this job. You can undo this.` : c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this job. You can undo this.` : `${no} will be removed from this job. You can undo this.`
+  const text = c.file ? `${no} and its PDF will be taken off this job. You can undo this.` : c.from ? `${no} and the original it was copied from will be taken off this job. You can undo this.` : c.status === 'issued' ? `${no} has been issued. Deleting it takes the only copy kept in this job. You can undo this.` : `${no} will be removed from this job. You can undo this.`
   if (!(await confirmDialog('Delete this certificate?', text))) return false
   const { mutate, setUi, ui, toastUndo } = useStore.getState()
   if (ui.certId === c.id) setUi({ certId: undefined })
