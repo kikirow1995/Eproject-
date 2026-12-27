@@ -63,8 +63,13 @@ export const Head = ({ title, under, children, always }: { title: ReactNode; und
     {children && <div className="cp-btns">{children}</div>}
   </header>
 )
-export const Item = ({ press, children, className, go = true, ...rest }: { press?: () => void; children: ReactNode; className?: string; go?: boolean; style?: CSSProperties }) =>
-  press ? (
+export const Item = ({ press, act, children, className, go = true, ...rest }: { press?: () => void; /** A button of its own at the end of it. */ act?: ReactNode; children: ReactNode; className?: string; go?: boolean; style?: CSSProperties }) =>
+  press && act ? (
+    <div className={cls('cp-item press', className)} {...rest}>
+      <button type="button" className="cp-item-in" onClick={press}>{children}</button>
+      {act}
+    </div>
+  ) : press ? (
     <button type="button" className={cls('cp-item', className)} onClick={press} {...rest}>
       {children}
       {go && <ChevronRight size={18} className="cp-go" />}

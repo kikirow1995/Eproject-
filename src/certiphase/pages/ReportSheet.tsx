@@ -1,15 +1,16 @@
 // A job written up as a PDF for the customer: what to put in it, and then sending it.
 
-import { FileDown, FileText, Send } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Eye, FileDown, Send } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { handOver } from '../data/files'
 import { remember, remembered } from '../data/kv'
-import { listOf, theHost, useCp } from '../data/store'
+import { listOf, useCp } from '../data/store'
 import type { Part } from '../data/report'
 import type { All, Job } from '../model/types'
 import { Btn, Sheet, Tick } from '../ui/kit'
 import { Tag } from '../ui/brand'
 import { oops } from '../ui/nav'
+import { readPdf } from '../ui/photos'
 
 const NAMES: Record<Part, string> = { about: 'Description of work', done: 'Completed checklist', photos: 'Photos', certs: 'Certificates', signed: 'Customer signature', notes: 'Job notes', materials: 'Materials used (without prices)', time: 'Hours worked by employee' }
 /** What a customer is usually given. The rest is there for when they ask. */
@@ -42,8 +43,7 @@ export function ReportSheet({ job }: { job: Job }) {
     }
   })
   const [busy, setBusy] = useState(false)
-  const [made, setMade] = useState<{ blob: Blob; name: string; url: string }>()
-  useEffect(() => () => void (made && URL.revokeObjectURL(made.url)), [made])
+  const [made, setMade] = useState<{ blob: Blob; name: string }>()
   const there = (Object.keys(NAMES) as Part[]).filter((p) => count[p])
   const change = (p: Part, yes: boolean) => {
     const next = yes ? [...on, p] : on.filter((x) => x !== p)
@@ -55,8 +55,7 @@ export function ReportSheet({ job }: { job: Job }) {
     setBusy(true)
     try {
       const { jobReport } = await import('../data/report')
-      const got = await jobReport(job.id, on)
-      setMade({ ...got, url: URL.createObjectURL(got.blob) })
+      setMade(await jobReport(job.id, on))
     } catch (e) {
       oops(e)
     }
@@ -70,7 +69,7 @@ export function ReportSheet({ job }: { job: Job }) {
       foot={
         made ? (
           <>
-            {!theHost().save && <a className="cp-btn" href={made.url} target="_blank" rel="noreferrer"><FileText size={16} />Preview</a>}
+            <Btn big onClick={() => readPdf(made.blob, made.name)}><Eye size={16} />View</Btn>
             <Btn as="lead" big onClick={() => void handOver(made.blob, made.name)}><Send size={16} />Send or save</Btn>
           </>
         ) : (

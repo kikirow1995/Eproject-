@@ -1,7 +1,7 @@
 // A certificate: its PDF or a photo of it, what it is, and the job or the client it is filed under. One that was made with
 // other software goes in the same way. What can be read of it is filled in, to be checked, and the file is kept as it came.
 
-import { FileText, Paperclip, Trash2, X } from 'lucide-react'
+import { Eye, FileText, Paperclip, Trash2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { addFile, known, MOST, PDF, type Ready, ready } from '../data/files'
 import { add, del, set, theHost, useFull, useMe, useRow, useRows } from '../data/store'
@@ -10,8 +10,8 @@ import { plainName, toPick } from '../model/jobs'
 import type { Cert, ID } from '../model/types'
 import { addMonths, today } from '../model/when'
 import { Btn, Chip, Choose, Named, Note, Seg, Sheet, Text } from '../ui/kit'
-import { close, oops, say } from '../ui/nav'
-import { FileBtn, Shots } from '../ui/photos'
+import { close, oops, open, say } from '../ui/nav'
+import { FileBtn, Look, readPdf, Shots } from '../ui/photos'
 import { BLANK, type ClientDraft, PickClient } from './JobForm'
 
 const OTHER = 'Other'
@@ -116,7 +116,10 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
           <div style={{ width: 118 }}>
             <Shots files={[saved]} />
           </div>
-          <span className="cp-2">{saved.name}</span>
+          <div className="cp-col tight">
+            <span className="cp-2" style={{ overflowWrap: 'anywhere' }}>{saved.name}</span>
+            <Btn onClick={() => open(<Look files={[saved]} at={0} />)}><Eye size={16} />View certificate</Btn>
+          </div>
         </div>
       ) : paper ? (
         <div className="cp-row">
@@ -124,7 +127,10 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
             {paper.small ? <img src={paper.url} alt="Certificate" /> : <span className="cp-paper"><FileText size={24} /><span className="cp-xs">PDF</span></span>}
             <button type="button" className="cp-shot-off" aria-label="Remove file" title="Remove" onClick={() => (setPaper(undefined), setRead(undefined))}><X size={16} /></button>
           </div>
-          <span className="cp-2 cp-grow" style={{ overflowWrap: 'anywhere' }}>{paper.name}</span>
+          <div className="cp-col tight cp-grow">
+            <span className="cp-2" style={{ overflowWrap: 'anywhere' }}>{paper.name}</span>
+            {!paper.small && <Btn onClick={() => readPdf(paper.full, paper.name || 'Certificate.pdf')}><Eye size={16} />View PDF</Btn>}
+          </div>
         </div>
       ) : mine && (
         <Named label="Certificate file">

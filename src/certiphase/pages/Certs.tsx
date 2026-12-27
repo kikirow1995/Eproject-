@@ -1,7 +1,7 @@
 // Every certificate there has been, and the ones that are due again: those are work waiting to be asked for.
 
 import { Download, FileBadge, Phone, Plus } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { useCp, useMe, useRows } from '../data/store'
 import { byNewest, callTo, clientOf, matches, oneLine, placeOf, town } from '../model/jobs'
@@ -10,6 +10,7 @@ import { addDays, full, today } from '../model/when'
 import { Btn, Card, Empty, Head, Item, LinkBtn, Pill, Search, Seg, useSome } from '../ui/kit'
 import { useWidth } from '../ui/brand'
 import { go, open, turn, useNav } from '../ui/nav'
+import { SeeFile } from '../ui/photos'
 import { CertForm } from './CertForm'
 import { NewJob } from './JobForm'
 
@@ -20,8 +21,6 @@ const Due = ({ on, plain }: { on: string; plain?: boolean }) => {
   const look = on < today() ? 'bad' : on <= addDays(today(), 60) ? 'warn' : undefined
   return plain && !look ? <span className="cp-num">{full(on)}</span> : <Pill look={look}>{on < today() ? `Overdue: ${full(on)}` : full(on)}</Pill>
 }
-/** The words of a line: a button of their own where there is another one beside them. */
-const Words = ({ press, children }: { press?: () => void; children: ReactNode }) => (press ? <button type="button" className="cp-grow" onClick={press}>{children}</button> : <span className="cp-grow">{children}</span>)
 export function Certs() {
   const me = useMe()
   const at = useNav((s) => s.at)
@@ -89,7 +88,7 @@ export function Certs() {
             {wide ? (
               <div className="cp-table-wrap">
                 <table className="cp-table">
-                  <thead><tr><th>Certificate no.</th><th>Type</th><th>Client</th><th>Job</th>{due ? <th>Next due</th> : <><th>Issued</th><th>Next due</th><th>Outcome</th></>}{due && <th />}</tr></thead>
+                  <thead><tr><th>Certificate no.</th><th>Type</th><th>Client</th><th>Job</th>{due ? <th>Next due</th> : <><th>Issued</th><th>Next due</th><th>Outcome</th></>}<th /></tr></thead>
                   <tbody>
                     {shown.map((c) => {
                       const { j, x, p } = about(c)
@@ -102,7 +101,7 @@ export function Certs() {
                           {!due && <td className="cp-num">{c.issued_on ? full(c.issued_on) : '–'}</td>}
                           <td>{c.next_on ? <Due on={c.next_on} plain={!due} /> : '–'}</td>
                           {!due && <td>{c.superseded ? <Pill>Superseded</Pill> : c.outcome ? <Outcome of={c.outcome} /> : '–'}</td>}
-                          {due && <td className="n" onClick={(e) => e.stopPropagation()}><span className="cp-row tight" style={{ justifyContent: 'flex-end' }}>{x?.phone && <LinkBtn small icon={`Call ${x.name}`} href={callTo(x.phone)}><Phone size={16} /></LinkBtn>}{renew(c)}</span></td>}
+                          <td className="n" onClick={(e) => e.stopPropagation()}><span className="cp-row tight" style={{ justifyContent: 'flex-end' }}><SeeFile id={c.file_id} name={`certificate ${c.number}`} />{due && x?.phone && <LinkBtn small icon={`Call ${x.name}`} href={callTo(x.phone)}><Phone size={16} /></LinkBtn>}{due && renew(c)}</span></td>
                         </tr>
                       )
                     })}
@@ -114,13 +113,13 @@ export function Certs() {
                 {shown.map((c) => {
                   const { x, p } = about(c)
                   return (
-                    <Item key={c.id} press={due ? undefined : () => open(<CertForm was={c} />)}>
-                      <Words press={due ? () => open(<CertForm was={c} />) : undefined}>
+                    <Item key={c.id} press={() => open(<CertForm was={c} />)} act={due ? renew(c) : <SeeFile id={c.file_id} name={`certificate ${c.number}`} />}>
+                      <span className="cp-grow">
                         <span className="cp-b cp-cut" style={{ display: 'block' }}>{[shortKind(c.kind), x?.name].filter(Boolean).join(', ')}</span>
                         <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{[c.number, p && town(p), !due && c.issued_on && full(c.issued_on)].filter(Boolean).join(' · ')}</span>
                         {due && <span className="cp-row tight" style={{ marginTop: 6 }}><Due on={c.next_on!} /></span>}
-                      </Words>
-                      {due ? renew(c) : c.superseded ? <Pill>Superseded</Pill> : c.outcome === 'unsatisfactory' && <Outcome of={c.outcome} />}
+                        {!due && (c.superseded || c.outcome === 'unsatisfactory') && <span className="cp-row tight" style={{ marginTop: 6 }}>{c.superseded ? <Pill>Superseded</Pill> : <Outcome of="unsatisfactory" />}</span>}
+                      </span>
                     </Item>
                   )
                 })}

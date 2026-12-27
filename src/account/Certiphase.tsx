@@ -69,6 +69,7 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true } : { back: () => setSide('eproject') }),
   // everything that reads one is a good deal to fetch, and is only wanted once there is one to read
   readCertificate: async (pdf) => (await import('./certiphaseCerts')).readCertificate(pdf),
+  openPdf: async (pdf) => (await import('../platform/pdf')).openPdf(pdf),
   trouble: troubleLately,
   signOut: () => void leave(),
   async password(to) {

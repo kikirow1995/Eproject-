@@ -16,7 +16,7 @@ import { Tag } from '../ui/brand'
 import { Btn, Card, Choose, cls, Empty, Face, Faces, Item, LinkBtn, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Text, Tick } from '../ui/kit'
 import { Place, useClientOf, Ways } from '../ui/jobbits'
 import { close, go, oops, open, say, turn, useNav } from '../ui/nav'
-import { AddPhotos, isPhoto, isPicture, PHOTO_KINDS, Shots } from '../ui/photos'
+import { AddPhotos, isPhoto, isPicture, PHOTO_KINDS, SeeFile, Shots } from '../ui/photos'
 import { FILE_KIND } from '../model/choices'
 import { Stars } from '../ui/bonusbits'
 import { openThere } from '../ui/ways'
@@ -532,7 +532,7 @@ function Certs({ job }: { job: Job }) {
         {list.length ? (
           <div className="cp-list">
             {list.map((x) => (
-              <Item key={x.id} press={() => open(<CertForm was={x} />)}>
+              <Item key={x.id} press={() => open(<CertForm was={x} />)} act={<SeeFile id={x.file_id} name={`certificate ${x.number}`} />}>
                 <span className="cp-grow">
                   <span className="cp-b">{x.kind}</span>
                   <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[x.number, x.issued_on && `issued ${brief(x.issued_on)}`, x.next_on && `next due ${full(x.next_on)}`].filter(Boolean).join(' · ')}</span>

@@ -41,6 +41,14 @@ export interface CertRead {
   pdf: Blob
 }
 
+/** A PDF that has been opened, to be looked at a page at a time. */
+export interface Pdf {
+  pages: number
+  /** One page as a picture, with its longer side this many dots. */
+  page(n: number, side: number): Promise<{ data: string; w: number; h: number }>
+  close(): void
+}
+
 /** How the two are getting on with being kept the same: customers, and certificates with whoever they are for. */
 export interface Linked {
   busy: boolean
@@ -93,6 +101,8 @@ export interface Host {
   bar?: boolean
   /** Read what can be read of a certificate's PDF. Nothing, where it cannot be opened: it can be kept all the same. */
   readCertificate?: (pdf: File) => Promise<CertRead | undefined>
+  /** Open a PDF to be read here. One that cannot be fails, with `password` where that is why. Without this, one is handed over to be opened elsewhere. */
+  openPdf?: (pdf: Blob) => Promise<Pdf>
   signOut(): void
   /** What the app itself has noticed going wrong in the last few minutes, to go with what somebody says about it. */
   trouble?: () => string

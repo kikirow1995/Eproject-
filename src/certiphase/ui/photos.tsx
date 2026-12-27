@@ -1,14 +1,15 @@
-// Photos: adding them, a wall of small ones, looking at one, and signing with a finger.
+// Photos and papers: adding them, a wall of small ones, looking at one or reading it, and signing with a finger.
 
-import { Camera, ChevronLeft, ChevronRight, Download, EyeOff, FileText, ImagePlus, Trash2, X } from 'lucide-react'
+import { Camera, ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileText, ImagePlus, Send, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { addFile, openFile, TAKES, useFile, type Where } from '../data/files'
-import { add, del, set, useCp } from '../data/store'
+import { addFile, handOver, openFile, PDF, TAKES, useBlob, useFile, type Where } from '../data/files'
+import { add, del, set, useCp, useRow } from '../data/store'
 import { FILE_KIND } from '../model/choices'
 import type { Filed, FileKind, ID } from '../model/types'
 import { near, timeOf, dayOf } from '../model/when'
 import { Btn, type BtnProps, Choose, cls, Live, Name } from './kit'
 import { close, oops, open, say } from './nav'
+import { canRead, nextZoom, Pages } from './Pdf'
 
 export const isPicture = (f: Pick<Filed, 'type'>) => f.type.startsWith('image/')
 export const PHOTO_KINDS: FileKind[] = ['before', 'during', 'after', 'photo']
@@ -71,7 +72,7 @@ export function Shot({ f, press, tall }: { f: Filed; press?: () => void; tall?: 
   const online = useCp((s) => s.online)
   const inside = (
     <>
-      {isPicture(f) ? url && url === bad ? <span className="cp-xs">Image damaged</span> : url ? <img src={url} alt={f.caption || FILE_KIND[f.kind]} loading="lazy" onError={() => setBad(url)} /> : url === null ? <span className="cp-xs">{online ? 'Image missing' : 'Not available offline'}</span> : null : <FileText size={26} />}
+      {isPicture(f) ? url && url === bad ? <span className="cp-xs">Image damaged</span> : url ? <img src={url} alt={f.caption || FILE_KIND[f.kind]} loading="lazy" onError={() => setBad(url)} /> : url === null ? <span className="cp-xs">{online ? 'Image missing' : 'Not available offline'}</span> : null : <span className="cp-paper"><FileText size={26} /><span className="cp-xs cp-cut2">{f.name}</span></span>}
       {f.kind !== 'photo' && f.kind !== 'signature' && <b>{FILE_KIND[f.kind]}</b>}
       {f.hidden && (
         <i title="Visible to you only">
@@ -82,7 +83,7 @@ export function Shot({ f, press, tall }: { f: Filed; press?: () => void; tall?: 
     </>
   )
   return press ? (
-    <button type="button" className={cls('cp-shot', tall && 'tall', f.kind === 'signature' && 'cp-signature')} onClick={press} aria-label={f.caption || `${FILE_KIND[f.kind]} ${near(dayOf(f.created_at))}`}>
+    <button type="button" className={cls('cp-shot', tall && 'tall', f.kind === 'signature' && 'cp-signature')} onClick={press} aria-label={f.caption || (isPicture(f) ? '' : f.name) || `${FILE_KIND[f.kind]} ${near(dayOf(f.created_at))}`}>
       {inside}
     </button>
   ) : (
@@ -98,7 +99,74 @@ export const Shots = ({ files, children }: { files: Filed[]; children?: ReactNod
   </div>
 )
 
-/** One at a time, as big as it will go. */
+/** What is over the whole screen while something is looked at. */
+function Over({ name, title, under, acts, children, foot, way, from }: { name: string; title: ReactNode; under?: ReactNode; acts?: ReactNode; children: ReactNode; foot?: ReactNode; /** On to the next one, or back to the one before, where there is one. */ way?: (n: 1 | -1) => void; from?: [number, number] }) {
+  const box = useRef<HTMLDivElement>(null)
+  const down = useRef<number | undefined>(undefined)
+  useEffect(() => box.current?.focus(), [])
+  return (
+    <div
+      className="cp-look"
+      ref={box}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={name}
+      onKeyDown={(e) => {
+        if ((e.target as HTMLElement).tagName === 'INPUT') return
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          close()
+        }
+        if (e.key === 'ArrowLeft') way?.(-1)
+        if (e.key === 'ArrowRight') way?.(1)
+      }}
+      onPointerDown={(e) => (down.current = e.clientX)}
+      onPointerUp={(e) => {
+        const by = e.clientX - (down.current ?? e.clientX)
+        if (Math.abs(by) > 60 && e.pointerType !== 'mouse') way?.(by < 0 ? 1 : -1)
+      }}
+    >
+      <header>
+        <div className="cp-grow">
+          <div className="cp-b cp-cut2">{title}</div>
+          {under && <div className="cp-sm" style={{ opacity: 0.75 }}>{under}</div>}
+        </div>
+        {acts}
+        <button type="button" className="cp-round" aria-label="Close" onClick={close}>
+          <X size={24} />
+        </button>
+      </header>
+      <div className="cp-look-pic">
+        {children}
+        {way && from && from[0] > 0 && (
+          <button type="button" className="cp-look-way" onClick={() => way(-1)} aria-label="Previous">
+            <ChevronLeft size={28} />
+          </button>
+        )}
+        {way && from && from[0] < from[1] - 1 && (
+          <button type="button" className="cp-look-way next" onClick={() => way(1)} aria-label="Next">
+            <ChevronRight size={28} />
+          </button>
+        )}
+      </div>
+      {foot}
+    </div>
+  )
+}
+/** Nearer, further away, and on to somebody else or another app. */
+const PdfFoot = ({ zoom, setZoom, blob, name }: { zoom: number; setZoom: (z: number) => void; blob: Blob | null | undefined; name: string }) => (
+  <footer className="cp-pdf-foot">
+    <button type="button" className="cp-round" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(nextZoom(zoom, -1))}><ZoomOut size={20} /></button>
+    <span className="cp-num cp-sm" aria-live="polite">{Math.round(zoom * 100)}%</span>
+    <button type="button" className="cp-round" aria-label="Zoom in" title="Zoom in" disabled={zoom >= 3.5} onClick={() => setZoom(nextZoom(zoom, 1))}><ZoomIn size={20} /></button>
+    <span className="cp-grow" />
+    <Btn disabled={!blob} onClick={() => void handOver(blob!, name).catch(oops)}>{HELD ? <Send size={16} /> : <Download size={16} />}{HELD ? 'Send or save' : 'Download'}</Btn>
+  </footer>
+)
+const pageCount = (n: number | undefined) => (n ? `${n} ${n === 1 ? 'page' : 'pages'}` : '')
+
+/** One at a time, as big as it will go. A PDF is read here as well. */
 export function Look({ files, at }: { files: Filed[]; at: number }) {
   const [i, setI] = useState(at)
   const all = useCp((s) => s.all.files)
@@ -110,100 +178,98 @@ export function Look({ files, at }: { files: Filed[]; at: number }) {
   // the small one is shown until the full one is here, and in its place if that is damaged
   const [bad, setBad] = useState<string[]>([])
   const shown = [url, small].find((x) => x && !bad.includes(x))
-  const box = useRef<HTMLDivElement>(null)
-  const down = useRef<number | undefined>(undefined)
-  const to = (n: number) => setI((x) => Math.min(files.length - 1, Math.max(0, x + n)))
-  useEffect(() => box.current?.focus(), [])
+  const pdf = f.type === PDF && canRead()
+  const blob = useBlob(pdf ? f.path : undefined)
+  const [zoom, setZoom] = useState(1)
+  const [pages, setPages] = useState<number>()
   const mine = me.boss || f.by_id === me.id
+  const way = (n: number) => {
+    const to = Math.min(files.length - 1, Math.max(0, i + n))
+    if (to === i) return
+    setI(to)
+    setZoom(1)
+    setPages(undefined)
+  }
   return (
-    <div
-      className="cp-look"
-      ref={box}
-      tabIndex={-1}
-      role="dialog"
-      aria-modal="true"
-      aria-label={FILE_KIND[f.kind]}
-      onKeyDown={(e) => {
-        if ((e.target as HTMLElement).tagName === 'INPUT') return
-        if (e.key === 'Escape') {
-          e.stopPropagation()
-          close()
-        }
-        if (e.key === 'ArrowLeft') to(-1)
-        if (e.key === 'ArrowRight') to(1)
-      }}
-      onPointerDown={(e) => (down.current = e.clientX)}
-      onPointerUp={(e) => {
-        const by = e.clientX - (down.current ?? e.clientX)
-        if (Math.abs(by) > 60 && e.pointerType !== 'mouse') to(by < 0 ? 1 : -1)
-      }}
+    <Over
+      name={isPicture(f) ? FILE_KIND[f.kind] : f.name || FILE_KIND[f.kind]}
+      title={<>{isPicture(f) ? FILE_KIND[f.kind] : f.name || FILE_KIND[f.kind]}{files.length > 1 && <span style={{ opacity: 0.7 }}> {i + 1} of {files.length}</span>}</>}
+      under={<>{pages && `${pageCount(pages)}, `}<Name who={f.by_id} first />, {near(dayOf(f.created_at))} {timeOf(f.created_at)}</>}
+      way={way}
+      from={[i, files.length]}
+      acts={
+        <>
+          {!pdf && (
+            <button type="button" className="cp-round" aria-label="Download" title="Download" onClick={() => openFile(f).catch(oops)}>
+              <Download size={21} />
+            </button>
+          )}
+          {mine && (
+            <button
+              type="button"
+              className="cp-round"
+              aria-label="Delete"
+              title="Delete"
+              onClick={() => {
+                const was = f
+                del('files', f.id)
+                close()
+                say(isPicture(f) ? 'Photo deleted' : 'File deleted', { name: 'Undo', act: () => add('files', was) })
+              }}
+            >
+              <Trash2 size={20} />
+            </button>
+          )}
+        </>
+      }
+      foot={
+        <>
+          {pdf && <PdfFoot zoom={zoom} setZoom={setZoom} blob={blob} name={f.name || 'Certiphase.pdf'} />}
+          {mine && isPicture(f) && (
+            <footer>
+              <Live value={f.caption} save={(caption) => set('files', f.id, { caption })} placeholder="Add a caption" aria-label="Caption" />
+              {PHOTO_KINDS.includes(f.kind) && <Choose label="Stage" value={f.kind} set={(kind) => set('files', f.id, { kind })} options={PHOTO_KINDS.map((k) => [k, FILE_KIND[k]])} />}
+            </footer>
+          )}
+          {!mine && f.caption && <footer>{f.caption}</footer>}
+        </>
+      }
     >
-      <header>
-        <div className="cp-grow">
-          <div className="cp-b">
-            {FILE_KIND[f.kind]}
-            {files.length > 1 && <span style={{ opacity: 0.7 }}> {i + 1} of {files.length}</span>}
-          </div>
-          <div className="cp-sm" style={{ opacity: 0.75 }}>
-            <Name who={f.by_id} first />, {near(dayOf(f.created_at))} {timeOf(f.created_at)}
-          </div>
+      {isPicture(f) ? (
+        shown ? <img src={shown} alt={f.caption || FILE_KIND[f.kind]} draggable={false} onError={() => setBad([...bad, shown])} /> : <p>{url || small ? 'This image is damaged.' : url !== null ? 'Loading…' : online ? 'This image is missing.' : 'This image is not on this device and cannot be downloaded while offline.'}</p>
+      ) : pdf && blob !== null ? (
+        <Pages key={f.id} blob={blob} zoom={zoom} setZoom={setZoom} got={setPages} />
+      ) : pdf ? (
+        <p>{online ? 'This file is missing.' : 'This file is not on this device and cannot be downloaded while offline.'}</p>
+      ) : (
+        <div className="cp-col" style={{ alignItems: 'center' }}>
+          <FileText size={60} />
+          <p>{f.name}</p>
+          <Btn as="lead" onClick={() => openFile(f).catch(oops)}>
+            Open file
+          </Btn>
         </div>
-        <button type="button" className="cp-round" aria-label="Download" title="Download" onClick={() => openFile(f).catch(oops)}>
-          <Download size={21} />
-        </button>
-        {mine && (
-          <button
-            type="button"
-            className="cp-round"
-            aria-label="Delete"
-            title="Delete"
-            onClick={() => {
-              const was = f
-              del('files', f.id)
-              close()
-              say('Photo deleted', { name: 'Undo', act: () => add('files', was) })
-            }}
-          >
-            <Trash2 size={20} />
-          </button>
-        )}
-        <button type="button" className="cp-round" aria-label="Close" onClick={close}>
-          <X size={24} />
-        </button>
-      </header>
-      <div className="cp-look-pic">
-        {isPicture(f) ? (
-          shown ? <img src={shown} alt={f.caption || FILE_KIND[f.kind]} draggable={false} onError={() => setBad([...bad, shown])} /> : <p>{url || small ? 'This image is damaged.' : url !== null ? 'Loading…' : online ? 'This image is missing.' : 'This image is not on this device and cannot be downloaded while offline.'}</p>
-        ) : (
-          <div className="cp-col" style={{ alignItems: 'center' }}>
-            <FileText size={60} />
-            <p>{f.name}</p>
-            <Btn as="lead" onClick={() => openFile(f).catch(oops)}>
-              Open file
-            </Btn>
-          </div>
-        )}
-        {i > 0 && (
-          <button type="button" className="cp-look-way" onClick={() => to(-1)} aria-label="Previous">
-            <ChevronLeft size={28} />
-          </button>
-        )}
-        {i < files.length - 1 && (
-          <button type="button" className="cp-look-way next" onClick={() => to(1)} aria-label="Next">
-            <ChevronRight size={28} />
-          </button>
-        )}
-      </div>
-      {mine && isPicture(f) && (
-        <footer>
-          <Live value={f.caption} save={(caption) => set('files', f.id, { caption })} placeholder="Add a caption" aria-label="Caption" />
-          {PHOTO_KINDS.includes(f.kind) && <Choose label="Stage" value={f.kind} set={(kind) => set('files', f.id, { kind })} options={PHOTO_KINDS.map((k) => [k, FILE_KIND[k]])} />}
-        </footer>
       )}
-      {!mine && f.caption && <footer>{f.caption}</footer>}
-    </div>
+    </Over>
   )
 }
+/** Straight to the file that goes with something, where there is one. */
+export function SeeFile({ id, name }: { id: ID | null; /** What it is of, for somebody who cannot see where the button is. */ name: string }) {
+  const f = useRow('files', id)
+  return f ? <Btn small aria-label={`View ${name}`} onClick={(e) => (e.stopPropagation(), open(<Look files={[f]} at={0} />))}><Eye size={16} />View</Btn> : null
+}
+/** Read a PDF that is not filed anywhere, or not yet. */
+export function ReadPdf({ blob, name, title = name }: { blob: Blob; name: string; title?: string }) {
+  const [zoom, setZoom] = useState(1)
+  const [pages, setPages] = useState<number>()
+  return (
+    <Over name={title} title={title} under={pageCount(pages)} foot={<PdfFoot zoom={zoom} setZoom={setZoom} blob={blob} name={name} />}>
+      <Pages blob={blob} zoom={zoom} setZoom={setZoom} got={setPages} />
+    </Over>
+  )
+}
+/** Read one here, or hand it over where there is nothing here to read it with. */
+export const readPdf = (blob: Blob, name: string, title?: string): void => void (canRead() ? open(<ReadPdf blob={blob} name={name} title={title} />) : handOver(blob, name).catch(oops))
 
 /** Somewhere to sign with a finger. `got` is given the picture of it each time it changes. */
 export function Sign({ got }: { got: (b: Blob | null) => void }) {

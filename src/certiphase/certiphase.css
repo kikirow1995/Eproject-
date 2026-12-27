@@ -876,7 +876,8 @@
 .cp-list > * + div > .cp-item {
   border-top: 1px solid var(--line);
 }
-.cp-item > svg:first-child:not(.cp-go) {
+.cp-item > svg:first-child:not(.cp-go),
+.cp-item-in > svg:first-child {
   color: var(--ink-3);
 }
 /* the rest of a long list */
@@ -1947,6 +1948,60 @@ button.cp-shot:hover img {
   object-fit: contain;
   border-radius: 4px;
 }
+/* a PDF: its pages one under another */
+.cp-look-pic:has(> .cp-pdf) {
+  display: block;
+  padding: 0;
+}
+.cp-pdf {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #2a2e34;
+  touch-action: pan-y;
+  outline-offset: -3px;
+}
+.cp-pdf.in {
+  touch-action: pan-x pan-y;
+}
+.cp-pdf-pages {
+  margin: 0 auto;
+  padding: 8px 0 4px;
+}
+.cp-pdf-page {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-bottom: 10px;
+  background: #fff;
+  color: #5b636e;
+}
+.cp-pdf-page img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+.cp-pdf p {
+  padding: 24px;
+  text-align: center;
+}
+.cp-look > .cp-pdf-foot {
+  flex-wrap: nowrap;
+  align-items: center;
+  padding-top: 8px;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  padding-left: 10px;
+}
+.cp-pdf-foot > .cp-num {
+  min-width: 44px;
+  text-align: center;
+}
+.cp-look .cp-round:disabled {
+  opacity: 0.35;
+}
 .cp-look-way {
   position: absolute;
   left: 10px;
@@ -2244,6 +2299,16 @@ button.cp-shot:hover img {
 }
 .cp-week .now b {
   color: var(--ink);
+}
+/* all of a line but the button at the end of it */
+.cp-item-in {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  align-self: stretch;
+  gap: inherit;
+  min-width: 0;
+  text-align: left;
 }
 .cp-stretch {
   align-self: stretch;

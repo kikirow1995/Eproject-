@@ -14,6 +14,7 @@ import { Btn, Card, Empty, Head, Item, LinkBtn, Live, Pill, Search, sure, useSom
 import { useWidth } from '../ui/brand'
 import { JobRow } from '../ui/jobbits'
 import { go, open, say, useNav } from '../ui/nav'
+import { SeeFile } from '../ui/photos'
 import { drawerFor } from './Archive'
 import { Figure } from './BossHome'
 import { ClientForm, NewJob } from './JobForm'
@@ -196,7 +197,7 @@ function Papers({ client, list }: { client: ID; list: Cert[] }) {
       {list.length ? (
         <div className="cp-list">
           {shown.map((x) => (
-            <Item key={x.id} press={() => open(<CertForm was={x} />)}>
+            <Item key={x.id} press={() => open(<CertForm was={x} />)} act={<SeeFile id={x.file_id} name={`certificate ${x.number}`} />}>
               <span className="cp-grow">
                 <span className="cp-b cp-cut" style={{ display: 'block' }}>{x.kind}</span>
                 <span className="cp-2 cp-sm">{[x.number, x.issued_on && full(x.issued_on), jobs[x.job_id ?? '']?.number].filter(Boolean).join(' · ')}</span>

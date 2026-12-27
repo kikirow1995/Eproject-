@@ -180,6 +180,22 @@ export function useFile(path: string | null | undefined): string | null | undefi
   }, [path, online])
   return held ?? (got && got.path === path ? got.url : undefined)
 }
+/** A file itself, once it is here. `null`: it could not be had. Nothing is fetched without a path. */
+export function useBlob(path: string | null | undefined): Blob | null | undefined {
+  const [got, setGot] = useState<{ path: string; blob: Blob | null }>()
+  const online = useCp((s) => s.online)
+  const have = !!got?.blob && got.path === path
+  useEffect(() => {
+    if (!path || have) return
+    let on = true
+    blobOf(path).then(
+      (blob) => on && setGot({ path, blob }),
+      () => on && setGot({ path, blob: null }),
+    )
+    return () => void (on = false)
+  }, [path, online, have])
+  return got && got.path === path ? got.blob : undefined
+}
 /** Forget the addresses: somebody else is looking now. */
 export function letGo(): void {
   for (const u of urls.values()) URL.revokeObjectURL(u)
