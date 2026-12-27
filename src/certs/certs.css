@@ -1117,3 +1117,8 @@
     align-self: start;
   }
 }
+
+/* how many ways the board has, asked for in a line with the buttons */
+.cx-ways {
+  width: 76px;
+}

@@ -11,13 +11,19 @@ import { ACCENT, AMBER, BAR, clip as clipTo, folded, GREEN, INK, LINE, MUTED, RE
 import { fileName, frontOf } from './front'
 import { certPhotos, changesIn, issuer } from './life'
 import { certNo, revLabel } from './numbering'
-import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, CIRCUIT_COLS, EXPECTED_MARK, EXPECTED_NOTE, FIRST_RESULT, isCode, isExpectedIn, itemLabel, numbered, observations, OPTIONAL_ROLES, rows, sigKey, str, WIRING_CODES, type FieldDef, type FormDef, type SignRole } from './schema'
+import { drawSchedule } from './schedulePdf'
+import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, EXPECTED_MARK, EXPECTED_NOTE, isCode, isExpectedIn, itemLabel, numbered, observations, OPTIONAL_ROLES, rows, sigKey, str, type FieldDef, type FormDef, type SignRole } from './schema'
 
 const WHITE: RGB = [255, 255, 255]
 const PALE: RGB = [248, 249, 251]
 const M = 12
 const TOP = 33
+/** On a page that lies on its side the heading is kept low, and the schedule has the rest. */
+const TOP_WIDE = 23.4
 const FOOT = 13
+
+/** Whoever signs for the testing: they are named on the schedule of results as well. */
+const TESTED = new Set(['inspection', 'inspector'])
 
 const outcomeColour = (o: string): RGB | undefined => (o === 'C1' || o === 'C2' || o === '✗' || o === 'Fail' || o === 'No' ? RED : o === 'C3' || o === 'FI' ? AMBER : o === '✓' || o === 'Pass' ? GREEN : undefined)
 
@@ -44,7 +50,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   const newPage = (wantLandscape = landscape) => {
     doc.addPage('a4', wantLandscape ? 'landscape' : 'portrait')
     landscape = wantLandscape
-    y = TOP
+    y = landscape ? TOP_WIDE : TOP
   }
   const ensure = (h: number) => {
     if (y + h > H() - FOOT) newPage()
@@ -339,6 +345,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
 
   // the schedules of circuits go at the back, on pages of their own that lie on their side
   for (const sec of [...form.sections].sort((a, b) => Number(a.kind === 'boards') - Number(b.kind === 'boards'))) {
+    // the testers are named on the schedules, where there are any
+    if (sec.id === 'instruments' && boards(data).length && form.sections.some((x) => x.kind === 'boards')) continue
     if (sec.kind !== 'boards') orient(false)
     switch (sec.kind) {
       case 'fields': {
@@ -427,66 +435,38 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
           paragraph('No schedule recorded on this certificate.', 8, INK, 2.5)
           break
         }
-        const totalW = CIRCUIT_COLS.reduce((n, c) => n + (c.w ?? 3), 0)
-        const details = FIRST_RESULT
-        newPage(true)
-        const avail = W() - 2 * M
-        // what the letters stand for is said once, after the last of them
-        font(5.8)
-        const key = [CIRCUIT_COLS.filter((c) => c.short && c.short !== c.label).map((c) => `${c.short} = ${c.label}`).join(' · '), WIRING_CODES].flatMap((x) => wrap(T(x), avail))
-        const keyHeight = key.length * 2.6 + 2
-        for (const [i, b] of list.entries()) {
-          const last = i === list.length - 1
-          const title = `${sec.title} — ${b.f.name || 'Distribution board'}`
-          const head = layBoxes(BOARD_FIELDS, (fd) => b.f[fd.id], 24)
-          const body = layTable(
-            {
-              head: [
-                [
-                  { content: 'CIRCUIT DETAILS', colSpan: details, styles: { halign: 'center' } },
-                  { content: 'TEST RESULTS', colSpan: CIRCUIT_COLS.length - details, styles: { halign: 'center' } },
-                ],
-                CIRCUIT_COLS.map((c) => T(c.short ?? c.label)),
-              ],
-              body: b.circuits.length ? b.circuits.map((r) => CIRCUIT_COLS.map((c) => T(str(r[c.id]) + (r[c.id] && isExpectedIn(r, c.id) ? EXPECTED_MARK : '')))) : [[{ content: 'No circuits recorded.', colSpan: CIRCUIT_COLS.length }]],
-              styles: { font: FONT, fontSize: 6.3, cellPadding: { vertical: 1, horizontal: 0.7 }, textColor: INK, lineColor: LINE, lineWidth: 0.2, overflow: 'linebreak', valign: 'middle', halign: 'center' },
-              headStyles: { font: FONT, fontStyle: 'bold', fontSize: 5.8, fillColor: BAR, textColor: INK, lineColor: LINE, lineWidth: 0.2, halign: 'center', valign: 'bottom' },
-              columnStyles: Object.fromEntries(CIRCUIT_COLS.map((c, i) => [i, { cellWidth: (avail * (c.w ?? 3)) / totalW, halign: c.id === 'desc' || c.id === 'remarks' ? 'left' : 'center' }])),
-              didParseCell: (h) => {
-                if (h.section !== 'body') return
-                const col = CIRCUIT_COLS[h.column.index]
-                if (col && b.circuits.length) keepWhole(h.cell, (avail * (col.w ?? 3)) / totalW, 0.7)
-                if (col?.type === 'tick') {
-                  const c = outcomeColour(b.circuits[h.row.index]?.[col.id] ?? '')
-                  if (c) h.cell.styles.textColor = c
-                }
+        const signed = form.sections.flatMap((x) => (x.kind === 'signatures' ? x.roles : [])).find((r) => TESTED.has(r.id))
+        const by = (part: string) => str(data[sigKey(signed!.id, part)])
+        const tester = signed && { name: by('name'), position: by('position'), date: dateText(by('date')), signature: await loadImage(by('signature')) }
+        const used = form.sections.find((x) => x.id === 'instruments')
+        for (const board of list) {
+          newPage(true)
+          const about = layBoxes(BOARD_FIELDS, (fd) => board.f[fd.id], 24)
+          drawSchedule({
+            doc,
+            font,
+            T,
+            M,
+            top: TOP_WIDE,
+            bottom: H() - FOOT,
+            title: `${sec.title} — ${board.f.name || 'Distribution board'}`,
+            board,
+            boxes: {
+              h: about.reduce((n, x) => n + x.h, 0),
+              draw: (at) => {
+                y = at
+                drawBoxes(about)
               },
             },
-            title,
-            // room for the key under the last one
-            last ? keyHeight : 0,
-          )
-          const expected = b.circuits.some((r) => CIRCUIT_COLS.some((c) => r[c.id] && isExpectedIn(r, c.id)))
-          // small boards share a page; one that would run over the foot of this one starts on the next
-          if (i && y + 8.2 + head.reduce((n, x) => n + x.h, 3) + tall(body.head) + tall(body.body) + 3.5 + (expected ? 4 : 0) + (last ? keyHeight : 0) > H() - FOOT) newPage(true)
-          sectionTitle(title, 0)
-          drawBoxes(head)
-          drawTable(body)
-          // said in full under the table, where nobody can miss it
-          if (expected) {
-            ensure(6)
-            font(7.6, true)
-            doc.text(T(EXPECTED_NOTE), M, y + 0.4)
-            y += 4
-          }
+            heading: (text, at) => {
+              y = at
+              sectionTitle(text, 0)
+            },
+            newPage: () => newPage(true),
+            instruments: used?.kind === 'fields' ? used.fields.map((fd) => [fd.label, str(data[fd.id])]) : undefined,
+            tester,
+          })
         }
-        font(5.8, false, MUTED)
-        for (const ln of key) {
-          ensure(2.8)
-          doc.text(ln, M, y)
-          y += 2.6
-        }
-        y += 2
         break
       }
 
@@ -654,10 +634,15 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     const w = W()
     const h = H()
     let x = M
+    // on its side: nearer the top, and less of it
+    const wide = w > h
+    const up = wide ? 2.6 : 0
+    const tall = wide ? 13.4 : 18.4
+    const line = wide ? 20.6 : 29.2
     if (logo) {
-      const k = Math.min(34 / logo.w, 18.4 / logo.h)
+      const k = Math.min(34 / logo.w, tall / logo.h)
       try {
-        doc.addImage(logo.data, logo.type, M, 9 + (18.4 - logo.h * k) / 2, logo.w * k, logo.h * k)
+        doc.addImage(logo.data, logo.type, M, (wide ? 6 : 9) + (tall - logo.h * k) / 2, logo.w * k, logo.h * k)
         x = M + logo.w * k + 3.5
       } catch {
         /* no logo */
@@ -665,7 +650,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     }
     // the title takes only as much of the width as its two lines need, and leaves the rest to the company
     font(11, true)
-    let rightW = 66
+    let rightW = wide ? 120 : 66
     while (rightW < 108 && wrap(T(form.title.toUpperCase()), rightW).length > 2) rightW += 3
     const leftW = w - x - rightW - M - 4
     // the whole of the company's name, always: smaller where it is long, and over two lines where it is longer still
@@ -675,28 +660,28 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     while (size > 8.4 && doc.getTextWidth(name) > leftW) font((size -= 0.3), true)
     while (size > 6 && wrap(name, leftW).length > 2) font((size -= 0.3), true)
     const lines = wrap(name, leftW)
-    doc.text(lines, x, lines.length > 1 ? 11.6 : 13)
-    const below = 16.8 + (lines.length > 1 ? 1.6 : 0)
+    doc.text(lines, x, (lines.length > 1 ? 11.6 : 13) - up)
+    const below = 16.8 - up - (wide ? 0.6 : 0) + (lines.length > 1 ? 1.6 : 0)
     const contact = [addressLines(co.address, co.postcode, co.name).join(', '), [co.phone, co.email, co.website].filter(Boolean).join(' · '), [co.scheme, co.registration && `Reg. no. ${co.registration}`].filter(Boolean).join(' · ')].filter(Boolean)
     // everything there is to say, set a little smaller where it would run past the line beneath
     let small = 6.8
     font(small, false, MUTED)
     const said = () => contact.flatMap((c) => folded(doc, T(c), leftW))
-    while (small > 5 && below + (said().length - 1) * lineH(small) > 27.8) font((small -= 0.2), false, MUTED)
+    while (small > 5 && below + (said().length - 1) * lineH(small) > line - 1.4) font((small -= 0.2), false, MUTED)
     // the first page has it all in the box beneath
     if (i > 1) doc.text(said(), x, below)
 
     font(11, true)
     const title = wrap(T(form.title.toUpperCase()), rightW).slice(0, 2)
-    doc.text(title, w - M, 12.6, { align: 'right' })
+    doc.text(title, w - M, 12.6 - up, { align: 'right' })
     font(6.8, false, MUTED)
-    doc.text(T(form.standard), w - M, 12.6 + title.length * 4.6, { align: 'right' })
+    doc.text(T(form.standard), w - M, 12.6 - up + title.length * 4.6, { align: 'right' })
     font(8.6, true)
-    doc.text(T(`No. ${no}`), w - M, 16.4 + title.length * 4.6, { align: 'right' })
+    doc.text(T(`No. ${no}`), w - M, 16.4 - up - (wide ? 0.4 : 0) + title.length * 4.6, { align: 'right' })
 
     doc.setDrawColor(...ACCENT)
     doc.setLineWidth(0.6)
-    doc.line(M, 29.2, w - M, 29.2)
+    doc.line(M, line, w - M, line)
 
     doc.setDrawColor(...LINE)
     doc.setLineWidth(0.2)

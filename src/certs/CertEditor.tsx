@@ -10,7 +10,7 @@ import { settingsOn } from '../model/company'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
 import { useKept } from '../platform/kept'
-import { confirmDialog, fmtDate, PHONE, useIsPhone, useScreen } from '../ui/kit'
+import { confirmDialog, fmtDate, NumInput, PHONE, useIsPhone, useScreen } from '../ui/kit'
 import { Logo } from '../ui/Company'
 import { CheckModal, PullModal, ScopeModal } from './CertDialogs'
 import { NewFrom } from './NewCert'
@@ -41,7 +41,8 @@ import { gist, isFinished, type At } from './parts'
 import { gapsIn, workedOut } from './quick'
 import { followedBy, isStale, mayNotify, remedialsFor, statusChip, statusLabel, stillDue, toNotify, unsettled } from './register'
 import { SchedGrid, type GoTo } from './SchedGrid'
-import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, hasReadings, observations, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef } from './schema'
+import { blank, BOARD_FIELDS, BOARD_RESULTS, boards, CIRCUIT_COLS, expectedIn, FIRST_RESULT, hasReadings, isSpare, observations, rows, sectionProgress, str, tblKey, WIRING_CODES, type BoardSched, type FormDef, type Row } from './schema'
+import { freeWays, unlisted, upTo, withSpares } from './spare'
 import { sentTo } from './sending'
 import { SaveTemplate, UseTemplate } from './TemplateSheets'
 import { UsualSheet } from './UsualSheet'
@@ -111,6 +112,7 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
       {list.map((b, i) => {
         const open = isOpen(b, i)
         const details = shown[`f${b.id}`] ?? !tight
+        const circuits = b.circuits.filter((r) => !isSpare(r)).length
         const gaps = bare ? 0 : b.circuits.reduce((n, r) => n + (gapsIn(r) ? 1 : 0), 0)
         return (
           <div key={b.id} className="card col gap12">
@@ -118,7 +120,7 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
               {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
               <h3 className="grow ellipsis">{b.f.name || 'Distribution board'}</h3>
               <span className="tiny muted" style={{ whiteSpace: 'nowrap' }}>
-                {b.circuits.length} circuit{b.circuits.length === 1 ? '' : 's'}
+                {circuits} circuit{circuits === 1 ? '' : 's'}
               </span>
               {!locked && gaps > 0 && <span className="cx-gap">{gaps} with gaps</span>}
               <button
@@ -150,7 +152,7 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
                     ))}
                   </Boxes>
                 )}
-                <SchedGrid columns={bare ? PLAIN_COLS : CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" mark={`b${i}`} split={bare ? undefined : FIRST_RESULT} gaps={bare ? undefined : gapsIn} work={bare ? undefined : (r, col) => workedOut(r, col, b.f)} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
+                <SchedGrid columns={bare ? PLAIN_COLS : CIRCUIT_COLS} rows={b.circuits} addLabel="Add circuit" extra={bare ? undefined : <SpareWays board={b} onChange={(r) => upd(i, (x) => ({ ...x, circuits: r }))} />} mark={`b${i}`} split={bare ? undefined : FIRST_RESULT} gaps={bare ? undefined : gapsIn} work={bare ? undefined : (r, col) => workedOut(r, col, b.f)} locked={locked} goto={goto} onChange={(r, key) => upd(i, (x) => ({ ...x, circuits: r }), key && `bc${i}${key}`)} />
               </>
             )}
           </div>
@@ -160,6 +162,41 @@ export function Boards({ data, set, locked, goto, onPull, onAcross, onAfresh, fo
       <Carried data={data} set={set} />
       <div className="tiny faint">{WIRING_CODES}</div>
     </div>
+  )
+}
+
+/** The ways with nothing on them, listed as spare. How many there are is known where the board is drawn, and asked for where it is not. */
+function SpareWays({ board, onChange }: { board: BoardSched; onChange: (rows: Row[]) => void }) {
+  const p = useProject()
+  const free = freeWays(p, board.id)
+  const [ways, setWays] = useState<number>()
+  const [asking, setAsking] = useState(false)
+  const add = (of: string[]) => {
+    const n = unlisted(board.circuits, of).length
+    if (n) onChange(withSpares(board.circuits, of))
+    said(n ? `${n} spare way${n === 1 ? '' : 's'} listed` : 'Every way has a line already')
+    setAsking(false)
+  }
+  if (free && !unlisted(board.circuits, free).length) return null
+  if (asking)
+    return (
+      <form className="row wrap" style={{ gap: 6 }} onSubmit={(e) => (e.preventDefault(), ways && add(upTo(Math.min(ways, 200))))}>
+        <label className="row small" style={{ gap: 6 }}>
+          Ways on this board
+          <NumInput value={ways} onChange={setWays} min={1} className="input cx-ways" />
+        </label>
+        <button type="submit" className="btn sm primary" disabled={!ways}>
+          List them
+        </button>
+        <button type="button" className="btn sm" onClick={() => setAsking(false)}>
+          Cancel
+        </button>
+      </form>
+    )
+  return (
+    <button type="button" className="btn sm" onClick={() => (free ? add(free) : setAsking(true))} title="A line for each way with nothing on it">
+      <ListPlus size={14} /> Add spare ways
+    </button>
   )
 }
 

@@ -3,7 +3,7 @@
 
 import type { CheckRow } from './check'
 import { dayInFull } from './front'
-import { allItems, blank, boards, chkKey, isCode, observations, rows, sectionProgress, sigKey, str, type FieldDef, type SectionDef } from './schema'
+import { allItems, blank, boards, chkKey, isCode, isSpare, observations, rows, sectionProgress, sigKey, str, type FieldDef, type SectionDef } from './schema'
 
 type Data = Record<string, unknown>
 
@@ -54,7 +54,7 @@ export function gist(s: SectionDef, data: Data): string {
     }
     case 'boards': {
       const list = boards(data)
-      return list.length ? `${several(list.length, 'board')} · ${several(list.reduce((n, b) => n + b.circuits.length, 0), 'circuit')}` : 'Nothing on it yet'
+      return list.length ? `${several(list.length, 'board')} · ${several(list.reduce((n, b) => n + b.circuits.filter((r) => !isSpare(r)).length, 0), 'circuit')}` : 'Nothing on it yet'
     }
     case 'table': {
       const n = rows(data, s.id).length

@@ -10,6 +10,7 @@ import { autofill, boxesAbout, DAY_READINGS, fieldIds, gave, selfOf, withoutRead
 import { readingsMark, takesCircuits } from './covers'
 import { minorWorksValues, MW_BOX, projectObservations } from './gives'
 import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, isExpectedIn, keepCode, markExpected, NA_BOARD, NA_COLS, notHere, observations, RESULT_COLS, rows, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
+import { isSpareLine, withoutTaken } from './spare'
 
 type ObsPart = 'code' | 'text' | 'where' | 'circuit' | 'item'
 
@@ -159,7 +160,7 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
       const bname = ob.f.name || nb.f.name || 'Board'
       for (const f of BOARD_FIELDS) weigh({ kind: 'board', board: ob.id, id: f.id }, `${bname} — ${f.label}`, ob.f[f.id] ?? '', nb.f[f.id] ?? '', gb?.f[f.id], { na: NA_BOARD.has(f.id), reading: BOARD_RESULTS.has(f.id) })
       for (const nr of nb.circuits) {
-        const ri = ob.circuits.findIndex((r) => (r.cid ? r.cid === nr.cid : (r.no ?? '').trim() === nr.no))
+        const ri = ob.circuits.findIndex((r) => (r.cid ? r.cid === nr.cid : !isSpareLine(r) && (r.no ?? '').trim() === nr.no))
         if (ri < 0) {
           plan.newRows.push({ board: ob.id, boardName: bname, row: nr })
           continue
@@ -369,6 +370,8 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
     }
     if (plan.newBoards.length) data.boards = [...list, ...plan.newBoards.map((b) => ({ ...b, circuits: b.circuits.map(moved) }))]
   }
+  // a way that was spare has something on it now
+  for (const b of boards(data)) b.circuits = withoutTaken(b.circuits)
   if (take.tables)
     for (const t of plan.tables) {
       const now = (data[t.key] as Row[] | undefined) ?? []

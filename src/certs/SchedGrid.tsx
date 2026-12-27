@@ -4,7 +4,7 @@
 // with the same marks under the box being filled.
 
 import { ArrowDownToLine, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
-import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useStore } from '../model/store'
 import { useIsPhone } from '../ui/kit'
 import { colKey, remember, saved } from './phrases'
@@ -85,6 +85,8 @@ export function SchedGrid(props: {
   rows: Row[]
   onChange: (rows: Row[], key?: string) => void
   addLabel?: string
+  /** Beside the button that adds a line. */
+  extra?: ReactNode
   /** Start of the box marks: `b0` gives `b0:r3:zs`. */
   mark: string
   /** Column where a second group begins, given a heavier line. */
@@ -248,9 +250,12 @@ export function SchedGrid(props: {
   }
 
   const addBtn = (
-    <button type="button" className="btn sm cx-edit" style={{ marginTop: 8 }} onClick={add}>
-      <Plus size={14} /> {props.addLabel ?? 'Add row'}
-    </button>
+    <div className="row wrap cx-edit" style={{ marginTop: 8, gap: 6 }}>
+      <button type="button" className="btn sm" onClick={add}>
+        <Plus size={14} /> {props.addLabel ?? 'Add row'}
+      </button>
+      {props.extra}
+    </div>
   )
 
   if (phone)

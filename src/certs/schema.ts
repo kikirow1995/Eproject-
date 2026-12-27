@@ -331,8 +331,19 @@ export function reading(v: unknown): number | undefined {
   return m ? Number(m[1].replace(',', '.')) : undefined
 }
 
-export const WIRING_CODES =
-  'Type of wiring: A thermoplastic insulated/sheathed cables · B thermoplastic cables in metallic conduit · C thermoplastic cables in non-metallic conduit · D thermoplastic cables in metallic trunking · E thermoplastic cables in non-metallic trunking · F thermoplastic SWA cables · G thermosetting SWA cables · H mineral-insulated cables · O other'
+/** What the letters for the type of wiring stand for. */
+export const WIRING_KEY: [letter: string, says: string][] = [
+  ['A', 'Thermoplastic insulated/sheathed cables'],
+  ['B', 'Thermoplastic cables in metallic conduit'],
+  ['C', 'Thermoplastic cables in non-metallic conduit'],
+  ['D', 'Thermoplastic cables in metallic trunking'],
+  ['E', 'Thermoplastic cables in non-metallic trunking'],
+  ['F', 'Thermoplastic SWA cables'],
+  ['G', 'Thermosetting SWA cables'],
+  ['H', 'Mineral-insulated cables'],
+  ['O', 'Other'],
+]
+export const WIRING_CODES = `Type of wiring: ${WIRING_KEY.map(([k, v]) => `${k} ${v[0].toLowerCase()}${v.slice(1)}`).join(' · ')}`
 
 /** Items added on a certificate are kept as X1, X2 …, and shown and printed as A1, A2 … under a heading of their own. */
 export const isAdded = (no: string): boolean => /^X\d+$/.test(no)
