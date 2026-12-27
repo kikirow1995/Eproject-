@@ -513,7 +513,7 @@ export function TodoForm({ was, staff }: { was?: Todo; staff?: ID[] }) {
           <Chip on={pays === 'need'} press={() => (setPays('need'), !x.bonus_id && bonuses.length === 1 && put({ bonus_id: bonuses[0].id }))}>Required for a bonus scheme</Chip>
           <Chip on={pays === 'own'} press={() => setPays('own')}>Pays its own amount</Chip>
         </div>
-        <p className="cp-hint">{pays === 'no' ? 'No effect on pay or bonuses.' : pays === 'need' ? 'The scheme only pays an employee once every linked task due in that period has been signed off.' : 'The amount is awarded each time you sign the task off.'}{pays !== 'no' && some && x.staff.some((s) => all.staff[s]?.boss) ? ' This applies to employees only, not to you.' : ''}</p>
+        <p className="cp-hint">{pays === 'no' ? 'No effect on pay or bonuses.' : pays === 'need' ? 'The scheme only pays an employee once every linked task due in that period has been signed off.' : 'The amount is awarded each time you sign the task off.'}{some && x.staff.some((s) => all.staff[s]?.boss) && (pays === 'own' || (pays === 'need' && !bonuses.some((b) => b.id === x.bonus_id && b.staff.some((s) => all.staff[s]?.boss)))) ? ' This applies to employees only, not to you.' : ''}</p>
       </Named>}
       {pays === 'need' && (bonuses.length ? <Choose label="Bonus scheme" value={x.bonus_id ?? ''} set={(id) => put({ bonus_id: id || null })} options={[['', 'Select a scheme'], ...bonuses.map((b): [string, string] => [b.id, b.name])]} /> : <Note as="info">You have not set up a bonus scheme yet. Create one under Bonuses, then link this task to it.</Note>)}
       {pays === 'own' && <><Pounds label="Amount" value={x.pence || null} set={(v) => put({ pence: v ?? 0 })} /><HowPaid value={x} set={(v) => put(v)} /></>}

@@ -3,8 +3,8 @@
 import { Award, Camera, Clock, FileBadge, Gauge, ListChecks, type LucideIcon, PoundSterling, Star, Target as TargetIcon, Users } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { measuresOf, useCp, useRows } from '../data/store'
-import { amount, goalOf, isFor, type Marks, marksOf, METRICS, type Period, periodOf, type Result, resultFor, stepsFor, tidy } from '../model/bonus'
-import { isMany, type Stand, stands } from '../model/checks'
+import { amount, goalOf, isFor, type Marks, marksOf, METRICS, type Period, periodOf, type Result, resultFor, scoreOf, SPANS, stepsFor, tidy } from '../model/bonus'
+import { doneOf, isDaily, isMany, perDay, type Stand, stands } from '../model/checks'
 import { measure } from '../model/measure'
 import { pounds } from '../model/money'
 import type { Bonus, Day, ID, Measure, Metric, Step } from '../model/types'
@@ -57,7 +57,8 @@ export const useMarks = (): Marks => marksOf(useCp((s) => s.all))
 /** How somebody is doing at each of their bonuses, in the stretch that a day falls in. */
 export function useDoing(who: ID, day: Day = today()): Doing[] {
   const bonuses = useRows('bonuses')
-  const mine = useMemo(() => bonuses.filter((b) => b.active && isFor(b, who)).sort((a, b) => a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1)), [bonuses, who])
+  const boss = useCp((s) => !!s.all.staff[who]?.boss)
+  const mine = useMemo(() => bonuses.filter((b) => b.active && isFor(b, { id: who, boss })).sort((a, b) => a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1)), [bonuses, who, boss])
   const measured = useMeasures(mine.map((b) => periodOf(b.period, day)))
   const marks = useMarks()
   return mine.map((bonus) => {
@@ -66,13 +67,13 @@ export function useDoing(who: ID, day: Day = today()): Doing[] {
   })
 }
 export const doingOf = (bonus: Bonus, who: ID, period: Period, m: Measure[], marks: Marks): Doing => ({
-  bonus, period, steps: tidy(stepsFor(bonus, bonus.who === 'team' ? null : who, marks.targets)), result: resultFor(bonus, who, m, marks, period), all: stands(bonus, who, period.from, m, marks.answers, marks.ticks),
+  bonus, period, steps: tidy(stepsFor(bonus, bonus.who === 'team' ? null : who, marks.targets)), result: resultFor(bonus, who, m, marks, period), all: stands(bonus, who, period, m, marks),
 })
 
 /** How near they are to each target, as a bar with a part for each. So much for each one has nothing to fill, and shows none. */
-export function BonusTrack({ b, steps, value }: { b: Pick<Bonus, 'metric' | 'unit' | 'pays' | 'per_pence'> & { checks?: Bonus['checks'] }; steps: Step[]; value: number }) {
-  // one part for each measure
-  if (b.checks?.length) return <Track parts={b.checks.map((_, i) => (i < value ? 1 : 0))} label={amount(b, value)} />
+export function BonusTrack({ b, steps, value, all }: { b: Pick<Bonus, 'metric' | 'unit' | 'pays' | 'per_pence'> & { checks?: Bonus['checks'] }; steps: Step[]; value: number; /** How each of its measures stands, where it has several. */ all?: Stand[] }) {
+  // one part for each measure, the ones that are furthest on first
+  if (b.checks?.length) return <Track parts={all?.length ? all.map(doneOf).sort((x, y) => y - x) : b.checks.map((_, i) => (i < value ? 1 : 0))} label={amount(b, value)} />
   if (!steps.length || b.pays === 'per') return null
   let sum = 0
   const marks = steps.map((s) => {
@@ -93,6 +94,8 @@ export function toGo(d: Pick<Doing, 'bonus' | 'result' | 'steps'>): string {
   // what they have earned waits for the tasks that go with it
   if (r.held?.left && r.held.pence) return `${pounds(r.held.pence)} once ${r.held.left} required ${r.held.left === 1 ? 'task is' : 'tasks are'} signed off`
   if (isMany(b)) {
+    // what comes with each day is there to be earned however the others went
+    if (r.toGo && b.checks.some(isDaily) && (perDay(b) || b.checks.some((c) => c.pence))) return `Up to ${pounds(r.most)} ${SPANS[b.period].each}`
     if (!r.toGo) return b.checks.length === 1 ? 'Measure completed' : 'All measures completed'
     return `${r.toGo} ${r.value ? 'more ' : ''}to complete${r.next ? ` for ${pounds(b.checks.some((c) => c.pence) ? r.next.pence + b.checks.reduce((n, c) => n + Number(c.pence), 0) : r.next.pence)}` : ''}`
   }
@@ -103,8 +106,7 @@ export function toGo(d: Pick<Doing, 'bonus' | 'result' | 'steps'>): string {
   const worth = b.pays === 'sum' ? r.pence + r.next.pence : r.next.pence
   return `${what} for ${pounds(worth)}`
 }
-export const scoreOf = (b: Bonus, r: Result) => (b.metric === 'count' && !b.unit ? String(r.value) : amount(b, r.value))
-export { goalOf }
+export { goalOf, scoreOf }
 
 export const Stars = ({ n, size = 16 }: { n: number; size?: number }) => (
   <span className="cp-row" style={{ gap: 2 }} role="img" aria-label={`${n} out of 5 stars`}>

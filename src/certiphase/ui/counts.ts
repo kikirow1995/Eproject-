@@ -1,11 +1,12 @@
 // How many of each thing are waiting for whoever is looking.
 
 import { listOf, useCp } from '../data/store'
-import { waitingFor } from '../model/checks'
+import { isFor } from '../model/bonus'
+import { dueNow, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
 import { isPressing, tasksOf, toSignOff } from '../model/todos'
 import type { All, ID } from '../model/types'
-import { dayOf, monday } from '../model/when'
+import { dayOf, monday, today } from '../model/when'
 
 export interface Counts {
   alerts: number
@@ -23,6 +24,8 @@ export interface Counts {
 }
 const sentBack = (all: All, me: ID) =>
   listOf(all, 'ticks').filter((t) => !t.passed && t.staff_id === me && all.bonuses[t.bonus_id]?.active && !listOf(all, 'answers').some((a) => a.bonus_id === t.bonus_id && a.check_id === t.check_id && a.staff_id === me && a.from_on === t.from_on && a.said_at > t.ticked_at)).length
+/** The ones that they are to do every day, and have said nothing about today. */
+const daily = (all: All, me: ID, boss: boolean) => dueNow(all, listOf(all, 'bonuses').filter((b) => b.active && isFor(b, { id: me, boss })), me, today(), today()).filter((x) => x.s.state === 'open').length
 let last: { all?: All; who?: ID; are?: Counts } = {}
 export function countsIn(all: All, me: ID, boss: boolean): Counts {
   if (last.all === all && last.who === me) return last.are!
@@ -40,8 +43,8 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     // for the creator, what is broken and what somebody says is wrong with their list; for the rest, a list to sign
     kit: boss ? listOf(all, 'kit').filter((k) => k.fault && !k.retired).length + listOf(all, 'handovers').filter((h) => h.query && !h.signed_at).length : handedOf(all, me).state === 'waiting' ? 1 : 0,
     jobs: boss ? listOf(all, 'jobs').filter((j) => j.status === 'new' || j.status === 'unfinished').length : 0,
-    // for the creator, measures to sign off; for the rest, theirs that have been sent back
-    bonus: boss ? waitingFor(all).length : sentBack(all, me),
+    // for the creator, measures to sign off; for the rest, theirs that have been sent back. For both, their own to do today
+    bonus: (boss ? waitingFor(all).length : sentBack(all, me)) + daily(all, me, boss),
     // for the creator, what there is to sign off as well as their own
     tasks: (boss ? toSignOff(all).length : 0) + tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
     feedback: listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).length,

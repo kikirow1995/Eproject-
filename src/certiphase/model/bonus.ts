@@ -2,10 +2,10 @@
 // everybody has done (cp_measures); what that comes to is worked out here, in one place, so that what the
 // creator sees while changing a bonus is what the person will see, and what is paid.
 
-import { isMany, pays, stands } from './checks'
+import { isMany, pays, perDay, rowsOf, stands } from './checks'
 import { type Known, neededFor, type Turn } from './todos'
-import type { All, Answer, Bonus, Check, Count, Day, Measure, Metric, PaidBy, Span, Step, Target, Ticked } from './types'
-import { addDays, addMonths, brief, dateOf, firstOf, lastOf, monday, month } from './when'
+import type { Period } from './period'
+import type { All, Answer, Bonus, Check, Count, Measure, Metric, PaidBy, Span, Staff, Step, Target, Ticked } from './types'
 
 export const METRICS: Record<Metric, { name: string; goal: string; many: string; one: string; about: string; /** The same, to the person it is about. */ mine: string; percent?: true; money?: true }> = {
   jobs: { name: 'Jobs completed', goal: 'jobs completed', many: 'jobs', one: 'job', about: 'Counts each completed job the employee worked on.', mine: 'Counts each completed job you worked on.' },
@@ -28,22 +28,7 @@ export const paidBy = (b: Pick<Bonus, 'paid_by' | 'paid_how'>): string => (b.pai
 /** The same where there is only room for a word or two. */
 export const paidShort = (b: Pick<Bonus, 'paid_by' | 'paid_how'>): string => (b.paid_by === 'other' && b.paid_how ? b.paid_how : PAID_BY[b.paid_by])
 
-export interface Period {
-  from: Day
-  to: Day
-  name: string
-}
-export function periodOf(span: Span, day: Day): Period {
-  if (span === 'week') return { from: monday(day), to: addDays(monday(day), 6), name: `Week commencing ${brief(monday(day))}` }
-  if (span === 'month') return { from: firstOf(day), to: lastOf(day), name: month(day) }
-  const y = day.slice(0, 4)
-  if (span === 'year') return { from: `${y}-01-01`, to: `${y}-12-31`, name: y }
-  const q = Math.floor(dateOf(day).getMonth() / 3)
-  const from = `${y}-${String(q * 3 + 1).padStart(2, '0')}-01`
-  return { from, to: lastOf(addMonths(from, 2)), name: `${['January to March', 'April to June', 'July to September', 'October to December'][q]} ${y}` }
-}
-/** The one before, or after. */
-export const nextPeriod = (span: Span, p: Period, n: 1 | -1): Period => periodOf(span, n === 1 ? addDays(p.to, 1) : addDays(p.from, -1))
+export { nextPeriod, type Period, periodOf } from './period'
 
 /** Lowest first, with anything that is not a step left out. */
 export const tidy = (steps: Step[]): Step[] =>
@@ -63,6 +48,10 @@ export interface Result {
   toGo: number
   /** Too few jobs for a percentage to mean anything yet. */
   tooFew: boolean
+  /** With several measures: the most there is to earn. */
+  most?: number
+  /** Where some of them are done every day: how many have been signed off with each day counted by itself, out of how many. With so much for each day, the days that all of them have been. */
+  days?: { met: number; of: number }
   /** Tasks that have to be signed off before it is paid, how many of them still have to be, and what they are holding back. */
   held?: { tasks: Turn[]; left: number; pence: number }
 }
@@ -87,7 +76,10 @@ export const stepsFor = (b: Bonus, who: string | null, targets: Target[]): Step[
   const own = who && targets.find((t) => t.bonus_id === b.id && t.staff_id === who)
   return own && own.steps.length ? own.steps : b.steps
 }
-export const isFor = (b: Pick<Bonus, 'staff'>, who: string): boolean => !b.staff.length || b.staff.includes(who)
+/** Whether somebody is in one. A bonus for every employee is not for the creator, who is only in the ones they have put themselves in. */
+export const isFor = (b: Pick<Bonus, 'staff'>, s: Pick<Staff, 'id' | 'boss'>): boolean => (b.staff.length ? b.staff.includes(s.id) : !s.boss)
+/** The creator's own: nobody else is in it. */
+export const isOwn = (b: Pick<Bonus, 'staff'>, me: Pick<Staff, 'id' | 'boss'>): boolean => me.boss && b.staff.length === 1 && b.staff[0] === me.id
 
 /** What a result is worked out from, besides what the database measured. */
 export interface Marks {
@@ -95,30 +87,31 @@ export interface Marks {
   counts: Count[]
   answers: Answer[]
   ticks: Ticked[]
-  /** What the tasks that a bonus depends on are worked out from. */
-  tasks?: Known
+  /** What the tasks that a bonus depends on, and the days that somebody is off, are worked out from. */
+  known?: Known
 }
 const marked = new WeakMap<All, Marks>()
 export function marksOf(all: All): Marks {
   let m = marked.get(all)
-  if (!m) marked.set(all, (m = { targets: Object.values(all.targets), counts: Object.values(all.counts), answers: Object.values(all.answers), ticks: Object.values(all.ticks), tasks: all }))
+  if (!m) marked.set(all, (m = { targets: Object.values(all.targets), counts: Object.values(all.counts), answers: rowsOf(all.answers), ticks: rowsOf(all.ticks), known: all }))
   return m
 }
 /** How somebody has done at one bonus. Where there are tasks it depends on, nothing is paid until every one of theirs has been signed off. */
 export function resultFor(b: Bonus, who: string, measures: Measure[], marks: Marks, p: Period): Result {
   const r = scored(b, who, measures, marks, p)
-  const tasks = marks.tasks ? neededFor(marks.tasks, b, who, p.from, p.to) : []
+  const tasks = marks.known ? neededFor(marks.known, b, who, p.from, p.to) : []
   if (!tasks.length) return r
   const left = tasks.filter((t) => t.state !== 'met').length
   return { ...r, pence: left ? 0 : r.pence, held: { tasks, left, pence: r.pence } }
 }
 /** The same by its targets or its measures alone: from what the database measured, anything counted by hand, and what has been ticked off. */
-function scored(b: Bonus, who: string, measures: Measure[], { targets, counts, answers, ticks }: Marks, p: Period): Result {
+function scored(b: Bonus, who: string, measures: Measure[], marks: Marks, p: Period): Result {
+  const { targets, counts } = marks
   if (isMany(b)) {
-    const { met, pence } = pays(b, stands(b, who, p.from, measures, answers, ticks))
+    const { met, pence, most, days } = pays(b, stands(b, who, p, measures, marks))
     const n = b.checks.length
     const extra = Number(b.steps[0]?.pence ?? 0)
-    return { value: met, pence, step: met === n ? 0 : -1, toGo: n - met, tooFew: false, ...(met < n && extra ? { next: { at: n, pence: extra } } : {}) }
+    return { value: met, pence, step: met === n ? 0 : -1, toGo: n - met, tooFew: false, most, ...(days ? { days } : {}), ...(met < n && extra ? { next: { at: n, pence: extra } } : {}) }
   }
   const theirs = (c: Count) => c.bonus_id === b.id && c.on_day >= p.from && c.on_day <= p.to && (b.who === 'team' || c.staff_id === who)
   const byHand = counts.filter(theirs).reduce((n, c) => n + Number(c.value), 0)
@@ -126,6 +119,12 @@ function scored(b: Bonus, who: string, measures: Measure[], { targets, counts, a
   return worth(b, stepsFor(b, b.who === 'team' ? null : who, targets), (b.metric === 'count' ? 0 : Number(m?.value ?? 0)) + byHand, m?.of ?? 0)
 }
 
+/** The same with each day counted, where some of the measures are done every day: "12 of 21 days", or "34 of 64 completed" where there are several. */
+export function scoreOf(b: Bonus, r: Pick<Result, 'value' | 'days'>): string {
+  if (b.metric === 'count' && !b.unit && !isMany(b)) return String(r.value)
+  if (!r.days) return amount(b, r.value)
+  return `${r.days.met} of ${r.days.of} ${b.checks.length === 1 || perDay(b) ? (r.days.of === 1 ? 'day' : 'days') : 'completed'}`
+}
 /** 14 jobs, £12,400, 92%, 3 toolbox talks, 2 of 5 measures. */
 export function amount(b: Pick<Bonus, 'metric' | 'unit'> & { checks?: Check[] }, value: number): string {
   if (b.checks?.length) return `${value} of ${b.checks.length} ${b.checks.length === 1 ? 'measure' : 'measures'}`

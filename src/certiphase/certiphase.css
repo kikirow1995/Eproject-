@@ -4536,11 +4536,94 @@ button.cp-shot:hover img {
   width: 26px;
   color: var(--ink-3);
 }
-.met > .cp-mark-i {
+.met > .cp-mark-i,
+.cp-is-met > .cp-mark-i {
   color: var(--good);
 }
-.back > .cp-mark-i {
+.back > .cp-mark-i,
+.cp-is-back > .cp-mark-i {
   color: var(--bad);
+}
+/* one that is done every day: its last week, a box to a day */
+.cp-measures > .cp-daily {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.cp-measures > .cp-daily > .cp-grow {
+  flex: 1 1 100%;
+}
+.cp-days {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 5px;
+  min-width: 0;
+}
+.cp-days > button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  width: 38px;
+  min-height: 56px;
+  padding: 4px 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  background: var(--card);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.cp-days > button > b {
+  font-size: 11px;
+  font-weight: 500;
+}
+.cp-days > button > span {
+  font-weight: 600;
+}
+.cp-days > button:hover {
+  border-color: var(--ink-3);
+}
+.cp-days > .now {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.cp-days > .cp-is-said {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.cp-days > .cp-is-not {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.cp-days > .cp-is-back {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.cp-days > .cp-is-met {
+  border-color: var(--good);
+  background: var(--good-soft);
+  color: var(--good);
+}
+.cp-often {
+  width: auto;
+  max-width: 100%;
+  margin-top: 6px;
+}
+.cp-price {
+  flex: 0 0 116px;
+}
+@media (max-width: 620px) {
+  /* what each one pays goes under it, so that how often it is due can be read */
+  .cp-measures.priced > li {
+    flex-wrap: wrap;
+  }
+  .cp-measures.priced > li > .cp-grow {
+    flex: 1 1 100%;
+  }
+  .cp-measures.priced > li > .cp-price {
+    flex: 1 1 116px;
+  }
 }
 /* the creator's own box to tick: as big as a finger wants, however small it looks */
 .cp-mark {

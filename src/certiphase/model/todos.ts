@@ -60,6 +60,14 @@ export const peopleFor = (all: Pick<All, 'staff'>, t: Pick<Todo, 'staff'>): Staf
 
 const MONTHS: Partial<Record<Every, number>> = { month: 1, quarter: 3, year: 12 }
 const WEEKS: Partial<Record<Every, number>> = { week: 7, fortnight: 14 }
+/** The days between two that fall on certain days of the week, leaving out somebody's leave and the days that the company is shut. For the whole team, only the days that it is shut. */
+export function daysIn(all: Pick<Known, 'leave' | 'settings'>, days: number[], who: ID, first: Day, last: Day): Day[] {
+  if (first > last) return []
+  const shut = daysOff(first, last, choicesOf(Object.values(all.settings)[0]))
+  const off = who ? Object.values(all.leave).filter((l) => l.staff_id === who && l.state === 'agreed' && l.from_on <= last && l.to_on >= first) : []
+  const away = (d: Day) => off.some((l) => l.from_on <= d && l.to_on >= d && !(d === l.from_on && l.from_half) && !(d === l.to_on && l.to_half))
+  return range(first, last).filter((d) => days.includes(weekday(d)) && !shut.has(d) && !away(d))
+}
 /** The days between two that it is due on, for somebody. One for certain days of the week leaves out their leave, and the days that the company is shut. */
 export function dueDays(all: Known, t: Todo, who: ID, from: Day, to: Day): Day[] {
   const here = t.staff.length ? undefined : all.staff[who] && dayOf(all.staff[who].created_at)
@@ -68,12 +76,7 @@ export function dueDays(all: Known, t: Todo, who: ID, from: Day, to: Day): Day[]
   const first = [t.starts_on, t.since[who], here].reduce<Day>((a, b) => (b && b > a ? b : a), from)
   const last = t.ends_on && t.ends_on < to ? t.ends_on : to
   if (first > last) return []
-  if (t.every === 'days') {
-    const shut = daysOff(first, last, choicesOf(Object.values(all.settings)[0]))
-    const off = Object.values(all.leave).filter((l) => l.staff_id === who && l.state === 'agreed' && l.from_on <= last && l.to_on >= first)
-    const away = (d: Day) => off.some((l) => l.from_on <= d && l.to_on >= d && !(d === l.from_on && l.from_half) && !(d === l.to_on && l.to_half))
-    return range(first, last).filter((d) => t.days.includes(weekday(d)) && !shut.has(d) && !away(d))
-  }
+  if (t.every === 'days') return daysIn(all, t.days, who, first, last)
   const [weeks, months] = [WEEKS[t.every], MONTHS[t.every]]
   const nth = (n: number): Day => (weeks ? addDays(t.starts_on, weeks * n) : addMonths(t.starts_on, months! * n))
   let n = Math.max(0, Math.floor(daysBetween(t.starts_on, first) / (weeks ?? months! * 31)) - 1)
@@ -167,7 +170,7 @@ export const overdue = (all: Known, day = today()): Turn[] =>
   Object.values(all.todos).flatMap((t) => peopleFor(all, t).flatMap((s) => turnsNow(all, t, s.id, day).filter((x) => x.state === 'late' || (x.state === 'not' && x.due < day)))).sort(byDue)
 /** The tasks that somebody has to have had signed off before a bonus is paid, for the week or the month it is for. */
 export const neededFor = (all: Known, b: Pick<Bonus, 'id'>, who: ID, from: Day, to: Day, day = today()): Turn[] =>
-  who ? Object.values(all.todos).filter((t) => t.bonus_id === b.id && (t.staff.length ? t.staff.includes(who) : true)).flatMap((t) => turnsBetween(all, t, who, from, to, day)).sort(byDue) : []
+  who ? Object.values(all.todos).filter((t) => t.bonus_id === b.id && (t.staff.length ? t.staff.includes(who) : !all.staff[who]?.boss)).flatMap((t) => turnsBetween(all, t, who, from, to, day)).sort(byDue) : []
 
 /** "Due today", "Due Friday 8 January", "Overdue since 3 January". */
 export function dueWords(t: Pick<Turn, 'due' | 'state'>, day = today()): string {

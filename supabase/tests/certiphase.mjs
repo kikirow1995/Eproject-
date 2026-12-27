@@ -592,6 +592,46 @@ const sam2 = await as(sam.email, sam.id)
   await boss.del(`cp_bonuses?id=eq.${b.id}`)
   is('with the bonus gone, so is all that was said about it', [(await boss.get('cp_answers?select=id')).rows, (await boss.get('cp_ticks?select=id')).rows], [0, 0])
 }
+
+// ── measures that are done every day, and the creator's own ──
+{
+  await sql('delete from cp_alerts')
+  const [van, ppe] = [id(), id()]
+  const since = today(-20)
+  const checks = [{ id: van, name: 'Van check', about: '', photo: false, pence: 200, days: [1, 2, 3, 4, 5, 6, 7], since }, { id: ppe, name: 'Helmet worn', about: '', photo: false, pence: 0, days: [1, 3], since }]
+  const b = (await boss.add('cp_bonuses', { name: 'Daily standards', metric: 'count', steps: [{ at: 2, pence: 0 }], pays: 'per', per_pence: 500, checks })).data[0]
+  is('which days one is due on is kept with it', (await sam2.get(`cp_bonuses?id=eq.${b.id}&select=checks`)).data[0].checks.map((c) => [c.days, c.since]), checks.map((c) => [c.days, c.since]))
+  const on = (n, check_id = van) => ({ bonus_id: b.id, check_id, staff_id: sam.id, from_on: today(-n) })
+  const said = [await sam2.add('cp_answers', { ...on(3), said: 'done' }), await sam2.add('cp_answers', { ...on(2), said: 'done' }), await sam2.add('cp_answers', { ...on(2, ppe), said: 'done' })]
+  is('each day is answered by itself', [said.map((x) => x.ok), (await boss.get(`cp_answers?bonus_id=eq.${b.id}`)).rows], [[true, true, true], 3])
+  is('and the creator is told once, however many there are', (await boss.told('measure')).map((x) => [x.title, x.text, x.page]), [['Sam has daily measures to sign off', 'Check them whenever it suits you', 'bonus']])
+  await sql('update cp_alerts set read_at = now()')
+  await sam2.add('cp_answers', { ...on(1), said: 'done' })
+  is('and again once that has been read', [(await boss.told('measure')).length, await sql(`select count(*) from cp_alerts where kind = 'measure' and read_at is null and to_id = '${boss.id}'`)], [1, '1'])
+  const day = await sql(`select to_char('${today(-4)}'::date, 'Dy FMDD Mon')`)
+  await sam2.add('cp_answers', { ...on(4), said: 'not', note: 'Van in the garage' })
+  is('one that was not done is told of with its day', (await boss.told('measure')).map((x) => [x.title, x.text])[0], [`Sam did not complete: Van check, ${day}`, 'Van in the garage'])
+  is('days gone by can be ticked off at any time, answered or not', [(await boss.add('cp_ticks', [{ ...on(3), passed: true }, { ...on(2), passed: true }, { ...on(9), passed: true }])).rows, (await sam2.told('measure')).map((x) => [x.title, x.text])], [3, [['Daily measures signed off', 'Daily standards']]])
+  is('one day ticked off leaves the others to be changed', [(await sam2.set(`cp_answers?bonus_id=eq.${b.id}&from_on=eq.${today(-3)}`, { said: 'not' })).ok, (await sam2.set(`cp_answers?bonus_id=eq.${b.id}&from_on=eq.${today(-1)}`, { note: 'Tyre pumped up' })).rows], [false, 1])
+  await boss.add('cp_ticks', { ...on(1), passed: false, reply: 'No sign of the racking' })
+  const last = await sql(`select to_char('${today(-1)}'::date, 'Dy FMDD Mon')`)
+  is('one that is sent back is told of with its day', (await sam2.told('measure')).map((x) => [x.title, x.text])[0], [`Not signed off: Van check, ${last}`, 'No sign of the racking'])
+  is('they still cannot tick one off', (await sam2.add('cp_ticks', { ...on(5), passed: true })).ok, false)
+  is('or the same day twice', (await boss.add('cp_ticks', { ...on(3), passed: true })).ok, false)
+
+  await sql('delete from cp_alerts')
+  const own = (await boss.add('cp_bonuses', { name: 'My own', metric: 'jobs', steps: [{ at: 5, pence: 10000 }], staff: [boss.id] })).data[0]
+  const mine = (await boss.add('cp_bonuses', { name: 'My day', metric: 'count', steps: [{ at: 1, pence: 1000 }], staff: [boss.id], checks: [checks[0]] })).data[0]
+  is('the creator can have targets of their own, which nobody else sees', [!!own, (await sam2.get(`cp_bonuses?id=in.(${own.id},${mine.id})`)).rows, (await jo.get(`cp_bonuses?id=in.(${own.id},${mine.id})`)).rows], [true, 0, 0])
+  const me = { bonus_id: mine.id, check_id: van, staff_id: boss.id, from_on: today() }
+  is('say that it is done and tick it off in one go', [(await boss.add('cp_answers', { ...me, said: 'done' })).ok, (await boss.add('cp_ticks', { ...me, passed: true })).ok], [true, true])
+  is('open it again', [(await boss.del(`cp_ticks?bonus_id=eq.${mine.id}`)).rows, (await boss.del(`cp_answers?bonus_id=eq.${mine.id}`)).rows], [1, 1])
+  is('and be given what they have earned', (await boss.add('cp_awards', { staff_id: boss.id, bonus_id: own.id, title: 'My own', pence: 10000, from_on: today(-30), to_on: today() })).ok)
+  is('without being told what they have just done', (await boss.get('cp_alerts?select=title')).rows, 0)
+  is('and nobody else sees what they were given', (await sam2.get(`cp_awards?bonus_id=eq.${own.id}`)).rows, 0)
+  for (const x of [b, own, mine]) await boss.del(`cp_bonuses?id=eq.${x.id}`)
+  await sql(`delete from cp_awards where title = 'My own'`)
+}
 // ── tasks ──
 {
   await sql('delete from cp_alerts')

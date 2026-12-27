@@ -38,7 +38,7 @@ export interface Choices {
   suppliers: string[]
   mile_pence: number
   /** Measures to pick from for a bonus, kept from the ones that have been made. */
-  measures: Omit<Check, 'pence'>[]
+  measures: Omit<Check, 'pence' | 'since'>[]
   /** What somebody puts their name to when they sign for equipment. */
   handed: string
   /** Where a customer can leave a review, to send them once a job is finished. */
@@ -308,7 +308,7 @@ export interface Step {
 }
 /**
  * One of the measures of a bonus that has several. With a metric it is counted, and met once it comes to `at`. Without one, whoever is
- * doing it says when it is done, and the creator ticks it off.
+ * doing it says when it is done, and the creator ticks it off: once for the week or the month, or for each day that it is due.
  */
 export interface Check {
   id: ID
@@ -318,7 +318,11 @@ export interface Check {
   photo: boolean
   metric?: Exclude<Metric, 'count'>
   at?: number
-  /** What it pays by itself. */
+  /** For one that is done every day: the days of the week it is due on, from 1 for Monday. Without them it is done once in each period. */
+  days?: number[]
+  /** And the day that it was first asked for. Nothing is due before it. */
+  since?: Day
+  /** What it pays by itself. For one that is done every day, what each day pays. */
   pence: number
 }
 /** How somebody is given their bonus. */
@@ -341,7 +345,10 @@ export interface Bonus extends Row {
   icon: string
   active: boolean
   sort: number
-  /** The measures, where there are several. Then `steps` has one line: what all of them pay together. */
+  /**
+   * The measures, where there are several. Then `steps` has one line: what all of them pay together. With `pays` as "per" there is
+   * `per_pence` as well for each day that everything due every day was done.
+   */
   checks: Check[]
 }
 export interface Target extends Row {
@@ -356,7 +363,7 @@ export interface Count extends Row {
   value: number
   note: string
 }
-/** What somebody says about one of their measures, for the week or the month that starts on `from_on`. */
+/** What somebody says about one of their measures, for the week or the month that starts on `from_on`, or for that day where it is done every day. */
 export interface Answer extends Row {
   bonus_id: ID
   check_id: ID

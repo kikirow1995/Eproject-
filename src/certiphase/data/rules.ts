@@ -198,9 +198,19 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
   }
 
   const measureCalled = (bonus: ID, check: ID) => d.all.bonuses[bonus]?.checks.find((c) => c.id === check)?.name || 'A measure'
-  const answered = (a: Tables['answers']) =>
-    tellBoss('measure', `${firstName(d, a.staff_id)} ${a.said === 'done' ? 'completed' : 'did not complete'}: ${measureCalled(a.bonus_id, a.check_id)}`, a.note || (a.said === 'done' ? 'Ready for you to check and sign off' : 'No reason was given'), 'bonus', a.id)
-  const ticked = (k: Tables['ticks']) => tell(k.staff_id, 'measure', `${k.passed ? 'Signed off' : 'Not signed off'}: ${measureCalled(k.bonus_id, k.check_id)}`, k.reply, 'bonus', k.id)
+  // one that is done every day says so once, and not again until that has been read: the rest is there to be gone through whenever it suits
+  const isDailyOne = (bonus: ID, check: ID) => !!d.all.bonuses[bonus]?.checks.find((c) => c.id === check)?.days?.length
+  const unread = (to: ID, ref: ID) => d.list('alerts').some((a) => a.to_id === to && a.kind === 'measure' && a.ref === ref && !a.read_at)
+  const answered = (a: Tables['answers']) => {
+    const daily = isDailyOne(a.bonus_id, a.check_id)
+    if (daily && a.said === 'done') return d.list('staff').forEach((s) => s.boss && s.active && !unread(s.id, a.staff_id) && tell(s.id, 'measure', `${firstName(d, a.staff_id)} has daily measures to sign off`, 'Check them whenever it suits you', 'bonus', a.staff_id))
+    tellBoss('measure', `${firstName(d, a.staff_id)} ${a.said === 'done' ? 'completed' : 'did not complete'}: ${measureCalled(a.bonus_id, a.check_id)}${daily ? `, ${short(a.from_on)}` : ''}`, a.note || (a.said === 'done' ? 'Ready for you to check and sign off' : 'No reason was given'), 'bonus', a.id)
+  }
+  const ticked = (k: Tables['ticks']) => {
+    const daily = isDailyOne(k.bonus_id, k.check_id)
+    if (daily && k.passed && !k.reply) return void (unread(k.staff_id, k.bonus_id) || tell(k.staff_id, 'measure', 'Daily measures signed off', d.all.bonuses[k.bonus_id]?.name ?? '', 'bonus', k.bonus_id))
+    tell(k.staff_id, 'measure', `${k.passed ? 'Signed off' : 'Not signed off'}: ${measureCalled(k.bonus_id, k.check_id)}${daily ? `, ${short(k.from_on)}` : ''}`, k.reply, 'bonus', k.id)
+  }
 
   const todoCalled = (id: ID) => d.all.todos[id]?.title || 'A task'
   const todoWhen = (x: Todo) => (x.every === 'once' ? `Due ${short(x.starts_on)}` : `${howOften(x)}, next due ${short(x.starts_on)}`)

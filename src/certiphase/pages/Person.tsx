@@ -102,7 +102,7 @@ function Going({ s }: { s: Staff }) {
         )}
       </Card>
       {(!s.boss || s.id === me.id) && <TheirTasks who={s.id} />}
-      {!s.boss && (
+      {(!s.boss || s.id === me.id) && (
         <TheirBonus s={s} />
       )}
       </div>
@@ -146,6 +146,8 @@ function TheirKit({ who }: { who: ID }) {
 }
 function TheirBonus({ s }: { s: Staff }) {
   const doing = useDoing(s.id)
+  // the creator has one only where they have set themselves something
+  if (s.boss && !doing.length) return null
   return (
         <Card title="Bonus" more={<Btn small onClick={() => open(<GiveAward staff={s.id} />)}><AwardIcon size={16} />Award bonus</Btn>}>
           {doing.length ? (
@@ -156,7 +158,7 @@ function TheirBonus({ s }: { s: Staff }) {
                     <span className="cp-b">{d.bonus.name} <span className="cp-2 cp-sm">{scoreOf(d.bonus, d.result)}</span></span>
                     <span className="cp-b">{pounds(d.result.pence)}</span>
                   </div>
-                  <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} />
+                  <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} all={d.all} />
                   <div className="cp-2 cp-sm" style={{ marginTop: 6 }}>{toGo(d)}</div>
                   {d.all.length > 0 && <Marks b={d.bonus} who={s.id} p={d.period} all={d.all} />}
                   <Needed tasks={d.result.held?.tasks} />

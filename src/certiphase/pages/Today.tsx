@@ -17,7 +17,7 @@ import { Btn, Card, cls, Empty, Head, Item, Name, Pill, useNow } from '../ui/kit
 import { useClientOf, VisitRow, Ways } from '../ui/jobbits'
 import { go, open } from '../ui/nav'
 import { OnPhoneOnce } from '../ui/OnPhone'
-import { Marks } from './Measures'
+import { DailyMeasures, Marks } from './Measures'
 import { ClockOff, ClockOnTo, openWrap } from './WrapUp'
 import { AskLeave } from './Leave'
 import { AddNote, PhotosFor } from './JobSheets'
@@ -54,6 +54,7 @@ export function Today() {
       <div className="cp-cols">
         <div className="cp-col">
           <Reminders />
+          <DailyMeasures />
           <MyTasks />
           <Card className="none" title="Today’s schedule" more={<Btn small as="plain" onClick={() => go('calendar')}>Open calendar<ChevronRight size={15} /></Btn>}>
             {todays.length ? (
@@ -194,16 +195,19 @@ function Reminders() {
   )
 }
 
-function BonusCard() {
+/** How they are doing at their bonus. The creator has one as well, for any that they have set themselves. */
+export function BonusCard() {
   const me = useMe()
   const doing = useDoing(me.id)
   const reviews = useRows('reviews')
   const best = doing[0]
   const praise = useMemo(() => [...reviews].filter((r) => r.stars === 5 && r.text).sort((a, b) => (a.on_day < b.on_day ? 1 : -1))[0], [reviews])
   if (!best) return null
+  // the ones for every day have a card of their own
+  const once = best.all.filter((s) => !s.days)
   const sum = doing.reduce((n, d) => n + d.result.pence, 0)
   return (
-    <Card title="Bonus" more={<Btn small as="plain" onClick={() => go('bonus')}>View details<ChevronRight size={15} /></Btn>}>
+    <Card title={me.boss ? 'Your bonus targets' : 'Bonus'} more={<Btn small as="plain" onClick={() => go('bonus')}>View details<ChevronRight size={15} /></Btn>}>
       <div className="cp-row far" style={{ alignItems: 'flex-end', marginBottom: 16 }}>
         <div>
           <div className="cp-big">{pounds(sum)}</div>
@@ -214,8 +218,8 @@ function BonusCard() {
           <div className="cp-2 cp-sm">{toGo(best)}</div>
         </div>
       </div>
-      <BonusTrack b={best.bonus} steps={best.steps} value={best.result.value} />
-      {best.all.length > 0 && <Marks b={best.bonus} who={me.id} p={best.period} all={best.all} />}
+      <BonusTrack b={best.bonus} steps={best.steps} value={best.result.value} all={best.all} />
+      {once.length > 0 && <Marks b={best.bonus} who={me.id} p={best.period} all={once} />}
       <Needed tasks={best.result.held?.tasks} />
       {doing.length > 1 && (
         <div className="cp-list" style={{ marginTop: 16 }}>

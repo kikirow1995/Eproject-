@@ -4,7 +4,7 @@ import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, 
 import { useEffect, useState } from 'react'
 import { readAlerts } from '../data/acts'
 import { del, useCp, useMe, useRows } from '../data/store'
-import { periodOf } from '../model/bonus'
+import { spanOf } from '../model/checks'
 import { turnsNow } from '../model/todos'
 import type { Alert } from '../model/types'
 import { ago, dayOf, today } from '../model/when'
@@ -36,7 +36,7 @@ function follow(a: Alert, boss: boolean): void {
     const m = ref ? (all.answers[ref] ?? all.ticks[ref]) : undefined
     const b = m && all.bonuses[m.bonus_id]
     go('bonus', boss ? { tab: 'now' } : {})
-    if (m && b) open(<MeasureSheet bonus={b.id} check={m.check_id} who={m.staff_id} p={periodOf(b.period, m.from_on)} />)
+    if (m && b) open(<MeasureSheet bonus={b.id} check={m.check_id} who={m.staff_id} p={spanOf(b, m.check_id, m.from_on)} />)
     return
   }
   if (a.page === 'tasks') {

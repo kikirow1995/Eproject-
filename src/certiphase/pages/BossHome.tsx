@@ -4,8 +4,8 @@ import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, Ch
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave } from '../data/acts'
 import { listOf, useCp, useFull, useMe, useNewest, useRows, useTeam } from '../data/store'
-import { marksOf, nextPeriod, periodOf, resultFor, isFor } from '../model/bonus'
-import { waitingFor } from '../model/checks'
+import { marksOf, nextPeriod, periodOf, resultFor, isFor, isOwn } from '../model/bonus'
+import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
 import { isDone } from '../model/jobs'
 import { measure } from '../model/measure'
@@ -21,7 +21,8 @@ import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, use
 import { go, open, say } from '../ui/nav'
 import { BookIn } from './BookIn'
 import { NewJob } from './JobForm'
-import { MeasureSheet } from './Measures'
+import { DailyMeasures, MeasureSheet } from './Measures'
+import { BonusCard } from './Today'
 import { MyTasks, TodoSheet, TurnSheet } from './Tasks'
 import { AddPerson } from './Team'
 
@@ -56,10 +57,12 @@ export function BossHome() {
       <div className="cp-cols">
         <div className="cp-col">
           <MyTasks always />
+          <DailyMeasures />
           <TodayBoard team={team} />
           <Waiting />
         </div>
         <div className="cp-col">
+          <BonusCard />
           <TeamBonus />
           <Card title="Recent activity">
             <Feed />
@@ -94,7 +97,7 @@ export function unpaidBonuses(all: All, day: Day): { name: string; page: Day; pe
     const key = `${p.from}/${p.to}`
     if (!measures.has(key)) measures.set(key, measure(all, p.from, p.to))
     for (const s of listOf(all, 'staff')) {
-      if (s.boss || !isFor(b, s.id) || awards.some((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)) continue
+      if (!isFor(b, s) || awards.some((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)) continue
       const r = resultFor(b, s.id, measures.get(key)!, marksOf(all), p)
       if (!r.pence) continue
       pence += r.pence
@@ -140,7 +143,7 @@ function Waiting() {
     if (marks.length)
       out.push({
         key: 'marks', icon: ListChecks, words: `${n(marks.length, 'measure', 'measures')} to sign off`, under: `${marks[0].s.check.name}${marks.length === 1 ? `, ${firstName(all.staff[marks[0].who])}` : ` and ${marks.length - 1} more`}`,
-        act: () => (marks.length === 1 ? open(<MeasureSheet bonus={marks[0].b.id} check={marks[0].s.check.id} who={marks[0].who} p={periodOf(marks[0].b.period, marks[0].from)} />) : go('bonus', { tab: 'now' })),
+        act: () => (marks.length === 1 ? open(<MeasureSheet bonus={marks[0].b.id} check={marks[0].s.check.id} who={marks[0].who} p={spanOf(marks[0].b, marks[0].s.check.id, marks[0].from)} />) : go('bonus', { tab: 'now' })),
       })
     const tasks = toSignOff(all, day)
     if (tasks.length) out.push({ key: 'tasks', icon: ListTodo, words: `${n(tasks.length, 'task', 'tasks')} to sign off`, under: `${tasks[0].todo.title}${tasks.length === 1 ? `, ${firstName(all.staff[tasks[0].who])}` : ` and ${tasks.length - 1} more`}`, act: () => (tasks.length === 1 ? open(<TurnSheet todo={tasks[0].todo.id} who={tasks[0].who} due={tasks[0].due} />) : go('tasks')) })
@@ -350,13 +353,17 @@ function Month() {
 
 /** How each of them is doing at the first bonus, and everybody at the shared one. */
 function TeamBonus() {
-  const bonuses = useRows('bonuses').filter((b) => b.active)
+  const me = useMe()
   const staff = useTeam().filter((s) => !s.boss)
+  const every = useRows('bonuses').filter((b) => b.active)
+  const bonuses = every.filter((b) => !isOwn(b, me))
+  // theirs is above, and with nobody taken on there is nobody else's to show
+  if (every.length && !bonuses.length && !staff.length) return null
   if (!bonuses.length)
     return (
       <Card>
         <Empty icon={<Award />} title="No bonus scheme set up" more={<Btn onClick={() => go('bonus')}>Set up a bonus</Btn>}>
-          Set targets and payments for your employees. Progress is calculated automatically and targets can be changed at any time.
+          Set targets and payments for your employees, or for yourself. Progress is calculated automatically and targets can be changed at any time.
         </Empty>
       </Card>
     )
@@ -384,7 +391,7 @@ function PersonBonus({ s }: { s: Staff }) {
         </span>
         <span className="cp-3 cp-sm">{toGo(d)}</span>
       </button>
-      <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} />
+      <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} all={d.all} />
     </div>
   )
 }

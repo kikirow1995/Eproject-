@@ -27,7 +27,7 @@ function Completed({ job }: { job: Job }) {
   const all = useCp((s) => s.all)
   const me = useMe()
   const c = useClientOf(job)
-  const b = listOf(all, 'bonuses').find((x) => x.active && x.metric === 'jobs' && x.who === 'each' && isFor(x, me.id))
+  const b = listOf(all, 'bonuses').find((x) => x.active && x.metric === 'jobs' && x.who === 'each' && isFor(x, me))
   const p = b && periodOf(b.period, today())
   const r = b && p && resultFor(b, me.id, measure(all, p.from, p.to), { targets: listOf(all, 'targets'), counts: listOf(all, 'counts'), answers: [], ticks: [] }, p)
   return (
