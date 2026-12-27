@@ -67,6 +67,8 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   // instead, as a customer or with another company, and an employee has only this
   ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link } : {}) } } : {}),
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true } : { back: () => setSide('eproject') }),
+  // everything that reads one is a good deal to fetch, and is only wanted once there is one to read
+  readCertificate: async (pdf) => (await import('./certiphaseCerts')).readCertificate(pdf),
   trouble: troubleLately,
   signOut: () => void leave(),
   async password(to) {

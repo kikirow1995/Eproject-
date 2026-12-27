@@ -26,6 +26,21 @@ export interface Issued {
   outcome: 'satisfactory' | 'unsatisfactory' | null
 }
 
+/** What could be read of a certificate that was made with other software. It is a first guess, for whoever adds it to check. */
+export interface CertRead {
+  /** Empty, or null: it could not be told. */
+  kind: string
+  number: string
+  issued: string | null
+  next: string | null
+  outcome: 'satisfactory' | 'unsatisfactory' | null
+  client: string
+  address: string
+  postcode: string
+  /** The PDF itself, made smaller if it was a very big one. */
+  pdf: Blob
+}
+
 /** How the two are getting on with being kept the same: customers, and certificates with whoever they are for. */
 export interface Linked {
   busy: boolean
@@ -76,6 +91,8 @@ export interface Host {
   back?: () => void
   /** Both are named along the top of every page there, so no way back is wanted on the pages here. */
   bar?: boolean
+  /** Read what can be read of a certificate's PDF. Nothing, where it cannot be opened: it can be kept all the same. */
+  readCertificate?: (pdf: File) => Promise<CertRead | undefined>
   signOut(): void
   /** What the app itself has noticed going wrong in the last few minutes, to go with what somebody says about it. */
   trouble?: () => string

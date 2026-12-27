@@ -11,7 +11,7 @@ import { addDays, at, long, today } from '../model/when'
 import { Area, Btn, Card, Chip, Choose, Field, firstName, LinkBtn, Note, Pounds, Sheet, Text, Toggle, Who } from '../ui/kit'
 import { close, go, oops, open, say } from '../ui/nav'
 
-const BLANK: Pick<Client, 'name' | 'kind' | 'contact' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode' | 'notes'> = { name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '' }
+export const BLANK: Pick<Client, 'name' | 'kind' | 'contact' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode' | 'notes'> = { name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '' }
 export type ClientDraft = typeof BLANK
 
 export function ClientFields({ c, set: to, brief }: { c: ClientDraft; set: (c: ClientDraft) => void; brief?: boolean }) {

@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { whatWentWrong } from '../features/feedback'
 import { downloadBlob } from '../model/actions'
 import { useStore } from '../model/store'
-import { openPdf, type Pdf } from '../platform/pdf'
+import { openPdf, Shut, type Pdf } from '../platform/pdf'
 import { canSend, sendFile } from '../platform/send'
 import { useLayer } from './kit'
 import { useNear } from './near'
@@ -66,7 +66,7 @@ function View({ shown, over }: { shown: Shown; over: boolean }) {
         if (live) setPdf(x)
         else x.close()
       })
-      .catch((e: unknown) => live && setBad(whatWentWrong(e, 'This PDF could not be shown. Save it to open it.')))
+      .catch((e: unknown) => live && setBad(e instanceof Shut ? (e.password ? 'This PDF has a password on it, so it cannot be shown here. Save it, then open it with the password.' : 'This PDF could not be shown here. Save it, then try it in another app.') : whatWentWrong(e, 'This PDF could not be shown. Save it to open it.')))
     return () => {
       live = false
       got?.close()
@@ -174,7 +174,7 @@ function View({ shown, over }: { shown: Shown; over: boolean }) {
       </div>
       <div className="pdf-roll" ref={roll} onDoubleClick={() => to(zoom > 1 ? 1 : 1.8)}>
         <div className="pdf-pages" style={{ width: wide || undefined }}>
-          {bad ? <p className="pdf-wait">{bad.replace(' Try a picture of the page instead.', '')} You can still save it.</p> : pdf && wide ? Array.from({ length: pdf.pages }, (_, i) => <Page key={i} pdf={pdf} n={i + 1} zoom={zoom} wide={wide} />) : <p className="pdf-wait">Opening…</p>}
+          {bad ? <p className="pdf-wait">{bad}</p> : pdf && wide ? Array.from({ length: pdf.pages }, (_, i) => <Page key={i} pdf={pdf} n={i + 1} zoom={zoom} wide={wide} />) : <p className="pdf-wait">Opening…</p>}
         </div>
       </div>
       <div className="pdf-acts">

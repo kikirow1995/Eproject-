@@ -9,7 +9,7 @@ import { buildOf } from '../model/backup'
 import { newProject, today, uid } from '../model/ops'
 import { addQuietly, useStore } from '../model/store'
 import type { Certificate, CertFile, ID, Photo, Observation, Project, ProjectMeta } from '../model/types'
-import { isPdf, openPdf, type Bit, type Pdf } from '../platform/pdf'
+import { holdsPdf, isPdf, openPdf, Shut, type Bit, type Pdf } from '../platform/pdf'
 import { gatherPictures, putPdf, putPictures, readPicture } from '../platform/pictures'
 import { sendFile } from '../platform/send'
 import { twice } from '../ui/lazy'
@@ -36,7 +36,7 @@ export interface Incoming {
   key: ID
   /** What the file was called. */
   name: string
-  pdf?: { blob: Blob; pages: number; mark: string; /** The first page, small. */ look?: string; /** There were words in it. */ read: boolean }
+  pdf?: { blob: Blob; pages: number; mark: string; /** The first page, small. */ look?: string; /** There were words in it. */ read: boolean; /** It could not be opened here, and is kept just as it came. */ shut?: 'password' | 'unread' }
   /** The photos it was made from, so that they can be split up again. */
   photos?: File[]
   /** A certificate from this app, which carries on as it was. */
@@ -94,9 +94,6 @@ async function* pagesOf(pdf: Pdf, side: number) {
   }
 }
 
-const isPicture = (f: File) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)
-export const isCertificateFile = (f: File) => isPdf(f) || isPicture(f)
-
 /** One certificate, from a PDF or from photos of it, read as far as it can be. */
 export async function readIn(files: File[]): Promise<Incoming> {
   const name = files[0].name
@@ -125,8 +122,17 @@ export async function readIn(files: File[]): Promise<Incoming> {
     out.said = { ...out.said, ...got }
     if (!got.formId) out.said.formId = ''
   } catch (e) {
-    console.error(e)
+    if (!(e instanceof Shut)) console.error(e)
     out.wrong = whatWentWrong(e, 'That file could not be opened.')
+    // a certificate that cannot be read here is still a certificate: it is kept just as it is, for whatever does open it
+    if (!made && (await holdsPdf(files[0]))) {
+      if (files[0].size > MOST) out.wrong = 'That PDF is bigger than 14 MB, and could not be made smaller here. Save a smaller copy of it, or take photos of its pages.'
+      else {
+        delete out.wrong
+        out.pdf = { blob: files[0], pages: 0, mark: markOf(new Uint8Array(await files[0].arrayBuffer())), read: false, shut: e instanceof Shut && e.password ? 'password' : 'unread' }
+        out.said = { ...noDetails(), ...readCertificate([], name, today()) }
+      }
+    }
   } finally {
     pdf?.close()
   }

@@ -6,7 +6,7 @@ import { uid } from '../model/ops'
 import { downloadBlob } from '../model/actions'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
-import { openPdf } from '../platform/pdf'
+import { openPdf, Shut } from '../platform/pdf'
 import { getPdf, putPdf } from '../platform/pictures'
 import { fmtDate } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
@@ -31,6 +31,8 @@ export function FileCert({ cert }: { cert: Certificate }) {
   const [pdf, setPdf] = useState<{ blob: Blob; name: string }>()
   const [look, setLook] = useState('')
   const [gone, setGone] = useState(false)
+  /** Why there is no picture of its first page. */
+  const [shut, setShut] = useState('')
   const [move, setMove] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -40,15 +42,21 @@ export function FileCert({ cert }: { cert: Certificate }) {
     setLook('')
     setPdf(undefined)
     setGone(false)
+    setShut('')
     void (async () => {
       const blob = await getPdf(file.id).catch(() => undefined)
       if (!live) return
       if (!blob) return setGone(true)
       setPdf({ blob, name: file.name })
-      const doc = await openPdf(blob).catch(() => undefined)
+      let why = 'It could not be shown here'
+      const doc = await openPdf(blob).catch((e: unknown) => {
+        if (e instanceof Shut && e.password) why = 'It has a password on it'
+      })
       const pic = await doc?.page(1, 1000).catch(() => undefined)
       doc?.close()
-      if (live && pic) setLook(pic.data)
+      if (!live) return
+      if (pic) setLook(pic.data)
+      else setShut(why)
     })()
     return () => {
       live = false
@@ -123,8 +131,8 @@ export function FileCert({ cert }: { cert: Certificate }) {
       <div className="page cx-root">
         <div className="page-inner col gap12">
           <div className="cx-file">
-            <button type="button" className="cx-page" disabled={!named} onClick={open} aria-label={`Look at ${called(cert)}, ${file.pages} page${file.pages === 1 ? '' : 's'}`}>
-              {look ? <img src={look} alt="" /> : <span className="small muted">{gone ? 'The PDF is not on this device' : 'Opening it…'}</span>}
+            <button type="button" className="cx-page" disabled={!named} onClick={open} aria-label={`Look at ${called(cert)}${file.pages ? `, ${file.pages} page${file.pages === 1 ? '' : 's'}` : ''}`}>
+              {look ? <img src={look} alt="" /> : <span className="small muted">{gone ? 'The PDF is not on this device' : shut || 'Opening it…'}</span>}
               {look && <span className="cx-pages">{file.pages === 1 ? 'Tap to read it' : `Page 1 of ${file.pages}: tap to read it`}</span>}
             </button>
             <div className="col gap12" style={{ minWidth: 0 }}>
@@ -136,6 +144,7 @@ export function FileCert({ cert }: { cert: Certificate }) {
                   {due && <span className={`chip ${row?.state === 'overdue' ? 'warn' : ''}`}>{row?.state === 'overdue' ? 'Was due' : 'Next due'} {fmtDate(due)}</span>}
                 </div>
                 {gone && <p className="small muted">Its PDF is not on this device, and could not be fetched just now. {viewer ? 'Try again with a connection.' : 'Try again with a connection, or open it on the device it was imported on. You can also put the PDF back with “Change the PDF”.'}</p>}
+                {shut && <p className="small muted">{shut}. The PDF is kept just as it was: save it to open it in another app.</p>}
                 {!viewer && <p className="small muted">Imported from outside, so what it says stays as it was written. What you find it by, below, can be changed whenever you like.</p>}
                 <div className="row wrap" style={{ gap: 8 }}>
                   <button type="button" className="btn sm" disabled={!named} onClick={() => named && void downloadBlob(named.blob, named.name)}>

@@ -5,6 +5,7 @@ import { create } from 'zustand'
 import { importFile } from '../model/backup'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
+import { holdsPdf, isPdf } from '../platform/pdf'
 import type { CertParcel } from './bring'
 
 export interface Asked {
@@ -22,8 +23,16 @@ export const useImporting = create<{ at?: Asked }>(() => ({}))
 export const startImport = (at: Asked): void => useImporting.setState({ at })
 export const doneImporting = (): void => useImporting.setState({ at: undefined })
 
-/** What the file box offers: on a phone, the camera and the photos as well as Files. */
-export const ACCEPT = '.pdf,application/pdf,image/*,.json,application/json'
+/** What the file box offers: on a phone, the camera and the photos as well as Files. The last is what a phone calls a file when nobody has told it what it is, which can be a PDF from another app. */
+export const CERTS = '.pdf,application/pdf,image/*,application/octet-stream'
+export const ACCEPT = `${CERTS},.json,application/json`
+
+/** A PDF or a photo, called what it is. Nothing, where it is neither. */
+export async function certFile(f: File): Promise<File | undefined> {
+  if (isPdf(f) || /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) return f
+  return (await holdsPdf(f)) ? new File([f], f.name, { type: 'application/pdf' }) : undefined
+}
+export const notOne = (f: File): string => `${f.name} is not something the app can bring in. It takes PDFs, photos, and files saved from EProject.`
 
 const isText = (f: File) => /json/.test(f.type) || /\.json$/i.test(f.name)
 
@@ -32,7 +41,8 @@ export async function importFiles(list: Iterable<File>, job?: ID): Promise<void>
   const own: Asked['own'] = []
   let wrong = ''
   for (const f of list) {
-    if (/pdf|^image\//.test(f.type) || /\.(pdf|jpe?g|png|webp|heic|heif)$/i.test(f.name)) files.push(f)
+    const cert = isText(f) ? undefined : await certFile(f)
+    if (cert) files.push(cert)
     else if (isText(f)) {
       // a certificate says so at the very start: there is no need to read all of a big backup to find out
       const head = await f.slice(0, 120).text().catch(() => '')
@@ -46,7 +56,7 @@ export async function importFiles(list: Iterable<File>, job?: ID): Promise<void>
         } catch {
           wrong = 'That file is damaged: part of it is missing. Try downloading it, or sending it, again.'
         }
-    } else wrong = `${f.name} is not something the app can bring in. It takes PDFs, photos, and files saved from EProject.`
+    } else wrong = notOne(f)
   }
   if (wrong) useStore.getState().toast(wrong, 7000)
   if (files.length || own.length) startImport({ files, own, job })

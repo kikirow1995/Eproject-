@@ -10,7 +10,7 @@ import { addDays, full, today } from '../model/when'
 import { Btn, Card, Empty, Head, Item, LinkBtn, Pill, Search, Seg, useSome } from '../ui/kit'
 import { useWidth } from '../ui/brand'
 import { go, open, turn, useNav } from '../ui/nav'
-import { CertForm } from './JobSheets'
+import { CertForm } from './CertForm'
 import { NewJob } from './JobForm'
 
 const shortKind = (k: string) => /\(([^)]+)\)/.exec(k)?.[1] ?? k
@@ -129,7 +129,7 @@ export function Certs() {
             {more}
           </>
         ) : (
-          <Empty icon={<FileBadge />} title={find || kind ? 'No certificates found' : due ? 'No renewals due' : 'No certificates'}>{due ? 'Certificates with a next due date will be listed here so you can contact the client.' : !find && 'Certificates added to jobs will be listed here.'}</Empty>
+          <Empty icon={<FileBadge />} title={find || kind ? 'No certificates found' : due ? 'No renewals due' : 'No certificates'}>{due ? 'Certificates with a next due date will be listed here so you can contact the client.' : !find && (me.boss ? 'Certificates on your jobs, and any you have uploaded from elsewhere, will be listed here.' : 'Certificates added to jobs will be listed here.')}</Empty>
         )}
       </Card>
       {!me.boss && certs.length > 0 && <p className="cp-3 cp-sm">Certificates from jobs you have been assigned to. <button type="button" className="cp-link" onClick={() => go('jobs', { tab: 'done' })}>View completed jobs</button></p>}

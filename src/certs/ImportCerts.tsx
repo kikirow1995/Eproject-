@@ -7,16 +7,23 @@ import { useStore, wayBack } from '../model/store'
 import type { ID } from '../model/types'
 import { fmtDate, Modal } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
-import { alreadyHere, bringIn, incomingOf, isCertificateFile, jobAt, jobFor, kindSaid, newJobKey, readIn, takeBack, type Details, type Incoming, type Placed } from './bring'
+import { alreadyHere, bringIn, incomingOf, jobAt, jobFor, kindSaid, newJobKey, readIn, takeBack, type Details, type Incoming, type Placed } from './bring'
 import './certs.css'
 import { DetailBoxes } from './DetailBoxes'
-import { doneImporting, useImporting, type Asked } from './importing'
+import { CERTS, certFile, doneImporting, notOne, useImporting, type Asked } from './importing'
 import { kindOfForm } from './kinds'
 import { isPdf } from '../platform/pdf'
 
 /** Choosing files, for anywhere that takes certificates only. */
 export function PickCerts({ onPick, children, className = 'btn', many = true, ...rest }: { onPick: (f: File[]) => void; many?: boolean; className?: string; children: React.ReactNode; disabled?: boolean; title?: string }) {
   const box = useRef<HTMLInputElement>(null)
+  const take = async (list: File[]) => {
+    const got = await Promise.all(list.map(certFile))
+    const not = list.find((_, i) => !got[i])
+    if (not) useStore.getState().toast(notOne(not), 7000)
+    const files = got.filter((f) => !!f)
+    if (files.length) onPick(files)
+  }
   return (
     <>
       <button type="button" {...rest} className={className} onClick={() => box.current?.click()}>
@@ -26,13 +33,14 @@ export function PickCerts({ onPick, children, className = 'btn', many = true, ..
         ref={box}
         type="file"
         multiple={many}
-        accept=".pdf,application/pdf,image/*"
+        accept={CERTS}
         aria-label="Certificates to bring in"
         className="hide"
         onChange={(e) => {
-          const f = [...(e.target.files ?? [])].filter(isCertificateFile)
-          if (f.length) onPick(f)
+          // the list empties with the box, so it is copied first
+          const list = [...(e.target.files ?? [])]
           e.target.value = ''
+          void take(list)
         }}
       />
     </>
@@ -156,7 +164,7 @@ function Sheet({ at }: { at: Asked }) {
           <div className="cx-grow">
             <div className={x.wrong ? 'bold' : `bold fk-word fk fk-${kindOfForm(x.said.formId)}`}>{x.wrong ? x.name : [what, x.said.number.trim()].filter(Boolean).join(' ')}</div>
             {!shown && !x.wrong && <div className="small muted">{[x.said.issued && fmtDate(x.said.issued), x.said.address.split('\n')[0] || x.said.client].filter(Boolean).join(' · ') || x.name}</div>}
-            {shown && !x.wrong && <div className="tiny faint cx-name">{x.name}{x.pdf ? ` · ${x.pdf.pages} page${x.pdf.pages === 1 ? '' : 's'}` : ''}</div>}
+            {shown && !x.wrong && <div className="tiny faint cx-name">{x.name}{x.pdf?.pages ? ` · ${x.pdf.pages} page${x.pdf.pages === 1 ? '' : 's'}` : ''}</div>}
             {x.wrong ? (
               <div className="small" style={{ color: 'var(--warn)' }}>{x.wrong}</div>
             ) : x.out && x.again ? (
@@ -205,6 +213,10 @@ function Sheet({ at }: { at: Asked }) {
                   : 'Made in EProject, and not issued yet. It comes in ready to carry on with.'
                 : x.pdf?.read
                   ? 'This is what could be read from it. Check it against the page, and put right anything that is wrong. You can change it afterwards as well.'
+                  : x.pdf?.shut === 'password'
+                    ? 'It has a password on it, so it cannot be read here. It is kept just as it is, and asks for the password when it is opened. Fill in what you want to find it by. Anything can be left blank.'
+                  : x.pdf?.shut
+                    ? 'It could not be opened here, so check that it opens in another app before you rely on it. It is kept just as it is. Fill in what you want to find it by. Anything can be left blank.'
                   : 'This one is a picture, so its words cannot be read. Fill in what you want to find it by. Anything can be left blank.'}
             </p>
             {(x.photos?.length ?? 0) > 1 && (

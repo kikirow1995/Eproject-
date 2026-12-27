@@ -11,8 +11,10 @@ import { act, add, readKept, theHost, theKept, useCp } from './store'
 const SIDE = 2000
 const SMALL = 480
 /** The most the account will take. */
-const MOST = 25 * 1024 * 1024
-export const TAKES = 'image/*,application/pdf,.docx,.xlsx'
+export const MOST = 25 * 1024 * 1024
+export const PDF = 'application/pdf'
+/** The last is what a phone calls a file when nobody has told it what it is, which can be a PDF from another app. */
+export const TAKES = 'image/*,application/pdf,.pdf,.docx,.xlsx,application/octet-stream'
 const OFFICE = /officedocument\.(wordprocessingml|spreadsheetml)/
 
 const loadImage = (src: string): Promise<HTMLImageElement> =>
@@ -75,10 +77,27 @@ export interface Ready {
   small?: Blob
   name: string
 }
-export async function ready(file: Blob): Promise<Ready> {
+/** A file called what it is, going by what is in it: a phone does not always say so for one that comes from another app, nor keep the end of its name. */
+export async function known(file: Blob): Promise<Blob> {
+  if (/^image\//.test(file.type) || file.type === PDF || OFFICE.test(file.type)) return file
+  const name = file instanceof File ? file.name : ''
+  const start = new Uint8Array(await file.slice(0, 1024).arrayBuffer())
+  const says = String.fromCharCode(...start)
+  const end = /\.(docx|xlsx)$/i.exec(name)?.[1].toLowerCase()
+  const type = /%PDF-\d/.test(says) ? PDF
+    : says.startsWith('\xff\xd8\xff') ? 'image/jpeg'
+    : says.startsWith('\x89PNG') ? 'image/png'
+    : /^RIFF[^]{4}WEBP/.test(says) ? 'image/webp'
+    : /^[^]{4}ftyp(hei[cfx]|mif1|avif)/.test(says) ? 'image/heic'
+    : says.startsWith('PK') && end ? `application/vnd.openxmlformats-officedocument.${end === 'docx' ? 'wordprocessingml.document' : 'spreadsheetml.sheet'}`
+    : ''
+  return type ? new File([file], name, { type }) : file
+}
+export async function ready(from: Blob): Promise<Ready> {
+  const file = await known(from)
   const name = file instanceof File ? file.name : ''
   if (file.type.startsWith('image/')) return { ...(await shrink(file)), name }
-  if (file.type !== 'application/pdf' && !OFFICE.test(file.type)) throw new Refused('That file type is not supported. Use an image, a PDF, or a Word or Excel file.')
+  if (file.type !== PDF && !OFFICE.test(file.type)) throw new Refused('That file type is not supported. Use an image, a PDF, or a Word or Excel file.')
   if (file.size > MOST) throw new Refused('That file is too large. The maximum size is 25 MB.')
   return { full: file, name }
 }

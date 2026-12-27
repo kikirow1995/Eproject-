@@ -1,6 +1,6 @@
-// The small things that are added to a job: a note, photos, materials and the invoice they came on, a certificate.
+// The small things that are added to a job: a note, photos, materials and the invoice they came on.
 
-import { Camera, FileText, ImagePlus, Paperclip, Plus, ReceiptText, Trash2 } from 'lucide-react'
+import { Camera, ImagePlus, Paperclip, Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useOn } from '../data/acts'
 import { add, del, set, useChoices, useCp, useFull, useMe, useRow, useRows } from '../data/store'
@@ -304,96 +304,3 @@ export function BillRow({ bill, where, plain }: { bill: Bill; where?: boolean; /
   )
 }
 export { inFull }
-
-export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Cert }) {
-  const me = useMe()
-  const jobs = useRows('jobs')
-  const clients = useRows('clients')
-  const full_ = useFull()
-  const [on, setOn] = useState(was?.job_id ?? job ?? '')
-  // with a job, or on file for a client when it belongs to no job here
-  const [whose, setWhose] = useState(was?.client_id ?? client ?? '')
-  const [by, setBy] = useState<'job' | 'client'>(whose ? 'client' : 'job')
-  const home = by === 'job' ? { job_id: on || null, ...(full_ ? { client_id: null } : {}) } : { job_id: null, client_id: whose || null }
-  const placed = by === 'job' ? on : whose
-  const [kind, setKind] = useState(was?.kind ?? '')
-  const [number, setNumber] = useState(was?.number ?? '')
-  const [outcome, setOutcome] = useState<Cert['outcome']>(was?.outcome ?? null)
-  const [issued, setIssued] = useState(was?.issued_on ?? today())
-  const [next, setNext] = useState(was?.next_on ?? '')
-  const [file, setFile] = useState<ID | null>(was?.file_id ?? null)
-  const picture = useRow('files', file)
-  const mine = !was || me.boss || was.by_id === me.id
-  // only a report has an outcome of its own, and it is for whoever adds it to say which: it is never filled in for them
-  const report = /EICR|report/i.test(kind)
-  const save = () => {
-    const row = { ...home, kind, number: number.trim(), outcome: report || kind === was?.kind ? outcome : null, issued_on: issued || null, next_on: next || null, file_id: picture?.id ?? null }
-    if (was) set('certs', was.id, row)
-    else add('certs', row)
-    close()
-    say(was ? 'Saved' : 'Certificate added')
-  }
-  return (
-    <Sheet title={was ? was.kind || 'Certificate' : 'Add certificate'} foot={mine && <Btn as="lead" big disabled={!placed || !kind || (report && !was && !outcome)} onClick={save}>Save</Btn>}>
-      {was?.superseded && <Note as="info">Another certificate has been issued in place of this one.</Note>}
-      {me.boss && full_ && !job && (
-        <Named label="File under">
-          <Seg full label="File under" value={by} set={setBy} options={[['job', 'A job'], ['client', 'A client']]} />
-        </Named>
-      )}
-      {!job && (!was || (me.boss && full_)) && by === 'job' && <Choose label="Job" value={on} set={setOn} options={[['', 'Select'], ...toPick(jobs, on)]} />}
-      {!job && by === 'client' && <Choose label="Client" value={whose} set={setWhose} options={[['', 'Select'], ...clients.filter((c) => !c.archived || c.id === whose).sort((a, b) => a.name.localeCompare(b.name)).map((c): [string, string] => [c.id, c.name])]} />}
-      <Choose label="Certificate type" value={kind} set={setKind} options={[['', 'Select'], ...(kind && !CERT_KINDS.includes(kind) ? [[kind, kind] as [string, string]] : []), ...CERT_KINDS.map((k): [string, string] => [k, k])]} />
-      <div className="cp-two half">
-        <Text label="Certificate number" value={number} set={setNumber} disabled={!mine} />
-        <Text label="Date issued" type="date" value={issued} set={setIssued} disabled={!mine} />
-      </div>
-      {report && (
-        <div className="cp-field">
-          <span className="cp-label">Outcome</span>
-          <Seg full label="Outcome" value={outcome ?? ''} set={(v) => setOutcome(v || null)} options={[['satisfactory', 'Satisfactory'], ['unsatisfactory', 'Unsatisfactory']]} />
-        </div>
-      )}
-      <div className="cp-field">
-        <Text label="Next due date" optional type="date" value={next} set={setNext} disabled={!mine} />
-        {!next && issued && (
-          <div className="cp-chips">
-            {[[12, '1 year'], [36, '3 years'], [60, '5 years'], [120, '10 years']].map(([m, name]) => (
-              <Chip key={m} press={() => setNext(addMonths(issued, Number(m)))}>
-                {name}
-              </Chip>
-            ))}
-          </div>
-        )}
-      </div>
-      {picture ? (
-        <div className="cp-row">
-          <div style={{ width: 118 }}>
-            <Shots files={[picture]} />
-          </div>
-          <span className="cp-2">{picture.name}</span>
-        </div>
-      ) : (
-        placed && mine && (
-          <AddPhotos where={by === 'job' ? { job_id: on } : { boss: true }} kind="certificate" any one done={([id]) => setFile(id)}>
-            <FileText size={16} />
-            Attach certificate
-          </AddPhotos>
-        )
-      )}
-      {was && mine && (
-        <Btn
-          as="bad"
-          onClick={() => {
-            del('certs', was.id)
-            close()
-            say('Removed', { name: 'Undo', act: () => add('certs', was) })
-          }}
-        >
-          <Trash2 size={16} />
-          Delete certificate
-        </Btn>
-      )}
-    </Sheet>
-  )
-}

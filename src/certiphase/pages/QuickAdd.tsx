@@ -12,6 +12,7 @@ import { close, go, open, type Page } from '../ui/nav'
 import { waysFor } from '../ui/ways'
 import { GiveAward } from './Bonus'
 import { BookIn } from './BookIn'
+import { CertForm } from './CertForm'
 import { PostForm } from './Company'
 import { GiveFeedback } from './Feedback'
 import { ClientForm, NewJob } from './JobForm'
@@ -31,6 +32,7 @@ export function QuickAdd() {
         ['Client', Briefcase, () => <ClientForm done={(id) => go('client', { id })} />],
         ['Job photos', Camera, () => <PhotosFor />],
         ['Receipt or supplier invoice', ReceiptText, () => <ReceiptForm />],
+        ['Certificate', FileBadge, () => <CertForm />],
         ['Timesheet entry', Clock, () => <TimeForm />],
         ['Leave', CalendarOff, () => <AskLeave />],
         ['Announcement', Megaphone, () => <PostForm />],
@@ -40,6 +42,7 @@ export function QuickAdd() {
     : [
         ['Job photos', Camera, () => <PhotosFor />],
         ['Receipt or supplier invoice', ReceiptText, () => <ReceiptForm />],
+        ['Certificate', FileBadge, () => <CertForm />],
         ['Mileage or other expense', Wallet, () => <CostForm />],
         ['Timesheet entry', Clock, () => <TimeForm />],
         ['Leave request', CalendarOff, () => <AskLeave />],

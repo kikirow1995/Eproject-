@@ -1,7 +1,7 @@
 // Starting a certificate: which form, who or what it is for, or which earlier one it starts from. It is the same window
 // from the front page, from the library and inside a job. Only there it is known already which job it is for.
 
-import { ArrowLeft, Building2, Copy, UserRound } from 'lucide-react'
+import { ArrowLeft, Building2, Copy, Upload, UserRound } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { JobBoxes, noJob } from '../features/JobBoxes'
 import { openAt, run, startJob } from '../features/jobs'
@@ -22,6 +22,8 @@ import { coverSummary, takesCircuits, uncertified } from './covers'
 import { equipmentAt, equipmentFor, equipmentWord } from './equipment'
 import { FORM, FORM_CATEGORIES, FORMS } from './forms'
 import { jobSays } from './gives'
+import { PickCerts } from './ImportCerts'
+import { startImport } from './importing'
 import { JobPick } from './JobPick'
 import { kindOfForm } from './kinds'
 import { asksFirst, earlierOn, samePlace, type Carry } from './life'
@@ -53,7 +55,7 @@ export default function NewCertificate({ onClose, start, apart }: { onClose: () 
     setForm(f)
   }
   if (src) return <NewFrom src={src} onClose={onClose} onBack={() => setSrc(undefined)} />
-  if (!form) return <PickForm onPick={choose} onFrom={p ? setSrc : undefined} onClose={onClose} />
+  if (!form) return <PickForm onPick={choose} onFrom={p ? setSrc : undefined} job={p?.id} onClose={onClose} />
   const rest = { form, tpl, onBack: () => setForm(undefined), onClose }
   return apart ? <ForWhom {...rest} /> : <ForWhat {...rest} {...(start?.formId === form.id ? { scope: start.scope, about: start.of } : {})} />
 }
@@ -80,7 +82,7 @@ const Row = ({ icon, title, small, onClick, tip }: { icon: ReactNode; title: str
   </button>
 )
 
-function PickForm({ onPick, onFrom, onClose }: { onPick: (f: FormDef, t?: CertTemplate) => void; /** To another certificate of the job that is open. */ onFrom?: (c: Certificate) => void; onClose: () => void }) {
+function PickForm({ onPick, onFrom, job, onClose }: { onPick: (f: FormDef, t?: CertTemplate) => void; /** To another certificate of the job that is open. */ onFrom?: (c: Certificate) => void; /** The job that is open. */ job?: ID; onClose: () => void }) {
   const templates = useStore((x) => x.settings.templates) ?? []
   const index = useStore((s) => s.index)
   const [q, setQ] = useState('')
@@ -94,6 +96,21 @@ function PickForm({ onPick, onFrom, onClose }: { onPick: (f: FormDef, t?: CertTe
     <Modal wide title="New certificate" onClose={onClose}>
       <div className="cx-root col gap12">
         <FindBox value={q} onChange={setQ} placeholder="Find a form" label="Find a form" />
+        {!typed && (
+          <div className="cx-banner" style={{ marginTop: 0 }}>
+            <div className="cx-grow">
+              <b>Already done it in another app, or on paper?</b> Add the PDF or a photo. It is kept as it is, with nothing to do again.
+            </div>
+            <PickCerts
+              onPick={(files) => {
+                onClose()
+                startImport({ files, own: [], job })
+              }}
+            >
+              <Upload size={16} /> Upload it
+            </PickCerts>
+          </div>
+        )}
         {onFrom && !typed && <Earlier onPick={onFrom} />}
         {mine.length > 0 && (
           <section>

@@ -62,6 +62,15 @@ function blank(from: HTMLCanvasElement): boolean {
 }
 
 export const isPdf = (file: File): boolean => file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+/** Whether it is one, going by what is in it: a phone does not always say what a file from another app is, nor keep the end of its name. Some have a few other words in front. */
+export const holdsPdf = async (file: Blob): Promise<boolean> => /%PDF-\d/.test(await file.slice(0, 1024).text().catch(() => ''))
+
+/** One that cannot be opened here. It may still open somewhere else, with its password or in another reader. */
+export class Shut extends Error {
+  constructor(readonly password: boolean) {
+    super(password ? 'That PDF has a password on it. Save a copy without one, or take a picture of the page.' : 'That PDF could not be read. Try a picture of the page instead.')
+  }
+}
 
 export async function openPdf(file: Blob): Promise<Pdf> {
   const [lib, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
@@ -77,7 +86,7 @@ export async function openPdf(file: Blob): Promise<Pdf> {
   } as Parameters<typeof lib.getDocument>[0])
   const doc = await task.promise.catch((e: { name?: string }) => {
     void task.destroy()
-    throw new Error(e?.name === 'PasswordException' ? 'That PDF has a password on it. Save a copy without one, or take a picture of the page.' : 'That PDF could not be read. Try a picture of the page instead.')
+    throw new Shut(e?.name === 'PasswordException')
   })
   return {
     pages: doc.numPages,

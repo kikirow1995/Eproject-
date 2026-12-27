@@ -52,6 +52,30 @@ describe('bringing certificates in', () => {
     for (const x of ['47 Larch Avenue, Leeds', 'Flat 3, 11 Mill Lane, Ilkley', 'Flat 4, 9 Mill Lane, Ilkley', '1 Other Road, York', 'Swindon', '']) expect(jobAt(x, jobs)).toBeUndefined()
   })
 
+  it('knows a PDF from another app by what is in it, and takes nothing that is not one', async () => {
+    await app()
+    const { certFile } = await import('./importing')
+    for (const f of [new File([PDF], 'IC-20418'), new File([PDF], 'IC-20418', { type: 'application/octet-stream' })]) expect((await certFile(f))?.type).toBe('application/pdf')
+    expect(await certFile(new File(['a letter'], 'letter.txt', { type: 'text/plain' }))).toBeUndefined()
+  })
+
+  it('keeps one that cannot be opened here just as it came', async () => {
+    const a = await app()
+    const pdf = await import('../platform/pdf')
+    for (const [password, shut] of [[true, 'password'], [false, 'unread']] as const) {
+      vi.spyOn(pdf, 'openPdf').mockRejectedValueOnce(new pdf.Shut(password))
+      const x = await a.readIn([new File([PDF], 'EICR 20418.pdf', { type: 'application/pdf' })])
+      expect(x.wrong).toBeUndefined()
+      expect(x.pdf).toMatchObject({ pages: 0, read: false, shut })
+      expect(await x.pdf!.blob.text()).toBe(PDF)
+      // what it is called is all there is to go by
+      expect(x.said.formId).toBe('eicr')
+    }
+    // called a PDF, and something else altogether
+    vi.spyOn(pdf, 'openPdf').mockRejectedValueOnce(new pdf.Shut(false))
+    expect(await a.readIn([new File(['<html>'], 'EICR.pdf', { type: 'application/pdf' })])).toMatchObject({ wrong: expect.stringContaining('could not be read') })
+  })
+
   it('makes one new job for an address, keeps the PDF, and can all be taken back', async () => {
     const a = await app()
     const got = await a.bringIn([a.file(EICR), a.file({ ...EICR, formId: 'other', kind: 'Gas safety record', number: 'G1' })])
