@@ -27,10 +27,17 @@ export const doneImporting = (): void => useImporting.setState({ at: undefined }
 export const CERTS = '.pdf,application/pdf,image/*,application/octet-stream'
 export const ACCEPT = `${CERTS},.json,application/json`
 
-/** A PDF or a photo, called what it is. Nothing, where it is neither. */
+/**
+ * A PDF or a photo, called what it is, as the app's own copy. Nothing, where it is neither. A phone only lends out a file that is chosen,
+ * and may have taken it back by the time Import is pressed: all of it is read at once.
+ */
 export async function certFile(f: File): Promise<File | undefined> {
-  if (isPdf(f) || /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) return f
-  return (await holdsPdf(f)) ? new File([f], f.name, { type: 'application/pdf' }) : undefined
+  const sure = isPdf(f) || /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)
+  if (!sure && !(await holdsPdf(f))) return undefined
+  const type = sure ? f.type : 'application/pdf'
+  // one that cannot be read, or is far too big to keep, is left for whatever opens it to say so
+  const all = f.size > 200 * 1024 * 1024 ? undefined : await f.arrayBuffer().catch(() => undefined)
+  return new File([all ?? f], f.name, { type, lastModified: f.lastModified })
 }
 export const notOne = (f: File): string => `${f.name} is not something the app can bring in. It takes PDFs, photos, and files saved from EProject.`
 

@@ -37,6 +37,13 @@ export function inMemory(): Kept {
   }
 }
 
+/** How a file is kept where it cannot be kept as one. */
+interface Bare {
+  bytes: ArrayBuffer
+  type: string
+}
+const bare = (v: unknown): v is Bare => typeof v === 'object' && v !== null && (v as Bare).bytes instanceof ArrayBuffer
+
 const NAME = 'certiphase'
 const STORE = 'kept'
 
@@ -84,8 +91,18 @@ export function onDevice(who: string): Kept {
       return once(mode, fn)
     })
   return {
-    get: <T>(k: string) => run('readonly', (s) => s.get(k) as IDBRequest<T | undefined>),
-    set: async (k, v) => void (await run('readwrite', (s) => s.put(v, k))),
+    get: async <T>(k: string) => {
+      const v = await run('readonly', (s) => s.get(k) as IDBRequest<unknown>)
+      return (bare(v) ? new Blob([v.bytes], { type: v.type }) : v) as T | undefined
+    },
+    set: async (k, v) => {
+      const put = (x: unknown) => run('readwrite', (s) => s.put(x, k))
+      // an iPhone will not keep a file in a private window, but it will keep what is in one
+      await put(v).catch(async (e) => {
+        if (!(v instanceof Blob)) throw e
+        await put({ bytes: await v.arrayBuffer(), type: v.type } satisfies Bare)
+      })
+    },
     del: async (k) => void (await run('readwrite', (s) => s.delete(k))),
     keys: async (p) => (await run('readonly', (s) => s.getAllKeys(p ? IDBKeyRange.bound(p, `${p}￿`) : undefined))).map(String),
     clear: async () => void (await run('readwrite', (s) => s.clear())),

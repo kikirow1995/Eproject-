@@ -59,6 +59,16 @@ describe('bringing certificates in', () => {
     expect(await certFile(new File(['a letter'], 'letter.txt', { type: 'text/plain' }))).toBeUndefined()
   })
 
+  it('has its own copy as soon as one is chosen, for when the phone takes the file back before Import is pressed', async () => {
+    await app()
+    const { certFile } = await import('./importing')
+    const f = new File([PDF], 'EICR.pdf', { type: 'application/pdf' })
+    const got = await certFile(f)
+    Object.assign(f, { arrayBuffer: () => Promise.reject(new Error('gone')) })
+    expect(got).not.toBe(f)
+    expect(await got!.text()).toBe(PDF)
+  })
+
   it('keeps one that cannot be opened here just as it came', async () => {
     const a = await app()
     const pdf = await import('../platform/pdf')

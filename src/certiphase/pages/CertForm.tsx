@@ -15,6 +15,9 @@ import { FileBtn, Shots } from '../ui/photos'
 import { BLANK, type ClientDraft, PickClient } from './JobForm'
 
 const OTHER = 'Other'
+/** Reading what a PDF says is a help, and nothing waits on it for longer than this. */
+const LONG = 15000
+const inTime = <T,>(p: Promise<T> | undefined): Promise<T | undefined> => Promise.race([Promise.resolve(p).catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, LONG))])
 
 export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Cert }) {
   const me = useMe()
@@ -47,7 +50,7 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
 
   const take = async ([from]: File[]) => {
     let file = await known(from)
-    const got = file.type === PDF ? await theHost().readCertificate?.(new File([file], from.name, { type: PDF })).catch(() => undefined) : undefined
+    const got = file.type === PDF ? await inTime(theHost().readCertificate?.(new File([file], from.name, { type: PDF }))) : undefined
     // one too big for the account has been made smaller on the way
     if (file.size > MOST && got) file = new File([got.pdf], from.name, { type: PDF })
     const r = await ready(file)

@@ -64,7 +64,9 @@ const endOf = (type: string, name: string) => (type === 'application/pdf' ? 'pdf
 /** Keep a file here and put it on the list to be sent, without a line about it anywhere. Where it went. */
 export async function putBlob(where: string, blob: Blob, end = 'jpg'): Promise<string> {
   const path = `${where}/${newId()}.${end}`
-  await theKept().set(`file:${path}`, blob)
+  await theKept().set(`file:${path}`, blob).catch(() => {
+    throw new Refused('This device could not store that file. Free up some space on it, then try again.')
+  })
   hold(path, blob)
   act({ id: newId(), do: 'up', path })
   return path
@@ -77,11 +79,27 @@ export interface Ready {
   small?: Blob
   name: string
 }
-/** A file called what it is, going by what is in it: a phone does not always say so for one that comes from another app, nor keep the end of its name. */
+/** Files that are the app's own already. */
+const ours = new WeakSet<Blob>()
+/**
+ * A file as the app's own copy, called what it is. A phone only lends out one that is chosen, and may have taken it back by the time Save is
+ * pressed: all of it is read at once. What it is goes by what is in it, as a phone does not always say so for one that comes from another app,
+ * nor keep the end of its name.
+ */
 export async function known(file: Blob): Promise<Blob> {
-  if (/^image\//.test(file.type) || file.type === PDF || OFFICE.test(file.type)) return file
+  // a picture is drawn again as soon as it is added, and something this big is not going to be kept
+  if (ours.has(file) || /^image\//.test(file.type) || file.size > MOST * 8) return file
   const name = file instanceof File ? file.name : ''
-  const start = new Uint8Array(await file.slice(0, 1024).arrayBuffer())
+  const all = await file.arrayBuffer().catch(() => {
+    throw new Refused('That file could not be opened. If it is kept online, download it to this device first, then choose it again.')
+  })
+  const mine = (type: string) => {
+    const f = new File([all], name, { type })
+    ours.add(f)
+    return f
+  }
+  if (file.type === PDF || OFFICE.test(file.type)) return mine(file.type)
+  const start = new Uint8Array(all, 0, Math.min(1024, all.byteLength))
   const says = String.fromCharCode(...start)
   const end = /\.(docx|xlsx)$/i.exec(name)?.[1].toLowerCase()
   const type = /%PDF-\d/.test(says) ? PDF
@@ -91,7 +109,7 @@ export async function known(file: Blob): Promise<Blob> {
     : /^[^]{4}ftyp(hei[cfx]|mif1|avif)/.test(says) ? 'image/heic'
     : says.startsWith('PK') && end ? `application/vnd.openxmlformats-officedocument.${end === 'docx' ? 'wordprocessingml.document' : 'spreadsheetml.sheet'}`
     : ''
-  return type ? new File([file], name, { type }) : file
+  return mine(type || file.type)
 }
 export async function ready(from: Blob): Promise<Ready> {
   const file = await known(from)
