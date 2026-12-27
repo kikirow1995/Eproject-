@@ -26,12 +26,17 @@ export interface Standing {
   membership: { status: string; seats: number; monthly: number; until: string | null; ending: boolean } | null
   /** On the team at Certiphase. */
   team?: boolean
+  /** The company they are in is the creator's own, whose jobs are the ones in Certiphase. */
+  ours?: boolean
   /** Somebody in a demo. There is no Certiphase part in one: it holds only real records. */
   madeUp?: boolean
 }
 
 /** Whether the Certiphase part is theirs to go into. The creator always can: before it has been set up, it says there how to. */
 export const onTeam = (me: Standing | undefined): boolean => !!me && !me.madeUp && (me.role === 'creator' || me.role === 'employee' || !!me.team)
+
+/** Whether the pages of EProject are theirs to go into. A customer who has not paid has only the one page that says so. */
+export const inEProject = (me: Pick<Standing, 'role' | 'may'> | undefined): boolean => !!me && me.role !== 'employee' && (me.role !== 'customer' || me.may)
 
 export interface Prices {
   engineer_first: number

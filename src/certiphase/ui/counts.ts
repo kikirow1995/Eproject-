@@ -16,6 +16,7 @@ export interface Counts {
   kit: number
   jobs: number
   bonus: number
+  feedback: number
 }
 const sentBack = (all: All, me: ID) =>
   listOf(all, 'ticks').filter((t) => !t.passed && t.staff_id === me && all.bonuses[t.bonus_id]?.active && !listOf(all, 'answers').some((a) => a.bonus_id === t.bonus_id && a.check_id === t.check_id && a.staff_id === me && a.from_on === t.from_on && a.said_at > t.ticked_at)).length
@@ -37,6 +38,7 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     jobs: boss ? listOf(all, 'jobs').filter((j) => j.status === 'new' || j.status === 'unfinished').length : 0,
     // for the creator, measures to sign off; for the rest, theirs that have been sent back
     bonus: boss ? waitingFor(all).length : sentBack(all, me),
+    feedback: listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).length,
   }
   last = { all, who: me, are }
   return are

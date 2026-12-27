@@ -13,7 +13,7 @@ import { issuedOn } from './certiphaseCerts'
 import { drawnFrom, projectFor } from './certiphaseJobs'
 import { A, newDevice, page, signIn } from './devices'
 import { fakeServer, person } from './fakeServer'
-import { onTeam, type Standing } from './state'
+import { inEProject, onTeam, type Standing } from './state'
 
 const line = (x: Partial<ProjectMeta>): ProjectMeta => ({ id: 'j1', name: 'Rewire', ref: 'CP-1', siteAddress: '12 High Street\nLeeds', postcode: 'LS1 4DY', clientName: 'Mrs Bell', updated: '2026-12-01T09:00:00.000Z', ...x }) as ProjectMeta
 const job = (x: Partial<Job>): Job => ({ id: 'cp1', number: 'CP-26-0412', title: 'Kitchen rewire', site: '', address: '', postcode: '', contact: '', contact_phone: '', ...x }) as Job
@@ -25,6 +25,12 @@ describe('who may go into it', () => {
   it('is the creator, whoever works for them, and nobody else', () => {
     expect([who('creator'), who('employee'), who('engineer', true)]).toEqual([true, true, true])
     expect([who('engineer', false), who('engineer'), who('customer'), onTeam(undefined)]).toEqual([false, false, false, false])
+  })
+  it('has nothing to do with whether EProject is theirs', () => {
+    const goes = (role: string, may = true) => inEProject({ role, may } as Standing)
+    expect([goes('creator'), goes('engineer'), goes('engineer', false), goes('customer')]).toEqual([true, true, true, true])
+    // an employee has only Certiphase, and a customer who has not paid only the page that says so
+    expect([goes('employee'), goes('customer', false), inEProject(undefined)]).toEqual([false, false, false])
   })
 })
 

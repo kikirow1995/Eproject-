@@ -62,7 +62,7 @@ const Loading = () => (
 /** Why there is nothing to show, and what to do about it. */
 function Shut({ phase, host }: { phase: 'first' | 'setup' | 'closed'; host: Host }) {
   const busy = useCp((s) => s.busy)
-  const out = () => void leaveFor(() => (host.eproject ? host.eproject.back() : host.signOut()))
+  const out = () => void leaveFor(() => (host.back ?? host.signOut)())
   const words = {
     first: { title: 'No connection', under: 'The app needs to download your data once before it can be used offline. It will try again automatically when you have a connection.' },
     setup: host.me.boss
@@ -83,7 +83,7 @@ function Shut({ phase, host }: { phase: 'first' | 'setup' | 'closed'; host: Host
           )}
           <Btn big onClick={out}>
             <LogOut size={18} />
-            {host.eproject ? 'Go to EProject' : 'Sign out'}
+            {host.back ? 'Go to EProject' : 'Sign out'}
           </Btn>
         </div>
       }

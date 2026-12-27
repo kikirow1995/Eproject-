@@ -173,7 +173,8 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 
 **Certiphase: a section for your own company, when accounts are switched on**
 - A separate sign-in and section for the creator and their employees. Nobody else can open it, only the creator can add employees, and there is no charge for it. It is on the same website and in the same installed app: **Certiphase** on the bar along the top, next to **EProject**, or *Certiphase employee sign-in* on the sign-in page.
-- **Employees** clock in and out, see their own calendar and jobs, add notes, photos and materials, photograph receipts and wholesalers' invoices, and mark each job completed or incomplete with the reason. The customer can sign on the screen. Their timesheet is filled in from this, to check and submit each week. They also have leave and sickness, expenses, bonus progress, past jobs, certificates issued, payslips, qualifications, vehicles and equipment, announcements and company documents.
+- **Separate access.** Each person has a switch for EProject and a switch for Certiphase, under **People → Access**. Adding somebody to one never lets them into the other, and only the creator can change either.
+- **Employees** clock in and out, see their own calendar and jobs, add notes, photos and materials, photograph receipts and wholesalers' invoices, and mark each job completed or incomplete with the reason. The customer can sign on the screen. Their timesheet is filled in from this, to check and submit each week. They also have leave and sickness, expenses, bonus progress, past jobs, certificates issued, payslips, qualifications, vehicles and equipment, announcements and company documents, and can send ideas, improvements and bugs about the app to the creator.
 - **The creator** has all of that for every employee: one calendar where jobs are scheduled by dragging them; new jobs in one form, with the job number allocated automatically; approvals for timesheets, leave, expenses and invoices; the value and cost of each job; job reports as PDFs; and exports for accounts and payroll.
 - **Bonus schemes.** Choose the measure (jobs completed, value, hours, first-time completion, punctuality, certificates, reviews, or one of your own), the targets, how much each pays, and how it is paid: with wages, by bank transfer, in cash, as a voucher or another way. It can be for each employee or the team, by week, month, quarter or year. A preview shows what it would have paid in the last period before you save, and any employee can have individual targets. A scheme can also have several measures in it, including ones you make yourself: the employee says whether each is completed, with photos, and only you can tick it off.
 - **Job archive.** A completed job is filed with everything on it: client details, notes, photos, materials, hours, invoices, payments and certificates. Find it by date, client, address or type, or with one search. Save any job as a PDF record or a folder of its files.
@@ -185,7 +186,7 @@ Everything runs in the browser and is saved on the device, and the app keeps wor
 
 Also: observations pinned to the plan, undo and redo with an Undo button on every deletion, job backup and import, light and dark themes.
 
-When there is a newer version, a line along the top says so, with **Load it**. Nothing you were doing is lost.
+Opening the app, or loading it again, always gives the newest version. If a newer one comes while it is being used, a line along the top says so, with **Load it**. Nothing you were doing is lost.
 
 ## Running it
 

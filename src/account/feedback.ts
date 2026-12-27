@@ -36,6 +36,8 @@ const pictureAt = (id: ID, n: number) => `feedback/${id}/${n}.jpg`
 
 async function post(x: Waiting): Promise<void> {
   const { error } = await db.from('feedback').insert({ id: x.id, kind: x.kind, words: x.words.trim(), place: x.place.slice(0, 120), device: x.device.slice(0, 500), trouble: x.trouble.slice(0, 4000), pictures: x.pics.length, made_at: x.at })
+  // the account system is from before there was one of these: to it, that is an idea
+  if (error?.code === '23514' && x.kind === 'improvement') return post({ ...x, kind: 'idea' })
   // 23505: it had got there, and only the word back was lost
   if (error && error.code !== '23505') throw new Error(error.message)
   for (const [i, data] of x.pics.entries()) {

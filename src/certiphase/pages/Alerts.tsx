@@ -1,6 +1,6 @@
 // Notifications: everything somebody has been told, newest first.
 
-import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, FileText, BriefcaseBusiness, ListChecks, Megaphone, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
+import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, FileText, BriefcaseBusiness, ListChecks, Megaphone, MessageSquareText, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { readAlerts } from '../data/acts'
 import { del, useCp, useMe, useRows } from '../data/store'
@@ -12,7 +12,7 @@ import { go, open } from '../ui/nav'
 import { LeaveSheet } from './Leave'
 import { MeasureSheet } from './Measures'
 
-const ICON: Record<string, typeof Bell> = { finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks }
+const ICON: Record<string, typeof Bell> = { feedback: MessageSquareText, finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks }
 
 /** To whatever it is about. */
 function follow(a: Alert, boss: boolean): void {
@@ -37,7 +37,7 @@ function follow(a: Alert, boss: boolean): void {
     if (m && b) open(<MeasureSheet bonus={b.id} check={m.check_id} who={m.staff_id} p={periodOf(b.period, m.from_on)} />)
     return
   }
-  if (a.page === 'costs' || a.page === 'bills' || a.page === 'board' || a.page === 'bonus' || a.page === 'kit') return go(a.page)
+  if (a.page === 'costs' || a.page === 'bills' || a.page === 'board' || a.page === 'bonus' || a.page === 'kit' || a.page === 'feedback') return go(a.page)
   go('home')
 }
 

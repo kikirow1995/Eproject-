@@ -24,6 +24,8 @@ export interface Person {
   firm_id: string | null
   /** When they agreed to the terms, which is when they first came in. */
   agreed_at: string | null
+  /** The company they were in, in EProject, for somebody who has only Certiphase now. */
+  was_firm?: string | null
 }
 export interface Firm {
   id: string

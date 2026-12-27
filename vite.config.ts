@@ -35,8 +35,8 @@ export default defineConfig((({ mode }: { mode: string }) => ({
     react(),
     accounts(mode) && headers,
     mode !== 'embed' && VitePWA({
-      // a newer version waits until it is asked for, or until the app is next opened: one that took over by itself
-      // would take the rest of the open one's files away from under it (src/platform/newer.ts)
+      // a newer version takes over once it is on the device, so that loading the app again always gives the newest. The files
+      // of the one that is open are kept for it by public/older.js, and it says that there is a newer one: src/platform/newer.ts
       registerType: 'prompt',
       injectRegister: null,
       includeAssets: ['favicon.svg', 'icon-192.png', 'icon-512.png', 'certiphase-192.png', 'certiphase-512.png', 'certiphase-180.png', 'certiphase-maskable.png'],
@@ -62,7 +62,9 @@ export default defineConfig((({ mode }: { mode: string }) => ({
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,ttf}'],
         // come with jsPDF for putting web pages into a PDF, which this app never does
-        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*'],
+        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*', 'older.js'],
+        importScripts: ['older.js'],
+        skipWaiting: true,
         // the very first visit is kept on the device too, without the page being opened again
         clientsClaim: true,
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,

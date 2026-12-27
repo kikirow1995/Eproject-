@@ -1,11 +1,14 @@
 // The real thing: the tables in the account system, by way of the app's own sign-in.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Feedback } from '../model/feedback'
 import type { ID, Measure, Table } from '../model/types'
-import { type Account, Away, type Backend, NotOnTeam, NotSetUp, type Pulled, Refused } from './backend'
+import { type Account, Away, type Backend, type Invited, NotOnTeam, NotSetUp, type Pulled, Refused } from './backend'
 import type { Op } from './rules'
 
 const BUCKET = 'certiphase'
+/** Where EProject keeps its own, with the pictures that go with what is said about the app. */
+const SHARED = 'files'
 const SAME: Table[] = ['answers', 'ticks', 'links']
 interface Wrong {
   code?: string
@@ -86,10 +89,65 @@ export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<str
       const loose = await rpc<string[]>('cp_loose')
       if (loose?.length) await files.remove(loose)
     },
-    accounts: () => rpc<Account[]>('cp_accounts'),
-    invite: (who) => ask('people', { do: 'invite', role: 'employee', ...who }),
+    async accounts() {
+      try {
+        const all: Account[] = []
+        // so many are sent at a time
+        for (let more = true; more; ) {
+          const { data, error, status } = await db.rpc('access_list').range(all.length, all.length + 499)
+          if (error) throw whatWrong(error, status)
+          all.push(...(data as Account[]))
+          more = data.length === 500
+        }
+        return all
+      } catch (e) {
+        if (!(e instanceof NotSetUp)) throw e
+        const staff = await rpc<{ id: ID; email: string; engineer: boolean; joined: boolean; open: boolean; seen_at: string | null }[]>('cp_accounts')
+        return staff.map((a) => ({ id: a.id, name: '', email: a.email, kind: 'engineer', ours: true, company: '', certiphase: a.open, eproject: a.open && a.engineer, staff: true, joined: a.joined, seen_at: a.seen_at, old: true }))
+      }
+    },
+    invite: (who) => ask<Invited>('people', { do: 'invite', role: 'employee', asks: true, ...who }),
     link: async (id: ID) => (await ask<{ link: string }>('people', { do: 'link', id })).link,
-    shut: async (id, closed) => void (await ask('people', { do: closed ? 'remove' : 'restore', id })),
-    access: (who, let_in) => rpc('cp_access', { who, let_in }),
+    give: async (id, what) => {
+      try {
+        await ask('people', { do: 'access', id, ...what })
+      } catch (e) {
+        // as a server from before this could be asked puts it
+        if (e instanceof Error && /no such thing to do/i.test(e.message)) throw new Refused('Your account system needs one update before access can be changed here. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”.')
+        throw e
+      }
+    },
+    feedback: {
+      async list() {
+        const { data, error, status } = await db.from('feedback').select('*').order('sent_at', { ascending: false }).limit(500)
+        if (error) throw whatWrong(error, status)
+        return data as Feedback[]
+      },
+      async send(x, pictures) {
+        const row = { ...x, words: x.words.trim(), place: x.place.slice(0, 120), device: x.device.slice(0, 500), trouble: x.trouble.slice(0, 4000), pictures: pictures.length }
+        let { error, status } = await db.from('feedback').insert(row)
+        // an account system from before there was one of these: to it, that is an idea
+        if (error?.code === '23514' && x.kind === 'improvement') ({ error, status } = await db.from('feedback').insert({ ...row, kind: 'idea' }))
+        // it had gone the last time after all, and only the answer was lost
+        if (error && error.code !== '23505') throw whatWrong(error, status)
+        for (const [i, picture] of pictures.entries()) {
+          const { error } = await db.storage.from(SHARED).upload(`feedback/${x.id}/${i + 1}.jpg`, picture, { upsert: true, contentType: 'image/jpeg' })
+          if (error) throw fileWrong(error)
+        }
+      },
+      async picture(id, n) {
+        const { data, error } = await db.storage.from(SHARED).download(`feedback/${id}/${n}.jpg`)
+        if (error) throw fileWrong(error)
+        return data
+      },
+      say: (item, said) => rpc('say_feedback', { item, said }),
+      mark: (item, step) => rpc('mark_feedback', { item, step }),
+      seen: (item) => rpc('seen_feedback', { item }),
+      async remove(x) {
+        if (x.pictures) await db.storage.from(SHARED).remove(Array.from({ length: x.pictures }, (_, i) => `feedback/${x.id}/${i + 1}.jpg`))
+        const { error, status } = await db.from('feedback').delete().eq('id', x.id)
+        if (error) throw whatWrong(error, status)
+      },
+    },
   }
 }

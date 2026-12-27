@@ -173,7 +173,8 @@ export async function syncFirm(k: Kit, id: string): Promise<void> {
 export async function syncCustomer(k: Kit, id: string, leaving?: string): Promise<void> {
   const [who, m] = await Promise.all([personBy(k, id), membershipOf(k, { customer: id })])
   if (!who || !m?.stripe_subscription || !paid(m.status)) return
-  if (who.status !== 'active') return void (await stop(k, m.stripe_subscription))
+  // closed, or left with only the Certiphase section, which nobody pays for
+  if (who.status !== 'active' || who.role !== 'customer') return void (await stop(k, m.stripe_subscription))
   const pack = await packageFor(k, who.email, 'active')
   // when a package that took the place of the membership ends, they are not put on another price without being asked
   if (pack && pack.id === leaving && pack.includes_membership) return void (await stop(k, m.stripe_subscription))

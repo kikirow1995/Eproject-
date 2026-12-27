@@ -49,12 +49,8 @@ export interface Linked {
 export interface Host {
   me: { id: ID; name: string; email: string; boss: boolean }
   backend: Backend
-  /** The rest of the app, for whoever has it as well. */
+  /** The company's jobs in EProject, for whoever has it as well and is in the company there. */
   eproject?: {
-    /** Go back to it. */
-    back(): void
-    /** Both are named along the top of every page there, so no way back is wanted on the pages here. */
-    bar?: boolean
     /** Customers and certificates, which go from one to the other by themselves. Only for the creator. */
     link?: {
       now(): Linked
@@ -76,7 +72,13 @@ export interface Host {
     certs(id: string): Promise<Issued[]>
     pdf(id: string, cert: string): Promise<{ blob: Blob; name: string }>
   }
+  /** Go back to EProject, for whoever has it as well: theirs may be a company of its own, with nothing to do with the jobs here. */
+  back?: () => void
+  /** Both are named along the top of every page there, so no way back is wanted on the pages here. */
+  bar?: boolean
   signOut(): void
+  /** What the app itself has noticed going wrong in the last few minutes, to go with what somebody says about it. */
+  trouble?: () => string
   /** Change their own password. Not where there is no such thing. */
   password?: (to: string) => Promise<void>
   /** The address of the team's own way in, to tell people. */

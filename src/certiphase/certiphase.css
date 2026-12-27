@@ -4683,3 +4683,44 @@ button.cp-shot:hover img {
 .cp-offer > li + li {
   border-top: 1px solid var(--line);
 }
+
+/* who can use which of the two: a line for each person, and both switches at the end of it, or under it on a phone */
+.cp-under {
+  margin: 0;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.cp-has {
+  flex-wrap: wrap;
+}
+.cp-has > .cp-grow {
+  min-width: min(230px, 60%);
+}
+.cp-face.plain {
+  color: var(--ink-3);
+}
+.cp-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 26px;
+}
+.cp-switches > .cp-toggle {
+  width: auto;
+  gap: 10px;
+}
+.cp-switches[aria-busy='true'] {
+  opacity: 0.55;
+}
+@media (max-width: 640px) {
+  .cp-has > .cp-switches {
+    width: 100%;
+    padding-left: 44px;
+  }
+}
+
+/* an answer to something that was said about the app */
+.cp-said {
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--well);
+}

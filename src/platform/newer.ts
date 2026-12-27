@@ -1,24 +1,49 @@
-// Working with no signal, and newer versions of the app. The one that is open goes on just as it is, with every part of it
-// kept on the device, until whoever is using it asks for the newer one or next opens the app.
+// Working with no signal, and newer versions of the app. Loading the app again always gives the newest one there is, and one
+// that has only just been opened goes over to it by itself. One that is being used goes on just as it is, with every part of
+// it kept on the device (public/older.js), and a line says that there is a newer one.
 
 import { create } from 'zustand'
 import { useStore } from '../model/store'
 
-/** `ready`: a newer version is on the device, waiting to be loaded. */
+/** `ready`: a newer version is on the device, to be loaded. */
 export const useNewer = create<{ ready: boolean; loading?: boolean }>(() => ({ ready: false }))
 
+const MINUTE = 60_000
+/** Away for as long as this, it is as if the app had just been opened. */
+const AWAY = 30 * MINUTE
+const KEY = 'newer-loaded'
+
 let kept: ServiceWorkerRegistration | undefined
-let asked = false
+/** Nothing has been pressed or typed since it was opened. */
+let fresh = true
+// a link that somebody was sent, or the way back from paying, is only good for the page that it opened
+const plain = typeof location === 'undefined' || (!location.search && (!location.hash || location.hash === '#certiphase'))
+
+/** Whether it can go over to the newer one without being asked: nobody would see more than a blink of it. */
+export const canGo = (s: { fresh: boolean; plain: boolean; open: boolean; last: number; now: number }): boolean => s.fresh && s.plain && !s.open && s.now - s.last > 2 * MINUTE
+const last = () => {
+  try {
+    return Number(sessionStorage.getItem(KEY)) || 0
+  } catch {
+    // nowhere to say that it has been done, so it is never done by itself: it could go round and round
+    return Infinity
+  }
+}
+const somethingOpen = () => !!document.querySelector('[role="dialog"]') || useStore.getState().ui.screen === 'project'
+
+function newer(): void {
+  useNewer.setState({ ready: true })
+  if (canGo({ fresh, plain, open: somethingOpen(), last: last(), now: Date.now() })) void loadNewer()
+}
 
 export function watchForNewer(): void {
   // not inside another page, where nothing can be kept
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD || import.meta.env.MODE === 'embed' || window.top !== window.self) return
+  for (const did of ['pointerdown', 'keydown']) window.addEventListener(did, () => (fresh = false), { capture: true, passive: true })
   // none before this one: it is the first visit, and there is nothing older to be newer than
   let had = !!navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (asked) return location.reload()
-    // it was asked for in another window. What this one has not fetched yet may have gone with the old version
-    if (had) useNewer.setState({ ready: true })
+    if (had) newer()
     had = true
   })
   window.addEventListener('load', () => {
@@ -27,17 +52,17 @@ export function watchForNewer(): void {
         // some browsers say yes and then keep nothing
         if (!reg) return
         kept = reg
-        const look = () => void (reg.waiting && navigator.serviceWorker.controller && useNewer.setState({ ready: true }))
-        look()
-        reg.addEventListener('updatefound', () => {
-          const next = reg.installing
-          next?.addEventListener('statechange', () => next.state === 'installed' && look())
-        })
-        // an app that is never closed still hears of one: when it is come back to, but not more than once an hour
-        let last = Date.now()
+        // an app that is never closed still hears of one: when it is come back to, but not every time
+        let looked = Date.now()
+        let left = Date.now()
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState !== 'visible' || Date.now() - last < 3_600_000) return
-          last = Date.now()
+          if (document.visibilityState !== 'visible') return void (left = Date.now())
+          if (Date.now() - left > AWAY) {
+            fresh = true
+            if (useNewer.getState().ready) return newer()
+          }
+          if (Date.now() - looked < 10 * MINUTE) return
+          looked = Date.now()
           void reg.update().catch(() => undefined)
         })
       },
@@ -51,12 +76,13 @@ export function watchForNewer(): void {
 /** Load the newer version, with everything saved first. */
 export async function loadNewer(): Promise<void> {
   useNewer.setState({ loading: true })
+  try {
+    sessionStorage.setItem(KEY, String(Date.now()))
+  } catch {
+    // it is only for the next time
+  }
   await useStore.getState().save()
-  asked = true
-  const next = kept?.waiting
-  // already in charge, from another window
-  if (!next) return location.reload()
-  next.postMessage({ type: 'SKIP_WAITING' })
-  // should it say nothing back
-  setTimeout(() => location.reload(), 4000)
+  // it has nearly always taken over already
+  kept?.waiting?.postMessage({ type: 'SKIP_WAITING' })
+  location.reload()
 }
