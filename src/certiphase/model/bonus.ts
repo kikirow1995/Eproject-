@@ -3,7 +3,8 @@
 // creator sees while changing a bonus is what the person will see, and what is paid.
 
 import { isMany, pays, stands } from './checks'
-import type { Answer, Bonus, Check, Count, Day, Measure, Metric, PaidBy, Span, Step, Target, Ticked } from './types'
+import { type Known, neededFor, type Turn } from './todos'
+import type { All, Answer, Bonus, Check, Count, Day, Measure, Metric, PaidBy, Span, Step, Target, Ticked } from './types'
 import { addDays, addMonths, brief, dateOf, firstOf, lastOf, monday, month } from './when'
 
 export const METRICS: Record<Metric, { name: string; goal: string; many: string; one: string; about: string; /** The same, to the person it is about. */ mine: string; percent?: true; money?: true }> = {
@@ -62,6 +63,8 @@ export interface Result {
   toGo: number
   /** Too few jobs for a percentage to mean anything yet. */
   tooFew: boolean
+  /** Tasks that have to be signed off before it is paid, how many of them still have to be, and what they are holding back. */
+  held?: { tasks: Turn[]; left: number; pence: number }
 }
 
 /** What a score is worth. */
@@ -92,9 +95,25 @@ export interface Marks {
   counts: Count[]
   answers: Answer[]
   ticks: Ticked[]
+  /** What the tasks that a bonus depends on are worked out from. */
+  tasks?: Known
 }
-/** How somebody has done at one bonus, from what the database measured, anything counted by hand, and what has been ticked off. */
-export function resultFor(b: Bonus, who: string, measures: Measure[], { targets, counts, answers, ticks }: Marks, p: Period): Result {
+const marked = new WeakMap<All, Marks>()
+export function marksOf(all: All): Marks {
+  let m = marked.get(all)
+  if (!m) marked.set(all, (m = { targets: Object.values(all.targets), counts: Object.values(all.counts), answers: Object.values(all.answers), ticks: Object.values(all.ticks), tasks: all }))
+  return m
+}
+/** How somebody has done at one bonus. Where there are tasks it depends on, nothing is paid until every one of theirs has been signed off. */
+export function resultFor(b: Bonus, who: string, measures: Measure[], marks: Marks, p: Period): Result {
+  const r = scored(b, who, measures, marks, p)
+  const tasks = marks.tasks ? neededFor(marks.tasks, b, who, p.from, p.to) : []
+  if (!tasks.length) return r
+  const left = tasks.filter((t) => t.state !== 'met').length
+  return { ...r, pence: left ? 0 : r.pence, held: { tasks, left, pence: r.pence } }
+}
+/** The same by its targets or its measures alone: from what the database measured, anything counted by hand, and what has been ticked off. */
+function scored(b: Bonus, who: string, measures: Measure[], { targets, counts, answers, ticks }: Marks, p: Period): Result {
   if (isMany(b)) {
     const { met, pence } = pays(b, stands(b, who, p.from, measures, answers, ticks))
     const n = b.checks.length

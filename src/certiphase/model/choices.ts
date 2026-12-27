@@ -1,6 +1,6 @@
 // How the company likes things done, before anybody has changed any of it.
 
-import type { Choices, ClientKind, CostKind, FileKind, KitKind, MaterialState, PayWay, Settings, TimeKind, VisitKind } from './types'
+import type { Choices, ClientKind, CostKind, FileKind, ItemState, KitKind, MaterialState, PayWay, Settings, TimeKind, VisitKind } from './types'
 
 export const CHOICES: Choices = {
   company: { name: 'Certiphase Electrical', phone: '', email: '', address: '', web: '' },
@@ -13,6 +13,7 @@ export const CHOICES: Choices = {
   suppliers: [],
   mile_pence: 45,
   measures: [],
+  handed: 'I confirm that I have been given the equipment listed above, in the condition described. I will take care of it, use it safely and for company work, report any loss, damage or fault straight away, and return it when asked to or when I leave the company.',
   review: '',
 }
 
@@ -29,6 +30,7 @@ export const MATERIAL_STATE: Record<MaterialState, string> = { needed: 'Required
 export const PAY_WAY: Record<PayWay, string> = { bank: 'Bank transfer', card: 'Card', cash: 'Cash', cheque: 'Cheque', other: 'Other' }
 export const COST_KIND: Record<CostKind, string> = { mileage: 'Mileage', parking: 'Parking', fuel: 'Fuel', materials: 'Materials', tools: 'Tools', food: 'Meals', stay: 'Accommodation', other: 'Other' }
 export const KIT_KIND: Record<KitKind, string> = { van: 'Vehicle', tester: 'Test instrument', tool: 'Tool', ladder: 'Access equipment', key: 'Keys', other: 'Other' }
+export const ITEM_STATE: Record<ItemState, string> = { new: 'New', good: 'Good', fair: 'Fair', worn: 'Worn or marked' }
 export const FILE_KIND: Record<FileKind, string> = {
   photo: 'Photo', before: 'Before', during: 'During', after: 'After', signature: 'Signature', certificate: 'Certificate', drawing: 'Drawing', invoice: 'Invoice', receipt: 'Receipt',
   payslip: 'Payslip', contract: 'Contract', policy: 'Policy', safety: 'Health and safety', training: 'Training', sick: 'Fit note', other: 'Other',

@@ -4,6 +4,7 @@ import { CalendarDays, CalendarOff, Camera, CheckCheck, ChevronRight, CircleAler
 import { useMemo } from 'react'
 import { balanceOf, clockOn, sawIt, useOn, usual } from '../data/acts'
 import { listOf, useCp, useMe, useRow, useRows } from '../data/store'
+import { handedOf } from '../model/handed'
 import { dayHours, expected, weekFor } from '../model/hours'
 import { called, inTurn, isLive, oneLine, placeOf } from '../model/jobs'
 import { days as inDays, holidayLeft, needsFitNote } from '../model/leave'
@@ -21,6 +22,8 @@ import { ClockOff, ClockOnTo, openWrap } from './WrapUp'
 import { AskLeave } from './Leave'
 import { AddNote, PhotosFor } from './JobSheets'
 import { ReceiptForm } from './Receipt'
+import { FeedbackCard } from './Feedback'
+import { MyTasks, Needed } from './Tasks'
 
 export function Today() {
   const me = useMe()
@@ -51,6 +54,7 @@ export function Today() {
       <div className="cp-cols">
         <div className="cp-col">
           <Reminders />
+          <MyTasks />
           <Card className="none" title="Today’s schedule" more={<Btn small as="plain" onClick={() => go('calendar')}>Open calendar<ChevronRight size={15} /></Btn>}>
             {todays.length ? (
               <div className="cp-list">
@@ -78,6 +82,7 @@ export function Today() {
           <BonusCard />
           <Notices />
           <WeekCard />
+          <FeedbackCard />
           <OnPhoneOnce />
         </div>
       </div>
@@ -170,6 +175,7 @@ function Reminders() {
   for (const q of listOf(all, 'quals')) if (q.staff_id === me.id && q.until_on && daysBetween(day, q.until_on) <= 42) list.push({ key: q.id, icon: IdCard, words: `${q.name} ${q.until_on < day ? 'has expired' : 'expires soon'}`, under: q.until_on < day ? `Expired on ${brief(q.until_on)}` : `${inDays(daysBetween(day, q.until_on))} remaining`, act: () => go('me', { tab: 'cards' }) })
   const seen = new Set(listOf(all, 'seen').map((s) => s.what))
   for (const f of listOf(all, 'files')) if (f.must_read && !f.job_id && !seen.has(f.id)) list.push({ key: f.id, icon: FileText, words: `Read and acknowledge: ${f.name.replace(/\.\w+$/, '')}`, under: 'Company document', act: () => go('me', { tab: 'papers' }) })
+  if (handedOf(all, me.id).state === 'waiting') list.unshift({ key: 'handed', icon: ClipboardCheck, words: 'Check and sign your equipment list', under: 'Everything that you have been given', act: () => go('kit') })
   if (!list.length) return null
   return (
     <Card className="none" title="Requires attention" more={<span className="cp-count">{list.length}</span>}>
@@ -210,6 +216,7 @@ function BonusCard() {
       </div>
       <BonusTrack b={best.bonus} steps={best.steps} value={best.result.value} />
       {best.all.length > 0 && <Marks b={best.bonus} who={me.id} p={best.period} all={best.all} />}
+      <Needed tasks={best.result.held?.tasks} />
       {doing.length > 1 && (
         <div className="cp-list" style={{ marginTop: 16 }}>
           {doing.slice(1).map((d) => {

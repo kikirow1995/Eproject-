@@ -65,7 +65,7 @@ const ago = (h) => new Date(Date.now() - h * 3600000).toISOString()
 const today = (n = 0) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
 // what the last run left behind, which some of the counts below would take for their own
-sql('delete from cp_links; delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits')
+sql('delete from cp_links; delete from cp_todos; delete from cp_handovers; delete from cp_bonuses; delete from cp_posts; delete from cp_kit; delete from cp_reviews; delete from cp_awards; delete from cp_leave; delete from cp_times; delete from cp_certs; delete from cp_jobs; delete from cp_files; delete from cp_clients; delete from cp_visits')
 
 // ── the creator adds people ──
 const boss = await join('boss', { role: 'engineer', company: 'Certiphase Electrical' })
@@ -105,7 +105,7 @@ const jo = await (async () => {
 })()
 
 // ── nobody else gets anywhere near it ──
-const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'posts', 'seen', 'quals', 'kit', 'costs', 'alerts', 'log']
+const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
 for (const t of tables) {
   is(`signed out: nothing in ${t}`, (await call(`/rest/v1/cp_${t}?select=*`)).ok, false)
   is(`an outsider: nothing in ${t}`, [(await outsider.get(`cp_${t}?select=id`)).rows, (await customer.get(`cp_${t}?select=id`)).rows], [0, 0])
@@ -592,9 +592,117 @@ const sam2 = await as(sam.email, sam.id)
   await boss.del(`cp_bonuses?id=eq.${b.id}`)
   is('with the bonus gone, so is all that was said about it', [(await boss.get('cp_answers?select=id')).rows, (await boss.get('cp_ticks?select=id')).rows], [0, 0])
 }
+// ── tasks ──
+{
+  await sql('delete from cp_alerts')
+  const b = (await boss.add('cp_bonuses', { name: 'Monthly', metric: 'jobs', steps: [{ at: 1, pence: 5000 }] })).data[0]
+  const t = (await boss.add('cp_todos', { title: 'Clean the van', about: 'Inside and out', staff: [sam.id], every: 'week', starts_on: today(3), bonus_id: b.id })).data[0]
+  is('the creator sends somebody a task, with a photo wanted unless they say not', [t.photo, t.by_id, t.since], [true, boss.id, {}])
+  is('who is told of it, and when it is due', (await sam2.told('task')).map((x) => [x.title, /^Every week, next due \w{3} \d/.test(x.text), x.page]), [['New task: Clean the van', true, 'tasks']])
+  is('and sees it', (await sam2.get(`cp_todos?id=eq.${t.id}`)).rows, 1)
+  is('and nobody else does', [(await jo.get(`cp_todos?id=eq.${t.id}`)).rows, (await jo.told('task')).length], [0, 0])
+  is('an employee cannot set one, change one or take one away', [(await sam2.add('cp_todos', { title: 'Mine', starts_on: today() })).ok, (await sam2.set(`cp_todos?id=eq.${t.id}`, { photo: false })).rows, (await sam2.del(`cp_todos?id=eq.${t.id}`)).rows], [false, 0, 0])
+  is('it is needed for a bonus or pays by itself, and not both', (await boss.add('cp_todos', { title: 'Both', starts_on: today(), bonus_id: b.id, pence: 100 })).ok, false)
+  const one = { todo_id: t.id, staff_id: sam.id, due_on: today(3) }
+  const mark = id()
+  const early = await sam2.add('cp_dones', { ...one, id: mark, said: 'done' })
+  is('it cannot be sent as done with no photo', [early.ok, early.data.message], [false, 'This task needs a photo before it can be sent as completed.'])
+  is('but they can say that it is not', (await sam2.add('cp_dones', { ...one, id: mark, said: 'not', note: 'Away' })).ok)
+  const path = `staff/${sam.id}/${id()}.jpg`
+  await sam2.put(path, 'image/jpeg')
+  const photo = await sam2.add('cp_files', { staff_id: sam.id, kind: 'photo', path, name: 'Van.jpg', type: 'image/jpeg', for_id: mark })
+  is('with a photo it can', [photo.ok, (await sam2.set(`cp_dones?id=eq.${mark}`, { said: 'done', note: '' })).rows], [true, 1])
+  is('and the creator is told', (await boss.told('task')).map((x) => [x.title, x.text]), [['Sam completed: Clean the van', 'Ready for you to check and sign off']])
+  is('they are not told of their own photo', (await sam2.told('paper')).length, 0)
+  is('nobody else sees any of that', [(await jo.get(`cp_dones?id=eq.${mark}`)).rows, (await jo.get(`cp_files?for_id=eq.${mark}`)).rows, (await jo.file(path)).ok, (await boss.file(path)).ok], [0, 0, false, true])
+  is('they cannot say it for somebody else, or for a task that is not theirs', [(await sam2.add('cp_dones', { ...one, staff_id: jo.id, said: 'not' })).ok, (await jo.add('cp_dones', { ...one, staff_id: jo.id, said: 'not' })).ok], [false, false])
+  is('and cannot sign it off themselves', [(await sam2.add('cp_passes', { ...one, passed: true })).ok, (await boss.get(`cp_passes?todo_id=eq.${t.id}`)).rows], [false, 0])
+  const p = (await boss.add('cp_passes', { ...one, passed: false, reply: 'The back is still full' })).data[0]
+  is('sent back, they are told why', [p.by_id, (await sam2.told('task'))[0].title, (await sam2.told('task'))[0].text], [boss.id, 'Returned to you: Clean the van', 'The back is still full'])
+  is('and can send it again', [(await sam2.set(`cp_dones?id=eq.${mark}`, { note: 'Emptied' })).rows, (await sam2.set(`cp_passes?id=eq.${p.id}`, { passed: true })).rows], [1, 0])
+  await boss.set(`cp_passes?id=eq.${p.id}`, { passed: true, reply: '' })
+  is('signed off, they are told', (await sam2.told('task'))[0].title, 'Signed off: Clean the van')
+  const after = await sam2.set(`cp_dones?id=eq.${mark}`, { said: 'not' })
+  is('and it stays as it was, with its photo', [after.data.message, (await sam2.del(`cp_files?id=eq.${photo.data[0].id}`)).ok, (await sam2.drop(path)).ok, (await boss.file(path)).ok], ['This task has been signed off, so it can no longer be changed.', false, false, true])
+  is('it pays nothing by itself', (await boss.get(`cp_awards?id=eq.${p.id}`)).rows, 0)
+  // somebody added later is asked for nothing from before
+  await boss.set(`cp_todos?id=eq.${t.id}`, { staff: [sam.id, jo.id] })
+  is('whoever is added is told, from that day on', [(await jo.told('task')).map((x) => x.title), Object.keys((await boss.get(`cp_todos?id=eq.${t.id}`)).data[0].since)], [['New task: Clean the van'], [jo.id]])
+  await sql('delete from cp_alerts')
+  await boss.set(`cp_todos?id=eq.${t.id}`, { bonus_id: null, ends_on: today(60) })
+  is('what does not change what they do is not told of', (await sam2.told('task')).length, 0)
+  await boss.set(`cp_todos?id=eq.${t.id}`, { title: 'Clean the van and the racking' })
+  is('and what does is', (await sam2.told('task')).map((x) => x.title), ['Task updated: Clean the van and the racking'])
+  // one that pays by itself
+  const paid = (await boss.add('cp_todos', { title: 'Label the board', staff: [sam.id], starts_on: today(), photo: false, pence: 2500, paid_by: 'cash' })).data[0]
+  is('one that wants no photo is sent without', (await sam2.add('cp_dones', { todo_id: paid.id, staff_id: sam.id, due_on: today(), said: 'done' })).ok)
+  const q = (await boss.add('cp_passes', { todo_id: paid.id, staff_id: sam.id, due_on: today(), passed: true })).data[0]
+  is('and pays as it is signed off', (await sam2.get(`cp_awards?id=eq.${q.id}&select=title,pence,paid_by,paid_on`)).data, [{ title: 'Task: Label the board', pence: 2500, paid_by: 'cash', paid_on: null }])
+  await boss.set(`cp_passes?id=eq.${q.id}`, { passed: false })
+  is('taken back, so is that', (await boss.get(`cp_awards?id=eq.${q.id}`)).rows, 0)
+  await boss.set(`cp_passes?id=eq.${q.id}`, { passed: true })
+  await boss.set(`cp_awards?id=eq.${q.id}`, { paid_on: today() })
+  await boss.del(`cp_passes?id=eq.${q.id}`)
+  is('unless it has been paid', (await boss.get(`cp_awards?id=eq.${q.id}`)).rows, 1)
+  // one for everybody
+  const every = (await boss.add('cp_todos', { title: 'Read the new rules', starts_on: today(7) })).data[0]
+  is('one for everybody is for every employee, and not for the creator', [(await sam2.get(`cp_todos?id=eq.${every.id}`)).rows, (await jo.get(`cp_todos?id=eq.${every.id}`)).rows, (await jo.told('task'))[0]?.title, (await boss.told('task')).some((x) => /new rules/.test(x.title))], [1, 1, 'New task: Read the new rules', false])
+  await boss.del(`cp_bonuses?id=eq.${b.id}`)
+  await boss.del(`cp_todos?id=eq.${t.id}`)
+  is('with the task gone, so is all that was said about it', [(await boss.get(`cp_dones?todo_id=eq.${t.id}`)).rows, (await boss.get(`cp_passes?todo_id=eq.${t.id}`)).rows], [0, 0])
+  sql('delete from cp_todos; delete from cp_awards')
+}
+
+// ── equipment lists ──
+{
+  await sql('delete from cp_alerts')
+  const kit = (await boss.add('cp_kit', { kind: 'tester', name: 'Multifunction tester' })).data[0]
+  const items = [{ id: id(), name: 'Multifunction tester', ident: 'SN 1', qty: 1, state: 'good', note: '', given_on: today(), back_on: null, kit_id: kit.id }, { id: id(), name: 'Van keys', ident: '', qty: 2, state: 'good', note: '', given_on: today(), back_on: null, kit_id: null }]
+  const h = (await boss.add('cp_handovers', { staff_id: sam.id, items, words: 'I have been given all of this.', signed_name: 'Forged', signed_at: today() })).data[0]
+  is('a new list is signed by nobody, whatever it says', [h.rev, h.signed_name, h.signed_at], [1, '', null])
+  is('whoever it is for is told', (await sam2.told('handover')).map((x) => [x.title, x.text, x.page]), [['Equipment list to check and sign', '2 items', 'kit']])
+  await boss.set(`cp_kit?id=eq.${kit.id}`, { staff_id: sam.id })
+  is('and is not told again of each thing on it', (await sam2.told('kit')).length, 0)
+  is('nobody else sees it', [(await sam2.get(`cp_handovers?id=eq.${h.id}`)).rows, (await jo.get(`cp_handovers?id=eq.${h.id}`)).rows], [1, 0])
+  is('only one at a time can be waiting', (await boss.add('cp_handovers', { staff_id: sam.id, items })).ok, false)
+  is('an employee cannot make one, or take one away', [(await jo.add('cp_handovers', { staff_id: jo.id, items: [] })).ok, (await sam2.del(`cp_handovers?id=eq.${h.id}`)).rows], [false, 0])
+  await sam2.set(`cp_handovers?id=eq.${h.id}`, { items: [], words: 'Nothing', query: 'I only have one key' })
+  is('or change what is on it, but can say what is wrong', (await boss.get(`cp_handovers?id=eq.${h.id}&select=items,words,rev,query`)).data.map((x) => [x.items.map((i) => [i.name, i.qty]), x.words, x.rev, x.query]), [[[['Multifunction tester', 1], ['Van keys', 2]], 'I have been given all of this.', 1, 'I only have one key']])
+  is('which the creator is told', (await boss.told('handover')).map((x) => [x.title, x.text]), [['Sam has a query about their equipment list', 'I only have one key']])
+  const sign = async (who, whose, list, rev) => {
+    const path = `staff/${whose}/${id()}.png`
+    await who.put(path)
+    const f = (await who.add('cp_files', { staff_id: whose, kind: 'signature', path, name: 'Signature.png', type: 'image/png', for_id: list })).data[0]
+    return { f, path, done: await who.set(`cp_handovers?id=eq.${list}`, { signed_name: 'Sam Carter', sign_id: f.id, signed_rev: rev }) }
+  }
+  items[1].qty = 1
+  await boss.set(`cp_handovers?id=eq.${h.id}`, { items })
+  is('put right, it is another one to look at', (await boss.get(`cp_handovers?id=eq.${h.id}&select=rev,query`)).data, [{ rev: 2, query: '' }])
+  is('so what they were looking at before cannot be signed', (await sign(sam2, sam.id, h.id, 1)).done.data.message, 'This equipment list was changed before it was signed. Check the latest version and sign it again.')
+  is('nor can it be signed with no signature', (await sam2.set(`cp_handovers?id=eq.${h.id}`, { signed_name: 'Sam Carter', sign_id: kit.id, signed_rev: 2 })).ok, false)
+  const { f, path, done } = await sign(sam2, sam.id, h.id, 2)
+  is('they sign it', [done.ok, done.data[0].signed_name, done.data[0].signed_by, Date.now() - Date.parse(done.data[0].signed_at) < 60000], [true, 'Sam Carter', sam.id, true])
+  is('and the creator is told', (await boss.told('handover'))[0].title, 'Sam signed their equipment list')
+  is('from then on nobody can change it, the creator included', [(await sam2.set(`cp_handovers?id=eq.${h.id}`, { signed_name: 'x' })).ok, (await boss.set(`cp_handovers?id=eq.${h.id}`, { items: [] })).ok, (await boss.del(`cp_handovers?id=eq.${h.id}`)).ok], [false, false, false])
+  is('or its signature', [(await sam2.del(`cp_files?id=eq.${f.id}`)).ok, (await boss.del(`cp_files?id=eq.${f.id}`)).ok, (await sam2.drop(path)).ok, (await boss.file(path)).ok, (await jo.file(path)).ok], [false, false, false, true, false])
+  // changed since: a new one
+  const next = (await boss.add('cp_handovers', { staff_id: sam.id, items: items.slice(0, 1), words: 'I have been given all of this.' })).data[0]
+  is('to change it is to make a new one, with the old one kept', [(await sam2.get('cp_handovers?select=id')).rows, next.signed_at], [2, null])
+  await sql('delete from cp_alerts')
+  const here = await sign(boss, sam.id, next.id, 1)
+  is('it can be signed on the creator’s own device, which it says', [here.done.data[0].signed_by, (await sam2.told('handover')).map((x) => [x.title, x.text])], [boss.id, [['Your equipment list has been signed', '1 item, signed in person as Sam Carter']]])
+  const third = (await boss.add('cp_handovers', { staff_id: sam.id, items: [] })).data[0]
+  is('one that nobody has signed can be thrown away', (await boss.del(`cp_handovers?id=eq.${third.id}`)).rows, 1)
+  sql(`alter table cp_files disable trigger user; update cp_files set created_at = now() - interval '15 days' where id = '${f.id}'; alter table cp_files enable trigger user`)
+  await boss.rpc('cp_loose')
+  is('and its signature is not cleared away', (await boss.get(`cp_files?id=eq.${f.id}`)).rows, 1)
+  const gone = await join('leaver')
+  sql(`insert into cp_staff (id, name) values ('${gone.id}', 'Leaver') on conflict do nothing; insert into cp_files (id, staff_id, kind, path) values ('${third.id}', '${gone.id}', 'signature', 'staff/x/y.png'); insert into cp_handovers (staff_id, signed_name, signed_at, sign_id) values ('${gone.id}', 'Leaver', now(), '${third.id}')`)
+  is('somebody whose account is deleted takes theirs with them', [(await call(`/auth/v1/admin/users/${gone.id}`, { token: SERVICE, key: SERVICE, method: 'DELETE' })).ok, sql(`select count(*) from cp_handovers where staff_id = '${gone.id}'`)], [true, '0'])
+}
 {
   const got = (await boss.rpc('cp_pull')).data
-  is('all of it is fetched at once', ['payments', 'links', 'answers', 'ticks'].every((t) => t in got.counts))
+  is('all of it is fetched at once', ['payments', 'links', 'answers', 'ticks', 'todos', 'dones', 'passes', 'handovers'].every((t) => t in got.counts))
 }
 
 // ── a job is taken away ──

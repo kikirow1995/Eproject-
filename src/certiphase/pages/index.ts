@@ -20,6 +20,7 @@ import { Bills, Costs } from './Money'
 import { More } from './More'
 import { MyFile, PersonPage } from './Person'
 import { Reports } from './Reports'
+import { TasksPage } from './Tasks'
 import { SettingsPage } from './Settings'
 import { Team } from './Team'
 import { TimesPage } from './Times'
@@ -30,6 +31,6 @@ const Home = () => createElement(useMe().boss ? BossHome : Today)
 const boss = (Page: ComponentType) => () => createElement(useMe().boss ? Page : Today)
 
 export const PAGES: Record<Page, ComponentType> = {
-  home: Home, calendar: Calendar, jobs: Jobs, job: JobPage, archive: boss(ArchivePage), clients: boss(Clients), client: boss(ClientPage), team: Team, access: boss(AccessPage), feedback: FeedbackPage, person: boss(PersonPage), times: TimesPage, leave: LeavePage, bonus: BonusPage,
+  home: Home, calendar: Calendar, jobs: Jobs, job: JobPage, archive: boss(ArchivePage), clients: boss(Clients), client: boss(ClientPage), team: Team, access: boss(AccessPage), feedback: FeedbackPage, tasks: TasksPage, person: boss(PersonPage), times: TimesPage, leave: LeavePage, bonus: BonusPage,
   bills: Bills, costs: Costs, papers: CompanyPapers, board: Board, kit: KitPage, certs: Certs, reports: boss(Reports), settings: SettingsPage, me: MyFile, more: More, alerts: Home,
 }

@@ -1,6 +1,6 @@
 // Where everything is: the pages there are for the creator, and for everybody else.
 
-import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, CloudOff, FileBadge, FolderOpen, IdCard, LayoutDashboard, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
+import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, CloudOff, FileBadge, FolderOpen, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useWaiting } from '../data/feedback'
 import { stop, theHost, useCp } from '../data/store'
@@ -29,6 +29,7 @@ const BOSS: Group[] = [
       { page: 'home', name: 'Dashboard', icon: LayoutDashboard },
       { page: 'calendar', name: 'Calendar', icon: CalendarDays },
       { page: 'jobs', name: 'Jobs', icon: BriefcaseBusiness, has: ['job'], count: 'jobs' },
+      { page: 'tasks', name: 'Tasks', icon: ListTodo, count: 'tasks' },
       { page: 'archive', name: 'Job archive', icon: Archive },
       { page: 'clients', name: 'Clients', icon: UserRound, has: ['client'] },
       { page: 'certs', name: 'Certificates', icon: FileBadge },
@@ -70,6 +71,7 @@ const REST: Group[] = [
       { page: 'home', name: 'Dashboard', icon: LayoutDashboard },
       { page: 'calendar', name: 'Calendar', icon: CalendarDays },
       { page: 'jobs', name: 'Jobs', icon: BriefcaseBusiness, has: ['job'] },
+      { page: 'tasks', name: 'Tasks', icon: ListTodo, count: 'tasks' },
       { page: 'times', name: 'Timesheet', icon: Clock, count: 'times' },
       { page: 'certs', name: 'Certificates', icon: FileBadge },
     ],
@@ -88,7 +90,7 @@ const REST: Group[] = [
     ways: [
       { page: 'board', name: 'Announcements', icon: Megaphone, count: 'board' },
       { page: 'team', name: 'Contacts', icon: Users, has: ['person'] },
-      { page: 'kit', name: 'Vehicles & equipment', icon: Truck },
+      { page: 'kit', name: 'Vehicles & equipment', icon: Truck, count: 'kit' },
       { page: 'feedback', name: 'App feedback', icon: MessageSquareText, count: 'feedback' },
     ],
   },

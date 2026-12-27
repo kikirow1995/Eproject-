@@ -1,7 +1,7 @@
 // What is said about the app itself. Anybody can send an idea, an improvement or a bug from any page; the creator has them
 // all here, answers them and says where each has got to, and whoever sent it sees that.
 
-import { Camera, ImagePlus, MessageSquarePlus, MessageSquareText, Trash2, X } from 'lucide-react'
+import { Bug, Camera, ChevronRight, ImagePlus, Lightbulb, type LucideIcon, MessageSquarePlus, MessageSquareText, Trash2, TrendingUp, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { readAbout } from '../data/acts'
 import { dropWaiting, sendFeedback, useWaiting } from '../data/feedback'
@@ -13,6 +13,7 @@ import { Area, Btn, Card, Chip, Choose, cls, Empty, Head, Name, Named, Note, one
 import { close, go, oops, open, type Page, say, turn, useNav } from '../ui/nav'
 import { FileBtn } from '../ui/photos'
 import { titleOf, waysFor } from '../ui/ways'
+import { useCounts } from '../ui/counts'
 
 /** The page that was on the screen before this one: most likely the one it is about. */
 let last: Page | undefined
@@ -103,12 +104,43 @@ const Line = ({ kind, words, under, end, fresh, press }: { kind: FeedbackKind; w
   </button>
 )
 
+const WAYS: [FeedbackKind, string, LucideIcon][] = [['problem', 'Report a bug', Bug], ['improvement', 'Suggest an improvement', TrendingUp], ['idea', 'Share an idea', Lightbulb]]
+/** On an employee's dashboard, where it cannot be missed: straight to each of the things there are to say. */
+export function FeedbackCard() {
+  const fresh = useCounts().feedback
+  return (
+    <Card className="none" title={<>App feedback {fresh > 0 && <span className="cp-count">{fresh}</span>}</>} more={<Btn small as="plain" onClick={() => go('feedback')}>{fresh ? 'View replies' : 'Your feedback'}<ChevronRight size={15} /></Btn>}>
+      <p className="cp-2 cp-sm" style={{ padding: '12px 16px 6px' }}>Help to improve this app. The creator reads everything you send.</p>
+      <div className="cp-list">
+        {WAYS.map(([kind, name, Icon]) => (
+          <button key={kind} type="button" className="cp-item" onClick={() => open(<GiveFeedback kind={kind} />)}>
+            <Icon size={18} />
+            <span className="cp-grow cp-b">{name}</span>
+            <ChevronRight size={18} className="cp-go" />
+          </button>
+        ))}
+      </div>
+    </Card>
+  )
+}
+/** At the foot of every page. */
+export const FeedbackStrip = () => (
+  <aside className="cp-say" aria-label="App feedback">
+    <MessageSquareText size={18} />
+    <span className="cp-grow">
+      <b className="cp-b">Something not right, or an idea for the app?</b>
+      <span className="cp-2 cp-sm">Report a bug or suggest an improvement to this page.</span>
+    </span>
+    <Btn small onClick={() => open(<GiveFeedback />)}>Give feedback</Btn>
+  </aside>
+)
+
 /** Write some. `about`: the page it is about, where that is known. */
-export function GiveFeedback() {
+export function GiveFeedback({ kind = 'idea' }: { kind?: FeedbackKind }) {
   const me = useMe()
   const pages = [...new Set(waysFor(me.boss).flatMap((g) => g.ways.map((w) => w.name)).filter((x) => x !== 'App feedback')), 'Job details', 'Signing in']
   const guess = last === 'job' ? 'Job details' : last && waysFor(me.boss).some((g) => g.ways.some((w) => w.page === last)) ? (waysFor(me.boss).flatMap((g) => g.ways).find((w) => w.page === last)?.name ?? titleOf(last, me.boss)) : ''
-  const [x, setX] = useState<{ kind: FeedbackKind; words: string; page: string }>({ kind: 'idea', words: '', page: guess })
+  const [x, setX] = useState<{ kind: FeedbackKind; words: string; page: string }>({ kind, words: '', page: guess })
   const [pics, setPics] = useState<{ blob: Blob; url: string }[]>([])
   const [busy, setBusy] = useState(false)
   // let go of once this is put away

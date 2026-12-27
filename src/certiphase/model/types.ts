@@ -39,6 +39,8 @@ export interface Choices {
   mile_pence: number
   /** Measures to pick from for a bonus, kept from the ones that have been made. */
   measures: Omit<Check, 'pence'>[]
+  /** What somebody puts their name to when they sign for equipment. */
+  handed: string
   /** Where a customer can leave a review, to send them once a job is finished. */
   review: string
 }
@@ -398,6 +400,51 @@ export interface Review extends Row {
   on_day: Day
 }
 
+/** How often a task comes round. `days`: on certain days of the week. */
+export type Every = 'once' | 'days' | 'week' | 'fortnight' | 'month' | 'quarter' | 'year'
+/** Something the creator has asked somebody to do. (A Task is something to do on a job.) */
+export interface Todo extends Row {
+  title: string
+  about: string
+  /** Who is to do it, each for themselves. With nobody in it, it is for every employee. */
+  staff: ID[]
+  every: Every
+  days: number[]
+  /** The day it is due, or first due. */
+  starts_on: Day
+  /** The last day it can be due, for one that comes round again. */
+  ends_on: Day | null
+  /** Whoever was added after it had begun, and the day they were. */
+  since: Record<ID, Day>
+  photo: boolean
+  /** The bonus that is only paid once it has been signed off. */
+  bonus_id: ID | null
+  /** Or what it pays by itself, each time it is signed off. */
+  pence: number
+  paid_by: PaidBy
+  paid_how: string
+  by_id: ID | null
+}
+/** What somebody says about one of their tasks, for the day it is due. */
+export interface Done extends Row {
+  todo_id: ID
+  staff_id: ID
+  due_on: Day
+  said: 'done' | 'not'
+  note: string
+  said_at: Moment
+}
+/** The creator's sign-off, or that it has been sent back. */
+export interface Pass extends Row {
+  todo_id: ID
+  staff_id: ID
+  due_on: Day
+  passed: boolean
+  reply: string
+  ticked_at: Moment
+  by_id: ID | null
+}
+
 export interface Post extends Row {
   title: string
   text: string
@@ -431,6 +478,39 @@ export interface Kit extends Row {
   fault_by: ID | null
   fault_at: Moment | null
   retired: boolean
+}
+export type ItemState = 'new' | 'good' | 'fair' | 'worn'
+/** One thing that somebody has been handed. */
+export interface HandedItem {
+  id: ID
+  name: string
+  /** Its serial number, or whatever else it is told apart by. */
+  ident: string
+  qty: number
+  state: ItemState
+  note: string
+  given_on: Day | null
+  /** The day it was handed back. */
+  back_on: Day | null
+  /** The same thing under Vehicles & equipment, where it is there. */
+  kit_id: ID | null
+}
+/** What somebody has been handed, to be signed for. There is a new one each time it changes after it has been signed. */
+export interface Handover extends Row {
+  staff_id: ID
+  items: HandedItem[]
+  /** What they put their name to. */
+  words: string
+  /** Goes up as what is on it changes, so that nobody signs for something other than what they were shown. */
+  rev: number
+  query: string
+  signed_name: string
+  signed_rev: number | null
+  signed_at: Moment | null
+  /** Whose sign-in it was signed on. */
+  signed_by: ID | null
+  sign_id: ID | null
+  by_id: ID | null
 }
 export type CostKind = 'mileage' | 'parking' | 'fuel' | 'materials' | 'tools' | 'food' | 'stay' | 'other'
 export interface Cost extends Row {
@@ -491,10 +571,14 @@ export interface Tables {
   ticks: Ticked
   awards: Award
   reviews: Review
+  todos: Todo
+  dones: Done
+  passes: Pass
   posts: Post
   seen: Seen
   quals: Qual
   kit: Kit
+  handovers: Handover
   costs: Cost
   alerts: Alert
   log: Logged
@@ -502,11 +586,13 @@ export interface Tables {
 export type Table = keyof Tables
 export type All = { [T in Table]: Record<ID, Tables[T]> }
 
-export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'posts', 'seen', 'quals', 'kit', 'costs', 'alerts', 'log']
+export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
 /** The ones that came later. An account that has not been brought up to date has none of them, and nothing is sent to it for them. */
 export const LATER: Table[] = ['payments', 'links', 'answers', 'ticks']
 /** And the columns. */
 export const LATER_IN: Partial<Record<Table, string[]>> = { money: ['vat_pence'], files: ['for_id'], certs: ['client_id', 'superseded'], bonuses: ['checks'], jobs: ['filed'] }
+/** And the ones that came after those, with an update of their own. */
+export const NEWEST: Table[] = ['todos', 'dones', 'passes', 'handovers']
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 
 /** How somebody has done: one of these for each person and thing measured, and one with nobody's name for the whole team. */

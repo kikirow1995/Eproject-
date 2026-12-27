@@ -2,6 +2,8 @@
 
 import { listOf, useCp } from '../data/store'
 import { waitingFor } from '../model/checks'
+import { handedOf } from '../model/handed'
+import { isPressing, tasksOf, toSignOff } from '../model/todos'
 import type { All, ID } from '../model/types'
 import { dayOf, monday } from '../model/when'
 
@@ -17,6 +19,7 @@ export interface Counts {
   jobs: number
   bonus: number
   feedback: number
+  tasks: number
 }
 const sentBack = (all: All, me: ID) =>
   listOf(all, 'ticks').filter((t) => !t.passed && t.staff_id === me && all.bonuses[t.bonus_id]?.active && !listOf(all, 'answers').some((a) => a.bonus_id === t.bonus_id && a.check_id === t.check_id && a.staff_id === me && a.from_on === t.from_on && a.said_at > t.ticked_at)).length
@@ -34,10 +37,12 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     bills: boss ? listOf(all, 'bills').filter((b) => b.state === 'new').length : 0,
     board: listOf(all, 'posts').filter((p) => p.must_read && p.by_id !== me && !seen.has(p.id)).length,
     papers: boss ? 0 : listOf(all, 'files').filter((f) => f.must_read && !f.job_id && !seen.has(f.id)).length,
-    kit: boss ? listOf(all, 'kit').filter((k) => k.fault && !k.retired).length : 0,
+    // for the creator, what is broken and what somebody says is wrong with their list; for the rest, a list to sign
+    kit: boss ? listOf(all, 'kit').filter((k) => k.fault && !k.retired).length + listOf(all, 'handovers').filter((h) => h.query && !h.signed_at).length : handedOf(all, me).state === 'waiting' ? 1 : 0,
     jobs: boss ? listOf(all, 'jobs').filter((j) => j.status === 'new' || j.status === 'unfinished').length : 0,
     // for the creator, measures to sign off; for the rest, theirs that have been sent back
     bonus: boss ? waitingFor(all).length : sentBack(all, me),
+    tasks: boss ? toSignOff(all).length : tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
     feedback: listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).length,
   }
   last = { all, who: me, are }

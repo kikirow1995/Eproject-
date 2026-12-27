@@ -2,14 +2,15 @@
 
 import { KeyRound, Package, Plus, Ruler, Trash2, TriangleAlert, Truck, Wrench, Zap } from 'lucide-react'
 import { useState } from 'react'
-import { add, del, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
+import { add, del, set, useCp, useMe, useNewest, useRow, useRows, useTeam } from '../data/store'
 import { KIT_KIND } from '../model/choices'
 import { matches } from '../model/jobs'
 import type { ID, Kit, KitKind } from '../model/types'
 import { addDays, ago, daysBetween, full, today } from '../model/when'
-import { Area, Btn, Card, Chip, Empty, Face, Group, Head, Item, Name, Note, Pill, Search, Sheet, Text, Toggle, Who } from '../ui/kit'
+import { Area, Btn, Card, Chip, Empty, Face, Group, Head, Item, Name, Note, oneOf, Pill, Search, Seg, Sheet, Text, Toggle, Who } from '../ui/kit'
 import { Tag } from '../ui/brand'
-import { close, open, say } from '../ui/nav'
+import { close, open, say, turn, useNav } from '../ui/nav'
+import { HandedList, Lists } from './Handed'
 
 const ICON = { van: Truck, tester: Zap, tool: Wrench, ladder: Ruler, key: KeyRound, other: Package }
 const USUAL: Record<KitKind, string[]> = { van: ['MOT', 'Service', 'Insurance', 'Road tax'], tester: ['Calibration'], tool: ['Safety test'], ladder: ['Inspection'], key: ['Return date'], other: ['Inspection'] }
@@ -24,6 +25,9 @@ export function dueNext(k: Kit): { name: string; on: string; look: 'bad' | 'warn
 
 export function KitPage() {
   const me = useMe()
+  const newest = useNewest()
+  const at = useNav((s) => s.at)
+  const tab = me.boss && newest ? oneOf(at.tab, ['all', 'lists'] as const) : 'all'
   const staff = useCp((s) => s.all.staff)
   const [find, setFind] = useState('')
   const [old, setOld] = useState(false)
@@ -35,6 +39,9 @@ export function KitPage() {
   return (
     <div className="cp-page">
       <Head title="Vehicles & equipment">{me.boss && <Btn as="lead" onClick={() => open(<KitForm />)}><Plus size={17} />Add item</Btn>}</Head>
+      {me.boss && newest && <Seg full label="Equipment sections" value={tab} set={(t) => turn({ tab: t })} options={[['all', 'All items'], ['lists', 'Employee equipment lists']]} />}
+      {!me.boss && <HandedList who={me.id} />}
+      {tab === 'lists' ? <Lists /> : <>
       {me.boss && due.length > 0 && !find && !old && (
         <Note>
           <b className="cp-b">Due within 30 days</b>
@@ -69,6 +76,7 @@ export function KitPage() {
       ))}
       {!kit.length && <Card><Empty icon={<Truck />} title={find ? 'No items found' : 'No vehicles or equipment'}>{me.boss && !find && 'Add vehicles, test instruments and tools to receive reminders before an MOT, service or calibration is due.'}</Empty></Card>}
       {me.boss && (old || every.some((k) => k.retired)) && <div><Btn small as="plain" onClick={() => setOld(!old)}>{old ? 'Show items in use' : 'Show retired items'}</Btn></div>}
+      </>}
     </div>
   )
 }

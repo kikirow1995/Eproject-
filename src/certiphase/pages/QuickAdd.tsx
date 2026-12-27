@@ -1,8 +1,8 @@
 // Adding something new, and searching for anything there is.
 
-import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, Clock, FileBadge, FilePlus, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
+import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, Clock, FileBadge, FilePlus, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
-import { useCp, useMe, useRows } from '../data/store'
+import { useCp, useMe, useNewest, useRows } from '../data/store'
 import { archive, findIn, isPutAway } from '../model/archive'
 import { byNewest, called, clientOf, jobMatches, matches } from '../model/jobs'
 import { full } from '../model/when'
@@ -20,15 +20,18 @@ import { PhotosFor } from './JobSheets'
 import { AskLeave } from './Leave'
 import { CostForm } from './Money'
 import { ReceiptForm } from './Receipt'
+import { TodoForm } from './Tasks'
 import { AddPerson } from './Team'
 import { TimeForm } from './Times'
 
 export function QuickAdd() {
   const me = useMe()
+  const newest = useNewest()
   const things: [string, LucideIcon, () => ReactNode][] = me.boss
     ? [
         ['Job', FilePlus, () => <NewJob />],
         ['Scheduled visit', CalendarPlus, () => <BookIn />],
+        ...(newest ? ([['Task for employees', ListTodo, () => <TodoForm />]] as [string, LucideIcon, () => ReactNode][]) : []),
         ['Client', Briefcase, () => <ClientForm done={(id) => go('client', { id })} />],
         ['Job photos', Camera, () => <PhotosFor />],
         ['Receipt or supplier invoice', ReceiptText, () => <ReceiptForm />],
@@ -38,6 +41,7 @@ export function QuickAdd() {
         ['Announcement', Megaphone, () => <PostForm />],
         ['Individual bonus', Award, () => <GiveAward />],
         ['Employee', UserRoundPlus, () => <AddPerson />],
+        ['App feedback', MessageSquareText, () => <GiveFeedback />],
       ]
     : [
         ['Job photos', Camera, () => <PhotosFor />],

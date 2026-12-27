@@ -1,22 +1,24 @@
 // Notifications: everything somebody has been told, newest first.
 
-import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, FileText, BriefcaseBusiness, ListChecks, Megaphone, MessageSquareText, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
+import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, ClipboardCheck, FileText, BriefcaseBusiness, ListChecks, ListTodo, Megaphone, MessageSquareText, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { readAlerts } from '../data/acts'
 import { del, useCp, useMe, useRows } from '../data/store'
 import { periodOf } from '../model/bonus'
+import { turnsNow } from '../model/todos'
 import type { Alert } from '../model/types'
 import { ago, dayOf, today } from '../model/when'
 import { Btn, cls, Empty, Sheet, useSome } from '../ui/kit'
 import { go, open } from '../ui/nav'
 import { LeaveSheet } from './Leave'
 import { MeasureSheet } from './Measures'
+import { TodoSheet, TurnSheet } from './Tasks'
 
-const ICON: Record<string, typeof Bell> = { feedback: MessageSquareText, finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks }
+const ICON: Record<string, typeof Bell> = { feedback: MessageSquareText, finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks, task: ListTodo, handover: ClipboardCheck }
 
 /** To whatever it is about. */
 function follow(a: Alert, boss: boolean): void {
-  const { all } = useCp.getState()
+  const { all, me: { id: me } } = useCp.getState()
   const ref = a.ref ?? undefined
   if (a.page === 'job') return ref && all.jobs[ref] ? go('job', { id: ref }) : go('jobs')
   if (a.page === 'calendar') {
@@ -37,6 +39,17 @@ function follow(a: Alert, boss: boolean): void {
     if (m && b) open(<MeasureSheet bonus={b.id} check={m.check_id} who={m.staff_id} p={periodOf(b.period, m.from_on)} />)
     return
   }
+  if (a.page === 'tasks') {
+    go('tasks')
+    // about one that somebody has answered or that has been signed off, or about the task itself
+    const m = ref ? (all.dones[ref] ?? all.passes[ref]) : undefined
+    const t = ref ? all.todos[m?.todo_id ?? ref] : undefined
+    const due = t && (m?.due_on ?? turnsNow(all, t, me, today())[0]?.due)
+    if (t && boss && !m) open(<TodoSheet id={t.id} />)
+    else if (t && due) open(<TurnSheet todo={t.id} who={m?.staff_id ?? me} due={due} />)
+    return
+  }
+  if (a.kind === 'handover' && boss && ref) return go('person', { id: ref, tab: 'kit' })
   if (a.page === 'costs' || a.page === 'bills' || a.page === 'board' || a.page === 'bonus' || a.page === 'kit' || a.page === 'feedback') return go(a.page)
   go('home')
 }

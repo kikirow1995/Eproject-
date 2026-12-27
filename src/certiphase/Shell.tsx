@@ -1,7 +1,7 @@
 // The frame round every page: the logo, the menu, the bar along the top, what somebody is clocked in to, and
 // whatever is open over the page.
 
-import { ArrowLeft, Bell, Ellipsis, Moon, Plus, Search, Sun } from 'lucide-react'
+import { ArrowLeft, Bell, Ellipsis, MessageSquareText, Moon, Plus, Search, Sun } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { readAbout, useOn } from './data/acts'
 import { freshen, onTrouble, theHost, useCp, useMe, useRow, useRows } from './data/store'
@@ -14,6 +14,7 @@ import { Btn, cls, Face, useNow } from './ui/kit'
 import { back, canGoBack, go, hush, open, say, shutOne, useNav } from './ui/nav'
 import { Offline, phoneWays, titleOf, toEProject, type Way, waysFor } from './ui/ways'
 import { Alerts } from './pages/Alerts'
+import { FeedbackStrip, GiveFeedback } from './pages/Feedback'
 import { Find, QuickAdd } from './pages/QuickAdd'
 import { ClockOff } from './pages/WrapUp'
 import { PAGES } from './pages'
@@ -46,6 +47,26 @@ function Bellring() {
     <button type="button" className="cp-round" aria-label={n ? `Notifications: ${n} unread` : 'Notifications'} title="Notifications" onClick={() => open(<Alerts />)}>
       <Bell size={19} />
       {n > 0 && <span className="cp-dot">{n > 99 ? '99+' : n}</span>}
+    </button>
+  )
+}
+
+/** What they think of the app, one press away on every page. Where there is something new to read about it, to that. */
+function Say({ phone }: { phone?: boolean }) {
+  const me = useMe()
+  const n = useCounts().feedback
+  const press = () => (me.boss || n ? go('feedback') : open(<GiveFeedback />))
+  const name = n ? `App feedback: ${n} new` : me.boss ? 'App feedback' : 'Give feedback about the app'
+  return phone ? (
+    <button type="button" className="cp-round" aria-label={name} title="App feedback" onClick={press}>
+      <MessageSquareText size={20} />
+      {n > 0 && <span className="cp-dot">{n}</span>}
+    </button>
+  ) : (
+    <button type="button" className="cp-btn mini cp-bar-say" aria-label={name} onClick={press}>
+      <MessageSquareText size={16} />
+      <span>Feedback</span>
+      {n > 0 && <span className="cp-count">{n}</span>}
     </button>
   )
 }
@@ -89,7 +110,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
   useEffect(() => void rail.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }), [at.page])
   // gone to see for themselves what they were told about. The calendar shows more than the one thing, so that is left to be read
   const alerts = useRows('alerts')
-  useEffect(() => readAbout((a) => (a.page === 'job' ? at.page === 'job' && at.id === a.ref : a.page === 'papers' ? at.page === 'papers' || (at.page === 'me' && at.tab === 'papers') : a.page === at.page && a.page !== 'calendar')), [at, alerts])
+  useEffect(() => readAbout((a) => (a.page === 'job' ? at.page === 'job' && at.id === a.ref : a.kind === 'handover' && me.boss ? (at.page === 'person' && at.tab === 'kit' && at.id === a.ref) || (at.page === 'kit' && at.tab === 'lists') : a.page === 'papers' ? at.page === 'papers' || (at.page === 'me' && at.tab === 'papers') : a.page === at.page && a.page !== 'calendar')), [at, alerts])
   const here = (w: Way) => w.page === at.page || !!w.has?.includes(at.page)
   const phone = phoneWays(me.boss)
   const PageNow = PAGES[at.page]
@@ -143,6 +164,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
           </button>
           <span className="cp-grow" />
           <OnNow bar />
+          <Say />
           <Btn small onClick={() => open(<QuickAdd />)}>
             <Plus size={16} />
             New
@@ -173,9 +195,10 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
           <button type="button" className="cp-round" onClick={() => open(<Find />)} aria-label="Search">
             <Search size={20} />
           </button>
+          <Say phone />
           <Bellring />
           {!deep && (
-            <button type="button" className="cp-round" onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})} aria-label={me.name}>
+            <button type="button" className="cp-round cp-top-me" onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})} aria-label={me.name}>
               <Face who={me.id} />
             </button>
           )}
@@ -183,6 +206,8 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
         <main className="cp-main" ref={main} tabIndex={-1}>
           <Guard key={`${at.page}${at.id ?? ''}`}>
             <PageNow />
+            {/* an employee's dashboard has a card for it, and its own page needs no telling */}
+            {at.page !== 'feedback' && (me.boss || at.page !== 'home') && <FeedbackStrip />}
           </Guard>
         </main>
         {/* an employee's dashboard says it already */}

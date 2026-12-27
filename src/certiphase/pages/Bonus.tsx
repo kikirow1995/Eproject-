@@ -2,9 +2,9 @@
 // it whenever they like. Everybody sees how close they are.
 
 import { Award as AwardIcon, Banknote, ChevronLeft, ChevronRight, CircleDollarSign, ListChecks, Pencil, Plus, Star, Target, Trash2 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { add, del, listOf, set, useCp, useFull, useMe, useRow, useRows, useTeam } from '../data/store'
-import { amount, isFor, METRICS, nextPeriod, PAID_BY, paidBy, paidShort, type Period, periodOf, READY_MADE, type Result, resultFor, SPANS, tidy, worth } from '../model/bonus'
+import { amount, isFor, marksOf, METRICS, nextPeriod, PAID_BY, paidBy, paidShort, type Period, periodOf, READY_MADE, type Result, resultFor, SPANS, tidy, worth } from '../model/bonus'
 import { isMany, waitingFor } from '../model/checks'
 import { byNewest, isDone, toPick, clientOf } from '../model/jobs'
 import { measure } from '../model/measure'
@@ -15,6 +15,8 @@ import { BonusTrack, type Doing, doingOf, iconOf, ICONS, scoreOf, Stars, toGo, u
 import { Area, Btn, Card, Chip, Choose, cls, Empty, Face, Field, firstName, Head, Item, Name, Named, Note, oneOf, Pill, Pounds, Seg, Sheet, Stepper, sure, Text, Toggle, useSome, Who } from '../ui/kit'
 import { close, go, open, say, turn, useNav } from '../ui/nav'
 import { Figure } from './BossHome'
+import { type How, HowPaid } from './HowPaid'
+import { Linked, Needed } from './Tasks'
 import { CheckList, Library, levelOf, Marks, saveMeasures, ToCheck } from './Measures'
 
 const TABS = ['now', 'give', 'set', 'reviews'] as const
@@ -121,6 +123,7 @@ function MyOne({ b }: { b: Bonus }) {
         <span className="cp-2 cp-sm">{left(p)}</span>
       </div>
       {many && <Marks b={b} who={me.id} p={p} all={all} />}
+      <Needed tasks={r.held?.tasks} />
       <p className="cp-2 cp-sm" style={{ marginTop: 4 }}>{b.note || (many ? 'Your manager checks each measure before it counts towards your bonus.' : METRICS[b.metric].mine)}</p>
       <p className="cp-row tight cp-sm" style={{ marginTop: 10 }}><Banknote size={16} /><span><span className="cp-2">Paid: </span><b className="cp-b">{paidBy(b)}</b></span></p>
     </Card>
@@ -235,6 +238,7 @@ function Score({ b, s, p, shut }: { b: Bonus; s: Staff; p: Period; shut: boolean
         {all.length > 0 && <Btn small as="plain" aria-expanded={shown} onClick={() => setSeen(!shown)}>{shown ? 'Hide measures' : 'Show measures'}</Btn>}
       </div>
       {all.length > 0 && shown && <Marks b={b} who={s.id} p={p} all={all} />}
+      <Needed tasks={r.held?.tasks} />
       {b.metric === 'count' && !all.length && <Counter b={b} who={s.id} p={p} />}
     </div>
   )
@@ -273,15 +277,15 @@ function Give() {
       if (!kept.has(key)) kept.set(key, measure(all, p.from, p.to))
       for (const s of team) {
         if (!isFor(b, s.id)) continue
-        const r = resultFor(b, s.id, kept.get(key)!, { targets: listOf(all, 'targets'), counts: listOf(all, 'counts'), answers: listOf(all, 'answers'), ticks: listOf(all, 'ticks') }, p)
+        const r = resultFor(b, s.id, kept.get(key)!, marksOf(all), p)
         const given = listOf(all, 'awards').find((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)
-        if (r.pence || given) out.push({ b, p, s, r, given })
+        if (r.pence || given || r.held?.pence) out.push({ b, p, s, r, given })
       }
     }
     return out
   }, [all, day, team])
   const give = (x: (typeof list)[number]) => add('awards', { staff_id: x.s.id, bonus_id: x.b.id, title: `${x.b.name}, ${x.p.name}`, note: scoreOf(x.b, x.r), pence: x.r.pence, from_on: x.p.from, to_on: x.p.to, paid_by: x.b.paid_by, paid_how: x.b.paid_how })
-  const todo = list.filter((x) => !x.given)
+  const todo = list.filter((x) => !x.given && x.r.pence)
   const due = awards.filter((a) => !a.paid_on)
   // those paid with wages and those paid in cash are rarely settled on the same day, so they can be taken apart
   const ways = (Object.keys(PAID_BY) as PaidBy[]).filter((k) => due.some((a) => a.paid_by === k))
@@ -313,8 +317,8 @@ function Give() {
                   <span className="cp-b">{firstName(x.s)}</span>
                   <span className="cp-2 cp-sm" style={{ display: 'block' }}>{x.b.name}, {x.p.name}: {scoreOf(x.b, x.r)}. {paidShort(x.given ?? x.b)}</span>
                 </span>
-                <b className="cp-b cp-num">{pounds(x.given ? x.given.pence : x.r.pence)}</b>
-                {x.given ? <Pill look="good">Awarded</Pill> : <Btn small as="lead" onClick={() => (give(x), say(`Bonus awarded to ${firstName(x.s)}`))}>Award</Btn>}
+                <b className="cp-b cp-num">{pounds(x.given ? x.given.pence : x.r.pence || x.r.held?.pence)}</b>
+                {x.given ? <Pill look="good">Awarded</Pill> : !x.r.pence ? <Btn small onClick={() => open(<HeldBack name={`${x.b.name}, ${x.p.name}`} s={x.s} r={x.r} />)}>{x.r.held!.left} {x.r.held!.left === 1 ? 'task' : 'tasks'} not signed off</Btn> : <Btn small as="lead" onClick={() => (give(x), say(`Bonus awarded to ${firstName(x.s)}`))}>Award</Btn>}
               </Item>
             ))}
           </div>
@@ -342,6 +346,15 @@ function Give() {
   )
 }
 
+/** What is holding a bonus back: each task that has to be signed off first. */
+const HeldBack = ({ name, s, r }: { name: string; s: Staff; r: Result }) => (
+  <Sheet mid title={name}>
+    <div className="cp-row"><Face who={s.id} /><b className="cp-b">{s.name}</b></div>
+    <p>{pounds(r.held?.pence)} has been earned. It can be awarded once every required task for this period has been signed off.</p>
+    <Needed tasks={r.held?.tasks} />
+    <p className="cp-hint">To pay it anyway, award a one-off bonus, or change the task so that it no longer counts towards the scheme.</p>
+  </Sheet>
+)
 /** Give somebody something for doing well, whatever the targets say. */
 export function GiveAward({ staff, was }: { staff?: ID; was?: Award }) {
   const team = useHands()
@@ -373,37 +386,6 @@ export function GiveAward({ staff, was }: { staff?: ID; was?: Award }) {
   )
 }
 
-type How = Pick<Bonus, 'paid_by' | 'paid_how'>
-const ADDED: Record<PaidBy, [label: string, example: string]> = {
-  wages: ['Payment details', 'For example, with the wages on the last Friday of the month'],
-  bank: ['Payment details', 'For example, within seven days of the end of the month'],
-  cash: ['Payment details', 'For example, at the monthly team meeting'],
-  voucher: ['Voucher details', 'For example, Screwfix or Amazon'],
-  other: ['How it is paid', 'For example, meal for two or an additional day of leave'],
-}
-/** How whoever earns it is given it. They are shown this. */
-function HowPaid({ value, set: to }: { value: How; set: (v: How) => void }) {
-  const [label, example] = ADDED[value.paid_by]
-  // what was put about a voucher says nothing about a bank transfer, but is there again if they change back
-  const kept = useRef<Partial<Record<PaidBy, string>>>({})
-  const pick = (k: PaidBy) => {
-    if (k === value.paid_by) return
-    kept.current[value.paid_by] = value.paid_how
-    to({ paid_by: k, paid_how: kept.current[k] ?? '' })
-  }
-  return (
-    <>
-      <Named label="How it is paid">
-        <div className="cp-chips" role="group" aria-label="How it is paid">
-          {(Object.keys(PAID_BY) as PaidBy[]).map((k) => <Chip key={k} on={k === value.paid_by} press={() => pick(k)}>{PAID_BY[k]}</Chip>)}
-        </div>
-        {value.paid_by !== 'wages' && <p className="cp-hint">Not included in the payroll total. Bonuses paid outside payroll are usually still taxable, so check with your accountant.</p>}
-      </Named>
-      <Text label={label} optional={value.paid_by !== 'other'} value={value.paid_how} set={(paid_how) => to({ ...value, paid_how: paid_how.slice(0, 200) })} placeholder={example} />
-    </>
-  )
-}
-
 function SetUp() {
   const bonuses = useRows('bonuses').slice().sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1))
   const staff = useCp((s) => s.all.staff)
@@ -430,6 +412,7 @@ function SetUp() {
                   {isMany(b) ? null : b.pays === 'per' ? <li><b>{pounds(b.per_pence)}</b> per {b.metric === 'count' ? b.unit || 'unit' : METRICS[b.metric].one}{b.steps[0]?.at > 1 && `, from number ${b.steps[0].at}`}</li> : tidy(b.steps).map((s, i) => <li key={i}><b>{pounds(s.pence)}</b> at {amount(b, s.at)}</li>)}
                 </ul>
                 <p className="cp-2 cp-sm">Paid: {paidBy(b)}</p>
+                <Linked b={b} />
                 {own.length > 0 && <p className="cp-2 cp-sm">{own.map((t) => firstName(staff[t.staff_id])).join(', ')} {own.length === 1 ? 'has individual targets' : 'have individual targets'}</p>}
                 <div style={{ marginTop: 'auto' }}><Toggle on={b.active} set={(active) => (set('bonuses', b.id, { active }), say(active ? `${b.name} activated` : `${b.name} deactivated and hidden from employees`))}>{b.active ? 'Active' : 'Inactive'}</Toggle></div>
               </article>

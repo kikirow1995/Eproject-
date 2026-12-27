@@ -23,12 +23,15 @@ import { AddPhotos, Look } from '../ui/photos'
 import { signOut, useNight } from '../ui/ways'
 import { choicesNow } from '../data/store'
 import { BookIn } from './BookIn'
+import { KitForm } from './KitPage'
 import { GiveAward } from './Bonus'
+import { HandedLink, HandedList } from './Handed'
 import { Mine } from './Leave'
 import { Marks } from './Measures'
+import { Needed, TheirTasks } from './Tasks'
 import { Access, Reach } from './Team'
 
-const TABS = ['now', 'jobs', 'leave', 'cards', 'papers', 'details'] as const
+const TABS = ['now', 'jobs', 'leave', 'cards', 'papers', 'kit', 'details'] as const
 const MINE = ['about', 'cards', 'papers'] as const
 
 export function PersonPage() {
@@ -50,12 +53,13 @@ export function PersonPage() {
           <Reach phone={s.phone} words />
         </div>
       </div>
-      <Seg full label="Employee sections" value={tab} set={(t) => turn({ tab: t })} options={[['now', 'Overview'], ['jobs', 'Jobs'], ['leave', 'Leave'], ['cards', 'Qualifications'], ['papers', 'Documents'], ['details', 'Details']]} />
+      <Seg full label="Employee sections" value={tab} set={(t) => turn({ tab: t })} options={[['now', 'Overview'], ['jobs', 'Jobs'], ['leave', 'Leave'], ['cards', 'Qualifications'], ['papers', 'Documents'], ['kit', 'Equipment'], ['details', 'Details']]} />
       {tab === 'now' && <Going s={s} />}
       {tab === 'jobs' && <Jobs who={s.id} />}
       {tab === 'leave' && <Mine who={s.id} bare />}
       {tab === 'cards' && <Cards who={s.id} />}
       {tab === 'papers' && <Papers who={s.id} />}
+      {tab === 'kit' && <TheirKit who={s.id} />}
       {tab === 'details' && <Details s={s} />}
     </div>
   )
@@ -96,6 +100,7 @@ function Going({ s }: { s: Staff }) {
           </div>
         )}
       </Card>
+      {!s.boss && <TheirTasks who={s.id} />}
       {!s.boss && (
         <TheirBonus s={s} />
       )}
@@ -126,6 +131,18 @@ function Going({ s }: { s: Staff }) {
     </div>
   )
 }
+/** What they have been handed and signed for, and what is theirs under Vehicles & equipment. */
+function TheirKit({ who }: { who: ID }) {
+  const kit = useRows('kit').filter((k) => k.staff_id === who && !k.retired).sort((a, b) => a.name.localeCompare(b.name))
+  return (
+    <div className="cp-cols">
+      <div className="cp-col"><HandedList who={who} /></div>
+      <Card className="none" title="Assigned vehicles and equipment" more={<Btn small as="plain" onClick={() => go('kit')}>View all<ChevronRight size={15} /></Btn>}>
+        {kit.length ? <div className="cp-list">{kit.map((k) => <Item key={k.id} press={() => open(<KitForm was={k} />)}><span className="cp-grow cp-b">{k.name}</span><span className="cp-2 cp-sm">{k.ident}</span></Item>)}</div> : <Empty title="Nothing assigned" />}
+      </Card>
+    </div>
+  )
+}
 function TheirBonus({ s }: { s: Staff }) {
   const doing = useDoing(s.id)
   return (
@@ -141,6 +158,7 @@ function TheirBonus({ s }: { s: Staff }) {
                   <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} />
                   <div className="cp-2 cp-sm" style={{ marginTop: 6 }}>{toGo(d)}</div>
                   {d.all.length > 0 && <Marks b={d.bonus} who={s.id} p={d.period} all={d.all} />}
+                  <Needed tasks={d.result.held?.tasks} />
                 </div>
               ))}
             </div>
@@ -541,8 +559,9 @@ export function MyFile() {
                 ))}
               </div>
             </Card>
+            <HandedLink who={me.id} />
             {kit.length > 0 && (
-              <Card className="none" title="Equipment issued">
+              <Card className="none" title="Vehicles and equipment assigned to you">
                 <div className="cp-list">
                   {kit.map((k) => (
                     <Item key={k.id} press={() => go('kit')}>

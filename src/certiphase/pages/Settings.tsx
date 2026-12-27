@@ -213,6 +213,9 @@ function Lists() {
       <ListOf title="Standard job checklist" about="Added to the checklist of every new job." items={c.tasks} save={(tasks) => put({ tasks })} placeholder="For example, isolate and lock off supply" />
       <ListOf title="Job types" about="Used when creating jobs and in reports." items={c.kinds} save={(kinds) => put({ kinds })} placeholder="For example, data cabling" />
       <ListOf title="Suppliers" about="Suggested when adding a supplier invoice." items={c.suppliers} save={(suppliers) => put({ suppliers })} placeholder="Supplier name" />
+      <Card title="Equipment declaration">
+        <Line label="Wording" hint="What an employee puts their name to when they sign an equipment list. A change applies to new lists, and not to those already made."><Live area value={c.handed} save={(handed) => put({ handed })} /></Line>
+      </Card>
     </div>
   )
 }

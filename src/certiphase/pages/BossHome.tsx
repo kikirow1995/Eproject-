@@ -1,15 +1,17 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, Clock, FilePlus, ListChecks, type LucideIcon, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave } from '../data/acts'
-import { listOf, useCp, useFull, useRows, useTeam } from '../data/store'
-import { nextPeriod, periodOf, resultFor, isFor } from '../model/bonus'
+import { listOf, useCp, useFull, useNewest, useRows, useTeam } from '../data/store'
+import { marksOf, nextPeriod, periodOf, resultFor, isFor } from '../model/bonus'
 import { waitingFor } from '../model/checks'
+import { handedOf } from '../model/handed'
 import { isDone } from '../model/jobs'
 import { measure } from '../model/measure'
 import { balance, pounds, poundsShort } from '../model/money'
 import { bitsOf } from '../model/archive'
+import { overdue, toSignOff } from '../model/todos'
 import type { All, Day, ID, Staff, Visit } from '../model/types'
 import { addMonths, ago, between, dayOf, daysBetween, firstOf, long, minutes, monday, month, monthShort, saying, timeOf, today } from '../model/when'
 import { comingUp, dayFor, happened, whereIs } from '../model/whereabouts'
@@ -20,6 +22,7 @@ import { go, open, say } from '../ui/nav'
 import { BookIn } from './BookIn'
 import { NewJob } from './JobForm'
 import { MeasureSheet } from './Measures'
+import { TodoSheet, TurnSheet } from './Tasks'
 import { AddPerson } from './Team'
 
 export function BossHome() {
@@ -27,6 +30,7 @@ export function BossHome() {
   const team = useMemo(() => staff.filter((s) => s.active).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff])
   const hands = team.filter((s) => !s.boss)
   const full = useFull()
+  const newest = useNewest()
   return (
     <div className="cp-page">
       <Head title="Dashboard" under={long(today())}>
@@ -40,6 +44,7 @@ export function BossHome() {
         </Btn>
       </Head>
       {!full && <Note as="info"><b className="cp-b">Account update required</b><div>The job archive, customer payments, linked clients and bonus measures need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
+      {full && !newest && <Note as="info"><b className="cp-b">Account update required</b><div>Tasks and signed equipment lists need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
       <Month />
       {!hands.length && (
         <Card>
@@ -89,7 +94,7 @@ export function unpaidBonuses(all: All, day: Day): { name: string; page: Day; pe
     if (!measures.has(key)) measures.set(key, measure(all, p.from, p.to))
     for (const s of listOf(all, 'staff')) {
       if (s.boss || !isFor(b, s.id) || awards.some((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)) continue
-      const r = resultFor(b, s.id, measures.get(key)!, { targets: listOf(all, 'targets'), counts: listOf(all, 'counts'), answers: listOf(all, 'answers'), ticks: listOf(all, 'ticks') }, p)
+      const r = resultFor(b, s.id, measures.get(key)!, marksOf(all), p)
       if (!r.pence) continue
       pence += r.pence
       name = p.name
@@ -135,6 +140,16 @@ function Waiting() {
         key: 'marks', icon: ListChecks, words: `${n(marks.length, 'measure', 'measures')} to sign off`, under: `${marks[0].s.check.name}${marks.length === 1 ? `, ${firstName(all.staff[marks[0].who])}` : ` and ${marks.length - 1} more`}`,
         act: () => (marks.length === 1 ? open(<MeasureSheet bonus={marks[0].b.id} check={marks[0].s.check.id} who={marks[0].who} p={periodOf(marks[0].b.period, marks[0].from)} />) : go('bonus', { tab: 'now' })),
       })
+    const tasks = toSignOff(all, day)
+    if (tasks.length) out.push({ key: 'tasks', icon: ListTodo, words: `${n(tasks.length, 'task', 'tasks')} to sign off`, under: `${tasks[0].todo.title}${tasks.length === 1 ? `, ${firstName(all.staff[tasks[0].who])}` : ` and ${tasks.length - 1} more`}`, act: () => (tasks.length === 1 ? open(<TurnSheet todo={tasks[0].todo.id} who={tasks[0].who} due={tasks[0].due} />) : go('tasks')) })
+    const late = overdue(all, day)
+    if (late.length) out.push({ key: 'late', icon: ListTodo, look: 'var(--bad)', words: `${n(late.length, 'task is', 'tasks are')} overdue`, under: `${late[0].todo.title}, ${firstName(all.staff[late[0].who])}${late.length > 1 ? ` and ${late.length - 1} more` : ''}`, act: () => (late.length === 1 ? open(<TodoSheet id={late[0].todo.id} />) : go('tasks')) })
+    const lists = listOf(all, 'staff').filter((s) => s.active).map((s) => ({ s, is: handedOf(all, s.id) }))
+    for (const { s, is } of lists) if (is.state === 'query') out.push({ key: is.now!.id, icon: ClipboardCheck, look: 'var(--bad)', words: `${firstName(s)} has a query about their equipment list`, under: is.now!.query, act: () => go('person', { id: s.id, tab: 'kit' }) })
+    const unsigned = lists.filter((x) => x.is.state === 'waiting')
+    if (unsigned.length) out.push({ key: 'unsigned', icon: ClipboardCheck, words: `${n(unsigned.length, 'equipment list', 'equipment lists')} awaiting signature`, under: unsigned.map((x) => firstName(x.s)).join(', '), act: () => (unsigned.length === 1 ? go('person', { id: unsigned[0].s.id, tab: 'kit' }) : go('kit', { tab: 'lists' })) })
+    const said = listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).sort((a, b) => (a.at < b.at ? 1 : -1))
+    if (said.length) out.push({ key: 'feedback', icon: MessageSquareText, words: `${n(said.length, 'new item', 'new items')} of app feedback`, under: said[0].title, act: () => go('feedback') })
     const due = unpaidBonuses(all, day)
     if (due) out.push({ key: 'bonus', icon: Award, words: `Bonus payouts for ${due.name} to approve`, under: `${pounds(due.pence)} in total`, act: () => go('bonus', { tab: 'give', day: due.page }) })
     const done = jobs.filter((j) => j.status === 'finished')

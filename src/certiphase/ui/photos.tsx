@@ -276,6 +276,8 @@ export function Sign({ got }: { got: (b: Blob | null) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const last = useRef<{ x: number; y: number } | null>(null)
   const [any, setAny] = useState(false)
+  // the same thing, known at once: a quick stroke can be over before the page has been drawn again
+  const drawn = useRef(false)
   const ink = () => ref.current!.getContext('2d')!
   const wipe = () => {
     const c = ref.current!
@@ -285,10 +287,17 @@ export function Sign({ got }: { got: (b: Blob | null) => void }) {
     g.lineWidth = 5
     g.lineCap = g.lineJoin = 'round'
     g.strokeStyle = '#151513'
+    drawn.current = false
     setAny(false)
     got(null)
   }
   useEffect(wipe, [])
+  /** The finger is off it, or the phone has taken over part of the way through. */
+  const lift = () => {
+    if (!last.current) return
+    last.current = null
+    if (drawn.current) ref.current!.toBlob((b) => drawn.current && got(b), 'image/png')
+  }
   const at = (e: React.PointerEvent) => {
     const r = ref.current!.getBoundingClientRect()
     return { x: ((e.clientX - r.left) / r.width) * ref.current!.width, y: ((e.clientY - r.top) / r.height) * ref.current!.height }
@@ -313,12 +322,11 @@ export function Sign({ got }: { got: (b: Blob | null) => void }) {
           g.lineTo(p.x, p.y)
           g.stroke()
           last.current = p
-          if (!any) setAny(true)
+          drawn.current = true
+          setAny(true)
         }}
-        onPointerUp={() => {
-          last.current = null
-          if (any) ref.current!.toBlob(got, 'image/png')
-        }}
+        onPointerUp={lift}
+        onPointerCancel={lift}
       />
       {!any && <span>Sign here</span>}
       {any && (

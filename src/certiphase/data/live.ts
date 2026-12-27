@@ -9,7 +9,7 @@ import type { Op } from './rules'
 const BUCKET = 'certiphase'
 /** Where EProject keeps its own, with the pictures that go with what is said about the app. */
 const SHARED = 'files'
-const SAME: Table[] = ['answers', 'ticks', 'links']
+const SAME: Table[] = ['answers', 'ticks', 'links', 'dones', 'passes']
 interface Wrong {
   code?: string
   message?: string

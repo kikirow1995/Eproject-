@@ -1949,12 +1949,9 @@ button.cp-shot:hover img {
   border-radius: 4px;
 }
 /* a PDF: its pages one under another */
-.cp-look-pic:has(> .cp-pdf) {
-  display: block;
-  padding: 0;
-}
 .cp-pdf {
-  height: 100%;
+  position: absolute;
+  inset: 0;
   overflow: auto;
   overscroll-behavior: contain;
   background: #2a2e34;
@@ -4607,6 +4604,87 @@ button.cp-shot:hover img {
   border-style: dashed;
   white-space: normal;
   line-height: 1.25;
+}
+
+/* ── tasks, equipment lists, and what is thought of the app ── */
+.cp-turn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  color: var(--ink-3);
+}
+.cp-foot-more {
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+}
+.cp-handed-foot {
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--line);
+}
+.cp-signed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.cp-signed .cp-shot {
+  width: 190px;
+  aspect-ratio: 5 / 2;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.cp-signed .cp-shot img {
+  object-fit: contain;
+}
+.cp-say {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  max-width: 1292px;
+  margin: 0 auto 28px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--yellow);
+  border-radius: var(--r-s);
+  background: var(--card);
+  width: calc(100% - 28px);
+}
+.cp-say > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.cp-say > .cp-grow {
+  flex-basis: 200px;
+}
+.cp-say > .cp-grow > * {
+  display: block;
+}
+@media (max-width: 599px) {
+  .cp-say > .cp-grow {
+    flex-basis: 130px;
+  }
+  .cp-say > svg,
+  .cp-say .cp-2 {
+    display: none;
+  }
+}
+/* the calendar fills the screen, and has no foot to put it at */
+.cp-page.fill + .cp-say {
+  display: none;
+}
+@media (min-width: 900px) {
+  .cp-say {
+    width: calc(100% - 48px);
+    max-width: 1272px;
+    margin-bottom: 40px;
+  }
+}
+@media (max-width: 359px) {
+  .cp-top-me {
+    display: none;
+  }
 }
 
 /* ── the job archive ── */

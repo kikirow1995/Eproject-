@@ -325,8 +325,8 @@ export function Stepper({ value, set, step = 1, min = 0, max = 999, show = Strin
 }
 const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 /** Which days of the week somebody works. */
-export const WorkDays = ({ value, set }: { value: number[]; set: (v: number[]) => void }) => (
-  <div className="cp-chips" role="group" aria-label="Working days">
+export const WorkDays = ({ value, set, label = 'Working days' }: { value: number[]; set: (v: number[]) => void; label?: string }) => (
+  <div className="cp-chips" role="group" aria-label={label}>
     {DAY.map((d, i) => (
       <Chip key={d} on={value.includes(i + 1)} press={() => set(value.includes(i + 1) ? value.filter((x) => x !== i + 1) : [...value, i + 1].sort())}>{d}</Chip>
     ))}
