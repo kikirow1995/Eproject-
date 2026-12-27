@@ -1,6 +1,7 @@
-// What a customer would like, shown where they would like it: a socket here, a light there, or anything else in their own
-// words. It stands on their copy until they send it, and then on the electrician's own drawing of the same place. It is no
-// part of the drawing until the electrician puts it there: nothing is wired to it, counted, tested or priced before that.
+// Work that is proposed, shown where it is to go: a socket here, a light there, or anything else in somebody's own words.
+// A customer shows what they would like on their copy, and once it is sent it stands on the electrician's own drawing of the
+// same place. An electrician shows what they are pricing in the same way (see proposed.ts). It is no part of the drawing
+// until the electrician puts it there: nothing is wired to it, tested or counted with the rest before that.
 
 import { roomNameAt } from '../geom/geom'
 import { placeAuto } from './auto'
@@ -8,7 +9,7 @@ import { OTHER, POINT_KIND, kindName, pointKind } from './catalog'
 import { addNote } from './notes'
 import { addPoint, uid } from './ops'
 import { levelOf } from './storeys'
-import type { ID, Placed, Project, Wish } from './types'
+import type { ID, Placed, Project, Quote, Wish } from './types'
 
 export { OTHER }
 export const WISH_COLOR = '#34e0a1'
@@ -20,16 +21,18 @@ export const WISH_KINDS = ['socket2', 'light', 'downlight', 'switch1', 'socket-u
 export const WISH_GARDEN = ['spike-light', 'post-lantern', 'bollard-light', 'deck-light', 'outside-light', 'floodlight', 'hook-up', 'ev-post', 'pond-pump', 'gate-motor', 'cctv-column']
 
 /** As it is sent: with where it is in words as well, for whoever has not got the drawing open. */
-export interface Want extends Omit<Wish, 'ask' | 'got' | 'out'> {
+export interface Want extends Omit<Wish, 'ask' | 'got' | 'out' | 'offer'> {
   where: string
 }
 
 /** What it has become on the drawing, if it is still there. */
 export const gotOf = (p: Project, w: Wish): boolean => !!w.got && (p.points.some((x) => x.id === w.got) || !!p.notebook?.some((x) => x.id === w.got))
+/** What a customer asked for is asked for still if it is taken off the drawing again. An electrician's own that was put on, and then taken off, is done with. */
+const settled = (p: Project, w: Wish): boolean => !!w.out || (!w.ask && !!w.offer?.off) || (w.ask ? gotOf(p, w) : !!w.got)
 /** Still to be settled: neither on the drawing nor left out. These are the ones that show. */
-export const wishesOf = (p: Project): Wish[] => (p.wishes ?? []).filter((w) => !w.out && !gotOf(p, w) && !!levelOf(p, w.buildingId, w.levelId))
-/** A customer's to change: not sent yet, or part of the request that is being put right. On the electrician's drawing it stays as it was asked for, until it is put on. */
-export const isMine = (p: Project, w: Wish, of?: ID): boolean => !!p.shared && (!w.ask || w.ask === of)
+export const wishesOf = (p: Project): Wish[] => (p.wishes ?? []).filter((w) => !settled(p, w) && !!levelOf(p, w.buildingId, w.levelId))
+/** Theirs to change, whoever has it open. A customer's, until it is sent, or while the request it is part of is being put right; and an electrician's own. What was asked for stays on the electrician's drawing as it was asked for, and what they have been quoted for on the customer's as it was quoted. */
+export const isMine = (p: Project, w: Wish, of?: ID): boolean => (p.shared ? (w.ask ? w.ask === of : !w.offer) : !w.ask)
 
 export const aboutOf = (p: Project, w: Pick<Wish, 'on'>): string | undefined => {
   const it = w.on && (w.on.t === 'point' ? p.points : w.on.t === 'board' ? p.boards : p.assets).find((x) => x.id === w.on!.id)
@@ -45,15 +48,17 @@ export const wishWords = (w: Pick<Wish, 'kind' | 'words'>): string => (w.kind ==
 export const wishWhere = (p: Project, w: Placed & { kind: string }): string => {
   const at = levelOf(p, w.buildingId, w.levelId)
   if (!at) return ''
-  const room = roomNameAt(at.l, w.kind === OTHER ? { x: w.x, y: w.y } : w)
-  const real = p.buildings.filter((b) => !b.grounds)
   if (at.b.grounds) return at.b.name
-  return [real.length > 1 && at.b.name, room && room !== 'Outside' ? room : room === 'Outside' ? `Outside, ${at.l.name.toLowerCase()}` : at.l.name].filter(Boolean).join(', ')
+  const room = roomNameAt(at.l, w.kind === OTHER ? { x: w.x, y: w.y } : w)
+  const of = p.buildings.filter((b) => !b.grounds).length > 1 && at.b.name
+  // on the outside of a wall: which storey only where that is not the one the ground is at
+  if (room === 'Outside') return [of, of ? 'outside' : 'Outside', at.l.elevation > 0.5 && at.l.name.toLowerCase()].filter(Boolean).join(', ')
+  return [of, room || at.l.name].filter(Boolean).join(', ')
 }
 
 const mm = (n: number) => Math.round(n * 1000) / 1000
 export const wantOf = (p: Project, w: Wish): Want => {
-  const { ask: _a, got: _g, out: _o, ...rest } = w
+  const { ask: _a, got: _g, out: _o, offer: _f, ...rest } = w
   return { ...rest, x: mm(w.x), y: mm(w.y), h: mm(w.h), angle: mm(w.angle), where: wishWhere(p, w) }
 }
 
@@ -114,8 +119,43 @@ export function addWish(p: Project, w: Omit<Wish, 'id'> & { id?: ID }): Wish {
   return made
 }
 export function dropWish(p: Project, id: ID): void {
+  offPapers(p, id)
   p.wishes = (p.wishes ?? []).filter((w) => w.id !== id)
   if (!p.wishes.length) delete p.wishes
+}
+/** The quotes that some of what is on a customer's copy is on, whatever they have said to them. */
+export function offersOf(p: Pick<Project, 'wishes'>): { paper: ID; no: string }[] {
+  const by = new Map((p.wishes ?? []).flatMap((w) => (w.offer ? [[`${w.offer.paper} ${w.offer.no}`, { paper: w.offer.paper, no: w.offer.no }] as const] : [])))
+  return [...by.values()]
+}
+/** What is on a quote they have said no to is not shown any more, until they change their mind. */
+export function answerOffers(p: Project, no: (x: { paper: ID; no: string }) => boolean): void {
+  for (const w of p.wishes ?? []) {
+    if (!w.offer || !!w.offer.off === no(w.offer)) continue
+    if (w.offer.off) delete w.offer.off
+    else w.offer.off = true
+  }
+}
+
+/** What is not to be done is not to be charged for. What has been sent to somebody stays as they have it. */
+export function offPapers(p: Project, id: ID): void {
+  for (const q of [p.quote, ...(p.quotes ?? [])]) if (q?.proposes?.includes(id) && !q.sent && !q.invoice) rename(p, q, () => takeOffPaper(q, id))
+}
+export function takeOffPaper(q: Quote, id: ID): void {
+  q.proposes = (q.proposes ?? []).filter((x) => x !== id)
+  // one in somebody's own words is a line of its own
+  q.lines = q.lines.filter((l) => l.id !== id)
+}
+/** What to call a quote for these: what most of it is, and how much more there is. */
+const titleFor = (p: Project, ids: readonly ID[]): string => wantTitle((p.wishes ?? []).filter((w) => ids.includes(w.id) && !w.out).map((w) => wantOf(p, w)))
+/** Change what a quote is for. Its name goes with what is on it, unless it has been given another. */
+export function rename(p: Project, q: Quote, fn: () => void): void {
+  const own = !q.title || q.title === titleFor(p, q.proposes ?? [])
+  fn()
+  if (!own) return
+  const title = titleFor(p, q.proposes ?? [])
+  if (title) q.title = title
+  else delete q.title
 }
 
 /**
@@ -131,7 +171,7 @@ export function bringWants(p: Project, ask: ID, wants: readonly Want[]): number 
     if (w.got || w.out || (w.ask ? w.ask !== ask : !now)) return [w]
     if (!now) return []
     const { where: _, ...rest } = now
-    return [{ ...rest, ask }]
+    return [{ ...rest, ask, ...(w.offer ? { offer: w.offer } : {}) }]
   })
   if (!p.wishes.length) delete p.wishes
   return there.length
@@ -180,11 +220,19 @@ export function putOn(p: Project, id: ID, wire: boolean): ID | undefined {
 
 /**
  * What a customer had on their copy, once a newer copy has come in its place: what they have not sent stays, and so does
- * what they have, until it is there for real. Something of that kind close by is taken to be it.
+ * what they have, until it is there for real. Something of that kind close by is taken to be it. What they are being quoted
+ * for comes with the copy, and goes by that alone.
  */
 export function stillWished(had: readonly Wish[] | undefined, now: Project): Wish[] | undefined {
-  const left = (had ?? []).filter(
-    (w) => levelOf(now, w.buildingId, w.levelId) && !(w.ask && w.kind !== OTHER && now.points.some((x) => x.kind === w.kind && x.levelId === w.levelId && Math.hypot(x.x - w.x, x.y - w.y) < 0.6)),
-  )
-  return left.length ? left : undefined
+  const offers = new Map((now.wishes ?? []).filter((w) => w.offer).map((w) => [w.id, w]))
+  const left = (had ?? []).flatMap((w): Wish[] => {
+    const { offer: was, ...own } = w
+    if (was && !w.ask) return []
+    if (!levelOf(now, w.buildingId, w.levelId) || (w.ask && w.kind !== OTHER && now.points.some((x) => x.kind === w.kind && x.levelId === w.levelId && Math.hypot(x.x - w.x, x.y - w.y) < 0.6))) return []
+    const offer = offers.get(w.id)?.offer
+    offers.delete(w.id)
+    return [{ ...own, ...(offer ? { offer } : {}) }]
+  })
+  const all = [...left, ...offers.values()]
+  return all.length ? all : undefined
 }

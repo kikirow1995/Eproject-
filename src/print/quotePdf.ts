@@ -10,6 +10,7 @@ import { sumsFor, type Bill } from '../model/papers'
 import { nameKey } from '../model/party'
 import { fmtDate, localToday } from '../model/progress'
 import { addDays, goesOn, included, money, paidTo, priceUp, tradeOf, type Sums } from '../model/quote'
+import { onlyProposed } from '../model/proposed'
 import type { Project, Quote, Settings } from '../model/types'
 import { ACCENT, BAR, clip, folded, INK, LINE, MUTED, appFont, letterhead, penFor } from './kit'
 
@@ -64,6 +65,14 @@ export function clientLines(p: Project, q: Quote, s: Settings, sum: Sums & Parti
   if (sum.discount) out.push({ text: 'Discount', amount: -sum.discount })
   for (const x of sum.less ?? []) out.push({ text: `Less the ${x.part === 'deposit' ? 'deposit' : 'part'} on invoice ${x.no}, ${fmtDate(x.date)}`, amount: -x.net })
   return out
+}
+
+/** What is drawn at the end of it: only what is proposed, on the storeys that it is on. */
+function drawingWith(p: Project, q: Quote) {
+  if (!q.proposes?.length || q.plain || q.noDrawing) return undefined
+  const got = onlyProposed(p, q.proposes)
+  const levels = [...new Set([...got.job.points, ...got.says].map((x) => x.levelId))]
+  return levels.length ? { ...got, levels } : undefined
 }
 
 export async function buildQuotePdf(p: Project, as: Quote, s: Settings, kind: 'quote' | 'invoice'): Promise<jsPDF> {
@@ -163,6 +172,13 @@ export async function buildQuotePdf(p: Project, as: Quote, s: Settings, kind: 'q
     y += 3
   }
 
+  // where it all goes, on a drawing of each storey that any of it is on
+  const drawn = !inv && drawingWith(p, q)
+  if (drawn) {
+    para('Where everything goes is on the drawing at the end.', 8.4, false, MUTED)
+    y += 3
+  }
+
   const lines = clientLines(p, q, s, sum)
   const counts = lines.some((l) => l.qty)
   autoTable(doc, {
@@ -234,6 +250,7 @@ export async function buildQuotePdf(p: Project, as: Quote, s: Settings, kind: 'q
   }
 
   const pages = doc.getNumberOfPages()
+  if (drawn) await (await import('./planPdf')).buildPlanPdf(drawn.job, s, { paper: 'a4', cables: false, sizes: false, numbers: false, levels: drawn.levels }, { doc, no: q.number, date: q.date, says: drawn.says })
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i)
     font(7.4, false, MUTED)

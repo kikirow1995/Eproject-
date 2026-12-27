@@ -11,6 +11,7 @@ import { addPaper, copyPaper, dropInvoice, dropPaper, freeSeq, paperId, paperJob
 import { BOXES, clientNamed, nameKey, noParty, only } from '../model/party'
 import { fmtDate, localToday } from '../model/progress'
 import { addDays, goesOn, makeInvoice, money, newLine, numberFor, paidTo, standsFor, tradeOf } from '../model/quote'
+import { addProposal } from '../model/quotefor'
 import { migrate, useStore, wayBack } from '../model/store'
 import type { ID, Party, Project, Quote, Trade } from '../model/types'
 import { twice } from '../ui/lazy'
@@ -114,15 +115,16 @@ export async function lookAtPaper(at: PaperAt): Promise<void> {
  * A new quote or invoice, opened to be filled in, with a way straight back to here. On a job where there is one, and
  * otherwise on one of its own for `who`: the work is taken to be where they live, as it is for any new job, unless `at` says
  * where. `title` is what it is for; `details` go on it as what the work is, and `lines` are what is to be priced, one by one.
+ * `shown`: it is for these, which are shown on the drawing of the job and priced from that.
  */
-export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at?: Place; title?: string; details?: string; lines?: (string | { text: string; qty: number; kind?: string })[] }): Promise<{ job: ID; paper: ID } | undefined> {
+export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at?: Place; title?: string; details?: string; lines?: (string | { text: string; qty: number; kind?: string })[]; shown?: readonly ID[] }): Promise<{ job: ID; paper: ID } | undefined> {
   const from = wayBack(st())
   const t = tradeNext()
   const title = o.title?.trim() ?? ''
   let id: ID | undefined
   const put = (d: Project) => {
     // a job of its own is called what the paper is for, and need not say it twice
-    const q = addPaper(d, kind, t, o.job ? title : '')
+    const q = o.shown?.length ? addProposal(d, o.shown, t, title) : addPaper(d, kind, t, o.job ? title : '')
     if (o.details?.trim()) q.intro = o.details.trim()
     for (const l of o.lines ?? []) {
       const line = typeof l === 'string' ? { text: l, qty: 1 } : l

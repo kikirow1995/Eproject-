@@ -1,7 +1,7 @@
 // What a customer sees of the quotes and invoices sent to them: to open, to keep, and to say yes or no to.
 // They are there whether or not they pay for a membership.
 
-import { Check, Eye, HandHelping, X } from 'lucide-react'
+import { Box, Check, Eye, HandHelping, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { money } from '../model/quote'
 import { today } from '../model/ops'
@@ -9,10 +9,10 @@ import { useStore } from '../model/store'
 import { Some } from '../ui/Arrange'
 import { PaperIcon } from '../ui/Kind'
 import { fmtDate } from '../ui/kit'
-import { showPdf } from '../ui/pdf'
 import { tryTo } from './Account'
 import './account.css'
-import { answerPaper, lookForPapers, paperPdf, seePaper, usePapers, type PaperSent } from './papers'
+import { answerPaper, lookAt, lookForPapers, usePapers, type PaperSent } from './papers'
+import { buildFor, seeOffer } from './proposing'
 import { askFor } from './requests'
 import { useAccount } from './state'
 
@@ -36,6 +36,7 @@ function where(x: PaperSent, now: string): { words: string; late?: boolean } {
 export default function MyPapers({ only }: { only?: 'waiting' | 'rest' }) {
   const list = usePapers((s) => s.list)
   const synced = useAccount((s) => s.synced)
+  const builds = useStore((s) => s.index)
   const [busy, setBusy] = useState('')
   useEffect(() => void lookForPapers(), [synced])
   // come back to after a while: there may be another by now
@@ -52,11 +53,7 @@ export default function MyPapers({ only }: { only?: 'waiting' | 'rest' }) {
   if (!shown.length) return null
   const look = async (x: PaperSent) => {
     setBusy(x.id)
-    await tryTo(async () => {
-      const name = `${x.kind === 'invoice' ? 'Invoice' : 'Quote'} ${x.number}`.trim()
-      showPdf({ blob: await paperPdf(x), name: `${name.replace(/[^\w-]+/g, '-')}.pdf`, title: `${name} — ${x.title}` })
-      await seePaper(x)
-    })
+    await tryTo(() => lookAt(x))
     setBusy('')
   }
   const say = async (x: PaperSent, said: 'yes' | 'no' | null) => {
@@ -73,6 +70,7 @@ export default function MyPapers({ only }: { only?: 'waiting' | 'rest' }) {
         {(rows) =>
           rows.map((x) => {
             const { words, late } = where(x, now)
+            const build = x.answer === 'no' ? undefined : buildFor(x, builds)
             const old = x.kind === 'quote' && !x.answer && !waiting(x, now)
             return (
               <div key={x.id} className="card who" data-sent={x.id}>
@@ -94,6 +92,11 @@ export default function MyPapers({ only }: { only?: 'waiting' | 'rest' }) {
                   <button className={`btn ${waiting(x, now) ? 'primary' : ''}`} disabled={busy === x.id} onClick={() => void look(x)}>
                     <Eye size={16} /> {busy === x.id ? 'One moment…' : 'Look at it'}
                   </button>
+                  {build && (
+                    <button className="btn" onClick={() => void tryTo(() => seeOffer(build.id, x))} title="Where it would all go, on your build" data-tour="offer-3d">
+                      <Box size={16} /> See it in 3D
+                    </button>
+                  )}
                   {x.kind === 'quote' && !x.answer && !old && (
                     <>
                       <button className="btn" disabled={busy === x.id} onClick={() => void say(x, 'yes')}>

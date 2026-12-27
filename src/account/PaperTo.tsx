@@ -7,12 +7,13 @@ import { doneSending, type PaperAt, paperNo } from '../features/papers'
 import { markSent } from '../features/SendPaper'
 import type { Project, Quote } from '../model/types'
 import { Some } from '../ui/Arrange'
+import { Toggle } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
 import { type Contact, findPeople, goodEmail, tidy } from './contacts'
 import { NewPerson } from './LetIn'
 import { putPaper, sentFor, usePapers } from './papers'
-import { askToJoin, contacts, NOT_EMAILED } from './share'
+import { askToJoin, contacts, copiesOf, give, NOT_EMAILED } from './share'
 import { useAccount } from './state'
 import { letThemKnow, linkFor, sayTo } from './words'
 
@@ -38,8 +39,18 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
   const [busy, setBusy] = useState(false)
   /** Somebody new, for the creator to say whether they pay for the rest. */
   const [letIn, setLetIn] = useState(false)
+  /** Whose accounts the job is in, to look round. */
+  const [copies, setCopies] = useState<string[]>()
+  /** Whether they are to see it in 3D as well. Until that is said: if they have the job to look round already. */
+  const [show, setShow] = useState<boolean>()
+  const shows = at.kind === 'quote' && !!me?.may && !!q.proposes?.length
   useEffect(() => {
     let live = true
+    if (shows)
+      copiesOf(p.id).then(
+        (x) => live && setCopies(x.map((c) => c.customer_email)),
+        () => live && setCopies([]),
+      )
     contacts().then(
       (x) => live && setAll(x),
       () => live && setAll([]),
@@ -47,6 +58,8 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
     return () => {
       live = false
     }
+    // who has it does not change as it is looked at
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const list = useMemo(() => all?.filter((c) => c.kind === 'customer') ?? [], [all])
   if (!me?.may) return null
@@ -55,6 +68,7 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
   const creator = me.role === 'creator'
   const to = tidy(email)
   const known = list.find((c) => c.email === to)
+  const in3d = shows && (show ?? !!copies?.includes(to))
   const called = known?.name || name.trim()
   const has = sentFor(sent, p, at.paper, at.kind).some((x) => x.customer_email === to)
   const word = at.kind === 'invoice' ? 'invoice' : 'quote'
@@ -64,6 +78,8 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
   const into = () => putPaper(p, q, at.kind, total, to, file!.blob)
   const gone = async (said: string, more?: { label: string; run: () => void }) => {
     await markSent(at, said, more)
+    // only what is on a quote that has gone is shown to them, so their copy goes after it
+    if (in3d) await give([p.id], to, undefined, called)
     doneSending()
   }
   const tell = letThemKnow({ name: called, role: 'customer' }, about)
@@ -106,6 +122,20 @@ export default function PaperTo({ at, p, q, total, name, email, file, onPick }: 
                 : 'Put their email in above. There is nothing to pay to see it.'}
         </div>
       </div>
+      {shows && good && copies && (
+        <Toggle
+          label={
+            <>
+              Show them it in 3D as well
+              <span className="small muted" style={{ display: 'block' }}>
+                {copies.includes(to) ? 'The job in their account is brought up to date, with all of this where it would go.' : 'The job goes in their account as well, with all of this where it would go.'}
+              </span>
+            </>
+          }
+          checked={in3d}
+          onChange={setShow}
+        />
+      )}
       {(good || (list.length > 0 && !open)) && (
         <div className="row wrap gap8">
           {good && (

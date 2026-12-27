@@ -12,6 +12,7 @@ import { lookAtPeople, usePeople } from '../account/people'
 import { wishesOn } from '../model/placing'
 import { bringWants, readWants, sayLine, wantLines, wishesOf } from '../model/wishes'
 import { answerIt, lookForElectricians, lookForRequests, moveIt, useElectricians, useRequests } from '../account/requests'
+import { answersInStep, buildFor, seeOffer } from '../account/proposing'
 import { contacts, copiesOf, give, sendTo, stopSharing, takeOffer } from '../account/share'
 import { listFeedback, markFeedback, sendFeedback } from '../account/feedback'
 import { type Standing, useAccount } from '../account/state'
@@ -164,9 +165,10 @@ describe('what a customer has shown in 3D', () => {
     await S().openProject(r.job_id!)
     S().mutate((d) => void expect(bringWants(d, r.id, readWants(r.wants))).toBe(3))
     const n = S().project!.points.length
-    wishesOn(wishesOf(S().project!).map((w) => w.id))
+    wishesOn(wishesOf(S().project!).filter((w) => w.ask).map((w) => w.id))
     expect(S().project!.points).toHaveLength(n + 3)
-    expect(wishesOf(S().project!)).toEqual([])
+    // what they are being quoted for is still to be said yes to
+    expect(wishesOf(S().project!).map((w) => w.kind)).toEqual(['ev'])
   })
 })
 
@@ -202,6 +204,20 @@ describe('the customer’s demo', () => {
     const p = await open('8 Orchard Road')
     expect(JSON.stringify([p.quote, p.quotes, p.extras])).toBe('[null,null,null]')
     expect(p.certificates).toHaveLength(1)
+  })
+
+  it('see what a quote is for on their own house, until they say no to it', async () => {
+    const x = usePapers.getState().list!.find((y) => y.kind === 'quote')!
+    const build = buildFor(x, S().index)!
+    expect(build.name).toBe('8 Orchard Road')
+    expect(buildFor({ ...x, by_name: 'Somebody Else' }, S().index)).toBeUndefined()
+    expect(buildFor(usePapers.getState().list!.find((y) => y.kind === 'invoice')!, S().index)).toBeUndefined()
+    await seeOffer(build.id, x)
+    expect(S().ui).toMatchObject({ tab: 'model', mode: '3d', selection: { t: 'wish', id: 'made-charger' } })
+    answersInStep([{ ...x, answer: 'no' }])
+    expect(wishesOf(S().project!)).toEqual([])
+    answersInStep([x])
+    expect(wishesOf(S().project!)).toMatchObject([{ kind: 'ev', offer: { no: x.number } }])
   })
 
   it('says yes to a quote, and reads the PDF of it', async () => {

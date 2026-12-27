@@ -13,10 +13,12 @@ import { useProject, useStore } from '../model/store'
 import type { Project, Quote, Trade } from '../model/types'
 import { useCompany } from '../ui/Company'
 import { Field, Fold, Num, NumInput, Select, Text, Toggle } from '../ui/kit'
+import { countFrom, fromOf, hasPlaces, type From } from '../model/quotefor'
 import { JobWho } from './JobBoxes'
 import { openSettings } from './jobs'
 import { PriceNames } from './Materials'
 import { setTrade } from './papers'
+import { Shown } from './Shown'
 import './work.css'
 
 const act = () => useStore.getState()
@@ -30,9 +32,9 @@ export const edit = (fn: (q: Quote, job: Project) => void, key?: string) => {
   }, key && `quote:${id ?? ''}:${key}`)
 }
 /** The same, for a change to what is counted in it. */
-const counted = (fn: (q: Quote) => void) =>
-  edit((q) => {
-    fn(q)
+const counted = (fn: (q: Quote, job: Project) => void) =>
+  edit((q, job) => {
+    fn(q, job)
     recount(act().project!, q, tradeOf(act().settings).prices)
   })
 
@@ -168,7 +170,8 @@ function Vat({ q }: { q: Quote }) {
 /** Everything the price is made of, and what is said about it. The same for a quote and for an invoice. */
 export function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: PaperKind }) {
   const p = useProject()
-  const drawn = p.only !== 'paper' && p.circuits.length > 0
+  // there is something to count, or somewhere to show what is to be done
+  const drawn = p.only !== 'paper' && (p.circuits.length > 0 || hasPlaces(p))
   const both = <K extends 'rate' | 'markup' | 'detail' | 'terms' | 'validDays'>(k: K, v: Quote[K]) => edit((d) => void ((d as Pick<Quote, K>)[k] = v), k)
   // with nothing counted, what is typed in is all there is to it, so that comes first
   const typed = !sum.rows.length
@@ -199,6 +202,25 @@ export function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; ki
   )
   return (
     <>
+      {(drawn || q.proposes) && (
+        <div className="card col gap12" data-tour="price-from">
+          <Select<From>
+            label="What the price is worked out from"
+            value={fromOf(q)}
+            options={[
+              { value: 'all', label: 'What is on the drawing' },
+              { value: 'shown', label: 'Work I propose in 3D' },
+              { value: 'typed', label: 'Only what I type in' },
+            ]}
+            onChange={(v) => {
+              counted((d, job) => countFrom(job, d, v))
+              act().toastUndo({ all: 'Priced from the drawing', shown: 'Priced from the work you propose', typed: 'Only what you type in' }[v])
+            }}
+          />
+          {q.proposes && !q.plain && <Shown q={q} />}
+        </div>
+      )}
+
       {typed && lines}
       <div className="card col gap12">
         <div className="section-title">What it comes to</div>
@@ -223,19 +245,6 @@ export function Figures({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; ki
       {!typed && lines}
 
       <Usual q={q} t={t} />
-
-      {drawn && (
-        <div className="card tight">
-          <Toggle
-            label="Count what is on the drawing"
-            checked={!q.plain}
-            onChange={(v) => {
-              counted((d) => void (v ? delete d.plain : (d.plain = true)))
-              act().toastUndo(v ? 'Priced from the drawing' : 'Only what you type in')
-            }}
-          />
-        </div>
-      )}
 
       {(!typed || q.covers) && (
         <div className="card col gap12">
@@ -263,7 +272,7 @@ function InPrice({ q, sum }: { q: Quote; sum: Sums }) {
     }, `qty${r.key}`)
   return (
     <>
-      <Covers q={q} />
+      {!q.proposes && <Covers q={q} />}
       <p className="small muted" style={{ margin: 0 }}>
         The minutes are a rough guess to start you off. Change one and your own figure is used from then on, for every job.
       </p>
@@ -292,7 +301,7 @@ function InPrice({ q, sum }: { q: Quote; sum: Sums }) {
                     {r.label}
                   </label>
                   <label className="price-in">
-                    <NumInput value={r.qty} min={0} title={`How many: ${r.counted} on the drawing`} onChange={(v) => qty(r, v)} />
+                    <NumInput value={r.qty} min={0} title={`How many: ${r.counted} counted`} onChange={(v) => qty(r, v)} />
                     <span>{g.unit || 'off'}</span>
                   </label>
                   <label className={`price-in ${r.guess ? 'guess' : ''}`}>
@@ -372,6 +381,13 @@ function Says({ q, sum, t, kind }: { q: Quote; sum: Sums; t: Trade; kind: PaperK
             </button>
           )}
         </div>
+      )}
+      {quote && q.proposes && !q.plain && (
+        <Toggle
+          label="With a drawing that shows where it goes"
+          checked={!q.noDrawing}
+          onChange={(v) => edit((d) => void (v ? delete d.noDrawing : (d.noDrawing = true)))}
+        />
       )}
       {quote && <Text label="Not included" area rows={2} value={q.excludes} placeholder="Such as: making good, decorating, light fittings." onChange={(v) => edit((d) => void (v ? (d.excludes = v) : delete d.excludes), 'exc')} />}
       <Text label="Terms" area rows={2} value={q.terms} placeholder="Such as: 30% deposit, the rest on completion." onChange={(v) => edit((d) => void (d.terms = v), 'terms')} />

@@ -3,21 +3,45 @@
 
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
-import type { ID } from '../model/types'
-import { bringWants, readWants, settleWishes, wishesOf } from '../model/wishes'
+import type { ID, ProjectMeta } from '../model/types'
+import { answerOffers, bringWants, readWants, settleWishes, wishesOf } from '../model/wishes'
 import { keep } from '../platform/kept'
+import type { PaperSent } from './papers'
 import type { Request } from './requests'
+
+/** Open one of their builds, as it will look with none of the wiring over it. */
+async function openTheirs(copy: ID): Promise<boolean> {
+  const st = useStore.getState
+  if (st().project?.id === copy) return true
+  await st().openProject(copy)
+  if (st().project?.id !== copy) return false
+  keep(`looked:${copy}`, st().project!.shared?.at ?? today())
+  st().setLayers({ plain: true })
+  return true
+}
+
+const sameQuote = (x: PaperSent, o: { paper: ID; no: string }): boolean => x.kind === 'quote' && x.paper_id === o.paper && x.number === o.no
+/** The build of theirs that shows what a quote is for. Two electricians may well have given theirs the same number. */
+export const buildFor = (x: PaperSent, index: readonly ProjectMeta[]): ProjectMeta | undefined =>
+  index.find((m) => m.sharedBy && m.shows?.some((o) => sameQuote(x, o)) && (!x.by_name || m.sharedBy === x.by_name))
+/** What they are being quoted for, in 3D, where it is to go. */
+export async function seeOffer(copy: ID, x: PaperSent): Promise<void> {
+  if (!(await openTheirs(copy))) return
+  const { ui, setUi, goTo, project } = useStore.getState()
+  setUi({ tab: 'model', mode: ui.tab === 'model' && ui.mode === 'walk' ? 'walk' : '3d', round: false, panel: 'none', selection: null, operate: false, tool: 'select' })
+  const first = wishesOf(project!).find((w) => w.offer && sameQuote(x, w.offer))
+  if (first) goTo({ t: 'wish', id: first.id })
+}
+/** What they have said to their quotes goes for what their builds show of them. */
+export function answersInStep(list: readonly PaperSent[]): void {
+  const { project: p, settle } = useStore.getState()
+  if (p?.shared) settle((d) => answerOffers(d, (o) => list.some((x) => sameQuote(x, o) && x.answer === 'no' && (!x.by_name || x.by_name === d.shared!.by.name))))
+}
 
 /** Open a build in 3D with something in hand to put where they would like it; or with what they sent before, to look at or to change. */
 export async function propose(copy: ID, o: { was?: Request; change?: boolean; at?: ID } = {}): Promise<void> {
   const st = useStore.getState
-  if (st().project?.id !== copy) {
-    await st().openProject(copy)
-    if (st().project?.id !== copy) return
-    keep(`looked:${copy}`, st().project!.shared?.at ?? today())
-    // the house as it will look, with none of the wiring over it
-    st().setLayers({ plain: true })
-  }
+  if (!(await openTheirs(copy))) return
   const { was } = o
   if (was) st().settle((d) => void bringWants(d, was.id, readWants(was.wants)))
   // what is done from here can all be taken back in one go

@@ -4,7 +4,10 @@
 
 import { isWritten } from './notes'
 import { defaultSupply, nowIso, uid } from './ops'
-import type { Photo, Project, Settings, SharedCopy, ShareOpts } from './types'
+import { paperId } from './papers'
+import { paperOf } from './quotefor'
+import type { Photo, Project, Settings, SharedCopy, ShareOpts, Wish } from './types'
+import { wishesOf } from './wishes'
 
 export const defaultShare = (): ShareOpts => ({ certs: 'issued', readings: true, remarks: true, photos: true, progress: true, dayLog: false })
 
@@ -136,6 +139,12 @@ export function shareCounts(p: Project, o: ShareOpts) {
 /** The copy of a job that is handed over. */
 export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defaultShare(), pack?: string): Project {
   const d = structuredClone(p) as Project
+  // what they are being quoted for is shown to them where it is to go, once they have the quote. The rest of what is asked for, or being thought about, is not
+  const offers = wishesOf(p).flatMap((w): Wish[] => {
+    const q = paperOf(p, w.id)
+    const { ask: _a, got: _g, ...rest } = w
+    return q?.sent && !q.declined ? [{ ...rest, offer: { paper: paperId(q), no: q.number } }] : []
+  })
   d.shared = { by: { ...by }, at: nowIso(), o: { ...o }, ...(pack ? { pack } : {}) }
   // what the job is priced at, and how the electrician keeps track of it, are never handed over
   delete d.quote
@@ -144,7 +153,8 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   delete d.status
   delete d.booked
   delete d.asked
-  delete d.wishes
+  if (offers.length) d.wishes = offers
+  else delete d.wishes
   delete d.share
   delete d.from
   // what was put away stays out of sight, but not the words it had

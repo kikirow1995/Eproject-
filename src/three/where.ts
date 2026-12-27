@@ -9,6 +9,7 @@ import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
 import { MARK_H, noteAt } from '../model/notes'
 import { findOpening, findRoom, findStair, findWall } from '../model/ops'
+import { paperOf } from '../model/quotefor'
 import { wishName } from '../model/wishes'
 import type { Target } from '../model/store'
 import type { Building, ID, Level, Placed, Project, Room, Selection, Stair, Vec2, Vec3 } from '../model/types'
@@ -198,9 +199,16 @@ export function sayWhat(p: Project, s: Selection): string | undefined {
     const o = p.observations.find((x) => x.id === s.id)
     return o && join(o.code === 'NOTE' ? 'Note' : o.code || 'Observation', o.text)
   }
-  if (s.t === 'wish') return join(targetName(p, { t: 'wish', id: s.id }), p.shared ? 'you would like this here' : 'asked for')
+  if (s.t === 'wish') return join(targetName(p, { t: 'wish', id: s.id }), isToBe(p, s.id))
   if (s.t === 'stair') return targetName(p, { t: 'stair', id: s.id })
   return undefined
+}
+
+/** How one that is not there yet comes to be shown. */
+function isToBe(p: Project, id: ID): string {
+  const w = p.wishes?.find((x) => x.id === id)
+  const on = p.shared ? w?.offer?.no : paperOf(p, id)?.number
+  return [w?.ask ? (p.shared ? 'you asked for this' : 'asked for') : !p.shared || w?.offer ? 'proposed' : 'you would like this here', on && `on quote ${on}`].filter(Boolean).join(', ')
 }
 
 export interface Stop {

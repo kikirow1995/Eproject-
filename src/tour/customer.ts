@@ -153,13 +153,22 @@ const SECTIONS: Section[] = [
           await h.find('.pdf-view')
         }, then: '.pdf-view' },
       {
+        title: 'See it where it would go',
+        say: 'Some quotes are for things you can see. See it in 3D takes you to each of them on your own home, before you say yes to any of it.',
+        ui: { screen: 'home' },
+        at: `${QUOTE} button{See it in 3D}`,
+        act: async (h) => {
+          await h.tap(`${QUOTE} button{See it in 3D}`)
+          await h.find(T('offer-bar'))
+        },
+        then: T('offer-bar'),
+      },
+      {
         title: 'Say yes',
         say: 'Accept it, and your electrician knows at once. Nothing is paid here: they get in touch with you about a day.',
+        ui: { screen: 'home' },
         at: `${QUOTE} button{Accept it}`,
-        act: async (h) => {
-          await h.tap('.pdf-view [aria-label="Close"] || .pdf-view button{Close}')
-          await h.tap(`${QUOTE} button{Accept it}`)
-        },
+        act: (h) => h.tap(`${QUOTE} button{Accept it}`),
         then: T('my-papers-rest'),
       },
       { title: 'Changed your mind?', say: 'It is kept with your other quotes and invoices, and you can change your answer. Paid invoices stay here too, for your records.', at: T('my-papers-rest') },

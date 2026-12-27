@@ -18,6 +18,7 @@ import { addAssetOfType, drawnThere } from './site'
 import { dropPens, readOnly, there, useStore } from './store'
 import type { Asset, Board, CableTail, ID, Leg, Level, NodeRef, Note, Observation, Placed, Point, Project, Selection, Vec2, Wish } from './types'
 import { addUsual, pointsByRoom, usualFor, usualPlaces } from './usual'
+import { changeWish } from './quotefor'
 import { MOST_WISHES, OTHER, addWish, dropWish, isMine, putOn, wishName, wishesOf } from './wishes'
 
 /** A key for one tap: whatever comes of it is taken back with one Undo. */
@@ -226,7 +227,7 @@ export function nudge(dx: number, dy: number, step: number): boolean {
       const onWall = !b.grounds && w.kind !== OTHER && pointKind(w.kind).mount === 'wall'
       const to = onWall ? (way.x || way.y ? alongWall(l, w, way, step, w.kind) : w) : moved(w)
       const h = raised(w.h, headAt(b, l, w) - 0.05, 0.05)
-      return !to || edit((d) => void Object.assign(d.wishes!.find((q) => q.id === w.id)!, { x: to.x, y: to.y, h }))
+      return !to || edit((d) => changeWish(d, w.id, (q) => void Object.assign(q, { x: to.x, y: to.y, h })))
     }
     default:
       return false
@@ -278,14 +279,14 @@ export function dropBlankNote(id: ID) {
   else st.mutate((d) => removeNote(d, id))
 }
 
-// ───────────────────────── what a customer would like ─────────────────────────
+// ───────────────────────── work that is proposed ─────────────────────────
 
-/** Show something a customer would like where they would like it. In their own words, it opens to be written in. */
+/** Show something where it is to go: what a customer would like, or what an electrician is pricing. In their own words, it opens to be written in. */
 export function placeWish(kind: string, at: Placed, on?: Wish['on']): void {
   const st = useStore.getState()
   const p = st.project
   if (!p) return
-  if (wishesOf(p).length >= MOST_WISHES) return st.toast(`${MOST_WISHES} is the most that go in one go. Send these, then show the rest.`)
+  if (wishesOf(p).length >= MOST_WISHES) return st.toast(`${MOST_WISHES} is the most that go in one go. ${p.shared ? 'Send these' : 'Put these on the drawing or take some off'}, then show the rest.`)
   const id = uid()
   st.propose((d) => void addWish(d, { id, kind, ...(kind === OTHER ? { words: '' } : {}), ...(on ? { on } : {}), ...at }), kind === OTHER ? putKey(id) : oneTap())
   if (kind === OTHER) st.select({ t: 'wish', id })
@@ -296,7 +297,7 @@ export function placeWish(kind: string, at: Placed, on?: Wish['on']): void {
 export function dropBlankWish(id: ID): void {
   const st = useStore.getState()
   const w = st.project?.wishes?.find((x) => x.id === id)
-  if (!w || w.kind !== OTHER || w.words?.trim()) return
+  if (!w || w.kind !== OTHER || w.words?.trim() || !isMine(st.project!, w, st.ui.wishFor) || (readOnly(st) && !st.project!.shared)) return
   if (st.coalesceKey === putKey(id)) st.takeBack(putKey(id))
   else st.propose((d) => dropWish(d, id))
 }

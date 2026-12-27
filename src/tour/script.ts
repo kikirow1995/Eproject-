@@ -549,7 +549,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Upstairs',
-        say: 'Bedroom 1, on the first floor. The small map in the corner shows where you are. Tap it to make it bigger, then tap where you want to go.',
+        say: 'Bedroom 1, on the first floor. Where there is the room for it, a small map in the corner shows where you are. Tap it to make it bigger, then tap where you want to go.',
         at: '.minimap',
         go: (c) => ({ t: 'room', id: c.id.bed1 }),
       },

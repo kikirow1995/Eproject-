@@ -3,7 +3,7 @@
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
 
-import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isLuminaire } from '../model/catalog'
 import { ensureGrounds } from '../model/site'
@@ -63,6 +63,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', group: 'elec', key: 'e' },
   { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: '', group: 'elec', key: 'b' },
   { id: 'connect', label: 'Cable', icon: <Spline size={19} />, hint: 'Tap the item the cable starts at, then where it ends. For your own route, tap each corner on the way or drag to draw it — and choose below where each stretch runs', group: 'elec', key: 'c' },
+  { id: 'wish', label: 'Propose', icon: <HandHelping size={19} />, hint: '', group: 'elec', key: 'q' },
   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', group: 'more', key: 'a' },
   { id: 'obs', label: 'Observation', icon: <TriangleAlert size={19} />, hint: 'For the report: tap the item it is about, or the place', group: 'more', key: 'o' },
   { id: 'note', label: 'Note', icon: <StickyNote size={19} />, hint: 'For yourself: tap the item it is about, or the place', group: 'more', key: 't' },
@@ -251,7 +252,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     const pillar = onGrounds && t.id === 'board'
     // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
     const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : () => takeUp(t.id)
-    const says = pillar ? 'Feeder pillar' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
+    const says = pillar ? 'Feeder pillar' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
     return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && isSite ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point'), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
   }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }

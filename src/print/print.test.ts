@@ -13,6 +13,8 @@ import { PointSymbol } from '../plan/symbols'
 import { buildChartPdf } from './chartPdf'
 import { box, Board2D, grow, readPath, ring } from './draw'
 import { folded, onPaper } from './kit'
+import { addProposal } from '../model/quotefor'
+import { OTHER } from '../model/wishes'
 import { buildPlanPdf } from './planPdf'
 import { buildQuotePdf, headOf } from './quotePdf'
 import { defaultChartOpts, defaultPlanOpts, drawnAs, nextRev, sheets } from './sheets'
@@ -194,6 +196,30 @@ describe('the quote and the invoice', () => {
     const doc = await buildQuotePdf(p, q, s, 'invoice')
     expect(doc.getNumberOfPages()).toBeGreaterThan(1)
     expect(text(doc)).not.toMatch(/NaN|undefined/)
+  })
+
+  it('shows where what is proposed would go, on a sheet for each storey that any of it is on', async () => {
+    const p = buildDemo()
+    const b = p.buildings.find((x) => !x.grounds)!
+    const [down, up] = b.levels
+    const at = (levelId: string, x: number, y: number) => ({ buildingId: b.id, levelId, x, y, h: 0.45, angle: 0 })
+    p.wishes = [
+      { id: 'a', kind: 'socket2', ...at(down.id, 1, 0.1) },
+      { id: 'b', kind: 'light', ...at(up.id, 2, 2) },
+      { id: 'c', kind: OTHER, words: 'Move the cooker switch\nto the left', ...at(up.id, 1, 1) },
+    ]
+    const q = addProposal(p, ['a', 'b', 'c'], tradeOf(s))
+    const doc = await buildQuotePdf(p, q, s, 'quote')
+    expect(doc.getNumberOfPages()).toBe(3)
+    const said = words(doc)
+    expect(said.filter((x) => x === 'What is proposed')).toHaveLength(2)
+    expect(said).toContain('Move the cooker switch')
+    expect(said).toContain('Page 1 of 1')
+    // nothing that is there already is on it, and an invoice has none
+    expect(said.join()).not.toContain('Consumer unit')
+    expect((await buildQuotePdf(p, { ...q, noDrawing: true }, s, 'quote')).getNumberOfPages()).toBe(1)
+    makeInvoice(q, tradeOf(s))
+    expect((await buildQuotePdf(p, q, s, 'invoice')).getNumberOfPages()).toBe(1)
   })
 
   /** Pat's job, with the postcode in the box for the address and in its own, as it is very often typed. */

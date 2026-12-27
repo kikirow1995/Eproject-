@@ -23,6 +23,7 @@ import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg
 import { ASSET_TYPE, isLinked } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Board, ID, NodeRef, Opening, Point, Vec2 } from '../model/types'
+import { changeWish } from '../model/quotefor'
 import { OTHER, isMine, wishesOf } from '../model/wishes'
 import { useSize } from '../ui/kit'
 import { clearOfOpenings, fitOpening } from '../model/openings'
@@ -378,11 +379,10 @@ export function ElevationView() {
     const q = fromFace(f, Math.max(0, Math.min(L, snapped(s))))
     propose((d) => {
       if (ht === 'wish') {
-        const it = d.wishes?.find((x) => x.id === hid)
-        if (!it) return
-        it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
-        Object.assign(it, it.kind === OTHER ? { x: q.x, y: q.y } : clearOfOpenings(level, q, it.h, it.kind))
-        return
+        return changeWish(d, hid, (it) => {
+          it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
+          Object.assign(it, it.kind === OTHER ? { x: q.x, y: q.y } : clearOfOpenings(level, q, it.h, it.kind))
+        })
       }
       if (ht === 'opening') {
         const o = d.buildings.find((x) => x.id === building.id)?.levels.find((x) => x.id === level.id)?.openings.find((x) => x.id === hid)

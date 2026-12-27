@@ -512,6 +512,10 @@
   [data-low] .minimap:not(.big) {
     display: none;
   }
+  /* not half in sight behind the details of something, which has a button to make it one line */
+  .workspace:has(> .inspector:not(.shut)) .hud-actions {
+    display: none;
+  }
   /* the smallest of them with a strip along the top of the page as well: there is the room for one thing at a time */
   [data-low].has-tray .hud-actions,
   [data-low].has-tray .tray-hint,

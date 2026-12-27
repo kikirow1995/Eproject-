@@ -2,10 +2,11 @@
 // fit it, anything added by hand, the mark-up and the VAT — for a quote, and for the invoice after it.
 
 import { pointKind } from './catalog'
-import { includedIn, whereIn } from './included'
+import { includedIn, proposedIn, whereIn } from './included'
 import { takeOff, type MatRow } from './materials'
 import { uid } from './ops'
 import { localToday } from './progress'
+import { proposedAt, proposedRows } from './proposed'
 import { who } from '../platform/who'
 import type { HeldRow, Price, Project, Quote, Settings, Trade } from './types'
 
@@ -66,9 +67,10 @@ export interface Sums {
 }
 
 const counts = new WeakMap<Project, Map<string, MatRow[]>>()
-/** What a quote is for, counted: everything on the drawing, or its circuits alone. */
-export function quoteRows(p: Project, q: Pick<Quote, 'covers' | 'plain'>): MatRow[] {
+/** What a quote is for, counted: everything on the drawing, its circuits alone, or work that is only shown there so far. */
+export function quoteRows(p: Project, q: Pick<Quote, 'covers' | 'plain' | 'proposes'>): MatRow[] {
   if (q.plain) return []
+  if (q.proposes) return proposedRows(p, q.proposes)
   const count = () => takeOff(p, q.covers ? new Set(q.covers) : undefined)
   // one that can still be changed is counted afresh each time
   if (!Object.isFrozen(p)) return count()
@@ -150,20 +152,32 @@ export const heldOf = (as: Sums, t: Trade): NonNullable<Quote['held']> => ({
 export function hold(p: Project, q: Quote, as: Sums, t: Trade, takeOver = false): void {
   const mine = heldOf(as, t)
   q.held = takeOver || !byOthers(p, q) ? mine : { ...q.held, rows: mine.rows }
-  if (!q.plain) q.held.where = whereIn(p, q.covers)
+  keepWhere(p, q)
+}
+/** Where it all is goes with what was counted. */
+function keepWhere(p: Project, q: Quote): void {
+  const h = q.held!
+  delete h.where
+  delete h.at
+  if (q.plain) return
+  if (q.proposes) h.at = proposedAt(p, q.proposes)
+  else h.where = whereIn(p, q.covers)
 }
 
 /** What is included, in the customer's words: as they were typed, or else worked out from what is in the price. */
 export const included = (p: Project, q: Quote, sum: Pick<Sums, 'rows'>): string => q.includes ?? workedOut(p, q, sum)
 /** The same whatever was typed. The rooms of one that has been sent are the ones it was sent with. */
-export const workedOut = (p: Project, q: Quote, sum: Pick<Sums, 'rows'>): string => includedIn(q.detail, sum.rows, q.plain ? '' : ((isOut(q) ? q.held?.where : undefined) ?? whereIn(p, q.covers)))
+export function workedOut(p: Project, q: Quote, sum: Pick<Sums, 'rows'>): string {
+  const then = isOut(q) ? q.held : undefined
+  if (q.proposes && !q.plain) return proposedIn(q.detail, sum.rows, then?.at ?? proposedAt(p, q.proposes))
+  return includedIn(q.detail, sum.rows, q.plain ? '' : (then?.where ?? whereIn(p, q.covers)))
+}
 
 /** What it is of has been changed by hand, after it was sent: it is counted again, at the prices it had. */
 export function recount(p: Project, q: Quote, prices: Prices): void {
   if (!isOut(q) || !q.held) return
   q.held.rows = withPrice(quoteRows(p, q), { ...(byOthers(p, q) ? {} : prices), ...theirPrices(q) })
-  if (q.plain) delete q.held.where
-  else q.held.where = whereIn(p, q.covers)
+  keepWhere(p, q)
 }
 
 /** Where it is to be paid, and the VAT number on it: one's own, or those of whoever made it. */

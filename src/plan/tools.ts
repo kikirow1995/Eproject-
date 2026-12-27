@@ -55,6 +55,7 @@ import { ASSET_TYPE, addRoad } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Tool } from '../model/store'
 import type { Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { usualHeight } from '../model/usual'
+import { changeWish } from '../model/quotefor'
 import { OTHER, isMine, wishesOf } from '../model/wishes'
 import { Mouse } from './Follow'
 import { symSize } from './marks'
@@ -1237,12 +1238,12 @@ export function usePlanTools(surface: Surface) {
         // (`propose` is as good as `mutate`, and lets a customer move what they would like)
         propose((d) => {
           if (g.t === 'wish') {
-            const w = d.wishes?.find((q) => q.id === g.id)
-            if (!w) return
-            if (w.kind === OTHER) return void Object.assign(w, markTo)
-            const onWall = pointKind(w.kind).mount === 'wall'
-            const to = !onWall ? placeFor(w.kind, local) : surface.solid && !onGrounds ? slid(w.kind, w.h, at.on) : wallPlace(local, w.h, undefined, w.kind)
-            if (to) Object.assign(w, { x: to.x, y: to.y, h: to.h, angle: to.angle })
+            changeWish(d, g.id, (w) => {
+              if (w.kind === OTHER) return void Object.assign(w, markTo)
+              const onWall = pointKind(w.kind).mount === 'wall'
+              const to = !onWall ? placeFor(w.kind, local) : surface.solid && !onGrounds ? slid(w.kind, w.h, at.on) : wallPlace(local, w.h, undefined, w.kind)
+              if (to) Object.assign(w, { x: to.x, y: to.y, h: to.h, angle: to.angle })
+            })
           } else if (g.t === 'point') {
             const pt = d.points.find((q) => q.id === g.id)
             if (!pt) return

@@ -388,6 +388,20 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
     })
   const price = (kind: 'quote' | 'invoice') =>
     work(async () => {
+      // shown on a drawing that is here: it is counted there, with its cable and the time, like anything an electrician shows
+      if (kind === 'quote' && wants.length && r.job_id && job) {
+        if (!(await open())) return
+        const { from } = useStore.getState().ui
+        let ids: ID[] = []
+        useStore.getState().mutate((d) => {
+          bringWants(d, r.id, wants)
+          ids = (d.wishes ?? []).filter((w) => w.ask === r.id && !w.out).map((w) => w.id)
+        })
+        if (ids.length) {
+          await startPaper(kind, { job: job.id, title: r.title, details: about, shown: ids })
+          return useStore.getState().setUi({ from })
+        }
+      }
       const made = await startPaper(kind, { ...(job ? { job: job.id } : { who: party, at: splitAddress(at) }), title: r.title, details: about, lines: wantLines(wants).map((l) => ({ text: sayLine({ ...l, n: 1 }), qty: l.n, kind: l.kind })) })
       if (made && !job && !r.job_id) putOnJob(r, made.job, r.title)
     })

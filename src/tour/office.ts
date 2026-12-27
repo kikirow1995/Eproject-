@@ -3,6 +3,7 @@
 // some, and what it says about paying only for whoever pays.
 
 import { accountsOn } from '../account/config'
+import { placeWish } from '../model/placing'
 import { useStore } from '../model/store'
 import { seen, type Hand } from './hand'
 import { B, box, first, makeShow, T, type As, type Section, type Show } from './step'
@@ -159,6 +160,78 @@ const QUOTE: Section = {
   ],
 }
 
+/** Four downlights in the living room of the house. */
+const lights = () => {
+  const b = useStore.getState().project!.buildings[0]
+  for (const [x, y] of [[1.3, 1.3], [3.2, 1.3], [1.3, 2.9], [3.2, 2.9]]) placeWish('downlight', { buildingId: b.id, levelId: b.levels[0].id, x, y, h: 2.4, angle: 0 })
+}
+const SHOWN: Section = {
+  id: 'shown',
+  title: 'Show it, then price it',
+  blurb: 'Propose work in 3D, and make the quote from what you have shown',
+  pages: ['tab:model', 'more:prices'],
+  set: async () => {
+    await open('8 Orchard Road')
+    return { screen: 'project', tab: 'model', mode: '3d', tool: 'select', panel: 'none' }
+  },
+  steps: [
+    {
+      title: 'Propose work',
+      say: 'Show what you have in mind before any of it is done. Propose has everything you could fit, and none of it is on the drawing until you say so.',
+      at: first(T('tool-wish'), T('dock')),
+      act: async (h) => {
+        h.ui({ tool: 'wish', placeKind: 'downlight' })
+        await h.find('.wish-tray')
+      },
+      then: '.wish-tray',
+      shot: { from: [2.3, 6.2, -3.4], to: [2.5, 0.6, 2.9] },
+    },
+    {
+      title: 'Tap where it goes',
+      say: 'Pick a thing and tap the spot: in 3D, walking round with the customer, or on the plan. For anything else, write it in your own words.',
+      at: '[data-kind="downlight"]',
+      act: async (h) => {
+        await h.tap('[data-kind="downlight"]')
+        await h.wait(500)
+        lights()
+      },
+      then: T('wish-bar'),
+    },
+    {
+      title: 'Make a quote of it',
+      say: 'Quote counts all of it, with the cable, any new circuit, the time to fit it and the testing, at your own prices.',
+      at: T('wish-quote'),
+      act: async (h) => {
+        await h.tap(T('wish-quote'))
+        await h.find(T('price-from'))
+      },
+      then: '.page :has(> .price-big)',
+    },
+    { title: 'What it is for', say: 'Each thing is there, with the room it is in. Untick one and see what comes off the price, or go back and propose more.', at: T('price-from') },
+    {
+      title: 'They see where it goes',
+      say: accountsOn ? 'The PDF ends with a drawing of where it all goes. A customer with the job in their account can see it in 3D too, on their own home.' : 'The PDF ends with a drawing of where it all goes, so that you have both agreed to the same thing.',
+      at: B('See the PDF', '.page'),
+      act: async (h) => {
+        await h.tap(B('See the PDF', '.page'))
+        await h.find('.pdf-view')
+      },
+      then: '.pdf-view',
+    },
+    {
+      title: 'Once they say yes',
+      say: 'Mark it as accepted, and one press puts all of it on the drawing for real, wired and ready to test.',
+      ui: { tab: 'more' },
+      at: B('Accepted', '.page'),
+      act: async (h) => {
+        await h.tap(B('Accepted', '.page'))
+        await h.find(T('shown-on'))
+      },
+      then: T('shown-on'),
+    },
+  ],
+}
+
 const PAID: Section = {
   id: 'paid',
   title: 'From yes to paid',
@@ -298,7 +371,7 @@ export function officeFor(as?: As): Show {
         id: 'office',
         title: 'The paperwork',
         blurb: accountsOn ? 'Your day, quotes, invoices, certificates and customers, from the first phone call to being paid.' : 'Your day, quotes, invoices and certificates, from the first phone call to being paid.',
-        sections: [DAY, START, FIND, QUOTE, PAID, DRAWN, SUMS, CERTS, ...(accountsOn ? [CUSTOMERS] : []), once(as)],
+        sections: [DAY, START, FIND, QUOTE, SHOWN, PAID, DRAWN, SUMS, CERTS, ...(accountsOn ? [CUSTOMERS] : []), once(as)],
       }),
     )
   return made.get(as)!

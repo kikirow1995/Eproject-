@@ -15,6 +15,8 @@ import { addNote } from '../model/notes'
 import { newProject } from '../model/ops'
 import { addPaper, setInvoiceStep, setPaid, setQuoteStep } from '../model/papers'
 import { defaultTrade, makeInvoice, newLine, priceUp } from '../model/quote'
+import { proposedRows } from '../model/proposed'
+import { countFrom } from '../model/quotefor'
 import { defaultSettings } from '../model/store'
 import type { Certificate, ID, Party, Project, Quote, Settings, Trade } from '../model/types'
 
@@ -49,6 +51,7 @@ const COSTS: [RegExp, number, number?][] = [
   [/^device:RCBO/, 21.5, 10],
   [/^device:/, 6.4, 6],
   [/^cable:Armoured.*10 mm/, 4.85],
+  [/^cable:Armoured/, 3.1],
   [/^cable:.*10\/4/, 3.9],
   [/^cable:.*6\/2.5/, 2.35],
   [/^cable:.*2.5\/1.5/, 0.92],
@@ -63,7 +66,7 @@ const COSTS: [RegExp, number, number?][] = [
 ]
 export const pricesFor = (p: Project): Trade['prices'] =>
   Object.fromEntries(
-    takeOff(p).flatMap((r) => {
+    [...takeOff(p), ...proposedRows(p, (p.wishes ?? []).map((w) => w.id))].flatMap((r) => {
       const c = COSTS.find(([like]) => like.test(r.key))
       return c ? [[r.key, { cost: c[1], ...(c[2] ? { mins: c[2] } : {}) }]] : []
     }),
@@ -92,6 +95,8 @@ interface Paper {
   intro?: string
   /** What is charged for, line by line. Without it, it is worked out from the drawing. */
   lines?: Line[]
+  /** It is for what is only shown on the drawing so far. */
+  shows?: true
   /** So many days ago. */
   sent: number
   yes?: number
@@ -103,6 +108,7 @@ function price(p: Project, t: Trade, o: Paper): Quote {
   const q = addPaper(p, 'quote', t, o.title)
   t.quoteSeq++
   if (o.intro) q.intro = o.intro
+  if (o.shows) countFrom(p, q, 'shown')
   if (o.lines) {
     q.plain = true
     q.lines = o.lines.map(([text, each]) => ({ ...newLine(), text, price: each }))
@@ -155,10 +161,11 @@ export function madeFirm(): Firm {
   fillReadings(orchard)
   // the drawing is settled: the way each cable runs is then worked out once, and not for every price and certificate
   for (const part of [orchard.buildings, orchard.circuits, orchard.boards, orchard.points, orchard.cables]) freeze(part, true)
+  orchard.wishes = [{ id: 'made-charger', kind: 'ev', buildingId: orchard.buildings[0].id, levelId: orchard.buildings[0].levels[0].id, x: 8.6, y: 0, h: 1.2, angle: -Math.PI / 2 }]
   trade.prices = pricesFor(orchard)
   addNote(orchard, { kind: 'note', on: { t: 'board', id: orchard.boards[0].id }, text: 'The main switch is on the left. The garage has a board of its own, by its side door.', client: true })
   price(orchard, trade, { intro: 'Rewire the house and the garage. Test and certify.', sent: 74, yes: 70, invoiced: 13, paid: 6 })
-  price(orchard, trade, { title: 'Car charger on the drive', intro: 'Fit a car charger to the front wall, with a circuit of its own.', lines: [['Car charger, 7.4 kW, on its own circuit', 640], ['Test and certificate', 80]], sent: 3 })
+  price(orchard, trade, { title: 'Car charger on the drive', intro: 'Fit a car charger to the front wall, with a circuit of its own.', shows: true, sent: 3 })
   certify(orchard, settings, 'eic', day(-14), { workType: 'New installation', extent: 'Rewire of the house and the garage', nextInspection: '10 years' })
 
   // a report from years ago, which is nearly due again
@@ -200,7 +207,7 @@ export function madeHouse(id: ID, name: string, who: Party): Project {
   const p = structuredClone(madeFirm().jobs.orchard)
   Object.assign(p, { id, name, client: { ...who }, siteAddress: who.address, sitePostcode: who.postcode, certificates: [] })
   // how the first company got on with it is not how anybody else has
-  for (const k of ['quote', 'quotes', 'status', 'booked', 'share', 'asked'] as const) delete p[k]
+  for (const k of ['quote', 'quotes', 'wishes', 'status', 'booked', 'share', 'asked'] as const) delete p[k]
   return p
 }
 export const madeSite = (id: ID, who: Party): Project => job(id, 'Mill Lane Business Park', who, { from: buildSiteDemo() })

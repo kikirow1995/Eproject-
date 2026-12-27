@@ -9,13 +9,14 @@ import { clientNamed, noParty, underName } from '../model/party'
 import { findPapers, owing, paperRows, STATE_WORD, usedTwice, type InvoiceStep, type PaperKind, type PaperRow, type QuoteStep } from '../model/papers'
 import { fmtDate } from '../model/progress'
 import { money } from '../model/quote'
+import { unquoted } from '../model/quotefor'
 import { freshPapers, useStore } from '../model/store'
 import type { Filing, ID, Party, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
 import { Chips, Do, DoPick, FindBox, Pick, Some, Under } from '../ui/Arrange'
 import { CompanyStrip } from '../ui/Company'
 import { PaperIcon } from '../ui/Kind'
-import { Empty, Modal, Seg, Text } from '../ui/kit'
+import { Empty, Modal, Seg, Text, Toggle } from '../ui/kit'
 import { jobSheet, openAt, run, showClient, useFiling } from './jobs'
 import { anotherMonth, answerIs, deletePaper, invoiceIs, lookAtPaper, makeInvoiceOf, newNumber, openPaper, sameAgain, sendPaper, startPaper, type PaperAt } from './papers'
 import { AllForThem, useAllClients, WhoBox } from './Who'
@@ -326,12 +327,16 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
   const found = jobs.filter((m) => words.every((w) => `${m.name} ${m.siteAddress} ${m.clientName} ${m.ref}`.toLowerCase().includes(w)))
   const the = jobs.find((m) => m.id === picked)
   const what = kind === 'invoice' ? 'invoice' : 'quote'
+  // what is shown on the drawing that is open, and on no quote yet
+  const project = useStore((s) => s.project)
+  const shown = kind === 'quote' && way === 'job' && picked && project?.id === picked ? unquoted(project).map((w) => w.id) : []
+  const [forShown, setForShown] = useState(true)
   const ready = way === 'job' ? !!picked : !!(who.name.trim() || who.email.trim() || title.trim())
 
   const start = async () => {
     setBusy(true)
     try {
-      if (await startPaper(kind, way === 'job' ? { job: picked, title } : { who, title })) return onClose()
+      if (await startPaper(kind, way === 'job' ? { job: picked, title, ...(forShown ? { shown } : {}) } : { who, title })) return onClose()
     } catch (e) {
       console.error(e)
       useStore.getState().toast('That did not work. Please try again.')
@@ -387,7 +392,8 @@ export function NewPaper({ kind: first, job, client, who: given, onClose }: { ki
                     <span className="chip accent">Change</span>
                   </button>
                 </div>
-                <Text label="What it is for" value={title} placeholder="Leave empty to use the name of the job" onChange={setTitle} />
+                <Text label="What it is for" value={title} placeholder={`Leave empty to use ${shown.length && forShown ? 'what is shown on the drawing' : 'the name of the job'}`} onChange={setTitle} />
+                {shown.length > 0 && <Toggle label={`Price the ${shown.length === 1 ? 'thing' : `${shown.length} things`} proposed on the drawing`} checked={forShown} onChange={setForShown} />}
               </>
             ) : (
               <>

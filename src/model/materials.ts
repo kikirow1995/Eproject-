@@ -58,8 +58,8 @@ function undrawn(r: CircuitResult, drawn: number): number {
   return home ? 0 : typed - drawn
 }
 
-/** Everything on the drawing, or only what belongs to some of its circuits. */
-export function takeOff(p: Project, only?: ReadonlySet<ID>): MatRow[] {
+/** Everything on the drawing, or only what belongs to some of its circuits. `exact`: cable to the centimetre, for one count to be taken from another. */
+export function takeOff(p: Project, only?: ReadonlySet<ID>, exact = false): MatRow[] {
   const rows = new Map<string, MatRow>()
   const add = (key: string, group: MatGroup, label: string, qty: number, more?: Pick<MatRow, 'kind' | 'plain'>) => {
     const r = rows.get(key)
@@ -103,7 +103,7 @@ export function takeOff(p: Project, only?: ReadonlySet<ID>): MatRow[] {
     }
   for (const [k, n] of connectorCount(p, only)) add(`connector:${k}`, 'connector', JOINT[k].label, n)
   const at = Object.fromEntries(MAT_GROUPS.map((g, i) => [g.id, i])) as Record<MatGroup, number>
-  return [...rows.values()].map((r) => (r.group === 'cable' ? { ...r, qty: Math.ceil(r.qty - 1e-6) } : r)).sort((a, b) => at[a.group] - at[b.group] || a.label.localeCompare(b.label))
+  return [...rows.values()].map((r) => (r.group === 'cable' && !exact ? { ...r, qty: Math.ceil(r.qty - 1e-6) } : r)).sort((a, b) => at[a.group] - at[b.group] || a.label.localeCompare(b.label))
 }
 
 /** How cable is bought: reels of the everyday sizes, and anything armoured or heavy cut to length. */

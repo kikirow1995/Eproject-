@@ -15,7 +15,7 @@ import { GROUND_KIND, isLine, slopes } from '../model/ground'
 import { asWired, cableMakeup, isCeilingFan, switchLetters, switchWays } from '../model/lighting'
 import { deviceName } from '../model/materials'
 import { circuitRef } from '../model/ops'
-import type { Board, Circuit, Point, Project, Road, Room, Settings, Vec2 } from '../model/types'
+import type { Board, Circuit, ID, Point, Project, Road, Room, Settings, Vec2 } from '../model/types'
 import { climbOf, gardenNames, risers, roomy } from '../plan/garden'
 import { boardOff, boardWords, faceOut, letterAt, offWall, turnOf } from '../plan/marks'
 import { around, blotsOf, letterSides, placeName, roomNames, rowsOf, type Beside, type Blot, type Lettering, type NameAt } from '../plan/names'
@@ -74,8 +74,19 @@ interface Row {
   mark: (x: number, y: number, r: number) => void
 }
 
-export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promise<jsPDF> {
-  const doc = new jsPDF({ unit: 'mm', format: o.paper, orientation: 'landscape', compress: true })
+/** For the sheets that go in with a quote: the quote itself, what its number is and the day on it, and things on them that are only said in words. */
+export interface WithQuote {
+  doc: jsPDF
+  no: string
+  date: string
+  says: readonly { levelId: ID; x: number; y: number; words: string }[]
+}
+
+export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?: WithQuote): Promise<jsPDF> {
+  const doc = quote?.doc ?? new jsPDF({ unit: 'mm', format: o.paper, orientation: 'landscape', compress: true })
+  const list = o.levels ? sheets(p, true).filter((x) => o.levels!.includes(x.l.id)) : sheets(p)
+  if (quote && !list.length) return doc
+  if (quote) doc.addPage(o.paper, 'landscape')
   const { font: FONT, T } = await appFont(doc)
   const draw = new Board2D(doc, FONT)
   const font = penFor(doc, FONT)
@@ -83,12 +94,11 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
   const W = doc.internal.pageSize.getWidth()
   const H = doc.internal.pageSize.getHeight()
   const side = o.paper === 'a3' ? 72 : 60
-  const list = o.levels ? sheets(p, true).filter((x) => o.levels!.includes(x.l.id)) : sheets(p)
   const letters = switchLetters(p)
   const ways = switchWays(p)
   const circuits = new Map(p.circuits.map((c) => [c.id, c]))
   const info = drawnAs(p, o.by)
-  const day = new Date(`${info.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  const day = new Date(`${quote?.date ?? info.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
   const address = inOneLine(p.siteAddress, p.sitePostcode)
   /** How wide words come out, mm. */
   const wide = (words: string, size: number, bold = true) => {
@@ -184,7 +194,8 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
     const mine = { points: p.points.filter((x) => x.levelId === l.id), boards: p.boards.filter((x) => x.levelId === l.id) }
 
     // what goes on the sheet, in the building's own directions so that its walls are square to the paper
-    const extent: Vec2[] = [...levelPoints(l, b), ...mine.points, ...mine.boards, ...l.openings.filter((x) => x.kind === 'door').flatMap(doorOpen)]
+    const says = (quote?.says ?? []).filter((x) => x.levelId === l.id)
+    const extent: Vec2[] = [...levelPoints(l, b), ...mine.points, ...mine.boards, ...says, ...l.openings.filter((x) => x.kind === 'door').flatMap(doorOpen)]
     if (grounds) {
       for (const r of p.roads ?? []) for (const q of r.pts) extent.push(fromSite(b, q))
       for (const g of p.ground ?? []) for (const q of g.pts) extent.push(fromSite(b, q))
@@ -203,7 +214,12 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
           const there = grounds ? undefined : p.buildings.find((x) => x !== b && ends.some((e) => e?.buildingId === x.id))
           return [{ of: cb, c, pts, three: cableMakeup(p, cb).cores > 2, toSwitch: cb.role === 'switch', to: there && { name: there.grounds ? there.name.replace(/^./, (x) => x.toLowerCase()) : there.name, back: ends[0]?.buildingId === there.id } }]
         })
-    const rows = keyRows(mine.points, mine.boards, wires)
+    /** A number in a ring: on the plan, and beside what it stands for in the key. */
+    const ringed = (n: number, x: number, y: number, r: number) => {
+      draw.path(ring(x, y, r), { fill: INK })
+      draw.text(String(n), x, y + r * 0.38, { size: (r * 1.12) / PT, bold: true, colour: [255, 255, 255], align: 'center' })
+    }
+    const rows = [...keyRows(mine.points, mine.boards, wires), ...says.map((q, i): Row => ({ label: q.words, mark: (x, y) => ringed(i + 1, x, y, 1.7) }))]
     const used = p.circuits.filter((c) => mine.points.some((x) => x.circuitId === c.id) || wires.some((x) => x.c === c))
     const block = (scale = '') =>
       titleBlock(
@@ -220,11 +236,13 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
             ['Site', address],
           ],
           title: sh.title,
-          what: !rows.length ? (grounds ? 'Site plan' : 'Floor plan') : wires.length ? 'Electrical layout and cable routes' : 'Electrical layout',
-          cells: [
-            [['Scale', scale], ['Drawn by', info.by], ['Sheet', `${n + 1} of ${list.length}`]],
-            [['Drawing number', info.no], ['Revision', info.rev], ['Date', day]],
-          ],
+          what: quote ? 'What is proposed' : !rows.length ? (grounds ? 'Site plan' : 'Floor plan') : wires.length ? 'Electrical layout and cable routes' : 'Electrical layout',
+          cells: quote
+            ? [[['Quote', quote.no], ['Date', day], ['Sheet', `${n + 1} of ${list.length}`]], [['Scale', scale]]]
+            : [
+                [['Scale', scale], ['Drawn by', info.by], ['Sheet', `${n + 1} of ${list.length}`]],
+                [['Drawing number', info.no], ['Revision', info.rev], ['Date', day]],
+              ],
         },
         side,
       )
@@ -398,7 +416,7 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
     // items, stood against the wall as they are on the screen, with what each is known by beside it
     for (const pt of mine.points) {
       const c = circuits.get(pt.circuitId ?? '')
-      const tint = c ? onPaper(c.color) : MUTED
+      const tint = c ? onPaper(c.color) : quote ? INK : MUTED
       const off = offWall(pt.kind, pt.angle, sym / k, faceOut(l, pt))
       const q = at({ x: pt.x + off.x, y: pt.y + off.y })
       if (isCeilingFan(pt.kind)) draw.path(ring(q.x, q.y, FAN_SWEEP * k), { stroke: tint, width: 0.15, dash: [1.2, 1] })
@@ -412,6 +430,11 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
       draw.symbol(BoardSymbol({ color: '#16202c', pillar }), chain(shift(q.x, q.y), turn(pillar ? 0 : bd.angle - Math.PI / 2), grow(sym)), sym, INK)
       draw.beside(T(bd.name), q, boardWords(bd, sym), { size: 6.4, bold: true, halo: true })
     }
+
+    says.forEach((x, i) => {
+      const q = at(x)
+      ringed(i + 1, q.x, q.y, 1.9)
+    })
 
     // a cable that goes off to another building says which, as that is on a sheet of its own
     const told: { to: string; q: Vec2 }[] = []
@@ -476,6 +499,6 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts): Promis
     for (const x of [bx, bx + long]) draw.poly([{ x, y: by - 1.2 }, { x, y: by + 1.2 }], { stroke: INK, width: 0.3 }, false)
     draw.text(T(`${unit} m`), bx + long / 2, by - 1.2, { size: 6.4, align: 'center', halo: true })
   })
-  doc.setProperties({ title: `Drawings — ${p.name}`, creator: 'EProject' })
+  if (!quote) doc.setProperties({ title: `Drawings — ${p.name}`, creator: 'EProject' })
   return doc
 }

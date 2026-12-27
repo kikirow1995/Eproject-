@@ -1100,6 +1100,14 @@ export interface HeldRow {
   guess?: true
 }
 
+/** So many of something proposed in one place, with anything said about it. */
+export interface ProposedAt {
+  where: string
+  kind: string
+  n: number
+  words?: string
+}
+
 /** A price for this job, or for some of it, and the invoice made from it. */
 export interface Quote {
   /** Missing on one made before a job could have several. */
@@ -1116,6 +1124,10 @@ export interface Quote {
   validDays: number
   /** The circuits it is for. Undefined: the whole job. */
   covers?: ID[]
+  /** What it is for, where that is work shown on the drawing and not a part of it yet (see proposed.ts). */
+  proposes?: ID[]
+  /** Without the drawing at the end that shows where it goes. */
+  noDrawing?: true
   /** Lines of the materials list left out of the price, and quantities changed by hand. */
   skip?: string[]
   qty?: Record<string, number>
@@ -1148,7 +1160,7 @@ export interface Quote {
    * What it was worked out from, and by whom. Once it or its invoice has been sent this is what it goes by, so that
    * changing the drawing or the price list does not change it; and it is what anybody else who opens the job has to go by.
    */
-  held?: { by?: string; rows: HeldRow[]; payTo?: string; vatNo?: string; where?: string }
+  held?: { by?: string; rows: HeldRow[]; payTo?: string; vatNo?: string; where?: string; at?: ProposedAt[] }
   /** yyyy-mm-dd it was accepted, or turned down. */
   accepted?: string
   declined?: string
@@ -1300,6 +1312,8 @@ export interface ProjectMeta {
   /** A read-only copy handed over by someone else: who it came from. */
   sharedBy?: string
   sharedAt?: string
+  /** The quotes that it shows the work of, where it would go. */
+  shows?: { paper: ID; no: string }[]
   /** How to reach them. */
   sharedReach?: { phone: string; email: string; website: string }
   /** The pictures it needs, so that none is thrown away while a build still has it. */
@@ -1396,7 +1410,7 @@ export interface CertTemplate {
   updated: string
 }
 
-/** Something a customer would like, at the place they would like it. */
+/** Something to be done, shown at the place it is to be done: by a customer who would like it, or by an electrician to price it. */
 export interface Wish extends Placed {
   id: ID
   /** One of the kinds in the catalogue, or 'other': something in their own words. */
@@ -1410,6 +1424,8 @@ export interface Wish extends Placed {
   got?: ID
   /** The electrician has left it out. */
   out?: true
+  /** On a customer's copy: it is on this quote, which they have been sent. `off`: they have said no to it. */
+  offer?: { paper: ID; no: string; off?: true }
 }
 
 export type Selection =

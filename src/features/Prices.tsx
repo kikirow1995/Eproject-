@@ -1,12 +1,13 @@
 // Materials and prices: what the drawing takes, what each thing costs and how long it takes to fit,
 // and from those the quote for the customer and the invoices after it.
 
-import { CalendarClock, Check, ChevronRight, Copy, DraftingCompass, Eye, FileText, Plus, ReceiptText, Send, Trash2, TriangleAlert, X } from 'lucide-react'
+import { CalendarClock, Check, ChevronRight, Copy, DraftingCompass, Eye, FileText, HandHelping, Plus, ReceiptText, Send, Trash2, TriangleAlert, X } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { billExtras, logToBill } from '../model/extras'
 import { addPaper, addPart, billHours, billOf, invoiceStep, paperId, paperIn, paperRows, papersOf, partsOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, usedTwice, type Bill, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
 import { fmtDate, localToday } from '../model/progress'
 import { addDays, byOthers, chargeAgreed, differs, goesOn, hold, isOut, money, paidTo, priceNow, priceUp, quoteRows, tradeOf, type Sums } from '../model/quote'
+import { hasPlaces, unquoted } from '../model/quotefor'
 import { useProject, useStore, useUi } from '../model/store'
 import type { ID, Project, Quote, Trade } from '../model/types'
 import { twice } from '../ui/lazy'
@@ -17,6 +18,7 @@ import { run } from './jobs'
 import { Materials } from './Materials'
 import { anotherMonth, deletePaper, lookAtPaper, makeInvoiceOf, newNumber, sameAgain, sendPaper, setTrade, took, tradeNext, type PaperAt } from './papers'
 import { NewPaper } from './Papers'
+import { quoteThem, showIt } from './showing'
 import './work.css'
 
 const InAccount = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/PaperIn'))) : undefined
@@ -45,11 +47,12 @@ export function PricesView() {
   const page: Page = !gets && asked === 'materials' ? 'quote' : asked
   // counted again only when the drawing or what is covered has changed, not for every figure typed
   const covers = q?.covers
+  const proposes = q?.proposes
   const plain = !!q?.plain
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const all = useMemo(() => (p.only === 'paper' ? [] : quoteRows(p, {})), [p.only, p.cables, p.points, p.circuits, p.boards, p.buildings, p.switching, p.slackPct])
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const mine = useMemo(() => (plain ? [] : covers ? quoteRows(p, { covers }) : all), [all, covers, plain])
+  const mine = useMemo(() => (plain ? [] : proposes ? quoteRows(p, { proposes }) : covers ? quoteRows(p, { covers }) : all), [all, covers, plain, proposes, proposes && p.wishes])
   const sum = useMemo(() => (q ? priceUp(p, q, t.prices, mine) : undefined), [p, q, t.prices, mine])
   // what it would come to now, where it goes by something else: how things were when it was sent, or somebody else's prices
   const now = useMemo(() => (q && (isOut(q) || byOthers(p, q)) ? priceNow(p, q, t.prices, mine) : undefined), [p, q, t.prices, mine])
@@ -100,6 +103,7 @@ export function PricesView() {
 /** Nothing has been made for this job yet. */
 function Start({ kind }: { kind: PaperKind }) {
   const p = useProject()
+  const shown = unquoted(p).length
   const start = (what: PaperKind) => {
     let id: ID | undefined
     const t = tradeNext()
@@ -120,11 +124,25 @@ function Start({ kind }: { kind: PaperKind }) {
       </div>
     </Empty>
   ) : (
-    <Empty icon={<FileText size={30} />} title="No quote yet" text={p.circuits.length > 0 ? 'It is made from the drawing: everything counted, at your prices, with the time to fit it. You choose how much of that the client sees.' : 'Type in what the work is and what it costs. You choose how much of that the client sees.'}>
+    <Empty
+      icon={<FileText size={30} />}
+      title="No quote yet"
+      text={`${p.circuits.length > 0 ? 'It is made from the drawing: everything counted, at your prices, with the time to fit it.' : 'Type in what the work is and what it costs.'}${hasPlaces(p) ? ' Or propose the work in 3D first, and that is what is priced.' : ''} You choose how much of that the client sees.`}
+    >
       <div className="row wrap gap8" style={{ justifyContent: 'center' }}>
-        <button className="btn primary" onClick={() => start('quote')}>
+        {shown > 0 && (
+          <button className="btn primary" onClick={quoteThem}>
+            <HandHelping size={16} /> Quote for what is proposed
+          </button>
+        )}
+        <button className={`btn ${shown ? '' : 'primary'}`} onClick={() => start('quote')}>
           <Plus size={16} /> Start a quote
         </button>
+        {!shown && hasPlaces(p) && (
+          <button className="btn" onClick={() => showIt()} data-tour="show-work">
+            <HandHelping size={16} /> Propose the work in 3D
+          </button>
+        )}
         <button className="btn" onClick={() => start('invoice')}>
           Straight to an invoice
         </button>

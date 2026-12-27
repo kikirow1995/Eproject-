@@ -8,6 +8,7 @@ import { sharedBy } from '../model/share'
 import { putIn, useStore } from '../model/store'
 import type { ID, Project, Quote } from '../model/types'
 import { addDays } from '../model/quote'
+import { showPdf } from '../ui/pdf'
 import { db } from './api'
 import type { PaperAt } from '../features/papers'
 import { tidy } from './contacts'
@@ -87,6 +88,21 @@ export async function paperPdf(x: Pick<PaperSent, 'id' | 'kind'>): Promise<Blob>
   const { data, error } = await db.storage.from(FILES).download(fileOf(x))
   if (error || !data) throw new Error('It could not be fetched just now. Try again when you have a better signal.')
   return new Blob([data], { type: 'application/pdf' })
+}
+
+/** Open one in the app to be read, by whoever it was sent to. */
+export async function lookAt(x: PaperSent): Promise<void> {
+  const name = `${x.kind === 'invoice' ? 'Invoice' : 'Quote'} ${x.number}`.trim()
+  showPdf({ blob: await paperPdf(x), name: `${name.replace(/[^\w-]+/g, '-')}.pdf`, title: `${name} — ${x.title}` })
+  await seePaper(x)
+}
+/** The quote that something on their build is on. */
+export async function openPaper(o: { paper: ID; no: string }): Promise<void> {
+  const it = () => usePapers.getState().list?.find((x) => x.kind === 'quote' && x.paper_id === o.paper && x.number === o.no)
+  if (!it()) await lookForPapers()
+  const x = it()
+  if (!x) return useStore.getState().toast(`Quote ${o.no} is not in your account. Whoever sent it can put it there.`, 6000)
+  await lookAt(x).catch((e: unknown) => useStore.getState().toast(e instanceof Error ? e.message : 'It could not be opened just now.', 6000))
 }
 
 /** The customer has it open. */

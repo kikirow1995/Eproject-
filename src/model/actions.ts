@@ -9,22 +9,23 @@ import { circuitRef, fedFrom, findOpening, findRoom, findStair, inWords, plural,
 import { putOnRegister } from './site'
 import { useStore } from './store'
 import type { ID, Level, Project, Selection } from './types'
-import { dropWish, isMine, wishName } from './wishes'
+import { dropWish, isMine, offPapers, wishName } from './wishes'
 
-/** A customer takes one off; an electrician leaves it out, and can have it back. */
+/** One of their own is taken off by whoever put it there. What was asked for is left out by the electrician, who can have it back. */
 export function takeOffWish(id: ID): void {
   const st = useStore.getState()
   const p = st.project
   const w = p?.wishes?.find((x) => x.id === id)
   if (!p || !w) return
-  if (p.shared && !isMine(p, w, st.ui.wishFor)) return st.toast('That has been sent. To change it, press Change what was sent.')
+  if (p.shared && !isMine(p, w, st.ui.wishFor)) return st.toast(w.ask ? 'That has been sent. To change it, press Change what you sent.' : 'That is what you are being quoted for. To have it changed, ask your electrician.')
   st.propose((d) => {
     const x = d.wishes!.find((q) => q.id === id)!
-    if (d.shared) dropWish(d, id)
-    else x.out = true
+    if (d.shared || !x.ask) return dropWish(d, id)
+    x.out = true
+    offPapers(d, id)
   })
   st.select(null)
-  st.toastUndo(p.shared ? `${wishName(w)} taken off` : `${wishName(w)} left out`)
+  st.toastUndo(w.ask && !p.shared ? `${wishName(w)} left out` : `${wishName(w)} taken off`)
 }
 
 /** Ask before something goes that items elsewhere are wired from: `kept` says whether those are to stay, waiting to be wired again. Undefined: called off. */

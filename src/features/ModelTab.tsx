@@ -45,7 +45,7 @@ import { NewCircuitModal } from './NewCircuit'
 import { UndoRedo } from '../ui/Undo'
 import { useRole } from '../account/state'
 import { OTHER } from '../model/wishes'
-import { WishBar } from './Wishes'
+import { OfferBar, WishBar, WishTray } from './Wishes'
 
 const Propose = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Propose'))) : undefined
 const View3D = lazy(() => twice(() => import('../three/View3D')).then((m) => ({ default: m.View3D })))
@@ -279,6 +279,7 @@ export function ModelTab() {
   }
   /** Adding electrical items, on the plan or in 3D. */
   const wishing = ui.tool === 'wish'
+  const shownRound = ui.mode === 'walk' && !!ui.round
   const tray = ui.tool === 'point' || ui.tool === 'board' || wishing
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
   const solo = ui.solo ? p.circuits.find((c) => c.id === ui.solo) : undefined
@@ -362,7 +363,9 @@ export function ModelTab() {
           </button>
         </div>
       )}
-      {!ro && <WishBar />}
+      {/* not while being shown round the rooms, which has arrows of its own */}
+      {!ro && !shownRound && <WishBar />}
+      {p.shared && !shownRound && <OfferBar onQuote={proposes ? (o) => void import('../account/papers').then((m) => m.openPaper(o)) : undefined} />}
       <div ref={holder} className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
         {is2d ? (
           onWall ? (
@@ -659,6 +662,7 @@ export function ModelTab() {
         )}
 
         {tray && !wishing && <ItemTray onNewCircuit={() => setNewCircuit(true)} />}
+        {wishing && !ro && <WishTray says="Not on the drawing yet" />}
 
         {is2d && ui.diagram && <DiagramHud />}
         {is2d && ui.operate && <OperateHud />}

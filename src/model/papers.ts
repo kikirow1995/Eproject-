@@ -77,7 +77,8 @@ export function copyPaper(p: Project, id: ID, t: Trade): Quote | undefined {
   // a part of another quote is asked for once: the same again is an invoice like any other
   delete rest.of
   delete rest.part
-  const q: Quote = { ...rest, id: own, number: was.direct ? '' : number, date, lines: rest.lines.map((l) => ({ ...l, id: uid() })) }
+  // a line for something shown on the drawing goes by that, on each quote it is on
+  const q: Quote = { ...rest, id: own, number: was.direct ? '' : number, date, lines: rest.lines.map((l) => (rest.proposes?.includes(l.id) ? l : { ...l, id: uid() })) }
   if (was.direct) makeInvoice(q, t)
   if (p.quote) (p.quotes ??= []).push(q)
   else p.quote = q

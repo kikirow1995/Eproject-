@@ -28,7 +28,7 @@ import { copyPaper, keepPrices, linesOf, paperId, papersOf } from './papers'
 import { tradeOf } from './quote'
 import { clientCopy, sharedBy } from './share'
 import { ensureGrounds, groundsOf, keepRegister } from './site'
-import { stillWished, wishesOf } from './wishes'
+import { OTHER, offersOf, stillWished, wishesOf } from './wishes'
 import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
@@ -388,6 +388,7 @@ export function metaOf(p: Project): ProjectMeta {
     status: p.status,
     sharedBy: p.shared ? p.shared.by.name || 'Your electrician' : undefined,
     sharedAt: p.shared?.at,
+    ...(p.shared && offersOf(p).length ? { shows: offersOf(p) } : {}),
     ...(p.shared ? { sharedReach: { phone: p.shared.by.phone, email: p.shared.by.email, website: p.shared.by.website } } : {}),
     pictures: pictureIds(p),
   }
@@ -993,13 +994,13 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
   const open = () => (get().own ?? get().project)?.id === p.id
   if (open() && get().dirty) return false
   const kv = await storage()
-  const q = migrate(p)
+  let q = migrate(p)
   // a newer copy of a build has come: what its customer would like there is theirs, and goes on to it
   if (q.shared) {
     const had = open() ? get().project : await kv.get<Project>(`project:${p.id}`).catch(() => undefined)
     const wishes = stillWished(had?.wishes, q)
-    if (wishes) q.wishes = wishes
-    else delete q.wishes
+    const { wishes: _, ...rest } = q
+    q = wishes ? { ...rest, wishes } : rest
   }
   await put(kv, q)
   passNumbers([q])
@@ -1575,6 +1576,8 @@ export const useStore = create<State>((set, get) => ({
         // another page chosen: the way back to where this one was jumped to from is done with
         ...((patch.tab && patch.tab !== s.ui.tab) || (patch.screen && patch.screen !== s.ui.screen) ? { from: undefined } : {}),
         ...patch,
+        // what is in somebody's own words is proposed, and is not an item to put in
+        ...(patch.tool === 'point' && (patch.placeKind ?? s.ui.placeKind) === OTHER ? { placeKind: 'socket2' } : {}),
         // in a copy that cannot be changed there are two tools, the one that picks things out and the tape measure; and in a customer's own, what they would like goes in as well
         ...(patch.tool && patch.tool !== 'select' && patch.tool !== 'measure' && readOnly(s) && !(patch.tool === 'wish' && s.project?.shared && !s.own) ? { tool: 'select' as const } : {}),
         // working the switches gives way to anything else taken up
