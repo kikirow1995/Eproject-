@@ -119,17 +119,24 @@ export async function inviteCustomer(k: Kit, by: Person, body: { email?: unknown
 }
 
 /** Another engineer for the firm. They are paid for from now, whether or not they have opened the email yet. */
-export async function addEngineer(k: Kit, by: Person, body: { email?: unknown; name?: unknown; link?: unknown }): Promise<void | Handed> {
+export async function addEngineer(k: Kit, by: Person, body: { email?: unknown; name?: unknown; link?: unknown; certiphase?: unknown }): Promise<void | Handed | { already: true }> {
   const byHand = by.role === 'creator' && !!body.link
   const email = tidyEmail(body.email)
   const firm = await ownFirm(k, by)
   if (by.role !== 'creator' && !firm.free && !paid((await membershipOf(k, { firm: firm.id }))?.status)) throw new Fail('Start your own membership first, then add the other engineers.')
   if (by.role !== 'creator') await notTooMany(k, by)
   const there = await anyone(k, email)
+  // somebody who works for the creator, and had only Certiphase: they have both now
+  if (by.role === 'creator' && there?.role === 'employee' && there.status === 'active') {
+    await setAccess(k, there, { eproject: true }, firm.id)
+    return there.agreed_at ? { already: true } : byHand ? linkFor(k, by, there) : sendLink(k, email)
+  }
   if (there && !there.agreed_at && there.firm_id === firm.id) return byHand ? linkFor(k, by, there) : sendLink(k, email)
   if (there) throw new Fail('There is already an account with that address.')
   await ask(k, by, email, { role: 'engineer', firm_id: firm.id }, { name: String(body.name ?? '').slice(0, 200) }, byHand)
   await syncFirm(k, firm.id)
+  // only where the creator has said so: being added to EProject lets nobody into Certiphase
+  if (by.role === 'creator' && body.certiphase === true) await setAccess(k, (await anyone(k, email))!, { certiphase: true }, firm.id)
   if (byHand) return linkFor(k, by, await anyone(k, email))
 }
 
@@ -143,22 +150,29 @@ async function ownFirm(k: Kit, by: Person): Promise<Firm> {
  * Somebody who works for the creator, for the Certiphase section. Only the creator can add them, and nobody pays
  * for them. An engineer in the creator's own company has an account already, and only needs a place in it.
  */
-async function addEmployee(k: Kit, by: Person, email: string, body: { name?: unknown; link?: unknown }): Promise<{ id?: string; already?: true } | ({ id: string } & Handed)> {
+async function addEmployee(k: Kit, by: Person, email: string, body: { name?: unknown; link?: unknown; eproject?: unknown; asks?: unknown; sure?: unknown }): Promise<{ id?: string; already?: true } | ({ id: string } & Handed) | { there: Known }> {
   const byHand = !!body.link
   const send = async (who: Person) => (byHand ? { id: who.id, ...(await linkFor(k, by, who)) } : (await sendLink(k, email), { id: who.id }))
   const there = await anyone(k, email)
-  if (there?.role === 'engineer' && there.firm_id === by.firm_id) {
-    if (!(await k.db<unknown[]>(`cp_staff?id=eq.${there.id}`, { method: 'PATCH', body: { active: true } })).length) await k.db('cp_staff', { method: 'POST', body: { id: there.id } })
-    return there.agreed_at ? { id: there.id, already: true } : send(there)
-  }
-  if (there?.role === 'employee') {
-    if (there.status !== 'active') throw new Fail('This person is a former employee. Restore their access from their page under Employees.')
+  if (there?.role === 'creator') throw new Fail('This is a creator’s own account, which has access already.')
+  if (there?.role === 'employee' && there.status !== 'active') throw new Fail('This person is a former employee. Restore their access from their page under Employees.')
+  if (there && (await hasNow(k, there)).certiphase) {
     if (there.agreed_at) throw new Fail('This person is already an employee.')
     return send(there)
   }
-  if (there) throw new Fail('This email address already has a separate account in the app. Ask the employee for a different address to use for work.')
+  if (there) {
+    // somebody who uses EProject, and may be a customer: the creator is told whose account it is, and says yes to that
+    if (there.firm_id !== by.firm_id && body.sure !== true) {
+      if (body.asks !== true) throw new Fail('This email address already has a separate account in the app. Ask the employee for a different address to use for work.')
+      return { there: { name: there.name, email: there.email, kind: there.role === 'customer' ? 'customer' : 'engineer', company: (await firmBy(k, there.firm_id))?.name ?? '', open: there.status === 'active' } }
+    }
+    await setAccess(k, there, { certiphase: true, ...(body.eproject === true ? { eproject: true } : {}) }, by.firm_id)
+    return there.agreed_at ? { id: there.id, already: true } : send((await anyone(k, email))!)
+  }
   await ask(k, by, email, { role: 'employee' }, { name: String(body.name ?? '').slice(0, 200) }, byHand)
   const made = await anyone(k, email)
+  // only where the creator has said so: being added to Certiphase lets nobody into EProject
+  if (made && body.eproject === true) await setAccess(k, made, { eproject: true }, by.firm_id)
   return byHand && made ? { id: made.id, ...(await linkFor(k, by, made)) } : { id: made?.id }
 }
 
@@ -168,7 +182,64 @@ export async function setEngineer(k: Kit, by: Person, body: { id?: unknown; on?:
   const who = await personBy(k, needId(body.id))
   if (!who || who.firm_id !== firm.id || who.role !== 'engineer') throw new Fail('That engineer is not in your company.', 404)
   if (who.id === firm.owner_id) throw new Fail('That is whoever set up the account, who cannot be taken off it.')
-  await shut(k, who, !body.on)
+  // one who has Certiphase as well keeps it: that is for the creator to say, on its own
+  await setAccess(k, who, { eproject: !!body.on }, firm.id)
+}
+
+// ───────────────────────── which of the two apps ─────────────────────────
+
+/** Whether somebody can use each of the two. */
+export interface Has {
+  certiphase: boolean
+  eproject: boolean
+}
+/** Somebody with an account in EProject, for the creator to say whether they are who was meant. */
+export interface Known {
+  name: string
+  email: string
+  kind: 'customer' | 'engineer'
+  company: string
+  open: boolean
+}
+async function hasNow(k: Kit, who: Person): Promise<Has> {
+  if (who.status !== 'active') return { certiphase: false, eproject: false }
+  if (who.role === 'creator') return { certiphase: true, eproject: true }
+  const [staff] = await k.db<{ active: boolean }[]>(`cp_staff?id=eq.${who.id}&select=active`)
+  return { certiphase: !!staff?.active, eproject: who.role !== 'employee' }
+}
+
+/**
+ * Let somebody into either of the two, or take it away. The one that is not spoken of stays as it was. With neither,
+ * their account is closed. `into`: the company whose jobs they see in EProject, if they have never had an account there.
+ */
+async function setAccess(k: Kit, who: Person, want: Partial<Has>, into: string | null): Promise<Has> {
+  const was = await hasNow(k, who)
+  const to = { ...was, ...want }
+  if (to.certiphase === was.certiphase && to.eproject === was.eproject) return to
+  await k.db('rpc/give_access', { method: 'POST', body: { who: who.id, certiphase: to.certiphase, eproject: to.eproject, company: into } })
+  const open = to.certiphase || to.eproject
+  // the database stops answering them at once, and this stops them signing in as well
+  if (open !== (who.status === 'active')) await k.auth(`admin/users/${who.id}`, { method: 'PUT', body: { ban_duration: open ? 'none' : '876000h' } })
+  if (to.eproject !== was.eproject) {
+    const now = await personBy(k, who.id)
+    for (const firm of new Set([who.firm_id, now?.firm_id])) if (firm) await syncFirm(k, firm)
+    if (who.role === 'customer' || now?.role === 'customer') await syncCustomer(k, who.id)
+  }
+  return to
+}
+
+/** Shut a whole company out of EProject, or let it back in. Anybody in it who has Certiphase as well keeps that. */
+async function setCompany(k: Kit, firm: Firm, open: boolean): Promise<void> {
+  type Mate = Person & { shut_with_firm: boolean }
+  for (const who of await k.db<Mate[]>(`profiles?or=(firm_id.eq.${firm.id},was_firm.eq.${firm.id})&select=*`)) {
+    const has = await hasNow(k, who)
+    // everybody who was shut out with it comes back with it. Not somebody who had been taken off it before
+    if (has.eproject === open || (open && !who.shut_with_firm && who.id !== firm.owner_id)) continue
+    if (has.certiphase) {
+      await setAccess(k, who, { eproject: open }, firm.id)
+      if (!open) await k.db(`profiles?id=eq.${who.id}`, { method: 'PATCH', body: { shut_with_firm: true } })
+    } else await shut(k, who, !open, true)
+  }
   await syncFirm(k, firm.id)
 }
 
@@ -200,7 +271,8 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
         // a sign-up of the other kind that nobody ever finished: there is nothing in it
         await k.auth(`admin/users/${there.id}`, { method: 'DELETE' })
         if (theirs) await k.db(`firms?id=eq.${theirs.id}`, { method: 'DELETE' })
-      } else if (there) throw new Fail('There is already an account with that address.')
+      } else if (there?.role === 'employee') throw new Fail('This person is a Certiphase employee. To let them use EProject as well, turn it on for them under Access.')
+      else if (there) throw new Fail('There is already an account with that address.')
       await ask(k, by, email, { role: body.role, free: !!body.free }, { name: String(body.name ?? '').slice(0, 200), company: String(body.company ?? '').slice(0, 200) }, byHand)
       return byHand ? linkFor(k, by, await anyone(k, email)) : undefined
     }
@@ -228,9 +300,7 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
         const firm = await firmBy(k, needId(body.firm))
         if (!firm) throw new Fail('That company could not be found.', 404)
         if (firm.id === by.firm_id) throw new Fail('You cannot remove yourself.')
-        // everybody who was shut out with it comes back with it. Not somebody who had been taken off it before
-        for (const who of await k.db<(Person & { shut_with_firm: boolean })[]>(`profiles?firm_id=eq.${firm.id}&select=*`)) if (closed ? who.status === 'active' : who.shut_with_firm || who.id === firm.owner_id) await shut(k, who, closed, true)
-        return syncFirm(k, firm.id)
+        return setCompany(k, firm, !closed)
       }
       const who = await personBy(k, needId(body.id))
       if (!who) throw new Fail('That person could not be found.', 404)
@@ -239,6 +309,22 @@ export async function creatorDoes(k: Kit, by: Person, body: Record<string, unkno
       if (who.role === 'customer') return syncCustomer(k, who.id)
       // an employee is in nobody's firm, and nothing is paid for them
       return who.firm_id ? syncFirm(k, who.firm_id) : undefined
+    }
+    case 'access': {
+      // one of the two apps, or both: whichever is not named stays as it was
+      const who = await personBy(k, needId(body.id))
+      if (!who) throw new Fail('That person could not be found.', 404)
+      if (who.role === 'creator') throw new Fail('The creator always has access to both.')
+      const want: Partial<Has> = {}
+      for (const app of ['certiphase', 'eproject'] as const) if (typeof body[app] === 'boolean') want[app] = body[app]
+      const firm = await firmBy(k, who.firm_id ?? who.was_firm ?? null)
+      if (want.eproject !== undefined && firm && firm.owner_id === who.id && firm.id !== by.firm_id) {
+        // whoever a company belongs to takes everybody in it along, as they do under People. Certiphase first, if they are to have that: it is kept
+        if (want.certiphase) await setAccess(k, who, { certiphase: true }, by.firm_id)
+        await setCompany(k, firm, want.eproject)
+        return setAccess(k, (await personBy(k, who.id))!, want, by.firm_id)
+      }
+      return setAccess(k, who, want, by.firm_id)
     }
     case 'package': {
       const email = tidyEmail(body.email)

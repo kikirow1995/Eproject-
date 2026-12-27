@@ -13,7 +13,8 @@ import './account.css'
 import { CONTACT } from './config'
 import { FromLink, Front, SignIn, Welcome } from './SignIn'
 import { useSide } from './side'
-import { onTeam, useAccount } from './state'
+import { OneSide } from './Sides'
+import { inEProject, onTeam, useAccount } from './state'
 import { startSync } from './sync'
 import { Waiting } from './TeamBits'
 
@@ -53,14 +54,14 @@ export default function Gate() {
     })()
   }, [])
   // somebody who works for the creator has the Certiphase part, and nothing of the rest
-  const inside = phase === 'in' && !!me && me.role !== 'employee' && (me.role !== 'customer' || me.may)
+  const inside = phase === 'in' && inEProject(me)
   // while they sign in, or choose a password, the rest is on its way. An employee has no use for it
   const wanted = phase !== 'loading' && me?.role !== 'employee' && (!!me || door !== 'certiphase')
   useEffect(() => {
     if (wanted) void fetchTheRest()
   }, [wanted])
   // somebody made up for a demo has nowhere of their own on the device
-  if (inside && space !== me.id && !isAside()) {
+  if (inside && me && space !== me.id && !isAside()) {
     // before the app reads anything: whose it is decides where it looks
     space = me.id
     setSpaceOf(me.id)
@@ -98,7 +99,13 @@ export default function Gate() {
         </button>
       </Front>
     )
-  if (me.role === 'employee') return theirs(<CertiphaseScreen />)
+  // or an account in EProject with nothing in it for them until it is paid for
+  if (me.role === 'employee' || (!inside && side === 'certiphase' && onTeam(me)))
+    return (
+      <OneSide>
+        {theirs(<CertiphaseScreen />)}
+      </OneSide>
+    )
   if (side === 'certiphase' && !onTeam(me) && !me.madeUp) return theirs(<NotOnTeam me={me} />)
   if (!inside)
     return (

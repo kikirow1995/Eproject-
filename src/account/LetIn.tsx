@@ -113,6 +113,7 @@ export function NewPerson({ start, onClose, onMade }: { start: Start; onClose: (
         </div>
         {role === 'engineer' && <Text label="Company" value={company} onChange={setCompany} />}
         <FreeOrPay role={role} value={free} onChange={setFree} />
+        <p className="small muted">This is for EProject only: they cannot open Certiphase, or see anything in it.</p>
         <p className="tiny faint">Next you get a link to send them, by text, WhatsApp or email. You can change free or paying at any time.</p>
       </div>
     </Modal>

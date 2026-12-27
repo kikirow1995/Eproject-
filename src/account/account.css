@@ -132,6 +132,29 @@
   cursor: default;
   opacity: 0.65;
 }
+/* which of the two somebody can use: a switch for each, beside who they are, or under it where there is no room */
+.who-row.can-use {
+  flex-wrap: wrap;
+  cursor: default;
+}
+.who-row.can-use:hover {
+  background: none;
+}
+.can-use > .grow {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.two-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+@media (max-width: 640px) {
+  .can-use > .two-apps {
+    flex: 1 1 100%;
+    padding-left: 28px;
+  }
+}
 /* what has been said about the app, and what has been said back */
 .said {
   white-space: pre-wrap;

@@ -557,7 +557,7 @@ export function MyFile() {
             <div className="cp-btns">
               <Btn onClick={flip}>{night ? <Sun size={16} /> : <Moon size={16} />}{night ? 'Light mode' : 'Dark mode'}</Btn>
               {host.password && <Btn onClick={() => open(<NewPassword />)}><KeyRound size={16} />Change password</Btn>}
-              {!host.eproject && <Btn onClick={signOut}><LogOut size={16} />Sign out</Btn>}
+              {!host.back && <Btn onClick={signOut}><LogOut size={16} />Sign out</Btn>}
             </div>
           </div>
         </div>

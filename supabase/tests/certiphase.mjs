@@ -396,6 +396,70 @@ const engId = sql(`select id from profiles where email = '${mail('eng')}'`)
 is('one of the creator’s own engineers is not on the team until they are added', [eng.ok, (await boss.get(`cp_staff?id=eq.${engId}`)).rows], [true, 0])
 is('and can be', [(await boss.fn('people', { do: 'invite', role: 'employee', email: mail('eng'), link: true })).ok, (await boss.get(`cp_staff?id=eq.${engId}&select=name,active`)).data], [true, [{ name: 'Eng', active: true }]])
 
+// ── each of the two apps on its own ──
+const list = async () => (await boss.rpc('access_list')).data
+const has = async (x) => (await list()).filter((r) => r.id === x).map((r) => [r.certiphase, r.eproject])[0]
+const give = (x, to) => boss.fn('people', { do: 'access', id: x, ...to })
+const inTeam = async (x) => (await x.rpc('cp_pull')).ok
+const mates = `profiles?firm_id=eq.${(await boss.stand()).firm.id}&id=eq.${boss.id}&select=id`
+is('added to one, they have that one and not the other', [await has(sam.id), await has(outsider.id), await has(customer.id)], [[true, false], [false, true], [false, true]])
+is('nobody but the creator can say who has what', [(await sam.fn('people', { do: 'access', id: sam.id, eproject: true })).status, (await outsider.fn('people', { do: 'access', id: outsider.id, certiphase: true })).status, (await customer.fn('people', { do: 'access', id: customer.id, certiphase: true })).status], [403, 403, 403])
+is('or by going round the server', [(await sam.rpc('give_access', { who: sam.id, certiphase: true, eproject: true, company: null })).ok, (await outsider.rpc('give_access', { who: outsider.id, certiphase: true, eproject: true, company: null })).ok, (await outsider.add('cp_staff', { id: outsider.id })).ok, (await sam.set(`profiles?id=eq.${sam.id}`, { role: 'engineer' })).ok], [false, false, false, false])
+is('or see the list', [(await sam.rpc('access_list')).rows, (await outsider.rpc('access_list')).rows, (await customer.rpc('access_list')).rows], [0, 0, 0])
+is('the creator is not on it, and cannot be taken off', [(await list()).some((r) => r.id === boss.id), (await give(boss.id, { certiphase: false })).ok], [false, false])
+
+const lee = await (async () => {
+  const r = await boss.fn('people', { do: 'invite', role: 'employee', email: mail('lee'), name: 'Lee Fox', link: true })
+  await call(`/auth/v1/admin/users/${r.data.id}`, { token: SERVICE, key: SERVICE, method: 'PUT', body: { password: PASS, email_confirm: true, user_metadata: { name: 'Lee Fox', agreed: 'true' } } })
+  return as(mail('lee'), r.data.id)
+})()
+is('a new employee has only Certiphase', [await has(lee.id), await inTeam(lee), (await lee.get(mates)).rows], [[true, false], true, 0])
+is('given EProject as well', [(await give(lee.id, { eproject: true })).ok, await has(lee.id), (await lee.stand()).role, (await lee.stand()).ours, await inTeam(lee), (await lee.get(mates)).rows], [true, [true, true], 'engineer', true, true, 1])
+is('Certiphase taken away, they keep EProject and are still signed in', [(await give(lee.id, { certiphase: false })).ok, await has(lee.id), (await lee.stand()).role, (await lee.stand()).team, await inTeam(lee), (await lee.get('cp_staff?select=id')).rows, (await as(lee.email)).signedIn], [true, [false, true], 'engineer', false, false, 0, true])
+is('a change to their name does not put them back', [(await lee.set(`profiles?id=eq.${lee.id}`, { name: 'Lee A Fox' })).ok, await has(lee.id)], [true, [false, true]])
+await boss.rpc('cp_access', { who: lee.id, let_in: false })
+is('nor does an older app taking EProject away as well: that leaves them with nothing', [await has(lee.id), await inTeam(lee), (await lee.get(mates)).rows], [[false, false], false, 0])
+is('Certiphase given back alone', [(await give(lee.id, { certiphase: true })).ok, await has(lee.id), (await lee.stand()).role, await inTeam(lee), (await lee.get(mates)).rows, (await as(lee.email)).signedIn], [true, [true, false], 'employee', true, 0, true])
+is('and with both gone, the account is closed', [(await give(lee.id, { certiphase: false })).ok, await has(lee.id), await inTeam(lee), (await as(lee.email)).signedIn], [true, [false, false], false, false])
+is('it can be opened again with either', [(await give(lee.id, { eproject: true })).ok, await has(lee.id), (await as(lee.email)).signedIn, (await lee.stand()).team], [true, [false, true], true, false])
+await give(lee.id, { certiphase: true })
+is('taken off the company in EProject, they keep Certiphase', [(await boss.fn('billing', { do: 'engineer', id: lee.id, on: false })).ok, await has(lee.id), await inTeam(lee)], [true, [true, false], true])
+
+const known = await boss.fn('people', { do: 'invite', role: 'employee', email: outsider.email, asks: true })
+is('somebody with an account of their own is not let in without being asked about', [known.data.there?.kind, known.data.there?.email, await has(outsider.id)], ['engineer', outsider.email, [false, true]])
+const theirFirm = (await outsider.stand()).firm.id
+is('and is, once the creator has said yes', [(await boss.fn('people', { do: 'invite', role: 'employee', email: outsider.email, asks: true, sure: true })).data.already, await has(outsider.id), await inTeam(outsider), (await outsider.stand()).firm.id === theirFirm, (await outsider.stand()).ours, (await outsider.get(mates)).rows], [true, [true, true], true, true, false, 0])
+is('EProject taken away, they have only Certiphase', [(await give(outsider.id, { eproject: false })).ok, await has(outsider.id), (await outsider.stand()).firm, await inTeam(outsider)], [true, [true, false], null, true])
+is('given back, it is their own company again and not the creator’s', [(await give(outsider.id, { eproject: true })).ok, (await outsider.stand()).firm.id === theirFirm, (await outsider.get(mates)).rows, await has(outsider.id)], [true, true, 0, [true, true]])
+is('their company removed under People, they keep Certiphase', [(await boss.fn('people', { do: 'remove', firm: theirFirm })).ok, await has(outsider.id), await inTeam(outsider)], [true, [true, false], true])
+is('and let back in', [(await boss.fn('people', { do: 'restore', firm: theirFirm })).ok, await has(outsider.id), (await outsider.stand()).firm.id === theirFirm], [true, [true, true], true])
+is('out of Certiphase again', [(await give(outsider.id, { certiphase: false })).ok, await has(outsider.id), await inTeam(outsider), (await outsider.stand()).firm.id === theirFirm], [true, [false, true], false, true])
+
+is('a customer can be given it too, and is still a customer', [(await boss.fn('people', { do: 'invite', role: 'employee', email: customer.email, asks: true })).data.there.kind, (await give(customer.id, { certiphase: true })).ok, await has(customer.id), (await customer.stand()).role, await inTeam(customer), (await customer.get('cp_clients?select=id')).rows, (await customer.get('cp_money?select=id')).rows], ['customer', true, [true, true], 'customer', true, 0, 0])
+is('with only that, and then as they were', [(await give(customer.id, { eproject: false })).ok, (await customer.stand()).role, (await give(customer.id, { eproject: true, certiphase: false })).ok, (await customer.stand()).role, await has(customer.id), await inTeam(customer)], [true, 'employee', true, 'customer', [false, true], false])
+
+const pat = await boss.fn('people', { do: 'invite', role: 'employee', email: mail('pat'), name: 'Pat', link: true, eproject: true })
+is('both at once, when they are added in Certiphase', [pat.ok, !!pat.data.link, await has(pat.data.id)], [true, true, [true, true]])
+const kim = await boss.fn('billing', { do: 'add-engineer', email: mail('kim'), name: 'Kim', link: true, certiphase: true })
+const kimId = sql(`select id from profiles where email = '${mail('kim')}'`)
+is('or in EProject', [kim.ok, !!kim.data.link, await has(kimId)], [true, true, [true, true]])
+is('an employee added in EProject is let into it', [(await boss.fn('billing', { do: 'add-engineer', email: sam.email, name: 'Sam', link: true })).data.already, await has(sam.id)], [true, [true, true]])
+await give(sam.id, { eproject: false })
+is('another company cannot let its engineers into Certiphase', (await (async () => {
+  sql(`update firms set free = true where id = '${theirFirm}'`)
+  await outsider.fn('billing', { do: 'add-engineer', email: mail('max'), name: 'Max', certiphase: true })
+  return has(sql(`select id from profiles where email = '${mail('max')}'`))
+})()), [false, true])
+
+// ── what they say about the app ──
+const idea = { id: id(), kind: 'improvement', words: 'Show the postcode on the calendar', place: 'Certiphase: Calendar', device: 'Test', trouble: '', pictures: 0 }
+is('an employee can say something about the app', [(await sam.add('feedback', idea)).ok, (await sam.get('feedback?select=id')).rows, (await lee.get('feedback?select=id')).rows], [true, 1, 0])
+is('the creator is told, and sees it', [(await boss.told('feedback'))[0]?.title, (await boss.get(`feedback?id=eq.${idea.id}&select=words`)).rows], ['Sam suggested an improvement to the app', 1])
+await boss.rpc('say_feedback', { item: idea.id, said: 'Good idea' })
+is('and they are told of the answer', (await sam.told('feedback'))[0]?.text, 'Good idea')
+is('where it has got to is only the creator’s to say', [(await sam.rpc('mark_feedback', { item: idea.id, step: 'done' })).ok, (await boss.rpc('mark_feedback', { item: idea.id, step: 'done' })).ok, (await sam.told('feedback'))[0]?.title], [false, true, 'Your feedback has been dealt with'])
+is('nobody in Certiphase is told of what is said by anybody else', [(await outsider.add('feedback', { ...idea, id: id() })).ok, (await boss.told('feedback')).length], [true, 1])
+
 // ── somebody leaves ──
 await sam.add('cp_times', { staff_id: sam.id, starts: ago(0.1) })
 is('the creator takes somebody off', (await boss.fn('people', { do: 'remove', id: sam.id })).ok)

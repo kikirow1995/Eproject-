@@ -1,4 +1,4 @@
-import { CirclePlay, CreditCard, Gift, Lock, LogOut } from 'lucide-react'
+import { ArrowRight, CirclePlay, CreditCard, Gift, Lock, LogOut } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { fmtDate } from '../ui/kit'
 import { openTour } from '../tour/state'
@@ -10,7 +10,8 @@ import { usePapers } from './papers'
 import { Asked } from './Requests'
 import { lookForRequests, useElectricians, useRequests } from './requests'
 import { Front } from './SignIn'
-import { pounds, type Standing, useAccount } from './state'
+import { setSide } from './side'
+import { onTeam, pounds, type Standing, useAccount } from './state'
 
 const AskHost = lazy(() => import('./AskFor'))
 
@@ -81,6 +82,11 @@ export default function Paywall({ me, word }: { me: Standing; word?: string }) {
     <Front>
       <h2>{stopped ? 'Your membership has stopped' : `Hello${me.name ? ` ${me.name.split(' ')[0]}` : ''}`}</h2>
       {word && <div className="issue info">{word}</div>}
+      {onTeam(me) && (
+        <button className="btn lg primary" onClick={() => setSide('certiphase')}>
+          Go to Certiphase <ArrowRight size={17} />
+        </button>
+      )}
       {offline && <div className="issue warn">There is no connection just now.</div>}
       <MyPapers only="waiting" />
       {!!waiting?.length && (

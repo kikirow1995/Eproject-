@@ -2,10 +2,11 @@
 // same bar in the same place whichever is on the screen, and either is left as it was, to come back to. Only for whoever
 // has both.
 
-import { Zap } from 'lucide-react'
+import { ArrowRight, Zap } from 'lucide-react'
 import type { ReactNode } from 'react'
 import logo from '../certiphase/ui/logo.svg'
 import { useStore, type UI } from '../model/store'
+import { NewerLine } from '../ui/NewerLine'
 import { useAccount } from './state'
 import './team.css'
 
@@ -47,13 +48,26 @@ export function Sides({ children }: { children: ReactNode }) {
           <Zap size={15} />
           EProject
           {there && !!asks && <span title={`${asks} waiting for an answer`}>{asks}</span>}
+          {there && <ArrowRight className="go" size={15} />}
         </button>
         <button type="button" aria-current={there ? 'page' : undefined} onClick={toCertiphase}>
           <img src={logo} alt="" />
           Certiphase
           {!there && !!news && <span title={`${news} unread`}>{news}</span>}
+          {!there && <ArrowRight className="go" size={15} />}
         </button>
       </nav>
+      {/* the pages of EProject have it under their own menu */}
+      {there && <NewerLine />}
+      <div className="side-page">{children}</div>
+    </div>
+  )
+}
+/** For whoever has only the Certiphase part: there is no bar, and they are told of a newer version all the same. */
+export function OneSide({ children }: { children: ReactNode }) {
+  return (
+    <div className="sides one">
+      <NewerLine />
       <div className="side-page">{children}</div>
     </div>
   )

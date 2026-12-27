@@ -9,17 +9,18 @@ import type { ID } from '../model/types'
 import { Chips, FindBox, Some } from '../ui/Arrange'
 import { JobMark } from '../ui/Kind'
 import { Empty, fmtDate, Num, Seg } from '../ui/kit'
+import { AccessList } from './Access'
 import { Stands, tryTo } from './Account'
 import './account.css'
 import { ask, db } from './api'
 import { startOf } from './contacts'
 import { NewPerson } from './LetIn'
 import { isNewTest, lastTest } from './packs'
-import { type All, type Firm, type Job, jobsOf, lookAtPeople, noAccount, type Person, usePeople, type View } from './people'
+import { type All, type Firm, isOff, type Job, jobsOf, lookAtPeople, noAccount, type Person, usePeople, type View } from './people'
 import { CompanyCard, CustomerCard, type Doing } from './PersonCard'
 import { paidUp, pounds, type Prices, useAccount } from './state'
 import { openTheirs } from './sync'
-import { Yours } from './Yours'
+import { useYours, Yours } from './Yours'
 
 const has = (q: string, ...words: (string | null | undefined)[]) => {
   const all = words.join(' ').toLowerCase()
@@ -42,7 +43,15 @@ export default function PeopleScreen() {
   const to = (patch: Partial<ReturnType<typeof usePeople.getState>>) => usePeople.setState(patch)
 
   const doing: Doing = async (body, done) => {
-    await tryTo(() => ask('people', body), done)
+    await tryTo(async () => {
+      try {
+        await ask('people', body)
+      } catch (e) {
+        // an account system from before each of the two apps could be taken away by itself: with that one, it is their whole account
+        if (body.do !== 'access' || !(e instanceof Error) || !/no such thing to do/i.test(e.message)) throw e
+        await ask('people', { do: body.eproject ? 'restore' : 'remove', id: body.id })
+      }
+    }, done)
     await again()
   }
   const add = (
@@ -95,6 +104,7 @@ export default function PeopleScreen() {
             options={[
               { value: 'engineers', label: 'Engineers' },
               { value: 'customers', label: 'Customers' },
+              { value: 'access', label: 'Access' },
               { value: 'jobs', label: 'Their jobs' },
               { value: 'prices', label: 'Prices' },
             ]}
@@ -104,6 +114,7 @@ export default function PeopleScreen() {
           {view === 'customers' && (
             <Customers all={all} list={buyers} q={q} show={show} onShow={(v) => to({ show: v })} onOpen={setOpen} onAdd={() => setAdding({ role: 'customer', ...startOf(q) })} onLone={(x) => setAdding({ role: 'customer', email: x.email, name: x.name, fixed: true })} />
           )}
+          {view === 'access' && <AccessList q={q} onChange={again} />}
           {view === 'jobs' && <Jobs all={all} jobs={theirs} q={q} firm={firm} onFirm={(id) => to({ firm: id })} onOpen={openJob} />}
           {view === 'prices' && <PriceList all={all} />}
         </div>
@@ -161,13 +172,13 @@ function Firms({ all, firms, q, show, onShow, onOpen, onAdd }: List & { firms: F
     () =>
       firms.map((f) => {
         const team = all.people.filter((p) => p.firm_id === f.id)
-        const owner = team.find((p) => p.id === f.owner_id)
+        const owner = all.people.find((p) => p.id === f.owner_id)
         const m = all.paying.find((x) => x.firm_id === f.id)
-        return { f, team, owner, status: m?.status, jobs: all.jobs.filter((j) => j.firm_id === f.id).length, stand: standOf({ off: owner?.status === 'removed', joined: !!owner?.agreed_at, free: f.free, status: m?.status }) }
+        return { f, team, owner, status: m?.status, jobs: all.jobs.filter((j) => j.firm_id === f.id).length, stand: standOf({ off: isOff(owner), joined: !!owner?.agreed_at, free: f.free, status: m?.status }) }
       }),
     [all, firms],
   )
-  const matching = list.filter((x) => has(q, x.f.name, ...x.team.flatMap((p) => [p.name, p.email])))
+  const matching = list.filter((x) => has(q, x.f.name, x.owner?.name, x.owner?.email, ...x.team.flatMap((p) => [p.name, p.email])))
   const found = matching.filter((x) => show === 'all' || x.stand === show)
   return (
     <>
@@ -211,6 +222,7 @@ function Customers({ all, list: buyers, q, show, onShow, onOpen, onAdd, onLone }
       return { p, pack, due, status: m?.status, builds: jobs.length, stand: standOf({ off: p.status === 'removed', joined: !!p.agreed_at, free: p.free, status: m?.status }) }
     })
   }, [all, buyers])
+  const yours = useYours(q)
   const matching = list.filter((x) => has(q, x.p.name, x.p.email, x.p.phone))
   const found = matching.filter((x) => show === 'all' || (show === 'due' ? x.due : x.stand === show)).sort((a, b) => (show === 'due' ? a.due!.localeCompare(b.due!) : 0))
   return (
@@ -260,9 +272,18 @@ function Customers({ all, list: buyers, q, show, onShow, onOpen, onAdd, onLone }
           </Some>
         </div>
       ) : (
-        (!lone.length || show !== 'all') && <Nobody q={q} what="customer" icon={<UserRound size={28} />} text="Customers can sign themselves up, or you can add them. You can also share a job with somebody, and get their link there." onAdd={onAdd} />
+        // whoever there is work for is listed below: only a sign-in is what none of them has
+        (show !== 'all' || (!lone.length && !yours.length)) && <Nobody q={q} what="customer" icon={<UserRound size={28} />} text="Customers can sign themselves up, or you can add them. You can also share a job with somebody, and get their link there." onAdd={onAdd} />
       )}
-      {show === 'all' && <Yours q={q} />}
+      {show === 'all' && <Yours q={q} found={yours} />}
+      {show === 'all' && !buyers.length && !lone.length && yours.length > 0 && (
+        <p className="small muted">
+          None of them has a sign-in yet, to see their jobs and certificates with.{' '}
+          <button className="link" onClick={onAdd}>
+            Add one
+          </button>
+        </p>
+      )}
     </>
   )
 }

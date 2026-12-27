@@ -5,10 +5,11 @@
 import { create } from 'zustand'
 import { useStore, type UI } from '../model/store'
 
-export type FeedbackKind = 'problem' | 'idea' | 'question'
+export type FeedbackKind = 'problem' | 'idea' | 'improvement' | 'question'
 export const KINDS: Record<FeedbackKind, { label: string; ask: string }> = {
   problem: { label: 'Problem', ask: 'What went wrong? Say what you pressed, and what you thought would happen.' },
   idea: { label: 'Idea', ask: 'What would make it better?' },
+  improvement: { label: 'Improvement', ask: 'What could be easier, clearer or quicker?' },
   question: { label: 'Question', ask: 'What would you like to know?' },
 }
 

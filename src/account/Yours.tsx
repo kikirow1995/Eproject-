@@ -5,17 +5,22 @@ import { ChevronRight, UserRound } from 'lucide-react'
 import { useMemo } from 'react'
 import { showClient } from '../features/jobs'
 import { useAllClients } from '../features/Who'
+import type { Client } from '../model/party'
 import { inOneLine } from '../model/address'
 import { Some } from '../ui/Arrange'
 
-export function Yours({ q }: { q: string }) {
+/** The ones with all of these words in them, in order of name. */
+export function useYours(q: string): Client[] {
   const all = useAllClients()
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   const list = useMemo(() => [...all].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })), [all])
-  const found = list.filter((c) => {
+  return list.filter((c) => {
     const text = `${c.name} ${c.phone} ${c.email} ${inOneLine(c.address, c.postcode)}`.toLowerCase()
     return words.every((w) => text.includes(w))
   })
+}
+
+export function Yours({ q, found }: { q: string; found: Client[] }) {
   if (!found.length) return null
   return (
     <section className="col gap8" data-tour="yours">

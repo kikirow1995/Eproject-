@@ -31,7 +31,7 @@ const STEPS: Record<Step, { tone: string; ours: string; theirs: string }> = {
   done: { tone: 'ok', ours: 'Done', theirs: 'Done' },
   no: { tone: '', ours: 'Not doing', theirs: 'Not for now' },
 }
-const TONE: Record<FeedbackKind, string> = { problem: 'bad', idea: 'accent', question: 'blue' }
+const TONE: Record<FeedbackKind, string> = { problem: 'bad', idea: 'accent', improvement: 'ok', question: 'blue' }
 type Which = 'open' | 'done' | 'all'
 const isOpen = (x: FeedbackItem) => x.status === 'new' || x.status === 'looking'
 

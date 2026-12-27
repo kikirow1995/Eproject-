@@ -2,7 +2,7 @@ import { CloudOff, CreditCard, HardHat, KeyRound, LogOut, Mail, RefreshCw, UserP
 import { useEffect, useState } from 'react'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
-import { confirmDialog, fmtDate, Modal, Text } from '../ui/kit'
+import { confirmDialog, fmtDate, Modal, Text, Toggle } from '../ui/kit'
 import { ask, check, db, here, leave, sorry } from './api'
 import { goodEmail, tidy } from './contacts'
 import { usePack } from './packs'
@@ -154,6 +154,8 @@ function Team({ me }: { me: Standing }) {
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
+  /** Whether they get Certiphase as well. Nobody does unless the creator says so. */
+  const [staff, setStaff] = useState(false)
   const load = () =>
     void db
       .from('profiles')
@@ -167,7 +169,7 @@ function Team({ me }: { me: Standing }) {
   const cost = me.free || !prices ? '' : `${pounds(prices.engineer_extra)} a month is added to what you pay. `
   const set = async (x: Mate, on: boolean) => {
     if (on && cost && !(await confirmDialog(`Let ${x.name || x.email} back in?`, cost, 'Let them in', false))) return
-    if (!on && !(await confirmDialog(`Take ${x.name || x.email} off?`, 'They are signed out, and can no longer see your jobs. Everything they made stays with your company.', 'Take them off'))) return
+    if (!on && !(await confirmDialog(`Take ${x.name || x.email} off?`, `They can no longer open EProject or see your jobs. Everything they made stays with your company.${byHand ? ' If they have Certiphase as well, they keep that: it has a switch of its own, under Access on the People page.' : ''}`, 'Take them off'))) return
     await tryTo(() => ask('billing', { do: 'engineer', id: x.id, on }))
     await check()
     load()
@@ -221,8 +223,15 @@ function Team({ me }: { me: Standing }) {
               disabled={busy || !goodEmail(email)}
               onClick={() => {
                 setBusy(true)
-                const who = { do: 'add-engineer', email, name }
-                const add = byHand ? async () => sayTo({ ...(await ask<Handed>('billing', { ...who, link: true })), name, role: 'engineer', free: true, email: () => ask('billing', who) }) : () => ask('billing', who)
+                const who = { do: 'add-engineer', email, name, ...(byHand && staff ? { certiphase: true } : {}) }
+                const add = byHand
+                  ? async () => {
+                      const made = await ask<Handed | { already: true }>('billing', { ...who, link: true })
+                      // they work for the creator, and have joined already
+                      if ('already' in made) useStore.getState().toast(`${name.trim() || email.trim()} can open EProject now, with the password they have.`, 7000)
+                      else sayTo({ ...made, name, role: 'engineer', free: true, email: () => ask('billing', who) })
+                    }
+                  : () => ask('billing', who)
                 void tryTo(add, byHand ? undefined : `An email is on its way to ${email.trim()}.`).then(async (ok) => {
                   setBusy(false)
                   if (!ok) return
@@ -231,6 +240,7 @@ function Team({ me }: { me: Standing }) {
                   setAdding(false)
                   setName('')
                   setEmail('')
+                  setStaff(false)
                   await check()
                   load()
                 })
@@ -247,6 +257,12 @@ function Team({ me }: { me: Standing }) {
               {cost}
               {byHand ? 'You get a link to send them, by text, WhatsApp or email. They choose a password' : 'They get an email with a link to choose a password'}, and then see all of your company’s jobs.
             </p>
+            {byHand && (
+              <>
+                <Toggle label="Give them Certiphase as well" checked={staff} onChange={setStaff} />
+                <p className="small muted">{staff ? 'They can open Certiphase as an employee, for their own jobs, calendar, timesheet, leave and bonus.' : 'They cannot open Certiphase, or see anything in it.'}</p>
+              </>
+            )}
           </div>
         </Modal>
       )}

@@ -7,16 +7,17 @@ import { Certiphase, type Host, leaveFor, useCp, wake } from '../certiphase'
 import { live } from '../certiphase/data/live'
 import { addQuietly, migrate, putIn, useStore } from '../model/store'
 import type { ID, Project } from '../model/types'
+import { troubleLately } from '../features/feedback'
 import { install, installState } from '../platform/install'
 import { storage } from '../platform/storage'
 import { ask, db, here, leave, sorry } from './api'
 import { drawnFrom, projectFor } from './certiphaseJobs'
 import { link, linkSoon, onChanged } from './certiphaseLink'
-import { ADDRESS } from './side'
+import { ADDRESS, setSide } from './side'
 import { goOutBy, toEProject } from './Sides'
 import { lookNow, setLook, useSkin } from './skin'
-import { type Standing, useAccount } from './state'
-import { countNews } from './sync'
+import { inEProject, type Standing, useAccount } from './state'
+import { countNews, syncNow } from './sync'
 import { setTheirs } from './theirs'
 
 const now = useStore.getState
@@ -28,12 +29,11 @@ async function jobAt(id: ID): Promise<Project | undefined> {
   return raw && migrate(raw)
 }
 
+const back = () => {
+  toEProject()
+  void countNews()
+}
 const eproject: NonNullable<Host['eproject']> = {
-  back() {
-    toEProject()
-    void countNews()
-  },
-  bar: true,
   jobs: () => drawnFrom(now().index),
   client: async (id) => (await jobAt(id))?.client,
   async open(id) {
@@ -60,11 +60,14 @@ const eproject: NonNullable<Host['eproject']> = {
   },
 }
 
-const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role'>): Host => ({
+const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 'may'>): Host => ({
   me: { id: me.id, name: me.name, email: me.email, boss: me.role === 'creator' },
   backend: live(db, ask),
-  // somebody who works for the company has this part of the app, and no other
-  ...(me.role === 'employee' ? {} : { eproject: { ...eproject, ...(me.role === 'creator' ? { link } : {}) } }),
+  // the jobs in EProject are for whoever is in the company there. Somebody who works for it may have an account of their own
+  // instead, as a customer or with another company, and an employee has only this
+  ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link } : {}) } } : {}),
+  ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true } : { back: () => setSide('eproject') }),
+  trouble: troubleLately,
   signOut: () => void leave(),
   async password(to) {
     const { error } = await db.auth.updateUser({ password: to })
@@ -78,6 +81,8 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role'>): Host => 
 /** A customer or a certificate has been changed on this side: the other has it as soon as the account does. */
 function stayInStep(): () => void {
   onChanged(wake)
+  // whoever has just come over from the other side finds here what they put in there
+  void syncNow()
   let moved = false
   const stop = useCp.subscribe((s, was) => {
     if (s.phase !== 'ready') return
@@ -96,9 +101,9 @@ function stayInStep(): () => void {
 }
 
 export default function CertiphaseScreen() {
-  const { id, name, email, role } = useAccount((s) => s.me)!
+  const { id, name, email, role, ours, may } = useAccount((s) => s.me)!
   useSkin()
-  const host = useMemo(() => hostFor({ id, name, email, role }), [id, name, email, role])
+  const host = useMemo(() => hostFor({ id, name, email, role, ours, may }), [id, name, email, role, ours, may])
   // the bar along the top goes out by the way that is kept for it here, and what is on this page is there to come back to
   useEffect(() => {
     goOutBy((then) => void leaveFor(() => (then(), void countNews()), true))

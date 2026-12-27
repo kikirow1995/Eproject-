@@ -20,7 +20,7 @@ import './account.css'
 import { ChangePerson, PaysOrFree } from './LetIn'
 import { PackSheet } from './PackSheet'
 import { isLate, isNewTest, lastTest, nextTest, type Pack, type Test, tested } from './packs'
-import { type All, type Firm, jobsOf, type Job, type Person } from './people'
+import { type All, type Firm, isOff, jobsOf, type Job, type Person } from './people'
 import { paidUp, pounds, useAccount } from './state'
 import { linkFor, sayTo } from './words'
 
@@ -183,7 +183,7 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
               <Pencil size={15} /> Change details
             </button>
           )}
-          <Out off={off} name={name} text="They are signed out and cannot get back in, and their payments stop. You can let them back in later." onDo={() => doing({ do: off ? 'restore' : 'remove', id: p.id }, off ? 'They can sign in again.' : 'They have been removed.')} />
+          <Out off={off} name={name} text="They can no longer open EProject, and their payments stop. If they have Certiphase as well, they keep that: it has a switch of its own under Access. You can let them back in later." onDo={() => doing({ do: 'access', id: p.id, eproject: off }, off ? 'They can sign in again.' : 'They have been removed.')} />
         </div>
       </div>
       {up === 'change' && <ChangePerson who={p} onClose={() => setUp(undefined)} onDone={again} />}
@@ -254,10 +254,10 @@ const Out = ({ off, name, text, onDo }: { off: boolean; name: string; text: stri
 export function CompanyCard({ f, all, doing, again, onJobs, onClose }: Omit<Card, 'onJob'> & { f: Firm; onJobs: () => void }) {
   const [change, setChange] = useState<Person>()
   const team = all.people.filter((p) => p.firm_id === f.id)
-  const owner = team.find((p) => p.id === f.owner_id)
+  const owner = all.people.find((p) => p.id === f.owner_id)
   const m = all.paying.find((x) => x.firm_id === f.id)
   const jobs = all.jobs.filter((j) => j.firm_id === f.id).length
-  const off = owner?.status === 'removed'
+  const off = isOff(owner)
   const name = f.name || owner?.name || owner?.email || 'This company'
   const others = team.filter((p) => p.id !== f.owner_id)
   return (
@@ -307,7 +307,7 @@ export function CompanyCard({ f, all, doing, again, onJobs, onClose }: Omit<Card
                           <Pencil size={15} /> Change
                         </button>
                       )}
-                      <Out off={p.status === 'removed'} name={p.name || p.email} text="They are signed out, and can no longer see the company’s jobs. Everything they made stays with the company. You can let them back in later." onDo={() => doing({ do: p.status === 'removed' ? 'restore' : 'remove', id: p.id }, p.status === 'removed' ? 'They can sign in again.' : 'They have been removed.')} />
+                      <Out off={p.status === 'removed'} name={p.name || p.email} text="They can no longer open EProject or see the company’s jobs. Everything they made stays with the company. You can let them back in later." onDo={() => doing({ do: 'access', id: p.id, eproject: p.status === 'removed' }, p.status === 'removed' ? 'They can sign in again.' : 'They have been removed.')} />
                     </div>
                   )}
                 </div>

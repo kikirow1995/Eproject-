@@ -1,6 +1,6 @@
 // Adding something new, and searching for anything there is.
 
-import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, Clock, FileBadge, FilePlus, type LucideIcon, Megaphone, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
+import { Archive, Award, Briefcase, CalendarOff, CalendarPlus, Camera, Clock, FileBadge, FilePlus, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, UserRoundPlus, Wallet } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import { useCp, useMe, useRows } from '../data/store'
 import { archive, findIn, isPutAway } from '../model/archive'
@@ -13,6 +13,7 @@ import { waysFor } from '../ui/ways'
 import { GiveAward } from './Bonus'
 import { BookIn } from './BookIn'
 import { PostForm } from './Company'
+import { GiveFeedback } from './Feedback'
 import { ClientForm, NewJob } from './JobForm'
 import { PhotosFor } from './JobSheets'
 import { AskLeave } from './Leave'
@@ -42,6 +43,7 @@ export function QuickAdd() {
         ['Mileage or other expense', Wallet, () => <CostForm />],
         ['Timesheet entry', Clock, () => <TimeForm />],
         ['Leave request', CalendarOff, () => <AskLeave />],
+        ['App feedback', MessageSquareText, () => <GiveFeedback />],
       ]
   return (
     <Sheet title="New">

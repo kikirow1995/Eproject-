@@ -28,6 +28,8 @@ export interface Person {
   agreed_at: string | null
   created_at: string
 }
+/** Has been taken out of EProject. Whoever works for the creator may have Certiphase still, and only that. */
+export const isOff = (p: Pick<Person, 'status' | 'role'> | undefined): boolean => p?.status === 'removed' || p?.role === 'employee'
 export interface Member {
   firm_id: ID | null
   customer_id: ID | null
@@ -57,7 +59,7 @@ export interface All {
   copies: CopyOf[]
 }
 
-export type View = 'engineers' | 'customers' | 'jobs' | 'prices'
+export type View = 'engineers' | 'customers' | 'access' | 'jobs' | 'prices'
 export const usePeople = create<{
   /** Whose list it is: somebody else signing in on this device starts afresh. */
   who?: ID

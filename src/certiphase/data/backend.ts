@@ -2,6 +2,8 @@
 // (live.ts), and one that lives in the page, for the demo (demo.ts).
 
 import type { Day, ID, Measure, Moment, Table, Tables } from '../model/types'
+import type { Somebody } from '../model/access'
+import type { Feedback, Said, Step } from '../model/feedback'
 import type { Op } from './rules'
 
 /** It would not have it, and never will: there is no use in trying again. What it says is for the person to read. */
@@ -20,15 +22,31 @@ export interface Pulled {
   counts: Partial<Record<Table, number>>
 }
 
-export interface Account {
+export interface Account extends Somebody {
   id: ID
   email: string
-  /** Can use the rest of the app as well. */
-  engineer: boolean
+  /** Is on the staff here, now or before. */
+  staff: boolean
   /** Has opened their link and chosen a password. */
   joined: boolean
-  open: boolean
   seen_at: Moment | null
+  /** The account system is from before the two could be given one at a time: only the staff are known of. */
+  old?: boolean
+}
+/** Somebody who has an account in EProject, and was not known to when they were added here. */
+export interface Known {
+  name: string
+  email: string
+  kind: Somebody['kind']
+  company: string
+  open: boolean
+}
+export interface Invited {
+  id?: ID
+  link?: string
+  already?: boolean
+  /** Nothing has been done yet: the creator is to say whether this is who they meant. */
+  there?: Known
 }
 
 export interface Backend {
@@ -46,12 +64,22 @@ export interface Backend {
   /** Clear out what is stored that nothing points at any more. */
   tidy(): Promise<void>
   accounts(): Promise<Account[]>
-  /** Add somebody. With `link`, they get one to be sent by hand; without, an email. */
-  invite(who: { email: string; name: string; link: boolean }): Promise<{ id: ID; link?: string; already?: boolean }>
+  /** Add somebody. With `link`, they get one to be sent by hand; without, an email. `sure`: it is known that they have an account in EProject. */
+  invite(who: { email: string; name: string; link: boolean; eproject?: boolean; sure?: boolean }): Promise<Invited>
   /** A link for somebody who has lost theirs, or their password. */
   link(who: ID): Promise<string>
-  /** Take somebody off the team, or have them back. */
-  shut(who: ID, closed: boolean): Promise<void>
-  /** Let them into the rest of the app, or not. */
-  access(who: ID, letIn: boolean): Promise<void>
+  /** Let somebody into either of the two apps, or take it away. The one that is not named stays as it was. */
+  give(who: ID, what: { certiphase?: boolean; eproject?: boolean }): Promise<void>
+  /** What is said about the app itself: everybody has their own, and the creator has them all. */
+  feedback: {
+    list(): Promise<Feedback[]>
+    /** Sent twice over a poor signal, it is still only one. */
+    send(x: Said, pictures: Blob[]): Promise<void>
+    picture(id: ID, n: number): Promise<Blob>
+    say(id: ID, words: string): Promise<void>
+    /** Only the creator says where it has got to. */
+    mark(id: ID, step: Step): Promise<void>
+    seen(id: ID): Promise<void>
+    remove(x: Feedback): Promise<void>
+  }
 }

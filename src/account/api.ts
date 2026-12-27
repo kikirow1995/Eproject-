@@ -138,6 +138,8 @@ export async function check(): Promise<Standing | undefined> {
     return undefined
   }
   const me = now ?? remembered(id)
+  // they could go into Certiphase the last time they were here, and cannot any more
+  if (now && !onTeam(now) && onTeam(useAccount.getState().me ?? remembered(id))) void putAway(id, true)
   if (!me) {
     useAccount.setState({ phase: 'out', offline: true })
     return undefined

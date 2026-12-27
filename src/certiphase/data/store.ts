@@ -93,7 +93,7 @@ export async function stop(): Promise<void> {
  */
 export async function putAway(whose: ID, forGood = false): Promise<void> {
   const kept = onDevice(whose)
-  if (!forGood && (await kept.get<Doing[]>('queue').catch(() => undefined))?.length) return
+  if (!forGood) for (const waiting of ['queue', 'feedback']) if ((await kept.get<unknown[]>(waiting).catch(() => undefined))?.length) return
   await kept.clear().catch(() => {})
 }
 

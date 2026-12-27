@@ -120,10 +120,10 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
               </nav>
             ))}
           </div>
-          {(!online || (host.eproject && !host.eproject.bar)) && (
+          {(!online || (host.back && !host.bar)) && (
             <div className="cp-rail-foot">
               {!online && <Offline n={waiting} />}
-              {host.eproject && !host.eproject.bar && (
+              {host.back && !host.bar && (
                 <nav className="cp-nav" style={{ padding: 0 }} aria-label="EProject">
                   <button type="button" onClick={toEProject}>
                     <ArrowLeft size={17} strokeWidth={1.9} />

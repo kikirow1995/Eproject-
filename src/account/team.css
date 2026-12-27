@@ -79,13 +79,18 @@
   padding: 0 14px;
   border: 0;
   background: none;
-  color: #aab2bd;
+  color: #e6e9ed;
   font: inherit;
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
 }
+/* the one to go to has an arrow on it */
+.side-bar > button > .go {
+  color: #fbce0a;
+}
 .side-bar > button:hover {
+  background: #171b20;
   color: #ffffff;
 }
 .side-bar > button:focus-visible {
@@ -131,11 +136,15 @@
   overflow: hidden;
   overflow: clip;
 }
-/* the bar has made room for the clock already */
-.side-page :is(.main, .nav),
-.side-page .cp {
+/* the bar has made room for the clock already, or the line that there is a newer version has */
+.sides:not(.one) > .side-page :is(.main, .nav),
+.sides:not(.one) > .side-page .cp,
+.newer + .side-page .cp {
   --safe-t: 0px;
   --cp-notch: 0px;
+}
+.sides.one > .newer {
+  padding-top: calc(4px + var(--safe-t));
 }
 /* something is open over the page there: the bar waits behind it with everything else */
 .sides:has(.cp-over, .cp-look) > .side-bar {
