@@ -13,7 +13,7 @@ import { placeOf } from '../certiphase/model/jobs'
 import { DEMO_ID } from '../model/demoid'
 import { newProject } from '../model/ops'
 import { nameKey } from '../model/party'
-import { addQuietly, isAside, migrate, putIn, useStore } from '../model/store'
+import { addQuietly, barely, isAside, migrate, putIn, useStore } from '../model/store'
 import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
 import { storage } from '../platform/storage'
 import { db } from './api'
@@ -103,12 +103,6 @@ async function putAll<T extends { id: ID }>(name: string, rows: T[], how: { onCo
   return out
 }
 const putLinks = (rows: LinkRow[]) => putAll('cp_links', rows, { onConflict: 'kind,eproject' })
-
-/** A moment on from when it was last changed: it goes to the account, and stays where it was in the lists. */
-const barely = (was: string) => {
-  const at = Date.parse(was)
-  return Number.isNaN(at) ? new Date().toISOString() : new Date(at + 1).toISOString()
-}
 
 /** Do what there is to do for the customers. Whether anything was changed there. */
 async function doClients(plan: ClientPlan): Promise<boolean> {
@@ -253,7 +247,7 @@ async function aFew(todo: readonly Todo[], after: (did?: Todo) => void): Promise
 }
 /** Certificates there and here whose PDF is laid out the old way. */
 const toRedraw = async (certs: readonly Pick<CertRow, 'file_id'>[]): Promise<Todo[]> =>
-  (await redraws(mine(), certs, barely)).map((x) => ({ id: x.id, there: true as const, run: async () => void ((await x.run()) || failed.add(x.id)) }))
+  (await redraws(mine(), certs)).map((x) => ({ id: x.id, there: true as const, run: async () => void ((await x.run()) || failed.add(x.id)) }))
 
 async function round(me: { id: ID; firm: ID }): Promise<{ changed: boolean; left: number }> {
   const there = await lookThere()

@@ -18,6 +18,10 @@ export interface Pdf {
   pages: number
   /** One page as a picture, with its longer side this many dots. */
   page(n: number, side: number): Promise<Picture>
+  /** A part of a page, in points from its top left, cut down to what is on it. Undefined: nothing is. */
+  part(n: number, box: { x: number; y: number; w: number; h: number }): Promise<Picture | undefined>
+  /** The same PDF with some of its pages, from 1, changed for the pages of another, in order. */
+  swap(at: readonly number[], from: Blob): Promise<Blob>
   /** The words on one page, and where each stands, with whatever has been typed into its boxes. None on a scan. */
   words(n: number): Promise<Bit[]>
   close(): void
@@ -106,6 +110,40 @@ export async function openPdf(file: Blob): Promise<Pdf> {
         // phones are slow to give the memory of a canvas back unless it is emptied
         canvas.width = canvas.height = 0
       }
+    },
+    async part(n, box) {
+      const page = await doc.getPage(n)
+      const scale = 4
+      const viewport = page.getViewport({ scale, offsetX: -box.x * scale, offsetY: -box.y * scale })
+      const canvas = document.createElement('canvas')
+      const [w, h] = [(canvas.width = Math.max(1, Math.round(box.w * scale))), (canvas.height = Math.max(1, Math.round(box.h * scale)))]
+      const out = document.createElement('canvas')
+      try {
+        await page.render({ canvas, viewport, background: '#fff' }).promise
+        const d = canvas.getContext('2d')!.getImageData(0, 0, w, h).data
+        let [l, t, r, b] = [w, h, -1, -1]
+        for (let i = 0; i < d.length; i += 4)
+          if (d[i] < 245 || d[i + 1] < 245 || d[i + 2] < 245) {
+            const [x, y] = [(i / 4) % w, Math.floor(i / 4 / w)]
+            if (x < l) l = x
+            if (x > r) r = x
+            if (y < t) t = y
+            if (y > b) b = y
+          }
+        if (r < 0) return undefined
+        out.width = r - l + 1
+        out.height = b - t + 1
+        out.getContext('2d')!.drawImage(canvas, -l, -t)
+        return { data: out.toDataURL('image/png'), w: out.width, h: out.height }
+      } finally {
+        page.cleanup()
+        canvas.width = canvas.height = out.width = out.height = 0
+      }
+    },
+    async swap(at, from) {
+      const less = at.map((n) => n - 1)
+      const made = await doc.extractPages([{ document: null, excludePages: less, pageIndices: Array.from({ length: doc.numPages }, (_, i) => i).filter((i) => !less.includes(i)) }, { document: new Uint8Array(await from.arrayBuffer()), pageIndices: less }])
+      return new Blob([made as Uint8Array<ArrayBuffer>], { type: 'application/pdf' })
     },
     async words(n) {
       const page = await doc.getPage(n)

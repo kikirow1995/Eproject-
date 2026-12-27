@@ -195,15 +195,17 @@ describe('a certificate issued here', () => {
     expect(old([pdf('f1'), pdf('f2', { name: 'EICR-0001 4 Mill Lane.pdf' }), pdf('f3'), pdf('f4', { type: 'image/jpeg' })], ['f1', 'f4'])).toEqual([['f1', undefined], ['f2', undefined]])
     // looked into already, or drawn again already
     expect(old([pdf('f1'), pdf('f2', { path: againAt('f2') }), pdf(first, { path: againAt(first) })], ['f1', 'f2', first], ['f1'])).toEqual([])
-    // with nothing here that has such a page
-    expect(old([pdf('f1'), pdf(first)], ['f1', first], [], [job('a', PAT, { certs: [line('c1', { formId: 'pat' }), line('c2', { formId: 'eicr', file: true }), line('c3', { formId: 'eicr', status: 'draft' })] })])).toEqual([])
+    // with nothing here that it is of: the PDF may be all that there is
+    const none = [job('a', PAT, { certs: [line('c1', { formId: 'pat' }), line('c2', { formId: 'eicr', file: true, no: 'CR-778' })] })]
+    expect(old([pdf('f1'), pdf(first), pdf('f2', { name: 'Smith EICR.pdf' }), pdf('f3', { name: 'cr-778.pdf' }), pdf('f4', { name: 'Seicrest.pdf' })], ['f1', first], [], none)).toEqual([['f1', undefined], [first, undefined], ['f2', undefined], ['f3', undefined]])
+    expect(old([pdf('f1'), pdf('f3')], ['f1'], [], [])).toEqual([['f1', undefined]])
     expect(pdfOf('c1', 'pat')).toBe(first)
   })
   it('that was brought back in here as a file is looked into as well, and what it could be of is found', () => {
     const index = [job('a', PAT, { certs: [line('c1', { formId: 'eicr', no: 'EICR-0001' }), line('c2', { formId: 'eic', no: 'EIC-0001' })] }), job('b', PAT, { certs: [line('c3', { formId: 'eicr', file: true, no: 'EICR-0001' })] })]
     expect(oldFiles(index, new Set())).toEqual([{ project: 'b', cert: 'c3' }])
     expect(oldFiles(index, new Set(['c3']))).toEqual([])
-    expect(oldFiles(index.slice(1), new Set())).toEqual([])
+    expect(oldFiles(index.slice(1), new Set())).toEqual([{ project: 'b', cert: 'c3' }])
     expect(couldBe(index, 'EICR · EICR-0001 · 4 Mill Lane')).toEqual([{ project: 'a', cert: 'c1' }])
   })
   it('that has been replaced says so there, and its next date is taken off', () => {

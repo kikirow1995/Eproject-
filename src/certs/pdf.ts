@@ -29,7 +29,19 @@ const outcomeColour = (o: string): RGB | undefined => (o === 'C1' || o === 'C2' 
 
 // ───────── Builder ─────────
 
-export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: Settings): Promise<jsPDF> {
+/** Only the schedules of circuits, to go into a PDF that has the rest: which of its pages they are, and what stands along the foot of those. */
+export interface Part {
+  at: number[]
+  of: number
+  /** How many of them each board has. */
+  each: number[]
+  /** The lines under the company's name. */
+  contact: string[]
+  foot: string
+  state: string
+}
+
+export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: Settings, part?: Part): Promise<jsPDF> {
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true })
   const { font: FONT, T: spell } = await appFont(doc)
   const T = (v: unknown) => spell(str(v))
@@ -322,27 +334,33 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   }
   if (cert.replacedBy) paragraph(`Superseded. This certificate has been replaced by ${newer ? certNo(newer) : 'a later revision'}${newer?.issued ? `, issued ${dateText(newer.issued)}` : ''}.`, 7.8, RED, 2.4)
 
-  frontStrip()
+  if (!part) {
+    frontStrip()
+    drawFirm()
+  }
 
   // who it is from, on every form: a box left blank is there to be seen, not left out
-  const from: Record<string, string> = { ...co, address: inLines(co.address, co.postcode) }
-  const firm = layBoxes(
-    [
-      { id: 'name', label: 'Company name', type: 'text', w: 6 },
-      { id: 'scheme', label: 'Registered with', type: 'text', w: 3 },
-      { id: 'registration', label: 'Registration number', type: 'text', w: 3 },
-      { id: 'address', label: 'Address', type: 'text', w: 4 },
-      { id: 'phone', label: 'Phone', type: 'text', w: 2 },
-      { id: 'email', label: 'Email', type: 'text', w: 3 },
-      { id: 'website', label: 'Website', type: 'text', w: 3, quiet: true },
-    ],
-    (fd) => from[fd.id],
-  )
-  sectionTitle('Company details', firm[0].h)
-  drawBoxes(firm)
+  function drawFirm() {
+    const from: Record<string, string> = { ...co, address: inLines(co.address, co.postcode) }
+    const firm = layBoxes(
+      [
+        { id: 'name', label: 'Company name', type: 'text', w: 6 },
+        { id: 'scheme', label: 'Registered with', type: 'text', w: 3 },
+        { id: 'registration', label: 'Registration number', type: 'text', w: 3 },
+        { id: 'address', label: 'Address', type: 'text', w: 4 },
+        { id: 'phone', label: 'Phone', type: 'text', w: 2 },
+        { id: 'email', label: 'Email', type: 'text', w: 3 },
+        { id: 'website', label: 'Website', type: 'text', w: 3, quiet: true },
+      ],
+      (fd) => from[fd.id],
+    )
+    sectionTitle('Company details', firm[0].h)
+    drawBoxes(firm)
+  }
 
   // the schedules of circuits go at the back, on pages of their own that lie on their side
   for (const sec of [...form.sections].sort((a, b) => Number(a.kind === 'boards') - Number(b.kind === 'boards'))) {
+    if (part && sec.kind !== 'boards') continue
     // the testers are named on the schedules, where there are any
     if (sec.id === 'instruments' && boards(data).length && form.sections.some((x) => x.kind === 'boards')) continue
     if (sec.kind !== 'boards') orient(false)
@@ -437,7 +455,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
         const by = (part: string) => str(data[sigKey(signed!.id, part)])
         const tester = signed && { name: by('name'), position: by('position'), date: dateText(by('date')), signature: await loadImage(by('signature')) }
         const used = form.sections.find((x) => x.id === 'instruments')
-        for (const board of list) {
+        for (const [n, board] of list.entries()) {
           newPage(true)
           const about = layBoxes(BOARD_FIELDS, (fd) => board.f[fd.id], 24)
           drawSchedule({
@@ -449,6 +467,7 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
             bottom: H() - FOOT,
             title: `${sec.title} — ${board.f.name || 'Distribution board'}`,
             board,
+            least: part?.each[n],
             boxes: {
               h: about.reduce((n, x) => n + x.h, 0),
               draw: (at) => {
@@ -616,6 +635,8 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
   // ───────── Header, footer and draft mark on every page ─────────
 
   const logo = await loadImage(co.logo)
+  // the page that every one of them starts with has nothing on it
+  if (part) doc.deletePage(1)
   const pages = doc.getNumberOfPages()
   const no = certNo(cert)
   // the address on the certificate itself: the project's may have been changed since
@@ -660,14 +681,14 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     const lines = wrap(name, leftW)
     doc.text(lines, x, (lines.length > 1 ? 11.6 : 13) - up)
     const below = 16.8 - up - (wide ? 0.6 : 0) + (lines.length > 1 ? 1.6 : 0)
-    const contact = [addressLines(co.address, co.postcode, co.name).join(', '), [co.phone, co.email, co.website].filter(Boolean).join(' · '), [co.scheme, co.registration && `Reg. no. ${co.registration}`].filter(Boolean).join(' · ')].filter(Boolean)
+    const contact = part?.contact ?? [addressLines(co.address, co.postcode, co.name).join(', '), [co.phone, co.email, co.website].filter(Boolean).join(' · '), [co.scheme, co.registration && `Reg. no. ${co.registration}`].filter(Boolean).join(' · ')].filter(Boolean)
     // everything there is to say, set a little smaller where it would run past the line beneath
     let small = 6.8
     font(small, false, MUTED)
     const said = () => contact.flatMap((c) => folded(doc, T(c), leftW))
     while (small > 5 && below + (said().length - 1) * lineH(small) > line - 1.4) font((small -= 0.2), false, MUTED)
     // the first page has it all in the box beneath
-    if (i > 1) doc.text(said(), x, below)
+    if (i > 1 || part) doc.text(said(), x, below)
 
     font(11, true)
     const title = wrap(T(form.title.toUpperCase()), rightW).slice(0, 2)
@@ -685,12 +706,12 @@ export async function buildPdf(cert: Certificate, form: FormDef, p: Project, s: 
     doc.setLineWidth(0.2)
     doc.line(M, h - 9.5, w - M, h - 9.5)
     font(6.6, false, MUTED)
-    const page = T(`Page ${i} of ${pages}`)
-    const mid = T(state)
+    const page = T(`Page ${part?.at[i - 1] ?? i} of ${part?.of ?? pages}`)
+    const mid = T(part?.state ?? state)
     doc.text(page, w - M, h - 6, { align: 'right' })
     doc.text(mid, w / 2, h - 6, { align: 'center' })
     // the left-hand line stops short of the middle one
-    doc.text(clip(T(`${form.short} · ${no}${address ? ` · ${address}` : ''}`), w / 2 - doc.getTextWidth(mid) / 2 - M - 3), M, h - 6)
+    doc.text(clip(T(part?.foot ?? `${form.short} · ${no}${address ? ` · ${address}` : ''}`), w / 2 - doc.getTextWidth(mid) / 2 - M - 3), M, h - 6)
 
     const mark = cert.replacedBy ? 'SUPERSEDED' : cert.status === 'draft' ? 'DRAFT' : cert.status === 'complete' ? 'NOT ISSUED' : ''
     if (mark) {

@@ -2,13 +2,13 @@
 
 import { useStore } from '../model/store'
 import type { Certificate, Project } from '../model/types'
-import { getPdf } from '../platform/pictures'
 import { safeName } from '../model/actions'
+import { heldPdf } from './again'
 import { called, certShort, FORM_NAME } from './names'
 
 export async function issuedPdf(c: Certificate, p: Project): Promise<{ blob: Blob; name: string }> {
   if (c.file) {
-    const blob = await getPdf(c.file.id)
+    const blob = await heldPdf(c, p)
     if (!blob) throw new Error('That PDF is not on this device, and could not be fetched.')
     return { blob, name: `${safeName([called(c), called(c) === certShort(c) ? '' : certShort(c)].filter(Boolean).join('-'))}.pdf` }
   }

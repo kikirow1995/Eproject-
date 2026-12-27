@@ -12,7 +12,7 @@ import { readOnly, useStore } from '../model/store'
 import { templateFile } from '../model/templates'
 import type { Certificate, CertTemplate, ID, Project, Quote } from '../model/types'
 import { calendarFile } from '../platform/calendar'
-import { getPdf } from '../platform/pictures'
+import { heldPdf } from './again'
 import { canSend, sendFile, writeEmail } from '../platform/send'
 import { confirmDialog } from '../ui/kit'
 import { closePdf, showPdf } from '../ui/pdf'
@@ -33,8 +33,9 @@ import { sendCert } from './sending'
 export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: Blob; name: string } | undefined> {
   const { project, settings, toast } = useStore.getState()
   if (c.file) {
-    // one from outside is a PDF already: it goes out just as it came in
-    const blob = await getPdf(c.file.id).catch(() => undefined)
+    // one from outside is a PDF already, and what it says goes out just as it came in
+    const at = from ?? project
+    const blob = at && (await heldPdf(c, at))
     if (!blob) return void toast(accountsOn ? 'That PDF is not on this device, and could not be fetched. Try again with a connection.' : 'That PDF is not on this device. It is on the one it was imported on.', 6000)
     return { blob, name: `${fileName(c, certShort(c), str(c.data.siteAddress).split('\n')[0])}.pdf` }
   }

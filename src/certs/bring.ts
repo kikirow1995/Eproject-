@@ -212,7 +212,7 @@ export async function parcelOf(c: Certificate, p: Project): Promise<CertParcel> 
   const has = new Set((Array.isArray(c.data.obs) ? (c.data.obs as { oid?: ID }[]) : []).map((o) => o.oid))
   const observations = c.status === 'issued' ? [] : p.observations.filter((o) => has.has(o.id))
   const photos = (p.photos ?? []).filter((x) => x.on.t === 'obs' && observations.some((o) => o.id === x.on.id))
-  const pictures = await gatherPictures([...(c.photos ?? []).map((x) => x.id), ...photos.map((x) => x.id), ...(c.file ? [c.file.id] : [])])
+  const pictures = await gatherPictures([...(c.photos ?? []).map((x) => x.id), ...photos.map((x) => x.id), ...(c.file ? [c.file.id, c.file.was ?? c.file.id] : [])])
   const { name, client, siteAddress, sitePostcode, occupier, premises } = p
   const cert = { ...c }
   // how the electrician keeps track of it is not part of it

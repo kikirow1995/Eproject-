@@ -16,7 +16,7 @@ import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, notHere, n
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
-const NO_COMPANY: Settings['company'] = { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' }
+export const NO_COMPANY: Settings['company'] = { name: '', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' }
 
 /**
  * Whose name and logo head a certificate: the company as it stood when the

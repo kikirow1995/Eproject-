@@ -1,16 +1,17 @@
 // A certificate that came from outside: the PDF it is, and what the lists go by, all of which can be put right.
 
-import { ArrowLeft, ArrowUpRight, CalendarPlus, FileDown, FolderInput, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, CalendarPlus, FileDown, FolderInput, History, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { uid } from '../model/ops'
 import { downloadBlob } from '../model/actions'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { openPdf, Shut } from '../platform/pdf'
-import { getPdf, putPdf } from '../platform/pictures'
+import { putPdf } from '../platform/pictures'
 import { fmtDate } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
 import { UndoRedo } from '../ui/Undo'
+import { heldPdf } from './again'
 import { covering, deleteCertificate, startRemedial, toCalendar } from './actions'
 import { detailsOf, readIn, setDetails, type Details } from './bring'
 import { MoveCert } from './ChangeForm'
@@ -44,7 +45,7 @@ export function FileCert({ cert }: { cert: Certificate }) {
     setGone(false)
     setShut('')
     void (async () => {
-      const blob = await getPdf(file.id).catch(() => undefined)
+      const blob = await heldPdf(cert, p)
       if (!live) return
       if (!blob) return setGone(true)
       setPdf({ blob, name: file.name })
@@ -61,7 +62,8 @@ export function FileCert({ cert }: { cert: Certificate }) {
     return () => {
       live = false
     }
-  }, [file.id, file.name])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file.id, file.name, file.was])
 
   const named = pdf && { blob: pdf.blob, name: /\.pdf$/i.test(file.name) ? file.name : `${file.name.replace(/\.\w+$/, '')}.pdf` }
   const open = () => named && showPdf({ ...named, ...covering(cert, p) })
@@ -87,6 +89,7 @@ export function FileCert({ cert }: { cert: Certificate }) {
         const c = x.certificates.find((y) => y.id === cert.id)
         if (!c?.file) return
         Object.assign(c.file, { id, name: got.name, pages, size: blob.size, mark })
+        delete c.file.was
         c.updated = new Date().toISOString()
       })
       toastUndo('PDF changed')
@@ -95,6 +98,17 @@ export function FileCert({ cert }: { cert: Certificate }) {
     } finally {
       setBusy(false)
     }
+  }
+  /** The page of circuits as it came in, and the way it is laid out now. */
+  const again = !!file.was && file.was !== file.id
+  const turn = () => {
+    mutate((x) => {
+      const f = x.certificates.find((y) => y.id === cert.id)?.file
+      if (!f?.was) return
+      if (again) f.id = f.was
+      else delete f.was
+    })
+    toastUndo(again ? 'The PDF is as it came in' : 'Its circuits are laid out the new way')
   }
   const row = registerRow(p, cert)
   const due = row?.due
@@ -146,6 +160,7 @@ export function FileCert({ cert }: { cert: Certificate }) {
                 {gone && <p className="small muted">Its PDF is not on this device, and could not be fetched just now. {viewer ? 'Try again with a connection.' : 'Try again with a connection, or open it on the device it was imported on. You can also put the PDF back with “Change the PDF”.'}</p>}
                 {shut && <p className="small muted">{shut}. The PDF is kept just as it was: save it to open it in another app.</p>}
                 {!viewer && <p className="small muted">Imported from outside, so what it says stays as it was written. What you find it by, below, can be changed whenever you like.</p>}
+                {again && !viewer && <p className="small muted">Its page of circuits has been set out the new way. Every figure on it is the same.</p>}
                 <div className="row wrap" style={{ gap: 8 }}>
                   <button type="button" className="btn sm" disabled={!named} onClick={() => named && void downloadBlob(named.blob, named.name)}>
                     <FileDown size={14} /> Save the PDF
@@ -163,6 +178,11 @@ export function FileCert({ cert }: { cert: Certificate }) {
                       <PickCerts className="btn sm" disabled={busy} onPick={(f) => void swap(f)}>
                         <RefreshCw size={14} /> {busy ? 'Changing…' : 'Change the PDF'}
                       </PickCerts>
+                      {file.was && (
+                        <button type="button" className="btn sm" onClick={turn}>
+                          <History size={14} /> {again ? 'Go back to the old circuit page' : 'Use the new circuit page'}
+                        </button>
+                      )}
                       <button type="button" className="btn sm ghost danger" onClick={() => void deleteCertificate(cert)}>
                         <Trash2 size={14} /> Delete
                       </button>

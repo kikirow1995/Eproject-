@@ -10,6 +10,9 @@ import { dateText, str } from './schema'
 import { formShort } from './names'
 import { certNo } from './numbering'
 
+/** The forms that have a page of circuits. */
+export const LAID_ANEW = new Set(['eic', 'eicr'])
+
 /** What is said along the foot of it. */
 export interface OldCopy {
   /** "EICR · EICR-0001 · 4 Mill Lane", cut short with dots where there was no room for all of it. */

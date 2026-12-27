@@ -783,6 +783,8 @@ export interface CertFile {
   pages: number
   /** In bytes. */
   size: number
+  /** The PDF as it came in, where its page of circuits has been laid out again since (src/certs/again.ts). The same as `id`: it is to stay as it came in. */
+  was?: ID
   /** The same for the same file, so that one brought in twice is noticed. */
   mark?: string
   /** What it is, where it is not one of the forms here: "Gas safety record". */

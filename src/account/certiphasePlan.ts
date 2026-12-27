@@ -5,6 +5,7 @@
 // either side said when they were last looked at. So a correction made on one side is known for what it is, and is made
 // on the other; and somebody who has been deleted there is not put back.
 
+import { LAID_ANEW } from '../certs/oldCopy'
 import { idFor } from '../certiphase/model/ids'
 import type { Cert as TheirCert, Client as TheirClient, Job as TheirJob, Link } from '../certiphase/model/types'
 import { formShort, OTHER } from '../certs/names'
@@ -239,8 +240,6 @@ export const factsOf = (x: CertLine): Pick<CertRow, 'kind' | 'number' | 'outcome
 })
 const wordsOf = (r: Omit<ReturnType<typeof factsOf>, never>): string => JSON.stringify([r.kind, r.number, r.outcome, r.issued_on, r.next_on, r.superseded])
 
-/** The forms with a schedule of circuits, whose PDFs were laid out another way at first. */
-const LAID_ANEW = new Set(['eic', 'eicr'])
 /** Whether one is of a form like that, and was made here. */
 const laidAnew = (x: CertLine): boolean => x.status === 'issued' && !x.file && LAID_ANEW.has(x.formId)
 /** The PDF of one from here, as it is kept there. One that was laid out the old way has a name of its own, and so is known for what it is. */
@@ -263,26 +262,27 @@ export interface OldPdf {
 
 /**
  * The PDFs there to have drawn again. Those that were sent from here go by a name that says what they are of. One that was
- * saved out of the app and put there by hand is like any other file, so each that a certificate goes by, or that has the
- * number of one in its name, is looked into: once, and `looked` has the ones that were not.
+ * saved out of the app and put there by hand is like any other file, and may be all that there is of it, so each that a
+ * certificate goes by, or that has the number of one or what it is in its name, is looked into: once, and `looked` has the
+ * ones that were not.
  */
 export function oldPdfs(index: readonly ProjectMeta[], files: readonly FileRow[], certs: readonly Pick<CertRow, 'file_id'>[], looked: ReadonlySet<ID>): OldPdf[] {
-  const mine = index.flatMap((m) => (m.certs ?? []).filter(laidAnew).map((x) => ({ project: m.id, cert: x.id, formId: x.formId, no: x.no.trim().toLowerCase() })))
-  if (!mine.length) return []
+  const mine = index.flatMap((m) => (m.certs ?? []).filter(laidAnew).map((x) => ({ project: m.id, cert: x.id, formId: x.formId })))
   const old = new Map(mine.map(({ project, cert }) => [idFor('pdf', cert), { project, cert }]))
   const drawn = new Set(mine.map((x) => pdfOf(x.cert, x.formId)))
   const used = new Set(certs.map((c) => c.file_id))
+  const numbers = index.flatMap((m) => (m.certs ?? []).filter((x) => LAID_ANEW.has(x.formId)).map((x) => x.no.trim().toLowerCase())).filter((no) => no.length > 3)
   return files.flatMap((file) => {
     if (file.type !== 'application/pdf' || drawn.has(file.id) || file.path === againAt(file.id)) return []
     const of = old.get(file.id)
     if (of) return [{ file, of }]
     const name = file.name.toLowerCase()
-    return !looked.has(file.id) && (used.has(file.id) || mine.some((x) => x.no.length > 3 && name.includes(x.no))) ? [{ file }] : []
+    return !looked.has(file.id) && (used.has(file.id) || /(^|[^a-z])eicr?([^a-z]|$)/.test(name) || numbers.some((no) => name.includes(no))) ? [{ file }] : []
   })
 }
 /** The same for the ones that were brought in here as a file. */
 export const oldFiles = (index: readonly ProjectMeta[], looked: ReadonlySet<ID>): { project: ID; cert: ID }[] =>
-  index.some((m) => m.certs?.some(laidAnew)) ? index.flatMap((m) => (m.certs ?? []).filter((x) => x.file && LAID_ANEW.has(x.formId) && !looked.has(x.id)).map((x) => ({ project: m.id, cert: x.id }))) : []
+  index.flatMap((m) => (m.certs ?? []).filter((x) => x.file && LAID_ANEW.has(x.formId) && !looked.has(x.id)).map((x) => ({ project: m.id, cert: x.id })))
 /** Where the certificates are that one with this along its foot could be of. */
 export const couldBe = (index: readonly ProjectMeta[], foot: string): { project: ID; cert: ID }[] =>
   index.flatMap((m) => (m.certs ?? []).filter((x) => laidAnew(x) && foot.toLowerCase().includes(x.no.trim().toLowerCase())).map((x) => ({ project: m.id, cert: x.id })))

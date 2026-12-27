@@ -1,15 +1,15 @@
-// Certificates from here whose PDF was kept before the page of circuits was laid out anew: each has it drawn again, from
-// the certificate it is of, and it says the same. It may be one that was sent there from here, or one that was saved out
-// of the app and put there, or brought back in here, by hand. What a PDF is of is read off it (src/certs/oldCopy.ts).
+// Certificates from here whose PDF was kept before the page of circuits was laid out anew: each has it drawn again, and it
+// says the same. One that was sent there from here is drawn from the certificate. One that was saved out of the app and put
+// there, or brought back in here, by hand may be all that there is of it: its page of circuits is laid out again out of
+// what is on it (src/certs/rebuilt.ts), or, where that cannot be done, it is drawn from the certificate that it says it is of.
 
+import { held, keepAgain } from '../certs/again'
 import { certPhotos } from '../certs/life'
 import { issuedPdf } from '../certs/issuedPdf'
 import { type OldCopy, isCopyOf, oldCopyIn } from '../certs/oldCopy'
-import { idFor } from '../certiphase/model/ids'
-import { putIn } from '../model/store'
 import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
-import { openPdf, Shut } from '../platform/pdf'
-import { getPdf, getPicture, putPdf } from '../platform/pictures'
+import { openPdf } from '../platform/pdf'
+import { getPicture } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { db } from './api'
 import { fine, jobAt, putThere, table, takeFrom } from './certiphaseDb'
@@ -25,15 +25,12 @@ async function leave(id: ID): Promise<void> {
   await (await storage()).set(LOOKED, [...all]).catch(() => {})
 }
 
+/** What a PDF laid out the old way says that it is of. */
 async function read(pdf: Blob): Promise<OldCopy | undefined> {
-  const doc = await openPdf(pdf).catch((e) => {
-    if (e instanceof Shut) return undefined
-    throw e
-  })
-  if (!doc) return undefined
+  const doc = await openPdf(pdf)
   try {
     const pages = []
-    for (let n = 1; n <= Math.min(doc.pages, 60); n++) pages.push(await doc.words(n).catch(() => []))
+    for (let n = 1; n <= doc.pages; n++) pages.push(await doc.words(n).catch(() => []))
     return oldCopyIn(pages)
   } finally {
     doc.close()
@@ -54,50 +51,60 @@ async function anew({ p, c }: { p: Project; c: Certificate }): Promise<Blob | un
   return (await issuedPdf(c, p)).blob
 }
 
+/** One that could not be laid out again out of what is on it, from the certificate that it is of, if that is here. */
+async function fromTheirs(pdf: Blob, index: readonly ProjectMeta[]): Promise<Blob | undefined> {
+  const old = await read(pdf)
+  const from = old && (await whose(old, index))
+  return from && anew(from)
+}
+
 /** What there is to do. Each says whether it is done with: one that is not is tried again when the app is next opened. */
-export async function redraws(index: readonly ProjectMeta[], certs: readonly Pick<CertRow, 'file_id'>[], barely: (was: string) => string): Promise<{ id: ID; run: () => Promise<boolean> }[]> {
+export async function redraws(index: readonly ProjectMeta[], certs: readonly Pick<CertRow, 'file_id'>[]): Promise<{ id: ID; run: () => Promise<boolean> }[]> {
   const done = await seen()
-  const here = oldFiles(index, done)
-  const there = oldPdfs(index, index.some((m) => m.certs?.length) ? (await table<FileRow>('cp_files', 'id,path,name,type')).filter((f) => f.type === 'application/pdf') : [], certs, done)
+  const files = (await table<FileRow>('cp_files', 'id,path,name,type')).filter((f) => f.type === 'application/pdf')
   return [
-    ...there.map(({ file, of }) => ({
+    ...oldPdfs(index, files, certs, done).map(({ file, of }) => ({
       id: file.id,
       run: async () => {
-        let from: { p: Project; c: Certificate } | undefined
+        let pdf: Blob | undefined
         if (of) {
           const p = await jobAt(of.project)
           const c = p?.certificates.find((y) => y.id === of.cert)
-          from = p && c && !c.file ? { p, c } : undefined
-        } else {
-          const old = await read(await takeFrom(file.path))
-          if (!old) return leave(file.id).then(() => true)
-          from = await whose(old, index)
+          pdf = p && c && !c.file ? await anew({ p, c }) : undefined
         }
-        const pdf = from && (await anew(from))
+        if (!pdf) {
+          const had = await takeFrom(file.path)
+          try {
+            const next = await (await import('../certs/rebuilt')).rebuilt(had)
+            if (!next) return leave(file.id).then(() => true)
+            pdf = next.blob
+          } catch (e) {
+            console.warn('A PDF could not be laid out again out of what is on it:', e)
+            pdf = await fromTheirs(had, index)
+          }
+        }
         if (!pdf) return false
         await putThere(againAt(file.id), pdf)
-        // the one it had is no longer anybody's, and is cleared away with the rest of those in a couple of weeks
-        fine(await db.from('cp_files').update({ path: againAt(file.id), size: pdf.size }).eq('id', file.id).eq('path', file.path))
+        // the one it had goes with it, where only a picture has anything else, and so is not cleared away before it is
+        fine(await db.from('cp_files').update({ path: againAt(file.id), thumb: file.path, size: pdf.size }).eq('id', file.id).eq('path', file.path))
         return true
       },
     })),
-    ...here.map(({ project, cert }) => ({
+    ...oldFiles(index, done).map(({ project, cert }) => ({
       id: cert,
       run: async () => {
-        const c = (await jobAt(project))?.certificates.find((y) => y.id === cert)
-        const had = c?.file && (await getPdf(c.file.id))
-        if (!c?.file || !had) return false
-        const old = await read(had)
-        if (!old) return leave(cert).then(() => true)
-        const from = await whose(old, index)
-        const pdf = from && (await anew(from))
-        if (!pdf) return false
-        const doc = await openPdf(pdf)
-        const [was, id, pages] = [c.file.id, idFor('pdf', c.file.id, '2'), doc.pages]
-        doc.close()
-        await putPdf(id, pdf)
-        // what it was brought in as is still what tells it from another brought in later
-        await putIn(project, (d) => void d.certificates.forEach((y) => y.id === cert && y.file?.id === was && Object.assign(y.file, { id, pages, size: pdf.size })), barely)
+        const p = await jobAt(project)
+        const c = p?.certificates.find((y) => y.id === cert)
+        if (!p || !c?.file) return true
+        const { blob, how } = await held(c, p)
+        if (!blob) return false
+        if (how === 'cannot') {
+          const pdf = await fromTheirs(blob, index)
+          if (!pdf) return false
+          const doc = await openPdf(pdf)
+          doc.close()
+          await keepAgain(project, cert, c.file.id, pdf, doc.pages)
+        }
         return leave(cert).then(() => true)
       },
     })),

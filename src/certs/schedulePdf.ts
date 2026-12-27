@@ -98,6 +98,13 @@ export function paged(needs: number[], room: { only: number; first: number; mid:
   return out
 }
 
+/** The same lines over more pages than they need, as evenly as they go. */
+export function spread(pages: number[][], least: number): number[][] {
+  const all = pages.flat()
+  if (pages.length >= least || all.length < least) return pages
+  return Array.from({ length: least }, (_, i) => all.slice(Math.round((i * all.length) / least), Math.round(((i + 1) * all.length) / least)))
+}
+
 /** How tall each line is so that the page is full, with how many empty ones there are under them. */
 export function filled(needs: number[], room: number): { rows: number[]; blank: number } {
   const over = Math.max(0, room - needs.reduce((n, x) => n + x, 0))
@@ -131,6 +138,8 @@ interface Sheet {
   newPage: () => void
   instruments?: [label: string, serial: string][]
   tester?: Tester
+  /** How many pages it is to take, where that is more than it needs. */
+  least?: number
 }
 
 const lineH = (size: number) => size * 0.3528 * 1.18
@@ -220,7 +229,7 @@ export function drawSchedule(o: Sheet): void {
     const room = c.w - (c.id === 'desc' || c.id === 'remarks' ? 2.2 : 1)
     const over = doc.getTextWidth(text) / room
     // a reading broken over two lines reads as another figure: it is set smaller, and stays on one
-    const whole = over <= 1 || (over < 1.6 && !/\s/.test(text))
+    const whole = !text.includes('\n') && (over <= 1 || (over < 1.6 && !/\s/.test(text)))
     const size = whole ? full / Math.max(1, over) : c.id === 'desc' ? full : 6
     font(size)
     return { lines: whole ? [text] : wrap(text, room), size }
@@ -237,8 +246,10 @@ export function drawSchedule(o: Sheet): void {
   const info = o.boxes.h + GAP
   const room = { only: page - info - foot, first: page - info, mid: page, last: page - foot }
   // set close only where that keeps it to one page: where it takes more whatever is done, it may as well be easy to read
-  const { laid, heights } = SET.map(ways).find((x) => x.heights.reduce((n, h) => n + h, 0) <= room.only) ?? ways(SET[0])
-  const pages = paged(heights, room)
+  const least = o.least ?? 1
+  const tries = SET.map(ways).map((x) => ({ ...x, pages: paged(x.heights, room) }))
+  const { laid, heights, pages: fewest } = tries.find((x) => x.pages.length <= least) ?? tries[0]
+  const pages = spread(fewest, least)
 
   const drawRow = (i: number | undefined, y: number, h: number) => {
     cols.forEach((c, n) => {

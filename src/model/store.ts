@@ -1047,6 +1047,12 @@ export async function putIn(id: ID, fn: (p: Project) => void, stamp: (updated: s
   return true
 }
 
+/** For `putIn`: only just later than it was, for what is no work of anybody's. Whatever somebody has done since, on another device, is the later of the two. */
+export const barely = (was: string): string => {
+  const at = Date.parse(was)
+  return Number.isNaN(at) ? nowIso() : new Date(at + 1).toISOString()
+}
+
 let aside = false
 /** Whether what is on the screen is made up: a demo is playing on jobs of its own, and the person's are put by. */
 export const isAside = (): boolean => aside
