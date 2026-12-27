@@ -66,6 +66,7 @@ export function PersonPage() {
 }
 
 function Going({ s }: { s: Staff }) {
+  const me = useMe()
   const all = useCp((x) => x.all)
   const now = useNow()
   const w = whereIs(all, s.id, new Date(now).toISOString())
@@ -100,7 +101,7 @@ function Going({ s }: { s: Staff }) {
           </div>
         )}
       </Card>
-      {!s.boss && <TheirTasks who={s.id} />}
+      {(!s.boss || s.id === me.id) && <TheirTasks who={s.id} />}
       {!s.boss && (
         <TheirBonus s={s} />
       )}

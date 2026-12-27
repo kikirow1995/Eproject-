@@ -42,7 +42,8 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     jobs: boss ? listOf(all, 'jobs').filter((j) => j.status === 'new' || j.status === 'unfinished').length : 0,
     // for the creator, measures to sign off; for the rest, theirs that have been sent back
     bonus: boss ? waitingFor(all).length : sentBack(all, me),
-    tasks: boss ? toSignOff(all).length : tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
+    // for the creator, what there is to sign off as well as their own
+    tasks: (boss ? toSignOff(all).length : 0) + tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
     feedback: listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).length,
   }
   last = { all, who: me, are }

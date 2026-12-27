@@ -31,7 +31,7 @@ export function QuickAdd() {
     ? [
         ['Job', FilePlus, () => <NewJob />],
         ['Scheduled visit', CalendarPlus, () => <BookIn />],
-        ...(newest ? ([['Task for employees', ListTodo, () => <TodoForm />]] as [string, LucideIcon, () => ReactNode][]) : []),
+        ...(newest ? ([['Task', ListTodo, () => <TodoForm />]] as [string, LucideIcon, () => ReactNode][]) : []),
         ['Client', Briefcase, () => <ClientForm done={(id) => go('client', { id })} />],
         ['Job photos', Camera, () => <PhotosFor />],
         ['Receipt or supplier invoice', ReceiptText, () => <ReceiptForm />],

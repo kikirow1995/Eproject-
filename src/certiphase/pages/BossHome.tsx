@@ -3,7 +3,7 @@
 import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave } from '../data/acts'
-import { listOf, useCp, useFull, useNewest, useRows, useTeam } from '../data/store'
+import { listOf, useCp, useFull, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { marksOf, nextPeriod, periodOf, resultFor, isFor } from '../model/bonus'
 import { waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
@@ -22,7 +22,7 @@ import { go, open, say } from '../ui/nav'
 import { BookIn } from './BookIn'
 import { NewJob } from './JobForm'
 import { MeasureSheet } from './Measures'
-import { TodoSheet, TurnSheet } from './Tasks'
+import { MyTasks, TodoSheet, TurnSheet } from './Tasks'
 import { AddPerson } from './Team'
 
 export function BossHome() {
@@ -55,6 +55,7 @@ export function BossHome() {
       )}
       <div className="cp-cols">
         <div className="cp-col">
+          <MyTasks always />
           <TodayBoard team={team} />
           <Waiting />
         </div>
@@ -105,6 +106,7 @@ export function unpaidBonuses(all: All, day: Day): { name: string; page: Day; pe
 }
 
 function Waiting() {
+  const me = useMe().id
   const all = useCp((s) => s.all)
   const day = today()
   const list = useMemo(() => {
@@ -142,7 +144,8 @@ function Waiting() {
       })
     const tasks = toSignOff(all, day)
     if (tasks.length) out.push({ key: 'tasks', icon: ListTodo, words: `${n(tasks.length, 'task', 'tasks')} to sign off`, under: `${tasks[0].todo.title}${tasks.length === 1 ? `, ${firstName(all.staff[tasks[0].who])}` : ` and ${tasks.length - 1} more`}`, act: () => (tasks.length === 1 ? open(<TurnSheet todo={tasks[0].todo.id} who={tasks[0].who} due={tasks[0].due} />) : go('tasks')) })
-    const late = overdue(all, day)
+    // the creator's own are in a list of their own
+    const late = overdue(all, day).filter((t) => t.who !== me)
     if (late.length) out.push({ key: 'late', icon: ListTodo, look: 'var(--bad)', words: `${n(late.length, 'task is', 'tasks are')} overdue`, under: `${late[0].todo.title}, ${firstName(all.staff[late[0].who])}${late.length > 1 ? ` and ${late.length - 1} more` : ''}`, act: () => (late.length === 1 ? open(<TodoSheet id={late[0].todo.id} />) : go('tasks')) })
     const lists = listOf(all, 'staff').filter((s) => s.active).map((s) => ({ s, is: handedOf(all, s.id) }))
     for (const { s, is } of lists) if (is.state === 'query') out.push({ key: is.now!.id, icon: ClipboardCheck, look: 'var(--bad)', words: `${firstName(s)} has a query about their equipment list`, under: is.now!.query, act: () => go('person', { id: s.id, tab: 'kit' }) })
@@ -166,7 +169,7 @@ function Waiting() {
       out.push({ key: c.key, icon: CalendarClock, look: d < 0 ? 'var(--bad)' : undefined, words: d < 0 ? `${c.what} expired` : `${c.what} due ${d < 2 ? saying(c.on) : `in ${d} days`}`, under: c.whose, act: () => go(c.page, { id: c.page === 'person' ? c.id : undefined, tab: c.page === 'person' ? 'cards' : undefined }) })
     }
     return out
-  }, [all, day])
+  }, [all, day, me])
   const [shown, more] = useSome(list, 7)
   return (
     <Card className="none" title="Requires attention" more={list.length > 0 && <span className="cp-count">{list.length}</span>}>

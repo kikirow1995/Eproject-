@@ -16,7 +16,7 @@ export const EVERY: Record<Every, { name: string; each: string }> = {
   quarter: { name: 'Every three months', each: 'Every three months' },
   year: { name: 'Every year', each: 'Every year' },
 }
-/** todo: still to do. late: past its day. missed: past its day, and another has come round since. said: they say it is done. not: they say it is not. back: looked at and sent back. met: signed off. */
+/** todo: still to do. late: past its day. missed: past its day, and another has come round since. said: they say it is done. not: they say it is not. back: looked at and sent back. met: signed off, or one of the creator's own that is done. */
 export type TurnState = 'todo' | 'late' | 'missed' | 'said' | 'not' | 'back' | 'met'
 /** One task, for one person, for one of the times it is due. */
 export interface Turn {
@@ -105,6 +105,8 @@ export function turnOn(all: Known, t: Todo, who: ID, due: Day, day = today()): T
   const pass = on(marks(all.passes, t.id, who), t, due)
   const as = (state: TurnState): Turn => ({ todo: t, who, due, state, ...(done ? { done } : {}), ...(pass ? { pass } : {}) })
   if (pass?.passed) return as('met')
+  // the creator has nobody to sign theirs off, so it is over with once they say that it is done
+  if (done?.said === 'done' && all.staff[who]?.boss) return as('met')
   // looked at after they last said anything about it
   if (pass && (!done || done.said_at <= pass.ticked_at)) return as('back')
   if (done) return as(done.said === 'done' ? 'said' : 'not')

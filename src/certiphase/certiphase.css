@@ -4618,6 +4618,11 @@ button.cp-shot:hover img {
   padding: 6px 10px;
   border-top: 1px solid var(--line);
 }
+.cp-nothing {
+  padding: 14px 16px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
 .cp-handed-foot {
   padding: 14px 16px 16px;
   border-top: 1px solid var(--line);

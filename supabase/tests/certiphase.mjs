@@ -647,6 +647,15 @@ const sam2 = await as(sam.email, sam.id)
   // one for everybody
   const every = (await boss.add('cp_todos', { title: 'Read the new rules', starts_on: today(7) })).data[0]
   is('one for everybody is for every employee, and not for the creator', [(await sam2.get(`cp_todos?id=eq.${every.id}`)).rows, (await jo.get(`cp_todos?id=eq.${every.id}`)).rows, (await jo.told('task'))[0]?.title, (await boss.told('task')).some((x) => /new rules/.test(x.title))], [1, 1, 'New task: Read the new rules', false])
+  // one of the creator's own
+  await sql('delete from cp_alerts')
+  const own = (await boss.add('cp_todos', { title: 'Send the VAT return', staff: [boss.id], starts_on: today(), pence: 500 })).data[0]
+  is('the creator can send one to themselves, and nobody is told', [own.staff, (await boss.told('task')).length, (await sam2.told('task')).length], [[boss.id], 0, 0])
+  is('no employee can see it', [(await sam2.get(`cp_todos?id=eq.${own.id}`)).rows, (await jo.get(`cp_todos?id=eq.${own.id}`)).rows], [0, 0])
+  const did = (await boss.add('cp_dones', { todo_id: own.id, staff_id: boss.id, due_on: today(), said: 'done', note: 'Sent' })).data[0]
+  is('they say that it is done, which is told to nobody and pays nothing', [did.said, (await boss.told('task')).length, (await boss.get(`cp_awards?staff_id=eq.${boss.id}`)).rows], ['done', 0, 0])
+  is('no employee can see that either, or say it for them', [(await sam2.get(`cp_dones?id=eq.${did.id}`)).rows, (await sam2.add('cp_dones', { todo_id: own.id, staff_id: boss.id, due_on: today(1), said: 'done' })).ok], [0, false])
+  is('and can take it back', (await boss.del(`cp_dones?id=eq.${did.id}`)).rows, 1)
   await boss.del(`cp_bonuses?id=eq.${b.id}`)
   await boss.del(`cp_todos?id=eq.${t.id}`)
   is('with the task gone, so is all that was said about it', [(await boss.get(`cp_dones?todo_id=eq.${t.id}`)).rows, (await boss.get(`cp_passes?todo_id=eq.${t.id}`)).rows], [0, 0])

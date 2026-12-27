@@ -212,3 +212,40 @@ describe('an equipment list', () => {
     expect(moves(c.all, 'sam', [meter], [meter])).toEqual([])
   })
 })
+
+describe('what the creator asks of themselves', () => {
+  const now = new Date().toISOString()
+  const say = (c: ReturnType<typeof company>, who: Who, t: string, due: string) => c.do(who, 'add', 'dones', turnId('done', find(c, t), who.id, due), { todo_id: t, staff_id: who.id, due_on: due, said: 'done', said_at: now })
+  it('is theirs to do, and nobody else is told of it', () => {
+    const c = company()
+    c.task('quote', { staff: ['boss'], photo: false })
+    expect(tasksOf(c.all, 'boss').map((t) => [t.todo.id, t.state])).toEqual([['quote', 'todo']])
+    expect([tasksOf(c.all, 'sam'), c.told('sam'), c.told('boss')]).toEqual([[], [], []])
+  })
+  it('is over with once they say so, with nobody to sign it off', () => {
+    const c = company()
+    c.task('quote', { staff: ['boss'], photo: false })
+    say(c, boss, 'quote', today())
+    expect(turnOn(c.all, find(c, 'quote'), 'boss', today()).state).toBe('met')
+    expect([tasksOf(c.all, 'boss'), toSignOff(c.all), pastOf(c.all, 'boss', addDays(today(), -30)).length]).toEqual([[], [], 1])
+    c.do(boss, 'del', 'dones', turnId('done', find(c, 'quote'), 'boss', today()))
+    expect(tasksOf(c.all, 'boss').map((t) => t.state)).toEqual(['todo'])
+  })
+  it('comes round again, if it is one that does', () => {
+    const c = company()
+    c.task('vat', { staff: ['boss'], every: 'week', starts_on: today(), photo: false })
+    say(c, boss, 'vat', today())
+    expect(tasksOf(c.all, 'boss')).toEqual([])
+    // the next one is shown from the day after
+    expect(tasksOf(c.all, 'boss', addDays(today(), 1)).map((t) => [t.due, t.state])).toEqual([[addDays(today(), 7), 'todo']])
+  })
+  it('shared with an employee, theirs still waits to be signed off, and the creator is paid nothing', () => {
+    const c = company()
+    c.task('stock', { staff: ['boss', 'sam'], photo: false, pence: 1000 })
+    say(c, boss, 'stock', today())
+    say(c, sam, 'stock', today())
+    expect(['boss', 'sam'].map((w) => turnOn(c.all, find(c, 'stock'), w, today()).state)).toEqual(['met', 'said'])
+    expect(toSignOff(c.all).map((t) => t.who)).toEqual(['sam'])
+    expect(Object.keys(c.all.awards)).toEqual([])
+  })
+})
