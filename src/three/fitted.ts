@@ -6,7 +6,8 @@ import { findLevel, worldPos } from '../elec/routes'
 import { closestOnSeg, levelWalls, nearestWall, roomsAt, v } from '../geom/geom'
 import { ASSET_CATEGORY, pointKind } from '../model/catalog'
 import { isLinked } from '../model/site'
-import type { Asset, Board, Building, ID, Level, Placed, Point, Project, Vec3 } from '../model/types'
+import type { Asset, Board, Building, ID, Level, Placed, Point, Project, Vec3, Wish } from '../model/types'
+import { OTHER, WISH_COLOR } from '../model/wishes'
 import type { Grip } from './grip'
 import { Heap, rgb, type Form, type Rgb, type Span, type Stand } from './heap'
 import type { Paint } from './paint'
@@ -45,6 +46,8 @@ export interface ToFit {
   points: Point[]
   boards: Board[]
   assets: Asset[]
+  /** What a customer would like there. */
+  wishes: Wish[]
   colourOf(circuit?: ID): string
   ways: Ways
   /** As it will look: nothing in the colours of the circuits. */
@@ -109,6 +112,7 @@ export class Fitted {
   ) {
     for (const pt of of.points) this.point(of, pt)
     for (const b of of.boards) this.board(of, b)
+    for (const w of of.wishes) if (w.kind !== OTHER) this.point(of, { ...w, label: '', notes: '', test: {} }, 'wish')
     for (const a of of.assets) if (!isLinked(a)) this.asset(of, a)
     const mesh = this.heap.made(paint.things)
     if (mesh) this.group.add(mesh)
@@ -134,7 +138,8 @@ export class Fitted {
     this.rockers.set(id, list)
   }
 
-  private point(of: ToFit, pt: Point) {
+  /** `wish`: something a customer would like there, and not there yet. It is drawn just the same, in a colour of its own. */
+  private point(of: ToFit, pt: Point, as: 'point' | 'wish' = 'point') {
     const k = pointKind(pt.kind)
     const w = worldPos(of.p, pt)
     const t = thingOf(pt.kind, pt.h)
@@ -146,7 +151,7 @@ export class Fitted {
     const s: Stand = f
       ? { x: w.x + f.dir.x * f.half, y: w.y, z: w.z + f.dir.z * f.half, turn: f.turn }
       : { x: w.x, y: w.y - down, z: w.z, turn: -((of.b.rotation * Math.PI) / 180) - pt.angle + round }
-    const colour = () => (of.plain ? undefined : of.colourOf(pt.circuitId))
+    const colour = () => (as === 'wish' ? WISH_COLOR : of.plain ? undefined : of.colourOf(pt.circuitId))
     const lit = this.put(t, s, colour, pt.id)
     const at = (q: readonly [number, number, number]): Vec3 => ({ x: s.x + q[0] * Math.cos(s.turn) + q[2] * Math.sin(s.turn), y: s.y + q[1], z: s.z - q[0] * Math.sin(s.turn) + q[2] * Math.cos(s.turn) })
     if (t.turns) {
@@ -164,9 +169,9 @@ export class Fitted {
     const mid = at(t.mid)
     const half = t.size && { x: t.size[0] / 2, y: t.size[1] / 2, z: t.size[2] / 2 }
     // a lamp post can be tapped anywhere up its length
-    if (k.tall && half) this.grips.push({ t: 'point', id: pt.id, at: { x: s.x, y: s.y + k.tall / 2, z: s.z }, r: 0.35, half, turn: s.turn })
-    else this.grips.push({ t: 'point', id: pt.id, at: mid, r: k.mount === 'ceiling' ? 0.2 : 0.17, small: !half, mid: true, front: f?.dir, half, turn: s.turn })
-    this.rings.set(`point:${pt.id}`, { at: mid, r: k.tall ? 0.6 : half ? Math.max(0.24, Math.max(half.x, half.y, half.z) * 1.15) : 0.24 })
+    if (k.tall && half) this.grips.push({ t: as, id: pt.id, at: { x: s.x, y: s.y + k.tall / 2, z: s.z }, r: 0.35, half, turn: s.turn })
+    else this.grips.push({ t: as, id: pt.id, at: mid, r: k.mount === 'ceiling' ? 0.2 : 0.17, small: !half, mid: true, front: f?.dir, half, turn: s.turn })
+    this.rings.set(`${as}:${pt.id}`, { at: mid, r: k.tall ? 0.6 : half ? Math.max(0.24, Math.max(half.x, half.y, half.z) * 1.15) : 0.24 })
   }
 
   private board(of: ToFit, b: Board) {

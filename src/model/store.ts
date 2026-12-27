@@ -21,18 +21,19 @@ import type { Face, WallFace } from './faces'
 import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './filing'
 import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
-import { isOpen, keepNotes, openCount } from './notes'
+import { isOpen, keepNotes, noteAt, openCount } from './notes'
 import { keepPhotos, pictureIds } from './photos'
 import { overall } from './progress'
 import { copyPaper, keepPrices, linesOf, paperId, papersOf } from './papers'
 import { tradeOf } from './quote'
 import { clientCopy, sharedBy } from './share'
 import { ensureGrounds, groundsOf, keepRegister } from './site'
+import { stillWished, wishesOf } from './wishes'
 import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'site' | 'road' | 'ground' | 'trace'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'wish' | 'site' | 'road' | 'ground' | 'trace'
 
 export interface Layers {
   cables: boolean
@@ -68,7 +69,7 @@ export interface CableDraft {
 }
 
 export interface Target {
-  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'note' | 'cable' | 'building' | 'stair' | 'level' | 'circuit' | 'ground' | 'road'
+  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'note' | 'wish' | 'cable' | 'building' | 'stair' | 'level' | 'circuit' | 'ground' | 'road'
   id: ID
 }
 
@@ -91,6 +92,8 @@ export interface UI {
   /** Items wire themselves onto the right circuit as they are placed. */
   autoWire: boolean
   placeAsset: string
+  /** The request a customer is putting right on their drawing: what was sent with it is theirs to change again. */
+  wishFor?: ID
   selection: Selection
   activeCircuitId?: ID
   /** Node the next placed point is chained from, overriding the circuit tail. */
@@ -331,6 +334,10 @@ interface State {
    * take: a drag, or a length being typed, passes through places nobody meant.
    */
   mutate(fn: (p: Project) => void, coalesce?: string, over?: boolean): void
+  /** The same for what a customer would like: the one thing that can be put on a copy that is otherwise only to look at. */
+  propose(fn: (p: Project) => void, coalesce?: string, over?: boolean): void
+  /** What a customer would like, brought into line with what was sent: that is nothing they did here, so there is nothing before it to go back to. */
+  settle(fn: (p: Project) => void): void
   /** A drag given up part-way: the job is as it was before the edits made with this key. */
   takeBack(key: string): void
   undo(): void
@@ -389,6 +396,11 @@ export function metaOf(p: Project): ProjectMeta {
 /** A copy handed to a client, or the job looked at the way the client will see it: nothing in it can be changed. */
 export const readOnly = (s: { project: Project | null; ui: { viewAs?: boolean }; locked?: boolean }): boolean => !!s.project?.shared || !!s.ui.viewAs || (!!s.locked && s.project?.id !== DEMO_ID)
 
+/** There is nothing to take back in a copy that cannot be changed, but for what the customer has put on it: nothing else can have been done to it. */
+const stuck = (s: { project: Project | null; own: Project | null; ui: { viewAs?: boolean }; locked?: boolean }): boolean => readOnly(s) && !(s.project?.shared && !s.own)
+/** What is being done is only putting on, moving or taking off something a customer would like. */
+let proposing = false
+
 /** What is on show in a drawing when a job is opened: as it was last chosen on this device. "As it will look" is for showing one job to somebody, and starts off. */
 function layersHere(): Layers {
   const had = kept<Partial<Layers>>('layers') ?? {}
@@ -445,6 +457,8 @@ export function there(p: Project, sel: NonNullable<Selection>): boolean {
       return has(p.observations)
     case 'note':
       return has(p.notebook)
+    case 'wish':
+      return wishesOf(p).some((x) => x.id === sel.id)
     case 'building':
       return has(p.buildings)
     case 'roof':
@@ -980,6 +994,13 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
   if (open() && get().dirty) return false
   const kv = await storage()
   const q = migrate(p)
+  // a newer copy of a build has come: what its customer would like there is theirs, and goes on to it
+  if (q.shared) {
+    const had = open() ? get().project : await kv.get<Project>(`project:${p.id}`).catch(() => undefined)
+    const wishes = stillWished(had?.wishes, q)
+    if (wishes) q.wishes = wishes
+    else delete q.wishes
+  }
   await put(kv, q)
   passNumbers([q])
   if (open() && !get().dirty) {
@@ -1443,7 +1464,7 @@ export const useStore = create<State>((set, get) => ({
   mutate(fn, coalesce, over) {
     const at = get().project
     if (!at) return
-    if (readOnly(get())) {
+    if (readOnly(get()) && !(proposing && at.shared && !get().own)) {
       // a client's copy, or the job seen as the client sees it: looked at, never changed
       const now = Date.now()
       if (now - lastLockNote > 4000) {
@@ -1490,6 +1511,25 @@ export const useStore = create<State>((set, get) => ({
     saveTimer = setTimeout(() => void get().save(), 700)
   },
 
+  propose(fn, coalesce, over) {
+    proposing = true
+    try {
+      get().mutate(fn, coalesce, over)
+    } finally {
+      proposing = false
+    }
+  },
+
+  settle(fn) {
+    const at = get().project
+    if (!at) return
+    const next = produce(at, (d) => void fn(d))
+    if (next === at || JSON.stringify(next.wishes) === JSON.stringify(at.wishes)) return
+    set((s) => ({ project: next, past: [], future: [], undone: [], coalesceKey: undefined, dirty: true, ui: keepUi(s.ui, next) }))
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void get().save(), 700)
+  },
+
   takeBack(key) {
     const { past, project, coalesceKey, undone } = get()
     if (!project || !past.length || coalesceKey !== key) return
@@ -1503,7 +1543,7 @@ export const useStore = create<State>((set, get) => ({
     // part-way through drawing something it is the last corner that is taken back
     if (!readOnly(get()) && stepBack?.()) return
     const { past, project, future } = get()
-    if (!project || past.length === 0 || readOnly(get())) return
+    if (!project || past.length === 0 || stuck(get())) return
     const was = past[past.length - 1]
     // an issued certificate has gone out to someone: stepping back does not call it back in
     const kept = keepIssued(project, was, true)
@@ -1519,7 +1559,7 @@ export const useStore = create<State>((set, get) => ({
 
   redo() {
     const { past, project, future } = get()
-    if (!project || future.length === 0 || readOnly(get())) return
+    if (!project || future.length === 0 || stuck(get())) return
     const on = produce(keepIssued(project, future[0], false), (d) => void (d.updated = nowIso()))
     pens.set(project, penOf(get().ui))
     set((s) => ({ project: on, past: [...past, project], future: future.slice(1), coalesceKey: undefined, dirty: true, ui: keepUi(withPen(s.ui, pens.get(future[0])), on) }))
@@ -1535,8 +1575,8 @@ export const useStore = create<State>((set, get) => ({
         // another page chosen: the way back to where this one was jumped to from is done with
         ...((patch.tab && patch.tab !== s.ui.tab) || (patch.screen && patch.screen !== s.ui.screen) ? { from: undefined } : {}),
         ...patch,
-        // in a copy that cannot be changed there are two tools: the one that picks things out, and the tape measure
-        ...(patch.tool && patch.tool !== 'select' && patch.tool !== 'measure' && readOnly(s) ? { tool: 'select' as const } : {}),
+        // in a copy that cannot be changed there are two tools, the one that picks things out and the tape measure; and in a customer's own, what they would like goes in as well
+        ...(patch.tool && patch.tool !== 'select' && patch.tool !== 'measure' && readOnly(s) && !(patch.tool === 'wish' && s.project?.shared && !s.own) ? { tool: 'select' as const } : {}),
         // working the switches gives way to anything else taken up
         ...(s.ui.operate && patch.operate === undefined && ((patch.tool && patch.tool !== 'select') || patch.selection || patch.diagram || patch.pickWall || patch.pickGroup || patch.face === 'wall') ? { operate: false, opAt: undefined } : {}),
       },
@@ -1572,7 +1612,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   toastUndo(text, more) {
-    if (readOnly(get()) || !get().past.length) return
+    if (stuck(get()) || !get().past.length) return
     get().toast(text, 7000)
     set((s) => ({ said: s.said && { ...s.said, undo: true, more } }))
   },
@@ -1625,7 +1665,11 @@ export const useStore = create<State>((set, get) => ({
     else if (target.t === 'board') place(p.boards.find((x) => x.id === target.id))
     else if (target.t === 'asset') place(p.assets.find((x) => x.id === target.id))
     else if (target.t === 'obs') place(p.observations.find((x) => x.id === target.id))
-    else if (target.t === 'note') place(p.notebook?.find((x) => x.id === target.id)?.at)
+    else if (target.t === 'wish') place(p.wishes?.find((x) => x.id === target.id))
+    else if (target.t === 'note') {
+      const n = p.notebook?.find((x) => x.id === target.id)
+      place(n && noteAt(p, n))
+    }
     else if (target.t === 'building') {
       const b = p.buildings.find((x) => x.id === target.id)
       if (b) {
@@ -1681,7 +1725,7 @@ export const useStore = create<State>((set, get) => ({
       place(mine.find((x) => x.levelId === levelId) ?? mine[0] ?? p.boards.find((x) => x.id === c?.boardId))
     }
     const sel: Selection =
-      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'note' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road'
+      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'note' || target.t === 'wish' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road'
         ? ({ t: target.t, id: target.id } as Selection)
         : null
     // a circuit is shown on its own, lit up, with its diagram to hand
@@ -1721,7 +1765,8 @@ export const useStore = create<State>((set, get) => ({
     const kv = await storage()
     if (!leaving) {
       const there = await kv.get<ProjectMeta>(`meta:${id}`).catch(() => undefined)
-      if (there && get().project?.id === id && !known.has(there.updated)) clash = true
+      // there is nothing in a customer's copy to have been changed twice over
+      if (there && get().project?.id === id && !get().project?.shared && !known.has(there.updated)) clash = true
     }
     // as it stands now, with anything typed while looking
     if (!get().project || !get().dirty || get().own) return

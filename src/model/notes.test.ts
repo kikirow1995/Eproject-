@@ -12,8 +12,10 @@ import {
   itemBeside,
   keepNotes,
   noteToObs,
+  noteAt,
   notesOn,
   obsFromPlan,
+  onCable,
   obsToNote,
   obsWhere,
   openCount,
@@ -30,6 +32,7 @@ import {
   subjectOf,
   waitingOn,
 } from './notes'
+import { cablePath, worldPos } from '../elec/routes'
 import { addObservation, removePoint } from './ops'
 import { ensureGrounds } from './site'
 import { addGround } from './ground'
@@ -194,6 +197,65 @@ describe('notes', () => {
     addNote(p, { text: 'later', kind: 'todo', due: '2026-03-05', created: '2026-01-07T09:00:00Z' })
     addNote(p, { text: 'done', kind: 'todo', done: true, due: '2026-01-02', created: '2026-01-02T09:00:00Z' })
     expect(allNotes(p).filter((v) => v.source === 'notebook').map((v) => v.text)).toEqual(['late', 'later', 'no date', 'plain', 'done'])
+  })
+})
+
+describe('a note about a cable', () => {
+  const run = (p: ReturnType<typeof buildDemo>, id: string) => cablePath(p, p.cables.find((c) => c.id === id)!, p.circuits.find((c) => c.id === p.cables.find((x) => x.id === id)!.circuitId))
+  const off = (p: ReturnType<typeof buildDemo>, id: string, q: { x: number; y: number; z: number }) => {
+    const path = run(p, id)
+    let best = Infinity
+    for (let i = 1; i < path.length; i++)
+      for (let t = 0; t <= 1; t += 0.01) {
+        const [a, b] = [path[i - 1], path[i]]
+        best = Math.min(best, Math.hypot(a.x + (b.x - a.x) * t - q.x, a.y + (b.y - a.y) * t - q.y, a.z + (b.z - a.z) * t - q.z))
+      }
+    return best
+  }
+
+  it('is marked on the cable, with nowhere given: every cable of a house, a garage and a garden has a place, on it', () => {
+    const p = buildDemo()
+    expect(p.cables.length).toBeGreaterThan(20)
+    for (const c of p.cables) {
+      const at = onCable(p, c.id)!
+      expect(at, c.id).toBeTruthy()
+      expect(p.buildings.find((b) => b.id === at.buildingId)?.levels.some((l) => l.id === at.levelId)).toBe(true)
+      expect(off(p, c.id, worldPos(p, { ...at, h: at.h!, angle: 0 })), c.id).toBeLessThan(0.05)
+      const mark = noteAt(p, { on: { t: 'cable', id: c.id } })!
+      expect(mark.h, c.id).toBeGreaterThanOrEqual(0.05)
+    }
+  })
+  it('is marked at the part of it that was tapped, on the storey it was tapped on', () => {
+    const p = buildDemo()
+    const c = p.cables[4]
+    const path = run(p, c.id)
+    const q = path[path.length - 2]
+    const at = onCable(p, c.id, { ...q, x: q.x + 0.1 })!
+    expect(Math.hypot(worldPos(p, { ...at, h: at.h!, angle: 0 }).x - q.x, worldPos(p, { ...at, h: at.h!, angle: 0 }).z - q.z)).toBeLessThan(0.15)
+    for (const l of p.buildings[0].levels) {
+      const on = onCable(p, c.id, { x: q.x, z: q.z }, { levelId: l.id })!
+      if (Math.abs(q.y - l.elevation) < 0.5) expect(on.levelId).toBe(l.id)
+    }
+  })
+  it('goes with the cable when that is moved, slides along it when it is dragged, and stays where it was once the cable has gone', () => {
+    const p = buildDemo()
+    const c = p.cables.find((x) => x.a.t === 'p' && x.b.t === 'p')!
+    const n = addNote(p, { text: 'Behind the tiles', on: { t: 'cable', id: c.id } })
+    expect(n.at).toBeUndefined()
+    const before = noteAt(p, n)!
+    const end = p.points.find((x) => x.id === c.b.id)!
+    shiftItem(p, 'point', end, { x: end.x + 1, y: end.y })
+    const after = noteAt(p, n)!
+    expect([after.x, after.y]).not.toEqual([before.x, before.y])
+    setNotePlace(p, n, { x: after.x + 0.4, y: after.y + 3 })
+    const slid = noteAt(p, n)!
+    expect(off(p, c.id, { ...worldPos(p, { ...slid, h: onCable(p, c.id, worldPos(p, { ...n.at!, h: n.at!.h!, angle: 0 }), n.at)!.h!, angle: 0 }) })).toBeLessThan(0.05)
+    expect(n.on).toEqual({ t: 'cable', id: c.id })
+    const last = { ...n.at! }
+    p.cables = p.cables.filter((x) => x.id !== c.id)
+    keepNotes(p)
+    expect(n.on).toEqual({ t: 'job' })
+    expect(noteAt(p, n)).toEqual(last)
   })
 })
 

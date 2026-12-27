@@ -1,4 +1,4 @@
-import { CalendarClock, CirclePlay, Footprints, FileText, House as HouseIcon, X } from 'lucide-react'
+import { CalendarClock, CirclePlay, Footprints, FileText, HandHelping, House as HouseIcon, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { dueState } from '../certs/due'
 import { kindOfForm, lineShort, SIDE, sideOf } from '../certs/kinds'
@@ -18,6 +18,7 @@ import { tryTo } from './Account'
 import './account.css'
 import { YourElectrician } from './Electrician'
 import MyPapers from './MyPapers'
+import { propose } from './proposing'
 import { askFor, inOrder, KIND, lookForRequests, stands, useRequests } from './requests'
 import { useAccount } from './state'
 
@@ -220,10 +221,15 @@ function Build({ m }: { m: ProjectMeta }) {
         {[!m.only && n.circuits && `${n.circuits} circuit${n.circuits === 1 ? '' : 's'}`, !m.only && n.points && `${n.points} points`, n.certificates && `${n.certificates} certificate${n.certificates === 1 ? '' : 's'}`].filter(Boolean).join(', ')}
         {n.circuits + n.points + n.certificates > 0 ? '. ' : ''}From {m.sharedBy}, {fmtDate(m.sharedAt)}.
       </div>
-      <div className="acts">
+      <div className="acts build-acts">
         {!m.only && (
           <button className="btn primary" onClick={() => void open('model')} data-tour="look-round">
             <Footprints size={16} /> Look round
+          </button>
+        )}
+        {!m.only && (
+          <button className="btn" onClick={() => void tryTo(() => propose(m.id))} title="Show where you would like a socket, a light, or anything else" data-tour="propose-work">
+            <HandHelping size={16} /> Propose work
           </button>
         )}
         {(m.only || n.certificates > 0) && (

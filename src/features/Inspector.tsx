@@ -32,6 +32,7 @@ import { count, several } from '../model/included'
 import { addLevel, circuitRef, findOpening, findRoom, findStair, findWall, plural, roomContents, rotateStair, sameNode, seatStair, syncSpaces, today, waysUsed } from '../model/ops'
 import { ROAD_KIND, ROAD_KINDS, buildingCode, isLinked, setBuildingCode } from '../model/site'
 import { NOTE_KIND } from '../model/notes'
+import { OTHER, wishName } from '../model/wishes'
 import { swapKind } from '../model/place'
 import { readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { Asset, Cable, Circuit, ID, JoistDir, Opening, Point, Project, Road, RoofWindow, RoomType, Selection, Stair, StairTurn } from '../model/types'
@@ -45,6 +46,7 @@ import { InfoBody } from './InfoCard'
 import { KeepAsNote, NoteFields, NotesOn, PutOnReport } from './NoteBits'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
 import { UsualPoints } from './Usual'
+import { WishIcon, WishPanel } from './Wishes'
 import { holdWalls, moveWalls } from '../model/carry'
 import { fitOpening, keepOpenings } from '../model/openings'
 import { copyRoom } from '../model/copying'
@@ -1480,6 +1482,14 @@ export function Inspector() {
       body = <NotePanel key={sel.id} id={sel.id} />
       break
     }
+    case 'wish': {
+      const w = p.wishes?.find((x) => x.id === sel.id)
+      if (!w) return null
+      title = w.kind === OTHER && !w.words?.trim() ? 'In your own words' : wishName(w)
+      icon = <WishIcon kind={w.kind} />
+      body = <WishPanel key={sel.id} id={sel.id} />
+      break
+    }
     case 'building': {
       const b = p.buildings.find((x) => x.id === sel.id)
       if (!b) return null
@@ -1523,8 +1533,8 @@ export function Inspector() {
   // out of the way while lights are being chosen
   if (picking) return null
   return (
-    <Sheet key={`${sel.t}:${sel.id}:${sel.t === 'roof' ? sel.part : ''}:${tourFolds}`} title={title} icon={icon} startShut={tourFolds || ui.mode !== '2d' || ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground'}>
-      {ro ? <InfoBody sel={sel} /> : body}
+    <Sheet key={`${sel.t}:${sel.id}:${sel.t === 'roof' ? sel.part : ''}:${tourFolds}`} title={title} icon={icon} startShut={sel.t !== 'wish' && (tourFolds || ui.mode !== '2d' || ui.tool === 'site' || ui.tool === 'road' || ui.tool === 'ground')}>
+      {ro && sel.t !== 'wish' ? <InfoBody sel={sel} /> : body}
     </Sheet>
   )
 }

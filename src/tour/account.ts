@@ -8,6 +8,7 @@ import { tradeOf } from '../model/quote'
 import { clientCopy, shareFor, sharedBy } from '../model/share'
 import { metaOf } from '../model/store'
 import type { ID, Party, Project } from '../model/types'
+import { wantOf, wantTitle } from '../model/wishes'
 import { ALEX, ALI, CHRIS, day, DEE, madeFirm, madeHouse, madeSite, PAT, ROBIN } from './firm'
 import type { Files, Row, Tables } from './server'
 import type { As } from './step'
@@ -55,13 +56,22 @@ export function madeAccount(as: As): Account {
     return row
   }
   const ask = (from: Row, about: Row | undefined, x: Row): Row =>
-    line({ copy_id: about?.id ?? null, firm_id: CARTER, job_id: about?.job_id ?? null, job_name: about?.name ?? '', customer_id: from.id, place: '', done_by: '', done_on: null, files: [], fee_pence: 0, paid_at: null, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null, ...x, changed_at: x.created_at })
+    line({ copy_id: about?.id ?? null, firm_id: CARTER, job_id: about?.job_id ?? null, job_name: about?.name ?? '', customer_id: from.id, place: '', done_by: '', done_on: null, files: [], wants: [], job_firm: null, fee_pence: 0, paid_at: null, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null, ...x, changed_at: x.created_at })
   const said = (from: Row, x: Row): Row => line({ user_id: from.id, pictures: 0, device: '', trouble: '', status: 'new', talk: [], new_to_creator: false, new_to_them: false, made_at: x.sent_at, ...x })
 
   // the workshop was put in Pat’s account when they joined. The house is there in Pat’s own demo, and is still to be shared in the others
   const workshop = copy(jobs.workshop, PAT, 38)
   const house = copy(jobs.orchard, PAT, 13)
   const customer = as === 'customer'
+  // shown by Pat in the living room, in 3D
+  const [home] = jobs.orchard.buildings
+  const wants = (
+    [
+      ['socket2', 4.5, 2.7, 0.45, Math.PI],
+      ['wall-light', 1.2, 4, 1.7, -Math.PI / 2],
+      ['wall-light', 3.2, 4, 1.7, -Math.PI / 2],
+    ] as const
+  ).map(([kind, x, y, h, angle], i) => wantOf(jobs.orchard, { id: `made-want-${i}`, kind, buildingId: home.id, levelId: home.levels[0].id, x, y, h, angle, ...(i ? { words: 'To read by' } : {}) }))
   return {
     me: customer ? pat.id : as === 'staff' ? id(12) : alex.id,
     files,
@@ -93,6 +103,7 @@ export function madeAccount(as: As): Account {
         ? [ask(pat, house, { kind: 'work', title: 'A socket by the bench in the garage', details: 'For the freezer. The one by the door is always in use.', place: 'Garage', status: 'accepted', day: day(4), answer: 'No problem. I will bring a double one, first thing.', answered_by: alex.id, answered_at: ago(1), created_at: ago(2) })]
         : [
             ask(dee, undefined, { kind: 'fault', title: 'The kitchen lights flicker', details: 'Only when the oven is on. It started on Monday.', place: 'Kitchen', created_at: ago(0.2) }),
+            ask(pat, undefined, { kind: 'work', title: wantTitle(wants), wants, details: 'No hurry. Any day but a Friday.', job_id: jobs.orchard.id, job_name: jobs.orchard.name, created_at: ago(0.6) }),
             ask(ali, undefined, { kind: 'test', title: 'A test for the café', details: 'The insurance people have asked for a new report.', job_id: jobs.cafe.id, job_name: jobs.cafe.name, status: 'accepted', day: day(0), answer: 'I will be there when you open.', answered_by: alex.id, answered_at: ago(5), created_at: ago(6) }),
           ],
       handed: customer ? [] : [line({ from_firm: MARSH, job_id: flat.id, to_email: ALEX.email, to_name: ALEX.name, name: flat.name, by_name: jo.name, by_email: jo.email, by_firm: 'Marsh & Co', data: flat, ready: true, status: 'waiting', sent_at: ago(0.3) })],

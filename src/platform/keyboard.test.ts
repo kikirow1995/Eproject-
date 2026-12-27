@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { leftToSee } from './keyboard'
+import { leftAcross, leftToSee } from './keyboard'
+import { across, outOfStep, sized } from './screen'
 
 describe('how much of the page can be seen', () => {
   const seen = (height: number, offsetTop = 0, scale = 1) => ({ height, offsetTop, scale })
@@ -23,6 +24,32 @@ describe('how much of the page can be seen', () => {
   })
   it('does not believe in a keyboard when nothing is being typed in', () => {
     expect(leftToSee(760, seen(420), false)).toBeUndefined()
+  })
+})
+
+describe('a phone folded with the app open', () => {
+  const seen = (width: number, scale = 1, offsetLeft = 0) => ({ width, scale, offsetLeft })
+  it('is told its size again when the page is still as wide as the big screen, or was left zoomed in', () => {
+    expect(outOfStep(951, seen(382), false)).toBe(true) // as wide as it was opened out
+    expect(outOfStep(951, seen(951, 0.4), false)).toBe(true) // and all of that made to fit, too small to read
+    expect(outOfStep(382, seen(191, 2), true)).toBe(true) // the right size, and left zoomed in
+    expect(across(seen(191, 2))).toBe(382)
+  })
+  it('is left alone when the two agree, and when somebody has zoomed in on purpose', () => {
+    expect(outOfStep(382, seen(382), true)).toBe(false)
+    expect(outOfStep(382, seen(381.4), true)).toBe(false)
+    expect(outOfStep(382, seen(191, 2), false)).toBe(false)
+  })
+  it('says the width in the heading of the page, and leaves the rest of it as it was', () => {
+    expect(sized('width=device-width, initial-scale=1.0, viewport-fit=cover', 382)).toBe('width=382, initial-scale=1.0, viewport-fit=cover, minimum-scale=1.0')
+  })
+  it('fits everything into what can be seen across, for as long as the page is too wide', () => {
+    expect(leftAcross(951, seen(382))).toEqual({ left: 0, width: 382 })
+    expect(leftAcross(951, seen(382, 1, 200))).toEqual({ left: 200, width: 382 })
+    expect(leftAcross(951, seen(382, 1, 700))).toEqual({ left: 569, width: 382 })
+    expect(leftAcross(382, seen(382))).toBeUndefined()
+    expect(leftAcross(382, seen(191, 2))).toBeUndefined()
+    expect(leftAcross(382, null)).toBeUndefined()
   })
 })
 

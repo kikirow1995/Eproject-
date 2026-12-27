@@ -116,7 +116,7 @@ const SECTIONS: Section[] = [
     pages: ['screen:requests'],
     set: async () => ({ screen: 'requests' }),
     steps: [
-      { title: 'Requests', say: 'What your own customers have asked for, the ones to answer first. What they ask other companies for is kept to one side.', at: '[data-request]' },
+      { title: 'Requests', say: 'What your customers have asked for, the ones to answer first. New work comes to you, even on a build that one of your engineers made, unless they choose the engineer.', at: '[data-request]' },
       { title: 'Set a day', say: 'Give them a day and they see it, with a button to put it in their calendar. Or make a quote or a job from what they wrote, with nothing typed twice.', at: T('set-day'), act: (h) => h.tap(T('set-day')), then: '.modal' },
     ],
   },

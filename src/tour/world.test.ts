@@ -9,6 +9,8 @@ import { ask, check, db } from '../account/api'
 import { lookForDue, useDue } from '../account/packs'
 import { answerPaper, paperPdf, putPaper, takeBackPaper, usePapers } from '../account/papers'
 import { lookAtPeople, usePeople } from '../account/people'
+import { wishesOn } from '../model/placing'
+import { bringWants, readWants, sayLine, wantLines, wishesOf } from '../model/wishes'
 import { answerIt, lookForElectricians, lookForRequests, moveIt, useElectricians, useRequests } from '../account/requests'
 import { contacts, copiesOf, give, sendTo, stopSharing, takeOffer } from '../account/share'
 import { listFeedback, markFeedback, sendFeedback } from '../account/feedback'
@@ -53,7 +55,7 @@ describe('the electrician’s demo', () => {
     expect(A().me).toMatchObject({ name: 'Alex Carter', role: 'creator', may: true, firm: { name: 'Carter Electrical', owner: true } })
     expect(S().index.map((m) => m.name)).toEqual(['8 Orchard Road', 'Workshop, Low Farm', '3 Mill Lane', 'The Corner Café', '22 High Street', '14 Church Street'])
     expect(toDo(S().index, S().settings.filing!, day(0), [])).toHaveLength(6)
-    expect([A().asks, A().offers?.length, A().told]).toEqual([1, 1, 1])
+    expect([A().asks, A().offers?.length, A().told]).toEqual([2, 1, 1])
     expect(who()).toBe(A().me!.id)
   })
 
@@ -153,6 +155,21 @@ describe('the electrician’s demo', () => {
   })
 })
 
+describe('what a customer has shown in 3D', () => {
+  it('is on the house as it is drawn, in the room they put it in', async () => {
+    await world.reset('creator', false)
+    await lookForRequests()
+    const r = useRequests.getState().list!.find((x) => readWants(x.wants).length)!
+    expect(wantLines(readWants(r.wants)).map(sayLine)).toEqual(['Double socket, House, Living room', '2 × Wall light, House, Living room: To read by'])
+    await S().openProject(r.job_id!)
+    S().mutate((d) => void expect(bringWants(d, r.id, readWants(r.wants))).toBe(3))
+    const n = S().project!.points.length
+    wishesOn(wishesOf(S().project!).map((w) => w.id))
+    expect(S().project!.points).toHaveLength(n + 3)
+    expect(wishesOf(S().project!)).toEqual([])
+  })
+})
+
 describe('the engineer’s demo', () => {
   beforeEach(() => world.reset('engineer', false))
 
@@ -161,7 +178,7 @@ describe('the engineer’s demo', () => {
     const { data } = await db.from('profiles').select('name')
     expect(data!.map((x) => x.name)).toEqual(['Alex Carter', 'Robin Shaw'])
     expect((await db.from('jobs').select('id')).data).toHaveLength(6)
-    expect(A().asks).toBe(1)
+    expect(A().asks).toBe(2)
   })
 
   it('pays for one more engineer from when they are added', async () => {

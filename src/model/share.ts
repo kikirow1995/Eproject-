@@ -144,6 +144,7 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   delete d.status
   delete d.booked
   delete d.asked
+  delete d.wishes
   delete d.share
   delete d.from
   // what was put away stays out of sight, but not the words it had

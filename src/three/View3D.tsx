@@ -132,6 +132,8 @@ export function View3D() {
     return { from: on.origin, turned: on.rotation, high: storey.elevation, mid: { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }, under: under && src ? { u: under, src } : undefined }
   }, [on, storey, under, src])
 
+  // what a customer would like has a mark of its own to find it by from above: on foot there is the way to it as well
+  const aim = !walk && ui.target?.t === 'wish' ? undefined : ui.target
   const goAsked = !!ui.target && ui.teleportNonce > 0 && !(lastGo?.nonce === ui.teleportNonce && lastGo.target === ui.target && lastGo.project === p.id)
   const shotAsked = !!ui.shot && ui.shot.nonce !== lastShot
   useEffect(() => {
@@ -143,7 +145,7 @@ export function View3D() {
       hidden: ui.hidden,
       solo: ui.solo,
       selection: ui.selection,
-      target: ui.target,
+      target: aim,
       highlightCables: ui.highlightCables,
       buildingId: ui.buildingId,
       levelId: ui.levelId,
@@ -155,7 +157,7 @@ export function View3D() {
       hold: goAsked || shotAsked,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tries, p, walk, layers, ui.hidden, ui.solo, ui.selection, ui.target, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site'])
+  }, [tries, p, walk, layers, ui.hidden, ui.solo, ui.selection, aim, ui.highlightCables, ui.buildingId, ui.levelId, ui.ghost, theme, work, measuring, floor, ui.tool === 'site'])
 
   // somewhere asked for from outside — a search, an item's own panel: gone to once
   useEffect(() => {
@@ -288,7 +290,7 @@ export function View3D() {
   }
   const joyEnd = () => push(0, 0)
 
-  const tw = ui.target ? placeOf(p, ui.target)?.pos : undefined
+  const tw = aim ? placeOf(p, aim)?.pos : undefined
 
   if (failed)
     return (
@@ -338,11 +340,11 @@ export function View3D() {
         </div>
       )}
       {measuring && <Tape m={measured} onAgain={() => viewer.current?.clearTape()} onDone={() => measure(false)} />}
-      {ui.target && !measuring && (
+      {aim && !measuring && (
         <div className="float hud-top">
           <Navigation size={16} color="var(--accent)" />
           <div className="grow ellipsis">
-            <b>{targetName(p, ui.target)}</b>
+            <b>{targetName(p, aim)}</b>
           </div>
           <button className="btn sm primary" onClick={() => viewer.current?.teleport(ui.target!)}>
             Go

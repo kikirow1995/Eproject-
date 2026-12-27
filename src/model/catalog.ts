@@ -219,6 +219,8 @@ export const QUICK_KINDS: { id: string; name: string }[] = [
 const QUICK_NAME: Record<string, string> = Object.fromEntries([...GARDEN_KINDS, ...QUICK_KINDS, ...SITE_KINDS].map((k) => [k.id, k.name]))
 
 /** A short everyday name for an item. */
+/** Not a kind at all: something a customer would like, in their own words (see wishes.ts). */
+export const OTHER = 'other'
 export const kindName = (id: string): string => QUICK_NAME[id] ?? pointKind(id).name ?? pointKind(id).label
 
 export const ROOM_TYPES: { id: RoomType; label: string; color: string; open?: boolean }[] = [

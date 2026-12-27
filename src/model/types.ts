@@ -979,6 +979,8 @@ export interface Project {
   notebook?: Note[]
   /** What the customer has asked for in the app that has been put on it already, so that each is only put on once. */
   asked?: ID[]
+  /** What the customer would like, shown where they would like it (see wishes.ts). None of it is on the drawing yet. */
+  wishes?: Wish[]
   photos?: Photo[]
   /** What the job is priced at, and any more quotes and invoices on it (see papers.ts). */
   quote?: Quote
@@ -1394,6 +1396,22 @@ export interface CertTemplate {
   updated: string
 }
 
+/** Something a customer would like, at the place they would like it. */
+export interface Wish extends Placed {
+  id: ID
+  /** One of the kinds in the catalogue, or 'other': something in their own words. */
+  kind: string
+  words?: string
+  /** What it is about, where it is to do with something that is there already. */
+  on?: { t: 'point' | 'board' | 'asset'; id: ID }
+  /** The request it was sent with. Not set: it has not been sent. */
+  ask?: ID
+  /** What it is on the electrician's drawing, once it has been put there. */
+  got?: ID
+  /** The electrician has left it out. */
+  out?: true
+}
+
 export type Selection =
   | { t: 'room'; id: ID }
   | { t: 'opening'; id: ID }
@@ -1405,6 +1423,8 @@ export type Selection =
   | { t: 'obs'; id: ID }
   /** A note put down on the plan. */
   | { t: 'note'; id: ID }
+  /** Something a customer would like there. */
+  | { t: 'wish'; id: ID }
   | { t: 'building'; id: ID }
   /** One of the roofs of a building: `part` is which of them, in the list of them that `roofForm` makes. */
   | { t: 'roof'; id: ID; part: number }

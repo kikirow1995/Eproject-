@@ -157,7 +157,7 @@
   z-index: 1;
   background: rgb(16 20 26 / 0.45);
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .sides {
     --bar: 45px;
   }

@@ -4,7 +4,8 @@
 import { memo } from 'react'
 import { ASSET_CATEGORY, FAN_SWEEP, pointKind } from '../model/catalog'
 import { isCeilingFan, type Way } from '../model/lighting'
-import type { Asset, Board, Cable, ID, Point, Vec2 } from '../model/types'
+import type { Asset, Board, Cable, ID, Point, Vec2, Wish } from '../model/types'
+import { OTHER, WISH_COLOR } from '../model/wishes'
 import { NAMED_FROM, boardOff, boardWords, equipAt, letterAt, nameAt, offWall, symSize, turnOf } from './marks'
 import { AssetSymbol, BoardSymbol, PointSymbol } from './symbols'
 
@@ -73,6 +74,41 @@ export function NoteMark({ color, selected }: { color: string; selected: boolean
       <path d="M -0.95 -0.95 H 0.95 V 0.3 L 0.3 0.95 H -0.95 Z" fill={color} stroke={selected ? '#fff' : 'rgba(0,0,0,.55)'} strokeWidth={selected ? 2.4 : 1} vectorEffect="non-scaling-stroke" />
       <path d="M 0.95 0.3 H 0.3 V 0.95 Z" fill="rgba(0,0,0,.35)" />
       <path d="M -0.5 -0.4 H 0.5 M -0.5 0 H 0.5 M -0.5 0.4 H 0" stroke="#111" strokeWidth={1.3} fill="none" vectorEffect="non-scaling-stroke" />
+    </g>
+  )
+}
+
+/** Something a customer would like: a plus in a ring. */
+const WishMark = ({ selected }: { selected: boolean }) => (
+  <g strokeLinecap="round">
+    <circle r={0.92} fill={WISH_COLOR} stroke={selected ? '#fff' : 'rgba(0,0,0,.6)'} strokeWidth={selected ? 2.4 : 1.2} vectorEffect="non-scaling-stroke" />
+    <path d="M 0 -0.45 V 0.45 M -0.45 0 H 0.45" stroke="#0b1a14" strokeWidth={2.2} vectorEffect="non-scaling-stroke" />
+  </g>
+)
+
+/** Something a customer would like, drawn as it would be if it were there, with a mark on it to say that it is not. `flat`: how big on a wall that is being looked at. */
+export function WishItem({ w, k, selected, out = 0, flat }: { w: Wish; k: number; selected: boolean; out?: number; flat?: number }) {
+  const sym = flat ?? symSize(k)
+  if (w.kind === OTHER)
+    return (
+      <g data-hit={`wish:${w.id}`} transform={`translate(${w.x} ${w.y})`} style={{ cursor: 'pointer' }}>
+        <g transform={`scale(${sym * 1.05})`}>
+          <WishMark selected={selected} />
+        </g>
+        <circle r={15 / k} fill="transparent" />
+      </g>
+    )
+  const off = flat ? { x: 0, y: 0 } : offWall(w.kind, w.angle, sym, out)
+  return (
+    <g data-hit={`wish:${w.id}`} transform={`translate(${w.x + off.x} ${w.y + off.y})`} style={{ cursor: 'pointer' }}>
+      <circle r={sym * 1.75} fill={selected ? 'var(--blue-soft)' : `${WISH_COLOR}29`} stroke={selected ? 'var(--blue)' : WISH_COLOR} strokeWidth={1.5} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+      <g transform={`scale(${sym})`}>
+        <PointSymbol kind={w.kind} color={WISH_COLOR} selected={selected} turn={flat ? undefined : turnOf(w.kind, w.angle)} />
+      </g>
+      <g transform={`translate(${sym * 1.35} ${-sym * 1.35}) scale(${sym * 0.62})`}>
+        <WishMark selected={false} />
+      </g>
+      <circle r={15 / k} fill="transparent" />
     </g>
   )
 }

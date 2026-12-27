@@ -19,6 +19,14 @@ const WORDS = 395
 const PICTURES = 165
 /** Less height than this, and the buttons down the right-hand side do not fit one over the other. */
 const LOW = 272
+/** And less than this over the tools, not even in two columns: they go in a row. */
+const FLAT = 196
+/** Next to nothing: the tools have it all, until their drawer is shut. */
+const NONE = 60
+/** Less than this between the tools and the edge, with no height either, and what a tool is for does not fit in words. */
+const THIN = 300
+/** The same on foot, with the small map up there as well. */
+const THIN_WALK = 440
 /** On an upright phone, less than this and what is over the plan is set closer. */
 const SHORT = 472
 /** In 3D there, what is needed over the tools for the heading, the small map and the buttons: with those in one column, and in two. */
@@ -46,11 +54,15 @@ export function sayRoom(ws: HTMLElement, gone?: Element): void {
   // a small phone, or any with a strip over the page: the demo, or the way back to where somebody was. In 3D what there is of it is what is over the tools
   const upright = window.matchMedia(PHONE).matches
   const plan = ws.classList.contains('plan2d')
+  const walking = ws.classList.contains('walking')
   const tall = ws.clientHeight - (down ?? 0)
   ws.toggleAttribute('data-short', plan ? ws.clientHeight < SHORT : tall < COLUMN)
   ws.toggleAttribute('data-snug', (plan ? ws.clientHeight : tall) < (upright ? BOTH : PAIR))
   const low = tall < (upright && !plan ? MAP : LOW)
   ws.toggleAttribute('data-low', low)
+  ws.toggleAttribute('data-flat', upright && tall < FLAT)
+  ws.toggleAttribute('data-full', upright && tall < NONE)
+  ws.toggleAttribute('data-thin', walking ? left < (low ? THIN_WALK : THIN) : low && left < THIN)
   // on foot, the stick beside the details of something; and beside the tray
   const free = left - STICK - (low ? TWO : BUTTONS)
   ws.toggleAttribute('data-narrow', free < DETAILS)

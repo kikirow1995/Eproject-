@@ -3,15 +3,16 @@
 // down on the job: the remarks typed against items, the observations dropped on
 // the plan, and the hold-ups recorded in the daily log.
 
-import { type Put, closestOnSeg, pointInPoly, polyArea, roomAt, roomForItem, roomNameAt, toSite, v } from '../geom/geom'
+import { cablePath, worldPos } from '../elec/routes'
+import { type Put, closestOnSeg, fromSite, pointInPoly, polyArea, roomAt, roomForItem, roomNameAt, round, toSite, v } from '../geom/geom'
 import { certShort, certTitle } from '../certs/names'
 import { kindName, pointKind } from './catalog'
-import { GROUND_KIND } from './ground'
+import { GROUND_KIND, groundHeight } from './ground'
 import { addObservation, circuitRef, nowIso, severalBuildings as several, uid } from './ops'
 import { ROAD_KIND } from './site'
 import type { Target } from './store'
 import { knownHere, whoIsHere } from '../platform/me'
-import type { Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Observation, Project, Settings, Vec2 } from './types'
+import type { Building, Certificate, ID, Level, Note, NoteKind, NoteOn, ObsCode, Observation, Project, Settings, Vec2, Vec3 } from './types'
 
 export const NOTE_KINDS: { id: NoteKind; label: string; plural: string; color: string; hint: string }[] = [
   { id: 'note', label: 'Note', plural: 'Notes', color: '#38bdf8', hint: 'Kept for reference' },
@@ -188,8 +189,77 @@ export function aboutAt(p: Project, at: Spot): Note['on'] {
   return g ? { t: 'ground', id: g.id } : { t: 'building', id: b.id }
 }
 
-/** Move a note that was put down somewhere. What it is about goes with where it is, unless something else has been chosen. */
+type NoteSpot = NonNullable<Note['at']>
+
+/**
+ * The place on a cable nearest to somewhere on the site: `y` is how high that is, where it is known. With no such place, half-way
+ * along it. A cable goes from storey to storey, so which one that is on goes by how high it is there; `on` is the one it is being
+ * looked at on, which it stays on for as long as it is in it, over its ceiling or under its floor.
+ */
+export function onCable(p: Project, id: ID | undefined, near?: { x: number; z: number; y?: number }, on?: { levelId: ID }): NoteSpot | undefined {
+  const c = p.cables.find((x) => x.id === id)
+  const path = c ? cablePath(p, c, p.circuits.find((x) => x.id === c.circuitId)) : []
+  if (!c || !path.length) return undefined
+  let at: Vec3 = path[0]
+  let best = Infinity
+  let left = path.reduce((L, q, i) => (i ? L + Math.hypot(q.x - path[i - 1].x, q.y - path[i - 1].y, q.z - path[i - 1].z) : 0), 0) / 2
+  for (let i = 1; i < path.length; i++) {
+    const [a, b] = [path[i - 1], path[i]]
+    const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }
+    const long = Math.hypot(d.x, d.y, d.z)
+    if (!long) continue
+    // seen from above, how high it is says nothing
+    const up = near?.y === undefined ? 0 : 1
+    const sq = d.x * d.x + d.z * d.z + up * d.y * d.y
+    const t = near ? (sq ? Math.min(1, Math.max(0, ((near.x - a.x) * d.x + (near.z - a.z) * d.z + up * ((near.y ?? 0) - a.y) * d.y) / sq)) : 0) : left / long
+    const q = { x: a.x + d.x * t, y: a.y + d.y * t, z: a.z + d.z * t }
+    if (near) {
+      const off = Math.hypot(q.x - near.x, up * (q.y - (near.y ?? 0)), q.z - near.z)
+      if (off >= best - 0.005) continue
+      best = off
+      at = q
+    } else if (left <= long) {
+      at = q
+      break
+    }
+    left -= long
+  }
+  // indoors if it is over or under a room there, and otherwise out in the grounds; or, with neither, in the building it starts in
+  const ends = [c.a, c.b].flatMap((n) => (n.t === 'b' ? p.boards : p.points).find((x) => x.id === n.id)?.buildingId ?? [])
+  const site = v(at.x, at.z)
+  const over = (b: Building) => b.levels.some((l) => l.rooms.some((r) => pointInPoly(fromSite(b, site), r.poly)))
+  const inWall = (b: Building) => b.levels.some((l) => l.rooms.some((r) => r.poly.some((q, i) => closestOnSeg(fromSite(b, site), q, r.poly[(i + 1) % r.poly.length]).d < 0.3)))
+  const houses = p.buildings.filter((x) => !x.grounds)
+  const b = houses.find(over) ?? houses.find(inWall) ?? p.buildings.find((x) => x.grounds && ends.includes(x.id)) ?? p.buildings.find((x) => ends.includes(x.id))
+  if (!b) return undefined
+  const own = fromSite(b, site)
+  const up = [...b.levels].sort((x, y) => x.elevation - y.elevation)
+  const l = up.find((x) => x.id === on?.levelId && at.y > x.elevation - 0.6 && at.y < x.elevation + x.height + 0.6) ?? up.findLast((x) => x.elevation <= at.y + 0.02) ?? up[0]
+  const ground = b.grounds ? groundHeight(p, site) : 0
+  return { buildingId: b.id, levelId: l.id, x: round(own.x, 0.001), y: round(own.y, 0.001), h: round(at.y - l.elevation - ground, 0.001) }
+}
+
+/**
+ * Where a note is marked: where it was put down, or, for one about a cable, on the cable, wherever that runs now. A cable over the
+ * ceiling or under the floor has it hanging just below the one or standing on the other, where it can be seen and tapped.
+ */
+export function noteAt(p: Project, n: Pick<Note, 'on' | 'at'>): Note['at'] {
+  if (n.on.t !== 'cable') return n.at
+  const was = n.at && worldPos(p, { ...n.at, h: n.at.h ?? MARK_H, angle: 0 })
+  const at = onCable(p, n.on.id, was, n.at)
+  if (!at) return n.at
+  const { b, l } = storeyOf(p, at)
+  const low = Math.max(0.05, at.h ?? 0)
+  return { ...at, h: b?.grounds || !l ? low : Math.min(low, Math.max(0.05, l.height - 0.4)) }
+}
+
+/** Move a note that was put down somewhere, or one that is marked on a cable. What it is about goes with where it is, unless something else has been chosen. */
 export function setNotePlace(p: Project, n: Note, at: MarkAt) {
+  if (n.on.t === 'cable') {
+    const now = noteAt(p, n)
+    if (now) n.at = { ...now, ...at }
+    return
+  }
   if (!n.at) return
   const was = aboutAt(p, n.at)
   n.at = { ...n.at, ...at }

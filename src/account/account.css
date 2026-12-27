@@ -212,3 +212,43 @@
 .ask-kind .small {
   display: block;
 }
+/* what has been shown on a build and asked for: how many of what, and where */
+.wants {
+  display: grid;
+  gap: 6px;
+}
+.wants > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* a customer's one tool: a button with all of its words on it, until there is something in hand */
+.wish-dock.toolbar.dk-shut .tool,
+.wish-dock.toolbar.dk-bar.dk-shut .tool {
+  flex-direction: row;
+  gap: 8px;
+  width: auto;
+  padding: 0 12px;
+  color: var(--text);
+}
+.wish-dock.toolbar.dk-shut .tool > span {
+  font-size: 13px;
+  white-space: nowrap;
+}
+/* what there is to send stands out from the rest of them */
+.wish-dock .tool.wish-send {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.wish-dock .tool.wish-send:disabled {
+  background: none;
+  color: inherit;
+}
+/* what can be done with a build: side by side where there is the width, and to the edge where there is not */
+.who .build-acts > .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.wish-tray .tray-foot {
+  flex-wrap: nowrap;
+}

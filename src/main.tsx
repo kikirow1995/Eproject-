@@ -8,6 +8,7 @@ import { soon } from './ui/lazy'
 // listens for the browser's offer to install from the very start, before any screen asks
 import './platform/install'
 import { watchKeyboard } from './platform/keyboard'
+import { watchScreen } from './platform/screen'
 import { watchForOpening } from './platform/opening'
 import { watchForFeedback } from './features/feedback'
 import { watchForNewer } from './platform/newer'
@@ -42,6 +43,7 @@ window.addEventListener('orientationchange', () => window.setTimeout(settle, 250
 window.visualViewport?.addEventListener('resize', () => window.setTimeout(settle, 60))
 
 watchKeyboard()
+watchScreen()
 watchForOpening()
 watchForFeedback()
 

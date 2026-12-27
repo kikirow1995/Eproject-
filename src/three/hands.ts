@@ -12,6 +12,7 @@ import type { Hit3D } from '../model/place'
 import { ARROWS, nudge, paceOf } from '../model/placing'
 import { readOnly, useStore, type Tool } from '../model/store'
 import type { ID, Vec2, Vec3 } from '../model/types'
+import { OTHER } from '../model/wishes'
 import { DRAGGED, usePlanTools, type Spot, type Surface, type Tools } from '../plan/tools'
 import { dialogOpen } from '../ui/kit'
 import { wallAlong } from './parts'
@@ -25,13 +26,14 @@ export const ON_FLOOR = new Set<Tool>(['wall', 'room', 'poly', 'stairs', 'label'
 export const ON_ROOF = new Set<Tool>(['rooflight', 'dormer'])
 
 /** What is small enough to be taken hold of by any part of it, once it has been picked. */
-const SMALL = new Set(['point', 'board', 'asset', 'obs', 'note'])
+const SMALL = new Set(['point', 'board', 'asset', 'obs', 'note', 'wish'])
 /** Which of the things tapped mean something to each tool. */
 const MEANT: Partial<Record<Tool, RegExp>> = {
   point: /^(point|board):/,
   board: /^(point|board):/,
   obs: /^(point|board|asset):/,
-  note: /^(point|board|asset):/,
+  note: /^(point|board|asset|cable):/,
+  wish: /^(point|board|asset|wish):/,
   connect: /^(point|board|tail):/,
   select: /^point:/,
 }
@@ -167,6 +169,11 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         }
         case 'asset':
           return held()
+        case 'wish': {
+          const w = p.wishes?.find((q) => q.id === id)
+          if (!w || w.kind === OTHER) return { on: 'face' }
+          return !onGrounds && pointKind(w.kind).mount === 'wall' ? { on: 'wall', own: v(w.x, w.y) } : flat(placeOf(p, { t: 'wish', id })?.pos.y)
+        }
         case 'obs':
         case 'note':
           return { on: 'face' }
@@ -203,7 +210,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
       return b && !b.grounds ? `building:${b.id}` : null
     }
     /** What a place comes to for the tool in hand, if that is anything to it. */
-    const meant = (f: Found, tool: Tool) => (f.hit && MEANT[tool]?.test(f.hit) && (f.right || (tool !== 'point' && tool !== 'board')) ? f.hit : null)
+    const meant = (f: Found, tool: Tool) => (f.hit && MEANT[tool]?.test(f.hit) && (f.right || f.hit.startsWith('wish:') || (tool !== 'point' && tool !== 'board' && tool !== 'wish')) ? f.hit : null)
     /** On foot, what is drawn goes on the storey that is stood on. */
     const stood = () => {
       const pose = walk ? useWalking.getState().pose : null
@@ -232,7 +239,8 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         const { ui } = now.current
         const { tool, selection: sel } = ui
         poked = undefined
-        if (ui.operate || readOnly(useStore.getState())) return false
+        // in a copy that is only to look at, the one thing to take hold of is what its customer would like
+        if (ui.operate || (readOnly(useStore.getState()) && sel?.t !== 'wish')) return false
         const take = (hit: string | null, w: Way) => {
           const s = along(x, y, w)
           if (!s) return false
@@ -261,7 +269,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
           const hit = whole(vw.find(x, y, { solid: true }).hit)
           return !!hit && take(hit, wayOf(hit))
         }
-        if (tool !== 'select' || ui.pickGroup || !sel || !SMALL.has(sel.t)) return false
+        if ((tool !== 'select' && !(tool === 'wish' && sel?.t === 'wish')) || ui.pickGroup || !sel || !SMALL.has(sel.t)) return false
         const { hit } = vw.find(x, y)
         return hit === `${sel.t}:${sel.id}` && take(hit, wayOf(hit))
       },
@@ -312,7 +320,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         const { ui, p } = now.current
         const { tool } = ui
         // with nothing in hand a tap picks something, or is somewhere to go: the view sees to that
-        if (ui.operate || readOnly(useStore.getState()) || (tool === 'select' && !ui.pickGroup)) return false
+        if (ui.operate || (readOnly(useStore.getState()) && tool !== 'wish') || (tool === 'select' && !ui.pickGroup)) return false
         if (ON_FLOOR.has(tool)) {
           stood()
           const s = along(x, y, { on: 'floor' })
@@ -324,7 +332,12 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
           if (site) now.current.tapAt({ x, y, site, hit: null })
           return true
         }
-        const f = vw.find(x, y, { wide, solid: true, tails: tool === 'connect' })
+        let f = vw.find(x, y, { wide, solid: true, tails: tool === 'connect' })
+        // cables are in nobody's way, but a note can be about one of them
+        if (tool === 'note' && !meant(f, tool)) {
+          const run = vw.find(x, y, { wide })
+          if (run.hit?.startsWith('cable:')) f = run
+        }
         if (tool === 'site') {
           now.current.tapAt({ x, y, site: f.at ? siteOf(f.at) : v(0, 0), hit: whole(f.hit) })
           return true
@@ -342,7 +355,7 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         const on = hit ? homeOf(p, picked(hit)) : tool === 'door' || tool === 'window' || tool === 'connect' ? f.on : undefined
         if (on) surface.goTo(on.buildingId, on.levelId)
         if ((tool === 'door' || tool === 'window') && !f.on) useStore.getState().toast('Tap on a wall to add it there.')
-        else now.current.tapAt({ x, y, site: siteOf(f.at), hit, on: tool === 'obs' || tool === 'note' ? markOn(f) : tool === 'connect' ? onRun(x, y, f.on) : f.on })
+        else now.current.tapAt({ x, y, site: siteOf(f.at), hit, on: tool === 'obs' || tool === 'note' ? markOn(f) : tool === 'connect' ? onRun(x, y, f.on) : f.on, high: f.at.y })
         return true
       },
       drawn: () => drawn.current(),

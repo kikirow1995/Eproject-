@@ -43,7 +43,11 @@ import { LabelSheet } from './LabelSheet'
 import { ItemTray, PalettePanel } from './ItemTray'
 import { NewCircuitModal } from './NewCircuit'
 import { UndoRedo } from '../ui/Undo'
+import { useRole } from '../account/state'
+import { OTHER } from '../model/wishes'
+import { WishBar } from './Wishes'
 
+const Propose = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Propose'))) : undefined
 const View3D = lazy(() => twice(() => import('../three/View3D')).then((m) => ({ default: m.View3D })))
 
 /** What a storey can be looked at as: its plan, its ceiling, what is under its floor, or any one wall. */
@@ -94,6 +98,9 @@ export function ModelTab() {
   useEffect(() => {
     if (told) setTip('off')
   })
+  // a customer with an account can show what they would like on their own copy, and send it
+  const role = useRole()
+  const proposes = !!Propose && role === 'customer' && !!p.shared
   const { setUi } = useStore.getState()
   const [newCircuit, setNewCircuit] = useState(false)
   const building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
@@ -219,7 +226,7 @@ export function ModelTab() {
       </div>
     )
   const is2d = ui.mode === '2d'
-  const tool = TOOLS.find((t) => t.id === ui.tool)!
+  const tool = TOOLS.find((t) => t.id === ui.tool)
   const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
   const hasBar =
     !ui.operate && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
@@ -267,18 +274,19 @@ export function ModelTab() {
       pickWall: false,
       tool: WALL_TOOLS.includes(ui.tool) ? ui.tool : 'select',
       // a ceiling light cannot go on a wall: hold a socket instead
-      ...(pointKind(ui.placeKind).mount !== 'wall' ? { placeKind: 'socket2' } : {}),
+      ...(pointKind(ui.placeKind).mount !== 'wall' && ui.placeKind !== OTHER ? { placeKind: 'socket2' } : {}),
     })
   }
   /** Adding electrical items, on the plan or in 3D. */
-  const tray = ui.tool === 'point' || ui.tool === 'board'
+  const wishing = ui.tool === 'wish'
+  const tray = ui.tool === 'point' || ui.tool === 'board' || wishing
   const hiddenCount = Object.values(ui.hidden).filter(Boolean).length + (ui.solo ? 1 : 0)
   const solo = ui.solo ? p.circuits.find((c) => c.id === ui.solo) : undefined
 
-  let hint = ro ? (tip === 'on' ? 'Tap anything to see what it is and what was measured there' : '') : tool.hint
+  let hint = ro ? (tip === 'on' ? 'Tap anything to see what it is and what was measured there' : '') : (tool?.hint ?? '')
   if (tray) hint = placeHint(ui.tool === 'board' ? 'board' : ui.placeKind, !is2d, onGrounds, ui.placeH?.kind === ui.placeKind ? ui.placeH.h : undefined)
   if (!is2d && !ro) hint = HINT_3D[ui.tool] ?? hint
-  if (onWall) hint = ro ? '' : (WALL_HINT[ui.tool] ?? '')
+  if (onWall) hint = wishing ? (ui.placeKind === OTHER ? hint : (WALL_HINT.point ?? '')) : ro ? '' : (WALL_HINT[ui.tool] ?? '')
   else if (voidFace && ui.tool === 'select')
     hint = voidFace === 'ceiling' ? 'Above the ceiling. Runs up here are drawn in full, the rest dotted — a dot marks where each comes up a wall' : 'Under the floor. Runs down here are drawn in full, the rest dotted — a dot marks where each comes down'
   else if (voidFace && ui.tool === 'connect')
@@ -326,7 +334,7 @@ export function ModelTab() {
         <Seg<Mode>
           value={ui.mode}
           // on the plan of a copy that is only to look at there is nothing to put the tape measure down with
-          onChange={(m) => setUi({ mode: m, tool: IN_HAND.includes(ui.tool) && !(ro && m === '2d') ? ui.tool : 'select' })}
+          onChange={(m) => setUi({ mode: m, tool: IN_HAND.includes(ui.tool) && !(ro && m === '2d' && ui.tool === 'measure') ? ui.tool : 'select' })}
           options={[
             { value: '2d', label: 'Plan' },
             { value: '3d', label: '3D' },
@@ -354,6 +362,7 @@ export function ModelTab() {
           </button>
         </div>
       )}
+      {!ro && <WishBar />}
       <div ref={holder} className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
         {is2d ? (
           onWall ? (
@@ -367,6 +376,11 @@ export function ModelTab() {
           </Suspense>
         )}
 
+        {proposes && !ui.operate && (
+          <Suspense fallback={null}>
+            <Propose />
+          </Suspense>
+        )}
         {!ro && !ui.operate && <Dock onWall={onWall} onGrounds={onGrounds} />}
 
         {showFaces && (
@@ -388,7 +402,7 @@ export function ModelTab() {
         )}
         <BackToWalk />
 
-        {(is2d || !ro) && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && (
+        {(is2d || !ro || wishing) && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && (
           <div className="float hint">
             {hint}
             {!is2d && !ro && DRAGGED.has(ui.tool) && <div className="muted">{turnWith(ui.mode)}</div>}
@@ -644,7 +658,7 @@ export function ModelTab() {
           </div>
         )}
 
-        {tray && <ItemTray onNewCircuit={() => setNewCircuit(true)} />}
+        {tray && !wishing && <ItemTray onNewCircuit={() => setNewCircuit(true)} />}
 
         {is2d && ui.diagram && <DiagramHud />}
         {is2d && ui.operate && <OperateHud />}

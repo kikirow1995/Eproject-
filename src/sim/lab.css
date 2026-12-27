@@ -485,7 +485,7 @@
 }
 
 /* a small screen: what is picked takes the place of the hint and of the parts, on the side away from it */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px), (max-height: 520px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px), (max-height: 520px) {
   .lab-top .title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -502,7 +502,7 @@
     display: none;
   }
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .lab-status {
     left: 8px;
     right: 8px;
@@ -568,7 +568,7 @@
   }
 }
 /* a phone on its side: the parts down the whole of one side, and what to do beside them */
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   .lab-palette {
     top: 10px;
     bottom: 10px;

@@ -1,14 +1,24 @@
 // The demo for somebody whose electrician uses the app: their builds, what is waiting for them, and how to ask for more.
 // It is also how an electrician sees what their customers get. Pat Lowe is signed in, with a house and a workshop.
 
+import { placeWish } from '../model/placing'
 import { useStore } from '../model/store'
-import { B, box, makeShow, T, type Section } from './step'
+import type { Placed } from '../model/types'
+import { OTHER } from '../model/wishes'
+import { B, box, makeShow, T, type Section, type Step } from './step'
 
 /** One of Pat’s two, already open. */
 const open = async (name: string) => {
   const s = useStore.getState()
   await s.openProject(s.index.find((m) => m.name === name)!.id)
 }
+/** Somewhere in the living room of the house. */
+const lounge = (x: number, y: number, h: number, angle: number): Placed => {
+  const b = useStore.getState().project!.buildings[0]
+  return { buildingId: b.id, levelId: b.levels[0].id, x, y, h, angle }
+}
+/** Over the living room, looking at its back wall. */
+const OVER: Step['shot'] = { from: [2.3, 6.2, -3.4], to: [2.5, 0.6, 2.9] }
 const HOUSE = '[data-build]{8 Orchard Road}'
 const WORKSHOP = '[data-build]{Workshop}'
 const QUOTE = '[data-sent]{Car charger}'
@@ -58,6 +68,45 @@ const SECTIONS: Section[] = [
         },
         then: '',
       },
+    ],
+  },
+  {
+    id: 'propose',
+    title: 'Show what you would like',
+    blurb: 'A socket here, a light there: put it on your home in 3D and send it',
+    steps: [
+      { title: 'Propose work', say: 'Would you like another socket, or a light somewhere? Propose work opens your home in 3D, with the things people ask for ready to pick.', at: `${HOUSE} button{Propose work}`, act: async (h) => {
+          await h.tap(`${HOUSE} button{Propose work}`)
+          await h.find('.wish-tray')
+        }, then: '.wish-tray', shot: OVER },
+      {
+        title: 'A socket here',
+        say: 'Pick what it is, then tap the spot. Put on as many as you like, and tap one to move it. You can do the same walking round, or on the plan.',
+        at: '[data-kind="socket2"]',
+        act: async (h) => {
+          await h.tap('[data-kind="socket2"]')
+          await h.wait(500)
+          placeWish('socket2', lounge(4.5, 2.7, 0.45, Math.PI))
+        },
+        then: '',
+      },
+      {
+        title: 'Or say it in your own words',
+        say: 'For anything else, tap Something else and then the spot, and write what you would like there.',
+        at: T('wish-own'),
+        act: async (h) => {
+          await h.tap(T('wish-own'))
+          await h.wait(500)
+          placeWish(OTHER, lounge(1.4, 3.94, 1.7, -Math.PI / 2))
+          await h.type('.inspector textarea', 'Two lights on this wall, to read by')
+        },
+        then: '.inspector',
+      },
+      { title: 'Send it', say: 'Nobody sees any of it until you press Send. It all goes as one request, and you can put photos with it.', at: T('propose-send'), act: async (h) => {
+          await h.tap(T('propose-send'))
+          await h.find(T('ask-send'))
+        }, then: '.modal' },
+      { title: 'In the very same places', say: 'They see each thing where you put it, on their own drawing. Until they answer, you can still move something or add to it.', at: T('ask-send'), act: (h) => h.tap(T('ask-send')), then: '' },
     ],
   },
   {
@@ -153,10 +202,10 @@ const SECTIONS: Section[] = [
 export const CUSTOMER = makeShow({
   id: 'customer',
   title: 'Your builds',
-  blurb: 'Look round your home in 3D, find your certificates, say yes to a quote, and ask for something.',
+  blurb: 'Look round your home in 3D, show what you would like and where, find your certificates, and say yes to a quote.',
   as: 'customer',
   sections: SECTIONS,
 })
 
 /** How the same demo is offered to an electrician. */
-export const THEIRS = { ...CUSTOMER, title: 'What your customers see', blurb: 'The app as a customer has it: their home in 3D, their certificates, your quotes, and asking you for something.' }
+export const THEIRS = { ...CUSTOMER, title: 'What your customers see', blurb: 'The app as a customer has it: their home in 3D, their certificates, your quotes, and showing you what they would like.' }

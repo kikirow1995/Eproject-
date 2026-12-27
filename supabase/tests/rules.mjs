@@ -489,13 +489,16 @@ is('but not what it cost, or how it stands', [(await carol.set(`requests?id=eq.$
 // ── asking for work ──
 const wanda = await join('wanda', { role: 'customer' })
 const want = (more = {}) => ({ kind: 'fault', firm_id: firmA, title: 'No lights upstairs', details: 'Since last night', ...more })
-is('somebody that nobody has sent anything has nobody to ask', [(await wanda.rpc('my_electricians')).data, (await wanda.add('requests', want())).ok], [[], false])
+// the first there was, where this has been run here before
+const creators = sql('select private.creators_firm()')
+const known = async (who) => (await who.rpc('my_electricians')).data.filter((x) => !x.creator)
+is('somebody that nobody has sent anything has only the creator to ask', [(await wanda.rpc('my_electricians')).data.map((x) => [x.id, x.creator]), (await wanda.add('requests', want())).ok], [[[creators, true]], false])
 await anna.set(`firms?id=eq.${firmA}`, { company: { name: 'Anna Electrical', phone: '01632 960001', email: 'hello@example.com', website: '', logo: 'data:image/png;base64,AAAA', registration: 'X1' } })
 await anna.add('papers', { firm_id: firmA, job_id: 'j1', paper_id: 'wanda', kind: 'quote', number: 'Q9', title: 'Lights', total_pence: 5000, until: '2099-01-01', customer_email: wanda.email, by_name: 'Anna Ltd' })
 const wandasQuote = sql(`select id from papers where customer_email='${wanda.email}'`)
-is('nor while a quote is still on its way', (await wanda.rpc('my_electricians')).rows, 0)
+is('nor while a quote is still on its way', (await known(wanda)).length, 0)
 await anna.set(`papers?id=eq.${wandasQuote}`, { ready: true })
-is('once there is one they know who it is from, and how to reach them', (await wanda.rpc('my_electricians')).data, [{ id: firmA, name: 'Anna Electrical', phone: '01632 960001', email: 'hello@example.com', website: '' }])
+is('once there is one they know who it is from, and how to reach them', await known(wanda), [{ id: firmA, name: 'Anna Electrical', phone: '01632 960001', email: 'hello@example.com', website: '', creator: false }])
 is('they have not paid for anything', (await wanda.stand()).may, false)
 const f1 = (await wanda.add('requests', want())).data[0]
 is('and can ask, with nothing to pay', [f1.status, f1.fee_pence, f1.firm_id, f1.job_id, f1.kind], ['draft', 0, firmA, null, 'fault'])
@@ -522,13 +525,31 @@ await wanda.rpc('send_request', { request: f2.id })
 is('until then it is', (await wanda.del(`requests?id=eq.${f2.id}`)).rows, 1)
 is('one about a build of theirs says which', (await carol.add('requests', want({ copy_id: c1.id, firm_id: undefined, title: 'A socket is loose' }))).data[0]?.job_id, 'j1')
 
+// ── showing what they would like on a build ──
+// in the order that the database gives it back
+const see = { h: 0.45, x: 1, y: 2, id: 'w1', kind: 'socket2', angle: 0, where: 'Kitchen', levelId: 'l', buildingId: 'b' }
+const work = (more = {}) => ({ kind: 'work', copy_id: c1.id, firm_id: creators, title: 'A socket', wants: [see], ...more })
+const w1 = (await carol.add('requests', work())).data[0]
+is('about a build by an engineer it can go to the creator, and still says whose job it is', [w1?.firm_id, w1?.job_firm, w1?.job_id, w1?.wants], [creators, firmA, 'j1', [see]])
+is('or to whoever made it', [(await carol.add('requests', work({ firm_id: firmA }))).data[0]].map((r) => [r?.firm_id, r?.job_firm]), [[firmA, null]])
+is('but to nobody else: it goes to whoever made it', (await carol.add('requests', work({ firm_id: firmB }))).data[0]?.firm_id, firmA)
+is('nor can they say whose job it is', (await carol.add('requests', work({ job_firm: firmB }))).ok, false)
+is('work by others to be put on a build is for whoever made it', (await carol.add('requests', { ...ask, firm_id: creators })).data[0]?.firm_id, firmA)
+is('somebody new can ask the creator', [(await dave.add('requests', want({ kind: 'work', firm_id: creators }))).data[0]].map((r) => [r?.firm_id, r?.job_id]), [[creators, null]])
+is('nobody shows things on a build that is not theirs', (await dave.add('requests', work())).ok, false)
+is('it is a list, and not without end', [(await carol.add('requests', work({ wants: { a: 1 } }))).ok, (await carol.add('requests', work({ wants: Array(101).fill(see) }))).ok, (await carol.add('requests', work({ wants: [{ ...see, words: 'x'.repeat(200001) }] }))).ok], [false, false, false])
+is('it is sent, and seen by the creator and not by the engineer', [(await carol.rpc('send_request', { request: w1.id })).ok, (await boss.get(`requests?id=eq.${w1.id}&select=wants,job_firm`)).data, (await anna.get(`requests?id=eq.${w1.id}&select=id`)).rows], [true, [{ wants: [see], job_firm: firmA }], 0])
+is('they can move something until it is answered', (await carol.set(`requests?id=eq.${w1.id}`, { wants: [{ ...see, x: 3 }] })).data[0]?.wants[0].x, 3)
+is('put on another job, it is about that one', [(await boss.add('jobs', job(creators, `own-${run}`))).ok, (await boss.rpc('move_request', { request: w1.id, what: { job: `own-${run}`, name: 'Own' } })).ok, (await boss.get(`requests?id=eq.${w1.id}&select=job_firm`)).data[0].job_firm], [true, true, null])
+is('once it is said yes to it stays as it was', [(await boss.rpc('answer_request', { request: w1.id, outcome: 'accepted' })).ok, (await carol.set(`requests?id=eq.${w1.id}`, { wants: [] })).rows], [true, 0])
+
 // ── a quote that has run out, and one whose job has gone ──
 sql(`update papers set until = '2020-01-01' where id='${wandasQuote}'`)
 is('a price that no longer stands cannot be said yes to', [(await wanda.rpc('answer_paper', { paper: wandasQuote, said: 'yes' })).ok, (await wanda.rpc('answer_paper', { paper: wandasQuote, said: 'no' })).ok], [false, true])
 sql(`update papers set until = '2099-01-01', answer = null where id='${wandasQuote}'`)
 is('what has been paid so far is said', [(await anna.set(`papers?id=eq.${wandasQuote}`, { paid_pence: 2000 })).rows, (await wanda.get('papers?select=paid_pence')).data], [1, [{ paid_pence: 2000 }]])
 sql(`update jobs set deleted_at = now() where firm_id='${firmA}' and id='j1'`)
-is('when the job is deleted, what was sent of it is out of their sight', [(await wanda.get('papers?select=id')).rows, (await wanda.rpc('answer_paper', { paper: wandasQuote, said: 'yes' })).ok, (await carol.get(`copies?id=eq.${c1.id}&select=id`)).rows, (await carol.file(`copies/${c1.id}/pic1`)).ok, (await wanda.rpc('my_electricians')).rows], [0, false, 0, false, 0])
+is('when the job is deleted, what was sent of it is out of their sight', [(await wanda.get('papers?select=id')).rows, (await wanda.rpc('answer_paper', { paper: wandasQuote, said: 'yes' })).ok, (await carol.get(`copies?id=eq.${c1.id}&select=id`)).rows, (await carol.file(`copies/${c1.id}/pic1`)).ok, (await known(wanda)).length], [0, false, 0, false, 0])
 is('and not out of the company’s', (await anna.get('papers?select=id')).rows > 0)
 sql(`update jobs set deleted_at = null where firm_id='${firmA}' and id='j1'`)
 is('put back, it is there again', [(await wanda.get('papers?select=id')).rows, (await carol.get(`copies?id=eq.${c1.id}&select=id`)).rows], [1, 1])

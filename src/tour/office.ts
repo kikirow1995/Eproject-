@@ -242,6 +242,18 @@ const CUSTOMERS: Section = {
     { title: 'They can ask you', say: 'A customer can ask for work, or tell you that something has gone wrong, from their own phone. It comes here, with their photos.', at: '[data-request]' },
     { title: 'Straight to a quote', say: 'Make a quote or a job from it, or give them a day. Their name, their address and what they wrote are already in it.', at: T('request-quote'), act: (h) => h.tap(T('request-quote')), then: '.page .card{What the client sees}' },
     {
+      title: 'They can show you',
+      say: 'Or they put what they would like on their home in 3D. Show it in 3D opens the job with each thing where they want it.',
+      ui: { screen: 'requests' },
+      at: T('request-3d'),
+      act: async (h) => {
+        await h.tap(T('request-3d'))
+        await h.find(T('wish-bar'))
+      },
+      then: T('wish-bar'),
+    },
+    { title: 'Put it on, or leave it out', say: 'One press puts it on the drawing, wired like anything else you put there. Go through them one by one, or put them all on together.', at: T('wish-on'), act: (h) => h.tap(T('wish-on')), then: T('wish-bar') },
+    {
       title: 'Let them look round',
       say: 'Give them a job and they have it in 3D, with their certificates. You choose what goes: the readings, the notes, the photos. They can change nothing.',
       act: async (h) => {

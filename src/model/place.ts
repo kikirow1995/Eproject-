@@ -3,7 +3,7 @@
 
 import { findLevel } from '../elec/routes'
 import { dist, levelWalls, nearestWall, pointInPoly, round, snapV, v } from '../geom/geom'
-import { kindName, pointKind } from './catalog'
+import { OTHER, kindName, pointKind } from './catalog'
 import { headAt } from '../geom/attic'
 import { retypeRecord } from './site'
 import type { Building, ID, Level, Placed, Point, Project, Vec2 } from './types'
@@ -95,6 +95,7 @@ export function placedIn3D(p: Project, kind: string, hit: Hit3D, high?: (at: Pla
 
 /** What to tell someone holding an item, in a line. `up`: how high it goes, where that is not as usual. */
 export function placeHint(kind: string, in3d: boolean, outdoors = false, up?: number): string {
+  if (kind === OTHER) return 'Tap the thing it is about, or the place'
   if (kind === 'board') return outdoors ? 'Tap the ground where the feeder pillar stands' : 'Tap a wall to mount the board there'
   const k = pointKind(kind)
   const name = kindName(kind)

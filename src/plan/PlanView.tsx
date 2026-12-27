@@ -16,7 +16,7 @@ import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
 import { cableMakeup, isSwitch, switchLetters, switchWays, tiedTo } from '../model/lighting'
-import { NOTE_KIND } from '../model/notes'
+import { NOTE_KIND, noteAt } from '../model/notes'
 import { setIsOn, workingOf } from '../model/operate'
 import { chainTail, sameNode } from '../model/ops'
 import { isLinked } from '../model/site'
@@ -32,7 +32,8 @@ import { GardenDefs, GardenLayer } from './GardenLayer'
 import { Handles, OutdoorHandles } from './Handles'
 import { guardTap, hitUnder, itemNear } from './hit'
 import { flatInk } from './ink'
-import { AssetItem, BoardItem, CableLine, NoteMark, PointItem, type DrawnCable } from './Items'
+import { AssetItem, BoardItem, CableLine, NoteMark, PointItem, WishItem, type DrawnCable } from './Items'
+import { OTHER, wishesOf } from '../model/wishes'
 import { boardOff, faceOut, offWall, symSize, turnOf } from './marks'
 import { KIT_NAMED_FROM, bandOf, blotsOf, kitOnScreen, kitSides, letterSides, onScreen, scalesOf } from './names'
 import { PointerSet, isMouseWheel } from './pointers'
@@ -448,11 +449,15 @@ export function PlanView() {
     // Safari reports a trackpad pinch as a gesture of its own
     let k0 = 0
     type GestureEvent = Event & { scale: number; clientX: number; clientY: number }
+    // zoomed in on the page itself, it is the page that two fingers are for
+    const page = () => document.documentElement.classList.contains('zoomed')
     const gStart = (e: Event) => {
+      if (page()) return
       e.preventDefault()
       k0 = viewRef.current.k
     }
     const gChange = (e: Event) => {
+      if (page()) return
       e.preventDefault()
       const ge = e as GestureEvent
       // fingers on a touch screen are followed as pointers: this is for the trackpad only
@@ -764,7 +769,8 @@ export function PlanView() {
     return whenSettled(() => {
       const now = useStore.getState().project
       const id = pickedId.slice(sel.t.length + 1)
-      const it = now && (sel.t === 'note' ? now.notebook?.find((x) => x.id === id)?.at : (sel.t === 'point' ? now.points : sel.t === 'board' ? now.boards : sel.t === 'asset' ? now.assets : sel.t === 'obs' ? now.observations : []).find((x) => x.id === id))
+      const note = sel.t === 'note' ? now?.notebook?.find((x) => x.id === id) : undefined
+      const it = now && (note ? noteAt(now, note) : (sel.t === 'point' ? now.points : sel.t === 'board' ? now.boards : sel.t === 'asset' ? now.assets : sel.t === 'obs' ? now.observations : sel.t === 'wish' ? (now.wishes ?? []) : []).find((x) => x.id === id))
       if (it?.x !== undefined && it.y !== undefined && it.levelId === level.id) return bringClear(toSite(building, v(it.x, it.y)), true)
       const on = sel.t === 'opening' ? level.openings.find((x) => x.id === id) : undefined
       if (on) return bringClear(toSite(building, v(on.x, on.y)), true)
@@ -1055,7 +1061,7 @@ export function PlanView() {
               .filter((b) => levelIds.has(b.levelId))
               .map((b) => <BoardItem key={b.id} b={b} k={k} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
             {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={p.assets} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
-            {(ui.tool === 'point' || ui.tool === 'board') && (
+            {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && (
               <Follow mouse={tools.mouse}>
                 {(under) => {
                   if (!under) return null
@@ -1084,16 +1090,21 @@ export function PlanView() {
                   </g>
                 ))}
             {ui.layers.obs &&
-              p.notebook?.map(
-                (n) =>
-                  n.at &&
-                  !n.done &&
-                  levelIds.has(n.at.levelId) && (
-                    <g key={n.id} data-hit={`note:${n.id}`} transform={`translate(${n.at.x} ${n.at.y}) scale(${sym * 1.05})`} style={{ cursor: 'pointer' }}>
-                      <NoteMark color={NOTE_KIND[n.kind].color} selected={sel?.t === 'note' && sel.id === n.id} />
-                    </g>
-                  ),
-              )}
+              p.notebook?.map((n) => {
+                const at = n.done ? undefined : noteAt(p, n)
+                if (!at || !levelIds.has(at.levelId)) return null
+                return (
+                  <g key={n.id} data-hit={`note:${n.id}`} transform={`translate(${at.x} ${at.y}) scale(${sym * 1.05})`} style={{ cursor: 'pointer' }}>
+                    <NoteMark color={NOTE_KIND[n.kind].color} selected={sel?.t === 'note' && sel.id === n.id} />
+                  </g>
+                )
+              })}
+
+            {wishesOf(p)
+              .filter((w) => levelIds.has(w.levelId))
+              .map((w) => (
+                <WishItem key={w.id} w={w} k={k} selected={sel?.t === 'wish' && sel.id === w.id} out={w.kind === OTHER ? 0 : faceOut(level, w)} />
+              ))}
 
             {/* What works what: a line from each switch to each light it switches */}
             {tied.arcs.length > 0 && (

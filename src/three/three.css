@@ -151,7 +151,7 @@
   right: calc(100% + 8px);
   bottom: 0;
   width: 232px;
-  max-height: calc(var(--room-h, 100vh) - 28px);
+  max-height: calc(var(--room-h, 600px) - 28px);
   padding: 4px;
   display: flex;
   flex-direction: column;
@@ -167,6 +167,27 @@
   grid-auto-flow: column;
   grid-template-rows: repeat(3, auto);
   justify-items: center;
+}
+/* on an upright phone with a keyboard's worth of it gone: in a row over the tools, and out of the way of whatever has been opened there */
+.workspace[data-flat]:not(.plan2d) {
+  --acts: 8px;
+}
+.workspace[data-flat] .hud-actions {
+  display: flex;
+  flex-direction: row;
+}
+.workspace[data-full] .hud-actions,
+.workspace[data-flat]:is(.has-tray, .has-wirebar, .operating, :has(> .hint, .diagram-hud, .show-round, .draw-bar, .inspector)) .hud-actions {
+  display: none;
+}
+.workspace[data-flat] .hud-more {
+  right: 0;
+  bottom: calc(100% + 6px);
+  max-height: calc(var(--room-h, 100%) - var(--dock-b, 60px) - 76px);
+}
+/* what the tool is for: beside the buttons where it would come down over them, and not at all where there is no place left for it */
+.workspace[data-low]:not(.plan2d) > .hint {
+  right: calc(var(--acts) + 8px);
 }
 /* nor for the map as well as whatever else has been opened */
 .workspace[data-low]:is(.has-tray, .operating) .minimap:not(.big),
@@ -229,7 +250,7 @@
 }
 /* With the width for it, the details of what was tapped open beside the buttons down the right-hand side, not over them.
    What is there otherwise moves along, or waits until they are shut. A panel put somewhere by hand is left where it was put. */
-@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
+@media (min-width: 761px), (min-width: 520px) and (max-height: 520px) {
   .workspace:not(.plan2d) > .inspector {
     right: calc(var(--acts, 68px) + 10px);
   }
@@ -357,7 +378,7 @@
   background: var(--panel-2);
 }
 
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .minimap.big {
     width: calc(100% - 20px);
     height: min(70%, calc(100vw - 20px));
@@ -450,13 +471,13 @@
 [data-snug] .view3d:has(> .diagram-hud) .minimap.low {
   display: none;
 }
-@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
+@media (min-width: 761px), (min-width: 520px) and (max-height: 520px) {
   [data-snug] .view3d:has(> .diagram-hud) .minimap:not(.big) {
     display: none;
   }
 }
 /* little height on an upright phone (see ui/room.ts): the buttons in two columns, with everything else above them */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   [data-short] .hud-actions {
     display: grid;
     grid-auto-flow: column;
@@ -466,9 +487,9 @@
   [data-short] .hud-more {
     right: 0;
     bottom: calc(100% + 8px);
-    max-height: calc(var(--room-h, 100vh) - 176px);
+    max-height: calc(var(--room-h, 600px) - 176px);
     /* where there is not the room for them all, half of the next is seen: there are more to scroll to */
-    max-height: calc(round(down, var(--room-h, 100vh) - 200px, 38px) + 24px);
+    max-height: calc(round(down, var(--room-h, 600px) - 200px, 38px) + 24px);
   }
   [data-short] .hud-row {
     min-height: 38px;
@@ -509,7 +530,7 @@
     max-height: calc(100% - 68px - var(--over));
   }
 }
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   /* not the height for them all one under another */
   .hud-more {
     display: grid;

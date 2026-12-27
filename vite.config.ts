@@ -90,6 +90,8 @@ export default defineConfig((({ mode }: { mode: string }) => ({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // the styles are read as they are written by the tests that go over them: left out, they would be read as empty
+    css: { include: [/\?raw$/] },
     // a slow machine with everything running at once is not a fault
     testTimeout: 20000,
   },

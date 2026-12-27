@@ -70,7 +70,7 @@ export default function Paywall({ me, word }: { me: Standing; word?: string }) {
   const pack = usePack()
   const papers = usePapers((s) => !!s.list?.length)
   const asked = useRequests((s) => s.list)
-  const known = useElectricians((s) => !!s.list?.length)
+  const known = useElectricians((s) => !!s.list?.some((x) => !x.creator))
   const [waiting, setWaiting] = useState<{ id: string; name: string; by_name: string; shared_at: string }[]>()
   useEffect(() => {
     void db.rpc('waiting').then(({ data }) => setWaiting((data as typeof waiting | null) ?? []))

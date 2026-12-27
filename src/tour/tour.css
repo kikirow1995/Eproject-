@@ -15,7 +15,7 @@ html.touring :is(.find, .find-scrim, .pdf-view, .photo-view) {
   top: var(--tour-h, 0px);
 }
 /* what the app says, and the way to undo it, goes below the bar and not behind it */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   html.touring .toast {
     top: calc(var(--tour-h, 0px) + 62px);
   }
@@ -316,7 +316,7 @@ html.touring body:has(.scrim) .toast {
   border-top: 1px solid var(--line);
 }
 
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   /* on a phone every line of height is the drawing's: the bar is kept as short as four lines of words allow */
   .tourbar {
     flex-direction: column;

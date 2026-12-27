@@ -71,9 +71,9 @@ export const TOOLS: ToolDef[] = [
 ]
 
 /** Tools that work on a wall looked at square-on. */
-export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset']
+export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset', 'wish']
 /** Tools that something in hand goes in with. It stays in hand from the plan to 3D, to be put in from either; what is drawn with is put down. */
-export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'door', 'window', 'asset', 'obs', 'note', 'measure']
+export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'door', 'window', 'asset', 'obs', 'note', 'wish', 'measure']
 /** Tools for the fabric of a building: no use out on the grounds. */
 export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'label', 'trace']
 /** Tools for the slopes of a roof: only for an attic, which has no storey above it for stairs to go to. */

@@ -210,7 +210,7 @@
   outline-offset: 2px;
 }
 /* a phone on its side: the picture down the left, as tall as the screen, and what goes with it beside it */
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   .photo-view {
     display: grid;
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(260px, 38%);
@@ -721,5 +721,5 @@
 .words-said textarea {
   field-sizing: content;
   min-height: 120px;
-  max-height: 50vh;
+  max-height: calc(var(--app-h, 640px) * 0.5);
 }

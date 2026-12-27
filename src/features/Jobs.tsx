@@ -189,7 +189,7 @@ export function JobsScreen() {
         <div className="page-inner col gap12">
           {phone && (at || away) && index.length > 0 && search}
           {apart && (
-            <div className="sides" data-tour="jobs-sides">
+            <div className="jobs-sides" data-tour="jobs-sides">
               <Seg
                 value={side}
                 onChange={(jobsSide) => {
@@ -359,7 +359,7 @@ export function JobsScreen() {
 
 const Count = ({ n, children }: { n: number; children: ReactNode }) => (
   <>
-    {children} <b className="sides-n">{n}</b>
+    {children} <b className="jobs-sides-n">{n}</b>
   </>
 )
 

@@ -115,7 +115,7 @@ export async function lookAtPaper(at: PaperAt): Promise<void> {
  * otherwise on one of its own for `who`: the work is taken to be where they live, as it is for any new job, unless `at` says
  * where. `title` is what it is for; `details` go on it as what the work is, and `lines` are what is to be priced, one by one.
  */
-export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at?: Place; title?: string; details?: string; lines?: string[] }): Promise<{ job: ID; paper: ID } | undefined> {
+export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at?: Place; title?: string; details?: string; lines?: (string | { text: string; qty: number; kind?: string })[] }): Promise<{ job: ID; paper: ID } | undefined> {
   const from = wayBack(st())
   const t = tradeNext()
   const title = o.title?.trim() ?? ''
@@ -124,7 +124,13 @@ export async function startPaper(kind: PaperKind, o: { job?: ID; who?: Party; at
     // a job of its own is called what the paper is for, and need not say it twice
     const q = addPaper(d, kind, t, o.job ? title : '')
     if (o.details?.trim()) q.intro = o.details.trim()
-    for (const text of o.lines ?? []) q.lines.push({ ...newLine(), text })
+    for (const l of o.lines ?? []) {
+      const line = typeof l === 'string' ? { text: l, qty: 1 } : l
+      // one that has a price put against it comes with that, and the time to fit it
+      const own = 'kind' in line && line.kind ? t.prices[`item:${line.kind}`] : undefined
+      const price = own?.cost === undefined ? 0 : Math.round((own.cost * (1 + q.markup / 100) + ((own.mins ?? 0) / 60) * q.rate) * 100) / 100
+      q.lines.push({ ...newLine(), text: line.text, qty: line.qty, price })
+    }
     // what is charged for has been said line by line: none of it is worked out from the drawing
     if (o.lines?.length) q.plain = true
     id = paperId(q)

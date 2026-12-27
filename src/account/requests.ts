@@ -5,6 +5,7 @@ import { create } from 'zustand'
 import { dayWord } from '../model/dates'
 import { useStore } from '../model/store'
 import type { ID, ProjectMeta } from '../model/types'
+import type { Want } from '../model/wishes'
 import { keep } from '../platform/kept'
 import { db } from './api'
 import { allUp } from './share'
@@ -26,6 +27,8 @@ export interface Request {
   /** Null: it is about no job yet. */
   job_id: ID | null
   job_name: string
+  /** Whose job it is, where it is not the company that was asked. */
+  job_firm?: ID | null
   customer_id: ID
   title: string
   details: string
@@ -33,6 +36,8 @@ export interface Request {
   done_by: string
   done_on: string | null
   files: SentFile[]
+  /** What they would like, shown in its place on their build (see model/wishes.ts). Not there until the database has been brought up to date. */
+  wants?: unknown
   fee_pence: number
   paid_at: string | null
   status: 'draft' | 'sent' | 'visit' | 'accepted' | 'declined'
@@ -103,7 +108,7 @@ export async function lookForRequests(): Promise<void> {
     let { people, firms } = useRequests.getState()
     if (ours && list.length) {
       people = Object.fromEntries(((fine(await db.rpc('asking')) as (Asker & { id: ID })[] | null) ?? []).map((x) => [x.id, x]))
-      const others = [...new Set(list.map((r) => r.firm_id))].filter((x) => x !== me.firm?.id && !firms[x])
+      const others = [...new Set(list.flatMap((r) => [r.firm_id, r.job_firm ?? r.firm_id]))].filter((x) => x !== me.firm?.id && !firms[x])
       if (others.length) firms = { ...firms, ...Object.fromEntries((fine(await db.from('firms').select('id,name').in('id', others)) as { id: ID; name: string }[]).map((x) => [x.id, x.name])) }
     }
     useRequests.setState({ list, people, firms, wrong: false })
@@ -148,8 +153,8 @@ export function putOnJob(r: Pick<Request, 'id'>, job: ID, name: string): void {
 }
 
 /** The job it is about, where it is one of those here. */
-export const jobOf = (r: Pick<Request, 'job_id' | 'firm_id'>, index: readonly ProjectMeta[], firm: ID | undefined): ProjectMeta | undefined =>
-  r.job_id ? index.find((m) => (r.firm_id === firm ? !m.from && m.id === r.job_id : m.from?.id === r.job_id)) : undefined
+export const jobOf = (r: Pick<Request, 'job_id' | 'firm_id' | 'job_firm'>, index: readonly ProjectMeta[], firm: ID | undefined): ProjectMeta | undefined =>
+  r.job_id ? index.find((m) => ((r.job_firm ?? r.firm_id) === firm ? !m.from && m.id === r.job_id : m.from?.id === r.job_id)) : undefined
 
 // ───────────────────────── the electricians a customer can ask ─────────────────────────
 
@@ -160,6 +165,8 @@ export interface Electrician {
   phone: string
   email: string
   website: string
+  /** Who the app belongs to: they can be asked by anybody. */
+  creator?: boolean
 }
 export const useElectricians = create<{ list?: Electrician[] }>(() => ({}))
 
@@ -184,7 +191,21 @@ export interface Asking {
   title?: string
   place?: string
   details?: string
+  /** What they have shown on their build. */
+  wants?: Want[]
   /** One that has been asked already, to be put right or finished. */
   was?: Request
 }
 export const askFor = (asking: Asking = {}): void => useAccount.setState({ asking })
+
+/** Put right something that has been sent, from the thing itself on their build. */
+export async function changeSent(id: ID, wish?: ID): Promise<void> {
+  const mine = () => useRequests.getState().list?.find((r) => r.id === id)
+  if (!mine()) await lookForRequests()
+  const was = mine()
+  const { toast } = useStore.getState()
+  if (!was) return toast('There is no connection just now, so it cannot be changed.')
+  if (!toAnswer(was)) return toast('They have answered this already. Ask for something more, or ring them.', 6000)
+  if (wish && was.copy_id) return (await import('./proposing')).propose(was.copy_id, { was, change: true, at: wish })
+  askFor({ was })
+}

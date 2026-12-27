@@ -9,6 +9,23 @@ import { circuitRef, fedFrom, findOpening, findRoom, findStair, inWords, plural,
 import { putOnRegister } from './site'
 import { useStore } from './store'
 import type { ID, Level, Project, Selection } from './types'
+import { dropWish, isMine, wishName } from './wishes'
+
+/** A customer takes one off; an electrician leaves it out, and can have it back. */
+export function takeOffWish(id: ID): void {
+  const st = useStore.getState()
+  const p = st.project
+  const w = p?.wishes?.find((x) => x.id === id)
+  if (!p || !w) return
+  if (p.shared && !isMine(p, w, st.ui.wishFor)) return st.toast('That has been sent. To change it, press Change what was sent.')
+  st.propose((d) => {
+    const x = d.wishes!.find((q) => q.id === id)!
+    if (d.shared) dropWish(d, id)
+    else x.out = true
+  })
+  st.select(null)
+  st.toastUndo(p.shared ? `${wishName(w)} taken off` : `${wishName(w)} left out`)
+}
 
 /** Ask before something goes that items elsewhere are wired from: `kept` says whether those are to stay, waiting to be wired again. Undefined: called off. */
 const askKeep = async (title: string, text: string, n: number, which: string): Promise<{ keep: boolean } | undefined> => {
@@ -96,6 +113,7 @@ export async function deleteSelection(of?: Selection) {
     if (a?.pointId) sel = { t: 'point', id: a.pointId }
     else if (a?.boardId) sel = { t: 'board', id: a.boardId }
   }
+  if (sel.t === 'wish') return takeOffWish(sel.id)
   let keep = false
   let fed = 0
   const board = sel.t === 'board' ? p.boards.find((x) => x.id === sel.id) : undefined

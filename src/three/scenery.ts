@@ -8,9 +8,10 @@ import { levelAbove, levelBelow, pointInPoly, sideAttic, toSite, v } from '../ge
 import { enclosedRooms, roomMiddle } from '../geom/regions'
 import { pointKind } from '../model/catalog'
 import { cableMakeup, groupOfFan, groupOfLight, groupsOfSwitch, worked } from '../model/lighting'
-import { MARK_H, NOTE_KIND } from '../model/notes'
+import { MARK_H, NOTE_KIND, noteAt } from '../model/notes'
 import { isLinked } from '../model/site'
-import type { Board, Building, Cable, Circuit, ID, NodeRef, Placed, Point, Project, Vec2, Vec3 } from '../model/types'
+import type { Board, Building, Cable, Circuit, ID, NodeRef, Placed, Point, Project, Vec2, Vec3, Wish } from '../model/types'
+import { OTHER, WISH_COLOR, wishesOf } from '../model/wishes'
 import { build, shapeOf, type Built, type Storey } from './building'
 import { Fitted, NO_CIRCUIT, facing, type Ways } from './fitted'
 import type { Grip, Ray } from './grip'
@@ -274,7 +275,7 @@ export class Scenery {
   private fit(ground: number) {
     const { p, o } = this
     const { points, assets, plain } = o.layers
-    if (this.seen.items.same(p.points, p.boards, p.assets, p.circuits, o.hidden, o.solo, points, assets, !!plain, this.shape, this.showing, ground)) return
+    if (this.seen.items.same(p.points, p.boards, p.assets, p.wishes, p.wishes && p.notebook, p.circuits, o.hidden, o.solo, points, assets, !!plain, this.shape, this.showing, ground)) return
     const colours = new Map(p.circuits.map((c) => [c.id, c.color]))
     const colourOf = (id?: ID) => (id && colours.get(id)) || NO_CIRCUIT
     const ways: Ways = new Map()
@@ -283,16 +284,17 @@ export class Scenery {
       if (!on.has(c.way)) on.set(c.way, c.color)
       ways.set(c.boardId, on)
     }
-    const on = new Map<ID, { points: Project['points']; boards: Project['boards']; assets: Project['assets'] }>()
+    const on = new Map<ID, { points: Project['points']; boards: Project['boards']; assets: Project['assets']; wishes: Wish[] }>()
     const of = (levelId: ID) => {
       let x = on.get(levelId)
-      if (!x) on.set(levelId, (x = { points: [], boards: [], assets: [] }))
+      if (!x) on.set(levelId, (x = { points: [], boards: [], assets: [], wishes: [] }))
       return x
     }
     if (points) for (const x of p.points) if (!this.hides(x.circuitId)) of(x.levelId).points.push(x)
     for (const x of p.boards) of(x.levelId).boards.push(x)
     // the record of a column or a board is drawn as that column or board
     if (assets) for (const x of p.assets) if (!isLinked(x)) of(x.levelId).assets.push(x)
+    for (const x of wishesOf(p)) of(x.levelId).wishes.push(x)
     const gone = new Set(this.fits.keys())
     for (const s of this.stands.values())
       for (const l of s.built.storeys) {
@@ -315,6 +317,7 @@ export class Scenery {
           ...mine.boards.map((x) => drawn(x) + JSON.stringify([...(ways.get(x.id) ?? [])])),
           // what an appliance is may be known only by what it is called
           ...mine.assets.map((x) => drawn(x) + assetLooks(x)),
+          ...mine.wishes.map(drawn),
         ].join('|')
         if (had?.sig === sig) continue
         if (had) this.unfit(l.id)
@@ -485,7 +488,7 @@ export class Scenery {
       s.renderOrder = 15
       this.picked.add(s)
     }
-    if (sel.t === 'point' || sel.t === 'board' || sel.t === 'asset') ring(`${sel.t}:${sel.id}`, 0x4cc2ff)
+    if (sel.t === 'point' || sel.t === 'board' || sel.t === 'asset' || sel.t === 'wish') ring(`${sel.t}:${sel.id}`, 0x4cc2ff)
     if (sel.t === 'point') {
       // the lights a selected switch works, and the switches that work a selected light
       const own = groupOfLight(p, sel.id) ?? groupOfFan(p, sel.id)
@@ -519,7 +522,9 @@ export class Scenery {
     const { p, o } = this
     const { labels, obs, points, assets, allLevels, plain } = o.layers
     const over = o.mode === '3d'
-    if (this.seen.names.same(p.points, p.boards, p.assets, p.observations, p.notebook, p.buildings, o.hidden, o.solo, labels, obs, points, assets, !!plain, o.theme, o.mode, this.showing, ground)) return
+    // a note about a cable is marked on it, wherever that goes
+    const runs = !!p.notebook?.some((n) => n.on.t === 'cable')
+    if (this.seen.names.same(p.points, p.boards, p.assets, p.observations, p.notebook, p.wishes, runs && p.cables, runs && p.circuits, p.buildings, o.hidden, o.solo, labels, obs, points, assets, !!plain, o.theme, o.mode, this.showing, ground)) return
     // looking down into one storey, what is on the storeys under it is not named: it would seem to be on this one
     const named = (it: Placed) => this.storeyShown(it.levelId) && (!over || allLevels || it.buildingId !== o.buildingId || it.levelId === o.levelId)
     const list: Name[] = []
@@ -553,8 +558,9 @@ export class Scenery {
         }
     }
     this.marks = []
-    if (obs && !plain) {
-      const put = (t: 'obs' | 'note', id: ID, at: Placed, text: string, colour?: string) => {
+    const wishes = wishesOf(p)
+    if ((obs && !plain) || wishes.length) {
+      const put = (t: 'obs' | 'note' | 'wish', id: ID, at: Placed, text: string, colour?: string) => {
         if (!this.storeyShown(at.levelId)) return
         const w = worldPos(p, at)
         const q = { x: w.x, y: w.y + 0.25, z: w.z }
@@ -563,8 +569,13 @@ export class Scenery {
         list.push({ key: id, text, at: q, rank: RANK.mark, size: 0.34, look: t, colour })
         this.marks.push({ t, id, at: q, r: 0.2 })
       }
-      for (const x of p.observations) if (!x.resolved && x.buildingId && x.levelId && x.x !== undefined && x.y !== undefined) put('obs', x.id, { buildingId: x.buildingId, levelId: x.levelId, x: x.x, y: x.y, h: x.h ?? MARK_H, angle: 0 }, x.code)
-      for (const n of p.notebook ?? []) if (n.at && !n.done) put('note', n.id, { ...n.at, h: n.at.h ?? MARK_H, angle: 0 }, '', NOTE_KIND[n.kind].color)
+      // what a customer would like is there to be seen whatever else is
+      for (const w of wishes) put('wish', w.id, { ...w, h: w.kind === OTHER ? w.h : Math.max(w.h, pointKind(w.kind).tall ?? 0) }, '', WISH_COLOR)
+      if (obs && !plain) for (const x of p.observations) if (!x.resolved && x.buildingId && x.levelId && x.x !== undefined && x.y !== undefined) put('obs', x.id, { buildingId: x.buildingId, levelId: x.levelId, x: x.x, y: x.y, h: x.h ?? MARK_H, angle: 0 }, x.code)
+      if (obs && !plain) for (const n of p.notebook ?? []) {
+        const at = n.done ? undefined : noteAt(p, n)
+        if (at) put('note', n.id, { ...at, h: at.h ?? MARK_H, angle: 0 }, '', NOTE_KIND[n.kind].color)
+      }
     }
     this.named = list
     this.spell()

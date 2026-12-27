@@ -19,10 +19,11 @@ import { ASSET_CATEGORY, kindName, pointKind } from '../model/catalog'
 import { switchWays } from '../model/lighting'
 import { shiftItem } from '../model/notes'
 import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace, type FaceRun, type Frame } from '../model/faces'
-import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeAsset, placeBoard, placeItem, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
+import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeAsset, placeBoard, placeItem, placeWish, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
 import { ASSET_TYPE, isLinked } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { Asset, Board, ID, NodeRef, Opening, Point, Vec2 } from '../model/types'
+import { OTHER, isMine, wishesOf } from '../model/wishes'
 import { useSize } from '../ui/kit'
 import { clearOfOpenings, fitOpening } from '../model/openings'
 import { PointerSet, isMouseWheel } from './pointers'
@@ -30,6 +31,7 @@ import { useStepBack } from './stepBack'
 import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
 import { WallPlace, type Along } from './WallPlace'
 import { PLATE, plateOf } from './marks'
+import { WishItem } from './Items'
 import { AssetSymbol, BoardSymbol, PointSymbol } from './symbols'
 
 /** Heights worth a line across the wall: where sockets and switches usually go. */
@@ -53,7 +55,7 @@ let drags = 0
 export function ElevationView() {
   const p = useProject()
   const ui = useUi()
-  const { mutate, setUi, select, toast } = useStore.getState()
+  const { propose, setUi, select, toast } = useStore.getState()
   const building = p.buildings.find((b) => b.id === ui.buildingId) ?? p.buildings[0]
   const level = building.levels.find((l) => l.id === ui.levelId) ?? building.levels[0]
   const wf = useMemo(() => faceOf(level, ui.elev), [level, ui.elev])
@@ -171,6 +173,13 @@ export function ElevationView() {
         }),
     [p.assets, f, level.id, L],
   )
+  // what a customer would like on it: something in their own words has no back to go against a wall, so goes by how near it is
+  const wishes = wishesOf(p)
+    .filter((w) => w.levelId === level.id && (w.kind === OTHER || pointKind(w.kind).mount === 'wall'))
+    .flatMap((w) => {
+      const q = toFace(f, v(w.x, w.y))
+      return (w.kind === OTHER ? Math.abs(q.off) < 0.3 && q.s > -0.05 && q.s < L + 0.05 : onFace(f, w) === 'front') ? [{ w, s: q.s }] : []
+    })
   const openings = useMemo(() => faceOpenings(level, f), [level, f])
   const ways = useMemo(() => switchWays(p), [p.switching]) // eslint-disable-line react-hooks/exhaustive-deps
   const solidFloor = floorType(building, level) === 'solid'
@@ -299,6 +308,17 @@ export function ElevationView() {
         placeItem(ui.placeKind, placed(at.s, at.z), `${kindName(ui.placeKind)} at ${mm(at.z)} up, ${at.s.toFixed(2)} m along`)
         return
       }
+      case 'wish': {
+        if (ht === 'wish') return select({ t: 'wish', id: hid })
+        const own = ui.placeKind === OTHER
+        const it = !own ? undefined : ht === 'point' ? p.points.find((q) => q.id === hid) : ht === 'board' ? p.boards.find((q) => q.id === hid) : ht === 'asset' ? p.assets.find((q) => q.id === hid) : undefined
+        if (it) return placeWish(OTHER, { buildingId: it.buildingId, levelId: it.levelId, x: it.x, y: it.y, h: it.h, angle: it.angle }, { t: ht as 'point' | 'board' | 'asset', id: hid })
+        const on = own ? 'wall' : pointKind(ui.placeKind).mount
+        if (on !== 'wall') return toast(`${kindName(ui.placeKind)} goes on the ${on}. Go to the plan or 3D to show where.`)
+        if (w.s < -0.05 || w.s > L + 0.05 || w.z < -0.05 || w.z > headOn(w.s) + 0.05) return toast('Tap on the wall itself.')
+        if (inOpening && !own) return noWall()
+        return placeWish(ui.placeKind, placed(at.s, at.z))
+      }
       case 'board': {
         if (ht === 'point' || ht === 'board') return select({ t: ht, id: hid })
         if (w.s < -0.05 || w.s > L + 0.05) return toast('Tap on the wall itself.')
@@ -344,7 +364,7 @@ export function ElevationView() {
         return
       }
       default: {
-        if (ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'cable' || ht === 'opening' || ht === 'tail') return select({ t: ht, id: hid } as never)
+        if (ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'wish' || ht === 'cable' || ht === 'opening' || ht === 'tail') return select({ t: ht, id: hid } as never)
         select(null)
       }
     }
@@ -356,7 +376,14 @@ export function ElevationView() {
     const [ht, hid] = hit.split(':')
     const snapped = (n: number) => (exact ? Math.round(n * 1000) / 1000 : snap(n))
     const q = fromFace(f, Math.max(0, Math.min(L, snapped(s))))
-    mutate((d) => {
+    propose((d) => {
+      if (ht === 'wish') {
+        const it = d.wishes?.find((x) => x.id === hid)
+        if (!it) return
+        it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
+        Object.assign(it, it.kind === OTHER ? { x: q.x, y: q.y } : clearOfOpenings(level, q, it.h, it.kind))
+        return
+      }
       if (ht === 'opening') {
         const o = d.buildings.find((x) => x.id === building.id)?.levels.find((x) => x.id === level.id)?.openings.find((x) => x.id === hid)
         if (!o) return
@@ -416,8 +443,13 @@ export function ElevationView() {
     // with a finger, a drag moves the drawing unless it begins on what has been chosen first with a tap
     const chosen = !!ui.selection && ui.selection.t === ht && 'id' in ui.selection && ui.selection.id === id
     // in a copy that cannot be changed, a tap picks something out and a drag only moves the drawing
-    if (ui.tool === 'select' && hit && (e.pointerType !== 'touch' || chosen) && !readOnly(useStore.getState())) {
+    const wish = ht === 'wish' ? wishes.find((q) => q.w.id === id) : undefined
+    if ((ui.tool === 'select' || (wish && ui.tool === 'wish')) && hit && (e.pointerType !== 'touch' || chosen) && (wish ? isMine(p, wish.w, ui.wishFor) : !readOnly(useStore.getState()))) {
       const w = toWall(x, y)
+      if (wish) {
+        gesture.current = { kind: 'item', sx: x, sy: y, moved: false, hit, ds: wish.s - w.s, dz: wish.w.h - w.z }
+        return
+      }
       const op = ht === 'opening' ? openings.find((q) => q.o.id === id) : undefined
       if (op) {
         gesture.current = { kind: 'item', sx: x, sy: y, moved: false, hit, ds: op.s - w.s, dz: op.o.sill + op.o.height / 2 - w.z }
@@ -584,7 +616,7 @@ export function ElevationView() {
       moveItem(`opening:${o.id}`, what === 'left' ? n + o.width / 2 : what === 'right' ? L - n - o.width / 2 : s, (what === 'up' ? n : o.sill) + o.height / 2, `at${what}${o.id}:${visit}`, true)
     } else if (selItem && sel) moveItem(`${sel.t}:${selItem.it.id}`, what === 'left' ? n : what === 'right' ? L - n : selItem.s, what === 'up' ? n : selItem.it.h, `at${what}${selItem.it.id}:${visit}`, true)
   }
-  const ghost = ui.tool === 'point' || ui.tool === 'board' || ui.tool === 'asset' ? hover && hover.s > -0.05 && hover.s < L + 0.05 && hover.z > -0.05 && hover.z < H + 0.05 ? place(hover.s, hover.z) : null : null
+  const ghost = ui.tool === 'wish' || ui.tool === 'point' || ui.tool === 'board' || ui.tool === 'asset' ? hover && hover.s > -0.05 && hover.s < L + 0.05 && hover.z > -0.05 && hover.z < H + 0.05 ? place(hover.s, hover.z) : null : null
   // what the next tap of the Cable tool would draw
   const ahead = (() => {
     if (ui.tool !== 'connect' || !draft || !hover) return null
@@ -861,6 +893,10 @@ export function ElevationView() {
                 </g>
               )
             })}
+
+          {wishes.map(({ w, s }) => (
+            <WishItem key={w.id} w={{ ...w, x: s, y: Y(w.h) }} k={k} selected={sel?.t === 'wish' && sel.id === w.id} flat={sym} />
+          ))}
 
           {/* how high, and how far along, whatever is selected is */}
           {selItem && selItem.side === 'front' && (

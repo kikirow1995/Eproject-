@@ -14,7 +14,7 @@ import { Modal } from '../ui/kit'
 /** How many of those picked lately are kept in the tray: no more, or the sockets and lights behind them are out of reach on a phone. */
 const AT_HAND = 3
 /** Hold an item, ready to be tapped into place. */
-const hold = (kind: string) => useStore.getState().setUi({ placeKind: kind, placeH: undefined, tool: 'point', chainFrom: undefined, panel: 'none', selection: null })
+const hold = (kind: string) => useStore.getState().setUi({ placeKind: kind, placeH: undefined, tool: useStore.getState().ui.tool === 'wish' ? 'wish' : 'point', chainFrom: undefined, panel: 'none', selection: null })
 /** The same for one that was looked for: it is remembered, if it is not in the tray as a rule. */
 export function pickKind(kind: string) {
   const st = useStore.getState()
@@ -226,7 +226,9 @@ export function PalettePanel() {
   const asked = q.trim()
   const found = useMemo(() => findKinds(asked), [asked])
   const pillar = !!p.buildings.find((b) => b.id === ui.buildingId)?.grounds
-  const board = asked ? meansBoard(asked) : true
+  // a customer shows where they would like something, and a consumer unit is not a thing they would put on a wall
+  const wishing = ui.tool === 'wish'
+  const board = !wishing && (asked ? meansBoard(asked) : true)
   const items = (list: PointKind[]) =>
     list.map((k) => (
       <button key={k.id} className={`palette-item ${ui.placeKind === k.id ? 'on' : ''}`} onClick={() => pickKind(k.id)}>
@@ -265,7 +267,7 @@ export function PalettePanel() {
       </label>
       {asked ? (
         <>
-          {!found.length && !board && <div className="muted small">Nothing matches “{asked}”.</div>}
+          {!found.length && !board && <div className="muted small">Nothing matches “{asked}”.{wishing && ' Choose Something else to say it in your own words.'}</div>}
           {/* the likeliest first */}
           <div className="palette-grid">
             {board && theBoard}
@@ -275,7 +277,7 @@ export function PalettePanel() {
       ) : (
         <>
           {lately.length > 0 && part('Used lately', items(lately))}
-          {POINT_GROUPS.map((g, i) => part(g, <>{i === 0 && theBoard}{items(POINT_KINDS.filter((k) => k.group === g))}</>))}
+          {POINT_GROUPS.map((g, i) => part(g, <>{i === 0 && board && theBoard}{items(POINT_KINDS.filter((k) => k.group === g))}</>))}
         </>
       )}
     </Modal>

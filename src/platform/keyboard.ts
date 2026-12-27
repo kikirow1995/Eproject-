@@ -38,6 +38,14 @@ export function leftToSee(full: number, seen: { height: number; offsetTop: numbe
   return { top: Math.min(gone, Math.max(0, Math.round(seen.offsetTop))), height, kb: false, low: false }
 }
 
+/** The same across: a page still as wide as the screen was before the phone was folded. */
+export function leftAcross(full: number, seen: { width: number; offsetLeft: number; scale: number } | null | undefined): { left: number; width: number } | undefined {
+  if (!seen || seen.scale > 1.05) return undefined
+  const width = Math.round(seen.width * seen.scale)
+  const gone = Math.round(full) - width
+  return gone < 3 ? undefined : { left: Math.min(gone, Math.max(0, Math.round(seen.offsetLeft))), width }
+}
+
 /** Only ever true on an iPhone or an iPad, whichever browser it is. */
 const apple = () => typeof CSS !== 'undefined' && !!CSS.supports?.('-webkit-touch-callout', 'none')
 
@@ -68,27 +76,27 @@ export function watchKeyboard(): void {
   // as tall as the page thinks that it is: what is fixed to the screen is laid out in this
   const page = document.createElement('div')
   page.setAttribute('aria-hidden', 'true')
-  page.style.cssText = 'position:fixed;top:0;bottom:0;left:0;width:0;visibility:hidden;pointer-events:none'
+  page.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none'
   document.body.append(page)
   let was = ''
   const fit = () => {
-    const full = page.getBoundingClientRect().height || root.clientHeight
+    const box = page.getBoundingClientRect()
+    const full = box.height || root.clientHeight
     const left = leftToSee(full, vv, typing())
-    const now = left ? `${left.top}/${left.height}/${left.kb}` : `${full}`
+    const side = leftAcross(box.width || root.clientWidth, vv)
+    const now = `${left ? `${left.top}/${left.height}/${left.kb}` : full} ${side ? `${side.left}/${side.width}` : ''}`
     if (now === was) return
     const first = !!left?.kb && !root.classList.contains('kb')
     was = now
-    root.classList.toggle('fit', !!left)
+    root.classList.toggle('fit', !!left || !!side)
+    root.classList.toggle('narrowed', !!side)
     root.classList.toggle('kb', !!left?.kb)
     root.classList.toggle('kb-low', !!left?.low)
     // for whatever is sized by how much of the screen there is
     root.style.setProperty('--app-h', `${left?.height ?? Math.round(full)}px`)
-    if (left) {
-      root.style.setProperty('--seen-t', `${left.top}px`)
-      root.style.setProperty('--seen-h', `${left.height}px`)
-    } else {
-      root.style.removeProperty('--seen-t')
-      root.style.removeProperty('--seen-h')
+    for (const [name, px] of [['--seen-t', left?.top], ['--seen-h', left?.height], ['--seen-l', side?.left], ['--seen-w', side?.width]] as const) {
+      if (px === undefined) root.style.removeProperty(name)
+      else root.style.setProperty(name, `${px}px`)
     }
     // everything has just moved up: the box being typed in comes with it
     if (first) requestAnimationFrame(() => document.activeElement?.scrollIntoView({ block: 'nearest' }))

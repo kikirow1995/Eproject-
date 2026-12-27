@@ -115,13 +115,30 @@ body {
   top: var(--seen-t, 0);
   bottom: auto;
   height: var(--seen-h, 100%);
+  left: var(--seen-l, 0);
+  right: auto;
+  width: var(--seen-w, 100%);
 }
 .fit :is(.scrim:not(.within), .find-scrim, .find, .pdf-view, .photo-view) {
   top: var(--seen-t, 0);
   bottom: calc(100% - var(--seen-t, 0px) - var(--seen-h, 100%));
 }
+.narrowed :is(.scrim:not(.within), .find-scrim, .find, .pdf-view, .photo-view, .tourbar, .toast) {
+  left: var(--seen-l, 0);
+  right: calc(100% - var(--seen-l, 0px) - var(--seen-w, 100%));
+}
 .fit .tourbar {
   top: var(--seen-t, 0);
+}
+/* laid out for a wider screen than this is: a bar with too much in it for one line takes two */
+.narrowed .topbar {
+  height: auto;
+  min-height: 52px;
+  flex-wrap: wrap;
+}
+/* zoomed in on the page itself, two fingers over a drawing are for the page: there has to be a way back out from anywhere */
+.zoomed :is(.canvas-fill, .canvas-fill canvas, .canvas-fill > svg, .marks3d [data-hit]) {
+  touch-action: pinch-zoom;
 }
 html.touring.fit :is(.find, .find-scrim, .pdf-view, .photo-view) {
   top: calc(var(--seen-t, 0px) + var(--tour-h, 0px));
@@ -394,7 +411,7 @@ html.homed[data-theme='light'] body::before {
   color: var(--accent-text);
   flex: 0 0 auto;
 }
-.touring .only-bar,
+.touring .only-bar:not(.wish-bar),
 .touring .back-bar {
   display: none;
 }
@@ -438,7 +455,7 @@ html.homed[data-theme='light'] body::before {
   margin: 0 auto;
 }
 
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) calc(var(--tabbar) + var(--safe-b));
@@ -479,7 +496,7 @@ html.homed[data-theme='light'] body::before {
     display: none !important;
   }
 }
-@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
+@media (min-width: 761px), (min-width: 520px) and (max-height: 520px) {
   .phone-only {
     display: none !important;
   }
@@ -990,7 +1007,7 @@ input.cell.ok {
   border-top: 1px solid var(--line);
   flex: 0 0 auto;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .scrim {
     align-items: flex-end;
     padding: 0;
@@ -1076,14 +1093,14 @@ input.cell.ok {
   pointer-events: none;
   animation: say 0.16s ease-out;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   /* keep clear of the tools along the bottom of the plan */
   .toast {
     bottom: auto;
     top: calc(62px + var(--safe-t));
   }
 }
-@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
+@media (min-width: 761px), (min-width: 520px) and (max-height: 520px) {
   .tray-open .toast {
     bottom: calc(150px + var(--safe-b));
   }
@@ -1094,7 +1111,7 @@ input.cell.ok {
   }
 }
 /* with no tools along the bottom to keep clear of, it goes low, where there is no height to spare */
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   body:not(:has(.workspace)) .toast {
     bottom: calc(14px + var(--safe-b));
   }
@@ -1308,7 +1325,7 @@ body:has(.scrim) .toast {
     --clear-r: var(--clear-l);
   }
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .workspace {
     --clear-l: 8px;
     --clear-r: 8px;
@@ -1507,7 +1524,7 @@ body:has(.scrim) .toast {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .levelpills {
     left: 8px;
     top: 8px;
@@ -1521,7 +1538,7 @@ body:has(.scrim) .toast {
   padding: 4px;
   gap: 2px;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   /* along the bottom on a phone: a row of tabs, and over it the tools of the one that is open. Nothing runs off the edge */
   .toolbar {
     top: auto;
@@ -1814,7 +1831,7 @@ body:has(.scrim) .toast {
   pointer-events: none;
   z-index: 5;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .minimap {
     width: 120px;
     height: 120px;
@@ -2137,13 +2154,13 @@ body:has(.scrim) .toast {
     grid-column: span 2;
   }
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .cert-main {
     padding: 12px;
   }
 }
 /* a phone, whichever way it is held, has no list of the parts beside the form (TIGHT in CertEditor) */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px), (max-height: 520px) and (max-width: 1000px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px), (max-height: 520px) and (max-width: 1000px) {
   .cert-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2286,7 +2303,7 @@ button.card {
   color: inherit;
   width: 100%;
 }
-@media (min-width: 761px), (min-width: 600px) and (max-height: 520px) {
+@media (min-width: 761px), (min-width: 520px) and (max-height: 520px) {
   .plan2d .diagram-hud {
     /* clear of the tools, and of the details of whatever is selected on the other side */
     left: var(--dock-l, 80px);
@@ -2304,7 +2321,7 @@ button.card {
 }
 /* The wiring diagram over the plan of a phone, with what is being put in or wired along the bottom as well. It is made
    shorter for that; with no height left for it, it waits until that is done. One put somewhere by hand stays there. */
-@media (min-width: 600px) and (max-height: 520px) {
+@media (min-width: 520px) and (max-height: 520px) {
   /* never so short that two stops of the run do not fit under its heading and its buttons */
   .diagram-hud {
     max-height: min(max(56%, 205px), calc(100% - 78px));
@@ -2423,7 +2440,7 @@ button.card {
 }
 
 /* ───────── Small-screen refinements ───────── */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .topbar .title {
     min-width: 0;
   }
@@ -2463,7 +2480,7 @@ button.card {
   flex: 0 1 auto;
   padding: 0 8px;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .level-btn {
     flex: 1 1 0;
     min-width: 72px;
@@ -2833,7 +2850,7 @@ button.chip.on {
   gap: 5px;
 }
 /* on an upright phone: its name and what can be done with it on one line, the figures on the next */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .level-row > .level-tag {
     order: -2;
   }
@@ -2852,7 +2869,7 @@ button.chip.on {
     padding-left: 40px;
   }
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .joist-bar {
     bottom: calc(var(--dock-b, 70px) + var(--sheet, 0px));
     right: 62px;
@@ -2874,7 +2891,7 @@ button.chip.on {
 }
 /* a small phone with a strip along the top of the page as well: what is being drawn has all there is above the tools,
    and its bar slides inside itself if that is not enough */
-@media (max-width: 599px) and (max-height: 600px) {
+@media (max-width: 760px) and (min-height: 521px) and (max-height: 600px), (max-width: 519px) and (max-height: 600px) {
   .plan2d[data-low]:has(.draw-bar) :is(.wirebar, .facebar) {
     display: none;
   }
@@ -2959,7 +2976,7 @@ button.chip.on {
   padding-left: 25px;
   padding-right: 10px;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .draw-bar {
     flex-wrap: wrap;
     row-gap: 6px;
@@ -3260,7 +3277,7 @@ button.chip.on {
   flex: 1 1 auto;
   height: 6px;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .nav-item {
     font-size: 10px;
   }
@@ -3416,7 +3433,7 @@ button.chip.on {
 .inspector.shut .head {
   border-bottom: 0;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   /* folded, the sheet is one line along the bottom and the tools stand on top of it */
   .workspace:has(> .inspector.shut) {
     --sheet: 54px;
@@ -3485,7 +3502,7 @@ button.chip.on {
     display: inline;
   }
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .draw-bar {
     max-width: none;
     font-size: 12.5px;
@@ -3507,17 +3524,17 @@ button.chip.on {
   flex: 0 0 auto;
 }
 /* a tablet with the details panel open: the switch makes room for it */
-@media (min-width: 761px) and (max-width: 1180px), (min-width: 600px) and (max-width: 760px) and (max-height: 520px) {
+@media (min-width: 761px) and (max-width: 1180px), (min-width: 520px) and (max-width: 760px) and (max-height: 520px) {
   .workspace:has(> .inspector) {
     --clear-r: 320px;
   }
 }
-@media (min-width: 761px) and (max-width: 999px), (min-width: 600px) and (max-width: 760px) and (max-height: 520px) {
+@media (min-width: 761px) and (max-width: 999px), (min-width: 520px) and (max-width: 760px) and (max-height: 520px) {
   .workspace:has(> .inspector) .facebar .seg span {
     display: none;
   }
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .facebar {
     left: 8px;
     right: 8px;
@@ -3749,7 +3766,7 @@ button.chip.on {
   flex: 1 1 260px;
   min-width: 0;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .elev-bar {
     left: 8px;
     right: 62px;
@@ -3833,7 +3850,7 @@ button.chip.on {
 
 
 /* ───────── A phone on its side: little height, so everything that stacks is made shorter ───────── */
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   .nav {
     padding-top: calc(4px + var(--safe-t));
     padding-bottom: 4px;
@@ -4083,12 +4100,12 @@ button.chip.on {
   }
 }
 /* the shortest of them: the switch is made narrower still beside the details of something */
-@media (max-height: 520px) and (min-width: 600px) and (max-width: 677px) {
+@media (max-height: 520px) and (min-width: 520px) and (max-width: 677px) {
   .workspace:has(> .inspector) .facebar .seg button {
     padding: 0 6px;
   }
 }
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   /* beside the buttons down the right-hand side, not under them */
   .plan2d > .hint {
     right: calc(var(--clear-r) + 52px);
@@ -4415,7 +4432,7 @@ kbd {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .find {
     left: 0;
     right: 0;
@@ -4453,7 +4470,7 @@ kbd {
   place-items: center;
   line-height: 1;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .nav-item.on-phone {
     background: var(--accent-soft);
     color: var(--accent-text);
@@ -5182,7 +5199,7 @@ fieldset.bare {
   }
 }
 /* an attic has nine tools to build with: on a phone their names are kept whole by giving up the space between them */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .dock-row:has(> .tool:nth-child(9)) {
     gap: 1px;
   }
@@ -5254,7 +5271,7 @@ fieldset.bare {
   gap: 2px;
 }
 /* no height for it over the zoom buttons: beside them, for as long as nothing else is along the bottom */
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   .workspace[data-low] .diagram-fab {
     flex-direction: row;
     right: 62px !important;
@@ -5402,7 +5419,7 @@ fieldset.bare {
     animation-duration: 6s;
   }
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .op-hud,
   .walk .op-hud {
     left: 8px;
@@ -5635,7 +5652,7 @@ td .exp-mark,
   flex: 0 0 auto;
 }
 /* on its side the phone has the width for the reading and the buttons that go with it in one row */
-@media (max-height: 520px) and (min-width: 600px) {
+@media (max-height: 520px) and (min-width: 520px) {
   .guide .modal {
     width: min(620px, 100%);
   }
@@ -5662,7 +5679,7 @@ td .exp-mark,
 .phase-load .bar {
   margin: 0;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   input.cell:not(.words),
   select.cell {
     height: 40px;
@@ -5728,7 +5745,7 @@ td .exp-mark,
 }
 
 /* The small buttons and chips on a page are big enough for a thumb */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .page .btn.sm,
   .page .find-chip,
   .notes-on .find-chip,
@@ -5885,7 +5902,7 @@ td .exp-mark,
   background: #fff;
 }
 /* fingers: the buttons of the bars that are worked while drawing are a fingertip high */
-@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .draw-bar .btn.sm {
     height: 38px;
   }
@@ -5951,7 +5968,7 @@ td .exp-mark,
   background: var(--panel);
   z-index: 3;
 }
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .kb .app {
     grid-template-rows: minmax(0, 1fr) 0;
   }
@@ -6019,7 +6036,7 @@ td .exp-mark,
 
 /* ───────── An upright phone with little height left: a small one, one with the text made large, and any with the demo over the page ─────────
    Two fingers zoom the plan: its buttons give way to whatever is being drawn. (See ui/room.ts for what counts as little.) */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 599px) {
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .plan2d[data-short]:has(.pick-bar) .zoombar,
   .plan2d[data-short].tool-out .zoombar,
   .plan2d[data-short].tool-out .diagram-fab,
@@ -6049,4 +6066,47 @@ td .exp-mark,
   .workspace[data-short] .facebar .seg svg {
     display: none;
   }
+}
+
+/* ───────── Hardly any height: a small window, or a phone with a good part of its screen taken up (see ui/room.ts) ───────── */
+/* what is opened over the drawing has what there is above the tools, and slides inside itself if that is not enough */
+.workspace[data-low] > :is(.tray, .wirebar) {
+  max-height: calc(var(--room-h, 100%) - var(--dock-b, 0px) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.workspace[data-low] > .tray > * {
+  flex-shrink: 0;
+}
+/* and says for itself what to do, in place of the line over the drawing */
+.workspace[data-low] > .tray .tray-hint {
+  display: block;
+}
+/* a small phone on its side: what a heading says besides its buttons is said on the page as well */
+@media (max-height: 520px) and (min-width: 520px) and (max-width: 580px) {
+  .topbar > :is(.row.desk-only, .test-title) {
+    display: none;
+  }
+  .topbar .seg button {
+    padding: 0 7px;
+  }
+}
+/* the narrowest: the words of the switch say it, all on one line */
+@media (max-width: 379px) {
+  .facebar .seg svg {
+    display: none;
+  }
+}
+/* what a tool is for, where there is no place left for it: beside the tools, or over the choices that it comes with. How to
+   walk is said while there is nothing else on the screen */
+.workspace[data-low].has-tray > .hint,
+.workspace[data-full] .facebar,
+.workspace[data-thin] .hint,
+.workspace[data-flat] .walk-hint,
+.workspace[data-low]:has(> .dock :is(.dock-div, .dock-row)) .walk-hint,
+.walking[data-low].tool-out .minimap:not(.big),
+.workspace[data-thin] .diagram-fab,
+.workspace[data-flat]:is(.has-wirebar, .has-tray) > :is(.hint, .facebar),
+.workspace[data-flat] .levelpills {
+  display: none;
 }

@@ -37,6 +37,8 @@ const ours = (r: Row) => boss() || (!!me.firm_id && r.firm_id === me.firm_id)
 const mine = (r: Row) => r.customer_email === me.email
 const by = (of: Row[], id: unknown) => of.find((r) => r.id === id)
 const person = (email: string) => t.profiles.find((p) => p.email === email)
+/** The creator's own company: the one that anybody can ask. */
+const creators = (): ID | undefined => t.profiles.find((p) => p.role === 'creator')?.firm_id
 /** A job that has not been deleted. What was sent of one that has is out of a customer's sight. */
 const there = (r: Row) => t.jobs.some((j) => j.firm_id === r.firm_id && j.id === r.job_id && !j.deleted_at)
 const memberOf = (p: Row) => t.memberships.find((m) => (p.role === 'customer' ? m.customer_id === p.id : m.firm_id === p.firm_id))
@@ -70,8 +72,10 @@ const NEW: Partial<Record<Table, (r: Row) => Row>> = {
   requests: (r) => {
     const c = by(t.copies, r.copy_id)
     const kind = r.kind ?? 'add'
-    const has = { kind, copy_id: null, title: '', details: '', place: '', done_by: '', done_on: null, files: [], answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null, paid_at: null }
-    return { ...has, firm_id: c?.firm_id ?? r.firm_id, job_id: c?.job_id ?? null, job_name: c?.name ?? '', customer_id: me.id, fee_pence: kind === 'add' ? t.prices[0].request : 0, status: 'draft', created_at: now(), changed_at: now() }
+    const has = { kind, copy_id: null, title: '', details: '', place: '', done_by: '', done_on: null, files: [], wants: [], answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null, paid_at: null }
+    // about somebody else's job, it can still be asked of the creator
+    const other = !!c && kind !== 'add' && r.firm_id !== c.firm_id && r.firm_id === creators()
+    return { ...has, firm_id: other ? r.firm_id : (c?.firm_id ?? r.firm_id), job_firm: other ? c.firm_id : null, job_id: c?.job_id ?? null, job_name: c?.name ?? '', customer_id: me.id, fee_pence: kind === 'add' ? t.prices[0].request : 0, status: 'draft', created_at: now(), changed_at: now() }
   },
 }
 /** What changes by itself when something else on the line does. */
@@ -225,9 +229,9 @@ const CALLS: Record<string, (b: Row) => unknown> = {
       return { email, name: p?.name ?? '', joined: !!p?.agreed_at, can_see: canSee(p), free: !!p?.free }
     }),
   my_electricians: () =>
-    [...new Set([...t.copies, ...t.papers].filter((x) => mine(x) && x.ready !== false && there(x)).map((x) => x.firm_id as ID))].map((id) => {
+    [...new Set([...[...t.copies, ...t.papers].filter((x) => mine(x) && x.ready !== false && there(x)).map((x) => x.firm_id as ID), ...[creators()].flatMap((x) => x ?? [])])].map((id) => {
       const f = by(t.firms, id)!
-      return { id, name: f.company.name || f.name, phone: f.company.phone ?? '', email: f.company.email ?? '', website: f.company.website ?? '' }
+      return { id, name: f.company.name || f.name, phone: f.company.phone ?? '', email: f.company.email ?? '', website: f.company.website ?? '', creator: id === creators() }
     }),
 
   send_request: ({ request }) => answered(by(t.requests, request)!, { status: 'sent' }),

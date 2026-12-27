@@ -18,6 +18,7 @@ Allow an afternoon. Nothing here needs any programming: it is opening accounts, 
 | Send a job to an engineer in another company | Yes | Yes, without prices. It waits until they add it | No | No |
 | Who is in the list to send to | Everybody | Their own customers and clients, their company, and engineers they have sent to or been sent something by | – | – |
 | Ask for new work, a fault to be looked at, or a test | – | Answers with a day or a quote | Free | – |
+| Show in 3D what they would like, and send it | Gets them all, puts them on the drawing | Gets those sent to their company | Free | – |
 | Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate | – |
 | Add people, remove them, let them in free, set prices and packages | Yes | Adds and removes engineers in their own company | No | No |
 | The Certiphase section | Yes, all of it | No, unless you switch it on for them | No, unless you switch it on for them | Yes, their own records |
@@ -183,7 +184,9 @@ Making it private does not take back copies that somebody may have made while it
 - **Prices** are changed under **People → Prices**, and are for whoever joins from then on. Anybody paying already keeps the price that they joined at.
 - **Somebody's page.** Press a name in **People** for everything about them: the jobs they can see, what they have been sent, what they pay, and buttons to send them a job, a certificate or a quote, or start a job for them with their details already in.
 - **Packages.** On a customer's page press **Offer one** beside **Package**: what it covers, how much a month, how often the test is and when the next is due. It can take the place of their £10 or go on top. They see it and choose to take it. Tests coming up show on your home screen, and in **People** under **Tests due**. Once one is done and its certificate issued, one press puts the next date in.
-- **What customers ask for** goes to the company that did their work, under **Requests** and on the home screen. You can see everybody's. Answer with a day, a quote or a few words, and start the job from it with their name, address and what they said already in. They see each step on their own page.
+- **What customers ask for** comes under **Requests** and on the home screen. New work goes to you unless the customer picks the company that did the job, and you can see everybody's.
+- **What a customer shows in 3D.** They press **Propose work**, tap where they would like a socket, a light or anything else, and send it. **Show it in 3D** on the request opens your own drawing with each one marked at its spot: **Put it on** makes it real and wires it, **Leave it out** takes it off, and **Undo** takes either back. **Make a quote** makes a line for each.
+- **Answering.** Answer with a day, a quote or a few words, and start the job from it with their name, address and what they said already in. They see each step on their own page.
 - **Money from every customer comes to you**, whichever engineer they belong to. A visit to check somebody else's work is paid to the engineer direct: the app only passes on the price.
 - **Changing somebody.** **Change details**, on their page in **People**, puts right a name, a phone number, a company, an email typed wrongly (until they have joined), or whether they are an engineer or a customer. The words and dates of a package can be changed too. Its price cannot, as they said yes to it: end it and offer another.
 - **Quotes and invoices.** On **Send**, a customer who has an account can be picked from the list and it goes into their account. They can open it and answer it without paying for a membership. Whoever sent it sees the answer under **Quotes**, and can take it back.

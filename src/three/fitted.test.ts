@@ -15,7 +15,7 @@ function room() {
   const l = b.levels[0]
   addRoom(p, b.id, l.id, box(0, 0, 6, 5), 'kitchen')
   const at = (x: number, y: number, angle = 0, h = 0) => ({ buildingId: b.id, levelId: l.id, x, y, h, angle })
-  const fit = (points: Point[], plain = false) => new Fitted({ p, b, l, points, boards: [], assets: p.assets, colourOf: () => '#ff0000', ways: new Map(), plain }, paint)
+  const fit = (points: Point[], plain = false) => new Fitted({ p, b, l, points, boards: [], assets: p.assets, wishes: p.wishes ?? [], colourOf: () => '#ff0000', ways: new Map(), plain }, paint)
   return { p, b, l, at, fit }
 }
 

@@ -1,17 +1,20 @@
 // A customer asking their electrician for something. What it is comes first; the rest of what is asked goes by that.
 // It comes up over any page, from wherever they thought of it.
 
-import { ArrowLeft, ClipboardCheck, FileText, Paperclip, Phone, Plus, TriangleAlert, Wrench, X } from 'lucide-react'
+import { ArrowLeft, ClipboardCheck, FileText, HandHelping, Paperclip, Phone, Plus, TriangleAlert, Wrench, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { today, uid } from '../model/ops'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
+import { markSent, readWants, type Want, wantTitle, wishName, wishWords } from '../model/wishes'
 import { confirmDialog, Field, fmtDate, Modal, Select, Text } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
 import { db, toPay } from './api'
 import { tidy } from './contacts'
+import { propose } from './proposing'
 import { type AskKind, type Asking, lookForElectricians, lookForRequests, type SentFile, useElectricians } from './requests'
+import { WishIcon } from '../features/Wishes'
 import { doneAsking, pounds, useAccount } from './state'
 import { FILES } from './sync'
 
@@ -21,7 +24,7 @@ const fine = (r: { error: { message: string } | null }) => {
 }
 
 const KINDS: { id: AskKind; icon: ReactNode; label: string; say: string }[] = [
-  { id: 'work', icon: <Plus size={20} />, label: 'New work', say: 'Something fitted, moved or changed.' },
+  { id: 'work', icon: <Plus size={20} />, label: 'New work', say: 'Something fitted, moved or changed, put in words.' },
   { id: 'fault', icon: <TriangleAlert size={20} />, label: 'Something is wrong', say: 'Lights out, a breaker that keeps going off, anything that worries you.' },
   { id: 'test', icon: <ClipboardCheck size={20} />, label: 'A test', say: 'The electrics checked, with a certificate: one is due, you rent it out, or you are selling.' },
   { id: 'add', icon: <Wrench size={20} />, label: 'Work by somebody else', say: 'Something another electrician did, put on your build.' },
@@ -39,17 +42,47 @@ export default function AskHost() {
   return asking ? <AskFor start={asking} /> : null
 }
 
+/** The builds of theirs that there is a drawing of, to show something on. */
+const useDrawn = () => useStore((s) => s.index).filter((m) => m.sharedBy && !m.only)
+
 function AskFor({ start }: { start: Asking }) {
   const was = start.was
   const [kind, setKind] = useState<AskKind | undefined>(was?.kind ?? start.kind)
   const may = useAccount((s) => !!s.me?.may)
   const price = useAccount((s) => s.prices?.request)
   const builds = useStore((s) => s.index.filter((m) => m.sharedBy).length)
+  const drawn = useDrawn()
+  const [which, setWhich] = useState(false)
+  const show = (id: ID) => {
+    doneAsking()
+    void tryTo(() => propose(id))
+  }
   useEffect(() => void lookForElectricians(), [])
   if (kind) return <TheRest key={kind} kind={kind} start={start} onBack={was || start.kind ? undefined : () => setKind(undefined)} />
+  if (which)
+    return (
+      <Modal title="On which build?" onClose={doneAsking}>
+        <div className="pick-list">
+          {drawn.map((m) => (
+            <button key={m.id} className="who-row" onClick={() => show(m.id)}>
+              <span className="grow bold two-lines">{m.name}</span>
+            </button>
+          ))}
+        </div>
+      </Modal>
+    )
   return (
     <Modal title="What do you need?" onClose={doneAsking}>
       <div className="col gap8" data-tour="ask-kinds">
+        {drawn.length > 0 && (
+          <button className="card click row ask-kind" onClick={() => (start.copy ? show(start.copy) : drawn.length === 1 ? show(drawn[0].id) : setWhich(true))} data-tour="ask-show">
+            <HandHelping size={20} />
+            <span className="grow" style={{ minWidth: 0 }}>
+              <span className="bold">Show it on your build</span>
+              <span className="small muted">Tap the place in 3D where you would like a socket, a light, or anything else.</span>
+            </span>
+          </button>
+        )}
         {KINDS.filter((k) => k.id !== 'add' || (may && builds)).map((k) => (
           <button key={k.id} className="card click row ask-kind" onClick={() => setKind(k.id)}>
             {k.icon}
@@ -80,6 +113,9 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
   const phone = useAccount((s) => s.me?.phone)
   const theirs = builds.filter((m) => m.sharedBy)
   const others = kind === 'add'
+  const [wants, setWants] = useState<Want[]>(() => start.wants ?? readWants(was?.wants))
+  // what is asked for in the picture says what it is and where, so none of it has to be typed
+  const shown = wants.length > 0
   // asked of one electrician, it is about a build of theirs if there is one. Work to be put on a build is always about one
   const [copy, setCopy] = useState<ID>(() => {
     if (was) return was.copy_id ?? ELSE
@@ -88,7 +124,9 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
     return start.copy ?? (one ?? (others ? theirs[0] : undefined))?.id ?? ELSE
   })
   const [firm, setFirm] = useState<ID | undefined>(was?.firm_id ?? start.firm)
-  const [title, setTitle] = useState(was?.title ?? start.title ?? '')
+  const auto = wantTitle(readWants(was?.wants))
+  const [typed, setTitle] = useState(was && was.title !== auto ? was.title : (start.title ?? ''))
+  const title = typed || wantTitle(wants)
   const [place, setPlace] = useState(was?.place ?? start.place ?? '')
   const [by, setBy] = useState(was?.done_by ?? '')
   const [on, setOn] = useState(was?.done_on ?? '')
@@ -101,10 +139,13 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
   const id = useRef(was?.id)
   const box = useRef<HTMLInputElement>(null)
   const build = theirs.find((m) => m.id === copy)
-  // there is only a choice of electrician where no build says whose it is
-  const whose = list?.find((x) => x.id === (firm ?? list[0]?.id))
-  const who = build?.sharedBy ?? whose?.name ?? 'your electrician'
-  const tel = build?.sharedReach?.phone || whose?.phone
+  // new work goes to whoever the app belongs to, unless they would sooner it went to whoever made the build. Anything wrong with it, or a test of it, is for whoever made it first
+  const maker = build && list?.find((x) => tidy(x.name) === tidy(build.sharedBy!))
+  const boss = list?.find((x) => x.creator)
+  const both = !!build && !others && !!boss && boss.id !== maker?.id
+  const whose = list?.find((x) => x.id === (firm ?? (build ? (both && kind === 'work' ? boss : maker)?.id : list[0]?.id)))
+  const who = whose?.name ?? build?.sharedBy ?? 'your electrician'
+  const tel = whose?.phone || build?.sharedReach?.phone
   const none = !had.length && !files.length
   /** It has gone: this only puts it right. */
   const gone = !!was && was.status !== 'draft'
@@ -114,10 +155,10 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
     if (others && none && !gone && !(await confirmDialog('Send it with no certificate?', 'It cannot go on your build until an electrician has been to check it, which you pay them for. If you can get the certificate from whoever did the work, add it first.', 'Send it anyway', false))) return
     setBusy(true)
     const ok = await tryTo(async () => {
-      const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: by.trim(), done_on: on || null }
+      const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: by.trim(), done_on: on || null, ...(shown || readWants(was?.wants).length ? { wants } : {}) }
       if (id.current) fine(await db.from('requests').update(row).eq('id', id.current))
       else {
-        const made = await db.from('requests').insert({ ...row, kind, ...(build ? { copy_id: build.id } : { firm_id: whose?.id }) }).select('id').single()
+        const made = await db.from('requests').insert({ ...row, kind, ...(build ? { copy_id: build.id } : {}), ...(build && !(both && whose === boss) ? {} : { firm_id: whose?.id }) }).select('id').single()
         fine(made)
         id.current = (made.data as { id: ID }).id
       }
@@ -145,7 +186,16 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
     })
     setBusy(false)
     await lookForRequests()
-    if (ok) doneAsking()
+    if (!ok) return
+    // what they showed stays on the build, as something that has been sent
+    const { project, settle, setUi } = useStore.getState()
+    if (id.current && project && project.id === (was?.copy_id ?? build?.id)) {
+      settle((d) => markSent(d, id.current!, wants.map((w) => w.id)))
+      // it has gone as it is: there is no going back a step on this side only
+      useStore.setState({ past: [], future: [], undone: [], coalesceKey: undefined })
+      setUi({ wishFor: undefined })
+    }
+    doneAsking()
   }
   const add = (picked: FileList | null) => {
     const { toast } = useStore.getState()
@@ -195,7 +245,7 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
             </div>
           </div>
         )}
-        {!was && (theirs.length > 1 || (theirs.length === 1 && !others)) && (
+        {!was && !shown && (theirs.length > 1 || (theirs.length === 1 && !others)) && (
           <Select
             label="Which building"
             value={copy}
@@ -203,11 +253,23 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
             options={[...theirs.map((m) => ({ value: m.id, label: m.name })), ...(others || !list?.length ? [] : [{ value: ELSE, label: 'Somewhere else' }])]}
           />
         )}
+        {!was && both && (
+          <Select
+            label="Who to send it to"
+            value={whose?.id ?? ''}
+            onChange={(x) => setFirm(x)}
+            options={[boss, maker].flatMap((x) => (x ? [{ value: x.id ?? '', label: x === maker ? `${x.name}, who made this build` : x.name }] : []))}
+          />
+        )}
         {!was && !build && !others && (list?.length ?? 0) > 1 && <Select label="Who to ask" value={whose?.id ?? ''} onChange={(x) => setFirm(x)} options={list!.map((x) => ({ value: x.id ?? '', label: x.name }))} />}
         {!was && !build && !list && <p className="small muted">Looking for your electrician…</p>}
         {!was && !build && list && !list.length && <div className="issue warn">Nobody has sent you anything yet, so there is nobody to ask. Give your electrician your address, {email}, and ask them to share your build with you.</div>}
-        <Text label={says.what} placeholder={says.like} value={title} onChange={setTitle} />
-        {!build && !others && (!was || !was.copy_id) ? (
+        {shown ? (
+          <Shown wants={wants} off={(gone_) => setWants((x) => x.filter((w) => w.id !== gone_))} more={build || was?.copy_id ? () => (doneAsking(), void tryTo(() => propose((was?.copy_id ?? build?.id)!, was ? { was, change: true } : {}))) : undefined} />
+        ) : (
+          <Text label={says.what} placeholder={says.like} value={title} onChange={setTitle} />
+        )}
+        {shown ? null : !build && !others && (!was || !was.copy_id) ? (
           <Text label="The address" placeholder="e.g. 3 Market Row, Westbury, BA13 3BN" value={place} onChange={setPlace} />
         ) : (
           says.where && <Text label="Where" placeholder={says.where} value={place} onChange={setPlace} />
@@ -250,6 +312,32 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
         {gone && was.answered_at === null && <p className="tiny faint">Sent {fmtDate(was.paid_at ?? was.created_at)}.</p>}
       </div>
     </Modal>
+  )
+}
+
+/** What they have shown on their build, a line each. */
+function Shown({ wants, off, more }: { wants: Want[]; off: (id: ID) => void; more?: () => void }) {
+  return (
+    <div className="col gap8" data-tour="ask-shown">
+      <div className="label">What you would like</div>
+      {wants.map((w) => (
+        <div key={w.id} className="who-line">
+          <WishIcon kind={w.kind} />
+          <span className="grow" style={{ minWidth: 0 }}>
+            <span className="small bold two-lines">{wishName(w)}</span>
+            <span className="tiny muted two-lines">{[w.where, wishWords(w)].filter(Boolean).join(': ')}</span>
+          </span>
+          <button className="icon-btn sm" aria-label={`Take off ${wishName(w)}`} onClick={() => off(w.id)}>
+            <X size={15} />
+          </button>
+        </div>
+      ))}
+      {more && (
+        <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={more}>
+          <HandHelping size={16} /> Add or move something in 3D
+        </button>
+      )}
+    </div>
   )
 }
 

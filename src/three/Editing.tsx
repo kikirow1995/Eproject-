@@ -12,6 +12,7 @@ import { groundHeight, isLine } from '../model/ground'
 import { tiedTo } from '../model/lighting'
 import { placedIn3D } from '../model/place'
 import { readOnly, useStore } from '../model/store'
+import { OTHER, isMine } from '../model/wishes'
 import type { Vec2, Vec3 } from '../model/types'
 import { usualHeight } from '../model/usual'
 import { DrawBars } from '../plan/DrawBars'
@@ -48,7 +49,7 @@ function Marks({ vw, t, drawn }: { vw: Viewer; t: Tools; drawn: RefObject<() => 
   const locked = useStore(readOnly)
   const { ui, p } = t
   // with nothing in hand and nothing picked there is nothing to draw
-  const some = !locked && !ui.operate && (!!ui.selection || !!ui.pickGroup || ui.tool !== 'select')
+  const some = (!locked || ui.tool === 'wish' || ui.selection?.t === 'wish') && !ui.operate && (!!ui.selection || !!ui.pickGroup || ui.tool !== 'select')
   useLayoutEffect(() => {
     drawn.current = some ? () => flushSync(again) : () => {}
   }, [drawn, some])
@@ -84,9 +85,9 @@ function Marks({ vw, t, drawn }: { vw: Viewer; t: Tools; drawn: RefObject<() => 
       {ui.tool === 'select' && <Tied t={t} ink={ink} />}
       <OutdoorHandles t={t} ink={outside} live />
       <Handles t={t} ink={ink} cable={ui.tool === 'select'} />
-      {ui.tool === 'select' && !ui.pickGroup && <Movers t={t} ink={ink} outside={outside} />}
+      {(ui.tool === 'select' || ui.selection?.t === 'wish') && !ui.pickGroup && <Movers t={t} ink={ink} outside={outside} />}
       {ui.tool === 'connect' && <CableInHand t={t} ink={ink} />}
-      {(ui.tool === 'point' || ui.tool === 'board') && <InHand t={t} ink={ink} />}
+      {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && <InHand t={t} ink={ink} />}
     </svg>
   )
 }
@@ -201,12 +202,16 @@ function Movers({ t, ink, outside }: Props & { outside: Ink }): ReactNode {
     case 'board':
     case 'asset':
     case 'obs':
-    case 'note': {
+    case 'note':
+    case 'wish': {
+      // one that has been sent stays where it is
+      const w = sel.t === 'wish' ? p.wishes?.find((q) => q.id === sel.id) : undefined
+      if (w && !isMine(p, w, t.ui.wishFor)) return null
       const spot = placeOf(p, { t: sel.t, id: sel.id })
       return (
         spot && (
           <Handle ink={ink} q={v(spot.pos.x, spot.pos.z)} high={spot.pos.y} hit={`hold:${sel.t}:${sel.id}`} wide={20}>
-            {(c) => <circle cx={c.x} cy={c.y} r={19} className={`mark-ring ${sel.t === 'obs' || sel.t === 'note' ? 'on' : ''}`} />}
+            {(c) => <circle cx={c.x} cy={c.y} r={19} className={`mark-ring ${sel.t === 'obs' || sel.t === 'note' || w?.kind === OTHER ? 'on' : ''}`} />}
           </Handle>
         )
       )

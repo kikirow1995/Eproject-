@@ -1507,7 +1507,7 @@ export class Viewer {
   /** What the name of something stands for, if there is anything to be done about it. */
   private called(id: ID): Found | undefined {
     const p = this.p!
-    for (const [t, list] of [['board', p.boards], ['asset', p.assets], ['point', p.points]] as const) if (list.some((x) => x.id === id)) return { hit: `${t}:${id}`, on: null }
+    for (const [t, list] of [['board', p.boards], ['asset', p.assets], ['point', p.points], ['wish', p.wishes ?? []]] as const) if (list.some((x) => x.id === id)) return { hit: `${t}:${id}`, on: null }
     if (this.opts!.mode !== '3d') return undefined
     if (p.buildings.some((b) => b.id === id)) return { hit: `building:${id}`, on: null }
     for (const b of p.buildings)
@@ -1679,12 +1679,12 @@ export class Viewer {
     return meantOf({ from: rc.ray.origin, way: rc.ray.direction }, this.scenery.grips(), reach, wall, flights, (g) => this.hidden(g, over), slack)
   }
 
-  /** Whether something small is out of sight behind any of these: on the far side of the wall that was tapped, say. */
+  /** Whether something small is out of sight behind any of these: on the far side of the wall that was tapped, say. A mark on a cable in a wall is over the wall. */
   private hidden(it: Grip, over: THREE.Object3D[]): boolean {
     const from = this.camera.position
     const way = new THREE.Vector3(it.at.x, it.at.y, it.at.z).sub(from)
     const far = way.length()
-    return far >= 0.05 && this.meet(new THREE.Raycaster(from, way.normalize(), 0, far - 0.03), over).length > 0
+    return far >= 0.05 && this.meet(new THREE.Raycaster(from, way.normalize(), 0, Math.max(0.01, far - (it.t === 'note' || it.t === 'wish' ? 0.2 : 0.03))), over).length > 0
   }
 
   /** The way a surface that has been hit looks, level with the ground and towards the camera. Nothing for a floor or a ceiling. */

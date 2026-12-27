@@ -4,7 +4,7 @@
 import type { ID, Vec3 } from '../model/types'
 
 export interface Grip {
-  t: 'point' | 'board' | 'asset' | 'obs' | 'note'
+  t: 'point' | 'board' | 'asset' | 'obs' | 'note' | 'wish'
   id: ID
   at: Vec3
   /** How far from its middle a tap still picks it, metres. */

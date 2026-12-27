@@ -17,7 +17,7 @@ export interface Name {
   /** How tall it is, metres. */
   size: number
   /** A tag with a dark ground, the name of a room written straight over it, the tape, or a marker for something noted there. */
-  look: 'tag' | 'room' | 'tape' | 'obs' | 'note'
+  look: 'tag' | 'room' | 'tape' | 'obs' | 'note' | 'wish'
   /** The colour of a marker. */
   colour?: string
   /** The building it is in. */
@@ -137,13 +137,32 @@ function written(n: Name, light: boolean): HTMLCanvasElement {
   return c
 }
 
-/** Something noted at a place: a triangle with its code for an observation, a slip of paper for a note. */
+/** Something marked at a place, whatever is in front of it. */
+const MARKS = new Set<Name['look']>(['obs', 'note', 'wish'])
+
+/** Something noted at a place: a triangle with its code for an observation, a slip of paper for a note, a plus in a ring for something a customer would like. */
 function marker(n: Name): HTMLCanvasElement {
   const [c, g] = paper(128, 128)
   g.strokeStyle = 'rgba(0,0,0,.6)'
   g.lineWidth = 6
   g.lineJoin = 'round'
   g.lineCap = 'round'
+  if (n.look === 'wish') {
+    g.fillStyle = n.colour ?? '#fff'
+    g.beginPath()
+    g.arc(64, 64, 50, 0, Math.PI * 2)
+    g.fill()
+    g.stroke()
+    g.strokeStyle = '#0b1a14'
+    g.lineWidth = 13
+    g.beginPath()
+    g.moveTo(64, 40)
+    g.lineTo(64, 88)
+    g.moveTo(40, 64)
+    g.lineTo(88, 64)
+    g.stroke()
+    return c
+  }
   if (n.look === 'note') {
     g.fillStyle = n.colour ?? '#38bdf8'
     g.beginPath()
@@ -237,14 +256,14 @@ export class Names {
 
   private drawn(l: Label): THREE.Sprite {
     const { n } = l
-    const c = n.look === 'obs' || n.look === 'note' ? marker(n) : written(n, this.light)
+    const c = MARKS.has(n.look) ? marker(n) : written(n, this.light)
     const map = new THREE.CanvasTexture(c)
     map.colorSpace = THREE.SRGBColorSpace
     map.anisotropy = 4
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true, opacity: 0 }))
     l.w = (c.width / c.height) * n.size
     s.position.set(n.at.x, n.at.y, n.at.z)
-    s.renderOrder = n.look === 'obs' || n.look === 'note' ? 22 : 20
+    s.renderOrder = MARKS.has(n.look) ? 22 : 20
     this.group.add(s)
     l.s = s
     return s
@@ -277,7 +296,7 @@ export class Names {
       const px = (l.n.size * k) / far
       const grow = px < LEAST ? LEAST / px : px > MOST ? MOST / px : 1
       // nearer ones over those further off
-      s.renderOrder = (l.n.look === 'obs' || l.n.look === 'note' ? 22 : 20) + 1 / (1 + far)
+      s.renderOrder = (MARKS.has(l.n.look) ? 22 : 20) + 1 / (1 + far)
       s.scale.set(l.w * grow, l.n.size * grow, 1)
     }
     return going
@@ -316,7 +335,7 @@ export class Names {
       // what is just the other side of a wall is worth knowing of; what is beyond that only gets in the way
       if (l.n.look !== 'tape' && far > NEXT_DOOR && behind?.(l.n.at)) continue
       const h = Math.max(LEAST, Math.min(MOST, (l.n.size * k) / far))
-      const mark = l.n.look === 'obs' || l.n.look === 'note'
+      const mark = MARKS.has(l.n.look)
       // until it has been drawn, about as wide as so many letters are
       const wide = l.w || (mark ? l.n.size : l.n.size * (0.36 * l.n.text.length + 0.5))
       const at = { l, x: (v3.x * W) / 2, y: (v3.y * H) / 2, w: (wide * h) / l.n.size, h, far, rank: l.n.rank, on: l.a > 0.3, mark, show: behind && l.n.look !== 'tape' ? Math.min(1, (limit - far) / (limit * 0.2)) : 1 }

@@ -11,13 +11,14 @@ import { kindName, pointKind } from './catalog'
 import { faceOf, frame } from './faces'
 import { legFor } from './legs'
 import { canSwitch, isSwitch, groupsOfSwitch, isLighting, rewireLighting, setSize, unCut } from './lighting'
-import { MARK_H, aboutAt, addNote, removeNote, setNotePlace, setObsPlace, shiftItem, writer } from './notes'
+import { MARK_H, aboutAt, addNote, noteAt, removeNote, setNotePlace, setObsPlace, shiftItem, writer } from './notes'
 import { fitOpening, openingAt } from './openings'
 import { addBoard, addCircuit, addObservation, addPoint, closeRing, drawCable, feedBoard, isRingClosed, nextSlot, plural, ringTail, sameNode, uid } from './ops'
 import { addAssetOfType, drawnThere } from './site'
 import { dropPens, readOnly, there, useStore } from './store'
-import type { Asset, Board, CableTail, ID, Leg, Level, NodeRef, Observation, Placed, Point, Project, Selection, Vec2 } from './types'
+import type { Asset, Board, CableTail, ID, Leg, Level, NodeRef, Note, Observation, Placed, Point, Project, Selection, Vec2, Wish } from './types'
 import { addUsual, pointsByRoom, usualFor, usualPlaces } from './usual'
+import { MOST_WISHES, OTHER, addWish, dropWish, isMine, putOn, wishName, wishesOf } from './wishes'
 
 /** A key for one tap: whatever comes of it is taken back with one Undo. */
 const oneTap = () => `tap:${uid()}`
@@ -160,7 +161,7 @@ export function nudge(dx: number, dy: number, step: number): boolean {
   const sel = ui.selection
   const b = p?.buildings.find((x) => x.id === ui.buildingId)
   const l = b?.levels.find((x) => x.id === ui.levelId)
-  if (!p || !sel || !b || !l || readOnly(st)) return false
+  if (!p || !sel || !b || !l || (readOnly(st) && sel.t !== 'wish')) return false
   const face = ui.mode === '2d' && ui.face === 'wall' ? faceOf(l, ui.elev) : undefined
   const f = face && frame(face)
   // across the screen, which a building standing at an angle on its site is not square with
@@ -171,7 +172,7 @@ export function nudge(dx: number, dy: number, step: number): boolean {
   const edit = (fn: (d: Project) => void) => {
     const now = Date.now()
     nudged = { id: sel.id, at: now, key: nudged.id === sel.id && now - nudged.at < 1200 ? nudged.key : oneTap() }
-    st.mutate(fn, nudged.key, true)
+    st.propose(fn, nudged.key, true)
     return true
   }
   const level = (d: Project) => d.buildings.find((x) => x.id === b.id)!.levels.find((x) => x.id === l.id)!
@@ -214,9 +215,18 @@ export function nudge(dx: number, dy: number, step: number): boolean {
     }
     case 'note': {
       const n = !f && p.notebook?.find((x) => x.id === sel.id)
-      if (!n || n.at?.levelId !== l.id) return false
-      const to = moved(n.at)
+      const at = n && noteAt(p, n)
+      if (!at || at.levelId !== l.id) return false
+      const to = moved(v(at.x, at.y))
       return edit((d) => setNotePlace(d, d.notebook!.find((x) => x.id === n.id)!, to))
+    }
+    case 'wish': {
+      const w = p.wishes?.find((x) => x.id === sel.id && x.levelId === l.id)
+      if (!w || !isMine(p, w, ui.wishFor)) return false
+      const onWall = !b.grounds && w.kind !== OTHER && pointKind(w.kind).mount === 'wall'
+      const to = onWall ? (way.x || way.y ? alongWall(l, w, way, step, w.kind) : w) : moved(w)
+      const h = raised(w.h, headAt(b, l, w) - 0.05, 0.05)
+      return !to || edit((d) => void Object.assign(d.wishes!.find((q) => q.id === w.id)!, { x: to.x, y: to.y, h }))
     }
     default:
       return false
@@ -248,12 +258,12 @@ const putKey = (id: ID) => `put:${id}`
  * else whatever is at that place. It is there to be written in, so unlike an item
  * it opens straight away.
  */
-export function placeMark(t: 'obs' | 'note', at: { buildingId: ID; levelId: ID; x: number; y: number; h?: number }, on?: Observation['on']) {
+export function placeMark(t: 'obs' | 'note', at: { buildingId: ID; levelId: ID; x: number; y: number; h?: number }, on?: Note['on']) {
   const { mutate, select, setUi, settings } = useStore.getState()
   const id = uid()
   mutate((d) => {
     if (t === 'note') return void addNote(d, { id, text: '', by: writer(settings), on: on ?? aboutAt(d, at), at })
-    setObsPlace(d, addObservation(d, { id, h: MARK_H, ...at }), at, on)
+    setObsPlace(d, addObservation(d, { id, h: MARK_H, ...at }), at, on as Observation['on'])
   }, putKey(id))
   setUi({ tool: 'select' })
   select({ t, id })
@@ -266,6 +276,48 @@ export function dropBlankNote(id: ID) {
   if (!n || readOnly(st) || n.text.trim() || n.kind !== 'note' || n.due || st.project?.photos?.some((x) => x.on.t === 'note' && x.on.id === id)) return
   if (st.coalesceKey === putKey(id)) st.takeBack(putKey(id))
   else st.mutate((d) => removeNote(d, id))
+}
+
+// ───────────────────────── what a customer would like ─────────────────────────
+
+/** Show something a customer would like where they would like it. In their own words, it opens to be written in. */
+export function placeWish(kind: string, at: Placed, on?: Wish['on']): void {
+  const st = useStore.getState()
+  const p = st.project
+  if (!p) return
+  if (wishesOf(p).length >= MOST_WISHES) return st.toast(`${MOST_WISHES} is the most that go in one go. Send these, then show the rest.`)
+  const id = uid()
+  st.propose((d) => void addWish(d, { id, kind, ...(kind === OTHER ? { words: '' } : {}), ...(on ? { on } : {}), ...at }), kind === OTHER ? putKey(id) : oneTap())
+  if (kind === OTHER) st.select({ t: 'wish', id })
+  else if (st.ui.selection) st.select(null)
+}
+
+/** One in their own words that was left with none in it is taken up again. */
+export function dropBlankWish(id: ID): void {
+  const st = useStore.getState()
+  const w = st.project?.wishes?.find((x) => x.id === id)
+  if (!w || w.kind !== OTHER || w.words?.trim()) return
+  if (st.coalesceKey === putKey(id)) st.takeBack(putKey(id))
+  else st.propose((d) => dropWish(d, id))
+}
+
+/** Put these on the drawing for real: wired where they can be, and with one Undo for the lot. */
+export function wishesOn(ids: readonly ID[]): void {
+  const st = useStore.getState()
+  const p = st.project
+  const list = p ? wishesOf(p).filter((w) => ids.includes(w.id)) : []
+  if (!p || !list.length || readOnly(st)) return
+  const key = oneTap()
+  const before = new Set(p.points.map((x) => x.id))
+  st.mutate((d) => {
+    for (const w of list) putOn(d, w.id, st.ui.autoWire)
+  }, key)
+  const now = useStore.getState().project!
+  const got = list.length === 1 ? now.wishes?.find((x) => x.id === list[0].id)?.got : undefined
+  if (st.ui.selection?.t === 'wish') st.select(got ? { t: list[0].kind === OTHER ? 'note' : 'point', id: got } : null)
+  const loose = now.points.some((x) => !before.has(x.id)) && !now.boards.length
+  st.toastUndo(`${list.length === 1 ? (list[0].kind === OTHER ? 'Put down as a thing to do' : `${wishName(list[0])} put on the drawing`) : `${plural(list.length, 'thing')} put on the drawing`}${loose && st.ui.autoWire ? '. Wired when there is a consumer unit' : ''}`)
+  for (const x of now.points) if (!before.has(x.id) && askOutside(x.id, key)) return
 }
 
 /** Put in what these rooms of a storey still want of their usual points. */

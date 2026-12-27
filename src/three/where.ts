@@ -7,8 +7,9 @@ import { roomMiddle } from '../geom/regions'
 import { findRoofWindow } from '../model/attic'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
-import { MARK_H } from '../model/notes'
+import { MARK_H, noteAt } from '../model/notes'
 import { findOpening, findRoom, findStair, findWall } from '../model/ops'
+import { wishName } from '../model/wishes'
 import type { Target } from '../model/store'
 import type { Building, ID, Level, Placed, Project, Room, Selection, Stair, Vec2, Vec3 } from '../model/types'
 import { frontDoor } from './look'
@@ -43,9 +44,12 @@ export function placeOf(p: Project, t: Target): Place | null {
       return of({ buildingId: ob.buildingId, levelId: ob.levelId, x: ob.x, y: ob.y, h: ob.h ?? MARK_H, angle: 0 })
     }
     case 'note': {
-      const at = p.notebook?.find((x) => x.id === t.id)?.at
+      const n = p.notebook?.find((x) => x.id === t.id)
+      const at = n && noteAt(p, n)
       return at ? of({ ...at, h: at.h ?? MARK_H, angle: 0 }) : null
     }
+    case 'wish':
+      return of(p.wishes?.find((x) => x.id === t.id))
     case 'cable': {
       const c = p.cables.find((x) => x.id === t.id)
       if (!c) return null
@@ -120,8 +124,11 @@ export function picked(hit: string): NonNullable<Selection> {
 export function homeOf(p: Project, { t, id }: NonNullable<Selection>): { buildingId: ID; levelId: ID } | undefined {
   const f = t === 'room' ? findRoom(p, id) : t === 'opening' ? findOpening(p, id) : t === 'wall' ? findWall(p, id) : t === 'stair' ? findStair(p, id) : t === 'roofwin' ? findRoofWindow(p, id) : undefined
   if (f) return { buildingId: f.b.id, levelId: f.l.id }
-  if (t === 'note') return p.notebook?.find((n) => n.id === id)?.at
-  const list: { id: ID; buildingId?: ID; levelId?: ID }[] = t === 'point' ? p.points : t === 'board' ? p.boards : t === 'asset' ? p.assets : t === 'obs' ? p.observations : []
+  if (t === 'note') {
+    const n = p.notebook?.find((x) => x.id === id)
+    return n && noteAt(p, n)
+  }
+  const list: { id: ID; buildingId?: ID; levelId?: ID }[] = t === 'point' ? p.points : t === 'board' ? p.boards : t === 'asset' ? p.assets : t === 'obs' ? p.observations : t === 'wish' ? (p.wishes ?? []) : []
   const it = list.find((x) => x.id === id)
   return it?.buildingId && it.levelId ? { buildingId: it.buildingId, levelId: it.levelId } : undefined
 }
@@ -143,6 +150,10 @@ export function targetName(p: Project, t: Target): string {
     }
     case 'note':
       return 'Note'
+    case 'wish': {
+      const w = p.wishes?.find((x) => x.id === t.id)
+      return w ? wishName(w) : 'Something here'
+    }
     case 'building':
       return named(p.buildings, 'Building')
     case 'cable':
@@ -187,6 +198,7 @@ export function sayWhat(p: Project, s: Selection): string | undefined {
     const o = p.observations.find((x) => x.id === s.id)
     return o && join(o.code === 'NOTE' ? 'Note' : o.code || 'Observation', o.text)
   }
+  if (s.t === 'wish') return join(targetName(p, { t: 'wish', id: s.id }), p.shared ? 'you would like this here' : 'asked for')
   if (s.t === 'stair') return targetName(p, { t: 'stair', id: s.id })
   return undefined
 }

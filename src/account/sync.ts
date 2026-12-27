@@ -323,8 +323,8 @@ export async function syncCopies(): Promise<void> {
     if (!p) continue
     const blank = { name: c.by_name, phone: '', email: '', website: '', logo: '' }
     try {
-      await takeFromAccount({ ...p, id: c.id, shared: { ...(p.shared ?? { by: blank }), at: c.shared_at } })
-      await kv.set(BASE + c.id, { at: c.shared_at })
+      // something they would like is just being put on the one that is open: next time
+      if (await takeFromAccount({ ...p, id: c.id, shared: { ...(p.shared ?? { by: blank }), at: c.shared_at } })) await kv.set(BASE + c.id, { at: c.shared_at })
     } catch (e) {
       // the others are still to come
       failed = e instanceof Error ? e : new Error(String(e))
