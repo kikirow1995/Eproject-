@@ -12,7 +12,7 @@ import { fileName, frontOf } from './front'
 import { certPhotos, changesIn, issuer } from './life'
 import { certNo, revLabel } from './numbering'
 import { drawSchedule } from './schedulePdf'
-import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, EXPECTED_MARK, EXPECTED_NOTE, isCode, isExpectedIn, itemLabel, numbered, observations, OPTIONAL_ROLES, rows, sigKey, str, type FieldDef, type FormDef, type SignRole } from './schema'
+import { allItems, BOARD_FIELDS, boards, boxValue, chkKey, dateText, EXPECTED_MARK, EXPECTED_NOTE, isCode, isExpectedIn, itemLabel, numbered, observations, OPTIONAL_ROLES, rows, sigKey, str, type FieldDef, type FormDef, type SignRole } from './schema'
 
 const WHITE: RGB = [255, 255, 255]
 const PALE: RGB = [248, 249, 251]
@@ -26,8 +26,6 @@ const FOOT = 13
 const TESTED = new Set(['inspection', 'inspector'])
 
 const outcomeColour = (o: string): RGB | undefined => (o === 'C1' || o === 'C2' || o === '✗' || o === 'Fail' || o === 'No' ? RED : o === 'C3' || o === 'FI' ? AMBER : o === '✓' || o === 'Pass' ? GREEN : undefined)
-
-const dateText = (v: string) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v)
 
 // ───────── Builder ─────────
 

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { idFor } from '../certiphase/model/ids'
 import type { CertLine, Party, ProjectMeta } from '../model/types'
-import { type CertRow, everybody, factsOf, formFor, type JobRow, KIND, kindOf, type LinkRow, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
+import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, oldFiles, oldPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
 import { withTheirs } from './theirs'
 
 const PAT: Party = { name: 'Pat Lowe', phone: '07700 900123', email: 'pat@example.com', address: '4 Mill Lane\nOtley', postcode: 'LS21 1AA' }
@@ -184,23 +184,27 @@ describe('a certificate issued here', () => {
     const index = [job('a', PAT, { certs: [line('c1')] })]
     expect(plan(index, { links: [{ id: 'l', kind: 'cert', eproject: 'c1', client_id: null, cert_id: null, said: {} }] }).send).toEqual([])
   })
-  it('has its PDF drawn again where it is the one from before the pages were laid out anew, and only then', () => {
-    const at = (x: Partial<CertLine>, file_id: string | null) => {
-      const l = line('c1', x)
-      const there = cert('x', { client_id: 'r1', eproject: 'c1', ...factsOf(l), file_id })
-      const [link] = plan([job('a', PAT, { certs: [l] })], { certs: [there] }).pair
-      const p = plan([job('a', PAT, { certs: [l] })], { certs: [there], links: [link] })
-      expect(p.send).toEqual([])
-      return p.redraw.map((r) => [r.cert, r.row.id])
-    }
+  it('has its PDF drawn again where it may be the one from before the pages were laid out anew, however it got there', () => {
+    const index = [job('a', PAT, { certs: [line('c1', { formId: 'eicr', no: 'EICR-0001' })] })]
+    const pdf = (id: string, x: Partial<FileRow> = {}): FileRow => ({ id, path: `jobs/j/${id}.pdf`, name: 'Scan.pdf', type: 'application/pdf', ...x })
+    const old = (files: FileRow[], used: string[] = [], looked: string[] = [], of = index) => oldPdfs(of, files, used.map((file_id) => ({ file_id })), new Set(looked)).map((x) => [x.file.id, x.of?.cert])
+    // sent from here
     const first = idFor('pdf', 'c1')
-    expect(at({ formId: 'eicr' }, first)).toEqual([['c1', 'x']])
-    expect(at({ formId: 'eicr' }, pdfOf('c1', 'eicr'))).toEqual([])
-    // put there by hand, brought in from outside, or with no such page in it
-    expect(at({ formId: 'eicr' }, 'somebody-put-this-in')).toEqual([])
-    expect(at({ formId: 'eicr', file: true }, first)).toEqual([])
-    expect(at({ formId: 'pat' }, first)).toEqual([])
+    expect(old([pdf(first), pdf(pdfOf('c1', 'eicr'))], [first])).toEqual([[first, 'c1']])
+    // put there by hand: a certificate goes by it, or it has the number in its name
+    expect(old([pdf('f1'), pdf('f2', { name: 'EICR-0001 4 Mill Lane.pdf' }), pdf('f3'), pdf('f4', { type: 'image/jpeg' })], ['f1', 'f4'])).toEqual([['f1', undefined], ['f2', undefined]])
+    // looked into already, or drawn again already
+    expect(old([pdf('f1'), pdf('f2', { path: againAt('f2') }), pdf(first, { path: againAt(first) })], ['f1', 'f2', first], ['f1'])).toEqual([])
+    // with nothing here that has such a page
+    expect(old([pdf('f1'), pdf(first)], ['f1', first], [], [job('a', PAT, { certs: [line('c1', { formId: 'pat' }), line('c2', { formId: 'eicr', file: true }), line('c3', { formId: 'eicr', status: 'draft' })] })])).toEqual([])
     expect(pdfOf('c1', 'pat')).toBe(first)
+  })
+  it('that was brought back in here as a file is looked into as well, and what it could be of is found', () => {
+    const index = [job('a', PAT, { certs: [line('c1', { formId: 'eicr', no: 'EICR-0001' }), line('c2', { formId: 'eic', no: 'EIC-0001' })] }), job('b', PAT, { certs: [line('c3', { formId: 'eicr', file: true, no: 'EICR-0001' })] })]
+    expect(oldFiles(index, new Set())).toEqual([{ project: 'b', cert: 'c3' }])
+    expect(oldFiles(index, new Set(['c3']))).toEqual([])
+    expect(oldFiles(index.slice(1), new Set())).toEqual([])
+    expect(couldBe(index, 'EICR · EICR-0001 · 4 Mill Lane')).toEqual([{ project: 'a', cert: 'c1' }])
   })
   it('that has been replaced says so there, and its next date is taken off', () => {
     const index = (x: Partial<CertLine>) => [job('a', PAT, { certs: [line('c1', x)] })]

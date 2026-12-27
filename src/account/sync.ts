@@ -550,10 +550,11 @@ export function syncNow(sent = false): Promise<void> {
         void countNews().catch(() => {})
         // sooner or later it has to stop and say how it got on: there is another go in a minute
       } while (again && ++go < 5)
-      if (!lost && !stuck.length) {
-        allRound = Date.now()
-        // everything is as it is in the account: now it can be told what the Certiphase part has not got
-        if (useAccount.getState().me?.role === 'creator') void import('./certiphaseLink').then((m) => m.linkUp()).catch((e) => console.warn('The two sides could not be gone through:', e))
+      if (!lost && !stuck.length) allRound = Date.now()
+      if (!lost && useAccount.getState().me?.role === 'creator') {
+        const all = !stuck.length
+        // with everything as it is in the account, it can be told what the Certiphase part has not got. What is there already waits for nothing
+        void import('./certiphaseLink').then((m) => (all ? m.linkUp() : m.redrawUp())).catch((e) => console.warn('The two sides could not be gone through:', e))
       }
       useAccount.setState({ sync: lost || stuck.length ? 'waiting' : 'idle', stuck: stuck.length ? [...new Set(stuck)] : undefined, ...(lost ? {} : { synced: Date.now() }) })
     } catch (e) {

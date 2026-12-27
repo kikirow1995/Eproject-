@@ -144,6 +144,9 @@ export const sigKey = (roleId: string, part: 'name' | 'position' | 'date' | 'sig
 
 export const str = (v: unknown): string => (v === undefined || v === null ? '' : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v))
 
+/** A date as it is printed. */
+export const dateText = (v: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v)
+
 export const rows = (data: Record<string, unknown>, sectionId: string): Row[] => (data[tblKey(sectionId)] as Row[] | undefined) ?? []
 export const boards = (data: Record<string, unknown>): BoardSched[] => (data.boards as BoardSched[] | undefined) ?? []
 export const observations = (data: Record<string, unknown>): ObsRow[] => (data.obs as ObsRow[] | undefined) ?? []

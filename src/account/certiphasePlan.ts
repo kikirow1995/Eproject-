@@ -241,9 +241,51 @@ const wordsOf = (r: Omit<ReturnType<typeof factsOf>, never>): string => JSON.str
 
 /** The forms with a schedule of circuits, whose PDFs were laid out another way at first. */
 const LAID_ANEW = new Set(['eic', 'eicr'])
+/** Whether one is of a form like that, and was made here. */
+const laidAnew = (x: CertLine): boolean => x.status === 'issued' && !x.file && LAID_ANEW.has(x.formId)
 /** The PDF of one from here, as it is kept there. One that was laid out the old way has a name of its own, and so is known for what it is. */
 export const pdfOf = (cert: ID, formId: string): ID => (LAID_ANEW.has(formId) ? idFor('pdf', cert, '2') : idFor('pdf', cert))
-const isOldPdf = (cert: ID, formId: string, file: ID | null): boolean => LAID_ANEW.has(formId) && file === idFor('pdf', cert)
+/** Where a PDF is kept once it has been drawn again, whatever it was put there as. It is not where it was, so that no device goes on showing the one it has. */
+export const againAt = (file: ID): string => `boss/certs/${idFor('pdf', file, '2')}.pdf`
+
+/** A file there. */
+export interface FileRow {
+  id: ID
+  path: string
+  name: string
+  type: string
+}
+/** One that may be laid out the old way. `of`: the certificate here that it is known to be of. Without, that has to be read off it. */
+export interface OldPdf {
+  file: FileRow
+  of?: { project: ID; cert: ID }
+}
+
+/**
+ * The PDFs there to have drawn again. Those that were sent from here go by a name that says what they are of. One that was
+ * saved out of the app and put there by hand is like any other file, so each that a certificate goes by, or that has the
+ * number of one in its name, is looked into: once, and `looked` has the ones that were not.
+ */
+export function oldPdfs(index: readonly ProjectMeta[], files: readonly FileRow[], certs: readonly Pick<CertRow, 'file_id'>[], looked: ReadonlySet<ID>): OldPdf[] {
+  const mine = index.flatMap((m) => (m.certs ?? []).filter(laidAnew).map((x) => ({ project: m.id, cert: x.id, formId: x.formId, no: x.no.trim().toLowerCase() })))
+  if (!mine.length) return []
+  const old = new Map(mine.map(({ project, cert }) => [idFor('pdf', cert), { project, cert }]))
+  const drawn = new Set(mine.map((x) => pdfOf(x.cert, x.formId)))
+  const used = new Set(certs.map((c) => c.file_id))
+  return files.flatMap((file) => {
+    if (file.type !== 'application/pdf' || drawn.has(file.id) || file.path === againAt(file.id)) return []
+    const of = old.get(file.id)
+    if (of) return [{ file, of }]
+    const name = file.name.toLowerCase()
+    return !looked.has(file.id) && (used.has(file.id) || mine.some((x) => x.no.length > 3 && name.includes(x.no))) ? [{ file }] : []
+  })
+}
+/** The same for the ones that were brought in here as a file. */
+export const oldFiles = (index: readonly ProjectMeta[], looked: ReadonlySet<ID>): { project: ID; cert: ID }[] =>
+  index.some((m) => m.certs?.some(laidAnew)) ? index.flatMap((m) => (m.certs ?? []).filter((x) => x.file && LAID_ANEW.has(x.formId) && !looked.has(x.id)).map((x) => ({ project: m.id, cert: x.id }))) : []
+/** Where the certificates are that one with this along its foot could be of. */
+export const couldBe = (index: readonly ProjectMeta[], foot: string): { project: ID; cert: ID }[] =>
+  index.flatMap((m) => (m.certs ?? []).filter((x) => laidAnew(x) && foot.toLowerCase().includes(x.no.trim().toLowerCase())).map((x) => ({ project: m.id, cert: x.id })))
 
 interface SaidCert {
   /** Where it is here. */
@@ -256,8 +298,6 @@ interface SaidCert {
 export interface CertPlan {
   /** To be made into a PDF and put there: on a job, or under a customer. */
   send: { project: ID; cert: ID; facts: ReturnType<typeof factsOf>; job_id: ID | null; client_id: ID | null }[]
-  /** There already, to have its PDF drawn again: it says the same, in the layout that there is now. */
-  redraw: { project: ID; cert: ID; row: CertRow }[]
   /** To be put on a job here: the one it belongs to if there is one, or one made for it. */
   bring: { row: CertRow; client: Row; job?: JobRow; project?: ID }[]
   /** The same one is in both already. */
@@ -281,7 +321,7 @@ function jobOf(project: ID, issued: string | null, jobs: readonly JobRow[]): Job
 }
 
 export function planCerts(index: readonly ProjectMeta[], who: ReadonlyMap<string, ID>, there: { clients: readonly Row[]; jobs: readonly JobRow[]; certs: readonly CertRow[]; links: readonly LinkRow[] }): CertPlan {
-  const out: CertPlan = { send: [], redraw: [], bring: [], pair: [], fix: [], put: [], links: [], unnamed: 0, bare: 0 }
+  const out: CertPlan = { send: [], bring: [], pair: [], fix: [], put: [], links: [], unnamed: 0, bare: 0 }
   const links = there.links.filter((l) => l.kind === 'cert')
   const byLine = new Map(links.map((l) => [l.eproject, l]))
   const linked = new Set(links.map((l) => l.cert_id))
@@ -304,7 +344,6 @@ export function planCerts(index: readonly ProjectMeta[], who: ReadonlyMap<string
       const row = link ? rows.get(link.cert_id ?? '') : taken.get(x.id)
       if (link && !row) continue
       if (row) {
-        if (!x.file && isOldPdf(x.id, x.formId, row.file_id)) out.redraw.push({ project: m.id, cert: x.id, row })
         const now = { ...row, superseded: !!row.superseded }
         // put on a job there by hand, before there were links
         if (!link) {
