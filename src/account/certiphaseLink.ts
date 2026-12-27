@@ -17,7 +17,7 @@ import { addQuietly, isAside, migrate, putIn, useStore } from '../model/store'
 import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
 import { storage } from '../platform/storage'
 import { db } from './api'
-import { type CertPlan, type CertRow, type ClientPlan, certLink, everybody, factsOf, formFor, type JobRow, type LinkRow, planCerts, planClients, type Row } from './certiphasePlan'
+import { type CertPlan, type CertRow, type ClientPlan, certLink, everybody, factsOf, formFor, type JobRow, type LinkRow, planCerts, pdfOf, planClients, type Row } from './certiphasePlan'
 import { noSignal } from './decide'
 import { useAccount } from './state'
 import { everything } from './sync'
@@ -156,12 +156,32 @@ async function send(x: CertPlan['send'][number]): Promise<void> {
   // gone since: there is nothing to send
   if (!p || !c) return
   const pdf = await issuedPdf(c, p)
-  const [file, id, by_id] = [idFor('pdf', c.id), idFor('cert', c.id), await byWhom(c)]
+  const [file, id, by_id] = [pdfOf(c.id, c.formId), idFor('cert', c.id), await byWhom(c)]
   const path = `boss/certs/${file}.pdf`
   fine(await db.storage.from(BUCKET).upload(path, pdf.blob, { contentType: 'application/pdf', upsert: true, cacheControl: '31536000' }))
   fine(await db.from('cp_files').upsert({ id: file, job_id: x.job_id, staff_id: null, kind: 'certificate', path, name: pdf.name.slice(0, 200), type: 'application/pdf', size: pdf.blob.size, hidden: !x.job_id, by_id }))
   fine(await db.from('cp_certs').upsert({ id, job_id: x.job_id, client_id: x.client_id, ...x.facts, file_id: file, eproject: c.id, by_id }))
   await putLinks([certLink(c.id, id, x.project, x.facts, x.facts)])
+}
+
+/** One that is there already, with its PDF drawn again and put in the place of the one it had. Whether it was. */
+async function redraw(x: CertPlan['redraw'][number]): Promise<boolean> {
+  const p = await jobAt(x.project)
+  const c = p?.certificates.find((y) => y.id === x.cert)
+  if (!p || !c || c.file) return false
+  // with a photo missing on this device, the one that is there is the better of the two
+  const [{ certPhotos }, { getPicture }] = await Promise.all([import('../certs/life'), import('../platform/pictures')])
+  for (const photo of certPhotos(p, c)) if (!(await getPicture(photo.id).catch(() => undefined))) return false
+  const pdf = await issuedPdf(c, p)
+  const [file, was, by_id] = [pdfOf(c.id, c.formId), x.row.file_id!, await byWhom(c)]
+  const path = `boss/certs/${file}.pdf`
+  fine(await db.storage.from(BUCKET).upload(path, pdf.blob, { contentType: 'application/pdf', upsert: true, cacheControl: '31536000' }))
+  fine(await db.from('cp_files').upsert({ id: file, job_id: x.row.job_id, staff_id: null, kind: 'certificate', path, name: pdf.name.slice(0, 200), type: 'application/pdf', size: pdf.blob.size, hidden: !x.row.job_id, by_id }))
+  // only once the new one is there and the certificate goes by it is the old one taken off the lists
+  fine(await db.from('cp_certs').update({ file_id: file }).eq('id', x.row.id).eq('file_id', was))
+  const still = fine(await db.from('cp_certs').select('id').eq('file_id', was).limit(1)) as { id: ID }[]
+  if (!still.length) fine(await db.from('cp_files').delete().eq('id', was))
+  return true
 }
 
 /** One from there, put on a job here as a certificate brought in from outside. */
@@ -256,12 +276,13 @@ async function round(me: { id: ID; firm: ID }): Promise<{ changed: boolean; left
   changed ||= certs.fix.length > 0
 
   const jobs = new Map(there.jobs.map((j) => [j.id, j]))
-  const todo = [
+  const todo: { id: ID; run: () => Promise<unknown>; there?: true }[] = [
     ...certs.send.map((x) => ({ id: x.cert, run: () => send(x) })),
     ...certs.bring.map((x) => ({ id: x.row.id, run: () => bring({ ...x, job: x.job && jobs.get(x.job.id) }) })),
+    ...certs.redraw.map((x) => ({ id: x.cert, there: true as const, run: async () => void ((await redraw(x)) || failed.add(x.cert)) })),
   ].filter((x) => !failed.has(x.id))
   let done = 0
-  const tell = () => putAt({ clients: [...rows.values()].filter((c) => !c.archived).length, certs: there.links.filter((l) => l.kind === 'cert' && l.cert_id).length + certs.pair.length + done, left: todo.length - done, unnamed: certs.unnamed, bare: certs.bare, failed: failed.size, gone: there.links.filter((l) => !l.client_id && !l.cert_id).length })
+  const tell = () => putAt({ clients: [...rows.values()].filter((c) => !c.archived).length, certs: there.links.filter((l) => l.kind === 'cert' && l.cert_id).length + certs.pair.length + done, left: todo.filter((x) => !x.there).length - done, unnamed: certs.unnamed, bare: certs.bare, failed: failed.size, gone: there.links.filter((l) => !l.client_id && !l.cert_id).length })
   tell()
   let tried = 0
   for (const x of todo.slice(0, FEW)) {
@@ -270,7 +291,8 @@ async function round(me: { id: ID; firm: ID }): Promise<{ changed: boolean; left
     tried++
     try {
       await x.run()
-      done++
+      // one that was there already is no more of them
+      if (!x.there) done++
       changed = true
     } catch (e) {
       if (noSignal(e)) throw e

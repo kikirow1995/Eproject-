@@ -1,8 +1,9 @@
 // What is worked out for the customers and the certificates on both sides to be the same.
 
 import { describe, expect, it } from 'vitest'
+import { idFor } from '../certiphase/model/ids'
 import type { CertLine, Party, ProjectMeta } from '../model/types'
-import { type CertRow, everybody, factsOf, formFor, type JobRow, KIND, kindOf, type LinkRow, planCerts, planClients, type Row } from './certiphasePlan'
+import { type CertRow, everybody, factsOf, formFor, type JobRow, KIND, kindOf, type LinkRow, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
 import { withTheirs } from './theirs'
 
 const PAT: Party = { name: 'Pat Lowe', phone: '07700 900123', email: 'pat@example.com', address: '4 Mill Lane\nOtley', postcode: 'LS21 1AA' }
@@ -182,6 +183,24 @@ describe('a certificate issued here', () => {
   it('that was deleted there is not sent again', () => {
     const index = [job('a', PAT, { certs: [line('c1')] })]
     expect(plan(index, { links: [{ id: 'l', kind: 'cert', eproject: 'c1', client_id: null, cert_id: null, said: {} }] }).send).toEqual([])
+  })
+  it('has its PDF drawn again where it is the one from before the pages were laid out anew, and only then', () => {
+    const at = (x: Partial<CertLine>, file_id: string | null) => {
+      const l = line('c1', x)
+      const there = cert('x', { client_id: 'r1', eproject: 'c1', ...factsOf(l), file_id })
+      const [link] = plan([job('a', PAT, { certs: [l] })], { certs: [there] }).pair
+      const p = plan([job('a', PAT, { certs: [l] })], { certs: [there], links: [link] })
+      expect(p.send).toEqual([])
+      return p.redraw.map((r) => [r.cert, r.row.id])
+    }
+    const first = idFor('pdf', 'c1')
+    expect(at({ formId: 'eicr' }, first)).toEqual([['c1', 'x']])
+    expect(at({ formId: 'eicr' }, pdfOf('c1', 'eicr'))).toEqual([])
+    // put there by hand, brought in from outside, or with no such page in it
+    expect(at({ formId: 'eicr' }, 'somebody-put-this-in')).toEqual([])
+    expect(at({ formId: 'eicr', file: true }, first)).toEqual([])
+    expect(at({ formId: 'pat' }, first)).toEqual([])
+    expect(pdfOf('c1', 'pat')).toBe(first)
   })
   it('that has been replaced says so there, and its next date is taken off', () => {
     const index = (x: Partial<CertLine>) => [job('a', PAT, { certs: [line('c1', x)] })]
