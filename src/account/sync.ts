@@ -522,7 +522,11 @@ export function syncNow(sent = false): Promise<void> {
     try {
       const { me: known, offline, phase } = useAccount.getState()
       const quick = sent && Date.now() - allRound < 90_000 && known?.firm && known.may && known.role !== 'customer' && !offline && phase === 'in' && useStore.getState().settings === inStep
-      if (quick && (await sendChanged(known.firm!.id).catch(() => false)) && !again) return void useAccount.setState({ sync: 'idle', stuck: undefined, synced: Date.now() })
+      if (quick && (await sendChanged(known.firm!.id).catch(() => false)) && !again) {
+        // a certificate that has just been made their own is waited for on the other side. The rest is for the round that is made every minute
+        if (known.role === 'creator') void import('./certiphaseLink').then((m) => m.linkTurned()).catch((e) => console.warn('The two sides could not be gone through:', e))
+        return void useAccount.setState({ sync: 'idle', stuck: undefined, synced: Date.now() })
+      }
       let go = 0
       do {
         again = false

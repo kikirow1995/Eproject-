@@ -13,6 +13,7 @@ import { storage } from '../platform/storage'
 import { ask, db, here, leave, sorry } from './api'
 import { drawnFrom, projectFor } from './certiphaseJobs'
 import { link, linkSoon, onChanged } from './certiphaseLink'
+import { own } from './certiphaseOwn'
 import { ADDRESS, setSide } from './side'
 import { goOutBy, toEProject } from './Sides'
 import { lookNow, setLook, useSkin } from './skin'
@@ -60,12 +61,21 @@ const eproject: NonNullable<Host['eproject']> = {
   },
 }
 
+/** The same, and what else goes by it there is put right in a moment. */
+const andLink = <A extends unknown[], T>(fn: (...x: A) => Promise<T>) => async (...x: A): Promise<T> => {
+  const got = await fn(...x)
+  wake()
+  linkSoon(1000)
+  return got
+}
+const ownHere: NonNullable<NonNullable<Host['eproject']>['own']> = { ...own, turn: andLink(own.turn), back: andLink(own.back) }
+
 const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 'may'>): Host => ({
   me: { id: me.id, name: me.name, email: me.email, boss: me.role === 'creator' },
   backend: live(db, ask),
   // the jobs in EProject are for whoever is in the company there. Somebody who works for it may have an account of their own
   // instead, as a customer or with another company, and an employee has only this
-  ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link } : {}) } } : {}),
+  ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link, own: ownHere } : {}) } } : {}),
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true } : { back: () => setSide('eproject') }),
   // everything that reads one is a good deal to fetch, and is only wanted once there is one to read
   readCertificate: async (pdf) => (await import('./certiphaseCerts')).readCertificate(pdf),
@@ -87,9 +97,16 @@ function stayInStep(): () => void {
   // whoever has just come over from the other side finds here what they put in there
   void syncNow()
   let moved = false
+  const told = new Set<string>()
   const stop = useCp.subscribe((s, was) => {
     if (s.phase !== 'ready') return
     if (s.all.clients !== was.all.clients) setTheirs(Object.values(s.all.clients))
+    // one that somebody else has put in is brought over as soon as it is seen here, and not at the next time round. Each is only asked for once
+    if (s.all.certs !== was.all.certs || was.phase !== 'ready') {
+      const fresh = Object.values(s.all.certs).filter((c) => !c.eproject && !c.superseded && c.file_id && c.by_id !== s.me.id && !told.has(c.id))
+      for (const c of fresh) told.add(c.id)
+      if (fresh.length) linkSoon(1500)
+    }
     // only what is done here, and not what has just been fetched
     if (s.queue.length > was.queue.length) moved ||= s.queue.some((o) => o.do !== 'up' && ['clients', 'certs', 'jobs'].includes(o.t))
     if (moved && !s.queue.length) {

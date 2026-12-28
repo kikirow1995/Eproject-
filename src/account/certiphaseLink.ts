@@ -10,15 +10,15 @@ import { issuedPdf } from '../certs/issuedPdf'
 import type { Linked } from '../certiphase/host'
 import { idFor } from '../certiphase/model/ids'
 import { placeOf } from '../certiphase/model/jobs'
-import { DEMO_ID } from '../model/demoid'
 import { newProject } from '../model/ops'
 import { nameKey } from '../model/party'
 import { addQuietly, barely, isAside, migrate, putIn, useStore } from '../model/store'
 import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
 import { storage } from '../platform/storage'
 import { db } from './api'
-import { fine, jobAt, putThere, table, takeFrom } from './certiphaseDb'
-import { type CertPlan, type CertRow, type ClientPlan, certLink, everybody, factsOf, formFor, type JobRow, type LinkRow, planCerts, pdfOf, planClients, type Row } from './certiphasePlan'
+import { fine, jobAt, mine, putThere, table, takeFrom } from './certiphaseDb'
+import { leave, original, ownDue, putOwn } from './certiphaseOwn'
+import { type CertPlan, type CertRow, type ClientPlan, certLink, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, type LinkRow, ownAt, planCerts, pdfOf, planClients, type Row } from './certiphasePlan'
 import { redraws } from './certiphaseRedraw'
 import { noSignal } from './decide'
 import { useAccount } from './state'
@@ -41,7 +41,6 @@ interface There {
 class NotThere extends Error {}
 
 const now = useStore.getState
-const mine = (): ProjectMeta[] => now().index.filter((m) => !m.sharedBy && !m.from && m.id !== DEMO_ID)
 /** Whether it is any of this device's business just now. */
 function ours(): { id: ID; firm: ID } | undefined {
   const { me, offline, phase } = useAccount.getState()
@@ -139,14 +138,16 @@ async function send(x: CertPlan['send'][number]): Promise<void> {
   if (!p || !c) return
   const pdf = await issuedPdf(c, p)
   const [file, id, by_id] = [pdfOf(c.id, c.formId), idFor('cert', c.id), await byWhom(c)]
-  const path = `boss/certs/${file}.pdf`
+  // one that was copied from another app has the PDF it came from beside it
+  const path = c.from ? ownAt(file, c.updated, p.updated) : `boss/certs/${file}.pdf`
+  const thumb = await original(c, file)
   await putThere(path, pdf.blob)
-  fine(await db.from('cp_files').upsert({ id: file, job_id: x.job_id, staff_id: null, kind: 'certificate', path, name: pdf.name.slice(0, 200), type: 'application/pdf', size: pdf.blob.size, hidden: !x.job_id, by_id }))
+  fine(await db.from('cp_files').upsert({ id: file, job_id: x.job_id, staff_id: null, kind: 'certificate', path, thumb, name: pdf.name.slice(0, 200), type: 'application/pdf', size: pdf.blob.size, hidden: !x.job_id, by_id }))
   fine(await db.from('cp_certs').upsert({ id, job_id: x.job_id, client_id: x.client_id, ...x.facts, file_id: file, eproject: c.id, by_id }))
   await putLinks([certLink(c.id, id, x.project, x.facts, x.facts)])
 }
 
-/** One from there, put on a job here as a certificate brought in from outside. */
+/** One from there, put on a job here as a certificate brought in from outside: one of the company's own, where it was made in an app whose certificates can be. */
 async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob }): Promise<void> {
   const file = fine(await db.from('cp_files').select('path,name,type').eq('id', x.row.file_id!).maybeSingle()) as { path: string; name: string; type: string } | null
   if (!file || !/^image\/|^application\/pdf$/.test(file.type)) throw new Error('That is not a PDF or a photo.')
@@ -174,6 +175,17 @@ async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob
     data: { clientName: said.client, siteAddress: said.address },
     file: fileOf(said, pdf, got.name, got.pdf),
   }
+  // unless whoever put it there has said that it is something else
+  const copy = got.copy && KIND[got.copy.formId] === row.kind ? got.copy : undefined
+  if (copy) {
+    const { cameAs, fillWith, keepCopied } = await import('../certs/convert')
+    const photos = await keepCopied(copy)
+    // it says what it said. What was typed there is only gone by for what it goes by in the lists
+    const read = got.said
+    if (photos) fillWith(cert, copy, { ...read, number: said.number.trim() || read.number, issued: said.issued || read.issued, client: read.client || said.client, address: read.address || said.address }, cameAs(cert.file!), photos, now().settings)
+  }
+  // with nothing to be made of it, nobody is asked about it either
+  if (cert.file) await leave(id)
   const key = nameKey(client.name)
   const theirs = mine().filter((m) => nameKey(m.clientName) === key)
   // the job it is on there if that is drawn up here, or one for the same customer at the same place, or the one that was made for their last certificate
@@ -194,9 +206,13 @@ async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob
   }
   // its line here says it in the same way as it will the next time
   const line = now().index.find((m) => m.id === project)?.certs?.find((c) => c.id === id)
-  const facts = { kind: row.kind, number: row.number, outcome: row.outcome, issued_on: row.issued_on, next_on: row.next_on, superseded: false }
-  fine(await db.from('cp_certs').update({ eproject: id }).eq('id', row.id))
-  await putLinks([certLink(id, row.id, project!, line ? factsOf(line) : facts, facts)])
+  const said_ = line && factsOf(line)
+  // what nobody filled in there is on it
+  const more = cert.from && said_ ? Object.fromEntries((['number', 'outcome', 'issued_on', 'next_on'] as const).filter((k) => !row[k] && said_[k]).map((k) => [k, said_[k]])) : {}
+  const facts = { kind: row.kind, number: row.number, outcome: row.outcome, issued_on: row.issued_on, next_on: row.next_on, superseded: false, ...more }
+  fine(await db.from('cp_certs').update({ eproject: id, ...more }).eq('id', row.id))
+  await putLinks([certLink(id, row.id, project!, said_ ?? facts, facts)])
+  if (cert.from) await putOwn({ file: { ...file, id: row.file_id! }, project: project!, cert: id, had: 'original' })
 }
 
 /** What was put right there about one that is a file, put right here. */
@@ -245,9 +261,11 @@ async function aFew(todo: readonly Todo[], after: (did?: Todo) => void): Promise
   }
   return { changed, left: todo.length - tried }
 }
-/** Certificates there and here whose PDF is laid out the old way. */
-const toRedraw = async (certs: readonly Pick<CertRow, 'file_id'>[]): Promise<Todo[]> =>
-  (await redraws(mine(), certs)).map((x) => ({ id: x.id, there: true as const, run: async () => void ((await x.run()) || failed.add(x.id)) }))
+/** PDFs there that are not as their certificates are here, and ones there and here that are laid out the old way. */
+async function toRedraw(certs: readonly CertRow[], links: readonly LinkRow[]): Promise<Todo[]> {
+  const files = (await table<FileRow>('cp_files', 'id,path,name,type,thumb')).filter((f) => f.type === 'application/pdf')
+  return [...(await ownDue(mine(), files, certs, links)), ...(await redraws(mine(), files, certs))].map((x) => ({ id: x.id, there: true as const, run: async () => void ((await x.run()) || failed.add(x.id)) }))
+}
 
 async function round(me: { id: ID; firm: ID }): Promise<{ changed: boolean; left: number }> {
   const there = await lookThere()
@@ -272,7 +290,7 @@ async function round(me: { id: ID; firm: ID }): Promise<{ changed: boolean; left
   const todo: Todo[] = [
     ...certs.send.map((x) => ({ id: x.cert, run: () => send(x) })),
     ...certs.bring.map((x) => ({ id: x.row.id, run: () => bring({ ...x, job: x.job && jobs.get(x.job.id) }) })),
-    ...(await toRedraw(there.certs)),
+    ...(await toRedraw(there.certs, [...there.links, ...certs.pair])),
   ].filter((x) => !failed.has(x.id))
   let done = 0
   const tell = () => putAt({ clients: [...rows.values()].filter((c) => !c.archived).length, certs: there.links.filter((l) => l.kind === 'cert' && l.cert_id).length + certs.pair.length + done, left: todo.filter((x) => !x.there).length - done, unnamed: certs.unnamed, bare: certs.bare, failed: failed.size, gone: there.links.filter((l) => !l.client_id && !l.cert_id).length })
@@ -297,7 +315,13 @@ let seen = ''
 let soon: ReturnType<typeof setTimeout> | undefined
 
 /** What there is here that has anything to do with it. */
-const looks = () => JSON.stringify(mine().map((m) => [m.id, m.clientName, m.client, m.certs?.filter((c) => c.status === 'issued').map((c) => [c.id, c.no, c.issued, c.due, c.result, c.old, c.file, c.client])]))
+const looks = () => JSON.stringify(mine().map((m) => [m.id, m.clientName, m.client, m.certs?.filter((c) => c.status === 'issued').map((c) => [c.id, c.no, c.issued, c.due, c.result, c.old, c.file, c.client, c.from && c.updated])]))
+
+/** The certificates that were copied from another app and are the company's own now. */
+const turned = () => mine().flatMap((m) => (m.certs ?? []).filter((c) => c.from).map((c) => c.id)).sort().join()
+let seenTurned = ''
+/** Go through them if one has been made the company's own, or is only a PDF again. */
+export const linkTurned = async (): Promise<void> => (turned() === seenTurned ? undefined : linkUp(true))
 
 /** Go through them, if there is anything new here or it is some time since they were. `must`: whether or not. */
 export async function linkUp(must = false): Promise<void> {
@@ -318,6 +342,7 @@ export async function linkUp(must = false): Promise<void> {
       const got = await round(me)
       left = got.left
       seen = looks()
+      seenTurned = turned()
       looked = Date.now()
       if (got.changed) told?.()
       putAt({ at: Date.now(), wrong: undefined })
@@ -342,13 +367,14 @@ export async function linkUp(must = false): Promise<void> {
   }
 }
 let drawn = 0
-/** Only the PDFs that are laid out the old way. They wait for nothing else: with one job or photo that will not go to the account, the rest of this is not gone through. */
+/** Only the PDFs. They wait for nothing else: with one job or photo that will not go to the account, the rest of this is not gone through. */
 export async function redrawUp(): Promise<void> {
   if (!ours() || running || Date.now() - drawn < OFTEN) return
   running = true
   let left = 0
   try {
-    const todo = (await toRedraw(await table<CertRow>('cp_certs', 'id,file_id'))).filter((x) => !failed.has(x.id))
+    const [certs, links] = await Promise.all([table<CertRow>('cp_certs', 'id,file_id,eproject'), table<LinkRow>('cp_links', 'id,kind,eproject,cert_id').catch(() => [])])
+    const todo = (await toRedraw(certs, links)).filter((x) => !failed.has(x.id))
     const got = await aFew(todo, () => {})
     left = got.left
     drawn = left ? 0 : Date.now()

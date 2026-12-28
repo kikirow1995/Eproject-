@@ -4,15 +4,13 @@
 // what is on it (src/certs/rebuilt.ts), or, where that cannot be done, it is drawn from the certificate that it says it is of.
 
 import { held, keepAgain } from '../certs/again'
-import { certPhotos } from '../certs/life'
-import { issuedPdf } from '../certs/issuedPdf'
 import { type OldCopy, isCopyOf, oldCopyIn } from '../certs/oldCopy'
 import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
 import { openPdf } from '../platform/pdf'
-import { getPicture } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { db } from './api'
-import { fine, jobAt, putThere, table, takeFrom } from './certiphaseDb'
+import { fine, jobAt, putThere, takeFrom } from './certiphaseDb'
+import { drawnNow } from './certiphaseOwn'
 import { againAt, type CertRow, couldBe, type FileRow, oldFiles, oldPdfs } from './certiphasePlan'
 
 /** The ones that were looked into and are not laid out the old way, so that none is fetched twice. */
@@ -45,11 +43,7 @@ async function whose(x: OldCopy, index: readonly ProjectMeta[]): Promise<{ p: Pr
   }
   return undefined
 }
-/** Drawn as it is now. Undefined with one of its photos not to be had on this device: the one that is there is the better of the two. */
-async function anew({ p, c }: { p: Project; c: Certificate }): Promise<Blob | undefined> {
-  for (const photo of certPhotos(p, c)) if (!(await getPicture(photo.id).catch(() => undefined))) return undefined
-  return (await issuedPdf(c, p)).blob
-}
+const anew = async (x: { p: Project; c: Certificate }): Promise<Blob | undefined> => (await drawnNow(x))?.blob
 
 /** One that could not be laid out again out of what is on it, from the certificate that it is of, if that is here. */
 async function fromTheirs(pdf: Blob, index: readonly ProjectMeta[]): Promise<Blob | undefined> {
@@ -59,9 +53,8 @@ async function fromTheirs(pdf: Blob, index: readonly ProjectMeta[]): Promise<Blo
 }
 
 /** What there is to do. Each says whether it is done with: one that is not is tried again when the app is next opened. */
-export async function redraws(index: readonly ProjectMeta[], certs: readonly Pick<CertRow, 'file_id'>[]): Promise<{ id: ID; run: () => Promise<boolean> }[]> {
+export async function redraws(index: readonly ProjectMeta[], files: readonly FileRow[], certs: readonly Pick<CertRow, 'file_id'>[]): Promise<{ id: ID; run: () => Promise<boolean> }[]> {
   const done = await seen()
-  const files = (await table<FileRow>('cp_files', 'id,path,name,type')).filter((f) => f.type === 'application/pdf')
   return [
     ...oldPdfs(index, files, certs, done).map(({ file, of }) => ({
       id: file.id,
