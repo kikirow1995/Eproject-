@@ -1,0 +1,118 @@
+name: Try the AI for real
+
+# Has the real Claude answer questions, build a made-up house from photos and from a floor plan, help a customer and read a fuse board, in a
+# copy of the whole app that is put up here for the purpose and gone again afterwards. Nothing of the live app is touched, and the
+# assistants it uses are its own. It costs a few dollars of the credit at Anthropic each time, so it is only ever run by hand:
+# Actions → Try the AI for real → Run workflow. What was asked and answered is in its log, which anybody can read: it is all made up.
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: What to try
+        type: choice
+        default: ask
+        options: [ask, photos, plan, customer, board, everything]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-test
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AI_OWN: ' (test)'
+  CLI: supabase@3.8.0
+
+jobs:
+  ready:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.ids.outputs.parts }}
+      ids: ${{ steps.ids.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Its own assistants
+        id: ids
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          WHAT: ${{ inputs.what }}
+        run: |
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::There is no ANTHROPIC_API_KEY under Settings → Secrets and variables → Actions"; exit 1; }
+          node supabase/board/setup.mjs "$RUNNER_TEMP/ai"
+          echo "ids=$(grep -v '^ANTHROPIC_API_KEY=' "$RUNNER_TEMP/ai" | paste -sd ' ')" >> "$GITHUB_OUTPUT"
+          if [ "$WHAT" = everything ]; then echo 'parts=["ask","photos","plan","customer","board"]'; else echo "parts=[\"$WHAT\"]"; fi >> "$GITHUB_OUTPUT"
+          rm "$RUNNER_TEMP/ai"
+
+  go:
+    name: ${{ matrix.part }}
+    needs: ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.ready.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund --ignore-scripts && npm i --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
+      - name: The account system
+        run: |
+          npx --yes "$CLI" start > "$RUNNER_TEMP/start.log" 2>&1 </dev/null || { tail -30 "$RUNNER_TEMP/start.log"; exit 1; }
+          npx --yes "$CLI" status -o env 2>/dev/null | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY)=' | sed 's/"//g; s/^ANON_KEY/ANON/; s/^SERVICE_ROLE_KEY/SERVICE/' >> "$GITHUB_ENV"
+      - name: The app and its server functions
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IDS: ${{ needs.ready.outputs.ids }}
+        run: |
+          node supabase/board/kit.mjs
+          { echo APP_URL=http://localhost:5190; printf 'ANTHROPIC_API_KEY=%s\n' "$(printf %s "$ANTHROPIC_API_KEY" | tr -d '[:space:]')"; tr ' ' '\n' <<< "$IDS"; } > supabase/functions/.env
+          (nohup npx --yes "$CLI" functions serve > "$RUNNER_TEMP/functions.log" 2>&1 </dev/null &)
+          (VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_KEY="$ANON" VITE_APP_URL=http://localhost:5190/ nohup npx vite --port 5190 --strictPort --host localhost > "$RUNNER_TEMP/app.log" 2>&1 </dev/null &)
+          for i in $(seq 90); do
+            f=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' http://127.0.0.1:54321/functions/v1/join || true)
+            w=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5190/ || true)
+            [[ $f =~ ^[24] && $f != 404 && $w = 200 ]] && exit 0
+            sleep 1
+          done
+          echo "functions $f, app $w"; tail -20 "$RUNNER_TEMP/functions.log" "$RUNNER_TEMP/app.log"; exit 1
+      - name: ${{ matrix.part }}
+        env:
+          CHROME: chrome
+        run: node supabase/tests/real.mjs ${{ matrix.part }} "$RUNNER_TEMP/out"
+      # ten to a step is as many as are kept
+      - if: always()
+        run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 1
+      - if: always()
+        run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 2
+      - if: always()
+        run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 3
+      - if: always()
+        run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 4
+      - if: always()
+        run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 5
+
+  tidy:
+    needs: [ready, go]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Put its assistants away
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: node supabase/tests/real.mjs tidy

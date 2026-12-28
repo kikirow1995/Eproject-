@@ -1192,7 +1192,7 @@ export function removeBoard(p: Project, id: ID, keep = false) {
 }
 
 /** `keep`: what its boards feed on other storeys stays, waiting to be wired again. */
-function removeLevelItems(p: Project, levelId: ID, keep: boolean) {
+export function removeLevelItems(p: Project, levelId: ID, keep: boolean) {
   for (const pt of p.points.filter((x) => x.levelId === levelId)) removePoint(p, pt.id)
   for (const b of p.boards.filter((x) => x.levelId === levelId)) removeBoard(p, b.id, keep)
   p.assets = p.assets.filter((a) => a.levelId !== levelId)

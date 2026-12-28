@@ -1,9 +1,11 @@
-// Gets an Anthropic account ready for reading boards from photos: makes the reader in agent.mjs there, or brings the one that is
-// there up to date, and writes down what the server function "board" needs to know.
+// Gets an Anthropic account ready for the app: makes the board reader in agent.mjs there, and the assistants for the chat in
+// ../ai/agents.mjs, or brings those that are there up to date, and writes down what the server functions "board" and "chat" need to know.
 //   ANTHROPIC_API_KEY=… node supabase/board/setup.mjs <file to write it to>
+// With AI_OWN set, what that says is added to the name of each: a test has its own, and never changes the ones that the live app uses.
 // Run by "Set up accounts". Its log can be read by anybody, so nothing of the account is said in it.
 import { writeFileSync } from 'node:fs'
 import Claude from '@anthropic-ai/sdk'
+import { AGENTS, KEYS } from '../ai/agents.mjs'
 import { AGENT, ENVIRONMENT, MODEL, NAME } from './agent.mjs'
 
 const said = process.env.ANTHROPIC_API_KEY ?? ''
@@ -11,6 +13,7 @@ const said = process.env.ANTHROPIC_API_KEY ?? ''
 const key = said.replace(/\s/g, '')
 if (process.env.GITHUB_ACTIONS && key !== said) console.log(`::add-mask::${key}`)
 const to = process.argv[2]
+const own = process.env.AI_OWN ?? ''
 if (!key || !to) {
   console.log('::error::ANTHROPIC_API_KEY and somewhere to write to are needed')
   process.exit(1)
@@ -18,19 +21,27 @@ if (!key || !to) {
 
 const claude = new Claude({ apiKey: key, baseURL: process.env.ANTHROPIC_API || undefined })
 
-/** The one of ours that is there already. */
-async function ours(all) {
-  for await (const x of all) if (x.name === NAME && !x.archived_at) return x
+/** Those that are there already, by name. */
+async function there(all) {
+  const out = new Map()
+  for await (const x of all) if (!x.archived_at && !out.has(x.name)) out.set(x.name, x)
+  return out
 }
 
 try {
   // costs nothing, and says whether the key works and the model is open to it
   await claude.models.retrieve(MODEL.id)
-  const was = await ours(claude.beta.agents.list())
-  const agent = was ? await claude.beta.agents.update(was.id, { ...AGENT, version: was.version }) : await claude.beta.agents.create(AGENT)
-  const place = (await ours(claude.beta.environments.list())) ?? (await claude.beta.environments.create(ENVIRONMENT))
-  writeFileSync(to, `ANTHROPIC_API_KEY=${key}\nBOARD_AGENT=${agent.id}\nBOARD_PLACE=${place.id}\n`, { mode: 0o600 })
-  console.log(`The board reader is ${was ? 'up to date' : 'made'}.`)
+  const were = await there(claude.beta.agents.list())
+  const put = async (as) => {
+    const it = { ...as, name: as.name + own }
+    const was = were.get(it.name)
+    return (was ? await claude.beta.agents.update(was.id, { ...it, version: was.version }) : await claude.beta.agents.create(it)).id
+  }
+  const known = { ANTHROPIC_API_KEY: key, BOARD_AGENT: await put(AGENT) }
+  for (const [who, as] of Object.entries(AGENTS)) known[KEYS[who]] = await put(as)
+  known.BOARD_PLACE = ((await there(claude.beta.environments.list())).get(NAME + own) ?? (await claude.beta.environments.create({ ...ENVIRONMENT, name: NAME + own }))).id
+  writeFileSync(to, Object.entries(known).map(([k, v]) => `${k}=${v}\n`).join(''), { mode: 0o600 })
+  console.log(`The board reader and the assistants are ${were.has(NAME + own) ? 'up to date' : 'made'}.`)
 } catch (e) {
   const why =
     e instanceof Claude.AuthenticationError

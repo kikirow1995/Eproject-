@@ -289,8 +289,56 @@ export async function requestPaid(k: Kit, id: string, body: object = {}): Promis
   await k.db(`requests?id=eq.${id}&status=eq.draft`, { method: 'PATCH', body: { status: 'sent', paid_at: new Date().toISOString(), ...body } })
 }
 
+// ───────────────────────── credit for the AI ─────────────────────────
+
+interface Bought {
+  id: string
+  payment_status: string
+  amount_total?: number
+  metadata?: { ai_credit?: string; whose?: string; by?: string; pence?: string }
+}
+/** Credit that has been paid for goes in, once however often it is heard of. */
+async function creditPaid(k: Kit, s: Bought): Promise<void> {
+  const { ai_credit: id, whose, by, pence } = s.metadata ?? {}
+  const n = Number(pence)
+  if (s.payment_status !== 'paid' || !isId(id) || (whose !== 'firm' && whose !== 'customer') || !Number.isInteger(n) || n <= 0) return
+  const [was] = await k.db<{ id: number }[]>(`ai_credit?stripe=eq.${encodeURIComponent(s.id)}&select=id`)
+  if (was) return
+  await k.db('ai_credit', { method: 'POST', body: { [whose === 'firm' ? 'firm_id' : 'customer_id']: id, what: 'bought', pence: n, by_id: isId(by) ? by : null, said: '', stripe: s.id } }).catch((e: unknown) => {
+    if (!/23505/.test(String(e))) throw e
+  })
+}
+/** The least and the most that can be put in at once, in pounds. */
+const [LEAST_IN, MOST_IN] = [5, 200]
+/** Put credit in for the AI, by card: the card company's page to pay on. With no amount it only sees to what has been paid for already. */
+export async function buyCredit(k: Kit, who: Person, pounds: unknown): Promise<{ url?: string; done?: boolean }> {
+  const a = await k.db<{ may: boolean; pays?: boolean; owner?: boolean }>('rpc/ai_allowed', { method: 'POST', body: { person: who.id } })
+  if (!a.may || !a.pays) throw new Fail('There is nothing for you to pay for the AI.')
+  if (!a.owner) throw new Fail('Whoever set up your company’s account puts in the credit for the AI.')
+  const whose = who.role === 'customer' ? ('customer' as const) : ('firm' as const)
+  const id = whose === 'firm' ? who.firm_id! : who.id
+  const m = await membershipOf(k, whose === 'firm' ? { firm: id } : { customer: id })
+  if (pounds === undefined && !m?.stripe_customer) return { done: true }
+  const customer = await payer(k, who, whose, id, m)
+  const before = await k.stripe<{ data: Bought[] }>('GET', 'checkout/sessions', { customer, status: 'complete', limit: 100 })
+  for (const s of before.data) if (s.metadata?.ai_credit) await creditPaid(k, s)
+  if (pounds === undefined) return { done: true }
+  const n = Number(pounds)
+  if (!Number.isInteger(n) || n < LEAST_IN || n > MOST_IN) throw new Fail(`Put in between £${LEAST_IN} and £${MOST_IN}, in whole pounds.`)
+  await shutOpen(k, customer)
+  const s = await k.stripe<{ url: string }>('POST', 'checkout/sessions', {
+    mode: 'payment',
+    customer,
+    line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: n * 100, product_data: { name: 'EProject: credit for the AI' } } }],
+    metadata: { ai_credit: id, whose, by: who.id, pence: String(n * 100) },
+    success_url: `${k.home}/?credit=1`,
+    cancel_url: `${k.home}/?credit=0`,
+  })
+  return { url: s.url }
+}
+
 /** A message from the card company. It is only a nudge: what it is about is looked up afresh. */
-export async function heard(k: Kit, event: { type: string; data: { object: { id: string; subscription?: string | null; payment_status?: string; metadata?: { request?: string } } } }): Promise<void> {
+export async function heard(k: Kit, event: { type: string; data: { object: { id: string; subscription?: string | null; payment_status?: string; metadata?: { request?: string; ai_credit?: string } } } }): Promise<void> {
   const o = event.data.object
   if (event.type.startsWith('customer.subscription.')) await refresh(k, o.id)
   else if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
@@ -298,7 +346,7 @@ export async function heard(k: Kit, event: { type: string; data: { object: { id:
     else if (isId(o.metadata?.request)) {
       const s = await k.stripe<{ payment_status: string; metadata?: { request?: string } }>('GET', `checkout/sessions/${o.id}`)
       if (s.payment_status === 'paid' && isId(s.metadata?.request)) await requestPaid(k, s.metadata.request)
-    }
+    } else if (isId(o.metadata?.ai_credit)) await creditPaid(k, await k.stripe<Bought>('GET', `checkout/sessions/${o.id}`))
   }
 }
 

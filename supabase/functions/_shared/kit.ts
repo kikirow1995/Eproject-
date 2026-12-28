@@ -211,7 +211,10 @@ export function answer(k: Kit, handler: Handler) {
     if (req.method !== 'POST') return new Response('{}', { status: 405, headers })
     try {
       const got = await handler(k, req)
-      return got instanceof Response ? got : new Response(JSON.stringify(got ?? { ok: true }), { headers })
+      if (!(got instanceof Response)) return new Response(JSON.stringify(got ?? { ok: true }), { headers })
+      // an answer that is made as it goes says for itself what kind it is
+      for (const [name, v] of Object.entries(headers)) if (name !== 'content-type') got.headers.set(name, v)
+      return got
     } catch (e) {
       if (e instanceof Fail) return new Response(JSON.stringify({ error: e.message }), { status: e.status, headers })
       console.error(e)

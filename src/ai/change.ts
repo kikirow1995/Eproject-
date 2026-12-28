@@ -1,0 +1,602 @@
+// Small changes to what is on a job already: something moved, turned into something else, given a name or a figure, wired to
+// another circuit, or taken out. Each names what it changes by its reference (see refs.ts).
+
+import { CABLE_TYPE, REF_METHOD, SIZES, setDevice } from '../elec/bs7671'
+import { bbox, shapeTurns, stairCount, stairRise, v } from '../geom/geom'
+import { defaultRoof } from '../geom/roof'
+import { setAssetType } from '../model/assets'
+import { setLoose } from '../model/away'
+import { assignCircuit, familyOf, wireAuto, wireLoose } from '../model/auto'
+import { kindName, pointKind } from '../model/catalog'
+import { removeGround } from '../model/ground'
+import { isLamp, isSwitch, relay } from '../model/lighting'
+import { editNote, removeNote, setDone, shiftItem } from '../model/notes'
+import { fitOpening } from '../model/openings'
+import { feedBoard, findOpening, findRoom, findStair, inWords, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, seatStair, setBoardPhases, setCable, uid } from '../model/ops'
+import { swapKind } from '../model/place'
+import { setPremises } from '../model/site'
+import { setStoreyHeight } from '../model/storeys'
+import { say } from '../model/supply'
+import type { Asset, Board, CableTypeId, Circuit, CircuitTest, Earthing, OcpdType, Placed, Point, Project, RefMethod, Supply, SupplyBox, WallFinish } from '../model/types'
+import { boxOf, buildingNamed, floorNamed, reshape } from './build'
+import { circuitNamed, placeOf } from './electrics'
+import { kindOf, num, outlineOf, placeSaid, roomTypeOf, sideOf, spotOf, text } from './plan'
+import { refTo, type RefKind } from './refs'
+
+type Told = Record<string, unknown>
+export interface Changed {
+  done: string[]
+  wrong: string[]
+}
+
+const OCPD: OcpdType[] = ['MCB', 'RCBO', 'MCCB', 'BS88-2', 'BS88-3', 'BS3036', 'BS1362', 'BS3871', 'BS1361']
+const yes = (x: unknown): boolean | undefined => (typeof x === 'boolean' ? x : /^(yes|true|y|1|on)$/i.test(String(x ?? '')) ? true : /^(no|false|n|0|off)$/i.test(String(x ?? '')) ? false : undefined)
+const obj = (x: unknown): Told | undefined => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Told) : undefined)
+const day = (x: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(x)) ? String(x) : undefined)
+
+/** Takes from what was said the boxes that are known, and says which were not. */
+class Boxes {
+  private left: Set<string>
+  constructor(private of: Told) {
+    this.left = new Set(Object.keys(of))
+  }
+  has(k: string) {
+    return this.of[k] !== undefined && this.of[k] !== null
+  }
+  take(k: string): unknown {
+    this.left.delete(k)
+    return this.of[k]
+  }
+  text(k: string, put: (x: string) => void) {
+    if (this.has(k)) put(String(this.take(k)).trim())
+  }
+  num(k: string, put: (x: number) => void, least = 0, most = Infinity) {
+    if (!this.has(k)) return
+    const n = num(this.take(k))
+    if (n !== undefined && n >= least && n <= most) put(n)
+    else this.left.add(k)
+  }
+  one<T extends string>(k: string, of: readonly T[], put: (x: T) => void) {
+    if (!this.has(k)) return
+    const said = String(this.take(k)).toLowerCase().replace(/[^a-z0-9]/g, '')
+    const hit = of.find((x) => x.toLowerCase().replace(/[^a-z0-9]/g, '') === said)
+    if (hit) put(hit)
+    else this.left.add(k)
+  }
+  bool(k: string, put: (x: boolean) => void) {
+    if (!this.has(k)) return
+    const b = yes(this.take(k))
+    if (b !== undefined) put(b)
+    else this.left.add(k)
+  }
+  get unknown() {
+    return [...this.left]
+  }
+}
+
+const SUPPLY_BOX: Record<string, SupplyBox> = { earthing: 'earthing', phases: 'phases', ze: 'ze', pfc: 'pfc', fuse: 'fuse', tails: 'tailsCsa', earth: 'earthCsa', bond: 'bondCsa' }
+
+export function applyChanges(p: Project, list: unknown): Changed {
+  const out: Changed = { done: [], wrong: [] }
+  const all = Array.isArray(list) ? list : obj(list) ? [list] : []
+  if (!all.length) out.wrong.push('There was nothing in changes.')
+  for (const one of all) {
+    const x = obj(one)
+    if (!x) continue
+    const id = text(x.id)
+    if (id === 'job' || id === 'supply') {
+      changeJob(p, id, obj(x.set) ?? {}, out)
+      continue
+    }
+    if (id === 'unwired') {
+      const r = wireLoose(p)
+      out.done.push(r.wired ? `Wired ${r.wired} that had no circuit` : 'Nothing was waiting to be wired')
+      continue
+    }
+    const ref = refTo(p, id)
+    if (!ref) {
+      out.wrong.push(`There is nothing on the job called "${id ?? ''}": look the reference up with read_job or find.`)
+      continue
+    }
+    if (yes(x.delete)) {
+      out.done.push(remove(p, ref.t, ref.id))
+      continue
+    }
+    changeOne(p, ref.t, ref.id, x, out)
+  }
+  return out
+}
+
+function remove(p: Project, t: RefKind, id: string): string {
+  switch (t) {
+    case 'item': {
+      const pt = p.points.find((x) => x.id === id)!
+      removePoint(p, id)
+      return `Took out ${kindName(pt.kind)}`
+    }
+    case 'board': {
+      const b = p.boards.find((x) => x.id === id)!
+      removeBoard(p, id, true)
+      return `Took out ${b.name}, and its circuits`
+    }
+    case 'circuit': {
+      const c = p.circuits.find((x) => x.id === id)!
+      removeCircuit(p, id, false)
+      return `Took out the circuit ${c.name}. What was on it is still there, not wired`
+    }
+    case 'room': {
+      const r = findRoom(p, id)!.r
+      removeRoom(p, id)
+      return `Took out ${r.name}`
+    }
+    case 'opening': {
+      const f = findOpening(p, id)!
+      f.l.openings = f.l.openings.filter((o) => o.id !== id)
+      return `Took out a ${f.o.kind === 'gap' ? 'doorway' : f.o.kind}`
+    }
+    case 'stairs': {
+      const f = findStair(p, id)!
+      f.l.stairs = f.l.stairs.filter((s) => s.id !== id)
+      return `Took out ${f.s.name}`
+    }
+    case 'wall':
+      removeWall(p, id)
+      return 'Took out a wall'
+    case 'asset': {
+      const a = p.assets.find((x) => x.id === id)!
+      p.assets = p.assets.filter((x) => x.id !== id)
+      return `Took ${a.name} off the register`
+    }
+    case 'ground':
+      removeGround(p, id)
+      return 'Took out a part of the garden'
+    case 'road':
+      p.roads = p.roads?.filter((r) => r.id !== id)
+      return 'Took out a road or path'
+    case 'note':
+      removeNote(p, id)
+      return 'Took out a note'
+    case 'observation':
+      p.observations = p.observations.filter((o) => o.id !== id)
+      return 'Took out an observation'
+    case 'floor': {
+      const b = p.buildings.find((q) => q.levels.some((l) => l.id === id))!
+      const l = b.levels.find((q) => q.id === id)!
+      const n = b.levels.length
+      removeLevel(p, b.id, id, true)
+      return b.levels.length < n ? `Took out the ${l.name} and everything on it` : `The ${l.name} stays: it is the only floor there is`
+    }
+    case 'building': {
+      const b = p.buildings.find((q) => q.id === id)!
+      const n = p.buildings.length
+      removeBuilding(p, id, true)
+      return p.buildings.length < n ? `Took out ${b.name} and everything in it` : `${b.name} stays: it is the only building there is`
+    }
+    default:
+      return 'Certificates, quotes and invoices are not taken out from here: they are deleted on their own pages'
+  }
+}
+
+/** Where on a job a move is to. What is not said is where it is now. */
+function spotIn(p: Project, now: Placed, m: Told) {
+  const said = text(m.building)
+  const b = said ? (buildingNamed(p, said) ?? p.buildings.find((x) => x.id === refTo(p, said, ['building'])?.id)) : p.buildings.find((x) => x.id === now.buildingId)
+  if (!b) return `there is no building called "${said}"`
+  const floor = text(m.floor)
+  const l = floor ? (floorNamed(b, floor) ?? b.levels.find((x) => x.id === refTo(p, floor, ['floor'])?.id)) : (b.levels.find((x) => x.id === now.levelId) ?? b.levels[0])
+  if (!l) return `there is no floor called "${floor}" in ${b.name}`
+  const room = text(m.room)
+  const byRef = room && refTo(p, room, ['room'])
+  return { b, l, spot: placeSaid({ ...m, ...(byRef ? { room: l.rooms.find((r) => r.id === byRef.id)?.name } : {}) }) }
+}
+
+function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
+  const set = new Boxes(obj(x.set) ?? {})
+  const move = obj(x.move)
+  const said: string[] = []
+  const no = (why: string) => out.wrong.push(`${String(x.id)}: ${why}`)
+  let name = ''
+
+  if (t === 'item' || t === 'board' || t === 'asset') {
+    const it = (t === 'item' ? p.points : t === 'board' ? p.boards : p.assets).find((q) => q.id === id)! as Point & Board & Asset
+    name = t === 'item' ? it.label || kindName(it.kind) : it.name
+    if (move) {
+      const to = spotIn(p, it, move)
+      if (typeof to === 'string') no(to)
+      else {
+        const stays = !to.spot.room && !to.spot.at && !to.spot.wall && to.spot.h !== undefined
+        const at = stays ? { ...it, h: to.spot.h! } : placeOf(p, to.b, to.l, { ...to.spot, ...(to.spot.room || to.spot.at ? {} : { room: to.l.rooms.find((r) => r.poly.length && inside(r.poly, it))?.name }) }, t === 'item' ? it.kind : t === 'board' ? 'keypad' : 'boiler', to.spot.h ?? it.h)
+        if (typeof at === 'string') no(at === 'usual' ? 'say where in the room: a wall and how far along it, or at: [x, y]' : at)
+        else {
+          it.buildingId = at.buildingId
+          it.levelId = at.levelId
+          shiftItem(p, t === 'item' ? 'point' : t, it, { x: at.x, y: at.y })
+          it.h = at.h
+          it.angle = at.angle
+          said.push('moved')
+          if (t === 'item' && it.circuitId) relay(p)
+        }
+      }
+    }
+    if (t === 'item') changeItem(p, it, set, said, no)
+    if (t === 'board') changeBoard(p, it, set, said)
+    if (t === 'asset') changeAsset(p, it, set, said)
+    if (t === 'item' && x.wire !== undefined) wire(p, it, x.wire, said, no)
+  } else if (t === 'circuit') {
+    const c = p.circuits.find((q) => q.id === id)!
+    name = c.name
+    changeCircuit(p, c, set, said, no)
+  } else if (t === 'room') {
+    const { b, l, r } = findRoom(p, id)!
+    name = r.name
+    set.text('name', (n) => {
+      r.name = n
+      r.named = true
+      said.push(`called ${n}`)
+    })
+    set.text('type', (n) => {
+      r.type = roomTypeOf(n, r.name)
+      said.push(`a ${r.type}`)
+    })
+    set.text('notes', (n) => {
+      r.notes = n
+      said.push('noted')
+    })
+    const poly = outlineOf(obj(x.set) ?? {}) ?? (move ? outlineOf(move) : undefined)
+    if (poly) {
+      for (const k of ['box', 'corners']) set.take(k)
+      if (reshape(p, b, l, r, poly)) said.push(`now ${boxOf(r)}`)
+      else no('it takes its shape from the walls round it: move those')
+    } else if (move && spotOf(move.at)) {
+      const bb = bbox(r.poly)
+      const to = spotOf(move.at)!
+      if (reshape(p, b, l, r, r.poly.map((q) => v(q.x + to.x - bb.minX, q.y + to.y - bb.minY)))) said.push(`moved to ${boxOf(r)}`)
+      else no('it takes its place from the walls round it: move those')
+    }
+  } else if (t === 'opening') {
+    const { l, o } = findOpening(p, id)!
+    name = o.kind === 'gap' ? 'The opening' : `The ${o.kind}`
+    set.num('width', (n) => (o.width = n), 0.2, 20)
+    set.num('height', (n) => (o.height = Math.min(n, l.height - 0.02)), 0.2, 20)
+    set.num('sill', (n) => (o.sill = n), 0, 20)
+    set.one('kind', ['door', 'window', 'gap'] as const, (k) => {
+      if (k === 'window' && o.kind !== 'window') Object.assign(o, { sill: 0.9, height: Math.min(1.2, l.height - 0.95) })
+      if (k !== 'window' && o.kind === 'window') Object.assign(o, { sill: 0, height: Math.min(2, l.height - 0.02) })
+      o.kind = k
+    })
+    set.bool('hung_other_side', (on) => (on ? (o.hinge = 'other') : delete o.hinge))
+    set.bool('opens_other_way', (on) => (on ? (o.swing = 'other') : delete o.swing))
+    const to = move && spotOf(move.at)
+    if (to) Object.assign(o, { x: to.x, y: to.y })
+    else if (move) no('say where with move: { at: [x, y] }')
+    Object.assign(o, fitOpening(l, o))
+    said.push(`${o.width.toFixed(2)} m wide at [${o.x.toFixed(2)}, ${o.y.toFixed(2)}]`)
+  } else if (t === 'stairs') {
+    const { b, l, s } = findStair(p, id)!
+    name = s.name
+    const n = () => stairCount(s, stairRise(b, l, s))
+    set.num('steps', (k) => (s.steps = Math.round(k)), 2, 60)
+    set.num('width', (k) => (s.width = k), 0.4, 10)
+    set.num('going', (k) => (s.going = k), 0.1, 1)
+    set.one('shape', ['straight', 'l-left', 'l-right', 'u-left', 'u-right'] as const, (k) => (s.turns = shapeTurns(k, n())))
+    const way = move && sideOf(move.towards)
+    if (way) s.angle = { top: -Math.PI / 2, bottom: Math.PI / 2, left: Math.PI, right: 0 }[way]
+    const to = move && spotOf(move.at)
+    if (to) Object.assign(s, { x: to.x, y: to.y })
+    seatStair(l, s, n())
+    said.push(`starting at [${s.x.toFixed(2)}, ${s.y.toFixed(2)}]`)
+  } else if (t === 'floor') {
+    const b = p.buildings.find((q) => q.levels.some((l) => l.id === id))!
+    const l = b.levels.find((q) => q.id === id)!
+    name = l.name
+    set.text('name', (k) => {
+      l.name = k
+      said.push(`called ${k}`)
+    })
+    set.num('height', (k) => {
+      setStoreyHeight(p, b, l, k)
+      said.push(`${k} m to the ceiling`)
+    }, 1, 30)
+  } else if (t === 'building') {
+    const b = p.buildings.find((q) => q.id === id)!
+    name = b.name
+    set.text('name', (k) => (b.name = k))
+    set.num('turn', (k) => (b.rotation = ((k % 360) + 360) % 360), -360, 360)
+    set.one('walls', ['brick', 'render', 'stone', 'timber', 'metal'] as WallFinish[], (k) => (b.finish = k))
+    const r = set.has('roof') ? (obj(set.take('roof')) ?? { kind: set.take('roof') }) : undefined
+    if (r) {
+      const k = text(r.kind)?.toLowerCase()
+      if (k === 'none') delete b.roof
+      else {
+        const kind = (['gable', 'hip', 'mono', 'flat'] as const).find((q) => q === k || (k === 'hipped' && q === 'hip') || (k === 'lean-to' && q === 'mono'))
+        const now = b.roof
+        if (kind && kind !== now?.kind) b.roof = { ...defaultRoof(kind), ...(now?.turn ? { turn: now.turn } : {}) }
+        b.roof ??= defaultRoof('gable')
+        if (num(r.pitch)) b.roof.pitch = Math.max(2, Math.min(70, num(r.pitch)!))
+        if (num(r.overhang) !== undefined) b.roof.overhang = Math.max(0, Math.min(2, num(r.overhang)!))
+        if (yes(r.turned) !== undefined) b.roof.turn = yes(r.turned) ? 1 : 0
+      }
+    }
+    const to = move && spotOf(move.at)
+    if (to) b.origin = v(to.x, to.y)
+    said.push('changed')
+  } else if (t === 'ground' || t === 'road') {
+    const g = t === 'ground' ? p.ground!.find((q) => q.id === id)! : undefined
+    const r = t === 'road' ? p.roads!.find((q) => q.id === id)! : undefined
+    name = (g ?? r)!.name || 'It'
+    set.text('name', (k) => ((g ?? r)!.name = k))
+    set.num('level', (k) => g && (g.level = k), -5, 5)
+    set.num('width', (k) => r && (r.width = k), 0.2, 60)
+    const poly = outlineOf(obj(x.set) ?? {})
+    if (poly) {
+      for (const k of ['box', 'corners']) set.take(k)
+      ;(g ?? r)!.pts = poly
+    }
+    said.push('changed')
+  } else if (t === 'note') {
+    name = 'The note'
+    editNote(p, id, (n) => {
+      set.text('text', (k) => (n.text = k))
+      set.one('kind', ['note', 'todo', 'waiting', 'snag'] as const, (k) => (n.kind = k))
+      set.text('who', (k) => (n.who = k))
+      if (set.has('due') && day(set.take('due'))) n.due = day(set.take('due'))
+    })
+    set.bool('done', (on) => setDone(p, id, on))
+    said.push('changed')
+  } else if (t === 'observation') {
+    const o = p.observations.find((q) => q.id === id)!
+    name = 'The observation'
+    set.text('text', (k) => (o.text = k))
+    set.one('code', ['C1', 'C2', 'C3', 'FI', 'NOTE'] as const, (k) => (o.code = k))
+    set.bool('done', (on) => (o.resolved = on))
+    said.push('changed')
+  } else if (t === 'wall') return no('a wall can only be taken out here: draw it again where it should be with build, under inside_walls')
+  else return no('use the certificate or quote tool for that')
+
+  if (set.unknown.length) no(`these were not understood and were left: ${inWords(set.unknown)}`)
+  if (said.length) out.done.push(`${name}: ${said.join(', ')}`)
+}
+const inside = (poly: { x: number; y: number }[], q: { x: number; y: number }) => {
+  const bb = bbox(poly)
+  return q.x > bb.minX - 0.05 && q.x < bb.maxX + 0.05 && q.y > bb.minY - 0.05 && q.y < bb.maxY + 0.05
+}
+
+function changeItem(p: Project, it: Point, set: Boxes, said: string[], no: (why: string) => void) {
+  if (set.has('kind')) {
+    const k = kindOf(set.take('kind'))
+    if (!k) no('there is no such kind of item')
+    else if (k !== it.kind) {
+      swapKind(p, it, k)
+      if (it.circuitId) relay(p)
+      said.push(`now ${kindName(k)}`)
+    }
+  }
+  set.text('label', (k) => {
+    it.label = k
+    said.push(`labelled "${k}"`)
+  })
+  set.num('kw', (k) => {
+    it.kw = k
+    delete it.amps
+    said.push(`${k} kW`)
+  }, 0, 1000)
+  set.num('amps', (k) => {
+    it.amps = k
+    delete it.kw
+    said.push(`${k} A`)
+  }, 0, 5000)
+  set.text('notes', (k) => {
+    it.notes = k
+    said.push('noted')
+  })
+  if (set.has('works')) {
+    // the lights that a switch works. A second switch on the same lights makes the two of them two-way
+    const list = ([] as unknown[]).concat(set.take('works') as never)
+    const lights = list.flatMap((q) => refTo(p, q, ['item'])?.id ?? []).filter((q) => isLamp(p.points.find((o) => o.id === q)!.kind) || !isSwitch(p.points.find((o) => o.id === q)!.kind))
+    if (!isSwitch(it.kind)) no('only a switch works something')
+    else if (!lights.length) no('name the lights it works by their references')
+    else {
+      for (const g of p.switching) g.switches = g.switches.filter((q) => q !== it.id)
+      const same = p.switching.find((g) => g.switches.length && lights.every((q) => g.lights.includes(q)) && g.lights.length === lights.length)
+      if (same) same.switches.push(it.id)
+      else {
+        for (const g of p.switching) g.lights = g.lights.filter((q) => !lights.includes(q))
+        p.switching.push({ id: uid(), lights, switches: [it.id] })
+      }
+      relay(p)
+      said.push(`works ${lights.length} light${lights.length === 1 ? '' : 's'}`)
+    }
+  }
+}
+
+function wire(p: Project, it: Point, to: unknown, said: string[], no: (why: string) => void) {
+  const want = String(to).trim()
+  if (/^(off|none|no)$/i.test(want)) {
+    assignCircuit(p, it.id, undefined)
+    said.push('taken off its circuit')
+    return
+  }
+  if (/^(usual|auto|yes|true)$/i.test(want)) {
+    if (it.circuitId) return void said.push('wired already')
+    if (!familyOf(it.kind)) return no(`nothing says which circuit a ${pointKind(it.kind).label.toLowerCase()} goes on: name one`)
+    if (!p.boards.length) return no('there is no board to wire it from: put one in first')
+    wireAuto(p, it)
+    said.push(`wired to ${p.circuits.find((c) => c.id === p.points.find((q) => q.id === it.id)?.circuitId)?.name ?? 'nothing'}`)
+    return
+  }
+  const c = p.circuits.find((q) => q.id === refTo(p, want, ['circuit'])?.id) ?? circuitNamed(p, want)
+  if (!c) return no(`there is no circuit called "${want}"`)
+  assignCircuit(p, it.id, c.id)
+  said.push(`on ${c.name}`)
+}
+
+function changeBoard(p: Project, b: Board, set: Boxes, said: string[]) {
+  const was = said.length
+  set.text('name', (k) => (b.name = k))
+  set.num('ways', (k) => (b.ways = Math.round(k)), 1, 200)
+  set.text('make', (k) => (b.make = k))
+  set.num('main', (k) => {
+    b.mainRating = k
+    b.said = true
+  }, 1, 6300)
+  set.one('main_type', ['switch', 'rcd', 'mcb', 'mccb', 'fuse'] as const, (k) => {
+    b.mainType = k
+    b.said = true
+  })
+  set.num('main_rcd_ma', (k) => (b.mainIdn = k), 1, 3000)
+  set.num('phases', (k) => void setBoardPhases(p, b.id, k === 3 ? 3 : 1), 1, 3)
+  set.bool('spd', (k) => (b.spd = k))
+  set.num('zdb', (k) => (b.zdb = k), 0, 2000)
+  set.num('ipf', (k) => (b.ipf = k), 0, 200)
+  set.text('notes', (k) => (b.notes = k))
+  if (set.has('fed_by')) {
+    const by = set.take('fed_by')
+    const c = p.circuits.find((q) => q.id === refTo(p, by, ['circuit'])?.id) ?? circuitNamed(p, String(by))
+    feedBoard(p, b.id, c?.id ?? 'origin')
+  }
+  if (said.length === was) said.push('changed')
+}
+
+function changeAsset(p: Project, a: Asset, set: Boxes, said: string[]) {
+  const was = said.length
+  if (set.has('type')) setAssetType(p, a, String(set.take('type')))
+  for (const k of ['name', 'make', 'model', 'serial', 'notes', 'tag'] as const) set.text(k, (q) => (a[k] = q))
+  for (const [k, box] of [['installed', 'installed'], ['last_service', 'lastService'], ['next_due', 'nextDue']] as const) if (set.has(k) && day(set.take(k))) a[box] = day(set.take(k))!
+  set.one('condition', ['good', 'fair', 'poor', 'defective'] as const, (k) => (a.condition = k))
+  if (said.length === was) said.push('changed')
+}
+
+/** The readings of a circuit, by the names they go by on the screen. */
+const READ: Record<string, keyof CircuitTest> = { r1: 'r1', rn: 'rn', r2: 'r2', r1r2: 'r1r2', r2_only: 'r2only', ir_ll: 'irLL', ir_le: 'irLE', ir_volts: 'irVolts', zs: 'zs', rcd_ms: 'rcdMs' }
+
+function changeCircuit(p: Project, c: Circuit, set: Boxes, said: string[], no: (why: string) => void) {
+  set.text('name', (k) => {
+    c.name = k
+    said.push(`called ${k}`)
+  })
+  set.num('way', (k) => {
+    const taken = p.circuits.find((q) => q.id !== c.id && q.boardId === c.boardId && q.way === Math.round(k) && (q.phase === c.phase || q.phase === '3P' || c.phase === '3P'))
+    // the one that has that way takes the way this one is leaving
+    if (taken) taken.way = c.way
+    c.way = Math.round(k)
+    said.push(`way ${c.way}${taken ? ` (${taken.name} is now on way ${taken.way})` : ''}`)
+  }, 1, 200)
+  const dev: Parameters<typeof setDevice>[1] = {}
+  set.one('device', OCPD, (k) => (dev.type = k))
+  set.one('curve', ['B', 'C', 'D', '1', '2', '3', '4'] as const, (k) => (dev.curve = k))
+  set.num('rating', (k) => (dev.rating = k), 0.5, 6300)
+  if (Object.keys(dev).length) {
+    setDevice(c.ocpd, { ...(dev.type ? { type: dev.type } : {}) })
+    setDevice(c.ocpd, { ...(dev.rating ? { rating: dev.rating } : {}), ...(dev.curve ? { curve: dev.curve } : {}) })
+    if (dev.type === 'RCBO') c.rcd = true
+    said.push(`${c.ocpd.type} ${c.ocpd.curve}${c.ocpd.rating}`)
+  }
+  set.num('ka', (k) => (c.ocpd.ka = k), 0, 200)
+  set.bool('rcd', (k) => (c.rcd = k))
+  set.num('rcd_ma', (k) => {
+    c.rcdIdn = k
+    c.rcd = true
+  }, 1, 3000)
+  set.one('rcd_type', ['AC', 'A', 'F', 'B'] as const, (k) => (c.rcdType = k))
+  set.bool('afdd', (k) => (c.afdd = k))
+  const cable: Parameters<typeof setCable>[1] = {}
+  set.one('cable', Object.keys(CABLE_TYPE) as CableTypeId[], (k) => (cable.cable = k))
+  set.num('csa', (k) => (SIZES.includes(k) ? (cable.csa = k) : no(`${k} mm² is not a size of cable`)), 0.5, 1000)
+  set.num('cpc', (k) => (cable.cpc = k), 0, 1000)
+  if (Object.keys(cable).length) {
+    setCable(c, cable)
+    said.push(`${c.csa}/${c.cpc} mm²`)
+  }
+  set.one('method', Object.keys(REF_METHOD) as RefMethod[], (k) => {
+    c.method = k
+    said.push(`method ${k}`)
+  })
+  set.num('grouped', (k) => (c.grouped = Math.round(k)), 1, 50)
+  set.num('ambient', (k) => (c.ambient = k), -20, 90)
+  set.num('insulation_mm', (k) => (c.insulationMm = k), 0, 5000)
+  set.num('ib', (k) => (c.ib = k), 0, 6300)
+  set.num('length', (k) => {
+    if (k) c.lengthOverride = k
+    else delete c.lengthOverride
+    said.push(k ? `${k} m long` : 'as long as it is drawn')
+  }, 0, 5000)
+  set.text('notes', (k) => (c.notes = k))
+  if (set.has('board')) {
+    const by = set.take('board')
+    const b = p.boards.find((q) => q.id === refTo(p, by, ['board'])?.id || q.name.toLowerCase() === String(by).toLowerCase())
+    const why = b ? moveCircuit(p, c.id, b.id) : `there is no board called "${String(by)}"`
+    if (why) no(why)
+    else said.push(`on ${b!.name}`)
+  }
+  const read = set.has('readings') ? obj(set.take('readings')) : undefined
+  if (read) {
+    const r = new Boxes(read)
+    for (const [k, box] of Object.entries(READ))
+      r.num(k, (n) => {
+        Object.assign(c.test, { [box]: n })
+        if (c.test.expected) c.test.expected = c.test.expected.filter((q) => q !== box)
+        if (box === 'zs') delete c.test.zsCalc
+        if (box === 'r1r2') delete c.test.rrCalc
+      }, 0, 100000)
+    r.bool('polarity', (k) => (c.test.polarity = k))
+    r.bool('rcd_button', (k) => (c.test.rcdButton = k))
+    r.text('remarks', (k) => (c.test.remarks = k))
+    if (r.unknown.length) no(`these readings were not understood: ${inWords(r.unknown)}`)
+    said.push('readings written down')
+  }
+  if (!said.length && set.unknown.length === 0) said.push('changed')
+}
+
+function changeJob(p: Project, what: 'job' | 'supply', given: Told, out: Changed) {
+  const set = new Boxes(given)
+  if (what === 'job') {
+    set.text('name', (k) => k && (p.name = k))
+    set.text('ref', (k) => (p.ref = k))
+    set.one('premises', ['domestic', 'commercial', 'industrial', 'other'] as const, (k) => setPremises(p, k))
+    set.text('site_address', (k) => (p.siteAddress = k))
+    set.text('site_postcode', (k) => (p.sitePostcode = k))
+    set.text('notes', (k) => (p.notes = k))
+    set.bool('to_scale', (k) => setLoose(p, !k))
+    const c = set.has('client') ? obj(set.take('client')) : undefined
+    if (c) for (const k of ['name', 'address', 'postcode', 'phone', 'email'] as const) if (typeof c[k] === 'string') p.client[k] = c[k] as string
+  } else {
+    const s: Supply = p.supply
+    const now: SupplyBox[] = []
+    const mark = (k: keyof typeof SUPPLY_BOX) => now.push(SUPPLY_BOX[k])
+    set.one('earthing', ['TN-S', 'TN-C-S (PME)', 'TN-C-S (PNB)', 'TT', 'TN-C', 'IT'] as Earthing[], (k) => {
+      s.earthing = k
+      mark('earthing')
+    })
+    set.num('phases', (k) => {
+      s.phases = k === 3 ? 3 : 1
+      mark('phases')
+    }, 1, 3)
+    set.num('ze', (k) => {
+      s.ze = k
+      mark('ze')
+    }, 0, 2000)
+    set.num('ipf', (k) => {
+      s.pfc = k
+      mark('pfc')
+    }, 0, 200)
+    set.num('main_fuse', (k) => {
+      s.fuseRating = k
+      mark('fuse')
+    }, 1, 6300)
+    set.num('tails', (k) => {
+      s.tailsCsa = k
+      mark('tails')
+    }, 1, 1000)
+    set.num('earthing_conductor', (k) => {
+      s.earthCsa = k
+      mark('earth')
+    }, 1, 1000)
+    set.num('bonding_conductor', (k) => {
+      s.bondCsa = k
+      mark('bond')
+    }, 1, 1000)
+    if (now.length) say(s, ...now)
+  }
+  if (set.unknown.length) out.wrong.push(`${what}: these were not understood and were left: ${inWords(set.unknown)}`)
+  out.done.push(what === 'job' ? 'The details of the job were changed' : 'The supply was changed')
+}

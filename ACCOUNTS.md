@@ -20,7 +20,8 @@ Allow an afternoon. Nothing here needs any programming: it is opening accounts, 
 | Ask for new work, a fault to be looked at, or a test, on a day that suits | – | Answers with a day, several days or a quote | Free | – |
 | Show in 3D what they would like, or explain it shot by shot, and send it | Gets them all, puts them on the drawing | Gets those sent to their company | Free | – |
 | Share notes and explained jobs with an engineer in another company | Yes, and sees everybody's without being sent them | Yes, to look at and not change | – | – |
-| Fill in a certificate from a photo of the board (step 10) | Yes | Only if you let them | No | – |
+| Ask the AI, or have it build a property from photos and a plan (step 10) | Yes | Only if you let them. They pay for what they use, or you do | Only if you let them, and only to ask: it never changes a job for them | – |
+| Fill in a certificate from a photo of the board (step 10) | Yes | The same | No | – |
 | Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate | – |
 | Add people, remove them, let them in free, set prices and packages | Yes | Adds and removes engineers in their own company | No | No |
 | Play and send the four films about the app | Yes | No | No | No |
@@ -39,7 +40,7 @@ You choose free or paying for every engineer and customer when you add them, and
 | [Fly.io](https://docs.fly.io/about/pricing) | The website the app is on | About $2 a month if it never slept, and it sleeps when nobody is opening it. On an older personal account [a whole bill under $5 is let off](https://docs.fly.io/about/free-waiver); at $5 or more all of it is charged |
 | A web address | The one your website has now, or a new one | About £10 a year |
 | An email sender (Resend, Brevo, Postmark or your own email company) | Sign-up and password emails | Often free for small numbers |
-| [Claude, from Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | Reading a board from a photo. You can leave this out | Nothing until it is used, then for each board that is read. The app says what each one came to |
+| [Claude, from Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | The AI: the chat, building a property from photos, and reading a board from a photo. You can leave this out | Nothing until it is used, then for what is used. The app says what each request came to, and can charge other people for theirs with a fee of your own on top |
 | GitHub | The code, kept private | Free |
 
 GitHub itself cannot be the website for this, even on a paid plan: it [does not allow Pages to be used for an online business or for passwords and card details](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
@@ -184,17 +185,31 @@ Do this last, when the new address works:
 
 Making it private does not take back copies that somebody may have made while it was public.
 
-## 10. Reading a board from a photo, if you want it
+## 10. The AI, if you want it
 
-On a certificate, **Fill in from a photo** sends photos of the board to Claude, which Anthropic makes, and brings back the circuit details for you to check. Anthropic charge for what is used, on an account of its own: a Claude plan that you have for yourself cannot be used for an app that other people sign in to.
+**Ask AI**, in the menu, is a chat with Claude, which Anthropic makes. It answers questions about the job, the regulations and the app, and works on the job that is open: it can build a property from photos, a floor plan and what it is told, wire it, change it, and start a certificate or a quote. On a certificate, **Fill in from a photo** has it read a board. All of it is one key and one bill. Anthropic charge for what is used, on an account of its own: a Claude plan that you have for yourself cannot be used for an app that other people sign in to.
 
-1. Go to [platform.claude.com](https://platform.claude.com), make an account and add some credit. You can set the most it may spend in a month there.
+1. Go to [platform.claude.com](https://platform.claude.com), make an account and add some credit. **Set the most it may spend in a month there** as well: nothing in the app can go over that.
 2. Under **API keys** make a key, and copy it.
 3. On GitHub add it as `ANTHROPIC_API_KEY`, then run **Actions → Set up accounts**.
 
-It works straight away for you and whoever is in your company. **People → Prices → Circuits from a photo of the board** shows how many have been read this month and what they cost, and is where you say who else can use it and how many each can have in a month. Every reading is on your account, whoever it was for.
+It works straight away for you and whoever is in your company, and for nobody else until you say so.
 
-The photos and what is said with them are all that is sent: no names or addresses from the job. Anthropic may keep them for up to 30 days. It is read by their newest Opus model, thinking as hard as it is worth doing, in a session of its own that is deleted when it has finished; those sessions are a part of their service that is still being tried out, so it may change. One reading can never cost more than $4. To stop using it, delete the key at Anthropic.
+**Who can have it, and what they pay.** All of this is under **People → Prices → The AI**, and can be changed at any time:
+
+- A switch each for engineers in your own company (you pay), engineers at other companies (they pay) and customers (they pay).
+- **Your fee** is a percentage on top of what Anthropic charge. With a fee of 50% and a dollar costing you 80p, something that Anthropic charge $1 for takes £1.20 off their credit. It has to cover your card fees, VAT and any change in the exchange rate, as well as what you make on it.
+- They pay from **credit**, put in beforehand, so nobody can run up a bill with you. They add it by card on their **Account** page (step 5 has to be done first), or you put some in under **Their credit**: for nothing, or because they have paid you some other way. A company shares one lot of credit. When it runs out the AI stops, in the middle of something if need be, and the rest of the app carries on.
+- **Limits, and which Claude**: the most that one request can cost, the most each person can use in a month, how many boards each can have read, which models they can choose from and how hard those may think. Your own requests stop at $20 each and are only counted, not charged.
+- What was used this month, person by person, what it cost you and what they were charged for it. Put in what credit you have at Anthropic and it says about how much is left.
+
+**What it can and cannot do.** It works through the app, as whoever is asking, on their own jobs and nobody else's. What it does goes on in one step, with **Undo it all** beside it. It cannot get at other people's jobs, who has an account, your prices for the app, payments or settings, sign or issue a certificate, or send anything to anyone. Nobody can use it to change the app itself, you included: it has nothing to do that with, whatever it is asked. A customer's can look things up and take them to a place in 3D, and never changes the job or tells them a price.
+
+**Doing without it.** Nothing in the app needs it. Anybody can switch it off for themselves on their **Account** page, and the button goes.
+
+**What is sent.** What they type and attach, and what it looks up on the job. It is told to look at who the job is for only when what was asked needs it. Only whoever had a chat can see it: not their company, and not you. Chats are kept at Anthropic so that they can be carried on with, and are deleted there when they are deleted in the app, or when they have not been used for two months. A board that is read is deleted as soon as it is done. Anthropic may keep what they were sent for up to 30 days after that. They run the chat on their own computers, in a part of their service that is still being tried out, so it may change; there is a small charge for the time it is at work, on top of the words.
+
+To stop it for everybody, delete the key at Anthropic.
 
 ## Before you open it to the public
 
@@ -214,7 +229,7 @@ The photos and what is said with them are all that is sent: no names or addresse
 - **What a customer explains.** On **Request a job** they can take a shot of any place in their home, mark it and say what they want there, one after another. The request shows each step with its picture, and once it is on a job, takes you to the same place on your own drawing.
 - **Shared notes.** **Share**, on a note or on a job explained step by step, sends it to an engineer with a copy of the drawing to look at. They cannot change anything, and it shows on their home screen until they have seen it. **Shared notes**, on your own home screen and menu, has every note that anybody has written under **Everybody’s**, with who wrote it and where it is.
 - **Answering.** Answer with a day, a quote or a few words, and start the job from it with their name, address and what they said already in. They see each step on their own page.
-- **Films.** **Films**, in your menu and nobody else's, has a film about the app for each sort of person: customers at home, engineers, site developers and commercial customers. **Play** one yourself, or **Send** it by text, WhatsApp, email, a link, or as the film itself. Whoever has the link can watch it, with no account, and pass it on; search engines are asked not to list it. **Show it under the films** puts your company's name, logo, phone number, email, website and registration under all four, for whoever watches, and never your address. It is off until you switch it on. The engineers' film shows a board being read from a photo, so set that up (step 10) and say who else can use it before you send that one out.
+- **Films.** **Films**, in your menu and nobody else's, has a film about the app for each sort of person: customers at home, engineers, site developers and commercial customers. **Play** one yourself, or **Send** it by text, WhatsApp, email, a link, or as the film itself. Whoever has the link can watch it, with no account, and pass it on; search engines are asked not to list it. **Show it under the films** puts your company's name, logo, phone number, email, website and registration under all four, for whoever watches, and never your address. It is off until you switch it on. The engineers' film shows a board being read from a photo, so set the AI up (step 10) and let engineers at other companies have it before you send that one out.
 - **Money from every customer comes to you**, whichever engineer they belong to. A visit to check somebody else's work is paid to the engineer direct: the app only passes on the price.
 - **Changing somebody.** **Change details**, on their page in **People**, puts right a name, a phone number, a company, an email typed wrongly (until they have joined), or whether they are an engineer or a customer. The words and dates of a package can be changed too. Its price cannot, as they said yes to it: end it and offer another.
 - **Quotes and invoices.** On **Send**, a customer who has an account can be picked from the list and it goes into their account. They can open it and answer it without paying for a membership. Whoever sent it sees the answer under **Quotes**, and can take it back.
@@ -254,6 +269,9 @@ ANTHROPIC_API=http://127.0.0.1:5198 ANTHROPIC_API_KEY=a-test-key node supabase/b
 cat board.env >> supabase/functions/.env && rm board.env
 npx supabase@3.8.0 functions serve & # again, now that they have all they need to know
 ANON=… SERVICE=… node supabase/tests/rules.mjs   # who can see and do what: the publishable and secret keys printed above
+ANON=… SERVICE=… node supabase/tests/ai.mjs      # the AI: who can have it, what it costs them, and what it does when it is stopped or runs out
 ANON=… SERVICE=… node supabase/tests/certiphase.mjs   # the same for the Certiphase section
 VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_KEY=… npx vite --port 5190
 ```
+
+All of that is with a stand-in for Claude, which costs nothing and says next to nothing. To see how Claude itself gets on, run **Actions → Try the AI for real**. It puts up a copy of the whole app, with assistants of its own, and has `supabase/tests/real.mjs` ask for things in it: questions about a job, a made-up house built from photos (`supabase/tests/house/`) and again from a floor plan, a customer’s questions, and a fuse board to read. Nothing of the live app is touched. It uses the `ANTHROPIC_API_KEY` in the repository’s secrets, so it costs a little each time. `node supabase/tests/real.mjs read <run> <folder>` brings back everything that was said and built.

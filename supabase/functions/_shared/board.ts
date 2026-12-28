@@ -32,7 +32,7 @@ interface Happened {
 }
 
 /** The most that one board may come to, in US cents. A usual one is nowhere near it: this is for if something goes round and round. */
-const MOST = '400'
+const MOST = 400
 /** How long one is given. */
 const HOUR = 3600000
 const MINUTE = 60000
@@ -86,6 +86,7 @@ export async function boardState(k: Kit, who: Person) {
 async function end(k: Kit, claude: Its, x: Read, how: Partial<Read>): Promise<ReturnType<typeof said>> {
   const s = x.session ? await claude.beta.sessions.retrieve(x.session).catch(() => undefined) : undefined
   const [now] = await k.db<Read[]>(`board_reads?id=eq.${x.id}&status=eq.reading`, { method: 'PATCH', body: { ...how, cents: Math.round(Number(s?.usage?.list_cost?.amount ?? 0)) || 0, ended_at: new Date().toISOString() } })
+  if (now) await k.db('rpc/ai_charge_board', { method: 'POST', body: { read: x.id } }).catch((e) => console.error(e))
   if (x.session) await clear(k, claude, x)
   // another device of theirs may have been told just before
   return said(now ?? (await k.db<Read[]>(`board_reads?id=eq.${x.id}&select=*`))[0])
@@ -137,11 +138,13 @@ export async function startBoard(k: Kit, who: Person, id: string) {
         return base64(new Uint8Array(await r.arrayBuffer()))
       }),
     )
+    // whoever pays for it can have as much as their credit runs to
+    const means = await k.db<number | null>('rpc/ai_means', { method: 'POST', body: { person: who.id } })
     const session = await claude.beta.sessions.create({
       agent,
       environment_id: place,
       title: 'A board',
-      budget: { type: 'limit', max_list_cost: { amount: MOST, currency: 'USD' } },
+      budget: { type: 'limit', max_list_cost: { amount: String(Math.max(10, Math.min(MOST, means ?? MOST))), currency: 'USD' } },
       initial_events: [{ type: 'user.message', content: askedOf(about, pics) }],
     })
     await k.db(`board_reads?id=eq.${id}`, { method: 'PATCH', body: { session: session.id } })

@@ -25,6 +25,9 @@ function Message({ toast }: { toast: Said }) {
       const drawing = document.querySelector('.workspace')
       if (!drawing || document.querySelector('.scrim')) return
       const box = drawing.getBoundingClientRect()
+      // with the chat lying over the drawing there is nothing of it to keep clear of: it goes along the top
+      const chat = document.querySelector('.ai')?.getBoundingClientRect()
+      if (chat && chat.left < box.right - 1) return
       const over = whatIsOver(drawing)
       const r = el.getBoundingClientRect()
       const at = { x: r.left + r.width / 2 - box.left, y: r.top - box.top }

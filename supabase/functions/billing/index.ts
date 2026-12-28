@@ -1,7 +1,7 @@
 // Called by the app for anything about somebody's own membership, their firm's engineers, or a request.
 import { answer, caller, Fail, makeKit, needId } from '../_shared/kit.ts'
 import { addEngineer, inviteCustomer, setEngineer } from '../_shared/joining.ts'
-import { begin, packageFor, payRequest, portal } from '../_shared/money.ts'
+import { begin, buyCredit, packageFor, payRequest, portal } from '../_shared/money.ts'
 
 declare const Deno: { env: { get(name: string): string | undefined }; serve(fn: (req: Request) => Promise<Response>): void }
 
@@ -21,6 +21,8 @@ Deno.serve(
       }
       case 'request':
         return payRequest(k, who, needId(body.id))
+      case 'ai-credit':
+        return buyCredit(k, who, body.pounds)
       case 'invite-customer':
         return inviteCustomer(k, who, body)
       case 'add-engineer':

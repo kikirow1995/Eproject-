@@ -101,6 +101,7 @@ export function tookIn(mine: Settings, theirs: Partial<Settings>): Settings {
   if (!mine.company.name && !mine.engineers.length && theirs.theme) out.theme = theirs.theme
   if (Array.isArray(theirs.engineers)) out.engineers = [...mine.engineers, ...theirs.engineers.filter((x) => !mine.engineers.some((y) => y.id === x.id || alike(y.name, x.name)))]
   out.hints ??= theirs.hints
+  out.noAi ??= theirs.noAi
   out.lastBackup ??= theirs.lastBackup
   if (theirs.trades?.length) out.trades = together(mine.trades, theirs.trades)
   if (theirs.phrases) {
@@ -115,6 +116,6 @@ export function tookIn(mine: Settings, theirs: Partial<Settings>): Settings {
     out.trade = mine.trade
       ? { ...mine.trade, prices: { ...theirs.trade.prices, ...mine.trade.prices }, quoteSeq: higher(mine.trade.quoteSeq, theirs.trade.quoteSeq), invoiceSeq: higher(mine.trade.invoiceSeq, theirs.trade.invoiceSeq) }
       : theirs.trade
-  for (const k of ['hints', 'lastBackup'] as const) if (out[k] === undefined) delete out[k]
+  for (const k of ['hints', 'noAi', 'lastBackup'] as const) if (out[k] === undefined) delete out[k]
   return out
 }

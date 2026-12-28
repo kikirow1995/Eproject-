@@ -24,6 +24,7 @@
     // each one checks for itself who is calling
     "billing": { "verify_jwt": false },
     "board": { "verify_jwt": false },
+    "chat": { "verify_jwt": false },
     "feedback": { "verify_jwt": false },
     "join": { "verify_jwt": false },
     "people": { "verify_jwt": false },

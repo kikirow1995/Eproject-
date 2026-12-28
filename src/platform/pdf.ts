@@ -30,6 +30,8 @@ export interface Pdf {
   pages: number
   /** One page as a picture, with its longer side this many dots. */
   page(n: number, side: number): Promise<Picture>
+  /** How big a page is, in points. */
+  size(n: number): Promise<{ w: number; h: number }>
   /** A part of a page, in points from its top left, cut down to what is on it. Undefined: nothing is. */
   part(n: number, box: { x: number; y: number; w: number; h: number }): Promise<Picture | undefined>
   /** The same PDF with some of its pages, from 1, changed for the pages of another, in order. */
@@ -167,6 +169,10 @@ export async function openPdf(file: Blob): Promise<Pdf> {
         // phones are slow to give the memory of a canvas back unless it is emptied
         canvas.width = canvas.height = 0
       }
+    },
+    async size(n) {
+      const { width, height } = (await doc.getPage(n)).getViewport({ scale: 1 })
+      return { w: width, h: height }
     },
     async part(n, box) {
       const page = await doc.getPage(n)

@@ -2,8 +2,10 @@
 // the same made-up board, and costs nothing. Run it beside cards.mjs, with ANTHROPIC_API in supabase/functions/.env set to where it is.
 //   node supabase/tests/claude.mjs
 // What is said along with the photos decides how it goes: "wrong first", "no board", "nothing put down", "no credit", "refuse", "for ever".
+// It answers in the chat as well. What it is asked decides what it does there: see `toDo`.
 import { createServer } from 'node:http'
 import { boardSaid } from '../../src/tour/aBoard.ts'
+import { EXAMPLE } from '../ai/agents.mjs'
 
 const PORT = Number(process.env.PORT ?? 5198)
 /** How long it takes over a reading. */
@@ -16,8 +18,14 @@ const id = (kind) => `${kind}_${String(++n).padStart(6, '0')}`
 const now = () => new Date().toISOString()
 const wrong = (status, type, message) => ({ status, body: { type: 'error', error: { type, message } } })
 
+/** Whoever is listening to a session hears it as it happens. */
+const tell = (s, e) => {
+  for (const res of s.heard) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`)
+}
 const add = (s, type, more = {}) => {
-  s.events.push({ id: id('sevt'), type, processed_at: now(), ...more })
+  const e = { id: id('sevt'), type, processed_at: now(), ...more }
+  s.events.push(e)
+  tell(s, e)
   if (type === 'session.status_running') s.status = 'running'
   if (type === 'session.status_idle') s.status = 'idle'
 }
@@ -46,6 +54,124 @@ function read(s) {
     add(s, 'session.status_idle', { stop_reason: { type: 'requires_action', event_ids: [call] }, stop_details: null })
   }, PACE)
 }
+
+// ───────────────────────── the chat ─────────────────────────
+
+/** What it does about what is said, one step after another. */
+function toDo(words, s) {
+  const said = words.at(-1) ?? ''
+  if (/for ever/i.test(said)) return [{ thinks: 1e9 }]
+  if (/no credit/i.test(said)) return [{ error: 'billing_error' }]
+  if (/refuse/i.test(said)) return [{ stop: 'refusal', thinks: /think about it/i.test(said) ? 1500 : undefined }]
+  if (/very dear/i.test(said)) return [{ calls: [['read_job', { part: 'overview' }]], cents: 900 }, { say: 'That is all of it.' }]
+  if (/what were you told/i.test(said)) return [{ say: JSON.stringify({ words, pictures: s.pictures.length, model: s.agent.model, budget: s.budget?.max_list_cost?.amount }) }]
+  if (/draw|build/i.test(said))
+    return [
+      { thinks: 900, calls: [['build', /not? wir|without wir/i.test(said) ? { ...EXAMPLE, wiring: 'items' } : EXAMPLE]], cents: 41 },
+      { calls: [['look', { view: 'plan', floor: 'First floor' }], ['look', { view: '3d', whole: true }]], cents: 9 },
+      { say: 'There it is: a two-bedroom house on two floors, with a gable roof and a patio at the back.\n\nI had to judge these for myself:\n- the **ceilings**, at 2.4 m;\n- where the board goes, by the front door;\n- the bathroom, which you sent no photo of, so it has the usual things.\n\nLook over the kitchen first. **Undo** takes the whole of it back.', cents: 6 },
+    ]
+  if (/two things/i.test(said)) return [{ calls: [['read_job', { part: 'overview' }], ['find', { words: 'price list' }]] }, { say: 'I have looked at the job, and found your price list. It is in **Settings**.' }]
+  if (/where is|show me/i.test(said)) return [{ calls: [['find', { words: 'board' }]] }, { calls: [['show', { view: 'plan', floor: 'Ground floor' }]] }, { say: 'It is on your screen now.' }]
+  if (/would like|socket here/i.test(said)) return [{ calls: [['suggest', { items: [{ kind: 'socket2', room: 'Living room', wall: 'left', words: 'For the television' }] }]] }, { say: 'It is marked on your home. Have a look, then press **Send** if it is what you want.' }]
+  if (/slow/i.test(said)) return [{ say: 'One word at a time, so that there is time to press Stop before the end of it. '.repeat(12).trim(), pace: 120 }]
+  if (/long/i.test(said)) return [{ say: Array.from({ length: 14 }, (_, i) => `This is paragraph ${i + 1}. It says nothing much, but it goes on for long enough to fill the screen of a phone.`).join('\n\n') }]
+  return [{ say: `You said “${said.slice(0, 200)}”. This is only a stand-in for Claude, so that is all there is to say about it.` }]
+}
+const later = (s, ms, f) => {
+  s.timer = setTimeout(f, ms)
+}
+const usage = (s) => add(s, 'session.usage', { usage: shown(s).usage })
+const rest = (s, reason, more = {}) => {
+  usage(s)
+  add(s, 'session.status_idle', { stop_reason: { type: reason, ...more }, stop_details: null })
+}
+const overBudget = (s) => s.budget && s.cents >= Number(s.budget.max_list_cost.amount)
+/** The next step of what is to be done, if there is one. */
+function go(s) {
+  const step = s.steps[0]
+  if (!step) {
+    if (s.queue.length) return begin(s, s.queue.shift())
+    return rest(s, 'end_turn')
+  }
+  if (s.status !== 'running') add(s, 'session.status_running')
+  if (overBudget(s)) return rest(s, 'budget_reached')
+  const thought = id('sevt')
+  tell(s, { type: 'event_start', event: { id: thought, type: 'agent.thinking' } })
+  later(s, step.thinks ?? 250, () => {
+    add(s, 'agent.thinking', { id: thought })
+    s.cents += step.cents ?? 2
+    s.steps.shift()
+    if (step.error) {
+      add(s, 'session.error', { error: { type: step.error, message: 'Your credit balance is too low', retry_status: { type: 'terminal' } } })
+      return rest(s, 'retries_exhausted')
+    }
+    if (step.stop) return rest(s, step.stop)
+    if (step.calls) {
+      s.waits = step.calls.map(([name, input]) => {
+        const call = id('sevt')
+        add(s, 'agent.custom_tool_use', { id: call, name, input, evaluated_permission: 'allow' })
+        return call
+      })
+      return rest(s, 'requires_action', { event_ids: s.waits })
+    }
+    const said = id('sevt')
+    tell(s, { type: 'event_start', event: { id: said, type: 'agent.message' } })
+    const bits = step.say.match(/\S+\s*/g)
+    const next = (i) => {
+      if (i >= bits.length) {
+        add(s, 'agent.message', { id: said, content: [{ type: 'text', text: step.say }] })
+        return go(s)
+      }
+      tell(s, { type: 'event_delta', event_id: said, delta: { type: 'content_delta', index: 0, content: { type: 'text', text: bits.slice(i, i + 3).join('') } } })
+      later(s, step.pace ?? 30, () => next(i + 3))
+    }
+    next(0)
+  })
+}
+function begin(s, e) {
+  const content = Array.isArray(e.content) ? e.content : []
+  s.pictures.push(...content.filter((b) => b.type === 'image').map((b) => b.source.file_id ?? 'its own'))
+  s.said.push(content.filter((b) => b.type === 'text').map((b) => b.text))
+  s.steps = toDo(s.said.at(-1), s)
+  if (s.status !== 'running') add(s, 'session.status_running')
+  go(s)
+}
+function chat(s, events) {
+  const results = events.filter((e) => e.type === 'user.custom_tool_result')
+  if (results.some((e) => !s.waits?.includes(e.custom_tool_use_id))) return wrong(400, 'invalid_request_error', 'there is no such call waiting')
+  if (events.some((e) => e.type === 'user.message') && (s.waits?.length || (overBudget(s) && s.steps.length))) return wrong(400, 'invalid_request_error', 'only events that settle what is waiting are taken now')
+  for (const e of events) for (const b of Array.isArray(e.content) ? e.content : []) if (b.type === 'image' && b.source.type === 'file' && !kept.has(b.source.file_id)) return wrong(404, 'not_found_error', 'no such file')
+  const out = []
+  for (const e of events) {
+    if (e.type === 'user.interrupt') {
+      clearTimeout(s.timer)
+      s.steps = []
+      s.queue = []
+      if (s.status === 'running') rest(s, 'end_turn')
+      continue
+    }
+    const put = { id: id('sevt'), processed_at: now(), ...e }
+    out.push(put)
+    s.events.push(put)
+    tell(s, put)
+    if (e.type === 'user.custom_tool_result') {
+      s.waits = s.waits.filter((x) => x !== e.custom_tool_use_id)
+      s.told.push({ words: wordsIn([e]), pictures: e.content.filter((b) => b.type === 'image').length, wrong: !!e.is_error })
+      if (!s.waits.length) {
+        add(s, 'session.status_running')
+        go(s)
+      }
+    } else if (e.type === 'user.message') {
+      if (s.status === 'running') s.queue.push(e)
+      else begin(s, e)
+    }
+  }
+  return { body: { data: out } }
+}
+/** The pictures it has been given to keep. */
+const kept = new Map()
+
 const wordsIn = (events) => events.flatMap((e) => (Array.isArray(e.content) ? e.content : [])).filter((b) => b.type === 'text').map((b) => b.text).join('\n')
 
 function take(s, events) {
@@ -71,23 +197,33 @@ const page = (data) => ({ data, next_page: null })
 
 function answer(method, path, q, body) {
   let m
-  if (method === 'GET' && path === '/seen') return { body: [...sessions.values()].map((s) => ({ ...shown(s), words: s.words, pictures: s.pictures, told: s.told, agent: s.agent })) }
+  if (method === 'GET' && path === '/seen') return { body: [...sessions.values()].map((s) => ({ ...shown(s), words: s.words, pictures: s.pictures, told: s.told, agent: s.agent, said: s.said, chat: !!s.chat })) }
+  if (method === 'GET' && path === '/kept') return { body: [...kept.keys()] }
   if (method === 'GET' && (m = /^\/v1\/models\/([\w.-]+)$/.exec(path))) return m[1].startsWith('claude-opus') ? { body: { id: m[1], type: 'model', display_name: m[1], created_at: now() } } : wrong(404, 'not_found_error', 'no such model')
   for (const [name, of, kind] of [['agents', agents, 'agent'], ['environments', places, 'env']]) {
-    if (path === `/v1/${name}` && method === 'GET') return { body: page(of) }
+    if (path === `/v1/${name}` && method === 'GET') return { body: page(of.filter((x) => !x.archived_at)) }
     if (path === `/v1/${name}` && method === 'POST') {
       const x = { id: id(kind), type: kind === 'env' ? 'environment' : 'agent', version: 1, archived_at: null, created_at: now(), updated_at: now(), ...body }
       of.push(x)
       return { body: x }
     }
     const one = of.find((x) => path === `/v1/${name}/${x.id}`)
+    const old = of.find((x) => path === `/v1/${name}/${x.id}/archive`)
+    if (old && method === 'POST') return { body: Object.assign(old, { archived_at: now() }) }
     if (one && method === 'GET') return { body: one }
     if (one && method === 'POST') return { body: Object.assign(one, body, { version: one.version + 1 }) }
   }
   if (path === '/v1/sessions' && method === 'POST') {
     if (!body.agent || !body.environment_id) return wrong(400, 'invalid_request_error', 'agent and environment_id are needed')
     const content = body.initial_events?.[0]?.content ?? []
-    const s = { id: id('sesn'), title: body.title, agent: body.agent, place: body.environment_id, budget: body.budget, made: now(), status: 'idle', cents: 0, goes: 0, events: [], told: [], words: wordsIn(body.initial_events ?? []) }
+    const s = { id: id('sesn'), title: body.title, agent: body.agent, place: body.environment_id, budget: body.budget, made: now(), status: 'idle', cents: 0, goes: 0, events: [], told: [], words: wordsIn(body.initial_events ?? []), heard: new Set(), steps: [], queue: [], said: [] }
+    if (typeof body.agent === 'object') {
+      if (!agents.some((a) => a.id === body.agent.id)) return wrong(404, 'not_found_error', 'no such agent')
+      s.chat = true
+      s.pictures = []
+      sessions.set(s.id, s)
+      return { body: shown(s) }
+    }
     // enough to see that each arrived whole: its size, and that it starts and ends as a picture does
     s.pictures = content.filter((b) => b.type === 'image').map((b) => {
       const bytes = Buffer.from(b.source.data, 'base64')
@@ -102,16 +238,31 @@ function answer(method, path, q, body) {
     if (!s) return wrong(404, 'not_found_error', 'no such session')
     if (m[2] && method === 'GET') {
       const types = q.getAll('types').concat(q.getAll('types[]'))
-      return { body: page(s.events.filter((e) => !types.length || types.includes(e.type))) }
+      const from = q.get('created_at[gte]') ?? ''
+      return { body: page(s.events.filter((e) => (!types.length || types.includes(e.type)) && e.processed_at >= from)) }
     }
+    if (m[2] && method === 'POST' && s.chat) return chat(s, body.events)
     if (m[2] && method === 'POST') return take(s, body.events) ?? { body: { data: s.events.slice(-body.events.length) } }
     if (method === 'GET') return { body: shown(s) }
+    if (method === 'POST') {
+      if (body.budget && Number(body.budget.max_list_cost.amount) <= s.cents) return wrong(400, 'invalid_request_error', "budget.max_list_cost must be greater than the session's consumed list cost")
+      const paused = overBudget(s) && s.steps.length && !s.waits?.length
+      if ('budget' in body) s.budget = body.budget
+      if (paused) go(s)
+      return { body: shown(s) }
+    }
     if (method === 'DELETE') {
       if (s.status === 'running') return wrong(400, 'invalid_request_error', 'a session that is running cannot be deleted')
       sessions.delete(s.id)
       return { body: { id: s.id, type: 'session_deleted' } }
     }
   }
+  if (path === '/v1/files' && method === 'POST') {
+    const file = { id: id('file'), type: 'file', filename: 'picture.jpg', mime_type: 'image/jpeg', size_bytes: body.size, created_at: now(), downloadable: false }
+    kept.set(file.id, file)
+    return { body: file }
+  }
+  if ((m = /^\/v1\/files\/(\w+)$/.exec(path)) && method === 'DELETE') return kept.delete(m[1]) ? { body: { id: m[1], type: 'file_deleted' } } : wrong(404, 'not_found_error', 'no such file')
   return wrong(404, 'not_found_error', `${method} ${path}`)
 }
 
@@ -121,9 +272,19 @@ createServer((req, res) => {
   req.on('end', () => {
     const url = new URL(req.url, 'http://x')
     const key = req.headers['x-api-key'] ?? req.headers.authorization?.replace(/^Bearer /, '')
+    const heard = /^\/v1\/sessions\/(\w+)\/events\/stream$/.exec(url.pathname)
+    const s = heard && key === 'a-test-key' ? sessions.get(heard[1]) : undefined
+    if (s) {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+      res.flushHeaders()
+      s.heard.add(res)
+      return void req.socket.on('close', () => s.heard.delete(res))
+    }
     let out
     try {
-      out = url.pathname !== '/seen' && key !== 'a-test-key' ? wrong(401, 'authentication_error', 'invalid x-api-key') : answer(req.method, url.pathname, url.searchParams, got.length ? JSON.parse(Buffer.concat(got).toString()) : undefined)
+      const all = Buffer.concat(got)
+      const body = !got.length ? undefined : /^multipart/.test(req.headers['content-type'] ?? '') ? { size: all.length } : JSON.parse(all.toString())
+      out = !['/seen', '/kept'].includes(url.pathname) && key !== 'a-test-key' ? wrong(401, 'authentication_error', 'invalid x-api-key') : answer(req.method, url.pathname, url.searchParams, body)
     } catch (e) {
       out = wrong(500, 'api_error', String(e))
     }

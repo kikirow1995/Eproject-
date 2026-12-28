@@ -329,7 +329,6 @@ const CALLS: Record<string, (b: Row) => unknown> = {
   },
   begin_board_read: ({ job, cert, about, pics }) => put('board_reads', { owner_id: me.id, job_id: job, cert_id: cert, about, pics, status: 'sending', found: null, why: null, cents: 0, made_at: now(), started_at: null, ended_at: null, taken_at: null }).id,
   put_away_board_read: ({ read }) => void Object.assign(by(t.board_reads, read)!, { taken_at: now(), found: null }),
-  boards_this_month: () => (t.board_reads.length ? [{ name: me.name, firm: by(t.firms, me.firm_id)?.name ?? '', boards: t.board_reads.length, cents: t.board_reads.reduce((n, r) => n + r.cents, 0) }] : []),
 
   seen_feedback: ({ item }) => {
     const f = feedbackFor(item)

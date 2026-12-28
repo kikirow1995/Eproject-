@@ -1,10 +1,12 @@
 // The app's own pages, the parts of its settings and its calculators, for Find: what each is called, what it is for, and the
 // other words somebody may look for it by. Only what whoever is asking can open.
 
-import { BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardList, CloudUpload, Film, Folders, FolderInput, FolderOpen, Footprints, Gauge, Images, Inbox, LayoutTemplate, Library, ListChecks, MessageSquareWarning, NotebookText, Package, PlugZap, PoundSterling, Printer, ReceiptText, Send, Share2, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, type LucideIcon } from 'lucide-react'
+import { BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardList, CloudUpload, DraftingCompass, Ellipsis, Film, FolderInput, FolderOpen, Folders, Footprints, Gauge, House, Images, Inbox, LayoutTemplate, Library, ListChecks, type LucideIcon, MessageSquareWarning, NotebookText, Package, PlugZap, PoundSterling, Printer, ReceiptText, Send, Settings, Share2, Sparkles, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, Wrench } from 'lucide-react'
 import { accountsOn } from '../account/config'
+import { canAsk, openAi } from '../ai/state'
 import type { Role } from '../account/state'
 import { entered, type Found } from '../model/search'
+import { emptyPages } from '../model/share'
 import { useStore, type UI } from '../model/store'
 import type { Project } from '../model/types'
 import { openTourMenu } from '../tour/state'
@@ -18,6 +20,7 @@ const part = (id: SettingsPart) => () => openSettings(id)
 
 /** What there is wherever somebody is. */
 const everywhere = (role?: Role): Line[] => [
+  ...(role && canAsk() ? ([['ai', 'Ask AI', role === 'customer' ? 'Ask anything about your build or this app' : 'Ask anything, or have a property built from photos and plans', 'claude chat bot assistant artificial intelligence help question build for me photo floor plan', Sparkles, openAi]] satisfies Line[]) : []),
   ['jobs', 'Jobs', 'Every job, in the folders you keep them in', 'list folder archive deleted bin finished booked', Folders, { screen: 'jobs' }],
   ['papers', 'Quotes and invoices', 'Every one there is, and what you are owed', 'money owing paid unpaid late accounts estimate bill payment', ReceiptText, { screen: 'papers' }],
   ['library', 'Certificates', 'Every one from every job, and what is due again', 'library reports eicr eic minor works fire alarm search bring in import', Library, { screen: 'library', libView: 'certs' }],
@@ -27,7 +30,7 @@ const everywhere = (role?: Role): Line[] => [
     ? ([
         ['requests', 'Requests', 'What customers have asked for', 'jobs wanted booking message answer', Inbox, { screen: 'requests' }],
         ['shared', 'Shared notes', role === 'creator' ? 'Every engineer’s notes, and what is shared with you' : 'Notes other engineers have shared with you, and yours with them', 'explained steps pass on tell show engineer', Share2, { screen: 'shared' }],
-        ['account', 'Account', 'Your name, your sign-in and your team', 'password email sign out log out card payment membership subscription engineers', UserRound, { screen: 'account' }],
+        ['account', 'Account', 'Your name, your sign-in and your team', 'password email sign out log out card payment membership subscription engineers ai credit top up switch off claude', UserRound, { screen: 'account' }],
       ] satisfies Line[])
     : []),
   ['company', 'Your company', 'The name, address, logo and registration on everything you send', 'settings phone website letterhead niceic napit scheme details', Building2, part('company')],
@@ -66,12 +69,82 @@ const onJob = (p: Project): Line[] => [
   ['tidy', 'Copy it, back it up, file it away', 'And its folder, its stage, or deleting it', 'duplicate delete remove archive move folder backup', FolderInput, () => jobMenu([p.id])],
 ]
 
+/** What a customer has: a few pages of their own, and what there is to see on the build that they have open. */
+const forCustomer = (p?: Project): Line[] => {
+  const none = p ? emptyPages(p) : []
+  const seen = (tab: string, l: Line): Line[] => (none.includes(tab) ? [] : [l])
+  return [
+    ...(p
+      ? ([
+          ['walk', 'Walk round it', 'The building in 3D, on foot', '3d look round visit virtual', Footprints, { tab: 'model', mode: 'walk' }],
+          ...seen('circuits', ['circuits', 'Fuse board', 'What each fuse is for', 'circuits consumer unit fuse box breaker trip switch', CircuitBoard, { tab: 'circuits' }]),
+          ...seen('test', ['test', 'Readings', 'What was measured, and what it means', 'test results tested', Gauge, { tab: 'test', testView: 'schedule' }]),
+          ...seen('certs', ['certs', 'Certificates', 'For this build', 'eicr eic minor works report', Library, { tab: 'certs', certId: undefined }]),
+          ...seen('assets', ['assets', 'Assets', 'The equipment there is, and when it is due to be looked at', 'equipment register service maintenance', Package, { tab: 'assets' }]),
+          ...seen('notes', ['notes', 'Notes', 'What your electrician has noted down', 'observation fault remark', NotebookText, { tab: 'notes', noteShow: 'any' }]),
+        ] satisfies Line[])
+      : []),
+    ...everywhere('customer').filter(([id]) => ['ai', 'requests', 'account', 'feedback', 'demos'].includes(id)),
+  ]
+}
+const found = (list: Line[]): Found[] => {
+  const { jump } = useStore.getState()
+  return list.map(([id, title, sub, words, icon, go]) => entered({ type: 'page', group: 'app', id, title, sub, where: '', words, icon, run: typeof go === 'function' ? go : () => jump(go) }))
+}
+
 /** All of it for whoever is asking, with the job that is on the screen if there is one. */
 export function pagesFound(role?: Role, p?: Project): Found[] {
-  const { jump } = useStore.getState()
-  return [
+  if (role === 'customer') return found(forCustomer(p))
+  return found([
     ...(p ? onJob(p) : []),
     ...everywhere(role),
     ...CALCS.map((c): Line => [`calc-${c.id}`, c.label, c.say, `calculator tools work out ${c.also}`, c.icon, { screen: 'tools', calc: c.id }]),
-  ].map(([id, title, sub, words, icon, go]) => entered({ type: 'page', group: 'app', id, title, sub, where: '', words, icon, run: typeof go === 'function' ? go : () => jump(go) }))
+  ])
+}
+
+/** The buttons of the menu, and the three ways of looking at a drawing: nobody looks for these, but they are gone to by name. */
+const onMenu = (role?: Role, p?: Project): Line[] => [
+  ['home', 'Home', '', '', House, { screen: 'home' }],
+  ...(role === 'customer'
+    ? []
+    : ([
+        ['settings', 'Settings', '', '', Settings, () => openSettings()],
+        ['tools', 'Tools', '', '', Wrench, { screen: 'tools', calc: undefined }],
+      ] satisfies Line[])),
+  // two pages go by this word: what is charged for work, which everybody has, and what people pay to use the app
+  ...(role === 'creator' ? ([['fees', 'Prices', '', '', Users, () => void (__ACCOUNTS__ && import('../account/people').then((m) => m.openPeople('prices')))]] satisfies Line[]) : []),
+  ...(p && !p.only
+    ? ([
+        ['plan', 'Plan', '', '', DraftingCompass, { tab: 'model', mode: '2d', face: 'plan' }],
+        ['3d', '3D', '', '', DraftingCompass, { tab: 'model', mode: '3d' }],
+      ] satisfies Line[])
+    : []),
+  ...(p ? ([['more', 'More', '', '', Ellipsis, { tab: 'more', moreView: 'menu' }]] satisfies Line[]) : []),
+]
+/** What the menu and the pages themselves call some of them, where that is shorter. */
+const SHORT: Record<string, string | ((p?: Project, role?: Role) => string)> = {
+  prices: (_p, role) => (role === 'creator' ? 'fees' : 'prices'),
+  quotes: 'papers',
+  invoices: 'papers',
+  quote: (p) => (p ? 'materials' : 'papers'),
+  certs: (p) => (p ? 'certs' : 'library'),
+  templates: 'templates',
+  readings: 'test',
+  walk: 'walk',
+  model: 'plan',
+  'look round': 'plan',
+  photos: 'photos',
+  shared: 'shared',
+  films: 'films',
+  board: 'circuits',
+}
+/** The page that goes by these words, as the menu has it or by its own title. */
+export function pageCalled(words: string, role?: Role, p?: Project): Found | undefined {
+  const same = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const want = same(words)
+  if (!want) return undefined
+  const all = [...found(onMenu(role, p)), ...pagesFound(role, p)]
+  const by = SHORT[want]
+  const id = typeof by === 'function' ? by(p, role) : by
+  return (id && all.find((f) => f.id === id)) || all.find((f) => same(f.title) === want || same(f.id) === want)
 }

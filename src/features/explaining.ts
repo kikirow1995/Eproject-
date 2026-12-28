@@ -22,6 +22,8 @@ interface Camera {
   view: 'plan' | 'wall' | '3d' | 'walk'
   size(): { w: number; h: number }
   take(): Promise<Blob | null> | Blob | null
+  /** Be where it is on its way to, where it goes there and is not there at once. */
+  arrive?(): void
   from(): Looked | undefined
 }
 let camera: Camera | undefined
@@ -40,6 +42,26 @@ function reachOf(cable: ID, w: number, h: number): { x: number; y: number; w: nu
 }
 
 const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+
+/**
+ * A picture of a view that has been asked for, once it is on the screen and is where it was going. Undefined: it did not come up
+ * in time, as when the app has been put away. `side`: the longest side of the picture.
+ */
+export async function pictureOf(view: Camera['view'], side = 1280, most = 12000): Promise<Picture | undefined> {
+  const until = Date.now() + most
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
+  while (camera?.view !== view || document.hidden) {
+    if (Date.now() > until) return undefined
+    await wait(60)
+  }
+  // what has only just been put on the drawing, or asked for of the view, is there from the next time it is drawn
+  await drawn()
+  await wait(view === 'plan' || view === 'wall' ? 60 : 350)
+  camera?.arrive?.()
+  await drawn()
+  const blob = await camera?.take()
+  return blob ? readPicture(blob, side, 0.82) : undefined
+}
 
 /** What something is called, and where that is, for whoever has only the picture. */
 function calledOn(p: Project, on: About | undefined, at?: Note['at']): string | undefined {
@@ -181,21 +203,36 @@ const isThere = (p: Project, buildingId?: ID, levelId?: ID) => !!p.buildings.fin
 /** Whether there is anywhere on the drawing to go to for a step: not for a photo of something that is not on it. */
 export const hasPlace = (p: Project, s: ExplainStep): boolean => !!s.from || (!!s.on && !!subjectOf(p, s.on, s.at)?.target)
 
-/** Look at the drawing again as it was looked at when the picture was taken, or at the thing itself where that has to do. */
-export function goToStep(p: Project, s: ExplainStep): void {
-  const { setUi, setLayers, goTo } = useStore.getState()
-  const target = s.on ? subjectOf(p, s.on, s.at)?.target : undefined
-  const f = s.from
-  const lit = s.on?.t === 'cable' && p.cables.some((c) => c.id === s.on!.id) ? [s.on.id!] : []
+/** Where the view that is on the screen is looked at from now. */
+export const lookingFrom = (): Looked | undefined => camera?.from()
+
+/** Look at the drawing from there again. False: there is no such place on it any more. */
+export function lookFrom(p: Project, f: Looked | undefined, lit: ID[] = []): boolean {
+  const { setUi, setLayers } = useStore.getState()
   const plain = { tool: 'select' as const, operate: false, round: false, diagram: false, panel: 'none' as const, pickWall: false, target: undefined, selection: null as Selection, highlightCables: lit }
   const there = !!f && isThere(p, f.buildingId, f.levelId)
-  if (f?.mode === '2d' && there) return setUi({ ...plain, mode: '2d', buildingId: f.buildingId, levelId: f.levelId, face: f.face ?? 'plan', focus: { p: { x: f.x, y: f.y }, w: f.w, nonce: ++nonce } })
-  if (f?.mode === 'wall' && there) return setUi({ ...plain, mode: '2d', buildingId: f.buildingId, levelId: f.levelId, face: 'wall', elev: f.wall })
+  if (f?.mode === '2d' && there) {
+    setUi({ ...plain, mode: '2d', buildingId: f.buildingId, levelId: f.levelId, face: f.face ?? 'plan', focus: { p: { x: f.x, y: f.y }, w: f.w, nonce: ++nonce } })
+    return true
+  }
+  if (f?.mode === 'wall' && there) {
+    setUi({ ...plain, mode: '2d', buildingId: f.buildingId, levelId: f.levelId, face: 'wall', elev: f.wall })
+    return true
+  }
   if ((f?.mode === '3d' || f?.mode === 'walk') && (there || !f.levelId)) {
     if (f.mode === '3d') setLayers({ allLevels: !!f.whole })
-    return setUi({ ...plain, mode: f.mode, ...(there ? { buildingId: f.buildingId, levelId: f.levelId } : {}), shot: { from: f.eye, to: f.to, nonce: ++nonce } })
+    setUi({ ...plain, mode: f.mode, ...(there ? { buildingId: f.buildingId, levelId: f.levelId } : {}), shot: { from: f.eye, to: f.to, nonce: ++nonce } })
+    return true
   }
-  if (!target) return
+  return false
+}
+
+/** Look at the drawing again as it was looked at when the picture was taken, or at the thing itself where that has to do. */
+export function goToStep(p: Project, s: ExplainStep): void {
+  const { setUi, goTo } = useStore.getState()
+  const target = s.on ? subjectOf(p, s.on, s.at)?.target : undefined
+  const lit = s.on?.t === 'cable' && p.cables.some((c) => c.id === s.on!.id) ? [s.on.id!] : []
+  if (lookFrom(p, s.from, lit) || !target) return
   goTo(target)
   setUi({ selection: picks(target), highlightCables: lit })
 }

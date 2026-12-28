@@ -4,10 +4,14 @@
 import { useState } from 'react'
 import { Modal, Seg } from '../ui/kit'
 import { CONTACT } from './config'
-import { pounds, useAccount } from './state'
+import { useSide } from './side'
+import { onTeam, pounds, useAccount } from './state'
 
 export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?: 'terms' | 'privacy' }) {
   const p = useAccount((s) => s.prices)
+  // nobody else is told that there is such a thing
+  const team = useAccount((s) => onTeam(s.me))
+  const door = useSide((s) => s.door === 'certiphase')
   const [on, setOn] = useState<'terms' | 'privacy'>(show)
   return (
     <Modal wide title={<Seg value={on} onChange={setOn} options={[{ value: 'terms', label: 'Terms' }, { value: 'privacy', label: 'Privacy' }]} />} onClose={onClose}>
@@ -30,6 +34,10 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
             <p>
               Whoever signs a certificate is responsible for it, and for the design, inspection and testing behind it. The figures and checks in the app are there to help, and are to be confirmed against the current standard. Keep copies of the certificates you issue.
             </p>
+            <h3>The AI</h3>
+            <p>
+              Where it is switched on for you, you can ask Claude, made by Anthropic, questions, and have it build and change your jobs. It can get things wrong: check what it says and what it does before you rely on it, and before you sign anything it has filled in. If you pay for it, you put credit in first, and each thing you ask for is taken off that at what it came to, our fee included.
+            </p>
             <h3>If your membership stops</h3>
             <p>Engineers can still open, print and download everything they have made. Customers cannot look at their builds again until it is restarted.</p>
             <h3>Closing accounts</h3>
@@ -43,12 +51,19 @@ export function Terms({ onClose, show = 'terms' }: { onClose: () => void; show?:
             <p>
               <b>The creator of the app can see every job engineers make, with everything in it</b>, including the names and addresses of the people the work is for. Engineers: tell your customers this. Otherwise a job is seen only by the engineers in the company that made it, the customers it is shared with, who see a copy, and any engineer in another company that it is sent to, who gets a job of their own. Prices are left out of both. What you say about the app is seen only by you and the creator. Whoever is sent a job sees the name, company and email address of whoever sent it.
             </p>
-            <h3>If you work for Certiphase</h3>
-            <p>
-              The Certiphase section holds your name, phone number, email address and photo, your emergency contact, your timesheets, leave and sickness records, your qualifications, your bonuses and expenses, and the notes and photos you add to jobs. The creator can see all of it. Colleagues can see your name, number and photo, which of their jobs you are assigned to, and what you add to those jobs. They cannot see your timesheets, pay, leave or the reason for it.
-            </p>
+            {(team || door) && (
+              <>
+                <h3>If you work for Certiphase</h3>
+                <p>
+                  The Certiphase section holds your name, phone number, email address and photo, your emergency contact, your timesheets, leave and sickness records, your qualifications, your bonuses and expenses, and the notes and photos you add to jobs. The creator can see all of it. Colleagues can see your name, number and photo, which of their jobs you are assigned to, and what you add to those jobs. They cannot see your timesheets, pay, leave or the reason for it.
+                </p>
+              </>
+            )}
             <h3>Who else handles it</h3>
             <p>It is stored for us by Supabase. Payments are taken by Stripe: your card number goes straight to them and never comes to us.</p>
+            <p>
+              If you use the AI, or have a board read from a photo, it is done by Anthropic, in the United States. What you write to it, the pictures you send it, and what it reads of the job you are asking about go to them. A chat is seen only by you: not even the creator can read it. Deleting it deletes it there as well, and what they hold is deleted in any case once you have not used it for two months.
+            </p>
             <h3>Your rights</h3>
             <p>You can ask to see what is held about you, to have it put right, or to have it deleted. Some certificates have to be kept for a time by law.</p>
           </>

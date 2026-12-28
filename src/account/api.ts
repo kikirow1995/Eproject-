@@ -7,7 +7,7 @@ import { STANDING } from '../platform/been'
 import { signedInAs } from '../platform/me'
 import { SERVER } from './config'
 import { setSide, watchAddress } from './side'
-import { onTeam, type Prices, type Standing, useAccount } from './state'
+import { onTeam, pounds, type Prices, type Standing, useAccount } from './state'
 
 /** What the address said when the page was opened, before the sign-in library tidies it away. */
 const opened = typeof location === 'undefined' ? '' : location.hash
@@ -28,6 +28,9 @@ export interface MadeUp {
   db: SupabaseClient
   ask(fn: string, body: Record<string, unknown>): unknown
 }
+/** The parts of the server that can be asked for something. */
+type Fn = 'billing' | 'people' | 'join' | 'board' | 'chat'
+const AT_OURS = 'Something went wrong at our end. Please try again in a minute.'
 let madeUp: MadeUp | undefined
 /** Ask that one from now on, or with nothing given the real one again. */
 export function pretend(x?: MadeUp): void {
@@ -241,17 +244,64 @@ export const chosen = (): void => {
 }
 
 /** Ask the server to do something. What it says back when it will not is in words for the person. */
-export async function ask<T = { ok?: boolean; url?: string; done?: boolean }>(fn: 'billing' | 'people' | 'join' | 'board', body: Record<string, unknown>): Promise<T> {
+export async function ask<T = { ok?: boolean; url?: string; done?: boolean }>(fn: Fn, body: Record<string, unknown>): Promise<T> {
   if (madeUp) return madeUp.ask(fn, body) as T
+  const r = await post(fn, body)
+  const got = (await r.json().catch(() => ({}))) as T & { error?: string }
+  if (!r.ok) throw new Refused(got.error ?? AT_OURS, r.status)
+  return got
+}
+async function post(fn: Fn, body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
   const { data } = await db.auth.getSession()
-  const r = await fetch(`${SERVER.url}/functions/v1/${fn}`, {
+  return fetch(`${SERVER.url}/functions/v1/${fn}`, {
     method: 'POST',
     headers: { apikey: SERVER.key, authorization: `Bearer ${data.session?.access_token ?? ''}`, 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
-  const got = (await r.json().catch(() => ({}))) as T & { error?: string }
-  if (!r.ok) throw new Error(got.error ?? 'Something went wrong at our end. Please try again in a minute.')
-  return got
+}
+
+/** What the server says when it will not, with the number it says it under. */
+export class Refused extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+/** The server says something every ten seconds, if only that it is still there. Silent for longer than this, the line is dead. */
+const SILENT = 32000
+/** Ask for something that is answered a line at a time. `hear` is given each one as it comes. It is over when they have all come, or when the line goes dead. */
+export async function askLive(fn: Fn, body: Record<string, unknown>, hear: (line: Record<string, unknown>) => void, stop: AbortController): Promise<void> {
+  const r = await post(fn, body, stop.signal)
+  if (!/event-stream/.test(r.headers.get('content-type') ?? '')) {
+    const got = (await r.json().catch(() => ({}))) as { error?: string }
+    throw new Refused(got.error ?? AT_OURS, r.status)
+  }
+  const reader = r.body!.getReader()
+  const words = new TextDecoder()
+  let left = ''
+  let quiet: ReturnType<typeof setTimeout> | undefined
+  const heard = () => {
+    clearTimeout(quiet)
+    quiet = setTimeout(() => stop.abort(), SILENT)
+  }
+  heard()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return
+      heard()
+      left += words.decode(value, { stream: true })
+      const all = left.split('\n\n')
+      left = all.pop()!
+      for (const x of all) if (x.startsWith('data: ')) hear(JSON.parse(x.slice(6)) as Record<string, unknown>)
+    }
+  } finally {
+    clearTimeout(quiet)
+    void reader.cancel().catch(() => {})
+  }
 }
 
 /** Off to the card company's page, or straight on if there turns out to be nothing to pay. */
@@ -266,11 +316,29 @@ export async function backFromPaying(): Promise<string | undefined> {
   const q = new URLSearchParams(location.search)
   const paid = q.get('paid')
   const request = q.get('request')
+  const credit = q.get('credit')
   if (q.has('back')) {
     // from the page for cards and receipts, where they may have changed something
     history.replaceState(null, '', here())
     setTimeout(() => void check(), 1500)
     return undefined
+  }
+  if (credit) {
+    history.replaceState(null, '', here())
+    if (credit === '0') return 'Nothing has been paid.'
+    const { lookForAi } = await import('../ai/ask')
+    for (let go = 0; go < 4; go++) {
+      try {
+        // asking for no amount has the server look for whatever has been paid that it has not been told of yet
+        await ask('billing', { do: 'ai-credit' })
+        const can = await lookForAi()
+        if (can?.pence !== undefined) return `Your credit is in. You have ${pounds(Math.round(can.pence))} for the AI.`
+      } catch {
+        // it is asked again
+      }
+      await new Promise((r) => setTimeout(r, 1500))
+    }
+    return 'Your payment has not reached us yet. It can take a few minutes, and then it shows on your Account page.'
   }
   if (!paid && !request) return undefined
   history.replaceState(null, '', here())

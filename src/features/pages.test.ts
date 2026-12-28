@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildDemo } from '../model/demo'
 import { buildIndex, find, tally } from '../model/search'
 import { useStore } from '../model/store'
-import { pagesFound } from './pages'
+import { pageCalled, pagesFound } from './pages'
 
 const p = buildDemo()
 const pool = [...buildIndex(p), ...pagesFound('creator', p)]
@@ -52,6 +52,32 @@ describe('finding the app’s own pages', () => {
     expect(certs).not.toContain('Drawings to print')
     const keys = pagesFound('creator', p).map((f) => f.key)
     expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it('gives a customer what a customer has, and nothing of the trade’s', () => {
+    const titles = pagesFound('customer', p).map((f) => f.title)
+    expect(titles).toContain('Account')
+    expect(titles).toContain('Requests')
+    for (const no of ['Quotes and invoices', 'Prices and payment', 'Your price list', 'People', 'Certificate templates', 'Highest Zs', 'Jobs']) expect(titles).not.toContain(no)
+  })
+
+  it('knows a page by what the menu calls it, or by its own name', () => {
+    const at = (words: string, role?: Parameters<typeof pageCalled>[1], job = false) => pageCalled(words, role, job ? p : undefined)?.title
+    expect(at('Home', 'engineer')).toBe('Home')
+    expect(at('Settings', 'engineer')).toBe('Settings')
+    expect(at('Quotes', 'engineer')).toBe('Quotes and invoices')
+    expect(at('Certs', 'engineer')).toBe('Certificates')
+    expect(at('Certs', 'engineer', true)).toBe('Certificates on this job')
+    expect(at('fuse board', 'customer', true)).toBe('Fuse board')
+    expect(at('Test instruments.', 'engineer')).toBe('Test instruments')
+    // there are two pages of prices, and whoever asks means one of them
+    expect(at('Prices', 'creator')).toBe('Prices')
+    expect(at('Prices', 'engineer')).toBe('Your price list')
+    // and what is not a page is not made into one
+    expect(at('Send', 'engineer')).toBeUndefined()
+    expect(at('')).toBeUndefined()
+    expect(at('Plan', 'engineer')).toBeUndefined()
+    expect(at('Plan', 'engineer', true)).toBe('Plan')
   })
 
   it('takes them there, with a way back', () => {

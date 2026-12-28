@@ -192,6 +192,7 @@ export function View3D() {
         view: walk ? 'walk' : '3d',
         size: () => ({ w: host.current?.clientWidth ?? 1, h: host.current?.clientHeight ?? 1 }),
         take: () => viewer.current?.picture() ?? null,
+        arrive: () => viewer.current?.beThere(),
         from: () => {
           const { from, to } = viewer.current?.looking() ?? {}
           const { buildingId, levelId, layers: l } = useStore.getState().ui

@@ -1,0 +1,260 @@
+// What the AI in the app can ask the app to do, as it is told of them. Each is carried out in the browser of whoever is asking,
+// on their own job, by src/ai/tools.ts; there is nothing here that reaches the app itself, its server or anybody else's work.
+// setup.mjs gives these to the agents in the creator's Anthropic account. A tool taken away here, or a box of one, has to stay
+// understood by the app for a while: a copy of it that was opened yesterday is still talking to yesterday's agent.
+
+const text = (description) => ({ type: 'string', ...(description ? { description } : {}) })
+const number = (description) => ({ type: 'number', ...(description ? { description } : {}) })
+const yes = (description) => ({ type: 'boolean', ...(description ? { description } : {}) })
+const one = (of, description) => ({ type: 'string', enum: of, ...(description ? { description } : {}) })
+const list = (items, description) => ({ type: 'array', items, ...(description ? { description } : {}) })
+const box = (properties, required = [], description) => ({ type: 'object', properties, ...(required.length ? { required } : {}), ...(description ? { description } : {}) })
+const tool = (name, description, properties, required) => ({ type: 'custom', name, description, input_schema: box(properties, required) })
+
+const SIDE = ['top', 'right', 'bottom', 'left']
+const PAIR = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }
+const at = { ...PAIR, description: '[x, y] on the plan, in metres.' }
+const BOX = { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: '[left, top, width, depth] in metres: the INSIDE size of the room.' }
+const CORNERS = list(PAIR, 'Every corner in order, [x, y] each, for a room that is not a rectangle. In place of box.')
+/** Where something goes in a room. Any of it can be left out: the app then puts it where one of those usually goes. */
+const SPOT = {
+  room: text('The name of the room.'),
+  wall: one(SIDE, 'Which wall of the room, as the plan is looked at.'),
+  along: number('How far along that wall its middle is: metres from the left end for a top or bottom wall, from the top end for a left or right one.'),
+  at,
+  h: number('Height above the floor in metres. Left out: the usual height for one.'),
+}
+
+export const ITEM_KINDS = {
+  power: ['socket1', 'socket2', 'socket-usb', 'socket-appliance', 'socket-floor', 'socket-out', 'fcu', 'fcu-unsw', 'dp-switch', 'grid-switch', 'cooker-switch', 'cooker-outlet', 'pull-cord-45', 'isolator', 'shaver', 'commando', 'jb', 'flex-outlet', 'earth-bar', 'bond', 'earth-rod'],
+  lighting: ['light', 'downlight', 'batten', 'panel-light', 'high-bay', 'strip-light', 'wall-light', 'bulkhead', 'outside-light', 'floodlight', 'ceiling-fan', 'ceiling-fan-light', 'emergency-light', 'exit-sign'],
+  control: ['switch1', 'switch2', 'switch3', 'switch4', 'switch-2way', 'switch-int', 'dimmer', 'pull-cord', 'pir', 'photocell', 'fan-control', 'fan-isolator', 'thermostat', 'ufh-stat', 'cylinder-stat', 'timer', 'contactor'],
+  fire: ['smoke', 'heat', 'co', 'call-point', 'sounder', 'fire-panel'],
+  data: ['data', 'tv', 'satellite', 'hdmi', 'phone', 'speaker', 'data-cabinet', 'cctv', 'wap', 'doorbell', 'keypad', 'alarm-panel', 'alarm-pir', 'door-contact', 'bell-box'],
+  equipment: ['shower', 'immersion', 'water-heater', 'ev', 'extractor', 'cooker-hood', 'hand-dryer', 'heater', 'towel-rail', 'ufh', 'air-con', 'boiler', 'wiring-centre', 'motor-valve', 'heating-pump', 'hob', 'motor', 'inverter', 'pv-isolator', 'battery', 'heat-pump'],
+  outdoors: ['lamp-post', 'bollard-light', 'flood-mast', 'sign-light', 'cctv-column', 'ev-post', 'hook-up', 'gate-motor', 'pump', 'spike-light', 'post-lantern', 'deck-light', 'pond-pump'],
+}
+export const ASSET_KINDS = ['lighting-column', 'bollard-light', 'floodlight-mast', 'illuminated-sign', 'feeder-pillar', 'substation', 'meter-kiosk', 'draw-pit', 'earth-pit', 'ev-post', 'gate', 'cctv-column', 'pump-station', 'generator', 'hook-up', 'distribution-board', 'ev-point', 'fire-panel', 'alarm', 'emergency-pack', 'ahu', 'boiler', 'heat-pump', 'machine', 'inverter', 'access-panel', 'comms-rack', 'appliance', 'other']
+export const GROUND_KINDS = ['lawn', 'patio', 'decking', 'gravel', 'paving', 'bed', 'pond', 'steps', 'fence', 'hedge', 'gwall', 'road', 'path', 'parking']
+export const CIRCUIT_TYPES = ['ring', 'radial20', 'radial32', 'lights', 'lights10', 'cooker', 'shower', 'immersion', 'smoke', 'heating', 'ev', 'submain', 'motor', 'heat-pump', 'solar', 'battery', 'emergency', 'outside', 'garden', 'garden-power', 'street', 'site-power']
+export const CABLES = ['te', 'singles70', 'singles90', 'multi70', 'multi90', 'swa70', 'swa90', 'fp', 'flex']
+export const DEVICES = ['MCB', 'RCBO', 'MCCB', 'BS88-2', 'BS88-3', 'BS3036', 'BS1361', 'BS3871', 'BS1362']
+
+const ITEM = box(
+  {
+    kind: text('One of the kinds listed in your instructions, such as socket2 or downlight.'),
+    ...SPOT,
+    count: number('This many alike: lights are spread evenly over the ceiling, anything else along the wall.'),
+    label: text('What to call it, where that is worth saying.'),
+    circuit: text('The name of the circuit it is on. Left out: the usual one for it.'),
+    kw: number('What it draws, where that is known.'),
+    outside: yes('True for something on the outside face of that wall.'),
+  },
+  ['kind'],
+)
+
+const FLOOR = box(
+  {
+    name: text('"Ground floor", "First floor", "Basement", "Loft". One that is there already is added to; any other is a new storey.'),
+    height: number('Floor to ceiling, metres. Left out: 2.4.'),
+    replace: yes('True to clear that floor first and start it again.'),
+    rooms: list(
+      box(
+        {
+          name: text('"Kitchen", "Bedroom 2". Every name on a floor once only. The name of one that is there already changes its shape.'),
+          type: text('Only where the name does not say what kind of room it is.'),
+          box: BOX,
+          corners: CORNERS,
+          area: yes('True for a part of a bigger room that has no walls of its own.'),
+          notes: text(),
+        },
+        ['name'],
+      ),
+      'Every enclosed space, halls, landings and cupboards too. Leave 0.1 m between two rooms for an inside wall and the app closes it up; the outside walls are drawn round them all by the app.',
+    ),
+    doors: list(
+      box({
+        between: list(text(), 'The two rooms, or a room and "outside".'),
+        at,
+        wall: one(SIDE, 'For a door to outside: which wall of the room.'),
+        kind: one(['door', 'double', 'opening', 'patio', 'bifold', 'garage'], 'opening: a gap with no door in it. patio and bifold: wide glazed doors.'),
+        width: number('Metres. Left out: 0.76 inside, 0.9 outside.'),
+        height: number(),
+        opens_into: text('The room it swings into.'),
+        hinge: one(SIDE, 'The side its hinges are on.'),
+      }, ['between']),
+    ),
+    windows: list(box({ room: text(), wall: one(SIDE), at, along: SPOT.along, width: number(), height: number(), sill: number('Floor to the bottom of it, metres. Left out: 0.9.') }, ['room'])),
+    stairs: list(
+      box({ room: text('The room they start in.'), at: { ...PAIR, description: 'The middle of the bottom step, [x, y].' }, towards: one(SIDE, 'Which way they climb.'), shape: one(['straight', 'l-left', 'l-right', 'u-left', 'u-right']), width: number(), steps: number() }),
+      'On the floor they go up FROM.',
+    ),
+    inside_walls: list({ type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 }, 'Walls that do not close off a room, [x1, y1, x2, y2] each.'),
+    boards: list(box({ name: text(), ...SPOT, ways: number(), make: text(), main: number('Its main switch, amps.'), phases: number('1 or 3.'), fed_by: text('The name of the circuit that feeds it, where it is not straight off the supply.') })),
+    items: list(ITEM, 'What was seen, or asked for, by name. Do not list what usual puts in.'),
+    usual: { description: '"all", or the names of rooms: puts in what a room like that usually has, with the sockets, lights, switches and alarms where they normally go. What is in items is not put in twice.', anyOf: [text(), list(text())] },
+    assets: list(box({ type: one(ASSET_KINDS), name: text(), ...SPOT, make: text(), model: text(), serial: text(), notes: text() }, ['type']), 'For the register of equipment: a boiler, a heat pump, a fire panel, an appliance.'),
+  },
+  ['name'],
+)
+
+const build = tool(
+  'build',
+  'Draw a property, or add to the one that is drawn, all in one go. This is how anything new is put in: floors, rooms, doors, windows, stairs, boards, items, equipment, garden, circuits. What is already there stays, unless a floor is given replace: true. It comes back saying what was made, what to look at again, and with a picture of each floor. Give a whole property in one call where you can: it is one step for them to undo, and the app fits the rooms to one another. All sizes are in metres on one plan shared by every floor of a building: x to the right, y DOWN the page, the top left inside corner of the house near [0, 0].',
+  {
+    wiring: one(['wired', 'items', 'none'], 'wired: everything is put on circuits and cabled. items: everything is put in its place but nothing is wired. none: the building alone.'),
+    scale: yes('False where the sizes are only guessed or the drawing is not to scale, so that cable lengths are not trusted. True where they were measured or given.'),
+    buildings: list(
+      box({
+        name: text('Left out: the building that is there.'),
+        at: { ...PAIR, description: 'Where on the site its [0, 0] goes, for a second building such as a garage.' },
+        turn: number('Degrees it is turned.'),
+        walls: one(['brick', 'render', 'stone', 'timber', 'metal']),
+        roof: box({ kind: one(['gable', 'hip', 'lean-to', 'flat', 'none']), pitch: number('Degrees.'), overhang: number(), ridge: one(['across', 'down'], 'Which way the ridge runs on the plan.') }),
+        floors: list(FLOOR, 'From the bottom up.'),
+      }),
+    ),
+    outside: list(
+      box({ kind: one(GROUND_KINDS), box: { ...BOX, description: '[left, top, width, depth] in metres.' }, corners: list(PAIR), line: list(PAIR, 'For a fence, hedge, wall, road or path: the line it runs along.'), level: number('How high it stands above the ground; for a fence, hedge or wall, how tall it is.'), width: number('Of a road or path.'), name: text() }, ['kind']),
+      'The garden and the drive, on the same plan.',
+    ),
+    circuits: list(
+      box({ name: text(), type: one(CIRCUIT_TYPES), board: text(), way: number(), rating: number(), curve: one(['B', 'C', 'D']), device: one(DEVICES), csa: number('mm²'), cpc: number('mm²'), rcd: yes() }, ['name']),
+      'Only where the circuits were told or can be read off a board. Left out: the usual ones are made as they are needed.',
+    ),
+  },
+)
+
+const change = tool(
+  'change',
+  'Change, move, wire or take out things that are there already. Each change names one thing by its reference (from read_job or find), and any number of them go in one call, which is one step to undo. To add something new use build.',
+  {
+    changes: list(
+      box(
+        {
+          id: text('The reference of the thing, such as i:x3k9. Or "job" for the details of the job, "supply" for the supply, or "unwired" to wire everything that has no circuit.'),
+          delete: yes('True to take it out.'),
+          move: box({ ...SPOT, floor: text(), building: text(), towards: one(SIDE, 'For stairs.') }, [], 'Where to. For a room, at is its top left corner. Only h: it stays where it is at another height.'),
+          wire: text('For an item: the name or reference of a circuit, "usual" for the usual one, or "off".'),
+          set: {
+            type: 'object',
+            description:
+              'What to change, by name. Item: kind, label, kw, amps, notes, works (the references of the lights a switch works). Board: name, ways, make, main, main_type (switch rcd mcb mccb fuse), main_rcd_ma, phases, spd, zdb, ipf, fed_by, notes. Circuit: name, way, board, device, curve, rating, ka, rcd, rcd_ma, rcd_type, afdd, cable (te singles70 singles90 multi70 multi90 swa70 swa90 fp flex), csa, cpc, method, grouped, ambient, insulation_mm, ib, length (0: as drawn), notes, readings { r1, rn, r2, r1r2, r2_only, ir_ll, ir_le, ir_volts, zs, rcd_ms, polarity, rcd_button, remarks }. Room: name, type, notes, box, corners. Door or window: kind (door window gap), width, height, sill, hung_other_side, opens_other_way. Stairs: shape, width, steps, going. Asset: type, name, make, model, serial, installed, last_service, next_due, condition (good fair poor defective), notes. Building: name, turn, walls, roof { kind, pitch, overhang, turned }. Floor: name, height. Garden: name, level, width, box, corners. Note: text, kind, who, due, done. Observation: text, code, done. Job: name, ref, premises (domestic commercial industrial other), site_address, site_postcode, notes, to_scale, client { name, address, postcode, phone, email }. Supply: earthing, phases, ze, ipf, main_fuse, tails, earthing_conductor, bonding_conductor. Dates are yyyy-mm-dd.',
+          },
+        },
+        ['id'],
+      ),
+    ),
+  },
+  ['changes'],
+)
+
+const read_job = (parts) =>
+  tool(
+    'read_job',
+    `Read the job that is open, a part at a time. overview: what there is, in outline. floor: one floor in full, with every room, door, item and its reference. ${parts.includes('electrics') ? 'electrics: every board and circuit. circuit: one circuit with its sums, readings and what is on it. ' : ''}garden: outside. ${parts.includes('materials') ? 'materials: what to buy. details: who it is for, where, and how to reach them: only when what was asked needs it. ' : ''}Read only the part you need.`,
+    { part: one(parts), building: text(), floor: text('For floor. Left out: the one on their screen.'), id: text('For circuit: its reference, or that of something on it.') },
+    ['part'],
+  )
+
+const look = tool(
+  'look',
+  'See the job for yourself: a picture comes back. plan: a floor, or one room of it closer. 3d: a floor with its walls, from above and to one side, or the whole building with its roof on. room: stood in a room with your back to one wall, looking at the one across from it, which is the view to compare with a photo. They see it move on their screen as well.',
+  {
+    view: one(['plan', '3d', 'room']),
+    building: text(),
+    floor: text(),
+    room: text(),
+    towards: one(SIDE, 'For room: the wall to look at.'),
+    from: one(SIDE, 'For 3d: the side of the plan to look from.'),
+    whole: yes('For 3d: the whole building with its roof on.'),
+    ceiling: yes('For plan: the ceiling, with its lights.'),
+  },
+  ['view'],
+)
+const show = tool('show', 'Take them to something: it comes up on their screen, picked out. For when they ask where something is, or to finish by showing them what you have done.', { id: text('Its reference. Left out: the floor that is named.'), building: text(), floor: text(), view: one(['plan', '3d', 'walk']) })
+const find = tool('find', 'Look for anything by words: things on the job that is open, and the pages, settings and calculators of the app. Gives their references, or the name of the page for open_page.', { words: text() }, ['words'])
+const work_out = tool(
+  'work_out',
+  'Sums to BS 7671, done by the app from its own tables. Always use it for a figure: never give one from memory. circuit: the smallest cable that will do (or a check of the one given), with its volt drop, Zs, longest run and anything not met. max_zs: the highest Zs for a device. demand: after diversity. ring: what a ring should read. length: how long a cable is from its reading. fault: fault current along a cable. electrode, containment, battery, power (kW and amps).',
+  {
+    sum: one(['circuit', 'max_zs', 'demand', 'ring', 'length', 'fault', 'electrode', 'containment', 'battery', 'power']),
+    kind: one(['ring', 'radial', 'lighting', 'cooker', 'shower', 'immersion', 'heating', 'ev', 'motor', 'fire', 'distribution', 'solar', 'other'], 'For circuit: what sort it is.'),
+    kw: number(),
+    amps: number(),
+    length: number('Metres: for a ring, all the way round.'),
+    device: one(DEVICES),
+    curve: one(['B', 'C', 'D']),
+    rating: number(),
+    rcd_ma: number(),
+    cable: one(CABLES, 'te: twin and earth. fp: fire-resistant. Left out: what is usual for the circuit.'),
+    csa: number('mm². For circuit, left out: the smallest that will do.'),
+    cpc: number('mm²'),
+    method: text('Reference method: 100, 101, 102, 103, A, B, C, D1, D2, E, F.'),
+    grouped: number('Circuits bunched together, this one too.'),
+    ambient: number('°C'),
+    insulation: number('Millimetres of thermal insulation it goes through.'),
+    ze: number(),
+    earthing: one(['TN-S', 'TN-C-S (PME)', 'TT']),
+    ipf: number('kA'),
+    phases: number('1 or 3.'),
+    pf: number('Power factor.'),
+    before: number('Volt drop on the way to its board, %.'),
+    spur: number('Metres of spur off a ring.'),
+    ohms: number('For length.'),
+    premises: one(['home', 'shop'], 'For demand.'),
+    loads: list(box({ sort: one(['lighting', 'sockets', 'cooking', 'shower', 'power', 'motor', 'ev', 'full']), kw: number(), amps: number(), count: number(), socket: yes('A cooker switch with a socket on it.') }), 'For demand.'),
+    cables: list(box({ csa: number(), count: number() }), 'For containment: every single-core cable.'),
+    bends: number(),
+    soil: number('Ωm, for electrode.'),
+    count: number('How many rods.'),
+    diameter_mm: number(),
+    watts: number(),
+    volts: number(),
+    hours: number(),
+  },
+  ['sum'],
+)
+const note = tool('note', 'Put a note on the job, on the thing it is about where there is one. With a code, it is an observation for a condition report.', { text: text(), id: text('The reference of what it is about.'), kind: one(['note', 'todo', 'waiting', 'snag']), who: text('Who is to do it.'), due: text('yyyy-mm-dd'), code: one(['C1', 'C2', 'C3', 'FI'], 'Only where the electrician has said the code, or has agreed to yours.'), where: text() }, ['text'])
+const undo = tool('undo', 'Undo the last step on the job: everything one build or change did, or whatever they did last themselves.', {})
+const certificate = tool(
+  'certificate',
+  'Start a certificate, read one, or fill in boxes of one that is still a draft. A new one is filled in from the job. It cannot be signed or issued from here: that is for them.',
+  {
+    do: one(['start', 'read', 'set']),
+    form: one(['eic', 'eicr', 'meiwc', 'remedial', 'fire-install', 'fire-commission', 'fire-service', 'fire-domestic', 'el-completion', 'el-periodic', 'ev', 'pv', 'pat', 'danger', 'isolation', 'risk', 'handover'], 'For start: eic is an Electrical Installation Certificate, eicr a condition report, meiwc minor works.'),
+    circuits: list(text(), 'For start: the references of the circuits it is for. Left out: all of them.'),
+    id: text('The reference of the certificate.'),
+    set: { type: 'object', description: 'Boxes by the names that reading it gives, each with what goes in it. A checklist: { "insp": { "4.1": "✓" } }. Only what they have told you or what the job says: never a reading, a date or a result that nobody has given you.' },
+  },
+  ['do'],
+)
+const quote = tool(
+  'quote',
+  'Start a quote or an invoice, read one, or change one that has not been sent. The first on a drawn job is priced from the drawing with their own price list. It cannot be sent from here: that is for them.',
+  {
+    do: one(['start', 'read', 'set']),
+    kind: one(['quote', 'invoice']),
+    title: text(),
+    id: text(),
+    set: box({ title: text(), intro: text('What the work is, in words for their client.'), excludes: text(), lines: list(box({ text: text(), qty: number(), unit: text(), price: number('Pounds each, before VAT.') }, ['text']), 'All of its own lines, in place of those there.'), add_lines: list(box({ text: text(), qty: number(), unit: text(), price: number() }, ['text'])), hours: number(), rate: number(), markup: number('%'), discount: number('%'), valid_days: number(), only_lines: yes('Price it from its own lines alone and not from the drawing.') }),
+  },
+  ['do'],
+)
+const job = (own) =>
+  tool('job', own ? 'Their jobs: list them (words narrows it down), open one, or start a new one, which is then open with nothing drawn on it.' : 'The builds they have been sent: list them, or open one.', { do: one(own ? ['list', 'open', 'new'] : ['list', 'open']), words: text(), id: text('For open: from the list.'), ...(own ? { name: text('For new. Left out: it is called after where it is.'), kind: one(['build', 'site', 'certificates'], 'For new. site: more than one building, with roads and grounds.'), address: text(), postcode: text(), client: box({ name: text(), address: text(), postcode: text(), phone: text(), email: text() }) } : {}) }, ['do'])
+const open_page = tool('open_page', 'Open a page of the app for them: one that find gives, or by its name.', { page: text() }, ['page'])
+const feedback = tool('feedback', 'Something is wrong with the app itself, or they wish it did something it does not: write it on the feedback sheet for them to look over and send.', { words: text('In their own words as far as possible.'), kind: one(['problem', 'idea', 'improvement', 'question']) }, ['words'])
+const suggest = tool(
+  'suggest',
+  'Put what they would like on their own build, where they can see it in 3D: a socket here, a light there. It is a suggestion for their electrician, and nothing goes to anybody until they press Send.',
+  { items: list(box({ kind: text('One of the kinds listed in your instructions, or "other".'), floor: text(), ...SPOT, words: text('Anything to say about it.') }, ['kind', 'room'])) },
+  ['items'],
+)
+const ask_for_job = tool('ask_for_job', 'Fill in the form that asks their electrician for something, ready for them to look over, choose days and send.', { what: text('What they would like, in a line.'), kind: one(['work', 'fault', 'test'], 'fault: something is wrong. test: the electrics checked, with a certificate.'), where: text(), details: text() }, ['what'])
+
+const PARTS = ['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'materials', 'progress', 'details']
+/** For whoever has jobs of their own: the creator and the engineers. */
+export const TRADE = [read_job(PARTS), build, change, look, show, find, work_out, note, undo, certificate, quote, job(true), open_page, feedback]
+/** For a customer, who has only the copies they were sent. */
+export const CUSTOMER = [read_job(['overview', 'floor', 'electrics', 'circuit', 'garden', 'register', 'notes', 'progress']), look, show, find, suggest, ask_for_job, job(false), open_page, feedback]

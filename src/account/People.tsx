@@ -8,12 +8,12 @@ import { useStore, wayBack } from '../model/store'
 import type { ID } from '../model/types'
 import { Chips, FindBox, Some } from '../ui/Arrange'
 import { JobMark } from '../ui/Kind'
-import { Empty, fmtDate, Num, Seg, Select } from '../ui/kit'
+import { Empty, fmtDate, Num, Seg } from '../ui/kit'
 import { AccessList } from './Access'
 import { Stands, tryTo } from './Account'
 import './account.css'
+import { AiPrices } from './AiMoney'
 import { ask, db } from './api'
-import { type Reader, setWhoReads, thisMonth, whatCan, whoReads } from './boardPhoto'
 import { startOf } from './contacts'
 import { NewPerson } from './LetIn'
 import { isNewTest, lastTest } from './packs'
@@ -120,7 +120,7 @@ export default function PeopleScreen() {
           {view === 'prices' && (
             <>
               <PriceList all={all} />
-              <BoardsRead />
+              <AiPrices all={all} />
             </>
           )}
         </div>
@@ -350,59 +350,6 @@ const PRICES: { k: keyof Prices; label: string; unit: string }[] = [
   { k: 'customer', label: 'Customer, a month', unit: '£' },
   { k: 'request', label: 'Each request to add work by others', unit: '£' },
 ]
-
-const READERS: [Reader['who'], string][] = [
-  ['creator', 'Only me'],
-  ['company', 'My company'],
-  ['everyone', 'Every engineer'],
-]
-/** Circuits read from photos of a board: who may have it done, how much of it, and what it has come to. */
-function BoardsRead() {
-  const [now, setNow] = useState<Reader>()
-  const [was, setWas] = useState<Reader>()
-  const [on, setOn] = useState<boolean>()
-  const [spent, setSpent] = useState<Awaited<ReturnType<typeof thisMonth>>>([])
-  useEffect(() => {
-    void whoReads().then((x) => (setNow(x), setWas(x)))
-    void whatCan().then((x) => setOn(x.on)).catch(() => {})
-    void thisMonth().then(setSpent)
-  }, [])
-  if (!now || !was) return null
-  const all = spent.reduce((n, x) => ({ boards: n.boards + x.boards, cents: n.cents + x.cents }), { boards: 0, cents: 0 })
-  const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`
-  const save = () => tryTo(async () => (await setWhoReads(now), setWas(now)), 'Saved.')
-  return (
-    <div className="card col gap12">
-      <div>
-        <h3>Circuits from a photo of the board</h3>
-        <p className="small muted">{on === false ? 'It is not switched on yet. Open a certificate’s schedule and press “Fill in from a photo” to see how.' : 'Claude reads the board and fills in the circuit details. Anthropic charge you for each one that is read.'}</p>
-      </div>
-      {on !== false && (
-        <div>
-          <b>
-            {all.boards} read this month{all.boards ? `, ${dollars(all.cents)}` : ''}
-          </b>
-          {spent.length > 1 &&
-            spent.map((x, i) => (
-              <div key={i} className="row small muted" style={{ justifyContent: 'space-between' }}>
-                <span className="two-lines">{[x.name, x.firm].filter(Boolean).join(', ')}</span>
-                <span style={{ whiteSpace: 'nowrap' }}>
-                  {x.boards}, {dollars(x.cents)}
-                </span>
-              </div>
-            ))}
-        </div>
-      )}
-      <div className="grid c2">
-        <Select label="Who can use it" value={now.who} onChange={(who) => setNow({ ...now, who: who as Reader['who'] })} options={READERS.map(([value, label]) => ({ value, label }))} />
-        <Num label="The most each can have read in a month" min={0} value={now.most} required onChange={(v) => setNow({ ...now, most: Math.min(1000, Math.round(v ?? 0)) })} />
-      </div>
-      <button className="btn" style={{ alignSelf: 'flex-start' }} disabled={JSON.stringify(now) === JSON.stringify(was)} onClick={() => void save()}>
-        Save
-      </button>
-    </div>
-  )
-}
 
 function PriceList({ all }: { all: All }) {
   const prices = useAccount((s) => s.prices)

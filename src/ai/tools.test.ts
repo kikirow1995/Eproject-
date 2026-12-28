@@ -1,0 +1,174 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CABLE_TYPE, OCPD_TYPE } from '../elec/bs7671'
+import { CIRCUIT_KIND_LABEL, CIRCUIT_TEMPLATES, POINT_KIND } from '../model/catalog'
+import { buildDemo } from '../model/demo'
+import { newProject } from '../model/ops'
+import { ASSET_TYPES } from '../model/site'
+import { useStore } from '../model/store'
+import { FORM } from '../certs/forms'
+import { useAccount } from '../account/state'
+import type { Project } from '../model/types'
+import { kindOf, readPlan } from './plan'
+import { DOING, TOOLS, runTool } from './tools'
+import { SUMS } from './sums'
+
+// what is seen has to be drawn, and there is nothing to draw on here
+vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
+vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
+
+type Schema = { type?: string; enum?: string[]; properties?: Record<string, Schema>; items?: Schema; required?: string[]; description?: string; anyOf?: Schema[] }
+type Tool = { name: string; description: string; input_schema: Schema }
+// @ts-expect-error it is for the server, and has no types
+const said = (await import('../../supabase/ai/tools.mjs')) as { TRADE: Tool[]; CUSTOMER: Tool[]; ITEM_KINDS: Record<string, string[]>; ASSET_KINDS: string[]; GROUND_KINDS: string[]; CIRCUIT_TYPES: string[]; DEVICES: string[]; CABLES: string[] }
+const toolNamed = (n: string) => said.TRADE.find((t) => t.name === n)!.input_schema
+
+const open = (p: Project) => useStore.setState({ project: p, own: null, past: [], future: [], index: [] })
+const now = () => useStore.getState().project!
+
+describe('what the AI is told it can do, and what the app can', () => {
+  it('is the same list on both sides', () => {
+    const told = new Set([...said.TRADE, ...said.CUSTOMER].map((t) => t.name))
+    expect([...told].sort()).toEqual(Object.keys(TOOLS).sort())
+    expect(Object.keys(DOING).sort()).toEqual(Object.keys(TOOLS).sort())
+  })
+  it('a customer is told of nothing that changes a job', () => {
+    const names = said.CUSTOMER.map((t) => t.name)
+    for (const n of ['build', 'change', 'note', 'undo', 'certificate', 'quote', 'work_out']) expect(names).not.toContain(n)
+    expect(JSON.stringify(said.CUSTOMER)).not.toMatch(/materials|price|invoice/i)
+  })
+  it('names only things that there are', () => {
+    for (const k of Object.values(said.ITEM_KINDS).flat()) expect(POINT_KIND[k], k).toBeTruthy()
+    // and every one that there is, so that it never says there is none
+    expect(Object.keys(POINT_KIND).filter((k) => !Object.values(said.ITEM_KINDS).flat().includes(k))).toEqual([])
+    expect([...said.ASSET_KINDS].sort()).toEqual(ASSET_TYPES.map((t) => t.id).sort())
+    expect([...said.CIRCUIT_TYPES].sort()).toEqual(CIRCUIT_TEMPLATES.map((t) => t.id).sort())
+    for (const d of said.DEVICES) expect(OCPD_TYPE[d as keyof typeof OCPD_TYPE], d).toBeTruthy()
+    for (const c of said.CABLES) expect(CABLE_TYPE[c as keyof typeof CABLE_TYPE], c).toBeTruthy()
+    for (const f of toolNamed('certificate').properties!.form.enum!) expect(FORM[f], f).toBeTruthy()
+    expect(toolNamed('work_out').properties!.sum.enum).toEqual([...SUMS])
+    for (const k of toolNamed('work_out').properties!.kind.enum!) expect(CIRCUIT_KIND_LABEL[k as keyof typeof CIRCUIT_KIND_LABEL], k).toBeTruthy()
+    for (const g of said.GROUND_KINDS) expect(readPlan({ outside: [{ kind: g, box: [0, 0, 4, 3] }] }).wrong, g).toEqual([])
+    const floor = toolNamed('build').properties!.buildings.items!.properties!.floors.items!.properties!
+    for (const k of floor.doors.items!.properties!.kind.enum!) expect(readPlan({ buildings: [{ floors: [{ name: 'Ground floor', doors: [{ between: ['Hall', 'Kitchen'], kind: k }] }] }] }).plan.buildings[0].floors[0].doors[0].kind, k).toBeTruthy()
+    expect(kindOf('socket2')).toBe('socket2')
+  })
+  it('is in the form that the API takes', () => {
+    const walk = (s: Schema, at: string) => {
+      for (const r of s.required ?? []) expect(Object.keys(s.properties ?? {}), at).toContain(r)
+      for (const [k, v] of Object.entries(s.properties ?? {})) walk(v, `${at}.${k}`)
+      if (s.items) walk(s.items, `${at}[]`)
+      if (s.type === 'array') expect(s.items, at).toBeTruthy()
+    }
+    for (const t of [...said.TRADE, ...said.CUSTOMER]) {
+      expect(t.name).toMatch(/^[a-z_]{1,64}$/)
+      expect(t.description.length, t.name).toBeGreaterThan(40)
+      expect(t.input_schema.type).toBe('object')
+      walk(t.input_schema, t.name)
+    }
+  })
+})
+
+describe('the tools, on a job', () => {
+  beforeEach(() => {
+    // it says what it did at the foot of the page, a moment later
+    vi.stubGlobal('window', { setTimeout: () => 0 })
+    open(buildDemo())
+    useAccount.setState({ me: undefined })
+  })
+
+  it('build in one step, which is undone in one, and send back the drawing', async () => {
+    open(newProject('New'))
+    const r = await runTool('build', { wiring: 'wired', buildings: [{ floors: [{ name: 'Ground floor', rooms: [{ name: 'Kitchen', box: [0, 0, 4, 3] }, { name: 'Hall', box: [4.1, 0, 1.5, 3] }], doors: [{ between: ['Hall', 'Kitchen'] }, { between: ['Hall', 'outside'], wall: 'right' }], usual: 'all' }] }] })
+    expect(r.wrong).toBeFalsy()
+    expect(r.changed).toBe(true)
+    // what they are told is how much there is of it, not wall by wall
+    expect(r.did).toMatch(/^Built 2 rooms, \d+ items and \d+ circuits$/)
+    expect(r.pics).toHaveLength(1)
+    expect(now().buildings[0].levels[0].rooms.map((x) => x.name).sort()).toEqual(['Hall', 'Kitchen'])
+    expect(now().points.length).toBeGreaterThan(8)
+    expect(useStore.getState().past).toHaveLength(1)
+    expect((await runTool('undo', {})).wrong).toBeFalsy()
+    expect(now().points).toHaveLength(0)
+    expect((await runTool('undo', {})).wrong).toBe(true)
+  })
+  it('read, find and change it by the same references', async () => {
+    const floor = await runTool('read_job', { part: 'floor', floor: 'Ground floor' })
+    const ref = /\b(i:\w+)[^\n]*(?:double socket|socket2)/i.exec(floor.text)?.[1] ?? /\b(i:\w+)/.exec(floor.text)![1]
+    const was = now().points.length
+    const r = await runTool('change', { changes: [{ id: ref, delete: true }] })
+    expect(r.did).toBeTruthy()
+    expect(now().points).toHaveLength(was - 1)
+    const got = await runTool('find', { words: 'kitchen' })
+    expect(got.text).toMatch(/r:\w+/)
+    expect((await runTool('change', { changes: [{ id: 'i:zzzz', delete: true }] })).wrong).toBe(true)
+  })
+  it('say every part of it without a hole in it', async () => {
+    for (const part of toolNamed('read_job').properties!.part.enum!) {
+      if (part === 'circuit') continue
+      const r = await runTool('read_job', { part })
+      expect(r.wrong, part).toBeFalsy()
+      expect(r.text, part).not.toMatch(/undefined|NaN|\[object/)
+    }
+    const c = /\b(c:\w+)/.exec((await runTool('read_job', { part: 'electrics' })).text)![1]
+    expect((await runTool('read_job', { part: 'circuit', id: c })).text).not.toMatch(/undefined|NaN/)
+  })
+  it('look at it, and take whoever is asking there', async () => {
+    for (const x of [{ view: 'plan' }, { view: 'plan', room: 'Kitchen', ceiling: true }, { view: '3d', whole: true }, { view: 'room', room: 'Kitchen', towards: 'left' }]) {
+      const r = await runTool('look', x)
+      expect(r.pics, JSON.stringify(x)).toHaveLength(1)
+    }
+    expect(useStore.getState().ui.mode).toBe('walk')
+    expect((await runTool('look', { view: 'room', room: 'Ballroom' })).text).toContain('no room called')
+    const ref = /\b(i:\w+)/.exec((await runTool('read_job', { part: 'floor' })).text)![1]
+    expect((await runTool('show', { id: ref, view: 'plan' })).wrong).toBeFalsy()
+    expect(useStore.getState().ui.mode).toBe('2d')
+  })
+  it('put a note and an observation on something', async () => {
+    const ref = /\b(i:\w+)/.exec((await runTool('read_job', { part: 'floor' })).text)![1]
+    const [n, o] = [(now().notebook ?? []).length, now().observations.length]
+    await runTool('note', { text: 'A pipe runs behind this', id: ref })
+    await runTool('note', { text: 'Cracked front plate', id: ref, code: 'c2' })
+    expect(now().notebook).toHaveLength(n + 1)
+    expect(now().observations).toHaveLength(o + 1)
+    expect(now().observations.at(-1)).toMatchObject({ code: 'C2', text: 'Cracked front plate' })
+  })
+  it('start a certificate and fill in its boxes, and never sign or issue it', async () => {
+    const r = await runTool('certificate', { do: 'start', form: 'eicr' })
+    const c = now().certificates.at(-1)!
+    expect(c).toMatchObject({ formId: 'eicr', status: 'draft' })
+    const id = /\b(t:\w+)/.exec(r.text)![1]
+    const s = await runTool('certificate', { do: 'set', id, set: { extent: 'The whole installation', insp: { '1.1': 'OK' }, 'sig:inspector:signature': 'x', status: 'issued', nothing: 1 } })
+    expect(now().certificates.at(-1)).toMatchObject({ status: 'draft', data: { extent: 'The whole installation' } })
+    expect(s.text).toMatch(/for the person to do themselves/)
+    expect(s.text).toMatch(/no box called nothing/)
+    expect(now().certificates.at(-1)!.data['sig:inspector:signature']).toBeFalsy()
+    useStore.getState().mutate((d) => void (d.certificates.at(-1)!.status = 'issued'))
+    expect((await runTool('certificate', { do: 'set', id, set: { extent: 'Something else' } })).text).toContain('has been issued')
+    expect(now().certificates.at(-1)!.data.extent).toBe('The whole installation')
+  })
+  it('work out sums from the app’s own tables', async () => {
+    const z = await runTool('work_out', { sum: 'max_zs', device: 'MCB', curve: 'B', rating: 32 })
+    expect(z.text).toMatch(/1\.37 Ω/)
+    const c = await runTool('work_out', { sum: 'circuit', kind: 'cooker', kw: 9, length: 18, ze: 0.35, earthing: 'TN-C-S (PME)' })
+    expect(c.text).toMatch(/smallest that will do is \d/)
+    for (const x of [{ sum: 'ring', length: 60 }, { sum: 'length', ohms: 0.5, csa: 2.5, cpc: 1.5 }, { sum: 'fault', ze: 0.35, length: 20, csa: 10 }, { sum: 'electrode' }, { sum: 'containment', cables: [{ csa: 2.5, count: 12 }], length: 6, bends: 2 }, { sum: 'battery', watts: 20 }, { sum: 'power', kw: 7 }, { sum: 'demand', loads: [{ sort: 'cooking', kw: 9, socket: true }, { sort: 'sockets', amps: 32, count: 2 }] }]) {
+      const r = await runTool('work_out', x)
+      expect(r.text, x.sum).toMatch(/\d/)
+      expect(r.text, x.sum).not.toMatch(/undefined|NaN|Infinity/)
+    }
+  })
+  it('leave a copy they were sent alone, and what a customer cannot do undone', async () => {
+    open({ ...buildDemo(), shared: { by: { name: 'Somebody' }, at: '2026-01-01' } as never })
+    const was = now()
+    for (const [n, x] of [['build', { buildings: [{ floors: [{ name: 'Ground floor', rooms: [{ name: 'New', box: [0, 0, 2, 2] }] }] }] }], ['change', { changes: [{ id: 'job', set: { name: 'Mine' } }] }], ['note', { text: 'x' }], ['certificate', { do: 'start', form: 'eic' }]] as const) {
+      expect((await runTool(n, x)).text, n).toMatch(/can only be looked at|cannot be started|looked at but not changed/)
+    }
+    expect(now()).toBe(was)
+    useAccount.setState({ me: { role: 'customer' } as never })
+    expect((await runTool('quote', { do: 'start' })).text).toContain('A customer cannot do that')
+  })
+  it('say so when it is asked for something an older copy of the app has not got', async () => {
+    expect((await runTool('teleport', {})).text).toContain('older than that')
+    for (const n of Object.keys(TOOLS)) for (const x of [undefined, null, 'x', [], {}]) expect(typeof (await runTool(n, x)).text, n).toBe('string')
+  })
+})

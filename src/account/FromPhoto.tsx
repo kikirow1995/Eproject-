@@ -14,6 +14,9 @@ import { keep, kept } from '../platform/kept'
 import { getPicture, putPicture } from '../platform/pictures'
 import { confirmDialog, Modal, Text, Toggle } from '../ui/kit'
 import { Zoom } from '../ui/Zoom'
+import { useAi } from '../ai/state'
+import { inPence } from '../ai/text'
+import { AiSteps } from './AiSteps'
 import { sorry } from './api'
 import { getReady, PHOTOS, putAway, sendBoard, stopBoard, useBoards, type About, type BoardRow, type Can } from './boardPhoto'
 import { useAccount } from './state'
@@ -59,22 +62,7 @@ function SwitchOn({ onClose }: { onClose: () => void }) {
     >
       <div className="col gap12">
         <p>You take a photo of the board, and Claude reads it and fills in the circuit details for you to check. It needs a key of your own from Anthropic, who charge you for each board that is read.</p>
-        <ol className="bp-steps">
-          <li>
-            Go to{' '}
-            <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">
-              platform.claude.com
-            </a>
-            , make an account, add some credit, and make an API key.
-          </li>
-          <li>
-            On GitHub, open this app’s repository, then <b>Settings</b>, <b>Secrets and variables</b>, <b>Actions</b>. Add a secret called <code>ANTHROPIC_API_KEY</code> with the key in it.
-          </li>
-          <li>
-            Go to <b>Actions</b>, <b>Set up accounts</b>, and press <b>Run workflow</b>.
-          </li>
-        </ol>
-        <p className="small muted">When that has finished it works here straight away. Who else can use it, and how much, is under People, then Prices.</p>
+        <AiSteps />
       </div>
     </Modal>
   )
@@ -93,6 +81,7 @@ function Take({ cert, data, can, onRead, onClose }: Props) {
   const [bad, setBad] = useState('')
   const job = useStore((s) => s.project)
   const offline = useAccount((s) => s.offline)
+  const ai = useAi((s) => s.can)
   const all = useRef(shots)
   all.current = shots
   useEffect(() => () => all.current.forEach((x) => URL.revokeObjectURL(x.url)), [])
@@ -201,6 +190,21 @@ function Take({ cert, data, can, onRead, onClose }: Props) {
         <Text label="Anything it should know (you can leave this empty)" value={words} onChange={setWords} area rows={2} placeholder="Ways 1 to 5 are behind the left-hand RCD" />
         {offline && <div className="small warn-text">There is no connection just now. It can be read when you have signal.</div>}
         {can?.left === 0 && <div className="small warn-text">You have had as many boards read as you can this month.</div>}
+        {ai?.pays && (
+          <p className="small">
+            It comes off your AI credit, which has {inPence(ai.pence ?? 0)} left.{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                onClose()
+                useStore.getState().jump({ screen: 'account' })
+              }}
+            >
+              Add credit
+            </button>
+          </p>
+        )}
         <p className="tiny muted">The photos go to Anthropic, who make Claude, and they may keep them for up to 30 days. A copy stays with this job. Leave people, and anything private, out of the picture.</p>
       </div>
     </Modal>

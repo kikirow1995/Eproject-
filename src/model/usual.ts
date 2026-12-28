@@ -574,6 +574,19 @@ export function usualPlaces(p: Project, b: Building, l: Level, r: Room, lines: U
   return { places: places.map((x, i) => ({ x, i })).sort((x, y) => turn(x.x.kind) - turn(y.x.kind) || x.i - y.i).map(({ x }) => x), short }
 }
 
+/**
+ * The nearest clear place to `near`, on a wall of a room, for one thing at a height: on any wall, or on those that `on`
+ * picks out. With nowhere in particular wanted, it is the middle of the longest clear length there is.
+ */
+export function clearSpot(p: Pick<Project, 'points' | 'boards'>, b: Building, l: Level, r: Room, h: number, { near, on, ends }: { near?: Vec2; on?: (f: Frame) => boolean; ends?: number } = {}): { x: number; y: number; angle: number } | undefined {
+  const { sides, spots } = lookRound(b, l, r)
+  const boards = p.boards.filter((x) => x.levelId === l.id && roomForItem(l, x)?.id === r.id)
+  const taken = [...(pointsByRoom(p, l).get(r.id) ?? []).map(takes), ...boards.map((x) => takes({ kind: 'board', x: x.x, y: x.y, h: x.h }))]
+  const free = spots(h, taken, ends).filter((x) => !on || on(sides[x.side].f))
+  const at = near ? least(free, (x) => dist(x, near)) : middleOf(free)
+  return at && { x: cm(at.x), y: cm(at.y), angle: faceAngle(sides[at.side].f) }
+}
+
 /** The middle of the longest length of wall with nothing in it. */
 function middleOf(spots: readonly Spot[]): Spot | undefined {
   let best: Spot[] = []

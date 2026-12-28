@@ -2085,6 +2085,17 @@ export class Viewer {
     if (span) span.textContent = `${d.toFixed(1)} m`
   }
 
+  /** Be where it is on its way to at once: what is wanted is a picture from there. */
+  beThere() {
+    this.land()
+    const t = this.tween
+    if (!t) return
+    this.pos.copy(t.to)
+    if (t.look) [this.yaw, this.pitch] = [t.yaw1, t.pitch1]
+    this.tween = null
+    this.dirty = true
+  }
+
   /** The view as it stands, as a picture: as sharp as can be, with the names all in their places. */
   picture(): Promise<Blob | null> {
     this.pace.run = 0

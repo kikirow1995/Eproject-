@@ -1462,6 +1462,8 @@ export interface Settings {
   welcomed: boolean
   /** Point out wiring that looks unusual, and routes that look awkward. Off unless it is asked for: the wiring is taken as drawn. */
   hints?: boolean
+  /** Do without the AI: there is nothing of it to be seen. */
+  noAi?: boolean
   /** When every build was last backed up to a file. */
   lastBackup?: string
   /** Wording used before, offered again as it is typed: observation text, limitations, descriptions of work. Field id → what was typed, newest first. */

@@ -43,12 +43,13 @@ export default function Gate() {
   const [word, setWord] = useState<string>()
   useEffect(() => {
     void (async () => {
-      const asked = new URLSearchParams(location.search).has('request')
+      const back = new URLSearchParams(location.search)
       await begin()
       const said = await backFromPaying()
       if (!said) return
       setWord(said)
-      if (asked) useStore.getState().setUi({ screen: 'requests' })
+      if (back.has('request')) useStore.getState().setUi({ screen: 'requests' })
+      if (back.has('credit')) useStore.getState().setUi({ screen: 'account' })
       setTimeout(() => useStore.getState().toast(said, 7000), 900)
       setTimeout(() => setWord(undefined), 12000)
     })()

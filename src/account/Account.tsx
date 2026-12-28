@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { uid } from '../model/ops'
 import { useStore } from '../model/store'
 import { confirmDialog, fmtDate, Modal, Text, Toggle } from '../ui/kit'
+import { AiMine } from './AiMoney'
 import { ask, check, db, here, leave, sorry } from './api'
 import { goodEmail, tidy } from './contacts'
 import { usePack } from './packs'
@@ -51,6 +52,7 @@ export function AccountScreen() {
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 760 }}>
           <Money me={me} />
+          <AiMine />
           {me.firm?.owner && <Team me={me} />}
           <You me={me} />
           <InStep />
@@ -103,7 +105,7 @@ function Money({ me }: { me: Standing }) {
             {pounds(m.monthly)} <small>a month{me.role === 'engineer' && m.seats > 1 ? ` for ${m.seats} engineers` : ''}</small>
           </div>
           <p className="small muted">
-            {m.status === 'past_due' ? 'Your last payment did not go through. Change your card before it is tried again, or your membership will stop.' : m.ending ? `It stops on ${fmtDate(m.until ?? undefined)}, and nothing more will be taken.` : `The next payment is on ${fmtDate(m.until ?? undefined)}.`}
+            {m.status === 'past_due' ? 'Your last payment did not go through. Change your card before it is tried again, or your membership will stop.' : m.ending ? `It stops on ${fmtDate(m.until ?? undefined)}, and nothing more will be taken.` : m.until ? `The next payment is on ${fmtDate(m.until)}.` : 'It is taken every month.'}
           </p>
         </>
       )}

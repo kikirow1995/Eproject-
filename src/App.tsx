@@ -1,9 +1,10 @@
-import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobMenuHost } from './features/JobMenu'
 import { openCount } from './model/notes'
 import { overall } from './model/progress'
+import { besidePage, closeAi, openAi, putAway, unfinished, useAi, useAsk } from './ai/state'
 import { emptyPages } from './model/share'
 import { readOnly, useStore, type Tab, type UI } from './model/store'
 import { ErrorBoundary, PopUp } from './ui/ErrorBoundary'
@@ -66,6 +67,7 @@ const StepSheet = lazy(() => twice(() => import('./features/StepSheet')))
 const Explained = lazy(() => twice(() => import('./features/Explained')))
 const AskHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/AskFor'))) : nothing
 const WordsHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/SendLink'))) : nothing
+const Chat = __ACCOUNTS__ ? lazy(() => twice(() => import('./ai/Chat'))) : nothing
 const ImportHost = lazy(() => twice(() => import('./certs/ImportCerts')))
 const SendPaperHost = lazy(() => twice(() => import('./features/SendPaper')))
 const SendCertHost = lazy(() => twice(() => import('./certs/SendCert')))
@@ -166,6 +168,7 @@ function Inside() {
   const locked = useStore((s) => s.locked)
   const from = useStore((s) => s.project?.from?.name)
   const role = useAccount((s) => s.me?.role)
+  const signedIn = useAccount((s) => !!s.me && !s.me.madeUp && s.me.role !== 'employee')
   const asks = useAccount((s) => s.asks)
   const told = useAccount((s) => s.told)
   const shown = useAccount((s) => (s.shown ?? 0) + (s.written ?? 0))
@@ -183,6 +186,10 @@ function Inside() {
   const explained = useStore((s) => s.ui.explainId)
   const words = useAccount((s) => !!s.words)
   const asking = useAccount((s) => !!s.asking)
+  const ai = useAsk()
+  const aiUp = useAi((s) => s.up)
+  const aiBusy = useAi((s) => !!s.busy)
+  const aiNews = useAi((s) => !!s.news)
   // a demo of the pages starts each of its parts with none of them half used
   const pages = useTour((s) => s.pages)
   const { setUi } = useStore.getState()
@@ -209,6 +216,15 @@ function Inside() {
         void fetchTheRest()
       })
   }, [])
+
+  // whether they can have the AI is asked once they are in, and something it was in the middle of is gone on with
+  useEffect(() => {
+    if (!__ACCOUNTS__ || !ready || !signedIn) return
+    if (ai && unfinished()) void import('./ai/chat').then((m) => m.pickUp()).catch(() => {})
+    const t = setTimeout(() => void import('./ai/ask').then((m) => m.lookForAi()).catch(() => {}), 2500)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each time somebody comes in
+  }, [ready, signedIn])
 
   // Find and Undo are one key away, wherever you are
   useEffect(() => {
@@ -282,7 +298,12 @@ function Inside() {
   )
   return (
     <div className={`app ${ro && inProject ? 'ro' : ''}`}>
-      <nav className="nav" aria-label="Main">
+      <nav
+        className="nav"
+        aria-label="Main"
+        // where the chat lies over the page, choosing another page is a way out of it
+        onClickCapture={(e) => aiUp === 'open' && !besidePage() && !(e.target as Element).closest('.nav-ai') && putAway()}
+      >
         <button className={`brand ${company.logo ? 'has-logo' : ''}`} onClick={leave} title="Home" aria-label="Home" tabIndex={-1}>
           {company.logo ? <img src={company.logo} alt="" /> : <Zap size={22} />}
         </button>
@@ -296,6 +317,15 @@ function Inside() {
           <Search size={20} />
           Find
         </button>
+        {ai && (
+          <button className={`nav-item nav-ai ${aiUp === 'open' ? 'on' : ''}`} onClick={() => (aiUp === 'open' ? putAway() : openAi())} title={customer ? 'Ask anything' : 'Ask anything, or have a property built for you'} aria-pressed={aiUp === 'open'}>
+            <Sparkles size={20} className={aiBusy && aiUp !== 'open' ? 'nav-ai-on' : ''} />
+            <span>
+              <span className="desk-only">Ask </span>AI
+            </span>
+            {aiNews && <span className="badge" aria-label="It has finished" />}
+          </button>
+        )}
         {inProject ? (
           <>
             {tabs.map((t) => (
@@ -441,6 +471,11 @@ function Inside() {
           </Suspense>
         </ErrorBoundary>
       </main>
+      {ai && aiUp && (
+        <PopUp onGone={closeAi}>
+          <Chat />
+        </PopUp>
+      )}
       {finding && <Find />}
       <JobMenuHost />
       {menu && (

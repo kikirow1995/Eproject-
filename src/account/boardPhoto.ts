@@ -190,16 +190,3 @@ export async function putAway(id: ID): Promise<void> {
   if (error) throw error
   gone(id)
 }
-
-// ───────── For the creator ─────────
-
-export interface Reader {
-  who: 'creator' | 'company' | 'everyone'
-  most: number
-}
-export const whoReads = async (): Promise<Reader | undefined> => ((await db.from('board_reader').select('who,most').maybeSingle()).data as Reader | null) ?? undefined
-export async function setWhoReads(x: Reader): Promise<void> {
-  const { error } = await db.from('board_reader').update({ who: x.who, most: x.most }).eq('one', true)
-  if (error) throw error
-}
-export const thisMonth = async (): Promise<{ name: string; firm: string; boards: number; cents: number }[]> => ((await db.rpc('boards_this_month')).data as { name: string; firm: string; boards: number; cents: number }[] | null) ?? []

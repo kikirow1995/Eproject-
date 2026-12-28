@@ -683,10 +683,15 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
     }
     return 'still reading'
   }
+  sql(`update ai_settings set company = true, engineers = false, customers = false`)
   is('the creator can have boards read, and nobody else until they say', [(await boss.fn('board', { do: 'state' })).data, (await anna.fn('board', { do: 'state' })).data, (await carol.fn('board', { do: 'state' })).data], [{ on: true, may: true, left: 1000000 }, { on: true, may: false, left: 0 }, { on: true, may: false, left: 0 }])
   is('nobody else can start one', [(await begin(anna)).data.message, (await begin(carol)).ok], ['Reading a board from a photo has not been switched on for you.', false])
-  is('nor say who can', [(await anna.set('board_reader?one=eq.true', { who: 'everyone' })).rows, (await anna.get('board_reader?select=who')).rows], [0, 0])
-  is('the creator says that every engineer can, twice a month', (await boss.set('board_reader?one=eq.true', { who: 'everyone', most: 2 })).rows, 1)
+  is('nor say who can, or how many', [(await anna.set('ai_settings?one=eq.true', { engineers: true })).rows, (await anna.set('board_reader?one=eq.true', { most: 9 })).rows, (await anna.get('board_reader?select=most')).rows], [0, 0, 0])
+  is('the creator says that every engineer can, twice a month', [(await boss.set('ai_settings?one=eq.true', { engineers: true })).rows, (await boss.set('board_reader?one=eq.true', { most: 2 })).rows], [1, 1])
+  is('one who pays for the AI needs some credit for it first', (await begin(anna)).data.message, 'There is no AI credit left. Put some more in on the Account page, then try again.')
+  const annas = sql(`select firm_id from profiles where id='${anna.id}'`)
+  is('the creator puts some in', (await boss.rpc('give_ai_credit', { firm: annas, customer: null, pence: 300, how: 'given' })).ok)
+  sql('update ai_settings set fee = 50, rate = 0.8')
   is('then they can, and customers still cannot', [(await anna.fn('board', { do: 'state' })).data, (await carol.fn('board', { do: 'state' })).data.may], [{ on: true, may: true, left: 2 }, false])
 
   // several at once: each takes a few seconds
@@ -696,7 +701,7 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
   is('started twice, it is read once', [(await anna.fn('board', { do: 'start', id: good.id })).data.status, (await seen()).filter((s) => s.words.includes('DB in the hall')).length], ['reading', 1])
   const theirs = (await seen()).find((s) => s.words.includes('DB in the hall'))
   is('Claude is given both pictures whole, what each is, and what was said', [theirs.pictures, /Photo 1, the whole of it: 2000 pixels across and 1500 down/.test(theirs.words), /A closer look at photo 1, from 0 to 1080 across and from 0 to 810 down/.test(theirs.words), theirs.words.includes('"DB in the hall"')], [[{ size: jpeg.length, whole: true }, { size: jpeg.length, whole: true }], true, true, true])
-  is('there is a limit on what it can come to', theirs.budget, { type: 'limit', max_list_cost: { amount: '400', currency: 'USD' } })
+  is('there is a limit on what it can come to: what they have, or the most for a board', [theirs, (await seen()).find((s) => s.words.includes('wrong first'))].map((s) => s.budget.max_list_cost.amount), ['250', '400'])
   is('and nothing that says who it is for', [anna.email, 'j1', 'Anna'].filter((x) => JSON.stringify(theirs).includes(x)), [])
   is('the photos are not kept', [sql(`select count(*) from storage.objects where bucket_id='files' and name like 'boards/${good.id}/%'`), await photo(anna, `boards/${good.id}/3`)], ['0', false])
   is('another engineer cannot look, stop it or see that it is there', [(await look(bob, good.id)).status, (await bob.fn('board', { do: 'stop', id: good.id })).status, (await bob.get('board_reads?select=id')).rows], [404, 404, 0])
@@ -714,6 +719,7 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
   const mine = [good, wrong, silent, none, broke, no, long].map((x) => x.id)
   is('nothing of any of them is left at Anthropic', sql(`select count(*) from board_reads where session is not null and id in (${mine.map((x) => `'${x}'`)})`), '0')
   is('what counts is what was read', (await anna.fn('board', { do: 'state' })).data.left, 1)
+  is('they are charged for it with the fee on top, and the creator is not', [sql(`select pence::real || ' ' || cents from ai_credit where board_id='${good.id}'`), sql(`select pence::real || ' ' || cents from ai_credit where board_id='${wrong.id}'`)], ['-44.4 37', '0 74'])
   is('gone through, it is put away, by whoever it is for', [(await bob.rpc('put_away_board_read', { read: good.id })).ok, sql(`select taken_at is null from board_reads where id='${good.id}'`), (await anna.rpc('put_away_board_read', { read: good.id })).ok, sql(`select taken_at is null from board_reads where id='${good.id}'`)], [true, 't', true, 'f'])
   is('pictures that do not go with what is said of them are not sent', [(await boss.fn('board', { do: 'start', id: (await begin(boss, '', 5)).data })).data.error, (await boss.fn('board', { do: 'start', id: (await begin(boss)).data })).data.error], ['Those pictures do not go together. Please try again.', 'Not all of the pictures arrived. Please try again.'])
   const half = (await begin(anna)).data
@@ -721,7 +727,11 @@ is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { ex
   await go(anna, 'the second')
   is('that is as many as they can have this month', [(await begin(anna)).data.message, (await begin(boss)).ok], ['You have had as many boards read as you can this month.', true])
   is('the creator sees what it has come to, and nobody else', [(await boss.rpc('boards_this_month')).data.find((x) => x.firm === 'Anna Ltd'), (await anna.rpc('boards_this_month')).data], [{ name: 'Anna', firm: 'Anna Ltd', boards: 2, cents: 37 }, []])
-  is('switched back, it is nobody else’s again', [(await boss.set('board_reader?one=eq.true', { who: 'company', most: 40 })).rows, (await anna.fn('board', { do: 'state' })).data.may], [1, false])
+  sql(`update ai_settings set month_cents = 1`)
+  is('nor when they have used all they can of the AI', (await begin(anna)).data.message, 'You have had as many boards read as you can this month.')
+  is('that counts towards it as well as the number of them', [(await boss.set('board_reader?one=eq.true', { most: 40 })).rows, (await begin(anna)).data.message], [1, 'You have used the AI as much as you can this month.'])
+  sql(`update ai_settings set month_cents = 5000`)
+  is('switched back, it is nobody else’s again', [(await boss.set('ai_settings?one=eq.true', { engineers: false })).rows, (await anna.fn('board', { do: 'state' })).data.may], [1, false])
 }
 
 // ── a quote that has run out, and one whose job has gone ──

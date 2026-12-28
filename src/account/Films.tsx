@@ -15,7 +15,7 @@ import { copyWords } from '../ui/copy'
 import { Empty, Modal, Toggle } from '../ui/kit'
 import { tryTo } from './Account'
 import { db, here } from './api'
-import { whatCan, whoReads } from './boardPhoto'
+import { whatCan } from './boardPhoto'
 import './films.css'
 import { openPeople } from './people'
 import { signedBy, useAccount } from './state'
@@ -190,8 +190,8 @@ function NotForThem({ onGo }: { onGo: () => void }) {
   const [not, setNot] = useState('')
   useEffect(() => {
     let live = true
-    void Promise.all([whatCan(), whoReads()])
-      .then(([can, who]) => live && setNot(!can.on ? 'That is not switched on yet.' : who?.who === 'everyone' ? '' : 'Other companies cannot do that until you let them.'))
+    void Promise.all([whatCan(), db.from('ai_settings').select('engineers').maybeSingle()])
+      .then(([can, { data }]) => live && setNot(!can.on ? 'That is not switched on yet.' : data?.engineers ? '' : 'Other companies cannot do that until you let them.'))
       .catch(() => {})
     return () => {
       live = false
