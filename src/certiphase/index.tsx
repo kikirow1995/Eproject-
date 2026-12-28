@@ -28,7 +28,8 @@ export function Certiphase({ host }: { host: Host }) {
     void start(host)
     const stopNav = startNav(host.me.id)
     const again = () => document.visibilityState === 'visible' && wake()
-    const events = ['online', 'focus', 'pageshow'] as const
+    // not each time it is tapped after an app beside it: it has been in sight all along, and has kept looking by itself
+    const events = ['online', 'pageshow'] as const
     events.forEach((e) => addEventListener(e, again))
     document.addEventListener('visibilitychange', again)
     const hands = ['pointerdown', 'keydown'] as const

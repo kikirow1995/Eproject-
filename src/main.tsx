@@ -7,11 +7,15 @@ import { Loading } from './ui/Loading'
 import { soon } from './ui/lazy'
 // listens for the browser's offer to install from the very start, before any screen asks
 import './platform/install'
+import { isAway, watchBeside } from './platform/beside'
 import { watchKeyboard } from './platform/keyboard'
 import { watchScreen } from './platform/screen'
 import { watchForOpening } from './platform/opening'
 import { watchForFeedback } from './features/feedback'
 import { watchForNewer } from './platform/newer'
+
+// first of all: it hears of a box being left before anything on the page does
+watchBeside()
 
 // where there are accounts there is a door to come in by; where there are none, straight in
 const Start = soon(() => (__ACCOUNTS__ ? import('./account/Gate') : import('./App')).then((m) => m.default), Loading)
@@ -28,7 +32,7 @@ createRoot(document.getElementById('root')!).render(
 
 // The shell of the app never scrolls: only lists and panels inside it do. Where a browser slides it anyway — to
 // bring a field into view, or as a phone is turned — it is put straight back, so the menus are always where they were.
-const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '')
+const typing = () => !isAway() && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '')
 const settle = () => {
   for (const el of document.querySelectorAll<HTMLElement>('#root, .app, .main, .workspace')) {
     if (el.scrollTop) el.scrollTop = 0

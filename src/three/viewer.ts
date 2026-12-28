@@ -438,11 +438,18 @@ export class Viewer {
   private resize() {
     const w = this.el.clientWidth || 1
     const h = this.el.clientHeight || 1
-    this.renderer.setPixelRatio(this.full() * SHARP[this.pace.run ? this.pace.step : 0])
-    this.renderer.setSize(w, h, false)
+    const sharp = this.full() * SHARP[this.pace.run ? this.pace.step : 0]
+    const c = this.renderer.domElement
+    const same = this.renderer.getPixelRatio() === sharp && c.width === Math.floor(w * sharp) && c.height === Math.floor(h * sharp)
+    if (!same) {
+      this.renderer.setPixelRatio(sharp)
+      this.renderer.setSize(w, h, false)
+    }
     this.camera.aspect = w / h
     this.widen()
     this.dirty = true
+    // another size wipes it clean: drawn again there and then, it never shows empty as the screen is shared out or folded
+    if (!same && this.opts && this.p && !this.away && !this.lost) this.draw(performance.now(), 0)
   }
 
   /** How much is taken in from top to bottom: more of it to somebody walking with a phone held upright, who would otherwise see hardly anything to either side. */

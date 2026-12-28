@@ -545,11 +545,19 @@ export function ElevationView() {
       if (gesture.current?.kind === 'item' && gesture.current.moved) useStore.getState().takeBack(dragKey.current)
       gesture.current = null
     }
+    // something beside this is being used: a mouse may be let go over there, and nobody here is told. A finger stays down
+    const beside = () => void (ptrs.current.all().some((q) => q.type === 'mouse') && lost())
+    const hidden = () => void (document.hidden && lost())
+    const touches = (e: TouchEvent) => void (ptrs.current.reconcileTouches(e.touches.length) && !ptrs.current.size && lost())
     el.addEventListener('wheel', wheel, { passive: false })
-    window.addEventListener('blur', lost)
+    window.addEventListener('blur', beside)
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('touchstart', touches, { passive: true })
     return () => {
       el.removeEventListener('wheel', wheel)
-      window.removeEventListener('blur', lost)
+      window.removeEventListener('blur', beside)
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('touchstart', touches)
     }
   }, [])
 

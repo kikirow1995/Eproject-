@@ -4,6 +4,8 @@
 // the end of a list — is left where nobody can reach it. So what can be seen is measured here, all the time,
 // and the app is made to fit in that.
 
+import { isAway, oursToCome } from './beside'
+
 /** With less than this left above the keyboard, a dialog has no room for a heading and buttons that stay put. */
 const LOW = 340
 /** This much gone from the page is a keyboard. Less is the bar of a browser, or a phone that has got it wrong. */
@@ -58,7 +60,8 @@ export const lookAgain = () => look?.()
  * round. Moved by hand, by a hair and back again, it works out afresh where everything is.
  */
 export function putBack(): void {
-  if (!apple() || typing()) return
+  // a box that would be typed in, with the typing gone to an app beside this one, has no keyboard to stay clear of
+  if (!apple() || (typing() && !isAway())) return
   const root = document.documentElement
   root.style.height = 'calc(100% + 2px)'
   window.scrollTo(0, 2)
@@ -82,11 +85,15 @@ export function watchKeyboard(): void {
   const fit = () => {
     const box = page.getBoundingClientRect()
     const full = box.height || root.clientHeight
-    const left = leftToSee(full, vv, typing())
+    const up = root.classList.contains('kb')
+    // a keyboard that was not asked for here is that of the app beside this one. It lies over some of this page, and
+    // nothing moves out of its way: what is here is not being used, and is to be as it was left
+    if (up && isAway() && full - vv.height * vv.scale >= KEYBOARD) return
+    const left = leftToSee(full, vv, typing() && (up || oursToCome()))
     const side = leftAcross(box.width || root.clientWidth, vv)
     const now = `${left ? `${left.top}/${left.height}/${left.kb}` : full} ${side ? `${side.left}/${side.width}` : ''}`
     if (now === was) return
-    const first = !!left?.kb && !root.classList.contains('kb')
+    const first = !!left?.kb && !up
     was = now
     root.classList.toggle('fit', !!left || !!side)
     root.classList.toggle('narrowed', !!side)
@@ -98,6 +105,8 @@ export function watchKeyboard(): void {
       if (px === undefined) root.style.removeProperty(name)
       else root.style.setProperty(name, `${px}px`)
     }
+    // gone because the typing went to the app beside this one: nobody will say that a box was left
+    if (up && !left?.kb && isAway()) window.setTimeout(putBack, 420)
     // everything has just moved up: the box being typed in comes with it
     if (first) requestAnimationFrame(() => document.activeElement?.scrollIntoView({ block: 'nearest' }))
   }
@@ -107,6 +116,8 @@ export function watchKeyboard(): void {
   vv.addEventListener('scroll', fit)
   window.addEventListener('resize', fit)
   window.addEventListener('focusin', () => window.setTimeout(fit, 50))
+  // back from the app beside this one, or a keyboard that was not taken for ours and is
+  for (const on of ['focus', 'pointerdown'] as const) window.addEventListener(on, () => typing() && window.setTimeout(fit, 50), { passive: true })
   // as the keyboard goes, and once it has gone
   window.addEventListener('focusout', () => {
     window.setTimeout(fit, 50)

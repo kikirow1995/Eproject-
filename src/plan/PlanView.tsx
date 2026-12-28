@@ -474,6 +474,13 @@ export function PlanView() {
       ptrs.current.clear()
       settleRef.current()
     }
+    // something beside this is being used: a mouse may be let go over there, and nobody here is told. A finger that is
+    // down here stays down, and goes on with what it was doing
+    const beside = () => {
+      if (!ptrs.current.all().some((q) => q.type === 'mouse')) return
+      ptrs.current.clear('mouse')
+      settleRef.current()
+    }
     const hidden = () => {
       if (document.hidden) reset()
     }
@@ -486,7 +493,7 @@ export function PlanView() {
     el.addEventListener('gesturechange', gChange, { passive: false })
     window.addEventListener('pointerup', gone)
     window.addEventListener('pointercancel', gone)
-    window.addEventListener('blur', reset)
+    window.addEventListener('blur', beside)
     document.addEventListener('visibilitychange', hidden)
     window.addEventListener('touchstart', touches, { passive: true })
     window.addEventListener('touchend', touches, { passive: true })
@@ -497,7 +504,7 @@ export function PlanView() {
       el.removeEventListener('gesturechange', gChange)
       window.removeEventListener('pointerup', gone)
       window.removeEventListener('pointercancel', gone)
-      window.removeEventListener('blur', reset)
+      window.removeEventListener('blur', beside)
       document.removeEventListener('visibilitychange', hidden)
       window.removeEventListener('touchstart', touches)
       window.removeEventListener('touchend', touches)
