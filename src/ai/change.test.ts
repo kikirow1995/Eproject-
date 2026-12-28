@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildDemo } from '../model/demo'
 import { defaultSettings } from '../model/store'
 import { groupOfLight, groupsOfSwitch } from '../model/lighting'
+import { addCircuit, addPoint, isRingClosed } from '../model/ops'
 import type { Project } from '../model/types'
 import { applyChanges } from './change'
 import { describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeRegister } from './describe'
@@ -42,6 +43,9 @@ describe('a job in words', () => {
     expect(all[1]).toMatch(/ROOM r:\w+ Kitchen/)
     expect(all[1]).toMatch(/DOOR o:\w+ between/)
     expect(all[7]).toContain('Sums: Ib')
+    // a television point is not waiting to be wired
+    addPoint(p, 'tv', { buildingId: floor(p).b.id, levelId: floor(p).l.id, x: 0, y: 1, h: 0.45, angle: 0 })
+    expect(describeFloor(p, floor(p).b, floor(p).l)).toMatch(/ TV .*\(goes on no circuit\)/)
     // what a whole house comes to
     expect(all[1].length).toBeLessThan(14000)
     expect(all[0].length).toBeLessThan(5000)
@@ -76,6 +80,29 @@ describe('small changes', () => {
     expect(c.name).toBe('Kitchen ring')
     expect(c.ocpd).toMatchObject({ type: 'RCBO', curve: 'B', rating: 32 })
     expect(c.test).toMatchObject({ r1: 0.42, rn: 0.43, r2: 0.7, zs: 0.61, irLE: 200, polarity: true })
+  })
+  it('gives some of a ring one of its own, and both of them come back to the board', () => {
+    const p = house()
+    const ref = refsOf(p)
+    const old = p.circuits.find((x) => x.kind === 'ring')!
+    const own = addCircuit(p, old.boardId, 'ring', { name: 'Kitchen ring' })
+    const some = p.points.filter((x) => x.circuitId === old.id).slice(0, 4)
+    const r = applyChanges(p, some.map((x) => ({ id: ref('item', x.id), wire: 'Kitchen ring' })))
+    expect(r.wrong).toEqual([])
+    expect(some.every((x) => x.circuitId === own.id)).toBe(true)
+    expect(isRingClosed(p, own.id) && isRingClosed(p, old.id)).toBe(true)
+  })
+  it('takes a ring that is open back to the board', () => {
+    const p = house()
+    const c = p.circuits.find((x) => x.kind === 'ring')!
+    p.cables.splice(p.cables.findIndex((k) => k.circuitId === c.id && (k.a.id === c.boardId || k.b.id === c.boardId)), 1)
+    expect(isRingClosed(p, c.id)).toBe(false)
+    const close = () => applyChanges(p, [{ id: refsOf(p)('circuit', c.id), set: { close: true } }])
+    expect(close()).toMatchObject({ wrong: [], done: [expect.stringContaining('a whole ring now')] })
+    expect(isRingClosed(p, c.id)).toBe(true)
+    const cables = p.cables.length
+    close()
+    expect(p.cables).toHaveLength(cables)
   })
   it('takes a circuit off, leaving what was on it to be wired again', () => {
     const p = house()

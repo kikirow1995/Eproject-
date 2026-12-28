@@ -215,8 +215,8 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.ai-words > * + * {
-  margin-top: 9px;
+.ai-said .ai-words > * + * {
+  margin-top: 10px;
 }
 .ai-words p {
   white-space: pre-line;

@@ -7,7 +7,7 @@ import { boardDemand, calcAll } from '../elec/calc'
 import { bbox, dist, stairCount, stairLayout, stairRise, v } from '../geom/geom'
 import { floorArea } from '../geom/regions'
 import { roomForItem, roomNameAt } from '../geom/geom'
-import { loosePoints } from '../model/auto'
+import { familyOf, loosePoints } from '../model/auto'
 import { CIRCUIT_KIND_LABEL, ROOM_TYPE, kindName } from '../model/catalog'
 import { typeName } from '../model/assets'
 import { GROUND_KIND } from '../model/ground'
@@ -108,7 +108,7 @@ export function describeFloor(p: Project, b: Building, l: Level): string {
     const groups = groupsOfSwitch(p, x.id)
     // each switch on a plate by itself, and the others that work the same
     const works = groups.length ? `, works ${groups.map((g) => `${worked(g).map((id) => ref('item', id)).join(' ')}${g.switches.length > 1 ? ` two-way with ${g.switches.filter((q) => q !== x.id).map((id) => ref('item', id)).join(' ')}` : ''}`).join(' and separately ')}` : ''
-    return `${ref('item', x.id)} ${kindName(x.kind)}${x.label && x.label !== kindName(x.kind) ? ` "${x.label}"` : ''} ${at(x)} h ${m(x.h)}${c ? ` on ${circuitRef(p, c)} ${c.name}` : ' NOT WIRED'}${works}${x.notes ? ` (${x.notes})` : ''}`
+    return `${ref('item', x.id)} ${kindName(x.kind)}${x.label && x.label !== kindName(x.kind) ? ` "${x.label}"` : ''} ${at(x)} h ${m(x.h)}${c ? ` on ${circuitRef(p, c)} ${c.name}` : unwired(x.kind)}${works}${x.notes ? ` (${x.notes})` : ''}`
   }
   const here = (id: string | undefined) => [
     ...boards.filter((x) => inRoom(x) === id).map((x) => `${ref('board', x.id)} BOARD ${x.name} ${at(x)}`),
@@ -145,9 +145,12 @@ export function describeOutside(p: Project): string {
   for (const g of p.ground ?? []) out.push(`${ref('ground', g.id)} ${g.name || GROUND_KIND[g.kind].label} (${g.kind})${g.level ? ` ${m(g.level)} m up` : ''} ${g.pts.map(at).join(' ')}`)
   for (const r of p.roads ?? []) out.push(`${ref('road', r.id)} ${r.name || ROAD_KIND[r.kind].label} (${r.kind}) ${m(r.width)} m wide ${r.pts.map(at).join(' ')}`)
   const yard = p.buildings.find((b) => b.grounds)
-  for (const x of p.points.filter((q) => q.buildingId === yard?.id)) out.push(`${ref('item', x.id)} ${kindName(x.kind)}${x.label ? ` "${x.label}"` : ''} ${at(x)}${x.circuitId ? ` on ${p.circuits.find((c) => c.id === x.circuitId)?.name}` : ' NOT WIRED'}`)
+  for (const x of p.points.filter((q) => q.buildingId === yard?.id)) out.push(`${ref('item', x.id)} ${kindName(x.kind)}${x.label ? ` "${x.label}"` : ''} ${at(x)}${x.circuitId ? ` on ${p.circuits.find((c) => c.id === x.circuitId)?.name}` : unwired(x.kind)}`)
   return out.join('\n')
 }
+
+/** What is said of an item with no circuit: a television point or an earth rod is drawn and counted, and goes on none. */
+const unwired = (kind: string) => (familyOf(kind) ? ' NOT WIRED' : ' (goes on no circuit)')
 
 /** One circuit in full: what it is, what the sums make of it, what has been read on it, and what is on it. */
 export function describeCircuit(p: Project, c: Circuit): string {

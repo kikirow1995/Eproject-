@@ -12,7 +12,7 @@ import { removeGround } from '../model/ground'
 import { canSwitch, isSwitch, relay } from '../model/lighting'
 import { editNote, removeNote, setDone, shiftItem } from '../model/notes'
 import { fitOpening } from '../model/openings'
-import { feedBoard, findOpening, findRoom, findStair, inWords, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, seatStair, setBoardPhases, setCable } from '../model/ops'
+import { closeRing, feedBoard, findOpening, findRoom, findStair, inWords, isRingClosed, joinRingGap, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, seatStair, setBoardPhases, setCable } from '../model/ops'
 import { swapKind } from '../model/place'
 import { setPremises } from '../model/site'
 import { setStoreyHeight } from '../model/storeys'
@@ -533,6 +533,13 @@ function changeCircuit(p: Project, c: Circuit, set: Boxes, said: string[], no: (
     if (why) no(why)
     else said.push(`on ${b!.name}`)
   }
+  set.bool('close', (k) => {
+    if (!k) return
+    if (c.kind !== 'ring') return no(`${c.name} is not a ring`)
+    if (isRingClosed(p, c.id)) return void said.push('a whole ring already')
+    if (joinRingGap(p, c.id) ?? closeRing(p, c.id)) said.push('taken back to the board: a whole ring now')
+    else no('there is nothing on it to take back to the board yet')
+  })
   const read = set.has('readings') ? obj(set.take('readings')) : undefined
   if (read) {
     const r = new Boxes(read)

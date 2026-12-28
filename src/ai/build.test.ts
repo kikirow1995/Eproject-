@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { pointInPoly, roomForItem, stairLayout, stairCount, stairRise, v } from '../geom/geom'
 import { isRingClosed, newProject } from '../model/ops'
 import type { Level, Project } from '../model/types'
+import { pointsByRoom } from '../model/usual'
 import { buildPlan } from './build'
 import { kindOf, outlineOf, readPlan, roomTypeOf, sideOf } from './plan'
 import { snapTogether } from './snap'
@@ -174,6 +175,22 @@ describe('a property built from a description', () => {
     const { p, look } = make({ buildings: [{ floors: [{ name: 'Ground floor', rooms: [{ name: 'Hall', box: [0, 0, 2, 4] }, { name: 'Lounge', box: [2, 0, 4, 4] }], doors: [{ between: ['Hall', 'Lounge'] }, { between: ['Hall', 'outside'] }], usual: 'all' }] }] })
     expect(p.boards).toHaveLength(1)
     expect(look.join()).toContain('one was put in Hall')
+  })
+
+  it('puts in as many as were asked for in a room, and what is usual for the rest', () => {
+    const items = [
+      { kind: 'socket2', room: 'Lounge', count: 4 },
+      { kind: 'downlight', room: 'Kitchen', count: 8 },
+    ]
+    const { p } = make({ wiring: 'items', buildings: [{ floors: [{ name: 'Ground floor', rooms: [{ name: 'Lounge', box: [0, 0, 6, 5] }, { name: 'Kitchen', box: [6, 0, 6, 4] }], doors: [{ between: ['Lounge', 'Kitchen'] }, { between: ['Kitchen', 'outside'] }], items, usual: 'all' }] }] })
+    const l = p.buildings[0].levels[0]
+    const inRoom = (name: string, kinds: string[]) => (pointsByRoom(p, l).get(l.rooms.find((r) => r.name === name)!.id) ?? []).filter((x) => kinds.includes(x.kind)).length
+    expect(inRoom('Lounge', ['socket1', 'socket2'])).toBe(4)
+    expect(inRoom('Kitchen', ['downlight', 'light'])).toBe(8)
+    // and nothing was said of these
+    expect(inRoom('Lounge', ['light', 'downlight'])).toBeGreaterThan(0)
+    expect(inRoom('Kitchen', ['socket1', 'socket2', 'socket-appliance'])).toBeGreaterThan(2)
+    expect(inRoom('Kitchen', ['switch1', 'switch2'])).toBe(1)
   })
 
   it('makes the circuits that were read off the board, and puts on them what is said to be', () => {

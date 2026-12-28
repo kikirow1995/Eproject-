@@ -12,7 +12,7 @@ import { clearOfOpenings } from '../model/openings'
 import { addBoard, addCircuit, addPoint, connect, feedBoard, inWords, plural, setCable } from '../model/ops'
 import { headOver } from '../model/place'
 import { ASSET_TYPE, addAssetOfType, drawnThere, groundsPlace, putOnRegister } from '../model/site'
-import { addUsual, clearSpot, hasUsual, pointsByRoom, stillToGo, usualFor, usualHeight, usualPlaces } from '../model/usual'
+import { addUsual, clearSpot, hasUsual, heightOf, jobOf, pointsByRoom, stillToGo, usualFor, usualHeight, usualPlaces } from '../model/usual'
 import type { Asset, Board, Building, Circuit, Level, OcpdType, Placed, Point, Project, Room, Settings } from '../model/types'
 import type { Plan, PlanBuilding, PlanCircuit, PlanFloor, PlanItem, PlanSpot } from './plan'
 import { nameKey, onWall, outsideOf, roomNamed, sideOfRoom } from './where'
@@ -238,6 +238,7 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
 
   const lost = new Set<string>()
   for (const { b, l, floor } of sites) {
+    const from = p.points.length
     for (const x of [...floor.items].map((x, i) => ({ x, i })).sort((p1, q) => turn(p1.x.kind) - turn(q.x.kind) || p1.i - q.i).map((q) => q.x)) {
       const at = placesFor(p, b, l, x)
       if (typeof at === 'string') {
@@ -251,9 +252,13 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
       })
     }
     const usual = floor.usual === 'all' ? l.rooms.filter(hasUsual) : floor.usual.flatMap((name) => roomNamed(l, name) ?? (out.look.push(`There is no room called "${name}" on the ${l.name} to put the usual items in.`), []))
+    // so many sockets asked for in a room is how many it gets: what is usual makes up only what nothing was said of
+    const asked = pointsByRoom({ points: p.points.slice(from) }, l)
     for (const r of usual) {
       if (!hasUsual(r)) continue
-      const { places } = usualPlaces(p, b, l, r, usualFor(p, l, r, own), pointsByRoom(p, l).get(r.id))
+      const jobs = new Set(asked.get(r.id)?.map((o) => jobOf(o.kind, o.h, r.type)))
+      const lines = usualFor(p, l, r, own).filter((x) => !jobs.has(jobOf(x.kind, heightOf(x), r.type)))
+      const { places } = usualPlaces(p, b, l, r, lines, pointsByRoom(p, l).get(r.id))
       addUsual(p, b.id, l.id, places, wired)
     }
     for (const x of floor.assets) {

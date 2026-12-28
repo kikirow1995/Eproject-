@@ -142,7 +142,7 @@ const SWITCHES = new Set(['switch1', 'switch2', 'switch3', 'switch4', 'switch-2w
 const isLight = (kind: string) => pointKind(kind).group === 'Lighting' && pointKind(kind).mount === 'ceiling' && kind !== 'emergency-light' && kind !== 'ceiling-fan'
 
 /** What something is there to do, whichever of the things that do it it is: a dimmer is as good as a switch, and a spotlight is a light. */
-function jobOf(kind: string, h: number, type: RoomType): string {
+export function jobOf(kind: string, h: number, type: RoomType): string {
   if (SOCKETS.has(kind)) return !TOPS.has(type) ? 'socket' : h > 0.8 ? 'over' : 'under'
   if (SWITCHES.has(kind)) return 'switch'
   if (isLight(kind)) return 'light'
@@ -161,7 +161,7 @@ export function pointsByRoom(p: Pick<Project, 'points'>, l: Level): Map<ID, Poin
   }
   return out
 }
-const heightOf = (line: UsualLine) => line.h ?? pointKind(line.kind).h
+export const heightOf = (line: UsualLine) => line.h ?? pointKind(line.kind).h
 
 /** The height that most of these are at, where there are two or more that agree. */
 function mostAt(of: readonly Point[]): number | undefined {

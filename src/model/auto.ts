@@ -304,7 +304,7 @@ function cutInto(p: Project, k: Cable, me: NodeRef): [Cable, Cable] {
 
 /**
  * Move a point onto another circuit, or off all of them. It is wired on from the end of that circuit, or put into a
- * ring that is whole — unless `wire` is false, when there is a cable being drawn to it.
+ * ring that is whole or only just begun — unless `wire` is false, when there is a cable being drawn to it.
  */
 export function assignCircuit(p: Project, pointId: ID, circuitId: ID | undefined, wire = true) {
   const pt = p.points.find((x) => x.id === pointId)
@@ -326,7 +326,9 @@ export function assignCircuit(p: Project, pointId: ID, circuitId: ID | undefined
   }
   if (!wire) return
   const control = pointKind(pt.kind).control
-  if (next.kind === 'ring' && !control && (isRingClosed(p, next.id) || ringGap(p, next.id))) return joinRing(p, next, pt)
+  // the first two things on a ring make it one, out to them and back: what comes after is put into it
+  const others = p.points.filter((o) => o.circuitId === next.id && o.id !== pt.id).length
+  if (next.kind === 'ring' && !control && (others < 2 || isRingClosed(p, next.id) || ringGap(p, next.id))) return joinRing(p, next, pt)
   const tail = chainTail(p, next.id)
   if (tail) connect(p, next.id, tail, me, control ? 'switch' : 'feed')
 }

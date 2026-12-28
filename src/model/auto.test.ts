@@ -296,6 +296,20 @@ describe('how an item is wired in', () => {
     expect(calcAll(p).get(id)?.ring).toBeDefined()
   })
 
+  it('keeps both rings whole when sockets are moved from one to a new one', () => {
+    const { p, at } = house()
+    const spots: [number, number][] = [[2, 0], [6, 2], [3, 4], [0, 3], [4, 0], [5, 4]]
+    const ids = spots.map(([x, y]) => placeAuto(p, 'socket2', at(x, y)).pointId)
+    const old = p.circuits[0]
+    const made = addCircuit(p, old.boardId, 'ring', { name: 'Kitchen sockets' })
+    for (const id of ids.slice(0, 3)) assignCircuit(p, id, made.id)
+    for (const c of [old, made]) {
+      expect(onCircuit(p, c.id)).toHaveLength(3)
+      expect(isRingClosed(p, c.id)).toBe(true)
+      expect(boardLegs(p, c.id)).toBe(2)
+    }
+  })
+
   it('slots a socket into the nearest leg of the ring, whatever order they were placed in', () => {
     const { p, at } = house()
     const id = placeAuto(p, 'socket2', at(1, 0)).circuitId!

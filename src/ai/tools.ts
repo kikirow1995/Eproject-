@@ -335,7 +335,7 @@ const suggest: Run = (x, p) => {
     })
   const waiting = wishesOf(st().project!).filter((w) => !w.ask && !w.offer).length
   return {
-    text: [places.length ? `Put on their build where they can see ${places.length === 1 ? 'it' : 'them'}: ${inWords(places.map((w) => (w.kind === 'other' ? (w.words ?? 'something') : kindName(w.kind))))}. NOT sent: there are ${waiting} waiting, and they send them by pressing Send on their build.` : '', ...wrong].filter(Boolean).join('\n'),
+    text: [places.length ? `Put on their build where they can see ${places.length === 1 ? 'it' : 'them'}: ${inWords(places.map((w) => (w.kind === 'other' ? (w.words ?? 'something') : kindName(w.kind))))}. NOT sent: ${waiting > 1 ? `there are ${waiting} waiting, and they send them` : 'they send it'} by pressing Send on their build.` : '', ...wrong].filter(Boolean).join('\n'),
     did: places.length ? `Put ${plural(places.length, 'thing')} on your build, to look over and send` : 'Nothing was put on',
     wrong: !places.length,
     changed: places.length > 0,
