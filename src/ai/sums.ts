@@ -49,7 +49,7 @@ function circuit(x: Bag): string {
   const out = [
     `${CIRCUIT_KIND_LABEL[kind]}: ${s.auto ? (s.best ? `smallest that will do is ${c.csa}/${c.cpc} mm²` : `nothing in this cable will do: shown for the largest, ${c.csa}/${c.cpc} mm²`) : `${c.csa}/${c.cpc} mm²`} ${CABLE_TYPES.find((q) => q.id === c.cable)?.label ?? c.cable}, method ${c.method}, on ${deviceShort(c.ocpd)}`,
     `Ib ${to(r.Ib, 1)} A, In ${r.In} A, Iz ${r.Iz === undefined ? 'not known' : `${to(r.Iz, 1)} A`}; length ${to(r.designLength, 1)} m${box.length === undefined ? ' (assumed: no length was given)' : ''}`,
-    `Volt drop ${r.vdPct === undefined ? 'not known' : `${to(r.vdPct)}% of ${r.vdLimit}% allowed`}; R1+R2 ${ohm(r.r1r2)} at 20 °C; Zs ${ohm(r.zsDesign)} hot, most allowed ${ohm(r.zsMax)}; most it should measure ${ohm(r.zsMaxMeasured)}`,
+    `Volt drop ${r.vdPct === undefined ? 'not known' : `${to(r.vdPct)}% of ${r.vdLimit}% allowed`}; R1+R2 ${ohm(r.r1r2)} at 20 °C; Zs ${ohm(r.zsDesign)} hot, maximum ${ohm(r.zsMax)}; maximum when measured cold ${ohm(r.zsMaxMeasured)}`,
     ...r.issues.map((i) => `${i.level === 'fail' ? 'NOT MET' : i.level === 'warn' ? 'Look at' : 'Note'}: ${i.text}${i.reg ? ` (${i.reg})` : ''}`),
   ]
   const far = reaches(s).filter((q) => q.carries).slice(0, 5)

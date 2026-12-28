@@ -65,7 +65,15 @@ export function describeJob(p: Project, s: Settings, readOnly = false): string {
   return out.join('\n')
 }
 
-function boardLines(p: Project): string[] {
+/** What the design checks find on the circuits: what is not met, and what they ask to be looked at. */
+export function checks(p: Project, of = p.circuits): string[] {
+  const ref = refsOf(p)
+  const res = calcAll(p)
+  return of.flatMap((c) => (res.get(c.id)?.issues ?? []).filter((i) => i.level !== 'info').map((i) => `${ref('circuit', c.id)} ${c.name}: ${i.level === 'fail' ? 'NOT MET: ' : ''}${i.text}`))
+}
+
+/** `full`: with what each circuit comes to in the design checks, so that none of them has to be asked about by itself. */
+function boardLines(p: Project, full = false): string[] {
   const ref = refsOf(p)
   const res = calcAll(p)
   return p.boards.flatMap((b) => {
@@ -78,7 +86,7 @@ function boardLines(p: Project): string[] {
         const r = res.get(c.id)
         const n = p.points.filter((x) => x.circuitId === c.id).length
         const bad = r?.issues.filter((i) => i.level === 'fail') ?? []
-        return `  ${ref('circuit', c.id)} way ${c.way}${c.phase === 'L1' && b.phases === 1 ? '' : c.phase} ${c.name}: ${deviceShort(c.ocpd)}${c.rcd ? ` RCD ${c.rcdIdn} mA` : ''}, ${c.csa}/${c.cpc} mm², ${plural(n, 'item')}, ${r && r.lengthSource !== 'none' ? `${m(r.designLength)} m` : 'no length'}${bad.length ? `, ${plural(bad.length, 'check')} not met` : ''}`
+        return `  ${ref('circuit', c.id)} way ${c.way}${c.phase === 'L1' && b.phases === 1 ? '' : c.phase} ${c.name}: ${deviceShort(c.ocpd)}${c.rcd ? ` RCD ${c.rcdIdn} mA` : ''}, ${c.csa}/${c.cpc} mm², ${plural(n, 'item')}, ${r && r.lengthSource !== 'none' ? `${m(r.designLength)} m` : 'no length'}${full && r && r.lengthSource !== 'none' ? `, volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(1)}% of ${r.vdLimit}%, Zs ${ohm(r.zsDesign)} of ${ohm(r.zsMax)} Ω` : ''}${bad.length ? `, ${plural(bad.length, 'check')} not met` : full && r ? ', checks met' : ''}`
       }),
     ]
   })
@@ -98,7 +106,8 @@ export function describeFloor(p: Project, b: Building, l: Level): string {
   const item = (x: (typeof points)[number]) => {
     const c = x.circuitId ? circuit.get(x.circuitId) : undefined
     const groups = groupsOfSwitch(p, x.id)
-    const works = groups.length ? `, works ${groups.flatMap(worked).map((id) => ref('item', id)).join(' ')}` : ''
+    // each switch on a plate by itself, and the others that work the same
+    const works = groups.length ? `, works ${groups.map((g) => `${worked(g).map((id) => ref('item', id)).join(' ')}${g.switches.length > 1 ? ` two-way with ${g.switches.filter((q) => q !== x.id).map((id) => ref('item', id)).join(' ')}` : ''}`).join(' and separately ')}` : ''
     return `${ref('item', x.id)} ${kindName(x.kind)}${x.label && x.label !== kindName(x.kind) ? ` "${x.label}"` : ''} ${at(x)} h ${m(x.h)}${c ? ` on ${circuitRef(p, c)} ${c.name}` : ' NOT WIRED'}${works}${x.notes ? ` (${x.notes})` : ''}`
   }
   const here = (id: string | undefined) => [
@@ -148,7 +157,7 @@ export function describeCircuit(p: Project, c: Circuit): string {
   const out = [`CIRCUIT ${ref('circuit', c.id)} ${circuitRef(p, c)} ${c.name} (${CIRCUIT_KIND_LABEL[c.kind]}) on ${b?.name ?? '?'} way ${c.way} ${c.phase}`]
   out.push(`Device: ${deviceShort(c.ocpd)}, ${c.ocpd.ka || '?'} kA${c.rcd ? `, RCD type ${c.rcdType} ${c.rcdIdn} mA` : ''}${c.afdd ? ', AFDD' : ''}. Cable: ${c.csa}/${c.cpc} mm² ${c.cable}, method ${c.method}, ${c.ambient} °C, grouped ${c.grouped}${c.insulationMm ? `, ${c.insulationMm} mm in insulation` : ''}${c.lengthOverride ? `, length typed in ${c.lengthOverride} m` : ''}`)
   if (r) {
-    out.push(`Sums: Ib ${m(r.Ib)} A, In ${r.In} A, Iz ${r.Iz === undefined ? '?' : m(r.Iz)} A; length ${m(r.designLength)} m (${r.lengthSource}${r.loose ? ', drawing not to scale' : ''}); volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(2)}% of ${r.vdLimit}% allowed; expected R1+R2 ${ohm(r.r1r2)} Ω, Zs ${ohm(r.zsExpected)} Ω; Zs at working temperature ${ohm(r.zsDesign)} Ω, most allowed ${ohm(r.zsMax)} Ω (${ohm(r.zsMaxMeasured)} Ω as measured); result ${r.status}`)
+    out.push(`Sums: Ib ${m(r.Ib)} A, In ${r.In} A, Iz ${r.Iz === undefined ? '?' : m(r.Iz)} A; length ${m(r.designLength)} m (${r.lengthSource}${r.loose ? ', drawing not to scale' : ''}); volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(2)}% of ${r.vdLimit}% allowed; expected R1+R2 ${ohm(r.r1r2)} Ω, Zs ${ohm(r.zsExpected)} Ω; Zs at working temperature ${ohm(r.zsDesign)} Ω, maximum ${ohm(r.zsMax)} Ω (${ohm(r.zsMaxMeasured)} Ω when measured cold); result ${r.status}`)
     if (r.ring) out.push(`Ring: ${m(r.ring.loop)} m round, r1 ${ohm(r.ring.r1)} rn ${ohm(r.ring.rn)} r2 ${ohm(r.ring.r2)}, crossed L-N ${ohm(r.ring.crossLN)} L-E ${ohm(r.ring.crossLE)}`)
     for (const i of r.issues) out.push(`${i.level === 'fail' ? 'NOT MET' : i.level === 'warn' ? 'Look at' : 'Note'}: ${i.text}${i.reg ? ` (${i.reg})` : ''}`)
   }
@@ -163,7 +172,8 @@ export function describeCircuit(p: Project, c: Circuit): string {
 export const describeElectrics = (p: Project): string => {
   const loose = loosePoints(p)
   const ref = refsOf(p)
-  return [...boardLines(p), ...(loose.length ? [`NOT WIRED: ${loose.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`).join('; ')}`] : [])].join('\n') || 'There are no boards or circuits on this job yet.'
+  const found = checks(p)
+  return [...boardLines(p, true), ...(found.length ? ['DESIGN CHECKS, all that they find:', ...found.map((x) => `  ${x}`)] : p.circuits.length ? ['DESIGN CHECKS: all met, on every circuit.'] : []), ...(loose.length ? [`NOT WIRED: ${loose.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`).join('; ')}`] : [])].join('\n') || 'There are no boards or circuits on this job yet.'
 }
 
 export function describeNotes(p: Project): string {

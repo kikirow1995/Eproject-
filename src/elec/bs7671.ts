@@ -400,8 +400,8 @@ const LETTERS: readonly Curve[] = ['B', 'C', 'D']
 
 /** `curves`: what a breaker may be marked with, for how fast it trips. The older two are last: BS 7671 has no figures for them any more, but they are still there to be tested. */
 export const OCPD_TYPES: { id: Ocpd['type']; label: string; bs: string; ratings: number[]; curves?: readonly Curve[]; fuse?: true }[] = [
-  { id: 'MCB', label: 'Circuit-breaker (MCB)', bs: 'BS EN 60898', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125], curves: LETTERS },
-  { id: 'RCBO', label: 'RCBO', bs: 'BS EN 61009', ratings: [6, 10, 16, 20, 25, 32, 40, 50, 63], curves: LETTERS },
+  { id: 'MCB', label: 'Circuit-breaker (MCB)', bs: 'BS EN 60898', ratings: [6, 10, 16, 20, 25, 32, 40, 45, 50, 63, 80, 100, 125], curves: LETTERS },
+  { id: 'RCBO', label: 'RCBO', bs: 'BS EN 61009', ratings: [6, 10, 16, 20, 25, 32, 40, 45, 50, 63], curves: LETTERS },
   { id: 'MCCB', label: 'Moulded-case circuit-breaker', bs: 'BS EN 60947-2', ratings: [16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400] },
   { id: 'BS88-2', label: 'Fuse BS 88-2 (gG)', bs: 'BS 88-2', ratings: [2, 4, 6, 10, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200], fuse: true },
   { id: 'BS88-3', label: 'Fuse BS 88-3 (cartridge)', bs: 'BS 88-3', ratings: [5, 16, 20, 32, 45, 63, 80, 100], fuse: true },

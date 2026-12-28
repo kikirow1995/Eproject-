@@ -21,6 +21,12 @@ export const GANGS: Record<string, number> = { switch1: 1, switch2: 2, switch3: 
 const MORE_GANGS: Record<string, string> = { switch1: 'switch2', 'switch-2way': 'switch2', 'switch-int': 'switch2', switch2: 'switch3', switch3: 'switch4' }
 
 export const isSwitch = (kind: string) => kind in GANGS
+/** The most switches there can be on a plate, once it has been swapped for as big a one as there is of its sort. */
+export function mostGangs(kind: string): number {
+  let k = kind
+  while (MORE_GANGS[k]) k = MORE_GANGS[k]
+  return GANGS[k] ?? 1
+}
 const FANS = new Set(['extractor', 'ceiling-fan', 'ceiling-fan-light'])
 export const isCeilingFan = (kind: string) => kind === 'ceiling-fan' || kind === 'ceiling-fan-light'
 /** What a switch works by itself when it is put in the same room: light fittings and fans. Emergency lights stay permanently fed. */

@@ -158,9 +158,13 @@ const openChat = async (p) => {
 }
 const photo = async (p, name) => void (out.pics[name] = (await p.screenshot({ type: 'jpeg', quality: 55 })).toString('base64'))
 
+/** What has gone on the AI so far, in US cents. */
+const cents = () => Number(sql('select coalesce(sum(cents), 0) from ai_chats'))
+
 /** Say what it has been asked, wait until it has done, and keep everything that went on. */
 async function over(p, words, most) {
   const t0 = Date.now()
+  const before = cents()
   const from = await p.chat((ai) => ai.getState().said.length)
   let last = ''
   for (;;) {
@@ -183,6 +187,8 @@ async function over(p, words, most) {
   const one = {
     words,
     secs: Math.round((Date.now() - t0) / 1000),
+    // what it came to at Anthropic, whoever pays for it
+    cents: cents() - before,
     ...s,
     // what each asked for, and what it was told
     calls: calls.map((c) => ({ name: c.name, input: c.input, ...(({ text, did, wrong, pics }) => ({ text, did, wrong, pics: pics?.length || undefined }))(told.find((t) => t.id === c.id) ?? {}) })),
@@ -192,7 +198,7 @@ async function over(p, words, most) {
   out.asks.push(one)
   console.log(`\n> ${words}\n`)
   for (const x of one.said) console.log(x.who === 'did' ? `  [${x.words || x.name}]` : x.who === 'ai' ? x.words : `  (${x.who}) ${x.words.split('\n')[0]}`)
-  console.log(`\n  ${one.secs} s, ${one.calls.length} things done, ${one.spent ? one.spent.last.toFixed(1) : '?'}p${one.trouble ? `, ${one.trouble}` : ''}\n`)
+  console.log(`\n  ${one.secs} s, ${one.calls.length} things done, ${one.cents} cents, ${one.spent ? one.spent.last.toFixed(1) : '?'}p charged${one.trouble ? `, ${one.trouble}` : ''}\n`)
   return one
 }
 async function ask(p, words, most = 5) {
@@ -243,6 +249,9 @@ async function property(p, { pics = [], plan, set, name, more, sizes }, most) {
 
 /** What has been built, and what it looks like. */
 async function built(p, name) {
+  // on a phone the chat lies over the drawing
+  if (await p.locator('.ai').isVisible()) await p.locator('.ai').getByRole('button', { name: 'Put the chat away' }).click()
+  await wait(500)
   out.project = await p.store((S) => JSON.parse(JSON.stringify(S.getState().project)))
   const see = async (mode, as, level) => {
     await p.store((S, [mode, level]) => {

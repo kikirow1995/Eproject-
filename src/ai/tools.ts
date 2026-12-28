@@ -19,8 +19,9 @@ import { addWish, wishesOf } from '../model/wishes'
 import type { Picture } from '../platform/pictures'
 import { buildPlan, type Built } from './build'
 import { applyChanges, type Changed } from './change'
-import { describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeProgress, describeRegister } from './describe'
+import { checks, describeCircuit, describeElectrics, describeFloor, describeJob, describeMaterials, describeNotes, describeOutside, describeProgress, describeRegister } from './describe'
 import { placeOf } from './electrics'
+import { howTo } from './how'
 import { certificate, quote } from './papers'
 import { kindOf, placeSaid, type Plan, readPlan, text } from './plan'
 import { refTo, refsOf, type RefKind } from './refs'
@@ -102,7 +103,12 @@ const seek: Run = (x, p) => {
     const t = REF_OF[f.type]
     return `${t && ref ? `${ref(t, f.id)} ` : f.type === 'page' ? `page ${f.id}: ` : ''}${f.title}${f.sub ? `, ${f.sub}` : ''}${f.where ? `, ${f.where}` : ''}`
   }
-  return { text: got.length ? got.map(line).join('\n') : `Nothing${p ? ' on this job' : ''} answers to "${words}".` }
+  return { text: got.length ? got.map(line).join('\n') : `Nothing${p ? ' on this job' : ''} answers to "${words}", and no page is called that. For how something is done, use how.` }
+}
+
+const how: Run = async (x) => {
+  const words = text(x.words)
+  return words ? { text: await howTo(words, useAccount.getState().me?.role) } : no('Say what they want to do.')
 }
 
 const work_out: Run = (x) => ({ text: workSum(x), did: 'Worked it out' })
@@ -124,7 +130,9 @@ const display: Run = (x, p) => (p ? { text: show(p, x), did: 'Showed you' } : no
 /** What was built, for whoever asked for it. The AI is told where each wall went: they have it in front of them. */
 function builtWords(plan: Plan, was: Project, now: Project): string {
   const more = (n: (p: Project) => number) => Math.max(0, n(now) - n(was))
-  const rooms = more((p) => realBuildings(p).reduce((sum, b) => sum + b.levels.reduce((s, l) => s + l.rooms.length, 0), 0))
+  // the space under a roof is no room, unless one was asked for up there
+  const asked = new Set(plan.buildings.flatMap((b) => b.floors.flatMap((f) => f.rooms.map((r) => r.name.toLowerCase()))))
+  const rooms = more((p) => realBuildings(p).reduce((sum, b) => sum + b.levels.reduce((s, l) => s + l.rooms.filter((r) => !l.attic || asked.has(r.name.toLowerCase())).length, 0), 0))
   const roofs = more((p) => realBuildings(p).filter((b) => b.roof).length)
   const items = more((p) => p.points.length)
   const circuits = more((p) => p.circuits.length)
@@ -154,6 +162,15 @@ const build: Run = async (x, p) => {
   })
   if (!made) return no('It could not be built.')
   const at = made.at
+  const after = st().project!
+  const had = new Set(was.buildings.flatMap((b) => b.levels.map((l) => l.id)))
+  const lofts = realBuildings(after).flatMap((b) => b.levels).filter((l) => l.attic && !had.has(l.id) && !plan.buildings.some((b) => b.floors.some((f) => /attic|loft|roof/i.test(f.name))))
+  if (lofts.length) made.made.push(`${inWords(lofts.map((l) => l.name))}: the empty space under the roof, which any pitched roof with the height for it has. It is not one of the rooms`)
+  if (after.circuits.length) {
+    const found = checks(after)
+    made.made.push(...(found.length ? [] : [`The design checks are met on ${after.circuits.length === 1 ? 'the circuit' : `all ${after.circuits.length} circuits`}`]))
+    made.look.push(...found)
+  }
   const out: Told = {
     text: [`Done, as one step that they can undo.`, ...made.made.map((m) => `- ${m}`), ...(wrong.length || made.look.length ? ['Look at these:', ...[...wrong, ...made.look].map((m) => `- ${m}`)] : ['Nothing needs another look.'])].join('\n'),
     did: builtWords(plan, was, st().project!),
@@ -175,12 +192,15 @@ const change: Run = (x, p) => {
   if (!p) return no(NO_JOB)
   if (readOnly(st())) return no(LOCKED)
   let got: Changed | undefined
+  const was = new Set(checks(p))
   st().mutate((d) => {
     got = applyChanges(d, x.changes ?? x)
   })
   const { done, wrong } = got!
+  // what the design checks find now that they did not before it
+  const found = done.length ? checks(st().project!).filter((q) => !was.has(q)) : []
   return {
-    text: [...(done.length ? ['Done, as one step that they can undo:', ...done.map((q) => `- ${q}`)] : []), ...(wrong.length ? ['Not done:', ...wrong.map((q) => `- ${q}`)] : [])].join('\n'),
+    text: [...(done.length ? ['Done, as one step that they can undo:', ...done.map((q) => `- ${q}`)] : []), ...(wrong.length ? ['Not done:', ...wrong.map((q) => `- ${q}`)] : []), ...(found.length ? ['The design checks now find:', ...found.map((q) => `- ${q}`)] : [])].join('\n'),
     did: done.length ? `${done.slice(0, 2).join('. ')}${done.length > 2 ? `, and ${done.length - 2} more` : ''}` : 'Nothing was changed',
     wrong: !done.length,
     changed: done.length > 0,
@@ -332,7 +352,7 @@ const ask_for_job: Run = (x) => {
 
 // ───────────────────────── All of them ─────────────────────────
 
-export const TOOLS: Record<string, Run> = { read_job, find: seek, work_out, look: see, show: display, build, change, note, undo, certificate: cert, quote: price, job, open_page, feedback, suggest, ask_for_job }
+export const TOOLS: Record<string, Run> = { read_job, find: seek, how, work_out, look: see, show: display, build, change, note, undo, certificate: cert, quote: price, job, open_page, feedback, suggest, ask_for_job }
 
 /** What only somebody with jobs of their own has. A customer's copy cannot be changed in any case: this is so that it is said plainly. */
 const OWNERS = new Set(['build', 'change', 'note', 'undo', 'certificate', 'quote'])
@@ -341,6 +361,7 @@ const OWNERS = new Set(['build', 'change', 'note', 'undo', 'certificate', 'quote
 export const DOING: Record<string, string> = {
   read_job: 'Reading the job',
   find: 'Looking for it',
+  how: 'Looking up how it is done',
   work_out: 'Working it out',
   look: 'Having a look',
   show: 'Taking you there',

@@ -212,12 +212,26 @@ const above = (b: Building, l: Level): Zone =>
     : { mode: 'ceiling', space: voidAbove(b, l), y: l.elevation + l.height + CEILING_UP }
 const under = (b: Building, l: Level): Zone => ({ mode: 'floor', space: voidUnder(b, l), y: l.elevation - FLOOR_DOWN, solid: floorType(b, l) === 'solid' })
 
+/** Fixed to the wall over a door or a window: a cable up to it from the floor would hang in the opening. */
+function overOpening(e: End): boolean {
+  if (mountOf(e.it) !== 'wall') return false
+  return e.l.openings.some((o) => {
+    const [c, s] = [Math.cos(o.angle), Math.sin(o.angle)]
+    const [dx, dy] = [e.at.x - o.x, e.at.y - o.y]
+    return Math.abs(dx * c + dy * s) < o.width / 2 + 0.03 && Math.abs(dy * c - dx * s) < 0.3 && e.it.h > (o.sill ?? 0) + o.height - 0.05
+  })
+}
+/** Up by the ceiling: an extractor, its isolator, a wall light. */
+const upHigh = (e: End) => mountOf(e.it) === 'wall' && e.it.h > e.l.height * 0.7
+/** Wired from overhead, whatever the floor is made of. */
+const fromAbove = (e: End) => isCeiling(e.it) || overOpening(e)
+
 /** Where the wiring to one accessory is normally run. */
 function zoneForEnd(e: End, forced: RouteMode): Zone {
   if (forced === 'ceiling') return above(e.b, e.l)
   if (forced === 'floor') return under(e.b, e.l)
   if (forced === 'wall' || forced === 'direct') return { mode: forced, y: e.W.y }
-  if (isCeiling(e.it)) return above(e.b, e.l)
+  if (fromAbove(e)) return above(e.b, e.l)
   // sockets and switches are wired from under a timber floor, and from the ceiling over a solid one
   return floorType(e.b, e.l) === 'solid' ? above(e.b, e.l) : under(e.b, e.l)
 }
@@ -232,14 +246,14 @@ function zoneForPair(a: End, b: End, forced: RouteMode): Zone {
   if (forced === 'direct') return { mode: 'direct', y: a.W.y }
   if (forced === 'wall' && same) return { mode: 'wall', y: a.W.y }
   if (same) {
-    if (isCeiling(a.it) || isCeiling(b.it)) return above(a.b, a.l)
+    if (fromAbove(a) || fromAbove(b) || (upHigh(a) && upHigh(b))) return above(a.b, a.l)
     return zoneForEnd(a, 'auto')
   }
   // up into an attic: through the joists under its floor, whatever it is going to
   if (hi.l.attic) return under(hi.b, hi.l)
   // an attic over an extension is lower than the storey beside it: the same joists serve both
   if (lo.l.attic) return under(lo.b, lo.l)
-  if (isCeiling(hi.it)) return above(hi.b, hi.l)
+  if (fromAbove(hi)) return above(hi.b, hi.l)
   if (isCeiling(lo.it)) return above(lo.b, lo.l)
   return floorType(hi.b, hi.l) === 'solid' ? above(hi.b, hi.l) : under(hi.b, hi.l)
 }

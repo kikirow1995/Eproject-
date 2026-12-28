@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { fromSite, pointInPoly, rectPoly, v } from '../geom/geom'
 import { stairWells } from '../geom/stairs'
 import { floorType, joistsCrossed, routeInVoid, voidAbove, voidUnder, wallRoute } from '../geom/voids'
-import { addBoard, addLevel, addPoint, addRoom, addStair, connect, newProject } from '../model/ops'
+import { addBoard, addLevel, addOpening, addPoint, addRoom, addStair, connect, newProject } from '../model/ops'
 import type { ID, Placed, Project, Vec3 } from '../model/types'
 import { cableLength, highOn, routeOf } from './routes'
 
@@ -55,6 +55,24 @@ describe('where cables are run', () => {
     const top = Math.max(...r2.path.map((q) => q.y))
     expect(top).toBeLessThan(up.elevation + 0.46)
     expect(r2.path.some((q) => Math.abs(q.y - (up.elevation - 0.08)) < 1e-6)).toBe(true)
+  })
+
+  it('keeps what is up by the ceiling, or over a door, off the floor', () => {
+    const { p, b, up, at, board } = house()
+    addOpening(p, b.id, up.id, { kind: 'door', x: 2, y: 0, angle: 0, width: 0.76, height: 2, sill: 0 })
+    const on = (kind: string, x: number, h: number) => addPoint(p, kind, at(x, 0.1, h, up.id))
+    const [isolator, fan, socket, low, over] = [on('fan-isolator', 1.9, 2.2), on('extractor', 3.4, 2.1), on('socket2', 4.5, 0.45), on('socket2', 6, 0.45), on('fcu', 2.1, 2.15)]
+    const run = (x: { id: ID }, y: { id: ID }) => routeOf(p, connect(p, 'x', { t: 'p', id: x.id }, { t: 'p', id: y.id })!)
+    // from the isolator over the door to the fan beside it: overhead, not down through the doorway
+    const r = run(isolator, fan)
+    expect(r.mode).toBe('ceiling')
+    expect(Math.min(...r.path.map((q) => q.y))).toBeGreaterThan(up.elevation + 2)
+    // from a socket to something over the door as well, and from the board downstairs
+    expect(run(socket, over).mode).toBe('ceiling')
+    expect(routeOf(p, connect(p, 'x', { t: 'b', id: board.id }, { t: 'p', id: isolator.id })!).mode).toBe('ceiling')
+    // sockets are still wired from under the boards, and so is one thing high up with nothing under it
+    expect(run(socket, low).mode).toBe('floor')
+    expect(run(socket, fan).mode).toBe('floor')
   })
 
   it('goes round a stairwell opening rather than across it', () => {

@@ -9,10 +9,10 @@ import { setLoose } from '../model/away'
 import { assignCircuit, familyOf, wireAuto, wireLoose } from '../model/auto'
 import { kindName, pointKind } from '../model/catalog'
 import { removeGround } from '../model/ground'
-import { isLamp, isSwitch, relay } from '../model/lighting'
+import { canSwitch, isSwitch, relay } from '../model/lighting'
 import { editNote, removeNote, setDone, shiftItem } from '../model/notes'
 import { fitOpening } from '../model/openings'
-import { feedBoard, findOpening, findRoom, findStair, inWords, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, seatStair, setBoardPhases, setCable, uid } from '../model/ops'
+import { feedBoard, findOpening, findRoom, findStair, inWords, moveCircuit, removeBoard, removeBuilding, removeCircuit, removeLevel, removePoint, removeRoom, removeWall, seatStair, setBoardPhases, setCable } from '../model/ops'
 import { swapKind } from '../model/place'
 import { setPremises } from '../model/site'
 import { setStoreyHeight } from '../model/storeys'
@@ -22,6 +22,7 @@ import { boxOf, buildingNamed, floorNamed, reshape } from './build'
 import { circuitNamed, placeOf } from './electrics'
 import { kindOf, num, outlineOf, placeSaid, roomTypeOf, sideOf, spotOf, text } from './plan'
 import { refTo, type RefKind } from './refs'
+import { gangsSaid, setWorks } from './switches'
 
 type Told = Record<string, unknown>
 export interface Changed {
@@ -222,6 +223,8 @@ function changeOne(p: Project, t: RefKind, id: string, x: Told, out: Changed) {
     if (t === 'board') changeBoard(p, it, set, said)
     if (t === 'asset') changeAsset(p, it, set, said)
     if (t === 'item' && x.wire !== undefined) wire(p, it, x.wire, said, no)
+    // once it is on its circuit: what it works goes by that
+    if (t === 'item' && set.has('works')) works(p, it, set.take('works'), x.wire !== undefined, said, no)
   } else if (t === 'circuit') {
     const c = p.circuits.find((q) => q.id === id)!
     name = c.name
@@ -389,24 +392,26 @@ function changeItem(p: Project, it: Point, set: Boxes, said: string[], no: (why:
     it.notes = k
     said.push('noted')
   })
-  if (set.has('works')) {
-    // the lights that a switch works. A second switch on the same lights makes the two of them two-way
-    const list = ([] as unknown[]).concat(set.take('works') as never)
-    const lights = list.flatMap((q) => refTo(p, q, ['item'])?.id ?? []).filter((q) => isLamp(p.points.find((o) => o.id === q)!.kind) || !isSwitch(p.points.find((o) => o.id === q)!.kind))
-    if (!isSwitch(it.kind)) no('only a switch works something')
-    else if (!lights.length) no('name the lights it works by their references')
-    else {
-      for (const g of p.switching) g.switches = g.switches.filter((q) => q !== it.id)
-      const same = p.switching.find((g) => g.switches.length && lights.every((q) => g.lights.includes(q)) && g.lights.length === lights.length)
-      if (same) same.switches.push(it.id)
-      else {
-        for (const g of p.switching) g.lights = g.lights.filter((q) => !lights.includes(q))
-        p.switching.push({ id: uid(), lights, switches: [it.id] })
-      }
-      relay(p)
-      said.push(`works ${lights.length} light${lights.length === 1 ? '' : 's'}`)
-    }
+}
+
+/** The lights that a switch works: one list, or one for each switch on the plate. */
+function works(p: Project, it: Point, told: unknown, keep: boolean, said: string[], no: (why: string) => void) {
+  if (!isSwitch(it.kind)) return no('only a switch works something')
+  const not: string[] = []
+  const one = (q: unknown) => {
+    const x = p.points.find((o) => o.id === refTo(p, q, ['item'])?.id)
+    if (!x) not.push(`there is nothing called "${String(q)}"`)
+    else if (!canSwitch(x.kind)) not.push(`a switch does not work a ${pointKind(x.kind).label.toLowerCase()}`)
+    else return [x.id]
+    return []
   }
+  const list = ([] as unknown[]).concat((told ?? []) as never).filter((q) => q !== '' && !/^(none|nothing)$/i.test(String(q)))
+  const lots = list.map((q) => (Array.isArray(q) ? q.flatMap(one) : one(q)[0])).filter((q): q is string | string[] => (Array.isArray(q) ? q.length > 0 : !!q))
+  if (not.length) no(inWords(not))
+  if (list.length && !lots.length) return
+  const got = setWorks(p, it, gangsSaid(p, it, lots), keep)
+  if (got.wrong) no(got.wrong)
+  said.push(...got.said)
 }
 
 function wire(p: Project, it: Point, to: unknown, said: string[], no: (why: string) => void) {
