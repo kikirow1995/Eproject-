@@ -10,7 +10,7 @@ import { atPlace, forClient, noJob } from '../model/jobstart'
 import { addPaper, copyPaper, dropInvoice, dropPaper, freeSeq, paperId, paperJob, papersOf, putBack, setInvoiceStep, setQuoteStep, sumsFor, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
 import { BOXES, clientNamed, nameKey, noParty, only } from '../model/party'
 import { fmtDate, localToday } from '../model/progress'
-import { addDays, goesOn, makeInvoice, money, newLine, numberFor, paidTo, standsFor, tradeOf } from '../model/quote'
+import { addDays, goesOn, howToPay, makeInvoice, money, newLine, numberFor, paidTo, saysHow, standsFor, tradeOf } from '../model/quote'
 import { addProposal } from '../model/quotefor'
 import { migrate, useStore, wayBack } from '../model/store'
 import type { ID, Party, Project, Quote, Trade } from '../model/types'
@@ -280,7 +280,7 @@ export function askingOf(p: Project, q: Quote, kind: PaperKind, longer = false):
   const said = inv
     ? [
         `This is a reminder that invoice ${inv.number}${on} ${addDays(inv.date, inv.dueDays) < today ? 'was' : 'is'} due by ${fmtDate(addDays(inv.date, inv.dueDays))}, and ${money(Math.round((total - (inv.paid ?? 0)) * 100) / 100)} is still to pay. If you have paid it in the last day or two, thank you, and please ignore this.`,
-        paidTo(p, q, trade()).payTo.trim() && `How to pay:\n${paidTo(p, q, trade()).payTo.trim()}`,
+        saysHow(paidTo(p, q, trade())) && `How to pay:\n${howToPay(paidTo(p, q, trade()), inv.number)}`,
       ]
     : [`Have you had a chance to look at quote ${q.number}${on}, ${money(total)}? ${until < today ? `It stood until ${fmtDate(until)}.` : `It stands until ${fmtDate(until)}.`} If you would like to go ahead, or want anything changed, just let me know.`]
   return {

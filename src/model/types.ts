@@ -1069,6 +1069,15 @@ export interface Price {
 }
 
 /** How the electrician prices work: carried from job to job. */
+/** An account to be paid into, as it was typed. */
+export interface Bank {
+  name?: string
+  /** Which bank it is with. */
+  at?: string
+  sort?: string
+  account?: string
+}
+
 export interface Trade {
   /** By what it is: the key of a line in the materials list. */
   prices: Record<string, Price>
@@ -1087,7 +1096,8 @@ export interface Trade {
   /** How much the customer sees: one price, a price for each part, or every line. */
   detail: 'total' | 'sections' | 'lines'
   terms: string
-  /** Bank details, or however it is to be paid: printed on the invoice. */
+  /** The account an invoice is paid into, and anything else about paying: both are printed on it. */
+  bank?: Bank
   payTo: string
   quoteSeq: number
   invoiceSeq: number
@@ -1185,7 +1195,7 @@ export interface Quote {
    * What it was worked out from, and by whom. Once it or its invoice has been sent this is what it goes by, so that
    * changing the drawing or the price list does not change it; and it is what anybody else who opens the job has to go by.
    */
-  held?: { by?: string; rows: HeldRow[]; payTo?: string; vatNo?: string; where?: string; at?: ProposedAt[] }
+  held?: { by?: string; rows: HeldRow[]; bank?: Bank; payTo?: string; vatNo?: string; where?: string; at?: ProposedAt[] }
   /** yyyy-mm-dd it was accepted, or turned down. */
   accepted?: string
   declined?: string

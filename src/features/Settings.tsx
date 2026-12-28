@@ -10,7 +10,7 @@ import { STANDARD_LONG } from '../elec/bs7671'
 import { safeName } from '../model/actions'
 import { companyFile, type Company as Co } from '../model/company'
 import { uid } from '../model/ops'
-import { money, numberFor, tradeOf } from '../model/quote'
+import { money, numberFor, saysHow, tradeOf } from '../model/quote'
 import { useHints, useStore } from '../model/store'
 import type { Engineer, ID } from '../model/types'
 import { readLogo } from '../platform/logo'
@@ -23,6 +23,7 @@ import { madeAt, tellUs } from './feedback'
 import { useSettingsAt, type SettingsPart } from './jobs'
 import { OnThisDevice } from './OnThisDevice'
 import { setTrade } from './papers'
+import { PayBoxes } from './PayBoxes'
 import { PriceList } from './PriceList'
 
 const TeamNames = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/TeamNames'))) : undefined
@@ -240,7 +241,7 @@ function Instruments() {
 function Money() {
   const t = tradeOf(useStore((x) => x.settings))
   return (
-    <Part id="money" icon={<BadgePoundSterling size={19} />} title="Prices and payment" say={said([`${money(t.rate)} an hour`, `${t.markup}% on materials`, t.vat === undefined ? 'no VAT' : t.reverse ? 'reverse charge' : `VAT at ${t.vat}%`, !t.payTo.trim() && 'how to pay you is not filled in'], '')}>
+    <Part id="money" icon={<BadgePoundSterling size={19} />} title="Prices and payment" say={said([`${money(t.rate)} an hour`, `${t.markup}% on materials`, t.vat === undefined ? 'no VAT' : t.reverse ? 'reverse charge' : `VAT at ${t.vat}%`, !saysHow(t) && 'your bank details are not filled in'], '')}>
       <p className="small muted">What every new quote and invoice starts with. Ones already made are not changed.</p>
       <div className="grid c2">
         <Num label="Labour, an hour" unit="£" value={t.rate} min={0} required onChange={(v) => setTrade((x) => void (x.rate = v ?? 0))} />
@@ -280,11 +281,15 @@ function Money() {
         )}
         <Num label="A quote is good for" unit="days" value={t.validDays} min={1} required onChange={(v) => setTrade((x) => void (x.validDays = v ?? 30))} />
         <Num label="An invoice is to be paid within" unit="days" value={t.dueDays} min={0} required onChange={(v) => setTrade((x) => void (x.dueDays = v ?? 14))} />
-        <Text label="How to pay you" className="span2" area rows={3} value={t.payTo} placeholder={'Bank transfer to:\nAccount name\nSort code and account number'} onChange={(v) => setTrade((x) => void (x.payTo = v))} />
         <Text label="Your terms" className="span2" area rows={2} value={t.terms} placeholder="Such as: 30% deposit, the rest on completion." onChange={(v) => setTrade((x) => void (x.terms = v))} />
         <Num label="Next quote number" value={t.quoteSeq} min={1} dp={0} required hint={numberFor('quote', t.quoteSeq)} onChange={(v) => setTrade((x) => void (x.quoteSeq = v ?? 1))} />
         <Num label="Next invoice number" value={t.invoiceSeq} min={1} dp={0} required hint={numberFor('invoice', t.invoiceSeq)} onChange={(v) => setTrade((x) => void (x.invoiceSeq = v ?? 1))} />
       </div>
+      <div>
+        <div className="section-title">Payment details</div>
+        <p className="small muted" style={{ margin: 0 }}>Printed on every invoice.</p>
+      </div>
+      <PayBoxes value={t} onChange={setTrade} />
     </Part>
   )
 }

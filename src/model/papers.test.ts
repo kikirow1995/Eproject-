@@ -203,7 +203,7 @@ describe('what has been sent stays as it was sent', () => {
 
 describe('a quote somebody else made', () => {
   afterEach(() => setWho(''))
-  const mine = { ...T(), payTo: 'My bank', vatNo: 'GB1' }
+  const mine = { ...T(), payTo: 'My bank', vatNo: 'GB1', bank: { name: 'Me', sort: '112233' } }
   const made = () => {
     setWho('ann')
     const p = small()
@@ -217,7 +217,7 @@ describe('a quote somebody else made', () => {
     setWho('bob')
     expect(byOthers(p, p.quote!)).toBe(true)
     expect(priceUp(p, p.quote!, mine.prices).total).toBe(theirs)
-    expect(paidTo(p, p.quote!, mine)).toEqual({ payTo: 'Ann’s bank', vatNo: undefined })
+    expect(paidTo(p, p.quote!, mine)).toEqual({ payTo: 'Ann’s bank', vatNo: undefined, bank: undefined })
     // and saving the job does not make it one's own
     expect(keepPrices(p, mine)).toBe(p)
     const d = structuredClone(p)

@@ -12,7 +12,7 @@ import type { Certificate, Project } from '../model/types'
 import { PointSymbol } from '../plan/symbols'
 import { buildChartPdf } from './chartPdf'
 import { box, Board2D, grow, readPath, ring } from './draw'
-import { folded, onPaper } from './kit'
+import { folded, liveryOf, onPaper } from './kit'
 import { addProposal } from '../model/quotefor'
 import { OTHER } from '../model/wishes'
 import { buildPlanPdf } from './planPdf'
@@ -228,6 +228,32 @@ describe('the quote and the invoice', () => {
     const at = { address: '14 Orchard Road\nWestbury, BA13 4XX', postcode: 'BA13 4XX' }
     return Object.assign(p, { client: { name: 'Pat Lowe', ...at, phone: '', email: 'pat@example.com' }, siteAddress: at.address, sitePostcode: at.postcode }, more)
   }
+  it('says how to pay on an invoice, with its number to go with the money, and not once it is paid or on a quote', async () => {
+    const t = { ...tradeOf(s), bank: { name: 'Carter Electrical', sort: '001122', account: '01234567' }, payTo: 'Card is fine as well' }
+    const co = { ...s, trade: t }
+    const q = Object.assign(newQuote(t), { plain: true, lines: [{ id: 'a', text: 'Socket', qty: 2, price: 50 }] })
+    makeInvoice(q, t)
+    const on = async (kind: 'quote' | 'invoice') => words(await buildQuotePdf(pats(), q, co, kind))
+    expect(await on('invoice')).toEqual(expect.arrayContaining(['How to pay', 'Sort code', '00-11-22', '01234567', 'Reference', 'Card is fine as well', '£50.00 each']))
+    expect((await on('quote')).join()).not.toContain('01234567')
+    q.invoice!.paid = 100
+    const paid = await on('invoice')
+    expect(paid).toContain('Paid in full. Thank you.')
+    expect(paid).not.toContain('Sort code')
+  })
+  it('goes by the colour of the badge, and is quiet where that has none', () => {
+    const px = (...dots: [number, number, number][]) => dots.flatMap((d) => [...d, 255])
+    const [red, black, paper, yellow] = [[200, 40, 30], [10, 10, 10], [255, 255, 255], [255, 210, 10]] as [number, number, number][]
+    const at = liveryOf(px(red, black, paper, paper))
+    expect(at.panel).toEqual(at.mark)
+    expect(at.panel[0]).toBeGreaterThan(150)
+    // white words cannot be read on yellow
+    const bright = liveryOf(px(yellow, black, paper))
+    expect([bright.mark, Math.max(...bright.panel) < 60]).toEqual([yellow, true])
+    const none = liveryOf(px(black, paper))
+    expect(none.panel[2]).toBeGreaterThan(none.panel[0])
+    expect(liveryOf([])).toEqual(none)
+  })
   it('has an address on it once, and each postcode once', async () => {
     const co = { ...s, company: { ...s.company, name: 'Carter Electrical', address: 'Carter Electrical\nUnit 4, Mill Lane\nWestbury BA13 1AA', postcode: 'BA13 1AA' } }
     const q = newQuote(tradeOf(s))

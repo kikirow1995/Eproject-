@@ -3,18 +3,19 @@
 // that has been sent already: for an answer, or for the money.
 
 import { Check, Download, Eye, Mail, Send } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { downloadBlob } from '../model/actions'
 import { invoiceStep, quoteStep, setInvoiceStep, setQuoteStep } from '../model/papers'
 import { localToday } from '../model/progress'
-import { addDays, goesOn, hold, money } from '../model/quote'
+import { addDays, byOthers, goesOn, hold, money, paidTo, saysHow, tradeOf } from '../model/quote'
 import { useStore } from '../model/store'
 import type { Project, Quote } from '../model/types'
 import { canSend, sendFile, writeEmail } from '../platform/send'
 import { twice } from '../ui/lazy'
 import { closePdf, showPdf } from '../ui/pdf'
 import { Field, Modal, Text, Toggle } from '../ui/kit'
-import { askedToday, askingOf, changePaper, coverOf, doneSending, makePaper, openPaper, paperNo, readPaper, sumOf, trade, useSending, type PaperAt } from './papers'
+import { askedToday, askingOf, changePaper, coverOf, doneSending, makePaper, openPaper, paperNo, readPaper, setTrade, sumOf, trade, useSending, type PaperAt } from './papers'
+import { PayBoxes } from './PayBoxes'
 import { SendWords } from './Words'
 import './work.css'
 
@@ -122,6 +123,10 @@ function Sheet({ at }: { at: PaperAt }) {
   const word = at.kind === 'invoice' ? 'invoice' : 'quote'
   const share = canSend()
   const turn = useRef(0)
+  const settings = useStore((s) => s.settings)
+  const mine = useMemo(() => tradeOf(settings), [settings])
+  /** It did not say how to pay when this was opened. The boxes stay while they are being filled in. */
+  const [asks, setAsks] = useState(false)
 
   // made while the sheet is being read: a phone will only open its own Share sheet straight after a tap
   const load = async (first: boolean) => {
@@ -132,6 +137,7 @@ function Sheet({ at }: { at: PaperAt }) {
     if (first) {
       kept.current = { name: x.p.client.name, email: x.p.client.email }
       setWho(kept.current)
+      setAsks(at.kind === 'invoice' && !byOthers(x.p, x.q) && !saysHow(paidTo(x.p, x.q, trade())))
     }
     if (!own.current) setText(coverOf(x.p, x.q, at.kind).text)
     // as it will be once it has gone: with the date of the day it goes on it
@@ -158,6 +164,19 @@ function Sheet({ at }: { at: PaperAt }) {
     return () => clearTimeout(soon)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [who])
+  // the same once their bank details have been put in here
+  const paid = `${JSON.stringify(mine.bank)}${mine.payTo}`
+  const drawn = useRef(paid)
+  useEffect(() => {
+    if (!got || drawn.current === paid) return
+    setFile(undefined)
+    const soon = setTimeout(() => {
+      drawn.current = paid
+      void load(false)
+    }, 600)
+    return () => clearTimeout(soon)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paid])
   if (!got) return null
   const { p, q } = got
   const { total, unpriced } = sumOf(p, q, at.kind)
@@ -230,6 +249,15 @@ function Sheet({ at }: { at: PaperAt }) {
             >
               Put prices in
             </button>
+          </div>
+        )}
+        {asks && step !== 'paid' && (
+          <div className="card tight col gap8">
+            <div>
+              <b>How are they to pay you?</b>
+              <div className="small muted">It is printed on the invoice, and on every one after it.</div>
+            </div>
+            <PayBoxes value={mine} onChange={setTrade} />
           </div>
         )}
         <div className="grid c2">

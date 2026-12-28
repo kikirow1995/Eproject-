@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { clientLines } from '../print/quotePdf'
 import { buildDemo } from './demo'
 import { takeOff } from './materials'
-import { addDays, chargeAgreed, defaultTrade, makeInvoice, money, newQuote, priceOf, priceUp, quoteRows } from './quote'
+import { addDays, chargeAgreed, defaultTrade, howToPay, makeInvoice, money, neatSort, newQuote, priceOf, priceUp, quoteRows, saysHow } from './quote'
 import { moveOn } from './progress'
 import type { Project, Quote, Settings, Trade } from './types'
 
@@ -110,5 +110,14 @@ describe('where the job has got to', () => {
     expect(j.status).toBe('on')
     moveOn(j, 'paid')
     expect(j.status).toBe('paid')
+  })
+})
+
+describe('how an invoice is to be paid', () => {
+  it('is said a line at a time, with the number of the invoice, leaving out what was not typed', () => {
+    expect(howToPay({ bank: { name: 'Jo Carter', sort: '00 11 22', account: ' 01234567 ' }, payTo: 'Or by card.' }, 'INV0012')).toBe('Account name: Jo Carter\nSort code: 00-11-22\nAccount number: 01234567\nReference: INV0012\nOr by card.')
+    expect(howToPay({ payTo: 'Cash on the day' }, 'INV0012')).toBe('Cash on the day')
+    expect([saysHow({ payTo: ' ' }), saysHow({ payTo: '', bank: { name: ' ' } }), saysHow({ payTo: '', bank: { account: '1' } })]).toEqual([false, false, true])
+    expect(['001122', '00-11-22', '00 11 22', '0011', 'ask me'].map(neatSort)).toEqual(['00-11-22', '00-11-22', '00-11-22', '0011', 'ask me'])
   })
 })

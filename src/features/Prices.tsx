@@ -1,12 +1,12 @@
 // Materials and prices: what the drawing takes, what each thing costs and how long it takes to fit,
 // and from those the quote for the customer and the invoices after it.
 
-import { CalendarClock, Check, ChevronRight, Copy, DraftingCompass, Eye, FileText, HandHelping, Plus, ReceiptText, Send, Trash2, TriangleAlert, X } from 'lucide-react'
+import { CalendarClock, Check, ChevronRight, Copy, DraftingCompass, Eye, FileText, HandHelping, Landmark, Plus, ReceiptText, Send, Trash2, TriangleAlert, X } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { billExtras, logToBill } from '../model/extras'
 import { addPaper, addPart, billHours, billOf, invoiceStep, paperId, paperIn, paperRows, papersOf, partsOf, quoteStep, setInvoiceStep, setPaid, setQuoteStep, usedTwice, type Bill, type InvoiceStep, type PaperKind, type QuoteStep } from '../model/papers'
 import { fmtDate, localToday } from '../model/progress'
-import { addDays, byOthers, chargeAgreed, differs, goesOn, hold, isOut, money, paidTo, priceNow, priceUp, quoteRows, tradeOf, type Sums } from '../model/quote'
+import { addDays, byOthers, chargeAgreed, differs, goesOn, hold, isOut, money, paidTo, priceNow, priceUp, quoteRows, saysHow, tradeOf, type Sums } from '../model/quote'
 import { hasPlaces, unquoted } from '../model/quotefor'
 import { useProject, useStore, useUi } from '../model/store'
 import type { ID, Project, Quote, Trade } from '../model/types'
@@ -18,6 +18,7 @@ import { run } from './jobs'
 import { Materials } from './Materials'
 import { anotherMonth, deletePaper, lookAtPaper, makeInvoiceOf, newNumber, sameAgain, sendPaper, setTrade, took, tradeNext, type PaperAt } from './papers'
 import { NewPaper } from './Papers'
+import { PayBoxes } from './PayBoxes'
 import { quoteThem, showIt } from './showing'
 import './work.css'
 
@@ -598,9 +599,24 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
   // what they have been told: on the invoice once it has gone, and on the quote until then, less what was asked for on the way
   const less = Math.round((sum.total - bill.total) * 100) / 100
   const told = inv.total ?? (q.sent && Math.round((q.sent.total - less) * 100) / 100)
-  const pay = paidTo(p, q, t).payTo
+  const pay = paidTo(p, q, t)
+  const [paying, setPaying] = useState(false)
   const from = q.of ? papersOf(p).find((x) => paperId(x) === q.of) : undefined
   const said: Record<InvoiceStep, string> = { draft: 'Marked as not sent', sent: 'Marked as sent', paid: 'Marked as paid' }
+  const boxes = (
+    <PayBoxes
+      value={pay}
+      onChange={(fn) =>
+        byOthers(p, q)
+          ? edit((d) => {
+              const to = { bank: d.held?.bank, payTo: d.held?.payTo ?? '' }
+              fn(to)
+              d.held = { rows: [], ...d.held, ...to }
+            }, 'payto')
+          : setTrade(fn)
+      }
+    />
+  )
   return (
     <>
       <div className="card col gap12">
@@ -639,6 +655,14 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
         )}
         <FromLog q={q} t={t} />
         <Unpriced sum={sum} q={q} />
+        {!paid && !saysHow(pay) && (
+          <div className="note-line soft">
+            <span>It does not say how to pay you yet.</span>
+            <button className="btn sm" onClick={() => setPaying(true)}>
+              <Landmark size={15} /> Put in your bank details
+            </button>
+          </div>
+        )}
         <Twice at={at} no={inv.number} />
         {told !== undefined && differs(told, bill.total) && (
           <Moved
@@ -725,16 +749,30 @@ function InvoicePage({ q, sum, bill, now, t }: { q: Quote; sum: Sums; bill: Bill
             </button>
           </div>
         )}
-        {byOthers(p, q) ? (
-          <Field label="How to pay" hint="As whoever made the invoice has it. Changed here, it changes on this one alone.">
-            <textarea rows={3} value={pay} onChange={(e) => edit((d) => void (d.held = { rows: [], ...d.held, payTo: e.target.value }), 'payto')} />
-          </Field>
-        ) : (
-          <Field label="How to pay you" hint="Printed on every invoice. Kept with your settings.">
-            <textarea rows={3} value={pay} placeholder={'Bank transfer to:\nAccount name\nSort code and account number'} onChange={(e) => setTrade((x) => void (x.payTo = e.target.value))} />
-          </Field>
-        )}
       </div>
+      <div className="card col gap12">
+        <div>
+          <div className="section-title">Payment details</div>
+          <p className="small muted" style={{ margin: 0 }}>{byOthers(p, q) ? 'As whoever made the invoice has them. Changed here, they change on this one alone.' : 'Printed on every invoice. You only type them once.'}</p>
+        </div>
+        {boxes}
+      </div>
+      {paying && (
+        <Modal
+          title="Payment details"
+          onClose={() => setPaying(false)}
+          footer={
+            <button className="btn primary" onClick={() => setPaying(false)}>
+              <Check size={16} /> Done
+            </button>
+          }
+        >
+          <div className="col gap12">
+            <p className="small muted" style={{ margin: 0 }}>Printed on every invoice. You only type them once.</p>
+            {boxes}
+          </div>
+        </Modal>
+      )}
     </>
   )
 }

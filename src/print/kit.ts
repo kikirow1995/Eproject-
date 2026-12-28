@@ -190,8 +190,67 @@ export function rgbOf(colour: string, solid = 1): RGB {
 }
 
 /** A colour made to read on white paper: the bright ones chosen for a dark screen are brought down. */
-export function onPaper(colour: string): RGB {
-  let c = rgbOf(colour)
+export const onPaper = (colour: string): RGB => darkened(rgbOf(colour))
+function darkened(c: RGB): RGB {
   for (let i = 0; i < 12 && 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 118; i++) c = [c[0] * 0.9, c[1] * 0.9, c[2] * 0.9]
   return [Math.round(c[0]), Math.round(c[1]), Math.round(c[2])]
 }
+
+/** What a company's papers are drawn in: panels with white words on them, the lines and edges that pick things out, and headings. */
+export interface Livery {
+  panel: RGB
+  mark: RGB
+  words: RGB
+}
+const all = (c: RGB): Livery => ({ panel: c, mark: c, words: c })
+/** Something quiet, for a company whose badge has no colour in it. */
+const PLAIN = all([38, 56, 84])
+/** To go by the colour that a badge is mostly in. `px`: its picture, four numbers to a dot. */
+export function liveryOf(px: ArrayLike<number>): Livery {
+  const bins = Array.from({ length: 24 }, () => [0, 0, 0, 0])
+  let inked = 0
+  for (let i = 0; i + 3 < px.length; i += 4) {
+    const [r, g, b, a] = [px[i], px[i + 1], px[i + 2], px[i + 3]]
+    const [hi, lo] = [Math.max(r, g, b), Math.min(r, g, b)]
+    // the paper it is on
+    if (a < 128 || lo > 236) continue
+    inked++
+    const by = hi - lo
+    if (by < 45) continue
+    const hue = hi === r ? ((g - b) / by + 6) % 6 : hi === g ? (b - r) / by + 2 : (r - g) / by + 4
+    const bin = bins[Math.min(23, Math.floor(hue * 4))]
+    bin[0] += r * by
+    bin[1] += g * by
+    bin[2] += b * by
+    bin[3] += by
+  }
+  const best = bins.reduce((a, x) => (x[3] > a[3] ? x : a))
+  // a speck of colour on a black badge is not what it looks like
+  if (best[3] <= inked * 6) return PLAIN
+  const c: RGB = [Math.round(best[0] / best[3]), Math.round(best[1] / best[3]), Math.round(best[2] / best[3])]
+  // a yellow brought down far enough for white words is mud: it is kept as it is, for the edges, and goes with black
+  if (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 150) return { panel: [30, 32, 37], mark: c, words: INK }
+  return all(darkened(c))
+}
+export function badgeColours(src: string | undefined): Promise<Livery> {
+  if (!src?.startsWith('data:image')) return Promise.resolve(PLAIN)
+  return new Promise((res) => {
+    const img = new Image()
+    img.onload = () => {
+      const c = document.createElement('canvas')
+      c.width = c.height = 64
+      const ctx = c.getContext('2d', { willReadFrequently: true })
+      if (!ctx) return res(PLAIN)
+      ctx.drawImage(img, 0, 0, 64, 64)
+      try {
+        res(liveryOf(ctx.getImageData(0, 0, 64, 64).data))
+      } catch {
+        res(PLAIN)
+      }
+    }
+    img.onerror = () => res(PLAIN)
+    img.src = src
+  })
+}
+/** So much of a colour on white paper. */
+export const tint = (c: RGB, much: number): RGB => c.map((x) => Math.round(255 - (255 - x) * much)) as RGB

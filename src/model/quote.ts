@@ -8,7 +8,7 @@ import { uid } from './ops'
 import { localToday } from './progress'
 import { proposedAt, proposedRows } from './proposed'
 import { who } from '../platform/who'
-import type { HeldRow, Price, Project, Quote, Settings, Trade } from './types'
+import type { Bank, HeldRow, Price, Project, Quote, Settings, Trade } from './types'
 
 export const defaultTrade = (): Trade => ({ prices: {}, rate: 45, markup: 15, validDays: 30, dueDays: 14, detail: 'sections', terms: '', payTo: '', quoteSeq: 1, invoiceSeq: 1 })
 
@@ -144,6 +144,7 @@ function addUp(q: Quote, all: readonly HeldRow[]): Sums {
 export const heldOf = (as: Sums, t: Trade): NonNullable<Quote['held']> => ({
   ...(who() ? { by: who() } : {}),
   rows: as.rows.map((r) => ({ key: r.key, group: r.group, label: r.label, ...(r.kind ? { kind: r.kind } : {}), qty: r.counted, ...(r.cost !== undefined ? { cost: r.cost } : {}), mins: r.mins, ...(r.guess ? { guess: true as const } : {}) })),
+  ...(t.bank ? { bank: t.bank } : {}),
   ...(t.payTo ? { payTo: t.payTo } : {}),
   ...(t.vatNo ? { vatNo: t.vatNo } : {}),
 })
@@ -180,8 +181,23 @@ export function recount(p: Project, q: Quote, prices: Prices): void {
   keepWhere(p, q)
 }
 
+/** How an invoice is to be paid. */
+export type Pay = Pick<Trade, 'bank' | 'payTo'>
 /** Where it is to be paid, and the VAT number on it: one's own, or those of whoever made it. */
-export const paidTo = (p: Pick<Project, 'from'>, q: Quote, t: Trade): { payTo: string; vatNo?: string } => (byOthers(p, q) ? { payTo: q.held?.payTo ?? '', vatNo: q.held?.vatNo } : { payTo: t.payTo, vatNo: t.vatNo })
+export const paidTo = (p: Pick<Project, 'from'>, q: Quote, t: Trade): Pay & { vatNo?: string } => (byOthers(p, q) ? { bank: q.held?.bank, payTo: q.held?.payTo ?? '', vatNo: q.held?.vatNo } : { bank: t.bank, payTo: t.payTo, vatNo: t.vatNo })
+
+/** A sort code as it is written on a card. Anything else is left as it was typed. */
+export const neatSort = (x: string): string => (/^[\d\s-]+$/.test(x) && x.replace(/\D/g, '').length === 6 ? x.replace(/\D/g, '').replace(/(..)(..)(..)/, '$1-$2-$3') : x.trim())
+/** The account, a line at a time, with what each is called. */
+export const bankLines = ({ bank }: Pay): [string, string][] =>
+  ([['Account name', bank?.name], ['Bank', bank?.at], ['Sort code', bank?.sort && neatSort(bank.sort)], ['Account number', bank?.account]] as const).flatMap(([name, x]) => (x?.trim() ? [[name, x.trim()]] : []))
+/** Whether an invoice says how it is to be paid. */
+export const saysHow = (x: Pay): boolean => bankLines(x).length > 0 || !!x.payTo.trim()
+/** The same in words, to go in a message. `no`: the invoice, to be put with the money. */
+export const howToPay = (x: Pay, no: string): string => {
+  const bank = bankLines(x)
+  return [...bank.map((b) => b.join(': ')), bank.length ? `Reference: ${no}` : '', x.payTo.trim()].filter(Boolean).join('\n')
+}
 
 /** The app's own numbers: Q0012, INV0012. */
 export const numberFor = (kind: 'quote' | 'invoice', n: number): string => `${kind === 'invoice' ? 'INV' : 'Q'}${String(n).padStart(4, '0')}`
