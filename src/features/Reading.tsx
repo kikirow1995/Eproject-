@@ -58,7 +58,9 @@ function QuickBar(props: { at: RefObject<HTMLInputElement | null>; quick: Quick[
       const el = bar.current
       if (!box || !el) return
       const vv = window.visualViewport
-      const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight
+      // what the page has been fitted to, and not the keyboard of an app beside this one
+      const less = document.documentElement.classList.contains('fit') || (vv?.scale ?? 1) > 1.05
+      const bottom = vv && less ? vv.offsetTop + vv.height : window.innerHeight
       const h = el.offsetHeight
       // under the box, unless the keyboard or the edge of the screen is there
       el.style.top = `${box.bottom + 4 + h <= bottom ? box.bottom + 4 : box.top - 4 - h}px`
