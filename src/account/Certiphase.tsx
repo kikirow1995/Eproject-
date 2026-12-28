@@ -12,7 +12,7 @@ import { install, installState } from '../platform/install'
 import { storage } from '../platform/storage'
 import { ask, db, here, leave, sorry } from './api'
 import { drawnFrom, projectFor } from './certiphaseJobs'
-import { link, linkSoon, onChanged } from './certiphaseLink'
+import { bringAgain, link, linkSoon, onChanged } from './certiphaseLink'
 import { own } from './certiphaseOwn'
 import { ADDRESS, setSide } from './side'
 import { goOutBy, toEProject } from './Sides'
@@ -68,7 +68,7 @@ const andLink = <A extends unknown[], T>(fn: (...x: A) => Promise<T>) => async (
   linkSoon(1000)
   return got
 }
-const ownHere: NonNullable<NonNullable<Host['eproject']>['own']> = { ...own, turn: andLink(own.turn), back: andLink(own.back) }
+const ownHere: NonNullable<NonNullable<Host['eproject']>['own']> = { ...own, turn: andLink((c) => (own.isHere(c) || !c.there ? own.turn(c) : bringAgain(c))), back: andLink(own.back) }
 
 const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 'may'>): Host => ({
   me: { id: me.id, name: me.name, email: me.email, boss: me.role === 'creator' },

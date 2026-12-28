@@ -71,6 +71,17 @@ export interface Linked {
   gone: number
 }
 
+/** A certificate that is filed here, as it is asked about there. */
+export interface Held {
+  id: string
+  /** What it goes by there, or went by. */
+  there?: string
+  kind: string
+  /** Its PDF: which file, and where that is now. */
+  file: string
+  path: string
+}
+
 export interface Host {
   me: { id: ID; name: string; email: string; boss: boolean }
   backend: Backend
@@ -85,18 +96,18 @@ export interface Host {
       /** Copy what was deleted here once more. */
       again(): Promise<void>
     }
-    /** Certificates completed in another app, turned into the company's own: here and there, as they are the same ones. Each is known by its id there. Only for the creator. */
+    /** Certificates completed in another app, turned into the company's own: here and there, as they are the same ones. One that has been taken off there is put there again. Only for the creator. */
     own?: {
       /** What can be done with one: turned into their own, or back into the PDF it was. Nothing, where it is neither. */
-      look(cert: string): Promise<'turn' | 'back' | undefined>
-      /** The ones filed as a PDF that nobody has tried to turn into anything, or has said to leave. */
-      waiting(): Promise<string[]>
-      /** Whether it could be: not every PDF is one that can be read as a whole. Its new PDF is here once this has come back, if there is signal. */
-      turn(cert: string): Promise<boolean>
-      back(cert: string): Promise<void>
-      leave(certs: string[]): Promise<void>
+      look(cert: Held): Promise<'turn' | 'back' | undefined>
+      /** Which of these are filed as a PDF that nobody has tried to turn into anything, or has said to leave, by their ids here. */
+      waiting(certs: Held[]): Promise<string[]>
+      /** Nothing, once it is their own and its new PDF is here. Otherwise what was in the way, in words to be shown: not every PDF is one that can be read as a whole. */
+      turn(cert: Held): Promise<string | undefined>
+      back(there: string): Promise<void>
+      leave(certs: Held[]): Promise<void>
       /** Open one there, with a way back here kept in sight. */
-      open(cert: string): unknown
+      open(there: string): unknown
     }
     jobs(): Drawn[]
     /** Who one of them is for, and all that is written down about them. */

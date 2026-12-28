@@ -5,10 +5,10 @@
 import { Eye, FileCheck2, FileText, Paperclip, PenLine, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { addFile, blobOf, known, MOST, PDF, type Ready, ready } from '../data/files'
-import { add, del, set, theHost, useFull, useMe, useRow, useRows } from '../data/store'
+import { add, del, set, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import { CERT_KINDS } from '../model/choices'
 import { plainName, toPick } from '../model/jobs'
-import { originalOf } from '../model/own'
+import { heldAs, originalOf, ownTwin } from '../model/own'
 import type { Cert, Filed, ID } from '../model/types'
 import { addMonths, today } from '../model/when'
 import { Btn, Chip, Choose, Named, Note, Seg, Sheet, sure, Text, useAsked } from '../ui/kit'
@@ -22,6 +22,12 @@ const LONG = 15000
 /** Whose certificate it becomes, to whoever is reading this. */
 const whoseOwn = (boss: boolean) => (boss ? 'one of your own certificates' : 'one of the company’s own certificates')
 const inTime = <T,>(p: Promise<T> | undefined): Promise<T | undefined> => Promise.race([Promise.resolve(p).catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, LONG))])
+
+const takeOff = (c: Cert) => {
+  del('certs', c.id)
+  close()
+  say('Removed', { name: 'Undo', act: () => add('certs', c) })
+}
 
 export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Cert }) {
   const me = useMe()
@@ -196,11 +202,7 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
       {was && mine && (
         <Btn
           as="bad"
-          onClick={() => {
-            del('certs', was.id)
-            close()
-            say('Removed', { name: 'Undo', act: () => add('certs', was) })
-          }}
+          onClick={() => takeOff(was)}
         >
           <Trash2 size={16} />
           Delete certificate
@@ -226,46 +228,59 @@ function Original({ of }: { of: Filed }) {
 function Turn({ of, file }: { of: Cert; file: Filed }) {
   const own = theHost().eproject?.own
   const links = useRows('links')
-  // one whose PDF was put here by hand is known by the link alone
-  const id = of.eproject ?? links.find((l) => l.cert_id === of.id)?.eproject
-  const { got } = useAsked(async () => (own && id ? own.look(id).catch(() => undefined) : undefined), [id, file.path])
+  const certs = useRows('certs')
+  const files = useCp((s) => s.all.files)
+  const held = heldAs(of, file, links)
+  const { got } = useAsked(async () => (own && held ? own.look(held).catch(() => undefined) : undefined), [held?.there, file.path])
   const [busy, setBusy] = useState(false)
-  if (!own || !id || !got) return originalOf(file) ? <Note as="good">Completed in another app, and converted to {whoseOwn(false)}. The original PDF is kept with it.</Note> : null
+  const [why, setWhy] = useState<string>()
+  if (!own || !held) return originalOf(file) ? <Kept /> : null
+  const twin = ownTwin(of, certs, files)
+  if (twin)
+    return (
+      <Note as="info">
+        <b className="cp-b">Your own version of this certificate is also filed.</b> This copy is only the PDF from the other app{originalOf(files[twin.file_id!]) ? ', and the same PDF is kept with your own version' : ''}.
+        <div className="cp-btns" style={{ marginTop: 8 }}>
+          <Btn small as="lead" onClick={() => (close(), open(<CertForm was={twin} />))}><FileCheck2 size={16} />Open your own version</Btn>
+          <Btn small onClick={() => takeOff(of)}><Trash2 size={15} />Delete this copy</Btn>
+        </div>
+      </Note>
+    )
+  if (!got) return originalOf(file) ? <Kept /> : null
   const turn = async () => {
     setBusy(true)
-    try {
-      const done = await own.turn(id)
-      if (!done) say('This one could not be read box for box, so it stays as a PDF.')
-      else {
-        close()
-        say('Converted to your own certificate')
-      }
-    } catch (e) {
-      oops(e)
-    }
+    setWhy(undefined)
+    const not = await own.turn(held).catch((e: Error) => e.message || 'Something went wrong.')
     setBusy(false)
+    if (not) return setWhy(not)
+    close()
+    say('Converted to your own certificate')
   }
   const back = () =>
     sure({
       title: 'Keep only the original PDF?',
       children: 'Your own version is removed here and in EProject, with anything you have corrected on it. The original PDF takes its place. You can convert it again at any time.',
       yes: 'Keep only the original',
-      act: () => void own.back(id).then(() => (close(), say('Kept as the original PDF')), oops),
+      act: () => void own.back(held.there!).then(() => (close(), say('Kept as the original PDF')), oops),
     })
   return got === 'turn' ? (
-    <Note as="info">
-      <b className="cp-b">Completed in Tysoft EasyCert.</b> It can become one of your own certificates, with everything that is on it. The original PDF is kept.
-      <div className="cp-btns" style={{ marginTop: 8 }}>
-        <Btn small as="lead" busy={busy} onClick={() => void turn()}><FileCheck2 size={16} />Convert to your own</Btn>
-      </div>
-    </Note>
+    <>
+      <Note as="info">
+        <b className="cp-b">Completed in Tysoft EasyCert.</b> It can become one of your own certificates, with everything that is on it. The original PDF is kept.
+        <div className="cp-btns" style={{ marginTop: 8 }}>
+          <Btn small as="lead" busy={busy} onClick={() => void turn()}><FileCheck2 size={16} />Convert to your own</Btn>
+        </div>
+      </Note>
+      {why && <Note as="warn"><b className="cp-b">Not converted.</b> {why}</Note>}
+    </>
   ) : (
     <Note as="good">
       <b className="cp-b">One of your own certificates.</b> It was completed in Tysoft EasyCert and converted. Anything that needs correcting is corrected in EProject, and is updated here.
       <div className="cp-btns" style={{ marginTop: 8 }}>
-        <Btn small onClick={() => void leaveFor(() => own.open(id), true).catch(oops)}><PenLine size={15} />Open in EProject</Btn>
+        <Btn small onClick={() => void leaveFor(() => own.open(held.there!), true).catch(oops)}><PenLine size={15} />Open in EProject</Btn>
         <Btn small onClick={back}><Undo2 size={15} />Keep only the original</Btn>
       </div>
     </Note>
   )
 }
+const Kept = () => <Note as="good">Completed in another app, and converted to {whoseOwn(false)}. The original PDF is kept with it.</Note>

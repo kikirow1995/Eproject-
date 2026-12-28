@@ -355,11 +355,15 @@ export interface CertPlan {
   /** The same here. */
   put: { project: ID; cert: ID; row: CertRow }[]
   links: LinkRow[]
+  /** One that was taken off here and has been put in again: the one there is this one from now on. `was`: what it went by. */
+  anew: { project: ID; cert: ID; facts: ReturnType<typeof factsOf>; row: CertRow; was: LinkRow[] }[]
   /** With nobody named on them, or with nothing to look at. */
   unnamed: number
   bare: number
 }
 
+/** What one went by here before it was put in again. It is kept, so that one that turns up after all is not taken for another. */
+export const movedOn = (l: LinkRow): LinkRow => ({ id: l.id, kind: l.kind, eproject: l.eproject, client_id: null, cert_id: null, said: { moved: true } })
 export const certLink = (cert: ID, cert_id: ID, project: ID, line: ReturnType<typeof factsOf>, row: ReturnType<typeof factsOf>): LinkRow => ({ id: idFor('link', 'cert', cert), kind: 'cert', eproject: cert, client_id: null, cert_id, said: { project, line: wordsOf(line), row: wordsOf(row) } satisfies SaidCert })
 
 /** The job there that goes with one here: the last one that was made by the day it was issued, where there are several. */
@@ -369,7 +373,7 @@ function jobOf(project: ID, issued: string | null, jobs: readonly JobRow[]): Job
 }
 
 export function planCerts(index: readonly ProjectMeta[], who: ReadonlyMap<string, ID>, there: { clients: readonly Row[]; jobs: readonly JobRow[]; certs: readonly CertRow[]; links: readonly LinkRow[] }): CertPlan {
-  const out: CertPlan = { send: [], bring: [], pair: [], fix: [], put: [], links: [], unnamed: 0, bare: 0 }
+  const out: CertPlan = { send: [], bring: [], pair: [], fix: [], put: [], links: [], anew: [], unnamed: 0, bare: 0 }
   const links = there.links.filter((l) => l.kind === 'cert')
   const byLine = new Map(links.map((l) => [l.eproject, l]))
   const linked = new Set(links.map((l) => l.cert_id))
@@ -377,6 +381,13 @@ export function planCerts(index: readonly ProjectMeta[], who: ReadonlyMap<string
   const taken = new Map(there.certs.filter((r) => r.eproject).map((r) => [r.eproject!, r]))
   const clients = new Map(there.clients.map((c) => [c.id, c]))
   const jobs = new Map(there.jobs.map((j) => [j.id, j]))
+  /** The ones there that were copied from here or to here, and are not here any more. */
+  const lines = new Set(index.flatMap((m) => (m.certs ?? []).map((x) => x.id)))
+  const gone = there.certs.filter((r) => {
+    if (r.superseded || !r.file_id || !r.number.trim()) return false
+    const was = [r.eproject, ...links.filter((l) => l.cert_id === r.id).map((l) => l.eproject)].filter((id): id is string => !!id)
+    return was.length > 0 && !was.some((id) => lines.has(id))
+  })
   /** Every line of a customer's, to find one that is in both. */
   const seen: { x: CertLine; m: ProjectMeta; client?: ID }[] = []
 
@@ -418,6 +429,13 @@ export function planCerts(index: readonly ProjectMeta[], who: ReadonlyMap<string
       }
       // replaced already: only the one that stands is wanted
       if (x.old) continue
+      // only one that came in as a PDF: one that is made here says something else each time it is made
+      const again = x.file || x.from ? gone.findIndex((r) => r.kind === facts.kind && r.number.trim().toLowerCase() === facts.number.trim().toLowerCase() && (r.job_id ? r.job_id === job?.id || (!!client && jobs.get(r.job_id)?.client_id === client) : !!client && r.client_id === client)) : -1
+      if (again >= 0) {
+        const [r] = gone.splice(again, 1)
+        out.anew.push({ project: m.id, cert: x.id, facts, row: r, was: links.filter((l) => l.cert_id === r.id) })
+        continue
+      }
       if (job) out.send.push({ project: m.id, cert: x.id, facts, job_id: job.id, client_id: null })
       else if (client) out.send.push({ project: m.id, cert: x.id, facts, job_id: null, client_id: client })
       // where it has a name, they were deleted there

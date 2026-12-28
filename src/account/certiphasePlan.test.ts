@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { idFor } from '../certiphase/model/ids'
 import type { CertLine, Party, ProjectMeta } from '../model/types'
 import { ownPath } from '../certiphase/model/own'
-import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, oldFiles, oldPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
+import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, movedOn, oldFiles, oldPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
 import { withTheirs } from './theirs'
 
 const PAT: Party = { name: 'Pat Lowe', phone: '07700 900123', email: 'pat@example.com', address: '4 Mill Lane\nOtley', postcode: 'LS21 1AA' }
@@ -286,6 +286,33 @@ describe('a certificate from there', () => {
   })
   it('is the form it says it is, where it can only be the one', () => {
     expect([formFor(KIND.eicr), formFor(KIND.eic), formFor('Fire alarm certificate'), formFor('Building control notice')]).toEqual(['eicr', 'eic', 'other', 'other'])
+  })
+})
+
+describe('one that was taken off here and has been put in again', () => {
+  const was: LinkRow = { id: 'l', kind: 'cert', eproject: 'old', client_id: null, cert_id: 'x', said: {} }
+  const there = (x: Partial<CertRow> = {}) => cert('x', { client_id: 'r1', eproject: 'old', ...factsOf(line('c1', { no: 'A1' })), ...x })
+  const of = (x: Partial<CertLine>, row = there(), links = [was]) => plan([job('a', PAT, { certs: [line('c1', { no: 'a1 ', ...x })] })], { certs: [row], links })
+  it('is the one that is there already, and is not sent a second time', () => {
+    for (const x of [{ from: true as const }, { file: true as const }]) {
+      const p = of(x)
+      expect([p.send, p.anew.map((y) => [y.project, y.cert, y.row.id, y.was.map((l) => l.id)])]).toEqual([[], [['a', 'c1', 'x', ['l']]]])
+    }
+    expect(of({ from: true }, there(), []).anew).toHaveLength(1)
+    expect(movedOn(was)).toMatchObject({ id: 'l', eproject: 'old', cert_id: null, said: { moved: true } })
+  })
+  it('is only taken for it where it is sure to be the same one', () => {
+    const none = (p: ReturnType<typeof of>) => expect([p.anew.length, p.send.length]).toEqual([0, 1])
+    none(of({ from: true, no: 'A2' }))
+    none(of({ from: true, formId: 'eic' }))
+    none(of({ from: true }, there({ client_id: 'somebody else' })))
+    none(of({ from: true }, there({ file_id: null })))
+    none(of({ from: true }, there({ superseded: true })))
+    // one that is made here says something else each time it is made
+    none(of({}))
+    // and the one that it was copied from is here still
+    const both = plan([job('a', PAT, { certs: [line('old', { no: 'A1', file: true }), line('c1', { no: 'A1', from: true })] })], { certs: [there()], links: [was] })
+    expect([both.anew.length, both.send.map((x) => x.cert)]).toEqual([0, ['c1']])
   })
 })
 

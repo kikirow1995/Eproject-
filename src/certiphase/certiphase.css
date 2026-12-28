@@ -4898,6 +4898,15 @@ button.cp-shot:hover img {
   list-style: none;
 }
 
+/* why something was not done, in a note: which one, and what was in the way */
+.cp-reasons {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* what can be picked out of the other app, with a button on each */
 .cp-offer {
   display: grid;

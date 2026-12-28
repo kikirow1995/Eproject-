@@ -75,24 +75,26 @@ export async function keepCopied(x: Copied): Promise<NonNullable<Certificate['ph
 /** The PDF it is of, just as it came in. */
 export const cameAs = (f: NonNullable<Certificate['file']>): CertFrom['pdf'] => ({ id: f.was ?? f.id, name: f.name, pages: f.pages, size: f.size, ...(f.mark ? { mark: f.mark } : {}) })
 
-/** What turns one that is here as a PDF into a certificate: undefined where nothing here can be made of it. */
-export async function convertible(c: Certificate): Promise<((c: Certificate) => void) | undefined> {
+/** What is in the way of one: its PDF is not to be had or cannot be opened, it was made somewhere else, it is not laid out in a way that is known, or there is no room for its photos. */
+export type InTheWay = 'away' | 'broken' | 'other' | 'unread' | 'room'
+/** What turns one that is here as a PDF into a certificate: undefined where nothing here can be made of it. `not`: told why. */
+export async function convertible(c: Certificate, not?: (why: InTheWay) => void): Promise<((c: Certificate) => void) | undefined> {
   if (!c.file) return undefined
   const from = cameAs(c.file)
   const blob = await getPdf(from.id).catch(() => undefined)
   const pdf = blob && (await openPdf(blob).catch(() => undefined))
-  if (!pdf) return undefined
+  if (!pdf) return void not?.(blob ? 'broken' : 'away')
   try {
     const words: Bit[][] = []
     for (let n = 1; n <= Math.min(pdf.pages, 40); n++) words.push(await pdf.words(n).catch(() => []))
     const x = await readCopy(pdf, words)
-    if (!x) return undefined
+    if (!x) return void not?.(isEasyCert(words) ? 'unread' : 'other')
     // what was put right by hand since it came in stays
     const [was, is] = [readCertificate(words, c.file.name, today()), detailsIn(x)]
     const mine = (now: string, then: string | undefined, next: string) => (now.trim() !== (then ?? '').trim() && now.trim() ? now : next)
     const said: Details = { ...is, number: mine(c.number, was.number, is.number), issued: mine(c.issued ?? '', was.issued, is.issued), client: mine(str(c.data.clientName), was.client, is.client), address: mine(str(c.data.siteAddress), was.address, is.address) }
     const photos = await keepCopied(x)
-    if (!photos) return undefined
+    if (!photos) return void not?.('room')
     const settings = useStore.getState().settings
     return (at) => {
       fillWith(at, x, said, from, photos, settings)
