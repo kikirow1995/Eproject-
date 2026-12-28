@@ -263,10 +263,10 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
       yes: 'Keep only the original',
       act: () => void own.back(held.there!).then(() => (close(), say('Kept as the original PDF')), oops),
     })
-  return got === 'turn' ? (
+  return got !== 'back' ? (
     <>
       <Note as="info">
-        <b className="cp-b">Completed in Tysoft EasyCert.</b> It can become one of your own certificates, with everything that is on it. The original PDF is kept.
+        {got === 'turn' ? <><b className="cp-b">Completed in Tysoft EasyCert.</b> It can become one of your own certificates, with everything that is on it. The original PDF is kept.</> : <><b className="cp-b">Filed as a PDF only.</b> If it was completed in Tysoft EasyCert, it can become one of your own certificates.</>}
         <div className="cp-btns" style={{ marginTop: 8 }}>
           <Btn small as="lead" busy={busy} onClick={() => void turn()}><FileCheck2 size={16} />Convert to your own</Btn>
         </div>

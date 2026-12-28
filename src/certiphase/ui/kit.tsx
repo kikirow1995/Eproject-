@@ -301,8 +301,8 @@ export const Toggle = ({ on, set, children, hint }: { on: boolean; set: (v: bool
     </span>
   </button>
 )
-export const Tick = ({ on, set, children, className }: { on: boolean; set: (v: boolean) => void; children: ReactNode; className?: string }) => (
-  <button type="button" role="checkbox" aria-checked={on} className={cls('cp-check', className)} onClick={() => set(!on)}>
+export const Tick = ({ on, set, children, className, disabled }: { on: boolean; set: (v: boolean) => void; children: ReactNode; className?: string; disabled?: boolean }) => (
+  <button type="button" role="checkbox" aria-checked={on} className={cls('cp-check', className)} disabled={disabled} onClick={() => set(!on)}>
     <i>
       <Check size={14} strokeWidth={3} />
     </i>

@@ -4898,13 +4898,50 @@ button.cp-shot:hover img {
   list-style: none;
 }
 
-/* why something was not done, in a note: which one, and what was in the way */
-.cp-reasons {
+/* certificates to be ticked: what each is, and under it what it was found to be or what was in the way */
+.cp-picks {
   display: grid;
-  gap: 6px;
-  margin: 6px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
+}
+.cp-picks > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+.cp-picks > li > .cp-btn {
+  flex: none;
+  margin-top: 7px;
+}
+.cp-picks .cp-check {
+  flex: 1;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 7px 0;
+}
+.cp-picks .cp-check > i {
+  margin-top: 1px;
+}
+.cp-picks .cp-check:disabled > i {
+  opacity: 0.4;
+}
+.cp-picks .cp-check > .cp-grow {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cp-pick-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--good);
+}
+.cp-pick-not {
+  color: var(--bad);
 }
 
 /* what can be picked out of the other app, with a button on each */

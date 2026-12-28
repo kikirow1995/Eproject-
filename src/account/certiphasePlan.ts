@@ -6,6 +6,7 @@
 // on the other; and somebody who has been deleted there is not put back.
 
 import { LAID_ANEW } from '../certs/oldCopy'
+import type { Held } from '../certiphase/host'
 import { idFor } from '../certiphase/model/ids'
 import { ownName, ownPath } from '../certiphase/model/own'
 import type { Cert as TheirCert, Client as TheirClient, Job as TheirJob, Link } from '../certiphase/model/types'
@@ -333,6 +334,22 @@ export function ownPdfs(index: readonly ProjectMeta[], files: readonly FileRow[]
       return [{ ...one, had: x.id === idFor('from', r.id) ? 'original' : r.eproject === x.id ? 'made here' : 'by hand' }]
     }),
   )
+}
+
+/**
+ * Which of the ones there are only a PDF, by their ids there. It does not matter whether they are on a job here, what they
+ * were filed as or what has been tried with them: any of them can be chosen to be made the company's own. One that was made
+ * here is that already.
+ */
+export function onlyPdfs(index: readonly ProjectMeta[], all: readonly Pick<Held, 'id' | 'path' | 'there'>[]): ID[] {
+  const lines = new Map(index.flatMap((m) => (m.certs ?? []).map((x) => [x.id, x] as const)))
+  return all
+    .filter((c) => {
+      if (ownName(c.path)) return false
+      const x = lines.get(c.there ?? '')
+      return !x || (x.status === 'issued' && !!(x.file || x.from))
+    })
+    .map((c) => c.id)
 }
 
 interface SaidCert {

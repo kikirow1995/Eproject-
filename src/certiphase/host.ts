@@ -98,9 +98,13 @@ export interface Host {
     }
     /** Certificates completed in another app, turned into the company's own: here and there, as they are the same ones. One that has been taken off there is put there again. Only for the creator. */
     own?: {
-      /** What can be done with one: turned into their own, or back into the PDF it was. Nothing, where it is neither. */
-      look(cert: Held): Promise<'turn' | 'back' | undefined>
-      /** Which of these are filed as a PDF that nobody has tried to turn into anything, or has said to leave, by their ids here. */
+      /** What can be done with one: turned into their own, or back into the PDF it was. 'try': it is an EIC or EICR that does not look to be from the other app, or could not be looked at. Nothing, where it is none of these. */
+      look(cert: Held): Promise<'turn' | 'try' | 'back' | undefined>
+      /** Which of these are only a PDF, by their ids here: whatever has been tried with them, and whether or not they are in EProject yet. What was made in EProject is their own already. */
+      pdfs(certs: Held[]): string[]
+      /** Whether one was completed in the other app. Nothing, where its PDF is not to be had just now. */
+      check(cert: Held): Promise<boolean | undefined>
+      /** Which of these were completed there and are still only a PDF, where nobody has said to leave them, by their ids here. */
       waiting(certs: Held[]): Promise<string[]>
       /** Nothing, once it is their own and its new PDF is here. Otherwise what was in the way, in words to be shown: not every PDF is one that can be read as a whole. */
       turn(cert: Held): Promise<string | undefined>

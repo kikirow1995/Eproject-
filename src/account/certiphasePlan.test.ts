@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { idFor } from '../certiphase/model/ids'
 import type { CertLine, Party, ProjectMeta } from '../model/types'
 import { ownPath } from '../certiphase/model/own'
-import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, movedOn, oldFiles, oldPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
+import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, movedOn, oldFiles, oldPdfs, onlyPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
 import { withTheirs } from './theirs'
 
 const PAT: Party = { name: 'Pat Lowe', phone: '07700 900123', email: 'pat@example.com', address: '4 Mill Lane\nOtley', postcode: 'LS21 1AA' }
@@ -286,6 +286,20 @@ describe('a certificate from there', () => {
   })
   it('is the form it says it is, where it can only be the one', () => {
     expect([formFor(KIND.eicr), formFor(KIND.eic), formFor('Fire alarm certificate'), formFor('Building control notice')]).toEqual(['eicr', 'eic', 'other', 'other'])
+  })
+})
+
+describe('the ones there that are only a PDF', () => {
+  const held = (id: string, there?: string, path = `team/job/${id}.pdf`) => ({ id, path, ...(there ? { there } : {}) })
+  const index = [job('p1', { name: 'Mrs Harper' }, { certs: [line('made'), line('pdf', { file: true }), line('old', { file: true, old: true }), line('turned', { from: true }), line('draft', { file: true, status: 'draft' })] })]
+  it('are any that could be chosen: brought over or not, replaced, or taken off here', () => {
+    expect(onlyPdfs(index, [held('a', 'pdf'), held('b'), held('c', 'gone'), held('d', 'old')])).toEqual(['a', 'b', 'c', 'd'])
+  })
+  it('are those that are the company’s own here, where the PDF there has not followed', () => {
+    expect(onlyPdfs(index, [held('a', 'turned'), held('b', 'turned', ownPath('x-1'))])).toEqual(['a'])
+  })
+  it('are never one that was made here, or that is not issued', () => {
+    expect(onlyPdfs(index, [held('a', 'made'), held('b', 'draft'), held('c', 'gone', ownPath('y-1'))])).toEqual([])
   })
 })
 

@@ -6,6 +6,7 @@ import { type ReactNode, useState } from 'react'
 import { addFile, handOver } from '../data/files'
 import { add, set, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import { bitsOf, folderOf, missing } from '../model/archive'
+import { shortKind } from '../model/choices'
 import { total } from '../model/hours'
 import { byNewest, called, clientOf } from '../model/jobs'
 import { pounds } from '../model/money'
@@ -71,7 +72,6 @@ export function ArchiveSheet({ job: id }: { job: ID }) {
     </Sheet>
   )
 }
-const shortKind = (k: string) => /\(([^)]+)\)/.exec(k)?.[1] ?? k
 const Line = ({ icon: Icon, name, words, short, act }: { icon: LucideIcon; name: string; words: string; short?: string; act?: ReactNode }) => (
   <div className={cls('cp-filing-line', short && 'short')}>
     <Icon size={18} />

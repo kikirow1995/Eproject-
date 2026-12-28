@@ -5,17 +5,18 @@ import { useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { theHost, useCp, useMe, useRows } from '../data/store'
 import { byNewest, callTo, clientOf, matches, oneLine, placeOf, town } from '../model/jobs'
-import { heldAs, ownName, ownTwin } from '../model/own'
+import { ownName } from '../model/own'
+import { shortKind } from '../model/choices'
 import type { Cert } from '../model/types'
 import { addDays, full, today } from '../model/when'
-import { Btn, Card, Empty, Head, Item, LinkBtn, Note, Pill, Search, Seg, useAsked, useSome } from '../ui/kit'
+import { Btn, Card, Empty, Head, Item, LinkBtn, Pill, Search, Seg, useSome } from '../ui/kit'
 import { useWidth } from '../ui/brand'
-import { go, oops, open, say, turn, useNav } from '../ui/nav'
+import { go, open, turn, useNav } from '../ui/nav'
 import { SeeFile } from '../ui/photos'
 import { CertForm } from './CertForm'
+import { Convert, ToConvert } from './Convert'
 import { NewJob } from './JobForm'
 
-const shortKind = (k: string) => /\(([^)]+)\)/.exec(k)?.[1] ?? k
 const Outcome = ({ of }: { of: NonNullable<Cert['outcome']> }) => <Pill look={of === 'satisfactory' ? 'good' : 'bad'}>{of === 'satisfactory' ? 'Satisfactory' : 'Unsatisfactory'}</Pill>
 /** When the next one is due, coloured once it is near. */
 const Due = ({ on, plain }: { on: string; plain?: boolean }) => {
@@ -71,6 +72,7 @@ export function Certs() {
     <div className="cp-page" ref={ref}>
       <Head title="Certificates">
         {me.boss && <Btn icon="Export to spreadsheet" onClick={save}><Download size={16} /></Btn>}
+        {theHost().eproject?.own && <Btn onClick={() => open(<Convert />)}><FileCheck2 size={16} />Convert</Btn>}
         <Btn as="lead" onClick={() => open(<CertForm />)}><Plus size={17} />Add certificate</Btn>
       </Head>
       {me.boss && <Seg full label="Certificates shown" value={due ? 'due' : 'all'} set={(t) => turn({ tab: t })} options={[['all', 'All certificates'], ['due', <>Next due {soon > 0 && <span className="cp-count">{soon}</span>}</>]]} />}
@@ -85,7 +87,7 @@ export function Certs() {
           </div>
         )}
       </div>
-      {me.boss && !due && <Convert certs={certs} />}
+      {me.boss && !due && <ToConvert certs={certs} />}
       <Card className="none">
         {list.length ? (
           <>
@@ -138,60 +140,5 @@ export function Certs() {
       </Card>
       {!me.boss && certs.length > 0 && <p className="cp-3 cp-sm">Certificates from jobs you have been assigned to. <button type="button" className="cp-link" onClick={() => go('jobs', { tab: 'done' })}>View completed jobs</button></p>}
     </div>
-  )
-}
-
-/** The ones that are only a PDF, and could be the company's own: all of them in one go. */
-function Convert({ certs }: { certs: Cert[] }) {
-  const own = theHost().eproject?.own
-  const links = useRows('links')
-  const files = useCp((s) => s.all.files)
-  const held = certs.flatMap((c) => (c.superseded || ownTwin(c, certs, files) ? [] : heldAs(c, files[c.file_id ?? ''], links) ?? []))
-  const { got, again } = useAsked(async (): Promise<string[]> => (own ? own.waiting(held) : []), [certs, links, files])
-  const [at, setAt] = useState('')
-  /** The ones that were not, and what was in the way. */
-  const [not, setNot] = useState<{ id: string; why: string }[]>([])
-  const list = held.filter((h) => got?.includes(h.id))
-  if (!own || (!list.length && !at && !not.length)) return null
-  const all = async () => {
-    setNot([])
-    let done = 0
-    const left: typeof not = []
-    for (const [i, h] of list.entries()) {
-      setAt(`${i + 1} of ${list.length}`)
-      const why = await own.turn(h).catch((e: Error) => e.message || 'Something went wrong.')
-      if (why) left.push({ id: h.id, why })
-      else done++
-    }
-    if (done) say(`${done} converted to your own ${done === 1 ? 'certificate' : 'certificates'}.`)
-    setNot(left)
-    setAt('')
-    again()
-  }
-  const n = list.length
-  return (
-    <>
-      {(n > 0 || at) && (
-        <Note as="info">
-          <b className="cp-b">{n === 1 ? 'One EIC or EICR is' : `${n} EICs and EICRs are`} filed as a PDF only.</b> Any completed in Tysoft EasyCert can become your own certificates, here and in EProject. The originals are kept.
-          <div className="cp-btns" style={{ marginTop: 8 }}>
-            <Btn small as="lead" busy={!!at} onClick={() => void all()}><FileCheck2 size={16} />{at ? `Converting ${at}` : n === 1 ? 'Convert' : `Convert all ${n}`}</Btn>
-            {!at && <Btn small onClick={() => void own.leave(list).then(again)}>Leave as {n === 1 ? 'a PDF' : 'PDFs'}</Btn>}
-          </div>
-        </Note>
-      )}
-      {not.length > 0 && (
-        <Note as="warn">
-          <b className="cp-b">{not.length === 1 ? 'One certificate was not converted.' : `${not.length} certificates were not converted.`}</b>
-          <ul className="cp-reasons">
-            {not.map(({ id, why }) => {
-              const c = certs.find((x) => x.id === id)
-              return <li key={id}>{c && <button type="button" className="cp-link" onClick={() => open(<CertForm was={c} />)}>{[shortKind(c.kind), c.number].filter(Boolean).join(' ')}</button>} {why}</li>
-            })}
-          </ul>
-          <div className="cp-btns" style={{ marginTop: 8 }}><Btn small onClick={() => setNot([])}>Close</Btn></div>
-        </Note>
-      )}
-    </>
   )
 }

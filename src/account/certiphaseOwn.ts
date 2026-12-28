@@ -15,7 +15,7 @@ import { getPdf, getPicture, putPdf } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { db } from './api'
 import { fine, jobAt, mine, putThere, table, takeFrom } from './certiphaseDb'
-import { type CertRow, type FileRow, formFor, type LinkRow, type OwnPdf, ownAt, ownPdfs } from './certiphasePlan'
+import { type CertRow, type FileRow, formFor, type LinkRow, onlyPdfs, type OwnPdf, ownAt, ownPdfs } from './certiphasePlan'
 import { noSignal } from './decide'
 import { useTheirs } from './theirs'
 
@@ -44,7 +44,11 @@ export async function drawnNow({ p, c }: { p: Project; c: Certificate }): Promis
 async function isOneOfThose(pdf: Blob): Promise<boolean> {
   const [{ isEasyCert }, doc] = await Promise.all([import('../certs/easycert'), openPdf(pdf)])
   try {
-    return isEasyCert([await doc.words(1)])
+    if (isEasyCert([await doc.words(1)])) return true
+    // the front page of some says nothing of it, and another page does
+    const words = []
+    for (let n = 1; n <= Math.min(doc.pages, 40); n++) words.push(await doc.words(n).catch(() => []))
+    return isEasyCert(words)
   } finally {
     doc.close()
   }
@@ -143,7 +147,7 @@ export async function follow(cert: ID, on?: OnFile): Promise<string | undefined>
 const EASY = ['eic', 'eicr']
 const AWAY = 'The EProject job that it is on is not on this device yet. Check your connection, then try again in a minute.'
 export const UNREAD = 'It is not laid out in a way that can be read in full, so it stays as a PDF.'
-const WHY: Record<InTheWay, string> = {
+export const WHY: Record<InTheWay, string> = {
   away: 'Its PDF could not be downloaded. Check your connection, then try again.',
   broken: 'Its PDF could not be opened, so it stays as it is.',
   other: 'It was not completed in Tysoft EasyCert, so it stays as a PDF.',
@@ -160,31 +164,50 @@ async function pdfFor(f: NonNullable<Certificate['file']>, path: string): Promis
   await putPdf(id, there).catch(() => {})
   return there
 }
+/** What it goes by on the list of ones to leave: one that is on no job here goes by what it is there. */
+const keyOf = (c: Held): ID => (c.there && at(c.there) ? c.there : c.id)
+/** What each has been found to be since the app was opened. */
+const found = new Map<ID, boolean>()
+/** Whether one there was completed in the app that these come from. Undefined where its PDF is not to be had. */
+export async function check(c: Held): Promise<boolean | undefined> {
+  const had = found.get(c.file)
+  if (had !== undefined) return had
+  const got = c.there ? at(c.there) : undefined
+  const is = got?.x.file && (await jobAt(got.job))?.certificates.find((y) => y.id === c.there)
+  const blob = (is && is.file && (await pdfFor(is.file, c.path))) || (ownName(c.path) ? undefined : await takeFrom(c.path).catch(() => undefined))
+  if (!blob) return undefined
+  // one that cannot be opened is no more than a PDF
+  const yes = await isOneOfThose(blob).catch(() => false)
+  found.set(c.file, yes)
+  return yes
+}
 /** For the certificates page there. */
 export const own = {
   /** Whether it is on a job here, by what it goes by there. */
   isHere: (c: Held): boolean => !!c.there && !!at(c.there),
-  async look(c: Held): Promise<'turn' | 'back' | undefined> {
+  check,
+  pdfs: (all: Held[]): ID[] => onlyPdfs(mine(), all),
+  async look(c: Held): Promise<'turn' | 'try' | 'back' | undefined> {
     const got = c.there && at(c.there)
-    // what it was copied to has been taken off here: it can still be made the company's own, and is put on a job again
-    if (!got) return c.there && allHere() && !ownName(c.path) && EASY.includes(formFor(c.kind)) && (await isOneOfThose(await takeFrom(c.path)).catch(() => false)) ? 'turn' : undefined
-    if (got.x.status !== 'issued') return undefined
     // it is, and its PDF there is still to follow
-    if (got.x.from) return ownName(c.path) || (await leftSo()).has(c.file) ? 'back' : 'turn'
-    if (!got.x.file || !EASY.includes(got.x.formId)) return undefined
-    const is = (await jobAt(got.job))?.certificates.find((y) => y.id === c.there)
-    const blob = is?.file && (await pdfFor(is.file, c.path))
-    return blob && (await isOneOfThose(blob).catch(() => false)) ? 'turn' : undefined
+    if (got && got.x.from) return ownName(c.path) || (await leftSo()).has(c.file) ? 'back' : 'turn'
+    if (!onlyPdfs(mine(), [c]).length) return undefined
+    return (await check(c)) ? 'turn' : EASY.includes(formFor(c.kind)) ? 'try' : undefined
   },
   async waiting(all: Held[]): Promise<ID[]> {
     const as = await leftSo()
-    return all
-      .filter((c) => {
-        const got = c.there && at(c.there)
-        if (got) return got.x.status === 'issued' && !!got.x.file && !got.x.old && EASY.includes(got.x.formId) && !as.has(got.x.id)
-        return !!c.there && allHere() && !ownName(c.path) && EASY.includes(formFor(c.kind)) && !as.has(c.id)
-      })
-      .map((c) => c.id)
+    const only = new Set(onlyPdfs(mine(), all))
+    const out: ID[] = []
+    for (const c of all) {
+      const got = c.there && at(c.there)
+      // one that is on no job here may only be on its way, until everything has been gone through
+      if (!only.has(c.id) || as.has(keyOf(c)) || !EASY.includes(formFor(c.kind)) || (got ? got.x.old || !got.x.file : !allHere())) continue
+      const is = await check(c)
+      if (is) out.push(c.id)
+      // somebody else's: there is nothing to ask about it, now or the next time
+      else if (is === false) await leave(keyOf(c))
+    }
+    return out
   },
   async turn(c: Held): Promise<string | undefined> {
     const got = c.there && at(c.there)
@@ -212,8 +235,7 @@ export const own = {
     await leave(cert)
     await follow(cert)
   },
-  // one that is on no job here goes by what it is there
-  leave: (all: Held[]) => leave(...all.map((c) => (c.there && at(c.there) ? c.there : c.id))),
+  leave: (all: Held[]) => leave(...all.map(keyOf)),
   async open(cert: ID): Promise<void> {
     const got = at(cert)
     if (!got) return

@@ -12,6 +12,7 @@ import type { Held } from '../certiphase/host'
 import { idFor } from '../certiphase/model/ids'
 import { placeOf } from '../certiphase/model/jobs'
 import { ownName } from '../certiphase/model/own'
+import { splitAddress } from '../model/address'
 import { newProject } from '../model/ops'
 import { nameKey } from '../model/party'
 import { addQuietly, barely, isAside, migrate, putIn, useStore } from '../model/store'
@@ -20,7 +21,7 @@ import { idleFor } from '../platform/beside'
 import { storage } from '../platform/storage'
 import { db } from './api'
 import { fine, jobAt, mine, putThere, table, takeFrom } from './certiphaseDb'
-import { follow, leave, original, ownDue, putOwn, UNREAD } from './certiphaseOwn'
+import { check, follow, leave, original, ownDue, own, putOwn, UNREAD, WHY } from './certiphaseOwn'
 import { type CertPlan, type CertRow, type ClientPlan, certLink, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, type LinkRow, movedOn, ownAt, planCerts, pdfOf, planClients, type Row } from './certiphasePlan'
 import { redraws } from './certiphaseRedraw'
 import { noSignal } from './decide'
@@ -150,8 +151,16 @@ async function send(x: CertPlan['send'][number]): Promise<void> {
   await putLinks([certLink(c.id, id, x.project, x.facts, x.facts)])
 }
 
+type Bring = Omit<CertPlan['bring'][number], 'job' | 'client'> & {
+  client?: Row
+  job?: FullJob
+  /** It was here before, as this. */
+  was?: ID
+  /** Somebody has chosen it to be made one of the company's own, and it is not to be brought in as anything less. What to say where nothing can be made of it. */
+  must?: string
+}
 /** One from there, put on a job here as a certificate brought in from outside: one of the company's own, where it was made in an app whose certificates can be. */
-async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob; /** It was here before, as this, and is only wanted as one of the company's own. */ was?: ID }): Promise<ID> {
+async function bring(x: Bring): Promise<ID> {
   const file = fine(await db.from('cp_files').select('path,name,type').eq('id', x.row.file_id!).maybeSingle()) as { path: string; name: string; type: string } | null
   if (!file || !/^image\/|^application\/pdf$/.test(file.type)) throw new Error('That is not a PDF or a photo.')
   const blob = await takeFrom(file.path)
@@ -159,15 +168,20 @@ async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob
   const ending = file.type === 'application/pdf' ? 'pdf' : 'jpg'
   const got = await readIn([new File([blob], file.name || `certificate.${ending}`, { type: file.type })])
   if (!got.pdf) throw new Error(got.wrong ?? 'That could not be opened.')
-  const { row, client } = x
+  const { row } = x
+  if (x.must && !got.copy) throw new Stays(got.pdf.shut ? WHY.broken : x.must)
+  // what it was filed as goes by what whoever put it there has said, unless it has been chosen for what it is
+  const kind = x.must ? KIND[got.copy!.formId] : row.kind
+  // a job with nobody down for it: the certificate says who it was for
+  const client: Pick<Row, 'name' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode'> & { kind?: Row['kind'] } = x.client ?? { name: got.said.client.trim(), phone: '', phone2: '', email: '', ...splitAddress(got.said.address) }
+  if (!client.name.trim()) throw new Stays('Its job has no client, and the certificate does not name one. Add the client to the job, then try again.')
   const place = x.job ? placeOf(x.job as never, client as never) : { name: '', address: client.address, postcode: client.postcode }
   const site = [place.name, place.address].map((s) => s.trim()).filter(Boolean).join('\n')
-  const formId = formFor(row.kind)
-  const said = { formId, kind: row.kind, number: row.number, issued: row.issued_on ?? '', due: row.next_on ?? '', result: row.outcome === 'unsatisfactory' ? ('bad' as const) : row.outcome === 'satisfactory' ? ('ok' as const) : ('' as const), client: client.name.trim(), address: [site, place.postcode].filter(Boolean).join('\n'), by: '' }
+  const formId = formFor(kind)
+  const said = { formId, kind, number: row.number, issued: row.issued_on ?? '', due: row.next_on ?? '', result: row.outcome === 'unsatisfactory' ? ('bad' as const) : row.outcome === 'satisfactory' ? ('ok' as const) : ('' as const), client: client.name.trim(), address: [site, place.postcode].filter(Boolean).join('\n'), by: '' }
   // what was taken off here is never put back under the same name: it would be taken off again
   const anew = x.was ? [x.was] : []
   const [id, pdf] = [idFor('from', row.id, ...anew), idFor('pdf from', row.id, ...anew)]
-  if (x.was && !(got.copy && KIND[got.copy.formId] === row.kind)) throw new Stays(UNREAD)
   await putPdf(pdf, got.pdf.blob)
   const at = new Date().toISOString()
   const cert: Certificate = {
@@ -181,8 +195,7 @@ async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob
     data: { clientName: said.client, siteAddress: said.address },
     file: fileOf(said, pdf, got.name, got.pdf),
   }
-  // unless whoever put it there has said that it is something else
-  const copy = got.copy && KIND[got.copy.formId] === row.kind ? got.copy : undefined
+  const copy = got.copy && KIND[got.copy.formId] === kind ? got.copy : undefined
   if (copy) {
     const { cameAs, fillWith, keepCopied } = await import('../certs/convert')
     const photos = await keepCopied(copy)
@@ -190,9 +203,7 @@ async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob
     const read = got.said
     if (photos) fillWith(cert, copy, { ...read, number: said.number.trim() || read.number, issued: said.issued || read.issued, client: read.client || said.client, address: read.address || said.address }, cameAs(cert.file!), photos, now().settings)
   }
-  if (x.was && cert.file) throw new Stays('There is not enough room on this device for the photos that are in it. Free some space, or convert it on another device.')
-  // with nothing to be made of it, nobody is asked about it either
-  if (cert.file) await leave(id)
+  if (x.must && cert.file) throw new Stays(WHY.room)
   const key = nameKey(client.name)
   const theirs = mine().filter((m) => nameKey(m.clientName) === key)
   // the job it is on there if that is drawn up here, or one for the same customer at the same place, or the one that was made for their last certificate
@@ -209,14 +220,14 @@ async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob
     p.sitePostcode = place.postcode
     if (client.kind === 'business') p.premises = 'commercial'
     p.certificates = [cert]
-    if (!(await addQuietly(p))) throw new Error('Nothing can be added here just now.')
+    if (!(await addQuietly(p))) throw new Error('A job could not be added in EProject because your membership is not active.')
   }
   // its line here says it in the same way as it will the next time
   const line = now().index.find((m) => m.id === project)?.certs?.find((c) => c.id === id)
   const said_ = line && factsOf(line)
   // what nobody filled in there is on it
-  const more = cert.from && said_ ? Object.fromEntries((['number', 'outcome', 'issued_on', 'next_on'] as const).filter((k) => !row[k] && said_[k]).map((k) => [k, said_[k]])) : {}
-  const facts = { kind: row.kind, number: row.number, outcome: row.outcome, issued_on: row.issued_on, next_on: row.next_on, superseded: false, ...more }
+  const more = { ...(cert.from && said_ ? Object.fromEntries((['number', 'outcome', 'issued_on', 'next_on'] as const).filter((k) => !row[k] && said_[k]).map((k) => [k, said_[k]])) : {}), ...(kind === row.kind ? {} : { kind }) }
+  const facts = { kind, number: row.number, outcome: row.outcome, issued_on: row.issued_on, next_on: row.next_on, superseded: false, ...more }
   fine(await db.from('cp_certs').update({ eproject: id, ...more }).eq('id', row.id))
   await putLinks([certLink(id, row.id, project!, said_ ?? facts, facts)])
   if (cert.from) await putOwn({ file: { ...file, id: row.file_id! }, project: project!, cert: id, had: 'original' })
@@ -224,6 +235,7 @@ async function bring(x: Omit<CertPlan['bring'][number], 'job'> & { job?: FullJob
 }
 /** One that is not to be brought in as anything less than was asked for, and why. */
 class Stays extends Error {}
+const OFFLINE = 'There is no connection. Try again when you are back online.'
 
 /** One that was taken off here and has been put in again: the one there is this one now, and has the PDF of this one. */
 async function rejoin({ project, cert, facts, row, was }: CertPlan['anew'][number]): Promise<void> {
@@ -433,14 +445,18 @@ export function linkSoon(ms = 3000): void {
 }
 
 /**
- * One there whose certificate here has been taken off: put on a job again as one of the company's own, and its PDF there with
- * it. What was in the way, where there was anything.
+ * One there that is on no job here, chosen to be made the company's own: its certificate here has been taken off, or it was
+ * never brought over. It is put on a job as one of theirs, and its PDF there with it. What was in the way, where there was
+ * anything.
  */
 export async function bringAgain(c: Held): Promise<string | undefined> {
   // it may only be that this device has not heard of it yet
   await syncNow()
   for (let n = 0; running && n < 150; n++) await new Promise((r) => setTimeout(r, 200))
+  if (useAccount.getState().offline) return OFFLINE
   if (!ours() || running) return 'The two apps are being brought up to date. Try again in a minute.'
+  const is = await check(c)
+  if (is === undefined) return WHY.away
   running = true
   try {
     const there = await lookThere()
@@ -448,21 +464,23 @@ export async function bringAgain(c: Held): Promise<string | undefined> {
     if (!row?.file_id) return 'It is not filed here any more.'
     const was = there.links.filter((l) => l.kind === 'cert' && l.cert_id === row.id)
     const here = (id: ID) => mine().find((m) => m.certs?.some((x) => x.id === id))
-    if ([row.eproject, ...was.map((l) => l.eproject)].some((id) => id && here(id))) return 'It has just been brought up to date. Try again.'
+    // it was only this device that had not heard of it, or it has been brought over since
+    const now = [row.eproject, ...was.map((l) => l.eproject)].find((id) => id && here(id))
+    if (now) return await own.turn({ ...c, there: now })
     const job = there.jobs.find((j) => j.id === row.job_id)
     const client = there.clients.find((x) => x.id === (row.client_id ?? job?.client_id))
-    if (!client) return 'The job that it is on has no client. Add the client to the job, then try again.'
     const project = job?.eproject && mine().some((m) => m.id === job.eproject) ? job.eproject : undefined
-    const id = await bring({ row, client, was: row.eproject ?? was[0]?.eproject ?? row.id, ...(job ? { job } : {}), ...(project ? { project } : {}) })
+    const gone = row.eproject ?? was[0]?.eproject
+    const id = await bring({ row, must: is ? UNREAD : WHY.other, ...(client ? { client } : {}), ...(gone ? { was: gone } : {}), ...(job ? { job } : {}), ...(project ? { project } : {}) })
     await putLinks(was.filter((l) => l.eproject !== id).map(movedOn))
     return await follow(id, c)
   } catch (e) {
     if (e instanceof Stays) {
-      if (e.message === UNREAD) await leave(c.id)
+      if (e.message === UNREAD || e.message === WHY.other) await leave(c.id)
       return e.message
     }
     console.warn('That one could not be put on a job again:', e)
-    return noSignal(e) ? 'There is no connection. Try again when you are back online.' : 'It could not be converted just now. Try again in a minute.'
+    return noSignal(e) ? OFFLINE : `It could not be converted just now. ${e instanceof Error ? e.message : ''}`.trim()
   } finally {
     running = false
     linkSoon(1000)
