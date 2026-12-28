@@ -2,6 +2,7 @@
 // when it was, who it was for, where it was or what it was, or by anything that was ever written on it.
 
 import { STATUS, called, clientOf, howMany, oneLine, placeOf, plain } from './jobs'
+import { standingOf } from './charge'
 import { balance, owed, pounds, received } from './money'
 import type { All, Cert, Client, Day, ID, Job, Payment, Row } from './types'
 import { dayOf, full, month } from './when'
@@ -29,8 +30,8 @@ export interface Folder {
   left: number
 }
 
-type Bits = { [T in 'certs' | 'payments' | 'notes' | 'files' | 'bills' | 'tasks' | 'materials' | 'visits' | 'times' | 'costs' | 'reviews']: Map<ID, All[T][ID][]> }
-const TABLES = ['certs', 'payments', 'notes', 'files', 'bills', 'tasks', 'materials', 'visits', 'times', 'costs', 'reviews'] as const
+type Bits = { [T in 'certs' | 'payments' | 'charges' | 'notes' | 'files' | 'bills' | 'tasks' | 'materials' | 'visits' | 'times' | 'costs' | 'reviews']: Map<ID, All[T][ID][]> }
+const TABLES = ['certs', 'payments', 'charges', 'notes', 'files', 'bills', 'tasks', 'materials', 'visits', 'times', 'costs', 'reviews'] as const
 let sorted: { all?: All; bits?: Bits } = {}
 /** Everything that is on a job, by the job. Done once each time that anything changes. */
 export function bitsOf(all: All): Bits {
@@ -136,7 +137,7 @@ export function wordsOf(all: All, f: Folder): Hit[] {
     { where: 'Client', words: [c?.name, c?.contact, c?.phone, c?.phone2, c?.email, c?.address, c?.postcode, j.contact, j.contact_phone].filter(Boolean).join(' ') },
     { where: 'Description', words: [j.about, j.access].filter(Boolean).join(' ') },
     ...some('certs', 'Certificates', (x) => [x.kind, x.number, x.outcome, x.issued_on && full(x.issued_on)]),
-    { where: 'Invoice', words: m ? [m.invoice_number, m.po_number && `PO ${m.po_number}`, m.invoice_pence !== null && pounds(owed(m)), m.notes].filter(Boolean).join(' ') : '' },
+    { where: 'Invoice', words: m ? [...(bits.charges.get(j.id) ?? []).flatMap((c) => [c.number, c.other_for]), m.invoice_number, m.po_number && `PO ${m.po_number}`, m.invoice_pence !== null && pounds(owed(m)), m.notes].filter(Boolean).join(' ') : '' },
     ...some('payments', 'Payments', (x) => [pounds(x.pence), x.note]),
     ...some('notes', 'Notes', (x) => [x.text]),
     ...some('tasks', 'Checklist', (x) => [x.text]),
@@ -197,6 +198,8 @@ export function missing(all: All, job: Job): Short[] {
   const bits = bitsOf(all)
   const f = folderOf(all, job)
   const m = all.money[job.id]
+  // charged by the hour, with some of it not charged for yet
+  const left = standingOf(all, job.id)?.due.total ?? 0
   const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`
   const bare = f.certs.filter((x) => !x.superseded && !(x.file_id && all.files[x.file_id])).length
   const bills = (bits.bills.get(job.id) ?? []).filter((b) => b.state === 'new').length
@@ -205,7 +208,7 @@ export function missing(all: All, job: Job): Short[] {
   const out: (Short | false)[] = [
     !f.certs.length && { key: 'certs', words: 'No certificate attached' },
     bare > 0 && { key: 'pdf', words: n(bare, 'certificate without a file', 'certificates without a file') },
-    !m?.invoiced_on && { key: 'invoice', words: 'Not invoiced' },
+    !m?.invoiced_on ? { key: 'invoice', words: left > 0 ? `${pounds(left)} not invoiced` : 'Not invoiced' } : left > 0 && { key: 'invoice', words: `${pounds(left)} still to invoice` },
     !!m?.invoiced_on && !m.paid_on && { key: 'paid', words: f.left > 0 ? `${pounds(f.left)} unpaid` : 'Payment not recorded' },
     bills > 0 && { key: 'bills', words: n(bills, 'supplier invoice to check', 'supplier invoices to check') },
     times > 0 && { key: 'times', words: n(times, 'time entry not approved', 'time entries not approved') },

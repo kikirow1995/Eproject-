@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { del, set, useCp, useFull, useRow, useRows } from '../data/store'
 import { bitsOf, isPutAway } from '../model/archive'
+import { worthOf } from '../model/charge'
 import { CLIENT_KIND } from '../model/choices'
 import { byNewest, callTo, isDone, isLive, mapTo, matches, oneLine, textTo } from '../model/jobs'
 import { balance, pounds, poundsShort } from '../model/money'
@@ -35,12 +36,12 @@ export function Clients() {
       const x = out.get(j.client_id) ?? { jobs: 0, live: 0, worth: 0, last: '' }
       x.jobs++
       if (isLive(j)) x.live++
-      if (isDone(j)) x.worth += Number(all.money[j.id]?.invoice_pence ?? all.money[j.id]?.quote_pence ?? 0)
+      if (isDone(j)) x.worth += worthOf(all, j.id) ?? 0
       if (j.created_at > x.last) x.last = j.created_at
       out.set(j.client_id, x)
     }
     return out
-  }, [jobs, all.money])
+  }, [jobs, all])
   const list = clients.filter((c) => (kind === 'old' ? c.archived : !c.archived && (!kind || c.kind === kind)) && matches(find, c.name, c.contact, c.phone, c.phone2, c.email, c.address, c.postcode)).sort((a, b) => a.name.localeCompare(b.name))
   const [shown, more] = useSome(list, 60)
   const kinds = [...new Set(clients.filter((c) => !c.archived).map((c) => c.kind))]
@@ -128,7 +129,7 @@ export function ClientPage() {
   const theirs = jobs.filter((j) => j.client_id === c.id).sort(byNewest)
   const live = theirs.filter(isLive)
   const past = theirs.filter((j) => !isLive(j))
-  const worth = theirs.filter(isDone).reduce((n, j) => n + Number(all.money[j.id]?.invoice_pence ?? all.money[j.id]?.quote_pence ?? 0), 0)
+  const worth = theirs.filter(isDone).reduce((n, j) => n + (worthOf(all, j.id) ?? 0), 0)
   const owed = theirs.reduce((n, j) => n + balance(all.money[j.id], bitsOf(all).payments.get(j.id) ?? []), 0)
   const mine = new Set(theirs.map((j) => j.id))
   const papers = certs.filter((x) => x.client_id === c.id || mine.has(x.job_id ?? '')).sort((a, b) => ((a.issued_on ?? '') < (b.issued_on ?? '') ? 1 : -1))
@@ -150,7 +151,7 @@ export function ClientPage() {
           </div>
           {live.length > 0 && <Card className="none" title="Open jobs"><div className="cp-list">{live.map((j) => <JobRow key={j.id} job={j} theirs />)}</div></Card>}
           <Card className="none" title="Job history">
-            {past.length ? <div className="cp-list">{past.map((j) => <JobRow key={j.id} job={j} theirs more={<span className="cp-b cp-num">{all.money[j.id]?.quote_pence ? pounds(all.money[j.id].quote_pence) : ''}</span>} />)}</div> : <Empty title="No completed jobs" />}
+            {past.length ? <div className="cp-list">{past.map((j) => <JobRow key={j.id} job={j} theirs more={<span className="cp-b cp-num">{worthOf(all, j.id) ? pounds(worthOf(all, j.id)) : ''}</span>} />)}</div> : <Empty title="No completed jobs" />}
           </Card>
           <DrawnFor client={c} jobs={theirs} />
         </div>

@@ -6,6 +6,7 @@ import { clockOn, useOn } from '../data/acts'
 import { add, del, set, theHost, useChoices, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import { MATERIAL_STATE, TIME_KIND } from '../model/choices'
 import { isPutAway } from '../model/archive'
+import { isHourly } from '../model/charge'
 import { total, worked } from '../model/hours'
 import { byNewest, called, howMany, isDone, isLive, midway, oneLine, placeOf, plainName, STATUS, textTo, whatsappTo } from '../model/jobs'
 import { balance, owed, pounds } from '../model/money'
@@ -27,6 +28,7 @@ import { CertForm } from './CertForm'
 import { AddMaterial, AddNote, BillRow, inFull, PhotosFor } from './JobSheets'
 import { ArchiveSheet, AttachCerts, bringBack, bringCert, InArchive, JobFile, useIssued } from './ArchiveSheet'
 import { AddReview } from './Bonus'
+import { Invoices, type Priced, Pricing, reprice, Statement, UNPRICED, WhereItStands } from './Charges'
 import { PaidCard, TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
 import { ReportSheet } from './ReportSheet'
@@ -124,9 +126,12 @@ function Top({ job }: { job: Job }) {
 /** What the creator is likely to want next, which goes by how the job stands. */
 function BossDoes({ job }: { job: Job }) {
   const on = useOn()
+  const been = useRows('times').some((t) => t.job_id === job.id)
   return (
     <>
       {(job.status === 'new' || job.status === 'unfinished') && <Btn as="lead" onClick={() => open(<BookIn job={job.id} />)}><CalendarPlus size={16} />Schedule visit</Btn>}
+      {/* somebody has been there with nothing scheduled: whether it is finished is still to be said */}
+      {been && (job.status === 'new' || job.status === 'unfinished') && <Btn onClick={() => openWrap(job)}>Update status</Btn>}
       {job.status === 'finished' && <Btn as="lead" onClick={() => open(<ArchiveSheet job={job.id} />)}><Archive size={16} />Archive job</Btn>}
       {(job.status === 'booked' || job.status === 'going') && (on?.job_id === job.id ? <Btn as="lead" onClick={() => openWrap(job)}>Update status</Btn> : <Btn as="lead" onClick={() => openWrap(job, 'finished')}><CheckCheck size={16} />Mark as completed</Btn>)}
       {job.status !== 'closed' && <Btn onClick={() => open(<EditJob job={job} />)}><Pencil size={16} />Edit</Btn>}
@@ -180,6 +185,8 @@ function Overview({ job }: { job: Job }) {
   const nowISO = new Date().toISOString()
   const signed = useRows('files').filter((f) => f.job_id === job.id && f.kind === 'signature')
   return (
+    <>
+    {me.boss && <WhereItStands job={job} />}
     <div className="cp-cols">
       <div className="cp-col">
         <Card title="Description of work" more={job.kind && <Pill>{job.kind}</Pill>}>
@@ -232,6 +239,7 @@ function Overview({ job }: { job: Job }) {
         {me.boss && isDone(job) && <AskReview job={job} />}
       </div>
     </div>
+    </>
   )
 }
 
@@ -550,27 +558,47 @@ function Certs({ job }: { job: Job }) {
   )
 }
 
-/** What it is worth, what it has cost, and what is left. Only the creator has this. */
+/** How it is charged, what has been charged and paid, and what is left of it. Only the creator has this. */
 function MoneyFor({ job }: { job: Job }) {
+  const m = useRow('money', job.id)
+  const priced: Priced = { ...UNPRICED, ...m }
+  const put = (x: Parameters<typeof set<'money'>>[2]) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
+  if (!isHourly(m)) return <Fixed job={job} />
+  return (
+    <>
+      <WhereItStands job={job} whole />
+      <div className="cp-cols even">
+        <div className="cp-col"><Statement job={job} /></div>
+        <div className="cp-col">
+          <Invoices job={job} />
+          <PaidCard job={job.id} />
+          <Card title="Pricing">
+            <div className="cp-col">
+              <Pricing value={priced} set={(x) => reprice(job.id, x)} />
+              <Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />
+              <Saved area label="Financial notes" value={m?.notes ?? ''} save={(notes) => put({ notes })} />
+            </div>
+          </Card>
+          <Profitability job={job} />
+        </div>
+      </div>
+    </>
+  )
+}
+/** For one at an agreed price. */
+function Fixed({ job }: { job: Job }) {
   const m = useRow('money', job.id)
   const had = usePaid(job.id)
   const full_ = useFull()
   // the VAT goes with the amount for as long as it is a fifth of it
   const at20 = !!m?.invoice_pence && m.vat_pence === Math.round(m.invoice_pence / 5)
-  const { worth, labour, parts, costs, left, short: noRate } = useCp((s) => profits(s.all).get(job.id)) ?? NONE
-  const spent = worth - left
   const put = (x: Parameters<typeof set<'money'>>[2]) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
-  const piece = (name: string, pence: number, look: string) => ({ name, pence, look, share: Math.max(0, pence) / Math.max(worth, spent, 1) })
-  const pieces = [piece('Labour', labour, 'a'), piece('Materials', parts, 'b'), piece('Expenses', costs, 'c')].filter((x) => x.pence > 0)
   return (
     <div className="cp-cols even">
       <div className="cp-col">
       <Card title="Price and invoice">
         <div className="cp-col">
-          <div className="cp-two half">
-            <Pounds label="Agreed price" value={m?.quote_pence ?? null} set={(quote_pence) => put({ quote_pence })} hint="Excluding VAT" />
-            <Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />
-          </div>
+          <Pricing value={{ ...UNPRICED, ...m }} set={(x) => reprice(job.id, x)} beside={<Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />} />
           <div className="cp-two half">
             <Saved label="Invoice number" value={m?.invoice_number ?? ''} save={(invoice_number) => put({ invoice_number })} />
             <Text label="Invoice date" type="date" value={m?.invoiced_on ?? ''} set={(v) => put({ invoiced_on: v || null, ...(v && !m?.invoice_pence && m?.quote_pence ? { invoice_pence: m.quote_pence } : {}) })} />
@@ -591,9 +619,21 @@ function MoneyFor({ job }: { job: Job }) {
       </Card>
       <PaidCard job={job.id} />
       </div>
+      <Profitability job={job} />
+    </div>
+  )
+}
+/** What it is worth, what it has cost, and what is left. */
+function Profitability({ job }: { job: Job }) {
+  const { worth, labour, parts, costs, left, short: noRate } = useCp((s) => profits(s.all).get(job.id)) ?? NONE
+  const hourly = isHourly(useRow('money', job.id))
+  const spent = worth - left
+  const piece = (name: string, pence: number, look: string) => ({ name, pence, look, share: Math.max(0, pence) / Math.max(worth, spent, 1) })
+  const pieces = [piece('Labour', labour, 'a'), piece('Materials', parts, 'b'), piece('Expenses', costs, 'c')].filter((x) => x.pence > 0)
+  return (
       <Card title="Job profitability">
         <div className="cp-figures" style={{ marginBottom: 18 }}>
-          <Figure name="Value" value={pounds(worth)} />
+          <Figure name={hourly ? 'Value to date' : 'Value'} value={pounds(worth)} than={hourly ? 'Before VAT' : undefined} />
           <Figure name="Costs" value={pounds(spent)} />
           <Figure name="Margin" value={<span style={{ color: left < 0 ? 'var(--bad)' : undefined }}>{pounds(left)}</span>} than={worth > 0 ? `${Math.round((left / worth) * 100)}% of value` : undefined} />
         </div>
@@ -606,9 +646,8 @@ function MoneyFor({ job }: { job: Job }) {
           <div><i className="left" /><dt>Margin</dt><dd>{pounds(left)}</dd></div>
         </dl>
         {noRate && <div style={{ marginTop: 14 }}><Note as="info">Set an hourly cost for each employee on their Details page to include labour here.</Note></div>}
-        {!worth && <div style={{ marginTop: 14 }}><Note as="info">Enter the agreed price to calculate the margin.</Note></div>}
+        {!worth && <div style={{ marginTop: 14 }}><Note as="info">{hourly ? 'Add time or materials to calculate the margin.' : 'Enter the agreed price to calculate the margin.'}</Note></div>}
       </Card>
-    </div>
   )
 }
 const Saved = ({ label, value, save, area }: { label: string; value: string; save: (v: string) => void; area?: boolean }) => (

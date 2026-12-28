@@ -2,6 +2,7 @@
 // this (cp_measures), as only it can see everything; this is the same sum, for the demo. The rules test puts
 // the two side by side.
 
+import { worthOf } from './charge'
 import type { All, Day, ID, Measure, Metric } from './types'
 import { dayOf } from './when'
 
@@ -21,8 +22,7 @@ export function measure(all: All, from: Day, to: Day): Measure[] {
     const crew = put.size ? [...put].map(([id, h]) => [id, Math.max(0, h)] as const) : staff.map((id) => [id, 0] as const)
     if (!crew.length) continue
     const whole = crew.reduce((n, [, h]) => n + h, 0)
-    const m = all.money[j.id]
-    const pence = Number(m?.invoice_pence ?? m?.quote_pence ?? 0)
+    const pence = worthOf(all, j.id) ?? 0
     const both = files.some((f) => f.job_id === j.id && f.kind === 'before') && files.some((f) => f.job_id === j.id && f.kind === 'after')
     for (const [id, share] of [...crew.map(([id, h]) => [id, whole > 0 ? h / whole : 1 / crew.length] as const), [null, 1] as const]) {
       const s = sum(id)

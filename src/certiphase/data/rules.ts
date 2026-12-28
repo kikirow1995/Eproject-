@@ -8,6 +8,7 @@
 import { choicesOf } from '../model/choices'
 import { paidBy } from '../model/bonus'
 import { goesOn, nextNumber } from '../model/jobs'
+import { invoiced } from '../model/charge'
 import { owed, paidInFull, pounds } from '../model/money'
 import { howOften, peopleFor } from '../model/todos'
 import { type Alert, type All, type AsFiled, type Client, type Done, type Handover, type ID, type Job, type Kit, type Pass, type Row, type Table, TABLES, type Tables, type Todo, type Visit } from '../model/types'
@@ -30,8 +31,9 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   pay: () => ({ hour_pence: 0, cost_pence: 0, shown: false }),
   clients: () => ({ name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '', archived: false }),
   jobs: () => ({ number: '', title: '', kind: '', status: 'new', urgent: false, client_id: null, site: '', address: '', postcode: '', contact: '', contact_phone: '', access: '', about: '', due_on: null, hours: null, staff: [], returns: 0, eproject: null, finished_at: null, finished_by: null, closed_at: null, filed: null, by_id: null }),
-  money: () => ({ quote_pence: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '' }),
+  money: () => ({ basis: 'price', quote_pence: null, rate_pence: null, markup: null, vat_rate: null, invoice_number: '', invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, po_number: '', notes: '' }),
   payments: () => ({ job_id: '', on_day: today(), pence: 0, how: 'bank', note: '', by_id: null }),
+  charges: () => ({ job_id: '', on_day: today(), number: '', labour_pence: 0, material_pence: 0, other_pence: 0, other_for: '', vat_pence: 0, by_id: null }),
   tasks: () => ({ job_id: '', text: '', sort: 0, done_at: null, done_by: null, by_id: null }),
   visits: () => ({ job_id: null, kind: 'job', title: '', starts: '', ends: '', all_day: false, staff: [], notes: '', by_id: null }),
   times: () => ({ staff_id: '', job_id: null, kind: 'job', starts: '', ends: null, break_mins: 0, outcome: null, note: '', state: 'open', query: '', agreed_by: null, agreed_at: null }),
@@ -62,7 +64,7 @@ const BLANK: { [T in Table]: () => Bare<T> } = {
   log: () => ({ job_id: '', by_id: null, what: 'made', detail: '' }),
 }
 /** These say who made them. */
-const SIGNED = new Set<Table>(['jobs', 'payments', 'tasks', 'visits', 'notes', 'files', 'bills', 'materials', 'certs', 'ticks', 'awards', 'todos', 'passes', 'handovers', 'posts'])
+const SIGNED = new Set<Table>(['jobs', 'payments', 'charges', 'tasks', 'visits', 'notes', 'files', 'bills', 'materials', 'certs', 'ticks', 'awards', 'todos', 'passes', 'handovers', 'posts'])
 /** A row with nothing missing. One that came from an account that has not been brought up to date is without what came later. */
 export const whole = <T extends Table>(t: T, row: Tables[T]): Tables[T] => ({ ...BLANK[t](), ...row }) as Tables[T]
 
@@ -139,7 +141,7 @@ export function refusal(all: All, op: Op, me: Who): string | undefined {
     if (isPassed(all, d)) return 'This task has been signed off, so it can no longer be changed.'
     if (d.said === 'done' && all.todos[d.todo_id].photo && !Object.values(all.files).some((f) => f.for_id === op.key && f.staff_id === me.id)) return 'This task needs a photo before it can be sent as completed.'
   }
-  if (op.t === 'ticks' || op.t === 'payments' || op.t === 'links') return NOT_YOURS
+  if (op.t === 'ticks' || op.t === 'payments' || op.t === 'charges' || op.t === 'links') return NOT_YOURS
   if (op.do !== 'add' && ['tasks', 'notes', 'files', 'materials', 'certs', 'bills'].includes(op.t) && old?.job_id && all.jobs[old.job_id]?.status === 'closed') return 'This job has been archived, so its records can no longer be changed. Speak to your manager if something needs correcting.'
   if (op.do !== 'add' && op.t === 'files' && (isTicked(all, old?.for_id ?? null) || isPassed(all, all.dones[old?.for_id ?? '']))) return 'This has been signed off, so its photos can no longer be changed.'
   if (op.t === 'answers' && op.do !== 'del') {
@@ -230,7 +232,7 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
   if (op.do === 'del') {
     d.drop(t, op.key)
     if (t === 'jobs') {
-      for (const x of ['tasks', 'visits', 'notes', 'files', 'materials', 'certs', 'payments', 'log'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.drop(x, r.id)
+      for (const x of ['tasks', 'visits', 'notes', 'files', 'materials', 'certs', 'payments', 'charges', 'log'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.drop(x, r.id)
       d.drop('money', op.key)
       for (const x of ['times', 'bills', 'costs', 'reviews'] as const) for (const r of d.list(x)) if (r.job_id === op.key) d.change(x, r.id, { job_id: null })
     }
@@ -294,13 +296,19 @@ export function carry(from: All, op: Op, me: Who, aloud = false, now = new Date(
     const filed = !putAway(is) ? null : was?.filed && putAway(was) && was.client_id === is.client_id ? was.filed : asFiled(d.all.clients[is.client_id ?? ''])
     if (JSON.stringify(filed) !== JSON.stringify(is.filed ?? null)) d.change('jobs', op.key, { filed })
   }
+  // what a job says it has been invoiced for is what its invoices come to
+  const jobsOf = [...new Set(t === 'money' ? [op.key] : t === 'payments' || t === 'charges' ? [(old as Tables['payments'] | undefined)?.job_id, (d.all[t][op.key] as Tables['payments'] | undefined)?.job_id] : [])].filter((job): job is ID => !!job && !!d.all.jobs[job])
+  if (t === 'charges')
+    for (const job of jobsOf) {
+      const sent = d.list('charges').filter((x) => x.job_id === job)
+      if (!d.all.money[job]) d.make('money', { id: job })
+      d.change('money', job, { ...invoiced(sent), paid_on: null })
+    }
   // once payments are kept, they are what says whether a job is paid
-  if (t === 'payments' || t === 'money') {
-    const is = d.all.payments[op.key]
-    for (const job of new Set(t === 'money' ? [op.key] : [(old as Tables['payments'] | undefined)?.job_id, is?.job_id])) {
-      if (!job || !d.all.jobs[job]) continue
+  if (t === 'payments' || t === 'money' || t === 'charges') {
+    for (const job of jobsOf) {
       const paid = d.list('payments').filter((p) => p.job_id === job)
-      if (!paid.length && t === 'money') continue
+      if (!paid.length && t !== 'payments') continue
       const m = d.all.money[job] ?? d.make('money', { id: job })
       const on = paidInFull(paid, owed(m))
       if (m.paid_on !== on) d.change('money', job, { paid_on: on })
@@ -449,7 +457,7 @@ export function visibleTo(all: All, me: Who): All {
   const forMe = (r: { staff: ID[] }) => !r.staff.length || r.staff.includes(me.id)
   keep('people', (r) => r.id === me.id)
   keep('pay', (r) => r.id === me.id && r.shown)
-  for (const t of ['money', 'payments', 'links'] as const) keep(t, () => false)
+  for (const t of ['money', 'payments', 'charges', 'links'] as const) keep(t, () => false)
   const shared = new Set(Object.values(all.bonuses).filter((b) => b.active && b.who === 'team' && forMe(b)).map((b) => b.id))
   for (const t of ['answers', 'ticks'] as const) keep(t, ((r: { staff_id: ID; bonus_id: ID }) => own(r) || shared.has(r.bonus_id)) as never)
   keep('jobs', (r) => mine.has(r.id))

@@ -1,6 +1,7 @@
 // A job written up as a PDF, with the company's name and logo on it: to send to the customer, or to keep.
 
 import { bitsOf } from '../model/archive'
+import { invoicesOf, standingOf } from '../model/charge'
 import { COST_KIND, MATERIAL_STATE, PAY_WAY } from '../model/choices'
 import { total } from '../model/hours'
 import { byNewest, called, clientOf, howMany, placeOf, STATUS } from '../model/jobs'
@@ -107,14 +108,18 @@ export async function jobReport(id: ID, parts: Part[], whole = false): Promise<{
     const m = all.money[id]
     const paid = [...(bits.payments.get(id) ?? [])].sort((a, b) => (a.on_day < b.on_day ? -1 : 1))
     const due = owed(m)
+    const is = standingOf(all, id)
+    const sent = invoicesOf(bits.charges.get(id) ?? [], paid)
     const lines: [string, string][] = m
       ? ([
-          ['Agreed price, before VAT', m.quote_pence !== null && pounds(m.quote_pence)], ['Customer PO number', m.po_number], ['Invoice number', m.invoice_number], ['Invoice date', m.invoiced_on && full(m.invoiced_on)],
+          ...(is ? [['Charged', `Hourly rate plus materials`], ['Hourly rate, before VAT', pounds(is.terms.rate)], ['Mark-up on materials', `${is.terms.markup}%`], ['Labour', `${span(is.mins / 60)}, ${pounds(is.sofar.labour)}`], ['Materials, with mark-up', pounds(is.sofar.materials)], ['Not yet invoiced', is.due.total > 0 && pounds(is.due.total)]] : [['Agreed price, before VAT', m.quote_pence !== null && pounds(m.quote_pence)]]),
+           ['Customer PO number', m.po_number], ['Invoice number', m.invoice_number], ['Invoice date', m.invoiced_on && full(m.invoiced_on)],
           ['Invoice amount, before VAT', m.invoice_pence !== null && pounds(m.invoice_pence)], ['VAT', m.vat_pence !== null && pounds(m.vat_pence)], ['Invoice total', m.vat_pence !== null && pounds(due)],
           ['Paid in full', m.paid_on && full(m.paid_on)], ['Outstanding', !m.paid_on && m.invoiced_on && pounds(Math.max(0, due - received(paid)))], ['Notes', m.notes],
         ] as [string, string | false | null][]).filter((x): x is [string, string] => !!x[1])
       : []
     if (lines.length) table('Price and invoice', ['', ''], lines, [], [70])
+    if (sent.length) table('Invoices', ['Number', 'Date', 'Labour', 'Materials', 'Other', 'VAT', 'Total'], sent.map(({ charge: c, total }) => [c.number, full(c.on_day), pounds(c.labour_pence), pounds(c.material_pence), c.other_pence ? [pounds(c.other_pence), c.other_for].filter(Boolean).join(', ') : '', pounds(c.vat_pence), pounds(total)]), [2, 3, 5, 6])
     if (paid.length) table('Payments received', ['Date', 'Method', 'Note', 'Amount'], [...paid.map((p) => [full(p.on_day), PAY_WAY[p.how], p.note || (p.pence < 0 ? 'Refund' : ''), pounds(p.pence)]), ['Total', '', '', pounds(received(paid))]], [3])
     const stuff = bits.materials.get(id) ?? []
     if (stuff.length) table('Materials', ['Item', 'Code', 'Status', 'Quantity', 'Cost'], stuff.map((x) => [x.name, x.code, MATERIAL_STATE[x.state], howMany(x), x.pence === null ? '' : pounds(Number(x.pence) * Number(x.qty))]), [3, 4])

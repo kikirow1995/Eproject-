@@ -8,8 +8,9 @@ import { CLIENT_KIND } from '../model/choices'
 import { matches, nextNumber, oneLine, textTo, whatsappTo } from '../model/jobs'
 import type { Client, ClientKind, ID, Job } from '../model/types'
 import { addDays, at, long, today } from '../model/when'
-import { Area, Btn, Card, Chip, Choose, Field, firstName, LinkBtn, Note, Pounds, Sheet, Text, Toggle, Who } from '../ui/kit'
+import { Area, Btn, Card, Chip, Choose, Field, firstName, LinkBtn, Note, Sheet, Text, Toggle, Who } from '../ui/kit'
 import { close, go, oops, open, say } from '../ui/nav'
+import { type Priced, Pricing, UNPRICED } from './Charges'
 
 export const BLANK: Pick<Client, 'name' | 'kind' | 'contact' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode' | 'notes'> = { name: '', kind: 'home', contact: '', phone: '', phone2: '', email: '', address: '', postcode: '', notes: '' }
 export type ClientDraft = typeof BLANK
@@ -124,7 +125,7 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
   const [access, setAccess] = useState(like?.access ?? '')
   const [due, setDue] = useState(like?.due_on ?? '')
   const [urgent, setUrgent] = useState(false)
-  const [quote, setQuote] = useState<number | null>(null)
+  const [price, setPrice] = useState<Priced>(UNPRICED)
   const [crew, setCrew] = useState<ID[]>(staff ?? [])
   const [on, setOn] = useState(day ?? '')
   const hours = usual(crew[0])
@@ -141,7 +142,8 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
     setBusy(true)
     const client_id = draft ? add('clients', { ...draft, name: draft.name.trim() }) : who
     const id = add('jobs', { ...(own?.trim() ? { number: own.trim() } : {}), title: title.trim() || kind, kind, client_id, about: about.trim(), access: access.trim(), due_on: due || null, urgent, staff: crew, ...(elsewhere ? site : {}) })
-    if (quote !== null) add('money', { id, quote_pence: quote })
+    if (price.basis === 'hourly') add('money', { id, ...price, quote_pence: null })
+    else if (price.quote_pence !== null) add('money', { id, quote_pence: price.quote_pence })
     choices.tasks.forEach((text, sort) => add('tasks', { job_id: id, text, sort }))
     if (on && crew.length) book({ job_id: id, starts: at(on, from), ends: at(on, to), staff: crew })
     if (draw && host.eproject)
@@ -197,10 +199,8 @@ export function NewJob({ client, day, staff, start, like }: { client?: ID; day?:
           <SiteFields x={site} put={(v) => setSite({ ...site, ...v })} />
         </div>
       )}
-      <div className="cp-two">
-        <Pounds label="Agreed price" optional value={quote} set={setQuote} hint="Excluding VAT. Visible to you only." />
-        <Text label="Due date" optional type="date" value={due} set={setDue} />
-      </div>
+      <Pricing value={price} set={(x) => setPrice((was) => ({ ...was, ...x }))} />
+      <Text label="Due date" optional type="date" value={due} set={setDue} />
       <Toggle on={urgent} set={setUrgent}>Mark as urgent</Toggle>
       <h3 className="cp-part">Schedule</h3>
       <div className="cp-field">

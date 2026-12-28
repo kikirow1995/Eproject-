@@ -3,11 +3,12 @@
 import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave } from '../data/acts'
-import { listOf, useCp, useFull, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { listOf, useCp, useFull, useHourly, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { marksOf, nextPeriod, periodOf, resultFor, isFor, isOwn } from '../model/bonus'
 import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
-import { isDone } from '../model/jobs'
+import { called, clientOf, isDone, isLive } from '../model/jobs'
+import { isToInvoice, standingOf, toInvoice } from '../model/charge'
 import { measure } from '../model/measure'
 import { balance, pounds, poundsShort } from '../model/money'
 import { bitsOf } from '../model/archive'
@@ -33,6 +34,7 @@ export function BossHome() {
   const hands = team.filter((s) => !s.boss)
   const full = useFull()
   const newest = useNewest()
+  const hourly = useHourly()
   return (
     <div className="cp-page">
       <Head title="Dashboard" under={long(today())}>
@@ -47,6 +49,7 @@ export function BossHome() {
       </Head>
       {!full && <Note as="info"><b className="cp-b">Account update required</b><div>The job archive, customer payments, linked clients and bonus measures need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
       {full && !newest && <Note as="info"><b className="cp-b">Account update required</b><div>Tasks and signed equipment lists need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
+      {full && newest && !hourly && <Note as="info"><b className="cp-b">Account update required</b><div>Jobs charged at an hourly rate plus materials need one update to your account system. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”. Existing data is not changed.</div></Note>}
       <Month />
       {!hands.length && (
         <Card>
@@ -169,8 +172,13 @@ function Waiting() {
     if (due) out.push({ key: 'bonus', icon: Award, words: `Bonus payouts for ${due.name} to approve`, under: `${pounds(due.pence)} in total`, act: () => go('bonus', { tab: 'give', day: due.page }) })
     const done = jobs.filter((j) => j.status === 'finished')
     if (done.length) {
-      const worth = done.reduce((s, j) => s + Number(all.money[j.id]?.quote_pence ?? 0), 0)
+      const worth = done.reduce((s, j) => s + toInvoice(all, j.id), 0)
       out.push({ key: 'done', icon: CheckCheck, words: `${n(done.length, 'completed job', 'completed jobs')} to review and invoice`, under: worth ? `${pounds(worth)} to invoice` : undefined, act: () => go('jobs', { tab: 'finished' }) })
+    }
+    // charged by the hour and going on: what has been done on it so far can be invoiced once nobody is there
+    for (const j of jobs) {
+      const is = isLive(j) ? standingOf(all, j.id) : undefined
+      if (is && is.due.net > 0 && !is.running.length) out.push({ key: `charge ${j.id}`, icon: ReceiptText, words: `${pounds(is.due.total)} to charge on ${j.number}`, under: [called(j, clientOf(j, all.clients)), clientOf(j, all.clients)?.name].filter(Boolean).join(', '), act: () => go('job', { id: j.id, tab: 'money' }) })
     }
     const costs = listOf(all, 'costs').filter((c) => c.state === 'asked')
     if (costs.length) out.push({ key: 'costs', icon: Wallet, words: `${n(costs.length, 'expense claim', 'expense claims')} awaiting approval`, under: pounds(costs.reduce((s, c) => s + Number(c.pence), 0)), act: () => go('costs') })
@@ -339,11 +347,11 @@ function Month() {
     // as far into last month as we are into this one, so that it is like for like
     const b = measure(all, firstOf(addMonths(day, -1)), addMonths(day, -1))
     const of = (m: typeof a, k: string) => m.find((x) => !x.staff_id && x.metric === k)?.value ?? 0
-    const toBill = listOf(all, 'jobs').filter((j) => isDone(j) && !all.money[j.id]?.invoiced_on)
+    const toBill = listOf(all, 'jobs').filter((j) => isDone(j) && isToInvoice(all, j.id))
     const sent = listOf(all, 'money').filter((m) => m.invoiced_on && !m.paid_on)
     return {
       jobs: of(a, 'jobs'), was: of(b, 'jobs'), worth: of(a, 'value') * 100, before: of(b, 'value') * 100,
-      toBill: toBill.length, unbilled: toBill.reduce((n, j) => n + Number(all.money[j.id]?.quote_pence ?? 0), 0),
+      toBill: toBill.length, unbilled: toBill.reduce((n, j) => n + toInvoice(all, j.id), 0),
       sent: sent.length, owed: sent.reduce((n, m) => n + balance(m, bitsOf(all).payments.get(m.id) ?? []), 0),
     }
   }, [all, day])

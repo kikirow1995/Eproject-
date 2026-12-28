@@ -5047,3 +5047,42 @@ button.cp-shot:hover img {
   border-radius: var(--r-s);
   background: var(--well);
 }
+
+/* ── what a job comes to ── */
+.cp-figure.cp-due {
+  margin: -8px 0 0 -10px;
+  padding: 8px 10px 9px;
+  border-left: 3px solid var(--yellow);
+  background: var(--well);
+}
+/* a day that somebody was there, with what was done and bought on it */
+.cp-visited > h3 {
+  padding: 9px 16px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink-2);
+  background: var(--well);
+  border-block: 1px solid var(--line);
+}
+.cp-visited:first-child > h3 {
+  border-top: 0;
+}
+.cp-card-head + .cp-visited > h3 {
+  border-top: 1px solid var(--line);
+}
+/* and what it all adds up to */
+.cp-reckon {
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--line-2);
+}
+.cp-dl.cp-sums > .cp-sumrow {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.cp-dl.cp-sums:has(> .cp-sumrow) {
+  column-gap: 0;
+}
+/* a number with what it is of after it, and nothing in front */
+.cp-with:not(:has(> svg, > .cp-before)) > .cp-input:has(+ .cp-after) {
+  padding-left: 11px;
+}

@@ -133,10 +133,19 @@ export interface Job extends Row {
   by_id: ID | null
 }
 
+/** How a job is charged: at a price agreed beforehand, or by the hour with the materials on top. */
+export type Basis = 'price' | 'hourly'
 export interface Money extends Row {
+  basis: Basis
   quote_pence: number | null
+  /** The rest of these are for one that is charged by the hour. What an hour costs the customer, before VAT. */
+  rate_pence: number | null
+  /** Added to what the materials cost, out of a hundred. */
+  markup: number | null
+  /** Out of a hundred. Nothing: the company is not registered for VAT. */
+  vat_rate: number | null
   invoice_number: string
-  /** Before VAT. */
+  /** Before VAT. For one charged by the hour, this and the three round it are what all of its invoices come to. */
   invoice_pence: number | null
   vat_pence: number | null
   invoiced_on: Day | null
@@ -144,6 +153,20 @@ export interface Money extends Row {
   paid_on: Day | null
   po_number: string
   notes: string
+}
+
+/** One invoice for a job that is charged by the hour: what was charged for the time, for the materials, and for anything else. All of it but the last before VAT. */
+export interface Charge extends Row {
+  job_id: ID
+  on_day: Day
+  number: string
+  labour_pence: number
+  material_pence: number
+  /** Less than nothing is a discount. */
+  other_pence: number
+  other_for: string
+  vat_pence: number
+  by_id: ID | null
 }
 
 export type PayWay = 'bank' | 'card' | 'cash' | 'cheque' | 'other'
@@ -561,6 +584,7 @@ export interface Tables {
   jobs: Job
   money: Money
   payments: Payment
+  charges: Charge
   tasks: Task
   visits: Visit
   times: Time
@@ -593,13 +617,16 @@ export interface Tables {
 export type Table = keyof Tables
 export type All = { [T in Table]: Record<ID, Tables[T]> }
 
-export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
+export const TABLES: Table[] = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
 /** The ones that came later. An account that has not been brought up to date has none of them, and nothing is sent to it for them. */
 export const LATER: Table[] = ['payments', 'links', 'answers', 'ticks']
 /** And the columns. */
 export const LATER_IN: Partial<Record<Table, string[]>> = { money: ['vat_pence'], files: ['for_id'], certs: ['client_id', 'superseded'], bonuses: ['checks'], jobs: ['filed'] }
 /** And the ones that came after those, with an update of their own. */
 export const NEWEST: Table[] = ['todos', 'dones', 'passes', 'handovers']
+/** And after those: jobs that are charged by the hour, with an invoice for each part of the work. */
+export const HOURLY: Table[] = ['charges']
+export const HOURLY_IN: Partial<Record<Table, string[]>> = { money: ['basis', 'rate_pence', 'markup', 'vat_rate'] }
 export const nothing = (): All => Object.fromEntries(TABLES.map((t) => [t, {}])) as unknown as All
 
 /** How somebody has done: one of these for each person and thing measured, and one with nobody's name for the whole team. */

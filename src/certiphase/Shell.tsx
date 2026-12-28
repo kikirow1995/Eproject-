@@ -29,9 +29,9 @@ function OnNow({ bar }: { bar?: boolean }) {
       <span className="cp-live" />
       <button type="button" className="cp-grow" onClick={() => (job ? go('job', { id: job.id }) : go('home'))}>
         <div className="cp-b cp-cut">{job ? job.title || job.number : 'Clocked in'}</div>
-        <div className="cp-xs cp-num cp-2">
-          {job && `${job.number} · `}
+        <div className="cp-xs cp-num cp-2 cp-cut">
           {running(now - Date.parse(on.starts))}
+          {job && ` · ${job.number}`}
         </div>
       </button>
       <Btn small onClick={() => open(<ClockOff />)}>

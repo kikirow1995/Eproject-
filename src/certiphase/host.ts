@@ -117,6 +117,18 @@ export interface Requested {
   answer: string
 }
 
+/** What is charged for work, as it is set in EProject. */
+export interface Rates {
+  /** An hour, before VAT. */
+  rate_pence: number
+  /** Added to what materials cost, out of a hundred. */
+  markup: number
+  /** Out of a hundred. Nothing: not registered for VAT. */
+  vat_rate: number | null
+  /** They have been set there, and are not only what it starts with. */
+  own: boolean
+}
+
 export interface Host {
   me: { id: ID; name: string; email: string; boss: boolean }
   backend: Backend
@@ -148,6 +160,8 @@ export interface Host {
       /** Open one there, with a way back here kept in sight. */
       open(there: string): unknown
     }
+    /** What the company charges. Only for the creator. */
+    rates?(): Rates | undefined
     jobs(): Drawn[]
     /** Who one of them is for, and all that is written down about them. */
     client(id: string): Promise<Pick<Client, 'name' | 'phone' | 'email' | 'address' | 'postcode'> | undefined>

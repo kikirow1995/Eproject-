@@ -4,6 +4,7 @@ import { Camera, ImagePlus, Paperclip, Plus, ReceiptText, Trash2 } from 'lucide-
 import { useMemo, useState } from 'react'
 import { useOn } from '../data/acts'
 import { add, del, set, useChoices, useCp, useFull, useMe, useRow, useRows } from '../data/store'
+import { isHourly } from '../model/charge'
 import { CERT_KINDS, FILE_KIND, MATERIAL_STATE } from '../model/choices'
 import { howMany, matches, toPick } from '../model/jobs'
 import { pounds } from '../model/money'
@@ -85,6 +86,9 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
   const before = useUsedBefore()
   const bills = useRows('bills').filter((b) => b.job_id === job)
   const me = useMe()
+  // what is put down for one that is charged by the hour is what the customer is charged for
+  const m = useRow('money', job)
+  const hourly = isHourly(m)
   const [name, setName] = useState(was?.name ?? '')
   const [code, setCode] = useState(was?.code ?? '')
   const [qty, setQty] = useState(Number(was?.qty ?? 1))
@@ -143,7 +147,7 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
         </div>
       </div>
       <div className="cp-two half">
-        <Pounds label="Unit price" optional value={pence} set={setPence} hint={pence && qty !== 1 ? `${pounds(pence * qty)} in total, excluding VAT` : 'Excluding VAT'} />
+        <Pounds label="Unit price" optional value={pence} set={setPence} hint={`${pence && qty !== 1 ? `${pounds(pence * qty)} in total. ` : ''}${hourly && m!.vat_rate === null ? 'What it cost, including any VAT' : hourly ? 'What it cost, excluding VAT' : 'Excluding VAT'}`} />
         <Text label="Product code" optional value={code} set={setCode} />
       </div>
       <div className="cp-field">
@@ -156,7 +160,7 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
           ))}
         </div>
       </div>
-      {bills.length > 0 && <Choose label="Supplier invoice" optional value={from} set={setFrom} options={[['', 'Not linked'], ...bills.map((b): [string, string] => [b.id, `${b.supplier || 'Supplier'} ${b.number}`.trim()])]} />}
+      {bills.length > 0 && <Choose label="Supplier invoice" optional value={from} set={setFrom} hint={hourly && !from && !!pence && 'If this is on one of these invoices, select it, so that it is not charged for twice.'} options={[['', 'Not linked'], ...bills.map((b): [string, string] => [b.id, `${b.supplier || 'Supplier'} ${b.number}`.trim()])]} />}
       {was && (me.boss || was.by_id === me.id) && (
         <Btn
           as="bad"

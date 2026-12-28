@@ -3,9 +3,10 @@
 // given what it needs from it: who is signed in, the way to the account system, and the jobs and certificates.
 
 import { useEffect, useMemo } from 'react'
-import { Certiphase, getReady, type Host, leaveFor, useCp, wake } from '../certiphase'
+import { Certiphase, getReady, type Host, leaveFor, type Rates, useCp, wake } from '../certiphase'
 import { live } from '../certiphase/data/live'
 import { addQuietly, migrate, putIn, useStore } from '../model/store'
+import { tradeOf } from '../model/quote'
 import type { ID, Project } from '../model/types'
 import { troubleLately } from '../features/feedback'
 import { install, installState } from '../platform/install'
@@ -40,6 +41,12 @@ const back = () => {
 const itsFeedback = () => {
   now().setUi({ screen: 'feedback', from: { label: 'Certiphase', ui: { screen: 'certiphase' } } })
   useFeedback.setState({ app: 'eproject' })
+}
+/** What is charged for work goes with the job there: the prices that are set here under Settings, and used on every quote and invoice. */
+function rates(): Rates {
+  const { trade } = now().settings
+  const t = tradeOf(now().settings)
+  return { rate_pence: Math.round(t.rate * 100), markup: t.markup, vat_rate: t.vat === undefined ? null : t.reverse ? 0 : t.vat, own: !!trade }
 }
 const eproject: NonNullable<Host['eproject']> = {
   jobs: () => drawnFrom(now().index),
@@ -82,7 +89,7 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   backend: live(db, ask),
   // the jobs in EProject are for whoever is in the company there. Somebody who works for it may have an account of their own
   // instead, as a customer or with another company, and an employee has only this
-  ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link, own: ownHere } : {}) } } : {}),
+  ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link, own: ownHere, rates } : {}) } } : {}),
   ...(me.role === 'creator' ? { requests: requested } : {}),
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true, feedback: itsFeedback } : { back: () => setSide('eproject') }),
   // everything that reads one is a good deal to fetch, and is only wanted once there is one to read

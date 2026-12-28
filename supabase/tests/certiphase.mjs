@@ -105,7 +105,7 @@ const jo = await (async () => {
 })()
 
 // ── nobody else gets anywhere near it ──
-const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
+const tables = ['settings', 'staff', 'people', 'pay', 'clients', 'jobs', 'money', 'payments', 'charges', 'tasks', 'visits', 'times', 'notes', 'files', 'bills', 'materials', 'certs', 'links', 'leave', 'bonuses', 'targets', 'counts', 'answers', 'ticks', 'awards', 'reviews', 'todos', 'dones', 'passes', 'posts', 'seen', 'quals', 'kit', 'handovers', 'costs', 'alerts', 'log']
 for (const t of tables) {
   is(`signed out: nothing in ${t}`, (await call(`/rest/v1/cp_${t}?select=*`)).ok, false)
   is(`an outsider: nothing in ${t}`, [(await outsider.get(`cp_${t}?select=id`)).rows, (await customer.get(`cp_${t}?select=id`)).rows], [0, 0])
@@ -513,6 +513,69 @@ const sam2 = await as(sam.email, sam.id)
   is('an employee on the job sees none of it, and cannot add to it', [(await sam2.get('cp_payments?select=id')).rows, (await sam2.add('cp_payments', { job_id: j.id, on_day: today(), pence: 1 })).ok, (await sam2.set(`cp_payments?job_id=eq.${j.id}`, { pence: 1 })).rows, (await sam2.del(`cp_payments?job_id=eq.${j.id}`)).rows], [0, false, 0, 0])
 }
 
+// ── jobs charged by the hour ──
+{
+  const j = (await boss.add('cp_jobs', { title: 'Fault finding', client_id: client.id, staff: [sam.id] })).data[0]
+  const money = async () => (await boss.get(`cp_money?id=eq.${j.id}`)).data[0]
+  const worth = () => Number(sql(`select private.cp_worth('${j.id}')`))
+  is('a job has an agreed price until somebody says otherwise', (await boss.add('cp_money', { id: j.id, quote_pence: 9900 })).data[0].basis, 'price')
+  is('and is worth that', worth(), 9900)
+  is('it can be charged by the hour instead', (await boss.set(`cp_money?id=eq.${j.id}`, { basis: 'hourly', rate_pence: 4500, markup: 15, vat_rate: 20 })).rows, 1)
+  is('but not in some other way', (await boss.set(`cp_money?id=eq.${j.id}`, { basis: 'daily' })).ok, false)
+  is('nor for less than nothing', [(await boss.set(`cp_money?id=eq.${j.id}`, { rate_pence: -1 })).ok, (await boss.set(`cp_money?id=eq.${j.id}`, { markup: -1 })).ok, (await boss.set(`cp_money?id=eq.${j.id}`, { vat_rate: 101 })).ok], [false, false, false])
+  is('with nothing on it, it comes to nothing', worth(), 0)
+  const day = today(-6)
+  // three and a half hours, less half an hour, at £45; and one still going, which is not counted yet
+  const t = (await boss.add('cp_times', { staff_id: sam.id, job_id: j.id, starts: `${day}T09:00:20Z`, ends: `${day}T12:30:10Z`, break_mins: 30 })).data[0]
+  const going = (await boss.add('cp_times', { staff_id: boss.id, job_id: j.id, starts: ago(1) })).data[0]
+  is('the time on it is charged for, to the minute', [going?.ends, worth()], [null, 13500])
+  await boss.del(`cp_times?id=eq.${going?.id}`)
+  const b = (await boss.add('cp_bills', { supplier: 'Wholesaler', job_id: j.id, net_pence: 6200, vat_pence: 1240, dated: day })).data[0]
+  is('and the materials, with the mark-up', worth(), 13500 + 7130)
+  await boss.add('cp_materials', { job_id: j.id, bill_id: b.id, name: 'On the invoice', qty: 1, pence: 700, state: 'used' })
+  await boss.add('cp_materials', { job_id: j.id, name: 'Not here yet', qty: 1, pence: 700, state: 'ordered' })
+  is('but not twice, and not what has not come', worth(), 13500 + 7130)
+  await boss.add('cp_materials', { job_id: j.id, name: 'From the van', qty: 3, pence: 333, state: 'used' })
+  await boss.add('cp_costs', { staff_id: boss.id, job_id: j.id, kind: 'materials', on_day: day, pence: 2400, state: 'agreed' })
+  await boss.add('cp_costs', { staff_id: boss.id, job_id: j.id, kind: 'parking', on_day: day, pence: 500, state: 'agreed' })
+  is('with what came from the van, and what somebody paid for themselves', worth(), 13500 + 7130 + 1149 + 2300)
+  await boss.set(`cp_money?id=eq.${j.id}`, { vat_rate: null })
+  is('with no VAT to claim back, what was paid is what it cost', worth(), 13500 + 8556 + 1149 + 2760)
+  await boss.set(`cp_money?id=eq.${j.id}`, { vat_rate: 20 })
+
+  const one = (await boss.add('cp_charges', { job_id: j.id, on_day: day, number: j.number, labour_pence: 13500, material_pence: 7130, vat_pence: 4126 })).data[0]
+  let m = await money()
+  is('the job says what it has been invoiced for', [m.invoice_pence, m.vat_pence, m.invoiced_on, m.invoice_number, one.by_id], [20630, 4126, day, j.number, boss.id])
+  await boss.add('cp_payments', { job_id: j.id, on_day: today(-5), pence: 24756 })
+  is('and that it is paid', (await money()).paid_on, today(-5))
+  const two = (await boss.add('cp_charges', { job_id: j.id, on_day: today(-1), number: `${j.number}-2`, material_pence: 3449, other_pence: 1000, other_for: 'Call-out', vat_pence: 890 })).data[0]
+  m = await money()
+  is('another invoice is added to it, and it is unpaid again', [m.invoice_pence, m.vat_pence, m.invoiced_on, m.invoice_number, m.paid_on], [25079, 5016, today(-1), `${j.number}, ${j.number}-2`, null])
+  is('an extra charge is part of what it is worth', worth(), 13500 + 7130 + 1149 + 2300 + 1000)
+  await boss.set(`cp_charges?id=eq.${two.id}`, { other_pence: -449, vat_pence: 600 })
+  is('a changed invoice is added up again', (await money()).invoice_pence, 23630)
+  is('a discount cannot be more than the rest of it', (await boss.set(`cp_charges?id=eq.${two.id}`, { other_pence: -5000 })).ok, false)
+  is('an employee on the job sees none of it, and cannot add to it', [(await sam2.get('cp_charges?select=id')).rows, (await sam2.get('cp_money?select=id')).rows, (await sam2.add('cp_charges', { job_id: j.id, on_day: day, labour_pence: 1 })).ok, (await sam2.set(`cp_charges?id=eq.${one.id}`, { labour_pence: 1 })).rows, (await sam2.del(`cp_charges?id=eq.${one.id}`)).rows, (await sam2.rpc('cp_pull')).data.counts.charges], [0, 0, false, 0, 0, 0])
+  is('nor ask what it is worth', (await sam2.rpc('cp_worth', { job: j.id })).ok, false)
+  await boss.del(`cp_charges?id=eq.${two.id}`)
+  is('one that is taken out is taken off, and the rest is paid', [(await money()).invoice_pence, (await money()).paid_on], [20630, today(-5)])
+  // it counts towards a bonus at what it comes to
+  const value = async () => Number((await boss.rpc('cp_measures', { from_on: today(-1), to_on: today() })).data.find((x) => x.staff_id === sam.id && x.metric === 'value')?.value ?? 0)
+  const was = await value()
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'finished' })
+  is('it counts towards a bonus at what it comes to', Math.round(((await value()) - was) * 100), 13500 + 7130 + 1149 + 2300)
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'closed' })
+  is('and once it is put away, at what was invoiced', worth(), 20630)
+  await boss.set(`cp_jobs?id=eq.${j.id}`, { status: 'finished' })
+  await boss.del(`cp_charges?id=eq.${one.id}`)
+  m = await money()
+  is('with none left it has not been invoiced', [m.basis, m.invoice_pence, m.vat_pence, m.invoiced_on, m.invoice_number, m.paid_on], ['hourly', null, null, null, '', null])
+  await boss.add('cp_charges', { job_id: j.id, on_day: day, labour_pence: 100 })
+  await boss.del(`cp_times?id=eq.${t.id}`)
+  await boss.del(`cp_jobs?id=eq.${j.id}`)
+  is('they go with the job', sql(`select count(*) from cp_charges where job_id = '${j.id}'`), '0')
+}
+
 // ── the archive ──
 {
   const c = (await boss.add('cp_clients', { name: 'Miss Winters', phone: '07700 900456', address: '9 Mill Lane', postcode: 'LS2 7AA' })).data[0]
@@ -766,7 +829,7 @@ const sam2 = await as(sam.email, sam.id)
 }
 {
   const got = (await boss.rpc('cp_pull')).data
-  is('all of it is fetched at once', ['payments', 'links', 'answers', 'ticks', 'todos', 'dones', 'passes', 'handovers'].every((t) => t in got.counts))
+  is('all of it is fetched at once', ['payments', 'charges', 'links', 'answers', 'ticks', 'todos', 'dones', 'passes', 'handovers'].every((t) => t in got.counts))
 }
 
 // ── what a customer asks for in EProject, and the calendar here ──

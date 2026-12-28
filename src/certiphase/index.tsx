@@ -15,7 +15,7 @@ import { startLook, useNight } from './ui/look'
 import { Btn } from './ui/kit'
 import { leaveFor, startNav } from './ui/nav'
 
-export type { Host, Linked } from './host'
+export type { Host, Linked, Rates } from './host'
 export { getReady, putAway, useCp, wake } from './data/store'
 export { arriveAt, leaveFor } from './ui/nav'
 

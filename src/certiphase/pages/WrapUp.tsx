@@ -6,6 +6,7 @@ import { clockOff, clockOn, useOn, wrapUp } from '../data/acts'
 import { addFile } from '../data/files'
 import { add, listOf, set, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
 import { isFor, periodOf, resultFor, stepsFor, tidy } from '../model/bonus'
+import { isHourly } from '../model/charge'
 import { TIME_KIND } from '../model/choices'
 import { called, goesOn } from '../model/jobs'
 import { measure } from '../model/measure'
@@ -18,6 +19,7 @@ import { Area, Btn, Chip, Field, Note, Pick, Sheet, Tick, Toggle, useSome } from
 import { useClientOf } from '../ui/jobbits'
 import { close, open, oops, say } from '../ui/nav'
 import { AddPhotos, isPhoto, Shots, Sign } from '../ui/photos'
+import { AfterVisit } from './Charges'
 
 const REASONS = ['Awaiting parts', 'Ran out of time', 'No access', 'Further fault found', 'Stopped at customer’s request']
 const BREAKS = [0, 15, 30, 45, 60]
@@ -164,7 +166,9 @@ export function WrapUp({ job: given, as }: { job: Job; as?: Outcome }) {
       const more = !!here && goesOn(visits, job.id, s.ends ?? new Date().toISOString())
       wrapUp(job, how as Outcome, words, { ends: s.ends, break_mins: s.rest, ticked: how === 'finished' ? choices.wrap.filter((w) => ticked.includes(w)) : [] })
       close()
-      if (how === 'finished') open(<Completed job={{ ...job, status: 'finished' }} />)
+      // what to charge is the next thing they will want to know
+      if (me.boss && isHourly(useCp.getState().all.money[job.id])) open(<AfterVisit job={job.id} done={how === 'finished'} />)
+      else if (how === 'finished') open(<Completed job={{ ...job, status: 'finished' }} />)
       else say(more ? 'Saved. The next visit is already scheduled.' : me.boss ? 'Saved. A return visit is required.' : 'Saved. Your manager has been told that a return visit is required.')
     } catch (e) {
       oops(e)

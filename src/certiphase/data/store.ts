@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import type { Host } from '../host'
 import { choicesOf } from '../model/choices'
-import { type All, type Choices, type Day, type ID, LATER, LATER_IN, type Measure, type Moment, NEWEST, nothing, type Row, type Settings, type Staff, type Table, TABLES, type Tables } from '../model/types'
+import { type All, type Choices, type Day, HOURLY, HOURLY_IN, type ID, LATER, LATER_IN, type Measure, type Moment, NEWEST, nothing, type Row, type Settings, type Staff, type Table, TABLES, type Tables } from '../model/types'
 import { type Account, Away, NotOnTeam, NotSetUp, Refused } from './backend'
 import { inMemory, type Kept, onDevice } from './kv'
 import { carry, newId, type Op as Change, type Who, whole } from './rules'
@@ -30,8 +30,10 @@ export interface State {
   full: boolean
   /** And the same for tasks and equipment lists, which came with an update after that. */
   newest: boolean
+  /** And for jobs that are charged by the hour. */
+  hourly: boolean
 }
-export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], online: true, busy: false, full: false, newest: false }))
+export const useCp = create<State>(() => ({ phase: 'loading', me: { id: '', boss: false, name: '', email: '' }, all: nothing(), queue: [], online: true, busy: false, full: false, newest: false, hourly: false }))
 
 let host: Host
 let kv: Kept
@@ -100,13 +102,13 @@ async function load(h: Host, early = false): Promise<void> {
   sent = new Set()
   going = again = false
   tries = 0
-  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false, newest: false })
+  useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false })
   try {
-    const [queue, at, full, newest, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, ...(All[Table] | undefined)[]]
+    const [queue, at, full, newest, hourly, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', 'hourly', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, ...(All[Table] | undefined)[]]
     if (mine !== turn) return
     TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
     since = at
-    if (since) useCp.setState({ phase: 'ready', full: !!full, newest: !!newest, queue: queue ?? [], all: seen(queue ?? []) })
+    if (since) useCp.setState({ phase: 'ready', full: !!full, newest: !!newest, hourly: !!hourly, queue: queue ?? [], all: seen(queue ?? []) })
   } catch {
     // nothing can be kept on this device: everything is fetched each time instead
     since = undefined
@@ -260,10 +262,10 @@ async function tidy(): Promise<void> {
 
 /** For an account that has not been brought up to date: without what it has nowhere to put. Nothing, if that is all there was. */
 function older(o: Change): Change | undefined {
-  const { full, newest } = useCp.getState()
-  if ((!full && LATER.includes(o.t)) || (!newest && NEWEST.includes(o.t))) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
-  const off = full ? undefined : LATER_IN[o.t]
-  if (o.do === 'del' || !off || !off.some((k) => k in o.row)) return o
+  const { full, newest, hourly } = useCp.getState()
+  if ((!full && LATER.includes(o.t)) || (!newest && NEWEST.includes(o.t)) || (!hourly && HOURLY.includes(o.t))) throw new Refused('This needs the Certiphase account update, which has not been applied yet.')
+  const off = [...((!full && LATER_IN[o.t]) || []), ...((!hourly && HOURLY_IN[o.t]) || [])]
+  if (o.do === 'del' || !off.some((k) => k in o.row)) return o
   const row = Object.fromEntries(Object.entries(o.row).filter(([k]) => !off.includes(k)))
   return o.do === 'set' && !Object.keys(row).length ? undefined : { ...o, row }
 }
@@ -337,9 +339,11 @@ async function fetchIn(mine: number): Promise<void> {
   since = got.at
   const full = LATER.every((t) => got.counts[t] !== undefined)
   const newest = NEWEST.every((t) => got.counts[t] !== undefined)
-  if (full !== useCp.getState().full || newest !== useCp.getState().newest) {
-    useCp.setState({ full, newest })
-    void Promise.all([kv.set('full', full), kv.set('newest', newest)]).catch(() => {})
+  const hourly = HOURLY.every((t) => got.counts[t] !== undefined)
+  const had = useCp.getState()
+  if (full !== had.full || newest !== had.newest || hourly !== had.hourly) {
+    useCp.setState({ full, newest, hourly })
+    void Promise.all([kv.set('full', full), kv.set('newest', newest), kv.set('hourly', hourly)]).catch(() => {})
   }
   for (const id of gone) sent.delete(id)
   const queue = useCp.getState().queue.filter((o) => !gone.has(o.id))
@@ -374,6 +378,8 @@ export const useMe = () => useCp((s) => s.me)
 export const useFull = () => useCp((s) => s.full)
 /** Whether it has tasks and equipment lists. */
 export const useNewest = () => useCp((s) => s.newest)
+/** Whether a job on it can be charged by the hour. */
+export const useHourly = () => useCp((s) => s.hourly)
 export const useStaff = (): Staff[] => useRows('staff')
 /** Everybody who works here, by name, with the creator last. Somebody who has left can be kept in. */
 export const useTeam = (and: ID[] = []): Staff[] =>

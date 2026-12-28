@@ -5,6 +5,7 @@ import { type CSSProperties, useMemo, useState } from 'react'
 import { remember, remembered } from '../data/kv'
 import { add, listOf, set, theHost, useCp, useMe, useRows, useTeam } from '../data/store'
 import { byFinished, byNewest, called, clientOf, inTurn, isDone, isLive, jobMatches, nextVisit, placeOf, STATUS, town } from '../model/jobs'
+import { isHourly, worthOf } from '../model/charge'
 import { balance, pounds } from '../model/money'
 import type { All, ID, Job, Status } from '../model/types'
 import { brief, dayOf, month, near, short, timeOf, today } from '../model/when'
@@ -44,7 +45,7 @@ function Every() {
   }, [all, jobs, which, find, who])
   const [shown, more] = useSome(list, 60)
   const n = (x: Which) => jobs.filter((j) => fits(all, j, x)).length
-  const sum = list.reduce((s, j) => s + Number(which === 'owed' ? balance(all.money[j.id], listOf(all, 'payments').filter((p) => p.job_id === j.id)) : (all.money[j.id]?.quote_pence ?? 0)), 0)
+  const sum = list.reduce((s, j) => s + Number(which === 'owed' ? balance(all.money[j.id], listOf(all, 'payments').filter((p) => p.job_id === j.id)) : (worthOf(all, j.id) ?? 0)), 0)
   const show = (b: boolean) => {
     setBoard(b)
     remember('cp-jobs', b ? 'board' : 'list')
@@ -121,7 +122,7 @@ function JobTable({ jobs }: { jobs: Job[] }) {
           {jobs.map((j) => {
             const c = clientOf(j, all.clients)
             const next = nextVisit(visits, j.id)
-            const worth = all.money[j.id]?.quote_pence
+            const worth = worthOf(all, j.id)
             const late = !!j.due_on && j.due_on < today() && isLive(j)
             return (
               <tr key={j.id} className="press" onClick={() => go('job', { id: j.id })}>
@@ -131,7 +132,7 @@ function JobTable({ jobs }: { jobs: Job[] }) {
                 <td><span className="cp-row tight"><StatusPill status={j.status} />{j.urgent && isLive(j) && <Pill look="bad">Urgent</Pill>}</span></td>
                 <td className={late ? 'cp-late' : 'cp-2'}>{next ? `${near(dayOf(next.starts))}${next.all_day ? '' : `, ${timeOf(next.starts)}`}` : isDone(j) && j.finished_at ? `Completed ${brief(dayOf(j.finished_at))}` : j.due_on ? `Due ${short(j.due_on)}` : '–'}</td>
                 <td><Faces who={j.staff} /></td>
-                {boss && <td className="n">{worth === null || worth === undefined ? '–' : pounds(worth)}</td>}
+                {boss && <td className="n">{worth === null ? '–' : pounds(worth)}{isHourly(all.money[j.id]) && isLive(j) && <span className="cp-3 cp-sm" style={{ display: 'block' }}>to date</span>}</td>}
               </tr>
             )
           })}
@@ -180,7 +181,7 @@ function Column({ s, jobs, all, put }: { s: Status; jobs: Job[]; all: All; put: 
 function Ticket({ j, all, put }: { j: Job; all: All; put: (j: Job, to: Status) => void }) {
   const c = all.clients[j.client_id ?? '']
   const next = Object.values(all.visits).filter((v) => v.job_id === j.id && v.ends > new Date().toISOString()).sort((a, b) => (a.starts < b.starts ? -1 : 1))[0]
-  const worth = all.money[j.id]?.quote_pence
+  const worth = worthOf(all, j.id)
   const card = (
     <>
       <span className="cp-row far">

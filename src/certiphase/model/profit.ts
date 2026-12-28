@@ -1,5 +1,6 @@
 // What each job is worth, what it has cost, and what is left of it.
 
+import { worthOf } from './charge'
 import { worked } from './hours'
 import type { All, ID } from './types'
 
@@ -20,8 +21,7 @@ export function profits(all: All): Map<ID, Profit> {
   if (last.all === all) return last.are
   const are = new Map<ID, Profit>()
   for (const j of Object.values(all.jobs)) {
-    const m = all.money[j.id]
-    are.set(j.id, { worth: Number(m?.invoice_pence ?? m?.quote_pence ?? 0), labour: 0, parts: 0, costs: 0, left: 0, hours: 0, short: false })
+    are.set(j.id, { worth: worthOf(all, j.id) ?? 0, labour: 0, parts: 0, costs: 0, left: 0, hours: 0, short: false })
   }
   for (const t of Object.values(all.times)) {
     const p = t.job_id && t.ends ? are.get(t.job_id) : undefined
