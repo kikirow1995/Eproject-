@@ -523,6 +523,19 @@ html.homed[data-theme='light'] body::before {
 a.btn {
   text-decoration: none;
 }
+/* as tall as its words need, where they may take two lines */
+.btn.grows {
+  height: auto;
+  min-height: 38px;
+  padding-block: 5px;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.25;
+}
+.toolbar[hidden],
+.row[hidden] {
+  display: none;
+}
 .btn:hover {
   border-color: var(--faint);
 }
@@ -4718,6 +4731,9 @@ fieldset.bare {
   border-color: var(--line-2);
   border-left-color: var(--k, var(--line-2));
 }
+.note-know {
+  padding: 8px 4px 0;
+}
 .note-card.mini {
   padding: 8px 8px 8px 10px;
   border-radius: 10px;
@@ -4811,6 +4827,16 @@ fieldset.bare {
   gap: 4px;
 }
 .note-where > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.note-with {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--blue);
+}
+.note-with > svg {
   flex: 0 0 auto;
   margin-top: 2px;
 }

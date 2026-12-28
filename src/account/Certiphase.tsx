@@ -14,10 +14,12 @@ import { ask, db, here, leave, sorry } from './api'
 import { drawnFrom, projectFor } from './certiphaseJobs'
 import { bringAgain, link, linkSoon, onChanged } from './certiphaseLink'
 import { own } from './certiphaseOwn'
+import { requested } from './certiphaseRequests'
 import { ADDRESS, setSide } from './side'
 import { goOutBy, toEProject } from './Sides'
 import { lookNow, setLook, useSkin } from './skin'
 import { inEProject, onTeam, type Standing, useAccount } from './state'
+import { useFeedback } from './feedback'
 import { countNews, syncNow } from './sync'
 import { setTheirs } from './theirs'
 
@@ -33,6 +35,11 @@ async function jobAt(id: ID): Promise<Project | undefined> {
 const back = () => {
   toEProject()
   void countNews()
+}
+/** What has been said about EProject, and not what is about this: that has just been looked at. */
+const itsFeedback = () => {
+  now().setUi({ screen: 'feedback', from: { label: 'Certiphase', ui: { screen: 'certiphase' } } })
+  useFeedback.setState({ app: 'eproject' })
 }
 const eproject: NonNullable<Host['eproject']> = {
   jobs: () => drawnFrom(now().index),
@@ -76,7 +83,8 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   // the jobs in EProject are for whoever is in the company there. Somebody who works for it may have an account of their own
   // instead, as a customer or with another company, and an employee has only this
   ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link, own: ownHere } : {}) } } : {}),
-  ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true } : { back: () => setSide('eproject') }),
+  ...(me.role === 'creator' ? { requests: requested } : {}),
+  ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true, feedback: itsFeedback } : { back: () => setSide('eproject') }),
   // everything that reads one is a good deal to fetch, and is only wanted once there is one to read
   readCertificate: async (pdf) => (await import('./certiphaseCerts')).readCertificate(pdf),
   openPdf: async (pdf) => (await import('../platform/pdf')).openPdf(pdf),
@@ -94,6 +102,7 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
 /** A customer or a certificate has been changed on this side: the other has it as soon as the account does. */
 function stayInStep(): () => void {
   onChanged(wake)
+  requested.look()
   // whoever has just come over from the other side finds here what they put in there. The page itself comes first
   const soon = setTimeout(() => void syncNow(), 1200)
   let moved = false
@@ -101,6 +110,8 @@ function stayInStep(): () => void {
   const stop = useCp.subscribe((s, was) => {
     if (s.phase !== 'ready') return
     if (s.all.clients !== was.all.clients) setTheirs(Object.values(s.all.clients))
+    // somebody has requested something, or has chosen a date: it is told of here first
+    if (s.all.alerts !== was.all.alerts && Object.values(s.all.alerts).some((a) => a.kind === 'request' && !was.all.alerts[a.id])) requested.look()
     // one that somebody else has put in is brought over as soon as it is seen here, and not at the next time round. Each is only asked for once
     if (s.all.certs !== was.all.certs || was.phase !== 'ready') {
       const fresh = Object.values(s.all.certs).filter((c) => !c.eproject && !c.superseded && c.file_id && c.by_id !== s.me.id && !told.has(c.id))

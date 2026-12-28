@@ -5,6 +5,7 @@
 import { accountsOn } from '../account/config'
 import { placeWish } from '../model/placing'
 import { useStore } from '../model/store'
+import { boardSvg } from './aBoard'
 import { seen, type Hand } from './hand'
 import { B, box, first, makeShow, T, type As, type Section, type Show } from './step'
 
@@ -305,6 +306,62 @@ const CERTS: Section = {
   ],
 }
 
+/** The drawn board, handed over as the photo that somebody has just taken of one. */
+const BOARD: Section = {
+  id: 'board',
+  title: 'A board, from a photo',
+  blurb: 'Its circuits filled in for you to check',
+  set: async () => {
+    await open('The Corner Café')
+    const { startCertificate } = await import('../certs/actions')
+    startCertificate('eicr')
+    return { screen: 'project', tab: 'certs', certId: useStore.getState().ui.certId }
+  },
+  steps: [
+    {
+      title: 'Take a photo of the board',
+      say: 'Open the cover and take one of the whole of it. Add the chart from the lid, or a close-up of anything small, up to four in all.',
+      at: T('board-photo'),
+      act: async (h) => {
+        await h.tap(T('board-photo'))
+        await h.give('.modal .bp-add input', new File([boardSvg()], 'board.svg', { type: 'image/svg+xml' }))
+      },
+      then: '.modal .bp-shots',
+    },
+    {
+      title: 'Claude reads it',
+      say: 'It goes over the board breaker by breaker, and that can take a few minutes with a real one. Carry on with something else: it will be waiting for you on Home.',
+      at: B('Read it', '.modal'),
+      act: async (h) => {
+        await h.tap(B('Read it', '.modal'))
+        await h.find('.modal .bp-check')
+      },
+      then: '.modal .bp-photo',
+    },
+    {
+      title: 'Check it against the photo',
+      say: 'Each circuit is beside the place it came from. What it could not be sure of is marked, with why. Put it right, or say that it is.',
+      at: '.modal .bp-item.open',
+      act: async (h) => {
+        await h.tap(B('These are right', '.modal'))
+        await h.wait(900)
+        await h.tap(B('These are right', '.modal'))
+      },
+      then: '.modal .bp-sum',
+    },
+    {
+      title: 'And it is on the certificate',
+      say: 'One press puts them all on. What you had typed in already stays as it was, unless you say to go by the photo. All that is left is to test it.',
+      at: '.modal .modal-foot .btn.primary',
+      act: async (h) => {
+        await h.tap('.modal .modal-foot .btn.primary')
+        await h.look('.cx-rowhead')
+      },
+      then: '.cx-rowhead',
+    },
+  ],
+}
+
 const CUSTOMERS: Section = {
   id: 'customers',
   title: 'Your customers',
@@ -312,7 +369,7 @@ const CUSTOMERS: Section = {
   pages: ['screen:requests', 'more:share'],
   set: async () => ({ screen: 'requests' }),
   steps: [
-    { title: 'They can ask you', say: 'A customer can ask for work, or tell you that something has gone wrong, from their own phone. It comes here, with their photos.', at: '[data-request]' },
+    { title: 'They can ask you', say: 'A customer can ask for work, or tell you that something has gone wrong, from their own phone. It comes here, with their photos and the days that suit them.', at: '[data-request]' },
     { title: 'Straight to a quote', say: 'Make a quote or a job from it, or give them a day. Their name, their address and what they wrote are already in it.', at: T('request-quote'), act: (h) => h.tap(T('request-quote')), then: '.page .card{What the client sees}' },
     {
       title: 'They can show you',
@@ -361,18 +418,19 @@ const once = (as: As | undefined): Section => ({
   ],
 })
 
-const made = new Map<As | undefined, Show>()
-/** The demo for whoever is watching it. */
-export function officeFor(as?: As): Show {
-  if (!made.has(as))
+const made = new Map<string, Show>()
+/** The demo for whoever is watching it. `reads`: they can have a board read from a photo. */
+export function officeFor(as?: As, reads = false): Show {
+  const who = `${as}:${reads}`
+  if (!made.has(who))
     made.set(
-      as,
+      who,
       makeShow({
         id: 'office',
         title: 'The paperwork',
         blurb: accountsOn ? 'Your day, quotes, invoices, certificates and customers, from the first phone call to being paid.' : 'Your day, quotes, invoices and certificates, from the first phone call to being paid.',
-        sections: [DAY, START, FIND, QUOTE, SHOWN, PAID, DRAWN, SUMS, CERTS, ...(accountsOn ? [CUSTOMERS] : []), once(as)],
+        sections: [DAY, START, FIND, QUOTE, SHOWN, PAID, DRAWN, SUMS, CERTS, ...(reads ? [BOARD] : []), ...(accountsOn ? [CUSTOMERS] : []), once(as)],
       }),
     )
-  return made.get(as)!
+  return made.get(who)!
 }

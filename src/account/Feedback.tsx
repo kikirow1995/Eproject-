@@ -3,7 +3,7 @@
 
 import { Check, Copy, MessageSquareWarning, Pencil, Plus, Reply, Search, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
-import { inWords, KINDS, tellUs, type FeedbackKind } from '../features/feedback'
+import { appOf, APPS, type AppName, inWords, KINDS, pageOf, tellUs, type FeedbackKind } from '../features/feedback'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { Some } from '../ui/Arrange'
@@ -16,7 +16,7 @@ import '../features/work.css'
 import { db } from './api'
 import { changeFeedback, deleteFeedback, dropWaiting, type FeedbackItem, feedbackPicture, listFeedback, markFeedback, sawFeedback, sayFeedback, type Step, unsayFeedback, unseen, useFeedback } from './feedback'
 import { FeedbackKey } from './FeedbackKey'
-import { useAccount } from './state'
+import { twoApps, useAccount } from './state'
 
 interface Who {
   name: string
@@ -55,6 +55,9 @@ export default function FeedbackScreen() {
   /** New when the page was opened: they stay marked until it is left. */
   const [fresh, setFresh] = useState<Set<ID>>(new Set())
   const creator = me?.role === 'creator'
+  /** Where somebody has both of them, it says which one each of these is about, and either can be looked at by itself. */
+  const both = twoApps(me)
+  const app = useFeedback((s) => (both ? s.app : undefined))
   const load = useCallback(async () => {
     try {
       const got = await listFeedback()
@@ -72,20 +75,23 @@ export default function FeedbackScreen() {
   }, [creator])
   // when it is opened, when one that was waiting has gone, and each time the account is looked at
   useEffect(() => void load(), [load, waiting.length, synced])
+  // the choice is for as long as the page is open
+  useEffect(() => () => useFeedback.setState({ app: undefined }), [])
   if (!me) return null
 
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   const found = (list ?? []).filter((x) => {
     const w = who[x.user_id]
-    const all = [x.words, x.place, x.device, KINDS[x.kind].label, w?.name, w?.email, w?.what, ...x.talk.map((t) => t.words)].join(' ').toLowerCase()
-    return words.every((k) => all.includes(k))
+    const all = [x.words, APPS[appOf(x.place)], x.place, x.device, KINDS[x.kind].label, w?.name, w?.email, w?.what, ...x.talk.map((t) => t.words)].join(' ').toLowerCase()
+    return (!app || appOf(x.place) === app) && words.every((k) => all.includes(k))
   })
   // one with something new on it is there to be read, wherever it has got to
   const shown = found.filter((x) => !creator || which === 'all' || (which === 'open' ? isOpen(x) || fresh.has(x.id) : !isOpen(x)))
-  const open = list?.filter(isOpen).length ?? 0
+  const open = list?.filter((x) => isOpen(x) && (!app || appOf(x.place) === app)).length ?? 0
+  const about = (a: AppName) => list?.filter((x) => appOf(x.place) === a && (!creator || isOpen(x))).length ?? 0
   const asWords = (x: FeedbackItem) => {
     const w = who[x.user_id]
-    return [inWords({ ...x, pics: x.pictures, when: fmtDate(x.made_at), who: w && `${w.name} (${w.what})` }), ...x.talk.map((t) => `${t.by === 'creator' ? 'You' : (w?.name ?? 'They')} said: ${t.words}`)].join('\n')
+    return [inWords({ ...x, ...(both ? { place: [APPS[appOf(x.place)], pageOf(x.place)].filter(Boolean).join(': ') } : {}), pics: x.pictures, when: fmtDate(x.made_at), who: w && `${w.name} (${w.what})` }), ...x.talk.map((t) => `${t.by === 'creator' ? 'You' : (w?.name ?? 'They')} said: ${t.words}`)].join('\n')
   }
 
   return (
@@ -99,7 +105,7 @@ export default function FeedbackScreen() {
       </div>
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 820 }}>
-          <p className="small muted">{creator ? 'What people have said about the app. Answer them here, and say where each has got to: they see both. Only you can see all of these.' : 'Something wrong with the app, or an idea for it? Say so here, and see what comes back.'}</p>
+          <p className="small muted">{creator ? 'What people have said about EProject and about Certiphase, in the one list, each marked with the app it is about. Answer them here, and say where each has got to: they see both. Only you can see all of these.' : both ? 'Something wrong with EProject or Certiphase, or an idea for either? What you say in each is kept here, with what comes back.' : 'Something wrong with the app, or an idea for it? Say so here, and see what comes back.'}</p>
           {creator && <FeedbackKey />}
           {wrong && <div className="issue warn">This page cannot be brought up to date just now. Anything you send is kept, and goes when it can.</div>}
           {creator && !!list?.length && (
@@ -121,6 +127,16 @@ export default function FeedbackScreen() {
               )}
             </div>
           )}
+          {both && !!list?.length && (app || (about('eproject') > 0 && about('certiphase') > 0)) && (
+            <Seg<AppName | 'both'>
+              value={app ?? 'both'}
+              onChange={(v) => useFeedback.setState({ app: v === 'both' ? undefined : v })}
+              options={[
+                { value: 'both', label: 'Both apps' },
+                ...(['eproject', 'certiphase'] as const).map((value) => ({ value, label: `${APPS[value]}${about(value) ? ` · ${about(value)}` : ''}` })),
+              ]}
+            />
+          )}
           {(list?.length ?? 0) > 6 && (
             <div className="row" style={{ gap: 8 }}>
               <Search size={17} color="var(--muted)" />
@@ -131,7 +147,7 @@ export default function FeedbackScreen() {
             <div key={x.id} className="card who" data-feedback={x.id}>
               <div className="who-line">
                 <span className={`chip ${TONE[x.kind]}`}>{KINDS[x.kind].label}</span>
-                <span className="grow small muted two-lines">{x.place}</span>
+                <span className="grow small muted two-lines">{both && <AppChip of={x.place} />}{both ? pageOf(x.place) : x.place}</span>
                 <span className="chip warn">Waiting for a signal</span>
               </div>
               <p className="said">{x.words}</p>
@@ -144,10 +160,10 @@ export default function FeedbackScreen() {
           ))}
           {!list && !wrong && <div className="muted">Loading…</div>}
           {list && !shown.length && !waiting.length && (
-            <Empty icon={<MessageSquareWarning size={28} />} title={list.length ? (q ? 'Nothing matches' : which === 'open' ? 'All dealt with' : 'Nothing here') : creator ? 'Nobody has said anything yet' : 'You have not said anything yet'} text={list.length ? undefined : creator ? 'Engineers and customers can do it from any page: More, then Feedback.' : 'It goes straight to whoever runs the app.'} />
+            <Empty icon={<MessageSquareWarning size={28} />} title={list.length ? (q ? 'Nothing matches' : which === 'open' ? 'All dealt with' : 'Nothing here') : creator ? 'Nobody has said anything yet' : 'You have not said anything yet'} text={list.length ? undefined : creator ? 'Engineers and customers can do it from any page: More, then Feedback. Employees do it from Certiphase, and that comes here too.' : 'It goes straight to whoever runs the app.'} />
           )}
-          <Some rows={shown} first={20} every={`${which}:${q}`}>
-            {(rows) => rows.map((x) => <Item key={x.id} x={x} who={creator ? who[x.user_id] : undefined} mine={x.user_id === me.id} creator={!!creator} fresh={fresh.has(x.id)} onChange={load} onCopy={() => void copyWords(asWords(x))} />)}
+          <Some rows={shown} first={20} every={`${which}:${app ?? ''}:${q}`}>
+            {(rows) => rows.map((x) => <Item key={x.id} x={x} both={both} who={creator ? who[x.user_id] : undefined} mine={x.user_id === me.id} creator={!!creator} fresh={fresh.has(x.id)} onChange={load} onCopy={() => void copyWords(asWords(x))} />)}
           </Some>
         </div>
       </div>
@@ -155,7 +171,10 @@ export default function FeedbackScreen() {
   )
 }
 
-function Item({ x, who, mine, creator, fresh, onChange, onCopy }: { x: FeedbackItem; who?: Who; mine: boolean; creator: boolean; fresh: boolean; onChange: () => Promise<void>; onCopy: () => void }) {
+/** Which of the two apps it is about. */
+const AppChip = ({ of }: { of: string }) => <b className={`app-chip ${appOf(of)}`}>{APPS[appOf(of)]}</b>
+
+function Item({ x, both, who, mine, creator, fresh, onChange, onCopy }: { x: FeedbackItem; both: boolean; who?: Who; mine: boolean; creator: boolean; fresh: boolean; onChange: () => Promise<void>; onCopy: () => void }) {
   const [doing, setDoing] = useState<'say' | 'change'>()
   const [words, setWords] = useState('')
   const [busy, setBusy] = useState(false)
@@ -178,7 +197,10 @@ function Item({ x, who, mine, creator, fresh, onChange, onCopy }: { x: FeedbackI
         <span className={`chip ${TONE[x.kind]}`}>{KINDS[x.kind].label}</span>
         <div className="grow" style={{ minWidth: 0 }}>
           {who && <div className="bold two-lines">{mine ? 'You' : who.name}</div>}
-          <div className="tiny muted two-lines">{[!mine && who?.what, x.place, fmtDate(x.made_at)].filter(Boolean).join(' · ')}</div>
+          <div className="tiny muted two-lines">
+            {both && <AppChip of={x.place} />}
+            {[both ? pageOf(x.place) : x.place, !mine && who?.what, fmtDate(x.made_at)].filter(Boolean).join(' · ')}
+          </div>
         </div>
         <span className={`chip ${step.tone}`}>{creator ? step.ours : step.theirs}</span>
       </div>

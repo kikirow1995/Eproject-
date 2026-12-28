@@ -264,7 +264,7 @@ function ReadOnlyDetails({ p, customer }: { p: Project; customer: boolean }) {
       </div>
       {by && (by.name || by.phone || by.email) && (
         <div className="card col gap12">
-          <div className="section-title">Your electrician</div>
+          <div className="section-title">{p.shared?.look ? 'Who shared it' : 'Your electrician'}</div>
           <div className="row" style={{ gap: 12 }}>
             {by.logo && <Logo src={by.logo} name={by.name} />}
             <div className="grow" style={{ minWidth: 0 }}>
@@ -277,7 +277,7 @@ function ReadOnlyDetails({ p, customer }: { p: Project; customer: boolean }) {
       )}
       <div className="card col gap12">
         <div className="section-title">{p.shared ? 'This copy' : 'How it looks'}</div>
-        {p.shared && <p className="small muted">It is to look at, and nothing on it can be changed. {customer ? 'It is brought up to date whenever they share it again.' : 'It shows the job as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.'}</p>}
+        {p.shared && <p className="small muted">It is to look at, and nothing on it can be changed. {p.shared.look ? 'It shows the job as it stood when it was shared with you.' : customer ? 'It is brought up to date whenever they share it again.' : 'It shows the job as it stood when it was sent to you, and does not update itself: ask for a new copy when work has moved on.'}</p>}
         <Seg
           value={theme}
           onChange={(v) => useStore.getState().setSettings((s) => void (s.theme = v))}

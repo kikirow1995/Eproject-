@@ -45,15 +45,16 @@ import { faceAt } from '../model/faces'
 import { GROUND_KIND, addGround } from '../model/ground'
 import { insertCorner, legsOf, removeCorner, sameRun } from '../model/legs'
 import { addSwitchTo, canSwitch, canTakeGang, isSwitch, removeSwitchFrom, toggleLight } from '../model/lighting'
-import { MARK_H, onCable, setNotePlace, setObsPlace, shiftItem, spotBeside } from '../model/notes'
+import { MARK_H, aboutHit, onCable, setNotePlace, setObsPlace, shiftItem, spotBeside } from '../model/notes'
 import { clearOfOpenings, fitOpening, openingAt, sizeLike } from '../model/openings'
 import { operateAt } from '../model/operate'
+import { shoot } from '../features/explaining'
 import { addArea, addLevel, addOpening, addRoom, addStair, addWall, carryUp, enclosureAt, getLevel, sameNode, seatStair, syncSpaces, uid, uniqueRoomName } from '../model/ops'
 import { headOver, placedIn3D, sideOf, type Hit3D } from '../model/place'
 import { addCableCorners, cancelCable, dropBlankNote, finishCable, joinTail, nextLeg, placeAsset, placeBoard, placeItem, placeMark, placeWish, resumeTail, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
 import { ASSET_TYPE, addRoad } from '../model/site'
 import { readOnly, useProject, useStore, useUi, type Tool } from '../model/store'
-import type { Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
+import type { About, Building, Cable, Ground, ID, Leg, Level, NodeRef, Observation, Placed, Project, Road, RoomType, Stair, Vec2 } from '../model/types'
 import { usualHeight } from '../model/usual'
 import { changeWish } from '../model/quotefor'
 import { OTHER, isMine, wishesOf } from '../model/wishes'
@@ -81,6 +82,8 @@ export interface Spot {
   on?: Hit3D | null
   /** In 3D, how high over the site what is there is, where that is not on any of those: a cable. */
   high?: number
+  /** In 3D, the part of the building that is there, for a note about it. */
+  about?: About
 }
 
 /** The view the drawing is being done in. */
@@ -705,6 +708,15 @@ export function usePlanTools(surface: Surface) {
         surface.goTo(at.on.buildingId, at.on.levelId)
         return placeWish(OTHER, { buildingId: at.on.buildingId, levelId: at.on.levelId, ...snapV(v(at.on.x, at.on.y), 0.05), h: round(at.on.up, 0.05), angle: 0 })
       }
+      case 'explain': {
+        // what was tapped, or what is right beside that: a picture is taken of the view as it is, with a ring round the place
+        const near = !hit || ht === 'room' || ht === 'wall' ? besideTap(at) : undefined
+        const on = near ? { t: near.t as About['t'], id: near.id } : (at.about ?? aboutHit(hit, surface.solid ? undefined : (voidView ?? undefined)))
+        const spot = surface.solid
+          ? at.on && { buildingId: at.on.buildingId, levelId: at.on.levelId, x: at.on.x, y: at.on.y, h: Math.round(at.on.up * 1000) / 1000 }
+          : { buildingId: building.id, levelId: level.id, x: local.x, y: local.y, ...(voidView && { h: voidView === 'floor' ? 0 : headOver(building, level, local) }) }
+        return void shoot({ on, hit, at: spot || undefined, x: at.x, y: at.y })
+      }
       case 'asset':
         if (surface.solid) return standOn(at.on)
         return placeAsset(ui.placeAsset, { buildingId: building.id, levelId: level.id, ...snapV(local, 0.05), h: 0, angle: 0 })
@@ -719,11 +731,13 @@ export function usePlanTools(surface: Surface) {
           return placeMark('note', run, { t: 'cable', id: hid })
         }
         if (!on || !it) {
-          if (!surface.solid) return placeMark(ui.tool, { buildingId: building.id, levelId: level.id, ...snapV(local, 0.05) })
+          // a note is about the part of the building that was tapped: a wall, a window, the ceiling
+          const part = ui.tool === 'note' ? (at.about ?? aboutHit(at.hit, voidView ?? undefined)) : undefined
+          if (!surface.solid) return placeMark(ui.tool, { buildingId: building.id, levelId: level.id, ...snapV(local, 0.05), ...(voidView && { h: voidView === 'floor' ? 0.05 : headOver(building, level, local) - 0.05 }) }, part)
           if (!at.on) return toast('Tap the place it is about: a wall, the floor or something on them.')
           const { buildingId, levelId, x, y, up } = at.on
           surface.goTo(buildingId, levelId)
-          return placeMark(ui.tool, { buildingId, levelId, ...snapV(v(x, y), 0.05), h: up })
+          return placeMark(ui.tool, { buildingId, levelId, ...snapV(v(x, y), 0.05), h: up }, part)
         }
         const onWall = on.t === 'board' ? !onGrounds : 'kind' in it && pointKind(it.kind ?? '')?.mount === 'wall'
         const to = spotBeside(p, it, onWall, Math.min(0.7, Math.max(0.35, (onWall ? 2.9 : 2.4) * symSize(k()))))
@@ -951,7 +965,7 @@ export function usePlanTools(surface: Surface) {
     const leave = (t: string) => firm && !(ui.selection && 'id' in ui.selection && ui.selection.t === t && ui.selection.id === hid)
     // what a customer would like is theirs to move about until it has been sent
     const wish = ht === 'wish' && (ui.tool === 'select' || ui.tool === 'wish') ? wishesOf(p).find((q) => q.id === hid) : undefined
-    if (ui.operate || ui.pickWall || (readOnly(useStore.getState()) && !wish)) return false
+    if (ui.operate || ui.pickWall || ui.tool === 'explain' || (readOnly(useStore.getState()) && !wish)) return false
     if (wish) {
       if (!isMine(p, wish, ui.wishFor) || wish.buildingId !== building.id || wish.levelId !== level.id || leave('wish')) return false
       select({ t: 'wish', id: hid })
@@ -1286,7 +1300,7 @@ export function usePlanTools(surface: Surface) {
             if (o) setObsPlace(d, o, markTo)
           } else if (g.t === 'note') {
             const n = d.notebook?.find((q) => q.id === g.id)
-            if (n) setNotePlace(d, n, markTo)
+            if (n) setNotePlace(d, n, markTo, at.on?.surface ?? voidView ?? undefined)
           } else if (g.t === 'stair') {
             const st = (lvOf(d)?.stairs ?? []).find((q) => q.id === g.id)
             if (!st) return

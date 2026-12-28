@@ -17,23 +17,26 @@ import { fromSite, toSite, v } from '../geom/geom'
 import { floorType } from '../geom/voids'
 import { ASSET_CATEGORY, kindName, pointKind } from '../model/catalog'
 import { switchWays } from '../model/lighting'
-import { shiftItem } from '../model/notes'
+import { MARK_H, NOTE_KIND, aboutAt, aboutHit, noteAt, setNotePlace, setObsPlace, shiftItem } from '../model/notes'
 import { faceAngle, faceBehind, faceLooks, faceOf, faceOpenings, faceRuns, frame, fromFace, onFace, roomSides, toFace, type FaceRun, type Frame } from '../model/faces'
-import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeAsset, placeBoard, placeItem, placeWish, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
+import { addCableCorners, finishCable, joinTail, leaveCable, leavesItem, nextLeg, placeAsset, placeBoard, placeItem, placeMark, placeWish, resumeTail, startCable, undoCableCorner, cancelCable } from '../model/placing'
 import { ASSET_TYPE, isLinked } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
-import type { Asset, Board, ID, NodeRef, Opening, Point, Vec2 } from '../model/types'
+import type { Asset, Board, ID, Looked, NodeRef, Opening, Point, Vec2 } from '../model/types'
 import { changeWish } from '../model/quotefor'
 import { OTHER, isMine, wishesOf } from '../model/wishes'
+import { wallOn } from '../three/parts'
 import { useSize } from '../ui/kit'
+import { beCamera, shoot } from '../features/explaining'
 import { clearOfOpenings, fitOpening } from '../model/openings'
 import { PointerSet, isMouseWheel } from './pointers'
 import { useStepBack } from './stepBack'
 import { clearPlace, glide, roomLeft, shifted, whatIsOver, whenSettled, type MadeRoom, type View } from './clear'
 import { WallPlace, type Along } from './WallPlace'
 import { PLATE, plateOf } from './marks'
-import { WishItem } from './Items'
-import { AssetSymbol, BoardSymbol, PointSymbol } from './symbols'
+import { NoteMark, WishItem } from './Items'
+import { snapPlan } from './snap'
+import { AssetSymbol, BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 
 /** Heights worth a line across the wall: where sockets and switches usually go. */
 const GUIDES = [
@@ -88,6 +91,11 @@ export function ElevationView() {
   const [hover, setHover] = useState<{ s: number; z: number } | null>(null)
   const ptrs = useRef(new PointerSet())
   const gesture = useRef<Gesture | null>(null)
+
+  // a picture can be taken of it, for a step of a job that is being explained
+  const shown = useRef<Extract<Looked, { mode: 'wall' }>>(undefined)
+  shown.current = wf && { mode: 'wall', buildingId: building.id, levelId: level.id, wall: wf }
+  useEffect(() => beCamera({ view: 'wall', size: () => sizeRef.current, take: () => (svgRef.current ? snapPlan(svgRef.current) : null), from: () => shown.current }), [])
 
   // a cable being drawn is kept from view to view, but not from tool to tool
   useEffect(() => {
@@ -181,6 +189,24 @@ export function ElevationView() {
       const q = toFace(f, v(w.x, w.y))
       return (w.kind === OTHER ? Math.abs(q.off) < 0.3 && q.s > -0.05 && q.s < L + 0.05 : onFace(f, w) === 'front') ? [{ w, s: q.s }] : []
     })
+  /** Whether a mark that was put down somewhere is on this wall: it has no back to go against one, so goes by how near it is, in front of it. */
+  const by = (q: Vec2) => {
+    const at = toFace(f, q)
+    return at.off > -0.12 && at.off < 0.3 && at.s > -0.05 && at.s < L + 0.05 ? at.s : undefined
+  }
+  const marks = !ui.layers.obs
+    ? []
+    : [
+        ...p.observations.flatMap((o) => {
+          const s = o.levelId === level.id && o.x !== undefined && o.y !== undefined && !o.resolved ? by(v(o.x, o.y)) : undefined
+          return s === undefined ? [] : [{ hit: `obs:${o.id}`, s, z: o.h ?? MARK_H, code: o.code || '?', color: '' }]
+        }),
+        ...(p.notebook ?? []).flatMap((n) => {
+          const at = n.done ? undefined : noteAt(p, n)
+          const s = at?.levelId === level.id ? by(v(at.x, at.y)) : undefined
+          return s === undefined ? [] : [{ hit: `note:${n.id}`, s, z: at!.h ?? MARK_H, code: '', color: NOTE_KIND[n.kind].color }]
+        }),
+      ]
   const openings = useMemo(() => faceOpenings(level, f), [level, f])
   const ways = useMemo(() => switchWays(p), [p.switching]) // eslint-disable-line react-hooks/exhaustive-deps
   const solidFloor = floorType(building, level) === 'solid'
@@ -327,6 +353,24 @@ export function ElevationView() {
         placeBoard(placed(at.s, Math.max(0.3, at.z)))
         return
       }
+      case 'obs':
+      case 'note': {
+        if (ht === 'obs' || ht === 'note') return select({ t: ht, id: hid })
+        const it = ht === 'point' ? p.points.find((q) => q.id === hid) : ht === 'board' ? p.boards.find((q) => q.id === hid) : ht === 'asset' ? p.assets.find((q) => q.id === hid) : undefined
+        const to = fromFace(f, Math.max(0, Math.min(L, at.s)))
+        // just off the face of the wall, so that it is on this side of it
+        const spot = { buildingId: building.id, levelId: level.id, x: to.x + f.n.x * 0.04, y: to.y + f.n.y * 0.04, h: at.z }
+        if (it) return placeMark(ui.tool, { ...spot, x: it.x + f.n.x * 0.04, y: it.y + f.n.y * 0.04, h: ht === 'asset' ? it.h + (it as Asset).ht / 2 : it.h }, { t: ht as 'point' | 'board' | 'asset', id: hid })
+        if (ui.tool === 'obs') return placeMark('obs', spot)
+        const wall = band ? undefined : ht === 'opening' || ht === 'cable' ? hit : wallOn(level, v(to.x + f.n.x * 0.1, to.y + f.n.y * 0.1), f.n)
+        return placeMark('note', spot, aboutHit(wall, 'wall') ?? aboutAt(p, spot, band ?? 'wall'))
+      }
+      case 'explain': {
+        const to = fromFace(f, Math.max(0, Math.min(L, w.s)))
+        const wall = band ? undefined : (aboutHit(ht === 'tail' ? null : hit) ?? aboutHit(wallOn(level, v(to.x + f.n.x * 0.1, to.y + f.n.y * 0.1), f.n), 'wall'))
+        const spot = { buildingId: building.id, levelId: level.id, x: to.x + f.n.x * 0.04, y: to.y + f.n.y * 0.04, h: Math.max(0, w.z) }
+        return void shoot({ on: wall ?? aboutAt(p, spot, band ?? 'wall'), hit, at: spot, x, y })
+      }
       case 'asset': {
         const t = ASSET_TYPE[ui.placeAsset] ?? ASSET_TYPE.other
         const q = fromFace(f, at.s)
@@ -365,7 +409,7 @@ export function ElevationView() {
         return
       }
       default: {
-        if (ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'wish' || ht === 'cable' || ht === 'opening' || ht === 'tail') return select({ t: ht, id: hid } as never)
+        if (ht === 'point' || ht === 'board' || ht === 'asset' || ht === 'wish' || ht === 'cable' || ht === 'opening' || ht === 'tail' || ht === 'obs' || ht === 'note') return select({ t: ht, id: hid } as never)
         select(null)
       }
     }
@@ -383,6 +427,14 @@ export function ElevationView() {
           it.h = Math.max(0, Math.min(headOn(s), snapped(z)))
           Object.assign(it, it.kind === OTHER ? { x: q.x, y: q.y } : clearOfOpenings(level, q, it.h, it.kind))
         })
+      }
+      if (ht === 'obs' || ht === 'note') {
+        const to = { buildingId: building.id, levelId: level.id, x: q.x + f.n.x * 0.04, y: q.y + f.n.y * 0.04, h: Math.max(0, Math.min(headOn(s), snapped(z))) }
+        const o = ht === 'obs' ? d.observations.find((x) => x.id === hid) : undefined
+        const n = ht === 'note' ? d.notebook?.find((x) => x.id === hid) : undefined
+        if (o) setObsPlace(d, o, to)
+        if (n) setNotePlace(d, n, to, 'wall')
+        return
       }
       if (ht === 'opening') {
         const o = d.buildings.find((x) => x.id === building.id)?.levels.find((x) => x.id === level.id)?.openings.find((x) => x.id === hid)
@@ -448,6 +500,11 @@ export function ElevationView() {
       const w = toWall(x, y)
       if (wish) {
         gesture.current = { kind: 'item', sx: x, sy: y, moved: false, hit, ds: wish.s - w.s, dz: wish.w.h - w.z }
+        return
+      }
+      const mark = marks.find((q) => q.hit === hit)
+      if (mark) {
+        gesture.current = { kind: 'item', sx: x, sy: y, moved: false, hit, ds: mark.s - w.s, dz: mark.z - w.z }
         return
       }
       const op = ht === 'opening' ? openings.find((q) => q.o.id === id) : undefined
@@ -901,6 +958,16 @@ export function ElevationView() {
                 </g>
               )
             })}
+
+          {marks.map((m) => {
+            const isSel = !!sel && 'id' in sel && `${sel.t}:${sel.id}` === m.hit
+            return (
+              <g key={m.hit} data-hit={m.hit} transform={`translate(${m.s} ${Y(m.z)})`} style={{ cursor: 'pointer' }}>
+                <g transform={`scale(${sym * 1.1})`}>{m.color ? <NoteMark color={m.color} selected={isSel} /> : <ObsSymbol code={m.code} selected={isSel} />}</g>
+                <circle r={px(15)} fill="transparent" />
+              </g>
+            )
+          })}
 
           {wishes.map(({ w, s }) => (
             <WishItem key={w.id} w={{ ...w, x: s, y: Y(w.h) }} k={k} selected={sel?.t === 'wish' && sel.id === w.id} flat={sym} />

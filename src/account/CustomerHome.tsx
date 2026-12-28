@@ -1,4 +1,4 @@
-import { CalendarClock, CirclePlay, Footprints, FileText, HandHelping, House as HouseIcon, X } from 'lucide-react'
+import { CalendarClock, CalendarPlus, CirclePlay, Footprints, FileText, HandHelping, House as HouseIcon, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { dueState } from '../certs/due'
 import { kindOfForm, lineShort, SIDE, sideOf } from '../certs/kinds'
@@ -16,10 +16,11 @@ import { JobIcon, KindMark } from '../ui/Kind'
 import { Empty, fmtDate } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
+import { Choose, OtherDays, useWho } from './DaySheets'
 import { YourElectrician } from './Electrician'
 import MyPapers from './MyPapers'
 import { propose } from './proposing'
-import { askFor, inOrder, KIND, lookForRequests, stands, useRequests } from './requests'
+import { askFor, inOrder, KIND, lookForRequests, type Request, stands, useRequests } from './requests'
 import { useAccount } from './state'
 
 /** The first page a customer sees: what is waiting for them, their own buildings, and who looks after them. Nothing to do with running a business. */
@@ -47,8 +48,16 @@ export default function CustomerHome() {
   return (
     <div className="page">
       <div className="page-inner col gap16" style={{ maxWidth: 900 }}>
-        <h1 style={{ fontSize: 22 }}>{first ? `Hello ${first}` : 'Hello'}</h1>
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <h1 className="grow" style={{ fontSize: 22 }}>
+            {first ? `Hello ${first}` : 'Hello'}
+          </h1>
+          <button className="btn primary" onClick={() => askFor()} data-tour="ask-job">
+            <CalendarPlus size={16} /> Request a job
+          </button>
+        </div>
         <HowItWorks />
+        <DaysToChoose />
         <MyPapers only="waiting" />
         <Asked />
         <div className="col gap12" data-tour="builds">
@@ -116,7 +125,36 @@ function HowItWorks() {
   )
 }
 
-/** What they have asked for that is not over with yet, a line each. The rest of it is on its own page. */
+/** Days that somebody can come on, for them to tap one there and then. */
+function DaysToChoose() {
+  const list = useRequests((s) => s.list)
+  const choose = list ? inOrder(list).choose : []
+  if (!choose.length) return null
+  return (
+    <div className="col gap12">
+      <h2>Choose a day</h2>
+      {choose.map((r) => (
+        <OneToChoose key={r.id} r={r} />
+      ))}
+    </div>
+  )
+}
+function OneToChoose({ r }: { r: Request }) {
+  const by = useWho(r)
+  const [other, setOther] = useState(false)
+  return (
+    <div className="card who">
+      <div>
+        <div className="bold two-lines">{r.title}</div>
+        <div className="tiny muted two-lines">{[KIND[r.kind], r.job_name].filter(Boolean).join(' · ')}</div>
+      </div>
+      <Choose r={r} by={by} onOther={() => setOther(true)} />
+      {other && <OtherDays r={r} by={by} onClose={() => setOther(false)} />}
+    </div>
+  )
+}
+
+/** The rest of what they have asked for that is not over with yet, a line each. All of it is on its own page. */
 function Asked() {
   const list = useRequests((s) => s.list)
   const synced = useAccount((s) => s.synced)

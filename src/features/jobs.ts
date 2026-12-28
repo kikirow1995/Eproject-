@@ -165,13 +165,14 @@ export async function renameJob(m: ProjectMeta, name: string): Promise<void> {
   didIt(`Now called ${to}`, () => changeJob(m.id, (d) => void (d.name = m.name)))
 }
 
-/** Booked in for a day, or for no day after all. The job is then as far on as being booked in, if it was not already. */
-export async function bookIn(m: ProjectMeta, on: Booked | undefined): Promise<void> {
-  const done = await changeJob(m.id, (d) => {
+/** Booked in for a day, or for no day after all, with nothing said about it. The job is then as far on as being booked in, if it was not already. */
+export const setBooked = (m: Pick<ProjectMeta, 'id'>, on: Booked | undefined): Promise<boolean> =>
+  changeJob(m.id, (d) => {
     book(d, on)
     if (on) moveOn(d, 'booked')
   })
-  if (done)
+export async function bookIn(m: ProjectMeta, on: Booked | undefined): Promise<void> {
+  if (await setBooked(m, on))
     didIt(on ? `${called([m])} is booked in for ${bookedWord(on, today())}` : `${called([m])} is not booked in for a day now`, () =>
       changeJob(m.id, (d) => {
         book(d, m.booked)

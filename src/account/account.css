@@ -61,9 +61,28 @@
   .ask-head > .grow {
     flex-basis: calc(100% - 60px);
   }
-  .ask-head > .chip {
+  .ask-head > .chips {
     margin-left: 46px;
   }
+}
+.ask-head > .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* the days that a customer has to choose from */
+.offered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.offered > div {
+  flex: 1 1 100%;
 }
 .who .acts {
   display: flex;
@@ -115,6 +134,22 @@
 .who-row > svg,
 .who-line > svg {
   flex: none;
+}
+/* which of the two apps something is about. Each has its own colour, and its name */
+.app-chip {
+  display: inline-block;
+  margin-right: 7px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.app-chip.certiphase {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .who-row > .chip {
   flex: none;
@@ -182,9 +217,50 @@
   flex: 1 1 200px;
   min-width: 0;
 }
+.shown-with {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.shown-with > .chip {
+  max-width: 100%;
+  height: 28px;
+  border-radius: 14px;
+  padding-right: 3px;
+  flex: 0 1 auto;
+}
+.chip-x {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.new-chip {
+  margin-right: 7px;
+  vertical-align: 1px;
+}
 .has-it > .acts {
   flex: 1 1 100%;
   padding-left: 27px;
+}
+/* with only a button or two, they are on the line itself */
+.has-it.beside {
+  flex-wrap: nowrap;
+}
+.has-it.beside > .grow {
+  flex: 1 1 0;
+}
+.has-it.beside > .acts {
+  flex: 0 0 auto;
+  padding-left: 0;
 }
 /* what a paper comes to, with what the figure is under it where that is not plain */
 .my-sum {

@@ -1,10 +1,12 @@
-import { ArrowDown, ArrowUp, BrickWall, Camera, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, Trees, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BrickWall, Camera, Clapperboard, Ellipsis, Footprints, Ghost, Lightbulb, MapPinCheck, Navigation, Network, PaintRoller, Pencil, Ruler, Trees, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { bbox, goingUp, levelPoints } from '../geom/geom'
+import { useRole } from '../account/state'
 import { chooseLayers, readOnly, useProject, useStore, useUi, type Target } from '../model/store'
 import type { ID, Project, Selection } from '../model/types'
 import { DiagramHud } from '../features/Diagram'
 import { OperateHud } from '../features/Operate'
+import { beCamera, startExplaining } from '../features/explaining'
 import { groupsOfSwitch } from '../model/lighting'
 import { isPressed, operateAt, setOperate, workingOf } from '../model/operate'
 import { RoofIcon } from '../features/Roof'
@@ -59,6 +61,7 @@ export function View3D() {
   const walk = ui.mode === 'walk'
   const round = walk && !!ui.round
   const ro = useStore(readOnly)
+  const role = useRole()
   const measuring = ui.tool === 'measure'
   /** Nothing in hand: a tap picks something, or is somewhere to go. */
   const free = ui.tool === 'select'
@@ -181,6 +184,23 @@ export function View3D() {
     setHere(undefined)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.shot?.nonce, walk])
+
+  // a picture can be taken of it, for a step of a job that is being explained
+  useEffect(
+    () =>
+      beCamera({
+        view: walk ? 'walk' : '3d',
+        size: () => ({ w: host.current?.clientWidth ?? 1, h: host.current?.clientHeight ?? 1 }),
+        take: () => viewer.current?.picture() ?? null,
+        from: () => {
+          const { from, to } = viewer.current?.looking() ?? {}
+          const { buildingId, levelId, layers: l } = useStore.getState().ui
+          const pose = walk ? useWalking.getState().pose : undefined
+          return from && to && { mode: walk ? 'walk' : '3d', eye: from, to, buildingId: pose?.buildingId ?? buildingId, levelId: pose?.levelId ?? levelId, ...(!walk && l.allLevels ? { whole: true } : {}) }
+        },
+      }),
+    [walk],
+  )
 
   // the tools have changed, and so has what of the view they leave: a building that nobody has looked at any closer yet is kept in the middle of that
   const [phone, sideways] = [useIsPhone(), useScreen(SIDEWAYS)]
@@ -329,7 +349,7 @@ export function View3D() {
       </div>
 
       {here && !ui.target && (
-        <div className="float hud-top" role="status">
+        <div className="float hud-top come" role="status">
           <MapPinCheck size={16} color="var(--ok)" />
           <div className="grow ellipsis">
             You are here: <b>{here}</b>
@@ -443,9 +463,10 @@ export function View3D() {
         {more && (
             <div className="float hud-more" role="menu">
               <MoreRow icon={<Camera size={17} />} label="Take a picture of this" onClick={() => (setMore(false), takePicture())} />
+              {/* it is among the tools, where there are any */}
+              {p.shared && !p.shared.look && role !== 'customer' && <MoreRow icon={<Clapperboard size={17} />} label="Explain a job step by step" onClick={() => (setMore(false), startExplaining())} />}
               <MoreRow icon={<PaintRoller size={17} />} label="As it will look" on={ui.layers.plain} onClick={() => (setMore(false), setLayers({ plain: !ui.layers.plain }))} />
               {walk && <MoreRow icon={<BrickWall size={17} />} label="What’s behind this wall" onClick={() => behind()} />}
-              {/* it is among the tools, where there are any */}
               {ro && <MoreRow icon={<Ruler size={17} />} label="Tape measure" on={measuring} onClick={() => measure(!measuring)} />}
               {walk ? (
                 <>

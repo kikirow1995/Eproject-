@@ -5,7 +5,9 @@ import { fileOf, paperRow } from '../account/papers'
 import type { Role } from '../account/state'
 import { paperId, type PaperKind, papersOf, sumsFor } from '../model/papers'
 import { tradeOf } from '../model/quote'
+import { addNote } from '../model/notes'
 import { clientCopy, shareFor, sharedBy } from '../model/share'
+import { jobCalled, lookCopy, placeOfNote } from '../model/shown'
 import { metaOf } from '../model/store'
 import type { ID, Party, Project } from '../model/types'
 import { wantOf, wantTitle } from '../model/wishes'
@@ -15,6 +17,11 @@ import type { As } from './step'
 
 const id = (n: number): ID => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const [CARTER, MARSH, REED] = [id(1), id(2), id(3)]
+/** About so many days from now, and not at a weekend. */
+const weekday = (days: number): string => {
+  const at = new Date(`${day(days)}T12:00:00`).getDay()
+  return day(days + (at === 6 ? 2 : at === 0 ? 1 : 0))
+}
 /** A time so many days ago. */
 const ago = (days: number): string => new Date(Date.now() - days * 86400000).toISOString()
 
@@ -46,6 +53,10 @@ export function madeAccount(as: As): Account {
 
   const kept = (firm_id: ID, p: Project, days: number): Row => ({ firm_id, id: p.id, meta: metaOf(p), data: p, updated: p.updated, rev: 1, saved_at: ago(days), deleted_at: null })
   const flat = madeHouse('made-flat', 'Flat 6, Mill Court', { ...lane, name: 'Mill Court', email: 'keys@court.example', address: 'Flat 6, Mill Court\nWestbury', postcode: 'BA13 4WW' })
+  const kitchen = flat.buildings[0].levels[0].rooms.find((r) => r.name === 'Kitchen') ?? flat.buildings[0].levels[0].rooms[0]
+  const pipe = addNote(flat, { text: 'A gas pipe lies under this floor, close to the outside wall. Mind it if you lift the boards.', on: { t: 'room', id: kitchen.id, side: 'floor' }, by: jo.name, created: ago(0.4) })
+  /** A note that Jo has shared with Alex. */
+  const passed = (): Row => line({ kind: 'note', from_firm: MARSH, job_id: flat.id, item_id: pipe.id, to_email: ALEX.email, to_name: ALEX.name, by_id: jo.id, by_name: jo.name, by_email: jo.email, by_firm: 'Marsh & Co', job_name: jobCalled(flat), title: pipe.text, place: placeOfNote(flat, pipe), data: lookCopy(flat, { kind: 'note', id: pipe.id }, { name: 'Marsh & Co', phone: jo.phone, email: jo.email, website: '', logo: '' }), ready: true, sent_at: ago(0.4), seen_at: null })
   const copy = (p: Project, to: Party, days: number): Row => line({ firm_id: CARTER, job_id: p.id, customer_email: to.email, name: p.name, by_name: company.name, data: clientCopy(p, sharedBy(settings), shareFor(p)), shared_at: ago(days) })
 
   /** One of a job’s quotes, or the invoice for it, as it was put in their account. Its PDF is made when it is opened. */
@@ -56,7 +67,7 @@ export function madeAccount(as: As): Account {
     return row
   }
   const ask = (from: Row, about: Row | undefined, x: Row): Row =>
-    line({ copy_id: about?.id ?? null, firm_id: CARTER, job_id: about?.job_id ?? null, job_name: about?.name ?? '', customer_id: from.id, place: '', done_by: '', done_on: null, files: [], wants: [], job_firm: null, fee_pence: 0, paid_at: null, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null, ...x, changed_at: x.created_at })
+    line({ copy_id: about?.id ?? null, firm_id: CARTER, job_id: about?.job_id ?? null, job_name: about?.name ?? '', customer_id: from.id, place: '', done_by: '', done_on: null, files: [], wants: [], job_firm: null, fee_pence: 0, paid_at: null, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, half: '', days: [], offers: [], priority: false, picked_at: null, move_at: null, done_at: null, answered_by: null, answered_at: null, ...x, changed_at: x.created_at })
   const said = (from: Row, x: Row): Row => line({ user_id: from.id, pictures: 0, device: '', trouble: '', status: 'new', talk: [], new_to_creator: false, new_to_them: false, made_at: x.sent_at, ...x })
 
   // the workshop was put in Pat’s account when they joined. The house is there in Pat’s own demo, and is still to be shared in the others
@@ -100,18 +111,24 @@ export function madeAccount(as: As): Account {
         paper(jobs.high, 'Power to the garden office', 'quote', CHRIS, 5, { seen_at: null }),
       ],
       requests: customer
-        ? [ask(pat, house, { kind: 'work', title: 'A socket by the bench in the garage', details: 'For the freezer. The one by the door is always in use.', place: 'Garage', status: 'accepted', day: day(4), answer: 'No problem. I will bring a double one, first thing.', answered_by: alex.id, answered_at: ago(1), created_at: ago(2) })]
+        ? [
+            ask(pat, workshop, { kind: 'work', title: 'Two more sockets in the workshop', details: 'One each side of the window.', days: [{ day: weekday(2), half: '' }], offers: [{ day: weekday(8), half: 'am' }, { day: weekday(10), half: '' }], answer: 'We are on another job until then.', answered_by: alex.id, answered_at: ago(0.3), created_at: ago(1) }),
+            ask(pat, house, { kind: 'work', title: 'A socket by the bench in the garage', details: 'For the freezer. The one by the door is always in use.', place: 'Garage', status: 'accepted', day: day(4), answer: 'No problem. I will bring a double one, first thing.', answered_by: alex.id, answered_at: ago(1), created_at: ago(2) }),
+          ]
         : [
             ask(dee, undefined, { kind: 'fault', title: 'The kitchen lights flicker', details: 'Only when the oven is on. It started on Monday.', place: 'Kitchen', created_at: ago(0.2) }),
-            ask(pat, undefined, { kind: 'work', title: wantTitle(wants), wants, details: 'No hurry. Any day but a Friday.', job_id: jobs.orchard.id, job_name: jobs.orchard.name, created_at: ago(0.6) }),
+            ask(pat, undefined, { kind: 'work', title: wantTitle(wants), wants, details: 'No hurry. Please come to the side door.', days: [{ day: weekday(6), half: 'am' }, { day: weekday(9), half: '' }], priority: true, job_id: jobs.orchard.id, job_name: jobs.orchard.name, created_at: ago(0.6) }),
             ask(ali, undefined, { kind: 'test', title: 'A test for the café', details: 'The insurance people have asked for a new report.', job_id: jobs.cafe.id, job_name: jobs.cafe.name, status: 'accepted', day: day(0), answer: 'I will be there when you open.', answered_by: alex.id, answered_at: ago(5), created_at: ago(6) }),
           ],
       handed: customer ? [] : [line({ from_firm: MARSH, job_id: flat.id, to_email: ALEX.email, to_name: ALEX.name, name: flat.name, by_name: jo.name, by_email: jo.email, by_firm: 'Marsh & Co', data: flat, ready: true, status: 'waiting', sent_at: ago(0.3) })],
+      shown: customer ? [] : [passed()],
       feedback: [
         said(jo, { kind: 'idea', words: 'Could the names of the rooms be bigger when the plan is printed?', place: 'Drawings', new_to_creator: true, sent_at: ago(0.5) }),
         said(dee, { kind: 'problem', words: 'My quote would not open on my old phone.', place: 'Your builds', status: 'done', talk: [{ by: 'creator', at: ago(9), words: 'Thank you for telling me. It opens now: try it again.' }], sent_at: ago(10) }),
       ],
       settings: [],
+      board_reader: [{ one: true, who: 'company', most: 40 }],
+      board_reads: [],
     },
   }
 }

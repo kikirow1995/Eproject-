@@ -1,5 +1,7 @@
 # Supabase
 functions/.env
+# made by board/kit.mjs
+functions/_shared/claude.js
 .branches
 .temp
 

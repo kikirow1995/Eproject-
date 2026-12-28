@@ -241,7 +241,7 @@ export const chosen = (): void => {
 }
 
 /** Ask the server to do something. What it says back when it will not is in words for the person. */
-export async function ask<T = { ok?: boolean; url?: string; done?: boolean }>(fn: 'billing' | 'people' | 'join', body: Record<string, unknown>): Promise<T> {
+export async function ask<T = { ok?: boolean; url?: string; done?: boolean }>(fn: 'billing' | 'people' | 'join' | 'board', body: Record<string, unknown>): Promise<T> {
   if (madeUp) return madeUp.ask(fn, body) as T
   const { data } = await db.auth.getSession()
   const r = await fetch(`${SERVER.url}/functions/v1/${fn}`, {

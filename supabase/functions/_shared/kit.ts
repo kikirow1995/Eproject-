@@ -1,5 +1,6 @@
 // What every server function needs: the database, who is asking, and the card company. Nothing is
 // brought in from outside, so there is nothing to go out of date, and the tests can stand in for both.
+// (The one thing that is, the kit for talking to Claude, is only for the function "board".)
 
 /** Something to tell the person, in words they can use. Anything else that goes wrong is kept to the log. */
 export class Fail extends Error {
@@ -64,6 +65,8 @@ export interface Kit {
   db<T = Row[]>(path: string, init?: { method?: string; body?: unknown }): Promise<T>
   /** One of the files that are kept, whoever's it is: always after checking who is asking. */
   file(path: string): Promise<Response | undefined>
+  /** Take files away. One that is not there is no trouble. */
+  noFiles(paths: string[]): Promise<void>
   auth<T = Row>(path: string, init?: { method?: string; body?: unknown; token?: string }): Promise<T>
   stripe<T = Row>(method: 'GET' | 'POST' | 'DELETE', path: string, params?: Params, once?: string): Promise<T>
   /** Where to come back to after paying. */
@@ -122,6 +125,11 @@ export function makeKit(env: (name: string) => string | undefined, go: typeof fe
       const r = await go(`${base}/storage/v1/object/authenticated/files/${path}`, { headers: { apikey: key, authorization: `Bearer ${key}` } })
       if (!r.ok) return void (await r.body?.cancel())
       return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream' } })
+    },
+    async noFiles(paths) {
+      const r = await go(`${base}/storage/v1/object/files`, { method: 'DELETE', headers: { apikey: key, authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ prefixes: paths }) })
+      if (!r.ok) throw new Error(`storage DELETE: ${r.status} ${await r.text()}`)
+      await r.body?.cancel()
     },
     async auth(path, init = {}) {
       const r = await go(`${base}/auth/v1/${path}`, {

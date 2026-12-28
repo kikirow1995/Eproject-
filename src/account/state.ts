@@ -37,6 +37,8 @@ export const onTeam = (me: Standing | undefined): boolean => !!me && !me.madeUp 
 
 /** Whether the pages of EProject are theirs to go into. A customer who has not paid has only the one page that says so. */
 export const inEProject = (me: Pick<Standing, 'role' | 'may'> | undefined): boolean => !!me && me.role !== 'employee' && (me.role !== 'customer' || me.may)
+/** Whether they have both. To everybody else there is only the one that they have, and nothing is said of another. */
+export const twoApps = (me: Standing | undefined): boolean => onTeam(me) && inEProject(me)
 
 export interface Prices {
   engineer_first: number
@@ -73,6 +75,10 @@ export interface AccountState {
   news?: number
   /** Jobs that engineers in other companies have sent, waiting to be added or turned down. */
   offers?: Offer[]
+  /** Notes and explained jobs that somebody has shared with whoever is signed in, and that have not been looked at. */
+  shown?: number
+  /** For the creator: notes and explained jobs that somebody else has written since they last looked at everybody's. */
+  written?: number
   /** When everything here was last the same as in the account. */
   synced?: number
   /** Something to send to somebody yourself, that is up over the page now. */

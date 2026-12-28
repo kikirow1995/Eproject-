@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobMenuHost } from './features/JobMenu'
@@ -19,6 +19,8 @@ import { tellUs, useTelling } from './features/feedback'
 // always to hand: it is wanted most when something will not load
 import FeedbackSheet from './features/FeedbackSheet'
 import { doneSending, useSending } from './features/papers'
+import { doneSharing, useShareNote } from './features/shareNote'
+import { dropShot, useShot } from './features/explaining'
 import { doneSendingCert, useSendingCert } from './certs/sending'
 import { Logo, useCompany } from './ui/Company'
 import { useSide, setSide } from './account/side'
@@ -57,6 +59,10 @@ const PeopleScreen = __ACCOUNTS__ ? soon(() => import('./account/People').then((
 const AccountScreen = __ACCOUNTS__ ? soon(() => import('./account/Account').then((m) => m.AccountScreen)) : nothing
 const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').then((m) => m.default)) : nothing
 const FeedbackScreen = __ACCOUNTS__ ? soon(() => import('./account/Feedback').then((m) => m.default)) : nothing
+const SharedScreen = __ACCOUNTS__ ? soon(() => import('./account/SharedScreen').then((m) => m.default)) : nothing
+const ShareNote = lazy(() => twice(() => import('./features/ShareNote')))
+const StepSheet = lazy(() => twice(() => import('./features/StepSheet')))
+const Explained = lazy(() => twice(() => import('./features/Explained')))
 const AskHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/AskFor'))) : nothing
 const WordsHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/SendLink'))) : nothing
 const ImportHost = lazy(() => twice(() => import('./certs/ImportCerts')))
@@ -86,12 +92,13 @@ const TABS: { id: Tab; label: string; /** What somebody looking at a copy sees. 
 const TOP: Partial<Record<UI['screen'], Partial<UI>>> = { tools: { calc: undefined }, jobs: { jobsAt: undefined }, library: { libKind: undefined, libView: 'certs', templateId: undefined } }
 
 /** `who`: only for these, where people sign in. Without accounts there is nobody signed in, and it is not there. */
-const SCREENS: { id: UI['screen']; label: string; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
+const SCREENS: { id: UI['screen']; label: ReactNode; icon: ReactNode; who?: Role[]; not?: Role[]; phone?: boolean }[] = [
   { id: 'jobs', label: 'Jobs', icon: <Folders size={20} />, not: ['customer'], phone: true },
   { id: 'people', label: 'People', icon: <Users size={20} />, who: ['creator'], phone: true },
   { id: 'papers', label: 'Quotes', icon: <ReceiptText size={20} />, not: ['customer'], phone: true },
   { id: 'library', label: 'Certs', icon: <Library size={20} />, not: ['customer'], phone: true },
   { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
+  { id: 'shared', label: <span><span className="desk-only">Shared</span><span className="phone-only">Shared notes</span></span>, icon: <Share2 size={20} />, who: ['creator', 'engineer'] },
   { id: 'tools', label: 'Tools', icon: <Wrench size={20} />, not: ['customer'] },
   { id: 'feedback', label: 'Feedback', icon: <MessageSquareWarning size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'account', label: 'Account', icon: <UserRound size={20} />, who: ['creator', 'engineer', 'customer'] },
@@ -159,6 +166,7 @@ function Inside() {
   const role = useAccount((s) => s.me?.role)
   const asks = useAccount((s) => s.asks)
   const told = useAccount((s) => s.told)
+  const shown = useAccount((s) => (s.shown ?? 0) + (s.written ?? 0))
   const team = useAccount((s) => onTeam(s.me))
   const offers = useAccount((s) => s.offers?.length)
   const fresh = useAccount((s) => !s.me?.membership || s.me.membership.status === 'none')
@@ -168,6 +176,9 @@ function Inside() {
   const sendingCert = useSendingCert((s) => !!s.at)
   const importing = useImporting((s) => !!s.at)
   const telling = useTelling((s) => s.up)
+  const passing = useShareNote((s) => !!s.what)
+  const stepping = useShot((s) => !!s.shot)
+  const explained = useStore((s) => s.ui.explainId)
   const words = useAccount((s) => !!s.words)
   const asking = useAccount((s) => !!s.asking)
   // a demo of the pages starts each of its parts with none of them half used
@@ -320,6 +331,7 @@ function Inside() {
                 {t.label}
                 {t.id === 'requests' && !!asks && <span className="badge">{asks}</span>}
                 {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
+                {t.id === 'shared' && shown > 0 && <span className="badge">{shown}</span>}
               </button>
             ))}
             {few ? (
@@ -331,7 +343,7 @@ function Inside() {
               <button className={`nav-item phone-only ${screens.some((t) => t.id === screen && !t.phone) ? 'on' : ''}`} onClick={() => setMenu(true)} aria-haspopup="dialog">
                 <Ellipsis size={20} />
                 More
-                {!!told && <span className="badge">{told}</span>}
+                {(told ?? 0) + shown > 0 && <span className="badge">{(told ?? 0) + shown}</span>}
               </button>
             )}
             {demos}
@@ -366,8 +378,9 @@ function Inside() {
             {shared?.by.logo ? <Logo src={shared.by.logo} name={shared.by.name} /> : <Eye size={15} />}
             {!viewAs ? (
               <span className="grow ellipsis">
-                Read-only<span className="desk-only"> copy</span>
-                {shared?.by.name ? ` from ${shared.by.name}` : ''} · {fmtDate(shared?.at)}
+                {shared?.look ? 'Shared to look at' : 'Read-only'}
+                {!shared?.look && <span className="desk-only"> copy</span>}
+                {shared?.by.name ? ` ${shared.look ? 'by' : 'from'} ${shared.by.name}` : ''} · {fmtDate(shared?.at)}
               </span>
             ) : (
               <>
@@ -412,6 +425,8 @@ function Inside() {
               <PeopleScreen />
             ) : screen === 'requests' && role ? (
               <RequestsScreen />
+            ) : screen === 'shared' && role && !customer ? (
+              <SharedScreen />
             ) : screen === 'feedback' && role ? (
               <FeedbackScreen />
             ) : customer ? (
@@ -436,6 +451,7 @@ function Inside() {
                 <button key={t.id} className={`go-item ${screen === t.id ? 'on' : ''}`} onClick={() => (setMenu(false), setUi({ screen: t.id }))}>
                   {t.icon} {t.label}
                   {t.id === 'feedback' && !!told && <span className="badge">{told}</span>}
+                  {t.id === 'shared' && shown > 0 && <span className="badge">{shown}</span>}
                 </button>
               ))}
             <button className="go-item" onClick={() => (setMenu(false), void openTourMenu())}>
@@ -465,6 +481,21 @@ function Inside() {
         </PopUp>
       )}
       {telling && <FeedbackSheet />}
+      {explained && inProject && (
+        <PopUp onGone={() => setUi({ explainId: undefined })}>
+          <Explained />
+        </PopUp>
+      )}
+      {stepping && inProject && (
+        <PopUp onGone={dropShot}>
+          <StepSheet />
+        </PopUp>
+      )}
+      {passing && inProject && (
+        <PopUp onGone={doneSharing}>
+          <ShareNote />
+        </PopUp>
+      )}
       {words && (
         <PopUp onGone={doneSaying}>
           <WordsHost />

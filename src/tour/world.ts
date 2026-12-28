@@ -9,6 +9,7 @@ import { useSendingCert } from '../certs/sending'
 import { useTelling } from '../features/feedback'
 import { useClientPage, useJobMenu, useJobSheet, useLogging, useSettingsAt, useSought } from '../features/jobs'
 import { useSending } from '../features/papers'
+import { useShareNote } from '../features/shareNote'
 import { useToSee } from '../features/Today'
 import { addQuietly, useStore } from '../model/store'
 import { useConfirm } from '../ui/kit'
@@ -34,7 +35,7 @@ export const hereAs = (me: Standing | undefined): As | undefined => (me?.role ==
 
 type AnyStore = StoreApi<any>
 /** What comes up over a page, or is on its way to one. */
-const OVER: AnyStore[] = [useSending, useSendingCert, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee]
+const OVER: AnyStore[] = [useSending, useSendingCert, useShareNote, useImporting, useTelling, useJobMenu, useClientPage, useJobSheet, useSettingsAt, useLogging, useSought, usePdf, useConfirm, useToSee]
 const afresh = (of: AnyStore[]) => of.forEach((s) => s.setState(s.getInitialState(), true))
 
 /** The jobs and the settings of the made-up company, on the device. */
@@ -59,6 +60,8 @@ const accountParts = () =>
         import('../account/people'),
         import('../account/packs'),
         import('../account/feedback'),
+        import('../account/shown'),
+        import('../account/boardPhoto'),
         import('../platform/me'),
         import('../platform/who'),
       ])
@@ -77,9 +80,9 @@ export async function makeWorld(): Promise<World> {
       gone: () => afresh(OVER),
     }
 
-  const [{ madeAccount }, { openServer }, api, sync, papers, requests, people, packs, feedback, { signedInAs }, { setWho, who }] = await parts
+  const [{ madeAccount }, { openServer }, api, sync, papers, requests, people, packs, feedback, shown, boardPhoto, { signedInAs }, { setWho, who }] = await parts
   const { me } = useAccount.getState()
-  const theirs: AnyStore[] = [useAccount, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback]
+  const theirs: AnyStore[] = [useAccount, papers.usePapers, requests.useRequests, requests.useElectricians, people.usePeople, packs.useDue, feedback.useFeedback, shown.useShown, boardPhoto.useBoards]
   const had = theirs.map((s) => s.getState())
   const whose = who()
   return {

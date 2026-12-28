@@ -1,0 +1,308 @@
+/* ───────── A job explained step by step ───────── */
+/* a picture with its marks over it: as big as there is room for, and never taller than leaves its words in sight */
+.marked {
+  position: relative;
+  width: min(100%, calc(var(--tall, calc(var(--app-h) * 0.6)) * var(--r, 1.5)));
+  margin-inline: auto;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+.marked > img,
+.marked > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.marked > svg {
+  pointer-events: none;
+}
+.marked.pad {
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.marked-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+}
+.mark-pad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pen-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  width: min(100%, 440px);
+  margin-inline: auto;
+}
+.pen-row .btn.sm {
+  height: 34px;
+  padding-inline: 4px;
+  gap: 5px;
+}
+.pen-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(10, 14, 20, 0.82);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+}
+.pen-more {
+  cursor: default;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 4px;
+}
+.pen-more .icon-btn {
+  background: rgba(10, 14, 20, 0.72);
+  color: #fff;
+}
+/* the bigger the picture, the plainer it is what is meant */
+.step-sheet > .modal.wide,
+.explain-play > .modal.wide {
+  width: min(1180px, 100%);
+}
+/* the picture beside its words where there is the width for both, over them where there is not */
+.step-work {
+  --tall: calc(var(--app-h) * 0.58);
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(230px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.step-say {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.step-say textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+.step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.step-words {
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.step-more {
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+.step-n {
+  align-self: center;
+  margin-inline: auto;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.step-film {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 4px 2px 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.step-film.told {
+  margin-top: 0;
+}
+.film-one,
+.film-add {
+  position: relative;
+  flex: 0 0 auto;
+  height: 58px;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.film-one .marked {
+  width: auto;
+  height: 58px;
+  min-width: 40px;
+  border-radius: 8px;
+}
+.film-one[aria-current] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.film-one.done .marked img {
+  opacity: 0.45;
+}
+.film-n {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(10, 14, 20, 0.78);
+  color: #fff;
+}
+.film-one.done .film-n {
+  background: var(--ok);
+  color: #06130c;
+}
+.film-add {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  border: 1.5px dashed var(--line-2);
+  color: var(--muted);
+}
+.explain-all {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+/* in the list of what has been explained */
+.explain-list {
+  display: grid;
+  gap: 8px;
+}
+.explain-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.explain-card > .grow {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.explain-card > svg {
+  flex: 0 0 auto;
+}
+.explain-card .marked {
+  flex: 0 0 auto;
+  width: 84px;
+  max-height: 64px;
+  margin: 0;
+}
+.explain-card.done {
+  opacity: 0.72;
+}
+.marked.small img {
+  object-fit: cover;
+}
+/* going from step to step in the building */
+.through-bar {
+  align-items: center;
+  padding: 5px 6px;
+  gap: 4px;
+}
+.through-say {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.through-what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.through-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.explain-n {
+  flex: 0 0 auto;
+  padding-inline: 8px 2px;
+  white-space: nowrap;
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .step-say .row > .btn {
+    padding-inline: 11px;
+  }
+  .step-work {
+    --tall: calc(var(--app-h) * 0.42);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+/* a phone on its side: the picture is as tall as the room between the heading and the buttons */
+@media (max-height: 520px) and (min-width: 520px) {
+  .step-work {
+    --tall: calc(var(--app-h) - 168px);
+    grid-template-columns: minmax(0, 1.2fr) minmax(200px, 1fr);
+    gap: 12px;
+  }
+  .explain-play .step-work {
+    --tall: calc(var(--app-h) - 128px);
+  }
+  .through-words {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+/* with the keyboard up it is the words that are wanted */
+.kb .step-sheet .step-work {
+  --tall: calc(var(--app-h) * 0.34);
+}

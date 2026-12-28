@@ -145,7 +145,7 @@ async function rebuild(i: number, my: number) {
     for (let n = s.starts[at]; n < i; n++) {
       const step = s.steps[n]
       useStore.getState().setUi(resolve(step.ui, ctx, useStore.getState().project!))
-      if (step.act && onPage()) await step.act(quick)
+      if (step.act && onPage()) await step.act(quick, ctx)
       useStore.getState().setUi(resolve(step.after, ctx, useStore.getState().project!))
     }
   } finally {
@@ -224,7 +224,7 @@ async function take(step: Placed, i: number, how: 'forward' | 'jump', my: number
     // time to read what is about to be done
     await wait(Math.min(2400, dwell(step) / 3) / get().speed)
     if (my !== token) return
-    await step.act(makeHand(false, () => get().speed, () => my !== token))
+    await step.act(makeHand(false, () => get().speed, () => my !== token), c)
     set({ ring: undefined })
   }
   const p1 = st().project

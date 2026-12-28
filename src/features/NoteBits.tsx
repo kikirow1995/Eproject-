@@ -1,17 +1,18 @@
 // The pieces notes are made of: the line a note is written on, the sheet it is
 // changed in, and the list of notes that goes in every item's own panel.
 
-import { ClipboardList, Check, Eye, EyeOff, Footprints, MapPin, Pin, Plus, Search, StickyNote, Trash2, TriangleAlert } from 'lucide-react'
+import { ClipboardList, Check, Eye, EyeOff, Footprints, MapPin, Pin, Plus, Search, Share2, StickyNote, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NOTE_KIND, NOTE_KINDS, WAITING_ON, addNote, ago, editNote, guessKind, noteToObs, notesOn, obsToNote, remarkOn, remarkToNote, removeNote, setDone, setRemark, subjectOf, writer } from '../model/notes'
 import { buildIndex, find, type Found } from '../model/search'
 import { shareFor } from '../model/share'
 import { readOnly, useProject, useStore, type Target } from '../model/store'
-import type { ID, Note, NoteKind, NoteOn } from '../model/types'
+import type { About, ID, Note, NoteKind, NoteOn } from '../model/types'
 import { Field, Modal, Toggle, confirmDialog, fmtDate } from '../ui/kit'
 import { today } from '../model/ops'
 import { addDays } from '../model/quote'
 import { PhotosOn } from './Photos'
+import { shareIt } from './shareNote'
 
 const act = () => useStore.getState()
 
@@ -27,7 +28,7 @@ function rememberTrade(who: string | undefined) {
 const NOTE_ON: Partial<Record<Found['type'], NoteOn>> = { building: 'building', level: 'level', room: 'room', stair: 'stair', board: 'board', circuit: 'circuit', point: 'point', cable: 'cable', asset: 'asset', road: 'road', ground: 'ground', cert: 'cert' }
 
 /** Choose what a note is about, by searching for it. */
-export function PinPicker({ onPick, onClose }: { onPick: (on: { t: NoteOn; id?: ID }) => void; onClose: () => void }) {
+export function PinPicker({ onPick, onClose }: { onPick: (on: About) => void; onClose: () => void }) {
   const p = useProject()
   const [q, setQ] = useState('')
   const index = useMemo(() => buildIndex(p).filter((f) => NOTE_ON[f.type]), [p])
@@ -110,20 +111,20 @@ export function DuePicks({ value, onChange }: { value: string | undefined; onCha
 }
 
 /** Notes started and not added yet, by what they are about: tapping something else on the plan, or another screen, does not lose them. */
-const unsaved = new Map<string, { text: string; kind: NoteKind; who: string; client: boolean; due?: string; pin: { t: NoteOn; id?: ID } }>()
+const unsaved = new Map<string, { text: string; kind: NoteKind; who: string; client: boolean; due?: string; pin: About }>()
 
 /** Write a note in one line. With `on`, it is pinned to that; without, to the job — or to whatever is picked. */
-export function QuickNote({ on, placeholder, pick, onAdded }: { on?: { t: NoteOn; id?: ID }; placeholder?: string; pick?: boolean; onAdded?: (n: Note) => void }) {
+export function QuickNote({ on, placeholder, pick, onAdded }: { on?: About; placeholder?: string; pick?: boolean; onAdded?: (n: Note) => void }) {
   const p = useProject()
   const draft = useStore((s) => s.ui.noteDraft)
-  const key = `${p.id}:${on ? `${on.t}:${on.id ?? ''}` : 'any'}`
+  const key = `${p.id}:${on ? `${on.t}:${on.id ?? ''}:${on.part ?? ''}` : 'any'}`
   const had = unsaved.get(key)
   const [text, setText] = useState(had?.text ?? '')
   const [kind, setKind] = useState<NoteKind>(draft?.kind ?? had?.kind ?? 'note')
   const [who, setWho] = useState(had?.who ?? '')
   const [client, setClient] = useState(had?.client ?? false)
   const [due, setDue] = useState(had?.due)
-  const [pin, setPin] = useState<{ t: NoteOn; id?: ID }>(on ?? draft?.on ?? had?.pin ?? { t: 'job' })
+  const [pin, setPin] = useState<About>(on ?? draft?.on ?? had?.pin ?? { t: 'job' })
   const [picking, setPicking] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const subject = pin.t === 'job' ? undefined : subjectOf(p, pin)
@@ -212,7 +213,7 @@ export function NoteFields({ id }: { id: ID }) {
   const [picking, setPicking] = useState(false)
   if (!n) return null
   const set = (fn: (x: Note) => void, key?: string) => act().mutate((d) => editNote(d, id, fn), key)
-  const s = subjectOf(p, n.on)
+  const s = subjectOf(p, n.on, n.at)
   return (
     <>
       <Field label="Note">
@@ -231,8 +232,8 @@ export function NoteFields({ id }: { id: ID }) {
       )}
       <div className="grid c2">
         <Field label="About">
-          <button className="btn" style={{ justifyContent: 'flex-start' }} onClick={() => setPicking(true)}>
-            <Pin size={15} /> <span className="ellipsis">{n.on.t === 'job' ? 'The job as a whole' : s?.name ?? 'Something no longer there'}</span>
+          <button className="btn grows" style={{ justifyContent: 'flex-start' }} onClick={() => setPicking(true)}>
+            <Pin size={15} /> <span className="two-lines">{n.on.t === 'job' ? 'The job as a whole' : s?.name ?? 'Something no longer there'}</span>
           </button>
         </Field>
         <Field label="To be done by">
@@ -275,6 +276,15 @@ export function PutOnReport({ id, onDone }: { id: ID; onDone?: () => void }) {
       }}
     >
       <TriangleAlert size={15} /> Put it on the report
+    </button>
+  )
+}
+
+/** Pass one note on: to another engineer in the app, with the place it is about, or in a message. */
+export function ShareThis({ id }: { id: ID }) {
+  return (
+    <button className="btn sm" title="Share this note with another engineer, or send it in a message" onClick={() => shareIt({ kind: 'note', id })}>
+      <Share2 size={15} /> Share
     </button>
   )
 }
@@ -340,6 +350,7 @@ export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
               </button>
             </>
           )}
+          <ShareThis id={id} />
           <PutOnReport id={id} onDone={onClose} />
         </div>
       </div>
@@ -352,7 +363,7 @@ export function NoteEditor({ id, onClose }: { id: ID; onClose: () => void }) {
  * notes, which ask whether the client is to see them. A remark goes in the client's copy with the rest, unless remarks
  * are left out of it. `alone`: in a window of its own, where the box is there with nothing in it too.
  */
-export function Remarks({ on, alone, onMoved }: { on: { t: NoteOn; id?: ID }; alone?: boolean; onMoved?: () => void }) {
+export function Remarks({ on, alone, onMoved }: { on: About; alone?: boolean; onMoved?: () => void }) {
   const p = useProject()
   // cleared to be written again, it does not go from under the hand
   const [writing, setWriting] = useState(false)
@@ -387,7 +398,7 @@ export function Remarks({ on, alone, onMoved }: { on: { t: NoteOn; id?: ID }; al
 }
 
 /** The photos of one thing, what was remarked of it and the notes pinned to it, in its own panel — with a line to add another. */
-export function NotesOn({ on }: { on: { t: NoteOn; id?: ID } }) {
+export function NotesOn({ on }: { on: About }) {
   const p = useProject()
   const ro = useStore(readOnly)
   const [editing, setEditing] = useState<ID>()
@@ -430,7 +441,7 @@ export function NotesOn({ on }: { on: { t: NoteOn; id?: ID } }) {
           </div>
         </div>
       ))}
-      {!ro && <QuickNote key={`${on.t}:${on.id ?? ''}`} on={on} placeholder="Leave a note about this…" />}
+      {!ro && <QuickNote key={`${on.t}:${on.id ?? ''}:${on.part ?? ''}`} on={on} placeholder="Leave a note about this…" />}
       {editing && <NoteEditor id={editing} onClose={() => setEditing(undefined)} />}
     </div>
   )

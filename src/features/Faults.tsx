@@ -20,7 +20,7 @@ import './circuits.css'
 export function useFaults(): Fault[] {
   const p = useProject()
   const hints = useHints()
-  return useMemo(() => (p.only ? [] : siteFaults(p, hints).filter((f) => f.group !== 'observation')), [p, hints])
+  return useMemo(() => (p.only || p.shared?.look ? [] : siteFaults(p, hints).filter((f) => f.group !== 'observation')), [p, hints])
 }
 
 export function showFault(f: Fault, walk?: boolean) {

@@ -69,6 +69,29 @@ export function pointInPoly(p: Vec2, poly: Vec2[]): boolean {
   return inside
 }
 
+/**
+ * Where something on a line, or just beside it, is once the line has gone from `was` to `now`: as far off it, on the same side. Where one end has
+ * stayed put it keeps its distance from that, and is only pushed along when the line becomes too short for it. `half`: how much room it takes up.
+ */
+export function goneWithLine(q: Vec2, was: { a: Vec2; b: Vec2 }, now: { a: Vec2; b: Vec2 }, half = 0): Vec2 | undefined {
+  const L0 = dist(was.a, was.b)
+  const L1 = dist(now.a, now.b)
+  if (L0 < 0.05 || L1 < 0.05) return undefined
+  const d0 = norm(sub(was.b, was.a))
+  const d1 = norm(sub(now.b, now.a))
+  const rel = sub(q, was.a)
+  const s0 = rel.x * d0.x + rel.y * d0.y
+  const off = rel.x * -d0.y + rel.y * d0.x
+  const stayA = dist(was.a, now.a) < 1e-6
+  const stayB = dist(was.b, now.b) < 1e-6
+  let s = stayA ? s0 : stayB ? L1 - (L0 - s0) : (s0 / L0) * L1
+  // room for all of a door; but nothing is moved that was already closer to the corner than that
+  const lo = Math.min(half, s0)
+  const hi = L1 - Math.min(half, L0 - s0)
+  s = lo > hi ? L1 / 2 : Math.max(lo, Math.min(hi, s))
+  return v(now.a.x + d1.x * s - d1.y * off, now.a.y + d1.y * s + d1.x * off)
+}
+
 /** Closest point on segment ab to p, with the parameter t in [0,1]. */
 export function closestOnSeg(p: Vec2, a: Vec2, b: Vec2): { pt: Vec2; t: number; d: number } {
   const ab = sub(b, a)

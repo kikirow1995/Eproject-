@@ -1004,6 +1004,8 @@ export interface Project {
   notes: string
   /** Notes, things to do and hold-ups, each pinned to what it is about. */
   notebook?: Note[]
+  /** What needs doing, explained one step at a time with pictures of the drawing (see explain.ts). On a customer's copy these are their own. */
+  explains?: Explain[]
   /** What the customer has asked for in the app that has been put on it already, so that each is only put on once. */
   asked?: ID[]
   /** What the customer would like, shown where they would like it (see wishes.ts). None of it is on the drawing yet. */
@@ -1053,7 +1055,7 @@ export type PhotoOn = NoteOn | 'obs' | 'note' | 'day'
 /** A photo of the job. The picture itself is kept on its own, under this id: only what is known about it is held here. */
 export interface Photo {
   id: ID
-  on: { t: PhotoOn; id?: ID }
+  on: { t: PhotoOn; id?: ID; part?: number }
   caption?: string
   created: string
   w: number
@@ -1234,7 +1236,16 @@ export interface Extra {
 // ───────────────────────── Notes ─────────────────────────
 
 /** What a note can be pinned to. `job` is the build as a whole. */
-export type NoteOn = 'job' | 'building' | 'level' | 'room' | 'stair' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'road' | 'ground' | 'cert'
+export type NoteOn = 'job' | 'building' | 'level' | 'room' | 'wall' | 'opening' | 'stair' | 'roof' | 'roofwin' | 'board' | 'circuit' | 'point' | 'cable' | 'asset' | 'road' | 'ground' | 'cert'
+/** What something written down is about. */
+export interface About {
+  t: NoteOn
+  id?: ID
+  /** Which part of a room, where it was put on one of them. */
+  side?: 'wall' | 'floor' | 'ceiling'
+  /** Which of the roofs of a building, in the list of them that `roofForm` makes. */
+  part?: number
+}
 /** A plain note, something to do, something held up waiting for someone, or a snag to put right. */
 export type NoteKind = 'note' | 'todo' | 'waiting' | 'snag'
 
@@ -1247,7 +1258,7 @@ export interface Note {
   /** Dealt with. A plain note is kept for reference and is never outstanding. */
   done?: boolean
   doneAt?: string
-  on: { t: NoteOn; id?: ID }
+  on: About
   /** Where it was put down, if that is how it was made: on the plan, or in 3D with how high up. */
   at?: { buildingId: ID; levelId: ID; x: number; y: number; h?: number }
   /** Shown in the copy shared with the client. */
@@ -1257,6 +1268,59 @@ export interface Note {
   by?: string
   created: string
   updated?: string
+  /** What it is about and where that is, in words, as it was when it last went to the account: for a list of everybody's notes, which is made without opening the jobs. */
+  place?: string
+}
+
+/** Something drawn on the picture of a step. Everything is a part of the picture's own width and height, 0 to 1, but for the size of a ring, which is a part of its width. */
+export type Mark =
+  | { t: 'ring'; x: number; y: number; r: number }
+  | { t: 'arrow'; x: number; y: number; x2: number; y2: number }
+  | { t: 'line'; pts: number[] }
+  /** A place with a letter, for the words to go by: from A to B. */
+  | { t: 'pin'; x: number; y: number; name: string }
+
+/** Where the drawing was looked at from, to look at it from there again. */
+export type Looked =
+  | { mode: '2d'; buildingId: ID; levelId: ID; face?: 'plan' | 'ceiling' | 'floor'; /** The middle of what was on the screen, on the plan, and how many metres across it was. */ x: number; y: number; w: number }
+  | { mode: 'wall'; buildingId: ID; levelId: ID; /** One wall, seen square-on. */ wall: { a: Vec2; b: Vec2; roomId?: ID; side?: number; out?: boolean } }
+  | { mode: '3d' | 'walk'; /** What it was looked at from, and what was looked at, in the 3D. On foot the first is the floor stood on. */ eye: [number, number, number]; to: [number, number, number]; buildingId?: ID; levelId?: ID; /** From outside, with the whole building there and not cut away to a storey. */ whole?: boolean }
+
+/** One step of a job that is explained: a picture of the drawing with something on it pointed out, and what needs doing there. */
+export interface ExplainStep {
+  id: ID
+  /** The picture, kept as photos are, and its size. */
+  pic: ID
+  w: number
+  h: number
+  view: 'plan' | 'wall' | '3d' | 'walk' | 'photo'
+  /** What it is about, and what that was called when the picture was taken. Nothing: the view as a whole. */
+  on?: About
+  name?: string
+  /** Where on the drawing that is. */
+  at?: Note['at']
+  marks: Mark[]
+  words: string
+  from?: Looked
+  /** The day it was done. */
+  done?: string
+}
+
+/** A job explained one step at a time. */
+export interface Explain {
+  id: ID
+  name: string
+  by?: string
+  created: string
+  updated?: string
+  steps: ExplainStep[]
+  /** Shown in the copy shared with the client. */
+  client?: boolean
+  /** The customer's request that it came with. */
+  ask?: ID
+  /** A customer's own, made on their copy; and once they have sent it, the request it went with. */
+  own?: boolean
+  sent?: ID
 }
 
 /** Who a read-only copy came from, and when it was made. */
@@ -1283,6 +1347,8 @@ export interface SharedCopy {
   o?: ShareOpts
   /** Copies handed over together (a client with several buildings) carry the same pack id. */
   pack?: ID
+  /** Only to see one note, or one explained job, that another engineer has shared: what that goes by in the account. It is not kept with the jobs. */
+  look?: ID
 }
 
 /** A certificate as it is listed, without its job being opened (see certs/lines.ts). */

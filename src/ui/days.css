@@ -1,0 +1,100 @@
+/* A month to tap days on (src/ui/DayPick.tsx). */
+.dp {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  padding: 8px;
+  max-width: 420px;
+  width: 100%;
+}
+.dp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+.dp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+.dp-name {
+  font-size: 11px;
+  color: var(--faint);
+  text-align: center;
+  padding: 2px 0;
+}
+.dp-day {
+  position: relative;
+  height: 40px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 14.5px;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+.dp-day:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--line-2);
+}
+.dp-day:disabled {
+  color: var(--faint);
+  opacity: 0.45;
+}
+/* in the month before, or after */
+.dp-day.out {
+  color: var(--faint);
+}
+.dp-day.now {
+  font-weight: 700;
+  color: var(--accent-text);
+}
+/* asked for by the customer */
+.dp-day.asked {
+  border: 1.5px dashed var(--accent);
+}
+.dp-day.on,
+.dp-day.on:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+.dp-day sup {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 10px;
+  line-height: 1;
+}
+.dp-busy {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.dp-day.on .dp-busy {
+  background: var(--accent-ink);
+}
+.dp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.dp-row .seg {
+  flex: 0 1 auto;
+}
+/* low and wide, as a folded phone is on its side: the days are a little closer together */
+@media (max-height: 520px) {
+  .dp-day {
+    height: 34px;
+  }
+}

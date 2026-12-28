@@ -25,6 +25,7 @@ jobs:
       SUPABASE_PROJECT: ${{ secrets.SUPABASE_PROJECT }}
       STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
       STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       APP_URL: ${{ secrets.APP_URL }}
       FLY_APP: ${{ secrets.FLY_APP }}
       CLI: supabase@3.8.0
@@ -44,6 +45,7 @@ jobs:
           if [ -n "$missing" ]; then echo "::error::Still to be added under $where:$missing"; exit 1; fi
           bash .github/tidy.sh
           [ -n "$STRIPE_SECRET_KEY" ] || echo "::notice::There are no Stripe keys yet, so nobody can pay. People can still be let in free"
+          [ -n "$ANTHROPIC_API_KEY" ] || echo "::notice::There is no Anthropic key yet, so boards cannot be read from a photo. Everything else works without it"
       - name: The keys work
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' --retry 3 -H "Authorization: Bearer $TOKEN" "$API/$PROJECT")
@@ -66,6 +68,8 @@ jobs:
           } > "$RUNNER_TEMP/keys"
           SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" secrets set --remote="$PROJECT" --env-file "$RUNNER_TEMP/keys" --yes 2>&1 | sed -uE "$HIDE"
           rm "$RUNNER_TEMP/keys"
+      - name: The kit for talking to Claude
+        run: npm ci --no-audit --no-fund --ignore-scripts && node supabase/board/kit.mjs
       # each function checks for itself who is calling, so the gateway's own check is off
       - name: The server functions
         run: SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" functions deploy --remote="$PROJECT" --use-api --no-verify-jwt --yes 2>&1 | sed -uE "$HIDE"
@@ -84,3 +88,10 @@ jobs:
             const off = Object.keys(want).filter((k) => got[k] !== want[k])
             if (off.length) { console.log("::error::These sign-in settings did not take: " + off.join(", ")); process.exit(1) }' "$RUNNER_TEMP/said"
           rm "$RUNNER_TEMP/said"
+      # last, so that everything else is in even if this key is no good
+      - name: Reading boards from photos
+        if: env.ANTHROPIC_API_KEY != ''
+        run: |
+          node supabase/board/setup.mjs "$RUNNER_TEMP/board"
+          SUPABASE_ACCESS_TOKEN="$TOKEN" npx --yes "$CLI" secrets set --remote="$PROJECT" --env-file "$RUNNER_TEMP/board" --yes 2>&1 | sed -uE "$HIDE"
+          rm "$RUNNER_TEMP/board"

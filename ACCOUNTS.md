@@ -17,8 +17,10 @@ Allow an afternoon. Nothing here needs any programming: it is opening accounts, 
 | Send a job to a customer to look round | Yes, free or paying | Yes, the customer pays | No | No |
 | Send a job to an engineer in another company | Yes | Yes, without prices. It waits until they add it | No | No |
 | Who is in the list to send to | Everybody | Their own customers and clients, their company, and engineers they have sent to or been sent something by | – | – |
-| Ask for new work, a fault to be looked at, or a test | – | Answers with a day or a quote | Free | – |
-| Show in 3D what they would like, and send it | Gets them all, puts them on the drawing | Gets those sent to their company | Free | – |
+| Ask for new work, a fault to be looked at, or a test, on a day that suits | – | Answers with a day, several days or a quote | Free | – |
+| Show in 3D what they would like, or explain it shot by shot, and send it | Gets them all, puts them on the drawing | Gets those sent to their company | Free | – |
+| Share notes and explained jobs with an engineer in another company | Yes, and sees everybody's without being sent them | Yes, to look at and not change | – | – |
+| Fill in a certificate from a photo of the board (step 10) | Yes | Only if you let them | No | – |
 | Ask for other people's work to be added | – | Answers requests | £5 each time, with the certificate | – |
 | Add people, remove them, let them in free, set prices and packages | Yes | Adds and removes engineers in their own company | No | No |
 | The Certiphase section | Yes, all of it | No, unless you switch it on for them | No, unless you switch it on for them | Yes, their own records |
@@ -36,6 +38,7 @@ You choose free or paying for every engineer and customer when you add them, and
 | [Fly.io](https://docs.fly.io/about/pricing) | The website the app is on | About $2 a month if it never slept, and it sleeps when nobody is opening it. On an older personal account [a whole bill under $5 is let off](https://docs.fly.io/about/free-waiver); at $5 or more all of it is charged |
 | A web address | The one your website has now, or a new one | About £10 a year |
 | An email sender (Resend, Brevo, Postmark or your own email company) | Sign-up and password emails | Often free for small numbers |
+| [Claude, from Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | Reading a board from a photo. You can leave this out | Nothing until it is used, then for each board that is read. The app says what each one came to |
 | GitHub | The code, kept private | Free |
 
 GitHub itself cannot be the website for this, even on a paid plan: it [does not allow Pages to be used for an online business or for passwords and card details](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
@@ -53,6 +56,7 @@ All of them go in one place, in this repository on GitHub: **Settings → Secret
 | `CONTACT` | who runs the app and how to reach them, such as your trading name, address and email. Everybody can see it, in the terms | 2 |
 | `STRIPE_SECRET_KEY` | `sk_test_…` | 5 |
 | `STRIPE_WEBHOOK_SECRET` | `whsec_…` | 5 |
+| `ANTHROPIC_API_KEY` | the key from Anthropic. It starts `sk-ant-` | 10 |
 | `APP_URL` | the app's own address, with `https://`. Leave it out until step 7: without it the app is at its `.fly.dev` one | 7 |
 
 ## 1. The website, on Fly
@@ -178,6 +182,18 @@ Do this last, when the new address works:
 
 Making it private does not take back copies that somebody may have made while it was public.
 
+## 10. Reading a board from a photo, if you want it
+
+On a certificate, **Fill in from a photo** sends photos of the board to Claude, which Anthropic makes, and brings back the circuit details for you to check. Anthropic charge for what is used, on an account of its own: a Claude plan that you have for yourself cannot be used for an app that other people sign in to.
+
+1. Go to [platform.claude.com](https://platform.claude.com), make an account and add some credit. You can set the most it may spend in a month there.
+2. Under **API keys** make a key, and copy it.
+3. On GitHub add it as `ANTHROPIC_API_KEY`, then run **Actions → Set up accounts**.
+
+It works straight away for you and whoever is in your company. **People → Prices → Circuits from a photo of the board** shows how many have been read this month and what they cost, and is where you say who else can use it and how many each can have in a month. Every reading is on your account, whoever it was for.
+
+The photos and what is said with them are all that is sent: no names or addresses from the job. Anthropic may keep them for up to 30 days. It is read by their newest Opus model, thinking as hard as it is worth doing, in a session of its own that is deleted when it has finished; those sessions are a part of their service that is still being tried out, so it may change. One reading can never cost more than $4. To stop using it, delete the key at Anthropic.
+
 ## Before you open it to the public
 
 - **Terms and privacy.** The ones in the app (`src/account/Terms.tsx`) are a starting point in plain words. Have them checked. They tell engineers that you can see their jobs, and those hold their customers' names and addresses.
@@ -192,6 +208,9 @@ Making it private does not take back copies that somebody may have made while it
 - **Packages.** On a customer's page press **Offer one** beside **Package**: what it covers, how much a month, how often the test is and when the next is due. It can take the place of their £10 or go on top. They see it and choose to take it. Tests coming up show on your home screen, and in **People** under **Tests due**. Once one is done and its certificate issued, one press puts the next date in.
 - **What customers ask for** comes under **Requests** and on the home screen. New work goes to you unless the customer picks the company that did the job, and you can see everybody's.
 - **What a customer shows in 3D.** They press **Propose work**, tap where they would like a socket, a light or anything else, and send it. **Show it in 3D** on the request opens your own drawing with each one marked at its spot: **Put it on** makes it real and wires it, **Leave it out** takes it off, and **Undo** takes either back. **Make a quote** makes a line for each.
+- **Days.** A customer says which days would suit, morning or afternoon, and whether it is a priority: those come first in your list. Press **Yes** beside one of their days and it is in your calendar. If none will do, **Offer other days** sends them as many as you like to choose from, and the one they pick goes in the calendar by itself. Either of you can ask to move it. A request can go in EProject's calendar or in Certiphase's, and shows in both.
+- **What a customer explains.** On **Request a job** they can take a shot of any place in their home, mark it and say what they want there, one after another. The request shows each step with its picture, and once it is on a job, takes you to the same place on your own drawing.
+- **Shared notes.** **Share**, on a note or on a job explained step by step, sends it to an engineer with a copy of the drawing to look at. They cannot change anything, and it shows on their home screen until they have seen it. **Shared notes**, on your own home screen and menu, has every note that anybody has written under **Everybody’s**, with who wrote it and where it is.
 - **Answering.** Answer with a day, a quote or a few words, and start the job from it with their name, address and what they said already in. They see each step on their own page.
 - **Money from every customer comes to you**, whichever engineer they belong to. A visit to check somebody else's work is paid to the engineer direct: the app only passes on the price.
 - **Changing somebody.** **Change details**, on their page in **People**, puts right a name, a phone number, a company, an email typed wrongly (until they have joined), or whether they are an engineer or a customer. The words and dates of a package can be changed too. Its price cannot, as they said yes to it: end it and offer another.
@@ -200,7 +219,7 @@ Making it private does not take back copies that somebody may have made while it
 - **Answers to requests** can be changed or taken back, and the customer can put a request right, or add a certificate they have found, until it is answered.
 - **A £5 request** pays for it to be looked at, so it is not given back by itself if the answer is no. You can refund it in Stripe, or let somebody off paying it under **Requests**.
 - **When a membership stops**, an engineer can still open and print everything, but not change it. A customer cannot look round their jobs until they start it again. Nothing is deleted.
-- **Feedback.** Anybody signed in can say that something is wrong with the app, or has an idea for it, under **Feedback** in the menu. It comes to you, and the number on **Feedback** in your menu is how many have something on them that you have not seen. Answer it there, set how far it has got, or delete it: they see the answer and how far it has got on their own Feedback page. Only you and whoever sent it can see it. It comes with the page they were on, the kind of phone or computer, and any trouble the app noticed, but nothing from their jobs.
+- **Feedback.** Anybody signed in can say that something is wrong with the app, or has an idea for it, under **Feedback** in the menu. It says whether it is about EProject or Certiphase, and your page can show one or the other. It comes to you, and the number on **Feedback** in your menu is how many have something on them that you have not seen. Answer it there, set how far it has got, or delete it: they see the answer and how far it has got on their own Feedback page. Only you and whoever sent it can see it. It comes with the page they were on, the kind of phone or computer, and any trouble the app noticed, but nothing from their jobs.
 - **Let Claude read and mark the feedback.** The switch at the top of your **Feedback** page, off until you turn it on. It gives you a key, once, to paste into the secure box that Claude brings up (never into a chat), and Claude can then read what has been said without you copying it across. With the key it sees what people wrote, their pictures, the page and the phone it was about, how far it has got, and whether it came from a customer, an engineer or an employee. It does not see names or email addresses, unless somebody's name is in what they wrote or in a picture. It can say how far each has got, such as **Done**, and whoever sent it sees that, as they do when you say it. One that you have not opened still shows as new to you. It cannot change what was said, answer it or delete it, and the key opens nothing else in the account. The page says when it was last read. **New key** stops the one before, and switching it off stops it at once. If the switch is not there, run **Actions → Set up accounts** once more.
 - **Folders** are each person's own. How you keep your jobs is on all your devices, and does not move anything for anybody else in your company.
 - **No signal.** Everybody can carry on with no signal, for up to three weeks since they were last online. It all catches up afterwards. If the same job was changed on two devices meanwhile, both are kept and the second is named so.
@@ -222,9 +241,15 @@ STRIPE_SECRET_KEY=sk_test_local
 STRIPE_WEBHOOK_SECRET=whsec_local
 STRIPE_API=http://host.docker.internal:5199
 APP_URL=http://localhost:5190
+ANTHROPIC_API=http://host.docker.internal:5198
 END
 npx supabase@3.8.0 start             # prints the keys; emails arrive at http://127.0.0.1:54324
 node supabase/tests/cards.mjs &      # stands in for Stripe
+node supabase/tests/claude.mjs &     # stands in for Claude
+node supabase/board/kit.mjs          # packs what the server functions talk to Claude with
+ANTHROPIC_API=http://127.0.0.1:5198 ANTHROPIC_API_KEY=a-test-key node supabase/board/setup.mjs board.env
+cat board.env >> supabase/functions/.env && rm board.env
+npx supabase@3.8.0 functions serve & # again, now that they have all they need to know
 ANON=… SERVICE=… node supabase/tests/rules.mjs   # who can see and do what: the publishable and secret keys printed above
 ANON=… SERVICE=… node supabase/tests/certiphase.mjs   # the same for the Certiphase section
 VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_KEY=… npx vite --port 5190

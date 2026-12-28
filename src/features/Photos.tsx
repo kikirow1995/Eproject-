@@ -9,7 +9,7 @@ import { hasWords } from '../model/arrange'
 import { uid } from '../model/ops'
 import { addPhoto, editPhoto, photoSubject, photosOn, removePhoto } from '../model/photos'
 import { putIn, readOnly, useProject, useStore } from '../model/store'
-import type { ID, Photo, PhotoOn, Project } from '../model/types'
+import type { ID, Photo, Project } from '../model/types'
 import { useKept } from '../platform/kept'
 import { getPicture, getThumb, putPicture, readPicture } from '../platform/pictures'
 import { FindBox, Pick, Under } from '../ui/Arrange'
@@ -18,7 +18,7 @@ import { useSought } from './jobs'
 import './work.css'
 
 const act = () => useStore.getState()
-type On = { t: PhotoOn; id?: ID }
+type On = Photo['on']
 
 /** Read pictures in, keep them, and pin them to what they are of. */
 export async function takeIn(files: FileList | File[] | null, on: On) {

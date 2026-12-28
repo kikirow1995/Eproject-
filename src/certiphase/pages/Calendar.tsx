@@ -17,10 +17,14 @@ import { Btn, Card, cls, colourOf, Empty, Face, firstName, oneOf, Pill, Seg, use
 import { grab } from '../ui/drag'
 import { VisitRow } from '../ui/jobbits'
 import { go, open, say, turn, useNav } from '../ui/nav'
+import { isAsking, onDates, RequestCard, RequestedEntry, RequestSheet, useRequested } from '../ui/requested'
 import { BookIn } from './BookIn'
 import { LeaveSheet } from './Leave'
 
 type View = 'day' | 'week' | 'month'
+/** What customers have requested, or have been offered, by the date. */
+type Dates = ReturnType<typeof onDates>
+const NO_DATES: Dates = new Map()
 const weekName = (d: Day) => {
   const [a, z] = [monday(d), addDays(monday(d), 6)]
   return a.slice(0, 7) === z.slice(0, 7) ? `${dateOf(a).getDate()} to ${dateOf(z).getDate()} ${month(z)}` : `${brief(a)} to ${brief(z)} ${z.slice(0, 4)}`
@@ -118,6 +122,9 @@ function Everybody() {
   const [hide, setHide] = useState<ID[]>([])
   const team = useMemo(() => staff.filter((s) => s.active).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)), [staff])
   const shown = team.filter((s) => !hide.includes(s.id))
+  const requested = useRequested()
+  const dates = useMemo(() => onDates(requested), [requested])
+  const asking = requested.filter((r) => isAsking(r) && r.dated)
   const visits = useMemo(() => listOf(all, 'visits').filter((v) => v.staff.some((s) => !hide.includes(s))), [all, hide])
   const tray = useMemo(() => {
     const now = new Date().toISOString()
@@ -144,28 +151,30 @@ function Everybody() {
           })}
         </div>
       )}
-      <div className={cls('cp-cal', !small && tray.length > 0 && 'with-tray')}>
-        {small && <Tray jobs={tray} small />}
-        {view === 'week' && <Week all={all} team={shown} day={day} visits={visits} />}
-        {view === 'day' && (small ? <DayList all={all} team={shown} day={day} visits={visits} /> : <DayLines all={all} team={shown} day={day} />)}
-        {view === 'month' && <Month all={all} day={day} visits={visits} small={small} />}
-        {!small && tray.length > 0 && <Tray jobs={tray} />}
+      <div className={cls('cp-cal', !small && tray.length + asking.length > 0 && 'with-tray')}>
+        {small && <Tray jobs={tray} requested={asking} small />}
+        {view === 'week' && <Week all={all} team={shown} day={day} visits={visits} dates={dates} />}
+        {view === 'day' && (small ? <DayList all={all} team={shown} day={day} visits={visits} dates={dates} /> : <DayLines all={all} team={shown} day={day} dates={dates} />)}
+        {view === 'month' && <Month all={all} day={day} visits={visits} small={small} dates={dates} />}
+        {!small && tray.length + asking.length > 0 && <Tray jobs={tray} requested={asking} />}
       </div>
     </div>
   )
 }
 
-/** The jobs nobody is booked in for. */
-function Tray({ jobs, small }: { jobs: Job[]; small?: boolean }) {
+/** What customers have requested, and the jobs nobody is booked in for. */
+function Tray({ jobs, requested, small }: { jobs: Job[]; requested: ReturnType<typeof useRequested>; small?: boolean }) {
   const clients = useCp((s) => s.all.clients)
-  if (!jobs.length) return null
+  if (!jobs.length && !requested.length) return null
+  const name = requested.length ? 'To schedule' : 'Unscheduled'
   return (
-    <aside className={cls('cp-tray', small && 'mini')} aria-label="Unscheduled jobs">
+    <aside className={cls('cp-tray', small && 'mini')} aria-label={requested.length ? 'Requests and unscheduled jobs' : 'Unscheduled jobs'}>
       <h2 className="cp-h sm">
-        Unscheduled <span className="cp-3 cp-num">{jobs.length}</span>
+        {name} <span className="cp-3 cp-num">{jobs.length + requested.length}</span>
       </h2>
-      {!small && <p className="cp-2 cp-sm">Drag a job onto the calendar, or select it to schedule.</p>}
+      {!small && <p className="cp-2 cp-sm">{requested.length ? 'Select a request to answer it. ' : ''}{jobs.length ? 'Drag a job onto the calendar, or select it to schedule.' : ''}</p>}
       <div>
+        {requested.map((r) => <RequestCard key={r.id} r={r} press={() => open(<RequestSheet id={r.id} />)} />)}
         {jobs.map((j) => {
           const c = clientOf(j, clients)
           const card = (
@@ -216,13 +225,14 @@ function Entry({ v, all, from, who }: { v: Visit; all: All; from?: ID; who?: boo
   )
 }
 
-function Week({ all, team, day, visits }: { all: All; team: Staff[]; day: Day; visits: Visit[] }) {
+function Week({ all, team, day, visits, dates }: { all: All; team: Staff[]; day: Day; visits: Visit[]; dates: Dates }) {
   const choices = useChoices()
+  const me = useMe()
   const days = weekOf(day)
   const off = daysOff(days[0], days[6], choices)
   const leave = listOf(all, 'leave')
   // the weekend is only given room when something is on
-  const thin = (d: Day) => weekday(d) > 5 && !onDay(visits, d).length
+  const thin = (d: Day) => weekday(d) > 5 && !onDay(visits, d).length && !dates.has(d)
   return (
     <div className="cp-cal-wrap" data-sideways>
       <div className="cp-grid" style={{ gridTemplateColumns: `var(--side) ${days.map((d) => (thin(d) ? 'minmax(54px, 0.4fr)' : 'minmax(var(--day), 1fr)')).join(' ')}` }}>
@@ -235,13 +245,13 @@ function Week({ all, team, day, visits }: { all: All; team: Staff[]; day: Day; v
           </button>
         ))}
         {team.map((s) => (
-          <Row key={s.id} s={s} all={all} days={days} visits={visits} off={off} away={leave.filter((l) => l.staff_id === s.id)} />
+          <Row key={s.id} s={s} all={all} days={days} visits={visits} off={off} away={leave.filter((l) => l.staff_id === s.id)} dates={s.id === me.id ? dates : NO_DATES} />
         ))}
       </div>
     </div>
   )
 }
-function Row({ s, all, days, visits, off, away }: { s: Staff; all: All; days: Day[]; visits: Visit[]; off: Map<Day, unknown>; away: ReturnType<typeof offOn> }) {
+function Row({ s, all, days, visits, off, away, dates }: { s: Staff; all: All; days: Day[]; visits: Visit[]; off: Map<Day, unknown>; away: ReturnType<typeof offOn>; dates: Dates }) {
   const theirs = visits.filter((v) => v.staff.includes(s.id))
   const usually = all.people[s.id]?.days ?? [1, 2, 3, 4, 5]
   return (
@@ -261,6 +271,7 @@ function Row({ s, all, days, visits, off, away }: { s: Staff; all: All; days: Da
               </button>
             )}
             {here.map((v) => <Entry key={v.id} v={v} all={all} from={s.id} />)}
+            {dates.get(d)?.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}
             <button type="button" className="cp-cell-add" aria-label={`Schedule a visit for ${firstName(s)} on ${long(d)}`} onClick={() => open(<BookIn day={d} staff={[s.id]} />)}>
               <Plus size={16} />
             </button>
@@ -272,7 +283,7 @@ function Row({ s, all, days, visits, off, away }: { s: Staff; all: All; days: Da
 }
 
 /** One day, with a line of hours for each of them. */
-function DayLines({ all, team, day }: { all: All; team: Staff[]; day: Day }) {
+function DayLines({ all, team, day, dates }: { all: All; team: Staff[]; day: Day; dates: Dates }) {
   const now = useNow()
   const rows = team.map((s) => ({ s, here: onDay(listOf(all, 'visits').filter((v) => v.staff.includes(s.id)), day), l: offOn(listOf(all, 'leave'), day).find((l) => l.staff_id === s.id) }))
   const mins = (v: Visit): [number, number] => [v.all_day || dayOf(v.starts) < day ? 0 : minutes(timeOf(v.starts)), v.all_day || dayOf(v.ends) > day ? 1440 : minutes(timeOf(v.ends))]
@@ -284,6 +295,7 @@ function DayLines({ all, team, day }: { all: All; team: Staff[]; day: Day }) {
   const marks = Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from + i * 60)
   return (
     <div className="cp-cal-wrap" data-sideways>
+      {dates.has(day) && <div className="cp-day-asked">{dates.get(day)!.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}</div>}
       <div className="cp-day">
         <div className="cp-day-hours" aria-hidden="true">
           {marks.slice(0, -1).map((m) => <span key={m} style={{ left: pc(m) }}>{clock(m)}</span>)}
@@ -330,12 +342,13 @@ function DayLines({ all, team, day }: { all: All; team: Staff[]; day: Day }) {
   )
 }
 /** The same on a phone: everybody, one under the other. */
-function DayList({ all, team, day, visits }: { all: All; team: Staff[]; day: Day; visits: Visit[] }) {
+function DayList({ all, team, day, visits, dates }: { all: All; team: Staff[]; day: Day; visits: Visit[]; dates: Dates }) {
   const off = daysOff(monday(day), addDays(monday(day), 6), choicesNow())
   const nowISO = new Date(useNow()).toISOString()
   return (
     <>
-      <Strip day={day} busy={(d) => onDay(visits, d).length} off={(d) => weekday(d) > 5 || off.has(d)} />
+      <Strip day={day} busy={(d) => onDay(visits, d).length + (dates.get(d)?.length ?? 0)} off={(d) => weekday(d) > 5 || off.has(d)} />
+      {dates.has(day) && <div className="cp-day-asked">{dates.get(day)!.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}</div>}
       {off.has(day) && <div><Pill look="line">{off.get(day)!.name}</Pill></div>}
       {team.map((s) => {
         const here = onDay(visits.filter((v) => v.staff.includes(s.id)), day)
@@ -356,7 +369,7 @@ function DayList({ all, team, day, visits }: { all: All; team: Staff[]; day: Day
   )
 }
 
-function Month({ all, day, visits, small }: { all: All; day: Day; visits: Visit[]; small: boolean }) {
+function Month({ all, day, visits, small, dates = NO_DATES }: { all: All; day: Day; visits: Visit[]; small: boolean; dates?: Dates }) {
   const me = useMe()
   const choices = useChoices()
   const weeks = monthOf(day)
@@ -380,11 +393,13 @@ function Month({ all, day, visits, small }: { all: All; day: Day; visits: Visit[
               {small ? (
                 <span className="cp-month-dots">
                   {here.slice(0, 4).map((v) => <u key={v.id} style={{ '--who': colourOf(all.staff[v.staff[0]]) } as CSSProperties} />)}
+                  {dates.has(d) && <u className="asked" />}
                 </span>
               ) : (
                 <>
                   {away.length > 0 && <span className="cp-month-away cp-cut">{me.boss ? away.map((l) => firstName(all.staff[l.staff_id])).join(', ') : LEAVE[away[0].kind].name}{me.boss && ' on leave'}</span>}
                   {here.slice(0, 4).map((v) => <Small key={v.id} v={v} all={all} />)}
+                  {dates.get(d)?.map((x) => <RequestedEntry key={x.r.id + x.s.half} small {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}
                   {here.length > 4 && <button type="button" className="cp-month-more" onClick={press}>{here.length - 4} more</button>}
                 </>
               )}
@@ -394,6 +409,7 @@ function Month({ all, day, visits, small }: { all: All; day: Day; visits: Visit[
       </div>
       {small && (
         <Card className="none" title={near(day)} more={<span className="cp-3 cp-sm">{brief(day)}</span>}>
+          {dates.has(day) && <div className="cp-day-asked" style={{ padding: '0 16px 12px' }}>{dates.get(day)!.map((x) => <RequestedEntry key={x.r.id + x.s.half} {...x} press={() => open(<RequestSheet id={x.r.id} />)} />)}</div>}
           {onDay(visits, day).length ? <div className="cp-list">{onDay(visits, day).map((v) => <VisitRow key={v.id} v={v} who={me.boss} now={nowISO} press={() => (me.boss ? open(<BookIn was={v} />) : v.job_id ? go('job', { id: v.job_id }) : open(<BookIn was={v} />))} />)}</div> : <Empty title={off.get(day)?.name ?? 'No visits scheduled'} />}
         </Card>
       )}

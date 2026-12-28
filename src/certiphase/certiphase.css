@@ -3250,6 +3250,41 @@ button.cp-shot:hover img {
 .cp-ev.other {
   background: var(--well-2);
 }
+/* requested by a customer, or offered to them: nothing has been agreed */
+.cp-ev.asked,
+.cp-month-ev.asked,
+.cp-tray-job.asked {
+  background: none;
+  box-shadow: none;
+  border: 1.5px dashed var(--yellow-edge);
+}
+.cp-ev.asked:hover,
+.cp-month-ev.asked:hover,
+.cp-tray-job.asked:hover {
+  background: var(--tint);
+  border-color: var(--yellow-edge);
+}
+.cp-month-dots u.asked {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--yellow-edge);
+}
+.cp-day-asked {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+  padding-bottom: 10px;
+}
+/* one of the dates being offered */
+.cp-date-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.cp-date-line > .cp-hint {
+  grid-column: 1 / -1;
+  margin-top: -2px;
+}
 .cp-away {
   width: 100%;
   padding: 5px 9px;

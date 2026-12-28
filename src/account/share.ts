@@ -116,7 +116,7 @@ export async function allUp(ids: ID[]): Promise<void> {
 }
 
 /** Put the pictures that go with a copy beside it, leaving alone the ones that are there. Gives back the ones there that it no longer has. */
-async function putBeside(folder: string, want: ID[]): Promise<string[]> {
+export async function putBeside(folder: string, want: ID[]): Promise<string[]> {
   const have = new Set((fine(await db.storage.from(FILES).list(folder, { limit: 1000 })) ?? []).map((x) => x.name))
   for (const pic of want) {
     if (have.has(pic)) continue

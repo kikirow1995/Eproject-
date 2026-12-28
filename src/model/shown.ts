@@ -1,0 +1,54 @@
+// What another engineer is given when one note, or one job explained step by step, is shared with them: the drawing it is on,
+// to look round and to go and stand in, with that one thing on it. Nothing else of the job goes: no prices, client, address,
+// certificates, test results, or other notes.
+
+import { addressLines } from './address'
+import { subjectOf } from './notes'
+import { clientCopy } from './share'
+import type { Explain, ExplainStep, ID, Note, Project, SharedCopy } from './types'
+
+export type What = { kind: 'note'; id: ID } | { kind: 'steps'; id: ID }
+
+const NOBODY = { name: '', phone: '', email: '', address: '', postcode: '' }
+
+export function lookCopy(p: Project, what: What, by: SharedCopy['by']): Omit<Project, 'client' | 'certificates'> | undefined {
+  const note = what.kind === 'note' ? p.notebook?.find((n) => n.id === what.id) : undefined
+  const steps = what.kind === 'steps' ? p.explains?.find((e) => e.id === what.id) : undefined
+  if (!note && !steps) return undefined
+  const { client: _client, certificates: _certificates, ...d } = clientCopy({ ...p, certificates: [] }, by, { certs: 'none', readings: false, remarks: false, photos: false, progress: false, dayLog: false })
+  delete d.shared!.o
+  for (const k of ['progress', 'schematics', 'drawings', 'away', 'asked', 'wishes', 'extras', 'quote', 'quotes', 'booked', 'status', 'explains', 'notebook', 'photos'] as const) delete d[k]
+  Object.assign(d, { ref: '', siteAddress: '', sitePostcode: '', occupier: '', notes: '', observations: [] })
+  if (note) {
+    const { client: _seen, place: _place, ...rest } = structuredClone(note)
+    d.notebook = [rest]
+    const photos = p.photos?.filter((x) => x.on.t === 'note' && x.on.id === note.id && !x.private)
+    if (photos?.length) d.photos = structuredClone(photos)
+  }
+  if (steps) {
+    const { ask: _ask, client: _seen, ...rest } = structuredClone(steps)
+    d.explains = [rest]
+  }
+  return d
+}
+
+/** One that has come, made whole again to be opened. `id`: what it goes by in the account. */
+export const lookedAt = (d: Omit<Project, 'client' | 'certificates'>, id: ID, by: { name: string; email: string }, at: string): Project => ({
+  ...d,
+  id: `look-${id}`,
+  client: NOBODY,
+  certificates: [],
+  shared: { ...(d.shared ?? { by: { phone: '', website: '', logo: '', ...by } }), at, look: id },
+})
+
+/** What a note is about, and where that is, in words. */
+export function placeOfNote(p: Project, n: Pick<Note, 'on' | 'at'>): string {
+  const s = n.on.t === 'job' && !n.at ? undefined : subjectOf(p, n.on, n.at)
+  return s ? [...new Set([s.name, s.where].filter(Boolean))].join(' · ') : ''
+}
+
+/** The first of them that is not done yet, or the first of all. */
+export const nextStep = (e: Pick<Explain, 'steps'>): ExplainStep | undefined => e.steps.find((s) => !s.done) ?? e.steps[0]
+
+/** What the job is called, to whoever has not got it. */
+export const jobCalled = (p: Pick<Project, 'name' | 'siteAddress'>): string => p.name.trim() || addressLines(p.siteAddress)[0] || 'A job'

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { deviceWords, inWords, noticeTrouble, placeName, PLACES, troubleLately, whatWentWrong } from './feedback'
+import { appOf, deviceWords, inWords, noticeTrouble, pageOf, placeName, PLACES, troubleLately, whatWentWrong } from './feedback'
 
 const at = (x: Partial<Parameters<typeof placeName>[0]>) => ({ screen: 'project', tab: 'model', mode: '2d', ...x }) as Parameters<typeof placeName>[0]
 
@@ -71,4 +71,9 @@ describe('what the app noticed', () => {
 it('is put into words to send on', () => {
   expect(inWords({ kind: 'problem', words: ' The button is off the bottom ', place: 'Test', device: 'iPhone', trouble: 'a\nb', pics: 1, who: 'Sam', when: '24 Dec' })).toBe('Problem – Test (24 Dec)\nThe button is off the bottom\n\nFrom: Sam\nOn: iPhone\nWith 1 picture\nThe app noticed: a; b')
   expect(inWords({ kind: 'idea', words: 'Bigger words', place: '', device: '', trouble: '' })).toBe('Idea\nBigger words')
+})
+
+it('is told apart from what is said about the other app here', () => {
+  expect(['Certiphase: Calendar', 'Certiphase', 'Certificates', 'Home', '', 'Something about Certiphase: Pay'].map(appOf)).toEqual(['certiphase', 'certiphase', 'eproject', 'eproject', 'eproject', 'eproject'])
+  expect(['Certiphase: Calendar', 'Certiphase', 'Certificates', ''].map(pageOf)).toEqual(['Calendar', '', 'Certificates', ''])
 })

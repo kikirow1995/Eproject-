@@ -43,7 +43,7 @@ import { roomNameOf } from './Diagram'
 import { another } from './Dock'
 import { pickKind } from './ItemTray'
 import { InfoBody } from './InfoCard'
-import { KeepAsNote, NoteFields, NotesOn, PutOnReport } from './NoteBits'
+import { KeepAsNote, NoteFields, NotesOn, PutOnReport, ShareThis } from './NoteBits'
 import { StairGlyph, StairShapePicker, Stepper } from './StairShapes'
 import { UsualPoints } from './Usual'
 import { WishIcon, WishPanel } from './Wishes'
@@ -467,7 +467,8 @@ function WallEditor({ id }: { id: ID }) {
         <dd>{beside.length ? beside.map((r) => r.name).join(' · ') : 'Not closing anything in yet'}</dd>
       </dl>
       <div className="tiny faint">Drag the wall to move it, or drag either end to stretch or swing it. Walls that meet at a corner stay joined, partitions that stop against it stay against it, and doors, windows and anything fixed to it move with it.</div>
-      <Actions />
+      <NotesOn on={{ t: 'wall', id }} />
+      <Actions target={{ t: 'wall', id }} />
     </>
   )
 }
@@ -804,7 +805,8 @@ function OpeningEditor({ id }: { id: ID }) {
         </div>
       )}
       <div className="tiny faint">Drag it along its wall to move it.</div>
-      <Actions />
+      <NotesOn on={{ t: 'opening', id }} />
+      <Actions target={{ t: 'opening', id }} />
     </>
   )
 }
@@ -857,7 +859,8 @@ function RoofWindowEditor({ id }: { id: ID }) {
         <div className="tiny faint">Built at {fmtM(hole.eaves - l.elevation)}: it cannot stand higher than the ridge behind it.</div>
       ) : null}
       <div className="tiny faint">Drag it to move it. {dormer ? 'On the plan the blue line is its front window; it runs back from there into the slope.' : ''}</div>
-      <Actions />
+      <NotesOn on={{ t: 'roofwin', id }} />
+      <Actions target={{ t: 'roofwin', id }} />
     </>
   )
 }
@@ -1241,6 +1244,7 @@ function NotePanel({ id }: { id: ID }) {
     <>
       <NoteFields id={id} />
       <Actions target={{ t: 'note', id }}>
+        <ShareThis id={id} />
         <PutOnReport id={id} />
       </Actions>
     </>
@@ -1344,6 +1348,7 @@ function RoofEditor({ id, part: at }: { id: ID; part: number }) {
   return (
     <>
       {other ? <PartRoof buildingId={id} part={part} all={parts.filter((x) => !x.fixed)} /> : <RoofControls buildingId={id} />}
+      {part && <NotesOn on={{ t: 'roof', id, part: at }} />}
       <Actions>
         {other && (
           <button className="btn sm" onClick={() => act().select({ t: 'roof', id, part: parts.findIndex((x) => x.main) })}>

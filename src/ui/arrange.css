@@ -832,6 +832,10 @@
   background: var(--ok-soft);
   color: var(--ok);
 }
+.today-ico.blue {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
 .today-money {
   display: flex;
   align-items: center;

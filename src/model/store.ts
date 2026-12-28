@@ -8,7 +8,7 @@ import { highestAny } from '../certs/numbering'
 import { shortList } from '../certs/schedules'
 import { merged, threeWays, tookIn } from './settle'
 import { settleAddresses } from './address'
-import { settleAttics } from './attic'
+import { findRoofWindow, settleAttics } from './attic'
 import { create } from 'zustand'
 import { keep, kept } from '../platform/kept'
 import { borrow, putPictures, sweepPictures } from '../platform/pictures'
@@ -18,23 +18,25 @@ import { onOthers, tellOthers } from '../platform/windows'
 import type { JobsShow } from './arrange'
 import { builtIn, settingsOn, takeCompany } from './company'
 import { stairLayout, stairCount, stairRise } from '../geom/geom'
+import { roofForm } from '../geom/roof'
 import type { Face, WallFace } from './faces'
 import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './filing'
 import { deriveSwitching } from './lighting'
-import { addBuilding, addLevel, newProject, nowIso, uid, upgradeStair } from './ops'
-import { isOpen, keepNotes, noteAt, openCount } from './notes'
+import { addBuilding, addLevel, findOpening, findWall, newProject, nowIso, uid, upgradeStair } from './ops'
+import { followNotes, isOpen, keepNotes, noteAt, openCount, subjectOf } from './notes'
 import { keepPhotos, pictureIds } from './photos'
 import { overall } from './progress'
 import { copyPaper, keepPrices, linesOf, paperId, papersOf } from './papers'
 import { tradeOf } from './quote'
 import { clientCopy, sharedBy } from './share'
 import { ensureGrounds, groundsOf, keepRegister } from './site'
+import { stillTheirs } from './explain'
 import { OTHER, offersOf, stillWished, wishesOf } from './wishes'
-import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2 } from './types'
+import type { About, CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, Project, ProjectMeta, RouteMode, Selection, Settings, ShareOpts, Vec2 } from './types'
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'area' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'wish' | 'site' | 'road' | 'ground' | 'trace'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'area' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'explain' | 'wish' | 'site' | 'road' | 'ground' | 'trace'
 
 export interface Layers {
   cables: boolean
@@ -70,8 +72,10 @@ export interface CableDraft {
 }
 
 export interface Target {
-  t: 'room' | 'point' | 'board' | 'asset' | 'obs' | 'note' | 'wish' | 'cable' | 'building' | 'stair' | 'level' | 'circuit' | 'ground' | 'road'
+  t: 'room' | 'wall' | 'opening' | 'point' | 'board' | 'asset' | 'obs' | 'note' | 'wish' | 'cable' | 'building' | 'stair' | 'roof' | 'roofwin' | 'level' | 'circuit' | 'ground' | 'road'
   id: ID
+  /** Which of the roofs of a building. */
+  part?: number
 }
 
 /** One more thing that can be done from a message. */
@@ -81,7 +85,7 @@ export interface ToastMore {
 }
 
 export interface UI {
-  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'feedback' | 'account' | 'certiphase'
+  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'shared' | 'feedback' | 'account' | 'certiphase'
   tab: Tab
   mode: Mode
   buildingId: ID
@@ -136,7 +140,7 @@ export interface UI {
   /** Where this page was jumped to from, and what to call it: a way straight back is kept in sight until another page is chosen. */
   from?: { label: string; project?: ID; ui: Partial<UI> }
   /** Request the plan view to centre on a position. */
-  focus?: { p: Vec2; nonce: number }
+  focus?: { p: Vec2; /** How many metres across what is shown is to be: as it is, or closer, where that is not said. */ w?: number; nonce: number }
   ghost: boolean
   roomType: string
   /** Thickness for newly drawn walls, metres; 0 lets the app decide. */
@@ -196,9 +200,16 @@ export interface UI {
   findFocus?: boolean
   /** The note being looked at on the Notes screen, and a new one being written about something. */
   noteId?: ID
+  /** The job explained step by step that is open, to be gone through, and which of its steps. */
+  explainId?: ID
+  explainAt?: number
+  /** One that is being made with the Explain tool: what it goes by, and the place its next step takes among those there are, where that is not the last. */
+  explaining?: { id: ID; at?: number }
+  /** One that is being gone through in the building itself, and which step. */
+  through?: { id: ID; i: number }
   /** Which of the notes, observations and faults are listed. */
   noteShow?: 'any' | 'fault' | 'issue' | 'remark' | NoteKind
-  noteDraft?: { on: { t: NoteOn; id?: ID }; kind?: NoteKind }
+  noteDraft?: { on: About; kind?: NoteKind }
   /** Looking at the job as the client will: nothing can be changed. */
   viewAs?: boolean
   /** Switches are worked rather than selected: tap one and see what comes on. */
@@ -311,6 +322,8 @@ interface State {
   restoreBackup(list: Project[], settings?: Settings, pictures?: unknown): Promise<TakenIn>
   /** Look at the open job the way the client will: the copy they would be sent, which cannot be changed. */
   viewAsClient(on: boolean, opts?: ShareOpts): Promise<void>
+  /** Look round a build that is not one of the jobs here: what a note that was shared is on. It is gone when it is left. */
+  lookAt(p: Project, to?: Target, walk?: boolean): Promise<void>
   openProject(id: ID): Promise<void>
   closeProject(): Promise<void>
   deleteProject(id: ID): Promise<void>
@@ -920,6 +933,7 @@ const SCREEN: Record<Exclude<UI['screen'], 'project'>, string> = {
   tools: 'the calculators',
   people: 'People',
   requests: 'Requests',
+  shared: 'Shared notes',
   feedback: 'Feedback',
   account: 'your account',
   settings: 'Settings',
@@ -1001,8 +1015,9 @@ export async function takeFromAccount(p: Project): Promise<boolean> {
   if (q.shared) {
     const had = open() ? get().project : await kv.get<Project>(`project:${p.id}`).catch(() => undefined)
     const wishes = stillWished(had?.wishes, q)
-    const { wishes: _, ...rest } = q
-    q = wishes ? { ...rest, wishes } : rest
+    const explains = stillTheirs(had?.explains, q)
+    const { wishes: _w, explains: _e, ...rest } = q
+    q = { ...rest, ...(wishes ? { wishes } : {}), ...(explains ? { explains } : {}) }
   }
   await put(kv, q)
   passNumbers([q])
@@ -1324,6 +1339,15 @@ export const useStore = create<State>((set, get) => ({
     }))
   },
 
+  async lookAt(p, to, walk) {
+    const from = wayBack(get())
+    await get().save()
+    leaveClientView()
+    show(migrate(p))
+    set((s) => ({ ui: { ...s.ui, from } }))
+    if (to) get().goTo(to, walk)
+  },
+
   async openProject(id) {
     await get().save()
     leaveClientView()
@@ -1489,7 +1513,8 @@ export const useStore = create<State>((set, get) => ({
       fn(d)
       // every wired column, post and pillar keeps its record on the asset register
       keepRegister(d)
-      // a note outlives what it was pinned to
+      // a note goes along with what it was put down on, and outlives it
+      if (d.notebook?.length) followNotes(d, cur)
       keepNotes(d)
       keepPhotos(d)
       // a loose end goes with the item it was run from
@@ -1533,7 +1558,7 @@ export const useStore = create<State>((set, get) => ({
     const at = get().project
     if (!at) return
     const next = produce(at, (d) => void fn(d))
-    if (next === at || JSON.stringify(next.wishes) === JSON.stringify(at.wishes)) return
+    if (next === at || (JSON.stringify(next.wishes) === JSON.stringify(at.wishes) && JSON.stringify(next.explains) === JSON.stringify(at.explains))) return
     set((s) => ({ project: next, past: [], future: [], undone: [], coalesceKey: undefined, dirty: true, ui: keepUi(s.ui, next) }))
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void get().save(), 700)
@@ -1587,7 +1612,7 @@ export const useStore = create<State>((set, get) => ({
         // what is in somebody's own words is proposed, and is not an item to put in
         ...(patch.tool === 'point' && (patch.placeKind ?? s.ui.placeKind) === OTHER ? { placeKind: 'socket2' } : {}),
         // in a copy that cannot be changed there are two tools, the one that picks things out and the tape measure; and in a customer's own, what they would like goes in as well
-        ...(patch.tool && patch.tool !== 'select' && patch.tool !== 'measure' && readOnly(s) && !(patch.tool === 'wish' && s.project?.shared && !s.own) ? { tool: 'select' as const } : {}),
+        ...(patch.tool && patch.tool !== 'select' && patch.tool !== 'measure' && readOnly(s) && !((patch.tool === 'wish' || patch.tool === 'explain') && s.project?.shared && !s.own) ? { tool: 'select' as const } : {}),
         // working the switches gives way to anything else taken up
         ...(s.ui.operate && patch.operate === undefined && ((patch.tool && patch.tool !== 'select') || patch.selection || patch.diagram || patch.pickWall || patch.pickGroup || patch.face === 'wall') ? { operate: false, opAt: undefined } : {}),
       },
@@ -1672,25 +1697,40 @@ export const useStore = create<State>((set, get) => ({
         if (it.x !== undefined && it.y !== undefined) pos = { x: it.x, y: it.y }
       }
     }
-    if (target.t === 'point') place(p.points.find((x) => x.id === target.id))
-    else if (target.t === 'board') place(p.boards.find((x) => x.id === target.id))
-    else if (target.t === 'asset') place(p.assets.find((x) => x.id === target.id))
-    else if (target.t === 'obs') place(p.observations.find((x) => x.id === target.id))
-    else if (target.t === 'wish') place(p.wishes?.find((x) => x.id === target.id))
-    else if (target.t === 'note') {
-      const n = p.notebook?.find((x) => x.id === target.id)
+    // a note with no mark of its own is where the thing is that it is about
+    const about = target.t === 'note' ? p.notebook?.find((x) => x.id === target.id) : undefined
+    const spot = (about && !noteAt(p, about) && subjectOf(p, about.on)?.target) || target
+    if (spot.t === 'point') place(p.points.find((x) => x.id === spot.id))
+    else if (spot.t === 'board') place(p.boards.find((x) => x.id === spot.id))
+    else if (spot.t === 'asset') place(p.assets.find((x) => x.id === spot.id))
+    else if (spot.t === 'obs') place(p.observations.find((x) => x.id === spot.id))
+    else if (spot.t === 'wish') place(p.wishes?.find((x) => x.id === spot.id))
+    else if (spot.t === 'note') {
+      const n = p.notebook?.find((x) => x.id === spot.id)
       place(n && noteAt(p, n))
-    }
-    else if (target.t === 'building') {
-      const b = p.buildings.find((x) => x.id === target.id)
+    } else if (spot.t === 'wall') {
+      const f = findWall(p, spot.id)
+      place(f && { buildingId: f.b.id, levelId: f.l.id, x: (f.w.a.x + f.w.b.x) / 2, y: (f.w.a.y + f.w.b.y) / 2 })
+    } else if (spot.t === 'opening') {
+      const f = findOpening(p, spot.id)
+      place(f && { buildingId: f.b.id, levelId: f.l.id, x: f.o.x, y: f.o.y })
+    } else if (spot.t === 'roofwin') {
+      const f = findRoofWindow(p, spot.id)
+      place(f && { buildingId: f.b.id, levelId: f.l.id, x: f.w.x, y: f.w.y })
+    } else if (spot.t === 'roof') {
+      const b = p.buildings.find((x) => x.id === spot.id)
+      const part = b && roofForm(b)?.parts[spot.part ?? 0]
+      place(part && { buildingId: b.id, levelId: part.levelId, x: part.at.x, y: part.at.y })
+    } else if (spot.t === 'building') {
+      const b = p.buildings.find((x) => x.id === spot.id)
       if (b) {
         buildingId = b.id
         levelId = b.levels[0]?.id ?? levelId
       }
-    } else if (target.t === 'room') {
+    } else if (spot.t === 'room') {
       for (const b of p.buildings)
         for (const l of b.levels) {
-          const r = l.rooms.find((x) => x.id === target.id)
+          const r = l.rooms.find((x) => x.id === spot.id)
           if (r) {
             buildingId = b.id
             levelId = l.id
@@ -1699,10 +1739,10 @@ export const useStore = create<State>((set, get) => ({
             pos = { x: cx, y: cy }
           }
         }
-    } else if (target.t === 'stair') {
+    } else if (spot.t === 'stair') {
       for (const b of p.buildings)
         for (const l of b.levels) {
-          const st = (l.stairs ?? []).find((x) => x.id === target.id)
+          const st = (l.stairs ?? []).find((x) => x.id === spot.id)
           if (st) {
             buildingId = b.id
             levelId = l.id
@@ -1710,35 +1750,37 @@ export const useStore = create<State>((set, get) => ({
             pos = { x: bb.reduce((m, q) => m + q.x, 0) / bb.length, y: bb.reduce((m, q) => m + q.y, 0) / bb.length }
           }
         }
-    } else if (target.t === 'cable') {
-      const c = p.cables.find((x) => x.id === target.id)
+    } else if (spot.t === 'cable') {
+      const c = p.cables.find((x) => x.id === spot.id)
       const n = c?.a.t === 'p' ? p.points.find((x) => x.id === c.a.id) : p.boards.find((x) => x.id === c?.a.id)
       place(n)
-    } else if (target.t === 'level') {
+    } else if (spot.t === 'level') {
       for (const b of p.buildings)
-        if (b.levels.some((l) => l.id === target.id)) {
+        if (b.levels.some((l) => l.id === spot.id)) {
           buildingId = b.id
-          levelId = target.id
+          levelId = spot.id
         }
-    } else if (target.t === 'ground' || target.t === 'road') {
+    } else if (spot.t === 'ground' || spot.t === 'road') {
       // out of doors everything is on the grounds, in site coordinates
       const g = groundsOf(p)
-      const pts = (target.t === 'ground' ? (p.ground ?? []).find((x) => x.id === target.id)?.pts : (p.roads ?? []).find((x) => x.id === target.id)?.pts) ?? []
+      const pts = (spot.t === 'ground' ? (p.ground ?? []).find((x) => x.id === spot.id)?.pts : (p.roads ?? []).find((x) => x.id === spot.id)?.pts) ?? []
       if (g && pts.length) {
         buildingId = g.id
         levelId = g.levels[0].id
         pos = { x: pts.reduce((a, q) => a + q.x, 0) / pts.length - g.origin.x, y: pts.reduce((a, q) => a + q.y, 0) / pts.length - g.origin.y }
       }
-    } else if (target.t === 'circuit') {
+    } else if (spot.t === 'circuit') {
       // a circuit is everywhere it runs: go to its first point where one is on show already, else to wherever it starts
-      const mine = p.points.filter((x) => x.circuitId === target.id)
-      const c = p.circuits.find((x) => x.id === target.id)
+      const mine = p.points.filter((x) => x.circuitId === spot.id)
+      const c = p.circuits.find((x) => x.id === spot.id)
       place(mine.find((x) => x.levelId === levelId) ?? mine[0] ?? p.boards.find((x) => x.id === c?.boardId))
     }
     const sel: Selection =
-      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'note' || target.t === 'wish' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road'
+      target.t === 'room' || target.t === 'point' || target.t === 'board' || target.t === 'asset' || target.t === 'obs' || target.t === 'note' || target.t === 'wish' || target.t === 'cable' || target.t === 'stair' || target.t === 'ground' || target.t === 'road' || target.t === 'wall' || target.t === 'opening' || target.t === 'roofwin'
         ? ({ t: target.t, id: target.id } as Selection)
-        : null
+        : target.t === 'roof'
+          ? { t: 'roof', id: target.id, part: target.part ?? 0 }
+          : null
     // a circuit is shown on its own, lit up, with its diagram to hand
     const circuit = target.t === 'circuit' ? { solo: target.id, activeCircuitId: target.id, highlightCables: p.cables.filter((k) => k.circuitId === target.id).map((k) => k.id), layers: { ...get().ui.layers, cables: true, points: true } } : {}
     set((s) => ({

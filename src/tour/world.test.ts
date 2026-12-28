@@ -16,10 +16,12 @@ import { answersInStep, buildFor, seeOffer } from '../account/proposing'
 import { contacts, copiesOf, give, sendTo, stopSharing, takeOffer } from '../account/share'
 import { listFeedback, markFeedback, sendFeedback } from '../account/feedback'
 import { type Standing, useAccount } from '../account/state'
-import { lookForOffers } from '../account/sync'
+import { lookForShown, openEvery, openShown, showTo, stopShowing, useShown, whoHas } from '../account/shown'
+import { countShown, lookForOffers } from '../account/sync'
+import { addNote } from '../model/notes'
 import { newProject } from '../model/ops'
 import { defaultShare } from '../model/share'
-import { useStore, stepAside, type Aside } from '../model/store'
+import { readOnly, useStore, stepAside, type Aside } from '../model/store'
 import { toDo } from '../model/today'
 import type { Project } from '../model/types'
 import { who } from '../platform/who'
@@ -136,6 +138,45 @@ describe('the electrician’s demo', () => {
     expect(S().index.some((m) => m.name === 'Flat 6, Mill Court')).toBe(true)
   })
 
+  it('goes to a note that another engineer has shared, and shares one of its own', async () => {
+    await countShown()
+    expect(A().shown).toBe(1)
+    await lookForShown(true)
+    const [x] = useShown.getState().mine!
+    expect(x).toMatchObject({ by_name: 'Jo Marsh', by_firm: 'Marsh & Co', job_name: 'Flat 6, Mill Court', seen_at: null })
+    await openShown(x, true)
+    expect(S().project).toMatchObject({ shared: { look: x.id }, client: { name: '' }, certificates: [] })
+    expect(S().ui).toMatchObject({ screen: 'project', tab: 'model', mode: 'walk', selection: { t: 'note', id: x.item_id } })
+    // it is only to be looked at, and is not one of the jobs
+    expect(readOnly(S())).toBe(true)
+    await S().closeProject()
+    expect(S().index.some((m) => m.id.startsWith('look-'))).toBe(false)
+    expect(A().shown).toBe(0)
+    // everybody's: the same note, on the job that it is on
+    const all = useShown.getState().every!
+    const flat = all.find((n) => n.item.id === x.item_id)!
+    expect(flat).toMatchObject({ firm: 'Marsh & Co', of_mine: false, job: 'Flat 6, Mill Court' })
+    await openEvery(flat, false)
+    expect(S().project).toMatchObject({ name: 'Flat 6, Mill Court', from: { name: 'Marsh & Co' } })
+    expect(S().ui).toMatchObject({ tab: 'model', selection: { t: 'note', id: x.item_id } })
+    await S().closeProject()
+
+    const p = await open('8 Orchard Road')
+    let id = ''
+    S().mutate((d) => void (id = addNote(d, { text: 'This wall is plasterboard' }).id))
+    await showTo({ kind: 'note', id }, { email: 'Jo@Marsh.example', name: 'Jo Marsh' })
+    const mine = whoHas(useShown.getState().sent, p, id)
+    expect(mine).toMatchObject([{ to_email: 'jo@marsh.example', title: 'This wall is plasterboard', seen_at: null }])
+    // again, once it has changed: it is brought up to date, not sent twice
+    S().mutate((d) => void (d.notebook!.find((n) => n.id === id)!.text = 'This wall is brick'))
+    await showTo({ kind: 'note', id }, { email: 'jo@marsh.example', name: 'Jo Marsh' })
+    expect(whoHas(useShown.getState().sent, p, id)).toMatchObject([{ id: mine[0].id, title: 'This wall is brick' }])
+    const { data } = await db.from('shown').select('data').eq('id', mine[0].id).single()
+    expect(JSON.stringify(data)).not.toContain('Pat Lowe')
+    await stopShowing(mine[0])
+    expect(whoHas(useShown.getState().sent, p, id)).toEqual([])
+  })
+
   it('answers what is said about the app', async () => {
     const list = await listFeedback()
     expect(list.map((x) => x.status)).toEqual(['new', 'done'])
@@ -197,7 +238,8 @@ describe('the customer’s demo', () => {
     expect(S().index.map((m) => m.name).sort()).toEqual(['8 Orchard Road', 'Workshop, Low Farm'])
     expect(S().index.every((m) => m.sharedBy)).toBe(true)
     expect(usePapers.getState().list!.map((x) => [x.kind, x.answer])).toEqual([['quote', null], ['invoice', null]])
-    expect(A().asks).toBe(1)
+    // one that somebody is coming to look at, and one with days to choose from
+    expect(A().asks).toBe(2)
     await lookForElectricians()
     expect(useElectricians.getState().list).toMatchObject([{ name: 'Carter Electrical' }])
     // what the electrician keeps to themselves never comes with it

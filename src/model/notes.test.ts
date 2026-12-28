@@ -254,7 +254,9 @@ describe('a note about a cable', () => {
     const last = { ...n.at! }
     p.cables = p.cables.filter((x) => x.id !== c.id)
     keepNotes(p)
-    expect(n.on).toEqual({ t: 'job' })
+    // about whatever is there now
+    expect(n.on.t).not.toBe('cable')
+    expect(subjectOf(p, n.on)).toBeDefined()
     expect(noteAt(p, n)).toEqual(last)
   })
 })
@@ -362,7 +364,7 @@ describe('what is put down on the plan', () => {
     keepNotes(p)
     expect(o.on).toBeUndefined()
     expect(o.x).toBe(place.x + 1)
-    expect(p.notebook![0]).toMatchObject({ on: { t: 'job' }, at: { x: place.x + 1 } })
+    expect(p.notebook![0]).toMatchObject({ on: { t: 'room' }, at: { x: place.x + 1 } })
   })
 
   it('leads to where it was put down, and is about the garden when it is out there', () => {

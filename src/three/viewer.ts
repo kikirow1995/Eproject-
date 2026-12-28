@@ -834,6 +834,8 @@ export class Viewer {
       const r = loc && roomAt(loc.b, loc.l, this.pos)
       return !!r && t.id === (t.t === 'room' ? r.id : t.t === 'level' ? loc.l.id : loc.b.id)
     }
+    // a roof is looked up at from a way back from the building
+    if (t.t === 'roof' || (t.t === 'note' && this.p?.notebook?.find((x) => x.id === t.id)?.on.t === 'roof')) return Math.hypot(at.x - this.pos.x, at.z - this.pos.z) < 14
     return Math.hypot(at.x - this.pos.x, at.z - this.pos.z) < 2.3 && Math.abs(at.y - this.pos.y) < 2.8
   }
   private dropFound() {
@@ -874,7 +876,13 @@ export class Viewer {
     let stand: THREE.Vector3
     // where the walker ends up: as a rule on the storey the target is on
     let at = { buildingId: loc.b.id, levelId: loc.l.id }
-    if (tw.stair) {
+    if (tw.out) {
+      // a roof is seen from out of doors, looking up at it
+      const on = nearest(this.standing(tw.out.x, tw.out.y), 0)
+      stand = new THREE.Vector3(tw.out.x, (on ? on.y : 0) + EYE, tw.out.y)
+      if (on) at = on
+      this.flyTo(stand, tw.pos)
+    } else if (tw.stair) {
       // stand a pace or two back from the bottom step, looking up the flight
       const st = tw.stair
       const d = v(Math.cos(st.angle), Math.sin(st.angle))
@@ -1168,6 +1176,14 @@ export class Viewer {
     const at = nearest(this.standing(from[0], from[2]), from[1])
     if (at) this.setWalkLevel(at.buildingId, at.levelId)
     this.flyTo(new THREE.Vector3(from[0], (at ? at.y : from[1]) + EYE, from[2]), new THREE.Vector3(to[0], to[1], to[2]))
+  }
+
+  /** Where the view is looked at from, and what is being looked at, for `shot` to come back to. On foot it is the floor stood on. */
+  looking(): { from: [number, number, number]; to: [number, number, number] } {
+    if (this.opts?.mode !== 'walk') return { from: this.camera.position.toArray(), to: this.orbit.target.toArray() }
+    const { x, z } = this.pos
+    const way = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch))
+    return { from: [x, this.floorY, z], to: new THREE.Vector3(x, this.floorY + EYE, z).addScaledVector(way, 3).toArray() }
   }
 
   moveTo(x: number, z: number, y = this.floorY) {

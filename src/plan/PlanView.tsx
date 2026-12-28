@@ -41,6 +41,8 @@ import { RoomNames } from './RoomNames'
 import { BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 import { usePlanTools } from './tools'
 import { Drawing } from './Tracing'
+import { beCamera } from '../features/explaining'
+import { snapPlan } from './snap'
 
 /** What a hand on the plan is doing: moving the drawing about, zooming it with two fingers, or using the tool in hand. */
 type Hand =
@@ -280,9 +282,29 @@ export function PlanView() {
     if (!ui.focus || !size.w || ui.focus === jumped) return
     jumped = ui.focus
     const s = toSite(building, ui.focus.p)
-    setView((vw) => ({ cx: s.x, cy: s.y, k: Math.max(vw.k, 70) }))
+    const across = ui.focus.w
+    setView((vw) => ({ cx: s.x, cy: s.y, k: across ? clampK(size.w / across) : Math.max(vw.k, 70) }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.focus?.nonce, size.w > 0])
+
+  // a picture can be taken of it, for a step of a job that is being explained
+  const shown = useRef({ size, buildingId: building.id, levelId: level.id, face: ui.face })
+  shown.current = { size, buildingId: building.id, levelId: level.id, face: ui.face }
+  useEffect(
+    () =>
+      beCamera({
+        view: 'plan',
+        size: () => shown.current.size,
+        take: () => (svgRef.current ? snapPlan(svgRef.current) : null),
+        from: () => {
+          const { size: s, face, ...where } = shown.current
+          const { cx, cy, k } = viewRef.current
+          const b = useStore.getState().project?.buildings.find((x) => x.id === where.buildingId)
+          return b && { mode: '2d', ...where, ...(face === 'ceiling' || face === 'floor' ? { face } : {}), ...fromSite(b, v(cx, cy)), w: s.w / k }
+        },
+      }),
+    [],
+  )
 
   // ── Pointer handling ──
   const hitOf = (e: React.PointerEvent): string | null => {
@@ -930,7 +952,7 @@ export function PlanView() {
                 const well = wellOf(building, below, st)
                 return well && <StairMark key={st.id} st={st} rise={stairRise(building, below, st)} k={k} well={well} live={ui.tool === 'select'} sel={sel?.t === 'stair' && sel.id === st.id} />
               })}
-            <Walls walls={walls} openings={level.openings} pick={ui.tool === 'select' ? level.walls : undefined} sel={sel?.t === 'opening' ? sel.id : undefined} k={k} />
+            <Walls walls={walls} openings={level.openings} pick={ui.tool === 'select' || ui.tool === 'note' || ui.tool === 'explain' ? level.walls : undefined} sel={sel?.t === 'opening' ? sel.id : undefined} k={k} />
             {attic &&
               headTags(attic.head, px(84), px(11), roofForm(building)?.holes.filter((h) => level.roofWindows?.some((w) => w.id === h.id)).map((h) => h.foot)).map(({ at: q, up }, i) => (
                 <text key={`ht${i}`} transform={`translate(${q.x} ${q.y})${up ? ' rotate(-90)' : ''}`} textAnchor="middle" fontSize={px(9.5)} className="plan-headroom-tag" pointerEvents="none">

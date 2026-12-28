@@ -3,6 +3,8 @@
 
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
+import { goThrough, startExplaining } from '../features/explaining'
+import { notSent, putWith, settleExplains } from '../model/explain'
 import type { ID, ProjectMeta } from '../model/types'
 import { answerOffers, bringWants, readWants, settleWishes, wishesOf } from '../model/wishes'
 import { keep } from '../platform/kept'
@@ -38,19 +40,31 @@ export function answersInStep(list: readonly PaperSent[]): void {
   if (p?.shared) settle((d) => answerOffers(d, (o) => list.some((x) => sameQuote(x, o) && x.answer === 'no' && (!x.by_name || x.by_name === d.shared!.by.name))))
 }
 
-/** Open a build in 3D with something in hand to put where they would like it; or with what they sent before, to look at or to change. */
-export async function propose(copy: ID, o: { was?: Request; change?: boolean; at?: ID } = {}): Promise<void> {
+/** Open a build in 3D with something in hand to put where they would like it; or with what they sent before, to look at or to change. `explain`: to go on explaining it step by step. */
+export async function propose(copy: ID, o: { was?: Request; change?: boolean; at?: ID; explain?: boolean } = {}): Promise<void> {
   const st = useStore.getState
   if (!(await openTheirs(copy))) return
   const { was } = o
-  if (was) st().settle((d) => void bringWants(d, was.id, readWants(was.wants)))
+  if (was)
+    st().settle((d) => {
+      bringWants(d, was.id, readWants(was.wants))
+      putWith(d, was.id, was.explain)
+    })
   // what is done from here can all be taken back in one go
   if (o.change) useStore.setState({ past: [], future: [], undone: [], coalesceKey: undefined })
   const { ui, setUi, goTo, project } = st()
   setUi({ tab: 'model', mode: ui.tab === 'model' && ui.mode === 'walk' ? 'walk' : '3d', round: false, panel: 'none', selection: null, operate: false, wishFor: was && o.change ? was.id : undefined, ...(was ? { tool: 'select' as const } : inHand()) })
+  if (o.explain) return startExplaining({ id: notSent(project!, was?.id)?.id })
   const those = was ? wishesOf(project!).filter((w) => w.ask === was.id) : []
   const first = those.find((w) => w.id === o.at) ?? those[0]
   if (first) goTo({ t: 'wish', id: first.id })
+}
+
+/** What they explained, gone through on the build itself from that step on. */
+export async function seeSteps(copy: ID, r: Request, i: number): Promise<void> {
+  await propose(copy, { was: r })
+  const e = useStore.getState().project?.explains?.find((x) => x.sent === r.id)
+  if (e) goThrough(e.id, i)
 }
 
 /** Something to put down: what was in hand last, or a socket to begin with. */
@@ -71,6 +85,9 @@ export function inStep(list: readonly Request[]): void {
   if (!p?.shared) return
   const asks = list
     .filter((r) => r.copy_id === p.id && r.status !== 'draft' && r.id !== ui.wishFor)
-    .map((r) => ({ id: r.id, wants: readWants(r.wants), gone: r.status === 'declined' || !!r.done_at }))
-  settle((d) => settleWishes(d, asks, ui.wishFor))
+    .map((r) => ({ id: r.id, wants: readWants(r.wants), explain: r.explain, gone: r.status === 'declined' || !!r.done_at }))
+  settle((d) => {
+    settleWishes(d, asks, ui.wishFor)
+    settleExplains(d, asks, ui.wishFor)
+  })
 }

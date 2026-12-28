@@ -8,6 +8,7 @@ import { centroid, fromSite, lerp, sideAtticOver, toSite, v } from '../geom/geom
 import { roofForm } from '../geom/roof'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
+import { aboutHit } from '../model/notes'
 import type { Hit3D } from '../model/place'
 import { ARROWS, nudge, paceOf } from '../model/placing'
 import { readOnly, useStore, type Tool } from '../model/store'
@@ -320,7 +321,14 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         const { ui, p } = now.current
         const { tool } = ui
         // with nothing in hand a tap picks something, or is somewhere to go: the view sees to that
-        if (ui.operate || (readOnly(useStore.getState()) && tool !== 'wish') || (tool === 'select' && !ui.pickGroup)) return false
+        if (ui.operate || (readOnly(useStore.getState()) && tool !== 'wish' && tool !== 'explain') || (tool === 'select' && !ui.pickGroup)) return false
+        if (tool === 'explain') {
+          // whatever is seen there is what is meant, as with nothing in hand
+          const f = vw.find(x, y, { wide, names: true })
+          const mark = markOn(f)
+          now.current.tapAt({ x, y, site: f.at ? siteOf(f.at) : v(0, 0), hit: f.hit, on: mark, about: aboutHit(f.hit, mark?.surface) })
+          return true
+        }
         if (ON_FLOOR.has(tool)) {
           stood()
           const s = along(x, y, { on: 'floor' })
@@ -355,7 +363,10 @@ export function useHands(vw: Viewer, walk: boolean, drawn: RefObject<() => void>
         const on = hit ? homeOf(p, picked(hit)) : tool === 'door' || tool === 'window' || tool === 'connect' ? f.on : undefined
         if (on) surface.goTo(on.buildingId, on.levelId)
         if ((tool === 'door' || tool === 'window') && !f.on) useStore.getState().toast('Tap on a wall to add it there.')
-        else now.current.tapAt({ x, y, site: siteOf(f.at), hit, on: tool === 'obs' || tool === 'note' ? markOn(f) : tool === 'connect' ? onRun(x, y, f.on) : f.on, high: f.at.y })
+        else {
+          const mark = tool === 'obs' || tool === 'note' ? markOn(f) : undefined
+          now.current.tapAt({ x, y, site: siteOf(f.at), hit, on: mark ?? (tool === 'connect' ? onRun(x, y, f.on) : tool === 'obs' || tool === 'note' ? null : f.on), high: f.at.y, about: mark ? aboutHit(f.hit, mark.surface) : undefined })
+        }
         return true
       },
       drawn: () => drawn.current(),

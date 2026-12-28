@@ -1,7 +1,7 @@
 // The app's own pages, the parts of its settings and its calculators, for Find: what each is called, what it is for, and the
 // other words somebody may look for it by. Only what whoever is asking can open.
 
-import { BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardList, CloudUpload, Folders, FolderInput, FolderOpen, Footprints, Gauge, Images, Inbox, LayoutTemplate, Library, ListChecks, MessageSquareWarning, NotebookText, Package, PlugZap, PoundSterling, Printer, ReceiptText, Send, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, type LucideIcon } from 'lucide-react'
+import { BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardList, CloudUpload, Folders, FolderInput, FolderOpen, Footprints, Gauge, Images, Inbox, LayoutTemplate, Library, ListChecks, MessageSquareWarning, NotebookText, Package, PlugZap, PoundSterling, Printer, ReceiptText, Send, Share2, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, type LucideIcon } from 'lucide-react'
 import { accountsOn } from '../account/config'
 import type { Role } from '../account/state'
 import { entered, type Found } from '../model/search'
@@ -26,6 +26,7 @@ const everywhere = (role?: Role): Line[] => [
   ...(role
     ? ([
         ['requests', 'Requests', 'What customers have asked for', 'jobs wanted booking message answer', Inbox, { screen: 'requests' }],
+        ['shared', 'Shared notes', role === 'creator' ? 'Every engineer’s notes, and what is shared with you' : 'Notes other engineers have shared with you, and yours with them', 'explained steps pass on tell show engineer', Share2, { screen: 'shared' }],
         ['account', 'Account', 'Your name, your sign-in and your team', 'password email sign out log out card payment membership subscription engineers', UserRound, { screen: 'account' }],
       ] satisfies Line[])
     : []),

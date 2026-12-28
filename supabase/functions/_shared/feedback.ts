@@ -10,6 +10,9 @@ const STEPS = ['new', 'looking', 'done', 'no']
 /** Addresses go from the words as well, where somebody has typed one or it was in an error. */
 const bare = (x: unknown): unknown => (typeof x === 'string' ? x.replace(/[^\s@,;:<>"'()]+@[^\s@,;:<>"'()]+\.[a-z]{2,}/gi, '(an email address)') : x)
 
+/** There are two apps on the one account, and which of them something is about is at the front of the page it names. */
+const about = (place: string) => ({ app: /^Certiphase(:|$)/.test(place) ? 'Certiphase' : 'EProject', place: place.replace(/^Certiphase(: |$)/, '') })
+
 /**
  * With nothing asked for, what is still to be dealt with, the newest first. `all`: the rest of it too. `picture` and
  * `n`: one of the pictures that came with it. `mark` and `step`: how far that one has got.
@@ -34,8 +37,8 @@ export async function readFeedback(k: Kit, req: Request): Promise<unknown> {
     if (was.status !== step) await k.db(`feedback?id=eq.${body.mark}`, { method: 'PATCH', body: { status: step, ...(step !== 'new' && was.by?.role !== 'creator' ? { new_to_them: true } : {}) } })
     return { id: body.mark, was: was.status, status: step }
   }
-  const rows = await k.db<(Row & { by: { role: string } | null; talk: { words: string }[] })[]>(
+  const rows = await k.db<(Row & { place: string; by: { role: string } | null; talk: { words: string }[] })[]>(
     `feedback?select=id,kind,words,place,device,trouble,pictures,status,talk,made_at,sent_at,by:profiles(role)${body.all === true ? '' : '&status=in.(new,looking)'}&order=sent_at.desc&limit=500`,
   )
-  return { feedback: rows.map((x) => ({ ...x, by: x.by?.role ?? '', words: bare(x.words), trouble: bare(x.trouble), talk: x.talk.map((t) => ({ ...t, words: bare(t.words) })) })) }
+  return { feedback: rows.map((x) => ({ ...x, ...about(x.place), by: x.by?.role ?? '', words: bare(x.words), trouble: bare(x.trouble), talk: x.talk.map((t) => ({ ...t, words: bare(t.words) })) })) }
 }

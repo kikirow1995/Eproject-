@@ -1,13 +1,16 @@
 // A customer asking their electrician for something. What it is comes first; the rest of what is asked goes by that.
 // It comes up over any page, from wherever they thought of it.
 
-import { ArrowLeft, ClipboardCheck, FileText, HandHelping, Paperclip, Phone, Plus, TriangleAlert, Wrench, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Clapperboard, ClipboardCheck, FileText, HandHelping, Paperclip, Phone, Plus, TriangleAlert, Wrench, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { today, uid } from '../model/ops'
 import { useStore } from '../model/store'
-import type { ID } from '../model/types'
+import { readSuits, stillToCome, type Suit } from '../model/suits'
+import { explainName, putWith } from '../model/explain'
+import type { Explain, ID } from '../model/types'
 import { markSent, readWants, type Want, wantTitle, wishName, wishWords } from '../model/wishes'
-import { confirmDialog, Field, fmtDate, Modal, Select, Text } from '../ui/kit'
+import { DayPick } from '../ui/DayPick'
+import { confirmDialog, Field, fmtDate, Modal, Select, Text, Toggle } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
 import { db, toPay } from './api'
@@ -16,7 +19,9 @@ import { propose } from './proposing'
 import { type AskKind, type Asking, lookForElectricians, lookForRequests, type SentFile, useElectricians } from './requests'
 import { WishIcon } from '../features/Wishes'
 import { doneAsking, pounds, useAccount } from './state'
+import { Steps } from './Steps'
 import { FILES } from './sync'
+import { asSent, sendPictures, toldIn } from './told'
 
 const MOST = 15 * 1024 * 1024
 const fine = (r: { error: { message: string } | null }) => {
@@ -32,7 +37,7 @@ const KINDS: { id: AskKind; icon: ReactNode; label: string; say: string }[] = [
 const ASKS: Record<AskKind, { title: string; what: string; like: string; where: string; more: string }> = {
   work: { title: 'New work', what: 'What would you like done?', like: 'e.g. Two more sockets', where: 'e.g. Kitchen, by the fridge', more: 'Anything else they should know' },
   fault: { title: 'Something is wrong', what: 'What is wrong?', like: 'e.g. No lights upstairs since last night', where: 'e.g. The landing and both bedrooms', more: 'When it started, and what you have tried' },
-  test: { title: 'A test', what: 'What is it for?', like: 'e.g. New tenants move in next month', where: '', more: 'Good days to come, and how to get in' },
+  test: { title: 'A test', what: 'What is it for?', like: 'e.g. New tenants move in next month', where: '', more: 'How to get in, and anything else they should know' },
   add: { title: 'Work by somebody else', what: 'What was added', like: 'e.g. Car charger on the drive', where: 'e.g. Outside wall of the garage', more: 'Anything else' },
 }
 
@@ -52,11 +57,12 @@ function AskFor({ start }: { start: Asking }) {
   const price = useAccount((s) => s.prices?.request)
   const builds = useStore((s) => s.index.filter((m) => m.sharedBy).length)
   const drawn = useDrawn()
-  const [which, setWhich] = useState(false)
-  const show = (id: ID) => {
+  const [which, setWhich] = useState<'show' | 'explain'>()
+  const show = (id: ID, how: 'show' | 'explain') => {
     doneAsking()
-    void tryTo(() => propose(id))
+    void tryTo(() => propose(id, { explain: how === 'explain' }))
   }
+  const onBuild = (how: 'show' | 'explain') => (start.copy ? show(start.copy, how) : drawn.length === 1 ? show(drawn[0].id, how) : setWhich(how))
   useEffect(() => void lookForElectricians(), [])
   if (kind) return <TheRest key={kind} kind={kind} start={start} onBack={was || start.kind ? undefined : () => setKind(undefined)} />
   if (which)
@@ -64,7 +70,7 @@ function AskFor({ start }: { start: Asking }) {
       <Modal title="On which build?" onClose={doneAsking}>
         <div className="pick-list">
           {drawn.map((m) => (
-            <button key={m.id} className="who-row" onClick={() => show(m.id)}>
+            <button key={m.id} className="who-row" onClick={() => show(m.id, which)}>
               <span className="grow bold two-lines">{m.name}</span>
             </button>
           ))}
@@ -75,13 +81,22 @@ function AskFor({ start }: { start: Asking }) {
     <Modal title="What do you need?" onClose={doneAsking}>
       <div className="col gap8" data-tour="ask-kinds">
         {drawn.length > 0 && (
-          <button className="card click row ask-kind" onClick={() => (start.copy ? show(start.copy) : drawn.length === 1 ? show(drawn[0].id) : setWhich(true))} data-tour="ask-show">
-            <HandHelping size={20} />
-            <span className="grow" style={{ minWidth: 0 }}>
-              <span className="bold">Show it on your build</span>
-              <span className="small muted">Tap the place in 3D where you would like a socket, a light, or anything else.</span>
-            </span>
-          </button>
+          <>
+            <button className="card click row ask-kind" onClick={() => onBuild('show')} data-tour="ask-show">
+              <HandHelping size={20} />
+              <span className="grow" style={{ minWidth: 0 }}>
+                <span className="bold">Show it on your build</span>
+                <span className="small muted">Tap the place in 3D where you would like a socket, a light, or anything else.</span>
+              </span>
+            </button>
+            <button className="card click row ask-kind" onClick={() => onBuild('explain')} data-tour="ask-explain">
+              <Clapperboard size={20} />
+              <span className="grow" style={{ minWidth: 0 }}>
+                <span className="bold">Explain it step by step</span>
+                <span className="small muted">Go from place to place: point at each thing and say what you would like done there.</span>
+              </span>
+            </button>
+          </>
         )}
         {KINDS.filter((k) => k.id !== 'add' || (may && builds)).map((k) => (
           <button key={k.id} className="card click row ask-kind" onClick={() => setKind(k.id)}>
@@ -116,6 +131,11 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
   const [wants, setWants] = useState<Want[]>(() => start.wants ?? readWants(was?.wants))
   // what is asked for in the picture says what it is and where, so none of it has to be typed
   const shown = wants.length > 0
+  const wasTold = useMemo(() => was && toldIn(was), [was])
+  const [told, setTold] = useState<Explain | undefined>(start.explain ?? wasTold)
+  // the same goes for one that they have explained on their build. A photo by itself does not say what is wanted until it has some words with it
+  const said = told?.steps.some((s) => s.words.trim() || s.name) || told?.name ? explainName(told) : ''
+  const onBuild = !!told?.steps.some((s) => s.view !== 'photo')
   // asked of one electrician, it is about a build of theirs if there is one. Work to be put on a build is always about one
   const [copy, setCopy] = useState<ID>(() => {
     if (was) return was.copy_id ?? ELSE
@@ -124,15 +144,17 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
     return start.copy ?? (one ?? (others ? theirs[0] : undefined))?.id ?? ELSE
   })
   const [firm, setFirm] = useState<ID | undefined>(was?.firm_id ?? start.firm)
-  const auto = wantTitle(readWants(was?.wants))
+  const auto = wantTitle(readWants(was?.wants)) || (wasTold ? explainName(wasTold) : '')
   const [typed, setTitle] = useState(was && was.title !== auto ? was.title : (start.title ?? ''))
-  const title = typed || wantTitle(wants)
+  const title = typed || wantTitle(wants) || said
   const [place, setPlace] = useState(was?.place ?? start.place ?? '')
   const [by, setBy] = useState(was?.done_by ?? '')
   const [on, setOn] = useState(was?.done_on ?? '')
   const [details, setDetails] = useState(was?.details ?? start.details ?? '')
   const [had, setHad] = useState<SentFile[]>(was?.files ?? [])
   const [files, setFiles] = useState<File[]>([])
+  const [days, setDays] = useState<Suit[]>(() => stillToCome(readSuits(was?.days), today()))
+  const [first, setFirst] = useState(!!was?.priority)
   const [ring, setRing] = useState(phone ?? '')
   const [busy, setBusy] = useState(false)
   // kept if it does not go through, so that it is not made twice
@@ -155,12 +177,16 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
     if (others && none && !gone && !(await confirmDialog('Send it with no certificate?', 'It cannot go on your build until an electrician has been to check it, which you pay them for. If you can get the certificate from whoever did the work, add it first.', 'Send it anyway', false))) return
     setBusy(true)
     const ok = await tryTo(async () => {
-      const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: by.trim(), done_on: on || null, ...(shown || readWants(was?.wants).length ? { wants } : {}) }
-      if (id.current) fine(await db.from('requests').update(row).eq('id', id.current))
-      else {
+      const row = { title: title.trim(), details: details.trim(), place: place.trim(), done_by: by.trim(), done_on: on || null, ...(shown || readWants(was?.wants).length ? { wants } : {}), ...(told || wasTold ? { explain: told ? asSent(told) : null } : {}), ...(days.length || was?.days ? { days } : {}), ...(first || was?.priority ? { priority: first } : {}) }
+      if (id.current) {
+        // the pictures first, so that nobody is ever shown a step without its own
+        if (told) await sendPictures(id.current, told, wasTold)
+        fine(await db.from('requests').update(row).eq('id', id.current))
+      } else {
         const made = await db.from('requests').insert({ ...row, kind, ...(build ? { copy_id: build.id } : {}), ...(build && !(both && whose === boss) ? {} : { firm_id: whose?.id }) }).select('id').single()
         fine(made)
         id.current = (made.data as { id: ID }).id
+        if (told) await sendPictures(id.current, told)
       }
       const all = [...had]
       for (const f of files) {
@@ -181,7 +207,7 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
       else if (others) await toPay({ do: 'request', id: id.current })
       else {
         fine(await db.rpc('send_request', { request: id.current }))
-        useStore.getState().toast(`Sent. ${upper(who)} will see it when they next open the app.${kind === 'fault' ? ' Ring them as well if it cannot wait.' : ''}`, 7000)
+        useStore.getState().toast(`Sent. ${upper(who)} will see it when they next open the app${days.length ? ', and will say yes to one of your days or offer you others' : ''}.${kind === 'fault' ? ' Ring them as well if it cannot wait.' : ''}`, 8000)
       }
     })
     setBusy(false)
@@ -190,14 +216,17 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
     // what they showed stays on the build, as something that has been sent
     const { project, settle, setUi } = useStore.getState()
     if (id.current && project && project.id === (was?.copy_id ?? build?.id)) {
-      settle((d) => markSent(d, id.current!, wants.map((w) => w.id)))
+      settle((d) => {
+        markSent(d, id.current!, wants.map((w) => w.id))
+        if (told) putWith(d, id.current!, asSent(told))
+      })
       // it has gone as it is: there is no going back a step on this side only
       useStore.setState({ past: [], future: [], undone: [], coalesceKey: undefined })
       setUi({ wishFor: undefined })
     }
     doneAsking()
   }
-  const add = (picked: FileList | null) => {
+  const add = (picked: FileList | File[] | null) => {
     const { toast } = useStore.getState()
     const next = [...(picked ?? [])].filter((f) => {
       if (!/^(application\/pdf|image\/(jpeg|png|webp))$/.test(f.type)) return void toast(`${f.name} is not a PDF or a photo.`)
@@ -206,6 +235,25 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
     })
     setFiles((x) => [...x, ...next].slice(0, 10 - had.length))
   }
+  const lines = (
+    <>
+      {had.map((f) => (
+        <Line key={f.path} name={f.name} off={() => setHad((x) => x.filter((y) => y !== f))} />
+      ))}
+      {files.map((f, i) => (
+        <Line key={i} name={f.name} off={() => setFiles((x) => x.filter((y) => y !== f))} />
+      ))}
+    </>
+  )
+  const there = was ? was.copy_id : build?.id
+  /** The pictures come straight after what is wanted. Somebody asking for a test has nothing to show, so there they are last. */
+  const early = !others && (shown || onBuild || kind !== 'test')
+  const steps = (
+    <div className="col gap8">
+      <Steps e={told} set={setTold} onPdf={add} more={there && builds.some((m) => m.id === there && !m.only) ? () => (doneAsking(), void tryTo(() => propose(there, { ...(was ? { was, change: true } : {}), explain: true }))) : undefined} />
+      {lines}
+    </div>
+  )
   return (
     <Modal
       title={
@@ -245,7 +293,7 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
             </div>
           </div>
         )}
-        {!was && !shown && (theirs.length > 1 || (theirs.length === 1 && !others)) && (
+        {!was && !shown && !onBuild && (theirs.length > 1 || (theirs.length === 1 && !others)) && (
           <Select
             label="Which building"
             value={copy}
@@ -266,10 +314,11 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
         {!was && !build && list && !list.length && <div className="issue warn">Nobody has sent you anything yet, so there is nobody to ask. Give your electrician your address, {email}, and ask them to share your build with you.</div>}
         {shown ? (
           <Shown wants={wants} off={(gone_) => setWants((x) => x.filter((w) => w.id !== gone_))} more={build || was?.copy_id ? () => (doneAsking(), void tryTo(() => propose((was?.copy_id ?? build?.id)!, was ? { was, change: true } : {}))) : undefined} />
-        ) : (
-          <Text label={says.what} placeholder={says.like} value={title} onChange={setTitle} />
+        ) : onBuild ? null : (
+          <Text label={says.what} placeholder={said || says.like} value={typed} onChange={setTitle} />
         )}
-        {shown ? null : !build && !others && (!was || !was.copy_id) ? (
+        {early && steps}
+        {shown || onBuild ? null : !build && !others && (!was || !was.copy_id) ? (
           <Text label="The address" placeholder="e.g. 3 Market Row, Westbury, BA13 3BN" value={place} onChange={setPlace} />
         ) : (
           says.where && <Text label="Where" placeholder={says.where} value={place} onChange={setPlace} />
@@ -283,30 +332,35 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
           </div>
         )}
         <Text label={says.more} area rows={3} value={details} onChange={setDetails} />
-        <div className="col gap8">
-          <div className="label">{others ? 'Certificate for the work' : 'Photos'}</div>
-          {had.map((f) => (
-            <Line key={f.path} name={f.name} off={() => setHad((x) => x.filter((y) => y !== f))} />
-          ))}
-          {files.map((f, i) => (
-            <Line key={i} name={f.name} off={() => setFiles((x) => x.filter((y) => y !== f))} />
-          ))}
-          <input
-            ref={box}
-            type="file"
-            multiple
-            accept="application/pdf,image/jpeg,image/png,image/webp"
-            className="hide"
-            aria-label={others ? 'Certificate for the work' : 'Photos'}
-            onChange={(e) => {
-              add(e.target.files)
-              e.target.value = ''
-            }}
-          />
-          <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => box.current?.click()}>
-            <Paperclip size={16} /> {others ? 'Add a PDF or a photo of it' : none ? 'Add a photo' : 'Add another'}
-          </button>
-        </div>
+        {!others && (
+          <div className="col gap8" data-tour="ask-days">
+            <DayPick label="When would suit you? Tap one day or several, the best one first" ranked value={days} onChange={setDays} />
+            <Toggle label="This is a priority. Please put me first if you can" checked={first} onChange={setFirst} />
+          </div>
+        )}
+        {others ? (
+          <div className="col gap8">
+            <div className="label">Certificate for the work</div>
+            {lines}
+            <input
+              ref={box}
+              type="file"
+              multiple
+              accept="application/pdf,image/jpeg,image/png,image/webp"
+              className="hide"
+              aria-label="Certificate for the work"
+              onChange={(e) => {
+                add(e.target.files)
+                e.target.value = ''
+              }}
+            />
+            <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => box.current?.click()}>
+              <Paperclip size={16} /> Add a PDF or a photo of it
+            </button>
+          </div>
+        ) : (
+          !early && steps
+        )}
         {!others && <Text label="Your phone number" type="tel" value={ring} onChange={setRing} />}
         {fee && !gone ? <p className="tiny faint">The {pounds(fee)} is for looking at your request, whether or not it can be accepted.</p> : null}
         {gone && was.answered_at === null && <p className="tiny faint">Sent {fmtDate(was.paid_at ?? was.created_at)}.</p>}

@@ -4,10 +4,11 @@
 import { cablePath, worldPos } from '../elec/routes'
 import { type Put, bbox, centroid, closestOnSeg, dist, dot, fromSite, goingUp, levelPoints, levelWalls, norm, polyArea, roomForItem, roomsAt, stairCount, stairLayout, stairRise, sub, toSite, v } from '../geom/geom'
 import { roomMiddle } from '../geom/regions'
+import { roofForm } from '../geom/roof'
 import { findRoofWindow } from '../model/attic'
 import { pointKind } from '../model/catalog'
 import { groundHeight } from '../model/ground'
-import { MARK_H, noteAt } from '../model/notes'
+import { MARK_H, noteAt, subjectOf } from '../model/notes'
 import { findOpening, findRoom, findStair, findWall } from '../model/ops'
 import { paperOf } from '../model/quotefor'
 import { wishName } from '../model/wishes'
@@ -22,6 +23,26 @@ export interface Place {
   buildingId?: ID
   room?: Room
   stair?: Stair
+  /** Seen from out of doors: where to stand to look up at it. */
+  out?: Vec2
+}
+
+/** How far back from a building somebody stands to see its roof, metres. */
+const BACK = 7
+
+/** Something on a roof, with the place on the ground it is looked up at from: on the side of the building that it is nearest to. */
+function upOnRoof(b: Building, at: { x: number; y: number; high: number }, levelId: ID, part: number): Place | null {
+  const form = roofForm(b)
+  const r = form?.parts[part]?.rect ?? form?.rect
+  if (!r) return null
+  const sides: [number, Vec2][] = [
+    [at.x - r.x0, v(r.x0 - BACK, at.y)],
+    [r.x1 - at.x, v(r.x1 + BACK, at.y)],
+    [at.y - r.y0, v(at.x, r.y0 - BACK)],
+    [r.y1 - at.y, v(at.x, r.y1 + BACK)],
+  ]
+  const q = toSite(b, v(at.x, at.y))
+  return { pos: { x: q.x, y: at.high, z: q.y }, levelId, buildingId: b.id, out: toSite(b, sides.sort((a, c) => a[0] - c[0])[0][1]) }
 }
 
 export function placeOf(p: Project, t: Target): Place | null {
@@ -47,7 +68,30 @@ export function placeOf(p: Project, t: Target): Place | null {
     case 'note': {
       const n = p.notebook?.find((x) => x.id === t.id)
       const at = n && noteAt(p, n)
-      return at ? of({ ...at, h: at.h ?? MARK_H, angle: 0 }) : null
+      const over = at && n.on.t === 'roof' ? p.buildings.find((x) => x.id === at.buildingId) : undefined
+      const under = over?.levels.find((x) => x.id === at!.levelId)
+      if (over && under) return upOnRoof(over, { x: at!.x, y: at!.y, high: under.elevation + (at!.h ?? under.height) }, under.id, n!.on.part ?? 0)
+      // with no mark of its own, it is where the thing is that it is about
+      const on = !at && n && subjectOf(p, n.on)?.target
+      return at ? of({ ...at, h: at.h ?? MARK_H, angle: 0 }) : on ? placeOf(p, on) : null
+    }
+    case 'wall': {
+      const f = findWall(p, t.id)
+      return of(f && { buildingId: f.b.id, levelId: f.l.id, x: (f.w.a.x + f.w.b.x) / 2, y: (f.w.a.y + f.w.b.y) / 2, h: MARK_H, angle: 0 })
+    }
+    case 'opening': {
+      const f = findOpening(p, t.id)
+      return of(f && { buildingId: f.b.id, levelId: f.l.id, x: f.o.x, y: f.o.y, h: f.o.sill + f.o.height / 2, angle: 0 })
+    }
+    case 'roofwin': {
+      const f = findRoofWindow(p, t.id)
+      const hole = f && roofForm(f.b)?.holes.find((x) => x.id === t.id)
+      return of(f && { buildingId: f.b.id, levelId: f.l.id, x: f.w.x, y: f.w.y, h: hole ? hole.plane.at(f.w) - f.l.elevation : MARK_H, angle: 0 })
+    }
+    case 'roof': {
+      const b = p.buildings.find((x) => x.id === t.id)
+      const part = b && roofForm(b)?.parts[t.part ?? 0]
+      return part ? upOnRoof(b, { x: part.at.x, y: part.at.y, high: (part.base + part.top) / 2 }, part.levelId, t.part ?? 0) : null
     }
     case 'wish':
       return of(p.wishes?.find((x) => x.id === t.id))
@@ -155,6 +199,18 @@ export function targetName(p: Project, t: Target): string {
       const w = p.wishes?.find((x) => x.id === t.id)
       return w ? wishName(w) : 'Something here'
     }
+    case 'wall':
+      return 'Wall'
+    case 'opening': {
+      const kind = findOpening(p, t.id)?.o.kind
+      return kind === 'window' ? 'Window' : kind === 'gap' ? 'Archway' : 'Door'
+    }
+    case 'roof': {
+      const b = p.buildings.find((x) => x.id === t.id)
+      return (b && roofForm(b)?.parts[t.part ?? 0]?.title) || 'Roof'
+    }
+    case 'roofwin':
+      return findRoofWindow(p, t.id)?.w.kind === 'dormer' ? 'Dormer' : 'Roof window'
     case 'building':
       return named(p.buildings, 'Building')
     case 'cable':

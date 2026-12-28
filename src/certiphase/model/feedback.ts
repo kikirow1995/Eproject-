@@ -47,9 +47,10 @@ export const MOST = 4
 /** Which app it is about, in front of the page: the list has both in it. */
 const HERE = 'Certiphase'
 export const placed = (page: string): string => (page ? `${HERE}: ${page}` : HERE)
-export const pageOf = (place: string): string => place.replace(/^Certiphase(: )?/, '')
-/** Said here, or by somebody who works here. The rest is EProject's. */
-export const isOurs = (x: Pick<Feedback, 'user_id' | 'place'>, staff: Record<ID, unknown>): boolean => x.user_id in staff || x.place.startsWith(HERE)
+/** It is about this app. The rest is about EProject, whoever said it. */
+export const isOurs = (x: Pick<Feedback, 'place'>): boolean => /^Certiphase(:|$)/.test(x.place)
+/** The page it is about: where that is one of EProject's, it says so. */
+export const pageOf = (place: string): string => (isOurs({ place }) ? place.replace(/^Certiphase(: |$)/, '') : ['EProject', place].filter(Boolean).join(': '))
 
 /** The kind of device, in a few words: enough to go and look for a fault on the same kind. */
 export function deviceNow(): string {

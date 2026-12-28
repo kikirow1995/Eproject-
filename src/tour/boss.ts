@@ -117,7 +117,8 @@ const SECTIONS: Section[] = [
     set: async () => ({ screen: 'requests' }),
     steps: [
       { title: 'Requests', say: 'What your customers have asked for, the ones to answer first. New work comes to you, even on a build that one of your engineers made, unless they choose the engineer.', at: '[data-request]' },
-      { title: 'Set a day', say: 'Give them a day and they see it, with a button to put it in their calendar. Or make a quote or a job from what they wrote, with nothing typed twice.', at: T('set-day'), act: (h) => h.tap(T('set-day')), then: '.modal' },
+      { title: 'Say yes to a day', say: 'The days that would suit them have a button each. Press one and it is agreed: they see it, the job is booked in, and it is in your calendar. Undo takes it back.', at: T('say-yes-day') },
+      { title: 'Or offer them others', say: 'If you cannot do theirs, tap the days that you can. What you have on already is marked. They choose one, and you are told which.', at: T('set-day'), act: (h) => h.tap(T('set-day')), then: '.modal' },
     ],
   },
   {

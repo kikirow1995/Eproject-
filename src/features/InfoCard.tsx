@@ -516,31 +516,42 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
     case 'wall': {
       const f = findWall(p, sel.id)
       if (!f) return null
-      return <Facts rows={[['Length', fmtM(Math.hypot(f.w.b.x - f.w.a.x, f.w.b.y - f.w.a.y))], ['Thickness', f.w.thickness ? `${Math.round(f.w.thickness * 1000)} mm` : '']]} />
+      return (
+        <>
+          <Facts rows={[['Length', fmtM(Math.hypot(f.w.b.x - f.w.a.x, f.w.b.y - f.w.a.y))], ['Thickness', f.w.thickness ? `${Math.round(f.w.thickness * 1000)} mm` : '']]} />
+          <NotesOn on={{ t: 'wall', id: f.w.id }} />
+        </>
+      )
     }
     case 'opening': {
       const f = findOpening(p, sel.id)
       if (!f) return null
       return (
-        <Facts
-          rows={[
-            ['Width', fmtM(f.o.width)],
-            ['Height', fmtM(f.o.height)],
-            ['Sill', f.o.kind === 'window' ? `${fmtM(f.o.sill)} above the floor` : ''],
-          ]}
-        />
+        <>
+          <Facts
+            rows={[
+              ['Width', fmtM(f.o.width)],
+              ['Height', fmtM(f.o.height)],
+              ['Sill', f.o.kind === 'window' ? `${fmtM(f.o.sill)} above the floor` : ''],
+            ]}
+          />
+          <NotesOn on={{ t: 'opening', id: f.o.id }} />
+        </>
       )
     }
     case 'roofwin': {
       const f = findRoofWindow(p, sel.id)
       if (!f) return null
       return (
-        <Facts
-          rows={[
-            ['Width', fmtM(f.w.width)],
-            [f.w.kind === 'dormer' ? 'Headroom at the front' : 'Length up the slope', fmtM(f.w.height)],
-          ]}
-        />
+        <>
+          <Facts
+            rows={[
+              ['Width', fmtM(f.w.width)],
+              [f.w.kind === 'dormer' ? 'Headroom at the front' : 'Length up the slope', fmtM(f.w.height)],
+            ]}
+          />
+          <NotesOn on={{ t: 'roofwin', id: f.w.id }} />
+        </>
       )
     }
     case 'obs': {
@@ -575,7 +586,7 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
           <div className="small" style={{ whiteSpace: 'pre-wrap' }}>
             {n.text}
           </div>
-          <Facts rows={[['About', n.on.t === 'job' ? '' : subjectOf(p, n.on)?.name]]} />
+          <Facts rows={[['About', n.on.t === 'job' ? '' : subjectOf(p, n.on, n.at)?.name]]} />
           <PhotosOn on={{ t: 'note', id: n.id }} />
         </>
       )
@@ -609,14 +620,17 @@ export function InfoBody({ sel }: { sel: NonNullable<Selection> }) {
     case 'roof': {
       const part = roofForm(p.buildings.find((x) => x.id === sel.id)!)?.parts[sel.part]
       return part ? (
-        <Facts
-          rows={[
-            ['What it is', partSummary(part)],
-            ['Over', part.over],
-            ['Overhang', `${Math.round(part.roof.overhang * 1000)} mm`],
-            ['Highest point', `${part.top.toFixed(1)} m above the ground`],
-          ]}
-        />
+        <>
+          <Facts
+            rows={[
+              ['What it is', partSummary(part)],
+              ['Over', part.over],
+              ['Overhang', `${Math.round(part.roof.overhang * 1000)} mm`],
+              ['Highest point', `${part.top.toFixed(1)} m above the ground`],
+            ]}
+          />
+          <NotesOn on={{ t: 'roof', id: sel.id, part: sel.part }} />
+        </>
       ) : null
     }
     case 'road': {

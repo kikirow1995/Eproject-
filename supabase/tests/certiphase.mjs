@@ -454,11 +454,26 @@ is('another company cannot let its engineers into Certiphase', (await (async () 
 // ── what they say about the app ──
 const idea = { id: id(), kind: 'improvement', words: 'Show the postcode on the calendar', place: 'Certiphase: Calendar', device: 'Test', trouble: '', pictures: 0 }
 is('an employee can say something about the app', [(await sam.add('feedback', idea)).ok, (await sam.get('feedback?select=id')).rows, (await lee.get('feedback?select=id')).rows], [true, 1, 0])
-is('the creator is told, and sees it', [(await boss.told('feedback'))[0]?.title, (await boss.get(`feedback?id=eq.${idea.id}&select=words`)).rows], ['Sam suggested an improvement to the app', 1])
+is('the creator is told, and sees it', [(await boss.told('feedback'))[0]?.title, (await boss.get(`feedback?id=eq.${idea.id}&select=words`)).rows], ['Sam suggested an improvement to Certiphase', 1])
+const unread = async (who) => (await who.get('cp_alerts?kind=eq.feedback&read_at=is.null&select=id')).rows
+is('it is one to be read', await unread(boss), 1)
+await boss.rpc('seen_feedback', { item: idea.id })
+is('read in the one app, it is not still waiting in the other', await unread(boss), 0)
 await boss.rpc('say_feedback', { item: idea.id, said: 'Good idea' })
 is('and they are told of the answer', (await sam.told('feedback'))[0]?.text, 'Good idea')
-is('where it has got to is only the creator’s to say', [(await sam.rpc('mark_feedback', { item: idea.id, step: 'done' })).ok, (await boss.rpc('mark_feedback', { item: idea.id, step: 'done' })).ok, (await sam.told('feedback'))[0]?.title], [false, true, 'Your feedback has been dealt with'])
+is('where it has got to is only the creator’s to say', [(await sam.rpc('mark_feedback', { item: idea.id, step: 'done' })).ok, (await boss.rpc('mark_feedback', { item: idea.id, step: 'done' })).ok, (await sam.told('feedback'))[0]?.title], [false, true, 'Your feedback on Certiphase has been dealt with'])
 is('nobody in Certiphase is told of what is said by anybody else', [(await outsider.add('feedback', { ...idea, id: id() })).ok, (await boss.told('feedback')).length], [true, 1])
+is('the same goes for what comes back', [await unread(sam), (await sam.rpc('seen_feedback', { item: idea.id })).ok, await unread(sam)], [1, true, 0])
+// Lee has EProject as well: what is said about that is for the page it has there, and is not told here
+const about = { ...idea, id: id(), kind: 'problem', words: 'The plan will not zoom', place: 'Plan' }
+is('what somebody says about EProject is not told in Certiphase', [(await give(lee.id, { eproject: true })).ok, (await lee.add('feedback', about)).ok, (await boss.told('feedback')).length], [true, true, 1])
+await boss.rpc('say_feedback', { item: about.id, said: 'Which phone?' })
+is('nor is the answer, where they have EProject to see it in', [(await lee.told('feedback')).length, (await lee.get(`feedback?id=eq.${about.id}&select=new_to_them`)).data], [0, [{ new_to_them: true }]])
+await give(lee.id, { eproject: false })
+await boss.rpc('mark_feedback', { item: about.id, step: 'done' })
+is('without it any more, they are told here, and which app it was about', (await lee.told('feedback')).map((x) => x.title), ['Your feedback on EProject has been dealt with'])
+await lee.add('feedback', { ...idea, id: id(), kind: 'problem', place: 'Certiphase' })
+is('about Certiphase in general, it is about Certiphase', (await boss.told('feedback'))[0].title, 'Lee reported a problem with Certiphase')
 
 // ── somebody leaves ──
 await sam.add('cp_times', { staff_id: sam.id, starts: ago(0.1) })
@@ -752,6 +767,87 @@ const sam2 = await as(sam.email, sam.id)
 {
   const got = (await boss.rpc('cp_pull')).data
   is('all of it is fetched at once', ['payments', 'links', 'answers', 'ticks', 'todos', 'dones', 'passes', 'handovers'].every((t) => t in got.counts))
+}
+
+// ── what a customer asks for in EProject, and the calendar here ──
+{
+  const creators = sql('select private.creators_firm()')
+  const ahead = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
+  const [d1, d2, d3, d4] = [20, 21, 22, 23].map(ahead)
+  const wendy = await join('wendy', { role: 'customer' })
+  sql(`update profiles set phone = '01632 960555' where id = '${wendy.id}'`)
+  const ask = async (more = {}) => {
+    const r = (await wendy.add('requests', { kind: 'work', firm_id: creators, title: 'Car charger', details: 'On the drive', place: '4 Test Lane', ...more })).data[0]
+    await wendy.rpc('send_request', { request: r.id })
+    return r
+  }
+  const how = async (r, what = 'status,day,half') => (await boss.get(`requests?id=eq.${r.id}&select=${what}`)).data[0]
+  const jobOf = async (r) => (await boss.get(`cp_jobs?id=eq.${r.id}&select=title,status,urgent,address,due_on,client_id,about,number`)).data[0]
+  const visits = async (r) => (await boss.get(`cp_visits?job_id=eq.${r.id}&select=id,starts,ends,staff&order=starts`)).data
+  const local = (v) => sql(`select to_char('${v.starts}'::timestamptz at time zone 'Europe/London', 'YYYY-MM-DD HH24:MI') || '-' || to_char('${v.ends}'::timestamptz at time zone 'Europe/London', 'HH24:MI')`)
+  sql('delete from cp_alerts where kind = \'request\'')
+  const r1 = await ask({ days: [{ day: d1, half: 'am' }, { day: d2, half: '' }], priority: true })
+  const told = async () => (await boss.get('cp_alerts?kind=eq.request&select=title,text,page,read_at&order=at.desc')).data
+  is('the creator is told of it here, with the days', (await told()).map((a) => [a.title, a.page, a.read_at, /^Priority · Wendy · Would like .+, in the morning or .+ · 4 Test Lane$/i.test(a.text)]), [['Customer request: Car charger', 'requests', null, true]])
+  is('it is not a job until it is said yes to', !!(await jobOf(r1)), false)
+  is('said yes to for a day, it is a job for that customer, put first', [(await boss.rpc('move_request', { request: r1.id, what: { day: d1, half: 'am' } })).ok, await jobOf(r1).then((j) => [j?.title, j?.status, j?.urgent, j?.address, j?.due_on, /^Requested by the customer in EProject\.\nOn the drive$/.test(j?.about), !!j?.number])], [true, ['Car charger', 'booked', true, '4 Test Lane', d1, true, true]])
+  const made = (await boss.get(`cp_clients?email=eq.${encodeURIComponent(wendy.email)}&select=id,phone,address`)).data
+  is('and they are a client here', [made.length, made[0]?.phone, made[0]?.id === (await jobOf(r1)).client_id], [1, '01632 960555', true])
+  is('it is in the calendar, that morning, for the creator', (await visits(r1)).map((v) => [local(v), v.staff]), [[`${d1} 08:00-12:00`, [boss.id]]])
+  is('and there is nothing left to be told of', (await told()).filter((a) => !a.read_at).length, 0)
+  const v = (await visits(r1))[0]
+  is('moved in the calendar, the customer has the new day', [(await boss.set(`cp_visits?id=eq.${v.id}`, { starts: at(d3, '13:00'), ends: at(d3, '15:00') })).rows, (await wendy.get(`requests?id=eq.${r1.id}&select=status,day,half`)).data], [1, [{ status: 'accepted', day: d3, half: 'pm' }]])
+  is('given to somebody else, it is the same day', [(await boss.set(`cp_visits?id=eq.${v.id}`, { staff: [sam.id] })).rows, await how(r1)], [1, { status: 'accepted', day: d3, half: 'pm' }])
+  is('they ask for it to be moved, and it is still there', [(await wendy.rpc('other_days', { request: r1.id, suit: [{ day: d4, half: 'pm' }] })).ok, (await told())[0]?.title, (await visits(r1)).map(local)], [true, 'Request to reschedule: Car charger', [`${d3} 13:00-15:00`]])
+  is('moved for them, it keeps its time and who is going', [(await boss.rpc('move_request', { request: r1.id, what: { day: d4, half: 'pm' } })).ok, (await visits(r1)).map((x) => [local(x), x.staff])], [true, [[`${d4} 13:00-15:00`, [sam.id]]]])
+  is('other days are offered, and it stands until they choose', [(await boss.rpc('move_request', { request: r1.id, what: { offers: [{ day: d1, half: '' }, { day: d2, half: '' }] } })).ok, (await visits(r1)).map(local)], [true, [`${d4} 13:00-15:00`]])
+  is('they choose, and it is there on that day', [(await wendy.rpc('choose_day', { request: r1.id, chosen: d2 })).ok, (await visits(r1)).map((x) => [local(x), x.staff]), (await told())[0]?.title], [true, [[`${d2} 08:00-16:30`, [sam.id]]], 'Date confirmed by the customer: Car charger'])
+  is('taken out of the calendar, there is no day', [(await boss.del(`cp_visits?id=eq.${v.id}`)).rows, await how(r1), (await jobOf(r1)).status], [1, { status: 'accepted', day: null, half: '' }, 'new'])
+  const own = (await (await as(sam.email, sam.id)).add('cp_visits', { job_id: r1.id, starts: at(d1, '09:00'), ends: at(d1, '10:00'), staff: [sam.id] }))
+  is('what an employee puts in their own calendar is not a day for the customer', [own.ok, (await how(r1)).day], [true, null])
+  const again = (await boss.add('cp_visits', { job_id: r1.id, kind: 'job', starts: at(d2, '09:00'), ends: at(d2, '11:00'), staff: [boss.id, sam.id] })).data[0]
+  is('booked in again there, they have a day again', [await how(r1), (await how(r1, 'cp_visit')).cp_visit === again.id], [{ status: 'accepted', day: d2, half: 'am' }, true])
+  is('finished there, it is done for them', [(await boss.set(`cp_jobs?id=eq.${r1.id}`, { status: 'finished' })).rows, !!(await how(r1, 'done_at')).done_at], [1, true])
+  is('and not, if it was not', [(await boss.set(`cp_jobs?id=eq.${r1.id}`, { status: 'going' })).rows, (await how(r1, 'done_at')).done_at], [1, null])
+
+  const r2 = await ask({ title: 'Garden lights' })
+  await boss.rpc('answer_request', { request: r2.id, outcome: 'accepted' })
+  is('said yes to with no day, it waits to be booked in', [(await jobOf(r2))?.status, (await visits(r2)).length, (await jobOf(r2))?.client_id === made[0]?.id], ['new', 0, true])
+  await boss.rpc('answer_request', { request: r2.id, outcome: 'declined' })
+  is('said no to after all, it is cancelled', (await jobOf(r2)).status, 'cancelled')
+  await boss.rpc('move_request', { request: r2.id, what: { day: d1 } })
+  is('and yes again, it is back', [(await jobOf(r2)).status, (await visits(r2)).length], ['booked', 1])
+  is('the job deleted there, they have no day, and it is not made again', [(await boss.del(`cp_jobs?id=eq.${r2.id}`)).rows, await how(r2, 'status,day,cp_job,cp_visit'), await jobOf(r2)], [1, { status: 'accepted', day: null, cp_job: null, cp_visit: null }, undefined])
+  await boss.rpc('move_request', { request: r2.id, what: { day: d2 } })
+  is('until it is given a day here', [(await jobOf(r2))?.status, (await visits(r2)).length], ['booked', 1])
+
+  await boss.add('jobs', { firm_id: creators, id: `drawn-${run}`, meta: { id: `drawn-${run}`, name: 'Drawn', siteAddress: '9 Drawn Road', postcode: 'AB1 2CD' }, data: { id: `drawn-${run}` }, updated: new Date().toISOString() })
+  const before = (await boss.add('cp_jobs', { title: 'There before', eproject: `drawn-${run}` })).data[0]
+  const r3 = await ask({ title: 'More sockets', kind: 'fault' })
+  const j = (await boss.add('cp_jobs', { title: 'Drawn here', eproject: `drawn-${run}` })).data[0]
+  await boss.rpc('move_request', { request: r3.id, what: { job: `drawn-${run}`, name: 'Drawn' } })
+  await boss.rpc('move_request', { request: r3.id, what: { day: d3 } })
+  is('on a job that has been made for it, that is the one booked in', [await jobOf(r3), (await boss.get(`cp_visits?job_id=eq.${j.id}&select=id`)).rows, (await how(r3, 'cp_job')).cp_job === j.id], [undefined, 1, true])
+  await boss.rpc('answer_request', { request: r3.id, outcome: 'declined' })
+  is('and it is not cancelled with the request', (await boss.get(`cp_jobs?id=eq.${j.id}&select=status`)).data[0].status, 'new')
+  const r4 = await ask({ title: 'A light in the hall' })
+  await boss.rpc('move_request', { request: r4.id, what: { job: `drawn-${run}`, name: 'Drawn' } })
+  await boss.rpc('move_request', { request: r4.id, what: { day: d3 } })
+  is('something else about the same place is a job of its own, by its own name', [(await boss.get(`cp_jobs?id=eq.${r4.id}&select=title,eproject`)).data[0], (await how(r4, 'cp_job')).cp_job === r4.id, (await boss.get(`cp_visits?job_id=eq.${before.id}&select=id`)).rows], [{ title: 'A light in the hall', eproject: `drawn-${run}` }, true, 0])
+
+  // another company's customers are nothing to do with this one
+  const evan = await join('evan', { role: 'engineer' })
+  await evan.fn('join', {})
+  const evansFirm = sql(`select firm_id from profiles where id='${evan.id}'`)
+  if (evansFirm) {
+    sql(`insert into papers (firm_id, job_id, paper_id, kind, number, title, total_pence, customer_email, by_name, ready) values ('${evansFirm}', 'x', 'x', 'quote', 'Q', 'x', 1, '${wendy.email}', 'Evan', true)`)
+    sql(`insert into jobs (firm_id, id, meta, data, updated) values ('${evansFirm}', 'x', '{}', '{}', '2026-01-01')`)
+  }
+  sql('delete from cp_alerts where kind = \'request\'')
+  const other = evansFirm && (await wendy.add('requests', { kind: 'fault', firm_id: evansFirm, title: 'Not for this company', days: [{ day: d1, half: '' }] })).data[0]
+  if (other) await wendy.rpc('send_request', { request: other.id })
+  if (other) sql(`update requests set status = 'accepted', day = '${d1}' where id = '${other.id}'`)
+  is('what another company is asked for is not in here', [!!other, (await told()).length, other && (await jobOf(other))], [true, 0, undefined])
 }
 
 // ── a job is taken away ──

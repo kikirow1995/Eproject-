@@ -1,34 +1,39 @@
 // What customers have asked for. A customer sees what became of theirs. The electrician answers them, and carries each on
 // from here: a day to come, a quote, a job, and bringing the customer's copy up to date, with nothing typed twice.
 
-import { Box, CalendarDays, CalendarPlus, Check, ClipboardCheck, ExternalLink, FileText, Gift, HandHelping, Inbox, Pencil, Plus, ReceiptText, TriangleAlert, Wrench } from 'lucide-react'
+import { Box, CalendarDays, CalendarPlus, Check, ClipboardCheck, ExternalLink, FileText, Gift, Inbox, Pencil, Plus, ReceiptText, TriangleAlert, Wrench } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { startImport } from '../certs/importing'
 import { splitAddress } from '../model/address'
-import { bookIn, changeJob, run } from '../features/jobs'
+import { changeJob } from '../features/jobs'
 import { NewJob } from '../features/NewJob'
 import { startPaper } from '../features/papers'
 import { takeIn } from '../features/Photos'
 import { Reach } from '../features/Who'
 import { WishIcon } from '../features/Wishes'
 import { downloadText } from '../model/actions'
-import { dayWord } from '../model/dates'
 import { addNote, setDone } from '../model/notes'
 import { today } from '../model/ops'
 import { readOnly, useStore, wayBack } from '../model/store'
+import { readSuits, stillToCome, suitTitle } from '../model/suits'
 import type { ID } from '../model/types'
 import { bringWants, OTHER, readWants, sayLine, wantLines, wishesOf } from '../model/wishes'
+import { bringExplain } from '../model/explain'
+import { goThrough, goToStep } from '../features/explaining'
 import { calendarFile } from '../platform/calendar'
 import { Some } from '../ui/Arrange'
-import { confirmDialog, Empty, Field, fmtDate, Fold, Modal, Num, Text, Toggle } from '../ui/kit'
+import { confirmDialog, Empty, Field, fmtDate, Fold, Modal, Num, Text } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
 import { ask, db } from './api'
-import { propose } from './proposing'
-import { answerIt, askFor, type Asker, type AskKind, inOrder, jobOf, KIND, lookForRequests, moveIt, putOnJob, type Request, seenThem, type SentFile, stands, useElectricians, useRequests } from './requests'
+import { Choose, DaysFor, DaysSaid, OtherDays, sayYes, useWho } from './DaySheets'
+import { propose, seeSteps } from './proposing'
+import { answerIt, askFor, type Asker, type AskKind, canChange, inOrder, jobOf, KIND, lookForRequests, moveIt, putOnJob, type Request, sawPicks, seenThem, type SentFile, stands, toChoose, useElectricians, useRequests } from './requests'
 import { give } from './share'
 import { pounds, useAccount } from './state'
 import { FILES, openTheirs } from './sync'
+import { filesOf, takePictures, toldIn } from './told'
+import { Told } from './Told'
 
 const ICON: Record<AskKind, ReactNode> = { add: <Wrench size={17} />, work: <Plus size={17} />, fault: <TriangleAlert size={17} />, test: <ClipboardCheck size={17} /> }
 
@@ -57,13 +62,16 @@ async function fetchFiles(list: readonly SentFile[]): Promise<File[]> {
 const noteOf = (r: Request): ID => `ask-${r.id}`
 
 /** What they asked for goes on the job that is open, as something to do, with their photos on it: once, however often the job is gone to from here. */
-async function onTheJob(r: Request): Promise<void> {
+async function onTheJob(r: Request, by: string): Promise<void> {
   const s = useStore.getState()
   const p = s.project
   if (!p || readOnly(s) || p.asked?.includes(r.id)) return
   const id = noteOf(r)
+  const told = toldIn(r)
+  if (told) await takePictures(told)
   s.mutate((d) => {
     ;(d.asked ??= []).push(r.id)
+    if (told) bringExplain(d, r.id, r.explain, by)
     addNote(d, {
       id,
       kind: 'todo',
@@ -85,6 +93,8 @@ export default function RequestsScreen() {
   useEffect(() => {
     if (customer && list) seenThem()
   }, [customer, list])
+  // which day somebody chose has been seen once this page is left, and not before
+  useEffect(() => (customer ? undefined : () => void sawPicks().catch(() => {})), [customer])
   if (!me) return null
   // somebody else's company is the creator's to help with, not to answer: they are kept to one side
   const mine = customer ? list : list?.filter((r) => r.firm_id === me.firm?.id)
@@ -96,7 +106,7 @@ export default function RequestsScreen() {
         <div className="grow" />
         {customer && (
           <button className="btn primary sm" onClick={() => askFor()} data-tour="ask-add-on">
-            <Plus size={16} /> Ask for something
+            <CalendarPlus size={16} /> Request a job
           </button>
         )}
       </div>
@@ -123,17 +133,17 @@ export function Asked({ list }: { list?: Request[] }) {
     return (
       <Empty icon={<Inbox size={28} />} title="You have not asked for anything yet" text="New work, something that has gone wrong, a test that is due: ask here, and your electrician sees it in their app.">
         <button className="btn primary" onClick={() => askFor()}>
-          <HandHelping size={16} /> Ask for something
+          <CalendarPlus size={16} /> Request a job
         </button>
       </Empty>
     )
-  const { answer, coming, over } = inOrder(list)
-  // one not sent yet is theirs to finish, so it comes first
+  const { answer, choose, coming, over } = inOrder(list)
+  // one not sent yet is theirs to finish, and one with days on offer is theirs to choose from, so those come first
   const drafts = over.filter((r) => r.status === 'draft')
   const past = over.filter((r) => r.status !== 'draft')
   return (
     <>
-      {[...drafts, ...answer, ...coming].map((r) => (
+      {[...choose, ...drafts, ...answer, ...coming].map((r) => (
         <Mine key={r.id} r={r} />
       ))}
       {past.length > 0 && (
@@ -147,17 +157,25 @@ export function Asked({ list }: { list?: Request[] }) {
 
 /** What there is to answer, what has been promised, and what is over with. */
 function ToSee({ list, people, firms }: { list: Request[]; people: Record<ID, Asker>; firms?: Record<ID, string> }) {
-  const { answer, coming, over } = inOrder(list)
+  const { answer, choose, coming, over } = inOrder(list)
   const card = (r: Request) => <Theirs key={r.id} r={r} who={people[r.customer_id]} firm={firms?.[r.firm_id]} />
+  // whose day has just been chosen is news, and is seen first of those that are settled
+  const settled = [...coming.filter((r) => r.picked_at), ...coming.filter((r) => !r.picked_at)]
   if (!list.length) return <Empty icon={<Inbox size={28} />} title="Nothing to answer" text="When a customer asks you for work, a test or a repair in the app, it comes here." />
   return (
     <>
       {answer.map(card)}
       {!answer.length && !firms && <p className="small muted">Everything has been answered.</p>}
-      {coming.length > 0 && (
+      {choose.length > 0 && (
+        <>
+          <div className="section-title">For them to choose a day</div>
+          {choose.map(card)}
+        </>
+      )}
+      {settled.length > 0 && (
         <>
           <div className="section-title">Said yes to, still to do</div>
-          {coming.map(card)}
+          {settled.map(card)}
         </>
       )}
       {over.length > 0 && (
@@ -171,7 +189,7 @@ function ToSee({ list, people, firms }: { list: Request[]; people: Record<ID, As
   )
 }
 
-function Head({ r, ours, more }: { r: Request; ours?: boolean; more?: string }) {
+function Head({ r, ours, more, there }: { r: Request; ours?: boolean; more?: string; /** To where that step of what they explained is, on the build. */ there?: (step: number) => void }) {
   const [tone, says] = stands(r, !!ours, today())
   const sent = r.paid_at ?? r.created_at
   return (
@@ -184,14 +202,19 @@ function Head({ r, ours, more }: { r: Request; ours?: boolean; more?: string }) 
             {[KIND[r.kind], more, r.job_name, fmtDate(sent), r.changed_at && fmtDate(r.changed_at) !== fmtDate(sent) && `changed ${fmtDate(r.changed_at)}`].filter(Boolean).join(' · ')}
           </div>
         </div>
-        <span className={`chip ${tone}`}>{says}</span>
+        <span className="chips">
+          {r.priority && !r.done_at && r.status !== 'declined' && <span className="chip bad">Priority</span>}
+          <span className={`chip ${tone}`}>{says}</span>
+        </span>
       </div>
+      <DaysSaid r={r} ours={ours} />
       {(r.place || r.done_by || r.done_on) && (
         <div className="small">
           {[r.place && `Where: ${r.place}`, r.done_by && `Done by ${r.done_by}`, r.done_on && fmtDate(r.done_on)].filter(Boolean).join(' · ')}
         </div>
       )}
       <Shown r={r} />
+      <Told r={r} there={there} />
       {r.details && (
         <p className="small" style={{ whiteSpace: 'pre-wrap' }}>
           {r.details}
@@ -239,14 +262,15 @@ function InCalendar({ r, by }: { r: Request; by: string }) {
 
 function Mine({ r }: { r: Request }) {
   const build = useStore((s) => s.index.find((m) => m.id === r.copy_id))
-  const asked = useElectricians((s) => s.list?.find((x) => x.id === r.firm_id)?.name)
-  const by = asked || build?.sharedBy || 'your electrician'
+  const by = useWho(r)
   const shown = !!build && readWants(r.wants).length > 0 && r.status !== 'declined' && !r.done_at
   const others = r.kind === 'add'
+  const [days, setDays] = useState(false)
   const drop = async (title: string, text: string, ok: string) => {
     if (!(await confirmDialog(title, text, ok))) return
     await tryTo(async () => {
-      if (r.files.length) await db.storage.from(FILES).remove(r.files.map((f) => f.path))
+      const files = filesOf(r)
+      if (files.length) await db.storage.from(FILES).remove(files)
       const { error } = await db.from('requests').delete().eq('id', r.id)
       if (error) throw new Error(error.message)
     })
@@ -254,7 +278,7 @@ function Mine({ r }: { r: Request }) {
   }
   return (
     <div className="card who" data-request={r.id}>
-      <Head r={r} />
+      <Head r={r} there={build && !build.only ? (i) => void tryTo(() => seeSteps(build.id, r, i)) : undefined} />
       {r.status === 'visit' && (
         <div className="issue warn">
           <div>
@@ -268,8 +292,9 @@ function Mine({ r }: { r: Request }) {
           <b>{by[0].toUpperCase() + by.slice(1)}:</b> {r.answer}
         </p>
       )}
+      <Choose r={r} by={by} onOther={() => setDays(true)} />
       {others && r.status === 'accepted' && !r.done_at && !r.answer && <div className="small muted">It will show on your build when {by} next brings it up to date.</div>}
-      {(shown || r.status === 'draft' || r.status === 'sent' || r.status === 'visit' || (r.day && !r.done_at)) && (
+      {(shown || r.status === 'draft' || canChange(r) || (r.status === 'accepted' && !r.done_at)) && (
         <div className="acts">
           {shown && r.status !== 'draft' && (
             <button className="btn sm" onClick={() => void tryTo(() => propose(build.id, { was: r }))}>
@@ -281,12 +306,17 @@ function Mine({ r }: { r: Request }) {
               Finish and send
             </button>
           )}
-          {(r.status === 'sent' || r.status === 'visit') && (
+          {canChange(r) && (
             <button className="btn sm" onClick={() => askFor({ was: r })}>
               <Pencil size={15} /> {others && !r.files.length ? 'Change it, or add the certificate' : 'Change it'}
             </button>
           )}
           {!r.done_at && <InCalendar r={r} by={by[0].toUpperCase() + by.slice(1)} />}
+          {((r.status === 'accepted' && !r.done_at && !others) || (r.status === 'visit' && r.day)) && !toChoose(r) && (
+            <button className="btn sm" onClick={() => setDays(true)} data-tour="ask-other-day">
+              <CalendarDays size={15} /> {r.move_at ? 'Change the days I asked for' : r.day ? 'Ask for another day' : 'Say which days suit me'}
+            </button>
+          )}
           {r.status === 'draft' && (
             <button className="btn sm ghost danger" onClick={() => void drop('Throw this away?', 'It has not been sent, and nothing has been paid for it.', 'Throw away')}>
               Throw away
@@ -299,11 +329,14 @@ function Mine({ r }: { r: Request }) {
           )}
         </div>
       )}
+      {days && <OtherDays r={r} by={by} onClose={() => setDays(false)} />}
     </div>
   )
 }
 
-type Doing = 'accepted' | 'visit' | 'declined' | 'day' | 'job'
+type Doing = 'accepted' | 'visit' | 'declined' | 'one' | 'some' | 'job'
+/** So many of the days they asked for have a button each. The rest are on the page that they are all chosen from. */
+const EACH = 3
 
 /** One to be answered, and then to be got on with. */
 function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, where that is another company. */ firm?: string }) {
@@ -354,7 +387,7 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
       if (!(await open())) return
       const { project: p, ui, setUi } = useStore.getState()
       setUi({ tab: p!.only ? 'certs' : 'model', from: ui.from })
-      if (r.status === 'accepted' && !r.done_at) await onTheJob(r)
+      if (r.status === 'accepted' && !r.done_at) await onTheJob(r, who?.name || who?.email || '')
     })
   /** What they would like, in its place on the job, for as much of it as has not been put on the drawing yet. */
   const wants = readWants(r.wants)
@@ -377,6 +410,22 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
       const got = p.wishes?.find((w) => w.ask === r.id && w.got)
       if (next) goTo({ t: 'wish', id: next.id })
       else if (got) goTo({ t: got.kind === OTHER ? 'note' : 'point', id: got.got! })
+    })
+  /** What they explained goes on the job, to be worked from, and is gone through there from that step on. */
+  const inSteps = (i: number) =>
+    work(async () => {
+      const e = toldIn(r)
+      if (!e || !(await open())) return
+      const back = useStore.getState().ui.from
+      if (!readOnly(useStore.getState())) {
+        await takePictures(e)
+        useStore.getState().mutate((d) => void bringExplain(d, r.id, r.explain, who?.name || who?.email || ''))
+      }
+      const { project: p, setUi } = useStore.getState()
+      const its = p!.explains?.find((x) => x.ask === r.id)
+      if (its) goThrough(its.id, i)
+      else goToStep(p!, e.steps[i])
+      setUi({ from: back })
     })
   /** What they sent in goes on the job, with the rest of its certificates. */
   const toCerts = () =>
@@ -417,10 +466,25 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
       {others && r.status === 'accepted' ? 'Open the job to add it' : 'Open the job'}
     </button>
   )
+  // the days they asked for, where that is still to be answered: one press says yes to one of them
+  const wanted = r.status === 'sent' || r.move_at ? stillToCome(readSuits(r.days), today()) : []
   const dayButton = (first?: boolean) => (
-    <button className={`btn sm ${first ? 'primary' : ''}`} disabled={busy} onClick={() => setDoing('day')} data-tour="set-day">
-      <CalendarDays size={15} /> {r.day ? 'Change the day' : 'Set a day'}
-    </button>
+    <>
+      {!toChoose(r) &&
+        wanted.slice(0, EACH).map((s, i) => (
+          <button key={s.day + s.half} className={`btn sm ${i ? '' : 'primary'}`} disabled={busy} onClick={() => void work(() => sayYes(r, s, name))} data-tour={i ? undefined : 'say-yes-day'}>
+            <Check size={15} /> {r.day ? 'Move it to' : 'Yes,'} {suitTitle(s, today()).replace(/^To/, 'to')}
+          </button>
+        ))}
+      <button className={`btn sm ${first && !wanted.length ? 'primary' : ''}`} disabled={busy} onClick={() => setDoing(wanted.length || toChoose(r) ? 'some' : 'one')} data-tour="set-day">
+        <CalendarDays size={15} /> {toChoose(r) ? 'Change what you offered' : wanted.length ? 'Offer other days' : r.day ? 'Change the day' : 'Set a day'}
+      </button>
+      {r.move_at && r.day && (
+        <button className="btn sm" disabled={busy} onClick={() => void work(() => moveIt(r, { stay: true }), `It stays as it was. ${name} will see that.`)}>
+          Keep it as it is
+        </button>
+      )}
+    </>
   )
   const quote = (
     <button className="btn sm" disabled={busy} onClick={() => void price('quote')} data-tour="request-quote">
@@ -439,7 +503,7 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
   )
   return (
     <div className="card who" data-request={r.id}>
-      <Head r={r} ours more={[name !== 'The customer' && name, firm && `to ${firm}`].filter(Boolean).join(', ')} />
+      <Head r={r} ours there={r.job_id ? (i) => void inSteps(i) : undefined} more={[name !== 'The customer' && name, firm && `to ${firm}`].filter(Boolean).join(', ')} />
       {r.status === 'draft' && (
         <div className="acts">
           <button
@@ -456,6 +520,7 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
         </div>
       )}
       {others && !r.files.length && (r.status === 'sent' || r.status === 'visit') && <div className="issue warn">No certificate was sent with this, so an electrician has to check the work before it is accepted.</div>}
+      {r.picked_at && r.day && <div className="small bold" style={{ color: 'var(--ok)' }}>They have chosen this day.</div>}
       {r.status === 'visit' && r.visit_pence !== null && <div className="small">You said {pounds(r.visit_pence)} to go and check it, which they pay you direct.</div>}
       {r.answer && (
         <p className="small" style={{ whiteSpace: 'pre-wrap' }}>
@@ -544,58 +609,14 @@ function Theirs({ r, who, firm }: { r: Request; who?: Asker; /** Whose it is, wh
           at={at}
           onClose={() => setDoing(undefined)}
           onMade={(id, called) => {
-            void tryTo(() => onTheJob(r))
+            void tryTo(() => onTheJob(r, who?.name || who?.email || ''))
             putOnJob(r, id, called)
           }}
         />
       )}
-      {doing === 'day' && <Day r={r} name={name} onClose={() => setDoing(undefined)} />}
-      {doing && doing !== 'job' && doing !== 'day' && <Answer r={r} doing={doing} onClose={() => setDoing(undefined)} />}
+      {(doing === 'one' || doing === 'some') && <DaysFor r={r} name={name} start={doing} onClose={() => setDoing(undefined)} />}
+      {(doing === 'accepted' || doing === 'visit' || doing === 'declined') && <Answer r={r} doing={doing} onClose={() => setDoing(undefined)} />}
     </div>
-  )
-}
-
-/** When somebody is coming, and a word to go with it. */
-function Day({ r, name, onClose }: { r: Request; name: string; onClose: () => void }) {
-  const mine = useAccount((s) => s.me?.firm?.id)
-  const job = useStore((s) => jobOf(r, s.index, mine))
-  const [day, setDay] = useState(r.day ?? '')
-  const [words, setWords] = useState(r.answer)
-  const [book, setBook] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const send = async (to: string | null) => {
-    setBusy(true)
-    const ok = await tryTo(() => moveIt(r, { day: to, words: words.trim() }), to ? `${name} will see that you are coming ${/^t/.test(dayWord(to, today())) ? dayWord(to, today()) : `on ${dayWord(to, today())}`}.` : 'The day is taken off.')
-    setBusy(false)
-    if (!ok) return
-    onClose()
-    if (to && job && book) run(bookIn(job, { day: to }))
-  }
-  return (
-    <Modal
-      title={r.day ? 'Change the day' : 'Set a day'}
-      onClose={onClose}
-      footer={
-        <>
-          {r.day && (
-            <button className="btn ghost" disabled={busy} onClick={() => void send(null)}>
-              No day yet
-            </button>
-          )}
-          <button className="btn primary" disabled={busy || !day} onClick={() => void send(day)}>
-            {busy ? 'Sending…' : 'Tell them'}
-          </button>
-        </>
-      }
-    >
-      <div className="col gap12">
-        <Field label="The day you are coming">
-          <input type="date" value={day} min={today()} onChange={(e) => setDay(e.target.value)} />
-        </Field>
-        <Text label="Anything to tell them (optional)" area rows={3} placeholder="e.g. Between 8 and 10 in the morning" value={words} onChange={setWords} />
-        {job && <Toggle label={`Book ${job.name || 'the job'} in for that day as well`} checked={book} onChange={setBook} />}
-      </div>
-    </Modal>
   )
 }
 

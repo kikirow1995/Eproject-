@@ -5,6 +5,7 @@ import { placeWish } from '../model/placing'
 import { useStore } from '../model/store'
 import type { Placed } from '../model/types'
 import { OTHER } from '../model/wishes'
+import { pointOut } from './point'
 import { B, box, makeShow, T, type Section, type Step } from './step'
 
 /** One of Pat’s two, already open. */
@@ -110,6 +111,36 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'explain',
+    title: 'Explain a job',
+    blurb: 'Go from place to place, point at each thing and say what you would like',
+    steps: [
+      { title: 'Step by step', say: 'Hard to put in one message? Request a job, then Explain it step by step, and your home opens in 3D.', at: T('ask-job'), act: async (h) => {
+          await h.tap(T('ask-job'))
+          await h.tap(T('ask-explain'))
+          await h.find(T('explain-view'))
+        }, then: T('explain-view'), shot: OVER },
+      { title: 'Tap what you mean', say: 'Tap a wall, a light, a door, anything at all. A picture is taken there and then, with a ring round it.', at: '.workspace', act: async (h) => {
+          const l = useStore.getState().project!.buildings[0].levels[0]
+          await pointOut(h, { t: 'room', id: l.rooms.find((r) => r.name === 'Living room')?.id ?? l.rooms[0].id, side: 'wall' })
+        }, then: '.step-sheet' },
+      { title: 'Say what you would like', say: 'In your own words. You can put an arrow, a letter or a line on the picture too, to show the way a cable might go.', at: T('step-words'), act: async (h) => {
+          await h.type(T('step-words'), 'A double socket here for the television. The cable could come round from the one by the door')
+        }, then: '.pen-row' },
+      { title: 'Then the next place', say: 'Next step takes you back for another. Walk to it, turn to the plan, or use a photo off your phone instead.', at: '.step-sheet button{Next step}', act: async (h) => {
+          await h.tap('.step-sheet button{Next step}')
+          await h.find(T('explain-finish'))
+        }, then: '.wirebar' },
+      { title: 'Look it over and send it', say: 'Finish goes back to the start of it. Send it, and your electrician goes through the same steps, in the same places on their own drawing.', at: T('explain-finish'), act: async (h) => {
+          await h.tap(T('explain-finish'))
+          await h.find('.explain-play')
+          await h.wait(900)
+          await h.tap('.explain-play button{Send to your electrician}')
+          await h.tap(T('ask-send'))
+        }, then: '' },
+    ],
+  },
+  {
     id: 'switch',
     title: 'When something goes off',
     blurb: 'Which switch in the fuse board works what',
@@ -176,8 +207,8 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'ask',
-    title: 'Ask for something',
-    blurb: 'New work, a fault, or a test, without a phone call',
+    title: 'Request a job',
+    blurb: 'New work, a fault, or a test, on a day that suits you',
     pages: ['screen:requests'],
     steps: [
       { title: 'What do you need?', say: 'New work, something that is wrong, or a test. Your electrician sees it when they next open the app.', at: T('ask'), act: (h) => h.tap(T('ask')), then: T('ask-kinds') },
@@ -191,7 +222,14 @@ const SECTIONS: Section[] = [
         },
         then: '.modal',
       },
+      { title: 'Which days suit you', say: 'Tap the days that would do, the best one first, and say if it is a priority. They see that when they open it.', at: T('ask-days') },
       { title: 'Send it', say: 'It goes straight to them. If it cannot wait, there is a button at the top to ring them as well.', at: T('ask-send'), act: (h) => h.tap(T('ask-send')), then: '' },
+      {
+        title: 'Choose a day',
+        say: 'They say yes to one of your days. If they cannot do any of them they offer you others, and you press the one you want. It is then in their calendar.',
+        ui: { screen: 'requests' },
+        at: T('choose-day'),
+      },
       { title: 'See how it is getting on', say: 'Requests shows where each one has got to, what they have said, and the day they are coming. That day goes in your own calendar with one press.', ui: { screen: 'requests' }, at: '[data-request]' },
     ],
   },

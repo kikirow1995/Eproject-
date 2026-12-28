@@ -2,13 +2,13 @@
 // kept on the device first, and goes when there is a signal: nobody has to write it twice.
 
 import { create } from 'zustand'
-import type { Feedback } from '../features/feedback'
+import { appOf, APPS, type AppName, type Feedback } from '../features/feedback'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
 import { storage } from '../platform/storage'
 import { db } from './api'
 import { useSide } from './side'
-import { useAccount } from './state'
+import { twoApps, useAccount } from './state'
 import { blobOf, FILES } from './sync'
 
 export type Step = 'new' | 'looking' | 'done' | 'no'
@@ -28,7 +28,8 @@ export interface Waiting extends Feedback {
   id: ID
   at: string
 }
-export const useFeedback = create<{ waiting: Waiting[] }>(() => ({ waiting: [] }))
+/** `app`: which of the two the page is showing what was said about. Neither: both. `news`: what the new ones are about, in words. */
+export const useFeedback = create<{ waiting: Waiting[]; app?: AppName; news?: string }>(() => ({ waiting: [] }))
 
 const KEY = 'feedback-waiting'
 const kept = async () => (await (await storage()).get<Waiting[]>(KEY)) ?? []
@@ -109,22 +110,31 @@ export async function sawFeedback(ids: ID[]): Promise<void> {
   await countFeedback()
 }
 
+/** Which of the two these are about, in words. Somebody who has only EProject knows it as the app. */
+const appsIn = (list: { place: string }[]): string => {
+  if (!twoApps(useAccount.getState().me)) return 'the app'
+  return [...new Set(list.map((x) => APPS[appOf(x.place)]))].sort().reverse().join(' and ') || 'the app'
+}
+
 /** How many there are with something new on them, for the number beside the page's name. */
 export async function countFeedback(): Promise<void> {
   const me = useAccount.getState().me
   if (!me) return
   const creator = me.role === 'creator'
-  const { count, error } = await db
+  const { data, count, error } = await db
     .from('feedback')
-    .select('id', { count: 'exact', head: true })
+    .select('place', { count: 'exact' })
     .eq(creator ? 'new_to_creator' : 'new_to_them', true)
+    .order('sent_at', { ascending: false })
+    .limit(20)
   // not there to be asked yet, or out of reach: it is asked again next time round
   if (error || count === null) return
   const was = useAccount.getState().told
   useAccount.setState({ told: count })
+  useFeedback.setState({ news: appsIn(data) })
   const s = useStore.getState()
   // what was there already as the app came up is on the menu, and in Home's list. On the Certiphase side it would be in the way
-  if (was !== undefined && count > was && s.ui.screen !== 'feedback' && s.ui.screen !== 'home' && useSide.getState().side !== 'certiphase') s.toastWith(creator ? (count - was > 1 ? `${count - was} new things have been said about the app.` : 'Somebody has said something about the app.') : 'You have an answer to something you said about the app.', { label: 'Look', run: () => useStore.getState().setUi({ screen: 'feedback' }) })
+  if (was !== undefined && count > was && s.ui.screen !== 'feedback' && s.ui.screen !== 'home' && useSide.getState().side !== 'certiphase') s.toastWith(creator ? (count - was > 1 ? `${count - was} new things have been said about ${appsIn(data)}.` : `Somebody has said something about ${appsIn(data)}.`) : `You have an answer to something you said about ${appsIn(data)}.`, { label: 'Look', run: () => useStore.getState().setUi({ screen: 'feedback' }) })
 }
 
 /** Next time round: send what is waiting, then see what has come. */

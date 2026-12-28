@@ -1,6 +1,6 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
 import { decideLeave } from '../data/acts'
 import { listOf, useCp, useFull, useMe, useNewest, useRows, useTeam } from '../data/store'
@@ -13,12 +13,13 @@ import { balance, pounds, poundsShort } from '../model/money'
 import { bitsOf } from '../model/archive'
 import { overdue, toSignOff } from '../model/todos'
 import type { All, Day, ID, Staff, Visit } from '../model/types'
-import { addMonths, ago, between, dayOf, daysBetween, firstOf, long, minutes, monday, month, monthShort, saying, timeOf, today } from '../model/when'
+import { addMonths, ago, between, brief, dayOf, daysBetween, firstOf, long, minutes, monday, month, monthShort, saying, timeOf, today } from '../model/when'
 import { comingUp, dayFor, happened, whereIs } from '../model/whereabouts'
 import { Tag } from '../ui/brand'
 import { useDoing, BonusTrack, scoreOf, toGo } from '../ui/bonusbits'
 import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, useNow, useSome } from '../ui/kit'
 import { go, open, say } from '../ui/nav'
+import { accept, isAsking, RequestSheet, suitName, useRequested } from '../ui/requested'
 import { BookIn } from './BookIn'
 import { NewJob } from './JobForm'
 import { DailyMeasures, MeasureSheet } from './Measures'
@@ -112,10 +113,18 @@ function Waiting() {
   const me = useMe().id
   const all = useCp((s) => s.all)
   const day = today()
+  const requested = useRequested()
   const list = useMemo(() => {
     const out: Thing[] = []
     const jobs = listOf(all, 'jobs')
     const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`
+    for (const r of requested.filter(isAsking)) {
+      const days = r.days.filter((s) => s.day >= day)
+      out.push({
+        key: r.id, icon: Inbox, look: r.priority ? 'var(--bad)' : undefined, words: `${r.moving ? 'Reschedule request' : 'Customer request'}: ${r.title}`, under: [r.priority && 'Priority', r.who, days.slice(0, 2).map(suitName).join(' or ') + (days.length > 2 ? ` and ${days.length - 2} more` : '')].filter(Boolean).join(' · '), act: () => open(<RequestSheet id={r.id} />),
+        more: days.length > 0 && <Btn small onClick={() => void accept(r, days[0])}>Accept {brief(days[0].day)}</Btn>,
+      })
+    }
     for (const k of listOf(all, 'kit')) if (k.fault && !k.retired) out.push({ key: k.id, icon: Truck, look: 'var(--bad)', words: `${k.name}: ${k.fault}`, under: k.fault_by ? `Fault reported by ${firstName(all.staff[k.fault_by])}` : 'Fault reported', act: () => go('kit') })
     for (const l of listOf(all, 'leave').filter((x) => x.state === 'asked'))
       out.push({
@@ -172,7 +181,7 @@ function Waiting() {
       out.push({ key: c.key, icon: CalendarClock, look: d < 0 ? 'var(--bad)' : undefined, words: d < 0 ? `${c.what} expired` : `${c.what} due ${d < 2 ? saying(c.on) : `in ${d} days`}`, under: c.whose, act: () => go(c.page, { id: c.page === 'person' ? c.id : undefined, tab: c.page === 'person' ? 'cards' : undefined }) })
     }
     return out
-  }, [all, day, me])
+  }, [all, day, me, requested])
   const [shown, more] = useSome(list, 7)
   return (
     <Card className="none" title="Requires attention" more={list.length > 0 && <span className="cp-count">{list.length}</span>}>
@@ -185,7 +194,7 @@ function Waiting() {
                 <span className="cp-b">{x.words}</span>
                 {x.under && <span className="cp-2 cp-sm" style={{ display: 'block' }}>{x.under}</span>}
               </button>
-              {x.more ?? <ChevronRight size={16} className="cp-go" />}
+              {x.more || <ChevronRight size={16} className="cp-go" />}
             </div>
           ))}
           {more}

@@ -1,20 +1,21 @@
 // Notifications: everything somebody has been told, newest first.
 
-import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, ClipboardCheck, FileText, BriefcaseBusiness, ListChecks, ListTodo, Megaphone, MessageSquareText, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
+import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, ClipboardCheck, FileText, BriefcaseBusiness, Inbox, ListChecks, ListTodo, Megaphone, MessageSquareText, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { readAlerts } from '../data/acts'
-import { del, useCp, useMe, useRows } from '../data/store'
+import { del, theHost, useCp, useMe, useRows } from '../data/store'
 import { spanOf } from '../model/checks'
 import { turnsNow } from '../model/todos'
 import type { Alert } from '../model/types'
 import { ago, dayOf, today } from '../model/when'
 import { Btn, cls, Empty, Sheet, useSome } from '../ui/kit'
-import { go, open } from '../ui/nav'
+import { go, leaveFor, open } from '../ui/nav'
+import { RequestSheet } from '../ui/requested'
 import { LeaveSheet } from './Leave'
 import { MeasureSheet } from './Measures'
 import { TodoSheet, TurnSheet } from './Tasks'
 
-const ICON: Record<string, typeof Bell> = { feedback: MessageSquareText, finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks, task: ListTodo, handover: ClipboardCheck }
+const ICON: Record<string, typeof Bell> = { feedback: MessageSquareText, finished: Check, unfinished: RotateCcw, job: BriefcaseBusiness, booked: CalendarCheck2, times: AlarmClock, note: NotebookPen, leave: CalendarOff, cost: Wallet, bill: ReceiptText, paper: FileText, post: Megaphone, award: Award, review: Star, kit: Truck, measure: ListChecks, task: ListTodo, handover: ClipboardCheck, request: Inbox }
 
 /** To whatever it is about. */
 function follow(a: Alert, boss: boolean): void {
@@ -24,6 +25,13 @@ function follow(a: Alert, boss: boolean): void {
   if (a.page === 'calendar') {
     const v = ref ? all.visits[ref] : undefined
     return go('calendar', v ? { day: dayOf(v.starts) } : {})
+  }
+  if (a.page === 'requests' && theHost().requests && ref) {
+    const from = theHost().requests!
+    // one that has been settled since is only to be seen there, with what was said about it
+    if (!from.now().some((r) => r.id === ref)) return void leaveFor(() => from.open(ref), true)
+    go('calendar')
+    return open(<RequestSheet id={ref} />)
   }
   if (a.page === 'times') return boss ? go('times', { id: ref, day: dayOf(a.at) }) : go('times', { day: ref && all.times[ref] ? dayOf(all.times[ref].starts) : today() })
   if (a.page === 'papers') return boss ? go('papers') : go('me', { tab: 'papers' })

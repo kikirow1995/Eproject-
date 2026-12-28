@@ -1,0 +1,412 @@
+/* Circuit details from photos of the board: taking them, waiting, and going through what was read. */
+
+.bp-line {
+  /* on a line of its own, above the buttons that it is among */
+  order: -1;
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bp-line b {
+  color: var(--accent-text);
+}
+.bp-line.done > svg {
+  color: var(--ok);
+}
+.bp-line.failed > svg {
+  color: var(--warn);
+}
+.bp-line .spin {
+  animation: bp-spin 1.4s linear infinite;
+}
+@keyframes bp-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.bp-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+}
+
+/* ── taking them ── */
+.bp-shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+.bp-shots figure {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--panel-2);
+}
+.bp-shots figure img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bp-shots figure .icon-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--panel);
+}
+.bp-add {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1.5px dashed var(--line-2);
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.bp-add:hover,
+.bp-add:focus-within {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.bp-add input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.bp-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.bp-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+
+/* ── waiting ── */
+.bp-reading {
+  display: grid;
+  place-items: center;
+  min-height: min(calc(var(--app-h) * 0.38), 280px);
+}
+.bp-reading span {
+  position: relative;
+  display: block;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #11161d;
+}
+.bp-reading img {
+  display: block;
+  max-width: 100%;
+  max-height: min(calc(var(--app-h) * 0.44), 340px);
+  opacity: 0.86;
+}
+.bp-reading i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 26%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.2) 78%, rgb(255 255 255 / 0.65));
+  animation: bp-sweep 3.4s ease-in-out infinite alternate;
+}
+@keyframes bp-sweep {
+  from {
+    transform: translateX(-60%);
+  }
+  to {
+    transform: translateX(330%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bp-reading i {
+    display: none;
+  }
+  .bp-line .spin {
+    animation-duration: 5s;
+  }
+}
+
+/* ── a picture to look into ── */
+.zoom {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.zoom:active {
+  cursor: grabbing;
+}
+.zoom-pic {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  overflow: hidden;
+  will-change: transform;
+}
+.zoom-pic.glide {
+  transition: transform 0.45s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+.zoom-pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.zoom-at {
+  position: absolute;
+  outline: 3px solid var(--accent);
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.3);
+  pointer-events: none;
+}
+
+/* ── going through it: the photo on one side, and what was read off it on the other ── */
+.bp-full .modal {
+  width: min(1120px, 100%);
+  height: 100%;
+  max-height: min(100%, 860px);
+}
+.bp-full .modal-body {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+}
+.bp-check {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+}
+.bp-photo {
+  position: relative;
+  background: #11161d;
+  min-height: 0;
+}
+.bp-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  color: #cbd5e1;
+  text-align: center;
+}
+.bp-tools {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 6px;
+}
+.bp-tools .btn,
+.bp-tools .icon-btn {
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+}
+.bp-tools .icon-btn.on {
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.bp-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 12px 12px 16px;
+}
+.bp-sum {
+  padding: 2px 4px 10px;
+}
+.bp-sum p {
+  margin-top: 6px;
+}
+.bp-flag {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  font-weight: 650;
+  font-size: 13px;
+}
+.bp-way,
+.bp-usual {
+  display: grid;
+  gap: 6px;
+  padding: 10px 4px;
+}
+.bp-way .seg {
+  display: flex;
+}
+.bp-way .seg button {
+  flex: 1;
+}
+.bp-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 6px;
+  background: var(--panel);
+}
+.bp-item.open {
+  border-color: var(--line-2);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.08);
+}
+.bp-item.off > .bp-head {
+  opacity: 0.55;
+}
+.bp-item > :not(.bp-head) {
+  margin-left: 12px;
+  margin-right: 12px;
+}
+.bp-head {
+  display: flex;
+  align-items: center;
+  padding-left: 4px;
+}
+.bp-head > .icon-btn {
+  color: var(--accent-text);
+}
+.bp-item.off .bp-head > .icon-btn {
+  color: var(--muted);
+}
+.bp-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 6px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bp-name .mono {
+  min-width: 22px;
+  color: var(--muted);
+}
+.bp-name .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bp-name b {
+  font-weight: 600;
+}
+.bp-item.spare .bp-name b {
+  font-weight: 400;
+  color: var(--muted);
+}
+.bp-name small {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.bp-mark {
+  color: var(--warn);
+  flex: none;
+}
+.bp-item fieldset {
+  border: 0;
+  padding: 0;
+  margin-top: 0;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.bp-item legend {
+  padding: 0 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+/* the boxes of a line are level with one another, however many lines there are over or under any one of them */
+.bp-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  gap: 3px 8px;
+  align-items: start;
+}
+.bp-box {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  min-width: 0;
+  margin-bottom: 7px;
+}
+.bp-box.wide {
+  grid-column: span 2;
+}
+.bp-box > span {
+  align-self: end;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--muted);
+}
+.bp-box input,
+.bp-box select {
+  width: 100%;
+  min-width: 0;
+}
+.bp-box.doubt input,
+.bp-box.doubt select {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.bp-box em,
+.bp-why {
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--warn-text, var(--warn));
+}
+.bp-why {
+  margin-top: 0;
+  margin-bottom: 8px;
+}
+.bp-next {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+/* one hand's width: the photo above, and what was read under it */
+@media (max-width: 559px) {
+  .bp-check {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(130px, 34%) minmax(0, 1fr);
+  }
+}
+/* a phone on its side has no height to spare */
+@media (max-height: 520px) {
+  .bp-full .modal-head,
+  .bp-full .modal-foot {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}

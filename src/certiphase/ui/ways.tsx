@@ -111,6 +111,9 @@ export const toEProject = () => void leaveFor(() => theHost().back?.())
 /** To a job there, with this page to come back to. */
 export const openThere = (id: string) => void leaveFor(() => theHost().eproject?.open(id), true).catch(oops)
 
+/** To what has been said about EProject, which is kept there. */
+export const toItsFeedback = () => void leaveFor(() => theHost().feedback?.(), true)
+
 /** Out, once everything that was done has gone. */
 export function signOut(): void {
   const n = useCp.getState().queue.length + useWaiting.getState().list.length

@@ -35,6 +35,7 @@ import { sayRoom } from '../ui/room'
 import { SizeInput } from '../ui/size'
 import { anotherBuilding, CopyCard, type FloorCopy } from './CopyBits'
 import { DiagramHud } from './Diagram'
+import { ExplainBar, ThroughBar } from './ExplainBits'
 import { OperateHud } from './Operate'
 import { setOperate } from '../model/operate'
 import { Inspector } from './Inspector'
@@ -230,7 +231,7 @@ export function ModelTab() {
   const tool = TOOLS.find((t) => t.id === ui.tool)
   const voidFace = is2d && (face === 'ceiling' || face === 'floor') ? face : null
   const hasBar =
-    !ui.operate && (ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
+    !ui.operate && (ui.tool === 'explain' || ui.tool === 'room' || ui.tool === 'poly' || ui.tool === 'asset' || ui.tool === 'wall' || ui.tool === 'stairs' || (ui.tool === 'connect' && !onWall) || ui.tool === 'road' || ui.tool === 'ground' || (ui.tool === 'site' && isSite))
   /** The storey has walls to look at, and a ceiling and a floor. */
   const showFaces = is2d && !onGrounds && ui.tool !== 'site' && (level.rooms.length > 0 || (level.walls ?? []).length > 0)
 
@@ -293,6 +294,8 @@ export function ModelTab() {
     hint = voidFace === 'ceiling' ? 'Above the ceiling. Runs up here are drawn in full, the rest dotted — a dot marks where each comes up a wall' : 'Under the floor. Runs down here are drawn in full, the rest dotted — a dot marks where each comes down'
   else if (voidFace && ui.tool === 'connect')
     hint = `Tap the item the cable starts at — or a loose end. What you draw here runs ${voidFace === 'ceiling' ? 'above the ceiling' : 'under the floor'}`
+  // the same in every view, and for a customer on a copy that is only to look at
+  if (ui.tool === 'explain') hint = tool!.hint
   // with a drawing under it there is something to look at, and the card would be in the way
   const empty = !onGrounds && (!level.underlay || !!level.underlay.hidden) && level.rooms.length === 0 && (level.walls ?? []).length === 0 && (level.stairs ?? []).length === 0 && ui.tool === 'select'
   // the storey nearest to an empty one, the one below first, that has walls to start it from
@@ -365,8 +368,9 @@ export function ModelTab() {
         </div>
       )}
       {/* not while being shown round the rooms, which has arrows of its own */}
-      {!ro && !shownRound && <WishBar />}
-      {p.shared && !shownRound && <OfferBar onQuote={proposes ? (o) => void import('../account/papers').then((m) => m.openPaper(o)) : undefined} />}
+      {ui.through && !shownRound && <ThroughBar />}
+      {!ro && !shownRound && !ui.through && <WishBar />}
+      {p.shared && !shownRound && !ui.through && <OfferBar onQuote={proposes ? (o) => void import('../account/papers').then((m) => m.openPaper(o)) : undefined} />}
       <div ref={holder} className={`workspace ${hasBar ? 'has-wirebar' : ''} ${tray ? 'has-tray' : ''} ${is2d ? 'plan2d' : ''} ${ui.mode === 'walk' ? 'walking' : ''} ${showFaces ? 'has-faces' : ''} ${onWall ? 'face-wall' : ''} ${ui.operate ? 'operating' : ''} ${ui.tool !== 'select' ? 'tool-out' : ''}`}>
         {is2d ? (
           onWall ? (
@@ -406,7 +410,7 @@ export function ModelTab() {
         )}
         <BackToWalk />
 
-        {(is2d || !ro || wishing) && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && (
+        {(is2d || !ro || wishing || ui.tool === 'explain') && hint && !ui.selection && !ui.cableDraft && !ui.pickWall && !ui.operate && (
           <div className="float hint">
             {hint}
             {!is2d && !ro && DRAGGED.has(ui.tool) && <div className="muted">{turnWith(ui.mode)}</div>}
@@ -498,6 +502,7 @@ export function ModelTab() {
 
         {hasBar && (
           <div className="float wirebar">
+            {ui.tool === 'explain' && <ExplainBar />}
             {(ui.tool === 'room' || ui.tool === 'poly') && (
               <>
                 <span className="small muted" style={{ paddingLeft: 8, flex: '0 0 auto' }}>

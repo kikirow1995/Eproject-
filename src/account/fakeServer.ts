@@ -154,7 +154,8 @@ export function fakeServer() {
       for (const f of hit) Object.assign(f, structuredClone(body))
       return answer(hit, new URLSearchParams([['select', q.get('select') ?? '*']]), accept)
     }
-    if (path === '/rest/v1/requests' || path === '/rest/v1/cp_alerts') return new Response(null, { status: 200, headers: { 'content-range': '*/0' } })
+    // counted, or looked through: there are none either way
+    if (path === '/rest/v1/requests' || path === '/rest/v1/cp_alerts' || path === '/rest/v1/shown') return method === 'HEAD' ? new Response(null, { status: 200, headers: { 'content-range': '*/0' } }) : json([], 200, { 'content-range': '*/0' })
     if (path === '/rest/v1/handed') return answer(seen(s.handed.filter((x) => x.to_email === s.users.get(who!)?.email), q), q, accept)
     if (path === '/rest/v1/papers') {
       const hit = seen(s.papers, q)
@@ -165,7 +166,8 @@ export function fakeServer() {
       return answer(hit, q, accept)
     }
     if (path === '/rest/v1/copies') return answer(seen(s.copies.filter((c) => (roleOf(who) === 'customer' ? c.customer_email === s.users.get(who!)!.email : c.firm_id === firmOf(who) || roleOf(who) === 'creator')), q), q, accept)
-    if (path === '/rest/v1/rpc/contacts' || path === '/rest/v1/feedback') return json([])
+    if (path === '/rest/v1/rpc/new_notes') return json(0)
+    if (path === '/rest/v1/rpc/contacts' || path === '/rest/v1/feedback' || path === '/rest/v1/board_reads') return json([])
     if (path.startsWith('/storage/v1/object/list/')) {
       const files = [...s.files.keys()].filter((f) => f.startsWith(`${body.prefix}/`)).map((f) => ({ name: f.slice(body.prefix.length + 1), id: 'x', metadata: {} }))
       return json(files)

@@ -3,6 +3,8 @@
 
 import { DEMO_ID } from '../model/demoid'
 import { pictureIds } from '../model/photos'
+import { placeOfNote } from '../model/shown'
+import { writer } from '../model/notes'
 import { nowIso, uid } from '../model/ops'
 import { bothChanged, threeWays, tookIn, words } from '../model/settle'
 import { isAside, nextVersion, takeFromAccount, useStore } from '../model/store'
@@ -11,6 +13,7 @@ import { kept } from '../platform/kept'
 import { LENT, lookElsewhere } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { check, db } from './api'
+import { type Request, toAnswer } from './asks'
 import { type Base, clean, decide, noSignal, onlyAnswered, type There } from './decide'
 import { type Offer, onTeam, type Standing, useAccount } from './state'
 
@@ -22,7 +25,9 @@ const SENT = 'sync-pictures'
 export const addressOf = (m: Pick<ProjectMeta, 'id' | 'from'>, firm: ID) => (m.from ? { firm: m.from.firm, id: m.from.id } : { firm, id: m.id })
 const forAccount = (p: Project, id: ID): Project => {
   const { from: _from, ...rest } = p
-  return clean({ ...rest, id })
+  // the creator has a list of everybody's notes, made without opening the jobs: each says where it is
+  const notebook = p.notebook?.map((n) => ({ ...n, place: placeOfNote(p, n) || undefined }))
+  return clean({ ...rest, ...(notebook ? { notebook } : {}), id })
 }
 
 interface Line {
@@ -289,6 +294,10 @@ export const asText = (b: Blob) =>
     r.readAsDataURL(b)
   })
 
+/** The pictures of what customers have explained step by step, each with the request that it came with (see told.ts). */
+const asked = new Map<ID, ID>()
+export const withRequest = (request: ID, pictures: readonly ID[]): void => pictures.forEach((x) => void asked.set(x, request))
+
 /** A picture that is not on this device: found by the build it is in. */
 async function pictureFrom(id: string): Promise<string | undefined> {
   const me = useAccount.getState().me
@@ -296,9 +305,13 @@ async function pictureFrom(id: string): Promise<string | undefined> {
   const s = useStore.getState()
   // one just added is on the open build, and not in the list yet
   const on = s.index.filter((x) => x.pictures?.includes(id) || (x.id === openId() && s.project && pictureIds(s.project).includes(id)))
+  const look = s.project?.shared?.look
   const from = (await (await storage()).get<Record<ID, ID>>(LENT))?.[id]
+  // one that a customer took is with what they asked for, until the job that it has gone on is sent up with it
+  const told = s.project?.explains?.find((e) => (e.ask ?? e.sent) && e.steps.some((x) => x.pic === id))
+  const request = asked.get(id) ?? told?.ask ?? told?.sent
   // the same photo may be on several: a copy of a job, and the one that it was made from
-  for (const path of new Set([...on.map((m) => (me.role === 'customer' ? `copies/${m.id}/${id}` : `jobs/${addressOf(m, me.firm?.id ?? '').firm}/${id}`)), ...(from ? [`jobs/${from}/${id}`] : [])])) {
+  for (const path of new Set([...(look ? [`shown/${look}/${id}`] : []), ...(request && (me.role === 'customer' || asked.has(id)) ? [`requests/${request}/${id}.jpg`] : []), ...on.map((m) => (me.role === 'customer' ? `copies/${m.id}/${id}` : `jobs/${addressOf(m, me.firm?.id ?? '').firm}/${id}`)), ...(from ? [`jobs/${from}/${id}`] : []), ...(request ? [`requests/${request}/${id}.jpg`] : [])])) {
     const { data } = await db.storage.from(FILES).download(path)
     if (data) return asText(data)
   }
@@ -452,10 +465,15 @@ export const SEEN = 'requests-seen:'
 export async function countAsks(): Promise<void> {
   const me = useAccount.getState().me
   if (!me) return
-  const q = db.from('requests').select('id', { count: 'exact', head: true })
+  if (me.role !== 'customer') {
+    // the same as is counted once they have all been fetched (see requests.ts)
+    const { data, error } = await db.from('requests').select('status,offers,move_at,picked_at,done_at').eq('firm_id', me.firm!.id).in('status', ['sent', 'visit', 'accepted']).limit(500)
+    if (!error) useAccount.setState({ asks: (data as Request[]).filter((r) => toAnswer(r) || r.picked_at).length })
+    return
+  }
   // on a device new to them, only the last few weeks can be news
   const since = kept<string>(SEEN + me.id) ?? new Date(Date.now() - 21 * 86400000).toISOString()
-  const { count, error } = await (me.role === 'customer' ? q.in('status', ['visit', 'accepted', 'declined']).gt('answered_at', since) : q.eq('firm_id', me.firm!.id).in('status', ['sent', 'visit']))
+  const { count, error } = await db.from('requests').select('id', { count: 'exact', head: true }).gt('answered_at', since)
   if (!error) useAccount.setState({ asks: count ?? 0 })
 }
 
@@ -480,9 +498,21 @@ export async function lookForOffers(): Promise<void> {
   if (fresh.length && useStore.getState().project) useStore.getState().toast(fresh.length > 1 ? `You have been sent ${fresh.length} jobs. They are at the top of Home.` : `${fresh[0].by_name || fresh[0].by_firm} has sent you a job: ${fresh[0].name}. It is at the top of Home.`, 8000)
 }
 
+/** What other engineers have shared since it was last looked at, and for the creator, what anybody has written. */
+export async function countShown(): Promise<void> {
+  const me = useAccount.getState().me
+  if (!me || me.role === 'customer' || me.role === 'employee') return
+  const { count, error } = await db.from('shown').select('id', { count: 'exact', head: true }).eq('to_email', me.email).eq('ready', true).is('seen_at', null)
+  if (!error && count !== useAccount.getState().shown) useAccount.setState({ shown: count ?? 0 })
+  if (me.role !== 'creator') return
+  const { data, error: no } = await db.rpc('new_notes', { mine: writer(useStore.getState().settings) ?? '' })
+  if (!no) useAccount.setState({ written: (data as number | null) ?? 0 })
+}
+
 /** Fetched when it is wanted: it has the quotes and invoices with it, which most of this does without. */
 const lookForPapers = async () => (await import('./papers')).lookForPapers()
 const lookForFeedback = async () => (await import('./feedback')).lookForFeedback()
+const lookForBoards = async () => (await import('./boardPhoto')).lookForBoards()
 
 let running: Promise<void> | undefined
 let again = false
@@ -548,8 +578,11 @@ export function syncNow(sent = false): Promise<void> {
         }
         await part('requests', countAsks)
         await part('jobs sent to you', lookForOffers)
+        await part('shared notes', countShown)
         await part('quotes and invoices', lookForPapers)
         await part('feedback', lookForFeedback)
+        // whether boards can be read is something of its own: not being able to ask about it is no fault with saving
+        if (me.role === 'creator' || me.role === 'engineer') await lookForBoards().catch(() => {})
         // nothing here waits for it: how that part is getting on is no reason to hold up saving
         void countNews().catch(() => {})
         // sooner or later it has to stop and say how it got on: there is another go in a minute

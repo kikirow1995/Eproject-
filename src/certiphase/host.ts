@@ -82,6 +82,34 @@ export interface Held {
   path: string
 }
 
+/** A date that would suit a customer, or that they have been offered: the morning of it, the afternoon, or either. */
+export interface Suits {
+  day: string
+  half: '' | 'am' | 'pm'
+}
+/** Something that a customer has requested in EProject, and that is still to be agreed. */
+export interface Requested {
+  id: ID
+  title: string
+  /** What sort of thing it is, as it is said there. */
+  kind: string
+  who: string
+  phone: string
+  place: string
+  details: string
+  priority: boolean
+  /** It is agreed by giving it a date. What is not can only be answered there. */
+  dated: boolean
+  /** The dates that would suit them, the best first. */
+  days: Suits[]
+  /** The dates they have been offered: it is for them to choose one. */
+  offers: Suits[]
+  /** The date that has been agreed, and that they would like to change. */
+  moving: string | null
+  /** What they have been told so far. */
+  answer: string
+}
+
 export interface Host {
   me: { id: ID; name: string; email: string; boss: boolean }
   backend: Backend
@@ -125,10 +153,27 @@ export interface Host {
     certs(id: string): Promise<Issued[]>
     pdf(id: string, cert: string): Promise<{ blob: Blob; name: string }>
   }
+  /** What customers have requested in EProject, and answering it from here. Once one is accepted, its job and its visit are here by themselves. Only for the creator. */
+  requests?: {
+    /** The same list until something in it changes. */
+    now(): Requested[]
+    watch(told: () => void): () => void
+    /** Fetch them again. */
+    look(): void
+    accept(id: ID, on: Suits): Promise<void>
+    offer(id: ID, dates: Suits[], words: string): Promise<void>
+    /** The date stays as it was. */
+    keep(id: ID): Promise<void>
+    decline(id: ID): Promise<void>
+    /** Open it there, with a way back here kept in sight. */
+    open(id: ID): unknown
+  }
   /** Go back to EProject, for whoever has it as well: theirs may be a company of its own, with nothing to do with the jobs here. */
   back?: () => void
   /** Both are named along the top of every page there, so no way back is wanted on the pages here. */
   bar?: boolean
+  /** What has been said about EProject is on a page there. For whoever has it. */
+  feedback?: () => void
   /** Read what can be read of a certificate's PDF. Nothing, where it cannot be opened: it can be kept all the same. */
   readCertificate?: (pdf: File) => Promise<CertRead | undefined>
   /** Open a PDF to be read here. One that cannot be fails, with `password` where that is why. Without this, one is handed over to be opened elsewhere. */

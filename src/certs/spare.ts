@@ -7,9 +7,10 @@ import { isSpare, type Row } from './schema'
 const flat = (no: string | undefined) => (no ?? '').replace(/\s+/g, '').toUpperCase()
 /** The number of a way and which phase of it: "5 L2" is the second phase of way 5, and "5" is all of it. */
 const parts = (no: string | undefined): [way: number, phase: string] => [parseInt(flat(no), 10), /^\d+(L[123])$/.exec(flat(no))?.[1] ?? '']
-const clash = (a: string | undefined, b: string | undefined): boolean => {
+/** Whether two numbers are for the same way. */
+export const clash = (a: string | undefined, b: string | undefined): boolean => {
   const [[x, p], [y, q]] = [parts(a), parts(b)]
-  return x === y && (!p || !q || p === q)
+  return (x === y && (!p || !q || p === q)) || (!!flat(a) && flat(a) === flat(b))
 }
 
 /** The ways with nothing on them, where the board is one of the job's. */
@@ -25,16 +26,16 @@ export const unlisted = (rows: readonly Row[], ways: readonly string[]): string[
 
 /** The schedule with a line for each of these ways that has none, in among the others by its number. */
 export function withSpares(rows: readonly Row[], ways: readonly string[]): Row[] {
-  const out = [...rows]
-  for (const no of unlisted(rows, ways)) {
-    const [way, phase] = parts(no)
-    const at = out.findIndex((r) => {
-      const [w, ph] = parts(r.no)
-      return w > way || (w === way && ph > phase)
-    })
-    out.splice(at < 0 ? out.length : at, 0, { no, desc: 'Spare' })
-  }
-  return out
+  return unlisted(rows, ways).reduce<Row[]>((out, no) => slotIn(out, { no, desc: 'Spare' }), [...rows])
+}
+/** The schedule with this line in among the others by its number. The others stay in the order they are in. */
+export function slotIn(rows: readonly Row[], line: Row): Row[] {
+  const [way, phase] = parts(line.no)
+  const at = rows.findIndex((r) => {
+    const [w, ph] = parts(r.no)
+    return w > way || (w === way && ph > phase)
+  })
+  return at < 0 ? [...rows, line] : [...rows.slice(0, at), line, ...rows.slice(at)]
 }
 
 /** Put in by hand to say that a way is spare: no circuit of the job stands behind it. */

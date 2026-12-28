@@ -163,6 +163,9 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   for (const b of d.buildings) for (const l of b.levels) delete l.underlay
   // only what was marked for the client to see
   d.notebook = (d.notebook ?? []).filter((n) => n.client)
+  const told = (d.explains ?? []).filter((e) => e.client)
+  if (told.length) d.explains = told
+  else delete d.explains
   // one with nothing to say yet, in words or in a photo, is only begun
   d.observations = d.observations.filter((x) => isWritten(x) || (!!x.code && d.photos?.some((y) => y.on.t === 'obs' && y.on.id === x.id && !y.private)))
   d.certificates = o.certs === 'none' ? [] : o.certs === 'issued' ? d.certificates.filter((c) => c.status === 'issued' && !c.replacedBy) : d.certificates

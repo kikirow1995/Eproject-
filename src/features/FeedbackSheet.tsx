@@ -2,7 +2,7 @@
 
 import { Camera, Copy, Send, Share, X } from 'lucide-react'
 import { useState } from 'react'
-import { useAccount } from '../account/state'
+import { twoApps, useAccount } from '../account/state'
 import { useStore } from '../model/store'
 import { readPicture } from '../platform/pictures'
 import { Modal, Seg, Select, Text } from '../ui/kit'
@@ -15,6 +15,7 @@ const send = async (x: Feedback): Promise<boolean> => (__ACCOUNTS__ ? (await imp
 
 export default function FeedbackSheet() {
   const role = useAccount((s) => s.me?.role)
+  const both = useAccount((s) => twoApps(s.me))
   const draft = useTelling((s) => s.draft)!
   const trouble = useTelling((s) => s.trouble) ?? ''
   const [device] = useState(thisDevice)
@@ -55,7 +56,7 @@ export default function FeedbackSheet() {
 
   return (
     <Modal
-      title="Something about the app"
+      title={both ? 'Something about EProject' : 'Something about the app'}
       onClose={shut}
       footer={
         <>
@@ -83,7 +84,7 @@ export default function FeedbackSheet() {
     >
       <div className="col gap12">
         <p className="small muted">
-          {role === 'customer' ? 'This goes to whoever runs the app. For anything to do with your electrics, get in touch with your electrician.' : role ? 'This goes to whoever runs the app, and the answer comes back to your Feedback page.' : 'Write down what is wrong, or could be better, then copy it to send to whoever gave you the app.'}
+          {role === 'customer' ? 'This goes to whoever runs the app. For anything to do with your electrics, get in touch with your electrician.' : both ? 'This is about EProject. For anything about Certiphase, use Give feedback there: it comes to the same list, marked as Certiphase.' : role ? 'This goes to whoever runs the app, and the answer comes back to your Feedback page.' : 'Write down what is wrong, or could be better, then copy it to send to whoever gave you the app.'}
         </p>
         <Seg<FeedbackKind> value={draft.kind} onChange={(kind) => set({ kind })} options={(Object.keys(KINDS) as FeedbackKind[]).map((value) => ({ value, label: KINDS[value].label }))} />
         <Text label={KINDS[draft.kind].ask} area rows={4} value={draft.words} onChange={(words) => set({ words: words.slice(0, 4000) })} />

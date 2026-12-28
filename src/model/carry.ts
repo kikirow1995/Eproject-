@@ -2,7 +2,7 @@
 // fixed to it, the cables run in it, the walls that stop against it, and the
 // room on the other side of it. A wall between two rooms is one wall, whichever
 // of them it is moved from.
-import { add, centroid, closestOnSeg, dist, hasOwnWalls, interiorPoint, mul, norm, pointInPoly, polyArea, soundOutline, stairCount, stairLayout, stairRise, sub, v } from '../geom/geom'
+import { add, centroid, closestOnSeg, dist, goneWithLine, hasOwnWalls, interiorPoint, mul, norm, pointInPoly, polyArea, soundOutline, stairCount, stairLayout, stairRise, sub, v } from '../geom/geom'
 import { pointKind } from './catalog'
 import { shiftItem } from './notes'
 import { uid } from './ops'
@@ -204,33 +204,14 @@ export function carryAll(p: Project, l: Level, c: Carried, by: Vec2) {
   for (const q of c.roofs) if (parts?.[q.i]) parts[q.i].at = add(q.at, by)
 }
 
-/**
- * A wall has gone from `a0`–`b0` to `a1`–`b1`: what is fixed to it goes too.
- * Where one end has stayed put, things keep their distance from it, and are only
- * pushed along when the wall becomes too short for them.
- */
+/** A wall has gone from `a0`–`b0` to `a1`–`b1`: what is fixed to it goes too. */
 function follow(p: Project, l: Level, it: Fixed, a0: Vec2, b0: Vec2, a1: Vec2, b1: Vec2) {
   const x = itemOf(p, l, it.t, it.id, it.n)
-  if (!x) return
-  const L0 = dist(a0, b0)
-  const L1 = dist(a1, b1)
-  if (L0 < 0.05 || L1 < 0.05) return
-  const d0 = norm(sub(b0, a0))
-  const d1 = norm(sub(b1, a1))
-  const rel = sub(it.at, a0)
-  const s0 = rel.x * d0.x + rel.y * d0.y
-  const off = rel.x * -d0.y + rel.y * d0.x
-  const stayA = dist(a0, a1) < 1e-6
-  const stayB = dist(b0, b1) < 1e-6
-  let s = stayA ? s0 : stayB ? L1 - (L0 - s0) : (s0 / L0) * L1
-  // room for all of a door; but nothing is moved that was already closer to the corner than that
-  const lo = Math.min(it.half, s0)
-  const hi = L1 - Math.min(it.half, L0 - s0)
-  s = lo > hi ? L1 / 2 : Math.max(lo, Math.min(hi, s))
-  const to = v(a1.x + d1.x * s - d1.y * off, a1.y + d1.y * s + d1.x * off)
+  const to = x && goneWithLine(it.at, { a: a0, b: b0 }, { a: a1, b: b1 }, it.half)
+  if (!to) return
   if (it.t === 'point' || it.t === 'board') shiftItem(p, it.t, x as { id: ID; x: number; y: number }, to)
   else Object.assign(x, to)
-  if (it.t !== 'via' && it.t !== 'bend') x.angle = it.angle + Math.atan2(d1.y, d1.x) - Math.atan2(d0.y, d0.x)
+  if (it.t !== 'via' && it.t !== 'bend') x.angle = it.angle + Math.atan2(b1.y - a1.y, b1.x - a1.x) - Math.atan2(b0.y - a0.y, b0.x - a0.x)
 }
 
 /** The outline of a hand-drawn room has changed shape: what is fixed to its walls goes with them. */

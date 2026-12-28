@@ -3,9 +3,9 @@
 
 import { obsWhere, subjectOf, type Subject } from './notes'
 import { nowIso } from './ops'
-import type { ID, Photo, PhotoOn, Project } from './types'
+import type { ID, Photo, Project } from './types'
 
-export const photosOn = (p: Project, on: { t: PhotoOn; id?: ID }): Photo[] => (p.photos ?? []).filter((x) => x.on.t === on.t && (x.on.id ?? '') === (on.id ?? ''))
+export const photosOn = (p: Project, on: Photo['on']): Photo[] => (p.photos ?? []).filter((x) => x.on.t === on.t && (x.on.id ?? '') === (on.id ?? '') && (on.t !== 'roof' || (x.on.part ?? 0) === (on.part ?? 0)))
 
 export function addPhoto(p: Project, x: Pick<Photo, 'id' | 'w' | 'h' | 'on'> & Partial<Photo>): Photo {
   p.photos ??= []
@@ -26,7 +26,7 @@ export function removePhoto(p: Project, id: ID) {
 }
 
 /** What a photo is of, where that is, and how to get there. Undefined: it has gone. */
-export function photoSubject(p: Project, on: { t: PhotoOn; id?: ID }): Subject | undefined {
+export function photoSubject(p: Project, on: Photo['on']): Subject | undefined {
   if (on.t === 'obs') {
     const o = p.observations.find((x) => x.id === on.id)
     return o && { name: o.text || 'Observation', where: obsWhere(p, o), target: o.x !== undefined && o.buildingId ? { t: 'obs', id: o.id } : undefined }
@@ -34,7 +34,7 @@ export function photoSubject(p: Project, on: { t: PhotoOn; id?: ID }): Subject |
   if (on.t === 'note') {
     const n = p.notebook?.find((x) => x.id === on.id)
     if (!n) return undefined
-    const s = subjectOf(p, n.on)
+    const s = subjectOf(p, n.on, n.at)
     return { name: n.text || 'Note', where: n.on.t === 'job' ? '' : s?.name ?? '', target: n.at ? { t: 'note', id: n.id } : s?.target }
   }
   if (on.t === 'day') {
@@ -68,5 +68,7 @@ export function pictureIds(p: Project): ID[] {
     if (c.from) out.push(c.from.pdf.id)
   }
   for (const b of p.buildings) for (const l of b.levels) if (l.underlay) out.push(l.underlay.photoId)
+  // and those of what has been explained on it, step by step
+  for (const e of p.explains ?? []) for (const s of e.steps) out.push(s.pic)
   return [...new Set(out)]
 }

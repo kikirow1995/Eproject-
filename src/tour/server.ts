@@ -7,6 +7,7 @@ import { tidy } from '../account/contacts'
 import { paidUp } from '../account/state'
 import { today as localToday } from '../model/ops'
 import type { ID } from '../model/types'
+import { boardSaid } from './aBoard'
 
 export type Row = Record<string, any>
 export interface Tables {
@@ -20,8 +21,11 @@ export interface Tables {
   papers: Row[]
   requests: Row[]
   handed: Row[]
+  shown: Row[]
   feedback: Row[]
   settings: Row[]
+  board_reader: Row[]
+  board_reads: Row[]
 }
 type Table = keyof Tables
 /** What is kept beside the lists: photos, and the PDFs of quotes. One of these can be left to be made when it is first asked for. */
@@ -41,6 +45,7 @@ const person = (email: string) => t.profiles.find((p) => p.email === email)
 const creators = (): ID | undefined => t.profiles.find((p) => p.role === 'creator')?.firm_id
 /** A job that has not been deleted. What was sent of one that has is out of a customer's sight. */
 const there = (r: Row) => t.jobs.some((j) => j.firm_id === r.firm_id && j.id === r.job_id && !j.deleted_at)
+const shownToMe = (r: Row) => !!r.ready && r.to_email === me.email && !!me.firm_id
 const memberOf = (p: Row) => t.memberships.find((m) => (p.role === 'customer' ? m.customer_id === p.id : m.firm_id === p.firm_id))
 const canSee = (p: Row | undefined) => !!p && p.status === 'active' && (p.free || paidUp(memberOf(p)?.status))
 const no = (words: string): never => {
@@ -60,19 +65,23 @@ const SEES: Record<Table, (r: Row) => boolean> = {
   papers: (r) => ours(r) || (r.ready && mine(r) && there(r)),
   requests: (r) => r.customer_id === me.id || (r.status !== 'draft' && ours(r)),
   handed: (r) => r.from_firm === me.firm_id || (r.ready && r.to_email === me.email),
+  shown: (r) => ours({ firm_id: r.from_firm }) || shownToMe(r),
   feedback: (r) => boss() || r.user_id === me.id,
   settings: (r) => r.user_id === me.id,
+  board_reader: boss,
+  board_reads: (r) => r.owner_id === me.id,
 }
 const NEW: Partial<Record<Table, (r: Row) => Row>> = {
   jobs: () => ({ rev: 1, deleted_at: null, saved_at: now() }),
   copies: () => ({ shared_at: now(), by_name: me.name, to_name: '' }),
   papers: () => ({ ready: false, sent_at: now(), seen_at: null, answer: null, answered_at: null, paid_pence: 0 }),
   handed: () => ({ status: 'waiting', ready: false, sent_at: now(), by_name: me.name, by_email: me.email, by_firm: by(t.firms, me.firm_id)?.name ?? '' }),
+  shown: () => ({ ready: false, sent_at: now(), seen_at: null, to_name: '', title: '', place: '', by_id: me.id, by_name: me.name, by_email: me.email, by_firm: by(t.firms, me.firm_id)?.name ?? '' }),
   feedback: () => ({ user_id: me.id, status: 'new', talk: [], sent_at: now(), new_to_creator: true, new_to_them: false }),
   requests: (r) => {
     const c = by(t.copies, r.copy_id)
     const kind = r.kind ?? 'add'
-    const has = { kind, copy_id: null, title: '', details: '', place: '', done_by: '', done_on: null, files: [], wants: [], answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null, paid_at: null }
+    const has = { kind, copy_id: null, title: '', details: '', place: '', done_by: '', done_on: null, files: [], wants: [], explain: null, answer: '', visit_pence: null, visited_on: null, day: null, half: '', days: [], offers: [], priority: false, picked_at: null, move_at: null, done_at: null, answered_by: null, answered_at: null, paid_at: null }
     // about somebody else's job, it can still be asked of the creator
     const other = !!c && kind !== 'add' && r.firm_id !== c.firm_id && r.firm_id === creators()
     return { ...has, firm_id: other ? r.firm_id : (c?.firm_id ?? r.firm_id), job_firm: other ? c.firm_id : null, job_id: c?.job_id ?? null, job_name: c?.name ?? '', customer_id: me.id, fee_pence: kind === 'add' ? t.prices[0].request : 0, status: 'draft', created_at: now(), changed_at: now() }
@@ -82,7 +91,8 @@ const NEW: Partial<Record<Table, (r: Row) => Row>> = {
 const SAVED: Partial<Record<Table, (r: Row, was: Row) => Row>> = {
   jobs: (r) => ({ rev: r.rev + 1, saved_at: now() }),
   copies: () => ({ shared_at: now() }),
-  requests: () => ({ changed_at: now() }),
+  requests: (r, was) => ({ changed_at: now(), ...(JSON.stringify(r.days) !== JSON.stringify(was.days) ? { offers: [] } : {}) }),
+  shown: (r, was) => (r.data !== was.data ? { sent_at: now(), seen_at: null } : {}),
   papers: (r, was) => ({ ...(r.ready && !was.ready ? { sent_at: now(), seen_at: null } : {}), ...(r.total_pence !== was.total_pence ? { answer: null, answered_at: null } : {}) }),
 }
 
@@ -209,6 +219,10 @@ function contacts(): Row[] {
     if (x.from_firm === me.firm_id) add(x.to_email, 'engineer', x.to_name)
     else if (x.ready && x.to_email === me.email) add(x.by_email, 'engineer', x.by_name, x.by_firm)
   }
+  for (const x of t.shown) {
+    if (x.from_firm === me.firm_id) add(x.to_email, 'engineer', x.to_name)
+    else if (shownToMe(x)) add(x.by_email, 'engineer', x.by_name, x.by_firm)
+  }
   for (const j of t.jobs) if (!j.deleted_at && j.firm_id === me.firm_id) add(tidy(j.meta.client?.email ?? ''), 'customer', j.meta.client?.name)
   return [...out.values()].map((x) => {
     const p = person(x.email)
@@ -216,6 +230,19 @@ function contacts(): Row[] {
     return { ...x, name: p?.name || x.name, joined: !!p?.agreed_at, can_see: x.kind === 'customer' && canSee(p), free: x.kind === 'customer' ? !!p?.free : !!by(t.firms, p?.firm_id)?.free, id: boss() ? (p?.id ?? null) : null, ours: same, phone: p?.phone ?? '' }
   })
 }
+
+/** Every note and explained job in everybody's jobs, the newest first: for the creator only. */
+const everyNote = (): Row[] =>
+  !boss()
+    ? []
+    : t.jobs
+        .filter((j) => !j.deleted_at)
+        .flatMap((j) => [
+          ...((j.data.notebook ?? []) as Row[]).filter((n) => n.text?.trim()).map((item) => ({ kind: 'note', j, item })),
+          ...((j.data.explains ?? []) as Row[]).filter((e) => e.steps.length).map((item) => ({ kind: 'steps', j, item })),
+        ])
+        .map(({ kind, j, item }) => ({ kind, firm_id: j.firm_id, firm: by(t.firms, j.firm_id)?.name ?? '', of_mine: j.firm_id === me.firm_id, job_id: j.id, job: j.data.name ?? '', item, made: item.created ?? '' }))
+        .sort((a, b) => b.made.localeCompare(a.made))
 
 const CALLS: Record<string, (b: Row) => unknown> = {
   standing,
@@ -237,21 +264,31 @@ const CALLS: Record<string, (b: Row) => unknown> = {
   send_request: ({ request }) => answered(by(t.requests, request)!, { status: 'sent' }),
   answer_request: ({ request, outcome, words, visit, visited }) => {
     const r = requestFor(request)
-    if (outcome === 'sent') return answered(r, { status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, done_at: null, answered_by: null, answered_at: null })
+    const settled = { offers: [], picked_at: null, move_at: null }
+    if (outcome === 'sent') return answered(r, { ...settled, status: 'sent', answer: '', visit_pence: null, visited_on: null, day: null, half: '', done_at: null, answered_by: null, answered_at: null })
     if (outcome === 'accepted' && r.kind === 'add' && !r.files.length && !visited) no('It has no certificate, so an electrician has to check it first.')
-    return answered(r, { status: outcome, answer: words ?? '', visit_pence: visit ?? r.visit_pence, visited_on: outcome === 'visit' ? null : (visited ?? r.visited_on), day: outcome === 'declined' ? null : r.day, done_at: null, answered_by: me.id, answered_at: now() })
+    return answered(r, { ...settled, status: outcome, answer: words ?? '', visit_pence: visit ?? r.visit_pence, visited_on: outcome === 'visit' ? null : (visited ?? r.visited_on), day: outcome === 'declined' ? null : r.day, done_at: null, answered_by: me.id, answered_at: now() })
   },
   move_request: ({ request, what }) => {
     const r = requestFor(request)
-    const yes = r.kind !== 'add' && r.status !== 'accepted' && (!!what.day || !!what.done)
+    const offered = !!what.offers?.length
+    const yes = !offered && r.kind !== 'add' && r.status !== 'accepted' && (!!what.day || !!what.done)
+    if (what.seen) return void (r.picked_at = null)
     answered(r, {
-      ...('day' in what ? { day: what.day } : {}),
+      ...('day' in what ? { day: what.day, half: what.half ?? '' } : offered && r.status !== 'accepted' ? { day: null, half: '' } : {}),
+      ...(offered ? { offers: what.offers } : 'day' in what || 'stay' in what || what.done ? { offers: [] } : {}),
+      ...('day' in what || offered || 'stay' in what || 'done' in what ? { picked_at: null, move_at: null } : {}),
       ...('words' in what ? { answer: what.words ?? '' } : {}),
       ...('done' in what ? { done_at: what.done ? now() : null } : {}),
       ...('job' in what ? { job_id: what.job, job_name: what.name ?? '' } : {}),
       ...(yes ? { status: 'accepted' } : {}),
-      ...(yes || (r.status !== 'sent' && ['day', 'words', 'done'].some((k) => k in what)) ? { answered_by: me.id, answered_at: now() } : {}),
+      ...(yes || offered || (r.status !== 'sent' && ['day', 'stay', 'words', 'done'].some((k) => k in what)) ? { answered_by: me.id, answered_at: now() } : {}),
     })
+  },
+  choose_day: ({ request, chosen, which }) => void Object.assign(by(t.requests, request)!, { day: chosen, half: which ?? '', offers: [], picked_at: now(), move_at: null, status: 'accepted' }),
+  other_days: ({ request, suit, words }) => {
+    const r = by(t.requests, request)!
+    answered(r, { days: suit, offers: [], ...(r.status === 'accepted' ? { move_at: now() } : {}), ...(words ? { details: [r.details, words].filter(Boolean).join('\n') } : {}) })
   },
 
   see_paper: ({ paper }) => {
@@ -264,6 +301,15 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     Object.assign(x, { answer: said, answered_at: said ? now() : null, seen_at: x.seen_at ?? now() })
   },
   answer_handed: ({ sent, take }) => void (by(t.handed, sent)!.status = take ? 'taken' : 'declined'),
+
+  see_shown: ({ item }) => {
+    const x = by(t.shown, item)
+    if (x && shownToMe(x)) x.seen_at ??= now()
+  },
+  drop_shown: ({ item }) => void (t.shown = t.shown.filter((x) => x.id !== item || !shownToMe(x))),
+  every_note: everyNote,
+  new_notes: ({ mine }) => everyNote().filter((n) => n.made > (me.notes_seen ?? new Date(Date.now() - 14 * 86400000).toISOString()) && !n.item.ask && (!n.of_mine || !['', mine].includes(n.item.by ?? ''))).length,
+  seen_notes: () => void (boss() && (me.notes_seen = now())),
 
   say_feedback: ({ item, said }) => {
     const f = feedbackFor(item)
@@ -279,6 +325,10 @@ const CALLS: Record<string, (b: Row) => unknown> = {
     const f = feedbackFor(item)
     Object.assign(f, { status: step, new_to_creator: false, new_to_them: f.new_to_them || (step !== f.status && step !== 'new' && f.user_id !== me.id) })
   },
+  begin_board_read: ({ job, cert, about, pics }) => put('board_reads', { owner_id: me.id, job_id: job, cert_id: cert, about, pics, status: 'sending', found: null, why: null, cents: 0, made_at: now(), started_at: null, ended_at: null, taken_at: null }).id,
+  put_away_board_read: ({ read }) => void Object.assign(by(t.board_reads, read)!, { taken_at: now(), found: null }),
+  boards_this_month: () => (t.board_reads.length ? [{ name: me.name, firm: by(t.firms, me.firm_id)?.name ?? '', boards: t.board_reads.length, cents: t.board_reads.reduce((n, r) => n + r.cents, 0) }] : []),
+
   seen_feedback: ({ item }) => {
     const f = feedbackFor(item)
     if (boss()) f.new_to_creator = false
@@ -375,6 +425,14 @@ const DOES: Record<string, (b: Row) => unknown> = {
     return {}
   },
 }
+/** Boards read from photos. The one that is drawn for the demos is the only one that is ever sent, and what is on it is known. */
+const READS: Record<string, (r: Row | undefined) => unknown> = {
+  state: () => ({ on: true, may: !!me.firm_id, left: t.board_reader[0].most - t.board_reads.length }),
+  start: (r) => Object.assign(r!, { status: 'reading', started_at: now() }),
+  // long enough to be seen at it
+  look: (r) => Object.assign(r!, r!.status === 'reading' && Date.now() - Date.parse(r!.started_at) > 2500 ? { status: 'done', found: boardSaid(), cents: 31, ended_at: now() } : {}),
+  stop: (r) => Object.assign(r!, { status: 'stopped', ended_at: now() }),
+}
 function shut(b: Row, status: 'removed' | 'active'): void {
   if (b.firm === me.firm_id || b.id === me.id) no('You cannot remove yourself.')
   for (const p of t.profiles) if (b.firm ? p.firm_id === b.firm : p.id === b.id) p.status = status
@@ -423,6 +481,7 @@ export function openServer(tables: Tables, kept: Files, who: ID): MadeUp {
   return {
     db: client,
     ask: (fn, body) => {
+      if (fn === 'board') return structuredClone(READS[String(body.do)](by(t.board_reads, body.id)))
       const what = fn === 'billing' && body.do === 'package' ? 'pay-package' : String(body.do)
       return DOES[what]?.(body) ?? { done: true }
     },

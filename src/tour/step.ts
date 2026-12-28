@@ -38,7 +38,7 @@ export interface Step {
   /** Something kept in Settings that the step needs, put in for as long as the demo is on. */
   settings?: (s: Settings, p: Project) => void
   /** Buttons pressed and words typed on the page itself. */
-  act?: (h: Hand) => Promise<void>
+  act?: (h: Hand, c: Ctx) => Promise<void>
   /** How the screen is set after the change. */
   after?: UiPatch
   /** Fit the plan to the screen once the change is made. */
@@ -155,6 +155,9 @@ export const CLEAR: Partial<UI> = {
   noteShow: undefined,
   noteDraft: undefined,
   from: undefined,
+  explainId: undefined,
+  explaining: undefined,
+  through: undefined,
 }
 
 export const resolve = (u: UiPatch | undefined, c: Ctx, p: Project): Partial<UI> => (typeof u === 'function' ? u(c, p) : (u ?? {}))

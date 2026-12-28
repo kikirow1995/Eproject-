@@ -3,7 +3,7 @@
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
 
-import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+import { Box, BrickWall, CirclePlay, Clapperboard, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isLuminaire } from '../model/catalog'
 import { ensureGrounds } from '../model/site'
@@ -12,6 +12,7 @@ import type { Selection } from '../model/types'
 import { openTourMenu } from '../tour/state'
 import { useIsPhone } from '../ui/kit'
 import { sayRoom } from '../ui/room'
+import { startExplaining } from './explaining'
 import { pickKind } from './ItemTray'
 import { RoofIcon } from './Roof'
 
@@ -67,15 +68,16 @@ export const TOOLS: ToolDef[] = [
   { id: 'wish', label: 'Propose', icon: <HandHelping size={19} />, hint: '', group: 'elec', key: 'q' },
   { id: 'asset', label: 'Asset', icon: <Box size={19} />, hint: 'Tap where the asset is', group: 'more', key: 'a' },
   { id: 'obs', label: 'Observation', icon: <TriangleAlert size={19} />, hint: 'For the report: tap the item it is about, or the place', group: 'more', key: 'o' },
-  { id: 'note', label: 'Note', icon: <StickyNote size={19} />, hint: 'For yourself: tap the item it is about, or the place', group: 'more', key: 't' },
+  { id: 'note', label: 'Note', icon: <StickyNote size={19} />, hint: 'Tap what it is about: an item, a cable, a wall, a window, the floor, the ceiling, the roof — or any place', group: 'more', key: 't' },
+  { id: 'explain', label: 'Explain', icon: <Clapperboard size={19} />, hint: 'Tap what you want to talk about: a picture is taken of it, for you to say what needs doing', group: 'more', key: 'x' },
   { id: 'measure', label: 'Measure', icon: <Ruler size={19} />, hint: 'Drag between two places to measure', group: 'more', key: 'm' },
   { id: 'site', label: 'Site', icon: <LandPlot size={19} />, hint: 'Tap a building, then drag it to where it stands · its panel has its name and which way it is turned', group: 'more' },
 ]
 
 /** Tools that work on a wall looked at square-on. */
-export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset', 'wish']
+export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset', 'obs', 'note', 'explain', 'wish']
 /** Tools that something in hand goes in with. It stays in hand from the plan to 3D, to be put in from either; what is drawn with is put down. */
-export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'door', 'window', 'asset', 'obs', 'note', 'wish', 'measure']
+export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'door', 'window', 'asset', 'obs', 'note', 'explain', 'wish', 'measure']
 /** Tools for the fabric of a building: no use out on the grounds. */
 export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'area', 'label', 'trace']
 /** Tools for the slopes of a roof: only for an attic, which has no storey above it for stairs to go to. */
@@ -93,6 +95,7 @@ const GROUPS: { id: ToolGroup; label: string; icon: ReactNode }[] = [
 /** Take a tool up afresh. Where the buildings of a site stand is seen from over it, and not on foot inside one of them. */
 export function takeUp(tool: Tool) {
   const { ui, setUi } = useStore.getState()
+  if (tool === 'explain') return startExplaining()
   setUi({ tool, chainFrom: undefined, placeH: undefined, ...(tool === 'site' && ui.mode === 'walk' && { mode: '3d' as const }) })
   // what was said about the last thing done goes: its Undo is not to be under a finger that has begun on the next
   if (tool !== 'select') useStore.setState({ said: undefined })
@@ -253,7 +256,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
     const pillar = onGrounds && t.id === 'board'
     // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
     const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : () => takeUp(t.id)
-    const says = pillar ? 'Feeder pillar' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
+    const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'Explain a job step by step: point at each thing and say what needs doing' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
     return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && isSite ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point'), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
   }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }
@@ -283,6 +286,8 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
 
   const fits = Math.max(3, (room - 30) / 46)
 
+  // while a job is being explained the drawing has the page, and what there is to press is all in the one bar (see ExplainBits.tsx)
+  if (ui.tool === 'explain') return <div ref={ref} hidden className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'}`} />
   if (shut)
     return (
       <div ref={ref} className={`float toolbar dock ${bar ? 'dk-bar' : 'dk-side'} dk-shut`}>

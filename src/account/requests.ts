@@ -2,95 +2,27 @@
 // their build. The same list serves both sides of it, the customer's and the electrician's.
 
 import { create } from 'zustand'
-import { dayWord } from '../model/dates'
 import { useStore } from '../model/store'
-import type { ID, ProjectMeta } from '../model/types'
+import type { Half, Suit } from '../model/suits'
+import type { Explain, ID, ProjectMeta } from '../model/types'
 import type { Want } from '../model/wishes'
 import { keep } from '../platform/kept'
 import { db } from './api'
+import { type AskKind, canChange, type Request, toAnswer } from './asks'
 import { allUp } from './share'
 import { useAccount } from './state'
 import { countAsks, SEEN } from './sync'
 
-export type AskKind = 'add' | 'work' | 'fault' | 'test'
-export interface SentFile {
-  path: string
-  name: string
-  size: number
-}
-export interface Request {
-  id: ID
-  /** Somebody else's work to be put on their build is the only one there is anything to pay for. */
-  kind: AskKind
-  copy_id: ID | null
-  firm_id: ID
-  /** Null: it is about no job yet. */
-  job_id: ID | null
-  job_name: string
-  /** Whose job it is, where it is not the company that was asked. */
-  job_firm?: ID | null
-  customer_id: ID
-  title: string
-  details: string
-  place: string
-  done_by: string
-  done_on: string | null
-  files: SentFile[]
-  /** What they would like, shown in its place on their build (see model/wishes.ts). Not there until the database has been brought up to date. */
-  wants?: unknown
-  fee_pence: number
-  paid_at: string | null
-  status: 'draft' | 'sent' | 'visit' | 'accepted' | 'declined'
-  answer: string
-  visit_pence: number | null
-  visited_on: string | null
-  /** The day somebody is coming. */
-  day: string | null
-  done_at: string | null
-  answered_at: string | null
-  /** The customer has put something right since it was sent. */
-  changed_at: string | null
-  created_at: string
-}
+export * from './asks'
+
 export interface Asker {
   name: string
   email: string
   phone: string
 }
 
-export const KIND: Record<AskKind, string> = { add: 'Work by somebody else', work: 'New work', fault: 'Something wrong', test: 'A test' }
-
 /** Kept once it has been fetched, so that the page comes up with what it had the last time, and is then brought up to date. */
 export const useRequests = create<{ list?: Request[]; people: Record<ID, Asker>; firms: Record<ID, string>; wrong: boolean }>(() => ({ people: {}, firms: {}, wrong: false }))
-
-/** It is waiting for the electrician to say something, or for a visit. */
-export const toAnswer = (r: Request): boolean => r.status === 'sent' || r.status === 'visit'
-/** It has been said yes to, and is still to be done. */
-export const toDo = (r: Request): boolean => r.status === 'accepted' && !r.done_at
-
-/** How it stands, as a word or two, for whichever side is looking. */
-export function stands(r: Request, ours: boolean, today: string): [tone: string, words: string] {
-  if (r.status === 'draft') return ['', r.kind === 'add' && ours ? 'Not paid for yet' : 'Not sent yet']
-  if (r.status === 'declined') return ['bad', ours ? 'Turned down' : r.kind === 'add' ? 'Not accepted' : 'They cannot do it']
-  if (r.done_at) return ['ok', r.kind === 'add' ? 'On the build' : 'Done']
-  if (r.day) {
-    const when = dayWord(r.day, today)
-    return [r.day < today ? 'warn' : 'accent', ours ? `Booked for ${when}` : `Coming ${/^(to|yes)/.test(when) ? when : `on ${when}`}`]
-  }
-  if (r.status === 'visit') return ['warn', ours ? 'Visit to do' : 'Needs a visit']
-  if (r.status === 'accepted') return ['ok', ours ? 'Said yes' : r.kind === 'add' ? 'Accepted' : 'They said yes']
-  return ['blue', ours ? 'To answer' : 'With your electrician']
-}
-
-/** The ones to answer, what has gone wrong before the rest and the longest waiting first; then what has been promised, by the day; then what is over, the latest first. */
-export function inOrder(list: readonly Request[]): { answer: Request[]; coming: Request[]; over: Request[] } {
-  const at = (r: Request) => r.paid_at ?? r.created_at
-  return {
-    answer: list.filter(toAnswer).sort((a, b) => Number(b.kind === 'fault') - Number(a.kind === 'fault') || at(a).localeCompare(at(b))),
-    coming: list.filter(toDo).sort((a, b) => (a.day ?? '9').localeCompare(b.day ?? '9') || at(a).localeCompare(at(b))),
-    over: list.filter((r) => !toAnswer(r) && !toDo(r)).sort((a, b) => (b.done_at ?? b.answered_at ?? at(b)).localeCompare(a.done_at ?? a.answered_at ?? at(a))),
-  }
-}
 
 const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
   if (r.error) throw new Error(r.error.message)
@@ -113,8 +45,9 @@ export async function lookForRequests(): Promise<void> {
     }
     useRequests.setState({ list, people, firms, wrong: false })
     // the same as is counted between times (see sync.ts)
-    if (ours) useAccount.setState({ asks: list.filter((r) => r.firm_id === me.firm?.id && toAnswer(r)).length })
+    if (ours) useAccount.setState({ asks: list.filter((r) => r.firm_id === me.firm?.id && (toAnswer(r) || r.picked_at)).length })
     else void countAsks()
+    if (ours) void import('./requestDays').then((m) => m.followDays()).catch((e) => console.warn('The days could not be gone through:', e))
   } catch (e) {
     console.warn('Requests could not be fetched:', e)
     useRequests.setState({ wrong: true })
@@ -139,8 +72,19 @@ async function then(work: PromiseLike<{ data: unknown; error: { message: string 
 export const answerIt = (r: Request, outcome: 'sent' | 'visit' | 'accepted' | 'declined', o: { words?: string; visit?: number; visited?: string } = {}): Promise<void> =>
   then(db.rpc('answer_request', { request: r.id, outcome, words: o.words?.trim() ?? '', visit: o.visit ?? null, visited: o.visited ?? null }))
 
-/** The day somebody is coming, what to tell them, that it is done, or the job it is on now. */
-export const moveIt = (r: Pick<Request, 'id'>, what: { day?: string | null; words?: string; done?: boolean; job?: ID; name?: string }): Promise<void> => then(db.rpc('move_request', { request: r.id, what }))
+/** The day somebody is coming, others that they could, that it stays as it is, what to tell them, that it is done, or the job it is on now. */
+export const moveIt = (r: Pick<Request, 'id'>, what: { day?: string | null; half?: Half; offers?: Suit[]; stay?: true; words?: string; done?: boolean; job?: ID; name?: string }): Promise<void> => then(db.rpc('move_request', { request: r.id, what }))
+/** The customer chooses one of the days they were offered. */
+export const chooseDay = (r: Pick<Request, 'id'>, s: Suit): Promise<void> => then(db.rpc('choose_day', { request: r.id, chosen: s.day, which: s.half }))
+/** The customer says which other days would do. */
+export const otherDays = (r: Pick<Request, 'id'>, suit: Suit[], words: string): Promise<void> => then(db.rpc('other_days', { request: r.id, suit, words }))
+/** Somebody has been shown which day the customer chose. It stays on the page until that is next looked at. */
+export async function sawPicks(): Promise<void> {
+  const mine = useAccount.getState().me?.firm?.id
+  const fresh = (useRequests.getState().list ?? []).filter((r) => r.firm_id === mine && r.picked_at)
+  for (const r of fresh) await db.rpc('move_request', { request: r.id, what: { seen: true } })
+  if (fresh.length) await countAsks()
+}
 
 /** It is on this job now. The account has to have the job before it can be told so: that may take a moment, and is no reason to wait. */
 export function putOnJob(r: Pick<Request, 'id'>, job: ID, name: string): void {
@@ -193,6 +137,8 @@ export interface Asking {
   details?: string
   /** What they have shown on their build. */
   wants?: Want[]
+  /** And what they have explained there step by step. */
+  explain?: Explain
   /** One that has been asked already, to be put right or finished. */
   was?: Request
 }
@@ -205,7 +151,7 @@ export async function changeSent(id: ID, wish?: ID): Promise<void> {
   const was = mine()
   const { toast } = useStore.getState()
   if (!was) return toast('There is no connection just now, so it cannot be changed.')
-  if (!toAnswer(was)) return toast('They have answered this already. Ask for something more, or ring them.', 6000)
+  if (!canChange(was)) return toast('They have answered this already. Ask for something more, or ring them.', 6000)
   if (wish && was.copy_id) return (await import('./proposing')).propose(was.copy_id, { was, change: true, at: wish })
   askFor({ was })
 }

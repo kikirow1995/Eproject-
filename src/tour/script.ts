@@ -26,6 +26,7 @@ import { newCertificate } from '../certs/autofill'
 import { pricesFor } from './firm'
 import { DEMO_ID, DEMO_NAME } from './house'
 import { door, E, F, G, hit, house, level, N, on, pick, put, room, S, scene, W, win } from './making'
+import { pointOut } from './point'
 import { box as boxOf, CLEAR, first, makeShow, nav, resolve, T, type Ctx, type Section, type UiPatch } from './step'
 
 export { DEMO_ID, DEMO_NAME }
@@ -1266,6 +1267,22 @@ const SECTIONS: Section[] = [
           addNote(p, { kind: 'waiting', who: 'Plasterer', on: { t: 'room', id: c.id.kitchen }, text: 'Waiting for the plasterer to skim the ceiling before the downlights go in.' })
           addNote(p, { kind: 'note', on: { t: 'board', id: c.id.cu }, text: 'Main switch is on the left. Torch kept on the shelf above.', client: true })
         },
+      },
+      {
+        title: 'Explain a job step by step',
+        say: 'Tap Explain, then a cable, a wall, anything, on the plan, in 3D or on foot. It takes a picture with a ring round it, and you say what needs doing. Then the next. Share the steps, or go through them on the spot.',
+        at: T('tool-explain'),
+        ui: scene('g', { dockGroup: 'more' }),
+        act: async (h, c) => {
+          await h.tap(T('tool-explain'))
+          await h.wait(400)
+          await pointOut(h, { t: 'board', id: c.id.cu })
+          await h.type(T('step-words'), 'Fit an RCBO here for the new circuit to the garden room')
+          await h.wait(700)
+          await h.tap('.step-sheet button{Finish}')
+          await h.find('.explain-play')
+        },
+        then: '.explain-play',
       },
       {
         title: 'Find anything',

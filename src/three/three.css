@@ -535,6 +535,10 @@
   }
 }
 @media (max-height: 520px) and (min-width: 520px) {
+  /* the panel of what they have come to is up, in the same place, and says what it is */
+  .workspace:has(> .inspector) .hud-top.come {
+    display: none;
+  }
   /* not the height for them all one under another */
   .hud-more {
     display: grid;

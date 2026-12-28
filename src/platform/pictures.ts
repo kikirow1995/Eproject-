@@ -29,7 +29,16 @@ const keep = (key: string, data: string) => {
   while (recent.size > 160) recent.delete(recent.keys().next().value!)
 }
 
-function draw(src: CanvasImageSource, w: number, h: number, side: number, type: string, quality: number): Picture {
+/** A part of a picture, each side of it a part of the whole from 0 to 1. */
+export interface Crop {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+function draw(src: CanvasImageSource, wide: number, high: number, side: number, type: string, quality: number, only?: Crop): Picture {
+  const [w, h] = only ? [wide * only.w, high * only.h] : [wide, high]
   const k = Math.min(1, side / Math.max(w, h))
   const c = document.createElement('canvas')
   c.width = Math.max(1, Math.round(w * k))
@@ -40,7 +49,8 @@ function draw(src: CanvasImageSource, w: number, h: number, side: number, type: 
   g.fillStyle = '#fff'
   g.fillRect(0, 0, c.width, c.height)
   g.imageSmoothingQuality = 'high'
-  g.drawImage(src, 0, 0, c.width, c.height)
+  if (only) g.drawImage(src, (-only.x * c.width) / only.w, (-only.y * c.height) / only.h, c.width / only.w, c.height / only.h)
+  else g.drawImage(src, 0, 0, c.width, c.height)
   const out = { data: c.toDataURL(type, quality), w: c.width, h: c.height }
   // phones are slow to give the memory of a canvas back unless it is emptied
   c.width = c.height = 0
@@ -57,12 +67,31 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 /** A picture from the camera or a file, the right way up and brought down to a sensible size. */
-export async function readPicture(file: Blob, side = SIDE, quality = 0.8): Promise<Picture> {
+export async function readPicture(file: Blob, side = SIDE, quality = 0.8, only?: Crop): Promise<Picture> {
   const url = URL.createObjectURL(file)
   try {
     const img = await loadImage(url)
     if (!img.naturalWidth || !img.naturalHeight) throw new Error('That file could not be read as a picture')
-    return draw(img, img.naturalWidth, img.naturalHeight, side, 'image/jpeg', quality)
+    return draw(img, img.naturalWidth, img.naturalHeight, side, 'image/jpeg', quality, only)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** Several pictures out of one file, which is only opened once: the whole of it at one size, parts of it at another. `want` is asked once it is known how big it is. */
+export async function readPictures(file: Blob, want: (w: number, h: number) => { side: number; quality: number; only?: Crop }[]): Promise<Picture[]> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await loadImage(url)
+    const [w, h] = [img.naturalWidth, img.naturalHeight]
+    if (!w || !h) throw new Error('That file could not be read as a picture')
+    const out: Picture[] = []
+    for (const x of want(w, h)) {
+      out.push(draw(img, w, h, x.side, 'image/jpeg', x.quality, x.only))
+      // each is a good few million pixels: let the page breathe in between
+      await new Promise((r) => setTimeout(r))
+    }
+    return out
   } finally {
     URL.revokeObjectURL(url)
   }

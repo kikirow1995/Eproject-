@@ -1,6 +1,6 @@
 // Who to turn to: a customer's own electrician, with a way to ring them, write to them, or ask for something.
 
-import { HandHelping, Globe, HardHat } from 'lucide-react'
+import { CalendarPlus, Globe, HardHat } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { Reach } from '../features/Who'
 import { useStore } from '../model/store'
@@ -29,7 +29,7 @@ export function YourElectrician() {
           <div className="acts">
             {x.id && (
               <button className="btn primary" onClick={() => askFor(list.length > 1 ? { firm: x.id } : {})} data-tour="ask">
-                <HandHelping size={16} /> Ask for something
+                <CalendarPlus size={16} /> Request a job
               </button>
             )}
             <Reach phone={x.phone} email={x.email} />

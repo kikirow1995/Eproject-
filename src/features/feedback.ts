@@ -55,6 +55,12 @@ const SCREENS: Partial<Record<UI['screen'], string>> = {
 }
 const VIEWS: Record<UI['mode'], string> = { '2d': 'Plan', '3d': '3D', walk: 'Walk' }
 
+/** There are two apps in one here, and the page that something is said about has the other one's name in front of it. */
+export type AppName = 'eproject' | 'certiphase'
+export const APPS: Record<AppName, string> = { eproject: 'EProject', certiphase: 'Certiphase' }
+export const appOf = (place: string): AppName => (/^Certiphase(:|$)/.test(place) ? 'certiphase' : 'eproject')
+export const pageOf = (place: string): string => place.replace(/^Certiphase(: |$)/, '')
+
 /** Every page there is to choose from. `theirs`: the ones a customer has. */
 export const PLACES: { name: string; theirs?: boolean }[] = [
   { name: 'Home', theirs: true },

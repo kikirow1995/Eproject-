@@ -4,7 +4,7 @@
 // snags, each pinned to what it is about. Tick them off as they are dealt with,
 // or, where the job is drawn, go straight to the place each is about.
 
-import { CalendarPlus, Check, Eye, FileText, Footprints, MapPin, NotebookText, Plus, Search, Trash2, X } from 'lucide-react'
+import { CalendarPlus, Check, Eye, FileText, Footprints, MapPin, NotebookText, Plus, Search, Share2, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { noteDates } from '../model/dates'
@@ -15,8 +15,11 @@ import { calendarFile } from '../platform/calendar'
 import { OBS_COLOR } from '../plan/symbols'
 import { Empty, Modal, Seg, fmtDate } from '../ui/kit'
 import { FaultCard, useFaults } from './Faults'
+import { ExplainList } from './ExplainBits'
 import { ObsEditor } from './Inspector'
 import { NoteEditor, QuickNote, Remarks } from './NoteBits'
+import { SharedWith } from './SharedWith'
+import { shareIt } from './shareNote'
 import { CompanyStrip } from '../ui/Company'
 import { PutAway, ScaleOffer } from '../ui/Heed'
 import { putAway } from '../model/away'
@@ -65,6 +68,7 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
   // what an issued certificate says stays said, and the daily log is changed on its own page
   const issued = useStore((s) => v.source === 'cert' && s.project?.certificates.find((c) => c.id === v.id)?.status === 'issued')
   const canDrop = !ro && v.source !== 'day' && !issued
+  const mine = !ro && v.source === 'notebook'
   const late = v.due && v.open && v.due < today()
   return (
     <div ref={ref} className={`note-card wraps ${v.done ? 'done' : ''} ${mark ? 'mark' : ''}`} style={{ ['--k' as string]: color }} onClick={() => onOpen(v)}>
@@ -101,6 +105,7 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
                 <Eye size={12} style={{ verticalAlign: -2 }} /> client
               </span>
             )}
+            {mine && <SharedWith id={v.id} />}
           </div>
         </div>
       </div>
@@ -144,6 +149,19 @@ function NoteCard({ v, ro, mark, onOpen }: { v: NoteView; ro: boolean; mark: boo
             </button>
           </>
         )}
+        {mine && (
+          <button
+            className="icon-btn sm"
+            title="Share this note"
+            aria-label="Share this note"
+            onClick={(e) => {
+              e.stopPropagation()
+              shareIt({ kind: 'note', id: v.id })
+            }}
+          >
+            <Share2 size={16} />
+          </button>
+        )}
         {canDrop && (
           <button
             className="icon-btn sm"
@@ -182,6 +200,8 @@ export function NotesTab() {
   const marked = useStore((s) => s.ui.noteId)
   const [show, setShow] = useState<Show>('open')
   const drawn = !p.only
+  /** Only what one other engineer has shared is here: there is nothing to pick out. */
+  const look = !!p.shared?.look
   const kind = useStore((s) => s.ui.noteShow ?? 'any')
   const setKind = (noteShow: KindFilter) => act().setUi({ noteShow })
   const [allFaults, setAllFaults] = useState(false)
@@ -201,7 +221,7 @@ export function NotesTab() {
   useEffect(() => {
     if (!marked) return
     const v = all.find((x) => x.key === marked)
-    if (v && (show === 'open' ? !v.open : show === 'done' && !v.done)) setShow('all')
+    if (v && (show === 'open' ? v.done : show === 'done' && !v.done)) setShow('all')
     setKind('any')
     setWho(undefined)
     setQ('')
@@ -214,7 +234,8 @@ export function NotesTab() {
     const s = q.trim().toLowerCase()
     return all.filter((v) => {
       // looked for by its words, it is found whether or not it is done with
-      if (!s && show === 'open' && !v.open) return false
+      // what asks for nothing — a pipe lies here, this wall is plasterboard — is kept in sight under what does
+      if (!s && show === 'open' && v.done && !look) return false
       if (!s && show === 'done' && !v.done) return false
       if (kind !== 'any') {
         if (kind === 'fault') return false
@@ -224,7 +245,7 @@ export function NotesTab() {
       if (s && !`${v.text} ${v.about} ${v.where} ${v.who ?? ''} ${v.by ?? ''}`.toLowerCase().includes(s)) return false
       return true
     })
-  }, [all, show, kind, who, q])
+  }, [all, show, kind, who, q, look])
 
   const faults = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -232,6 +253,7 @@ export function NotesTab() {
     return everyFault.filter((f) => (kind === 'fault' || f.level !== 'info') && (!s || `${f.title} ${f.text} ${f.where}`.toLowerCase().includes(s)))
   }, [everyFault, show, kind, who, q])
   const FEW = 5
+  const [toDo, toKnow] = show === 'open' && !q.trim() ? [list.filter((v) => v.open), list.filter((v) => !v.open)] : [list, []]
   const cut = kind === 'any' && !allFaults && !q.trim() && faults.length > FEW + 1
 
   const editObs = (id: string) => {
@@ -259,24 +281,27 @@ export function NotesTab() {
   return (
     <>
       <div className="topbar">
-        <div className="title ellipsis desk-only">{drawn ? 'Notes, observations and faults' : 'Notes and observations'}</div>
+        <div className={`title ellipsis ${look ? '' : 'desk-only'}`}>{look ? 'Shared with you' : drawn ? 'Notes, observations and faults' : 'Notes and observations'}</div>
         <span className="grow" />
         <UndoRedo />
-        <Seg<Show>
-          value={show}
-          onChange={setShow}
-          options={[
-            { value: 'open', label: `To deal with${nOpen ? ` ${nOpen}` : ''}` },
-            { value: 'all', label: 'All' },
-            { value: 'done', label: `Done${nDone ? ` ${nDone}` : ''}` },
-          ]}
-        />
+        {!look && (
+          <Seg<Show>
+            value={show}
+            onChange={setShow}
+            options={[
+              { value: 'open', label: `To deal with${nOpen ? ` ${nOpen}` : ''}` },
+              { value: 'all', label: 'All' },
+              { value: 'done', label: `Done${nDone ? ` ${nDone}` : ''}` },
+            ]}
+          />
+        )}
       </div>
       <div className="page">
         <div className="page-inner col gap12" style={{ maxWidth: 900 }}>
           <CompanyStrip phone />
           {!ro && <QuickNote pick onAdded={(n) => act().setUi({ noteId: `n:${n.id}` })} />}
-          <div className="row wrap" style={{ gap: 6 }}>
+          <ExplainList />
+          <div className="row wrap" style={{ gap: 6 }} hidden={look}>
             <div className="find-box" style={{ flex: '1 1 180px' }}>
               <Search size={15} className="find-glass" />
               <input className="input" placeholder="Search this page" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search notes, observations and faults" data-free />
@@ -371,7 +396,11 @@ export function NotesTab() {
             )
           ) : (
             <div className="col" style={{ gap: 6 }}>
-              {list.map((v) => (
+              {toDo.map((v) => (
+                <NoteCard key={v.key} v={v} ro={ro} mark={marked === v.key} onOpen={open} />
+              ))}
+              {toKnow.length > 0 && toDo.length + faults.length > 0 && <div className="tiny faint note-know">Good to know</div>}
+              {toKnow.map((v) => (
                 <NoteCard key={v.key} v={v} ro={ro} mark={marked === v.key} onOpen={open} />
               ))}
             </div>

@@ -4,7 +4,7 @@
 
 import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, ClipboardCheck, DatabaseZap, Eraser, FileDown, ListPlus, Lock, MoreHorizontal, PenLine, Plus, RefreshCw, Send, Trash2, Wrench } from 'lucide-react'
 import { original } from 'immer'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { uid } from '../model/ops'
 import { settingsOn } from '../model/company'
 import { readOnly, useProject, useStore } from '../model/store'
@@ -12,6 +12,7 @@ import type { Certificate, ID } from '../model/types'
 import { useKept } from '../platform/kept'
 import { confirmDialog, fmtDate, NumInput, PHONE, useIsPhone, useScreen } from '../ui/kit'
 import { Logo } from '../ui/Company'
+import { twice } from '../ui/lazy'
 import { CheckModal, PullModal, ScopeModal } from './CertDialogs'
 import { NewFrom } from './NewCert'
 import { amend, deleteCertificate, lookAtPdf, ontoRegister, startRemedial } from './actions'
@@ -49,6 +50,9 @@ import { SaveTemplate, UseTemplate } from './TemplateSheets'
 import { UsualSheet } from './UsualSheet'
 import { UndoRedo } from '../ui/Undo'
 
+/** Having the circuits filled in from photos of the board. It goes through the account, so it is there for whoever has one. */
+const PhotoButton = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/PhotoButton'))) : undefined
+
 /** A phone, whichever way it is held: the list of the parts beside the form gives its room to the form there, and there is a box to choose one from instead. The same words are in styles.css, by .cert-layout. */
 const TIGHT = `${PHONE}, (max-height: 520px) and (max-width: 1000px)`
 
@@ -63,7 +67,7 @@ const TESTED_BY: FieldDef[] = [
   { id: 'byDate', label: 'Date tested', type: 'date' },
 ]
 
-export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfresh, found, bare }: { /** A template: what the boards and circuits are, with nowhere for readings. */ bare?: boolean; data: Data; set: SetFn; locked: boolean; /** Only the boxes that have been given something to say. */ only?: boolean; goto?: GoTo; /** Left out where the job has no circuits of its own. */ onPull?: () => void; onAcross?: () => void; onAfresh?: () => void; found: boolean }) {
+export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfresh, found, bare, photo }: { /** The button for filling the schedules in from a photo: whether there is nothing on them yet, and what to do once there is. */ photo?: (first: boolean, done: (board: ID) => void) => ReactNode; /** A template: what the boards and circuits are, with nowhere for readings. */ bare?: boolean; data: Data; set: SetFn; locked: boolean; /** Only the boxes that have been given something to say. */ only?: boolean; goto?: GoTo; /** Left out where the job has no circuits of its own. */ onPull?: () => void; onAcross?: () => void; onAfresh?: () => void; found: boolean }) {
   const list = boards(data)
   const [usual, setUsual] = useState(false)
   const readings = list.some((b) => b.circuits.some(hasReadings))
@@ -82,6 +86,7 @@ export function Boards({ data, set, locked, only, goto, onPull, onAcross, onAfre
   return (
     <div className="col gap12">
       <div className="row wrap cx-edit" style={{ gap: 6 }}>
+        {photo?.(!list.some((b) => b.circuits.length), (id) => setShown((s) => ({ ...s, [id]: true })))}
         {onPull && (
           <button type="button" className="btn sm" onClick={onPull} title="The boards, the circuits and the readings on the Test tab">
             <DatabaseZap size={14} /> Bring in from the job
@@ -721,7 +726,7 @@ function Editor({ cert, form }: { cert: Certificate; form: FormDef }) {
               {s.kind === 'boards' || s.kind === 'table' ? (
                 <div className={locked ? 'cx-shut' : undefined}>
                   {s.kind === 'boards' ? (
-                    <Boards data={data} set={set} locked={locked} only={!!cert.from && !mend} goto={goto} onPull={build && !mend ? () => openPull() : undefined} onAcross={closed || !p.circuits.length ? undefined : () => setSheet('across')} onAfresh={mend ? undefined : () => void afresh()} found={form.id === 'eicr'} />
+                    <Boards data={data} set={set} locked={locked} only={!!cert.from && !mend} goto={goto} onPull={build && !mend ? () => openPull() : undefined} onAcross={closed || !p.circuits.length ? undefined : () => setSheet('across')} onAfresh={mend ? undefined : () => void afresh()} found={form.id === 'eicr'} photo={PhotoButton && !locked && !closed && !mend ? (first, done) => <Suspense><PhotoButton cert={cert.id} form={form.id} data={data} set={set} first={first} onDone={done} /></Suspense> : undefined} />
                   ) : (
                     <SchedGrid columns={s.columns} rows={rows(data, s.id)} addLabel={s.addLabel} mark={`t-${s.id}`} locked={locked} onChange={(r, key) => set((d) => void (d[tblKey(s.id)] = r), key && `tbl${s.id}${key}`)} />
                   )}

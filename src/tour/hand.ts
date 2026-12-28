@@ -12,6 +12,8 @@ export interface Hand {
   type(at: string, words: string): Promise<void>
   /** Choose one of a drop-down. */
   choose(at: string, value: string): Promise<void>
+  /** Put a file in a box that takes them, as if it had been picked from the ones on the device. */
+  give(at: string, file: File): Promise<void>
   /** Bring something into view and point at it. */
   look(at: string): Promise<void>
   /** Something on the page, once it is there. */
@@ -147,6 +149,16 @@ export function makeHand(quick: boolean, speed: () => number, stopped: () => boo
       if (!quick) pressDown()
       await wait(170)
       fill(el, value)
+      await wait(260)
+    },
+    async give(at, file) {
+      const el = (await go(at)) as HTMLInputElement
+      if (!quick) pressDown()
+      await wait(170)
+      const x = new DataTransfer()
+      x.items.add(file)
+      el.files = x.files
+      el.dispatchEvent(new Event('change', { bubbles: true }))
       await wait(260)
     },
   }

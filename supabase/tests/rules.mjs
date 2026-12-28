@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 
 const API = process.env.API ?? 'http://127.0.0.1:54321'
-const { ANON, SERVICE, DB = 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', CARDS = 'http://127.0.0.1:5199' } = process.env
+const { ANON, SERVICE, DB = 'postgresql://postgres:postgres@127.0.0.1:54322/postgres', CARDS = 'http://127.0.0.1:5199', CLAUDE = 'http://127.0.0.1:5198' } = process.env
 const run = Date.now().toString(36)
 const mail = (x) => `${x}-${run}@example.com`
 let ok = 0
@@ -83,7 +83,7 @@ is('cannot change the prices', (await anna.set('prices?only_row=eq.true', { cust
 is('sees only their own firm', (await anna.get('firms?select=id')).data, [{ id: firmA }])
 is('sees only their own people', (await anna.get('profiles?select=id')).rows, 1)
 is('somebody signed out sees the prices', (await call('/rest/v1/prices?select=customer')).data, [{ customer: 1000 }])
-for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'links', 'feedback', 'feedback_key']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
+for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'shown', 'links', 'feedback', 'feedback_key']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
 is('nor can they ask where they stand', (await call('/rest/v1/rpc/standing', { method: 'POST', body: {} })).ok, false)
 
 // ── an engineer pays ──
@@ -363,6 +363,42 @@ const fromBoss = (await boss.add('handed', { from_firm: firmA, job_id: 'j1', to_
 await boss.set(`handed?id=eq.${fromBoss.id}`, { ready: true })
 is('the creator can send anybody’s', [fromBoss.by_email, (await bob.rpc('answer_handed', { sent: fromBoss.id, take: false })).ok], [boss.email, true])
 is('and is told when it is turned down', (await boss.get(`handed?id=eq.${fromBoss.id}&select=status`)).data[0].status, 'declined')
+
+// ── a note, or a job explained step by step, shown to another engineer ──
+const look = { id: 'j1', name: 'Job one', buildings: [], notebook: [{ id: 'n1', text: 'A pipe lies here' }] }
+const show = (to_email, more = {}) => ({ kind: 'note', from_firm: firmA, job_id: 'j1', item_id: 'n1', to_email, job_name: 'Job one', title: 'A pipe lies here', place: 'Kitchen wall', data: look, ...more })
+for (const k of ['quote', 'client', 'certificates']) is(`nothing of the ${k} can go with it`, (await anna.add('shown', show(bob.email, { data: { ...look, [k]: {} } }))).ok, false)
+is('nor can it be off somebody else’s job, or by a customer', [(await bob.add('shown', show(anna.email))).ok, (await carol.add('shown', show(bob.email))).ok], [false, false])
+is('nor said to be from somebody else', (await anna.add('shown', show(bob.email, { by_name: 'Boss' }))).ok, false)
+const shown = (await anna.add('shown', show(bob.email))).data[0]
+is('it says who it is from', [shown.by_email, shown.by_name, shown.by_firm], [anna.email, 'Anna A', 'Anna Ltd'])
+is('its photos go with it', (await anna.put(`shown/${shown.id}/pic1`)).ok)
+is('it is not seen until it is all there', [(await bob.get('shown?select=id')).rows, (await bob.file(`shown/${shown.id}/pic1`)).ok], [0, false])
+await anna.set(`shown?id=eq.${shown.id}`, { ready: true })
+is('then it is', [(await bob.get('shown?select=id,title,place')).data, (await bob.file(`shown/${shown.id}/pic1`)).ok], [[{ id: shown.id, title: 'A pipe lies here', place: 'Kitchen wall' }], true])
+is('by them, and by the creator, and nobody else', [(await carol.get('shown?select=id')).rows, (await mayaIn.get('shown?select=id')).rows, (await mayaIn.file(`shown/${shown.id}/pic1`)).ok, (await boss.get(`shown?id=eq.${shown.id}&select=id`)).rows, (await boss.file(`shown/${shown.id}/pic1`)).ok], [0, 0, false, 1, true])
+is('they can see nothing else of the job', [(await bob.get(`jobs?firm_id=eq.${firmA}&select=id`)).rows, (await bob.file(`jobs/${firmA}/pic1`)).ok], [0, false])
+is('they cannot change it or add to it', [(await bob.set(`shown?id=eq.${shown.id}`, { title: 'x' })).rows, (await bob.put(`shown/${shown.id}/mine`)).ok, (await bob.del(`shown?id=eq.${shown.id}`)).rows], [0, false, 0])
+await mayaIn.rpc('see_shown', { item: shown.id })
+is('nobody else can say it has been looked at', (await anna.get(`shown?id=eq.${shown.id}&select=seen_at`)).data[0].seen_at, null)
+await bob.rpc('see_shown', { item: shown.id })
+is('whoever sent it sees that it has been', !!(await anna.get(`shown?id=eq.${shown.id}&select=seen_at`)).data[0].seen_at)
+is('it is there once for each of them', (await anna.add('shown', show(bob.email))).ok, false)
+await anna.set(`shown?id=eq.${shown.id}`, { data: { ...look, notebook: [{ id: 'n1', text: 'It has been moved' }] }, title: 'It has been moved' })
+is('sent again with something new in it, it is new to them', (await bob.get('shown?select=title,seen_at')).data, [{ title: 'It has been moved', seen_at: null }])
+is('each is in the other’s list of people from then on, as an engineer', [(await anna.rpc('contacts')).data.find((x) => x.email === bob.email)?.kind, (await bob.rpc('contacts')).data.find((x) => x.email === anna.email)?.kind], ['engineer', 'engineer'])
+await bob.rpc('drop_shown', { item: shown.id })
+is('they can take it off their list', (await anna.get(`shown?id=eq.${shown.id}&select=id`)).rows, 0)
+is('and then have no more of its photos', (await bob.file(`shown/${shown.id}/pic1`)).ok, false)
+const stepsJob = { id: 'told', name: 'Told job', notebook: [{ id: 'n1', text: 'Stud wall', by: 'Anna A', created: new Date().toISOString() }, { id: 'n2', text: ' ' }], explains: [{ id: 'e1', name: 'New cooker circuit', by: 'Anna A', created: new Date().toISOString(), steps: [{ id: 's1', pic: 'p1', words: 'Run it up here', name: 'Kitchen wall' }] }] }
+await anna.add('jobs', { firm_id: firmA, id: 'told', meta: {}, data: stepsJob, updated: '2026-01-01' })
+const every = (await boss.rpc('every_note')).data.filter((x) => x.firm_id === firmA && x.job_id === 'told')
+is('the creator has every note and every explained job, without the empty ones', every.map((x) => [x.kind, x.job, x.of_mine, x.item.text ?? x.item.steps]).sort(), [['note', 'Told job', false, 'Stud wall'], ['steps', 'Told job', false, [{ done: null, name: 'Kitchen wall', words: 'Run it up here' }]]])
+is('and nobody else has', [(await anna.rpc('every_note')).rows, (await bob.rpc('every_note')).rows, (await carol.rpc('every_note')).rows], [0, 0, 0])
+is('they are new to the creator until they are looked at', (await boss.rpc('new_notes')).data >= 2)
+await boss.rpc('seen_notes')
+is('and not after', (await boss.rpc('new_notes')).data, 0)
+sql(`delete from public.jobs where id = 'told' and firm_id = '${firmA}'`)
 // ── quotes and invoices put in a customer's account ──
 const newPaper = (firm_id, to, more = {}) => ({ firm_id, job_id: 'j1', paper_id: 'main', kind: 'quote', number: 'Q0001', title: 'New board', total_pence: 45000, customer_email: to, by_name: 'Anna Ltd', ...more })
 const pq = (await anna.add('papers', newPaper(firmA, dave.email))).data[0]
@@ -433,7 +469,7 @@ is('it can be taken away, picture and all', [(await call('/storage/v1/object/fil
 is('not by anybody else', (await anna.del(`feedback?id=eq.${own.id}`)).rows, 0)
 // a key to read them with, for whoever helps to put the app right
 const readWith = (code, body = {}) => call('/functions/v1/feedback', { token: '', key: '', method: 'POST', body, headers: code ? { 'x-feedback-key': code } : {} })
-const typed = say(`Write to me at ${fay.email} please`, { trouble: `no answer for ${fay.email}` }), pic2 = `feedback/${typed.id}/1.jpg`
+const typed = say(`Write to me at ${fay.email} please`, { place: 'Certiphase: Calendar', trouble: `no answer for ${fay.email}` }), pic2 = `feedback/${typed.id}/1.jpg`
 await fay.add('feedback', typed)
 await fay.put(pic2, 'image/jpeg')
 await fay.rpc('say_feedback', { item: typed.id, said: 'And another thing' })
@@ -446,7 +482,8 @@ is('what is kept of it is not the key, and cannot be read', [sql(`select count(*
 const read = (await readWith(key1)).data
 const [bossSaid, faySaid] = [own.id, typed.id].map((id) => read.feedback?.find((x) => x.id === id))
 is('with it, what has been said can be read', [bossSaid?.by, faySaid?.by, faySaid?.talk.length, faySaid?.pictures], ['creator', 'customer', 1, 1])
-is('with nobody’s name or address in it', [JSON.stringify(read).includes('@'), Object.keys(faySaid ?? {}).sort().join()], [false, 'by,device,id,kind,made_at,pictures,place,sent_at,status,talk,trouble,words'])
+is('with nobody’s name or address in it', [JSON.stringify(read).includes('@'), Object.keys(faySaid ?? {}).sort().join()], [false, 'app,by,device,id,kind,made_at,pictures,place,sent_at,status,talk,trouble,words'])
+is('and which of the two apps each is about', [bossSaid, faySaid].map((x) => [x?.app, x?.place]), [['EProject', 'Test'], ['Certiphase', 'Calendar']])
 is('and its picture', [(await readWith(key1, { picture: typed.id })).data, (await readWith(key1, { picture: typed.id, n: 2 })).status, (await readWith(key1, { picture: `../jobs/${typed.id}` })).status, (await readWith(key1, { picture: typed.id, n: '1.jpg/../../x' })).status], ['picture', 404, 404, 404])
 is('the creator sees that it was used', !!(await boss.rpc('feedback_key_state')).data.used_at)
 const markWith = (code, id, step) => readWith(code, { mark: id, step }).then((r) => r.status)
@@ -574,6 +611,118 @@ is('it is sent, and seen by the creator and not by the engineer', [(await carol.
 is('they can move something until it is answered', (await carol.set(`requests?id=eq.${w1.id}`, { wants: [{ ...see, x: 3 }] })).data[0]?.wants[0].x, 3)
 is('put on another job, it is about that one', [(await boss.add('jobs', job(creators, `own-${run}`))).ok, (await boss.rpc('move_request', { request: w1.id, what: { job: `own-${run}`, name: 'Own' } })).ok, (await boss.get(`requests?id=eq.${w1.id}&select=job_firm`)).data[0].job_firm], [true, true, null])
 is('once it is said yes to it stays as it was', [(await boss.rpc('answer_request', { request: w1.id, outcome: 'accepted' })).ok, (await carol.set(`requests?id=eq.${w1.id}`, { wants: [] })).rows], [true, 0])
+// ── what they would like, explained step by step ──
+// in the order that the database gives it back
+const step1 = { h: 600, w: 800, id: 's1', pic: 'shot1', view: '3d', marks: [{ r: 0.1, t: 'ring', x: 0.5, y: 0.5 }], words: 'A socket here' }
+const steps = (more = {}) => ({ kind: 'work', copy_id: c1.id, firm_id: firmA, title: 'A socket here', explain: { id: 'e1', name: '', steps: [step1], created: '2026-01-01' }, ...more })
+const t1 = (await carol.add('requests', steps())).data[0]
+is('a customer can explain it step by step', t1?.explain, steps().explain)
+is('it is steps, and not without end', [(await carol.add('requests', steps({ explain: [] }))).ok, (await carol.add('requests', steps({ explain: { id: 'e', steps: [] } }))).ok, (await carol.add('requests', steps({ explain: { id: 'e', steps: Array(61).fill(step1) } }))).ok], [false, false, false])
+is('the picture of each step goes along', (await carol.put(`requests/${t1.id}/shot1.jpg`, 'image/jpeg')).ok)
+is('nobody else can put one with it', [(await wanda.put(`requests/${t1.id}/x.jpg`, 'image/jpeg')).ok, (await anna.put(`requests/${t1.id}/x.jpg`, 'image/jpeg')).ok], [false, false])
+is('it is not the engineer’s to see until it is sent', [(await anna.get(`requests?id=eq.${t1.id}&select=id`)).rows, (await anna.file(`requests/${t1.id}/shot1.jpg`)).ok], [0, false])
+await carol.rpc('send_request', { request: t1.id })
+is('then it is, with its pictures, and nobody else’s', [(await anna.get(`requests?id=eq.${t1.id}&select=explain`)).data[0]?.explain.steps[0].words, (await anna.file(`requests/${t1.id}/shot1.jpg`)).ok, (await bob.get(`requests?id=eq.${t1.id}&select=id`)).rows, (await bob.file(`requests/${t1.id}/shot1.jpg`)).ok, (await wanda.file(`requests/${t1.id}/shot1.jpg`)).ok], ['A socket here', true, 0, false, false])
+await anna.set(`requests?id=eq.${t1.id}`, { explain: { ...steps().explain, name: 'Else' } })
+is('the engineer cannot put words in their mouth', (await carol.get(`requests?id=eq.${t1.id}&select=explain`)).data[0].explain.name, '')
+is('a step can be put right until it is answered, and the engineer is told it was', [(await carol.set(`requests?id=eq.${t1.id}`, { explain: { ...steps().explain, steps: [step1, { ...step1, id: 's2', pic: 'shot2' }] } })).data[0]?.explain.steps.length, (await carol.put(`requests/${t1.id}/shot2.jpg`, 'image/jpeg')).ok, !!(await anna.get(`requests?id=eq.${t1.id}&select=changed_at`)).data[0]?.changed_at], [2, true, true])
+await anna.rpc('answer_request', { request: t1.id, outcome: 'accepted' })
+is('and not once it has been', [(await carol.set(`requests?id=eq.${t1.id}`, { explain: steps().explain })).rows, (await carol.put(`requests/${t1.id}/shot3.jpg`, 'image/jpeg')).ok, (await carol.file(`requests/${t1.id}/shot1.jpg`)).ok], [0, false, true])
+
+// ── the days that would suit them, and other days in answer ──
+{
+  const ahead = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
+  const [d1, d2, d3, d4] = [10, 11, 12, 13].map(ahead)
+  const how = async (r, what = 'status,day,half,days,offers') => (await wanda.get(`requests?id=eq.${r.id}&select=${what}`)).data[0]
+  const r = (await wanda.add('requests', want({ title: 'Move a socket', days: [{ day: d1, half: 'am' }, { day: d2, half: '' }], priority: true }))).data[0]
+  is('days and a wish to be put first go with it', [r?.days, r?.priority, r?.offers, r?.half], [[{ day: d1, half: 'am' }, { day: d2, half: '' }], true, [], ''])
+  is('only days, and not without end', [(await wanda.add('requests', want({ days: [{ day: '2030-13-01' }] }))).ok, (await wanda.add('requests', want({ days: 'soon' }))).ok, (await wanda.add('requests', want({ days: [{ day: d1, half: 'night' }] }))).ok, (await wanda.add('requests', want({ days: Array(13).fill({ day: d1 }) }))).ok], [false, false, false, false])
+  is('what is offered or agreed is not for them to say', [(await wanda.add('requests', want({ offers: [{ day: d1 }] }))).ok, (await wanda.set(`requests?id=eq.${r.id}`, { offers: [{ day: d1 }] })).ok, (await wanda.set(`requests?id=eq.${r.id}`, { half: 'am' })).ok, (await wanda.set(`requests?id=eq.${r.id}`, { picked_at: '2030-01-01' })).ok], [false, false, false, false])
+  await wanda.rpc('send_request', { request: r.id })
+  is('nothing to choose from yet', (await wanda.rpc('choose_day', { request: r.id, chosen: d1, which: 'am' })).ok, false)
+  is('others cannot offer days', [(await bob.rpc('move_request', { request: r.id, what: { offers: [{ day: d3 }] } })).ok, (await wanda.rpc('move_request', { request: r.id, what: { offers: [{ day: d3 }] } })).ok, (await anna.rpc('move_request', { request: r.id, what: { offers: [{ day: 'soon' }] } })).ok], [false, false, false])
+  is('the engineer offers others, and it waits for the customer', [(await anna.rpc('move_request', { request: r.id, what: { offers: [{ day: d3, half: 'pm' }, { day: d4, half: '' }], words: 'Away until then' } })).ok, await how(r, 'status,day,offers,answer')], [true, { status: 'sent', day: null, offers: [{ day: d3, half: 'pm' }, { day: d4, half: '' }], answer: 'Away until then' }])
+  is('only one that is offered can be chosen, and only by them', [(await wanda.rpc('choose_day', { request: r.id, chosen: d1, which: 'am' })).ok, (await wanda.rpc('choose_day', { request: r.id, chosen: d3, which: 'am' })).ok, (await carol.rpc('choose_day', { request: r.id, chosen: d3, which: 'pm' })).ok, (await anna.rpc('choose_day', { request: r.id, chosen: d3, which: 'pm' })).ok], [false, false, false, false])
+  is('they choose, and it is agreed', [(await wanda.rpc('choose_day', { request: r.id, chosen: d3, which: 'pm' })).ok, await how(r, 'status,day,half,offers')], [true, { status: 'accepted', day: d3, half: 'pm', offers: [] }])
+  is('the engineer is shown that they did, until it has been seen', [!!(await anna.get(`requests?id=eq.${r.id}&select=picked_at`)).data[0].picked_at, (await anna.rpc('move_request', { request: r.id, what: { seen: true } })).ok, (await anna.get(`requests?id=eq.${r.id}&select=picked_at,day`)).data[0]], [true, true, { picked_at: null, day: d3 }])
+  is('they can ask for it to be moved, and it stands until it is', [(await wanda.rpc('other_days', { request: r.id, suit: [{ day: d1, half: '' }], words: 'Something came up' })).ok, await how(r, 'status,day,half,days,details'), !!(await anna.get(`requests?id=eq.${r.id}&select=move_at`)).data[0].move_at], [true, { status: 'accepted', day: d3, half: 'pm', days: [{ day: d1, half: '' }], details: 'Since last night\nSomething came up' }, true])
+  is('it stays as it is, if that cannot be done', [(await anna.rpc('move_request', { request: r.id, what: { stay: true, words: 'No other day' } })).ok, await how(r, 'day,move_at,answer')], [true, { day: d3, move_at: null, answer: 'No other day' }])
+  await wanda.rpc('other_days', { request: r.id, suit: [{ day: d1, half: '' }] })
+  is('or others are offered, and it stands until one is chosen', [(await anna.rpc('move_request', { request: r.id, what: { offers: [{ day: d2, half: 'am' }] } })).ok, await how(r, 'status,day,half,move_at,offers')], [true, { status: 'accepted', day: d3, half: 'pm', move_at: null, offers: [{ day: d2, half: 'am' }] }])
+  is('none of them will do, so they say which would', [(await wanda.rpc('other_days', { request: r.id, suit: [{ day: d4, half: '' }] })).ok, await how(r, 'day,days,offers,answer')], [true, { day: d3, days: [{ day: d4, half: '' }], offers: [], answer: '' }])
+  is('a day is given, and that is that', [(await anna.rpc('move_request', { request: r.id, what: { day: d4, half: 'am' } })).ok, await how(r, 'status,day,half,offers,move_at')], [true, { status: 'accepted', day: d4, half: 'am', offers: [], move_at: null }])
+  is('nobody else moves it', [(await carol.rpc('other_days', { request: r.id, suit: [{ day: d1 }] })).ok, (await anna.rpc('other_days', { request: r.id, suit: [{ day: d1 }] })).ok, (await wanda.rpc('other_days', { request: r.id, suit: 'x' })).ok], [false, false, false])
+  is('once it is done there is nothing to move', [(await anna.rpc('move_request', { request: r.id, what: { done: true } })).ok, (await wanda.rpc('other_days', { request: r.id, suit: [{ day: d1 }] })).ok], [true, false])
+  const r2 = (await wanda.add('requests', want({ title: 'Another', days: [{ day: d1, half: '' }] }))).data[0]
+  await wanda.rpc('send_request', { request: r2.id })
+  await anna.rpc('move_request', { request: r2.id, what: { offers: [{ day: d2, half: '' }] } })
+  is('changed while it waits for them, it is for the engineer again', [(await wanda.set(`requests?id=eq.${r2.id}`, { days: [{ day: d3, half: '' }] })).rows, await how(r2, 'days,offers')], [1, { days: [{ day: d3, half: '' }], offers: [] }])
+  await anna.rpc('move_request', { request: r2.id, what: { offers: [{ day: '2020-01-01', half: '' }] } })
+  is('a day that has gone cannot be chosen', (await wanda.rpc('choose_day', { request: r2.id, chosen: '2020-01-01' })).ok, false)
+  is('said no to, there is nothing on offer', [(await anna.rpc('answer_request', { request: r2.id, outcome: 'declined' })).ok, await how(r2, 'status,offers')], [true, { status: 'declined', offers: [] }])
+}
+
+// ── a board read from a photo ── claude.mjs answers for Anthropic, and what is said along with the photo decides how it goes
+{
+  const seen = async () => (await fetch(`${CLAUDE}/seen`)).json()
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(3000, 7), Buffer.from([0xff, 0xd9])])
+  const photo = (who, path) => fetch(`${API}/storage/v1/object/files/${path}`, { method: 'POST', headers: { apikey: ANON, authorization: `Bearer ${who.token}`, 'content-type': 'image/jpeg' }, body: jpeg }).then((r) => r.ok)
+  const about = (words) => ({ photos: [{ w: 2000, h: 1500 }], parts: [{ of: 0, x: 0, y: 0, w: 1080, h: 810 }], words })
+  const begin = (who, words = '', pics = 2) => who.rpc('begin_board_read', { job: 'j1', cert: 'c1', about: about(words), pics })
+  const go = async (who, words) => {
+    const id = (await begin(who, words)).data
+    const put = [await photo(who, `boards/${id}/0`), await photo(who, `boards/${id}/1`)]
+    return { id, put, started: await who.fn('board', { do: 'start', id }) }
+  }
+  const look = (who, id) => who.fn('board', { do: 'look', id })
+  const wait = async (who, id) => {
+    for (let i = 0; i < 40; i++) {
+      const r = await look(who, id)
+      if (r.data.status !== 'reading') return r.data
+      await new Promise((f) => setTimeout(f, 700))
+    }
+    return 'still reading'
+  }
+  is('the creator can have boards read, and nobody else until they say', [(await boss.fn('board', { do: 'state' })).data, (await anna.fn('board', { do: 'state' })).data, (await carol.fn('board', { do: 'state' })).data], [{ on: true, may: true, left: 1000000 }, { on: true, may: false, left: 0 }, { on: true, may: false, left: 0 }])
+  is('nobody else can start one', [(await begin(anna)).data.message, (await begin(carol)).ok], ['Reading a board from a photo has not been switched on for you.', false])
+  is('nor say who can', [(await anna.set('board_reader?one=eq.true', { who: 'everyone' })).rows, (await anna.get('board_reader?select=who')).rows], [0, 0])
+  is('the creator says that every engineer can, twice a month', (await boss.set('board_reader?one=eq.true', { who: 'everyone', most: 2 })).rows, 1)
+  is('then they can, and customers still cannot', [(await anna.fn('board', { do: 'state' })).data, (await carol.fn('board', { do: 'state' })).data.may], [{ on: true, may: true, left: 2 }, false])
+
+  // several at once: each takes a few seconds
+  const [good, wrong, silent, none, broke, no, long] = await Promise.all([go(anna, 'DB in the hall'), go(boss, 'wrong first'), go(boss, 'nothing put down'), go(boss, 'no board'), go(boss, 'no credit'), go(boss, 'refuse'), go(boss, 'for ever')])
+  is('the photos go up, and it is being read', [good.put, good.started.data.status, good.started.data.found], [[true, true], 'reading', null])
+  is('its number there is not told', 'session' in good.started.data, false)
+  is('started twice, it is read once', [(await anna.fn('board', { do: 'start', id: good.id })).data.status, (await seen()).filter((s) => s.words.includes('DB in the hall')).length], ['reading', 1])
+  const theirs = (await seen()).find((s) => s.words.includes('DB in the hall'))
+  is('Claude is given both pictures whole, what each is, and what was said', [theirs.pictures, /Photo 1, the whole of it: 2000 pixels across and 1500 down/.test(theirs.words), /A closer look at photo 1, from 0 to 1080 across and from 0 to 810 down/.test(theirs.words), theirs.words.includes('"DB in the hall"')], [[{ size: jpeg.length, whole: true }, { size: jpeg.length, whole: true }], true, true, true])
+  is('there is a limit on what it can come to', theirs.budget, { type: 'limit', max_list_cost: { amount: '400', currency: 'USD' } })
+  is('and nothing that says who it is for', [anna.email, 'j1', 'Anna'].filter((x) => JSON.stringify(theirs).includes(x)), [])
+  is('the photos are not kept', [sql(`select count(*) from storage.objects where bucket_id='files' and name like 'boards/${good.id}/%'`), await photo(anna, `boards/${good.id}/3`)], ['0', false])
+  is('another engineer cannot look, stop it or see that it is there', [(await look(bob, good.id)).status, (await bob.fn('board', { do: 'stop', id: good.id })).status, (await bob.get('board_reads?select=id')).rows], [404, 404, 0])
+  is('the number it has at Anthropic cannot be asked for', (await anna.get('board_reads?select=session')).ok, false)
+  is('nor can what was read be written by anybody', [(await anna.set(`board_reads?id=eq.${good.id}`, { status: 'done' })).ok, (await anna.add('board_reads', { owner_id: anna.id, job_id: 'j1', cert_id: 'c1', pics: 1 })).ok], [false, false])
+  is('stopped, it stays stopped', [(await boss.fn('board', { do: 'stop', id: long.id })).data.status, (await look(boss, long.id)).data.status], ['stopped', 'stopped'])
+  const [a, b, c, d, e, f] = await Promise.all([wait(anna, good.id), wait(boss, wrong.id), wait(boss, silent.id), wait(boss, none.id), wait(boss, broke.id), wait(boss, no.id)])
+  is('it comes back with every way, and what it cost', [a.status, a.found?.circuits?.length, a.found?.circuits?.[1]?.name, a.why, a.cents], ['done', 12, 'Shower', null, 37])
+  is('it is there on another of their devices', (await anna.get(`board_reads?id=eq.${good.id}&select=status,cents`)).data, [{ status: 'done', cents: 37 }])
+  is('two circuits with one number are sent back, and put right', [b.status, b.found?.circuits?.[1]?.no, b.cents], ['done', '2', 74])
+  is('asked again when it has put nothing down', [c.status, c.cents], ['done', 74])
+  is('no board in it: what would make a better photo is said', [d.status, d.why, d.found], ['failed', 'The photo is of a wall. Take one with the board filling it, and its cover open.', null])
+  is('no credit left is said plainly', [e.status, e.why], ['failed', 'There is no credit left for this at Anthropic. Whoever runs the app needs to add some.'])
+  is('and so is a refusal', [f.status, f.why], ['failed', 'Claude would not read these photos. Try with ones that show only the board.'])
+  const mine = [good, wrong, silent, none, broke, no, long].map((x) => x.id)
+  is('nothing of any of them is left at Anthropic', sql(`select count(*) from board_reads where session is not null and id in (${mine.map((x) => `'${x}'`)})`), '0')
+  is('what counts is what was read', (await anna.fn('board', { do: 'state' })).data.left, 1)
+  is('gone through, it is put away, by whoever it is for', [(await bob.rpc('put_away_board_read', { read: good.id })).ok, sql(`select taken_at is null from board_reads where id='${good.id}'`), (await anna.rpc('put_away_board_read', { read: good.id })).ok, sql(`select taken_at is null from board_reads where id='${good.id}'`)], [true, 't', true, 'f'])
+  is('pictures that do not go with what is said of them are not sent', [(await boss.fn('board', { do: 'start', id: (await begin(boss, '', 5)).data })).data.error, (await boss.fn('board', { do: 'start', id: (await begin(boss)).data })).data.error], ['Those pictures do not go together. Please try again.', 'Not all of the pictures arrived. Please try again.'])
+  const half = (await begin(anna)).data
+  is('changed their mind before it was sent: nothing is left of it', [await photo(anna, `boards/${half}/0`), (await anna.fn('board', { do: 'stop', id: half })).data.status, sql(`select count(*) from board_reads where id='${half}'`), sql(`select count(*) from storage.objects where name like 'boards/${half}/%'`)], [true, 'stopped', '0', '0'])
+  await go(anna, 'the second')
+  is('that is as many as they can have this month', [(await begin(anna)).data.message, (await begin(boss)).ok], ['You have had as many boards read as you can this month.', true])
+  is('the creator sees what it has come to, and nobody else', [(await boss.rpc('boards_this_month')).data.find((x) => x.firm === 'Anna Ltd'), (await anna.rpc('boards_this_month')).data], [{ name: 'Anna', firm: 'Anna Ltd', boards: 2, cents: 37 }, []])
+  is('switched back, it is nobody else’s again', [(await boss.set('board_reader?one=eq.true', { who: 'company', most: 40 })).rows, (await anna.fn('board', { do: 'state' })).data.may], [1, false])
+}
 
 // ── a quote that has run out, and one whose job has gone ──
 sql(`update papers set until = '2020-01-01' where id='${wandasQuote}'`)

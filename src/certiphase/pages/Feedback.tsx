@@ -12,7 +12,7 @@ import { ago } from '../model/when'
 import { Area, Btn, Card, Chip, Choose, cls, Empty, Head, Name, Named, Note, oneOf, Pill, Seg, Sheet, sure, useAsked, useSome } from '../ui/kit'
 import { close, go, oops, open, type Page, say, turn, useNav } from '../ui/nav'
 import { FileBtn } from '../ui/photos'
-import { titleOf, waysFor } from '../ui/ways'
+import { titleOf, toItsFeedback, waysFor } from '../ui/ways'
 import { useCounts } from '../ui/counts'
 
 /** The page that was on the screen before this one: most likely the one it is about. */
@@ -32,7 +32,6 @@ const SHOWN = ['open', 'closed', 'all'] as const
 
 export function FeedbackPage() {
   const me = useMe()
-  const staff = useCp((s) => s.all.staff)
   const waiting = useWaiting((s) => s.list)
   const heard = useCp((s) => s.heard)
   const at = useNav((s) => s.at)
@@ -44,15 +43,16 @@ export function FeedbackPage() {
   })
   // the notice about it has done its work
   useEffect(() => readAbout((a) => a.kind === 'feedback'), [])
-  const ours = (got ?? []).filter((x) => !me.boss || isOurs(x, staff))
-  const others = (got?.length ?? 0) - ours.length
+  // the creator has a page in EProject for what is about that. Everybody else has all of their own here, with the app it is about on each
+  const ours = (got ?? []).filter((x) => !me.boss || isOurs(x))
+  const others = me.boss ? (got ?? []).filter((x) => !isOurs(x) && isOpen(x)).length : 0
   const shown = me.boss ? oneOf(at.tab, SHOWN) : 'all'
   const some = ours.filter((x) => (!kind || x.kind === kind) && (shown === 'all' || isOpen(x) === (shown === 'open')))
   const [list, more] = useSome(some, 25)
   const n = (what: (typeof SHOWN)[number]) => ours.filter((x) => what === 'all' || isOpen(x) === (what === 'open')).length
   return (
     <div className="cp-page cp-narrow">
-      <Head title="App feedback" under={me.boss ? 'Ideas, improvements and bugs reported by your employees. Only you can see all of these.' : 'Tell us about a bug, or how the app could work better for you. Only the creator sees what you send.'}>
+      <Head title="App feedback" under={me.boss ? 'Ideas, improvements and bugs reported in Certiphase. Only you can see all of these.' : 'Tell us about a bug, or how the app could work better for you. Only the creator sees what you send.'}>
         <Btn as="lead" onClick={() => open(<GiveFeedback />)}>
           <MessageSquarePlus size={17} />
           Give feedback
@@ -89,7 +89,17 @@ export function FeedbackPage() {
           </Empty>
         </Card>
       )}
-      {me.boss && others > 0 && <p className="cp-3 cp-sm">{others === 1 ? '1 item' : `${others} items`} from EProject users can be found under Feedback in EProject.</p>}
+      {me.boss && theHost().feedback && (
+        <Card>
+          <div className="cp-row wrap">
+            <span className="cp-grow">
+              <b className="cp-b">EProject feedback</b>
+              <span className="cp-2 cp-sm" style={{ display: 'block' }}>{others ? `${others} open ${others === 1 ? 'item' : 'items'}. ` : ''}Kept separately, under Feedback in EProject.</span>
+            </span>
+            <Btn small onClick={toItsFeedback}>View in EProject<ChevronRight size={15} /></Btn>
+          </div>
+        </Card>
+      )}
     </div>
   )
 }
@@ -169,7 +179,7 @@ export function GiveFeedback({ kind = 'idea' }: { kind?: FeedbackKind }) {
     }
   }
   return (
-    <Sheet title="Give feedback" loses={!busy && (!!x.words.trim() || pics.length > 0)} foot={<Btn as="lead" big busy={busy} disabled={!x.words.trim()} onClick={() => void send()}>Send feedback</Btn>}>
+    <Sheet title="Feedback on Certiphase" loses={!busy && (!!x.words.trim() || pics.length > 0)} foot={<Btn as="lead" big busy={busy} disabled={!x.words.trim()} onClick={() => void send()}>Send feedback</Btn>}>
       <div className="cp-field">
         <span className="cp-label">Type</span>
         <Seg label="Type" full value={x.kind} set={(kind) => setX({ ...x, kind })} options={ASKED.map((k) => [k, KINDS[k].name])} />
@@ -195,7 +205,7 @@ export function GiveFeedback({ kind = 'idea' }: { kind?: FeedbackKind }) {
           </div>
         )}
       </Named>
-      <p className="cp-hint">{me.boss ? 'This is kept with the feedback from your employees.' : 'Your name, this page and the type of device are sent with it. Only the creator can see it.'}</p>
+      <p className="cp-hint">{me.boss ? (theHost().feedback ? 'This is kept with the feedback on Certiphase. For EProject, use Feedback there.' : 'This is kept with the feedback from your employees.') : 'Your name, this page and the type of device are sent with it. Only the creator can see it.'}</p>
     </Sheet>
   )
 }
