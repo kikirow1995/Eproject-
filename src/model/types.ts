@@ -1393,6 +1393,8 @@ export interface ProjectMeta {
   updated: string
   counts: { buildings: number; circuits: number; points: number; certificates: number }
   kind?: 'house' | 'site'
+  /** Left out for a home. */
+  premises?: Project['premises']
   only?: 'certs' | 'paper'
   /** Who it is for, with how to reach them: offered wherever a customer is asked for. */
   client?: Party

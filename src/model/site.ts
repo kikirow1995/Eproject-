@@ -11,12 +11,22 @@ import type { Asset, AssetCategory, Board, Building, ID, Placed, Point, Project,
 
 export const groundsOf = (p: Project): Building | undefined => p.buildings.find((b) => b.grounds)
 
+/** What the open ground is called until somebody calls it something else: a site has grounds, a home has a garden, and the car park of a shop or an office is neither. */
+export const outsideCalled = (p: Pick<Project, 'kind' | 'premises'>): string => (p.kind === 'site' ? 'Site grounds' : p.premises === 'domestic' ? 'Garden' : 'Outside')
+/** Change what sort of place it is. The open ground goes by the new name for it, unless it has been given one of its own. */
+function become(p: Project, to: Partial<Pick<Project, 'kind' | 'premises'>>): void {
+  const was = outsideCalled(p)
+  Object.assign(p, to)
+  const g = groundsOf(p)
+  if (g?.name === was) g.name = outsideCalled(p)
+}
+export const setPremises = (p: Project, premises: Project['premises']): void => become(p, { premises })
+
 /** The open ground of the site, made the first time something is put on it. */
 export function ensureGrounds(p: Project): Building {
   const have = groundsOf(p)
   if (have) return have
-  // a house has a garden; a site has grounds
-  const b = newBuilding(p.kind === 'site' ? 'Site grounds' : 'Garden')
+  const b = newBuilding(outsideCalled(p))
   b.grounds = true
   b.code = uniqueCode(p, 'EXT')
   b.levels[0].name = 'Ground'
@@ -28,11 +38,8 @@ export function ensureGrounds(p: Project): Building {
 /** It turns out to be a site after all, or only a house: nothing drawn is lost either way. */
 export function setBuildKind(p: Project, kind: 'house' | 'site'): void {
   if ((p.kind ?? 'house') === kind) return
-  p.kind = kind
-  const g = kind === 'site' ? ensureGrounds(p) : groundsOf(p)
-  if (!g) return
-  const [was, now] = kind === 'site' ? ['Garden', 'Site grounds'] : ['Site grounds', 'Garden']
-  if (g.name === was) g.name = now
+  become(p, { kind })
+  if (kind === 'site') ensureGrounds(p)
 }
 
 /** Buildings proper, leaving out the open ground. */

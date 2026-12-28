@@ -6,11 +6,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { today, uid } from '../model/ops'
 import { useStore } from '../model/store'
 import { readSuits, stillToCome, type Suit } from '../model/suits'
-import { explainName, putWith } from '../model/explain'
+import { explainName, putWith, soundsWrong } from '../model/explain'
 import type { Explain, ID } from '../model/types'
 import { markSent, readWants, type Want, wantTitle, wishName, wishWords } from '../model/wishes'
 import { DayPick } from '../ui/DayPick'
-import { confirmDialog, Field, fmtDate, Modal, Select, Text, Toggle } from '../ui/kit'
+import { confirmDialog, Field, fmtDate, Modal, Seg, Select, Text, Toggle } from '../ui/kit'
 import { tryTo } from './Account'
 import './account.css'
 import { db, toPay } from './api'
@@ -52,7 +52,9 @@ const useDrawn = () => useStore((s) => s.index).filter((m) => m.sharedBy && !m.o
 
 function AskFor({ start }: { start: Asking }) {
   const was = start.was
-  const [kind, setKind] = useState<AskKind | undefined>(was?.kind ?? start.kind)
+  // pointed at and explained on their build: it can be something they want or something gone wrong, by what they have said of it, and is theirs to change
+  const pointed = !was && !start.wants?.length ? start.explain : undefined
+  const [kind, setKind] = useState<AskKind | undefined>(was?.kind ?? (pointed && soundsWrong(pointed) ? 'fault' : start.kind))
   const may = useAccount((s) => !!s.me?.may)
   const price = useAccount((s) => s.prices?.request)
   const builds = useStore((s) => s.index.filter((m) => m.sharedBy).length)
@@ -64,7 +66,7 @@ function AskFor({ start }: { start: Asking }) {
   }
   const onBuild = (how: 'show' | 'explain') => (start.copy ? show(start.copy, how) : drawn.length === 1 ? show(drawn[0].id, how) : setWhich(how))
   useEffect(() => void lookForElectricians(), [])
-  if (kind) return <TheRest key={kind} kind={kind} start={start} onBack={was || start.kind ? undefined : () => setKind(undefined)} />
+  if (kind) return <TheRest key={pointed ? 'pointed' : kind} kind={kind} start={start} onBack={was || start.kind ? undefined : () => setKind(undefined)} onKind={pointed && setKind} />
   if (which)
     return (
       <Modal title="On which build?" onClose={doneAsking}>
@@ -118,7 +120,7 @@ function AskFor({ start }: { start: Asking }) {
 /** `ELSE`: about nowhere that they have a build of. */
 const ELSE = '-'
 
-function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack?: () => void }) {
+function TheRest({ kind, start, onBack, onKind }: { kind: AskKind; start: Asking; onBack?: () => void; onKind?: (k: AskKind) => void }) {
   const was = start.was
   const says = ASKS[kind]
   const builds = useStore((s) => s.index)
@@ -250,7 +252,7 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
   const early = !others && (shown || onBuild || kind !== 'test')
   const steps = (
     <div className="col gap8">
-      <Steps e={told} set={setTold} onPdf={add} more={there && builds.some((m) => m.id === there && !m.only) ? () => (doneAsking(), void tryTo(() => propose(there, { ...(was ? { was, change: true } : {}), explain: true }))) : undefined} />
+      <Steps e={told} set={setTold} onPdf={add} wrong={kind === 'fault'} more={there && builds.some((m) => m.id === there && !m.only) ? () => (doneAsking(), void tryTo(() => propose(there, { ...(was ? { was, change: true } : {}), explain: true }))) : undefined} />
       {lines}
     </div>
   )
@@ -266,6 +268,8 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
           </span>
         ) : gone ? (
           'Change what you asked'
+        ) : onKind ? (
+          `Send it to ${who}`
         ) : (
           says.title
         )
@@ -279,6 +283,7 @@ function TheRest({ kind, start, onBack }: { kind: AskKind; start: Asking; onBack
       }
     >
       <div className="col gap12">
+        {onKind && <Seg value={kind} onChange={onKind} options={(['work', 'fault'] as const).map((k) => ({ value: k, label: ASKS[k].title }))} />}
         {kind === 'fault' && !gone && (
           <div className="issue warn">
             <div>

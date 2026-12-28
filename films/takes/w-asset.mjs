@@ -1,0 +1,10 @@
+// "Every asset carries its own record. What it is. When it went in. When it's next due." And "So nothing creeps up on you": what is coming up.
+import { named, office, quick, take } from './work.mjs'
+const p = await office('laptop', { tab: 'assets' }), see = async (n) => { if (quick) await p.look(`wa-${n}`) }
+await p.click('~Air handling unit'); await p.run(600, 50); await p.click('.modal-head [aria-label="Close"]'); await p.run(400, 50)
+const r = take(p, named('work-asset')); r.log.mouse = true; r.set(760, 560); r.show(1)
+const at = (sel, words) => p.eval((sel, words) => { const e = [...document.querySelectorAll(sel)].filter((e) => e.textContent.includes(words)).at(-1), b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map((v) => +v.toFixed(1)) }, sel, words)
+await r.hold(0.7); await see(0); r.mark('open'); await r.tap('~Air handling unit', { sec: 0.55, press: 3, after: 0 }); r.mark('record'); await r.to(1090, 640, 0.6); r.hide(); await r.hold(0.8); await see(1)
+const box = await p.eval(() => { const m = document.querySelector('.modal').getBoundingClientRect(), of = (t) => { const e = [...document.querySelectorAll('.modal *')].filter((e) => !e.children.length && e.textContent.trim() === t)[0], row = e.parentElement.getBoundingClientRect(); return [row.left, row.top, row.width, row.height] }; return { modal: [m.left, m.top, m.width, m.height], what: of('What it is'), where: of('Where it is'), make: of('Make and model'), installed: of('Installed'), last: of('Last serviced'), due: of('Next due') } }); r.log.boxes = box; console.log(JSON.stringify(box))
+await r.hold(3.4); r.mark('shut'); r.set(1150, 560); r.show(1); await r.tap('.modal-head [aria-label="Close"]', { sec: 0.4, press: 3, after: 0.25 }); r.mark('list'); await r.tap('~Needs attention', { sec: 0.45, press: 3, after: 0.1 }); r.mark('attention'); await r.to(640, 420, 0.5); r.hide(); await r.hold(1.6); await see(2)
+console.log(JSON.stringify(r.log.marks), p.errors.slice(0, 3)); r.end(); await p.close()

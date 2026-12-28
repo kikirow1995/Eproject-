@@ -18,6 +18,7 @@ export function Frames({
   still,
   acts,
   add,
+  end,
   children,
 }: {
   /** What the whole of it has been called, if it has. */
@@ -32,6 +33,8 @@ export function Frames({
   acts?: ReactNode
   /** After the last of the small pictures. */
   add?: ReactNode
+  /** The button on the last of them, in the place of Close: what it has all been gone through for. */
+  end?: ReactNode
   /** Under it all. */
   children?: ReactNode
 }) {
@@ -72,9 +75,11 @@ export function Frames({
               Next <ArrowRight size={16} />
             </button>
           ) : (
-            <button className="btn primary" onClick={onClose}>
-              <Check size={16} /> Close
-            </button>
+            end || (
+              <button className="btn primary" onClick={onClose}>
+                <Check size={16} /> Close
+              </button>
+            )
           )}
         </>
       }

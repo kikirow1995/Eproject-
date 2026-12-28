@@ -24,6 +24,15 @@
 	}
 	header @lasting Cache-Control "public, max-age=31536000, immutable"
 
+	# the page of each film: a message with a link to one shows its picture, which is only found by the whole of its address
+	@film path /films/*/
+	templates @film
+	@filmed path_regexp ^/films/.+\.(mp4|jpg|vtt|woff2)$
+	header @filmed Cache-Control "public, max-age=86400"
+	# a phone that has the app on it from before there were any films opens that in place of one: see public/films/again.js
+	@again path_regexp ^/films/[a-z]+/assets/.+\.js$
+	rewrite @again /films/again.js
+
 	# how "Put the app on Fly" knows that this is the app, and not some other website of yours
 	respond /which-app "eproject"
 

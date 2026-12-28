@@ -12,7 +12,7 @@ import { useImport } from '../features/OnThisDevice'
 import { amend, deleteCertificate, lookAtPdf, startCertificate } from './actions'
 import { CertEditor } from './CertEditor'
 import './certs.css'
-import { addedSince } from './covers'
+import { addedSince, certBuilding } from './covers'
 import { FORM } from './forms'
 import { IssuedModal } from './Issued'
 import { kindAt, kindOfForm, ONE_OF } from './kinds'
@@ -26,7 +26,7 @@ import { CompanyStrip } from '../ui/Company'
 import { UndoRedo } from '../ui/Undo'
 
 type Show = 'all' | 'look' | 'old' | 'in' | Certificate['status']
-type By = 'none' | 'when' | 'type' | 'status'
+type By = 'none' | 'building' | 'when' | 'type' | 'status'
 type Row = RegisterRow & { look: string[] }
 const STATUS = ['Draft', 'Complete', 'Issued', 'Imported', 'Superseded']
 
@@ -43,7 +43,7 @@ export function CertsTab() {
   const templates = useStore((s) => s.settings.templates)
   const { pick, box } = useImport(p.id)
   const phone = useIsPhone()
-  const [by, setBy] = useKept<By>('job-certs-by', 'none', ['none', 'when', 'type', 'status'])
+  const [by, setBy] = useKept<By>('job-certs-by', 'none', ['none', 'building', 'when', 'type', 'status'])
 
   // one asked for from outside the job: straight in, unless there is something to ask first
   const { certStart } = ui
@@ -83,7 +83,12 @@ export function CertsTab() {
     in: (r) => !!r.c.file,
   }
   const list = all.filter(is[show]).filter((r) => hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)} ${r.c.file?.by ?? ''}`))
-  const groups = by === 'none' || q.trim() || all.length < 5 ? undefined : underHeadings(list, (r) => (by === 'when' ? whenOf(r.c.issued || r.c.updated) : by === 'type' ? { label: r.form.short, at: kindAt(kindOfForm(r.c.formId)) } : { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }))
+  const places = p.buildings.length > 1 && all.some((r) => certBuilding(p, r.c))
+  const headed = (c: Certificate) => {
+    const at = certBuilding(p, c)
+    return at ? { label: at.name, key: at.id, at: p.buildings.indexOf(at) } : { label: 'Not one building on its own', key: '', at: -1 }
+  }
+  const groups = by === 'none' || (by === 'building' && !places) || q.trim() || all.length < 5 ? undefined : underHeadings(list, (r) => (by === 'building' ? headed(r.c) : by === 'when' ? whenOf(r.c.issued || r.c.updated) : by === 'type' ? { label: r.form.short, at: kindAt(kindOfForm(r.c.formId)) } : { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }))
   const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['in', 'Imported'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
 
   const send = sending ? p.certificates.find((c) => c.id === sending) : undefined
@@ -275,10 +280,11 @@ export function CertsTab() {
                 <div className="arr">
                   <Pick<By>
                     label="Show by"
-                    value={by}
+                    value={by === 'building' && !places ? 'none' : by}
                     onChange={setBy}
                     options={[
                       { value: 'none', label: 'One long list' },
+                      ...(places ? [{ value: 'building' as const, label: 'Building' }] : []),
                       { value: 'when', label: 'Date' },
                       { value: 'type', label: 'Type' },
                       { value: 'status', label: 'Status' },

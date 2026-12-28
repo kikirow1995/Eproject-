@@ -30,10 +30,12 @@ describe('the people there is work for', () => {
   it('adds people from the account who have no job yet, once', () => {
     const list = withPeople(clientsOf([job('a', PAT)]), [
       { name: 'Pat', email: 'PAT@example.com' },
-      { name: 'Jo Hill', email: 'jo@example.com' },
+      { name: 'Jo Hill', email: 'jo@example.com', phone: ' 07700 900 123 ' },
       { name: 'pat lowe', email: 'other@example.com' },
     ])
     expect(list.map((c) => c.name)).toEqual(['Pat Lowe', 'Jo Hill'])
+    // with the number they signed up with, so that they can be sent something by text or WhatsApp
+    expect(list[1].phone).toBe('07700 900 123')
   })
 })
 

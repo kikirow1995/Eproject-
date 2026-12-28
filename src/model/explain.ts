@@ -56,6 +56,11 @@ export function explainName(e: { name?: string; steps?: readonly { name?: string
   return words.length > 70 ? `${words.slice(0, 67).trimEnd()}…` : words.replace(/[.,;:]$/, '')
 }
 
+const WRONG =
+  /\b(?:fail(?:ed|s|ing|ure)?|broken?|fault(?:y|s)?|dead|blown|blew|tripp?(?:s|ed|ing)?|flicker(?:s|ed|ing)?|buzz(?:es|ed|ing)?|spark(?:s|ed|ing)?|burn(?:s|t|ed|ing)?|scorched|smell(?:s|ing)?|crack(?:s|ed)?|damaged?|leak(?:s|ed|ing)?|loose|overheat(?:s|ed|ing)?|no power|repair(?:s|ed|ing)?|(?:gone|goes|going|went|keeps) (?:off|out|wrong|dead))\b|(?:\bnot|n['’]?t|\bnever|\bstopped) (?:\w+ ){0,2}(?:work|turn|switch|com|light|charg|heat|open|clos)(?:e|s|ed|ing)?\b/i
+/** Whether what has been said in it sounds like something gone wrong, rather than something they would like. Only a guess: whoever sends it can say otherwise. */
+export const soundsWrong = (e: { name?: string; steps?: readonly { words?: string }[] }): boolean => WRONG.test([e.name, ...(e.steps ?? []).map((s) => s.words)].filter(Boolean).join('\n'))
+
 const find = (p: Pick<Project, 'explains'>, id: ID) => p.explains?.find((e) => e.id === id)
 
 /** Put a step in: after those that are there, or before the one that is `at` a place among them. What it belongs to is begun with its first. */

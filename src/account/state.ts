@@ -93,6 +93,9 @@ export const useAccount = create<AccountState>(() => ({ phase: 'loading', offlin
 
 export const useRole = (): Role | undefined => useAccount((s) => s.me?.role)
 
+/** How whoever is signed in signs off: their name, and their company's where that is another. */
+export const signedBy = (me?: Standing): string => [me?.name, me?.firm?.name === me?.name ? '' : me?.firm?.name].filter(Boolean).join(', ')
+
 /** Pounds and pence: £10, £12.50. */
 export const pounds = (pence: number) => `£${pence % 100 ? (pence / 100).toFixed(2) : (pence / 100).toLocaleString('en-GB')}`
 

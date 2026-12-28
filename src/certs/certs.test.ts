@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDemo } from '../model/demo'
+import { buildDemo, buildSiteDemo } from '../model/demo'
 import { defaultSupply, newProject } from '../model/ops'
 import { say, SUPPLY_BOXES } from '../model/supply'
 import type { Certificate, Circuit, Project, Settings } from '../model/types'
@@ -7,7 +7,7 @@ import { autofill, circuitValues, commonValues, fieldIds, newCertificate } from 
 import { boardSchedule, circuitRow, irText, locationOf, minorWorksValues } from './gives'
 import { mayBeAbsent } from './absent'
 import { checkCertificate, quickFixes } from './check'
-import { addedSince, coverSummary, movedOn, uncertified } from './covers'
+import { addedSince, certBuilding, coverSummary, movedOn, uncertified } from './covers'
 import { BEFORE } from './before'
 import { FORM, formOf, FORMS } from './forms'
 import { buildPdf } from './pdf'
@@ -677,6 +677,27 @@ describe('getting a certificate done', () => {
     expect(done()).toEqual([true, false])
     dropCert(p, rev.id)
     expect(done()).toEqual([false, false])
+  })
+
+  it('on a site, says which plot a certificate is for', () => {
+    const p = buildSiteDemo()
+    const plot = p.buildings.filter((b) => p.boards.some((x) => x.buildingId === b.id && p.circuits.filter((c) => c.boardId === x.id).length > 2))[1]
+    const boards = new Set(p.boards.filter((b) => b.buildingId === plot.id).map((b) => b.id))
+    const ids = p.circuits.filter((c) => boards.has(c.boardId)).map((c) => c.id)
+    const all = newCertificate('eic', p, S, { scope: ids })
+    expect(certBuilding(p, all)?.name).toBe(plot.name)
+    expect(coverSummary(p, all)).toBe(`${plot.name} · every circuit (${ids.length})`)
+    expect(coverSummary(p, newCertificate('eic', p, S, { scope: ids.slice(0, 1) }))).toMatch(new RegExp(`^${plot.name} · 1 circuit: `))
+    // circuits of two plots, or the whole site, are no one plot's
+    const other = p.circuits.find((c) => !boards.has(c.boardId))!
+    const both = newCertificate('eic', p, S, { scope: [ids[0], other.id] })
+    expect(certBuilding(p, both)).toBeUndefined()
+    expect(coverSummary(p, both)).toMatch(/^2 circuits: /)
+    expect(certBuilding(p, newCertificate('eic', p, S))).toBeUndefined()
+    // and a job with one building never says its name
+    const house = job()
+    house.buildings = house.buildings.slice(0, 1)
+    expect(certBuilding(house, newCertificate('eic', house, S, { scope: [house.circuits[0].id] }))).toBeUndefined()
   })
 
   it('says which circuit a Minor Works is for, never the whole installation', () => {

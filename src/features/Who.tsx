@@ -4,6 +4,7 @@
 import { Mail, MessageSquare, Navigation, Phone, UserRound, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
+import type { Contact } from '../account/contacts'
 import { clientsIn, readTheirs, useTheirs } from '../account/theirs'
 import { inOneLine } from '../model/address'
 import { clientsOf, findClients, isAllThere, nameKey, only, pickClient, stillSay, withPeople, type Client, type PartyBox } from '../model/party'
@@ -15,8 +16,9 @@ import '../ui/arrange.css'
 import { changeClient, run, showClient } from './jobs'
 import './work.css'
 
-/** The customers of the account, asked for once: they can be picked before there is a job for them. */
-let asked: { by: string; got: Promise<{ name: string; email: string }[]> } | undefined
+/** Whoever is in the account, asked for once: they can be picked before there is a job for them. */
+type Person = Pick<Contact, 'name' | 'email' | 'phone' | 'kind'>
+let asked: { by: string; got: Promise<Person[]> } | undefined
 function fromAccount() {
   const by = who()
   if (asked?.by !== by)
@@ -26,7 +28,6 @@ function fromAccount() {
         ? Promise.resolve([])
         : import('../account/share')
             .then((m) => m.contacts())
-            .then((all) => all.filter((c) => c.kind === 'customer'))
             .catch(() => {
               asked = undefined
               return []
@@ -43,10 +44,10 @@ export function useAllClients(not?: ID): Client[] {
   return useMemo(() => clientsIn(not ? index.filter((m) => m.id !== not) : index, theirs), [index, theirs, not])
 }
 
-/** Everybody to pick from. A job's own line is left out, so that it does not offer what is being typed on it. */
-export function useClients(not?: ID): Client[] {
+/** Everybody to pick from. A job's own line is left out, so that it does not offer what is being typed on it. `engineers`: them as well, for what is not a job. */
+export function useClients(not?: ID, engineers?: boolean): Client[] {
   const list = useAllClients(not)
-  const [people, setPeople] = useState<{ name: string; email: string }[]>([])
+  const [people, setPeople] = useState<Person[]>([])
   useEffect(() => {
     if (!accountsOn) return
     let live = true
@@ -55,7 +56,7 @@ export function useClients(not?: ID): Client[] {
       live = false
     }
   }, [])
-  return useMemo(() => withPeople(list, people), [list, people])
+  return useMemo(() => withPeople(list, engineers ? people : people.filter((c) => c.kind === 'customer')), [list, people, engineers])
 }
 
 const jobsWord = (n: number) => `${n} job${n === 1 ? '' : 's'}`
@@ -101,9 +102,11 @@ export function WhoBox(props: {
   /** What to call it, where the address of the work is asked for beside it. */
   addressIs?: string
   label?: string
+  /** It could be an engineer. */
+  engineers?: boolean
 }) {
   const { value: v, job, noAddress } = props
-  const list = useClients(job)
+  const list = useClients(job, props.engineers)
   const [up, setUp] = useState(false)
   const [at, setAt] = useState(-1)
   const [was, setWas] = useState<Party>()

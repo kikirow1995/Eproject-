@@ -2,6 +2,7 @@
 // the page comes up with what it had the last time, with no signal as well, and is then brought up to date.
 
 import { create } from 'zustand'
+import { useStore } from '../model/store'
 import type { ID, ProjectMeta } from '../model/types'
 import { db } from './api'
 import { tidy } from './contacts'
@@ -72,6 +73,13 @@ export const usePeople = create<{
   /** Only this company's jobs. */
   firm?: ID
 }>(() => ({ wrong: false, view: 'engineers', q: '', show: 'all' }))
+
+/** To one part of that page, from somewhere else. */
+export function openPeople(view: View): void {
+  const who = useAccount.getState().me?.id
+  usePeople.setState((s) => ({ who, view, q: '', show: 'all', firm: undefined, all: s.who === who ? s.all : undefined }))
+  useStore.getState().jump({ screen: 'people' })
+}
 
 export async function lookAtPeople(): Promise<void> {
   const who = useAccount.getState().me?.id

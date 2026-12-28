@@ -255,7 +255,16 @@ describe('the customer’s demo', () => {
     expect(buildFor({ ...x, by_name: 'Somebody Else' }, S().index)).toBeUndefined()
     expect(buildFor(usePapers.getState().list!.find((y) => y.kind === 'invoice')!, S().index)).toBeUndefined()
     await seeOffer(build.id, x)
-    expect(S().ui).toMatchObject({ tab: 'model', mode: '3d', selection: { t: 'wish', id: 'made-charger' } })
+    expect(S().ui).toMatchObject({ tab: 'model', mode: '3d', selection: { t: 'wish', id: 'made-charger' }, layers: { allLevels: false } })
+    // something out of doors is seen with the whole of the house beside it
+    const w = S().project!.wishes!.find((y) => y.id === 'made-charger')!
+    const [indoors, garden] = [w.buildingId, S().project!.buildings.find((b) => b.grounds)!]
+    S().settle((d) => void Object.assign(d.wishes!.find((y) => y.id === w.id)!, { buildingId: garden.id, levelId: garden.levels[0].id }))
+    await seeOffer(build.id, x)
+    expect(S().ui.layers).toMatchObject({ allLevels: true, roof: true })
+    S().settle((d) => void Object.assign(d.wishes!.find((y) => y.id === w.id)!, { buildingId: indoors, levelId: w.levelId }))
+    await seeOffer(build.id, x)
+    expect(S().ui.layers.allLevels).toBe(false)
     answersInStep([{ ...x, answer: 'no' }])
     expect(wishesOf(S().project!)).toEqual([])
     answersInStep([x])

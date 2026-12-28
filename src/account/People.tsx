@@ -383,8 +383,8 @@ function BoardsRead() {
             {all.boards} read this month{all.boards ? `, ${dollars(all.cents)}` : ''}
           </b>
           {spent.length > 1 &&
-            spent.map((x) => (
-              <div key={`${x.name}:${x.firm}`} className="row small muted" style={{ justifyContent: 'space-between' }}>
+            spent.map((x, i) => (
+              <div key={i} className="row small muted" style={{ justifyContent: 'space-between' }}>
                 <span className="two-lines">{[x.name, x.firm].filter(Boolean).join(', ')}</span>
                 <span style={{ whiteSpace: 'nowrap' }}>
                   {x.boards}, {dollars(x.cents)}

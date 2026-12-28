@@ -5,7 +5,7 @@
 import { POINT_KIND } from '../model/catalog'
 import { isWritten, obsWhere } from '../model/notes'
 import { circuitRef } from '../model/ops'
-import type { Board, Certificate, Circuit, ID, Project } from '../model/types'
+import type { Board, Building, Certificate, Circuit, ID, Project } from '../model/types'
 
 /** The forms that certify or report on circuits. */
 const CIRCUIT_FORMS = new Set(['eic', 'eicr', 'meiwc'])
@@ -97,9 +97,23 @@ export function scheduleBoards(p: Project, scope?: readonly ID[]): Board[] {
   })
 }
 
+/** On a job with several buildings, the ones these circuits are in: a plot's certificate says which plot. */
+function buildingsOf(p: Project, ids: readonly ID[]): Building[] {
+  if (p.buildings.length < 2) return []
+  const on = new Set(p.circuits.filter((c) => ids.includes(c.id)).map((c) => c.boardId))
+  const at = new Set(p.boards.filter((b) => on.has(b.id)).map((b) => b.buildingId))
+  return p.buildings.filter((b) => at.has(b.id))
+}
+
+/** The one building a certificate is for, where the job has several. */
+export function certBuilding(p: Project, c: Certificate): Building | undefined {
+  const at = unsaid(c) || c.whole ? [] : buildingsOf(p, coveredBy(p, c))
+  return at.length === 1 ? at[0] : undefined
+}
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-/** A line for the list and the editor: "3 circuits: 7 Garage sockets, 8 Car charger…". */
+/** A line for the list and the editor: "3 circuits: 7 Garage sockets, 8 Car charger…", with the building first where there are several. */
 export function coverSummary(p: Project, c: Certificate): string {
   if (!takesCircuits(c.formId) || unsaid(c)) return ''
   const minor = c.formId === 'meiwc'
@@ -113,11 +127,17 @@ export function coverSummary(p: Project, c: Certificate): string {
   if (c.whole && c.covers && !minor) return `Whole installation (${plural(c.covers.length, 'circuit')})`
   if (!ids.length) return 'No circuits chosen'
   if (ids.length > 1 && ids.length === p.circuits.length) return `Every circuit (${ids.length})`
+  const at = certBuilding(p, c)
+  const lead = at ? `${at.name} · ` : ''
+  if (at && ids.length > 1) {
+    const boards = new Set(p.boards.filter((b) => b.buildingId === at.id).map((b) => b.id))
+    if (p.circuits.filter((x) => boards.has(x.boardId)).length === ids.length) return `${lead}every circuit (${ids.length})`
+  }
   const names = ids
     .map((id) => p.circuits.find((x) => x.id === id))
     .filter((x): x is Circuit => !!x)
     .map((x) => `${circuitRef(p, x)} ${x.name}`)
-  return `${plural(ids.length, 'circuit')}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
+  return `${lead}${plural(ids.length, 'circuit')}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
 }
 
 /** Words for the description of the work, from the circuits chosen. */

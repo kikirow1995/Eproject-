@@ -15,6 +15,13 @@ export function canSend(type = 'application/pdf', name = 'file.pdf'): boolean {
   return !!file && !!navigator.canShare?.({ files: [file] })
 }
 
+/** Opens WhatsApp with the words in it, at whoever has that number. With no number, or one that could not be a mobile (a landline, or two of them in one box), it asks there who it is for. */
+export function whatsApp(text: string, phone = ''): string {
+  const n = phone.replace(/[^\d+]/g, '').replace(/^(\+|00)/, '').replace(/^(44)?0/, '44')
+  const mobile = n.startsWith('44') ? /^447\d{9}$/.test(n) : /^\d{9,15}$/.test(n)
+  return `https://wa.me/${mobile ? n : ''}?text=${encodeURIComponent(text)}`
+}
+
 export async function sendFile(blob: Blob, name: string, title: string, text = ''): Promise<Sent> {
   const file = asFile(blob, name)
   if (file && canSend(file.type, name)) {

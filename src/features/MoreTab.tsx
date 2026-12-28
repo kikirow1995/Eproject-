@@ -9,7 +9,7 @@ import { inOneLine } from '../model/address'
 import { invoiceStep, paperId, papersOf, setStage, sumsFor } from '../model/papers'
 import { JOB_STATUSES, overall } from '../model/progress'
 import { emptyPages } from '../model/share'
-import { setBuildKind } from '../model/site'
+import { setBuildKind, setPremises } from '../model/site'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
 import type { JobStatus, Project } from '../model/types'
 import { openTourMenu } from '../tour/state'
@@ -199,7 +199,7 @@ function Details({ p }: { p: Project }) {
         <Fold title="More about the job" say={[PREMISES[p.premises], bare ? (p.only === 'paper' ? 'only a quote or an invoice' : 'certificates only') : p.kind === 'site' ? 'a site of several buildings' : 'one building', p.occupier?.trim() && `occupied by ${p.occupier}`].filter(Boolean).join(' · ')}>
           <div className="grid c2">
             <Text label="Occupier" value={p.occupier} onChange={(v) => mutate((d) => void (d.occupier = v), 'po')} />
-            <Select label="Type of premises" value={p.premises} onChange={(v) => mutate((d) => void (d.premises = v))} options={(Object.keys(PREMISES) as (keyof typeof PREMISES)[]).map((k) => ({ value: k, label: PREMISES[k] }))} />
+            <Select label="Type of premises" value={p.premises} onChange={(v) => mutate((d) => setPremises(d, v))} options={(Object.keys(PREMISES) as (keyof typeof PREMISES)[]).map((k) => ({ value: k, label: PREMISES[k] }))} />
             <Select<'' | 'certs' | 'paper'>
               label="What this job is for"
               value={p.only ?? ''}

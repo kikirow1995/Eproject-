@@ -29,10 +29,13 @@ export const buildFor = (x: PaperSent, index: readonly ProjectMeta[]): ProjectMe
 /** What they are being quoted for, in 3D, where it is to go. */
 export async function seeOffer(copy: ID, x: PaperSent): Promise<void> {
   if (!(await openTheirs(copy))) return
-  const { ui, setUi, goTo, project } = useStore.getState()
+  const { ui, setUi, setLayers, goTo, project } = useStore.getState()
   setUi({ tab: 'model', mode: ui.tab === 'model' && ui.mode === 'walk' ? 'walk' : '3d', round: false, panel: 'none', selection: null, operate: false, tool: 'select' })
   const first = wishesOf(project!).find((w) => w.offer && sameQuote(x, w.offer))
-  if (first) goTo({ t: 'wish', id: first.id })
+  if (!first) return
+  // out of doors, the building beside it stands to its full height with its roof on: there is nothing indoors to look down at
+  setLayers(project!.buildings.find((b) => b.id === first.buildingId)?.grounds ? { allLevels: true, roof: true } : { allLevels: false })
+  goTo({ t: 'wish', id: first.id })
 }
 /** What they have said to their quotes goes for what their builds show of them. */
 export function answersInStep(list: readonly PaperSent[]): void {

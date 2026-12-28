@@ -12,6 +12,7 @@ import { legsOf } from './legs'
 import { autoSwitch, isLighting, isSwitch, rewireLighting, setSize, tidySwitching } from './lighting'
 import { headOver } from './place'
 import { addCircuit, addPoint, chainTail, connect, isRingClosed, ringGap, takeOut, uid } from './ops'
+import { outsideCalled } from './site'
 import type { Board, Cable, Circuit, CircuitKind, ID, Leg, NodeRef, Placed, Point, Project, Vec2 } from './types'
 import { uniqueName } from './ways'
 
@@ -208,7 +209,7 @@ export function planFor(p: Project, kind: string, at: Where, exceptPoint?: ID): 
   // out in a garden a new circuit is a small buried armoured one, not the house's twin and earth or a site's street lighting
   const template = garden && family.id === 'lighting' ? 'garden' : garden && (family.id === 'site-power' || family.id === 'street') ? (family.id === 'street' ? 'garden' : 'garden-power') : (family.templates?.[kind] ?? family.template)
   const made = { boardId: board.id, template, name: nameFor(p, family, kind, at, board) }
-  if (garden && (family.id === 'site-power' || family.id === 'street' || family.id === 'lighting')) made.name = uniqueName(p, family.id === 'site-power' ? 'Garden power' : 'Garden lighting')
+  if (garden && (family.id === 'site-power' || family.id === 'street' || family.id === 'lighting')) made.name = uniqueName(p, `${outsideCalled(p)} ${family.id === 'site-power' ? 'power' : 'lighting'}`)
   if (hasOwn(kind)) {
     // its isolator was put up first: the plain circuit started for that and nothing else is this one's
     const rating = CIRCUIT_TEMPLATES.find((t) => t.id === template)?.ocpd.rating ?? 0

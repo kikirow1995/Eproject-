@@ -26,6 +26,7 @@ export interface Tables {
   settings: Row[]
   board_reader: Row[]
   board_reads: Row[]
+  film_card: Row[]
 }
 type Table = keyof Tables
 /** What is kept beside the lists: photos, and the PDFs of quotes. One of these can be left to be made when it is first asked for. */
@@ -70,6 +71,7 @@ const SEES: Record<Table, (r: Row) => boolean> = {
   settings: (r) => r.user_id === me.id,
   board_reader: boss,
   board_reads: (r) => r.owner_id === me.id,
+  film_card: boss,
 }
 const NEW: Partial<Record<Table, (r: Row) => Row>> = {
   jobs: () => ({ rev: 1, deleted_at: null, saved_at: now() }),

@@ -1,6 +1,9 @@
+import { readFileSync, rmSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type ViteDevServer } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { type Film, FILMS } from './src/films/films.ts'
+import { filmPage, saidIn } from './src/films/page.ts'
 
 // Relative base so the build runs from any path (GitHub Pages sub-folder, a
 // file server, or an embedded viewer) without rebuilding.
@@ -15,11 +18,37 @@ const accounts = (mode: string) => {
   return mode !== 'embed' && !!env.VITE_SUPABASE_URL && !!env.VITE_SUPABASE_KEY
 }
 
+type Emit = { emitFile(f: { type: 'asset'; fileName: string; source: string }): void }
+
+// Each of the creator's films has a page of its own, for whoever is sent a link to it. The films themselves are in public/films.
+const films = (mode: string) => {
+  const { VITE_SUPABASE_URL: url, VITE_SUPABASE_KEY: key } = loadEnv(mode, '.', 'VITE_')
+  const page = (f: Film) => filmPage(f, saidIn(readFileSync(`public/films/${f.id}/captions.vtt`, 'utf8')), accounts(mode) ? { url, key } : undefined)
+  return {
+    name: 'films',
+    generateBundle(this: Emit) {
+      if (mode !== 'embed') for (const f of FILMS) this.emitFile({ type: 'asset', fileName: `films/${f.id}/index.html`, source: page(f) })
+    },
+    // nobody signs in to the copy inside a frame, so nobody has any use for them there
+    closeBundle() {
+      if (mode === 'embed') rmSync('dist-embed/films', { recursive: true, force: true })
+    },
+    configureServer(server: ViteDevServer) {
+      server.middlewares.use((ask, answer, next) => {
+        const f = FILMS.find((x) => ask.url?.split('?')[0].endsWith(`/films/${x.id}/`))
+        if (!f) return next()
+        answer.setHeader('content-type', 'text/html; charset=utf-8')
+        answer.end(page(f))
+      })
+    },
+  }
+}
+
 // Asked for by the website that serves the copy with accounts: no other site may show it inside its own
 // page, and the address of a page is not passed on to anybody else.
 const headers = {
   name: 'headers',
-  generateBundle(this: { emitFile(f: { type: 'asset'; fileName: string; source: string }): void }) {
+  generateBundle(this: Emit) {
     this.emitFile({ type: 'asset', fileName: '_headers', source: '/*\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: same-origin\n' })
   },
 }
@@ -34,6 +63,7 @@ export default defineConfig((({ mode }: { mode: string }) => ({
   plugins: [
     react(),
     accounts(mode) && headers,
+    films(mode),
     mode !== 'embed' && VitePWA({
       // a newer version takes over once it is on the device, so that loading the app again always gives the newest. The files
       // of the one that is open are kept for it by public/older.js, and it says that there is a newer one: src/platform/newer.ts
@@ -62,7 +92,9 @@ export default defineConfig((({ mode }: { mode: string }) => ({
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,ttf}'],
         // come with jsPDF for putting web pages into a PDF, which this app never does
-        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*', 'older.js'],
+        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*', 'older.js', 'films/**'],
+        // the page of a film is one of its own, and not somewhere in the app
+        navigateFallbackDenylist: [/\/films\//],
         importScripts: ['older.js'],
         skipWaiting: true,
         // the very first visit is kept on the device too, without the page being opened again

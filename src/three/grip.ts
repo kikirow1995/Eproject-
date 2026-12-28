@@ -103,6 +103,9 @@ export interface Met<G> {
   off: number
 }
 
+/** Stairs are big, and are met wherever they are seen: a cable that runs in front of them and is tapped right on is what was meant. */
+export const beforeStairs = (met: { it: { t: string }; far: number } | undefined, cable: { far: number } | undefined): boolean => met?.it.t === 'stair' && !!cable && cable.far < met.far
+
 /**
  * What a tap is meant for, of all that can be picked along the way it points. Two side by side are each partly in front
  * of the other: the one that is tapped right on counts first, the nearest of those, and failing that the one whose

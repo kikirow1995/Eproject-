@@ -1,7 +1,7 @@
 // The picture that goes with each kind of file: a build, a quote, and every kind of certificate. It is drawn here and
 // nowhere else, so that an EICR looks like an EICR on every page.
 
-import { BadgeCheck, Building2, ClipboardCheck, EvCharger, FileStack, FileText, Flame, Hammer, House, Lightbulb, Plug, ReceiptPoundSterling, ReceiptText, ScrollText, ShieldAlert, Sun, WashingMachine, type LucideIcon } from 'lucide-react'
+import { BadgeCheck, Building, Building2, ClipboardCheck, EvCharger, Factory, FileStack, FileText, Flame, Hammer, House, Lightbulb, Plug, ReceiptPoundSterling, ReceiptText, ScrollText, ShieldAlert, Sun, WashingMachine, type LucideIcon } from 'lucide-react'
 import { certKind, kindOfForm, kindsOn, sideOf, type CertKind } from '../certs/kinds'
 import type { PaperKind } from '../model/papers'
 import type { CertLine, ProjectMeta } from '../model/types'
@@ -62,14 +62,18 @@ export function PaperIcon({ kind, size = 18 }: { kind: PaperKind; size?: number 
 export interface JobLook {
   only?: ProjectMeta['only']
   kind?: ProjectMeta['kind']
+  premises?: ProjectMeta['premises']
   certs?: readonly Pick<CertLine, 'formId' | 'old'>[]
   counts?: Pick<ProjectMeta['counts'], 'certificates'>
 }
 
+/** A home looks like one, and somewhere that people work does not. */
+export const placeIcon = (premises?: ProjectMeta['premises']): LucideIcon => (premises === 'industrial' ? Factory : premises === 'commercial' ? Building : House)
+
 /** What a job is: a build, a site of them, the certificate that is all there is to it, or a quote. */
 function jobMark(m: JobLook): { Icon: LucideIcon; kind: string; say: string } {
   const side = sideOf(m)
-  if (side === 'build') return m.kind === 'site' ? { Icon: Building2, kind: 'build', say: 'A site of several buildings' } : { Icon: House, kind: 'build', say: 'A build' }
+  if (side === 'build') return m.kind === 'site' ? { Icon: Building2, kind: 'build', say: 'A site of several buildings' } : { Icon: placeIcon(m.premises), kind: 'build', say: 'A build' }
   if (side === 'paper') return { Icon: ReceiptText, kind: 'paper', say: 'Only a quote or an invoice' }
   const kinds = kindsOn(m)
   return kinds.length === 1 ? { Icon: PICTURE[kinds[0]], kind: kinds[0], say: `Certificates only: ${certKind(kinds[0]).name}` } : { Icon: FileStack, kind: 'certs', say: 'Certificates only' }

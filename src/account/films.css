@@ -1,0 +1,113 @@
+/* The creator's films: four cards, the film itself, and what goes with one when it is sent */
+.films {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr));
+  gap: 16px;
+}
+.film-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 0 14px 14px;
+  overflow: hidden;
+}
+.film-card h3 {
+  font-size: 21px;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  margin: 2px 0 6px;
+  text-wrap: balance;
+}
+.film-card em {
+  font-style: normal;
+  color: var(--accent-text);
+}
+.film-card > .btn {
+  align-self: flex-start;
+}
+.film-who {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.film-face {
+  position: relative;
+  display: block;
+  margin: 0 -14px;
+  padding: 0;
+  border: 0;
+  background: #0b1424;
+  cursor: pointer;
+  aspect-ratio: 16 / 9;
+}
+.film-face:focus-visible {
+  outline-offset: -3px;
+}
+.film-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.film-face i {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding-left: 4px;
+  background: #ffb224;
+  color: #1a1203;
+  box-shadow: 0 0 0 7px #ffb22433, 0 10px 34px #0009;
+  transition: transform 0.16s;
+}
+.film-face:hover i {
+  transform: scale(1.06);
+}
+.film-face span {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: #05070dbf;
+  color: #f6f3ec;
+}
+.film-show .modal-body {
+  padding: 0;
+  background: #05070d;
+}
+.film-show video {
+  display: block;
+  width: 100%;
+  /* all of it is in sight on a phone on its side, between the title and the buttons */
+  max-height: max(150px, calc(var(--app-h, 640px) - 150px));
+  aspect-ratio: 16 / 9;
+}
+.film-show .empty {
+  color: #bec5d2;
+}
+.film-ways {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.film-reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.film-reach > .grow {
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .film-face i {
+    transition: none;
+  }
+}

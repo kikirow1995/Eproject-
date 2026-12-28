@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addStep, beginning, bringExplain, editStep, explainName, isDone, nextLetter, notSent, partOf, putWith, readExplain, removeStep, sayIt, settleExplains, shiftStep, stepName, stillTheirs, toSend } from './explain'
+import { addStep, beginning, bringExplain, editStep, explainName, isDone, nextLetter, notSent, partOf, putWith, readExplain, removeStep, sayIt, settleExplains, shiftStep, soundsWrong, stepName, stillTheirs, toSend } from './explain'
 import { buildDemo } from './demo'
 import { pictureIds } from './photos'
 import { clientCopy } from './share'
@@ -151,6 +151,21 @@ describe('one that a customer has sent', () => {
     expect(stillTheirs(had, only())?.map((e) => e.id)).toEqual(['mine'])
     expect(stillTheirs(had, only([told('mine', [step('a', { done: '2026-02-01' })], { client: true })]))?.map((e) => [e.id, e.own])).toEqual([['mine', undefined]])
     expect(stillTheirs(undefined, only())).toBeUndefined()
+  })
+})
+
+describe('something gone wrong, or something wanted', () => {
+  const said = (...words: string[]) => soundsWrong({ steps: words.map((w) => ({ words: w })) })
+  it('is told from what has been said', () => {
+    for (const x of ['This light has failed.', 'The socket is broken', 'This one doesn’t work', "The heater won't come on", 'It is not charging', 'The breaker keeps tripping', 'This cable is damaged and needs replacing', 'Flickers when it rains', 'There is a burning smell', 'It stopped working on Friday', 'The switch is loose', 'No power down this side', 'It keeps going off'])
+      expect([x, said(x)]).toEqual([x, true])
+    for (const x of ['A double socket here please', 'Move this under the window', 'Another light over the table', 'I would like a car charger here', 'Take this cable from the fuse board to the shed', 'Not too high please', 'Turn this round to face the door', '', 'A light that comes on by itself'])
+      expect([x, said(x)]).toEqual([x, false])
+  })
+  it('looks at every step, and at what it has been called', () => {
+    expect(said('A double socket here please', 'And this one is dead')).toBe(true)
+    expect(soundsWrong({ name: 'Damaged cable', steps: [] })).toBe(true)
+    expect(soundsWrong({})).toBe(false)
   })
 })
 

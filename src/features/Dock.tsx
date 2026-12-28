@@ -3,13 +3,14 @@
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
 
-import { Box, BrickWall, CirclePlay, Clapperboard, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+import { Box, BrickWall, CirclePlay, Clapperboard, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isLuminaire } from '../model/catalog'
-import { ensureGrounds } from '../model/site'
+import { ensureGrounds, outsideCalled } from '../model/site'
 import { useProject, useStore, useUi, type Tool } from '../model/store'
 import type { Selection } from '../model/types'
 import { openTourMenu } from '../tour/state'
+import { placeIcon } from '../ui/Kind'
 import { useIsPhone } from '../ui/kit'
 import { sayRoom } from '../ui/room'
 import { startExplaining } from './explaining'
@@ -247,22 +248,24 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   const usable = (t: ToolDef) => (onWall ? WALL_TOOLS.includes(t.id) : onGrounds ? !STRUCTURE.includes(t.id) : !OUTDOORS.includes(t.id) && (attic ? t.id !== 'stairs' : !SLOPES.includes(t.id)))
   const tools = TOOLS.filter(usable)
   const active = TOOLS.find((t) => t.id === ui.tool) ?? TOOLS[0]
-  const gardenName = isSite ? 'Grounds' : 'Garden'
+  const gardenName = isSite ? 'Grounds' : outsideCalled(p)
   /** Out of doors the lights have a button of their own, and it is that one that is lit with a light in hand. */
   const lights = onGrounds && ui.tool === 'point' && isLuminaire(ui.placeKind)
-  const houseName = isSite ? 'Buildings' : 'House'
+  const home = !isSite && p.premises === 'domestic'
+  const houseName = isSite ? 'Buildings' : home ? 'House' : 'Building'
+  const HouseIcon = placeIcon(isSite ? undefined : p.premises)
 
   const btn = (t: ToolDef): Btn => {
     const pillar = onGrounds && t.id === 'board'
     // the rest of the electrics out of doors: with a light in hand it is put down for the first thing that is not one
     const act = onGrounds && t.id === 'point' && isLuminaire(ui.placeKind) ? () => setUi({ tool: 'point', placeKind: 'hook-up', chainFrom: undefined }) : () => takeUp(t.id)
     const says = pillar ? 'Feeder pillar' : t.id === 'explain' ? 'Explain a job step by step: point at each thing and say what needs doing' : t.id === 'wish' ? 'Propose work: show what could go where, and quote for it, without it being on the drawing' : t.id === 'trace' ? 'Trace a drawing: put a photo or a PDF under the plan and draw over it' : t.id === 'select' ? 'Select — then drag a thing, or move it with the arrow keys' : t.label
-    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && isSite ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point'), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
+    return { key: t.id, label: pillar ? 'Pillar' : t.id === 'ground' && !home ? 'Ground' : t.label, icon: t.icon, on: ui.tool === t.id && !(ui.panel === 'roof') && !(lights && t.id === 'point'), title: t.key ? `${says}  ( ${t.key.toUpperCase()} )` : says, tour: `tool-${t.id}`, act }
   }
   const roofBtn: Btn = { key: 'roof', label: 'Roof', icon: <RoofIcon />, on: ui.panel === 'roof', tour: 'tool-roof', act: () => setUi({ panel: 'roof', tool: 'select', chainFrom: undefined }) }
-  const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: lights, title: 'Garden lights', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
-  const outBtn: Btn = { key: 'out', label: gardenName, icon: <Trees size={19} />, title: `Go out to the ${gardenName.toLowerCase()}: lawns, patios, decking, fences and outdoor lights`, tour: 'tab-garden', sep: true, act: () => goOutdoors() }
-  const inBtn: Btn = { key: 'in', label: houseName, icon: <House size={19} />, title: 'Back indoors', tour: 'tab-house', sep: true, act: goIndoors }
+  const lightsBtn: Btn = { key: 'lights', label: 'Lights', icon: <Lightbulb size={19} />, on: lights, title: home ? 'Garden lights' : 'Outside lights', tour: 'tool-lights', act: () => setUi({ tool: 'point', placeKind: isSite ? 'lamp-post' : 'spike-light', chainFrom: undefined }) }
+  const outBtn: Btn = { key: 'out', label: gardenName, icon: <Trees size={19} />, title: `Go ${gardenName === 'Outside' ? 'outside' : `out to the ${gardenName.toLowerCase()}`}: lawns, patios, decking, fences and outdoor lights`, tour: 'tab-garden', sep: true, act: () => goOutdoors() }
+  const inBtn: Btn = { key: 'in', label: houseName, icon: <HouseIcon size={19} />, title: 'Back indoors', tour: 'tab-house', sep: true, act: goIndoors }
   const foldBtn: Btn = {
     key: 'fold',
     label: 'Hide',

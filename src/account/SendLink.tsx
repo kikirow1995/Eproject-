@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { useStore } from '../model/store'
 import { Modal, Text } from '../ui/kit'
 import { tryTo } from './Account'
-import { doneSaying, type Standing, pounds, type Prices, useAccount } from './state'
+import { doneSaying, type Standing, pounds, type Prices, signedBy, useAccount } from './state'
 
 export interface Handed {
   link: string
@@ -49,7 +49,7 @@ const wording = (x: LinkTo, me?: Standing, prices?: Prices) => {
               .filter(Boolean)
               .join(' '),
           ]
-  return [first ? `Hello ${first},` : 'Hello,', ...said, [me?.name, me?.firm?.name === me?.name ? '' : me?.firm?.name].filter(Boolean).join(', ')].filter(Boolean).join('\n\n')
+  return [first ? `Hello ${first},` : 'Hello,', ...said, signedBy(me)].filter(Boolean).join('\n\n')
 }
 
 export default function SendLinkHost() {

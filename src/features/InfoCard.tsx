@@ -79,10 +79,10 @@ function Where({ p, at, room }: { p: Project; at: Pick<Placed, 'buildingId' | 'l
 }
 
 /** The circuit something is on: tap to see the whole of it lit up, with its diagram. */
-function CircuitRow({ p, c }: { p: Project; c: Circuit }) {
+function CircuitRow({ p, c, onGo }: { p: Project; c: Circuit; onGo?: () => void }) {
   const board = p.boards.find((b) => b.id === c.boardId)
   return (
-    <button className="info-circuit" onClick={() => act().goTo({ t: 'circuit', id: c.id })} title="Show the whole circuit, with its wiring diagram">
+    <button className="info-circuit" onClick={() => (onGo?.(), act().goTo({ t: 'circuit', id: c.id }))} title="Show the whole circuit, with its wiring diagram">
       <span className="swatch" style={{ background: c.color }} />
       <span className="grow" style={{ minWidth: 0 }}>
         <span className="bold ellipsis" style={{ display: 'block' }}>
@@ -165,7 +165,8 @@ function Reading({ label, value, unit, expect, limit, bad, only }: { /** Only th
   )
 }
 
-function AssetFacts({ a }: { a: Asset }) {
+/** What is kept about an asset, to be read. `sheet`: in a sheet of its own, with where it is; its tests are beside it there, and the sheet is put away on going to its circuit. */
+export function AssetFacts({ a, sheet }: { a: Asset; sheet?: { where: string; onGo: () => void } }) {
   const p = useProject()
   const overdue = !!a.nextDue && a.nextDue < today()
   const cond = CONDITION[a.condition]
@@ -178,6 +179,7 @@ function AssetFacts({ a }: { a: Asset }) {
         rows={[
           ['Asset code', a.tag ? <span className="mono bold">{a.tag}</span> : ''],
           ['What it is', type],
+          ['Where it is', sheet?.where],
           ['Make and model', [a.make, a.model].filter(Boolean).join(' ')],
           ['Serial number', a.serial],
           ['Installed', a.installed ? fmtDate(a.installed) : ''],
@@ -186,8 +188,8 @@ function AssetFacts({ a }: { a: Asset }) {
           ['Condition', <span className={`chip ${cond.cls}`}>{cond.label}</span>],
         ]}
       />
-      {c && <CircuitRow p={p} c={c} />}
-      {pat.length > 0 && (
+      {c && <CircuitRow p={p} c={c} onGo={sheet?.onGo} />}
+      {pat.length > 0 && !sheet && (
         <div className="col gap4">
           <div className="section-title" style={{ margin: 0 }}>
             Appliance tests

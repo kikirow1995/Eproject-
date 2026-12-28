@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Vec3 } from '../model/types'
-import { intoBlock, meantOf, pastRun, type Grip, type Met, type Ray } from './grip'
+import { beforeStairs, intoBlock, meantOf, pastRun, type Grip, type Met, type Ray } from './grip'
 
 const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z })
 /** From the eye, a way along z that lands so far to one side and so far up at a distance of `far`. */
@@ -53,6 +53,19 @@ describe('what a tap is meant for', () => {
     const cable = (far: number): Met<string> => ({ it: 'cable', at: at(0, 0, far), far, on: true, off: 0 })
     expect(meant(looking(), [socket('a', 0)], { rest: [cable(3)] })).toBe('cable')
     expect(meant(looking(), [socket('a', 0)], { rest: [cable(5)] })).toBe('a')
+  })
+})
+
+describe('a cable that runs in front of the stairs', () => {
+  const met = (t: string, far: number) => ({ it: { t }, far })
+  it('is what is meant by a tap right on it, and not the stairs behind', () => {
+    expect(beforeStairs(met('stair', 5), { far: 3 })).toBe(true)
+    expect(beforeStairs(met('stair', 3), { far: 5 })).toBe(false)
+    expect(beforeStairs(met('stair', 5), undefined)).toBe(false)
+  })
+  it('does not come before something small that it runs to', () => {
+    expect(beforeStairs(met('point', 5), { far: 3 })).toBe(false)
+    expect(beforeStairs(undefined, { far: 3 })).toBe(false)
   })
 })
 

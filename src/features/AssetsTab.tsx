@@ -20,6 +20,7 @@ import { confirmDialog, Empty, Field, fmtDate, Modal, Num, Select, Text, Toggle 
 import { AssetFields, FromDrawing } from './AssetBits'
 import { AssetBadge } from './AssetIcon'
 import { roomNameOf } from './Diagram'
+import { AssetFacts } from './InfoCard'
 import { CircuitSelect } from './Inspector'
 import { NotesOn } from './NoteBits'
 import { toForm } from './onCert'
@@ -71,6 +72,7 @@ function RoomPick({ a }: { a: Asset }) {
 /** `list`: the assets in the order the page has them, for the one to test next. */
 function AssetModal({ id, list, onClose }: { id: ID; list: Asset[]; onClose: () => void }) {
   const p = useProject()
+  const ro = useStore(readOnly)
   const settings = useStore((s) => s.settings)
   const a = p.assets.find((x) => x.id === id)
   const [rec, setRec] = useState<PatRecord | null>(null)
@@ -190,9 +192,16 @@ function AssetModal({ id, list, onClose }: { id: ID; list: Asset[]; onClose: () 
     >
       <div className="split">
         <div className="col gap12">
-          <AssetFields id={id} full naming={added === id} />
-          {!linked && <CircuitSelect p={p} value={a.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Supplied by" none="Not recorded" />}
-          <RoomPick a={a} />
+          {/* somebody who cannot change it has it to read, and not as a form */}
+          {ro ? (
+            <AssetFacts a={a} sheet={{ where: where(p, a), onGo: onClose }} />
+          ) : (
+            <>
+              <AssetFields id={id} full naming={added === id} />
+              {!linked && <CircuitSelect p={p} value={a.circuitId} onChange={(cid) => set((x) => void (x.circuitId = cid))} label="Supplied by" none="Not recorded" />}
+              <RoomPick a={a} />
+            </>
+          )}
           <NotesOn on={{ t: 'asset', id }} />
         </div>
         <div className="col gap12">
@@ -281,7 +290,7 @@ function AssetModal({ id, list, onClose }: { id: ID; list: Asset[]; onClose: () 
               </div>
             </div>
           )}
-          {a.pat.length === 0 && !rec && <div className="muted small">No tests recorded yet. Add in-service inspection and test results here and they stay with the asset.</div>}
+          {a.pat.length === 0 && !rec && <div className="muted small">{ro ? 'None recorded.' : 'No tests recorded yet. Add in-service inspection and test results here and they stay with the asset.'}</div>}
           {a.pat.map((r, i) => (
             <div key={i} className="card tight row" style={{ alignItems: 'flex-start' }}>
               <span className={`chip ${r.result === 'pass' ? 'ok' : 'bad'}`}>{r.result === 'pass' ? 'Pass' : 'Fail'}</span>
@@ -426,8 +435,7 @@ export function AssetsTab() {
         </div>
         <div className="small muted two-lines">{where(p, a)}</div>
         <div className="small two-lines">
-          {[a.make, a.model].filter(Boolean).join(' ') || '—'}
-          {c ? ` · fed by ${c.name}` : ''}
+          {[[a.make, a.model].filter(Boolean).join(' '), c && `Fed by ${c.name}`].filter(Boolean).join(' · ') || '—'}
         </div>
         <div className="row wrap" style={{ gap: 5, marginTop: 2 }}>
           <DueChip a={a} />

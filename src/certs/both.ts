@@ -8,6 +8,7 @@ import { reworkZs } from '../elec/readings'
 import { splitAddress } from '../model/address'
 import { certObservations } from '../model/notes'
 import { addObservation } from '../model/ops'
+import { setPremises } from '../model/site'
 import { anySaid, boardSaid, saidOf, say, startOf, unsaid, unsay } from '../model/supply'
 import type { Board, Certificate, Circuit, Earthing, ID, Observation, Project, Supply, SupplyBox } from '../model/types'
 import { movedOn, readingsMark, takesCircuits } from './covers'
@@ -177,7 +178,7 @@ export const SHARED: Record<string, Box> = {
     p.sitePostcode = a.postcode
   }),
   occupier: text('eicr', 'Occupier', (p, v) => void (p.occupier = v)),
-  premises: { on: FULL, label: 'Premises', read: one(PREMISES, true), put: (p, v: Project['premises']) => void (p.premises = v) },
+  premises: { on: FULL, label: 'Premises', read: one(PREMISES, true), put: (p, v: Project['premises']) => setPremises(p, v) },
   jobRef: text('handover', 'Job reference', (p, v) => void (p.ref = v)),
 
   earthing: found('earthing', `${BONDED} ev`, 'Earthing', one(EARTHINGS), (s, v: Earthing) => void (s.earthing = v)),

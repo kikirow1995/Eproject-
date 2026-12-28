@@ -1,0 +1,20 @@
+// Homeowners, "something not working?": the form, a photo, the days that suit, and "put me first".
+import { start, show, take } from './film.mjs'
+const p = await start({ w: 390, h: 797, scale: 3, who: 'pat', bars: true })
+await show(p, 'customer', 0)
+// everything once first, so that nothing is waited for in the take
+await p.click('=Request a job'); await p.some(20); await p.click('~Something is wrong'); await p.some(30); await p.click('.modal-head button', 1).catch(async () => { await p.click('.modal header button', 1) }); await p.some(10)
+const r = take(p, 'home-wrong'); r.set(330, 330)
+await r.hold(0.1); await r.tap('=Request a job', { sec: 0.32, press: 3, after: 0.42 }); r.mark('needs'); await p.css('swap', '.scrim{animation:none!important}')
+await r.tap('~Something is wrong', { sec: 0.32, press: 3, after: 0 }); await p.come(() => !!document.querySelector('.modal select')); await p.pick('.modal select', 'Orchard'); await r.hold(0.22); r.mark('form')
+await r.tap('.modal input[placeholder^="e.g. No lights"]', { sec: 0.2, press: 2, after: 0.03 }); r.hide(); await r.type('The landing light keeps flickering', 42); await r.hold(0.1); r.mark('typed')
+await r.tap('=Add a photo', { sec: 0.24, press: 3, after: 0 }); await p.file('.modal input[type=file]', `${process.env.FILMS}/landing-light.jpg`); await p.come(() => !!document.querySelector('.modal img') && [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save')); await r.hold(0.3); r.mark('photo')
+const box = await p.eval(() => { const i = [...document.querySelectorAll('.modal img, .modal canvas')].map((e) => e.getBoundingClientRect()).sort((a, b) => b.width - a.width)[0]; return [i.left, i.top, i.width, i.height] }); console.log('photo', box)
+await r.tap([box[0] + box[2] * 0.515, box[1] + box[3] * 0.4], { sec: 0.26, press: 3, after: 0.34 }); r.mark('ring')
+await r.tap('=Save', { sec: 0.28, press: 3, after: 0.14 }); r.hide(); r.mark('saved'); const y0 = await p.eval(() => document.querySelector('.modal-body').scrollTop)
+const need = await p.eval(() => { const b = document.querySelector('.modal-body'), l = [...b.querySelectorAll('label')].find((e) => e.textContent.includes('This is a priority')).getBoundingClientRect(); return b.scrollTop + l.bottom - b.getBoundingClientRect().bottom + 26 })
+await r.scroll('.modal-body', need - y0, 0.42); r.mark('days')
+for (const d of ['12', '14', '15']) await r.tap(`=${d}`, { sec: 0.2, press: 2, after: 0.09 })
+await r.hold(0.62); r.mark('priority'); await r.tap('~This is a priority', { sec: 0.42, press: 3, after: 0.62 })
+r.mark('send'); await r.tap('=Send it', { sec: 0.36, press: 3, after: 1.5 }); r.mark('sent'); r.end()
+console.log(p.errors.slice(0, 5)); await p.close()

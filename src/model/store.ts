@@ -85,7 +85,7 @@ export interface ToastMore {
 }
 
 export interface UI {
-  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'shared' | 'feedback' | 'account' | 'certiphase'
+  screen: 'home' | 'jobs' | 'project' | 'settings' | 'tools' | 'library' | 'papers' | 'people' | 'requests' | 'shared' | 'films' | 'feedback' | 'account' | 'certiphase'
   tab: Tab
   mode: Mode
   buildingId: ID
@@ -388,6 +388,7 @@ export function metaOf(p: Project): ProjectMeta {
     updated: p.updated,
     counts: { buildings: p.buildings.filter((b) => !b.grounds).length, circuits: p.circuits.length, points: p.points.length, certificates: p.certificates.length },
     kind: p.kind,
+    ...(p.premises && p.premises !== 'domestic' ? { premises: p.premises } : {}),
     ...(p.only ? { only: p.only } : {}),
     papers: p.shared ? [] : linesOf(p, tradeOf(useStore.getState().settings)),
     certs: certLines(p),
@@ -934,6 +935,7 @@ const SCREEN: Record<Exclude<UI['screen'], 'project'>, string> = {
   people: 'People',
   requests: 'Requests',
   shared: 'Shared notes',
+  films: 'Films',
   feedback: 'Feedback',
   account: 'your account',
   settings: 'Settings',

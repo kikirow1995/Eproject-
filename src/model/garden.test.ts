@@ -5,7 +5,8 @@ import { polyArea } from '../geom/geom'
 import { placeAuto } from './auto'
 import { addGround, groundPieces } from './ground'
 import { addBoard, addOpening, addRoom, newProject } from './ops'
-import { addRoad, ensureGrounds } from './site'
+import { addRoad, ensureGrounds, groundsOf, setBuildKind, setPremises } from './site'
+import { metaOf } from './store'
 import type { Placed, Project } from './types'
 
 function house(kind: Project['kind']) {
@@ -49,6 +50,45 @@ describe('lights in a garden', () => {
     const post = put(s.p, 'lamp-post', s.out(12, 8))
     expect(post.circuitId).not.toBe(spike.circuitId)
     expect(circuitOf(s.p, post.id).name).toMatch(/^Site lighting/)
+  })
+})
+
+describe('the open ground', () => {
+  it('is a garden at a home, grounds on a site, and just outside at a shop or an office', () => {
+    const p = newProject('Test')
+    setPremises(p, 'commercial')
+    const g = ensureGrounds(p)
+    expect(g.name).toBe('Outside')
+    setPremises(p, 'domestic')
+    expect(g.name).toBe('Garden')
+    setBuildKind(p, 'site')
+    expect(g.name).toBe('Site grounds')
+    setPremises(p, 'industrial')
+    expect(g.name).toBe('Site grounds')
+    setBuildKind(p, 'house')
+    expect(g.name).toBe('Outside')
+    // one that has been given a name of its own keeps it
+    g.name = 'Car park'
+    setPremises(p, 'domestic')
+    expect(groundsOf(p)!.name).toBe('Car park')
+  })
+
+  it('is told in the list of jobs, for the picture beside it', () => {
+    const p = newProject('Test')
+    setPremises(p, 'domestic')
+    expect(metaOf(p)).not.toHaveProperty('premises')
+    setPremises(p, 'industrial')
+    expect(metaOf(p).premises).toBe('industrial')
+  })
+
+  it('gives its circuits their names', () => {
+    const p = newProject('Test')
+    setPremises(p, 'commercial')
+    const b = p.buildings[0]
+    addBoard(p, { buildingId: b.id, levelId: b.levels[0].id, x: 0, y: 1, h: 1.6, angle: 0 })
+    const g = ensureGrounds(p)
+    const post = put(p, 'lamp-post', { buildingId: g.id, levelId: g.levels[0].id, x: 12, y: 8, h: 0.3, angle: 0 })
+    expect(circuitOf(p, post.id).name).toBe('Outside lighting')
   })
 })
 

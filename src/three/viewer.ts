@@ -21,7 +21,7 @@ import { TURF, letGo, pattern } from './finishes'
 import { type Stand, standClear } from './fit'
 import { facing } from './fitted'
 import { buildGarden, drape, drapedShape, roadArea } from './garden'
-import { meantOf, type Grip, type Met, type Ray } from './grip'
+import { beforeStairs, meantOf, type Grip, type Met, type Ray } from './grip'
 import { Heap, rgb } from './heap'
 import { LampLight } from './lamps'
 import { justInside, lookFrom, roomByWall, roomView } from './look'
@@ -1441,10 +1441,11 @@ export class Viewer {
     // a window or a door is as good as solid, but for the glass: what is seen through that and tapped right on is what is meant
     const part = this.scenery.partAt(line)
     const seen = part && part.far < (cover?.distance ?? Infinity) + 0.35 ? part : undefined
-    if (meant && !(seen && !seen.glass && seen.far < meant.far - 0.05)) return { hit: `${meant.it.t}:${meant.it.id}`, right: meant.on, on, at: meant.at }
-    // Walking, a cable is picked in the wall or the ceiling it runs in. Under a floor it is only in the way of going there.
     const cable = whole && !tails ? undefined : this.scenery.cableAt(line, whole)
-    if (cable && (!walk || ((!cover || cable.far < cover.distance + (floor || outdoors ? 0 : 0.3)) && !(seen && !seen.glass && seen.far < cable.far)))) return { hit: cable.hit, on, at: rc.ray.at(cable.far, new THREE.Vector3()) }
+    const front = beforeStairs(meant, cable)
+    if (meant && !front && !(seen && !seen.glass && seen.far < meant.far - 0.05)) return { hit: `${meant.it.t}:${meant.it.id}`, right: meant.on, on, at: meant.at }
+    // Walking, a cable is picked in the wall or the ceiling it runs in. Under a floor it is only in the way of going there.
+    if (cable && (front || !walk || ((!cover || cable.far < cover.distance + (floor || outdoors ? 0 : 0.3)) && !(seen && !seen.glass && seen.far < cable.far)))) return { hit: cable.hit, on, at: rc.ray.at(cable.far, new THREE.Vector3()) }
     if (seen) {
       // what is put on a window or a door is on the wall that is in, and not on whatever is seen through it
       const [kind, id] = seen.hit.split(':')

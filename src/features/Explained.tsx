@@ -60,6 +60,12 @@ function Player({ e }: { e: Explain }) {
     change((d) => removeExplain(d, e.id))
     toastUndo('Deleted')
   }
+  // sending it is what a customer has explained it for: at the end that is the button, where it cannot be missed
+  const send = mine && role === 'customer' && (
+    <button className="btn primary" onClick={() => void sendExplain()} data-tour="explain-send">
+      <Send size={16} /> Send to your electrician
+    </button>
+  )
   return (
     <>
       <Frames
@@ -69,6 +75,7 @@ function Player({ e }: { e: Explain }) {
         go={go}
         still={editing}
         onClose={() => setUi({ explainId: undefined, explainAt: undefined })}
+        end={send}
         acts={
           <>
             {!ro && <Toggle label={s.done ? `Done ${fmtDate(s.done)}` : 'Done'} checked={!!s.done} onChange={(on) => change((d) => editStep(d, e.id, s.id, ({ done: _, ...x }) => (on ? { ...x, done: today() } : x)))} />}
@@ -132,11 +139,7 @@ function Player({ e }: { e: Explain }) {
         <div className="explain-all">
           {mine && <Name e={e} />}
           <div className="row wrap" style={{ gap: 8 }}>
-            {mine && role === 'customer' && (
-              <button className="btn primary" onClick={() => void sendExplain()} data-tour="explain-send">
-                <Send size={16} /> Send to your electrician
-              </button>
-            )}
+            {i < n - 1 && send}
             {!ro && (
               <button className="btn" onClick={() => shareIt({ kind: 'steps', id: e.id })} data-tour="explain-share">
                 <Share2 size={16} /> Share

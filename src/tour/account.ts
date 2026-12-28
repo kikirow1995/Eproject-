@@ -129,6 +129,7 @@ export function madeAccount(as: As): Account {
       settings: [],
       board_reader: [{ one: true, who: 'company', most: 40 }],
       board_reads: [],
+      film_card: [{ one: true, shown: true }],
     },
   }
 }

@@ -142,6 +142,24 @@ const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'films',
+    title: 'Films to send',
+    blurb: 'One for each sort of customer, to play or to send',
+    pages: ['screen:films'],
+    set: async () => ({ screen: 'films' }),
+    steps: [
+      { title: 'Four short films', say: 'One for customers at home, one for engineers, one for site developers and one for commercial customers. Press a picture to play it.', at: T('films') },
+      { title: 'Send one to anybody', say: 'By text, WhatsApp or email, or copy the link. The words are ready, and you can change them. They need no account to watch it.', at: '[data-film="home"] button{Send it…}', act: (h) => h.tap('[data-film="home"] button{Send it…}'), then: '.modal' },
+      {
+        title: 'So they can reach you',
+        say: 'Switch this on and your name, logo, phone, email and website are under each film, for whoever opens the link.',
+        at: T('films'),
+        act: (h) => h.tap('.modal [aria-label="Close"]'),
+        then: T('film-card'),
+      },
+    ],
+  },
+  {
     id: 'prices',
     title: 'What you charge',
     blurb: 'Your prices, and what comes in each month',

@@ -67,10 +67,10 @@ export function clientsOf(index: readonly ProjectMeta[]): Client[] {
 export const clientNamed = (list: readonly Client[], name: string): Client | undefined => (nameKey(name) ? list.find((c) => nameKey(c.name) === nameKey(name)) : undefined)
 
 /** Those from the account who are not on any job yet, after the ones who are. */
-export function withPeople(list: readonly Client[], people: readonly { name: string; email: string }[]): Client[] {
+export function withPeople(list: readonly Client[], people: readonly { name: string; email: string; phone?: string }[]): Client[] {
   const names = new Set(list.map((c) => nameKey(c.name)))
   const emails = new Set(list.map((c) => c.email.toLowerCase()).filter(Boolean))
-  return [...list, ...people.filter((x) => x.email && !emails.has(x.email.toLowerCase()) && !names.has(nameKey(x.name))).map((x) => ({ ...noParty(), name: x.name.trim(), email: x.email, jobs: [] }))]
+  return [...list, ...people.filter((x) => x.email && !emails.has(x.email.toLowerCase()) && !names.has(nameKey(x.name))).map((x) => ({ ...noParty(), name: x.name.trim(), email: x.email, phone: x.phone?.trim() ?? '', jobs: [] }))]
 }
 
 /** The ones to offer for what has been typed so far: a name that starts with it comes before one that only has it somewhere. */

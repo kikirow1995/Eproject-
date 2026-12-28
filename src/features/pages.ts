@@ -1,7 +1,7 @@
 // The app's own pages, the parts of its settings and its calculators, for Find: what each is called, what it is for, and the
 // other words somebody may look for it by. Only what whoever is asking can open.
 
-import { BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardList, CloudUpload, Folders, FolderInput, FolderOpen, Footprints, Gauge, Images, Inbox, LayoutTemplate, Library, ListChecks, MessageSquareWarning, NotebookText, Package, PlugZap, PoundSterling, Printer, ReceiptText, Send, Share2, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, type LucideIcon } from 'lucide-react'
+import { BadgePoundSterling, Building2, CirclePlay, CircuitBoard, ClipboardList, CloudUpload, Film, Folders, FolderInput, FolderOpen, Footprints, Gauge, Images, Inbox, LayoutTemplate, Library, ListChecks, MessageSquareWarning, NotebookText, Package, PlugZap, PoundSterling, Printer, ReceiptText, Send, Share2, SunMoon, Tags, TextQuote, UserRound, Users, Workflow, type LucideIcon } from 'lucide-react'
 import { accountsOn } from '../account/config'
 import type { Role } from '../account/state'
 import { entered, type Found } from '../model/search'
@@ -22,7 +22,7 @@ const everywhere = (role?: Role): Line[] => [
   ['papers', 'Quotes and invoices', 'Every one there is, and what you are owed', 'money owing paid unpaid late accounts estimate bill payment', ReceiptText, { screen: 'papers' }],
   ['library', 'Certificates', 'Every one from every job, and what is due again', 'library reports eicr eic minor works fire alarm search bring in import', Library, { screen: 'library', libView: 'certs' }],
   ['templates', 'Certificate templates', 'What you always put, ready filled in', 'standard blank set up', LayoutTemplate, { screen: 'library', libView: 'templates' }],
-  ...(role === 'creator' ? ([['people', 'People', 'Customers, engineers, and who pays what', 'members customer engineer company add let in free link invite price membership subscription package', Users, { screen: 'people' }]] satisfies Line[]) : []),
+  ...(role === 'creator' ? ([['people', 'People', 'Customers, engineers, and who pays what', 'members customer engineer company add let in free link invite price membership subscription package', Users, { screen: 'people' }], ['films', 'Films to send', 'A one-minute film for each sort of customer, to play or send', 'video advert advertise marketing promote watch whatsapp', Film, { screen: 'films' }]] satisfies Line[]) : []),
   ...(role
     ? ([
         ['requests', 'Requests', 'What customers have asked for', 'jobs wanted booking message answer', Inbox, { screen: 'requests' }],

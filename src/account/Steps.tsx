@@ -13,7 +13,7 @@ import { putPicture, readPicture } from '../platform/pictures'
 
 const MOST = 60
 
-export function Steps({ e, set, more, onPdf }: { e: Explain | undefined; set: (e: Explain | undefined) => void; /** To their build, to take more of them there. */ more?: () => void; onPdf: (files: File[]) => void }) {
+export function Steps({ e, set, more, onPdf, wrong }: { e: Explain | undefined; set: (e: Explain | undefined) => void; /** To their build, to take more of them there. */ more?: () => void; onPdf: (files: File[]) => void; /** It is about something that has gone wrong, and not something they want. */ wrong?: boolean }) {
   const [at, setAt] = useState<ExplainStep>()
   const [busy, setBusy] = useState(false)
   const steps = e?.steps ?? []
@@ -42,6 +42,7 @@ export function Steps({ e, set, more, onPdf }: { e: Explain | undefined; set: (e
     if (made.length === 1) setAt(made[0])
   }
   const drawn = steps.some((s) => s.view !== 'photo')
+  const say = `say what ${wrong ? 'is wrong' : 'you would like'}.`
   return (
     <div className="col gap8" data-tour="ask-steps">
       <div className="label">{drawn ? 'Step by step' : 'Photos'}</div>
@@ -60,7 +61,7 @@ export function Steps({ e, set, more, onPdf }: { e: Explain | undefined; set: (e
           </button>
         )}
       </div>
-      <div className="tiny faint">{steps.length ? 'Press one to point at something in it and say what you would like.' : 'On each one you can point at what you mean and say what you would like.'}</div>
+      <div className="tiny faint">{steps.length ? `Press one to point at something in it and ${say}` : `On each one you can point at what you mean and ${say}`}</div>
       {at && (
         <EditStep
           key={at.id}

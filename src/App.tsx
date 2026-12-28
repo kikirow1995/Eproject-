@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
+import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
 import { JobMenuHost } from './features/JobMenu'
@@ -60,6 +60,7 @@ const AccountScreen = __ACCOUNTS__ ? soon(() => import('./account/Account').then
 const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').then((m) => m.default)) : nothing
 const FeedbackScreen = __ACCOUNTS__ ? soon(() => import('./account/Feedback').then((m) => m.default)) : nothing
 const SharedScreen = __ACCOUNTS__ ? soon(() => import('./account/SharedScreen').then((m) => m.default)) : nothing
+const FilmsScreen = __ACCOUNTS__ ? soon(() => import('./account/Films').then((m) => m.default)) : nothing
 const ShareNote = lazy(() => twice(() => import('./features/ShareNote')))
 const StepSheet = lazy(() => twice(() => import('./features/StepSheet')))
 const Explained = lazy(() => twice(() => import('./features/Explained')))
@@ -100,6 +101,7 @@ const SCREENS: { id: UI['screen']; label: ReactNode; icon: ReactNode; who?: Role
   { id: 'requests', label: 'Requests', icon: <Inbox size={20} />, who: ['creator', 'engineer', 'customer'], phone: true },
   { id: 'shared', label: <span><span className="desk-only">Shared</span><span className="phone-only">Shared notes</span></span>, icon: <Share2 size={20} />, who: ['creator', 'engineer'] },
   { id: 'tools', label: 'Tools', icon: <Wrench size={20} />, not: ['customer'] },
+  { id: 'films', label: 'Films', icon: <Film size={20} />, who: ['creator'] },
   { id: 'feedback', label: 'Feedback', icon: <MessageSquareWarning size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'account', label: 'Account', icon: <UserRound size={20} />, who: ['creator', 'engineer', 'customer'] },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon size={20} />, not: ['customer'] },
@@ -427,6 +429,8 @@ function Inside() {
               <RequestsScreen />
             ) : screen === 'shared' && role && !customer ? (
               <SharedScreen />
+            ) : screen === 'films' && role === 'creator' ? (
+              <FilmsScreen />
             ) : screen === 'feedback' && role ? (
               <FeedbackScreen />
             ) : customer ? (

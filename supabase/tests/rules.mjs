@@ -768,6 +768,28 @@ is('until they are let back', (await as(carol.email)).signedIn, true)
 await boss.fn('people', { do: 'remove', firm: firmA })
 is('a whole firm is removed', [(await anna.get('jobs?select=id')).rows, (await anna.stand()).status, sql(`select status from memberships where firm_id='${firmA}'`)], [0, 'removed', 'canceled'])
 is('the creator still has its jobs', (await boss.get(`jobs?firm_id=eq.${firmA}&select=id`)).rows, 1)
+// ───────────────────────── under the films, for anybody at all ─────────────────────────
+{
+  const opened = async () => (await call('/rest/v1/rpc/under_films', { method: 'POST', body: {} })).data
+  const say = async (who, shown) => (await who.set('film_card?one=eq.true', { shown })).rows
+  const firm = sql(`select firm_id from profiles where role='creator' order by created_at limit 1`)
+  const was = [sql('select shown from film_card'), sql(`select company from firms where id='${firm}'`)]
+  const put = (co) => sql(`update firms set company = '${JSON.stringify(co)}' where id='${firm}'`)
+  const co = { name: 'Boss Electrical', logo: 'data:image/png;base64,AAAA', phone: '01632 960 001', email: 'office@boss.example', website: 'boss.example', scheme: 'NICEIC', registration: 'D1', address: '1 Quiet Close', postcode: 'ZZ1 1ZZ', bank: '00-11-22', account: '12345678' }
+  put(co)
+  await say(boss, false)
+  is('whoever opens a film is told nothing of the company until the creator says', await opened(), null)
+  is('nobody else can say, or see what was said', [await say(anna, true), await say(dave, true), (await anna.get('film_card?select=shown')).rows, (await call('/rest/v1/film_card?select=shown')).ok, await opened()], [0, 0, 0, false, null])
+  is('the creator says', [await say(boss, true), (await boss.get('film_card?select=shown')).data], [1, [{ shown: true }]])
+  is('then anybody can see how to reach it, and nothing else about it', await opened(), Object.fromEntries(['logo', 'name', 'email', 'phone', 'scheme', 'website', 'registration'].map((k) => [k, co[k]])))
+  is('which is as it is now', [put({ ...co, phone: '01632 960 002' }), (await opened()).phone][1], '01632 960 002')
+  put({ logo: 'javascript:alert(1)' })
+  is('with nothing filled in there is only the name, and what is not a picture is no logo', await opened().then((x) => [!!x.name, x.logo, x.phone, x.website]), [true, '', '', ''])
+  is('and it can be put away again', [await say(boss, false), await opened()], [1, null])
+  sql(`update film_card set shown = ${was[0] === 't'}`)
+  sql(`update firms set company = ${was[1] ? `'${was[1].replaceAll("'", "''")}'` : 'null'} where id='${firm}'`)
+}
+
 const others = () => sql(`select string_agg(status, ',' order by status) from profiles where firm_id='${firmA}'`)
 const wereIn = sql(`select count(*) from profiles where firm_id='${firmA}' and shut_with_firm`)
 const wereOut = sql(`select count(*) from profiles where firm_id='${firmA}' and not shut_with_firm`)
