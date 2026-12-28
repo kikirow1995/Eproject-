@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest'
 import { idFor } from '../certiphase/model/ids'
 import type { CertLine, Party, ProjectMeta } from '../model/types'
-import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, oldFiles, oldPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
+import { ownPath } from '../certiphase/model/own'
+import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, oldFiles, oldPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
 import { withTheirs } from './theirs'
 
 const PAT: Party = { name: 'Pat Lowe', phone: '07700 900123', email: 'pat@example.com', address: '4 Mill Lane\nOtley', postcode: 'LS21 1AA' }
@@ -207,6 +208,46 @@ describe('a certificate issued here', () => {
     expect(oldFiles(index, new Set(['c3']))).toEqual([])
     expect(oldFiles(index.slice(1), new Set())).toEqual([{ project: 'b', cert: 'c3' }])
     expect(couldBe(index, 'EICR · EICR-0001 · 4 Mill Lane')).toEqual([{ project: 'a', cert: 'c1' }])
+  })
+  describe('that was copied from another app', () => {
+    const T1 = '2026-12-20T09:00:00.000Z'
+    const T2 = '2026-12-21T09:00:00.000Z'
+    const pdf = (id: string, x: Partial<FileRow> = {}): FileRow => ({ id, path: `boss/papers/${id}.pdf`, name: 'Old.pdf', type: 'application/pdf', thumb: null, ...x })
+    const at = (x: Partial<CertLine>, updated = T1) => [job('a', PAT, { updated, certs: [line('c1', { updated: T1, ...x })] })]
+    const due = (index: ProjectMeta[], file: FileRow, row: Partial<CertRow> = { eproject: 'c1' }, links: LinkRow[] = [], left: string[] = []) => ownPdfs(index, [file], [cert('x', { file_id: file.id, ...row })], links, new Set(left)).map((y) => [y.file.id, y.project, y.cert, y.had, !!y.back])
+    const link: LinkRow = { id: 'l', kind: 'cert', eproject: 'c1', client_id: null, cert_id: 'x', said: {} }
+
+    it('has the PDF there drawn again once it is the company’s own, whichever side it was put in on', () => {
+      expect(due(at({ file: true }), pdf('f1'))).toEqual([])
+      expect(due(at({ from: true }), pdf('f1'))).toEqual([['f1', 'a', 'c1', 'made here', false]])
+      expect(due(at({ from: true }), pdf('f1'), {}, [link])).toEqual([['f1', 'a', 'c1', 'by hand', false]])
+      const there = [job('a', PAT, { updated: T1, certs: [line(idFor('from', 'x'), { updated: T1, from: true })] })]
+      expect(due(there, pdf('f1'), { eproject: idFor('from', 'x') }).map((y) => y[3])).toEqual(['original'])
+      // a photo of it, one with nothing, and one that is to be left
+      expect(due(at({ from: true }), pdf('f1', { type: 'image/jpeg' }))).toEqual([])
+      expect(due(at({ from: true }), pdf('f1'), { eproject: 'c1', file_id: null })).toEqual([])
+      expect(due(at({ from: true }), pdf('f1'), {}, [link], ['f1'])).toEqual([])
+    })
+    it('is drawn again when it has been put right, and only then', () => {
+      const is = pdf('f1', { path: ownAt('f1', T1, T1), thumb: 'boss/papers/f1.pdf' })
+      expect(due(at({ from: true }), is)).toEqual([])
+      expect(due(at({ from: true }, T2), is)).toEqual([])
+      expect(due(at({ from: true, updated: T2 }, T2), is)).toEqual([['f1', 'a', 'c1', 'own', false]])
+    })
+    it('goes back to the one it came from with it', () => {
+      const is = pdf('f1', { path: ownAt('f1', T1, T1), thumb: 'boss/papers/f1.pdf' })
+      expect(due(at({ file: true, updated: T2 }, T2), is)).toEqual([['f1', 'a', 'c1', 'own', true]])
+    })
+    it('is left by a device that has not heard the latest of it', () => {
+      const is = pdf('f1', { path: ownAt('f1', T2, T2), thumb: 'boss/papers/f1.pdf' })
+      expect(due(at({ file: true }), is)).toEqual([])
+      expect(due(at({ from: true }), is)).toEqual([])
+    })
+    it('is not taken for one that is laid out the old way', () => {
+      const index = at({ from: true, no: 'EICR-0001' })
+      const files = [pdf(idFor('pdf', 'c1')), pdf('f1', { path: ownPath('x-1'), name: 'EICR-0001.pdf' })]
+      expect(oldPdfs(index, files, files.map((f) => ({ file_id: f.id })), new Set())).toEqual([])
+    })
   })
   it('that has been replaced says so there, and its next date is taken off', () => {
     const index = (x: Partial<CertLine>) => [job('a', PAT, { certs: [line('c1', x)] })]

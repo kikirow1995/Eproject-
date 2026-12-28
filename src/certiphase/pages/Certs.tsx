@@ -1,15 +1,15 @@
 // Every certificate there has been, and the ones that are due again: those are work waiting to be asked for.
 
-import { Download, FileBadge, Phone, Plus } from 'lucide-react'
+import { Download, FileBadge, FileCheck2, Phone, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { csv } from '../data/csv'
-import { useCp, useMe, useRows } from '../data/store'
+import { theHost, useCp, useMe, useRows } from '../data/store'
 import { byNewest, callTo, clientOf, matches, oneLine, placeOf, town } from '../model/jobs'
 import type { Cert } from '../model/types'
 import { addDays, full, today } from '../model/when'
-import { Btn, Card, Empty, Head, Item, LinkBtn, Pill, Search, Seg, useSome } from '../ui/kit'
+import { Btn, Card, Empty, Head, Item, LinkBtn, Note, Pill, Search, Seg, useAsked, useSome } from '../ui/kit'
 import { useWidth } from '../ui/brand'
-import { go, open, turn, useNav } from '../ui/nav'
+import { go, oops, open, say, turn, useNav } from '../ui/nav'
 import { SeeFile } from '../ui/photos'
 import { CertForm } from './CertForm'
 import { NewJob } from './JobForm'
@@ -82,6 +82,7 @@ export function Certs() {
           </div>
         )}
       </div>
+      {me.boss && !due && <Convert certs={certs} />}
       <Card className="none">
         {list.length ? (
           <>
@@ -133,5 +134,42 @@ export function Certs() {
       </Card>
       {!me.boss && certs.length > 0 && <p className="cp-3 cp-sm">Certificates from jobs you have been assigned to. <button type="button" className="cp-link" onClick={() => go('jobs', { tab: 'done' })}>View completed jobs</button></p>}
     </div>
+  )
+}
+
+/** The ones that are only a PDF, and could be the company's own: all of them in one go. */
+function Convert({ certs }: { certs: Cert[] }) {
+  const own = theHost().eproject?.own
+  const links = useRows('links')
+  const { got, again } = useAsked(async () => (own ? own.waiting() : []), [certs, links])
+  const [at, setAt] = useState('')
+  const here = new Set([...certs.map((c) => c.eproject), ...links.map((l) => l.cert_id && l.eproject)])
+  const list = (got ?? []).filter((id) => here.has(id))
+  if (!own || (!list.length && !at)) return null
+  const all = async () => {
+    let done = 0
+    try {
+      for (const [i, id] of list.entries()) {
+        setAt(`${i + 1} of ${list.length}`)
+        if (await own.turn(id)) done++
+      }
+      const rest = list.length - done
+      const stay = rest ? ` ${rest} ${rest === 1 ? 'was' : 'were'} not completed in Tysoft EasyCert, or could not be read, so ${rest === 1 ? 'it stays as a PDF' : 'they stay as PDFs'}.` : ''
+      say(done ? `${done} converted to your own ${done === 1 ? 'certificate' : 'certificates'}.${stay}` : `None were converted.${stay}`)
+    } catch (e) {
+      oops(e)
+    }
+    setAt('')
+    again()
+  }
+  const n = list.length
+  return (
+    <Note as="info">
+      <b className="cp-b">{n === 1 ? 'One EIC or EICR is' : `${n} EICs and EICRs are`} filed as a PDF only.</b> Any completed in Tysoft EasyCert can become your own certificates, here and in EProject. The originals are kept.
+      <div className="cp-btns" style={{ marginTop: 8 }}>
+        <Btn small as="lead" busy={!!at} onClick={() => void all()}><FileCheck2 size={16} />{at ? `Converting ${at}` : n === 1 ? 'Convert' : `Convert all ${n}`}</Btn>
+        {!at && <Btn small onClick={() => void own.leave(list).then(again)}>Leave as {n === 1 ? 'a PDF' : 'PDFs'}</Btn>}
+      </div>
+    </Note>
   )
 }

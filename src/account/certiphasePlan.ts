@@ -7,6 +7,7 @@
 
 import { LAID_ANEW } from '../certs/oldCopy'
 import { idFor } from '../certiphase/model/ids'
+import { ownName, ownPath } from '../certiphase/model/own'
 import type { Cert as TheirCert, Client as TheirClient, Job as TheirJob, Link } from '../certiphase/model/types'
 import { formShort, OTHER } from '../certs/names'
 import { clientsOf, isPutRight, nameKey, noParty, type Client } from '../model/party'
@@ -253,6 +254,8 @@ export interface FileRow {
   path: string
   name: string
   type: string
+  /** The small copy of a photo. A PDF that has been drawn again has the one it was here. */
+  thumb?: string | null
 }
 /** One that may be laid out the old way. `of`: the certificate here that it is known to be of. Without, that has to be read off it. */
 export interface OldPdf {
@@ -269,11 +272,13 @@ export interface OldPdf {
 export function oldPdfs(index: readonly ProjectMeta[], files: readonly FileRow[], certs: readonly Pick<CertRow, 'file_id'>[], looked: ReadonlySet<ID>): OldPdf[] {
   const mine = index.flatMap((m) => (m.certs ?? []).filter(laidAnew).map((x) => ({ project: m.id, cert: x.id, formId: x.formId })))
   const old = new Map(mine.map(({ project, cert }) => [idFor('pdf', cert), { project, cert }]))
+  // one that was copied from another app is seen to by itself (ownPdfs)
+  const copied = new Set(index.flatMap((m) => (m.certs ?? []).filter((x) => x.from).map((x) => idFor('pdf', x.id))))
   const drawn = new Set(mine.map((x) => pdfOf(x.cert, x.formId)))
   const used = new Set(certs.map((c) => c.file_id))
   const numbers = index.flatMap((m) => (m.certs ?? []).filter((x) => LAID_ANEW.has(x.formId)).map((x) => x.no.trim().toLowerCase())).filter((no) => no.length > 3)
   return files.flatMap((file) => {
-    if (file.type !== 'application/pdf' || drawn.has(file.id) || file.path === againAt(file.id)) return []
+    if (file.type !== 'application/pdf' || drawn.has(file.id) || copied.has(file.id) || file.path === againAt(file.id) || ownName(file.path)) return []
     const of = old.get(file.id)
     if (of) return [{ file, of }]
     const name = file.name.toLowerCase()
@@ -286,6 +291,49 @@ export const oldFiles = (index: readonly ProjectMeta[], looked: ReadonlySet<ID>)
 /** Where the certificates are that one with this along its foot could be of. */
 export const couldBe = (index: readonly ProjectMeta[], foot: string): { project: ID; cert: ID }[] =>
   index.flatMap((m) => (m.certs ?? []).filter((x) => laidAnew(x) && foot.toLowerCase().includes(x.no.trim().toLowerCase())).map((x) => ({ project: m.id, cert: x.id })))
+
+/** Where the PDF of one that was copied from another app is kept there, once it is the company's own. It says which state of the certificate it is of, and when the job had last been changed. */
+export const ownAt = (file: ID, updated: string, job: string): string => ownPath(`${idFor('own', file, updated)}-${(Date.parse(job) || 0).toString(36)}`)
+/** A PDF there that is not as its certificate is here. */
+export interface OwnPdf {
+  file: FileRow
+  project: ID
+  cert: ID
+  /** What it is now: the one it was copied from, one that was drawn here, one that somebody put there and could be anything, or an earlier one of these. */
+  had: 'original' | 'made here' | 'by hand' | 'own'
+  /** It is only the PDF again, and so that is what is to be there. */
+  back?: true
+}
+/**
+ * The PDFs there of certificates that were copied from another app (src/certs/convert.ts), where what is there is not what
+ * the certificate says now: it has been made into one of the company's own since it went there, or been put right, or is
+ * only the PDF again. `left`: the ones that are to stay as they are.
+ */
+export function ownPdfs(index: readonly ProjectMeta[], files: readonly FileRow[], certs: readonly Pick<CertRow, 'id' | 'file_id' | 'eproject'>[], links: readonly Pick<LinkRow, 'kind' | 'eproject' | 'cert_id'>[], left: ReadonlySet<ID>): OwnPdf[] {
+  const file = new Map(files.map((f) => [f.id, f]))
+  const row = new Map(certs.map((r) => [r.id, r]))
+  const of = new Map(certs.flatMap((r) => (r.eproject ? [[r.eproject, r] as const] : [])))
+  for (const l of links) {
+    const r = l.kind === 'cert' && row.get(l.cert_id ?? '')
+    if (r) of.set(l.eproject, r)
+  }
+  return index.flatMap((m) =>
+    (m.certs ?? []).flatMap((x): OwnPdf[] => {
+      const r = of.get(x.id)
+      const f = file.get(r?.file_id ?? '')
+      if (!r || !f || f.type !== 'application/pdf' || x.status !== 'issued') return []
+      const own = ownName(f.path)
+      // another device has changed the job since this one last heard of it, and knows better
+      if (own && parseInt(own.slice(own.lastIndexOf('-') + 1), 36) > Date.parse(m.updated)) return []
+      const one = { file: f, project: m.id, cert: x.id }
+      if (!x.from) return own && x.file ? [{ ...one, had: 'own', back: true }] : []
+      if (own) return own.startsWith(`${idFor('own', f.id, x.updated)}-`) ? [] : [{ ...one, had: 'own' }]
+      if (left.has(f.id)) return []
+      // one that came from there is here by a name made out of the one it has there
+      return [{ ...one, had: x.id === idFor('from', r.id) ? 'original' : r.eproject === x.id ? 'made here' : 'by hand' }]
+    }),
+  )
+}
 
 interface SaidCert {
   /** Where it is here. */

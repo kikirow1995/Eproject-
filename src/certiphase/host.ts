@@ -39,6 +39,8 @@ export interface CertRead {
   postcode: string
   /** The PDF itself, made smaller if it was a very big one. */
   pdf: Blob
+  /** The app it was completed in, where every box of it could be read: then it can become one of the company's own. */
+  from?: string
 }
 
 /** A PDF that has been opened, to be looked at a page at a time. */
@@ -82,6 +84,19 @@ export interface Host {
       go(): void
       /** Copy what was deleted here once more. */
       again(): Promise<void>
+    }
+    /** Certificates completed in another app, turned into the company's own: here and there, as they are the same ones. Each is known by its id there. Only for the creator. */
+    own?: {
+      /** What can be done with one: turned into their own, or back into the PDF it was. Nothing, where it is neither. */
+      look(cert: string): Promise<'turn' | 'back' | undefined>
+      /** The ones filed as a PDF that nobody has tried to turn into anything, or has said to leave. */
+      waiting(): Promise<string[]>
+      /** Whether it could be: not every PDF is one that can be read as a whole. Its new PDF is here once this has come back, if there is signal. */
+      turn(cert: string): Promise<boolean>
+      back(cert: string): Promise<void>
+      leave(certs: string[]): Promise<void>
+      /** Open one there, with a way back here kept in sight. */
+      open(cert: string): unknown
     }
     jobs(): Drawn[]
     /** Who one of them is for, and all that is written down about them. */

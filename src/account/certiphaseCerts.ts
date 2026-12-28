@@ -3,6 +3,7 @@
 
 import type { CertRead, Issued } from '../certiphase/host'
 import { readIn } from '../certs/bring'
+import { EASYCERT } from '../certs/easycert'
 import { FORM } from '../certs/forms'
 import { certTitle, OTHER } from '../certs/names'
 import { certNo } from '../certs/numbering'
@@ -24,7 +25,7 @@ export const issuedOn = (p: Project): Issued[] =>
 
 /** What a certificate from other software says of itself, read in the same way as one that is brought in here. */
 export async function readCertificate(pdf: File): Promise<CertRead | undefined> {
-  const { said: d, pdf: got } = await readIn([pdf])
+  const { said: d, pdf: got, copy } = await readIn([pdf])
   if (!got) return undefined
   return {
     // nothing, and not "Certificate", where it does not say what it is
@@ -36,5 +37,6 @@ export async function readCertificate(pdf: File): Promise<CertRead | undefined> 
     client: d.client.trim(),
     ...splitAddress(d.address),
     pdf: got.blob,
+    ...(copy ? { from: EASYCERT } : {}),
   }
 }
