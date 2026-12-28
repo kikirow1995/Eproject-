@@ -1,5 +1,5 @@
-// Letting Claude read what people have said about the app, so that the creator does not have to copy it across. It is
-// done with a key that opens that and nothing else (supabase/functions/_shared/feedback.ts), and is off until it is
+// Letting Claude read what people have said about the app, and say how far each has got, so that the creator does not
+// have to copy it across. It is done with a key that opens that and nothing else (supabase/functions/_shared/feedback.ts), and is off until it is
 // switched on here.
 
 import { Copy, RefreshCw } from 'lucide-react'
@@ -39,13 +39,13 @@ export function FeedbackKey() {
     setBusy(false)
   }
   const make = () => doIt(async () => setKey((await ask('make_feedback_key')) as string))
-  const stop = async () => (await confirmDialog('Stop Claude reading the feedback?', 'It stops at once. If you switch it on again there is a new key to give it.', 'Switch it off')) && (await doIt(() => ask('stop_feedback_key'), 'Off. Claude cannot read the feedback now.'))
+  const stop = async () => (await confirmDialog('Stop Claude reading the feedback?', 'It stops at once. If you switch it on again there is a new key to give it.', 'Switch it off')) && (await doIt(() => ask('stop_feedback_key'), 'Off. Claude cannot see the feedback now.'))
   const again = async () => (await confirmDialog('Make a new key?', 'The one that Claude has now stops working, and you give it this one instead.', 'New key', false)) && (await make())
   const address = new URL(SERVER.url).host
 
   return (
     <div className="row wrap" style={{ gap: '4px 14px' }} data-tour="feedback-key">
-      <Toggle label="Let Claude read the feedback" checked={at.on} onChange={(on) => void (on ? make() : stop())} />
+      <Toggle label="Let Claude read and mark the feedback" checked={at.on} onChange={(on) => void (on ? make() : stop())} />
       {at.on && (
         <>
           <span className="tiny muted">{at.used_at ? `Last read ${when(at.used_at)}` : 'Not read yet'}</span>
@@ -65,7 +65,7 @@ export function FeedbackKey() {
           }
         >
           <div className="col gap16">
-            <p className="small muted">Claude can then read what people have said here, see their pictures, and see whether it came from a customer, an engineer or an employee. It is not given their names or email addresses, cannot change anything, and cannot see anything else in the app.</p>
+            <p className="small muted">Claude can then read what people have said here, see their pictures, and see whether it came from a customer, an engineer or an employee. It can also say how far each has got, such as done, and whoever sent it sees that. It is not given their names or email addresses, cannot change what they said, answer or delete, and cannot see anything else in the app.</p>
             <Give nth={1} what="The address" how="Paste this into the chat. It is not a secret." words={address} />
             <Give nth={2} what="The key" how="Paste this only into the secure box that Claude brings up, never into the chat. It is shown this once: if it is lost, make a new one." words={key} />
           </div>
