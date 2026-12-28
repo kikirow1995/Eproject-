@@ -4,7 +4,7 @@
 // the end of a list — is left where nobody can reach it. So what can be seen is measured here, all the time,
 // and the app is made to fit in that.
 
-import { isAway, oursToCome } from './beside'
+import { idleFor, isAway, oursToCome, touching } from './beside'
 
 /** With less than this left above the keyboard, a dialog has no room for a heading and buttons that stay put. */
 const LOW = 340
@@ -40,6 +40,25 @@ export function leftToSee(full: number, seen: { height: number; offsetTop: numbe
   return { top: Math.min(gone, Math.max(0, Math.round(seen.offsetTop))), height, kb: false, low: false }
 }
 
+/**
+ * Whose keyboard it is that lies over the page, when there is one. With an app beside this one it can be that one's, and
+ * then nothing on the page says so. `up`: it was ours a moment ago. `shared`: the screen is. `rose`: it came up with nothing here having asked for one.
+ */
+export function whose(x: { up: boolean; away: boolean; typed: boolean; asked: boolean; shared: boolean; rose: boolean }): 'ours' | 'theirs' | 'nobody' | 'leave' {
+  // gone over there in the middle of typing: what is here is not being used, and is to be as it was left
+  if (x.up && x.away) return 'leave'
+  if (x.typed && (x.up || x.asked)) return 'ours'
+  // on a phone with nothing beside this, one that nobody is typing with has been put away, and the phone has not noticed
+  return x.shared || x.rose ? 'theirs' : 'nobody'
+}
+
+/** Whether an app beside this one has some of the screen. An iPhone gives the size of its screen as it is held upright, whichever way it is held. */
+export const isShared = (page: { width: number; height: number }, screen: { width: number; height: number }): boolean => {
+  const [long, short] = [Math.max(screen.width, screen.height), Math.min(screen.width, screen.height)]
+  const near = (a: number, b: number) => Math.abs(a - b) < Math.max(24, b * 0.04)
+  return !near(page.width, short) && !near(page.width, long)
+}
+
 /** The same across: a page still as wide as the screen was before the phone was folded. */
 export function leftAcross(full: number, seen: { width: number; offsetLeft: number; scale: number } | null | undefined): { left: number; width: number } | undefined {
   if (!seen || seen.scale > 1.05) return undefined
@@ -62,6 +81,7 @@ export const lookAgain = () => look?.()
 export function putBack(): void {
   // a box that would be typed in, with the typing gone to an app beside this one, has no keyboard to stay clear of
   if (!apple() || (typing() && !isAway())) return
+  if (touching()) return void window.setTimeout(putBack, 300)
   const root = document.documentElement
   root.style.height = 'calc(100% + 2px)'
   window.scrollTo(0, 2)
@@ -70,6 +90,26 @@ export function putBack(): void {
     window.scrollTo(0, 0)
     look?.()
   })
+}
+
+/** What a finger was last put on, and how far down it. */
+let tapped: { on: EventTarget | null; y: number } | undefined
+/** Bring what is being typed in clear of the keyboard: all of it or, of a box taller than what is left, where it was touched. */
+function comeClear(): void {
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement) || !typing()) return
+  let pane = el.parentElement
+  while (pane && !(/auto|scroll/.test(getComputedStyle(pane).overflowY) && pane.scrollHeight > pane.clientHeight + 1)) pane = pane.parentElement
+  if (!pane) return
+  const [box, see] = [el.getBoundingClientRect(), pane.getBoundingClientRect()]
+  const ROOM = 16
+  let [top, foot] = [box.top - ROOM * 1.5, box.bottom + ROOM]
+  if (foot - top > see.height) {
+    const y = tapped?.on === el ? box.top + tapped.y : box.top + 12
+    ;[top, foot] = [y - 40, y + 60]
+  }
+  if (foot > see.bottom) pane.scrollTop += Math.min(foot - see.bottom, top - see.top)
+  else if (top < see.top) pane.scrollTop += top - see.top
 }
 
 export function watchKeyboard(): void {
@@ -82,23 +122,40 @@ export function watchKeyboard(): void {
   page.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none'
   document.body.append(page)
   let was = ''
+  let covered = false
+  let rose = false
+  let later: number | undefined
   const fit = () => {
+    if (touching()) {
+      window.clearTimeout(later)
+      later = window.setTimeout(fit, 200)
+      return
+    }
     const box = page.getBoundingClientRect()
     const full = box.height || root.clientHeight
     const up = root.classList.contains('kb')
-    // a keyboard that was not asked for here is that of the app beside this one. It lies over some of this page, and
-    // nothing moves out of its way: what is here is not being used, and is to be as it was left
-    if (up && isAway() && full - vv.height * vv.scale >= KEYBOARD) return
-    const left = leftToSee(full, vv, typing() && (up || oursToCome()))
+    const over = vv.scale <= 1.05 && full - vv.height * vv.scale >= KEYBOARD
+    const typed = typing()
+    if (over && !covered) rose = !(typed && (up || oursToCome()))
+    covered = over
+    const by = over ? whose({ up, away: isAway(), typed, asked: oursToCome(), shared: isShared({ width: box.width, height: full }, window.screen), rose }) : 'nobody'
+    if (by === 'leave') return
+    const had = root.classList.contains('over')
+    // that of the app beside this one. Nothing moves out of its way while that is what is being used. Once this is again,
+    // what is under it can be scrolled up to be seen. Only the foot of the page moves, so that all else stays where it is
+    if (by === 'theirs' && !had && (isAway() || idleFor() > 5000)) return
+    const left = by === 'theirs' ? leftToSee(full, vv, true) : leftToSee(full, vv, by === 'ours')
     const side = leftAcross(box.width || root.clientWidth, vv)
-    const now = `${left ? `${left.top}/${left.height}/${left.kb}` : full} ${side ? `${side.left}/${side.width}` : ''}`
+    const now = `${left ? `${left.top}/${left.height}/${by}` : full} ${side ? `${side.left}/${side.width}` : ''}`
     if (now === was) return
-    const first = !!left?.kb && !up
+    const kb = by === 'ours' && !!left?.kb
+    const first = kb && !up
     was = now
     root.classList.toggle('fit', !!left || !!side)
     root.classList.toggle('narrowed', !!side)
-    root.classList.toggle('kb', !!left?.kb)
-    root.classList.toggle('kb-low', !!left?.low)
+    root.classList.toggle('over', by === 'theirs' && !!left)
+    root.classList.toggle('kb', kb)
+    root.classList.toggle('kb-low', kb && !!left?.low)
     // for whatever is sized by how much of the screen there is
     root.style.setProperty('--app-h', `${left?.height ?? Math.round(full)}px`)
     for (const [name, px] of [['--seen-t', left?.top], ['--seen-h', left?.height], ['--seen-l', side?.left], ['--seen-w', side?.width]] as const) {
@@ -106,9 +163,9 @@ export function watchKeyboard(): void {
       else root.style.setProperty(name, `${px}px`)
     }
     // gone because the typing went to the app beside this one: nobody will say that a box was left
-    if (up && !left?.kb && isAway()) window.setTimeout(putBack, 420)
+    if (up && !kb && isAway()) window.setTimeout(putBack, 420)
     // everything has just moved up: the box being typed in comes with it
-    if (first) requestAnimationFrame(() => document.activeElement?.scrollIntoView({ block: 'nearest' }))
+    if (first) requestAnimationFrame(comeClear)
   }
   look = fit
   fit()
@@ -116,8 +173,10 @@ export function watchKeyboard(): void {
   vv.addEventListener('scroll', fit)
   window.addEventListener('resize', fit)
   window.addEventListener('focusin', () => window.setTimeout(fit, 50))
-  // back from the app beside this one, or a keyboard that was not taken for ours and is
-  for (const on of ['focus', 'pointerdown'] as const) window.addEventListener(on, () => typing() && window.setTimeout(fit, 50), { passive: true })
+  window.addEventListener('pointerdown', (e) => void (tapped = { on: e.target, y: e.clientY - ((e.target as Element | null)?.getBoundingClientRect?.().top ?? 0) }), { capture: true, passive: true })
+  // back from the app beside this one, or a keyboard that was not taken for ours and is. Once what was tapped has been told of it, and not before
+  window.addEventListener('focus', () => window.setTimeout(fit, 50))
+  for (const on of ['pointerup', 'touchend', 'touchcancel'] as const) window.addEventListener(on, () => window.setTimeout(fit, 60), { capture: true, passive: true })
   // as the keyboard goes, and once it has gone
   window.addEventListener('focusout', () => {
     window.setTimeout(fit, 50)

@@ -3,6 +3,8 @@
 
 export interface Kept {
   get<T>(key: string): Promise<T | undefined>
+  /** Several in one go, in that order: asked for one at a time, they each wait their turn behind whatever else the device is doing. Not for files. */
+  many(keys: string[]): Promise<unknown[]>
   set(key: string, value: unknown): Promise<void>
   del(key: string): Promise<void>
   keys(prefix: string): Promise<string[]>
@@ -30,6 +32,7 @@ export function inMemory(): Kept {
   const m = new Map<string, unknown>()
   return {
     get: async <T>(k: string) => m.get(k) as T | undefined,
+    many: async (ks) => ks.map((k) => m.get(k)),
     set: async (k, v) => void m.set(k, v),
     del: async (k) => void m.delete(k),
     keys: async (p) => [...m.keys()].filter((k) => k.startsWith(p)),
@@ -90,7 +93,26 @@ export function onDevice(who: string): Kept {
       open = undefined
       return once(mode, fn)
     })
+  const all = (ks: string[], ms: number) =>
+    Promise.race([
+      connect().then(
+        (db) =>
+          new Promise<unknown[]>((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readonly')
+            const got = ks.map((k) => tx.objectStore(STORE).get(k) as IDBRequest<unknown>)
+            tx.oncomplete = () => resolve(got.map((r) => r.result))
+            tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('It could not be read'))
+          }),
+      ),
+      // a phone can leave this unanswered as well, after a while in the background: asked again by a way in of its own, it is not
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('The device did not answer')), ms)),
+    ])
   return {
+    many: (ks) =>
+      all(ks, 3500).catch(() => {
+        open = undefined
+        return all(ks, 9000)
+      }),
     get: async <T>(k: string) => {
       const v = await run('readonly', (s) => s.get(k) as IDBRequest<unknown>)
       return (bare(v) ? new Blob([v.bytes], { type: v.type }) : v) as T | undefined

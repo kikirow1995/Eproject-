@@ -57,9 +57,41 @@ const who = (): Who => useCp.getState().me
 const isChange = (o: Doing): o is Change => o.do !== 'up'
 const seen = (queue: Doing[]): All => queue.filter(isChange).reduce((all, o) => carry(all, o, who(), false, o.at), base)
 
+/** Whose things are in memory, once they have been read. */
+let whose: ID | undefined
+/** Read before it was opened, and still being read. */
+let ahead = false
+
+/**
+ * It has been opened. Come back to by the same person, or read before it was, everything is there at once: what has changed
+ * since is fetched while they look at it.
+ */
 export async function start(h: Host): Promise<void> {
   touched = Date.now()
+  if (whose !== h.me.id || h.backend.demo) return load(h)
+  host = h
+  useCp.setState({ me: h.me })
+  // still being read: it goes on to the rest by itself once it has been
+  if (ahead) return void (ahead = false)
+  const { phase } = useCp.getState()
+  // on its way already
+  if (phase === 'loading' && going) return
+  if (phase !== 'ready') return load(h)
+  tries = 0
+  clearTimeout(timer)
+  // the page first
+  timer = setTimeout(() => void sync(), 250)
+}
+
+/** Nobody has opened it yet, but they may: read what is kept on the device. The account is asked for nothing, but by the creator the first time. */
+export async function getReady(h: Host): Promise<void> {
+  if (!whose && !h.backend.demo) await load(h, true)
+}
+
+async function load(h: Host, early = false): Promise<void> {
   const mine = ++turn
+  whose = h.me.id
+  ahead = early
   clearTimeout(timer)
   host = h
   kv = h.backend.demo ? inMemory() : onDevice(h.me.id)
@@ -70,7 +102,7 @@ export async function start(h: Host): Promise<void> {
   tries = 0
   useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false, newest: false })
   try {
-    const [rows, queue, at, full, newest] = await Promise.all([Promise.all(TABLES.map((t) => kv.get<All[Table]>(`base:${t}`))), kv.get<Doing[]>('queue'), kv.get<Moment>('since'), kv.get<boolean>('full'), kv.get<boolean>('newest')])
+    const [queue, at, full, newest, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, ...(All[Table] | undefined)[]]
     if (mine !== turn) return
     TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
     since = at
@@ -79,12 +111,21 @@ export async function start(h: Host): Promise<void> {
     // nothing can be kept on this device: everything is fetched each time instead
     since = undefined
   }
-  if (mine === turn) await sync()
+  if (mine !== turn) return
+  const only = ahead
+  ahead = false
+  if (!only) return sync()
+  // something done with no signal the last time still has to go
+  if (since && !useCp.getState().queue.length) return
+  if (since || h.me.boss) return sync()
+  // none of it is here, and it may never be wanted: it is fetched if it is
+  whose = undefined
 }
 
 /** Put away, as somebody signs out: nothing of the company's is left on the device. */
 export async function stop(): Promise<void> {
   turn++
+  whose = undefined
   clearTimeout(timer)
   await kv?.clear().catch(() => {})
 }
@@ -262,10 +303,17 @@ async function send(mine: number): Promise<void> {
   }
 }
 
+/** A phone back from the background can leave a request that will never be answered, and nothing else would be asked for until it was. */
+const inTime = <T>(ms: number, work: Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Away('No answer')), ms)
+    void work.then(resolve, reject).finally(() => clearTimeout(t))
+  })
+
 async function fetchIn(mine: number): Promise<void> {
   // only what had gone by the time it was asked is sure to be in the answer
   const gone = new Set(sent)
-  const got = await host.backend.pull(since)
+  const got = await inTime(since ? 45_000 : 180_000, host.backend.pull(since))
   if (mine !== turn) return
   const changed = new Set<Table>()
   const next = { ...base } as Record<Table, Record<ID, Row>>

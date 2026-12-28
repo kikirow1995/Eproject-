@@ -672,11 +672,24 @@ a.btn {
   min-width: 0;
   font-size: 14px;
 }
+/* as tall as what is in it, where the browser can: a finger on it then scrolls the page, and not the words within it */
 .field textarea {
   height: auto;
+  field-sizing: content;
   min-height: 72px;
   padding: 8px 10px;
   resize: vertical;
+}
+.field textarea[rows='4'] {
+  min-height: calc(4lh + 18px);
+}
+.field textarea:is([rows='5'], [rows='6'], [rows='7'], [rows='8']) {
+  min-height: calc(5lh + 18px);
+}
+@media (pointer: coarse) {
+  .field textarea {
+    resize: none;
+  }
 }
 .input:focus,
 .field input:focus,
@@ -5972,10 +5985,10 @@ td .exp-mark,
   z-index: 3;
 }
 @media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
-  .kb .app {
+  :is(.kb, .over) .app {
     grid-template-rows: minmax(0, 1fr) 0;
   }
-  .kb .nav {
+  :is(.kb, .over) .nav {
     display: none;
   }
 }

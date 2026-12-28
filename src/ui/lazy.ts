@@ -12,7 +12,7 @@ export const twice = <T>(load: () => Promise<T>): Promise<T> =>
   )
 
 /** The parts that are not here yet, in the order they were spoken of: the ones used most come first. */
-const parts: (() => Promise<unknown>)[] = []
+const parts: { get: () => Promise<unknown>; wanted?: () => boolean }[] = []
 
 const Waiting = () => createElement('div', { className: 'page muted' }, 'Loading…')
 
@@ -20,8 +20,9 @@ const Waiting = () => createElement('div', { className: 'page muted' }, 'Loading
  * A page that is fetched when it is opened, or before that once there is nothing else to do. One that is here already
  * is there at once, and one that is not is there the moment it comes. (React's own way of waiting for a page keeps
  * "Loading…" up for a third of a second at the least, however soon the page is there.) `meanwhile`: what is shown until then.
+ * `wanted`: whether it is for whoever is here at all. It is not fetched before it is opened for anybody else.
  */
-export function soon<P extends object = object>(load: () => Promise<ComponentType<P>>, meanwhile: ComponentType = Waiting): ComponentType<P> {
+export function soon<P extends object = object>(load: () => Promise<ComponentType<P>>, meanwhile: ComponentType = Waiting, wanted?: () => boolean): ComponentType<P> {
   let got: ComponentType<P> | undefined
   let coming: Promise<ComponentType<P>> | undefined
   const get = () =>
@@ -33,7 +34,7 @@ export function soon<P extends object = object>(load: () => Promise<ComponentTyp
         throw e
       },
     ))
-  parts.push(get)
+  parts.push({ get, wanted })
   return function Soon(props: P) {
     const [Shown, show] = useState<ComponentType<P> | undefined>(() => got)
     const [wrong, setWrong] = useState<{ why: unknown }>()
@@ -61,7 +62,8 @@ let fetching = false
 export async function fetchTheRest(): Promise<void> {
   if (fetching) return
   fetching = true
-  for (const get of parts) {
+  for (const { get, wanted } of parts) {
+    if (wanted && !wanted()) continue
     await idle()
     await get().catch(() => undefined)
   }

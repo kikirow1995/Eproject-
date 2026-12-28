@@ -3,7 +3,7 @@
 // given what it needs from it: who is signed in, the way to the account system, and the jobs and certificates.
 
 import { useEffect, useMemo } from 'react'
-import { Certiphase, type Host, leaveFor, useCp, wake } from '../certiphase'
+import { Certiphase, getReady, type Host, leaveFor, useCp, wake } from '../certiphase'
 import { live } from '../certiphase/data/live'
 import { addQuietly, migrate, putIn, useStore } from '../model/store'
 import type { ID, Project } from '../model/types'
@@ -17,7 +17,7 @@ import { own } from './certiphaseOwn'
 import { ADDRESS, setSide } from './side'
 import { goOutBy, toEProject } from './Sides'
 import { lookNow, setLook, useSkin } from './skin'
-import { inEProject, type Standing, useAccount } from './state'
+import { inEProject, onTeam, type Standing, useAccount } from './state'
 import { countNews, syncNow } from './sync'
 import { setTheirs } from './theirs'
 
@@ -94,8 +94,8 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
 /** A customer or a certificate has been changed on this side: the other has it as soon as the account does. */
 function stayInStep(): () => void {
   onChanged(wake)
-  // whoever has just come over from the other side finds here what they put in there
-  void syncNow()
+  // whoever has just come over from the other side finds here what they put in there. The page itself comes first
+  const soon = setTimeout(() => void syncNow(), 1200)
   let moved = false
   const told = new Set<string>()
   const stop = useCp.subscribe((s, was) => {
@@ -115,9 +115,16 @@ function stayInStep(): () => void {
     }
   })
   return () => {
+    clearTimeout(soon)
     stop()
     onChanged(undefined)
   }
+}
+
+/** Before it is opened: what was kept of it on the device is read, so that it is all there when it is. */
+export function warm(): void {
+  const me = useAccount.getState().me
+  if (me && !me.madeUp && me.role !== 'employee' && onTeam(me) && now().ui.screen !== 'certiphase') void getReady(hostFor(me))
 }
 
 export default function CertiphaseScreen() {

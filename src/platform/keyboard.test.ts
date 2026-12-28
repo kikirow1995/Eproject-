@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { leftAcross, leftToSee } from './keyboard'
+import { isShared, leftAcross, leftToSee, whose } from './keyboard'
 import { across, outOfStep, sized } from './screen'
 
 describe('how much of the page can be seen', () => {
@@ -24,6 +24,32 @@ describe('how much of the page can be seen', () => {
   })
   it('does not believe in a keyboard when nothing is being typed in', () => {
     expect(leftToSee(760, seen(420), false)).toBeUndefined()
+  })
+})
+
+describe('a keyboard over the page', () => {
+  const x = { up: false, away: false, typed: false, asked: false, shared: false, rose: false }
+  it('is ours with a box here that has just been gone to, and for as long as that is typed in', () => {
+    expect(whose({ ...x, typed: true, asked: true, shared: true })).toBe('ours')
+    expect(whose({ ...x, typed: true, up: true })).toBe('ours')
+  })
+  it('leaves everything as it was when the typing goes to the app beside this one', () => {
+    expect(whose({ ...x, typed: true, up: true, away: true, shared: true })).toBe('leave')
+  })
+  it('is that of the app beside this one when nothing here asked for it, even with a box here that would be typed in', () => {
+    expect(whose({ ...x, typed: true, shared: true })).toBe('theirs')
+    // one floating over this has none of the screen for its own, but its keyboard came up all the same
+    expect(whose({ ...x, rose: true })).toBe('theirs')
+  })
+  it('is not believed in on a phone with nothing beside this, with nobody typing', () => {
+    expect(whose(x)).toBe('nobody')
+  })
+  it('knows a page that has the screen to itself, whichever way it is held, from one that shares it', () => {
+    const [duo, phone] = [{ width: 669, height: 951 }, { width: 390, height: 844 }]
+    expect(isShared({ width: 951, height: 669 }, duo)).toBe(false)
+    expect(isShared({ width: 844, height: 390 }, phone)).toBe(false)
+    expect(isShared({ width: 390, height: 760 }, phone)).toBe(false)
+    expect(isShared({ width: 475, height: 645 }, duo)).toBe(true)
   })
 })
 

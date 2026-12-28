@@ -7,7 +7,7 @@ import { Loading } from './ui/Loading'
 import { soon } from './ui/lazy'
 // listens for the browser's offer to install from the very start, before any screen asks
 import './platform/install'
-import { isAway, watchBeside } from './platform/beside'
+import { isAway, touching, watchBeside } from './platform/beside'
 import { watchKeyboard } from './platform/keyboard'
 import { watchScreen } from './platform/screen'
 import { watchForOpening } from './platform/opening'
@@ -39,10 +39,10 @@ const settle = () => {
     if (el.scrollLeft) el.scrollLeft = 0
   }
   // the page itself is left alone while something is being typed: a phone may have moved it to keep the field in sight
-  if (!typing() && (window.scrollX || window.scrollY)) window.scrollTo(0, 0)
+  if (!typing() && !touching() && (window.scrollX || window.scrollY)) window.scrollTo(0, 0)
 }
 window.addEventListener('scroll', settle, { capture: true, passive: true })
-window.addEventListener('focusout', () => window.setTimeout(settle, 60))
+for (const on of ['focusout', 'touchend'] as const) window.addEventListener(on, () => window.setTimeout(settle, 60), { passive: true })
 window.addEventListener('orientationchange', () => window.setTimeout(settle, 250))
 window.visualViewport?.addEventListener('resize', () => window.setTimeout(settle, 60))
 

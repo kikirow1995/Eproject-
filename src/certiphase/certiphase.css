@@ -1241,7 +1241,9 @@ a.cp-item:hover,
     font-size: 16px;
   }
 }
+/* as tall as what is in it, where the browser can: a finger on it then scrolls the page, and not the words within it */
 textarea.cp-input {
+  field-sizing: content;
   min-height: 84px;
   padding: 8px 11px;
   line-height: 1.5;

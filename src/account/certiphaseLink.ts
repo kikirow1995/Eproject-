@@ -14,6 +14,7 @@ import { newProject } from '../model/ops'
 import { nameKey } from '../model/party'
 import { addQuietly, barely, isAside, migrate, putIn, useStore } from '../model/store'
 import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
+import { idleFor } from '../platform/beside'
 import { storage } from '../platform/storage'
 import { db } from './api'
 import { fine, jobAt, mine, putThere, table, takeFrom } from './certiphaseDb'
@@ -234,6 +235,11 @@ async function correct(x: CertPlan['put'][number]): Promise<void> {
 /** Ones that could not be done, not tried again until the app is next opened. */
 const failed = new Set<ID>()
 
+/** Until the page has been left alone for a moment: a certificate has the phone to itself while it is drawn, and nobody is to be kept waiting for one. */
+async function quiet(): Promise<void> {
+  for (let i = 0; i < 40 && idleFor() < 1500; i++) await new Promise((r) => setTimeout(r, 400))
+}
+
 interface Todo {
   id: ID
   run: () => Promise<unknown>
@@ -244,6 +250,7 @@ interface Todo {
 async function aFew(todo: readonly Todo[], after: (did?: Todo) => void): Promise<{ changed: boolean; left: number }> {
   let [tried, changed] = [0, false]
   for (const x of todo.slice(0, FEW)) {
+    await quiet()
     // a demo has begun, or somebody has signed out
     if (!ours()) break
     tried++

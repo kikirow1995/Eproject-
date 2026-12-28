@@ -50,11 +50,17 @@ export function besides({ here, gone, active, tell }: Page) {
 }
 
 let away = false
-let touched = -Infinity
+let used = -Infinity
+let asked = -Infinity
+let fingers = 0
 /** Whether what is being used is something beside this, and not this. */
 export const isAway = () => away
+/** How long it is since anybody did anything here, ms. */
+export const idleFor = (now = performance.now()) => now - used
 /** Whether a keyboard that comes up now is for something here. It only ever comes up for a box that has just been gone to. */
-export const oursToCome = (now = performance.now()) => !away && now - touched < 3000
+export const oursToCome = (now = performance.now()) => !away && now - asked < 3000
+/** Whether a finger is on the page. Nothing is to be moved under one: what it was put on would not be what it is lifted from. */
+export const touching = (now = performance.now()) => fingers > 0 && now - used < 1500
 
 /** To be called before anything on the page listens for a box being left. */
 export function watchBeside(): void {
@@ -73,7 +79,11 @@ export function watchBeside(): void {
   })
   const here = () => {
     away = false
-    touched = performance.now()
+    used = performance.now()
+  }
+  const hand = (e: Event) => {
+    here()
+    if ('touches' in e) fingers = (e as TouchEvent).touches.length
   }
   const onLeft = (e: Event) => {
     if (e.target === window) {
@@ -86,13 +96,24 @@ export function watchBeside(): void {
   }
   const onCame = (e: Event) => {
     here()
+    if (e.target !== window || document.activeElement !== document.body) asked = used
     if (e.target === window) window.setTimeout(it.look, 0)
     else if (it.came(e.target)) e.stopImmediatePropagation()
   }
   // on their way down to the box, before anybody else hears of them
   for (const on of ['blur', 'focusout'] as const) window.addEventListener(on, onLeft, true)
   for (const on of ['focus', 'focusin'] as const) window.addEventListener(on, onCame, true)
-  for (const on of ['pointerdown', 'touchstart', 'keydown'] as const) window.addEventListener(on, here, { capture: true, passive: true })
+  for (const on of ['pointerdown', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'keydown'] as const) window.addEventListener(on, hand, { capture: true, passive: true })
+  window.addEventListener(
+    'pointerup',
+    (e) => {
+      // the box that was in use before, tapped: it is not gone to again, and its keyboard comes up all the same
+      if (e.target === document.activeElement) asked = performance.now()
+      // come back to by touching something else, and a phone may say nothing of a box that was left by that
+      window.setTimeout(it.look, 80)
+    },
+    { capture: true, passive: true },
+  )
   window.addEventListener('orientationchange', here)
   window.addEventListener('pageshow', here)
   window.addEventListener('pagehide', it.letGo)

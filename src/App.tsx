@@ -28,6 +28,14 @@ import { Waiting } from './account/TeamBits'
 
 // Home comes with the app; every other page follows it, the ones used most first
 const ModelTab = soon(() => import('./features/ModelTab').then((m) => m.ModelTab))
+// near the front, for whoever has it: it is a press away from every page, and its things are read ready for it as well
+const CertiphaseScreen = __ACCOUNTS__
+  ? soon(
+      () => import('./account/Certiphase').then((m) => (m.warm(), m.default)),
+      Waiting,
+      () => onTeam(useAccount.getState().me),
+    )
+  : () => null
 const CircuitsTab = soon(() => import('./features/CircuitsTab').then((m) => m.CircuitsTab))
 const TestTab = soon(() => import('./features/TestTab').then((m) => m.TestTab))
 const CertsTab = soon(() => import('./certs/CertsTab').then((m) => m.CertsTab))
@@ -51,7 +59,6 @@ const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').
 const FeedbackScreen = __ACCOUNTS__ ? soon(() => import('./account/Feedback').then((m) => m.default)) : nothing
 const AskHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/AskFor'))) : nothing
 const WordsHost = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/SendLink'))) : nothing
-const CertiphaseScreen = __ACCOUNTS__ ? lazy(() => twice(() => import('./account/Certiphase'))) : nothing
 const ImportHost = lazy(() => twice(() => import('./certs/ImportCerts')))
 const SendPaperHost = lazy(() => twice(() => import('./features/SendPaper')))
 const SendCertHost = lazy(() => twice(() => import('./certs/SendCert')))
@@ -227,9 +234,7 @@ function Inside() {
     return (
       <>
         <ErrorBoundary leaveLabel="Go to EProject" onLeave={() => setUi({ screen: 'home' })} onTell={tellUs}>
-          <Suspense fallback={<Waiting />}>
-            <CertiphaseScreen />
-          </Suspense>
+          <CertiphaseScreen />
         </ErrorBoundary>
         {telling && <FeedbackSheet />}
         <Hosts />
