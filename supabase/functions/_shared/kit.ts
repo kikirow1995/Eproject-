@@ -62,6 +62,8 @@ export interface Kit {
   env(name: string): string | undefined
   /** Read or write the database with every right there is: always after checking who is asking. */
   db<T = Row[]>(path: string, init?: { method?: string; body?: unknown }): Promise<T>
+  /** One of the files that are kept, whoever's it is: always after checking who is asking. */
+  file(path: string): Promise<Response | undefined>
   auth<T = Row>(path: string, init?: { method?: string; body?: unknown; token?: string }): Promise<T>
   stripe<T = Row>(method: 'GET' | 'POST' | 'DELETE', path: string, params?: Params, once?: string): Promise<T>
   /** Where to come back to after paying. */
@@ -115,6 +117,12 @@ export function makeKit(env: (name: string) => string | undefined, go: typeof fe
       if (!r.ok) throw new Error(`database ${init.method ?? 'GET'} ${path.split('?')[0]}: ${r.status} ${JSON.stringify(got)}`)
       return got
     },
+    async file(path) {
+      // this part of the server wants the key by both names
+      const r = await go(`${base}/storage/v1/object/authenticated/files/${path}`, { headers: { apikey: key, authorization: `Bearer ${key}` } })
+      if (!r.ok) return void (await r.body?.cancel())
+      return new Response(r.body, { headers: { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream' } })
+    },
     async auth(path, init = {}) {
       const r = await go(`${base}/auth/v1/${path}`, {
         method: init.method ?? 'GET',
@@ -163,6 +171,9 @@ export const needId = (x: unknown): string => {
   return x
 }
 
+/** What is kept of a code that lets somebody do something, so that it cannot be read back. */
+export const fingerprint = async (code: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)))].map((x) => x.toString(16).padStart(2, '0')).join('')
+
 export const personBy = async (k: Kit, id: string) => (await k.db<Person[]>(`profiles?id=eq.${id}&select=*`))[0] as Person | undefined
 export const firmBy = async (k: Kit, id: string | null) => (id ? ((await k.db<Firm[]>(`firms?id=eq.${id}&select=id,name,owner_id,free`))[0] as Firm | undefined) : undefined)
 
@@ -191,7 +202,8 @@ export function answer(k: Kit, handler: Handler) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers })
     if (req.method !== 'POST') return new Response('{}', { status: 405, headers })
     try {
-      return new Response(JSON.stringify((await handler(k, req)) ?? { ok: true }), { headers })
+      const got = await handler(k, req)
+      return got instanceof Response ? got : new Response(JSON.stringify(got ?? { ok: true }), { headers })
     } catch (e) {
       if (e instanceof Fail) return new Response(JSON.stringify({ error: e.message }), { status: e.status, headers })
       console.error(e)

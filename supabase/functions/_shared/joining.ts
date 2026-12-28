@@ -1,6 +1,6 @@
 // Asking people to join, letting them in without paying, and closing accounts.
 
-import { Fail, type Firm, firmBy, isEmail, type Kit, needId, type Person, personBy, type Row, tidyEmail } from './kit.ts'
+import { Fail, fingerprint, type Firm, firmBy, isEmail, type Kit, needId, type Person, personBy, type Row, tidyEmail } from './kit.ts'
 import { membershipOf, type Package, packageFor, requestPaid, syncCustomer, syncFirm } from './money.ts'
 import { paid } from './kit.ts'
 
@@ -32,8 +32,6 @@ export interface Whose {
   kind: string
   team?: true
 }
-
-const fingerprint = async (code: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)))].map((x) => x.toString(16).padStart(2, '0')).join('')
 
 /**
  * A link for the creator to send on themselves. It opens the app, not the sign-in service, and nothing is

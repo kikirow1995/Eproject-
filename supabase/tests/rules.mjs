@@ -83,7 +83,7 @@ is('cannot change the prices', (await anna.set('prices?only_row=eq.true', { cust
 is('sees only their own firm', (await anna.get('firms?select=id')).data, [{ id: firmA }])
 is('sees only their own people', (await anna.get('profiles?select=id')).rows, 1)
 is('somebody signed out sees the prices', (await call('/rest/v1/prices?select=customer')).data, [{ customer: 1000 }])
-for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'links', 'feedback']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
+for (const t of ['profiles', 'firms', 'jobs', 'copies', 'requests', 'memberships', 'invites', 'packages', 'settings', 'handed', 'links', 'feedback', 'feedback_key']) is(`and nothing in ${t}`, (await call(`/rest/v1/${t}?select=*`)).ok, false)
 is('nor can they ask where they stand', (await call('/rest/v1/rpc/standing', { method: 'POST', body: {} })).ok, false)
 
 // ── an engineer pays ──
@@ -431,6 +431,31 @@ is('one of the creator’s own is not new to them', [own.new_to_creator, own.new
 is('nobody but the creator sees that either', (await carol.get(`feedback?id=eq.${own.id}`)).rows, 0)
 is('it can be taken away, picture and all', [(await call('/storage/v1/object/files', { token: carol.token, method: 'DELETE', body: { prefixes: [pic1] } })).rows, (await carol.del(`feedback?id=eq.${one.id}`)).rows, (await boss.get(`feedback?id=eq.${one.id}`)).rows], [1, 1, 0])
 is('not by anybody else', (await anna.del(`feedback?id=eq.${own.id}`)).rows, 0)
+// a key to read them with, for whoever helps to put the app right
+const readWith = (code, body = {}) => call('/functions/v1/feedback', { token: '', key: '', method: 'POST', body, headers: code ? { 'x-feedback-key': code } : {} })
+const typed = say(`Write to me at ${fay.email} please`, { trouble: `no answer for ${fay.email}` }), pic2 = `feedback/${typed.id}/1.jpg`
+await fay.add('feedback', typed)
+await fay.put(pic2, 'image/jpeg')
+await fay.rpc('say_feedback', { item: typed.id, said: 'And another thing' })
+await boss.rpc('stop_feedback_key')
+is('it is off until the creator says so', (await boss.rpc('feedback_key_state')).data, { on: false })
+is('nobody else can see whether it is on, switch it on, or off', [(await anna.rpc('feedback_key_state')).data, (await anna.rpc('make_feedback_key')).ok, (await fay.rpc('stop_feedback_key')).ok, (await call('/rest/v1/rpc/make_feedback_key', { method: 'POST', body: {} })).ok], [null, false, false, false])
+const key1 = (await boss.rpc('make_feedback_key')).data
+is('the creator can', [/^fb_[0-9a-f]{64}$/.test(key1), (await boss.rpc('feedback_key_state')).data.on, (await boss.rpc('feedback_key_state')).data.used_at], [true, true, null])
+is('what is kept of it is not the key, and cannot be read', [sql(`select count(*) from feedback_key where code_hash like '%${key1.slice(3, 20)}%'`), (await boss.get('feedback_key?select=*')).ok], ['0', false])
+const read = (await readWith(key1)).data
+const [bossSaid, faySaid] = [own.id, typed.id].map((id) => read.feedback?.find((x) => x.id === id))
+is('with it, what has been said can be read', [bossSaid?.by, faySaid?.by, faySaid?.talk.length, faySaid?.pictures], ['creator', 'customer', 1, 1])
+is('with nobody’s name or address in it', [JSON.stringify(read).includes('@'), Object.keys(faySaid ?? {}).sort().join()], [false, 'by,device,id,kind,made_at,pictures,place,sent_at,status,talk,trouble,words'])
+is('and its picture', [(await readWith(key1, { picture: typed.id })).data, (await readWith(key1, { picture: typed.id, n: 2 })).status, (await readWith(key1, { picture: `../jobs/${typed.id}` })).status, (await readWith(key1, { picture: typed.id, n: '1.jpg/../../x' })).status], ['picture', 404, 404, 404])
+is('the creator sees that it was used', !!(await boss.rpc('feedback_key_state')).data.used_at)
+await boss.rpc('mark_feedback', { item: typed.id, step: 'done' })
+is('what is done with is left out, unless it is all asked for', [(await readWith(key1)).data.feedback.some((x) => x.id === typed.id), (await readWith(key1, { all: true })).data.feedback.some((x) => x.id === typed.id)], [false, true])
+is('it opens nothing else', [(await call('/rest/v1/profiles?select=email', { headers: { 'x-feedback-key': key1 } })).ok, (await call('/rest/v1/feedback?select=id', { token: key1, key: key1 })).ok, (await call('/functions/v1/people', { token: '', key: '', method: 'POST', body: { do: 'list' }, headers: { 'x-feedback-key': key1 } })).status], [false, false, 401])
+is('without it, or with one made up, there is nothing', [(await readWith()).status, (await readWith('fb_' + '0'.repeat(64))).status, (await readWith(`${key1}x`)).status, (await readWith('*')).status, (await call('/functions/v1/feedback', { token: anna.token, method: 'POST', body: {} })).status], [401, 401, 401, 401, 401])
+const key2 = (await boss.rpc('make_feedback_key')).data
+is('another one stops the one before', [(await readWith(key1)).status, (await readWith(key2)).status], [401, 200])
+is('switched off, it stops at once', [(await boss.rpc('stop_feedback_key')).ok, (await readWith(key2)).status, (await boss.rpc('feedback_key_state')).data], [true, 401, { on: false }])
 for (let i = 0; i < 40; i++) await fay.add('feedback', say(`again ${i}`))
 is('a flood of them is held back', (await fay.add('feedback', say('and again'))).ok, false)
 

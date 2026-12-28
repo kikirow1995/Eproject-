@@ -15,6 +15,7 @@ import './account.css'
 import '../features/work.css'
 import { db } from './api'
 import { changeFeedback, deleteFeedback, dropWaiting, type FeedbackItem, feedbackPicture, listFeedback, markFeedback, sawFeedback, sayFeedback, type Step, unsayFeedback, unseen, useFeedback } from './feedback'
+import { FeedbackKey } from './FeedbackKey'
 import { useAccount } from './state'
 
 interface Who {
@@ -99,6 +100,7 @@ export default function FeedbackScreen() {
       <div className="page">
         <div className="page-inner col gap16" style={{ maxWidth: 820 }}>
           <p className="small muted">{creator ? 'What people have said about the app. Answer them here, and say where each has got to: they see both. Only you can see all of these.' : 'Something wrong with the app, or an idea for it? Say so here, and see what comes back.'}</p>
+          {creator && <FeedbackKey />}
           {wrong && <div className="issue warn">This page cannot be brought up to date just now. Anything you send is kept, and goes when it can.</div>}
           {creator && !!list?.length && (
             <div className="row wrap" style={{ gap: 8 }}>
