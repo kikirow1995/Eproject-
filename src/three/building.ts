@@ -25,7 +25,7 @@ import {
   type Length,
 } from '../geom/geom'
 import { PAIR } from '../geom/doors'
-import { enclosedRooms, inRegions, levelFootprint, onFloor, roomFloor, subtract, type Region } from '../geom/regions'
+import { enclosedRooms, inRegions, levelFootprint, onFloor, openFloor, roomFloor, subtract, type Region } from '../geom/regions'
 import { banisterOf, guardOf, stairWells, wellOf, type Banister } from '../geom/stairs'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
 import { FLAT_THICK, ROOF_THICK, roofForm, slopeShown, type RoofFace } from '../geom/roof'
@@ -237,7 +237,16 @@ export function build(b: Building, paint: Paint): Built {
     const planks = { x: [] as THREE.BufferGeometry[], y: [] as THREE.BufferGeometry[] }
     const slabs: THREE.BufferGeometry[] = []
     const over: THREE.BufferGeometry[] = []
+    const taped: THREE.BufferGeometry[] = []
     const underfoot = new Map<string, { list: THREE.BufferGeometry[]; of: FloorFinish['pattern']; lifts: boolean }>()
+    const open = openFloor(l)
+    const bare = open && sheet(subtract([[open]], floorWells.map((w) => [w])))
+    if (open && bare) {
+      all.push(...open)
+      const f = floorOf({ type: 'other', name: '' })
+      laid(bare, open, f)
+      underfoot.set(`${f.pattern}|false`, { list: [toned(bare, () => rgb(f.tone)).translate(0, 0.006, 0)], of: f.pattern, lifts: false })
+    }
     for (const r of l.rooms) {
       if (r.poly.length < 3) continue
       all.push(...r.poly)
@@ -265,7 +274,13 @@ export function build(b: Building, paint: Paint): Built {
       }
       const f = floorOf(r)
       laid(geo, r.poly, f)
-      toned(geo, () => rgb(f.tone))
+      const tone = rgb(f.tone)
+      // marked out with no walls: a line round it in its own colour, as if it was taped on the floor, and a wash of that inside
+      const tape = r.source === 'zone' && r.tint ? rgb(Number.parseInt(r.tint.slice(1), 16)) : undefined
+      const mix = (i: 0 | 1 | 2, on: Rgb) => tone[i] * 0.84 + on[i] * 0.16
+      toned(geo, () => (tape ? [mix(0, tape), mix(1, tape), mix(2, tape)] : tone))
+      const line = tape && sheet(subtract([[r.poly]], [[insetPoly(r.poly, 0.07)]]))
+      if (line) taped.push(toned(line, () => tape).translate(0, 0.024, 0))
       geo.translate(0, r.source === 'zone' ? 0.016 : r.source === 'walls' ? 0.013 : r.open ? 0.005 : 0.01, 0)
       // the finish of a timber floor is lifted to show the boards and joists under it
       const lifts = indoor && timber
@@ -274,6 +289,7 @@ export function build(b: Building, paint: Paint): Built {
       had.list.push(geo)
       underfoot.set(key, had)
     }
+    join(taped, paint.tape, 'tape')
     for (const f of underfoot.values()) {
       const mesh = mergedMesh(f.list, paint.floor(f.of), { t: 'floor', buildingId: b.id, levelId: l.id, lifts: f.lifts })
       if (!mesh) continue

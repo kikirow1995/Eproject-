@@ -59,6 +59,8 @@ export interface Room {
   source?: 'walls' | 'zone'
   /** Named by the user, so the label is kept even if its walls are taken away. */
   named?: boolean
+  /** The colour that an area with no walls is marked out in. */
+  tint?: string
   /** They have been: it was closed in once and no longer is. Closed in again, it is the space it was. */
   unwalled?: boolean
   /** Which way the joists under this room run, where that differs from the rest of the storey. */

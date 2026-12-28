@@ -248,6 +248,25 @@ export const ROOM_TYPES: { id: RoomType; label: string; color: string; open?: bo
   { id: 'outdoor', label: 'Outdoor area', color: '#8fb58a', open: true },
   { id: 'other', label: 'Other', color: '#bfbfbf' },
 ]
+/** What an area with no walls is marked out in: a colour of its own, so that it is told from the one beside it. */
+export const AREA_COLORS = ['#3b82f6', '#f59e0b', '#10b981', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444', '#65a30d']
+/** What it can be called with one tap, and the kind of place that is. */
+export const AREA_NAMES: [string, RoomType][] = [
+  ['Reception', 'hall'],
+  ['Desks', 'office'],
+  ['Meeting area', 'office'],
+  ['Kitchen area', 'kitchen'],
+  ['Break area', 'dining'],
+  ['Shop floor', 'commercial'],
+  ['Tills', 'commercial'],
+  ['Stores', 'store'],
+  ['Workshop', 'garage'],
+  ['Loading area', 'garage'],
+  ['Plant', 'plant'],
+  ['Walkway', 'corridor'],
+]
+export const roomColor = (r: { type: RoomType; tint?: string; source?: string }): string => (r.source === 'zone' && r.tint) || (ROOM_TYPE[r.type]?.color ?? '#bfbfbf')
+
 /** Whether a room has a bath or a shower in it, and so its zones and its rules (Section 701). */
 export const hasBath = (type: RoomType | undefined): boolean => type === 'bathroom' || type === 'ensuite'
 

@@ -340,7 +340,7 @@ export async function buildPlanPdf(p: Project, s: Settings, o: PlanOpts, quote?:
     }
 
     // spaces with no walls of their own, then the walls with their doors and windows let into them
-    for (const r of l.rooms) if (r.open || r.source === 'zone') draw.poly(all(r.poly), { stroke: FAINT, width: 0.2, dash: [1.4, 1] })
+    for (const r of l.rooms) if (r.open || r.source === 'zone') draw.poly(all(r.poly), r.source === 'zone' && r.tint ? { stroke: onPaper(r.tint), width: 0.4, dash: [2.4, 1.3], fill: rgbOf(r.tint), solid: 0.07 } : { stroke: FAINT, width: 0.2, dash: [1.4, 1] })
     if (l.attic) {
       const lines = atticLines(b, l, 1.5)
       for (const [a, c] of lines.ridges) {

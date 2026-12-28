@@ -48,7 +48,7 @@ import { addSwitchTo, canSwitch, canTakeGang, isSwitch, removeSwitchFrom, toggle
 import { MARK_H, onCable, setNotePlace, setObsPlace, shiftItem, spotBeside } from '../model/notes'
 import { clearOfOpenings, fitOpening, openingAt, sizeLike } from '../model/openings'
 import { operateAt } from '../model/operate'
-import { addLevel, addOpening, addRoom, addStair, addWall, carryUp, enclosureAt, getLevel, sameNode, seatStair, syncSpaces, uid, uniqueRoomName } from '../model/ops'
+import { addArea, addLevel, addOpening, addRoom, addStair, addWall, carryUp, enclosureAt, getLevel, sameNode, seatStair, syncSpaces, uid, uniqueRoomName } from '../model/ops'
 import { headOver, placedIn3D, sideOf, type Hit3D } from '../model/place'
 import { addCableCorners, cancelCable, dropBlankNote, finishCable, joinTail, nextLeg, placeAsset, placeBoard, placeItem, placeMark, placeWish, resumeTail, settleOutside, siteOf, startCable, undoCableCorner } from '../model/placing'
 import { ASSET_TYPE, addRoad } from '../model/site'
@@ -63,7 +63,10 @@ import { typedLength } from './NextWall'
 import { useStepBack } from './stepBack'
 
 /** Tools that a finger, or the button of the mouse, draws with. In 3D it then takes two fingers, or the other button, to turn the view. */
-export const DRAGGED = new Set<Tool>(['wall', 'room', 'stairs', 'label'])
+export const DRAGGED = new Set<Tool>(['wall', 'room', 'stairs', 'area', 'label'])
+
+/** Tools that go round the outside of something a corner at a time: a room, or an area with no walls. */
+export const outlining = (t: Tool) => t === 'poly' || t === 'area'
 
 /** Somewhere that is being pointed at, by whatever view it is pointed at in. */
 export interface Spot {
@@ -393,7 +396,7 @@ export function usePlanTools(surface: Surface) {
 
   // ── Undo, part-way through drawing something ──
   /** Corners put down of what is being drawn. */
-  const corners = ui.tool === 'wall' || ui.tool === 'poly' ? poly.length : ui.tool === 'road' || ui.tool === 'ground' ? roadPts.length : ui.tool === 'connect' && cd ? cd.pts.length || (cd.joined ? 0 : 1) : 0
+  const corners = ui.tool === 'wall' || outlining(ui.tool) ? poly.length : ui.tool === 'road' || ui.tool === 'ground' ? roadPts.length : ui.tool === 'connect' && cd ? cd.pts.length || (cd.joined ? 0 : 1) : 0
   /** Of the run of walls being drawn, which of its corners put a wall in. One tapped along a wall that was there already did not. */
   const laid = useRef<boolean[]>([])
   // with a run of walls the last corner is the last wall too: there Undo goes on to do its usual work
@@ -507,7 +510,7 @@ export function usePlanTools(surface: Surface) {
     }
     const poly = enclosureAt(level, local)
     if (!poly) {
-      toast('Nothing closes this area in. Drag a box to label an open area.')
+      toastWith('There are no walls round that.', { label: 'Mark out an area', run: () => setUi({ tool: 'area' }) })
       return
     }
     const id = uid()
@@ -604,6 +607,7 @@ export function usePlanTools(surface: Surface) {
       return
     }
     switch (ui.tool) {
+      case 'area':
       case 'poly': {
         const pt = snap(local, { anchors: poly.slice(-1) })
         if (poly.length >= 3 && beside(toSite(building, pt), toSite(building, poly[0]))) finishPoly()
@@ -837,11 +841,22 @@ export function usePlanTools(surface: Surface) {
     toast(`${GROUND_KIND[kind].label} laid — tap it with Select to set its height`)
   }
 
+  /** Mark out an area with no walls of its own, and ask what it is called. */
+  const markOut = (pts: Vec2[]) => {
+    let id: ID | undefined
+    mutate((d) => void (id = addArea(d, building.id, level.id, pts)?.id))
+    if (ui.selection) select(null)
+    setPoly([])
+    setUi({ labelRoom: id })
+  }
+
   const finishPoly = () => {
     if (poly.length < 3) return
-    if (crossesItself(poly)) return toast('Two of those walls cross over each other. Press Undo to go back a corner, and tap it again.')
+    const area = ui.tool === 'area'
+    if (crossesItself(poly)) return toast(`Two of those ${area ? 'sides' : 'walls'} cross over each other. Press Undo to go back a corner, and tap it again.`)
     if (Math.abs(polyArea(poly)) < 0.1) return toast('There is no room inside those corners yet. Tap another corner.')
     const pts = polyArea(poly) < 0 ? [...poly].reverse() : poly
+    if (area) return markOut(pts)
     mutate((d) => {
       addRoom(d, building.id, level.id, pts, ui.roomType as RoomType)
       const l = lvOf(d)
@@ -852,7 +867,7 @@ export function usePlanTools(surface: Surface) {
   }
 
   /** Whether anything is drawn at the mouse: the plan is only drawn again for a move of it when something is. */
-  const usesHover = () => ui.pickWall || (ui.tool === 'connect' ? !!ui.cableDraft : ['point', 'board', 'wish', 'road', 'ground', 'wall', 'poly'].includes(ui.tool))
+  const usesHover = () => ui.pickWall || (ui.tool === 'connect' ? !!ui.cableDraft : ['point', 'board', 'wish', 'road', 'ground', 'wall', 'poly', 'area'].includes(ui.tool))
 
   /** The item a tap landed right beside, for something that is to be about it. */
   const besideTap = (at: Spot): Observation['on'] => {
@@ -892,7 +907,7 @@ export function usePlanTools(surface: Surface) {
   /** Where the next wall starts, part-way through a run of them. */
   const chainEnd = ui.tool === 'wall' ? poly[poly.length - 1] : undefined
   /** The last corner put down of whatever is being drawn, on the site. */
-  const lastPoly = ui.tool === 'wall' || ui.tool === 'poly' ? poly[poly.length - 1] : undefined
+  const lastPoly = ui.tool === 'wall' || outlining(ui.tool) ? poly[poly.length - 1] : undefined
   const newest = lastPoly ? toSite(building, lastPoly) : ui.tool === 'road' || ui.tool === 'ground' ? roadPts[roadPts.length - 1] : cd?.pts.length ? tipOf() : undefined
   // a note that nothing was ever written on goes, once it is left
   const noteId = sel?.t === 'note' ? sel.id : undefined
@@ -971,7 +986,7 @@ export function usePlanTools(surface: Surface) {
       gesture.current = { kind: 'stairs', a: snap(local), sx: x, sy: y, moved: false }
       return true
     }
-    if (ui.tool === 'label') {
+    if (ui.tool === 'label' || ui.tool === 'area') {
       gesture.current = { kind: 'zone', a: snap(local), sx: x, sy: y, moved: false }
       return true
     }
@@ -1137,7 +1152,8 @@ export function usePlanTools(surface: Surface) {
         setDraft({ t: g.kind, a: g.a, b: g.kind === 'wall' ? wallEnd(g.a, snap(local, { anchors: [g.a] })) : snap(local, { anchors: [g.a] }) })
         return
       case 'zone':
-        setDraft({ t: 'zone', a: g.a, b: snap(local) })
+        // once it is being gone round a corner at a time, a finger that slides is still after the next corner
+        if (!poly.length) setDraft({ t: 'zone', a: g.a, b: snap(local) })
         return
       case 'wend': {
         const np = snap(sub(local, g.grab), { except: movingWith(g.held), walls: true, anchors: g.anchors })
@@ -1519,15 +1535,11 @@ export function usePlanTools(surface: Surface) {
     }
     if (g.kind === 'zone') {
       setDraft(null)
+      if (ui.tool === 'area' && (!g.moved || poly.length)) return tapAt(at)
       if (!g.moved) return labelAt(fromSite(building, site))
       const b = snap(fromSite(building, site))
       if (Math.abs(b.x - g.a.x) < 0.3 || Math.abs(b.y - g.a.y) < 0.3) return
-      const id = uid()
-      mutate((d) => {
-        const l = lvOf(d)
-        if (l) l.rooms.push({ id, name: uniqueRoomName(l, 'Area'), type: 'other', poly: rectPoly(g.a, b), source: 'zone' })
-      })
-      setUi({ labelRoom: id })
+      markOut(rectPoly(g.a, b))
       return
     }
     if (g.kind === 'wallmove' && !g.moved) return

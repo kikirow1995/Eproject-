@@ -143,7 +143,7 @@ let had: Firm | undefined
 export function madeFirm(): Firm {
   if (had) return had
   const settings = defaultSettings()
-  const trade: Trade = { ...defaultTrade(), rate: 48, vat: 20, vatNo: 'GB 000 0000 00', quoteSeq: 31, invoiceSeq: 22, terms: 'Work to be paid for within 14 days of the invoice.', payTo: 'Carter Electrical\nSort code 00-00-00, account 00000000' }
+  const trade: Trade = { ...defaultTrade(), rate: 48, vat: 20, vatNo: 'GB 000 0000 00', quoteSeq: 31, invoiceSeq: 22, terms: 'Work to be paid for within 14 days of the invoice.', bank: { name: 'Carter Electrical', sort: '00-00-00', account: '00000000' }, payTo: '' }
   Object.assign(settings, {
     company: { name: 'Carter Electrical', address: '2 Market Place\nWestbury', postcode: 'BA13 3ZZ', phone: '01632 960 100', email: 'office@carter.example', website: 'carter.example', scheme: '', registration: 'EX 10442', logo: '' },
     engineers: [

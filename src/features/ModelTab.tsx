@@ -1,4 +1,4 @@
-import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, Trash2, Trees } from 'lucide-react'
+import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, SquareDashed, Trash2, Trees } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
@@ -70,6 +70,7 @@ const WALL_HINT: Partial<Record<Tool, string>> = {
 const HINT_3D: Partial<Record<Tool, string>> = {
   wall: 'Tap the floor from corner to corner',
   room: 'Drag a room out on the floor',
+  area: 'Drag a box on the floor, or tap each corner, and name it',
   poly: 'Tap the floor at each corner of the room, then Finish',
   stairs: 'Pick a shape, then tap where the bottom step is — or drag from it the way you climb',
   measure: '',
@@ -466,7 +467,7 @@ export function ModelTab() {
             <div className="muted small" style={{ marginBottom: 12 }}>
               {like
                 ? `Lay it out however you like: draw it from nothing, or start with the outside walls or all the rooms of ${theStorey(like)}.`
-                : 'Start with the walls: tap from corner to corner and every area they close in becomes a space you can label. Or drag out whole rooms and they snap together.'}
+                : 'Start with the walls: tap from corner to corner and every area they close in becomes a space you can label. Or drag out whole rooms and they snap together. Open plan? Mark out each area and name it: it needs no walls.'}
             </div>
             <div className="row center" style={{ gap: 8, flexWrap: 'wrap' }}>
               {like && (
@@ -479,6 +480,9 @@ export function ModelTab() {
               </button>
               <button className="btn" onClick={() => setUi({ tool: 'room' })}>
                 <Square size={16} /> Drag out a room
+              </button>
+              <button className="btn" onClick={() => setUi({ tool: 'area' })} title="For somewhere open plan: draw round each part of it and name it">
+                <SquareDashed size={16} /> Mark out areas
               </button>
               {like && (
                 <button className="btn" onClick={() => startFrom(wallsLike, `The same rooms as ${theStorey(like)}. Use Label to name them`)}>

@@ -6,7 +6,7 @@ import { carriedOn, meets, type Run } from '../geom/joins'
 import { enclosedRooms, levelFootprint, merge, moved, overlap } from '../geom/regions'
 import { keepOpenings } from './openings'
 import { CABLE_TYPE } from '../elec/bs7671'
-import { CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catalog'
+import { AREA_COLORS, CIRCUIT_COLORS, CIRCUIT_TEMPLATES, ROOM_TYPE, pointKind } from './catalog'
 import { mergeSpec, usualCpc } from '../elec/cables'
 import { graphOf, ringInfo } from '../elec/network'
 import { autoSwitch, isLighting, isSwitch, noteCut, rewireLighting, roleFor, tidySwitching, tieDrawn, unCut } from './lighting'
@@ -157,6 +157,17 @@ export function addRoom(p: Project, buildingId: ID, levelId: ID, poly: Vec2[], t
     n = type === 'other' ? `Room ${l.rooms.length + 1}` : same ? `${base} ${same + 1}` : base
   }
   const room: Room = { id: uid(), name: n, type, poly, open: ROOM_TYPE[type].open }
+  l.rooms.push(room)
+  return room
+}
+
+/** Mark out part of a storey with no walls of its own, in a colour that no other area there has while there is one left. */
+export function addArea(p: Project, buildingId: ID, levelId: ID, poly: Vec2[]): Room | undefined {
+  const l = getLevel(p, buildingId, levelId)
+  if (!l) return undefined
+  const areas = l.rooms.filter((r) => r.source === 'zone')
+  const tint = AREA_COLORS.find((c) => !areas.some((r) => r.tint === c)) ?? AREA_COLORS[areas.length % AREA_COLORS.length]
+  const room: Room = { id: uid(), name: uniqueRoomName(l, 'Area'), type: 'other', poly, source: 'zone', tint }
   l.rooms.push(room)
   return room
 }

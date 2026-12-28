@@ -23,7 +23,7 @@ import { floorArea } from '../geom/regions'
 import { deleteSelection } from '../model/actions'
 import { addGrid, assignCircuit, familyOf, wireAuto } from '../model/auto'
 import { floorType, roomJoists } from '../geom/voids'
-import { POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind } from '../model/catalog'
+import { AREA_COLORS, POINT_GROUPS, POINT_KINDS, ROOM_TYPE, ROOM_TYPES, kindName, pointKind, roomColor } from '../model/catalog'
 import { faceAt, faceFor, roomSides, type WallFace } from '../model/faces'
 import { legLabel } from '../model/legs'
 import { cableMakeup, relay } from '../model/lighting'
@@ -233,8 +233,8 @@ function RoomEditor({ id }: { id: ID }) {
       />
       {(size.width !== undefined || size.depth !== undefined) && (
         <div className="grid c2">
-          {size.width !== undefined && <Size label="Width" value={size.width} min={0.3} big={BIG_WALL} hint={stopped === 'x' ? past : 'Moves its right-hand wall'} onChange={resize('x')} />}
-          {size.depth !== undefined && <Size label="Depth" value={size.depth} min={0.3} big={BIG_WALL} hint={stopped === 'y' ? past : 'Moves its bottom wall'} onChange={resize('y')} />}
+          {size.width !== undefined && <Size label="Width" value={size.width} min={0.3} big={BIG_WALL} hint={stopped === 'x' ? past : `Moves its right-hand ${r.source === 'zone' ? 'side' : 'wall'}`} onChange={resize('x')} />}
+          {size.depth !== undefined && <Size label="Depth" value={size.depth} min={0.3} big={BIG_WALL} hint={stopped === 'y' ? past : `Moves its bottom ${r.source === 'zone' ? 'side' : 'wall'}`} onChange={resize('y')} />}
         </div>
       )}
       <dl className="kv">
@@ -242,11 +242,38 @@ function RoomEditor({ id }: { id: ID }) {
         <dd>{floorArea(l, r).toFixed(1)} m²</dd>
         <dt>{r.open || r.source === 'zone' ? 'Boundary' : 'Wall length'}</dt>
         <dd>{fmtM(per, 1)}</dd>
-        <dt>In this room</dt>
+        <dt>{r.source === 'zone' ? 'In this area' : 'In this room'}</dt>
         <dd>{[inside.points.length && plural(inside.points.length, 'item'), inside.boards.length && plural(inside.boards.length, 'board'), inside.assets.length && plural(inside.assets.length, 'asset')].filter(Boolean).join(' · ') || 'Nothing yet'}</dd>
       </dl>
       <RoomAdd id={id} />
-      {!r.source && <Toggle label="Open area (no walls)" checked={!!r.open} onChange={(v) => set((x) => void (x.open = v), undefined, true)} />}
+      {r.source !== 'walls' && (
+        <Toggle
+          label="Open area (no walls)"
+          checked={!!r.open || r.source === 'zone'}
+          onChange={(v) =>
+            set(
+              (x) => {
+                // out of doors there is only the ground; indoors it is a part of the floor, marked out
+                if (v && !ROOM_TYPE[x.type].open) return void ((x.source = 'zone'), (x.tint ??= AREA_COLORS[0]))
+                x.open = v || undefined
+                delete x.source
+              },
+              undefined,
+              true,
+            )
+          }
+        />
+      )}
+      {r.source === 'zone' && (
+        <div className="field colours">
+          <label>Colour on the drawing</label>
+          <div>
+            {AREA_COLORS.map((col) => (
+              <button key={col} type="button" className="colour" aria-label={`Colour ${col}`} aria-pressed={r.tint === col} style={{ background: col }} onClick={() => set((x) => void (x.tint = col))} />
+            ))}
+          </div>
+        </div>
+      )}
       {b && floorType(b, l) === 'timber' && !r.open && r.source !== 'zone' && (
         <Field label="Floor joists run" hint={r.joists ? 'Set for this room only.' : 'Following the rest of the floor. Change it here if this room differs.'}>
           <Seg
@@ -295,7 +322,7 @@ function RoomEditor({ id }: { id: ID }) {
         {r.source === 'walls'
           ? 'This space follows the walls around it. To reshape it, tap one of its walls and drag the wall or its ends.'
           : r.source === 'zone'
-            ? 'A labelled area with no walls of its own. Drag a corner to reshape it or an edge to push or pull it.'
+            ? 'Marked out with no walls. Drag a corner to reshape it, drag an edge to push or pull it, double-tap an edge handle to add a corner.'
             : 'Drag a corner to reshape, drag an edge to push or pull the wall, double-tap an edge handle to add a corner.'}
       </div>
       <NotesOn on={{ t: 'room', id }} />
@@ -342,11 +369,12 @@ const GRID_KINDS = ['downlight', 'light', 'batten', 'panel-light', 'high-bay', '
 /** Quick ways to put electrics in a room: pick an item to tap in, or lay lights out in a grid. */
 function RoomAdd({ id }: { id: ID }) {
   const [kind, setKind] = useState('downlight')
+  const area = useStore((s) => findRoom(s.project!, id)?.r.source === 'zone')
   const [rows, setRows] = useState(2)
   const [per, setPer] = useState(3)
   return (
     <div className="col gap4">
-      <div className="section-title">Add to this room</div>
+      <div className="section-title">Add to this {area ? 'area' : 'room'}</div>
       <UsualPoints id={id} />
       <div className="label-picks">
         {['socket2', 'light', 'switch1', 'smoke'].map((k) => (
@@ -1401,7 +1429,7 @@ export function Inspector() {
       const f = findRoom(p, sel.id)
       if (!f) return null
       title = f.r.name
-      icon = <span className="swatch" style={{ background: ROOM_TYPE[f.r.type]?.color }} />
+      icon = <span className="swatch" style={{ background: roomColor(f.r) }} />
       body = <RoomEditor key={sel.id} id={sel.id} />
       break
     }

@@ -16,7 +16,7 @@ import { addGang, setLightGroup } from '../model/lighting'
 import { addRoofWindow } from '../model/attic'
 import { addNote } from '../model/notes'
 import { allTo, gangKey } from '../model/operate'
-import { addAsset, addBoard, addCircuit, addLevel, addObservation, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
+import { addArea, addAsset, addBoard, addCircuit, addLevel, addObservation, addPoint, addRoom, addStair, addWall, connect, newProject, uniqueRoomName } from '../model/ops'
 import { logDay, startProgress } from '../model/progress'
 import { newQuote, tradeOf } from '../model/quote'
 import { addAssetOfType, addRoad, ensureGrounds, groundsPlace, keepRegister, registerBoard } from '../model/site'
@@ -169,6 +169,20 @@ const SECTIONS: Section[] = [
           r.type = 'garage'
         },
         then: hit('room', 'garage'),
+      },
+      {
+        title: 'Mark out an area with no walls',
+        say: 'Open plan? Area tool: drag a box round part of the floor, or tap each corner of it, and name it. No walls go up, and what you put in it is listed as being there. Here, the workbench at the back of the garage.',
+        at: T('tool-area'),
+        ui: { tool: 'area' },
+        run: (p, c) => {
+          const l = level(p, c, 'g')
+          const r = addArea(p, house(p, c).id, l.id, box(9.6, 4.4, 11.9, 5.5))!
+          r.name = 'Workbench'
+          r.named = true
+          c.id.bench = r.id
+        },
+        then: hit('room', 'bench'),
       },
       {
         title: 'Trace over a drawing',
@@ -1215,7 +1229,7 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'A quote and an invoice',
-        say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it later. Quotes, on the main menu, has them all, and starts one for a client with no job.',
+        say: 'It makes a quote from those prices and the time to fit it all. See the PDF, send it, and make the invoice from it, with your bank details on. Quotes, on the main menu, has them all, and starts one for a client with no job.',
         ui: { pricePage: 'quote' },
         settings: (s, p) => void (s.trade = { ...tradeOf(s), prices: { ...pricesFor(p), ...tradeOf(s).prices } }),
         run: (p, c) => {

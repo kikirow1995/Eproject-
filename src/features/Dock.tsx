@@ -3,7 +3,7 @@
 // tabs so that none of them is ever off the edge — and can be folded away to a
 // single button when the whole screen is wanted for the drawing.
 
-import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
+import { Box, BrickWall, CirclePlay, ChevronsDown, ChevronsLeft, CircuitBoard, DoorOpen, Ellipsis, Hammer, HandHelping, House, Image as ImageIcon, LandPlot, Lightbulb, MousePointer2, Pentagon, Plug, RectangleHorizontal, Route, Ruler, Spline, Square, SquareDashed, StickyNote, Tag, Trees, TriangleAlert, Undo2, Wrench, Zap } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { isLuminaire } from '../model/catalog'
 import { ensureGrounds } from '../model/site'
@@ -58,7 +58,8 @@ export const TOOLS: ToolDef[] = [
   { id: 'rooflight', label: 'Skylight', icon: <RooflightIcon />, hint: 'Tap the slope to let a window into the roof', group: 'build' },
   { id: 'dormer', label: 'Dormer', icon: <DormerIcon />, hint: 'Tap the slope where the front of the dormer is to stand', group: 'build' },
   { id: 'stairs', label: 'Stairs', icon: <StairsIcon />, hint: 'Pick a shape, then tap where the bottom step is — or drag from it in the direction you climb', group: 'build', key: 's' },
-  { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it — or drag a box for an open area', group: 'build', key: 'l' },
+  { id: 'area', label: 'Area', icon: <SquareDashed size={19} />, hint: 'No walls needed: drag a box round part of the floor, or tap each corner of it, and name it', group: 'build', key: 'k' },
+  { id: 'label', label: 'Label', icon: <Tag size={19} />, hint: 'Tap a space to name it', group: 'build', key: 'l' },
   { id: 'trace', label: 'Trace', icon: <ImageIcon size={19} />, hint: '', group: 'build' },
   { id: 'point', label: 'Electrics', icon: <Plug size={19} />, hint: '', group: 'elec', key: 'e' },
   { id: 'board', label: 'Board', icon: <CircuitBoard size={19} />, hint: '', group: 'elec', key: 'b' },
@@ -76,7 +77,7 @@ export const WALL_TOOLS: Tool[] = ['select', 'point', 'board', 'connect', 'asset
 /** Tools that something in hand goes in with. It stays in hand from the plan to 3D, to be put in from either; what is drawn with is put down. */
 export const IN_HAND: Tool[] = ['point', 'board', 'connect', 'door', 'window', 'asset', 'obs', 'note', 'wish', 'measure']
 /** Tools for the fabric of a building: no use out on the grounds. */
-export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'label', 'trace']
+export const STRUCTURE: Tool[] = ['wall', 'room', 'poly', 'door', 'window', 'rooflight', 'dormer', 'stairs', 'area', 'label', 'trace']
 /** Tools for the slopes of a roof: only for an attic, which has no storey above it for stairs to go to. */
 const SLOPES: Tool[] = ['rooflight', 'dormer']
 /** Tools for the ground out of doors: no use inside a building. */
@@ -273,7 +274,7 @@ export function Dock({ onWall, onGrounds }: { onWall: boolean; onGrounds: boolea
   /** The tools of one group, as they stand here. */
   const inGroup = (g: ToolGroup): Btn[] => {
     const list = tools.filter((t) => t.group === g).map(btn)
-    if (g === 'build' && !onWall && !onGrounds) list.splice(Math.max(0, list.findIndex((b) => b.key === 'label')), 0, roofBtn)
+    if (g === 'build' && !onWall && !onGrounds) list.splice(Math.max(0, list.findIndex((b) => b.key === 'area')), 0, roofBtn)
     if (g === 'garden' && onGrounds) list.push(lightsBtn)
     // on a phone the top bar has no room for it
     if (g === 'more' && phone) list.push(demoBtn)

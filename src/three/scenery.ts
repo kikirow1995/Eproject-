@@ -538,17 +538,18 @@ export class Scenery {
       for (const b of p.boards) if (named(b)) say(b.kind === 'feeder-pillar' ? this.nameOf(b, b.name, 1.45 - b.h, RANK.board, over ? 0.2 : 0.13) : this.nameOf(b, b.name, boardThing(b, []).size![1] / 2 + 0.13, RANK.board, 0.13))
       // walking round, an asset is named only while it is the one picked
       if (assets && over) for (const a of p.assets) if (!isLinked(a) && named(a)) say(this.nameOf(a, a.name, a.ht + 0.16, RANK.asset, 0.13))
-      if (over)
-        for (const b of p.buildings)
-          for (const l of b.levels) {
-            if (!this.storeyShown(l.id) || (b.id === o.buildingId && l.id !== o.levelId)) continue
-            for (const r of l.rooms) {
-              // with the whole building on show the rooms are shut away behind its walls
-              if (allLevels && !r.open && r.source !== 'zone') continue
-              const c = toSite(b, roomMiddle(l, r))
-              say({ key: r.id, text: r.name, at: { x: c.x, y: l.elevation + 0.3, z: c.y }, rank: RANK.room, size: 0.24, look: 'room', of: b.id })
-            }
+      // on foot the walls say which room it is; only an area with none has its name on show
+      for (const b of p.buildings)
+        for (const l of b.levels) {
+          if (!this.storeyShown(l.id) || (over && b.id === o.buildingId && l.id !== o.levelId)) continue
+          for (const r of l.rooms) {
+            // with the whole building on show the rooms are shut away behind its walls
+            if (r.source !== 'zone' && (!over || (allLevels && !r.open))) continue
+            const c = toSite(b, roomMiddle(l, r))
+            // over the heads of what stands in it, for somebody on foot
+            say({ key: r.id, text: r.name, at: { x: c.x, y: l.elevation + (over ? 0.3 : Math.min(2.1, l.height - 0.25)), z: c.y }, rank: RANK.room, size: 0.24, look: 'room', of: b.id })
           }
+        }
       // seen from far enough off to take in several buildings, each is just named over its roof
       const stands = [...this.stands.values()].filter((s) => !s.of.grounds)
       if (over && stands.length > 1)

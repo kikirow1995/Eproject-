@@ -13,7 +13,7 @@ import type { ID, Leg, Vec2 } from '../model/types'
 import { Follow } from './Follow'
 import { GardenDraft } from './GardenLayer'
 import type { Ink } from './ink'
-import type { Tools } from './tools'
+import { outlining, type Tools } from './tools'
 
 interface Props {
   t: Tools
@@ -455,7 +455,7 @@ export function Handles({ t, ink, cable }: Props & { cable: boolean }) {
       {draft?.t === 'measure' && <Measured ink={ink} a={turn(draft.a)} b={turn(draft.b)} />}
       {draft?.t === 'stairs' && dist(draft.a, draft.b) > 0.05 && <StairDraft t={t} ink={ink} a={draft.a} b={draft.b} />}
       {ui.tool === 'wall' && <WallDraft t={t} ink={ink} />}
-      {ui.tool === 'poly' && t.poly.length > 0 && <ShapeDraft t={t} ink={ink} />}
+      {outlining(ui.tool) && t.poly.length > 0 && <ShapeDraft t={t} ink={ink} />}
       {ui.tool === 'connect' && ink.flat && <CableDraft t={t} ink={ink} />}
       {cable && !t.siteMode && <CableHandles t={t} ink={ink} />}
     </g>

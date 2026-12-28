@@ -5,7 +5,7 @@ import { Maximize2, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { bbox, fromSite, levelPoints, roomsAt, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
 import { roomFloor, roomMiddle } from '../geom/regions'
-import { ROOM_TYPE } from '../model/catalog'
+import { roomColor } from '../model/catalog'
 import { GROUND_KIND, isLine } from '../model/ground'
 import type { Building, Level, Project, Vec2 } from '../model/types'
 import { roomsBySize } from './walk'
@@ -57,7 +57,7 @@ const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; 
             {!loose && out && <path d={d} fill="var(--panel)" />}
             <path
               d={d}
-              fill={ROOM_TYPE[r.type]?.color ?? '#999'}
+              fill={roomColor(r)}
               fillOpacity={0.35}
               stroke="var(--plan-wall)"
               strokeWidth={loose ? 0.5 : 1.5}

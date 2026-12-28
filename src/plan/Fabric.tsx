@@ -6,7 +6,7 @@ import { hungOn } from '../geom/doors'
 import { add, bbox, centroid, dist, lerp, levelPoints, levelWalls, mul, norm, polyArea, stairCount, stairLayout, sub, throughWall, v, type WallSeg } from '../geom/geom'
 import { stepsIn, wayDown } from '../geom/stairs'
 import { roomFloor } from '../geom/regions'
-import { ROOM_TYPE } from '../model/catalog'
+import { roomColor } from '../model/catalog'
 import type { Building, ID, Level, Opening, Road, Room, Stair, Vec2, Wall } from '../model/types'
 
 const deg = (r: number) => (r * 180) / Math.PI
@@ -44,11 +44,11 @@ export const Rooms = memo(function Rooms({ level, as, sel, naming, target }: Roo
             data-hit={as === 'here' ? `room:${r.id}` : undefined}
             d={outline(ghost ? [r.poly] : roomFloor(level, r).flat())}
             fillRule="evenodd"
-            fill={ghost ? 'none' : ROOM_TYPE[r.type]?.color ?? '#bbb'}
-            fillOpacity={ghost ? 0 : isSel ? 0.42 : loose(r) ? 0.16 : 0.24}
-            stroke={ghost ? 'var(--faint)' : ring ? 'var(--accent)' : loose(r) ? 'var(--faint)' : 'none'}
-            strokeWidth={ring ? 2.5 : 1}
-            strokeDasharray={ghost || loose(r) ? '5 4' : undefined}
+            fill={ghost ? 'none' : roomColor(r)}
+            fillOpacity={ghost ? 0 : isSel ? 0.42 : r.tint ? 0.12 : loose(r) ? 0.16 : 0.24}
+            stroke={ghost ? 'var(--faint)' : ring ? 'var(--accent)' : loose(r) ? (r.source === 'zone' && r.tint) || 'var(--faint)' : 'none'}
+            strokeWidth={ring ? 2.5 : r.source === 'zone' && r.tint ? 2 : 1}
+            strokeDasharray={ghost || loose(r) ? (r.tint ? '9 5' : '5 4') : undefined}
             vectorEffect="non-scaling-stroke"
           />
         )

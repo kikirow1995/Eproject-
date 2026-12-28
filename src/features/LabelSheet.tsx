@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ROOM_TYPE, ROOM_TYPES } from '../model/catalog'
+import { AREA_NAMES, ROOM_TYPE, ROOM_TYPES } from '../model/catalog'
 import { findRoom, syncLevelSpaces, uniqueRoomName } from '../model/ops'
 import { keepOpenings } from '../model/openings'
 import { useProject, useStore } from '../model/store'
@@ -29,6 +29,8 @@ export function LabelSheet(props: { roomId: ID }) {
   const close = () => setUi({ labelRoom: undefined })
   if (!found) return null
   const { r, l, b } = found
+  const area = r.source === 'zone'
+  const picks: [string, RoomType][] = area ? AREA_NAMES : ROOM_TYPES.filter((t) => t.id !== 'other').map((t) => [QUICK[t.id] ?? t.label, t.id])
 
   const apply = (next: string, type?: RoomType) => {
     const clean = next.trim()
@@ -55,7 +57,7 @@ export function LabelSheet(props: { roomId: ID }) {
 
   return (
     <Modal
-      title="Name this space"
+      title={area ? 'Name this area' : 'Name this space'}
       onClose={close}
       footer={
         <>
@@ -73,8 +75,8 @@ export function LabelSheet(props: { roomId: ID }) {
           className="input"
           autoFocus
           value={name}
-          placeholder="Type a name, e.g. Bedroom 2, Comms room, Unit 4"
-          aria-label="Space name"
+          placeholder={area ? 'Type a name, e.g. Front desk, Bay 3, Desks 1 to 6' : 'Type a name, e.g. Bedroom 2, Comms room, Unit 4'}
+          aria-label={area ? 'Area name' : 'Space name'}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && name.trim()) apply(name)
@@ -83,16 +85,16 @@ export function LabelSheet(props: { roomId: ID }) {
         <div>
           <div className="section-title">Or pick one</div>
           <div className="label-picks">
-            {ROOM_TYPES.filter((t) => t.id !== 'other').map((t) => (
-              <button key={t.id} className={`label-pick ${r.type === t.id && r.named ? 'on' : ''}`} onClick={() => apply(QUICK[t.id] ?? t.label, t.id)}>
-                <span className="swatch" style={{ background: t.color }} />
-                {QUICK[t.id] ?? t.label}
+            {picks.map(([say, type]) => (
+              <button key={say} className={`label-pick ${r.named && (area ? r.name === say : r.type === type) ? 'on' : ''}`} onClick={() => apply(say, type)}>
+                {!area && <span className="swatch" style={{ background: ROOM_TYPE[type].color }} />}
+                {say}
               </button>
             ))}
           </div>
         </div>
         <div className="tiny faint">
-          {b.name} · {l.name}. A name already in use on this level gets a number added, so two bedrooms become Bedroom and Bedroom 2.
+          {b.name} · {l.name}. A name already in use on this level gets a number added, so {area ? 'a second lot of desks is Desks 2' : 'two bedrooms become Bedroom and Bedroom 2'}.
         </div>
       </div>
     </Modal>

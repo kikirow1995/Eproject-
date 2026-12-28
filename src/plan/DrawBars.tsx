@@ -10,7 +10,7 @@ import { groupLetter } from '../model/lighting'
 import { useStore } from '../model/store'
 import type { Ground, Vec2 } from '../model/types'
 import { NextWall } from './NextWall'
-import type { Tools } from './tools'
+import { outlining, type Tools } from './tools'
 import { TraceBar } from './Tracing'
 
 const lengthOf = (pts: Vec2[]) => pts.reduce((n, q, i) => (i ? n + Math.hypot(q.x - pts[i - 1].x, q.y - pts[i - 1].y) : 0), 0)
@@ -156,8 +156,8 @@ export function DrawBars({ t, flat = false }: { t: Tools; flat?: boolean }) {
           onBack={() => useStore.getState().undo()}
         />
       )}
-      {ui.tool === 'poly' && poly.length > 0 && (
-        <Corners say={poly.length < 3 ? 'Tap each corner of the room.' : `${poly.length} corners — tap the first one again, or Finish.`} enough={poly.length >= 3} done="Finish room" onDone={t.finishPoly} pts={poly} setPts={t.setPoly} />
+      {outlining(ui.tool) && poly.length > 0 && (
+        <Corners say={poly.length < 3 ? `Tap each corner of the ${ui.tool === 'area' ? 'area' : 'room'}.` : `${poly.length} corners — tap the first one again, or Finish.`} enough={poly.length >= 3} done={ui.tool === 'area' ? 'Finish area' : 'Finish room'} onDone={t.finishPoly} pts={poly} setPts={t.setPoly} />
       )}
     </>
   )

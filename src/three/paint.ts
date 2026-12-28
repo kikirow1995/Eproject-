@@ -47,6 +47,8 @@ export class Paint {
   /** Floorboards with the floor covering off. They run across the joists: one for each way. */
   planks = { x: new THREE.MeshLambertMaterial({ map: pattern('planks'), side: THREE.DoubleSide }), y: new THREE.MeshLambertMaterial({ map: pattern('planks-turned'), side: THREE.DoubleSide }) }
   joist = new THREE.MeshLambertMaterial({ color: 0xb08a55 })
+  /** The line round an area that has no walls. */
+  tape = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
   slab = this.indoor(new THREE.MeshLambertMaterial({ color: 0xcfd5dc, side: THREE.DoubleSide }))
   stair = this.indoor(new THREE.MeshLambertMaterial({ vertexColors: true }))
   roof = new THREE.MeshLambertMaterial({ map: pattern('roof'), side: THREE.DoubleSide })

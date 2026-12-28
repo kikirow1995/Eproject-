@@ -21,7 +21,7 @@ import { useWalking } from './walking'
 import { homeOf, picked, placeOf } from './where'
 
 /** Tools that draw on the floor. From outside, the walls are seen through while one of them is in use, and what is over that storey is off. */
-export const ON_FLOOR = new Set<Tool>(['wall', 'room', 'poly', 'stairs', 'label', 'trace'])
+export const ON_FLOOR = new Set<Tool>(['wall', 'room', 'poly', 'stairs', 'area', 'label', 'trace'])
 /** Tools for the slope of a roof, which has to be on show. */
 export const ON_ROOF = new Set<Tool>(['rooflight', 'dormer'])
 

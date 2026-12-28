@@ -3,7 +3,7 @@
 
 import { difference, intersection, union } from 'polyclip-ts'
 import type { Building, Level, Room, Vec2 } from '../model/types'
-import { bbox, clearMiddle, closestOnSeg, dist, insetPoly, isYard, levelAbove, pointInPoly, polyArea } from './geom'
+import { bbox, clearMiddle, closestOnSeg, dist, insetPoly, isYard, levelAbove, pointInPoly, polyArea, rectPoly, v } from './geom'
 import { kept } from './still'
 
 /** One piece of floor: its outline first, then any holes in it. */
@@ -217,8 +217,20 @@ export function uncovered(b: Building, l: Level): Region[] {
   return subtract(own, moved(above, 0.06)).filter((reg) => regionArea([reg]) > 0.6)
 }
 
+const opens = new WeakMap<Level, { floor?: Vec2[] }>()
+/** The floor of a storey where areas have been marked out and nothing is closed in: one that goes under them all, and a little further. */
+export const openFloor = (l: Level): Vec2[] | undefined =>
+  kept(opens, l, () => {
+    const pts = enclosedRooms(l).length ? [] : l.rooms.filter((r) => r.source === 'zone' && r.type !== 'outdoor').flatMap((r) => r.poly)
+    if (!pts.length) return {}
+    const o = bbox(pts)
+    return { floor: rectPoly(v(o.minX - 0.8, o.minY - 0.8), v(o.maxX + 0.8, o.maxY + 0.8)) }
+  }).floor
+
 /** Whether a place on a storey has floor under it: in one of its rooms, or within a stride of one. */
 export function onFloor(l: Level, p: Vec2, slack = 0.3): boolean {
+  const open = openFloor(l)
+  if (open && pointInPoly(p, open)) return true
   for (const r of l.rooms) {
     if (r.poly.length < 3) continue
     if (pointInPoly(p, r.poly)) return true

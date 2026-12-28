@@ -34,7 +34,7 @@ import type { CableSpec, GroundKind, ID, Leg, NodeRef, NoteKind, NoteOn, Project
 
 export type Tab = 'model' | 'circuits' | 'test' | 'certs' | 'assets' | 'progress' | 'notes' | 'more'
 export type Mode = '2d' | '3d' | 'walk'
-export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'wish' | 'site' | 'road' | 'ground' | 'trace'
+export type Tool = 'select' | 'wall' | 'room' | 'poly' | 'door' | 'window' | 'rooflight' | 'dormer' | 'stairs' | 'area' | 'label' | 'board' | 'point' | 'asset' | 'connect' | 'measure' | 'obs' | 'note' | 'wish' | 'site' | 'road' | 'ground' | 'trace'
 
 export interface Layers {
   cables: boolean
