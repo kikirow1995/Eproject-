@@ -261,10 +261,10 @@ STRIPE_API=http://host.docker.internal:5199
 APP_URL=http://localhost:5190
 ANTHROPIC_API=http://host.docker.internal:5198
 END
+node supabase/board/kit.mjs          # packs what the server functions talk to Claude with
 npx supabase@3.8.0 start             # prints the keys; emails arrive at http://127.0.0.1:54324
 node supabase/tests/cards.mjs &      # stands in for Stripe
 node supabase/tests/claude.mjs &     # stands in for Claude
-node supabase/board/kit.mjs          # packs what the server functions talk to Claude with
 ANTHROPIC_API=http://127.0.0.1:5198 ANTHROPIC_API_KEY=a-test-key node supabase/board/setup.mjs board.env
 cat board.env >> supabase/functions/.env && rm board.env
 npx supabase@3.8.0 functions serve & # again, now that they have all they need to know

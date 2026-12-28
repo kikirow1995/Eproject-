@@ -68,14 +68,14 @@ jobs:
       - run: npm ci --no-audit --no-fund --ignore-scripts && npm i --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
       - name: The account system
         run: |
-          npx --yes "$CLI" start > "$RUNNER_TEMP/start.log" 2>&1 </dev/null || { tail -30 "$RUNNER_TEMP/start.log"; exit 1; }
+          node supabase/board/kit.mjs
+          npx --yes "$CLI" start > "$RUNNER_TEMP/start.log" 2>&1 </dev/null || { echo "::error::$(tail -c 1500 "$RUNNER_TEMP/start.log" | tr '\n' ' ')"; exit 1; }
           npx --yes "$CLI" status -o env 2>/dev/null | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY)=' | sed 's/"//g; s/^ANON_KEY/ANON/; s/^SERVICE_ROLE_KEY/SERVICE/' >> "$GITHUB_ENV"
       - name: The app and its server functions
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           IDS: ${{ needs.ready.outputs.ids }}
         run: |
-          node supabase/board/kit.mjs
           { echo APP_URL=http://localhost:5190; printf 'ANTHROPIC_API_KEY=%s\n' "$(printf %s "$ANTHROPIC_API_KEY" | tr -d '[:space:]')"; tr ' ' '\n' <<< "$IDS"; } > supabase/functions/.env
           (nohup npx --yes "$CLI" functions serve > "$RUNNER_TEMP/functions.log" 2>&1 </dev/null &)
           (VITE_SUPABASE_URL=http://127.0.0.1:54321 VITE_SUPABASE_KEY="$ANON" VITE_APP_URL=http://localhost:5190/ nohup npx vite --port 5190 --strictPort --host localhost > "$RUNNER_TEMP/app.log" 2>&1 </dev/null &)
@@ -85,21 +85,22 @@ jobs:
             [[ $f =~ ^[24] && $f != 404 && $w = 200 ]] && exit 0
             sleep 1
           done
-          echo "functions $f, app $w"; tail -20 "$RUNNER_TEMP/functions.log" "$RUNNER_TEMP/app.log"; exit 1
+          echo "::error::functions $f, app $w: $(tail -qc 700 "$RUNNER_TEMP/functions.log" "$RUNNER_TEMP/app.log" | tr '\n' ' ')"; exit 1
       - name: ${{ matrix.part }}
+        id: try
         env:
           CHROME: chrome
         run: node supabase/tests/real.mjs ${{ matrix.part }} "$RUNNER_TEMP/out"
       # ten to a step is as many as are kept
-      - if: always()
+      - if: always() && steps.try.outcome != 'skipped'
         run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 1
-      - if: always()
+      - if: always() && steps.try.outcome != 'skipped'
         run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 2
-      - if: always()
+      - if: always() && steps.try.outcome != 'skipped'
         run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 3
-      - if: always()
+      - if: always() && steps.try.outcome != 'skipped'
         run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 4
-      - if: always()
+      - if: always() && steps.try.outcome != 'skipped'
         run: node supabase/tests/real.mjs note "$RUNNER_TEMP/out" 5
 
   tidy:
