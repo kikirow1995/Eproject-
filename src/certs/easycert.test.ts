@@ -9,7 +9,7 @@ import type { CertFrom, Certificate, Project } from '../model/types'
 import { followCert } from './both'
 import { cameAs, detailsIn, fillWith, onlyThePdf } from './convert'
 import { nextDue } from './due'
-import { copyEasyCert, dayOf, isEasyCert, type Copied, type Sheet } from './easycert'
+import { copyEasyCert, dayOf, isAnother, isEasyCert, type Copied, type Sheet } from './easycert'
 import kept from './easycert.fixture.json'
 import { formOf } from './forms'
 import { frontOf } from './front'
@@ -254,5 +254,15 @@ describe('once it is one of the certificates here', () => {
     expect([c.from, c.snapshot, c.photos, c.laid]).toEqual([undefined, undefined, undefined, undefined])
     expect(certLines(p)[0]).toMatchObject({ file: true, by: 'Sample Electrics', due: '2030-03-12' })
     expect(cameAs({ ...c.file!, id: 'later', was: 'pdf-1' })).toEqual(PDF)
+  })
+})
+
+describe('a PDF chosen by hand for one that has lost its own', () => {
+  it('is of another certificate only where both have a number of theirs, and it is not the same one', () => {
+    expect(isAnother('000200425001', '000200425002')).toBe(true)
+    expect(isAnother(' 000200425001', '000200425001 ')).toBe(false)
+    // called something else when it was filed, or nothing at all
+    expect(isAnother('EIC-0012', '000200425002')).toBe(false)
+    expect(isAnother('', '000200425002')).toBe(false)
   })
 })

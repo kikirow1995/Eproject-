@@ -36,6 +36,11 @@ export function isEasyCert(words: readonly (readonly { s: string }[])[]): boolea
   const theirs = /requirements for electrical installations - bs 7671/i.test(front) && /certificate number:/i.test(front) && /this form is based on the model shown in appendix/i.test(front) && /\bpage: 1 of \d/i.test(front)
   return !!kindOf(front) && (theirs || all.some((s) => /tysoft|easycert/i.test(s)))
 }
+/** Whether two numbers are of two certificates of theirs. Whoever filed one may have called it something of their own, which says nothing. */
+export function isAnother(a: string, b: string): boolean {
+  const [x, y] = [a.trim(), b.trim()]
+  return x !== y && [x, y].every((n) => /^\d{9,}$/.test(n))
+}
 const kindOf = (s: string): Copied['formId'] | undefined => (/electrical installation condition\s+report/i.test(s) ? 'eicr' : /electrical installation certificate/i.test(s) ? 'eic' : undefined)
 
 // ───────────────────────── a page as boxes with something written beside them ─────────────────────────

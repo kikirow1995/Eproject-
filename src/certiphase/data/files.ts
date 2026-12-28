@@ -3,6 +3,7 @@
 // first time it is looked at.
 
 import { useEffect, useState } from 'react'
+import type { Held } from '../host'
 import type { Filed, FileKind, ID } from '../model/types'
 import { Refused } from './backend'
 import { newId } from './rules'
@@ -163,6 +164,8 @@ export function blobOf(path: string): Promise<Blob> {
   void p.finally(() => asked.delete(path)).catch(() => {})
   return p
 }
+/** A certificate as EProject is asked about it, with the way to the PDF that is opened here: what can be read here can be converted. */
+export const withPdf = (held: Held): Held => ({ ...held, pdf: () => blobOf(held.path) })
 /** The address of a file, once it is here. `null`: it could not be had. */
 export function useFile(path: string | null | undefined): string | null | undefined {
   const [got, setGot] = useState<{ path: string; url: string | null }>()

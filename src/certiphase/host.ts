@@ -72,6 +72,11 @@ export interface Linked {
 }
 
 /** A certificate that is filed here, as it is asked about there. */
+/** What was in the way of one, in words to be shown. `lost`: there is no copy of its PDF to be had, and it can be done with one that is chosen by hand. */
+export interface NotTurned {
+  why: string
+  lost?: true
+}
 export interface Held {
   id: string
   /** What it goes by there, or went by. */
@@ -80,6 +85,8 @@ export interface Held {
   /** Its PDF: which file, and where that is now. */
   file: string
   path: string
+  /** That PDF as it can be opened here, from this device or else from the account. */
+  pdf?: () => Promise<Blob>
 }
 
 /** A date that would suit a customer, or that they have been offered: the morning of it, the afternoon, or either. */
@@ -134,8 +141,8 @@ export interface Host {
       check(cert: Held): Promise<boolean | undefined>
       /** Which of these were completed there and are still only a PDF, where nobody has said to leave them, by their ids here. */
       waiting(certs: Held[]): Promise<string[]>
-      /** Nothing, once it is their own and its new PDF is here. Otherwise what was in the way, in words to be shown: not every PDF is one that can be read as a whole. */
-      turn(cert: Held): Promise<string | undefined>
+      /** Nothing, once it is their own and its new PDF is here. Otherwise what was in the way: not every PDF is one that can be read as a whole. `pdf`: the one it is of, chosen again by hand. */
+      turn(cert: Held, pdf?: Blob): Promise<NotTurned | undefined>
       back(there: string): Promise<void>
       leave(certs: Held[]): Promise<void>
       /** Open one there, with a way back here kept in sight. */
