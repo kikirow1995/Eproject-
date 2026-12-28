@@ -2,9 +2,11 @@
 // whatever has been tried with it, and the creator says which. The ones that were completed in that app are ticked to begin
 // with, but for any that have been replaced since. What was in the way of one is said under it, and it can be tried again.
 
-import { CircleCheck, FileCheck2 } from 'lucide-react'
+import { CircleCheck, FileCheck2, Paperclip } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { known, withPdf } from '../data/files'
 import { theHost, useCp, useRows } from '../data/store'
+import type { NotTurned } from '../host'
 import { CERT_KINDS, shortKind } from '../model/choices'
 import { byNewest, clientOf, matches } from '../model/jobs'
 import { heldAs, ownTwin } from '../model/own'
@@ -12,7 +14,7 @@ import type { Cert, ID } from '../model/types'
 import { full } from '../model/when'
 import { Btn, Empty, Note, Pill, Search, Sheet, Tick, useAsked, useSome } from '../ui/kit'
 import { close, open, say } from '../ui/nav'
-import { SeeFile } from '../ui/photos'
+import { FileBtn, SeeFile } from '../ui/photos'
 
 /** The two that can be. They are listed first. */
 const READS = [CERT_KINDS[0], CERT_KINDS[2]]
@@ -22,7 +24,8 @@ const certs = (n: number) => `${n} ${n === 1 ? 'certificate' : 'certificates'}`
 const heldNow = (id: ID) => {
   const { all } = useCp.getState()
   const c = all.certs[id]
-  return c && heldAs(c, all.files[c.file_id ?? ''], Object.values(all.links))
+  const held = c && heldAs(c, all.files[c.file_id ?? ''], Object.values(all.links))
+  return held && withPdf(held)
 }
 
 /** Files that have still to go to the account from here. Until they have, there is nothing there to be converted. */
@@ -38,7 +41,7 @@ export function ToConvert({ certs: all }: { certs: Cert[] }) {
   const files = useCp((s) => s.all.files)
   const going = useGoing()
   const held = all.flatMap((c) => (c.superseded || ownTwin(c, all, files) || going.has(files[c.file_id ?? '']?.path) ? [] : heldAs(c, files[c.file_id ?? ''], links) ?? []))
-  const { got, again } = useAsked(async (): Promise<string[]> => (own ? own.waiting(held) : []), [all, links, files, going.size])
+  const { got, again } = useAsked(async (): Promise<string[]> => (own ? own.waiting(held.map(withPdf)) : []), [all, links, files, going.size])
   const list = held.filter((h) => got?.includes(h.id))
   const n = list.length
   if (!own || !n) return null
@@ -54,7 +57,7 @@ export function ToConvert({ certs: all }: { certs: Cert[] }) {
 }
 
 /** Where one has got to. */
-type How = 'going' | 'done' | { why: string }
+type How = 'going' | 'done' | NotTurned
 
 export function Convert() {
   const own = theHost().eproject!.own!
@@ -104,22 +107,39 @@ export function Convert() {
     return () => void (mine = false)
   }, [ids, own])
 
+  /** One of them, out of the PDF that is filed or one that has been chosen for it. Whether it is their own now. */
+  const one = async (id: ID, pdf?: Blob): Promise<boolean> => {
+    const h = heldNow(id)
+    if (!h) return false
+    setHow((x) => ({ ...x, [id]: 'going' }))
+    const { all: now } = useCp.getState()
+    const not = ownTwin(now.certs[id], Object.values(now.certs), now.files) ? { why: FILED } : await own.turn(h, pdf).catch((e: Error): NotTurned => ({ why: e.message || 'Something went wrong.' }))
+    setHow((x) => ({ ...x, [id]: not ?? 'done' }))
+    // it is not tried again unless it is ticked again
+    setSaid((x) => ({ ...x, [id]: false }))
+    return !not
+  }
   const convert = async () => {
     setBusy(true)
     let done = 0
-    for (const { id } of chosen) {
-      const h = heldNow(id)
-      if (!h) continue
-      setHow((x) => ({ ...x, [id]: 'going' }))
-      const { all: now } = useCp.getState()
-      const why = ownTwin(now.certs[id], Object.values(now.certs), now.files) ? FILED : await own.turn(h).catch((e: Error) => e.message || 'Something went wrong.')
-      if (!why) done++
-      setHow((x) => ({ ...x, [id]: why ? { why } : 'done' }))
-      // it is not tried again unless it is ticked again
-      setSaid((x) => ({ ...x, [id]: false }))
-    }
+    for (const { id } of chosen) if (await one(id)) done++
     setBusy(false)
     if (done) say(`${certs(done)} converted to your own`)
+  }
+  const convertFrom = async (id: ID, file: File) => {
+    setBusy(true)
+    try {
+      const pdf = await known(file)
+      if (pdf.type !== 'application/pdf') throw new Error('That is not a PDF. Choose the PDF of the certificate.')
+      if (await one(id, pdf)) say('Converted to your own certificate')
+    } finally {
+      setBusy(false)
+    }
+  }
+  /** Its PDF is nowhere to be found, and the creator may well have it. */
+  const lost = (c: Cert) => {
+    const at = how[c.id]
+    return typeof at === 'object' ? !!at.lost : !at && from[c.id] === 'away' && !twin(c) && !sending(c)
   }
   const ends = Object.values(how)
   const [did, not] = [ends.filter((x) => x === 'done').length, ends.filter((x) => typeof x === 'object').length]
@@ -131,7 +151,7 @@ export function Convert() {
     if (twin(c)) return FILED
     if (sending(c)) return 'Still being uploaded'
     const is = from[c.id]
-    return is === true ? 'Completed in Tysoft EasyCert' : is === false ? 'Not recognised as a Tysoft EasyCert EIC or EICR' : is === 'away' ? 'Its PDF could not be downloaded to check' : 'Checking'
+    return is === true ? 'Completed in Tysoft EasyCert' : is === false ? 'Not recognised as a Tysoft EasyCert EIC or EICR' : is === 'away' ? 'Its PDF is not on this device, and could not be fetched from your account.' : 'Checking'
   }
   return (
     <Sheet
@@ -163,6 +183,12 @@ export function Convert() {
                       <span className="cp-2 cp-sm">{line(c)}</span>
                     </Tick>
                     <SeeFile id={c.file_id} name={`certificate ${c.number}`} />
+                    {lost(c) && (
+                      <div className="cp-pick-lost">
+                        <FileBtn small any one disabled={busy} take={([f]) => convertFrom(c.id, f)}><Paperclip size={16} />Choose the PDF</FileBtn>
+                        <span className="cp-2 cp-sm">If you have it, it will be converted from that.</span>
+                      </div>
+                    )}
                   </li>
                 )
               })}

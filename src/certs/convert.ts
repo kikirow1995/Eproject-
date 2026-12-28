@@ -8,10 +8,10 @@ import { today, uid } from '../model/ops'
 import { useStore } from '../model/store'
 import type { CertFrom, Certificate, ID, Project, Settings } from '../model/types'
 import { openPdf, type Bit, type Pdf } from '../platform/pdf'
-import { getPdf, putPictures } from '../platform/pictures'
+import { getPdf, putPdf, putPictures } from '../platform/pictures'
 import type { Details } from './bring'
 import { nextDue } from './due'
-import { copyEasyCert, isEasyCert, type Copied } from './easycert'
+import { copyEasyCert, isAnother, isEasyCert, type Copied } from './easycert'
 import { resultOf } from './lines'
 import { readCertificate } from './reader'
 import { placeOn, sigKey, str } from './schema'
@@ -76,12 +76,15 @@ export async function keepCopied(x: Copied): Promise<NonNullable<Certificate['ph
 export const cameAs = (f: NonNullable<Certificate['file']>): CertFrom['pdf'] => ({ id: f.was ?? f.id, name: f.name, pages: f.pages, size: f.size, ...(f.mark ? { mark: f.mark } : {}) })
 
 /** What is in the way of one: its PDF is not to be had or cannot be opened, it was made somewhere else, it is not laid out in a way that is known, or there is no room for its photos. */
-export type InTheWay = 'away' | 'broken' | 'other' | 'unread' | 'room'
-/** What turns one that is here as a PDF into a certificate: undefined where nothing here can be made of it. `not`: told why. */
-export async function convertible(c: Certificate, not?: (why: InTheWay) => void): Promise<((c: Certificate) => void) | undefined> {
+export type InTheWay = 'away' | 'broken' | 'other' | 'unread' | 'room' | 'another'
+/**
+ * What turns one that is here as a PDF into a certificate: undefined where nothing here can be made of it. `not`: told why.
+ * `copy`: a PDF of it from somewhere else, for where the one that is kept here is not to be had. `chosen`: by hand, and so it may be the wrong one.
+ */
+export async function convertible(c: Certificate, not?: (why: InTheWay) => void, copy?: Blob, chosen?: boolean): Promise<((c: Certificate) => void) | undefined> {
   if (!c.file) return undefined
-  const from = cameAs(c.file)
-  const blob = await getPdf(from.id).catch(() => undefined)
+  let from = cameAs(c.file)
+  const blob = copy ?? (await getPdf(from.id).catch(() => undefined))
   const pdf = blob && (await openPdf(blob).catch(() => undefined))
   if (!pdf) return void not?.(blob ? 'broken' : 'away')
   try {
@@ -89,6 +92,13 @@ export async function convertible(c: Certificate, not?: (why: InTheWay) => void)
     for (let n = 1; n <= Math.min(pdf.pages, 40); n++) words.push(await pdf.words(n).catch(() => []))
     const x = await readCopy(pdf, words)
     if (!x) return void not?.(isEasyCert(words) ? 'unread' : 'other')
+    if (chosen && isAnother(c.number, x.number)) return void not?.('another')
+    if (copy) {
+      // it is kept beside whatever was there before, and never in place of it
+      const { mark: _, ...was } = from
+      from = { ...was, id: uid(), pages: pdf.pages, size: copy.size }
+      if (!(await putPdf(from.id, copy).then(() => true, () => false))) return void not?.('room')
+    }
     // what was put right by hand since it came in stays
     const [was, is] = [readCertificate(words, c.file.name, today()), detailsIn(x)]
     const mine = (now: string, then: string | undefined, next: string) => (now.trim() !== (then ?? '').trim() && now.trim() ? now : next)

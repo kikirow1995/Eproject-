@@ -6,9 +6,10 @@
 // so that a phone is never held up by them. Anything half done is done again the next time: whatever is made goes by a
 // name that is worked out from what it is of, so nothing is ever in twice.
 
+import { isAnother } from '../certs/easycert'
 import { issuedPdf } from '../certs/issuedPdf'
 import type { Linked } from '../certiphase/host'
-import type { Held } from '../certiphase/host'
+import type { Held, NotTurned } from '../certiphase/host'
 import { idFor } from '../certiphase/model/ids'
 import { placeOf } from '../certiphase/model/jobs'
 import { ownName } from '../certiphase/model/own'
@@ -20,8 +21,8 @@ import type { Certificate, ID, Project, ProjectMeta } from '../model/types'
 import { idleFor } from '../platform/beside'
 import { storage } from '../platform/storage'
 import { db } from './api'
-import { fine, jobAt, mine, putThere, table, takeFrom } from './certiphaseDb'
-import { check, follow, leave, original, ownDue, own, putOwn, UNREAD, WHY } from './certiphaseOwn'
+import { fine, jobAt, mine, putBack, putThere, table, takeFrom } from './certiphaseDb'
+import { anyCopy, follow, isOneOfThose, leave, original, ownDue, own, putOwn, UNREAD, WHY } from './certiphaseOwn'
 import { type CertPlan, type CertRow, type ClientPlan, certLink, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, type LinkRow, movedOn, ownAt, planCerts, pdfOf, planClients, type Row } from './certiphasePlan'
 import { redraws } from './certiphaseRedraw'
 import { noSignal } from './decide'
@@ -158,18 +159,23 @@ type Bring = Omit<CertPlan['bring'][number], 'job' | 'client'> & {
   was?: ID
   /** Somebody has chosen it to be made one of the company's own, and it is not to be brought in as anything less. What to say where nothing can be made of it. */
   must?: string
+  /** The PDF of it, where that has been found already. */
+  pdf?: Blob
+  /** Somebody has chosen that PDF by hand, and it may be the wrong one. */
+  chosen?: boolean
 }
 /** One from there, put on a job here as a certificate brought in from outside: one of the company's own, where it was made in an app whose certificates can be. */
 async function bring(x: Bring): Promise<ID> {
   const file = fine(await db.from('cp_files').select('path,name,type').eq('id', x.row.file_id!).maybeSingle()) as { path: string; name: string; type: string } | null
   if (!file || !/^image\/|^application\/pdf$/.test(file.type)) throw new Error('That is not a PDF or a photo.')
-  const blob = await takeFrom(file.path)
+  const blob = x.pdf ?? (await takeFrom(file.path))
   const [{ fileOf, jobAt: atPlace, readIn }, { putPdf }, { jobName }] = await Promise.all([import('../certs/bring'), import('../platform/pictures'), import('../certs/jobs')])
   const ending = file.type === 'application/pdf' ? 'pdf' : 'jpg'
   const got = await readIn([new File([blob], file.name || `certificate.${ending}`, { type: file.type })])
   if (!got.pdf) throw new Error(got.wrong ?? 'That could not be opened.')
   const { row } = x
   if (x.must && !got.copy) throw new Stays(got.pdf.shut ? WHY.broken : x.must)
+  if (x.chosen && isAnother(row.number, got.copy!.number)) throw new Stays(WHY.another)
   // what it was filed as goes by what whoever put it there has said, unless it has been chosen for what it is
   const kind = x.must ? KIND[got.copy!.formId] : row.kind
   // a job with nobody down for it: the certificate says who it was for
@@ -449,38 +455,41 @@ export function linkSoon(ms = 3000): void {
  * never brought over. It is put on a job as one of theirs, and its PDF there with it. What was in the way, where there was
  * anything.
  */
-export async function bringAgain(c: Held): Promise<string | undefined> {
+export async function bringAgain(c: Held, pdf?: Blob): Promise<NotTurned | undefined> {
   // it may only be that this device has not heard of it yet
   await syncNow()
   for (let n = 0; running && n < 150; n++) await new Promise((r) => setTimeout(r, 200))
-  if (useAccount.getState().offline) return OFFLINE
-  if (!ours() || running) return 'The two apps are being brought up to date. Try again in a minute.'
-  const is = await check(c)
-  if (is === undefined) return WHY.away
+  if (useAccount.getState().offline) return { why: OFFLINE }
+  if (!ours() || running) return { why: 'The two apps are being brought up to date. Try again in a minute.' }
+  const blob = pdf ?? (await anyCopy(c))?.blob
+  if (!blob) return { why: WHY.away, lost: true }
+  const is = await isOneOfThose(blob).catch(() => false)
   running = true
   try {
     const there = await lookThere()
     const row = there.certs.find((r) => r.id === c.id)
-    if (!row?.file_id) return 'It is not filed here any more.'
+    if (!row?.file_id) return { why: 'It is not filed here any more.' }
     const was = there.links.filter((l) => l.kind === 'cert' && l.cert_id === row.id)
     const here = (id: ID) => mine().find((m) => m.certs?.some((x) => x.id === id))
     // it was only this device that had not heard of it, or it has been brought over since
     const now = [row.eproject, ...was.map((l) => l.eproject)].find((id) => id && here(id))
-    if (now) return await own.turn({ ...c, there: now })
+    if (now) return await own.turn({ ...c, there: now }, pdf)
     const job = there.jobs.find((j) => j.id === row.job_id)
     const client = there.clients.find((x) => x.id === (row.client_id ?? job?.client_id))
     const project = job?.eproject && mine().some((m) => m.id === job.eproject) ? job.eproject : undefined
     const gone = row.eproject ?? was[0]?.eproject
-    const id = await bring({ row, must: is ? UNREAD : WHY.other, ...(client ? { client } : {}), ...(gone ? { was: gone } : {}), ...(job ? { job } : {}), ...(project ? { project } : {}) })
+    const id = await bring({ row, pdf: blob, chosen: !!pdf, must: is ? UNREAD : WHY.other, ...(client ? { client } : {}), ...(gone ? { was: gone } : {}), ...(job ? { job } : {}), ...(project ? { project } : {}) })
     await putLinks(was.filter((l) => l.eproject !== id).map(movedOn))
-    return await follow(id, c)
+    if (!ownName(c.path)) await putBack(c.path, blob)
+    const not = await follow(id, c)
+    return not ? { why: not } : undefined
   } catch (e) {
     if (e instanceof Stays) {
-      if (e.message === UNREAD || e.message === WHY.other) await leave(c.id)
-      return e.message
+      if (!pdf && (e.message === UNREAD || e.message === WHY.other)) await leave(c.id)
+      return { why: e.message, ...(pdf && e.message !== WHY.room ? { lost: true as const } : {}) }
     }
     console.warn('That one could not be put on a job again:', e)
-    return noSignal(e) ? OFFLINE : `It could not be converted just now. ${e instanceof Error ? e.message : ''}`.trim()
+    return { why: noSignal(e) ? OFFLINE : `It could not be converted just now. ${e instanceof Error ? e.message : ''}`.trim() }
   } finally {
     running = false
     linkSoon(1000)

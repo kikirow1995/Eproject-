@@ -27,4 +27,14 @@ export async function jobAt(id: ID): Promise<Project | undefined> {
 
 const BUCKET = 'certiphase'
 export const putThere = async (path: string, pdf: Blob): Promise<void> => void fine(await db.storage.from(BUCKET).upload(path, pdf, { contentType: 'application/pdf', upsert: true, cacheControl: '31536000' }))
+/** For one that is filed there and that the account has lost. One that it has is left alone. */
+export async function putBack(path: string, pdf: Blob): Promise<void> {
+  const at = path.lastIndexOf('/')
+  const name = path.slice(at + 1)
+  const files = db.storage.from(BUCKET)
+  // not sure, or not to be had just now: it is no part of what was asked for
+  const { data } = await files.list(path.slice(0, at), { search: name }).catch(() => ({ data: null }))
+  if (!data || data.some((f) => f.name === name)) return
+  await files.upload(path, pdf, { contentType: 'application/pdf', upsert: false, cacheControl: '31536000' }).catch(() => {})
+}
 export const takeFrom = async (path: string): Promise<Blob> => fine(await db.storage.from(BUCKET).download(path)) as Blob

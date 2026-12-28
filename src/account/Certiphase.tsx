@@ -75,7 +75,7 @@ const andLink = <A extends unknown[], T>(fn: (...x: A) => Promise<T>) => async (
   linkSoon(1000)
   return got
 }
-const ownHere: NonNullable<NonNullable<Host['eproject']>['own']> = { ...own, turn: andLink((c) => (own.isHere(c) ? own.turn(c) : bringAgain(c))), back: andLink(own.back) }
+const ownHere: NonNullable<NonNullable<Host['eproject']>['own']> = { ...own, turn: andLink((c, pdf) => (own.isHere(c) ? own.turn(c, pdf) : bringAgain(c, pdf))), back: andLink(own.back) }
 
 const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 'may'>): Host => ({
   me: { id: me.id, name: me.name, email: me.email, boss: me.role === 'creator' },

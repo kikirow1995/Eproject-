@@ -4,8 +4,9 @@
 
 import { Eye, FileCheck2, FileText, Paperclip, PenLine, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { addFile, blobOf, known, MOST, PDF, type Ready, ready } from '../data/files'
+import { addFile, blobOf, known, MOST, PDF, type Ready, ready, withPdf } from '../data/files'
 import { add, del, set, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
+import type { NotTurned } from '../host'
 import { CERT_KINDS } from '../model/choices'
 import { plainName, toPick } from '../model/jobs'
 import { heldAs, originalOf, ownTwin } from '../model/own'
@@ -230,10 +231,11 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
   const links = useRows('links')
   const certs = useRows('certs')
   const files = useCp((s) => s.all.files)
-  const held = heldAs(of, file, links)
+  const as = heldAs(of, file, links)
+  const held = as && withPdf(as)
   const { got } = useAsked(async () => (own && held ? own.look(held).catch(() => undefined) : undefined), [held?.there, file.path])
   const [busy, setBusy] = useState(false)
-  const [why, setWhy] = useState<string>()
+  const [why, setWhy] = useState<NotTurned>()
   if (!own || !held) return originalOf(file) ? <Kept /> : null
   const twin = ownTwin(of, certs, files)
   if (twin)
@@ -247,10 +249,10 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
       </Note>
     )
   if (!got) return originalOf(file) ? <Kept /> : null
-  const turn = async () => {
+  const turn = async (pdf?: Blob) => {
     setBusy(true)
     setWhy(undefined)
-    const not = await own.turn(held).catch((e: Error) => e.message || 'Something went wrong.')
+    const not = await own.turn(held, pdf).catch((e: Error): NotTurned => ({ why: e.message || 'Something went wrong.' }))
     setBusy(false)
     if (not) return setWhy(not)
     close()
@@ -271,7 +273,20 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
           <Btn small as="lead" busy={busy} onClick={() => void turn()}><FileCheck2 size={16} />Convert to your own</Btn>
         </div>
       </Note>
-      {why && <Note as="warn"><b className="cp-b">Not converted.</b> {why}</Note>}
+      {why && (
+        <Note as="warn">
+          <b className="cp-b">Not converted.</b> {why.why}
+          {why.lost && (
+            <div className="cp-btns" style={{ marginTop: 8 }}>
+              <FileBtn small any one disabled={busy} take={async ([f]) => {
+                const pdf = await known(f)
+                if (pdf.type !== 'application/pdf') throw new Error('That is not a PDF. Choose the PDF of the certificate.')
+                await turn(pdf)
+              }}><Paperclip size={16} />Choose the PDF</FileBtn>
+            </div>
+          )}
+        </Note>
+      )}
     </>
   ) : (
     <Note as="good">

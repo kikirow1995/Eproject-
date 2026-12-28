@@ -5,16 +5,16 @@
 import type { InTheWay } from '../certs/convert'
 import { issuedPdf } from '../certs/issuedPdf'
 import { certPhotos } from '../certs/life'
-import type { Held } from '../certiphase/host'
+import type { Held, NotTurned } from '../certiphase/host'
 import { idFor } from '../certiphase/model/ids'
 import { ownName } from '../certiphase/model/own'
 import type { Certificate, CertLine, ID, Project, ProjectMeta } from '../model/types'
 import { putIn, useStore } from '../model/store'
 import { openPdf } from '../platform/pdf'
-import { getPdf, getPicture, putPdf } from '../platform/pictures'
+import { getPdf, getPicture } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { db } from './api'
-import { fine, jobAt, mine, putThere, table, takeFrom } from './certiphaseDb'
+import { fine, jobAt, mine, putBack, putThere, table, takeFrom } from './certiphaseDb'
 import { type CertRow, type FileRow, formFor, type LinkRow, onlyPdfs, type OwnPdf, ownAt, ownPdfs } from './certiphasePlan'
 import { noSignal } from './decide'
 import { useTheirs } from './theirs'
@@ -41,7 +41,7 @@ export async function drawnNow({ p, c }: { p: Project; c: Certificate }): Promis
 }
 
 /** Whether a PDF was made in the app that these come from. */
-async function isOneOfThose(pdf: Blob): Promise<boolean> {
+export async function isOneOfThose(pdf: Blob): Promise<boolean> {
   const [{ isEasyCert }, doc] = await Promise.all([import('../certs/easycert'), openPdf(pdf)])
   try {
     if (isEasyCert([await doc.words(1)])) return true
@@ -148,21 +148,38 @@ const EASY = ['eic', 'eicr']
 const AWAY = 'The EProject job that it is on is not on this device yet. Check your connection, then try again in a minute.'
 export const UNREAD = 'It is not laid out in a way that can be read in full, so it stays as a PDF.'
 export const WHY: Record<InTheWay, string> = {
-  away: 'Its PDF could not be downloaded. Check your connection, then try again.',
+  away: 'Its PDF is not on this device, and could not be fetched from your account. If you have no signal, try again when you do.',
   broken: 'Its PDF could not be opened, so it stays as it is.',
   other: 'It was not completed in Tysoft EasyCert, so it stays as a PDF.',
   unread: UNREAD,
+  another: 'That PDF is a different certificate: the number on it is not the same.',
   room: 'There is not enough room on this device for the photos that are in it. Free some space, or convert it on another device.',
 }
-/** Its PDF, from here or else from there: until it is the company's own, it is the same one. */
-async function pdfFor(f: NonNullable<Certificate['file']>, path: string): Promise<Blob | undefined> {
-  const id = f.was ?? f.id
-  const here = await getPdf(id).catch(() => undefined)
-  if (here || ownName(path)) return here
-  const there = await takeFrom(path).catch(() => undefined)
-  if (there?.size !== f.size) return undefined
-  await putPdf(id, there).catch(() => {})
-  return there
+/** A copy of the PDF of one, and whether it is the one that is kept on the job here. */
+interface Copy {
+  blob: Blob
+  kept?: true
+}
+/**
+ * The PDF of one, from wherever there is one. The copy on the job here comes first. It may never have come to this device,
+ * though, nor got as far as the account from the one that it was added on, and then any other will do: what can be read there
+ * can be converted. One that is from the app that these come from is wanted before one that is not.
+ */
+export async function anyCopy(c: Held, f?: Certificate['file']): Promise<Copy | undefined> {
+  let first: Copy | undefined
+  const places: [get: () => Promise<Blob | undefined>, kept?: true][] = [
+    ...(f ? [[() => getPdf(f.was ?? f.id), true] as [() => Promise<Blob | undefined>, true]] : []),
+    // what is there is no longer the one that came in
+    ...(ownName(c.path) ? [] : ([[async () => c.pdf?.()], [() => takeFrom(c.path)]] as [() => Promise<Blob | undefined>][])),
+  ]
+  for (const [get, kept] of places) {
+    const blob = await get().catch(() => undefined)
+    if (!blob?.size) continue
+    const got: Copy = { blob, ...(kept ? { kept } : {}) }
+    if (await isOneOfThose(blob).catch(() => false)) return got
+    first ??= got
+  }
+  return first
 }
 /** What it goes by on the list of ones to leave: one that is on no job here goes by what it is there. */
 const keyOf = (c: Held): ID => (c.there && at(c.there) ? c.there : c.id)
@@ -174,10 +191,10 @@ export async function check(c: Held): Promise<boolean | undefined> {
   if (had !== undefined) return had
   const got = c.there ? at(c.there) : undefined
   const is = got?.x.file && (await jobAt(got.job))?.certificates.find((y) => y.id === c.there)
-  const blob = (is && is.file && (await pdfFor(is.file, c.path))) || (ownName(c.path) ? undefined : await takeFrom(c.path).catch(() => undefined))
-  if (!blob) return undefined
+  const copy = await anyCopy(c, (is && is.file) || undefined)
+  if (!copy) return undefined
   // one that cannot be opened is no more than a PDF
-  const yes = await isOneOfThose(blob).catch(() => false)
+  const yes = await isOneOfThose(copy.blob).catch(() => false)
   found.set(c.file, yes)
   return yes
 }
@@ -209,23 +226,26 @@ export const own = {
     }
     return out
   },
-  async turn(c: Held): Promise<string | undefined> {
+  async turn(c: Held, pdf?: Blob): Promise<NotTurned | undefined> {
     const got = c.there && at(c.there)
     const is = got && (await jobAt(got.job))?.certificates.find((y) => y.id === c.there)
-    if (!is) return AWAY
+    if (!is) return { why: AWAY }
     if (is.file) {
-      if (!(await pdfFor(is.file, c.path))) return WHY.away
+      const copy = pdf ? { blob: pdf } : await anyCopy(c, is.file)
+      if (!copy) return { why: WHY.away, lost: true }
       let why = 'unread' as InTheWay
-      const into = await (await import('../certs/convert')).convertible(is, (x) => void (why = x))
+      const into = await (await import('../certs/convert')).convertible(is, (x) => void (why = x), 'kept' in copy ? undefined : copy.blob, !!pdf)
       if (!into) {
         // it is not asked about again. What only stood in the way just now is
-        if (why === 'other' || why === 'unread') await leave(is.id)
-        return WHY[why]
+        if (!pdf && (why === 'other' || why === 'unread')) await leave(is.id)
+        return { why: WHY[why], ...(why === 'away' || (pdf && why !== 'room') ? { lost: true as const } : {}) }
       }
-      if (!(await putIn(got!.job, (d) => d.certificates.filter((y) => y.id === is.id && y.file).forEach(into)))) return AWAY
+      if (!(await putIn(got!.job, (d) => d.certificates.filter((y) => y.id === is.id && y.file).forEach(into)))) return { why: AWAY }
+      if (!('kept' in copy) && !ownName(c.path)) await putBack(c.path, copy.blob)
     }
     await unleave(is.id)
-    return follow(is.id, c)
+    const not = await follow(is.id, c)
+    return not ? { why: not } : undefined
   },
   async back(cert: ID): Promise<void> {
     const got = at(cert)

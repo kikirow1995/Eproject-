@@ -4942,6 +4942,7 @@ button.cp-shot:hover img {
 }
 .cp-picks > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
   padding: 4px 0;
@@ -4968,6 +4969,14 @@ button.cp-shot:hover img {
   gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.cp-pick-lost {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  flex: 1 0 100%;
+  padding: 0 0 8px 29px;
 }
 .cp-pick-done {
   display: flex;
