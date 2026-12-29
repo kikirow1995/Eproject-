@@ -18,7 +18,8 @@ def kokoro():
     from misaki import en, espeak
     k = Kokoro(f'{S}/voice/kokoro-v1.0.onnx', f'{S}/voice/voices-v1.0.bin'); o = ort.InferenceSession(f'{S}/voice/kokoro-paced.onnx', providers=['CPUExecutionProvider']); g2p = en.G2P(trf=False, british=True, fallback=espeak.EspeakFallback(british=True), unk='')
     def read(parts, F):
-        ph, _ = g2p(' '.join(' '.join(p) for p in parts)); chars = [c for c in ph if k._tokenize(c)]; t = k._tokenize(ph); assert len(chars) == len(t); st = k._style_for(sum(w * k.get_voice_style(n) for n, w in F['voice'].items()), len(t)); spans, i = [], 0
+        # a breath is read as a comma, where the line hasn't one: over a plain gap the model starts on the next word, stops, and starts it again ("comes back wi… with everything")
+        ph, _ = g2p(' '.join(' '.join(p) + ('' if p is parts[-1] or p[-1][-1] in ',.?!…;:' else ',') for p in parts)); chars = [c for c in ph if k._tokenize(c)]; t = k._tokenize(ph); assert len(chars) == len(t); st = k._style_for(sum(w * k.get_voice_style(n) for n, w in F['voice'].items()), len(t)); spans, i = [], 0
         while i < len(chars):
             j = i
             while j < len(chars) and chars[j] != ' ': j += 1
@@ -48,6 +49,10 @@ def kokoro():
             each = sum(c in VOWELS and (q == 0 or ph_[q - 1] not in VOWELS) for ph_ in [chars[x:y + 1]] for q, c in enumerate(ph_)); by = min(1.5, each / secs / F.get('calm', CALM)); k_ = long_ * [0.45 if c in 'ptkbdɡʔˈˌ' else 1.0 for c in chars[x:y + 1]]; owed = 0.0
             if by > 1.02:
                 for q, f in enumerate(k_ / k_.sum() * secs * 40 * (by - 1)): owed += f; b = int(round(owed)); owed -= b; dwell[0, x + 1 + q] += b
+        d, n = lengths(), 0
+        for w in (w for p in parts for w in p):      # a word that is still not said as people say it is given the length of each of its sounds by hand: shape, in words.py
+            (x, y), want = spans[n], F.get('shape', {}).get(w); n += 1
+            for q in range(x, y + 1) if want else (): dwell[0, q + 1] += want.get(chars[q], d[q + 1]) - d[q + 1]
         a, d = say(); at = np.concatenate([[0], np.cumsum(d)]) * (len(a) / d.sum()) / 24000
         return a, 24000, [(float(at[x + 1]), float(at[y + 2])) for x, y in spans]
     return read
@@ -77,6 +82,6 @@ if __name__ == '__main__':
         F = FILMS[name]; d = f'{S}/say/{name}'; os.makedirs(d, exist_ok=True); f = f'{d}/words.json'; res = json.load(open(f)) if only and os.path.exists(f) else {}
         for l in F['lines']:
             if only and l[0] not in only: continue
-            parts = [p.split() for p in (l[2] if len(l) > 2 else l[1]).split('|')]; q = F.get('pace', {}).get(l[0], 1.0); a, r, w = read(parts, {**F, 'speed': F['speed'] * q, 'calm': F.get('calm', CALM) * q}); res[l[0]] = []
+            parts = [p.split() for p in (l[2] if len(l) > 2 else l[1]).split('|')]; q = F.get('pace', {}).get(l[0], 1.0); a, r, w = read(parts, {**F, 'speed': F['speed'] * q, 'calm': F.get('calm', CALM) * q, 'shape': F.get('shape', {}).get(l[0], {})}); res[l[0]] = []
             for n, ((s, q), p) in enumerate(zip(cut(a, r, w, parts), parts)): sf.write(f'{d}/{l[0]}.{n}.wav', s, r); res[l[0]].append([[x, y, z] for (x, y), z in zip(q, p)]); print(name, f'{l[0]}.{n}', f'{len(s) / r:5.2f} s', f'{sum(1 for g in re.findall("[aeiouy]+", " ".join(p).lower())) / (q[-1][1] - q[0][0]):3.1f} syllables a second or so', ' '.join(p), flush=True)
         json.dump(res, open(f, 'w'))

@@ -1,8 +1,9 @@
 # The electricians' film, to listen to: six switches, one at a time; then one, and everything runs.
 # The music keeps its own time, in beats and bars; everything else is said in the scenes' seconds, and goes through the clock.
 from snd import *
+from soft import *
 import trade_said as Z
-C = Clock('trade'); at = C.at; LONG = at(Z.LONG); B = at(0.5); BPM = 60 / B; BAR = 4 * B; T0 = 2 * B; VOICE = Z.VOICE
+key('C', 'D', 'E', 'G', 'A'); C = Clock('trade'); at = C.at; LONG = at(Z.LONG); B = at(0.5); BPM = 60 / B; BAR = 4 * B; T0 = 2 * B; VOICE = Z.VOICE
 bar = lambda i: T0 + i * BAR
 CH = dict(Am=('A1', ['A3', 'C4', 'E4', 'G4']), F=('F1', ['A3', 'C4', 'F4', 'G4']), C=('C2', ['G3', 'C4', 'D4', 'E4']), G=('G1', ['G3', 'B3', 'D4', 'E4']), Dm=('D2', ['A3', 'C4', 'D4', 'F4']), Em=('E1', ['G3', 'B3', 'D4', 'E4']), Fg=('F1', ['A3', 'C4', 'F4', 'G4']))
 SONG = {**dict(zip(range(0, 4), ['Am'] * 4)), **dict(zip(range(4, 11), ['Am', 'F', 'C', 'G', 'Am', 'F', 'C'])), 11: 'F', 12: 'G', 13: 'Am', 14: 'F', 15: 'C', 16: 'Dm', 17: 'Em', 18: 'F', 19: 'Am', 20: 'F', 21: 'C', 22: 'G', 23: 'Am', 24: 'F', 25: 'Dm', 26: 'F', 27: 'C', 28: 'C', 29: 'C'}

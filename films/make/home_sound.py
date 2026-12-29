@@ -1,8 +1,9 @@
 # The homeowners' film, to listen to: a felt piano and a warm bed, the house's own sounds, the voice.
 # The music keeps its own time, in beats and bars; everything else is said in the scenes' seconds, and goes through the clock.
 from snd import *
+from soft import *
 from home_said import VOICE, LONG as LONG_, DIPS, SOCKET, SWITCH, YES, TYPED, MAP, flicker
-C = Clock('home'); at = C.at; LONG = at(LONG_); BPM = 96 / C.slow; B = 60 / BPM; BAR = 4 * B
+key('D', 'E', 'F#', 'A', 'B'); C = Clock('home'); at = C.at; LONG = at(LONG_); BPM = 96 / C.slow; B = 60 / BPM; BAR = 4 * B
 CH = dict(D=('D2', ['D3', 'A3', 'E4', 'F#4']), Ac=('C#2', ['C#3', 'A3', 'B3', 'E4']), Bm=('B1', ['B2', 'A3', 'D4', 'F#4']), G=('G1', ['G2', 'B3', 'D4', 'A4']), Fm=('F#1', ['F#2', 'A3', 'C#4', 'E4']), As=('A1', ['A2', 'A3', 'D4', 'E4']), A=('A1', ['A2', 'A3', 'C#4', 'E4']), GD=('D2', ['D3', 'B3', 'D4', 'G4']))
 SONG = ['D', 'Ac', 'Bm', 'G', 'D', 'Ac', 'Bm', 'G', 'D', 'Bm', 'Fm', 'G', 'As', 'D', 'Ac', 'Bm', 'G', 'D', 'Ac', 'Bm', 'G', 'As', 'D', 'GD', 'D']
 up = lambda q, k=12: m(q) + k
@@ -78,7 +79,7 @@ music *= np.interp(t, [0, 0.25, at(60.6), LONG - 0.05], [0, 1, 1, 0]) ** 1.3
 E = Scenes(LONG_, C)
 E.put(air(at(12.5), 'evening', 160, 1200) * curve(int(at(12.5) * SR), (0, 0), (0.6, 1), (at(9), 0.8), (at(12.5), 0)), 0, -6, whole=True)
 for q, t_ in enumerate((0.8, 1.6, 2.3, 3.1, 3.5, 3.9)): E.put(inroom(filt(click('switch', f'w{q}'), 200, 4200), 0.25, seconds=0.7, name='far'), t_ - 0.02, -17 + q * 0.4, -0.3 + 0.13 * q)
-E.put(riser(at(1.75), 260, 5200, 'open', 'D4'), 3.85, -13, whole=True); E.put(whoosh(at(1.9), 0.42, 220, 4800, 'glass'), 4.75, -9); E.put(wet(np.stack([sum(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0))[:int(3 * SR)] if len(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0))) >= int(3 * SR) else np.pad(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0)), (0, int(3 * SR) - len(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0))))) for q, d in (('B5', 0), ('D6', 0.09), ('F#6', 0.18), ('A6', 0.27), ('D7', 0.36), ('F#7', 0.45)))] * 2), 2.6, 9000, name='glitter'), 5.35, -10); E.put(boom(2.6, 40, 'glass', 0.4), 5.35, -12)
+E.put(riser(at(1.75), 260, 5200, 'open', 'D4'), 3.85, -13, whole=True); E.put(whoosh(at(1.9), 0.42, 220, 4800, 'glass'), 4.75, -9); E.put(wet(np.stack([sum(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0))[:int(3 * SR)] if len(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0))) >= int(3 * SR) else np.pad(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0)), (0, int(3 * SR) - len(np.pad(bell(q, 2.4, 0.7), (int(d * SR), 0))))) for q, d in (('B5', 0), ('D6', 0.09), ('F#6', 0.18), ('A6', 0.27), ('D7', 0.36), ('F#7', 0.45)))] * 2), 2.6, 5600, name='glitter'), 5.35, -12); E.put(boom(2.6, 40, 'glass', 0.4), 5.35, -12)
 E.put(current(at(2.4), name='run'), 6.55, -3, whole=True); E.put(whoosh(1.2, 0.3, 500, 7000, 'run', 1), 6.55, -14)
 def sparkle(t_, qs, g, w=0.5): [E.put(inroom(bell(q, 1.6, 0.8), 0.5, seconds=1.8, bright=9000, name='sp'), t_ + i * 0.055, g - i * 0.4, w * (-1) ** i * (0.3 + 0.12 * i)) for i, q in enumerate(qs)]
 sparkle(SOCKET + 0.05, ('A5', 'D6', 'F#6', 'A6', 'E6'), -13); sparkle(SWITCH + 0.05, ('B5', 'E6', 'G6', 'B6', 'D6'), -13)

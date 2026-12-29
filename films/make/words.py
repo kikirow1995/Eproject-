@@ -37,7 +37,7 @@ FILMS = {
             ('e12', 'EProject.| Draw it once.| The rest follows.', 'E Project.| Draw it once.| The rest follows.'),
         ]),
     'site': dict(
-        title='Walk it before you build it', who='For site developers', voice={'bf_isabella': 1.0}, speed=0.88,
+        title='Walk it before you build it', who='For site developers', voice={'bf_isabella': 1.0}, speed=0.88, shape={'d4': {'socket,': dict(ɒ=5, k=4, ɪ=3, t=3)}},      # left to itself: "sock-eet"
         lines=[
             ('d1', 'Before the first brick is laid...'),
             ('d2', 'walk through the finished site.'),

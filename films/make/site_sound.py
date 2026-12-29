@@ -1,8 +1,9 @@
 # The site developers' film, to listen to: first light, and then an orchestra that puts a street up. In F.
 # The music keeps its own time, in beats and bars; everything else is said in the scenes' seconds, and goes through the clock.
 from snd import *
+from soft import *
 import site_said as Z
-C = Clock('site'); at = C.at; LONG = at(Z.LONG); B = at(Z.BEAT); BPM = 60 / B; BAR = 4 * B; VOICE = Z.VOICE
+key('F', 'G', 'A', 'C', 'D'); C = Clock('site'); at = C.at; LONG = at(Z.LONG); B = at(Z.BEAT); BPM = 60 / B; BAR = 4 * B; VOICE = Z.VOICE
 bar = lambda i: i * BAR; when = lambda i: i * 4 * Z.BEAT      # a bar of the music, on the finished film and in the scenes' own seconds
 CH = dict(F=('F1', ['C4', 'F4', 'G4', 'A4']), BF=('F1', ['D4', 'F4', 'Bb4', 'C5']), FA=('A1', ['C4', 'F4', 'G4', 'C5']), Bb=('Bb1', ['D4', 'F4', 'Bb4', 'C5']), CE=('E1', ['C4', 'E4', 'G4', 'C5']), C=('C2', ['C4', 'E4', 'G4', 'D5']), Cs=('C2', ['C4', 'F4', 'G4', 'D5']), Dm=('D2', ['A3', 'D4', 'F4', 'C5']), Gm=('G1', ['Bb3', 'D4', 'F4', 'A4']))
 SONG = ['F', 'BF', 'F', 'CE', 'Dm', 'Bb', 'FA', 'Dm', 'Cs', 'F', 'CE', 'Dm', 'Bb', 'FA', 'Gm', 'Cs', 'Dm', 'Cs', 'F', 'BF', 'F']
@@ -84,7 +85,7 @@ t = np.arange(music.shape[1]) / SR / C.slow; music *= np.interp(t, [0, 0.15, Z.C
 # ───────── the ground, the street, the houses, the screen ─────────
 E = Scenes(Z.LONG, C); sparkle, plink = fxkit(E)
 E.put(air(at(7.5), 'field', 160, 1300) * curve(int(at(7.5) * SR), (0, 0.4), (0.5, 1), (at(5), 0.8), (at(7.5), 0)), 0, -7, whole=True)
-for i, (t_, q, w) in enumerate(((0.15, 'wren', -0.6), (1.35, 'robin', 0.5), (2.6, 'dunnock', -0.3), (6.4, 'finch', 0.55), (8.3, 'wren2', -0.5))): E.put(inroom(bird(q), 0.7, seconds=1.8, bright=8000, name='open'), t_, -22 - (2 if i > 2 else 0), w)
+for i, (t_, q, w) in enumerate(((0.15, 'wren', -0.6), (1.35, 'robin', 0.5), (2.6, 'dunnock', -0.3), (6.4, 'finch', 0.55), (8.3, 'wren2', -0.5))): E.put(inroom(bird(q), 0.16, seconds=1.2, bright=3400, name='open'), t_, -22 - (2 if i > 2 else 0), w)
 E.put(current(at(3.2), name='plan'), 0.0, -7, whole=True); [plink(0.12 + i * 0.27, ('C5', 'F5', 'G5', 'A5', 'C6', 'F6', 'G6', 'A6')[i], -21, (-1) ** i * 0.5) for i in range(8)]
 E.put(riser(at(2.7), 130, 6800, 'rise', 'F2'), 3.0, -7, whole=True); E.put(laying(at(2.7), 'street', 210), 3.12, -9, whole=True); E.put(whoosh(at(3.2), 0.5, 160, 4600, 'rise', 1), 3.0, -6, whole=True); E.put(boom(3.6, 40, 'up', 0.9), when(2), -3); E.put(current(at(1.8), name='rise'), when(2) - 0.1, -3, whole=True); sparkle(when(2) + 0.02, ('C6', 'F6', 'A6', 'C7', 'F7'), -15)
 for i, t_ in enumerate(Z.PLOTS_): E.put(click('tap', f'pl{i}'), t_, -9, -0.5 + i / 7); plink(t_, up('F4', (0, 2, 4, 7, 9, 12, 14, 16)[i]), -13, -0.5 + i / 7)
@@ -101,8 +102,8 @@ E.put(click('tap', 'take'), Z.TAP, -4); plink(Z.TAP, 'C6', -14); E.put(whoosh(at
 for i, (t_, g) in enumerate(zip([Z.CHASE + 0.02, Z.CHASE + 0.74, Z.CHASE + 1.45], (1.0, -1.0, 0.0))): E.put(inroom(chisel(f'hit{i}'), 0.34, seconds=1.3, bright=5200, name='bare', low=1.2), t_, g, 0.25)
 E.put(dust(4.6, 'fall'), Z.CHASE + 0.1, -3, 0.3); E.put(boom(2.4, 36, 'wall', 0.7), Z.CHASE + 0.02, -5); E.put(riser(at(1.5), 160, 6000, 'back', 'C3'), Z.TOP - 1.42, -13, whole=True)
 # from above: cables, lights, ticks, certificates
-E.put(current(at(1.3), name='first'), Z.FIRST, 0.0, whole=True); [E.put(inroom(click('breaker', f'ff{i}'), 0.2, seconds=0.6, name='box'), Z.FIRST + i * 0.05, -13, -0.5 + i / 7) for i in range(8)]
-for i in range(8): E.put(click('switch', f'sf{i}'), Z.SECOND + 0.10 + i * 0.05, -11, -0.5 + i / 7); plink(Z.SECOND + 0.12 + i * 0.05, up('C5', (0, 5, 7, 9, 12, 17, 19, 21)[i]), -14, -0.5 + i / 7)
+E.put(current(at(1.3), name='first'), Z.FIRST, 0.0, whole=True); [E.put(inroom(filt(click('breaker', f'ff{i}'), 70, 1500), 0.12, seconds=0.5, bright=1500, name='box'), Z.FIRST + i * 0.05, -13, -0.5 + i / 7) for i in range(8)]
+for i in range(8): E.put(filt(click('switch', f'sf{i}'), 120, 2400), Z.SECOND + 0.10 + i * 0.05, -11, -0.5 + i / 7); plink(Z.SECOND + 0.12 + i * 0.05, up('C5', (0, 5, 7, 9, 12, 17, 19, 21)[i]), -14, -0.5 + i / 7)
 for i in range(8): E.put(bell(up('A5', (0, 0, 3, 3, 5, 5, 8, 8)[i]), 0.4, 0.3), Z.TESTED + i * 0.045, -17, -0.5 + i / 7)
 E.put(inroom(tick_up('C6', 0.6, 'F6'), 0.3, seconds=1.4, name='sp'), Z.TESTED + 0.05, -10)
 for i in range(8): E.put(stamp(f'sg{i}'), Z.SIGNED + 0.05 + i * 0.04, -9 + (3 if i == 7 else 0), -0.5 + i / 7)
