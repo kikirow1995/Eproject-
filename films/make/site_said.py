@@ -1,7 +1,7 @@
 # What the site developers' picture and its sound both go by, in the scenes' own seconds. 84 beats a minute there: a beat is 0.714 of a second, a bar 2.857.
 from spoken import roomy
 # when each part of each line starts; or, in brackets, when one of its words does, counted from nought
-VOICE = roomy('site', dict(d1=[0.62], d2=[3.32], d3=[6.4, (8.0, 1), (9.08, 1)], d4=[11.5, (13.86, 4), 14.62, (15.42, 1)], d5=[17.3, (19.36, 4)], d5b=[20.7, 23.1], d6=[25.6, 26.68, 27.84, 28.84], d6b=[29.85, 32.25],
+VOICE = roomy('site', dict(d1=[0.62], d2=[3.32], d3=[6.4, (8.0, 1), (9.08, 1)], d4=[11.85, (13.86, 4), 14.62, (15.42, 1)], d5=[17.3, (19.36, 4)], d5b=[20.7, 23.1], d6=[25.6, 26.68, 27.84, 28.84], d6b=[29.85, 32.25],
                            d7=[34.65, 35.95, 36.95, 38.3], d8=[40.7, 41.92, 43.25, 44.45, 46.3], d9=[48.1, 49.08, 50.15], d10=[52.68, 53.75, 54.6]))
 BEAT = 60 / 84
 RISE = (3.05, 6.25)        # the street comes up out of the ground

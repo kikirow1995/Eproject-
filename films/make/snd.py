@@ -166,9 +166,9 @@ def step(name, hard=0.7):
 # ───────── the voice ─────────
 def voice(film, i, warm=1.0):
     """A line as spoken, part by part, made ready to sit in front of music: cleared low down, evened out, a little air and a little room."""
-    q = [sf.read(f'{S}/say/{film}/{i}.{n}.wav') for n in range(len(heard(film)[i]))]; q = [np.concatenate([soxr.resample(a if a.ndim == 1 else a[:, 0], r, SR, 'VHQ'), np.zeros(int(0.5 * SR))]) for a, r in q]; ends = np.cumsum([len(a) for a in q])[:-1]; a = np.concatenate(q)
-    hi = filt(a, 5200, 10500); ex = filt(np.tanh(hi * 9) * 0.10, 9000, 17000)   # a touch of breath above what the voice was made with
-    b = fx(a, HighpassFilter(78), LowShelfFilter(180, 1.2 * warm, 0.7), PeakFilter(420, -1.8, 1.0), PeakFilter(3100, 1.6, 0.9), Compressor(-24, 2.6, 4, 90), HighShelfFilter(8500, 2.2, 0.7), Compressor(-15, 2.0, 1.5, 60)); b = b + st(ex) * 0.6
+    q = [sf.read(f'{S}/say/{film}/{i}.{n}.wav') for n in range(len(heard(film)[i]))]; q = [np.concatenate([soxr.resample(a if a.ndim == 1 else a[:, 0], r, SR, 'VHQ'), np.zeros(int(0.5 * SR))]) for a, r in q]; ends = np.cumsum([len(a) for a in q])[:-1]; a = np.concatenate(q); full = sf.info(f'{S}/say/{film}/{i}.0.wav').samplerate > 40000
+    hi = filt(a, 5200, 10500); ex = filt(np.tanh(hi * 9) * 0.10, 9000, 17000)   # a touch of breath above what the voice was made with; one that was made with all of it needs none
+    b = fx(a, HighpassFilter(78), LowShelfFilter(180, 1.2 * warm, 0.7), PeakFilter(420, -1.8, 1.0), PeakFilter(3100, 1.6, 0.9), Compressor(-24, 2.6, 4, 90), HighShelfFilter(8500, 0.8 if full else 2.2, 0.7), Compressor(-15, 2.0, 1.5, 60)); b = b + st(ex) * (0.0 if full else 0.6)
     s = filt(b, 5500, 9500); e = np.sqrt(sg.fftconvolve((s ** 2).mean(0), np.ones(480) / 480, 'same') + 1e-9); g = np.minimum(1, (0.030 / np.maximum(e, 1e-6)) ** 0.55); b = b - s * (1 - g)   # softens the esses
     k = np.sqrt((b ** 2).sum() / 2 / (b.shape[1] - len(q) * int(0.5 * SR))); b = b * (db(-20.5) / k); return np.split(b + wet(b, 0.55, 5200, 0.008, 'booth') * 0.085, ends, 1)
 def speak(film, V, times, clock, **k):
