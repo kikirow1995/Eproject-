@@ -41,7 +41,8 @@ export async function launch({ width, height, scale = 2, touch = false, args = [
     async until(fn, ...args) { for (let i = 0; i < 400; i++) { if (await p.eval(fn, ...args)) return true; await p.step(50); await new Promise((y) => setTimeout(y, 5)) } throw new Error('never came: ' + String(fn).slice(0, 160)) },
     // not waited for: the page answers it with the next frame
     async mouse(type, x, y, extra = {}) { p.due = send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1, ...extra }).catch(() => {}) },
-    async close() { try { await raw('Browser.close') } catch { /* gone */ } c.kill() },
+    /** It may be gone before it has said that it is going. */
+    async close() { await Promise.race([raw('Browser.close').catch(() => {}), new Promise((f) => c.once('exit', f))]); c.kill() },
   }
   return p
 }

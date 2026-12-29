@@ -154,5 +154,5 @@ def path(t): p = spline(OPEN if shot == 'open' else CLOSE, t); return p[:3], p[3
 c = Cam(27); c.o.data.clip_end = 1500
 if look:
     for s in [float(q) for q in sys.argv if q.replace('.', '').isdigit()] or ((0.3, 3.0, 5.0) if which == 'bare' else (4.5, 8.0, 11.0)): c.look(*path(s)); print(s, round(shoot(f'{OUTP}site-{which}-{s:.0f}.png'), 1), flush=True)
-elif shot == 'open': roll('site-bare', 0, 204, c, path, 12) if which == 'bare' else roll('site-built', 84, 348, c, path, 11)
+elif shot == 'open': roll('site-bare', 0, 204, c, path, 12) if which == 'bare' else roll('site-built', 84, 348, c, path, 11, more=(231, 234, 265, 308, 311, 320))
 else: roll('site-bare2', 0, 96, c, path, 16) if which == 'bare' else roll('site-built2', 24, 222, c, path, 16)

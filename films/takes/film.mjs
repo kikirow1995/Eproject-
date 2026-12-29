@@ -110,34 +110,57 @@ export async function showAt(p, id, title) {
   if (i < 0) throw new Error('no step called ' + title)
   await show(p, id, i); return i
 }
+/** Where a path is at a frame of it, part-frames too: straight from one to the next. */
+export const part = (J, i) => { const k = Math.max(0, Math.min(i, J.length - 1)), n = Math.floor(k), b = J[Math.min(n + 1, J.length - 1)]; return Object.fromEntries(Object.entries(J[n]).map(([q, v]) => [q, typeof v === 'number' || Array.isArray(v) ? mix(v, b[q], k - n) : v])) }
+/** A take. It is counted in thirtieths of a second, and everything in it falls on a whole one; but it is filmed at just the moments
+ *  that the film shows, which are written down in want/<name>.json (make/through.py works them out). Without that, at every one. */
 export function take(p, name) {
   const dir = `${CLIPS}/${name}`; if (existsSync(dir)) rmSync(dir, { recursive: true }); mkdirSync(dir, { recursive: true })
-  const log = { w: p.width, h: p.height, scale: p.scale, fps: 30, points: [], taps: [], marks: {} }
-  const every = +(process.env.EVERY ?? 1) // for a quick look, only one frame in so many
-  let n = 0, x = p.width * 0.7, y = p.height * 0.8, down = 0, on = 0
+  const log = { w: p.width, h: p.height, scale: p.scale, fps: 30, points: [], taps: [], marks: {}, at: [], file: [] }
+  const every = +(process.env.EVERY ?? 1), list = `${S}/want/${name}.json`, want = !process.env.EVERY && existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) : null // for a quick look, only one in so many
+  let n = 0, x = p.width * 0.7, y = p.height * 0.8, down = 0, on = 0, next = 0, last = null
+  const whole = (s) => Math.round(s * 30)
   const r = {
-    get n() { return n }, log, each: null,
-    async frame() { if (r.each) await r.each(n); if (n % every) await p.step(1000 / 30); else { const b = await p.step(1000 / 30, { format: 'jpeg', quality: 94 }); writeFileSync(`${dir}/${String(n).padStart(4, '0')}.jpg`, b) } log.points.push([+x.toFixed(1), +y.toFixed(1), down, on]); n++ },
-    async hold(sec) { for (let i = 0; i < Math.round(sec * 30); i++) await r.frame() },
-    async run(sec, fn) { const N = Math.round(sec * 30); for (let i = 0; i < N; i++) { await fn((i + 1) / N, (i + 1) / 30); await r.frame() } },
+    get n() { return n }, log, each: null, also: null, finger: false, // a finger lights nothing up on its way, as a mouse does
+    /** On by so many frames. move(u, q): puts things where they are part of the way there, at frame q. each(q) is called as well, also() after every picture. */
+    async on(d, move) {
+      const from = n, end = n + d - 1, stops = []; let was = n - 1
+      if (want) while (next < want.length && want[next] <= end + 1e-6) stops.push([want[next++], true])
+      for (let q = Math.ceil(from - 1e-6); q <= end + 1e-6; q++) if (!stops.some(([s]) => Math.abs(s - q) < 1e-3)) stops.push([q, !want && q % every === 0])
+      if (!stops.some(([s]) => Math.abs(s - end) < 1e-3)) stops.push([end, false])
+      for (const [q, keep] of stops.sort((a, b) => a[0] - b[0])) {
+        if (move) await move(Math.min(1, (q - from + 1) / d), q)
+        if (r.each) await r.each(q)
+        const b = await p.step((Math.max(0.01, q - was) * 1000) / 30, keep ? { format: 'jpeg', quality: 94 } : undefined); was = q
+        if (!keep) continue
+        if (!last?.equals(b)) { writeFileSync(`${dir}/${String(log.at.length).padStart(5, '0')}.jpg`, b); last = b; log.file.push(log.at.length) } else log.file.push(log.file.at(-1))
+        log.at.push(+q.toFixed(3)); log.points.push([+x.toFixed(1), +y.toFixed(1), down, on]); if (r.also) await r.also()
+      }
+      n = from + d
+    },
+    frame: () => r.on(1),
+    hold: async (sec) => { if (whole(sec)) await r.on(whole(sec)) },
+    run: async (sec, fn) => { const N = whole(sec); await r.on(N, (u) => fn(u, (u * N) / 30)) },
     mark(k) { log.marks[k] = n },
     set(px, py) { x = px; y = py },
     show(v = 1) { on = v },
-    async to(px, py, sec = 0.45) { on = 1; const a = [x, y], N = Math.max(1, Math.round(sec * 30)); for (let i = 1; i <= N; i++) { const k = ease(i / N), bow = Math.sin(Math.PI * k) * Math.min(24, Math.hypot(px - a[0], py - a[1]) * 0.06); x = mix(a[0], px, k) + bow * 0.6; y = mix(a[1], py, k) - bow; await p.mouse('mouseMoved', x, y, down ? { button: 'left', buttons: 1 } : {}); await r.frame() } },
+    async to(px, py, sec = 0.45) { on = 1; const a = [x, y], bow = Math.min(24, Math.hypot(px - x, py - y) * 0.06); await r.on(Math.max(1, whole(sec)), async (u) => { const k = ease(u), b = Math.sin(Math.PI * k) * bow; x = mix(a[0], px, k) + b * 0.6; y = mix(a[1], py, k) - b; if (down || !r.finger) await p.mouse('mouseMoved', x, y, down ? { button: 'left', buttons: 1 } : {}) }) },
     async tap(what, o = {}) {
       const at = Array.isArray(what) ? what : await p.where(what, o.n ?? 0)
       const [px, py] = [at[0] + (o.dx ?? 0), at[1] + (o.dy ?? 0)]
       if (o.sec !== 0) await r.to(px, py, o.sec ?? 0.45); else { x = px; y = py }
-      down = 1; log.taps.push([n, +px.toFixed(1), +py.toFixed(1)]); await p.mouse('mousePressed', px, py); for (let i = 0; i < (o.press ?? 3); i++) await r.frame()
+      down = 1; log.taps.push([n, +px.toFixed(1), +py.toFixed(1)]); if (r.finger) await p.mouse('mouseMoved', px, py); await p.mouse('mousePressed', px, py); await r.on(o.press ?? 3)
       down = 0; await p.mouse('mouseReleased', px, py); await r.hold(o.after ?? 0.3)
     },
-    async drag(a, b, sec) { await r.to(a[0], a[1], 0.4); down = 1; log.taps.push([n, a[0], a[1]]); await p.mouse('mousePressed', a[0], a[1]); await r.frame(); await r.to(b[0], b[1], sec); down = 0; await p.mouse('mouseReleased', b[0], b[1]); await r.hold(0.2) },
-    async type(text, cps = 18) { let d = 0; for (const c of text) { await p.send('Input.insertText', { text: c }); d += 30 / cps; while (d >= 1) { await r.frame(); d-- } } },
-    async scroll(sel, by, sec) { let last = 0; await r.run(sec, async (u) => { const now = by * ease(u); await p.eval((s, d) => { const e = s ? window.__find(s) : document.scrollingElement; e.scrollTop += d }, sel, now - last); last = now }) },
+    async drag(a, b, sec) { await r.to(a[0], a[1], 0.4); down = 1; log.taps.push([n, a[0], a[1]]); await p.mouse('mousePressed', a[0], a[1]); await r.on(1); await r.to(b[0], b[1], sec); down = 0; await p.mouse('mouseReleased', b[0], b[1]); await r.hold(0.2) },
+    /** Letter by letter, each at its own moment. */
+    async type(text, cps = 18) { const from = n, all = [...text], N = Math.floor((all.length * 30) / cps + 1e-6); for (let i = 0; i < all.length; i++) { await p.send('Input.insertText', { text: all[i] }); const d = from + (i === all.length - 1 ? N : Math.min(N, ((i + 1) * 30) / cps)) - n; if (d > 1e-6) await r.on(d) } n = from + N },
+    /** By so much, or as far as it goes: it comes to rest at the end, and does not run into it. */
+    async scroll(sel, by, sec) { const [top, most] = await p.eval((s) => { const e = s ? window.__find(s) : document.scrollingElement; return [e.scrollTop, e.scrollHeight - e.clientHeight] }, sel); by = Math.min(most, Math.max(0, top + by)) - top; await r.run(sec, (u) => p.eval((s, y) => { (s ? window.__find(s) : document.scrollingElement).scrollTop = y }, sel, top + by * ease(u))) },
     /** Slid along sideways, by a finger. */
-    async slide(sel, by, sec, px, py) { const e = await p.where(sel); px ??= e[0]; py ??= e[1]; await r.to(px, py, 0.25); down = 1; log.taps.push([n, px, py]); let last = 0; const x0 = px; await r.run(sec, async (u) => { const now = by * ease(u); x = x0 - now * 0.55; await p.eval((s, d) => { window.__find(s).scrollLeft += d }, sel, now - last); last = now }); down = 0 },
+    async slide(sel, by, sec, px, py) { const e = await p.where(sel), left = await p.eval((s) => window.__find(s).scrollLeft, sel); px ??= e[0]; py ??= e[1]; await r.to(px, py, 0.25); down = 1; log.taps.push([n, px, py]); await r.run(sec, async (u) => { x = px - by * ease(u) * 0.55; await p.eval((s, x) => { window.__find(s).scrollLeft = x }, sel, left + by * ease(u)) }); down = 0 },
     hide() { on = 0 },
-    end() { log.n = n; writeFileSync(`${dir}/clip.json`, JSON.stringify(log)); console.log(name, n, 'frames', (n / 30).toFixed(2) + 's', JSON.stringify(log.marks), p.errors.length ? p.errors.slice(0, 2) : ''); return n },
+    end() { log.n = log.at.length; writeFileSync(`${dir}/clip.json`, JSON.stringify(log)); if (want && next < want.length) console.log('NOT FILMED:', want.length - next, 'after', n); console.log(name, n, 'frames', (n / 30).toFixed(2) + 's', log.n, 'pictures', JSON.stringify(log.marks), p.errors.length ? p.errors.slice(0, 2) : ''); return n },
   }
   return r
 }

@@ -158,7 +158,7 @@ if part == 'inside':
             print('HIT', hit, [round(v, 3) for v in loc], [round(v, 2) for v in nor], ob and ob.name, flush=True); o_ = loc + d.normalized() * 0.002
         sys.exit()
     if look: c.look(*path(2)); print(round(shoot(f'{OUTP}office-in-{how}.png'), 1), flush=True)
-    else: roll(f'work-in-{how}', 0, 270, c, path, 90)
+    else: roll(f'work-in-{how}', 0, 270, c, path, 90, more=(60, 120, 150, 210) if how == 'one' else (30, 60, 120, 150))      # what the windows give back goes a way of its own, and would be seen twice between pictures further apart
 
 if part == 'riser':
     # the riser on the second floor: the board, its trunking and trays, seen from the door

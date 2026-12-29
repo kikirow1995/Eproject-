@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { openSettings } from '../features/jobs'
 import { WhoBox } from '../features/Who'
 import { SendWords } from '../features/Words'
-import { called, type Film, filmFile, FILMS, howLong } from '../films/films'
+import { BEST, called, type Film, filmFile, FILMS, howLong } from '../films/films'
 import { useStore } from '../model/store'
 import type { Party } from '../model/types'
 import { canSend, sendFile } from '../platform/send'
@@ -33,7 +33,7 @@ export default function FilmsScreen() {
       </div>
       <div className="page">
         <div className="page-inner col gap16">
-          <p className="muted">A one-minute film for each sort of customer. Play them yourself, or send them to anybody: they need no account to watch.</p>
+          <p className="muted">A short film for each sort of customer. Play them yourself, or send them to anybody: they need no account to watch.</p>
           <div className="films" data-tour="films">
             {FILMS.map((f) => (
               <article key={f.id} className="card film-card" data-film={f.id}>
@@ -75,11 +75,15 @@ export default function FilmsScreen() {
   )
 }
 
+/** The clearer one, unless this phone or computer says it can't play it. */
+const clearest = () => (document.createElement('video').canPlayType(BEST) ? 'best.mp4' : 'film.mp4')
+
 function Player({ f, onSend, onClose }: { f: Film; onSend: () => void; onClose: () => void }) {
-  const [lost, setLost] = useState(false)
+  // when the clearer one fails, the one that anything can play; and when that does too, nothing
+  const [file, setFile] = useState<'best.mp4' | 'film.mp4' | undefined>(clearest)
   const film = useRef<HTMLVideoElement>(null)
   // An iPhone plays sound only for a press, and only while that press is still being dealt with: told to here, it needs no second one
-  useLayoutEffect(() => void film.current?.play().catch(() => undefined), [lost])
+  useLayoutEffect(() => void film.current?.play().catch(() => undefined), [file])
   return (
     <Modal
       title={called(f)}
@@ -95,14 +99,14 @@ function Player({ f, onSend, onClose }: { f: Film; onSend: () => void; onClose: 
         </>
       }
     >
-      {lost ? (
+      {!file ? (
         <Empty icon={<Play size={26} />} title="It could not be played just now" text="The films are not kept on this device, so they need a signal.">
-          <button className="btn" onClick={() => setLost(false)}>
+          <button className="btn" onClick={() => setFile(clearest)}>
             <RotateCcw size={16} /> Try again
           </button>
         </Empty>
       ) : (
-        <video ref={film} controls playsInline poster={filmFile(f.id, 'poster.jpg')} src={filmFile(f.id, 'film.mp4')} aria-label={called(f)} onError={() => setLost(true)}>
+        <video ref={film} controls playsInline poster={filmFile(f.id, 'poster.jpg')} src={filmFile(f.id, file)} aria-label={called(f)} onError={() => setFile(file === 'best.mp4' ? 'film.mp4' : undefined)}>
           <track kind="captions" src={filmFile(f.id, 'captions.vtt')} srcLang="en-GB" label="English" />
         </video>
       )}
@@ -128,7 +132,7 @@ function SendFilm({ f, onClose }: { f: Film; onClose: () => void }) {
       <div className="col gap12" data-tour="send-film">
         {f.id === 'trade' && <NotForThem onGo={onClose} />}
         <WhoBox label="Who is it for? (you can leave this empty)" value={to} onChange={toWho} folded noAddress engineers />
-        <SendWords text={text} onText={setText} phone={to.phone} email={to.email} subject={`${called(f)}: a one-minute film`} onSent={() => {}} anyone>
+        <SendWords text={text} onText={setText} phone={to.phone} email={to.email} subject={`${called(f)}: a short film`} onSent={() => {}} anyone>
           <div className="row wrap gap8 film-ways">
             <button className="btn sm" onClick={() => void copyWords(link)}>
               <Copy size={15} /> Copy only the link

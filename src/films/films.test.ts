@@ -24,13 +24,16 @@ function size(b: Buffer): [number, number] {
 }
 
 describe.each(FILMS.map((f) => [called(f), f] as const))('the film “%s”', (_, f) => {
-  const film = readFileSync(at(f, 'film.mp4'))
   const words = saidIn(readFileSync(at(f, 'captions.vtt'), 'utf8'))
   const page = filmPage(f, words, { url: 'https://made-up.example', key: 'public' })
 
-  it('plays in a message, starts at once, and is as long as it says', () => {
+  it('is small enough to play in a message', () => {
     // what WhatsApp plays in a chat, on any phone
     expect(statSync(at(f, 'film.mp4')).size).toBeLessThan(16e6)
+  })
+
+  it.each(['best.mp4', 'film.mp4'] as const)('starts at once and is as long as it says: %s', (file) => {
+    const film = readFileSync(at(f, file))
     const all = boxes(film)
     const moov = all.find((x) => x.name === 'moov')!
     // what is in it comes before the pictures, so that it need not all be fetched first

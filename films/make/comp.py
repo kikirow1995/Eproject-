@@ -1,11 +1,12 @@
 # Everything a frame of a film is put together from: the pictures, the light laid over them, the devices with the app on
-# them, and the words. Sizes are in the film's own dots, 1920 by 1080, thirty frames a second.
-import json, math, os, sys, re
+# them, and the words. Sizes are in the film's own dots, 1920 by 1080.
+import bisect, json, math, os, sys, re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, cv2, skia
 from functools import lru_cache
+from clock import FPS, SLOW, Clock
 S = os.environ['FILMS']
-W, H, FPS = 1920, 1080, 30
+W, H = 1920, 1080
 NAVY, INK, WHITE, SOFT, AMBER, BLUE, GREEN = (13, 18, 28), (9, 12, 19), (246, 243, 236), (190, 197, 210), (255, 176, 32), (96, 165, 250), (52, 211, 153)
 
 
@@ -16,25 +17,41 @@ def smooth(u): u = clamp(u); return u * u * (3 - 2 * u)
 def inout(u): u = clamp(u); return 4 * u ** 3 if u < 0.5 else 1 - (-2 * u + 2) ** 3 / 2
 def out(u, p=4): return 1 - (1 - clamp(u)) ** p
 def spring(u, over=1.35): u = clamp(u); return 1 + (over + 1) * (u - 1) ** 3 + over * (u - 1) ** 2
+def bump(t, a, b, c, d): """Comes on between a and b and goes again between c and d."""; return smooth(ramp(t, a, b)) * (1 - smooth(ramp(t, c, d)))
 def mix(a, b, k): return a + (b - a) * k
 def rgb(c, a=1.0): return skia.Color4f(c[0] / 255, c[1] / 255, c[2] / 255, clamp(a))
 
 
+def slopes(T, Y, first=None, last=None):
+    """How fast to be going at each key, so that nothing ever goes past a key and has to come back."""
+    h, d = [b - a for a, b in zip(T, T[1:])], [(b - a) / (t2 - t1) for a, b, t1, t2 in zip(Y, Y[1:], T, T[1:])]; m = [d[0] if first is None else first]
+    for a, b, p, q in zip(d, d[1:], h, h[1:]): w1, w2 = 2 * q + p, q + 2 * p; m.append((w1 + w2) / (w1 / a + w2 / b) if a * b > 0 else 0.0)
+    return m + [d[-1] if last is None else last]
+def between(T, Y, M, t):
+    """Where that has got to at t."""
+    if t <= T[0]: return Y[0]
+    if t >= T[-1]: return Y[-1]
+    i = bisect.bisect_right(T, t) - 1; s = T[i + 1] - T[i]; u = (t - T[i]) / s; v = 1 - u
+    return (1 + 2 * u) * v * v * Y[i] + u * v * v * s * M[i] + u * u * (3 - 2 * u) * Y[i + 1] - u * u * v * s * M[i + 1]
+def speed(f, t, e=0.01): """How fast a way is going at t."""; return tuple((b - a) / (2 * e) for a, b in zip(f(t - e), f(t + e)))
+
+
+NEAR = [(math.sin(math.pi * q / 8), 0.5 * (1 + math.cos(math.pi * q / 4))) for q in range(-3, 4)]; NEAR = [(q / 4, w / sum(w for _, w in NEAR)) for q, (_, w) in zip(range(-3, 4), NEAR)]
 class Way:
-    """Numbers that change with time, going smoothly through each. Way([(t, (x, y, …)), …])"""
-    def __init__(self, keys, flat=True): self.k = [(t, tuple(v) if isinstance(v, (tuple, list)) else (v,)) for t, v in keys]; self.one = not isinstance(keys[0][1], (tuple, list)); self.flat = flat
+    """Numbers that change with time: Way([(t, (x, y, …)), …]). It goes through each of them without stopping there, unless the next is the
+    same, and is evened out over `soft` seconds, so that nothing sets off or pulls up sharply. start, stop: how fast it is going already at
+    its first, and still at its last. loose: swinging a little wide of them, as somebody walking does. plain: straight from one to the next."""
+    def __init__(self, keys, soft=0.3, start=None, stop=None, loose=False, plain=False):
+        self.one = not isinstance(keys[0][1], (tuple, list)); P = [(v,) if self.one else tuple(v) for _, v in keys]; self.T = [t for t, _ in keys]; self.soft = 0 if plain else soft; self.Y = list(zip(*P)); self.M = []; T = self.T
+        for i, y in enumerate(self.Y):
+            if plain: self.M.append(None)
+            elif loose: self.M.append([start[i] if start else (y[1] - y[0]) / (T[1] - T[0]) * 0.6] + [(y[k + 1] - y[k - 1]) / (T[k + 1] - T[k - 1]) for k in range(1, len(T) - 1)] + [stop[i] if stop else 0.0])
+            else: self.M.append(slopes(T, y, start[i] if start else 0.0, stop[i] if stop else 0.0))
+    def at(self, t): return [float(np.interp(t, self.T, y)) if m is None else between(self.T, y, m, t) for y, m in zip(self.Y, self.M)]
     def __call__(self, t):
-        k = self.k
-        if t <= k[0][0]: r = k[0][1]
-        elif t >= k[-1][0]: r = k[-1][1]
-        else:
-            i = next(i for i in range(len(k) - 1) if k[i + 1][0] > t); (t1, p1), (t2, p2) = k[i], k[i + 1]; s = t2 - t1; u = (t - t1) / s
-            if self.flat: e = inout(u) if self.flat is True else self.flat(u); r = [mix(a, b, e) for a, b in zip(p1, p2)]
-            else:
-                r = []
-                for n in range(len(p1)):
-                    m1 = (p2[n] - k[i - 1][1][n]) / (t2 - k[i - 1][0]) * s if i else (p2[n] - p1[n]) * 0.6; m2 = (k[i + 2][1][n] - p1[n]) / (k[i + 2][0] - t1) * s if i + 2 < len(k) else 0.0
-                    r.append((2 * u ** 3 - 3 * u ** 2 + 1) * p1[n] + (u ** 3 - 2 * u ** 2 + u) * m1 + (-2 * u ** 3 + 3 * u ** 2) * p2[n] + (u ** 3 - u ** 2) * m2)
+        h = min(self.soft / 2, t - self.T[0], self.T[-1] - t)      # less and less of it toward either end, so that it starts and ends just where it says
+        if h <= 1e-6: r = self.at(t)
+        else: q = [(w, self.at(t + h * s)) for s, w in NEAR]; r = [sum(w * v[i] for w, v in q) for i in range(len(self.Y))]
         return r[0] if self.one else tuple(r)
 
 
@@ -103,7 +120,8 @@ class Words:
             for (q, st), wd in zip(ws, wid): self.w.append((q, st, xx, y + i * size * lead, (at[n] if at and n < len(at) else t0 + n * step))); xx += wd + sp; n += 1
         self.box = None
     def draw(self, c, t):
-        if t < self.t0 - 0.02 or t > self.t1 + self.go: return
+        if t < self.t0 - 0.02 or t > self.t1 + self.go or LAYER == 'under': return
+        c = getattr(c, 'real', c)
         off = ramp(t, self.t1, self.t1 + self.go); oa = 1 - smooth(off)
         for q, st, x, y, t0 in self.w:
             u = ramp(t, t0, t0 + 0.5)
@@ -113,28 +131,53 @@ class Words:
 
 
 # ───────── what was filmed of the app ─────────
+# A take is counted in thirtieths of a second. It is filmed at just the moments that the film shows (through.py works them out), so
+# every picture of the film has one of its own, however fast or slowly the take is run.
 @lru_cache(None)
-def clip(name): j = json.load(open(f'{S}/clips/{name}/clip.json')); j['name'] = name; return j
+def clip(name):
+    j = json.load(open(f'{S}/clips/{name}/clip.json')); j['name'] = name; j.setdefault('at', list(range(j['n']))); j.setdefault('file', list(range(j['n']))); return j
 @lru_cache(12)
-def shot(name, n): return skia.Image.MakeFromEncoded(skia.Data.MakeFromFileName(f'{S}/clips/{name}/{n:04d}.jpg')).makeRasterImage()
+def picture(name, i): d = f'{S}/clips/{name}/'; return skia.Image.MakeFromEncoded(skia.Data.MakeFromFileName(d + (f'{i:05d}.jpg' if os.path.exists(d + f'{i:05d}.jpg') else f'{i:04d}.jpg'))).makeRasterImage()
+def nearest(name, m):
+    """Which of a take's pictures was filmed closest to that moment of it."""
+    a = clip(name)['at']; i = bisect.bisect_left(a, m); return 0 if i == 0 else len(a) - 1 if i == len(a) else i if a[i] - m < m - a[i - 1] else i - 1
+def shot(name, m): return picture(name, clip(name)['file'][nearest(name, m)])
 
 
 class Take:
-    """A piece of filmed app, and which of its frames is up when. at: [(film's time, clip's frame), …]"""
-    def __init__(self, name, at): self.name = name; self.at = at
+    """A piece of filmed app, and which moment of it is up when. at: [(film's time, the take's), …]. It may run quicker here and slower
+    there, but goes smoothly from one pace to the next. A None among them leaves out what comes between: the one is let go of for the other."""
+    def __init__(self, name, at):
+        self.name = name; self.parts = []; k = 0
+        for q in [i for i, v in enumerate(at) if v is None] + [len(at)]: T, Y = [float(a) for a, _ in at[k:q]], [float(b) for _, b in at[k:q]]; self.parts.append((T, Y, slopes(T, Y) if q - k > 1 else [0.0])); k = q + 1
+    def _on(self, t): return max((i for i, p in enumerate(self.parts) if p[0][0] <= t), default=0)
     @property
     def c(self): return clip(self.name)
-    def n(self, t):
-        k = self.at
-        if t <= k[0][0]: return float(k[0][1])
-        for (a, x), (b, y) in zip(k, k[1:]):
-            if t < b: return x + (y - x) * (t - a) / (b - a)
-        return float(k[-1][1])
-    def image(self, t): return shot(self.name, int(clamp(round(self.n(t)), 0, self.c['n'] - 1)))
-    def finger(self, t): i = int(clamp(round(self.n(t)), 0, self.c['n'] - 1)); return self.c['points'][i]
+    def n(self, t): return between(*self.parts[self._on(t)], t)
+    def when(self, m):
+        """When in the film a moment of the take comes; None if it is left out."""
+        if m <= self.parts[0][1][0]: return self.parts[0][0][0] - (self.parts[0][1][0] - m) / 30
+        if m >= self.parts[-1][1][-1]: return self.parts[-1][0][-1] + (m - self.parts[-1][1][-1]) / 30
+        for p in self.parts:
+            if p[1][0] <= m <= p[1][-1]:
+                a, b = p[0][0], p[0][-1]
+                for _ in range(40): c = (a + b) / 2; a, b = (c, b) if between(*p, c) < m else (a, c)
+                return b
+    def image(self, t):
+        """What it shows. Where the app puts up a new page all at once, the one before is let go of gently."""
+        im = shot(self.name, self.n(t)); a = self.c['at']; k = self._on(t); T, Y, _ = self.parts[k]; go = []; now = nearest(self.name, self.n(t))
+        if k and t - T[0] < 0.13: go.append(((t - T[0]) / 0.13, shot(self.name, self.parts[k - 1][1][-1])))
+        for i in self.c.get('swaps', ()):
+            if i <= now and a[i] > Y[0] + 0.5 and (w := self.when(max(Y[0], (a[i - 1] + a[i]) / 2))) is not None and t - w < 0.13: go = [(max(0, t - w) / 0.13, picture(self.name, self.c['file'][i - 1]))]      # from the very first picture that would show it
+        if not go: return im
+        s = skia.Surface(im.width(), im.height()); c = s.getCanvas(); c.drawImage(im, 0, 0); c.drawImage(go[0][1], 0, 0, skia.SamplingOptions(), skia.Paint(Alphaf=1 - smooth(go[0][0]))); return s.makeImageSnapshot().makeRasterImage()
+    def finger(self, t):
+        """Where the finger is, how hard it presses and how much of it there is. It comes and goes softly, always in the place where it is used."""
+        p = self.c['points']; at = lambda q: p[nearest(self.name, self.n(q))]; near = [at(t + q * 0.012) for q in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5)]; x, y = next((q for q in near if q[3]), near[0])[:2]
+        return x, y, sum(q[2] for q in near[:5]) / 5, smooth(sum(q[3] for q in near) / 11) * smooth(min([abs(t - p[0][0]) / 0.1 for p in self.parts[1:]], default=1))      # gone, too, for a moment where something is left out
     def taps(self, t):
         """Presses going on now: (x, y, how far through)."""
-        n = self.n(t); return [(x, y, (n - f) / 16) for f, x, y in self.c['taps'] if -1 <= n - f < 16]
+        return [(x, y, (t - w) / 0.52) for f, x, y in self.c['taps'] for w in [self.when(f)] if w is not None and 0 <= t - w < 0.52]
 
 
 # ───────── devices ─────────
@@ -173,8 +216,9 @@ def finger(c, take, t, scale=1.0, show=1.0):
     for tx, ty, u in take.taps(t):
         ty += 47 if take.c['h'] == 797 else 0
         if u >= 0: e = out(u, 3); c.drawCircle(tx, ty, (9 + 26 * e) * scale, skia.Paint(AntiAlias=True, Color4f=rgb(AMBER, 0.85 * (1 - u) ** 1.4 * show), Style=skia.Paint.kStroke_Style, StrokeWidth=3.2 * scale * (1 - 0.6 * u)))
-    if on and show > 0.01:
-        r = (15.5 if not down else 12.5) * scale; c.drawCircle(x, y + 2 * scale, r + 1, skia.Paint(AntiAlias=True, Color4f=skia.Color4f(0, 0, 0, 0.35 * show), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 5 * scale))); c.drawCircle(x, y, r, skia.Paint(AntiAlias=True, Color4f=skia.Color4f(1, 1, 1, (0.62 if down else 0.46) * show))); c.drawCircle(x, y, r, skia.Paint(AntiAlias=True, Color4f=skia.Color4f(1, 1, 1, 0.8 * show), Style=skia.Paint.kStroke_Style, StrokeWidth=1.3 * scale))
+    show *= smooth(on)
+    if show > 0.01:
+        r = (15.5 - 3 * down) * scale; c.drawCircle(x, y + 2 * scale, r + 1, skia.Paint(AntiAlias=True, Color4f=skia.Color4f(0, 0, 0, 0.35 * show), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 5 * scale))); c.drawCircle(x, y, r, skia.Paint(AntiAlias=True, Color4f=skia.Color4f(1, 1, 1, (0.46 + 0.16 * down) * show))); c.drawCircle(x, y, r, skia.Paint(AntiAlias=True, Color4f=skia.Color4f(1, 1, 1, 0.8 * show), Style=skia.Paint.kStroke_Style, StrokeWidth=1.3 * scale))
 
 
 def phone(c, take, t, cx, cy, wide, tilt=(0, 0, 0), a=1.0, shade=1.0, over=None, glare=0.05, hand=1.0, clock='10:24', cut=None, rim=(150, 160, 178)):
@@ -238,7 +282,8 @@ def pointer(c, take, t, show=1.0, size=1.5):
     x, y, down, on = take.finger(t)
     for tx, ty, u in take.taps(t):
         if u >= 0: e = out(u, 3); c.drawCircle(tx, ty, 8 + 30 * e, skia.Paint(AntiAlias=True, Color4f=rgb(AMBER, 0.9 * (1 - u) ** 1.4 * show), Style=skia.Paint.kStroke_Style, StrokeWidth=3.4 * (1 - 0.6 * u)))
-    if on and show > 0.01: c.save(); c.translate(x, y); k = size * (0.88 if down else 1.0); c.scale(k, k); c.drawPath(arrow(), skia.Paint(AntiAlias=True, Color4f=skia.Color4f(0, 0, 0, 0.45 * show), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.4))); c.drawPath(arrow(), skia.Paint(AntiAlias=True, Color4f=skia.Color4f(1, 1, 1, show))); c.drawPath(arrow(), skia.Paint(AntiAlias=True, Color4f=skia.Color4f(0.03, 0.04, 0.07, show), Style=skia.Paint.kStroke_Style, StrokeWidth=1.1, StrokeJoin=skia.Paint.kRound_Join)); c.restore()
+    show *= smooth(on)
+    if show > 0.01: c.save(); c.translate(x, y); k = size * (1.0 - 0.12 * down); c.scale(k, k); c.drawPath(arrow(), skia.Paint(AntiAlias=True, Color4f=skia.Color4f(0, 0, 0, 0.45 * show), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.4))); c.drawPath(arrow(), skia.Paint(AntiAlias=True, Color4f=skia.Color4f(1, 1, 1, show))); c.drawPath(arrow(), skia.Paint(AntiAlias=True, Color4f=skia.Color4f(0.03, 0.04, 0.07, show), Style=skia.Paint.kStroke_Style, StrokeWidth=1.1, StrokeJoin=skia.Paint.kRound_Join)); c.restore()
 
 
 def tablet(c, take, t, cx, cy, wide, tilt=(0, 0, 0), a=1.0, shade=1.0, over=None, glare=0.04, hand=1.0):
@@ -282,19 +327,31 @@ def grains(): r = np.random.default_rng(7); g = r.normal(0, 1, (4, H + 64, W + 6
 
 def finish(a, n, grain=1.5, vignette=0.34, dim=1.0):
     """From nought-to-one to the film's dots, darker toward the corners, with a little grain so that nothing bands."""
-    g = grains()[n % 4]; i, j = (n * 37) % 64, (n * 53) % 64; b = a * edges(vignette) if vignette else a
+    n = n * 30 // FPS; g = grains()[n % 4]; i, j = (n * 37) % 64, (n * 53) % 64; b = a * edges(vignette) if vignette else a
     if dim != 1.0: b = b * dim
     b = b * 255 + g[i:i + H, j:j + W, None] * grain * (0.55 + 0.45 * (1 - b[..., 1:2])); return np.clip(b + 0.5, 0, 255).astype(np.uint8)
+
+
+# A film is drawn in two goes, so that when what is said changes only the second has to be done again. 'under' is everything but the
+# words; 'over' is the words alone, on nothing; 'all' is both at once.
+LAYER = 'all'
+def layer(k): global LAYER; LAYER = k
+class Deaf:
+    """What the rest is drawn on while only the words are wanted: it takes no notice."""
+    def __init__(self, real): self.real = real
+    def __getattr__(self, _): return lambda *a, **k: None
 
 
 class Page:
     """A frame being drawn on: starts as a picture (or one colour) and ends as the film's dots."""
     def __init__(self, a=None, colour=NAVY):
-        self.a = np.empty((H, W, 4), np.uint8); self.a[..., 3] = 255
-        if a is None: self.a[..., :3] = colour
-        else: self.a[..., :3] = a
-        self.s = skia.Surface(self.a); self.c = self.s.getCanvas()
-    def done(self): self.s.flushAndSubmit(); return self.a[..., :3]
+        self.a = np.zeros((H, W, 4), np.uint8)
+        if LAYER == 'over':
+            if a is not None and a.shape == self.a.shape: self.a[:] = a
+        else: self.a[..., 3] = 255; self.a[..., :3] = colour if a is None else a
+        self.s = skia.Surface(self.a, skia.kRGBA_8888_ColorType, skia.kPremul_AlphaType); self.c = self.s.getCanvas()      # the words' colours are kept thinned by how much of each dot they cover, so that they can be added on, and mixed
+        if LAYER == 'over': self.c = Deaf(self.c)
+    def done(self): self.s.flushAndSubmit(); return self.a if LAYER == 'over' else self.a[..., :3]
 
 
 def back(top=(20, 28, 44), low=(7, 10, 16), glow=None):

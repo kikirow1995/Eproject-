@@ -5,6 +5,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); D=$FILMS/app
 for q in $(pgrep -f "vite.film.config.ts --port 519[47]"); do kill $q 2>/dev/null; done; sleep 0.6
 [ "$1" = stop ] && { echo stopped; exit 0; }
 mkdir -p $D; rm -rf $D/src $D/public; tar -C "$HERE/.." --exclude=./node_modules --exclude=./.git --exclude='./dist*' --exclude=./.claude --exclude=./supabase --exclude=./films --exclude=./public/films -cf - . | tar -C $D -xf -
+mkdir -p $D/supabase/functions; rm -rf $D/supabase/functions/_shared; cp -r "$HERE/../supabase/functions/_shared" $D/supabase/functions/_shared   # what the app shares with the server
 [ -e $D/node_modules ] || ln -s "$(cd "$HERE/.." && pwd)/node_modules" $D/node_modules
 cp "$HERE/world/film.ts" $D/src/model/film.ts
 cp "$HERE/world/business.ts" $D/src/tour/business.ts

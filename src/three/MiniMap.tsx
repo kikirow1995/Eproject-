@@ -2,24 +2,19 @@
 
 import { useFloating } from '../ui/floating'
 import { Maximize2, X } from 'lucide-react'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { bbox, fromSite, levelPoints, roomsAt, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
 import { roomFloor, roomMiddle } from '../geom/regions'
 import { roomColor } from '../model/catalog'
 import { GROUND_KIND, isLine } from '../model/ground'
 import type { Building, Level, Project, Vec2 } from '../model/types'
+import { type Box, beyond, letOut, useGlide } from './onmap'
+import type { Pose } from './viewer'
 import { roomsBySize } from './walk'
 import { useWalking } from './walking'
 
 const str = (pts: Vec2[]) => pts.map((q) => `${q.x},${q.y}`).join(' ')
 const feet = (b: Building): Level | undefined => b.levels.reduce<Level | undefined>((m, l) => (!m || Math.abs(l.elevation) < Math.abs(m.elevation) ? l : m), undefined)
-
-interface Box {
-  x: number
-  y: number
-  w: number
-  h: number
-}
 
 /** Everything on the map but the person: drawn again only when the job or the storey changes. */
 const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; b: Building; l: Level; out: boolean; big: boolean; box: Box }) {
@@ -112,12 +107,49 @@ const Drawing = memo(function Drawing({ p, b, l, out, big, box }: { p: Project; 
   )
 })
 
-/** Whoever is walking, and the way they are looking. */
+/** Whoever is walking, and the way they are looking. Where they are is told only a few times a second, so the mark goes on from each place to the next instead of hopping there. */
 function Walker({ size }: { size: number }) {
-  const pose = useWalking((s) => s.pose)
+  const on = useWalking((s) => !!s.pose)
+  const ref = useRef<SVGGElement>(null)
+  const big = useRef(size)
+  const at = useRef<Pick<Pose, 'x' | 'z' | 'yaw'> | null>(null)
+  const put = (q: Pick<Pose, 'x' | 'z' | 'yaw'>) => {
+    at.current = q
+    ref.current?.setAttribute('transform', `translate(${q.x} ${q.z}) rotate(${(-q.yaw * 180) / Math.PI}) scale(${big.current})`)
+  }
+  useLayoutEffect(() => {
+    big.current = size
+    if (at.current) put(at.current)
+  }, [size])
+  useLayoutEffect(() => {
+    if (!on) return
+    let raf = 0
+    const go = (to: Pose | null) => {
+      cancelAnimationFrame(raf)
+      const from = at.current
+      if (!to) return
+      // taken to somewhere else, and not walked there: the mark is there at once
+      if (!from || Math.hypot(to.x - from.x, to.z - from.z) > 3) return put(to)
+      const turn = Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw))
+      const t0 = performance.now()
+      const step = () => {
+        const k = Math.min(1, (performance.now() - t0) / 125)
+        put({ x: from.x + (to.x - from.x) * k, z: from.z + (to.z - from.z) * k, yaw: from.yaw + turn * k })
+        if (k < 1) raf = requestAnimationFrame(step)
+      }
+      raf = requestAnimationFrame(step)
+    }
+    at.current = null
+    go(useWalking.getState().pose)
+    const stop = useWalking.subscribe((s, was) => s.pose !== was.pose && go(s.pose))
+    return () => {
+      stop()
+      cancelAnimationFrame(raf)
+    }
+  }, [on])
   return (
-    pose && (
-      <g transform={`translate(${pose.x} ${pose.z}) rotate(${(-pose.yaw * 180) / Math.PI}) scale(${size})`}>
+    on && (
+      <g ref={ref}>
         <path d="M 0 1.6 L 1 -1 L 0 -0.4 L -1 -1 Z" fill="var(--blue)" stroke="#fff" strokeWidth={1} vectorEffect="non-scaling-stroke" />
       </g>
     )
@@ -144,18 +176,11 @@ export function MiniMap({ p, b, l, target, low, onGo }: { p: Project; b: Buildin
     const pad = b.grounds ? 3 : 1.2
     return { minX: bb.minX - pad, minY: bb.minY - pad, maxX: bb.maxX + pad, maxY: bb.maxY + pad }
   }, [p.points, p.roads, p.buildings, p.ground, b, l, out, big])
-  // the person is always on it, however far off they wander: it grows a few metres at a time, not at every step
-  const px = useWalking((s) => (s.pose ? Math.round(s.pose.x / 4) * 4 : undefined))
-  const pz = useWalking((s) => (s.pose ? Math.round(s.pose.z / 4) * 4 : undefined))
-  const box = useMemo<Box>(() => {
-    const inside = px === undefined || pz === undefined || (px - 2 > base.minX && px + 2 < base.maxX && pz - 2 > base.minY && pz + 2 < base.maxY)
-    const x0 = inside ? base.minX : Math.min(base.minX, px! - 4)
-    const y0 = inside ? base.minY : Math.min(base.minY, pz! - 4)
-    const x1 = inside ? base.maxX : Math.max(base.maxX, px! + 4)
-    const y1 = inside ? base.maxY : Math.max(base.maxY, pz! + 4)
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
-  }, [base, px, pz])
-  const span = Math.max(box.w, box.h)
+  // the person is always on it, however far off they wander
+  const past = useWalking((s) => beyond(base, s.pose).join())
+  const box = useMemo(() => letOut(base, past.split(',').map(Number)), [base, past])
+  const shown = useGlide(box, big)
+  const span = Math.max(shown.w, shown.h)
   const room = useWalking(({ pose }) => (pose ? roomsAt(l, fromSite(b, v(pose.x, pose.z))).find((r) => !r.open)?.name : undefined))
 
   useEffect(() => {
@@ -172,7 +197,7 @@ export function MiniMap({ p, b, l, target, low, onGo }: { p: Project; b: Buildin
   return (
     <div className={`float minimap ${big ? 'big' : low ? 'low' : ''}`} ref={f.ref} {...f.head}>
       <svg
-        viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
+        viewBox={`${shown.x} ${shown.y} ${shown.w} ${shown.h}`}
         preserveAspectRatio="xMidYMid meet"
         role="button"
         tabIndex={0}

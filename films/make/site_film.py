@@ -1,7 +1,7 @@
 # The site developers' film: "Walk it before you build it". A street that is only lines on bare ground; then it is there, and you are in it.
 from board import *
-import site_said as Z, glob
-F = 'site'; LONG = Z.LONG
+import site_said as Z
+F = 'site'; LONG = Z.LONG; C = Clock(F)
 at = {k: said(F, k, v) for k, v in Z.VOICE.items()}
 def w_(i, *n): return [at[i][k] for k in n]
 @lru_cache(None)
@@ -66,7 +66,7 @@ def street(t):
     return a, cam
 class _Spot: flash = Current.flash
 KSPOT = _Spot.__new__(_Spot)
-W1 = [Words('Before the first *brick* is laid…', 92, 962, at['d1'][0], Z.RISE[0] + 0.02, 92, at=at['d1'], shadow=0.9), Words('walk through the *finished site.*', 92, 962, at['d2'][0], 6.3, 92, at=at['d2'], shadow=0.9)]
+W1 = [Words('Before the first *brick* is laid…', 92, 962, at['d1'][0], Z.RISE[0] + 0.02, 92, at=at['d1'], shadow=0.9), Words('walk through the *finished site.*', 92, 962, at['d2'][0], 6.06, 92, at=at['d2'], shadow=0.9)]
 W3 = [Words('Every *plot.*', 92, 962, at['d3'][0], 9.98, 88, at=w_('d3', 0, 1), shadow=0.9), Words('Every *road.*', 660, 962, at['d3'][2], 9.98, 88, at=w_('d3', 2, 3), shadow=0.9), Words('Every *lamp post.*', 1232, 962, at['d3'][4], 9.98, 88, at=w_('d3', 4, 5, 6), shadow=0.9)]
 def flag(c, x, y, s, k, name, down):
     """A plot's name on a tag, on a line that comes down to its roof."""
@@ -87,20 +87,6 @@ def opening(t, n):
 
 # ───────── 4. in at the door of Plot 1, and into its kitchen ─────────
 WA, WB = Take('site-walk-a', [(9.8, 0), (16.8, 210)]), Take('site-walk-b', [(13.6, 0), (20.3, 201)]); UP = W / 1200
-_flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-@lru_cache(5)
-def still(name, n):
-    """A frame of the walk, with the moments just before it mixed in where it moves quickly: as a camera would have it. Between the
-    moments that were filmed, more are made from how each part of the picture has moved, so that a fast turn smears and never steps."""
-    d = f'{S}/clips/{name}'; fs = sorted(glob.glob(f'{d}/raw/{n:04d}_*.jpg')) + [f'{d}/{n:04d}.jpg']; q = [cv2.resize(cv2.imread(f), (W, H), interpolation=cv2.INTER_AREA) for f in fs]
-    if len(q) == 1: return q[0][..., ::-1].astype(np.float32) / 255
-    lin = [(v.astype(np.float32) / 255) ** 2.2 for v in q]; g = [cv2.cvtColor(cv2.resize(v, (W // 2, H // 2), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY) for v in q]; s = lin[0] * 0.5 + lin[-1] * 0.5; c = 1.0; X, Y = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
-    for a, b, ga, gb in zip(lin, lin[1:], g, g[1:]):
-        fl = cv2.resize(_flow.calc(ga, gb, None), (W, H), interpolation=cv2.INTER_LINEAR) * 2; far = float(np.percentile(np.abs(fl).max(-1), 98)); k = int(clamp(math.ceil(far / 3.0), 1, 12))
-        for m in range(1, k):
-            u = m / k; s += (1 - u) * cv2.remap(a, X - fl[..., 0] * u, Y - fl[..., 1] * u, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) + u * cv2.remap(b, X + fl[..., 0] * (1 - u), Y + fl[..., 1] * (1 - u), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE); c += 1
-        if b is not lin[-1]: s += b; c += 1
-    return (s / c)[..., ::-1] ** (1 / 2.2)
 def on(take, t, pts): q, z = eyes(take, t, pts); return q * UP, z
 SOCK = [(1.0, 1.1, 14.0), (2.6, 1.1, 14.0), (0.0, 0.45, 13.4), (0.0, 0.45, 16.4), (4.8, 0.45, 17.0)]; SWIT = [(3.5, 1.2, 14.0), (5.95, 1.2, 14.0)]; LITE = [(4.8, 2.4, 15.5), (3.2, 2.4, 15.5), (1.6, 2.4, 15.5)]
 def ring(c, x, y, r, u, a=1.0, col=AMBER):
@@ -112,11 +98,11 @@ def chip(c, x, y, s, u, a=1.0, size=34):
     k = smooth(u * 2) * a; w = width(s, size, 'SemiBold') + 40; e = (1 - out(u, 3)) * 16; c.drawRRect(rr(x - w / 2, y - size * 0.86 + e, w, size * 1.62, size * 0.81), skia.Paint(AntiAlias=True, Color4f=rgb(AMBER, k))); text(c, s, x, y + size * 0.32 + e, size, 'SemiBold', (26, 18, 3), k, 'c', -0.01)
 W4 = [Words('Step *inside,*', 92, 956, at['d4'][0], at['d4'][2] - 0.3, 100, at=w_('d4', 0, 1), shadow=0.9), Words('and see where every *socket,*|*switch* and *light* is going.', 92, 858, at['d4'][2], 16.95, 88, at=w_('d4', *range(2, 12)), shadow=0.9)]
 W5 = [Words('Move one *now,*', 92, 858, at['d5'][0], 20.2, 92, at=w_('d5', 0, 1, 2), shadow=0.9), Words('and it costs you *nothing.*', 92, 958, at['d5'][3], 20.2, 92, at=w_('d5', 3, 4, 5, 6, 7), shadow=0.9)]
+OWN = ((0, 0, W, 83, 0), (0, 0, 108, H, 0), (125, 100, 96, 87, 20), (1600, 99, 304, 304, 22), (1829, 727, 74, 330, 20), (1008, 575, 13, 13, 6))      # the bars at the top and the side, Tools, the small map, the buttons beside it, and the dot in the middle
 def walk(t, n):
-    na, nb_ = int(clamp(round(WA.n(t)), 0, WA.c['n'] - 1)), int(clamp(round(WB.n(t)), 0, WB.c['n'] - 1))
-    if t < Z.CABLES[0]: a = still('site-walk-a', na)
-    elif t > Z.CABLES[1]: a = still('site-walk-b', nb_)
-    else: a = wipe(still('site-walk-a', na), still('site-walk-b', nb_), ramp(t, *Z.CABLES), 1, 0.16, soft_=26)
+    if t < Z.CABLES[0]: a = still(WA, t, own=OWN)
+    elif t > Z.CABLES[1]: a = still(WB, t, own=OWN)
+    else: a = wipe(still(WA, t, own=OWN), still(WB, t, own=OWN), ramp(t, *Z.CABLES), 1, 0.16, soft_=26)
     y = np.arange(H, dtype=np.float32)[:, None, None]; a = a * (1 - 0.80 * smooth(ramp(t, 10.9, 11.6)) * np.clip((y - 650) / 330, 0, 1)); p = Page(finish(a, n, 1.0, 0.14)); c = p.c; take = WA if t < Z.CABLES[1] else WB
     if Z.SOCKET - 0.1 < t < 16.9:
         off = 1 - smooth(ramp(t, 16.5, 16.85))
@@ -134,15 +120,15 @@ def walk(t, n):
 
 
 # ───────── 5. after the plasterer has been ─────────
-W5B = [Words("Move it *after the plasterer's been…*", 92, 962, at["d5b"][0], at["d5b"][6] - 0.16, 88, at=w_("d5b", *range(6)), shadow=0.95), Words("and you know what *that* costs.", 92, 962, at["d5b"][6], 25.3, 88, at=w_("d5b", *range(6, 12)), shadow=0.95)]
+W5B = [Words("Move it *after the plasterer's been…*", 92, 962, at["d5b"][0], at["d5b"][6] - 0.20, 88, go=0.2, at=w_("d5b", *range(6)), shadow=0.95), Words("and you know what *that* costs.", 92, 962, at["d5b"][6], 25.3, 88, at=w_("d5b", *range(6, 12)), shadow=0.95)]
 _r = np.random.default_rng(4); DUST = np.c_[_r.uniform(0, W, 170), _r.uniform(-H, H, 170), _r.uniform(0.8, 3.4, 170), _r.uniform(24, 120, 170), _r.uniform(0, 6.28, 170)]
 HITS = [Z.CHASE + 0.02, Z.CHASE + 0.74, Z.CHASE + 1.45]
 def chase(t, n):
     a, _, _ = P('chase').frame(clamp((t - Z.CHASE + 0.25) * 29, 0, 156)); a = tone(a, 1.75, 1.04, (1, 1, 1), 0.12); x = y = 0.0
     for t0 in HITS:
         u = t - t0
-        if 0 <= u < 0.6: e = math.exp(-u * 13); x += math.sin(u * 88) * 7 * e; y += math.cos(u * 74) * 11 * e
-    if abs(x) + abs(y) > 0.05: a = cv2.warpAffine(a, np.float32([[1.014, 0, x - W * 0.007], [0, 1.014, y - H * 0.007]]), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        if 0 <= u < 1.0: e = smooth(clamp(u / 0.09)) * math.exp(-u * 7) * (1 - u); x += math.sin(u * 30) * 1.3 * e; y += math.sin(u * 34) * 3.2 * e          # a knock that is felt, not a picture that jumps
+    a = cv2.warpAffine(a, np.float32([[1.012, 0, x - W * 0.006], [0, 1.012, y - H * 0.006]]), (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
     g = np.arange(H, dtype=np.float32)[:, None, None]; a = a * (1 - 0.74 * np.clip((g - 760) / 240, 0, 1)); p = Page(finish(a, n, 1.4, 0.36)); c = p.c; T = t - Z.CHASE + 1.2
     for X, Y, r, v, ph in DUST:
         yy = (Y + v * T * 1.5 + H) % (H + 80) - 40; xx = X + 22 * math.sin(T * 0.8 + ph); k = 0.26 * (0.5 + 0.5 * math.sin(ph * 3)) * clamp(1.4 - xx / W); c.drawCircle(xx, yy, r, skia.Paint(AntiAlias=True, Color4f=rgb((255, 226, 196), k), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.6 + r * 0.35)))
@@ -179,7 +165,7 @@ def paper(c, x, y, s, a=1.0, u=1.0):
     for i, w in enumerate((46, 38, 46)): c.drawRRect(rr(-23, -18 + i * 11, w, 4.6, 2.3), skia.Paint(AntiAlias=True, Color4f=rgb((168, 176, 190), a)))
     c.drawCircle(19, 27, 17, skia.Paint(AntiAlias=True, Color4f=rgb(GREEN, a))); tick(c, 19, 27, 21, u, a); c.restore()
 def above(t, n):
-    a, b = still('site-top-a', int(clamp(round(TA.n(t)), 0, 138))), still('site-top-b', int(clamp(round(TB.n(t)), 0, 138))); m = np.zeros((H, W), np.float32)
+    a, b = still(TA, t, False), still(TB, t, False); m = np.zeros((H, W), np.float32)
     for j, i in enumerate(ORDER):
         u = smooth(ramp(t, Z.FIRST + j * 0.05, Z.FIRST + j * 0.05 + 0.22))
         if u > 0: q = np.zeros((H, W), np.float32); cv2.fillConvexPoly(q, (hull(i, t) * 16).astype(np.int32), float(u), cv2.LINE_AA, 4); m = np.maximum(m, q)
@@ -199,7 +185,7 @@ def above(t, n):
     if t > Z.SECOND:
         pts = lamps(); q, z = on(TB, t, [v for _, v in pts])
         for (i, _), (x, y_), d in zip(pts, q, z):
-            t0 = Z.SECOND + 0.12 + i * 0.05; v = 0 if t < t0 else 0.75 + 1.4 * math.exp(-(t - t0) * 6)
+            t0 = Z.SECOND + 0.12 + i * 0.05; v = smooth(ramp(t, t0, t0 + 0.2)) * (0.75 + 1.0 * math.exp(-max(0.0, t - t0 - 0.1) * 5))
             if v > 0: r = clamp(210 / d, 3, 12); c.drawCircle(x, y_, r * 3.6, skia.Paint(AntiAlias=True, Color4f=rgb((255, 196, 96), clamp(0.42 * v)), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, r * 1.5), BlendMode=skia.BlendMode.kPlus)); c.drawCircle(x, y_, r * 0.75, skia.Paint(AntiAlias=True, Color4f=rgb((255, 244, 214), clamp(v))))
     # tested, and then signed for
     for z, i in sorted([(crown(i, t)[2], i) for i in range(8)], reverse=True):
@@ -211,40 +197,47 @@ def above(t, n):
 
 
 # ───────── 7. how far every plot has got ─────────
-PG = Take('site-progress', Z.PAGE); FULL = [100, 100, 88, 74, 61, 40, 22, 8]
+PG = Take('site-progress', Z.PAGE); FULL = [100, 100, 88, 74, 61, 40, 22, 8, 73]; FILL = [29.72, 29.77, 29.82, 30.22, 30.29, 30.36, 30.42, 30.49, 30.62]      # what each bar comes to, and when it starts to fill: as it comes into view
+@lru_cache(None)
+def first(f):
+    """How far down the page the first plot's bar is, in one picture of the take."""
+    a = cv2.imread(f'{S}/clips/site-progress/{f:05d}.jpg'); s = a.shape[1] / PG.c['w']; q = np.abs(a[:, round(792 * s):round(797 * s)].mean(1) - np.array([153, 211, 52])).max(1) < 46; e = np.flatnonzero(np.diff(np.r_[0, q.astype(int), 0]))
+    return next((a + b) / 2 / s for a, b in zip(e[::2], e[1::2]) if 6 < (b - a) / s < 13)
 W7 = [Words('See how far', 92, 330, at['d6b'][0], 34.2, 84, at=w_('d6b', 0, 1, 2)), Words('*every plot*|*has got,*', 92, 432, at['d6b'][3], 34.2, 84, at=w_('d6b', 3, 4, 5, 6)), Words('without leaving|your desk.', 92, 640, at['d6b'][7], 34.2, 66, at=w_('d6b', 7, 8, 9, 10), colour=SOFT)]
 def progress(t, n):
     p = lay(t, n, 1300, 470); c = p.c
     x, y, w, a, b, g = Way([(29.3, (*aimed(PG, 600, 330, 1400, 640, 1200), 7, -15, 1.6)), (30.1, (*aimed(PG, 600, 330, 1340, 540, 1360), 3, -8, 0.8)), (30.8, (*aimed(PG, 640, 370, 1368, 540, 1480), 2, -6, 0.5)), (32.3, (*aimed(PG, 640, 380, 1370, 540, 1500), 2, -5, 0.4)), (34.4, (*aimed(PG, 640, 420, 1372, 540, 1530), 1, -4, 0.3))])(t)
     def over(c):
-        # the bars fill as the page comes to rest
         k = PG.n(t)
-        if not 34 < k < 80: return
-        dy = 0
+        if t > FILL[-1] + 0.9 or k >= 80: return
+        top = first(PG.c['file'][nearest(PG.name, k)])
         for i, v in enumerate(FULL):
-            Y = 132 + i * 76.1; u = out(ramp(t, 30.66 + i * 0.045, 31.5 + i * 0.045), 3); on_ = k >= 52
-            if on_ and u < 1: c.drawRRect(rr(789, Y - 4.8, 221, 9.6, 4.8), skia.Paint(AntiAlias=True, Color=skia.ColorSetRGB(38, 48, 64))); c.drawRRect(rr(789, Y - 4.8, max(9.6, 221 * v / 100 * u), 9.6, 4.8), skia.Paint(AntiAlias=True, Color4f=rgb((52, 211, 153) if v == 100 else AMBER)))
-    laptop(c, PG, t, x, y, w, (a, b, g), smooth(ramp(t, 29.3, 29.6)), over=over, base=t < 31, glare=0.02); shadow_left(c, 0, 960, 0.95)
+            y = top + i * 76.04; u = out(ramp(t, FILL[i], FILL[i] + 0.85), 3); w = 221 * v / 100 * u; pill = max(9.6, w)
+            if u >= 1 or y > 756: continue
+            c.save(); c.clipRRect(rr(789, y - 4.8, 221, 9.6, 4.8), True); c.drawRect(skia.Rect.MakeXYWH(788, y - 6, 223, 12), skia.Paint(Color=skia.ColorSetRGB(38, 48, 64)))
+            if w > 0: c.drawRRect(rr(789 + w - pill, y - 4.8, pill, 9.6, 4.8), skia.Paint(AntiAlias=True, Color4f=rgb((52, 211, 153) if v == 100 else AMBER)))
+            c.restore()
+    laptop(c, PG, t, x, y, w, (a, b, g), smooth(ramp(t, 29.3, 29.6)), over=over, glare=0.02); shadow_left(c, 0, 960, 0.95)
     for q in W7: q.draw(c, t)
     return p.done()
 
 
 # ───────── 8. point at it, say it, and it is with them ─────────
 EX = Take('site-explain', Z.SAY)
-W8 = [Words('*Spotted* something?', 92, 984, at['d7'][0], at['d7'][2] - 0.16, 92, at=w_('d7', 0, 1), shadow=0.95), Words('*Point* at it,', 92, 984, at['d7'][2], at['d7'][9] - 0.18, 92, at=w_('d7', 2, 3, 4), shadow=0.95), Words('*say* what needs doing,', 92 + width('Point at it, ', 92, 'SemiBold') + 6, 984, at['d7'][5], at['d7'][9] - 0.18, 92, at=w_('d7', 5, 6, 7, 8), shadow=0.95), Words("and it's with *your electrician.*", 92, 984, at['d7'][9], 40.36, 92, at=w_('d7', 9, 10, 11, 12, 13), shadow=0.95)]
+W8 = [Words('*Spotted* something?', 92, 984, at['d7'][0], at['d7'][2] - 0.20, 92, go=0.2, at=w_('d7', 0, 1), shadow=0.95), Words('*Point* at it,', 92, 984, at['d7'][2], at['d7'][9] - 0.20, 92, go=0.2, at=w_('d7', 2, 3, 4), shadow=0.95), Words('*say* what needs doing,', 92 + width('Point at it, ', 92, 'SemiBold') + 6, 984, at['d7'][5], at['d7'][9] - 0.20, 92, go=0.2, at=w_('d7', 5, 6, 7, 8), shadow=0.95), Words("and it's with *your electrician.*", 92, 984, at['d7'][9], 40.36, 92, at=w_('d7', 9, 10, 11, 12, 13), shadow=0.95)]
 def explain(t, n):
     p = lay(t, n, 960, 480, 1.15); c = p.c
     x, y, w, a, b, g = Way([(34.1, (1040, 640, 1240, 12, -15, 2)), (34.9, (*aimed(EX, 597, 417, 960, 470, 1330), 5, -6, 0.8)), (35.7, (*aimed(EX, 597, 417, 965, 480, 1380), 3, -4, 0.5)), (36.36, (*aimed(EX, 640, 470, 960, 500, 1610), 2, -2, 0.3)), (36.95, (*aimed(EX, 612, 340, 960, 450, 1760), 1, 0, 0)), (37.8, (*aimed(EX, 612, 340, 960, 450, 1790), 1, 1, 0)), (38.35, (*aimed(EX, 612, 470, 960, 480, 1560), 2, 3, -0.3)), (39.0, (*aimed(EX, 612, 480, 960, 480, 1580), 2, 3, -0.3)), (39.5, (*aimed(EX, 612, 640, 960, 560, 1660), 2, 1, 0)), (40.8, (*aimed(EX, 612, 650, 960, 560, 1720), 1, 0, 0))])(t)
     tablet(c, EX, t, x, y, w, (a, b, g), smooth(ramp(t, 34.05, 34.4)), hand=1 - smooth(ramp(t, 39.4, 39.6))); foot(c, 0.96, 770)
     for q in W8: q.draw(c, t)
-    u = ramp(t, at['d7'][13] + 0.22, at['d7'][13] + 0.7)
-    if u > 0: e = spring(u, 1.8); X = 92 + width("and it's with your electrician.", 92, 'SemiBold') + 76; c.drawCircle(X, 952, 42 * e, skia.Paint(AntiAlias=True, Color4f=rgb(GREEN, smooth(u * 3)))); tick(c, X, 952, 54 * e, ramp(t, at['d7'][13] + 0.33, at['d7'][13] + 0.66))
+    u = ramp(t, at['d7'][13] + 0.22, at['d7'][13] + 0.7); c = getattr(c, 'real', c)
+    if u > 0 and comp.LAYER != 'under': e = spring(u, 1.8); X = 92 + width("and it's with your electrician.", 92, 'SemiBold') + 76; c.drawCircle(X, 952, 42 * e, skia.Paint(AntiAlias=True, Color4f=rgb(GREEN, smooth(u * 3)))); tick(c, X, 952, 54 * e, ramp(t, at['d7'][13] + 0.33, at['d7'][13] + 0.66))
     return p.done()
 
 
 # ───────── 9. what is handed over ─────────
 SHEET = [('site-certs', 60), ('site-board', 24), ('site-assets', 0)]
-W9 = [Words('And at *handover,*', 92, 978, at['d8'][0], at['d8'][3] - 0.14, 84, at=w_('d8', 0, 1, 2), shadow=0.9), Words('every *certificate,*', 92, 978, at['d8'][3], at['d8'][5] - 0.14, 84, at=w_('d8', 3, 4), shadow=0.9), Words('every *circuit*', 92, 978, at['d8'][5], at['d8'][7] - 0.14, 84, at=w_('d8', 5, 6), shadow=0.9), Words('and every *asset* is there.', 92, 978, at['d8'][7], at['d8'][12] - 0.2, 84, at=w_('d8', 7, 8, 9, 10, 11), shadow=0.9)]
+W9 = [Words('And at *handover,*', 92, 978, at['d8'][0], at['d8'][3] - 0.20, 84, go=0.2, at=w_('d8', 0, 1, 2), shadow=0.9), Words('every *certificate,*', 92, 978, at['d8'][3], at['d8'][5] - 0.20, 84, go=0.2, at=w_('d8', 3, 4), shadow=0.9), Words('every *circuit*', 92, 978, at['d8'][5], at['d8'][7] - 0.20, 84, go=0.2, at=w_('d8', 5, 6), shadow=0.9), Words('and every *asset* is there.', 92, 978, at['d8'][7], at['d8'][12] - 0.20, 84, go=0.2, at=w_('d8', 7, 8, 9, 10, 11), shadow=0.9)]
 W9P = Words('Plot by *plot.*', 960, 1006, at['d8'][12], 47.4, 84, 'SemiBold', 'c', at=w_('d8', 12, 13, 14), shadow=0.9)
 def handed(t, n):
     # the finished street behind, going soft and dark as what is handed over comes in front of it
@@ -252,24 +245,25 @@ def handed(t, n):
     if k > 0: a = bokeh(a, 24 * k, 1 - 0.80 * k); a = a * (1 - k * np.array([0.52, 0.28, -0.12], np.float32))
     p = Page(finish(a, n, 1.2, 0.30)); c = p.c
     # where each sheet is: (how far through the scene, (x, y, how wide, turned))
-    ways = [[(T[0] - 0.1, (2500, 520, 1100, -34)), (T[0] + 0.5, (960, 452, 1230, -4)), (T[1] - 0.1, (930, 448, 1260, 0)), (T[1] + 0.5, (330, 410, 760, 26)), (T[2] + 0.5, (300, 410, 740, 28)), (45.5, (300, 410, 740, 28)), (46.0, (352, 330, 570, 0)), (47.7, (352, 326, 580, 0))],
-            [(T[1] - 0.1, (2500, 520, 1100, -34)), (T[1] + 0.5, (1010, 452, 1230, -3)), (T[2] - 0.1, (980, 448, 1260, 0)), (T[2] + 0.5, (960, 400, 900, 8)), (45.5, (950, 400, 900, 8)), (46.0, (960, 330, 570, 0)), (47.7, (960, 326, 580, 0))],
-            [(T[2] - 0.1, (2500, 520, 1100, -34)), (T[2] + 0.5, (1340, 462, 1120, -9)), (45.5, (1330, 458, 1140, -8)), (46.0, (1568, 330, 570, 0)), (47.7, (1568, 326, 580, 0))]]
+    A, B, (X, Y) = 0.3, 0.62, Z.ABREAST
+    ways = [[(T[0] - A, (2600, 520, 1100, -34)), (T[0] + B, (960, 452, 1230, -4)), (T[1] - A, (944, 450, 1240, -2)), (T[1] + B, (330, 410, 760, 26)), (T[2] + B, (300, 410, 740, 28)), (X, (300, 410, 740, 28)), (Y, (352, 330, 570, 0)), (47.8, (352, 326, 580, 0))],
+            [(T[1] - A, (2600, 520, 1100, -34)), (T[1] + B, (1010, 452, 1230, -3)), (T[2] - A, (1002, 451, 1236, -2)), (T[2] + B, (960, 400, 900, 8)), (X, (950, 400, 900, 8)), (Y, (960, 330, 570, 0)), (47.8, (960, 326, 580, 0))],
+            [(T[2] - A, (2600, 520, 1100, -34)), (T[2] + B, (1340, 462, 1120, -9)), (X, (1330, 458, 1140, -8)), (Y, (1568, 330, 570, 0)), (47.8, (1568, 326, 580, 0))]]
     for i, (name, k) in enumerate(SHEET):
-        if t < T[i] - 0.1: continue
-        im = shot(name, k); x, y, w, b = Way(ways[i])(t); front = max(j for j in range(3) if t >= T[j] - 0.1) == i or t > 45.6; f = math.exp(-max(0, t - 46.0) * 5) if t > 46.0 else 0
-        card(c, im, (0, 0, im.width(), im.height()), x, y, w / im.width(), (2, b, 0), 1.0, 26, None if front else (lambda c, im=im: c.drawRect(skia.Rect.MakeWH(im.width(), im.height()), skia.Paint(Color4f=skia.Color4f(0.01, 0.015, 0.03, 0.42 * smooth(ramp(t, T[i] + 1.1, T[i] + 1.8)))))), edge=AMBER, line=0.45 + 0.5 * f)
+        if t < T[i] - A: continue
+        im = shot(name, k); x, y, w, b = Way(ways[i])(t); dim = 0.42 * smooth(ramp(t, T[i + 1] - A, T[i + 1] + B)) * (1 - smooth(ramp(t, X, Y))) if i < 2 else 0; f = smooth(ramp(t, Y - 0.12, Y + 0.02)) * math.exp(-max(0, t - Y) * 5)
+        card(c, im, (0, 0, im.width(), im.height()), x, y, w / im.width(), (2, b, 0), 1.0, 26, None if dim < 0.002 else (lambda c, im=im, dim=dim: c.drawRect(skia.Rect.MakeWH(im.width(), im.height()), skia.Paint(Color4f=skia.Color4f(0.01, 0.015, 0.03, dim)))), edge=AMBER, line=0.45 + 0.5 * f)
     # plot by plot
-    if t > 45.6:
+    if t > X + 0.2:
         for i in range(8):
-            u = ramp(t, 45.62 + i * 0.035, 45.62 + i * 0.035 + 0.35); v = ramp(t, Z.EIGHT[i], Z.EIGHT[i] + 0.36); e = spring(u, 1.5); x = 190 + i * 220; y = 748; w, h = 190, 170; a = smooth(u * 2)
+            u = ramp(t, X + 0.22 + i * 0.035, X + 0.57 + i * 0.035); v = ramp(t, Z.EIGHT[i], Z.EIGHT[i] + 0.36); e = spring(u, 1.5); x = 190 + i * 220; y = 748; w, h = 190, 170; a = smooth(u * 2)
             if u <= 0: continue
             c.save(); c.translate(x, y); c.scale(e, e); g = math.exp(-max(0, t - Z.EIGHT[i]) * 5) if v > 0 else 0; c.drawRRect(rr(-w / 2, -h / 2, w, h, 24), skia.Paint(AntiAlias=True, Color4f=rgb((17, 27, 48), 0.96 * a))); c.drawRRect(rr(-w / 2, -h / 2, w, h, 24), skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=3.4, Color4f=rgb(GREEN if v > 0 else (96, 118, 160), (0.55 + 0.45 * g) if v > 0 else 0.5 * a)))
             text(c, f'Plot {i + 1}', 0, -30, 38, 'SemiBold', WHITE, a, 'c', -0.01)
             if v > 0: k = spring(v, 2.0); c.drawCircle(0, 30, 36 * k, skia.Paint(AntiAlias=True, Color4f=rgb(GREEN))); tick(c, 0, 30, 46 * k, ramp(t, Z.EIGHT[i] + 0.08, Z.EIGHT[i] + 0.32))
             else: c.drawCircle(0, 30, 34, skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=3, Color4f=rgb((96, 118, 160), 0.6 * a)))
             c.restore()
-    foot(c, 0.92 * (1 - smooth(ramp(t, 45.5, 45.8))), 800)
+    foot(c, 0.92 * (1 - smooth(ramp(t, X + 0.05, X + 0.4))), 800)
     for q in W9: q.draw(c, t)
     W9P.draw(c, t); return p.done()
 
@@ -289,8 +283,10 @@ def closing_street(t):
         for i, (q, w, d) in enumerate(FRAMES):
             x = -q[:, 0, 0]; h = q[:, 0, 2] / 7.8; k = np.clip(u0 * 2.3 - (7 - i) * 0.11 - h * 0.55 - d * 0.10, 0, 1); a = wires(a, cam, q, (k > 0) * (0.75 + 3.0 * np.exp(-k * 9)) * (x + 2.1 * q[:, 0, 2] > R), thick=0.026, least=1.1, power=1.25)
         q, w, d = ROAD; far = 80 - 110 * inout(ramp(t, 47.6, 49.2)); a = wires(a, cam, q, (q[:, 0, 0] > far) * (-q[:, 0, 0] > R) * 0.8, (0.42, 0.62, 1.0), 0.035, 1.0, 1.0)
+        k = smooth(ramp(t, Z.BUILT[1] - 0.42, Z.BUILT[1]))          # what is left of the glow at the far end goes out softly
+        if k > 0: a = a * (1 - k) + b * k
     return a, cam
-W10 = [Words('Build it *once,* on screen.', 92, 962, at['d9'][0], at['d9'][5] - 0.12, 92, at=w_('d9', 0, 1, 2, 3, 4), shadow=0.95), Words('Then build it *right.*', 92, 962, at['d9'][5], 51.95, 92, at=w_('d9', 5, 6, 7, 8), shadow=0.95)]
+W10 = [Words('Build it *once,* on screen.', 92, 962, at['d9'][0], at['d9'][5] - 0.20, 92, go=0.2, at=w_('d9', 0, 1, 2, 3, 4), shadow=0.95), Words('Then build it *right.*', 92, 962, at['d9'][5], 51.95, 92, at=w_('d9', 5, 6, 7, 8), shadow=0.95)]
 def closing(t, n):
     a, _ = closing_street(min(t, 56.5)); a = tone(a, 1.55, 1.10, (1.03, 1.0, 0.97), 0.18); k = smooth(ramp(t, Z.END_ - 0.35, Z.END_ + 0.7)); y = np.arange(H, dtype=np.float32)[:, None, None]; a = a * (1 - 0.66 * (1 - k) * np.clip((y - 690) / 300, 0, 1))
     if k > 0: a = bokeh(a, 26 * k, 1 - 0.74 * k)
@@ -299,9 +295,9 @@ def closing(t, n):
 
 
 # from when, what, and how it takes over from what was there: (how long, which way)
-CUTS = [(0.0, opening, None), (Z.WALK, walk, (0.55, 1)), (Z.CHASE, chase, (0.10, 1)), (Z.TOP, above, (0.45, -1)), (Z.PROGRESS, progress, (0.5, 1)), (Z.EXPLAIN, explain, (0.45, -1)), (Z.HAND, handed, (0.45, 1)), (Z.CLOSE, closing, (0.5, -1))]
+CUTS = [(0.0, opening, None), (Z.WALK, walk, (0.7, 1)), (Z.CHASE, chase, (0.36, 1)), (Z.TOP, above, (0.7, -1)), (Z.PROGRESS, progress, (0.7, 1)), (Z.EXPLAIN, explain, (0.7, -1)), (Z.HAND, handed, (0.7, 1)), (Z.CLOSE, closing, (0.7, -1))]
 def frame(n):
-    t = n / FPS; i = max(k for k in range(len(CUTS)) if CUTS[k][0] - (CUTS[k][2][0] / 2 if CUTS[k][2] else 0) <= t); t0, f, how = CUTS[i]
+    t = C.now(n); i = max(k for k in range(len(CUTS)) if CUTS[k][0] - (CUTS[k][2][0] / 2 if CUTS[k][2] else 0) <= t); t0, f, how = CUTS[i]
     if how and t < t0 + how[0] / 2:
         u = ramp(t, t0 - how[0] / 2, t0 + how[0] / 2); a = CUTS[i - 1][1](t, n).astype(np.float32) / 255; b = f(t, n).astype(np.float32) / 255; return np.clip(wipe(a, b, u, how[1]) * 255 + 0.5, 0, 255).astype(np.uint8)
     return f(t, n)

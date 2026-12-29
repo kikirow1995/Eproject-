@@ -408,15 +408,17 @@ export function build(b: Building, paint: Paint): Built {
       }
       // which face of an outside wall looks outwards, if it is one. The outside of an attic's end walls is the gable, which goes on with the roof
       const face = l.attic ? 0 : (w.out ?? 0)
-      /** Where the wall is open: along it, and up it. */
-      const gaps: { s0: number; s1: number; y0: number; y1: number; o: Opening }[] = []
+      /** Where the wall is open: along it, and up it. `from` and `to` say whether the opening has a side there, and does not just run on into what is next to it. */
+      const gaps: { s0: number; s1: number; y0: number; y1: number; o: Opening; from: boolean; to: boolean }[] = []
       let cur = -ext
       for (const { o, t } of ops) {
         // an opening may run on past the end of this stretch, into the next stretch of the same wall
         const s0 = Math.max(cur, t - o.width / 2)
         const s1 = Math.min(L + ext, t + o.width / 2)
         if (s1 <= s0) continue
-        gaps.push({ s0, s1, y0: o.sill, y1: Math.min(l.height, o.sill + o.height), o })
+        const from = t - o.width / 2 > cur + 0.004
+        if (!from && gaps.length) gaps[gaps.length - 1].to = false
+        gaps.push({ s0, s1, y0: o.sill, y1: Math.min(l.height, o.sill + o.height), o, from, to: t + o.width / 2 < L + ext - 0.004 })
         cur = s1
       }
       if (roofOver) {
@@ -446,12 +448,15 @@ export function build(b: Building, paint: Paint): Built {
       // Where the wall comes up against the side of another with a room behind it, it stops in the middle of that one
       const lap = 0.003
       const past = (at: number) => (inside({ x: w.a.x + Math.cos(ang) * at + nx * face * (ext + 0.014), y: w.a.y + Math.sin(ang) * at + ny * face * (ext + 0.014) }) ? 0 : ext + 0.014)
-      for (const flat of wallFace({ s0: -past(-ext - 0.05), s1: L + past(L + ext + 0.05), y0: foot - lap, y1: l.height + lap }, holes)) {
+      // the sides of an opening are a hair inside it, and the skin comes out to meet them: any gap at the corner shows the plaster behind as a pale line, close to
+      const e = 0.0015
+      const cut = holes.map((g) => ({ s0: g.s0 + (g.from ? e : 0), s1: g.s1 - (g.to ? e : 0), y0: g.y0 > 0.005 ? g.y0 + e : g.y0, y1: g.y1 - e }))
+      for (const flat of wallFace({ s0: -past(-ext - 0.05), s1: L + past(L + ext + 0.05), y0: foot - lap, y1: l.height + lap }, cut)) {
         const g = new THREE.ShapeGeometry(flat).toNonIndexed()
         g.translate(0, 0, face * (ext + 0.014))
         skin.push(mapped(g.applyMatrix4(place), l.elevation))
       }
-      // its edges, a hair behind its face: along the top, and round each opening as far in as the frame
+      // its edges: along the top, and round each opening as far in as the frame
       const edge = (s0: number, y0: number, s1: number, y1: number, z0: number, z1: number) => {
         const g = plate([[s0, y0, z0], [s1, y1, z0], [s1, y1, z1], [s0, y0, z1]].map(([x, y, z]) => new THREE.Vector3(x, y, z * face)), 0)
         skin.push(mapped(g.applyMatrix4(place), l.elevation))
@@ -459,11 +464,10 @@ export function build(b: Building, paint: Paint): Built {
       edge(-ext, l.height, L + ext, l.height, ext, ext + 0.004)
       for (const g of gaps) {
         const back = ext - revealOf(g.o, w.thickness, Math.cos(g.o.angle - ang) < 0 ? -face : face)
-        const e = 0.0015
-        edge(g.s0 + e, g.y0, g.s0 + e, g.y1, back, ext + 0.012)
-        edge(g.s1 - e, g.y0, g.s1 - e, g.y1, back, ext + 0.012)
-        edge(g.s0, g.y1 - e, g.s1, g.y1 - e, back, ext + 0.012)
-        if (g.y0 > 0.005) edge(g.s0, g.y0 + e, g.s1, g.y0 + e, back, ext + 0.012)
+        if (g.from) edge(g.s0 + e, g.y0, g.s0 + e, g.y1, back, ext + 0.014)
+        if (g.to) edge(g.s1 - e, g.y0, g.s1 - e, g.y1, back, ext + 0.014)
+        edge(g.s0, g.y1 - e, g.s1, g.y1 - e, back, ext + 0.014)
+        if (g.y0 > 0.005) edge(g.s0, g.y0 + e, g.s1, g.y0 + e, back, ext + 0.014)
       }
       if (Math.abs(l.elevation) < 0.3) {
         const n = v(nx * face, ny * face)

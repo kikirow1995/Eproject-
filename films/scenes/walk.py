@@ -6,4 +6,4 @@ house_round(t, M); front(Pile()).down(M, 'x|'); room(M); lights(M); outside_(M);
 def path(s): i = min(len(J) - 1, round(s * 30)); f = J[i]; return (f['x'], -f['z'], 1.6), (f['x'] + math.sin(f['yaw']) * 3, -f['z'] - math.cos(f['yaw']) * 3, 1.6 + math.tan(f['pitch']) * 3), 24
 if look:
     for s in (0, 1.0, 1.9, 2.8): c.look(*path(s)); print(s, round(shoot((os.environ['FILMS'] + f'/b3d/out/walk-{int(s * 10)}.png')), 1), flush=True)
-else: roll('walk', 0, 156, c, path, 6)
+else: roll('walk', 0, 156, c, path, 6, more=(56, 58, 62, 64, 68, 70))      # round past the curtain, very close

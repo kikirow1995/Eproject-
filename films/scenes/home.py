@@ -29,9 +29,9 @@ if len(sys.argv) > 2 and sys.argv[2] == 'hero':
     setup(9)
     if look:
         for s in (0.0, 3.0, 6.5): c.look(*hero(s)); print(s, round(shoot((os.environ['FILMS'] + f'/b3d/out/hero-{s:.0f}.png')), 1), flush=True)
-    else: roll('home-hero', 0, 210, c, hero, 12)
+    else: roll('home-hero', 0, 210, c, hero, 4)
     sys.exit()
 if look:
     for s in ((5.0, 8.0, 11.0) if glassy else (0.0, 3.0, 6.0)): c.look(*path(s)); setup(s); print(s, round(shoot((os.environ['FILMS'] + f'/b3d/out/home-{which}-{s:.0f}.png')), 1), flush=True)
-elif glassy: roll('home-glass', 130, 350, c, path, 10, setup=setup)
+elif glassy: roll('home-glass', 130, 350, c, path, 10, setup=setup, more=[f for f in range(150, 350) if f % 10 in (3, 7)])      # many more than of the solid house: between two pictures a see-through wall is seen double
 else: roll('home-solid', 0, 220, c, path, 10, setup=setup)

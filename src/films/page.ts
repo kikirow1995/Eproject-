@@ -2,7 +2,7 @@
 // sent it. It is a page of its own, and not the app, so that it opens at once on any phone with nobody signed in, and so that
 // a message with the link in it shows a picture. vite.config.ts makes one for each film as the app is built.
 
-import { called, type Film, howLong } from './films.ts'
+import { BEST, called, type Film, howLong } from './films.ts'
 
 /** Where to ask what goes under a film. None: a copy of the app with no accounts, where nobody has said. */
 export interface Site {
@@ -91,6 +91,14 @@ function onPage(site: Site | null, title: string): void {
   film.controls = false
   play.hidden = false
   play.addEventListener('click', () => void film.play())
+  // whatever says it can play the clearer one and then can't is given the other, from where it had got to
+  film.addEventListener('error', () => {
+    if (!film.currentSrc.endsWith('best.mp4')) return
+    const at = film.currentTime
+    film.src = 'film.mp4'
+    film.currentTime = at
+    if (play.hidden) void film.play()
+  })
   film.addEventListener('play', () => {
     film.controls = true
     play.hidden = true
@@ -162,7 +170,7 @@ ${
 <meta property="og:image" content="${here}card.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="${safe(name)}: a one-minute film">
+<meta property="og:image:alt" content="${safe(name)}: a short film">
 <meta property="og:video" content="${here}film.mp4">
 <meta property="og:video:type" content="video/mp4">
 <meta property="og:video:width" content="1920">
@@ -179,11 +187,11 @@ ${
 <header><span class="mark">${BOLT}EProject</span></header>
 <main>
 <div class="screen">
-<video controls playsinline preload="metadata" poster="poster.jpg" width="1920" height="1080" aria-label="${safe(name)}"><source src="film.mp4" type="video/mp4"><track kind="captions" src="captions.vtt" srclang="en-GB" label="English"></video>
+<video controls playsinline preload="metadata" poster="poster.jpg" width="1920" height="1080" aria-label="${safe(name)}"><source src="best.mp4" type='${BEST}'><source src="film.mp4" type="video/mp4"><track kind="captions" src="captions.vtt" srclang="en-GB" label="English"></video>
 <button class="play" type="button" aria-label="Play the film, ${mins}" hidden><i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3.8v16.4a1 1 0 0 0 1.5.9l14-8.2a1 1 0 0 0 0-1.8l-14-8.2A1 1 0 0 0 6 3.8z"/></svg></i><b>${mins}</b></button>
 </div>
 <section class="says">
-<p class="kind">A one-minute film</p>
+<p class="kind">A short film</p>
 <h1>${picked(f.title)}</h1>
 <p class="about">${about}</p>
 </section>

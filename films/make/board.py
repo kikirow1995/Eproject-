@@ -51,8 +51,39 @@ def aimed(take, px, py, fx, fy, wide):
 
 def eyes(take, t, pts):
     """Where places of the building are on the app's own page, by the app's own camera."""
-    q = take.c['cams']; k = q[int(clamp(round(take.n(t)), 0, len(q) - 1))]; m = np.array(k['m'], np.float64).reshape(4, 4).T; x, y, w, h = k['r']; p = np.c_[np.asarray(pts, np.float64), np.ones(len(pts))] @ m.T; z = p[:, 3]; zz = np.maximum(z, 1e-3)
+    k = take.c['cams'][nearest(take.name, take.n(t))]; m = np.array(k['m'], np.float64).reshape(4, 4).T; x, y, w, h = k['r']; p = np.c_[np.asarray(pts, np.float64), np.ones(len(pts))] @ m.T; z = p[:, 3]; zz = np.maximum(z, 1e-3)
     return np.c_[x + (p[:, 0] / zz + 1) / 2 * w, y + (1 - p[:, 1] / zz) / 2 * h], z
+
+
+# ───────── a take that fills the frame ─────────
+_flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+LIN = ((np.arange(256) / 255) ** 2.2).astype(np.float32)
+@lru_cache(6)
+def seen_(name, f, crop=None):
+    a = cv2.imread(f'{S}/clips/{name}/{f:05d}.jpg')
+    if crop: h, w = a.shape[:2]; x0, y0, x1, y1 = [round(v) for v in (crop[0] * w, crop[1] * h, crop[2] * w, crop[3] * h)]; a = a[y0:y1, x0:x1]
+    return cv2.resize(a, (W, H), interpolation=cv2.INTER_AREA)
+@lru_cache(4)
+def gone(name, f, g, crop=None):
+    """How far every part of the picture goes from one picture to the next."""
+    a, b = [cv2.cvtColor(cv2.resize(seen_(name, k, crop), (W // 2, H // 2), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY) for k in (f, g)]; return cv2.resize(_flow.calc(a, b, None), (W, H), interpolation=cv2.INTER_LINEAR) * 2
+@lru_cache(2)
+def fixed(own):
+    """Where the app's own menus and buttons are, which stand still while the building goes by: 1 there, 0 elsewhere. own: x, y, w, h of each, and how round its corners are."""
+    m = np.zeros((H, W), np.float32)
+    for x, y, w, h, r in own: cv2.rectangle(m, (x + r, y), (x + w - r, y + h), 1, -1); cv2.rectangle(m, (x, y + r), (x + w, y + h - r), 1, -1); [cv2.circle(m, (a, b), r, 1, -1, cv2.LINE_AA) for a in (x + r, x + w - r) for b in (y + r, y + h - r) if r]
+    return m
+def still(take, t, moving=True, crop=None, own=()):
+    """What a take shows at a moment, or a part of it (from where to where, across and down, the whole being one). Where it moves quickly it is smeared by as much as a camera would smear it, whose shutter is open for half the time; what is the app's own (own: where) stands still and is not, and nothing of it is smeared over what is beside it."""
+    name = take.name; m = take.n(t)
+    i = nearest(name, m); fs = take.c['file']; q = seen_(name, fs[i], crop)
+    if not moving or i + 1 >= len(fs) or fs[i + 1] == fs[i] or take.c['at'][i + 1] - take.c['at'][i] > 1.5: return q[..., ::-1].astype(np.float32) / 255
+    fl = gone(name, fs[i], fs[i + 1], crop) * 0.5; far = float(np.percentile(np.abs(fl).max(-1), 98))
+    if far < 1.2: return q[..., ::-1].astype(np.float32) / 255
+    a = cv2.LUT(q, LIN); k = int(clamp(math.ceil(far / 2.5), 2, 24)); X, Y = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+    m = fixed(own); free = (1 - m)[..., None]; b = np.dstack([a * free, free]); s = np.zeros_like(b)
+    for j in range(k): u = (j + 0.5) / k - 0.5; s += cv2.remap(b, X - fl[..., 0] * u, Y - fl[..., 1] * u, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    r = np.where(s[..., 3:] > 0.02, s[..., :3] / np.maximum(s[..., 3:], 0.02), a); return (r * free + a * (1 - free))[..., ::-1] ** (1 / 2.2)
 
 
 def brackets(c, x, y, w, h, a, l=90, th=7):

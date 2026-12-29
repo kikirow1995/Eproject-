@@ -22,7 +22,7 @@ await r.tap('[data-tour="step-next"]', { sec: 0.3, press: 3, after: 0.1 }); r.ma
 r.mark('tap2'); const S2 = await p.S((S) => { const q = S.getState().project.points.find((x) => x.label === 'Kitchen worktop 2'); return [q.pos?.x ?? q.x, q.pos?.y ?? q.y, q.h ?? q.z] }); await r.tap(await at(S2[0], S2[2] ?? 1.1, S2[1]), { sec: 0.4, press: 3, after: 0.1 }); await p.come(() => !!document.querySelector('.step-sheet')); await r.hold(0.4)
 await r.tap('.step-sheet textarea', { sec: 0.3, press: 2, after: 0 }); r.mark('type2'); await r.type('Move this one to the left of the window', 34); await r.hold(0.25); if (quick) await p.look('ex-5')
 await r.tap('[data-tour="step-finish"]', { sec: 0.3, press: 3, after: 0.1 }); r.mark('finish'); await r.hold(0.8); if (quick) await p.look('ex-6')
-await r.scroll('.explain-play .modal-body, .modal-body', 420, 0.35); await r.tap('[data-tour="explain-share"]', { sec: 0.35, press: 3, after: 0.1 }); r.mark('share'); await r.hold(1.2); if (quick) await p.look('ex-7'); await p.come(() => !!document.querySelector('.pick-list'))
+await r.scroll('.explain-play .modal-body, .modal-body', 420, 0.35); await r.tap('[data-tour="explain-share"]', { sec: 0.35, press: 3, after: 0.1 }); r.mark('share'); r.finger = true; await r.hold(1.2); if (quick) await p.look('ex-7'); await p.come(() => !!document.querySelector('.pick-list'))
 await r.tap('.pick-list button', { sec: 0.35, press: 3, after: 0.1, n: 2 }); r.mark('sent'); await p.come(() => !!document.querySelector('.who-line.has-it')); await r.hold(1.0); r.hide(); await r.hold(0.5); if (quick) await p.look('ex-8')
 console.log(p.errors.slice(0, 3))
 r.end(); await p.close()

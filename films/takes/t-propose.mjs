@@ -1,5 +1,5 @@
 // Homeowners, "want a socket here, and a light there": tapped onto the wall in Walk, at the very places where they turn up in the film's own room.
-import { start, show, take } from './film.mjs'
+import { start, show, take, part } from './film.mjs'
 import { readFileSync } from 'node:fs'
 const J = JSON.parse(readFileSync(`${process.env.FILMS}/paths/propose.json`)).frames, only = process.argv[2] === 'look'
 const p = await start({ w: 390, h: 797, scale: 3, who: 'pat', bars: true })
@@ -10,7 +10,7 @@ await p.eval(() => { const v = window.__viewer; v.full = () => 3; v.resize() })
 await p.pane(J[0]); await p.run(200, 50); await p.click('=Propose work'); await p.run(400, 50); await p.click('[data-kind="socket2"]'); await p.pane(J[0]); await p.run(500, 50)
 const at = (x, y, z) => p.eval((x, y, z) => { const v = window.__viewer, q = v.camera.position.clone(); v.camera.updateMatrixWorld(); q.set(x, y, z).project(v.camera); const r = document.querySelector('.workspace canvas').getBoundingClientRect(); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height] }, x, y, z)
 const r = take(p, only ? 'x-propose' : 'home-propose')
-const pane = (i) => p.pane(J[Math.min(i, J.length - 1)])
+const pane = (i) => p.pane(part(J, i))
 await p.eval(() => { document.querySelector('.tray-items').scrollLeft += 480 }); await p.run(200, 50)
 r.each = async (i) => { await pane(i) }
 r.set(330, 760); await r.hold(0.4)

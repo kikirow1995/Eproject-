@@ -1,7 +1,7 @@
 # The film sets: a building out of the app put up with surfaces drawn by code (tex.py), made quick to render, with the
 # street, planting and furniture round it. Each paint is one mesh, its picture laid in metres.
 import sys, os, math, random, time, json
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../make'))      # tex2.py is there
 import numpy as np, bpy, bmesh
 from mathutils import Matrix, Vector
 from kit import *

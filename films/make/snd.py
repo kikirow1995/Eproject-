@@ -3,6 +3,8 @@ import os, sys, json, math, subprocess, tempfile, zlib
 import numpy as np, soundfile as sf, mido, soxr
 from scipy import signal as sg
 from pedalboard import Pedalboard, Compressor, Limiter, HighpassFilter, LowpassFilter, PeakFilter, HighShelfFilter, LowShelfFilter, Chorus, Delay, LadderFilter, Distortion, Gain
+from clock import Clock
+from spoken import heard, starts, said
 S = os.environ['FILMS']; SR = 48000
 FLUID, MUSE = '/usr/share/sounds/sf2/FluidR3_GM.sf2', '/usr/share/sounds/sf3/MuseScore_General_Full.sf3'
 NOTE = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
@@ -26,6 +28,12 @@ class Tape:
         x = (pan(x, p) if p is not None else st(x)) * db(gain); i = int(round(t * SR)); j = max(0, -i); i = max(0, i); k = min(x.shape[1] - j, self.n - i)
         if k > 0: self.a[:, i:i + k] += x[:, j:j + k].astype(np.float32)
         return self
+class Scenes(Tape):
+    """The same, for times in the scenes' own seconds. A sound keeps the length it was made with, and its loudest moment falls where that
+    moment of the scene does; or, with whole, it starts where the scene has it start, having been made as long as what it goes with."""
+    def __init__(self, seconds, clock): super().__init__(clock.at(seconds)); self.clock = clock
+    def put(self, x, t, gain=0.0, p=None, whole=False):
+        e = np.abs(st(x)).max(0); w = int(0.012 * SR); top = 0 if whole or len(e) <= w else int(np.argmax(np.convolve(e, np.ones(w), 'same'))) / SR; return super().put(x, self.clock.at(t + top) - top, gain, p)
 
 
 # ───────── rooms ─────────
@@ -157,12 +165,16 @@ def step(name, hard=0.7):
 
 # ───────── the voice ─────────
 def voice(film, i, warm=1.0):
-    """A line as spoken, made ready to sit in front of music: cleared low down, evened out, a little air and a little room."""
-    a, r = sf.read(f'{S}/say/{film}/{i}.wav'); a = a if a.ndim == 1 else a[:, 0]; a = soxr.resample(a, r, SR, 'VHQ'); a = np.concatenate([a, np.zeros(int(0.5 * SR))])
+    """A line as spoken, part by part, made ready to sit in front of music: cleared low down, evened out, a little air and a little room."""
+    q = [sf.read(f'{S}/say/{film}/{i}.{n}.wav') for n in range(len(heard(film)[i]))]; q = [np.concatenate([soxr.resample(a if a.ndim == 1 else a[:, 0], r, SR, 'VHQ'), np.zeros(int(0.5 * SR))]) for a, r in q]; ends = np.cumsum([len(a) for a in q])[:-1]; a = np.concatenate(q)
     hi = filt(a, 5200, 10500); ex = filt(np.tanh(hi * 9) * 0.10, 9000, 17000)   # a touch of breath above what the voice was made with
     b = fx(a, HighpassFilter(78), LowShelfFilter(180, 1.2 * warm, 0.7), PeakFilter(420, -1.8, 1.0), PeakFilter(3100, 1.6, 0.9), Compressor(-24, 2.6, 4, 90), HighShelfFilter(8500, 2.2, 0.7), Compressor(-15, 2.0, 1.5, 60)); b = b + st(ex) * 0.6
     s = filt(b, 5500, 9500); e = np.sqrt(sg.fftconvolve((s ** 2).mean(0), np.ones(480) / 480, 'same') + 1e-9); g = np.minimum(1, (0.030 / np.maximum(e, 1e-6)) ** 0.55); b = b - s * (1 - g)   # softens the esses
-    k = np.sqrt((b[:, :-int(0.5 * SR)] ** 2).mean()); b = b * (db(-20.5) / k); return b + wet(b, 0.55, 5200, 0.008, 'booth') * 0.085
+    k = np.sqrt((b ** 2).sum() / 2 / (b.shape[1] - len(q) * int(0.5 * SR))); b = b * (db(-20.5) / k); return np.split(b + wet(b, 0.55, 5200, 0.008, 'booth') * 0.085, ends, 1)
+def speak(film, V, times, clock, **k):
+    """Everything that is said, laid on the tape V. times: the film's VOICE."""
+    for i, v in times.items(): [V.put(x, clock.at(t)) for x, t in zip(voice(film, i, **k), starts(film, i, v))]
+    return V
 
 
 # ───────── the mix ─────────
@@ -235,7 +247,9 @@ def stamp(name='st'):
 
 # ───────── when things happen in a take ─────────
 def clipj(c): return json.load(open(f'{S}/clips/{c}/clip.json'))
-def film_time(keys, frames): return [float(np.interp(f, [k[1] for k in keys], [k[0] for k in keys])) for f in frames if keys[0][1] <= f <= keys[-1][1]]
+def film_time(keys, frames):
+    from comp import Take
+    k = Take('', keys); return [w for f in frames if keys[0][1] <= f <= keys[-1][1] for w in [k.when(f)] if w is not None]
 def taps(clip, keys): return film_time(keys, [q[0] for q in clipj(clip)['taps']])
 def mark(clip, keys, *names): j = clipj(clip)['marks']; return [film_time(keys, [j[q]])[0] for q in names]
 def fxkit(E):

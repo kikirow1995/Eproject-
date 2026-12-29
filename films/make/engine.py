@@ -1,20 +1,15 @@
 # What every film needs besides its own scenes: the words' times, the ways from one picture to the next, the lines of light,
 # the closing card, and the running of it all: python <film>.py looks 1.2 5 7.5 …   or   python <film>.py part <n> <of>
-import os, subprocess, time
+import glob, os, subprocess, time
+import comp
 from comp import *
 from plate import Plate, seen, where
 from light import table, develop, bloom, glowlines, _add
 from current import Current, hexed
+from spoken import said
 
 lut = table()
 AMB = (1.0, 0.56, 0.12)
-
-
-def said(film, i, t0):
-    """When each word of a spoken line starts, on the film's own clock."""
-    j = _said(film)[i]; return [round(t0 + w[0], 3) for w in j]
-@lru_cache(None)
-def _said(film): return json.load(open(f'{S}/say/{film}/words.json'))
 
 
 def tone(a, gain=1.6, sat=1.08, tint=(1., 1., 1.), glow=0.14): b = np.empty((a.shape[0], a.shape[1], 3), np.float32); return develop(bloom(a, glow), lut, gain, sat, tuple(float(v) for v in tint), b)
@@ -34,9 +29,11 @@ def streaks(a, col=AMBER, k=1.0):
 def wipe(a, b, u, way=1, slant=0.24, col=AMBER, soft_=90.0, wave=0.0):
     """One picture taking over from another behind a line of light that crosses the frame."""
     if u <= 0: return a
-    if u >= 1: return b
+    if u >= 1 or a.shape[0] == 1: return b
     x, y = grid(); s = (x if way > 0 else W - 1 - x) + (y - H / 2) * slant; reach = -260 + (W + 520) * inout(u) if True else 0; d = s - reach
-    m = np.clip(0.5 - d / soft_, 0, 1)[..., None]; r = a * (1 - m) + b * m; e = np.exp(-(d / 5.0) ** 2) + 0.34 * np.exp(-(d / 38.0) ** 2) + 0.10 * np.exp(-(np.minimum(d, 0) / 260.0) ** 2) * (d < 60)
+    m = np.clip(0.5 - d / soft_, 0, 1)[..., None]; r = a * (1 - m) + b * m
+    if r.shape[2] == 4: return r      # only the words
+    e = np.exp(-(d / 5.0) ** 2) + 0.34 * np.exp(-(d / 38.0) ** 2) + 0.10 * np.exp(-(np.minimum(d, 0) / 260.0) ** 2) * (d < 60)
     k = math.sin(math.pi * clamp(u)) ** 0.5; return streaks(r, col, (e * k)[..., None])
 
 
@@ -74,8 +71,8 @@ def aim(px, py, fx, fy, wide, h=797):
 
 def end_card(c, t, t0, line, small_=None, hot=AMBER, who=None, y0=430, name_at=None, line_at=None, foot='The people, homes and prices shown are examples.'):
     """The app's mark drawn by the current, its name, and what the film leaves people with."""
-    u = t - t0
-    if u < 0: return
+    u = t - t0; c = getattr(c, 'real', c)
+    if u < 0 or comp.LAYER == 'under': return
     size = 196; k = size / 64; cx = W / 2; bx, by = cx - size / 2, y0 - size / 2 - 40; tile = rr(bx, by, size, size, 14 * k)
     path = skia.Path(); path.addRRect(tile, skia.PathDirection.kCW, 6); a = smooth(ramp(u, 0.5, 0.95)); gl = ramp(u, 0.0, 0.62); pop = 1 + 0.05 * math.sin(math.pi * ramp(u, 0.55, 1.05))
     c.save(); c.translate(cx, by + size / 2); c.scale(pop, pop); c.translate(-cx, -(by + size / 2))
@@ -97,19 +94,42 @@ def end_card(c, t, t0, line, small_=None, hot=AMBER, who=None, y0=430, name_at=N
 
 
 # ───────── running a film ─────────
+def pipe(o, n=2, crf=10): return subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', str(crf), '-pix_fmt', 'yuv444p', '-threads', str(n), o], stdin=subprocess.PIPE)
 def run(name, frame, length):
-    """frame(n) gives a finished picture for a frame. looks: some moments; part: one of several pieces, side by side."""
-    what = sys.argv[1] if len(sys.argv) > 1 else 'looks'; d = f'{S}/out/{name}'; os.makedirs(d, exist_ok=True); N = round(length * FPS)
+    """frame(n) gives a finished picture for a frame.
+    looks 1.5 20 …   some moments of it, in the scenes' own seconds
+    part 0 3         one of so many pieces of it, everything but the words (to be done side by side)
+    again 9.3 11 …   what lies between two moments of it, or between each two of several, drawn afresh, to be used in place of what the pieces have there
+    words 0 3        the words put on such a piece: said/part0.mkv from part0.mkv"""
+    what = sys.argv[1] if len(sys.argv) > 1 else 'looks'; d = f'{S}/out/{name}'; os.makedirs(f'{d}/said', exist_ok=True); C = Clock(name); N = round(C.at(length) * FPS)
     if what == 'looks':
         ims = []; w = int(os.environ.get('WIDE', '940')); cols = int(os.environ.get('COLS', '2'))
         for a in sys.argv[2:]:
-            q = time.time(); im = frame(int(round(float(a) * FPS))); s = cv2.resize(im, (w, round(H * w / W)), interpolation=cv2.INTER_AREA) if w != W else im.copy(); cv2.putText(s, a, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2); ims.append(s); print(a, round(time.time() - q, 2), end=' · ', flush=True)
+            q = time.time(); im = frame(C.pic(float(a))); s = cv2.resize(im, (w, round(H * w / W)), interpolation=cv2.INTER_AREA) if w != W else im.copy(); cv2.putText(s, a, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2); ims.append(s); print(a, round(time.time() - q, 2), end=' · ', flush=True)
         while len(ims) % cols: ims.append(np.zeros_like(ims[0]))
         o = f"{S}/looks/{os.environ.get('AS', name)}.jpg"; cv2.imwrite(o, np.vstack([np.hstack(ims[i:i + cols]) for i in range(0, len(ims), cols)])[..., ::-1], [1, 90]); print('\n', o)
-    elif what == 'part':
-        k, of = int(sys.argv[2]), int(sys.argv[3]); a, b = N * k // of, N * (k + 1) // of; a, b = (int(sys.argv[4]), int(sys.argv[5])) if len(sys.argv) > 5 else (a, b); o = f'{d}/part{k}.mkv' if len(sys.argv) <= 5 else f'{d}/bit-{a}.mkv'
-        p = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{W}x{H}', '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10', '-pix_fmt', 'yuv444p', '-threads', '2', o], stdin=subprocess.PIPE); q = time.time()
+    elif what in ('part', 'again'):
+        v = sys.argv[2:]; layer('under'); q = time.time()
+        do = [(a, b, f'{d}/again-{a}-{b}.mkv') for t, u in zip(v[::2], v[1::2]) for a, b in [(C.pic(float(t)), min(N, C.pic(float(u)) + 1))]] if what == 'again' else [(N * int(v[0]) // int(v[1]), N * (int(v[0]) + 1) // int(v[1]), f'{d}/part{v[0]}.mkv')]
+        for a, b, o in do:
+            p = pipe(o)
+            for n in range(a, b):
+                p.stdin.write(frame(n).tobytes())
+                if (n - a) % 30 == 29: print(n + 1 - a, 'of', b - a, round(time.time() - q), 's', flush=True)
+            p.stdin.close(); p.wait(); print('done', o, round(time.time() - q), 's', flush=True)
+    elif what == 'words':
+        import through
+        k, of = int(sys.argv[2]), int(sys.argv[3]); a, b = N * k // of, N * (k + 1) // of; through.quiet(); o = f'{d}/said/part{k}.mkv'; q = time.time(); p = pipe(o)
+        reads = lambda f: subprocess.Popen(['ffmpeg', '-v', 'error', '-i', f, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL); i = reads(f'{d}/part{k}.mkv')
+        new = [(int(x), int(y), f, [None]) for f in sorted(glob.glob(f'{d}/again-*.mkv'), key=os.path.getmtime) for x, y in [os.path.basename(f)[6:-4].split('-')]]      # the later one goes over the earlier
         for n in range(a, b):
-            p.stdin.write(frame(n).tobytes())
-            if (n - a) % 30 == 29: print(n + 1 - a, 'of', b - a, round(time.time() - q), 's', flush=True)
-        p.stdin.close(); p.wait(); print('done', o, flush=True)
+            im = i.stdout.read(W * H * 3)
+            for x, y, f, r in new:
+                if x <= n < y:
+                    if r[0] is None: r[0] = reads(f).stdout; [r[0].read(W * H * 3) for _ in range(n - x)]
+                    im = r[0].read(W * H * 3)
+            im = np.frombuffer(im, np.uint8).reshape(H, W, 3); w = frame(n); ys = np.flatnonzero(w[..., 3].any(1))
+            if len(ys): y0, y1 = ys[0], ys[-1] + 1; im = im.copy(); w = w[y0:y1].astype(np.uint16); im[y0:y1] = w[..., :3] + (im[y0:y1] * (255 - w[..., 3:]) + 127) // 255
+            p.stdin.write(im.tobytes())
+            if (n - a) % 300 == 299: print(n + 1 - a, 'of', b - a, round(time.time() - q), 's', flush=True)
+        p.stdin.close(); p.wait(); i.stdout.close(); i.wait(); print('done', o, flush=True)

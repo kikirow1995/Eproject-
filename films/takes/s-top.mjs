@@ -13,5 +13,5 @@ const KEYS = [[0, [-19.5, 21.5, 25.0, 22.0, -1.0, 0.0, 1180]], [4.6, [-16.0, 19.
 const at = async (t) => { const [x, h, z, a, b, c, F] = way(KEYS, t); await p.orb({ at: [x, h, z], to: [a, c, b], F }, 1920, 960, 540) }
 await at(0); await p.run(900, 50); await at(0); await p.run(300, 50)
 if (quick) { for (const t of [0, 2.3, 4.6]) { await at(t); await p.run(120, 50); await p.look(`st-${which}-${t}`) } }
-else { const r = take(p, `site-top-${which}`); r.log.mouse = true; r.show(0); watched(p, r); for (let i = 0; i <= 138; i++) { await at(i / 30); await r.frame() } r.end() }
+else { const r = take(p, `site-top-${which}`); r.log.mouse = true; r.show(0); watched(p, r); await r.on(139, (_, q) => at(q / 30)); r.end() }
 console.log(p.errors.slice(0, 3)); await p.close()
