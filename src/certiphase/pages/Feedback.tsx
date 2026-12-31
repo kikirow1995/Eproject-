@@ -10,9 +10,9 @@ import { theHost, useCp, useMe } from '../data/store'
 import { ASKED, deviceNow, type Feedback, type FeedbackKind, isOpen, isOurs, KINDS, MOST, pageOf, placed, type Step, STEPS } from '../model/feedback'
 import { ago } from '../model/when'
 import { Area, Btn, Card, Chip, Choose, cls, Empty, Head, Name, Named, Note, oneOf, Pill, Seg, Sheet, sure, useAsked, useSome } from '../ui/kit'
-import { close, go, oops, open, type Page, say, turn, useNav } from '../ui/nav'
-import { FileBtn } from '../ui/photos'
-import { titleOf, toItsFeedback, waysFor } from '../ui/ways'
+import { go, oops, open, type Page, say, turn, useNav, useShut } from '../ui/nav'
+import { FileBtn, SeePicture } from '../ui/photos'
+import { toItsFeedback, waysFor } from '../ui/ways'
 import { useCounts } from '../ui/counts'
 
 /** The page that was on the screen before this one: most likely the one it is about. */
@@ -148,11 +148,14 @@ export const FeedbackStrip = () => (
 /** Write some. `about`: the page it is about, where that is known. */
 export function GiveFeedback({ kind = 'idea' }: { kind?: FeedbackKind }) {
   const me = useMe()
-  const pages = [...new Set(waysFor(me.boss).flatMap((g) => g.ways.map((w) => w.name)).filter((x) => x !== 'App feedback')), 'Job details', 'Signing in']
-  const guess = last === 'job' ? 'Job details' : last && waysFor(me.boss).some((g) => g.ways.some((w) => w.page === last)) ? (waysFor(me.boss).flatMap((g) => g.ways).find((w) => w.page === last)?.name ?? titleOf(last, me.boss)) : ''
+  const ways = waysFor(me.boss).flatMap((g) => g.ways)
+  const pages = [...new Set(ways.map((w) => w.name).filter((x) => x !== 'App feedback')), 'Job details', 'Signing in']
+  // one client's page goes under Clients, and one employee's under Employees
+  const guess = last === 'job' ? 'Job details' : (ways.find((w) => last && (w.page === last || w.has?.includes(last)))?.name ?? '')
   const [x, setX] = useState<{ kind: FeedbackKind; words: string; page: string }>({ kind, words: '', page: guess })
   const [pics, setPics] = useState<{ blob: Blob; url: string }[]>([])
   const [busy, setBusy] = useState(false)
+  const shut = useShut()
   // let go of once this is put away
   const urls = useRef<string[]>([])
   useEffect(() => () => urls.current.forEach((u) => URL.revokeObjectURL(u)), [])
@@ -170,7 +173,7 @@ export function GiveFeedback({ kind = 'idea' }: { kind?: FeedbackKind }) {
     setBusy(true)
     try {
       const gone = await sendFeedback({ kind: x.kind, words: x.words.trim(), place: placed(x.page), device: deviceNow(), trouble: theHost().trouble?.() ?? '' }, pics.map((p) => p.blob))
-      close()
+      shut()
       changed()
       say(gone ? 'Feedback sent. Thank you.' : 'Feedback saved. It will be sent when there is a connection.', useNav.getState().at.page === 'feedback' ? undefined : { name: 'View', act: () => go('feedback') })
     } catch (e) {
@@ -216,6 +219,7 @@ function OneFeedback({ x: first }: { x: Feedback }) {
   const [x, setX] = useState(first)
   const [words, setWords] = useState('')
   const [busy, setBusy] = useState('')
+  const shut = useShut()
   const { feedback } = theHost().backend
   useEffect(() => {
     if (isNew(first, me.boss)) void feedback.seen(first.id).then(changed, () => {})
@@ -241,7 +245,7 @@ function OneFeedback({ x: first }: { x: Feedback }) {
       children: me.boss && x.user_id !== me.id ? 'It is deleted for the employee as well, with any replies. To keep a record, mark it as completed instead.' : 'It is deleted with any replies.',
       yes: 'Delete',
       as: 'stop',
-      act: () => void feedback.remove(x).then(() => (close(), changed(), say('Feedback deleted')), oops),
+      act: () => void feedback.remove(x).then(() => (shut(), changed(), say('Feedback deleted')), oops),
     })
   return (
     <Sheet title={KINDS[x.kind].name} loses={!!words.trim()} more={<State of={x.status} />} foot={<Btn as="lead" big busy={busy === 'say'} disabled={!words.trim()} onClick={reply}>Send reply</Btn>}>
@@ -278,7 +282,7 @@ function OneFeedback({ x: first }: { x: Feedback }) {
   )
 }
 
-/** One of the pictures with it, and all of it in a page of its own when it is pressed. */
+/** One of the pictures with it, and all of it when it is pressed. */
 function Picture({ id, n }: { id: string; n: number }) {
   const [url, setUrl] = useState<string | null>()
   useEffect(() => {
@@ -294,7 +298,7 @@ function Picture({ id, n }: { id: string; n: number }) {
     }
   }, [id, n])
   return (
-    <button type="button" className="cp-shot" disabled={!url} aria-label={`View photo ${n}`} onClick={() => open(<Sheet wide title={`Photo ${n}`}><img src={url!} alt={`Photo ${n}`} style={{ display: 'block', maxWidth: '100%', margin: '0 auto' }} /></Sheet>)}>
+    <button type="button" className="cp-shot" disabled={!url} aria-label={`View photo ${n}`} onClick={() => open(<SeePicture url={url!} name={`Photo ${n}`} />)}>
       {url ? <img src={url} alt="" /> : url === null ? 'Not available' : ''}
     </button>
   )

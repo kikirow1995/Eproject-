@@ -6,14 +6,15 @@ import { Camera, FileText, Paperclip, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useOn } from '../data/acts'
 import { addFile, type Ready, ready, type Where } from '../data/files'
-import { add, useMe, useRows } from '../data/store'
+import { MORE_PAGES } from '../data/room'
+import { add, del, useMe, useRows } from '../data/store'
 import { COST_KIND } from '../model/choices'
 import { toPick } from '../model/jobs'
 import { pounds } from '../model/money'
 import type { CostKind, ID } from '../model/types'
 import { today } from '../model/when'
-import { Btn, Choose, Field, Named, Note, Pounds, Seg, Sheet, Text } from '../ui/kit'
-import { close, oops, open, say } from '../ui/nav'
+import { Area, Btn, Choose, Field, Named, Note, Pounds, Seg, Sheet, Text } from '../ui/kit'
+import { oops, open, say, useShut } from '../ui/nav'
 import { FileBtn, HELD } from '../ui/photos'
 import { AddMaterial, Supplier } from './JobSheets'
 
@@ -52,7 +53,9 @@ export function ReceiptForm({ job }: { job?: ID }) {
   const tax = ownVat ? vat : total === null ? null : Math.round(total / 6)
   const again = number.trim() && !own ? bills.find((b) => plain(b.number) === plain(number) && plain(b.supplier) === plain(supplier)) : undefined
   const take = async (files: File[]) => {
-    for (const f of files)
+    const room = 1 + MORE_PAGES - pages.length
+    if (files.length > room) say(`One ${paid === 'account' ? 'invoice' : 'receipt'} can have up to ${1 + MORE_PAGES} pages, so the rest were left out.`)
+    for (const f of files.slice(0, room))
       try {
         const r = await ready(f)
         const url = URL.createObjectURL(r.small ?? r.full)
@@ -62,6 +65,7 @@ export function ReceiptForm({ job }: { job?: ID }) {
         oops(e)
       }
   }
+  const shut = useShut()
   const save = async () => {
     setBusy(true)
     try {
@@ -71,9 +75,9 @@ export function ReceiptForm({ job }: { job?: ID }) {
       for (const p of pages) ids.push(await addFile(p, where, own ? 'receipt' : 'invoice'))
       const shared = { job_id: on || null, file_id: ids[0] ?? null, pages: ids.slice(1) }
       if (own) {
-        add('costs', { ...shared, staff_id: me.id, kind, on_day: day, pence: total ?? 0, note: [supplier.trim(), note.trim()].filter(Boolean).join(', '), ...(me.boss ? { state: 'agreed' as const } : {}) })
-        close()
-        return say(me.boss ? 'Expense added' : 'Expense submitted for approval')
+        const id = add('costs', { ...shared, staff_id: me.id, kind, on_day: day, pence: total ?? 0, note: [supplier.trim(), note.trim()].filter(Boolean).join(', '), ...(me.boss ? { state: 'agreed' as const } : {}) })
+        shut()
+        return say(me.boss ? 'Expense added' : 'Expense submitted for approval', { name: 'Undo', act: () => del('costs', id) })
       }
       const bill = add('bills', {
         ...shared, supplier: supplier.trim(), number: number.trim(), dated: day, card: paid === 'card', note: note.trim(),
@@ -81,8 +85,8 @@ export function ReceiptForm({ job }: { job?: ID }) {
         // what the creator puts in with an amount has been looked at already
         ...(me.boss && total !== null ? { state: 'checked' as const } : {}),
       })
-      close()
-      say(paid === 'card' ? 'Receipt added' : 'Invoice added', on ? { name: 'List materials', act: () => open(<AddMaterial job={on} bill={bill} />) } : undefined)
+      shut()
+      say(paid === 'card' ? 'Receipt added' : 'Invoice added', on ? { name: 'List materials', act: () => open(<AddMaterial job={on} bill={bill} />) } : { name: 'Undo', act: () => del('bills', bill) })
     } catch (e) {
       setBusy(false)
       oops(e)
@@ -115,7 +119,7 @@ export function ReceiptForm({ job }: { job?: ID }) {
       </Named>
       <Supplier value={supplier} set={setSupplier} fresh />
       <div className="cp-two half">
-        <Pounds label="Total including VAT" value={total} set={setTotal} />
+        <Pounds label="Total including VAT" value={total} set={setTotal} below={!own} />
         <Text label="Date" type="date" value={day} max={today()} set={(v) => v && setDay(v)} />
       </div>
       {own ? (
@@ -123,7 +127,7 @@ export function ReceiptForm({ job }: { job?: ID }) {
       ) : (
         <div className="cp-two half">
           <Text label={paid === 'card' ? 'Receipt number' : 'Invoice number'} optional value={number} set={setNumber} />
-          {ownVat ? <Pounds label="VAT" value={vat} set={setVat} /> : (
+          {ownVat ? <Pounds label="VAT" value={vat} set={setVat} below={!own} /> : (
             <Field label="VAT">
               {(id) => <button id={id} type="button" className="cp-input" style={{ textAlign: 'left' }} onClick={() => (setVat(tax), setOwnVat(true))}>{tax === null ? 'Calculated at 20%' : `${pounds(tax)} at 20%`}</button>}
             </Field>
@@ -132,7 +136,7 @@ export function ReceiptForm({ job }: { job?: ID }) {
       )}
       {again && <Note as="warn">Invoice {again.number} from {again.supplier} has already been added.</Note>}
       <Choose label="Job" value={on} set={setOn} options={[['', own ? 'Not linked to a job' : 'Not allocated to a job'], ...toPick(jobs, on)]} />
-      <Text label="Note" optional value={note} set={setNote} />
+      <Area label="Note" optional rows={2} value={note} set={setNote} />
     </Sheet>
   )
 }

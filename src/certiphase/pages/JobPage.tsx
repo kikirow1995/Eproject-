@@ -1,40 +1,54 @@
 // One job, and everything there is about it.
 
-import { Archive, ArchiveRestore, Ban, BriefcaseBusiness, CalendarPlus, Camera, CheckCheck, ChevronRight, Clock, Copy, DraftingCompass, FileDown, FolderDown, NotebookPen, Pencil, Plus, ReceiptText, RotateCcw, Star, Trash2 } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
-import { clockOn, useOn } from '../data/acts'
+import { Archive, ArchiveRestore, Ban, BriefcaseBusiness, CalendarPlus, Camera, CheckCheck, ChevronRight, Clock, Copy, FileDown, FolderDown, NotebookPen, Pencil, Plus, ReceiptText, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { Fragment, type ReactNode, useMemo, useState } from 'react'
+import { clockOn, deleteJob, useOn } from '../data/acts'
 import { add, del, set, theHost, useChoices, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import { MATERIAL_STATE, TIME_KIND } from '../model/choices'
-import { isPutAway } from '../model/archive'
-import { isHourly } from '../model/charge'
+import { isPaper, isPutAway, isSnap } from '../model/archive'
+import { costOf, isHourly } from '../model/charge'
 import { total, worked } from '../model/hours'
-import { byNewest, called, howMany, isDone, isLive, midway, oneLine, placeOf, plainName, STATUS, textTo, whatsappTo } from '../model/jobs'
-import { balance, owed, pounds } from '../model/money'
+import { asItStood, byNewest, called, howMany, inOneLine, isDone, isLive, midway, placeOf, STATUS, textTo, whatsappTo } from '../model/jobs'
+import { balance, owed, pounds, rateOf, VAT_RATES, vatAt } from '../model/money'
 import { NONE, profits } from '../model/profit'
-import type { Job, Status } from '../model/types'
-import { ago, brief, dayOf, full, long, near, short, span, timeOf, today } from '../model/when'
+import type { Filed, ID, Job, Status } from '../model/types'
+import { ago, dated, dayOf, full, long, near, short, span, timeOf, timesSaid, today } from '../model/when'
 import { Tag } from '../ui/brand'
-import { Btn, Card, Choose, cls, Empty, Face, Faces, Item, LinkBtn, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Text, Tick } from '../ui/kit'
-import { Place, useClientOf, Ways } from '../ui/jobbits'
+import { Btn, Card, Choose, cls, Empty, Face, Faces, Field, Item, LinkBtn, Live, Name, Note, oneOf, Pill, Pounds, Seg, Sheet, StatusPill, sure, Tick, useNow, useSome } from '../ui/kit'
+import { Dotted, Place, useClientOf, Ways } from '../ui/jobbits'
+import { LiveDay } from '../ui/liveday'
 import { close, go, oops, open, say, turn, useNav } from '../ui/nav'
-import { AddPhotos, isPhoto, isPicture, PHOTO_KINDS, SeeFile, Shots } from '../ui/photos'
+import { PHOTO_KINDS, SeeFile, Shots } from '../ui/photos'
 import { FILE_KIND } from '../model/choices'
 import { Stars } from '../ui/bonusbits'
-import { openThere } from '../ui/ways'
-import { BookIn } from './BookIn'
+import { BookIn, putJob } from './BookIn'
 import { Feed, Figure } from './BossHome'
-import { ClientForm, EditJob } from './JobForm'
+import { AssignClient, EditJob } from './JobForm'
 import { CertForm } from './CertForm'
-import { AddMaterial, AddNote, BillRow, inFull, PhotosFor } from './JobSheets'
+import { AddMaterial, AddNote, AddPapers, BillRow, inFull, PhotosFor, seesCost } from './JobSheets'
 import { ArchiveSheet, AttachCerts, bringBack, bringCert, InArchive, JobFile, useIssued } from './ArchiveSheet'
-import { AddReview } from './Bonus'
-import { Invoices, type Priced, Pricing, reprice, Statement, UNPRICED, WhereItStands } from './Charges'
+import { FromEProject, Invoices, type Priced, Pricing, reprice, Statement, UNPRICED, WhereItStands } from './Charges'
+import { InEProject } from './Linked'
 import { PaidCard, TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
 import { ReportSheet } from './ReportSheet'
-import { openWrap } from './WrapUp'
+import { AddReview, leftOver, openWrap } from './later'
 import { TimeForm } from './Times'
 
+/** The photos and the documents on a job, the newest first. */
+const useFiled = (job: ID | undefined): { photos: Filed[]; papers: Filed[] } => {
+  const files = useRows('files')
+  return useMemo(() => {
+    const on = files.filter((f) => f.job_id === job).sort(byNewest)
+    return { photos: on.filter(isSnap), papers: on.filter(isPaper) }
+  }, [files, job])
+}
+/** Clocked in to it from here, with the way back to whatever they were on before. How a job stands is only the creator's to put back. */
+function clockIn(job: Job, boss: boolean): void {
+  if (leftOver()) return
+  const undo = clockOn(job.id)
+  say('Clocked in', { name: 'Undo', act: () => (undo(), boss && set('jobs', job.id, asItStood(job))) })
+}
 /** What is on a job in the archive can only be changed by the creator. */
 const useLocked = (job: Job) => !useMe().boss && isPutAway(job)
 
@@ -45,8 +59,7 @@ export function JobPage() {
   const at = useNav((s) => s.at)
   const me = useMe()
   const job = useRow('jobs', at.id)
-  const files = useRows('files')
-  const photos = useMemo(() => files.filter((f) => f.job_id === at.id && isPhoto(f)).sort(byNewest), [files, at.id])
+  const { photos, papers } = useFiled(at.id)
   const notes = useRows('notes').filter((n) => n.job_id === at.id)
   if (!job) return <div className="cp-page"><Card><Empty icon={<BriefcaseBusiness />} title="Job not found" more={<Btn onClick={() => go('jobs')}>Jobs</Btn>}>The job may have been deleted, or you may no longer be assigned to it.</Empty></Card></div>
   const tab = oneOf(at.tab, me.boss ? TABS : TABS.slice(0, 6), 'job')
@@ -72,7 +85,7 @@ export function JobPage() {
       />
       {tab === 'job' && <Overview job={job} />}
       {tab === 'notes' && <Notes job={job} />}
-      {tab === 'photos' && <Photos job={job} photos={photos} />}
+      {tab === 'photos' && <Photos job={job} photos={photos} papers={papers} />}
       {tab === 'materials' && <Materials job={job} />}
       {tab === 'time' && <Times job={job} />}
       {tab === 'certs' && <Certs job={job} />}
@@ -99,14 +112,14 @@ function Top({ job }: { job: Job }) {
           {job.returns > 0 && isLive(job) && <Pill look="line">{job.returns} {job.returns === 1 ? 'return visit' : 'return visits'}</Pill>}
         </div>
         <h1 className="cp-title">{called(job, c)}</h1>
-        <p className="cp-2" style={{ marginTop: 3 }}>{[c?.name, job.site, oneLine(placeOf(job, c))].filter(Boolean).join(' · ') || 'No client assigned'}</p>
+        <p className="cp-2" style={{ marginTop: 3 }}>{[c?.name, job.site, inOneLine(placeOf(job, c))].filter(Boolean).join(' · ') || 'No client assigned'}</p>
       </div>
       <div className="cp-btns">
         {me.boss ? <BossDoes job={job} /> : here ? (
           <Btn as="lead" onClick={() => openWrap(job)}><CheckCheck size={17} />Update status</Btn>
         ) : isLive(job) ? (
           <>
-            <Btn as="lead" onClick={() => (clockOn(job.id), say('Clocked in'))}><Clock size={17} />Clock in to job</Btn>
+            <Btn as="lead" onClick={() => clockIn(job, false)}><Clock size={17} />Clock in to job</Btn>
             <Btn onClick={() => openWrap(job)}>Update status</Btn>
           </>
         ) : (
@@ -143,35 +156,36 @@ function BossDoes({ job }: { job: Job }) {
 function MoreFor({ job }: { job: Job }) {
   const on = useOn()
   const gone = job.status === 'closed'
+  const m = useRow('money', job.id)
+  const tasks = useRows('tasks').filter((t) => t.job_id === job.id).sort((a, b) => a.sort - b.sort)
   const put = (status: Status) => {
     close()
     if (status === 'closed') return open(<ArchiveSheet job={job.id} />)
-    set('jobs', job.id, { status })
-    say(`${job.number}: ${STATUS[status].name.toLowerCase()}`)
+    putJob(job, status)
+  }
+  /** Another like it: what it is, how it is charged and what there is to do, and nothing that has been done, invoiced or paid. */
+  const twice = () => {
+    const { id: _i, created_at: _c, updated_at: _u, number: _n, status: _s, finished_at: _f, finished_by: _fb, closed_at: _cl, filed: _fi, returns: _r, eproject: _e, by_id: _b, due_on: _d, ...rest } = job
+    const id = add('jobs', rest)
+    if (isHourly(m)) add('money', { id, basis: 'hourly', rate_pence: m!.rate_pence, markup: m!.markup, vat_rate: m!.vat_rate })
+    else if (m && m.quote_pence !== null) add('money', { id, quote_pence: m.quote_pence })
+    tasks.forEach((t, sort) => add('tasks', { job_id: id, text: t.text, sort }))
+    close()
+    go('job', { id })
+    say('Job duplicated with a new job number', { name: 'Undo', act: () => (go('job', { id: job.id }), del('jobs', id)) })
   }
   return (
     <Sheet mid title={job.number}>
       {gone ? <p className="cp-2">This job is in the archive. Restore it to change its status or delete it.</p> : <Choose label="Status" value={job.status} set={put} options={(Object.keys(STATUS) as Status[]).map((s) => [s, STATUS[s].name])} />}
       <div className="cp-col tight">
-        {isLive(job) && on?.job_id !== job.id && <Btn full onClick={() => (close(), clockOn(job.id), say('Clocked in'))}><Clock size={16} />Clock in to this job</Btn>}
+        {isLive(job) && on?.job_id !== job.id && <Btn full onClick={() => (close(), clockIn(job, true))}><Clock size={16} />Clock in to this job</Btn>}
         {gone && <Btn full onClick={() => (close(), bringBack(job))}><ArchiveRestore size={16} />Restore from archive</Btn>}
         {!isPutAway(job) && <Btn full onClick={() => (close(), open(<BookIn job={job.id} />))}><CalendarPlus size={16} />Schedule another visit</Btn>}
         <Btn full onClick={() => (close(), open(<JobFile job={job} />))}><FolderDown size={16} />Download complete job file</Btn>
         <Btn full onClick={() => (close(), open(<AddReview job={job.id} />))}><Star size={16} />Add customer review</Btn>
-        <Btn
-          full
-          onClick={() => {
-            const { id: _i, created_at: _c, updated_at: _u, number: _n, status: _s, finished_at: _f, finished_by: _fb, closed_at: _cl, filed: _fi, returns: _r, eproject: _e, by_id: _b, due_on: _d, ...rest } = job
-            const id = add('jobs', rest)
-            close()
-            go('job', { id })
-            say('Job duplicated with a new job number')
-          }}
-        >
-          <Copy size={16} />Duplicate job
-        </Btn>
+        <Btn full onClick={twice}><Copy size={16} />Duplicate job</Btn>
         {!isPutAway(job) && <Btn full onClick={() => put('cancelled')}><Ban size={16} />Cancel job</Btn>}
-        {!gone && <Btn full as="bad" onClick={() => sure({ title: `Delete ${job.number}?`, children: 'All notes, photos, materials and certificates for this job will be permanently deleted. Recorded hours are kept.', yes: 'Delete job', as: 'stop', act: () => (del('jobs', job.id), go('jobs'), say(`${job.number} deleted`)) })}><Trash2 size={16} />Delete job</Btn>}
+        {!gone && <Btn full as="bad" onClick={() => sure({ title: `Delete ${job.number}?`, children: `Its visits, notes, photos, materials, certificates, invoices and payments will be permanently deleted. Recorded hours, expenses and supplier invoices are kept${job.eproject ? ', and so is its EProject project' : ''}. To keep a record of the job, cancel it instead.`, yes: 'Delete job', as: 'stop', act: () => (deleteJob(job.id), go('jobs'), say(`${job.number} deleted`)) })}><Trash2 size={16} />Delete job</Btn>}
       </div>
     </Sheet>
   )
@@ -181,8 +195,6 @@ function Overview({ job }: { job: Job }) {
   const me = useMe()
   const c = useClientOf(job)
   const p = placeOf(job, c)
-  const visits = useRows('visits').filter((v) => v.job_id === job.id).sort((a, b) => (a.starts < b.starts ? -1 : 1))
-  const nowISO = new Date().toISOString()
   const signed = useRows('files').filter((f) => f.job_id === job.id && f.kind === 'signature')
   return (
     <>
@@ -211,25 +223,10 @@ function Overview({ job }: { job: Job }) {
             )}
             {c?.notes && <p className="cp-2 cp-sm cp-words">{c.notes}</p>}
             <div className="cp-btns"><Ways job={job} small /></div>
-            {me.boss && !c && <Btn small onClick={() => open(<ClientForm done={(client_id) => set('jobs', job.id, { client_id })} />)}><Plus size={16} />Assign a client</Btn>}
+            {me.boss && !c && <Btn small onClick={() => open(<AssignClient job={job} />)}><Plus size={16} />Assign a client</Btn>}
           </div>
         </Card>
-        <Card className="none" title="Visits" more={me.boss && !isPutAway(job) && <Btn small onClick={() => open(<BookIn job={job.id} />)}><CalendarPlus size={16} />Schedule</Btn>}>
-          {job.due_on && <p className={cls('cp-sm', job.due_on < today() && isLive(job) ? 'cp-late' : 'cp-2')} style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>Due by {long(job.due_on)}</p>}
-          {visits.length ? (
-            <div className="cp-list">
-              {visits.map((v) => (
-                <Item key={v.id} press={me.boss ? () => open(<BookIn was={v} />) : undefined}>
-                  <span className={cls('cp-grow', v.ends < nowISO && 'cp-2')}>
-                    <span className="cp-b">{near(dayOf(v.starts))}</span>
-                    <span className="cp-sm" style={{ display: 'block' }}>{v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`}{v.notes && ` · ${v.notes}`}</span>
-                  </span>
-                  <Faces who={v.staff} />
-                </Item>
-              ))}
-            </div>
-          ) : <Empty title="No visits scheduled" />}
-        </Card>
+        <Visits job={job} />
         {job.staff.length > 0 && (
           <Card title="Assigned employees">
             <div className="cp-col tight">{job.staff.map((s) => <div key={s} className="cp-row"><Face who={s} size="s" /><Name who={s} /></div>)}</div>
@@ -243,56 +240,36 @@ function Overview({ job }: { job: Job }) {
   )
 }
 
-/** The same job in the rest of the app, for drawing, testing and certifying. */
-function InEProject({ job }: { job: Job }) {
-  const host = theHost()
-  const c = useClientOf(job)
+/** Every visit, in the order they come. A job that goes on for months begins at the last two that have been, with the rest a press away. */
+function Visits({ job }: { job: Job }) {
   const me = useMe()
-  const jobs = useRows('jobs')
-  const [busy, setBusy] = useState(false)
-  if (!host.eproject) return null
-  const there = job.eproject ? host.eproject.jobs().find((d) => d.id === job.eproject) : undefined
-  // only the creator can write down that the two are the same job
-  if (!there && !me.boss) return null
-  // any for the same client that are on no job here yet: this may well be one of them
-  const name = plainName(c?.name ?? '')
-  const taken = new Set(jobs.map((j) => j.eproject))
-  const maybe = there || !name ? [] : host.eproject.jobs().filter((d) => !d.sample && !taken.has(d.id) && plainName(d.client) === name).sort((a, b) => b.updated - a.updated).slice(0, 5)
-  const link = async (id: string, had: string) => {
-    set('jobs', job.id, { eproject: id })
-    say('Linked to EProject', { name: 'Undo', act: () => set('jobs', job.id, { eproject: null }) })
-    if (!had) await host.eproject!.number(id, job.number).catch(oops)
-  }
-  const make = async () => {
-    setBusy(true)
-    try {
-      set('jobs', job.id, { eproject: await host.eproject!.make(job, c) })
-      say('Project created in EProject')
-    } catch (e) {
-      oops(e)
-    }
-    setBusy(false)
-  }
+  const now = new Date(useNow()).toISOString()
+  const visits = useRows('visits').filter((v) => v.job_id === job.id).sort((a, b) => (a.starts < b.starts ? -1 : 1))
+  const [every, setEvery] = useState(false)
+  const past = every || visits.length <= 8 ? 0 : Math.max(0, visits.filter((v) => v.ends < now).length - 2)
+  const [shown, more] = useSome(visits.slice(past), 12)
   return (
-    <Card title="Design and testing">
-      <p className="cp-2 cp-sm" style={{ marginBottom: 12 }}>{there ? 'Drawings, test results and certificates for this job are held in EProject.' : maybe.length ? 'Link this job to one already in EProject for the same client, or create a new one.' : 'Create a linked EProject project for drawings, testing and certification.'}</p>
-      {maybe.length > 0 && (
-        <ul className="cp-offer">
-          {maybe.map((d) => (
-            <li key={d.id}>
-              <span className="cp-grow">
-                <span className="cp-b cp-cut" style={{ display: 'block' }}>{d.name}</span>
-                <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{[d.ref, oneLine(d)].filter(Boolean).join(' · ') || 'No address'}</span>
+    <Card className="none" title="Visits" more={me.boss && !isPutAway(job) && <Btn small onClick={() => open(<BookIn job={job.id} />)}><CalendarPlus size={16} />Schedule</Btn>}>
+      {job.due_on && <p className={cls('cp-sm', job.due_on < today() && isLive(job) ? 'cp-late' : 'cp-2')} style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>Due by {long(job.due_on)}</p>}
+      {past > 0 && <button type="button" className="cp-show-more" style={{ borderTop: 0, borderBottom: '1px solid var(--line)', borderRadius: 0 }} onClick={() => setEvery(true)}>Show {past} earlier {past === 1 ? 'visit' : 'visits'}</button>}
+      {shown.length ? (
+        <div className="cp-list">
+          {shown.map((v) => (
+            <Item key={v.id} press={me.boss ? () => open(<BookIn was={v} />) : undefined}>
+              <span className={cls('cp-grow', v.ends < now && 'cp-2')}>
+                <span className="cp-b">{near(dayOf(v.starts))}</span>
+                <span className="cp-sm" style={{ display: 'block' }}>{v.all_day ? 'All day' : timesSaid(v)}{v.notes && ` · ${v.notes}`}</span>
               </span>
-              <Btn small onClick={() => void link(d.id, d.ref)} aria-label={`Link to ${d.name}`}>Link</Btn>
-            </li>
+              <Faces who={v.staff} />
+            </Item>
           ))}
-        </ul>
-      )}
-      {there ? <Btn onClick={() => openThere(there.id)}><DraftingCompass size={16} />Open in EProject</Btn> : <Btn busy={busy} onClick={() => void make()}><DraftingCompass size={16} />Create EProject project</Btn>}
+        </div>
+      ) : <Empty title="No visits scheduled" />}
+      {more}
     </Card>
   )
 }
+
 function AskReview({ job }: { job: Job }) {
   const c = useClientOf(job)
   const choices = useChoices()
@@ -315,6 +292,7 @@ function AskReview({ job }: { job: Job }) {
     <Card title="Request a review">
       <p className="cp-2 cp-sm" style={{ marginBottom: 12 }}>{choices.review ? 'Send the customer a link to your review page. Reviews you record here count towards employee bonuses.' : 'Add your review page link in Settings to send it to customers from here.'}</p>
       <div className="cp-btns">
+        {!choices.review && <Btn small onClick={() => go('settings', { tab: 'company' })}>Add link</Btn>}
         {choices.review && phone && <LinkBtn small href={`${textTo(phone)}?&body=${encodeURIComponent(words)}`}>Send text</LinkBtn>}
         {choices.review && phone && <LinkBtn small href={`${whatsappTo(phone)}?text=${encodeURIComponent(words)}`} target="_blank" rel="noreferrer">WhatsApp</LinkBtn>}
         <Btn small onClick={() => open(<AddReview job={job.id} />)}><Star size={16} />Record review</Btn>
@@ -356,7 +334,8 @@ function Tasks({ job }: { job: Job }) {
 function Notes({ job, few }: { job: Job; few?: boolean }) {
   const me = useMe()
   const all = useRows('notes').filter((n) => n.job_id === job.id).sort(byNewest)
-  const list = few ? all.slice(0, 2) : all
+  const [most, more] = useSome(all, 30)
+  const list = few ? all.slice(0, 2) : most
   const locked = useLocked(job)
   return (
     <Card title={few ? 'Recent notes' : 'Notes'} more={!locked && <Btn small onClick={() => open(<AddNote job={job.id} />)}><NotebookPen size={16} />Add note</Btn>}>
@@ -371,13 +350,18 @@ function Notes({ job, few }: { job: Job; few?: boolean }) {
                   <span className="cp-3 cp-sm">{ago(n.created_at)}</span>
                   {n.outcome && <Pill look={n.outcome === 'finished' ? 'good' : 'bad'}>{n.outcome === 'finished' ? 'Completed' : 'Incomplete'}</Pill>}
                   {n.hidden && <Pill look="line">Private</Pill>}
-                  {!locked && (me.boss || n.by_id === me.id) && <button type="button" className="cp-3 cp-sm cp-link cp-end" onClick={() => (del('notes', n.id), say('Note deleted', { name: 'Undo', act: () => add('notes', n) }))}>Delete</button>}
+                  {!locked && (me.boss || n.by_id === me.id) && (
+                    <span className="cp-row cp-end" style={{ gap: 14 }}>
+                      {n.by_id === me.id && <button type="button" className="cp-3 cp-sm cp-link" onClick={() => open(<AddNote job={job.id} was={n} />)}>Edit</button>}
+                      <button type="button" className="cp-3 cp-sm cp-link" onClick={() => (del('notes', n.id), say('Note deleted', { name: 'Undo', act: () => add('notes', n) }))}>Delete</button>
+                    </span>
+                  )}
                 </div>
                 <p className="cp-words" style={{ marginTop: 3 }}>{n.text}</p>
               </div>
             </article>
           ))}
-          {few && all.length > 2 && <Btn small as="plain" onClick={() => turn({ tab: 'notes' })}>View all {all.length} notes</Btn>}
+          {few ? all.length > 2 && <Btn small as="plain" onClick={() => turn({ tab: 'notes' })}>View all {all.length} notes</Btn> : more}
         </div>
       ) : (
         <p className="cp-3">No notes recorded.</p>
@@ -388,7 +372,7 @@ function Notes({ job, few }: { job: Job; few?: boolean }) {
 
 /** The newest few, on the first page of the job. */
 function Pictures({ job }: { job: Job }) {
-  const all = useRows('files').filter((f) => f.job_id === job.id && isPhoto(f)).sort(byNewest)
+  const all = useFiled(job.id).photos
   const locked = useLocked(job)
   return (
     <Card title="Recent photos" more={!locked && <Btn small onClick={() => open(<PhotosFor job={job} />)}><Camera size={16} />Add photos</Btn>}>
@@ -397,15 +381,14 @@ function Pictures({ job }: { job: Job }) {
     </Card>
   )
 }
-function Photos({ job, photos }: { job: Job; photos: ReturnType<typeof useRows<'files'>> }) {
-  const papers = useRows('files').filter((f) => f.job_id === job.id && !isPicture(f)).sort(byNewest)
-  const groups = PHOTO_KINDS.map((k) => ({ k, some: photos.filter((f) => (k === 'photo' ? !['before', 'during', 'after'].includes(f.kind) : f.kind === k)) })).filter((g) => g.some.length)
+function Photos({ job, photos, papers }: { job: Job; photos: Filed[]; papers: Filed[] }) {
+  const groups = PHOTO_KINDS.map((k) => ({ k, some: photos.filter((f) => f.kind === k) })).filter((g) => g.some.length)
   const locked = useLocked(job)
   return (
     <>
       {!locked && <div className="cp-btns">
         <Btn as="lead" onClick={() => open(<PhotosFor job={job} />)}><Camera size={16} />Add photos</Btn>
-        <AddPhotos where={{ job_id: job.id }} kind="drawing" any><Plus size={16} />Upload document</AddPhotos>
+        <Btn onClick={() => open(<AddPapers job={job} />)}><Plus size={16} />Upload document</Btn>
       </div>}
       {groups.map((g) => (
         <Card key={g.k} title={g.k === 'photo' ? 'Other photos' : FILE_KIND[g.k]}><Shots files={g.some} /></Card>
@@ -442,7 +425,7 @@ function Materials({ job }: { job: Job }) {
                       </span>
                       <span className="cp-num" style={{ textAlign: 'right' }}>
                         <b className="cp-b">{howMany(m)}</b>
-                        {m.pence !== null && <span className="cp-2 cp-sm" style={{ display: 'block' }}>{pounds(Number(m.pence) * Number(m.qty))}</span>}
+                        {m.pence !== null && seesCost(me, m.by_id) && <span className="cp-2 cp-sm" style={{ display: 'block' }}>{pounds(costOf(m))}</span>}
                       </span>
                     </Item>
                   )
@@ -458,7 +441,7 @@ function Materials({ job }: { job: Job }) {
         {bills.length ? (
           <>
             <div className="cp-list">{bills.map((b) => <BillRow key={b.id} bill={b} />)}</div>
-            <div className="cp-row far" style={{ padding: '12px 16px 16px', borderTop: '1px solid var(--line)' }}><span className="cp-2">{me.boss ? 'Total including VAT' : 'Total'}</span><b className="cp-b cp-num">{pounds(sum)}</b></div>
+            {me.boss && <div className="cp-row far" style={{ padding: '12px 16px 16px', borderTop: '1px solid var(--line)' }}><span className="cp-2">Total including VAT</span><b className="cp-b cp-num">{pounds(sum)}</b></div>}
           </>
         ) : (
           <Empty icon={<ReceiptText />} title="No invoices or receipts">Photograph a supplier invoice or receipt to record it against this job.</Empty>
@@ -471,6 +454,7 @@ function Materials({ job }: { job: Job }) {
 function Times({ job }: { job: Job }) {
   const me = useMe()
   const times = useRows('times').filter((t) => t.job_id === job.id).sort((a, b) => (a.starts < b.starts ? 1 : -1))
+  const [shown, more] = useSome(times, 30)
   const people = [...new Set(times.map((t) => t.staff_id))]
   const all = total(times)
   const most = Math.max(...people.map((p) => total(times.filter((t) => t.staff_id === p))), 0.01)
@@ -479,7 +463,7 @@ function Times({ job }: { job: Job }) {
       <Card className="none" title={me.boss ? 'Recorded labour' : 'My recorded time'} more={!useLocked(job) && <Btn small onClick={() => open(<TimeForm job={job.id} />)}><Clock size={16} />Add time</Btn>}>
         {times.length ? (
           <div className="cp-list">
-            {times.map((t) => (
+            {shown.map((t) => (
               <Item key={t.id} press={() => open(<TimeForm was={t} />)}>
                 {me.boss && <Face who={t.staff_id} size="s" />}
                 <span className="cp-grow">
@@ -494,6 +478,7 @@ function Times({ job }: { job: Job }) {
         ) : (
           <Empty icon={<Clock />} title="No time recorded">Time is recorded automatically when employees clock in to this job.</Empty>
         )}
+        {more}
       </Card>
       <Card title="Total">
         <div className="cp-big">{span(all)}</div>
@@ -519,13 +504,12 @@ function Times({ job }: { job: Job }) {
 function Certs({ job }: { job: Job }) {
   const me = useMe()
   const list = useRows('certs').filter((x) => x.job_id === job.id).sort(byNewest)
-  const files = useRows('files').filter((f) => f.job_id === job.id && f.kind === 'certificate')
   const fresh = useIssued(job)
   const locked = useLocked(job)
   const [busy, setBusy] = useState('')
   const bring = async (id: string) => {
     setBusy(id)
-    await bringCert(job, fresh.find((x) => x.id === id)!).then(() => say('Certificate imported'), oops)
+    await bringCert(job, fresh.find((x) => x.id === id)!).then((undo) => say('Certificate imported', { name: 'Undo', act: undo }), oops)
     setBusy('')
   }
   return (
@@ -543,7 +527,7 @@ function Certs({ job }: { job: Job }) {
               <Item key={x.id} press={() => open(<CertForm was={x} />)} act={<SeeFile id={x.file_id} name={`certificate ${x.number}`} />}>
                 <span className="cp-grow">
                   <span className="cp-b">{x.kind}</span>
-                  <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[x.number, x.issued_on && `issued ${brief(x.issued_on)}`, x.next_on && `next due ${full(x.next_on)}`].filter(Boolean).join(' · ')}</span>
+                  <span className="cp-2 cp-sm" style={{ display: 'block' }}><Dotted of={[x.number, x.issued_on && `issued ${dated(x.issued_on)}`, x.next_on && `next due ${full(x.next_on)}`]} /></span>
                 </span>
                 {x.superseded ? <Pill>Superseded</Pill> : x.outcome && <Pill look={x.outcome === 'satisfactory' ? 'good' : 'bad'}>{x.outcome === 'satisfactory' ? 'Satisfactory' : 'Unsatisfactory'}</Pill>}
               </Item>
@@ -553,7 +537,6 @@ function Certs({ job }: { job: Job }) {
           <Empty title="No certificates">{me.boss ? 'Add a certificate here, or import one from EProject once it has been issued.' : 'Add the certificate issued for this job.'}</Empty>
         )}
       </Card>
-      {files.length > 0 && <Card title="Certificate files"><Shots files={files} /></Card>}
     </>
   )
 }
@@ -570,11 +553,12 @@ function MoneyFor({ job }: { job: Job }) {
       <div className="cp-cols even">
         <div className="cp-col"><Statement job={job} /></div>
         <div className="cp-col">
+          <FromEProject job={job} />
           <Invoices job={job} />
           <PaidCard job={job.id} />
           <Card title="Pricing">
             <div className="cp-col">
-              <Pricing value={priced} set={(x) => reprice(job.id, x)} />
+              <Pricing headed value={priced} set={(x) => reprice(job.id, x)} />
               <Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />
               <Saved area label="Financial notes" value={m?.notes ?? ''} save={(notes) => put({ notes })} />
             </div>
@@ -590,27 +574,43 @@ function Fixed({ job }: { job: Job }) {
   const m = useRow('money', job.id)
   const had = usePaid(job.id)
   const full_ = useFull()
-  // the VAT goes with the amount for as long as it is a fifth of it
-  const at20 = !!m?.invoice_pence && m.vat_pence === Math.round(m.invoice_pence / 5)
+  // the VAT goes with the amount for as long as it is at one of the rates there are
+  const rate = rateOf(m)
+  // the amount can be cleared to put in another, and the rate is still the same
+  const [last, setLast] = useState(rate)
+  if (rate !== undefined && rate !== last) setLast(rate)
+  const by = rate ?? ((m?.vat_pence ?? null) === null ? last : undefined)
+  const net = Number(m?.invoice_pence ?? 0)
   const put = (x: Parameters<typeof set<'money'>>[2]) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
+  // what it is invoiced for, until something else is put in: what is charged in EProject has the VAT on it that has been set there
+  const usual = theHost().eproject?.rates?.()
+  const pence = m?.invoice_pence ?? m?.quote_pence ?? null
+  const vat = full_ && pence && (m?.vat_pence ?? null) === null && usual?.own && usual.vat_rate ? vatAt(Number(pence), usual.vat_rate) : undefined
+  const first = { invoice_number: m?.invoice_number || job.number, invoice_pence: pence, ...(vat === undefined ? {} : { vat_pence: vat }) }
+  const invoice = () => {
+    put({ invoiced_on: today(), ...first })
+    say(vat ? `Marked as invoiced, with VAT at ${usual!.vat_rate}%` : 'Marked as invoiced', { name: 'Undo', act: () => set('money', job.id, { invoiced_on: null, invoice_pence: m?.invoice_pence ?? null, invoice_number: m?.invoice_number ?? '', ...(vat === undefined ? {} : { vat_pence: null }) }) })
+  }
+  const others = VAT_RATES.filter((r) => r !== rate)
   return (
     <div className="cp-cols even">
       <div className="cp-col">
+      <FromEProject job={job} />
       <Card title="Price and invoice">
         <div className="cp-col">
           <Pricing value={{ ...UNPRICED, ...m }} set={(x) => reprice(job.id, x)} beside={<Saved label="Customer PO number" value={m?.po_number ?? ''} save={(po_number) => put({ po_number })} />} />
           <div className="cp-two half">
             <Saved label="Invoice number" value={m?.invoice_number ?? ''} save={(invoice_number) => put({ invoice_number })} />
-            <Text label="Invoice date" type="date" value={m?.invoiced_on ?? ''} set={(v) => put({ invoiced_on: v || null, ...(v && !m?.invoice_pence && m?.quote_pence ? { invoice_pence: m.quote_pence } : {}) })} />
+            <Field label="Invoice date">{(id) => <LiveDay id={id} value={m?.invoiced_on ?? null} save={(d) => put({ invoiced_on: d, ...(d && !m?.invoiced_on ? first : {}) })} />}</Field>
           </div>
           <div className="cp-two half">
-            <Pounds label="Invoice amount" value={m?.invoice_pence ?? null} set={(invoice_pence) => put({ invoice_pence, ...(at20 ? { vat_pence: Math.round((invoice_pence ?? 0) / 5) } : {}) })} hint="Excluding VAT" />
-            {full_ ? <Pounds label="VAT" value={m?.vat_pence ?? null} set={(vat_pence) => put({ vat_pence })} hint={m?.invoice_pence && !at20 ? <button type="button" className="cp-link" onClick={() => put({ vat_pence: Math.round(m.invoice_pence! / 5) })}>Add 20% ({pounds(m.invoice_pence / 5)})</button> : undefined} /> : <Text label="Date paid" type="date" value={m?.paid_on ?? ''} set={(v) => put({ paid_on: v || null })} />}
+            <Pounds label="Invoice amount" value={m?.invoice_pence ?? null} set={(invoice_pence) => put({ invoice_pence, ...(by === undefined ? {} : { vat_pence: invoice_pence ? vatAt(invoice_pence, by) : null }) })} hint="Excluding VAT" />
+            {full_ ? <Pounds label="VAT" value={m?.vat_pence ?? null} set={(vat_pence) => put({ vat_pence })} hint={net > 0 && <>{rate === undefined ? 'Set to ' : rate ? `At ${rate}%. Change to ` : 'No VAT. Change to '}{others.map((r, i) => <Fragment key={r}>{i > 0 && (i < others.length - 1 ? ', ' : ' or ')}<button type="button" className="cp-link" onClick={() => put({ vat_pence: vatAt(net, r) })}>{r ? `${r}%` : 'none'}</button></Fragment>)}</>} /> : <Field label="Date paid">{(id) => <LiveDay id={id} value={m?.paid_on ?? null} save={(paid_on) => put({ paid_on })} />}</Field>}
           </div>
           {full_ && owed(m) > 0 && <div className="cp-row far cp-sum"><span className="cp-2">Invoice total</span><b className="cp-b cp-num">{pounds(owed(m))}</b></div>}
           <div className="cp-btns">
-            {!m?.invoiced_on && <Btn as="lead" onClick={() => put({ invoiced_on: today(), invoice_pence: m?.invoice_pence ?? m?.quote_pence ?? null, invoice_number: m?.invoice_number || job.number })}>Mark as invoiced</Btn>}
-            {m?.invoiced_on && !m.paid_on && <Btn as="lead" onClick={() => open(<TakePayment job={job.id} />)}>{had.length ? `Record payment of ${pounds(balance(m, had))}` : 'Mark as paid'}</Btn>}
+            {!m?.invoiced_on && <Btn as="lead" onClick={invoice}>Mark as invoiced</Btn>}
+            {m?.invoiced_on && !m.paid_on && <Btn as="lead" onClick={() => open(<TakePayment job={job.id} />)}>{!had.length ? 'Mark as paid' : balance(m, had) ? `Record payment of ${pounds(balance(m, had))}` : 'Record payment'}</Btn>}
             {m?.paid_on && <Pill look="good">Paid {full(m.paid_on)}</Pill>}
             {m?.paid_on && !had.length && <Btn small as="plain" onClick={() => put({ paid_on: null })}>Not paid</Btn>}
           </div>

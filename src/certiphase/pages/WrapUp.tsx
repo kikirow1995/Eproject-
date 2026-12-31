@@ -1,28 +1,30 @@
 // Clocking out, and recording how a job stands: completed or not, a note, photos, and a signature.
 
-import { Camera, Check, CircleCheck, Clock, RotateCcw } from 'lucide-react'
+import { Camera, Check, CircleCheck, Clock, ImagePlus, RotateCcw } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { clockOff, clockOn, useOn, wrapUp } from '../data/acts'
+import { clockOff, clockOn, useOn, usual, wrapUp } from '../data/acts'
 import { addFile } from '../data/files'
-import { add, listOf, set, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
+import { add, del, listOf, set, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
 import { isFor, periodOf, resultFor, stepsFor, tidy } from '../model/bonus'
 import { isHourly } from '../model/charge'
 import { TIME_KIND } from '../model/choices'
+import { breakFor, leftOn } from '../model/hours'
 import { called, goesOn } from '../model/jobs'
 import { measure } from '../model/measure'
 import { pounds } from '../model/money'
 import type { ID, Job, Outcome } from '../model/types'
-import { at, dayOf, saying, span, timeOf, today } from '../model/when'
+import { dayOf, endsAt, nextDay, saying, span, timeOf, today } from '../model/when'
 import { Tag } from '../ui/brand'
 import { BonusTrack } from '../ui/bonusbits'
-import { Area, Btn, Chip, Field, Note, Pick, Sheet, Tick, Toggle, useSome } from '../ui/kit'
+import { Area, Btn, Chip, Field, Named, Note, Pick, Sheet, Tick, Toggle, useNow, useSome } from '../ui/kit'
 import { useClientOf } from '../ui/jobbits'
-import { close, open, oops, say } from '../ui/nav'
+import { close, open, oops, say, useShut } from '../ui/nav'
 import { AddPhotos, isPhoto, Shots, Sign } from '../ui/photos'
 import { AfterVisit } from './Charges'
+import { NotYet } from './Missing'
+import { Breaks, TimeForm } from './Times'
 
 const REASONS = ['Awaiting parts', 'Ran out of time', 'No access', 'Further fault found', 'Stopped at customer’s request']
-const BREAKS = [0, 15, 30, 45, 60]
 
 /** The job has been completed: its number, and what that does for their bonus. */
 function Completed({ job }: { job: Job }) {
@@ -41,7 +43,7 @@ function Completed({ job }: { job: Job }) {
           <div className="cp-2 cp-sm">{[job.number, c?.name].filter(Boolean).join(' · ')}</div>
         </div>
       </div>
-      <p className="cp-2">{me.boss ? 'The job is ready to review and invoice.' : 'Your manager has been notified.'}</p>
+      <p className="cp-2">{me.boss ? 'The job is ready to review.' : 'Your manager has been notified.'}</p>
       {b && r && (
         <div>
           <div className="cp-row far" style={{ marginBottom: 9 }}>
@@ -51,6 +53,7 @@ function Completed({ job }: { job: Job }) {
           <BonusTrack b={b} steps={tidy(stepsFor(b, me.id, listOf(all, 'targets')))} value={r.value} />
         </div>
       )}
+      <NotYet job={job.id} invoice />
     </Sheet>
   )
 }
@@ -63,37 +66,40 @@ export function ClockOff() {
 }
 
 function useStop(starts: string | undefined) {
-  const now = new Date()
-  const long = starts ? (now.getTime() - Date.parse(starts)) / 3600000 : 0
-  // still on from the day before, or for longer than anybody works: they forgot
-  const forgot = !!starts && (dayOf(starts) !== today() || long > 13)
-  const [until, setUntil] = useState(forgot ? '' : timeOf(now))
-  const [touched, setTouched] = useState(false)
-  const [rest, setRest] = useState(long > 6 ? 30 : 0)
-  const day = starts ? dayOf(starts) : today()
-  const ends = touched || forgot ? (until ? at(day, until) : undefined) : now.toISOString()
-  const wrong = ends && starts && ends <= starts ? 'This is before your start time.' : ends && Date.parse(ends) > Date.now() + 60000 ? 'This time is in the future.' : undefined
-  return { forgot, until, rest, setRest, ends, wrong, day, set: (v: string) => (setUntil(v), setTouched(true)) }
+  const now = useNow()
+  const long = starts ? (now - Date.parse(starts)) / 3600000 : 0
+  const forgot = !!starts && leftOn(starts, now)
+  /** The time they put in. Without one, it is now. */
+  const [put, setPut] = useState<string | undefined>(forgot ? '' : undefined)
+  const [rested, setRest] = useState<number>()
+  const ends = !starts ? undefined : put === undefined ? new Date(now).toISOString() : put ? endsAt(starts, put, now + 60000) : undefined
+  const hours = starts && ends ? (Date.parse(ends) - Date.parse(starts)) / 3600000 : 0
+  const usually = usual().break_mins
+  const rest = rested ?? breakFor(hours, usually)
+  const wrong = ends && hours <= 0 ? 'This is before your start time.' : ends && Date.parse(ends) > now + 60000 ? 'This time is in the future.' : undefined
+  const allBreak = !wrong && rest > 0 && hours * 60 <= rest
+  return { forgot, until: put ?? timeOf(new Date(now)), now: put === undefined, /** They could have been at it all night, and have stopped only now. */ could: long <= 18, rest, setRest, usually, ends, wrong, allBreak, ok: !!ends && !wrong && !allBreak, set: setPut }
 }
 function Stopped({ s, starts }: { s: ReturnType<typeof useStop>; starts: string }) {
   return (
     <div className="cp-col">
-      {s.forgot && <Note>You have been clocked in since {timeOf(starts)} {saying(s.day)}. Enter the time you finished.</Note>}
+      {s.forgot && <Note>You have been clocked in since {timeOf(starts)} {saying(dayOf(starts))}. Enter the time you finished.</Note>}
       <div className="cp-row wrap" style={{ gap: 14, alignItems: 'flex-start' }}>
-        <div style={{ width: 132 }}>
-          <Field label="Finish time" bad={s.wrong}>
-            {(id) => <input id={id} type="time" className="cp-input cp-num" value={s.until} onChange={(e) => s.set(e.target.value)} />}
+        <div style={{ width: s.forgot && s.could ? 'auto' : 132 }}>
+          <Field label="Finish time" bad={s.wrong} hint={s.ends && nextDay(starts, s.ends)}>
+            {(id) => (
+              <div className="cp-row tight">
+                <input id={id} type="time" className="cp-input cp-num" style={{ width: 132 }} value={s.until} onChange={(e) => s.set(e.target.value)} />
+                {s.forgot && s.could && <Chip on={s.now} press={() => s.set(undefined)}>Just now</Chip>}
+              </div>
+            )}
           </Field>
         </div>
-        <div className="cp-field cp-grow">
-          <span className="cp-label">Unpaid breaks</span>
-          <div className="cp-chips" role="group" aria-label="Breaks">
-            {BREAKS.map((m) => (
-              <Chip key={m} on={s.rest === m} press={() => s.setRest(m)}>
-                {m ? `${m} min` : 'None'}
-              </Chip>
-            ))}
-          </div>
+        <div style={{ flex: '1 1 200px' }}>
+          <Named label="Unpaid breaks">
+            <Breaks value={s.rest} set={s.setRest} usually={s.usually} />
+            {s.allBreak && <div className="cp-hint bad" role="alert">The break is as long as the time worked.</div>}
+          </Named>
         </div>
       </div>
     </div>
@@ -110,11 +116,11 @@ function JustStop() {
         <Btn
           as="lead"
           big
-          disabled={!s.ends || !!s.wrong}
+          disabled={!s.ok}
           onClick={() => {
             close()
-            clockOff({ ends: s.ends, break_mins: s.rest })
-            say(`Clocked out. ${span((Date.parse(s.ends!) - Date.parse(on.starts)) / 3600000 - s.rest / 60)} recorded.`)
+            const act = clockOff({ ends: s.ends, break_mins: s.rest })
+            say(`Clocked out. ${span((Date.parse(s.ends!) - Date.parse(on.starts)) / 3600000 - s.rest / 60)} recorded.`, { name: 'Undo', act })
           }}
         >
           Clock out
@@ -122,7 +128,7 @@ function JustStop() {
       }
     >
       <p className="cp-2">
-        {TIME_KIND[on.kind]}, clocked in at {timeOf(on.starts)}.
+        {TIME_KIND[on.kind]}{!s.forgot && `, clocked in at ${timeOf(on.starts)}.`}
       </p>
       <Stopped s={s} starts={on.starts} />
     </Sheet>
@@ -151,23 +157,24 @@ export function WrapUp({ job: given, as }: { job: Job; as?: Outcome }) {
   const photos = useMemo(() => files.filter((f) => f.job_id === job.id && isPhoto(f)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)), [files, job.id])
   const tasks = useRows('tasks').filter((t) => t.job_id === job.id && !t.done_at)
   const words = [why, note.trim()].filter(Boolean).join('. ')
-  const ready = !!how && (!here || (!!s.ends && !s.wrong)) && (how !== 'unfinished' || !!words)
+  const ready = !!how && (!here || s.ok) && (how !== 'unfinished' || !!words)
+  const shut = useShut()
   const save = async () => {
     if (!ready) return
     setBusy(true)
     try {
       if (how === 'later') {
-        if (note.trim()) add('notes', { job_id: job.id, text: note.trim() })
-        clockOff({ ends: s.ends, break_mins: s.rest, note: note.trim() })
-        close()
-        return say('Clocked out')
+        const said = note.trim() && add('notes', { job_id: job.id, text: note.trim() })
+        const back = clockOff({ ends: s.ends, break_mins: s.rest, note: note.trim() })
+        shut()
+        return say('Clocked out', { name: 'Undo', act: () => (back(), said && del('notes', said)) })
       }
       if (signed) await addFile(new File([signed], 'Signature.png', { type: 'image/png' }), { job_id: job.id }, 'signature', { caption: signer.trim() })
       const more = !!here && goesOn(visits, job.id, s.ends ?? new Date().toISOString())
       wrapUp(job, how as Outcome, words, { ends: s.ends, break_mins: s.rest, ticked: how === 'finished' ? choices.wrap.filter((w) => ticked.includes(w)) : [] })
-      close()
+      shut()
       // what to charge is the next thing they will want to know
-      if (me.boss && isHourly(useCp.getState().all.money[job.id])) open(<AfterVisit job={job.id} done={how === 'finished'} />)
+      if (me.boss && isHourly(useCp.getState().all.money[job.id])) open(<AfterVisit job={job.id} done={how === 'finished'} day={here && dayOf(here.starts)} />)
       else if (how === 'finished') open(<Completed job={{ ...job, status: 'finished' }} />)
       else say(more ? 'Saved. The next visit is already scheduled.' : me.boss ? 'Saved. A return visit is required.' : 'Saved. Your manager has been told that a return visit is required.')
     } catch (e) {
@@ -187,6 +194,7 @@ export function WrapUp({ job: given, as }: { job: Job; as?: Outcome }) {
         )
       }
     >
+      {here && s.forgot && !how && <Note>You have been clocked in to this job since {timeOf(here.starts)} {saying(dayOf(here.starts))}. Clock out of it before you clock in to another.</Note>}
       <div className="cp-field">
         <span className="cp-label">Job status</span>
         <div className="cp-how" role="radiogroup" aria-label="Job status">
@@ -233,7 +241,8 @@ export function WrapUp({ job: given, as }: { job: Job; as?: Outcome }) {
               <Camera size={16} />
               Take photo
             </AddPhotos>
-            <AddPhotos where={{ job_id: job.id }} kind={how === 'finished' ? 'after' : 'during'} >
+            <AddPhotos where={{ job_id: job.id }} kind={how === 'finished' ? 'after' : 'during'}>
+              <ImagePlus size={16} />
               Upload photos
             </AddPhotos>
           </div>
@@ -278,19 +287,35 @@ export function WrapUp({ job: given, as }: { job: Job; as?: Outcome }) {
 function PutHours({ job, how }: { job: Job; how: string }) {
   const mine = useRows('times').some((t) => t.job_id === job.id && dayOf(t.starts) === today())
   if (mine || how === 'later') return null
-  return <p className="cp-hint">You were not clocked in to this job. Time can be added manually from your timesheet.</p>
+  return (
+    <div className="cp-row far">
+      <p className="cp-hint">You were not clocked in to this job today.</p>
+      <Btn small onClick={() => open(<TimeForm job={job.id} />)}>Add time</Btn>
+    </div>
+  )
 }
 
 /** What to clock in to: today's jobs, any other they have been given, or something that is not a job. */
-export function ClockOnTo({ jobs, rest, instead }: { jobs: Job[]; rest: Job[]; /** They are clocked in to something, which stops. */ instead?: boolean }) {
+export function ClockOnTo({ jobs, rest, instead, other }: { jobs: Job[]; rest: Job[]; /** They are clocked in to something, which stops. */ instead?: boolean; /** They asked for something that is not a job, so that comes before the jobs. */ other?: boolean }) {
   const [shown, more] = useSome(rest, 6)
   const pick = (job: ID | null, kind?: 'yard' | 'travel' | 'training') => {
     close()
     clockOn(job, kind)
   }
+  const away = (
+    <div className="cp-col tight">
+      <span className="cp-label">Other activity</span>
+      <div className="cp-btns">
+        <Btn onClick={() => pick(null, 'travel')}>{TIME_KIND.travel}</Btn>
+        <Btn onClick={() => pick(null, 'yard')}>{TIME_KIND.yard}</Btn>
+        <Btn onClick={() => pick(null, 'training')}>{TIME_KIND.training}</Btn>
+      </div>
+    </div>
+  )
   return (
     <Sheet title={instead ? 'Switch job' : 'Clock in'}>
       {instead && <p className="cp-2 cp-sm">You will be clocked out of your current activity and clocked in to your selection.</p>}
+      {other && away}
       {jobs.length > 0 && <div className="cp-col tight">
         <span className="cp-label">Scheduled today</span>
         {jobs.map((j) => (
@@ -304,14 +329,7 @@ export function ClockOnTo({ jobs, rest, instead }: { jobs: Job[]; rest: Job[]; /
         ))}
         {more}
       </div>}
-      <div className="cp-col tight">
-        <span className="cp-label">Other activity</span>
-        <div className="cp-btns">
-          <Btn onClick={() => pick(null, 'travel')}>{TIME_KIND.travel}</Btn>
-          <Btn onClick={() => pick(null, 'yard')}>{TIME_KIND.yard}</Btn>
-          <Btn onClick={() => pick(null, 'training')}>{TIME_KIND.training}</Btn>
-        </div>
-      </div>
+      {!other && away}
     </Sheet>
   )
 }
@@ -320,11 +338,10 @@ function PickJob({ job, press }: { job: Job; press: () => void }) {
   return (
     <button type="button" className="cp-pick" onClick={press}>
       <span className="cp-grow">
-        <span className="cp-b cp-cut" style={{ display: 'block' }}>{called(job, c)}</span>
+        <span className="cp-b cp-cut2">{called(job, c)}</span>
         <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{c?.name ?? job.site}</span>
       </span>
       <Tag>{job.number}</Tag>
     </button>
   )
 }
-export const openWrap = (job: Job, as?: Outcome) => open(<WrapUp job={job} as={as} />)

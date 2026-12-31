@@ -1,6 +1,6 @@
 // What each job is worth, what it has cost, and what is left of it.
 
-import { worthOf } from './charge'
+import { costOf, forTime, minsOf, worthOf } from './charge'
 import { worked } from './hours'
 import type { All, ID } from './types'
 
@@ -29,7 +29,8 @@ export function profits(all: All): Map<ID, Profit> {
     const rate = Number(all.pay[t.staff_id]?.cost_pence ?? 0)
     const h = worked(t)
     p.hours += h
-    p.labour += h * rate
+    // each line in whole pence, so that what is shown of them adds up
+    p.labour += forTime(minsOf(t), rate)
     if (!rate) p.short = true
   }
   for (const b of Object.values(all.bills)) {
@@ -39,7 +40,7 @@ export function profits(all: All): Map<ID, Profit> {
   // anything put on a job with a price but not on an invoice, such as from the van
   for (const m of Object.values(all.materials)) {
     const p = are.get(m.job_id)
-    if (p && !m.bill_id && m.state !== 'needed' && m.state !== 'spare') p.parts += Number(m.pence ?? 0) * Number(m.qty)
+    if (p && !m.bill_id && m.state !== 'needed' && m.state !== 'spare') p.parts += costOf(m)
   }
   for (const c of Object.values(all.costs)) {
     const p = c.job_id && c.state !== 'declined' ? are.get(c.job_id) : undefined

@@ -1,9 +1,9 @@
 // Where everybody is just now, what is waiting for the creator, and what has been going on.
 
-import type { All, ID, Logged, Time, Visit } from './types'
-import { LEAVE, needsFitNote, offOn } from './leave'
-import { STATUS } from './jobs'
-import { between, brief, dayOf, daysBetween, timeOf } from './when'
+import type { All, Day, ID, Kit, Logged, Time, Visit } from './types'
+import { covers, LEAVE, needsFitNote, offOn } from './leave'
+import { isLive, STATUS } from './jobs'
+import { addDays, addMonths, between, brief, dayOf, daysBetween, isOn, timeOf } from './when'
 
 const list = <T>(rows: Record<ID, T>): T[] => Object.values(rows)
 
@@ -22,15 +22,21 @@ export function whereIs(all: All, who: ID, now: string): Whereabouts {
     const j = on.job_id ? all.jobs[on.job_id] : undefined
     return { on, job: j?.id, words: j ? j.number : { job: 'On a job', travel: 'Travelling', yard: 'Yard / office', training: 'Training', other: 'Working' }[on.kind], under: j ? j.title : `Since ${timeOf(on.starts)}` }
   }
+  // one that began last night, or some days ago, and is not over is where they are due as well. One that is finished already, or has been cancelled, is not
+  const next = list(all.visits).filter((v) => v.staff.includes(who) && v.ends > now && dayOf(v.starts) <= day && v.job_id && all.jobs[v.job_id] && isLive(all.jobs[v.job_id])).sort((a, b) => (a.starts < b.starts ? -1 : 1))[0]
   const off = offOn(list(all.leave), day).find((l) => l.staff_id === who)
-  if (off) return { off: true, words: LEAVE[off.kind].name, under: off.to_on > day ? `Until ${brief(off.to_on)}` : 'Today' }
-  const next = list(all.visits).filter((v) => v.staff.includes(who) && v.ends > now && dayOf(v.starts) === day && v.job_id).sort((a, b) => (a.starts < b.starts ? -1 : 1))[0]
+  const half = !!off && covers(off, day) === 'half'
+  if (off && !(half && next)) return { off: true, words: LEAVE[off.kind].name, under: off.to_on > day ? `Until ${brief(off.to_on)}` : half ? 'Half day' : 'Today' }
   if (next) return { job: next.job_id!, words: next.starts > now ? `Starts ${timeOf(next.starts)}` : 'Not clocked in', under: all.jobs[next.job_id!]?.title ?? '' }
-  const last = times.filter((t) => dayOf(t.starts) === day).sort((a, b) => (a.ends! < b.ends! ? 1 : -1))[0]
+  const last = times.filter((t) => dayOf(t.ends!) === day).sort((a, b) => (a.ends! < b.ends! ? 1 : -1))[0]
   return last ? { words: `Finished ${timeOf(last.ends!)}`, under: '' } : { words: 'Not scheduled today', under: '' }
 }
 
-/** Dates to keep an eye on: cards, vans and testers, and certificates that are due again. */
+/** Visits still to come that nobody will be at, as everybody they are booked for has left: somebody else has to go, or a customer waits in for nobody. Soonest first. */
+export const nobodyAt = (all: All, now: string): Visit[] =>
+  list(all.visits).filter((v) => v.ends > now && !v.staff.some((s) => all.staff[s]?.active) && (v.job_id ? !!all.jobs[v.job_id] && isLive(all.jobs[v.job_id]) : v.kind === 'quote')).sort((a, b) => (a.starts < b.starts ? -1 : 1))
+
+/** Dates to keep an eye on: cards, and vans, testers and tools that are due again. */
 export interface Coming {
   key: string
   on: string
@@ -45,6 +51,19 @@ export function comingUp(all: All, day: string, within = 42): Coming[] {
   for (const q of list(all.quals)) if (soon(q.until_on) && all.staff[q.staff_id]?.active) out.push({ key: q.id, on: q.until_on!, what: q.name, whose: all.staff[q.staff_id].name, page: 'person', id: q.staff_id })
   for (const k of list(all.kit)) if (!k.retired) for (const d of k.dates) if (soon(d.on)) out.push({ key: k.id + d.name, on: d.on, what: d.name, whose: [k.name, k.ident].filter(Boolean).join(' '), page: 'kit', id: k.id })
   return out.sort((a, b) => (a.on < b.on ? -1 : 1))
+}
+
+/** What somebody has been given that is due for something, soonest first: the MOT on their van, the calibration of their tester. */
+export const dueOf = (kit: Kit[], who: ID, day: Day, within = 30): { kit: Kit; name: string; on: Day }[] =>
+  kit.filter((k) => !k.retired && k.staff_id === who).flatMap((k) => k.dates.filter((d) => d.on && daysBetween(day, d.on) <= within).map((d) => ({ kit: k, name: d.name, on: d.on }))).sort((a, b) => (a.on < b.on ? -1 : 1))
+/**
+ * When something is due again once it has been done. A test, a calibration or a service is good for a year from the day it is done, and
+ * insurance and road tax run on from the day they were due. An MOT keeps its day when it is done in the last month of the old one: done
+ * any earlier, or when that has run out, it is for a year from then, and its last day is the one before.
+ */
+export function dueAgain(kind: Kit['kind'], name: string, on: Day, day: Day): Day {
+  if (kind === 'van' && /\bmot\b/i.test(name)) return on >= day && on < addMonths(day, 1) ? addMonths(on, 12) : addDays(addMonths(day, 12), -1)
+  return addMonths(kind === 'van' && /insur|tax/i.test(name) && on > day ? on : day, 12)
 }
 
 export interface Happened {
@@ -86,5 +105,5 @@ export function happened(all: All, job?: ID, most = 60): Happened[] {
 }
 
 /** What somebody has on for a day, for a line across the page. */
-export const dayFor = (all: All, who: ID, day: string): Visit[] => list(all.visits).filter((v) => v.staff.includes(who) && dayOf(v.starts) <= day && dayOf(v.ends) >= day).sort((a, b) => (a.starts < b.starts ? -1 : 1))
+export const dayFor = (all: All, who: ID, day: string): Visit[] => list(all.visits).filter((v) => v.staff.includes(who) && isOn(v, day)).sort((a, b) => (a.starts < b.starts ? -1 : 1))
 export { between, needsFitNote }

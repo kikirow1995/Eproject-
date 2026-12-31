@@ -4,7 +4,7 @@ import { Download, FileBadge, FileCheck2, Phone, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { theHost, useCp, useMe, useRows } from '../data/store'
-import { byNewest, callTo, clientOf, matches, oneLine, placeOf, town } from '../model/jobs'
+import { byNewest, callTo, clientOf, dueAgain, matches, oneLine, placeOf, town } from '../model/jobs'
 import { ownName } from '../model/own'
 import { shortKind } from '../model/choices'
 import type { Cert } from '../model/types'
@@ -32,19 +32,8 @@ export function Certs() {
   const [kind, setKind] = useState('')
   const due = at.tab === 'due'
   const [ref, w] = useWidth<HTMLDivElement>()
-  const wide = w > 760
-  // the last one of its kind at that place is the one that counts for when it is due again
-  const latest = useMemo(() => {
-    const by = new Map<string, Cert>()
-    for (const c of certs) {
-      if (!c.next_on || c.superseded) continue
-      const j = jobs[c.job_id ?? '']
-      const key = `${c.kind}|${c.client_id ?? j?.client_id}|${j?.address || j?.site || ''}`
-      const had = by.get(key)
-      if (!had || (had.issued_on ?? '') < (c.issued_on ?? '')) by.set(key, c)
-    }
-    return [...by.values()].sort((a, b) => (a.next_on! < b.next_on! ? -1 : 1))
-  }, [certs, jobs])
+  const wide = w > 860
+  const latest = useMemo(() => dueAgain(certs, jobs), [certs, jobs])
   const soon = latest.filter((c) => c.next_on! <= addDays(today(), 90)).length
   const kinds = [...new Set(certs.map((c) => c.kind))].filter(Boolean)
   /** The job it is on, who it is for, and where. */
@@ -77,7 +66,7 @@ export function Certs() {
       </Head>
       {me.boss && <Seg full label="Certificates shown" value={due ? 'due' : 'all'} set={(t) => turn({ tab: t })} options={[['all', 'All certificates'], ['due', <>Next due {soon > 0 && <span className="cp-count">{soon}</span>}</>]]} />}
       <div className="cp-row wrap">
-        <div style={{ flex: '1 1 240px', maxWidth: 460 }}><Search value={find} set={setFind} placeholder="Search by certificate number, client, address or postcode" /></div>
+        <div style={{ flex: '1 1 240px', maxWidth: 460 }}><Search value={find} set={setFind} placeholder={w > 680 ? 'Search by certificate number, client, address or postcode' : 'Search certificates'} /></div>
         {kinds.length > 1 && (
           <div style={{ flex: '0 1 220px' }}>
             <select className="cp-input" aria-label="Certificate type" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -121,7 +110,7 @@ export function Certs() {
                   return (
                     <Item key={c.id} press={() => open(<CertForm was={c} />)} act={due ? renew(c) : <SeeFile id={c.file_id} name={`certificate ${c.number}`} />}>
                       <span className="cp-grow">
-                        <span className="cp-b cp-cut" style={{ display: 'block' }}>{[shortKind(c.kind), x?.name].filter(Boolean).join(', ')}</span>
+                        <span className="cp-b cp-cut2">{[shortKind(c.kind), x?.name].filter(Boolean).join(', ')}</span>
                         <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>{[c.number, p && town(p), !due && c.issued_on && full(c.issued_on)].filter(Boolean).join(' · ')}</span>
                         {!due && mine(c) && <span className="cp-2 cp-sm" style={{ display: 'block' }}>Converted</span>}
                         {due && <span className="cp-row tight" style={{ marginTop: 6 }}><Due on={c.next_on!} /></span>}

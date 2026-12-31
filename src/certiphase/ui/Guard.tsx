@@ -21,7 +21,7 @@ export class Guard extends Component<Props, { error?: Error }> {
     console.error('Could not be shown', error, info.componentStack)
     if (!this.props.gone) return
     this.props.gone()
-    oops(notFetched(error) ? error : new Error('That could not be displayed. No data has been lost. Please try again.'))
+    oops(notFetched(error) ? error : new Error('That could not be displayed. No data has been lost. Try again.'))
   }
 
   render() {

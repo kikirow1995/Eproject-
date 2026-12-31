@@ -5,11 +5,29 @@ import type { Day, Moment } from './types'
 
 const two = (n: number) => String(n).padStart(2, '0')
 
+const dayIn = (x: Date): Day => `${x.getFullYear()}-${two(x.getMonth() + 1)}-${two(x.getDate())}`
+/** Worked out once for each: a month asks it of every visit there has ever been, for every one of its days. It has to hold more than there can be, or each time round throws out what the next one wants, and it is slower than without. */
+const known = new Map<Moment, Day>()
+const MOST = 200_000
 export const dayOf = (d: Date | Moment): Day => {
-  const x = typeof d === 'string' ? new Date(d) : d
-  return `${x.getFullYear()}-${two(x.getMonth() + 1)}-${two(x.getDate())}`
+  if (typeof d !== 'string') return dayIn(d)
+  let day = known.get(d)
+  if (day === undefined) {
+    if (known.size >= MOST) known.clear()
+    known.set(d, (day = dayIn(new Date(d))))
+  }
+  return day
 }
 export const today = (): Day => dayOf(new Date())
+/** A day with all of its year there. While one is typed a browser hands on 0002, 0020 and 0202 on the way to 2027, and some let it go on to 20277. */
+export const isDay = (v: string): boolean => /^(19|20|21)\d\d-\d\d-\d\d$/.test(v)
+/** A day as it was left in a box. With only 27 for the year, it is the year nearest to now that ends so: up to twenty years off, or else one that has gone. Whatever else is no year comes back empty. */
+export function dayTyped(v: string, now = today()): Day | '' {
+  if (isDay(v)) return v
+  const [, end, rest] = /^00(\d\d)(-\d\d-\d\d)$/.exec(v) ?? []
+  const year = end && [2100, 2000, 1900].map((c) => c + Number(end)).find((y) => y <= Number(now.slice(0, 4)) + 20)
+  return year ? `${year}${rest}` : ''
+}
 /** The day as a date, at noon, where adding and taking away days is safe whatever the clocks do. */
 export const dateOf = (day: Day): Date => {
   const [y, m, d] = day.split('-').map(Number)
@@ -71,6 +89,8 @@ export const long = say({ weekday: 'long', day: 'numeric', month: 'long' })
 export const brief = say({ day: 'numeric', month: 'short' })
 /** 5 Jan 2027 */
 export const full = say({ day: 'numeric', month: 'short', year: 'numeric' })
+/** 5 Jan, and with the year where it is not this one. */
+export const dated = (day: Day, now = today()): string => (day.slice(0, 4) === now.slice(0, 4) ? brief(day) : full(day))
 /** January 2027 */
 export const month = say({ month: 'long', year: 'numeric' })
 export const monthShort = say({ month: 'short' })
@@ -120,4 +140,37 @@ export const minutes = (time: string): number => {
   return h * 60 + (m || 0)
 }
 export const clock = (mins: number): string => `${two(Math.floor(mins / 60) % 24)}:${two(Math.round(mins) % 60)}`
-/** The word for the time of day. */
+
+/** The most hours that anything can go on for past midnight. A finish that would make it longer is a slip of the finger, 04:30 for 16:30, and is not taken for one. */
+const THROUGH = 18
+/** Goes past midnight and is over by the morning: a call-out or a shutdown, and not something that is on for two days. */
+export const overnight = (starts: Moment, ends: Moment): boolean => dayOf(ends) === addDays(dayOf(starts), 1) && Date.parse(ends) - Date.parse(starts) <= THROUGH * 3600000
+/**
+ * When something ends, from when it started and a time on the clock. A time that is no later than the start is on the next day. `by`: it is
+ * over already, so it cannot have ended later than this. One that does not fit comes back before the start, for the page to say so.
+ */
+export function endsAt(starts: Moment, time: string, by = Infinity): Moment {
+  const same = at(dayOf(starts), time)
+  if (Date.parse(same) > Date.parse(starts)) return same
+  const next = at(addDays(dayOf(starts), 1), time)
+  return overnight(starts, next) && Date.parse(next) <= by ? next : same
+}
+/** Said under a finish that is on the next day, so that nobody puts one in without knowing. */
+export const nextDay = (starts: Moment, ends: Moment): string => (overnight(starts, ends) ? `Finishes the next day, ${long(dayOf(ends))}` : '')
+/** The last day that something is on. What goes past midnight belongs to the day that it started, as its hours do. */
+export const lastOn = (starts: Moment, ends: Moment): Day => (overnight(starts, ends) ? dayOf(starts) : dayOf(ends))
+/** Whether any of it is on a day. What ends on the stroke of midnight has nothing on the day that begins then. */
+export function isOn(v: { starts: Moment; ends: Moment }, day: Day): boolean {
+  const [from, to] = [dayOf(v.starts), dayOf(v.ends)]
+  return from <= day && (to > day || (to === day && (from === day || timeOf(v.ends) !== '00:00')))
+}
+/** The times of something as they are on one of its days. On the day after it started, one that goes past midnight is only finishing. */
+export const timesOn = (v: { starts: Moment; ends: Moment }, day?: Day): [string, string] => (day && day > dayOf(v.starts) && overnight(v.starts, v.ends) ? ['Until', timeOf(v.ends)] : [timeOf(v.starts), timeOf(v.ends)])
+/** The same in words: 08:00 to 16:30, or Until 02:00. */
+export const timesSaid = (v: { starts: Moment; ends: Moment }, day?: Day): string => timesOn(v, day).join(timesOn(v, day)[0] === 'Until' ? ' ' : ' to ')
+type Stretch = { starts: Moment; ends: Moment | null }
+/** Whether two of them share any time. One that starts as the other ends does not: they are not compared as words, because an account spells the same moment another way. */
+export function meets(a: Stretch, b: Stretch, now = Date.now()): boolean {
+  const end = (x: Stretch) => (x.ends ? Date.parse(x.ends) : now)
+  return Date.parse(a.starts) < end(b) && Date.parse(b.starts) < end(a)
+}

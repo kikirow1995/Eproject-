@@ -60,11 +60,36 @@ export function bankHolidays(y: number, where: Choices['leave']['where'] = 'engl
   return out
 }
 
+export interface Closure {
+  from: Day
+  to: Day
+  name: string
+  counts: boolean
+}
+/** The company's own days off as they are spoken of: days one after another that go by the same name are one closure. */
+export function closures(shut: Choices['shut']): Closure[] {
+  const out: Closure[] = []
+  for (const { on, name, counts } of [...shut].sort((a, b) => (a.on < b.on ? -1 : 1))) {
+    const last = out.at(-1)
+    if (last && last.name === name && last.counts === counts && addDays(last.to, 1) === on) last.to = on
+    else out.push({ from: on, to: on, name, counts })
+  }
+  return out
+}
+
 /** The days nobody works: bank holidays, and the company's own days off. */
 export function daysOff(from: Day, to: Day, choices: Pick<Choices, 'leave' | 'shut'>): Map<Day, { name: string; bank: boolean; counts: boolean }> {
   const out = new Map<Day, { name: string; bank: boolean; counts: boolean }>()
   for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++)
     for (const b of bankHolidays(y, choices.leave.where)) if (b.on >= from && b.on <= to) out.set(b.on, { name: b.name, bank: true, counts: choices.leave.banks })
   for (const s of choices.shut) if (s.on >= from && s.on <= to && !out.has(s.on)) out.set(s.on, { name: s.name || 'Closed', bank: false, counts: s.counts })
+  return out
+}
+
+/** So many days of work in a row from a day on, stepping over the days that somebody does not work and the ones that nobody does. Somebody with no days of their own comes in when they are asked to, so any day will do. */
+export function daysOfWork(from: Day, many: number, works: number[], choices: Pick<Choices, 'leave' | 'shut'>): Day[] {
+  const off = daysOff(from, addDays(from, many * 7 + 60), choices)
+  const out = [from]
+  for (let d = addDays(from, 1); out.length < many; d = addDays(d, 1)) if ((!works.length || works.includes(weekday(d))) && !off.has(d)) out.push(d)
   return out
 }

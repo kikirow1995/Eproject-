@@ -39,6 +39,10 @@ export interface Choices {
   mile_pence: number
   /** Measures to pick from for a bonus, kept from the ones that have been made. */
   measures: Omit<Check, 'pence' | 'since'>[]
+  /** Bonuses that were earned and are not to be given: under the scheme and whose they are, the days that their periods began (model/owed.ts). */
+  left?: Record<string, Day[]>
+  /** When each scheme was switched off, and on again: nothing is owed for what falls in between. */
+  paused?: Record<ID, { from: Day; to?: Day }[]>
   /** What somebody puts their name to when they sign for equipment. */
   handed: string
   /** Where a customer can leave a review, to send them once a job is finished. */

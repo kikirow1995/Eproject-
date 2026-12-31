@@ -1,8 +1,8 @@
 // How many days off somebody has had, has booked, and has left.
 
 import { daysOff } from './holidays'
-import type { Choices, Day, Leave, LeaveKind, LeaveState, Person } from './types'
-import { addDays, addMonths, daysBetween, range, today, weekday } from './when'
+import type { Choices, Day, ID, Leave, LeaveKind, LeaveState, Person, Visit } from './types'
+import { addDays, addMonths, dayOf, daysBetween, lastOn, range, today, weekday } from './when'
 
 export const LEAVE: Record<LeaveKind, { name: string; ask: string; counts: boolean }> = {
   holiday: { name: 'Holiday', ask: 'Holiday', counts: true },
@@ -30,6 +30,12 @@ export function workingDays(l: Span, who: Pattern, choices: Pick<Choices, 'leave
   if (l.to_half && works(l.to_on) && !(l.from_on === l.to_on && l.from_half)) n -= 0.5
   return Math.max(0, n)
 }
+/** What some leave comes to. Once it is agreed it is what it was agreed as, whatever hours they work now. Sickness goes on until they are back, so it is always counted. */
+export const comesTo = (l: Pick<Leave, 'from_on' | 'to_on' | 'from_half' | 'to_half' | 'kind' | 'state' | 'days'>, who: Pattern, choices: Pick<Choices, 'leave' | 'shut'>): number =>
+  l.kind !== 'sick' && l.state === 'agreed' && l.days !== null ? Number(l.days) : workingDays(l, who, choices)
+/** How much of a day it takes: all of it, half of it, or none. */
+export const covers = (l: Span, day: Day): 'whole' | 'half' | undefined =>
+  day < l.from_on || day > l.to_on ? undefined : (day === l.from_on && l.from_half) || (day === l.to_on && l.to_half) ? 'half' : 'whole'
 
 /** The leave year that a day is in: from one, to the other, and what it goes by. */
 export function leaveYear(day: Day, starts: string): { from: Day; to: Day; key: string; name: string } {
@@ -47,6 +53,10 @@ const inside = (l: Span, from: Day, to: Day): Span => ({
   to_half: l.to_on <= to && l.to_half,
 })
 
+/** What some leave comes to inside a stretch of time, such as a leave year, or the month that somebody is being paid for. */
+export const within = (l: Leave, from: Day, to: Day, who: Pattern, choices: Pick<Choices, 'leave' | 'shut'>): number =>
+  l.from_on >= from && l.to_on <= to ? comesTo(l, who, choices) : workingDays(inside(l, from, to), who, choices)
+
 export interface Balance {
   year: ReturnType<typeof leaveYear>
   /** Everything there is for the year, with anything added or taken off. */
@@ -59,8 +69,8 @@ export interface Balance {
   left: number
 }
 
-/** Where somebody stands with their holidays in the leave year that a day is in. */
-export function balance(who: Person | undefined, theirs: Leave[], choices: Choices, on = today()): Balance {
+/** Where somebody stands with their holidays in the leave year that a day is in. `now`: what is over by then has been taken and the rest is booked, whichever year it is that is looked at. */
+export function balance(who: Person | undefined, theirs: Leave[], choices: Choices, on = today(), now = on): Balance {
   const year = leaveYear(on, choices.leave.starts)
   const p: Pick<Person, 'days' | 'leave_days' | 'leave_extra' | 'started_on' | 'left_on'> = who ?? { days: choices.day.days, leave_days: choices.leave.days, leave_extra: {}, started_on: null, left_on: null }
   const extra = Number(p.leave_extra[year.key]) || 0
@@ -76,25 +86,45 @@ export function balance(who: Person | undefined, theirs: Leave[], choices: Choic
   let booked = 0
   let asked = 0
   for (const l of theirs) {
-    if (l.kind !== 'holiday' || l.to_on < year.from || l.from_on > year.to || (l.state !== 'agreed' && l.state !== 'asked')) continue
-    const whole_of_it = l.from_on >= year.from && l.to_on <= year.to
-    const part = inside(l, year.from, year.to)
-    // once it is agreed it is what it was agreed as, whatever hours they work now
-    const n = l.state === 'agreed' && l.days !== null && whole_of_it ? Number(l.days) : workingDays(part, p, choices)
+    // what was booked for after somebody has left is not had
+    if (l.kind !== 'holiday' || l.to_on < year.from || l.from_on > to || (l.state !== 'agreed' && l.state !== 'asked')) continue
+    const n = within(l, year.from, to, p, choices)
     if (l.state === 'asked') asked += n
-    else if (l.to_on < on) taken += n
-    else if (l.from_on > on) booked += n
+    else if (l.to_on < now) taken += n
+    else if (l.from_on > now) booked += n
     else {
-      const so_far = Math.min(n, workingDays({ ...part, to_on: on, to_half: false }, p, choices))
+      const so_far = Math.min(n, workingDays({ ...inside(l, year.from, to), to_on: now, to_half: false }, p, choices))
       taken += so_far
       booked += n - so_far
     }
   }
   return { year, whole, banks, taken, booked, asked, left: whole - banks - taken - booked }
 }
+/** What some holiday would take out of each leave year that it is in, and what there would then be left of it. `theirs`: the rest of what they have. */
+export function takes(l: Span, who: Person | undefined, theirs: Leave[], choices: Choices): { year: Balance['year']; days: number; left: number }[] {
+  const out: { year: Balance['year']; days: number; left: number }[] = []
+  for (let day = l.from_on; day <= l.to_on && out.length < 5; ) {
+    const b = balance(who, theirs, choices, day)
+    const days = workingDays(inside(l, b.year.from, b.year.to), who ?? { days: choices.day.days }, choices)
+    if (days) out.push({ year: b.year, days, left: b.left - b.asked - days })
+    day = addDays(b.year.to, 1)
+  }
+  return out
+}
+/** What is in the way of saying yes to some leave: what they are booked for, whoever else is off, and holiday that they do not have. */
+export function inTheWay(l: Span & Pick<Leave, 'id' | 'staff_id' | 'kind'>, visits: Visit[], leave: Leave[], who: Person | undefined, choices: Choices): { visits: Visit[]; off: ID[]; over: number } {
+  return {
+    // something that they put in their calendar for themselves is their own affair
+    visits: visits.filter((v) => v.kind !== 'own' && v.staff.includes(l.staff_id) && dayOf(v.starts) <= l.to_on && lastOn(v.starts, v.ends) >= l.from_on).sort((a, b) => (a.starts < b.starts ? -1 : 1)),
+    off: [...new Set(leave.filter((x) => x.id !== l.id && x.staff_id !== l.staff_id && x.state === 'agreed' && x.from_on <= l.to_on && x.to_on >= l.from_on).map((x) => x.staff_id))],
+    over: l.kind === 'holiday' ? takes(l, who, leave.filter((x) => x.staff_id === l.staff_id && x.id !== l.id && x.state === 'agreed'), choices).reduce((n, x) => n + Math.max(0, -x.left), 0) : 0,
+  }
+}
 
 /** Days in a row off sick, weekends and all, which is how it is counted for a fit note. */
 export const daysIll = (l: Span): number => daysBetween(l.from_on, l.to_on) + 1
+/** The same for all of somebody's sickness in a leave year: only the days that are in it, and each of them once. */
+export const illIn = (theirs: Leave[], from: Day, to: Day): number => new Set(theirs.filter((l) => l.kind === 'sick' && l.state === 'agreed' && l.from_on <= to && l.to_on >= from).flatMap((l) => range(l.from_on < from ? from : l.from_on, l.to_on > to ? to : l.to_on))).size
 /** A doctor's note is needed for more than seven days in a row. */
 export const needsFitNote = (l: Pick<Leave, 'kind' | 'from_on' | 'to_on' | 'file_id' | 'from_half' | 'to_half' | 'state'>): boolean => l.kind === 'sick' && l.state === 'agreed' && daysIll(l) > 7 && !l.file_id
 

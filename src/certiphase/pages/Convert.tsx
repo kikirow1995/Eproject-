@@ -160,7 +160,7 @@ export function Convert() {
       foot={
         every.length > 0 && (
           <>
-            <p className="cp-hint cp-grow" role="status">{busy ? 'Please keep this open until it has finished.' : did || not ? [did > 0 && `${did} converted`, not > 0 && `${not} not converted: the reason is shown under ${not === 1 ? 'it' : 'each'}`].filter(Boolean).join(', ') + '.' : chosen.length ? '' : 'Tick the certificates you want to convert.'}</p>
+            <p className="cp-hint cp-grow" role="status">{busy ? 'Keep this open until it has finished.' : did || not ? [did > 0 && `${did} converted`, not > 0 && `${not} not converted: the reason is shown under ${not === 1 ? 'it' : 'each'}`].filter(Boolean).join(', ') + '.' : chosen.length ? '' : 'Tick the certificates you want to convert.'}</p>
             {!busy && !chosen.length && did > 0 ? <Btn as="lead" big onClick={close}>Done</Btn> : <Btn as="lead" big disabled={!chosen.length} busy={busy} onClick={() => void convert()}>{chosen.length ? `Convert ${certs(chosen.length)}` : 'Convert'}</Btn>}
           </>
         )
@@ -169,7 +169,7 @@ export function Convert() {
       {every.length ? (
         <>
           <p className="cp-2">Choose which certificates to convert to your own. EICs and EICRs completed in Tysoft EasyCert can be converted, and the original PDF is always kept.</p>
-          {every.length > 8 && <Search value={find} set={setFind} placeholder="Search by number, client, address or postcode" />}
+          {every.length > 8 && <Search value={find} set={setFind} placeholder="Search by number, client or address" />}
           {shown.length ? (
             <ul className="cp-picks">
               {shown.map((c) => {

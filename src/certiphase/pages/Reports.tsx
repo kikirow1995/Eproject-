@@ -23,8 +23,7 @@ interface Stretch {
   was: { from: Day; to: Day; name: string }
   by: 'week' | 'month'
 }
-function stretch(w: Which): Stretch {
-  const t = today()
+function stretch(w: Which, t: Day): Stretch {
   if (w === 'last') {
     const from = firstOf(addMonths(t, -1))
     return { from, to: lastOf(from), was: { from: firstOf(addMonths(from, -1)), to: lastOf(addMonths(from, -1)), name: month(addMonths(from, -1)).split(' ')[0] }, by: 'week' }
@@ -67,7 +66,8 @@ export function Reports() {
   const [which, setWhich] = useState<Which>('3')
   const [table, setTable] = useState(false)
   const [sort, setSort] = useState<'new' | 'least' | 'most'>('new')
-  const s = useMemo(() => stretch(which), [which])
+  const day = today()
+  const s = useMemo(() => stretch(which, day), [which, day])
   const now = useMemo(() => figures(all, s.from, s.to), [all, s])
   const was = useMemo(() => figures(all, s.was.from, s.was.to), [all, s])
   const are = profits(all)
@@ -106,9 +106,12 @@ export function Reports() {
       const theirs = now.times.filter((t) => t.staff_id === x.id)
       return { s: x, hours: total(theirs), on: total(theirs.filter((t) => t.kind === 'job')), jobs: now.jobs.filter((j) => j.staff.includes(x.id)).length }
     })
-    .filter((x) => x.hours > 0)
+    .filter((x) => x.hours > 0 || x.jobs > 0)
     .sort((a, b) => b.hours - a.hours)
-  const book = now.jobs.map((j) => ({ j, p: are.get(j.id) ?? NONE })).sort((a, b) => (sort === 'new' ? (a.j.finished_at! < b.j.finished_at! ? 1 : -1) : sort === 'least' ? a.p.left - b.p.left : b.p.left - a.p.left))
+  // one with no price has no margin, high or low, and comes after those that do
+  const book = now.jobs
+    .map((j) => ({ j, p: are.get(j.id) ?? NONE }))
+    .sort((a, b) => (sort === 'new' ? 0 : Number(!a.p.worth) - Number(!b.p.worth) || (sort === 'least' ? a.p.left - b.p.left : b.p.left - a.p.left)) || (a.j.finished_at! < b.j.finished_at! ? 1 : -1))
   const [shown, more] = useSome(book, 15)
   const short = book.some((x) => x.p.short)
   const save = () =>
@@ -153,7 +156,7 @@ export function Reports() {
               )}
             </Card>
             <Card title="Jobs completed by employee">
-              {table ? <Rows head={['Name', 'Jobs', 'Hours per job']} rows={people.map((x) => [x.s.name, x.jobs, x.jobs ? span(x.on / x.jobs) : ''])} /> : <Bars show={String} rows={[...people].sort((a, b) => b.jobs - a.jobs).map((x) => ({ key: x.s.id, value: x.jobs, name: <><Face who={x.s.id} size="s" /><span className="cp-cut">{firstName(x.s)}</span></>, more: `${x.s.name}: ${jobsWord(x.jobs)}`, press: () => go('person', { id: x.s.id, tab: 'jobs' }) }))} />}
+              {table ? <Rows head={['Name', 'Jobs', 'Hours per job']} rows={people.map((x) => [x.s.name, x.jobs, x.jobs && x.on ? span(x.on / x.jobs) : ''])} /> : <Bars show={String} rows={[...people].sort((a, b) => b.jobs - a.jobs).map((x) => ({ key: x.s.id, value: x.jobs, name: <><Face who={x.s.id} size="s" /><span className="cp-cut">{firstName(x.s)}</span></>, more: `${x.s.name}: ${jobsWord(x.jobs)}`, press: () => go('person', { id: x.s.id, tab: 'jobs' }) }))} />}
             </Card>
           </div>
           <Card className="none" title="Job profitability" more={<div className="cp-btns"><Seg label="Sort by" value={sort} set={setSort} options={[['new', 'Newest'], ['least', 'Lowest margin'], ['most', 'Highest margin']]} /><Btn small icon="Export to spreadsheet" onClick={save}><Download size={16} /></Btn></div>}>
@@ -163,7 +166,7 @@ export function Reports() {
                 <tbody>
                   {shown.map(({ j, p }) => (
                     <tr key={j.id} className="press" onClick={() => go('job', { id: j.id, tab: 'money' })}>
-                      <th><button type="button" className="cp-row"><Tag>{j.number}</Tag><span className="cp-cut cp-plain">{j.title}</span></button></th>
+                      <th><button type="button" className="cp-row"><Tag>{j.number}</Tag><span className="cp-cut2 cp-plain">{j.title}</span></button></th>
                       <td className="n">{p.worth ? pounds(p.worth) : <span className="cp-3">Not priced</span>}</td>
                       <td className="n part">{p.labour ? pounds(Math.round(p.labour)) : ''}</td>
                       <td className="n part">{p.parts ? pounds(p.parts) : ''}</td>

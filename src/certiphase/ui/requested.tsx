@@ -5,11 +5,12 @@ import { CalendarCheck2, ExternalLink, Phone, Plus, Trash2 } from 'lucide-react'
 import { type CSSProperties, useMemo, useState, useSyncExternalStore } from 'react'
 import { theHost, useCp, wake } from '../data/store'
 import type { Requested, Suits } from '../host'
-import { callTo } from '../model/jobs'
+import { callTo, goesAhead } from '../model/jobs'
 import type { Day, ID } from '../model/types'
-import { addDays, brief, dayOf, short, today } from '../model/when'
+import { addDays, brief, isOn, short, today } from '../model/when'
 import { Area, Btn, Choose, cls, colourOf, LinkBtn, Note, Pill, Sheet, sure } from './kit'
-import { close, leaveFor, oops, say } from './nav'
+import { DayBox } from './liveday'
+import { close, leaveFor, oops, say, useShut } from './nav'
 
 const NONE: Requested[] = []
 const still = () => () => {}
@@ -72,10 +73,11 @@ export function RequestSheet({ id }: { id: ID }) {
   const r = useRequested().find((x) => x.id === id)
   const [offering, setOffering] = useState(false)
   const [busy, setBusy] = useState(false)
+  const shut = useShut()
   // what is in the calendar already, so that nobody has to go and look
   const visits = useCp((s) => s.all.visits)
   const jobs = useCp((s) => s.all.jobs)
-  const on = useMemo(() => (day: Day) => Object.values(visits).filter((v) => dayOf(v.starts) <= day && dayOf(v.ends) >= day).map((v) => (v.job_id ? jobs[v.job_id]?.title : v.title) || 'Calendar entry'), [visits, jobs])
+  const on = useMemo(() => (day: Day) => Object.values(visits).filter((v) => isOn(v, day) && goesAhead(v, jobs)).map((v) => (v.job_id ? jobs[v.job_id]?.title : v.title) || 'Calendar entry'), [visits, jobs])
   const host = theHost().requests
   if (!r || !host)
     return (
@@ -88,7 +90,7 @@ export function RequestSheet({ id }: { id: ID }) {
     setBusy(true)
     const done = await work()
     setBusy(false)
-    if (done) close()
+    if (done) shut()
   }
   const days = ahead(r.days)
   const waiting = r.offers.length > 0
@@ -150,13 +152,14 @@ function Offer({ r, on, back }: { r: Requested; on: (d: Day) => string[]; back: 
   const [list, setList] = useState<Suits[]>(() => (ahead(r.offers).length ? ahead(r.offers) : [{ day: addDays(today(), 1), half: '' }]))
   const [words, setWords] = useState(r.answer)
   const [busy, setBusy] = useState(false)
+  const shut = useShut()
   const put = (i: number, x: Partial<Suits>) => setList(list.map((s, k) => (k === i ? { ...s, ...x } : s)))
   const good = list.filter((s, i) => s.day >= today() && list.findIndex((x) => x.day === s.day && x.half === s.half) === i).sort((a, b) => (a.day < b.day ? -1 : 1))
   const send = async () => {
     setBusy(true)
     const done = await settle(() => theHost().requests!.offer(r.id, good, words.trim()), `${good.length === 1 ? 'Date' : `${good.length} dates`} offered. ${r.who} has been notified.`)
     setBusy(false)
-    if (done) close()
+    if (done) shut()
   }
   return (
     <Sheet
@@ -175,7 +178,7 @@ function Offer({ r, on, back }: { r: Requested; on: (d: Day) => string[]; back: 
           <div key={i} className="cp-date-line">
             <div className="cp-field">
               <label className="cp-label" htmlFor={`cp-date-line-${i}`}>Date {list.length > 1 ? i + 1 : ''}</label>
-              <input id={`cp-date-line-${i}`} type="date" className="cp-input" min={today()} value={s.day} onChange={(e) => put(i, { day: e.target.value })} />
+              <DayBox id={`cp-date-line-${i}`} min={today()} value={s.day} set={(day) => put(i, { day })} />
             </div>
             <Choose label="Time" value={s.half} set={(half) => put(i, { half })} options={[['', 'Any time'], ['am', 'Morning'], ['pm', 'Afternoon']]} />
             <Btn icon="Remove date" as="plain" disabled={list.length === 1} onClick={() => setList(list.filter((_, k) => k !== i))}><Trash2 size={16} /></Btn>

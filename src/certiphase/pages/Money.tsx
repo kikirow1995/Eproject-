@@ -1,15 +1,16 @@
 // Money going out: the invoices from suppliers, and what people have paid for themselves.
 
 import { Camera, Check, CircleX, Download, Paperclip, Plus, ReceiptText, Trash2, Wallet } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { csv } from '../data/csv'
 import { add, del, set, useChoices, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { COST_KIND } from '../model/choices'
-import { byNewest, matches, toPick } from '../model/jobs'
-import { pounds } from '../model/money'
+import { byNewest, matches, onlyChanged, toPick } from '../model/jobs'
+import { atRate, pounds } from '../model/money'
 import type { Bill, Cost, CostKind, ID } from '../model/types'
-import { brief, today } from '../model/when'
-import { Btn, Card, Chip, Choose, Empty, Face, firstName, Group, Head, Item, Name, Named, Note, oneOf, Pill, Pounds, Search, Seg, Sheet, Text, useSome, Who, cls } from '../ui/kit'
+import { brief, full, today } from '../model/when'
+import { Btn, Card, Chip, Choose, Empty, Face, firstName, Group, Head, isNumeral, Item, Name, Named, Note, numberIn, oneOf, Pill, Pounds, Search, Seg, Sheet, Text, useSome, Who, cls } from '../ui/kit'
+import { dropLater, useDropped } from '../ui/dropped'
 import { close, open, say, turn, useNav } from '../ui/nav'
 import { AddPhotos, Shots } from '../ui/photos'
 import { BILL_STATE, BillRow, inFull } from './JobSheets'
@@ -54,7 +55,7 @@ export function Bills() {
           options={[['new', <>To check {fresh > 0 && <span className="cp-count">{fresh}</span>}</>], ['checked', 'To pay'], ['paid', 'Paid'], ['none', 'Not allocated'], ['all', 'All']]}
         />
       )}
-      <div style={{ maxWidth: 460 }}><Search value={find} set={setFind} placeholder="Search by supplier, invoice number or job" /></div>
+      <div style={{ maxWidth: 460 }}><Search value={find} set={setFind} placeholder="Search by supplier, number or job" /></div>
       <div className="cp-cols">
         <Card className="none">
           {list.length > 0 && (
@@ -105,34 +106,73 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
   const picture = useRow('files', file)
   const files = useCp((s) => s.all.files)
   const far = kind === 'mileage'
-  const due = far ? Math.round((Number(miles) || 0) * choices.mile_pence) : (pence ?? 0)
-  const mine = me.boss || !was || now?.state === 'asked' || now?.state === 'declined'
+  // miles that were claimed at the rate there was then are still worth that
+  const gone = numberIn(miles) ?? 0
+  const then = was?.kind === 'mileage' && far && gone === Number(was.miles) ? Number(was.pence) : undefined
+  const now_ = atRate(gone, choices.mile_pence)
+  const due = then ?? (far ? now_ : (pence ?? 0))
+  const rate = then === undefined || then === now_ ? choices.mile_pence : Math.round((then / gone) * 10) / 10
+  const mine = !was || (me.boss ? now?.state !== 'paid' : now?.state === 'asked' || now?.state === 'declined')
+  const row = { staff_id: who, kind, on_day: day, pence: due, miles: far ? gone : null, job_id: on || null, note: note.trim(), file_id: picture?.id ?? null }
+  const had = now && { staff_id: now.staff_id, kind: now.kind, on_day: now.on_day, pence: now.pence, miles: now.miles, job_id: now.job_id, note: now.note, file_id: now.file_id }
+  const changed = !!had && (Object.keys(had) as (keyof typeof had)[]).some((k) => String(row[k] ?? '') !== String(had[k] ?? ''))
+  // for the creator, what somebody put in for, beside what it is being changed to
+  const before = me.boss && changed && now && Number(now.pence) !== due ? `${now.state === 'agreed' ? 'Approved' : 'Claimed'}: ${pounds(now.pence)}` : ''
   const save = () => {
-    const row = { staff_id: who, kind, on_day: day, pence: due, miles: far ? Number(miles) || 0 : null, job_id: on || null, note: note.trim(), file_id: picture?.id ?? null }
-    if (was) set('costs', was.id, { ...row, ...(me.boss ? {} : { state: 'asked' as const, reply: '' }) })
-    else add('costs', { ...row, ...(me.boss ? { state: 'agreed' as const } : {}) })
+    const again = now?.state === 'declined'
+    const id = was ? was.id : add('costs', { ...row, ...(me.boss ? { state: 'agreed' as const } : {}) })
+    // the creator is shown what was claimed beside it, and it is saved as it is in the boxes. Anybody else sends only what they have changed
+    if (was) set('costs', id, me.boss ? row : { ...onlyChanged(row, was, ['kind', 'miles', 'pence']), state: 'asked', reply: '' })
     close()
-    say(was ? 'Expense updated' : me.boss ? 'Expense added' : 'Expense submitted for approval')
+    // one that was declined and is sent in again cannot be made declined again by whoever sent it
+    say(again ? 'Expense resubmitted' : was ? 'Expense updated' : me.boss ? 'Expense added' : 'Expense submitted for approval', again ? undefined : { name: 'Undo', act: () => (had ? set('costs', id, had) : del('costs', id)) })
   }
+  /** What is in the boxes is what is approved, or paid. */
   const put = (state: Cost['state'], words = '') => {
-    set('costs', was!.id, { state, ...(words ? { reply: words } : {}) })
+    if (!now || !had) return
+    const then = { ...had, state: now.state, reply: now.reply }
+    set('costs', now.id, { ...(state === 'declined' ? {} : row), state, reply: words })
     close()
-    say(state === 'agreed' ? 'Expense approved' : state === 'paid' ? 'Paid' : 'Expense declined')
+    say(state === 'declined' ? 'Expense declined' : state === 'paid' ? 'Expense marked as paid' : now.state === 'paid' ? 'Expense marked as not paid' : 'Expense approved', { name: 'Undo', act: () => set('costs', now.id, then) })
   }
+  const drop = () => {
+    close()
+    // sent in a second time it would be waiting to be approved, and not declined
+    if (!me.boss && now!.state === 'declined') return dropLater('costs', [now!.id], 'Expense deleted')
+    del('costs', now!.id)
+    say('Expense deleted', { name: 'Undo', act: () => add('costs', now!) })
+  }
+  const pictures = picture && <Shots files={[picture, ...(now?.pages ?? []).map((id) => files[id]).filter(Boolean)]} />
+  const pill = now && <Pill look={COST_STATE[now.state][1]}>{COST_STATE[now.state][0]}</Pill>
+  const whose = was && me.boss && <div className="cp-row"><Face who={was.staff_id} /><b className="cp-b"><Name who={was.staff_id} /></b></div>
+  if (now && !mine)
+    return (
+      <Sheet mid title="Expense" more={pill} foot={me.boss && <Btn big onClick={() => put('agreed')}>Mark as not paid</Btn>}>
+        {now.reply && <Note as="info">{now.reply}</Note>}
+        {whose}
+        <dl className="cp-dl">
+          <dt>Expense type</dt><dd>{COST_KIND[now.kind]}</dd>
+          {now.kind === 'mileage' && <><dt>Miles</dt><dd>{Number(now.miles)}</dd></>}
+          <dt>Amount</dt><dd>{pounds(now.pence)}</dd>
+          <dt>Date</dt><dd>{full(now.on_day)}</dd>
+          {now.note && <><dt>{now.kind === 'mileage' ? 'Journey' : 'Description'}</dt><dd>{now.note}</dd></>}
+          {jobs.filter((j) => j.id === now.job_id).map((j) => <Fragment key={j.id}><dt>Job</dt><dd>{j.number} {j.title}</dd></Fragment>)}
+        </dl>
+        {pictures}
+      </Sheet>
+    )
   return (
     <Sheet
-      title={was ? 'Expense' : 'Add expense'}
-      more={now && <Pill look={COST_STATE[now.state][1]}>{COST_STATE[now.state][0]}</Pill>}
+      title={was ? 'Expense' : me.boss ? 'Add expense' : 'Claim expense'}
+      more={pill}
       foot={
-        me.boss && now?.state === 'asked' ? (
+        me.boss && now ? (
           <>
-            <Btn onClick={() => setReply('')}>Decline</Btn>
-            <Btn as="lead" onClick={() => put('agreed')}><Check size={16} />Approve {pounds(now.pence)}</Btn>
+            {now.state !== 'declined' && <Btn onClick={() => setReply(reply === undefined ? '' : undefined)}>Decline</Btn>}
+            {now.state === 'agreed' ? <Btn as="lead" disabled={!due} onClick={() => put('paid')}>Mark {pounds(due)} as paid</Btn> : <Btn as="lead" disabled={!due} onClick={() => put('agreed')}><Check size={16} />Approve {pounds(due)}</Btn>}
           </>
-        ) : me.boss && now?.state === 'agreed' ? (
-          <Btn as="lead" big onClick={() => put('paid')}>Mark as paid</Btn>
         ) : (
-          mine && now?.state !== 'paid' && <Btn as="lead" big disabled={!due} onClick={save}>{was ? (now?.state === 'declined' ? 'Resubmit' : 'Save') : `${me.boss ? 'Add' : 'Submit'} ${due ? pounds(due) : ''}`}</Btn>
+          <Btn as="lead" big disabled={!due} onClick={save}>{was ? (now?.state === 'declined' ? 'Resubmit' : 'Save') : `${me.boss ? 'Add' : 'Submit'} ${due ? pounds(due) : ''}`}</Btn>
         )
       }
     >
@@ -146,24 +186,26 @@ export function CostForm({ was, job }: { was?: Cost; job?: ID }) {
         </Card>
       )}
       {me.boss && !was && <Named label="Employee"><Who one value={[who]} set={([w]) => setWho(w)} among={people} /></Named>}
-      {was && me.boss && <div className="cp-row"><Face who={was.staff_id} /><b className="cp-b"><Name who={was.staff_id} /></b></div>}
+      {whose}
       <Group label="Expense type">
-        {(Object.keys(COST_KIND) as CostKind[]).map((k) => <Chip key={k} on={k === kind} press={() => mine && setKind(k)}>{COST_KIND[k]}</Chip>)}
+        {(Object.keys(COST_KIND) as CostKind[]).map((k) => <Chip key={k} on={k === kind} press={() => setKind(k)}>{COST_KIND[k]}</Chip>)}
       </Group>
       <div className="cp-two half">
-        {far ? <Text label="Miles" inputMode="decimal" value={miles} set={(v) => /^\d*\.?\d*$/.test(v) && setMiles(v)} hint={due ? `${pounds(due)} at ${choices.mile_pence}p per mile` : `${choices.mile_pence}p per mile, own vehicle`} disabled={!mine} /> : <Pounds label="Amount" value={pence} set={setPence} hint="Including VAT" />}
-        <Text label="Date" type="date" value={day} max={today()} set={(v) => v && setDay(v)} disabled={!mine} />
+        {far ? <Text label="Miles" inputMode="decimal" value={miles} set={(v) => isNumeral(v) && setMiles(v)} hint={[due ? `${pounds(due)} at ${rate}p per mile` : `${choices.mile_pence}p per mile, own vehicle`, before].filter(Boolean).join('. ')} /> : <Pounds label="Amount" value={pence} set={setPence} hint={before || 'Including VAT'} />}
+        <Text label="Date" type="date" value={day} max={today()} set={(v) => v && setDay(v)} />
       </div>
-      <Text label={far ? 'Journey' : 'Description'} value={note} set={setNote} disabled={!mine} />
+      <Text label={far ? 'Journey' : 'Description'} value={note} set={setNote} />
       <Choose label="Job" optional value={on} set={setOn} options={[['', 'Not linked to a job'], ...toPick(jobs, on)]} />
-      {!far && (picture ? <Shots files={[picture, ...(was?.pages ?? []).map((id) => files[id]).filter(Boolean)]} /> : mine && (
-        <div className="cp-two half">
-          <AddPhotos where={{ staff_id: who }} kind="receipt" camera one full done={([id]) => setFile(id)}><Camera size={16} />Photograph receipt</AddPhotos>
-          <AddPhotos where={{ staff_id: who }} kind="receipt" any one full done={([id]) => setFile(id)}><Paperclip size={16} />Upload file</AddPhotos>
-        </div>
+      {!far && (pictures || (
+        <Named label="Receipt" optional>
+          <div className="cp-two half">
+            <AddPhotos where={{ staff_id: who }} kind="receipt" camera one full done={([id]) => setFile(id)}><Camera size={16} />Take photo</AddPhotos>
+            <AddPhotos where={{ staff_id: who }} kind="receipt" any one full done={([id]) => setFile(id)}><Paperclip size={16} />Upload file</AddPhotos>
+          </div>
+        </Named>
       ))}
-      {me.boss && was && (now?.state === 'agreed' || now?.state === 'asked') && <Btn as="soft" onClick={save}>Save changes</Btn>}
-      {was && (me.boss || now?.state === 'asked' || now?.state === 'declined') && <Btn as="bad" onClick={() => (del('costs', was.id), close(), say('Expense deleted', { name: 'Undo', act: () => add('costs', was) }))}><Trash2 size={16} />Delete expense</Btn>}
+      {me.boss && changed && <Btn as="soft" disabled={!due} onClick={save}>{now?.state === 'agreed' ? 'Save changes' : 'Save without approving'}</Btn>}
+      {was && <Btn as="bad" onClick={drop}><Trash2 size={16} />Delete expense</Btn>}
     </Sheet>
   )
 }
@@ -187,7 +229,8 @@ function CostRow({ c, who, plain }: { c: Cost; who?: boolean; plain?: boolean })
 export function Costs() {
   const me = useMe()
   const at = useNav((s) => s.at)
-  const costs = useRows('costs').slice().sort((a, b) => (a.on_day < b.on_day ? 1 : a.on_day > b.on_day ? -1 : byNewest(a, b)))
+  const dropped = useDropped()
+  const costs = useRows('costs').filter((c) => !dropped.has(c.id)).sort((a, b) => (a.on_day < b.on_day ? 1 : a.on_day > b.on_day ? -1 : byNewest(a, b)))
   const bills = useRows('bills').filter((b) => b.by_id === me.id).sort(byNewest)
   const [shownBills, moreBills] = useSome(bills, 10)
   const staff = useCp((s) => s.all.staff)
@@ -232,7 +275,7 @@ export function Costs() {
             <Card className="none" title="Reimbursements due">
               <div className="cp-list">
                 {each.map(({ id, some }) => (
-                  <Item key={id}>
+                  <Item key={id} className="settle">
                     <Face who={id} />
                     <span className="cp-grow"><span className="cp-b">{firstName(staff[id])}</span><span className="cp-2 cp-sm" style={{ display: 'block' }}>{some.length} {some.length === 1 ? 'expense' : 'expenses'}</span></span>
                     <b className="cp-b cp-num">{pounds(sum(some))}</b>

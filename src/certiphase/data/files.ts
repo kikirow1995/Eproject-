@@ -4,10 +4,10 @@
 
 import { useEffect, useState } from 'react'
 import type { Held } from '../host'
-import type { Filed, FileKind, ID } from '../model/types'
+import type { All, Filed, FileKind, ID } from '../model/types'
 import { Refused } from './backend'
-import { newId } from './rules'
-import { act, add, readKept, theHost, theKept, useCp } from './store'
+import { newId, refusal, type Who } from './rules'
+import { act, add, clearOut, inTime, lookedAt, readKept, theHost, theKept, unheard, useCp } from './store'
 
 const SIDE = 2000
 const SMALL = 480
@@ -65,7 +65,9 @@ const endOf = (type: string, name: string) => (type === 'application/pdf' ? 'pdf
 /** Keep a file here and put it on the list to be sent, without a line about it anywhere. Where it went. */
 export async function putBlob(where: string, blob: Blob, end = 'jpg'): Promise<string> {
   const path = `${where}/${newId()}.${end}`
-  await theKept().set(`file:${path}`, blob).catch(() => {
+  const keep = () => theKept().set(`file:${path}`, blob)
+  // a new one is worth more than what can be fetched again
+  await keep().catch(() => clearOut(true).then(keep)).catch(() => {
     throw new Refused('This device could not store that file. Free up some space on it, then try again.')
   })
   hold(path, blob)
@@ -132,71 +134,97 @@ export async function addFile(file: Blob | Ready, where: Where, kind: FileKind, 
   return add('files', { job_id: 'job_id' in where ? where.job_id : null, staff_id: 'staff_id' in where ? where.staff_id : null, kind, path, thumb, name: name.slice(0, 200), type, size, caption: more.caption ?? '', hidden: more.hidden ?? 'boss' in where, must_read: more.must_read ?? false, ...(more.for_id ? { for_id: more.for_id } : {}) })
 }
 
+/** Whether something that is not theirs to change goes by it: an expense or an invoice that has been approved, or somebody else's certificate. That would be left without it, and they could not put it back. */
+const goesBy = ({ costs, bills, certs }: All, id: ID, me: Who): boolean =>
+  Object.values(costs).some((c) => (c.file_id === id || c.pages.includes(id)) && c.state !== 'asked' && c.state !== 'declined') ||
+  Object.values(bills).some((b) => (b.file_id === id || b.pages.includes(id)) && (b.state !== 'new' || b.by_id !== me.id)) ||
+  Object.values(certs).some((c) => c.file_id === id && c.by_id !== me.id)
+/** Whether they can put words to it, move it or delete it. What the account would refuse is not offered: on an archived job, say, or once what it was taken for has been signed off. */
+export const canChange = (all: All, f: Pick<Filed, 'id' | 'by_id'>, me: Who): boolean => (me.boss || (f.by_id === me.id && !goesBy(all, f.id, me))) && !refusal(all, { id: '', do: 'del', t: 'files', key: f.id }, me)
+
 // ── looking at them ──
 
-/** Addresses of the ones on the screen lately. The oldest are let go of. */
+/** Addresses of the ones on the screen lately. The oldest are let go of, once they are not on it any more. */
 const urls = new Map<string, string>()
+/** In how many places each of them is on the screen now. */
+const shown = new Map<string, number>()
 function hold(path: string, blob: Blob): string {
   const had = urls.get(path)
   if (had) return had
   const url = URL.createObjectURL(blob)
   urls.set(path, url)
-  if (urls.size > 400) {
-    const [oldest, old] = urls.entries().next().value!
-    urls.delete(oldest)
-    setTimeout(() => URL.revokeObjectURL(old), 30000)
-  }
+  if (urls.size > 400)
+    for (const [oldest, old] of urls) {
+      if (oldest === path || shown.has(oldest)) continue
+      urls.delete(oldest)
+      setTimeout(() => URL.revokeObjectURL(old), 30000)
+      break
+    }
   return url
 }
 const asked = new Map<string, Promise<Blob>>()
-export function blobOf(path: string): Promise<Blob> {
+/** How long to wait for all of one: a big one takes that long where there is hardly any signal. */
+const longest = (path: string): number => 60_000 + (Object.values(useCp.getState().all.files).find((f) => f.path === path)?.size || 1_000_000) / 8
+/** A file, from the device if it is on it. `looking`: somebody is about to see it, so it is there the next time, with or without a signal. */
+export function blobOf(path: string, looking = true): Promise<Blob> {
+  if (looking) lookedAt(path)
   const now = asked.get(path)
   if (now) return now
   const p = (async () => {
+    const kept = theKept()
     const here = await readKept(path)
     if (here) return here
-    const got = await theHost().backend.getFile(path)
-    // small ones are kept for next time, with or without signal; big ones only as long as they are looked at
-    if (got.size < 1500000) void theKept().set(`file:${path}`, got).catch(() => {})
+    const got = await inTime(longest(path), theHost().backend.getFile(path))
+    // what only goes into another file is kept if it is small, until the next clear-out, so that one that was broken off does not begin again.
+    // Nothing is, once whoever asked for it has signed out
+    if ((looking || got.size < 1500000) && kept === theKept()) void kept.set(`file:${path}`, got).catch(() => {})
     return got
   })()
   asked.set(path, p)
-  void p.finally(() => asked.delete(path)).catch(() => {})
+  void p.finally(() => asked.delete(path)).catch((e: unknown) => e instanceof Refused || unheard())
   return p
 }
 /** A certificate as EProject is asked about it, with the way to the PDF that is opened here: what can be read here can be converted. */
 export const withPdf = (held: Held): Held => ({ ...held, pdf: () => blobOf(held.path) })
-/** The address of a file, once it is here. `null`: it could not be had. */
-export function useFile(path: string | null | undefined): string | null | undefined {
+/** The address of a file, once it is here. `null`: it could not be had. `turn`: another number asks for it again. */
+export function useFile(path: string | null | undefined, turn = 0): string | null | undefined {
   const [got, setGot] = useState<{ path: string; url: string | null }>()
   // what could not be had without signal is asked for again when there is some
   const online = useCp((s) => s.online)
   const held = path ? urls.get(path) : undefined
   useEffect(() => {
-    if (!path || urls.has(path)) return
+    if (!path) return
+    shown.set(path, (shown.get(path) ?? 0) + 1)
+    return () => void (shown.get(path) === 1 ? shown.delete(path) : shown.set(path, shown.get(path)! - 1))
+  }, [path])
+  useEffect(() => {
+    if (!path) return
+    if (urls.has(path)) return lookedAt(path)
     let on = true
+    setGot((x) => (x?.url === null ? undefined : x))
     blobOf(path).then(
       (b) => on && setGot({ path, url: hold(path, b) }),
       () => on && setGot({ path, url: null }),
     )
     return () => void (on = false)
-  }, [path, online])
+  }, [path, online, turn])
   return held ?? (got && got.path === path ? got.url : undefined)
 }
 /** A file itself, once it is here. `null`: it could not be had. Nothing is fetched without a path. */
-export function useBlob(path: string | null | undefined): Blob | null | undefined {
+export function useBlob(path: string | null | undefined, turn = 0): Blob | null | undefined {
   const [got, setGot] = useState<{ path: string; blob: Blob | null }>()
   const online = useCp((s) => s.online)
   const have = !!got?.blob && got.path === path
   useEffect(() => {
     if (!path || have) return
     let on = true
+    setGot((x) => (x?.blob === null ? undefined : x))
     blobOf(path).then(
       (blob) => on && setGot({ path, blob }),
       () => on && setGot({ path, blob: null }),
     )
     return () => void (on = false)
-  }, [path, online, have])
+  }, [path, online, have, turn])
   return got && got.path === path ? got.blob : undefined
 }
 /** Forget the addresses: somebody else is looking now. */

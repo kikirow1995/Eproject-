@@ -1,22 +1,38 @@
 // Hours worked: putting them in and sending them, and for the creator, looking them over and paying by them.
 
 import { CheckCheck, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Clock, Download, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { agreeAll, clashes, sendWeek, usual } from '../data/acts'
-import { csv } from '../data/csv'
-import { add, choicesNow, del, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
+import { add, change, choicesNow, del, set, useChoices, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { TIME_KIND } from '../model/choices'
 import { daysOff } from '../model/holidays'
-import { dayHours, expected, lookAt, TIME_STATE, total, type Week, weekFor, worked } from '../model/hours'
-import { toPick } from '../model/jobs'
-import { pounds } from '../model/money'
-import type { Day, ID, Staff, Time, TimeKind, TimeState } from '../model/types'
-import { addDays, addMonths, at, between, clock, dayOf, firstOf, lastOf, long, minutes, monday, near, range, short, span, timeOf, today, weekday } from '../model/when'
-import { Btn, Card, Chip, Choose, cls, Empty, Face, Field, firstName, Head, Item, Named, Note, Pill, Seg, Sheet, Text, useNow, Who } from '../ui/kit'
+import { breakFor, dayHours, expected, lookAt, TIME_STATE, total, type Week, weekFor, worked } from '../model/hours'
+import { onlyChanged, toPick } from '../model/jobs'
+import { covers, LEAVE } from '../model/leave'
+import type { Day, ID, Time, TimeKind, TimeState } from '../model/types'
+import { addDays, at, between, clock, dayOf, endsAt, long, meets, minutes, monday, near, nextDay, range, short, span, timeOf, today, weekday } from '../model/when'
+import { Area, Btn, Card, Chip, Choose, cls, Empty, Face, Field, firstName, Head, Item, Named, Note, Pill, Sheet, Text, useNow, Who } from '../ui/kit'
 import { close, go, open, say, turn, useNav } from '../ui/nav'
+import { Wages } from './later'
 
 const LOOK: Record<TimeState | 'none', 'good' | 'warn' | 'bad' | 'info' | 'line'> = { open: 'line', sent: 'info', queried: 'bad', agreed: 'good', none: 'line' }
+/** A week, as the creator sees it. */
+const HOW: Record<TimeState | 'none', string> = { none: 'No time recorded', open: 'Not submitted', sent: 'Submitted', queried: 'Query raised', agreed: 'Approved' }
 const weekName = (d: Day) => between(monday(d), addDays(monday(d), 6))
+/** Why there may be no hours on a day that somebody usually works: a bank holiday, the company closed, or leave. */
+function useOff(day: Day): (who: ID, d: Day) => { short: string; full: string } | undefined {
+  const choices = useChoices()
+  const leave = useRows('leave')
+  return useMemo(() => {
+    const shut = daysOff(monday(day), addDays(monday(day), 6), choices)
+    return (who, d) => {
+      const s = shut.get(d)
+      if (s) return { short: s.bank ? 'Bank hol.' : 'Closed', full: s.name }
+      const l = leave.find((x) => x.staff_id === who && x.state === 'agreed' && covers(x, d))
+      return l && { short: l.kind === 'sick' ? 'Sick' : 'Leave', full: `${LEAVE[l.kind].name}${covers(l, d) === 'half' ? ', half day' : ''}` }
+    }
+  }, [day, choices, leave])
+}
 
 function WeekNav({ day }: { day: Day }) {
   return (
@@ -31,7 +47,6 @@ function WeekNav({ day }: { day: Day }) {
   )
 }
 
-/** Time put in by hand, or put right. */
 /** The time now, to the five minutes that have gone. */
 const nowAt = () => clock(Math.floor(minutes(timeOf(new Date())) / 5) * 5)
 /** Today, unless it has hardly begun: then the last day that they were due at work. */
@@ -40,6 +55,14 @@ const lastWorked = (who: ID): Day => {
   if (minutes(nowAt()) > minutes(start) + 30) return today()
   const off = daysOff(addDays(today(), -30), today(), choicesNow())
   return range(addDays(today(), -30), addDays(today(), -1)).findLast((d) => days.includes(weekday(d)) && !off.has(d)) ?? today()
+}
+/** The breaks that are not paid for, to press. Whatever is usual for them is one of them, however long it is. */
+export function Breaks({ value, set, usually, disabled }: { value: number; set: (v: number) => void; usually: number; disabled?: boolean }) {
+  return (
+    <div className="cp-chips" role="group" aria-label="Breaks">
+      {[...new Set([0, 15, 30, 45, 60, usually, value])].sort((a, b) => a - b).map((m) => <Chip key={m} on={value === m} press={() => !disabled && set(m)}>{m ? `${m} min` : 'None'}</Chip>)}
+    </div>
+  )
 }
 /** Put hours in, or put them right. */
 export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?: Day; staff?: ID }) {
@@ -52,35 +75,54 @@ export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?:
   const [on, setOn] = useState<Day>(() => (was ? dayOf(was.starts) : (day ?? lastWorked(who))))
   const [from, setFrom] = useState(was ? timeOf(was.starts) : u.start)
   const [to, setTo] = useState(() => (was ? (was.ends ? timeOf(was.ends) : '') : on === today() && nowAt() < u.end && nowAt() > u.start ? nowAt() : u.end))
-  const [rest, setRest] = useState(was?.break_mins ?? (job ? 0 : u.break_mins))
+  const [rested, setRest] = useState<number | undefined>(was?.ends ? was.break_mins : undefined)
   const [what, setWhat] = useState<string>(was ? (was.job_id ?? was.kind) : (job ?? ''))
   const [note, setNote] = useState(was?.note ?? '')
   const [ask, setAsk] = useState<string>()
   const running = !!was && !was.ends
-  const starts = at(on, from)
-  const ends = to ? at(on, to) : null
-  const over = !!ends && ends <= starts
-  const late = !!ends && Date.parse(ends) > Date.now() + 60000 && !running
+  const soon = useNow() + 60000
+  // the boxes are to the minute: one that has not been changed is still the moment that it was
+  const same = !!was && on === dayOf(was.starts) && from === timeOf(was.starts)
+  const starts = same ? was.starts : at(on, from || '00:00')
+  const ends = !to ? null : same && was.ends && to === timeOf(was.ends) ? was.ends : endsAt(starts, to, soon)
+  const ahead = Date.parse(starts) > soon
+  const over = !!ends && Date.parse(ends) <= Date.parse(starts)
+  const late = !!ends && Date.parse(ends) > soon
   const mine = who === me.id
   const locked = !me.boss && live?.state === 'agreed'
-  const hours = ends && !over ? worked({ starts, ends, break_mins: rest }) : 0
+  const length = ends && from && !over ? (Date.parse(ends) - Date.parse(starts)) / 3600000 : 0
+  const rest = rested ?? breakFor(length, u.break_mins)
+  const hours = length ? worked({ starts, ends, break_mins: rest }) : 0
+  const allBreak = length > 0 && hours <= 0
   const choose: [string, string][] = [
     ['', 'Select'],
     ...toPick(jobs, what, (j) => (me.boss || j.staff.includes(who)) && j.status !== 'cancelled'),
     ...(['travel', 'yard', 'training', 'other'] as TimeKind[]).map((k): [string, string] => [k, TIME_KIND[k]]),
   ]
-  const other = useRows('times').find((t) => t.id !== was?.id && t.staff_id === who && ends && t.starts < ends && (t.ends ?? new Date().toISOString()) > starts)
-  const off = clashes([who], starts, ends ?? starts).find((c) => c.why.startsWith('off') || c.why.startsWith('on holiday'))
-  const ready = !!what && !over && !late && (running || !!ends) && !locked
+  const other = useRows('times').find((t) => t.id !== was?.id && t.staff_id === who && length > 0 && meets(t, { starts, ends }))
+  // half a day off is half a day worked, so there is nothing to ask about that
+  const off = clashes([who], starts, ends ?? starts).find((c) => c.off === 'whole')
+  const ready = !!what && !!from && !ahead && !over && !late && !allBreak && (running || !!ends) && !locked
+  const isJob = !(what in TIME_KIND)
+  const row = { staff_id: who, job_id: isJob ? what : null, kind: (isJob ? 'job' : what) as TimeKind, starts, ends, break_mins: rest, note: note.trim() }
   const save = () => {
     if (!ready) return
-    const isJob = !(what in TIME_KIND)
-    const row = { staff_id: who, job_id: isJob ? what : null, kind: (isJob ? 'job' : what) as TimeKind, starts, ends, break_mins: rest, note: note.trim() }
+    // what the creator puts in for somebody needs nobody's approval but theirs, and they have given it
+    const id = was?.id ?? add('times', { ...row, ...(me.boss ? { state: 'agreed' as const } : {}) })
+    // only what was changed here: somebody who has clocked out in the meantime stays clocked out
+    const back = was ? change('times', was.id, onlyChanged(row, was, running ? [] : ['starts', 'ends', 'break_mins'])) : () => del('times', id)
     // put right after a question: it goes back to be looked at
-    if (was) set('times', was.id, { ...row, ...(live?.state === 'queried' && mine && !me.boss ? { state: 'sent' as const } : {}) })
-    else add('times', row)
+    if (was && live?.state === 'queried' && mine && !me.boss) set('times', was.id, { state: 'sent' })
     close()
-    say(was ? 'Time entry updated' : `${span(hours)} added`)
+    say(was ? 'Time entry updated' : `${span(hours)} added${me.boss ? ' and approved' : ''}`, { name: 'Undo', act: back })
+  }
+  // what is in the boxes is what is approved, and what it was is what Undo brings back
+  const approve = () => {
+    if (!ready || !was) return
+    const { id, created_at: _c, updated_at: _u, ...had } = live ?? was
+    set('times', id, { ...row, state: 'agreed' })
+    close()
+    say(`${span(hours)} approved`, { name: 'Undo', act: () => set('times', id, had) })
   }
   return (
     <Sheet
@@ -91,37 +133,35 @@ export function TimeForm({ was, job, day, staff }: { was?: Time; job?: ID; day?:
       {live?.state === 'queried' && <Note><b className="cp-b">{me.boss ? 'Your query' : 'Query from your manager'}</b><div>{live.query}</div></Note>}
       {locked && <Note as="good">This entry has been approved. Contact your manager if it needs to be changed.</Note>}
       {me.boss && !was && <Named label="Employee"><Who one value={[who]} set={([w]) => setWho(w)} among={people} /></Named>}
-      <Choose label="Job or activity" value={what} set={setWhat} options={choose} />
-      <Text label="Date" type="date" value={on} max={today()} set={setOn} disabled={locked} />
+      {locked ? <Named label="Job or activity"><div>{choose.find(([v]) => v === what)?.[1]}</div></Named> : <Choose label="Job or activity" value={what} set={setWhat} options={choose} hint={what ? undefined : 'Select a job or an activity.'} />}
+      <Text label="Date" type="date" value={on} max={today()} set={(v) => v && setOn(v)} disabled={locked} />
       <div className="cp-two half">
-        <Field label="Start">{(id) => <input id={id} type="time" className="cp-input" value={from} disabled={locked} onChange={(e) => setFrom(e.target.value)} />}</Field>
-        <Field label="End" bad={over ? 'The end must be after the start.' : late && 'The end cannot be in the future.'}>{(id) => <input id={id} type="time" className="cp-input" value={to} disabled={locked} onChange={(e) => setTo(e.target.value)} />}</Field>
+        <Field label="Start" bad={!from ? 'Enter a start time.' : ahead && 'The start cannot be in the future.'}>{(id) => <input id={id} type="time" className="cp-input" value={from} disabled={locked} onChange={(e) => setFrom(e.target.value)} />}</Field>
+        <Field label="End" hint={ends && nextDay(starts, ends)} bad={!from || ahead ? undefined : !to ? !running && 'Enter an end time.' : over ? 'The end must be after the start.' : late && 'The end cannot be in the future.'}>{(id) => <input id={id} type="time" className="cp-input" value={to} disabled={locked} onChange={(e) => setTo(e.target.value)} />}</Field>
       </div>
-      <div className="cp-field">
-        <span className="cp-label">Unpaid break</span>
-        <div className="cp-chips" role="group" aria-label="Breaks">
-          {[0, 15, 30, 45, 60].map((m) => <Chip key={m} on={rest === m} press={() => !locked && setRest(m)}>{m ? `${m} min` : 'None'}</Chip>)}
-        </div>
-      </div>
+      <Named label="Unpaid break">
+        <Breaks value={rest} set={setRest} usually={u.break_mins} disabled={locked} />
+        {allBreak && <div className="cp-hint bad" role="alert">The break is as long as the time worked.</div>}
+      </Named>
       {hours > 0 && <p className="cp-row far cp-total"><span className="cp-2">Total</span><b className="cp-b cp-num">{span(hours)}</b></p>}
       {other && <Note>This overlaps an existing entry: {timeOf(other.starts)} to {other.ends ? timeOf(other.ends) : 'now'}.</Note>}
       {off && <Note as="info">{mine ? 'You were' : 'This employee was'} {off.why} on this date.</Note>}
-      <Text label="Note" optional value={note} set={setNote} disabled={locked} />
+      <Area label="Note" optional rows={2} value={note} set={setNote} disabled={locked} />
       {me.boss && was && !running && was.staff_id !== me.id && live?.state !== 'agreed' && (
         ask === undefined ? (
           <div className="cp-btns">
-            <Btn onClick={() => (set('times', was.id, { state: 'agreed' }), close(), say('Approved'))}><CheckCheck size={16} />Approve</Btn>
+            <Btn disabled={!ready} onClick={approve}><CheckCheck size={16} />Approve{hours > 0 && ` ${span(hours)}`}</Btn>
             <Btn onClick={() => setAsk('')}><CircleHelp size={16} />Raise query</Btn>
           </div>
         ) : (
           <div className="cp-col">
             <Text label="Query" value={ask} set={setAsk} autoFocus />
-            <Btn as="lead" disabled={!ask.trim()} onClick={() => (set('times', was.id, { state: 'queried', query: ask.trim() }), close(), say('Query sent'))}>Send query</Btn>
+            <Btn as="lead" disabled={!ask.trim()} onClick={() => (set('times', was.id, { state: 'queried', query: ask.trim() }), close(), say('Query sent', { name: 'Undo', act: () => set('times', was.id, { state: live!.state, query: live!.query }) }))}>Send query</Btn>
           </div>
         )
       )}
-      {me.boss && live?.state === 'agreed' && <Btn as="soft" onClick={() => (set('times', was!.id, { state: 'sent' }), say('Approval withdrawn'))}>Withdraw approval</Btn>}
-      {was && !locked && <Btn as="bad" onClick={() => (del('times', was.id), close(), say('Time entry deleted', { name: 'Undo', act: () => add('times', was) }))}><Trash2 size={16} />Delete time entry</Btn>}
+      {me.boss && live?.state === 'agreed' && <Btn as="soft" onClick={() => (set('times', was!.id, { state: 'sent' }), say('Approval withdrawn', { name: 'Undo', act: () => set('times', was!.id, { state: 'agreed' }) }))}>Withdraw approval</Btn>}
+      {was && !locked && <Btn as="bad" onClick={() => (del('times', was.id), close(), say('Time entry deleted', { name: 'Undo', act: () => add('times', live ?? was) }))}><Trash2 size={16} />Delete time entry</Btn>}
     </Sheet>
   )
 }
@@ -138,11 +178,13 @@ function Days({ w, who }: { w: Week; who: ID }) {
   const jobs = useCp((s) => s.all.jobs)
   const p = useRow('people', who)
   const now = useNow()
+  const off = useOff(w.days[0].day)
   const most = Math.max(p ? dayHours(p) : 8, ...w.days.map((d) => d.hours))
   return (
     <Card className="none">
       {w.days.map((d) => {
         if (d.day > today()) return null
+        const why = off(who, d.day)
         const usually = p?.days.includes(weekday(d.day))
         if (!d.times.length && !usually) return null
         return (
@@ -158,16 +200,16 @@ function Days({ w, who }: { w: Week; who: ID }) {
             {d.times.map((t) => (
               <button key={t.id} type="button" className="cp-worked-one" onClick={() => open(<TimeForm was={t} />)}>
                 <span className="cp-num cp-2 cp-sm" style={{ width: 104 }}>{timeOf(t.starts)} to {t.ends ? timeOf(t.ends) : 'now'}</span>
-                <span className="cp-grow cp-cut">
-                  {t.job_id ? `${jobs[t.job_id]?.number ?? ''} ${jobs[t.job_id]?.title ?? 'Job'}` : TIME_KIND[t.kind]}
-                  {t.break_mins > 0 && <span className="cp-3 cp-sm"> less {t.break_mins} min</span>}
+                <span className="cp-grow cp-row wrap" style={{ gap: '0 6px' }}>
+                  <span className="cp-cut2">{t.job_id ? `${jobs[t.job_id]?.number ?? ''} ${jobs[t.job_id]?.title ?? 'Job'}` : TIME_KIND[t.kind]}</span>
+                  {t.break_mins > 0 && <span className="cp-3 cp-sm">less {t.break_mins} min</span>}
                 </span>
                 {t.state === 'queried' && <CircleAlert size={16} style={{ color: 'var(--bad)' }} />}
                 {t.state === 'agreed' && <CheckCheck size={16} style={{ color: 'var(--good)' }} />}
                 <span className="cp-num">{span(worked(t, now))}</span>
               </button>
             ))}
-            {!d.times.length && <p className="cp-3 cp-sm" style={{ marginTop: 6 }}>No time recorded</p>}
+            {(why || !d.times.length) && <p className="cp-3 cp-sm" style={{ marginTop: 6 }}>{why?.full ?? 'No time recorded'}</p>}
           </section>
         )
       })}
@@ -201,15 +243,15 @@ function MyHours() {
         <div className="cp-col">
           <Card title={thisWeek ? 'This week' : 'Selected week'} more={<Pill look={LOOK[w.state]}>{w.state === 'none' ? 'No time recorded' : TIME_STATE[w.state]}</Pill>}>
             <div className="cp-big">{span(w.hours)}</div>
-            <p className="cp-2" style={{ margin: '2px 0 10px' }}>{w.hours > want + 0.01 ? `${span(w.hours - want)} over contracted ${span(want)}` : `of ${span(want)} contracted`}</p>
-            <div className="cp-meter"><i style={{ width: `${Math.min(100, (w.hours / Math.max(1, want)) * 100)}%` }} /></div>
-            {looks.length > 0 && <p className="cp-2 cp-sm" style={{ marginTop: 12 }}>{looks.join('. ')}. Please check before submitting.</p>}
-            <Btn as="lead" full style={{ marginTop: 14 }} disabled={!toSend.length} onClick={() => (sendWeek(day), say('Timesheet submitted'))}>
+            {want > 0 && <p className="cp-2" style={{ margin: '2px 0 10px' }}>{w.hours > want + 0.01 ? `${span(w.hours - want)} over contracted ${span(want)}` : `of ${span(want)} contracted`}</p>}
+            {want > 0 && <div className="cp-meter"><i style={{ width: `${Math.min(100, (w.hours / Math.max(1, want)) * 100)}%` }} /></div>}
+            {looks.length > 0 && <p className="cp-2 cp-sm" style={{ marginTop: 12 }}>{looks.join('. ')}. Check before submitting.</p>}
+            <Btn as="lead" full style={{ marginTop: 14 }} disabled={!toSend.length} onClick={() => say('Timesheet submitted', { name: 'Undo', act: sendWeek(day) })}>
               {toSend.length ? (thisWeek ? 'Submit week to date' : 'Submit timesheet') : w.times.length ? 'Submitted' : 'Nothing to submit'}
             </Btn>
           </Card>
           {past.length > 0 && (
-            <Card className="none" title="Previous timesheets">
+            <Card className="none" title="Recent timesheets">
               <div className="cp-list">
                 {past.map((x) => (
                   <Item key={x.d} press={() => turn({ day: x.d })} className={monday(day) === x.d ? 'sel' : ''}>
@@ -238,8 +280,12 @@ function Everybody() {
     () => staff.filter((s) => s.active || times.some((t) => t.staff_id === s.id && monday(dayOf(t.starts)) === monday(day))).sort((a, b) => Number(a.boss) - Number(b.boss) || a.name.localeCompare(b.name)).map((s) => ({ s, w: weekFor(times, s.id, day, now) })).filter((r) => !r.s.boss || r.w.times.length),
     [staff, times, day, now],
   )
-  const waiting = rows.filter((r) => r.w.state === 'sent')
+  // what has been sent in is what is approved: the rest of a week that is still being worked is looked at when it has been
+  const sent = (w: Week) => w.times.filter((t) => t.state === 'sent')
+  const waiting = rows.filter((r) => sent(r.w).length)
+  const approve = (times: Time[], words: string) => say(words, { name: 'Undo', act: agreeAll(times) })
   const sum = rows.reduce((n, r) => n + r.w.hours, 0)
+  const off = useOff(day)
   // weeks before this one that are still waiting, so that none is forgotten
   const earlier = useMemo(() => [...new Set(times.filter((t) => t.state === 'sent').map((t) => monday(dayOf(t.starts))))].filter((d) => d !== monday(day)).sort(), [times, day])
   return (
@@ -250,7 +296,7 @@ function Everybody() {
       </Head>
       <div className="cp-row far wrap">
         <WeekNav day={day} />
-        {waiting.length > 0 && <Btn as="lead" onClick={() => (agreeAll(waiting.flatMap((r) => r.w.times)), say(`${waiting.length} ${waiting.length === 1 ? 'timesheet' : 'timesheets'} approved`))}><CheckCheck size={16} />Approve all submitted</Btn>}
+        {waiting.length > 0 && <Btn as="lead" onClick={() => approve(waiting.flatMap((r) => sent(r.w)), `${waiting.length} ${waiting.length === 1 ? 'timesheet' : 'timesheets'} approved`)}><CheckCheck size={16} />Approve all submitted</Btn>}
       </div>
       {earlier.length > 0 && (
         <div className="cp-chips">
@@ -259,7 +305,7 @@ function Everybody() {
         </div>
       )}
       <Card className="none">
-        <div className="cp-table-wrap">
+        {rows.length > 0 && <div className="cp-table-wrap">
           <table className="cp-table cp-hours">
             <thead>
               <tr>
@@ -273,30 +319,38 @@ function Everybody() {
               {rows.map(({ s, w }) => {
                 const p = people[s.id]
                 const looks = lookAt(w, p)
+                // what Approve leaves out is said beside it
+                const rest = (state: TimeState, words: string) => { const n = total(w.times.filter((t) => t.ends && t.state === state)); return sent(w).length && n ? [`${span(n)} ${words}`] : [] }
+                const words = [...looks, ...rest('open', 'not submitted yet'), ...rest('queried', 'with a query raised')]
+                const show = () => go('times', { id: s.id, day })
                 return (
-                  <tr key={s.id} className="press" onClick={() => go('times', { id: s.id, day })}>
+                  <Fragment key={s.id}>
+                  <tr className="press" onClick={show}>
                     <th>
                       <button type="button" className="cp-row"><Face who={s.id} size="s" />{firstName(s)}</button>
                     </th>
-                    {w.days.map((d) => <td key={d.day} className={cls('n each', d.day === today() && 'now', !d.hours && 'cp-3')}>{d.hours ? span(d.hours) : d.day < today() && p?.days.includes(weekday(d.day)) ? '–' : ''}</td>)}
-                    <td className="n"><b>{span(w.hours)}</b>{looks.length > 0 && <CircleAlert size={15} className="cp-look-at" aria-label={looks.join('. ')} />}</td>
-                    <td className="n" onClick={(e) => w.state === 'sent' && e.stopPropagation()}>
-                      {w.state === 'sent' ? <Btn small as="lead" onClick={() => (agreeAll(w.times), say(`Timesheet approved for ${firstName(s)}`))}>Approve</Btn> : <Pill look={LOOK[w.state]}>{w.state === 'none' ? 'No time recorded' : w.state === 'open' ? 'Not submitted' : w.state === 'queried' ? 'Query raised' : 'Approved'}</Pill>}
+                    {w.days.map((d) => {
+                      const why = !d.hours && p?.days.includes(weekday(d.day)) ? off(s.id, d.day) : undefined
+                      return <td key={d.day} className={cls('n each', d.day === today() && 'now', !d.hours && 'cp-3', why && 'cp-xs')} title={why?.full}>{d.hours ? span(d.hours) : (why?.short ?? (d.day < today() && p?.days.includes(weekday(d.day)) ? '–' : ''))}</td>
+                    })}
+                    <td className="n"><b>{span(w.hours)}</b>{looks.length > 0 && <CircleAlert size={15} className="cp-look-at" aria-hidden="true" />}</td>
+                    <td className="n" onClick={(e) => sent(w).length && e.stopPropagation()}>
+                      {sent(w).length ? <Btn small as="lead" onClick={() => approve(sent(w), `Timesheet approved for ${firstName(s)}`)}>Approve</Btn> : <Pill look={LOOK[w.state]}>{HOW[w.state]}</Pill>}
                     </td>
                   </tr>
+                  {words.length > 0 && <tr className="press cp-also" onClick={show}><td colSpan={10}>{words.join('. ')}.</td></tr>}
+                  </Fragment>
                 )
               })}
             </tbody>
             <tfoot><tr><th>Total</th><td colSpan={7} className="each" /><td className="n"><b>{span(sum)}</b></td><td /></tr></tfoot>
           </table>
-        </div>
+        </div>}
         {!rows.length && <Empty icon={<Clock />} title="No time recorded this week" />}
       </Card>
     </div>
   )
 }
-/** 7.5 for 7 h 30: a column of figures is quicker to read, and is what goes in a wages sheet. */
-const tidy = (h: number) => (Math.round(h * 100) / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 })
 
 function TheirWeek({ id }: { id: ID }) {
   const day = useNav((s) => s.at.day) ?? today()
@@ -314,89 +368,18 @@ function TheirWeek({ id }: { id: ID }) {
         <Face who={id} size="l" />
         <div className="cp-grow">
           <h1 className="cp-title">{s.name}</h1>
-          <div className="cp-2" style={{ marginTop: 2 }}>{span(w.hours)}{p && ` of ${span(expected(p))} contracted`}</div>
+          <div className="cp-2" style={{ marginTop: 2 }}>{span(w.hours)}{!!p && expected(p) > 0 && ` of ${span(expected(p))} contracted`}</div>
         </div>
+        <Pill look={LOOK[w.state]}>{HOW[w.state]}</Pill>
       </div>
       <div className="cp-row far wrap">
         <WeekNav day={day} />
         <div className="cp-btns">
-          {open_.length > 0 && <Btn as="lead" onClick={() => (agreeAll(open_), say('Approved'))}><CheckCheck size={16} />Approve timesheet</Btn>}
+          {open_.length > 0 && <Btn as="lead" onClick={() => say(`Timesheet approved for ${firstName(s)}`, { name: 'Undo', act: agreeAll(open_) })}><CheckCheck size={16} />Approve {span(total(open_))}</Btn>}
         </div>
       </div>
       {looks.length > 0 && <Note>{looks.join('. ')}.</Note>}
       <Days w={w} who={id} />
     </div>
-  )
-}
-
-/** What everybody is due for a stretch of time, to pay them by or to send to whoever does it. */
-function Wages() {
-  const [which, setWhich] = useState<'last-week' | 'week' | 'last-month' | 'month' | 'own'>('last-week')
-  const [own, setOwn] = useState({ from: firstOf(today()), to: today() })
-  const t = today()
-  const [from, to] = which === 'week' ? [monday(t), t] : which === 'last-week' ? [addDays(monday(t), -7), addDays(monday(t), -1)] : which === 'month' ? [firstOf(t), t] : which === 'last-month' ? [firstOf(addMonths(t, -1)), lastOf(addMonths(t, -1))] : [own.from, own.to]
-  const all = useCp((s) => s.all)
-  const inside = (d: Day | null) => !!d && d >= from && d <= to
-  const times = Object.values(all.times).filter((x) => x.ends && inside(dayOf(x.starts)))
-  const rows = Object.values(all.staff)
-    .map((s: Staff) => {
-      const theirs = times.filter((x) => x.staff_id === s.id)
-      const hours = total(theirs)
-      const agreed = total(theirs.filter((x) => x.state === 'agreed'))
-      const rate = Number(all.pay[s.id]?.hour_pence ?? 0)
-      const due = Object.values(all.awards).filter((a) => a.staff_id === s.id && !a.paid_on && dayOf(a.created_at) <= to)
-      const bonus = due.filter((a) => a.paid_by === 'wages').reduce((n, a) => n + Number(a.pence), 0)
-      // by bank transfer, in cash or as a voucher: owed to them, but no part of what goes in their wages
-      const apart = due.filter((a) => a.paid_by !== 'wages').reduce((n, a) => n + Number(a.pence), 0)
-      const costs = Object.values(all.costs).filter((c) => c.staff_id === s.id && c.state === 'agreed').reduce((n, c) => n + Number(c.pence), 0)
-      return { s, hours, agreed, rate, pay: Math.round(hours * rate), bonus, apart, costs }
-    })
-    .filter((r) => r.hours || r.bonus || r.apart || r.costs)
-    .sort((a, b) => a.s.name.localeCompare(b.s.name))
-  const each = () =>
-    csv(`Timesheet entries ${from} to ${to}`, ['Name', 'Date', 'Start', 'End', 'Break (minutes)', 'Hours', 'Activity', 'Job', 'Status', 'Note'], times.sort((a, b) => a.staff_id.localeCompare(b.staff_id) || (a.starts < b.starts ? -1 : 1)).map((x) => [all.staff[x.staff_id]?.name, dayOf(x.starts), timeOf(x.starts), timeOf(x.ends!), x.break_mins, Math.round(worked(x) * 100) / 100, TIME_KIND[x.kind], x.job_id ? `${all.jobs[x.job_id]?.number} ${all.jobs[x.job_id]?.title}` : '', TIME_STATE[x.state], x.note]))
-  const sums = () => csv(`Payroll summary ${from} to ${to}`, ['Name', 'Hours', 'Approved hours', 'Rate', 'Pay', 'Bonuses with wages', 'Unpaid expenses', 'Total', 'Bonuses paid separately'], rows.map((r) => [r.s.name, Math.round(r.hours * 100) / 100, Math.round(r.agreed * 100) / 100, r.rate / 100, r.pay / 100, r.bonus / 100, r.costs / 100, (r.pay + r.bonus + r.costs) / 100, r.apart / 100]))
-  return (
-    <Sheet
-      wide
-      loses={false}
-      title="Payroll export"
-      foot={
-        <>
-          <Btn disabled={!times.length} onClick={each}>Export all entries</Btn>
-          <Btn as="lead" disabled={!rows.length} onClick={sums}><Download size={16} />Export summary</Btn>
-        </>
-      }
-    >
-      <Seg label="Period" value={which} set={setWhich} options={[['last-week', 'Last week'], ['week', 'This week'], ['last-month', 'Last month'], ['month', 'This month'], ['own', 'Custom']]} />
-      {which === 'own' && (
-        <div className="cp-two half">
-          <Text label="From" type="date" value={own.from} set={(v) => v && setOwn({ ...own, from: v })} />
-          <Text label="To" type="date" value={own.to} set={(v) => v && setOwn({ ...own, to: v })} />
-        </div>
-      )}
-      <p className="cp-2">{between(from, to)}</p>
-      <Card className="none">
-        <div className="cp-table-wrap">
-          <table className="cp-table">
-            <thead><tr><th>Name</th><th className="n">Hours</th><th className="n">Pay</th><th className="n">Bonuses</th><th className="n">Expenses</th><th className="n">Total</th></tr></thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.s.id}>
-                  <th>{r.s.name}</th>
-                  <td className="n">{tidy(r.hours)}{r.agreed < r.hours - 0.001 && <span className="cp-3 cp-sm"> ({tidy(r.hours - r.agreed)} not approved)</span>}</td>
-                  <td className="n">{r.rate ? pounds(r.pay) : <span className="cp-3">No rate set</span>}</td>
-                  <td className="n">{r.bonus ? pounds(r.bonus) : ''}{r.apart > 0 && <span className="cp-3 cp-sm" style={{ display: 'block' }}>{pounds(r.apart)} separately</span>}</td>
-                  <td className="n">{r.costs ? pounds(r.costs) : ''}</td>
-                  <td className="n"><b>{pounds(r.pay + r.bonus + r.costs)}</b></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!rows.length && <Empty title="No time recorded in this period" />}
-      </Card>
-      <p className="cp-hint">Gross pay is recorded hours multiplied by the hourly rate on each employee’s profile. {rows.some((r) => r.apart) && 'Bonuses marked “separately” are paid by bank transfer, cash or voucher and are not in the total. '}This summary is for reference and is not a payslip.</p>
-    </Sheet>
   )
 }

@@ -6,9 +6,11 @@ import { ArrowRight, Zap } from 'lucide-react'
 import type { ReactNode } from 'react'
 import logo from '../certiphase/ui/logo.svg'
 import { useStore, type UI } from '../model/store'
+import type { ID } from '../model/types'
 import { NewerLine } from '../ui/NewerLine'
 import { useAccount } from './state'
 import './team.css'
+import { jobsOf, useTheirs } from './theirs'
 
 /** The page of EProject that was left, to be put back on it, whichever way it was left. */
 let left: UI['screen'] = 'home'
@@ -29,11 +31,29 @@ export function toEProject(): void {
   if (ui.screen !== 'certiphase') return
   setUi({ screen: left === 'project' && !project ? 'home' : left })
 }
-/** To a customer's page there. */
-export async function openCustomer(id: string): Promise<void> {
+const openThere = (page: 'client' | 'job') => async (id: string): Promise<void> => {
   const { arriveAt } = await import('../certiphase')
-  arriveAt({ page: 'client', id })
+  arriveAt({ page, id })
   toCertiphase()
+}
+/** To a customer's page there, or to a job's. */
+export const openCustomer = openThere('client')
+const openJobThere = openThere('job')
+
+/** On the page of a job: the one there that it is, how that stands, and the way to it. Nothing, for whoever has not got the company's jobs on both sides. */
+export function JobThere({ id }: { id: ID }) {
+  useTheirs((s) => s.jobs)
+  useAccount((s) => s.me)
+  return jobsOf(id).map((j) => (
+    <div key={j.id} className="note-line soft">
+      <span>
+        Certiphase job {j.number} · {j.says}
+      </span>
+      <button type="button" className="btn sm" onClick={() => void openJobThere(j.id)}>
+        Open in Certiphase
+      </button>
+    </div>
+  ))
 }
 const leave = () => (out ? out(toEProject) : toEProject())
 

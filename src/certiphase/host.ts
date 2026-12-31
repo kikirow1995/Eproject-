@@ -2,8 +2,21 @@
 // demo it is src/demo/main.tsx.
 
 import type { Backend } from './data/backend'
-import type { Client, ID, Job } from './model/types'
+import type { Client, Day, ID, Job } from './model/types'
 
+/** What there is on a job in EProject, to be said on the one here. Only what there is anything of. */
+export interface OnIt {
+  /** Certificates that have been issued there and still stand, the latest first. */
+  certs?: { kind: string; on: Day | null }[]
+  /** Certificates that have been started there and not issued. */
+  drafts?: number
+  /** The quote or the invoice that it has got to. Only for the creator. */
+  paper?: Pick<Paper, 'kind' | 'number' | 'step'>
+  /** Notes and faults there that are still to be dealt with. */
+  open?: number
+  /** How far on the work is there, out of a hundred. */
+  progress?: number
+}
 /** A job drawn up in EProject. */
 export interface Drawn {
   id: string
@@ -15,6 +28,31 @@ export interface Drawn {
   updated: number
   /** Only an example that comes with the app. */
   sample?: boolean
+  /** The work is finished there, or has been paid for: the last day that anything was done on it, as far as that is known. */
+  done?: Day
+  has?: OnIt
+}
+/** A quote or an invoice made in EProject. All of it is in pence. */
+export interface Paper {
+  id: string
+  kind: 'quote' | 'invoice'
+  number: string
+  /** What it is for, where that has been given a name. */
+  title: string
+  step: 'draft' | 'sent' | 'accepted' | 'declined' | 'paid'
+  /** The day it was sent or answered. For an invoice, the date on it. */
+  on: Day | null
+  /** Before VAT. */
+  net: number
+  vat: number
+  /** Only for an invoice: what has been paid of it, and the quote that it asks for some of, before the last one asks for the rest. */
+  paid?: number
+  of?: string
+}
+/** What a job here says of itself that a job there says as well. */
+export interface JobSaid {
+  job: Pick<Job, 'number' | 'title' | 'kind' | 'site' | 'address' | 'postcode' | 'contact' | 'contact_phone' | 'access' | 'about'>
+  client: Client | undefined
 }
 /** A certificate that has been issued in EProject. */
 export interface Issued {
@@ -51,6 +89,19 @@ export interface Pdf {
   close(): void
 }
 
+/** A certificate that is only in one of the two, and stays so until something is put right. */
+export interface Stuck {
+  id: string
+  /** What it is, and whose. */
+  name: string
+  /** Nobody is named on it there, there is no document with it here, or it was tried and could not be done. */
+  why: 'unnamed' | 'bare' | 'failed'
+  /** What went wrong, where that can be said in words. */
+  said?: string
+  /** What it goes by there, or else here: where it is, to be put right. */
+  there?: string
+  here?: ID
+}
 /** How the two are getting on with being kept the same: customers, and certificates with whoever they are for. */
 export interface Linked {
   busy: boolean
@@ -63,20 +114,18 @@ export interface Linked {
   certs: number
   /** Certificates still to be copied, one way or the other. */
   left: number
-  /** Certificates that cannot be, until something is put right: nobody is named on it there, there is no document with it here, or it could not be read. */
-  unnamed: number
-  bare: number
-  failed: number
+  /** The ones that cannot be. One that was tried is tried again in an hour. */
+  stuck: Stuck[]
   /** Deleted here since, and so not copied again. */
   gone: number
 }
 
-/** A certificate that is filed here, as it is asked about there. */
 /** What was in the way of one, in words to be shown. `lost`: there is no copy of its PDF to be had, and it can be done with one that is chosen by hand. */
 export interface NotTurned {
   why: string
   lost?: true
 }
+/** A certificate that is filed here, as it is asked about there. */
 export interface Held {
   id: string
   /** What it goes by there, or went by. */
@@ -163,6 +212,10 @@ export interface Host {
     /** What the company charges. Only for the creator. */
     rates?(): Rates | undefined
     jobs(): Drawn[]
+    /** Told when anything in that list has changed. */
+    watch?(told: () => void): () => void
+    /** What has become of one that is not on that list. 'unsent': it is still only on the device that it was made on. 'coming': it is on its way to this one. It fails where there is no telling for want of a signal. Only for the creator. */
+    lost?(id: string): Promise<'deleted' | 'unsent' | 'coming'>
     /** Who one of them is for, and all that is written down about them. */
     client(id: string): Promise<Pick<Client, 'name' | 'phone' | 'email' | 'address' | 'postcode'> | undefined>
     /** Open one there, with a way back here kept in sight. */
@@ -171,6 +224,10 @@ export interface Host {
     make(job: Job, client: Client | undefined): Promise<string>
     /** Give a job there the number it has here. */
     number(id: string, ref: string): Promise<void>
+    /** Put right what a job there says of itself, where what is said here has been changed: only that, and nothing that has been written there since. Gives the way back, or nothing where there was nothing to put right. Only for the creator. */
+    change?(id: string, was: JobSaid, is: JobSaid): Promise<(() => Promise<void>) | undefined>
+    /** The quotes and the invoices on one, the first made first. Only for the creator. */
+    papers?(id: string): Promise<Paper[]>
     certs(id: string): Promise<Issued[]>
     pdf(id: string, cert: string): Promise<{ blob: Blob; name: string }>
   }

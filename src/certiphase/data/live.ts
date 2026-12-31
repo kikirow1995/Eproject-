@@ -16,6 +16,9 @@ interface Wrong {
   details?: string | null
 }
 
+/** It did not get through, or had no proper answer. What a browser or a server says about that itself means nothing to whoever it is shown to. */
+const notNow = (status: number): Away => new Away(status >= 400 ? 'That could not be done just now. Try again in a minute.' : undefined)
+
 /** What went wrong, as one of the things the store knows what to do with. */
 export function whatWrong(e: Wrong, status = 0): Error {
   const code = e.code ?? ''
@@ -26,15 +29,31 @@ export function whatWrong(e: Wrong, status = 0): Error {
   if (code === '23505') return new Refused(/number/.test(`${said} ${e.details}`) ? 'That job number is already in use. Choose another.' : 'That record already exists.')
   if (code === '23503') return new Refused('The record this belonged to has been deleted, so it could not be saved.')
   // a pass that has run out is renewed by the library, and the next try goes through
-  if (code.startsWith('PGRST3') || status === 401) return new Away(said)
+  if (code.startsWith('PGRST3') || status === 401) return notNow(401)
   if (/^(22|23)/.test(code) || code.startsWith('PGRST') || (status >= 400 && status < 500 && status !== 408 && status !== 429)) return new Refused('That could not be saved. Check the details and try again.')
-  return new Away(said || 'No connection')
+  return notNow(status)
 }
 
-export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<string, unknown>) => Promise<T>): Backend {
+/** A change with no answer is given up on, and sent again. It is really stopped: arriving after all, it would undo what was done after it. */
+const inTime = (): AbortSignal => {
+  const c = new AbortController()
+  setTimeout(() => c.abort(), 45_000)
+  return c.signal
+}
+
+export function live(db: SupabaseClient, asked: <T>(fn: 'people', body: Record<string, unknown>) => Promise<T>): Backend {
+  /** It puts whatever it will not do into words of its own. With no signal there are only the browser's. */
+  const people = async <T>(body: Record<string, unknown>): Promise<T> => {
+    try {
+      return await asked<T>('people', body)
+    } catch (e) {
+      throw e instanceof TypeError ? new Away() : e
+    }
+  }
   const table = (t: Table) => `cp_${t}`
-  const rpc = async <T>(fn: string, args: Record<string, unknown> = {}): Promise<T> => {
-    const { data, error, status } = await db.rpc(fn, args)
+  const rpc = async <T>(fn: string, args: Record<string, unknown> = {}, stop?: AbortSignal): Promise<T> => {
+    const going = db.rpc(fn, args)
+    const { data, error, status } = await (stop ? going.abortSignal(stop) : going)
     if (!error) return data as T
     if (error.code === '42501') throw new NotOnTeam(error.message)
     throw whatWrong(error, status)
@@ -46,7 +65,7 @@ export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<str
     if (status === 413 || /size|too large/i.test(e.message)) return new Refused('That file is too large. The maximum size is 25 MB.')
     if (status === 415 || /mime/i.test(e.message)) return new Refused('That file type is not supported. Use an image, a PDF, or a Word or Excel file.')
     if (status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429) return new Refused('That file could not be saved.')
-    return new Away(e.message)
+    return notNow(status)
   }
   return {
     pull: (since, only) => rpc<Pulled>('cp_pull', { since: since ?? null, only_these: only ?? null }),
@@ -55,23 +74,23 @@ export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<str
         const row = { ...op.row, id: op.key }
         // these go by what they are about, so another device may have put the same one in already: the last word is the one that counts
         if (SAME.includes(op.t)) {
-          const { error, status } = await db.from(table(op.t)).upsert(row)
+          const { error, status } = await db.from(table(op.t)).upsert(row).abortSignal(inTime())
           if (error) throw whatWrong(error, status)
           return
         }
-        const { error, status } = await db.from(table(op.t)).insert(row)
+        const { error, status } = await db.from(table(op.t)).insert(row).abortSignal(inTime())
         // it had gone the last time after all, and only the answer was lost
         if (error && !(error.code === '23505' && /\(id\)/.test(`${error.details}`))) throw whatWrong(error, status)
         return
       }
       if (op.do === 'del') {
-        const { error, status } = await db.from(table(op.t)).delete().eq('id', op.key)
+        const { error, status } = await db.from(table(op.t)).delete().eq('id', op.key).abortSignal(inTime())
         if (error) throw whatWrong(error, status)
         return
       }
       // anybody can say what is wrong with a van, though the rest about it is not theirs to change
-      if (op.t === 'kit' && Object.keys(op.row).every((k) => k.startsWith('fault'))) return void (await rpc('cp_fault', { kit: op.key, words: op.row.fault ?? '' }))
-      const { error, status } = await db.from(table(op.t)).update(op.row).eq('id', op.key)
+      if (op.t === 'kit' && Object.keys(op.row).every((k) => k.startsWith('fault'))) return void (await rpc('cp_fault', { kit: op.key, words: op.row.fault ?? '' }, inTime()))
+      const { error, status } = await db.from(table(op.t)).update(op.row).eq('id', op.key).abortSignal(inTime())
       if (error) throw whatWrong(error, status)
     },
     measures: (from_on, to_on) => rpc<Measure[]>('cp_measures', { from_on, to_on }),
@@ -82,8 +101,9 @@ export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<str
     },
     async getFile(path) {
       const { data, error } = await files.download(path)
-      if (error) throw fileWrong(error)
-      return data
+      if (!error) return data
+      const why = fileWrong(error)
+      throw why instanceof Refused ? new Refused('That file could not be found.') : why
     },
     async tidy() {
       const loose = await rpc<string[]>('cp_loose')
@@ -106,11 +126,11 @@ export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<str
         return staff.map((a) => ({ id: a.id, name: '', email: a.email, kind: 'engineer', ours: true, company: '', certiphase: a.open, eproject: a.open && a.engineer, staff: true, joined: a.joined, seen_at: a.seen_at, old: true }))
       }
     },
-    invite: (who) => ask<Invited>('people', { do: 'invite', role: 'employee', asks: true, ...who }),
-    link: async (id: ID) => (await ask<{ link: string }>('people', { do: 'link', id })).link,
+    invite: (who) => people<Invited>({ do: 'invite', role: 'employee', asks: true, ...who }),
+    link: async (id: ID) => (await people<{ link: string }>({ do: 'link', id })).link,
     give: async (id, what) => {
       try {
-        await ask('people', { do: 'access', id, ...what })
+        await people({ do: 'access', id, ...what })
       } catch (e) {
         // as a server from before this could be asked puts it
         if (e instanceof Error && /no such thing to do/i.test(e.message)) throw new Refused('Your account system needs one update before access can be changed here. In GitHub, open the EProject repository, go to Actions, choose “Set up accounts” and select “Run workflow”.')
@@ -119,7 +139,8 @@ export function live(db: SupabaseClient, ask: <T>(fn: 'people', body: Record<str
     },
     feedback: {
       async list() {
-        const { data, error, status } = await db.from('feedback').select('*').order('sent_at', { ascending: false }).limit(500)
+        // with no signal it is said at once, and not after the seven seconds that it is tried again for
+        const { data, error, status } = await db.from('feedback').select('*').order('sent_at', { ascending: false }).limit(500).retry(navigator.onLine !== false)
         if (error) throw whatWrong(error, status)
         return data as Feedback[]
       },

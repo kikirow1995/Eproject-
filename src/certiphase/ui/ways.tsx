@@ -1,9 +1,9 @@
 // Where everything is: the pages there are for the creator, and for everybody else.
 
-import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, CloudOff, FileBadge, FolderOpen, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Archive, AppWindow, BriefcaseBusiness, CalendarDays, CalendarOff, ChartColumn, Clock, FileBadge, FolderOpen, IdCard, LayoutDashboard, ListTodo, type LucideIcon, Megaphone, MessageSquareText, ReceiptText, Settings, Target, Truck, UserRound, Users, Wallet } from 'lucide-react'
 import { useWaiting } from '../data/feedback'
 import { stop, theHost, useCp } from '../data/store'
+import { naming, toGo } from '../data/waiting'
 import type { Counts } from './counts'
 import { sure } from './kit'
 import { leaveFor, oops, type Page } from './nav'
@@ -103,7 +103,7 @@ export const phoneWays = (boss: boolean): (Way | null)[] => {
 }
 const TITLES: Partial<Record<Page, string>> = { job: 'Job', client: 'Client', person: 'Employee', more: 'Menu', alerts: 'Notifications', me: 'My profile' }
 /** The top of a phone has no room for some of their names. */
-const SHORT: Partial<Record<Page, string>> = { bills: 'Invoices', kit: 'Equipment' }
+const SHORT: Partial<Record<Page, string>> = { bills: 'Invoices', costs: 'Expenses', kit: 'Equipment' }
 export const titleOf = (page: Page, boss: boolean): string => SHORT[page] ?? waysFor(boss).flatMap((g) => g.ways).find((w) => w.page === page)?.name ?? TITLES[page] ?? BOSS.flatMap((g) => g.ways).find((w) => w.page === page)?.name ?? ''
 
 /** Out of the section and back to the rest of the app. */
@@ -116,16 +116,11 @@ export const toItsFeedback = () => void leaveFor(() => theHost().feedback?.(), t
 
 /** Out, once everything that was done has gone. */
 export function signOut(): void {
-  const n = useCp.getState().queue.length + useWaiting.getState().list.length
+  const w = toGo(useCp.getState().queue)
+  const said = useWaiting.getState().list.length
+  const n = w.n + said
   const out = () => void stop().then(() => theHost().signOut())
   if (!n) return out()
-  sure({ title: 'Unsaved changes', children: `${n} ${n === 1 ? 'change' : 'changes'} made offline ${n === 1 ? 'has' : 'have'} not been uploaded yet and will be lost if you sign out now.`, yes: 'Sign out anyway', no: 'Stay signed in', as: 'stop', act: out })
+  sure({ title: 'Not uploaded yet', children: `${naming({ ...w, changes: w.changes + said })} made on this device ${n === 1 ? 'has' : 'have'} not been uploaded yet, and will be lost if you sign out now.`, yes: 'Sign out anyway', no: 'Stay signed in', as: 'stop', act: out })
 }
-
-export const Offline = ({ n }: { n: number }): ReactNode => (
-  <div className="cp-row cp-sm" style={{ color: 'var(--rail-ink)', padding: '0 10px' }}>
-    <CloudOff size={16} />
-    {n ? `Offline: ${n} ${n === 1 ? 'change' : 'changes'} to upload` : 'Offline'}
-  </div>
-)
 

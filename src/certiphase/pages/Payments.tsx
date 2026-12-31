@@ -2,9 +2,9 @@
 
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { add, del, set, useFull, useRow, useRows } from '../data/store'
+import { add, change, del, set, useFull, useRow, useRows } from '../data/store'
 import { PAY_WAY } from '../model/choices'
-import { balance, owed, pounds, received } from '../model/money'
+import { balance, leftAfter, owed, pounds, received } from '../model/money'
 import type { ID, Payment, PayWay } from '../model/types'
 import { full, today } from '../model/when'
 import { Btn, Card, Chip, Empty, Item, Named, Note, Pill, Pounds, Sheet, Text, Toggle } from '../ui/kit'
@@ -12,31 +12,36 @@ import { close, open, say } from '../ui/nav'
 
 export const usePaid = (job: ID): Payment[] => useRows('payments').filter((p) => p.job_id === job).sort((a, b) => (a.on_day === b.on_day ? (a.created_at < b.created_at ? -1 : 1) : a.on_day < b.on_day ? -1 : 1))
 
-export function TakePayment({ job, was }: { job: ID; was?: Payment }) {
+export function TakePayment({ job, was, sum }: { job: ID; was?: Payment; /** What has come in, where that is known. If not, it is taken to be all that is owed. */ sum?: number }) {
   const m = useRow('money', job)
   const j = useRow('jobs', job)
   const had = usePaid(job)
-  const left = Math.max(0, owed(m) - received(had.filter((p) => p.id !== was?.id)))
+  const others = had.filter((p) => p.id !== was?.id)
+  const left = Math.max(0, leftAfter(m, others, 0))
   const [back, setBack] = useState((was?.pence ?? 0) < 0)
-  const [pence, setPence] = useState<number | null>(was ? Math.abs(was.pence) : left || null)
+  const [pence, setPence] = useState<number | null>(was ? Math.abs(was.pence) : (sum ?? (left || null)))
   const [on, setOn] = useState(was?.on_day ?? today())
   const [how, setHow] = useState<PayWay>(was?.how ?? 'bank')
   const [note, setNote] = useState(was?.note ?? '')
   const full_ = useFull()
   const save = () => {
+    let undo: () => void
     if (!full_) {
       // an account from before payments were kept has only the day it was paid
-      if (m) set('money', job, { paid_on: on })
-      else add('money', { id: job, paid_on: on })
+      if (!m) add('money', { id: job, paid_on: on })
+      undo = m ? change('money', job, { paid_on: on }) : () => set('money', job, { paid_on: null })
     } else {
       const row = { on_day: on || today(), pence: (back ? -1 : 1) * (pence ?? 0), how, note: note.trim() }
-      if (was) set('payments', was.id, row)
-      else add('payments', { job_id: job, ...row })
+      if (was) undo = change('payments', was.id, row)
+      else {
+        const id = add('payments', { job_id: job, ...row })
+        undo = () => del('payments', id)
+      }
     }
     close()
-    say(was ? 'Payment updated' : back ? 'Refund recorded' : 'Payment recorded')
+    say(was ? 'Payment updated' : back ? 'Refund recorded' : 'Payment recorded', { name: 'Undo', act: undo })
   }
-  const after = left - (back ? -1 : 1) * (pence ?? 0)
+  const after = leftAfter(m, others, (back ? -1 : 1) * (pence ?? 0))
   return (
     <Sheet mid title={was ? 'Payment' : 'Record payment'} foot={<Btn as="lead" big disabled={!on || (full_ && !pence)} onClick={save}>{was ? 'Save' : back ? 'Record refund' : 'Record payment'}</Btn>}>
       {j && <p className="cp-2">{j.number}{owed(m) > 0 && `, invoice total ${pounds(owed(m))}`}</p>}
@@ -51,7 +56,7 @@ export function TakePayment({ job, was }: { job: ID; was?: Payment }) {
           </Named>
           <Text label="Reference or note" optional value={note} set={(x) => setNote(x.slice(0, 300))} placeholder="For example, deposit" />
           <Toggle on={back} set={setBack}>This is a refund to the customer</Toggle>
-          {owed(m) > 0 && !!pence && <Note as={after > 0 ? 'info' : 'good'}>{after > 0 ? `${pounds(after)} will still be outstanding.` : after < 0 ? `This is ${pounds(-after)} more than the invoice total.` : 'This settles the invoice in full.'}</Note>}
+          {owed(m) > 0 && !!pence && <Note as={after ? 'info' : 'good'}>{after > 0 ? `${pounds(after)} will still be outstanding.` : after < 0 ? `Payments will come to ${pounds(-after)} more than the invoice total.` : 'This settles the invoice in full.'}</Note>}
         </>
       ) : (
         <Text label="Date paid" type="date" value={on} set={setOn} />

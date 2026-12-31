@@ -1,0 +1,169 @@
+// What EProject has for a job here: in a few words what there is on it, and what of its quotes and invoices is not written
+// down here yet. None of it is written down by itself. Each is offered, for the creator to press.
+
+import type { Drawn, OnIt, Paper } from '../host'
+import { sumOf } from './charge'
+import { shortKind } from './choices'
+import { byNewest, clientOf, placeOf, plainCode, plainName } from './jobs'
+import { balance, owed, pounds, received } from './money'
+import type { Charge, Client, Day, ID, Job, Money, Payment } from './types'
+import { dated, today } from './when'
+
+const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const NAME: Record<Paper['kind'], string> = { quote: 'Quote', invoice: 'Invoice' }
+const called = (x: Pick<Paper, 'kind' | 'number' | 'step'>) => `${NAME[x.kind]} ${x.number}`.trim() + ` ${x.step}`
+
+/** What there is on the project of a job: "EICR issued 3 Dec. Quote Q0031 accepted. 4 notes and faults to deal with." */
+export function onItSaid(has: OnIt | undefined, now = today()): string {
+  const [last, ...more] = has?.certs ?? []
+  return [
+    last && `${shortKind(last.kind)} issued${last.on ? ` ${dated(last.on, now)}` : ''}${more.length ? `, with ${some(more.length, 'more certificate')}` : ''}`,
+    has?.drafts && `${some(has.drafts, 'certificate')} not issued yet`,
+    has?.paper && called(has.paper),
+    has?.progress && `Work ${has.progress}% complete`,
+    has?.open && `${has.open} ${has.open === 1 ? 'note or fault' : 'notes and faults'} to deal with`,
+  ].filter((x) => !!x).map((x) => `${x}.`).join(' ')
+}
+
+/** Whether a job says something else now that its project says as well. Not its number, which goes over by itself, and not what is only for whoever works here: how to get in, and who to ask for. */
+export const saysMore = (was: Job, is: Job): boolean =>
+  (['title', 'site', 'address', 'postcode', 'about'] as const).some((k) => was[k].trim() !== is[k].trim()) || (was.client_id !== is.client_id && !!is.client_id) || (!is.title.trim() && was.kind !== is.kind)
+
+/** What a project is called. EProject lets somebody take the name off one. */
+export const nameOf = (d: Pick<Drawn, 'name'>): string => d.name.trim() || 'Untitled job'
+/** The projects that a job here may well be: for the same client, or at the same place where it has no client, and on no job here yet. The ones at the same place come first. */
+export function couldBe(job: Job, client: Client | undefined, jobs: readonly Pick<Job, 'eproject'>[], drawn: readonly Drawn[]): Drawn[] {
+  const code = plainCode(placeOf(job, client).postcode)
+  const name = plainName(client?.name ?? '')
+  const taken = new Set(jobs.map((j) => j.eproject))
+  const near = (d: Drawn) => Number(!!code && plainCode(d.postcode) === code)
+  return drawn.filter((d) => !d.sample && !taken.has(d.id) && (name ? plainName(d.client) === name : near(d) > 0)).sort((a, b) => near(b) - near(a) || b.updated - a.updated)
+}
+/** The other way about: the job here that a project may well be already, though nobody has said so. For the same client and at the same place, and the last of them that was made. */
+export function jobOf(d: Drawn, jobs: readonly Job[], clients: Readonly<Record<ID, Client>>): Job | undefined {
+  const [code, name] = [plainCode(d.postcode), plainName(d.client)]
+  if (!code || !name) return undefined
+  const same = jobs.filter((j) => {
+    const c = clientOf(j, clients)
+    return !j.eproject && plainName(c?.name ?? '') === name && plainCode(placeOf(j, c).postcode) === code
+  })
+  return same.sort(byNewest)[0]
+}
+/** The longest number that the account takes for a job. */
+const LONGEST = 40
+const ROOM = { name: 200, title: 200, phone: 60, email: 254, address: 500, postcode: 20 }
+/** As much of each as the account takes: one that is longer would be refused, and everything that goes with it. */
+export const cutTo = <T extends Partial<Record<keyof typeof ROOM, string>>>(x: T): T => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v.slice(0, ROOM[k as keyof typeof ROOM])])) as T
+/**
+ * Projects in the order they are to be brought in, each with the number it is to have here: its own reference, where no job has that yet.
+ * Those go first, so that none of the numbers given to the others can be one of them. The oldest come before the rest, so that the numbers go
+ * up in the order the work came in.
+ */
+export function inOrder<T extends Pick<Drawn, 'ref' | 'updated'>>(some: readonly T[], jobs: readonly Pick<Job, 'number'>[], fresh = false): { d: T; number?: string }[] {
+  const taken = new Set(jobs.map((j) => plain(j.number)))
+  const all = [...some].sort((a, b) => a.updated - b.updated).map((d) => {
+    const ref = plain(d.ref)
+    if (fresh || !ref || ref.length > LONGEST || taken.has(ref)) return { d }
+    taken.add(ref)
+    return { d, number: d.ref.trim() }
+  })
+  return [...all.filter((x) => x.number), ...all.filter((x) => !x.number)]
+}
+/** The projects that are for a client: the ones their jobs are linked to, and the rest in their name. Where another client has the same name, those go by where they are. */
+export function drawnFor(client: Client, theirs: readonly Pick<Job, 'eproject' | 'postcode'>[], clients: readonly Client[], drawn: readonly Drawn[]): Drawn[] {
+  const name = plainName(client.name)
+  const ids = new Set(theirs.map((j) => j.eproject))
+  const codes = new Set(['', client.postcode, ...theirs.map((j) => j.postcode)].map(plainCode))
+  const twin = clients.some((c) => c.id !== client.id && plainName(c.name) === name)
+  return drawn.filter((d) => !d.sample && (ids.has(d.id) || (plainName(d.client) === name && (!twin || codes.has(plainCode(d.postcode)))))).sort((a, b) => b.updated - a.updated)
+}
+
+/** One line of what has been quoted or invoiced there. */
+export interface Told {
+  key: string
+  words: string
+  /** What it is for, or which ones they are. */
+  more: string
+  net: number
+  vat: number
+  /** What it can be used for here: the agreed price, an invoice, the right figures for one that is here already, or a payment. Nothing: it is written down here, or is not to be yet. */
+  does?: 'price' | 'invoice' | 'correct' | 'payment'
+  /** It is here already. */
+  same?: true
+  /** What there is to know about it first. */
+  hint?: string
+  number: string
+  on: Day
+  /** The invoice here that it is, on a job that is charged by the hour. */
+  charge?: ID
+}
+interface Here {
+  money: Money | undefined
+  charges: Charge[]
+  payments: Payment[]
+}
+const sum = (list: Paper[], of: 'net' | 'vat') => list.reduce((n, x) => n + x[of], 0)
+const numbers = (list: Paper[]) => list.map((x) => x.number).filter(Boolean).join(', ')
+const plain = (number: string) => number.trim().toUpperCase()
+
+export function toldOf(papers: Paper[], here: Here, now = today()): Told[] {
+  const m = here.money
+  const hourly = m?.basis === 'hourly'
+  const out: Told[] = []
+
+  // ── what was agreed ──
+  const quotes = papers.filter((x) => x.kind === 'quote')
+  const yes = quotes.filter((x) => x.step === 'accepted')
+  const last = quotes.filter((x) => x.step !== 'draft').at(-1)
+  if (yes.length) {
+    const [net, vat] = [sum(yes, 'net'), sum(yes, 'vat')]
+    const same = !hourly && Number(m?.quote_pence ?? NaN) === net
+    const locked = hourly && here.charges.length > 0
+    out.push({
+      key: 'agreed', net, vat, number: numbers(yes), on: yes.at(-1)!.on ?? now,
+      words: yes.length === 1 ? called(yes[0]) : `${yes.length} quotes accepted`,
+      more: yes.length === 1 ? [yes[0].title, yes[0].on && dated(yes[0].on, now)].filter(Boolean).join(' · ') : numbers(yes),
+      ...(same ? { same } : locked ? { hint: 'This job is charged by the hour and has been invoiced, so its price stays as it is.' } : { does: 'price' }),
+    })
+  } else if (last) out.push({ key: 'quoted', net: last.net, vat: last.vat, number: last.number, on: last.on ?? now, words: called(last), more: [last.title, last.on && dated(last.on, now)].filter(Boolean).join(' · ') })
+
+  // ── what has been asked for ──
+  const bills = papers.filter((x) => x.kind === 'invoice' && x.step !== 'draft')
+  if (!bills.length) return out
+  const paid = bills.reduce((n, x) => n + (x.paid ?? 0), 0)
+  const due = Math.min(paid - received(here.payments), balance(m, here.payments))
+  const day = (x: Paper) => x.on ?? now
+  if (hourly) {
+    // each is an invoice of its own here as well. One with no number of its own to know it by is known by what it comes to
+    const left = [...here.charges]
+    const take = (fits: (c: Charge) => boolean) => {
+      const i = left.findIndex(fits)
+      return i < 0 ? undefined : left.splice(i, 1)[0]
+    }
+    const comes = (x: Paper) => x.net + x.vat
+    const by = new Map(bills.map((x) => [x, plain(x.number) ? take((c) => plain(c.number) === plain(x.number)) : undefined]))
+    for (const x of bills) if (!by.get(x)) by.set(x, take((c) => sumOf(c).total === comes(x)))
+    for (const x of bills) {
+      const c = by.get(x)
+      const same = !!c && sumOf(c).net === x.net && sumOf(c).vat === x.vat
+      out.push({ key: x.id, words: called(x), more: [x.title, dated(day(x), now)].filter(Boolean).join(' · '), net: x.net, vat: x.vat, number: x.number, on: day(x), ...(same ? { same } : { does: c ? 'correct' : 'invoice' }), ...(c ? { charge: c.id } : {}) })
+    }
+  } else {
+    const [net, vat] = [sum(bills, 'net'), sum(bills, 'vat')]
+    const same = !!m?.invoiced_on && Number(m.invoice_pence ?? 0) === net && Number(m.vat_pence ?? 0) === vat
+    // a deposit is not what the job comes to: a job at an agreed price has the one invoice here, for all of it
+    const short = bills.some((x) => x.of && !bills.some((b) => b.id === `${x.of}:invoice`))
+    // quote by quote: an invoice for something that was never quoted for takes nothing off what is still to come
+    const rest = yes.reduce((n, q) => n + Math.max(0, q.net - sum(bills.filter((b) => b.id === `${q.id}:invoice` || b.of === q.id), 'net')), 0)
+    out.push({
+      key: 'invoiced', net, vat, number: numbers(bills), on: bills.map(day).sort().at(-1)!,
+      words: bills.length === 1 ? called(bills[0]) : `${bills.length} invoices ${bills.every((x) => x.step === 'paid') ? 'paid' : 'sent'}`,
+      more: bills.length === 1 ? [bills[0].title, dated(day(bills[0]), now)].filter(Boolean).join(' · ') : numbers(bills),
+      ...(same ? { same } : short ? { hint: 'This is for part of the price. It can be recorded here once the final invoice has been sent.' } : { does: m?.invoiced_on ? 'correct' : 'invoice' }),
+      ...(!same && !short && rest > 0 ? { hint: `${pounds(rest)} more has been accepted and is not invoiced yet.` } : {}),
+    })
+  }
+  // only once the invoice itself is here: a payment on its own would be more than anybody was asked for
+  if (due > 0 && owed(m) > 0 && !out.some((x) => x.does === 'invoice' || x.does === 'correct')) out.push({ key: 'paid', words: 'Payment received in EProject', more: numbers(bills.filter((x) => x.paid)), net: due, vat: 0, number: '', on: now, does: 'payment' })
+  return out
+}

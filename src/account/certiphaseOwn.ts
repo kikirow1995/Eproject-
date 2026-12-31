@@ -120,7 +120,7 @@ const allHere = (): boolean => !!useTheirs.getState().at.at
 type OnFile = Pick<Held, 'file' | 'path'>
 
 const LATER = 'It has been converted in EProject. The PDF filed here will be replaced when you are back online.'
-const TRY = 'It has been converted in EProject, but the PDF filed here could not be replaced. This will be tried again the next time the app is opened.'
+const TRY = 'It has been converted in EProject, but the PDF filed here could not be replaced. This will be tried again in a while.'
 const PHOTO = 'It has been converted in EProject, but one of its photos is not on this device, so the PDF filed here has not been replaced. Open the app on the device it was added from.'
 const ANOTHER = 'It has been converted in EProject. The PDF filed here is a different one, such as a signed copy, so it has been kept.'
 /** One of them there, at once. What was in the way of it, where the PDF there is still not the company's own: it is done with the others later on. */

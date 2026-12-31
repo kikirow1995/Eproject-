@@ -3,15 +3,16 @@
 import { AlarmClock, Award, Banknote, Bell, CalendarCheck2, CalendarOff, Check, ClipboardCheck, FileText, BriefcaseBusiness, Inbox, ListChecks, ListTodo, Megaphone, MessageSquareText, NotebookPen, ReceiptText, RotateCcw, Star, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { readAlerts } from '../data/acts'
-import { del, theHost, useCp, useMe, useRows } from '../data/store'
+import { theHost, useCp, useMe, useRows } from '../data/store'
 import { spanOf } from '../model/checks'
 import { turnsNow } from '../model/todos'
 import type { Alert } from '../model/types'
 import { ago, dayOf, today } from '../model/when'
 import { Btn, cls, Empty, Sheet, useSome } from '../ui/kit'
+import { dropLater, useDropped } from '../ui/dropped'
 import { go, leaveFor, open } from '../ui/nav'
 import { RequestSheet } from '../ui/requested'
-import { LeaveSheet } from './Leave'
+import { CostForm, KitSheet, LeaveSheet } from './later'
 import { MeasureSheet } from './Measures'
 import { TodoSheet, TurnSheet } from './Tasks'
 
@@ -58,19 +59,22 @@ function follow(a: Alert, boss: boolean): void {
     return
   }
   if (a.kind === 'handover' && boss && ref) return go('person', { id: ref, tab: 'kit' })
+  if (a.page === 'kit' && ref && all.kit[ref]) return void (go('kit'), open(<KitSheet id={ref} />))
+  if (a.page === 'costs' && ref && all.costs[ref]) return void (go('costs'), open(<CostForm was={all.costs[ref]} />))
   if (a.page === 'costs' || a.page === 'bills' || a.page === 'board' || a.page === 'bonus' || a.page === 'kit' || a.page === 'feedback') return go(a.page)
   go('home')
 }
 
 export function Alerts() {
   const me = useMe()
-  const alerts = useRows('alerts').slice().sort((a, b) => (a.at < b.at ? 1 : -1))
+  const dropped = useDropped()
+  const alerts = useRows('alerts').filter((a) => !dropped.has(a.id)).sort((a, b) => (a.at < b.at ? 1 : -1))
   // the ones that were new as this was opened stay marked while it is looked at
   const [fresh] = useState(() => new Set(alerts.filter((a) => !a.read_at).map((a) => a.id)))
   useEffect(() => readAlerts(), [])
   const [shown, more] = useSome(alerts, 40)
   return (
-    <Sheet title="Notifications" more={alerts.length > 0 && <Btn small as="plain" onClick={() => alerts.forEach((a) => del('alerts', a.id))}>Clear all</Btn>}>
+    <Sheet title="Notifications" more={alerts.length > 0 && <Btn small as="plain" onClick={() => dropLater('alerts', alerts.map((a) => a.id), 'Notifications cleared')}>Clear all</Btn>}>
       {alerts.length ? (
         <div className="cp-alerts">
           {shown.map((a) => {

@@ -5,7 +5,8 @@ import { migrate, useStore } from '../model/store'
 import type { ID, Project, ProjectMeta } from '../model/types'
 import { storage } from '../platform/storage'
 import { db } from './api'
-import { everything } from './sync'
+import { useAccount } from './state'
+import { everything, syncNow } from './sync'
 
 export const fine = <T>(r: { data: T; error: { message: string } | null }): T => {
   if (r.error) throw new Error(r.error.message)
@@ -23,6 +24,22 @@ export async function jobAt(id: ID): Promise<Project | undefined> {
   if (open?.id === id) return open
   const raw = await (await storage()).get<Project>(`project:${id}`).catch(() => undefined)
   return raw && migrate(raw)
+}
+
+/**
+ * What has become of a job that one there is linked to, where it is not here. Whichever device it was made on may only just have sent
+ * it, or have it still to send, and the link gets there first: only the account can say that one has been deleted.
+ */
+export async function lostJob(id: ID): Promise<'deleted' | 'unsent' | 'coming'> {
+  const ask = async () => {
+    const line = fine(await db.from('jobs').select('deleted_at').eq('firm_id', useAccount.getState().me?.firm?.id ?? '').eq('id', id).maybeSingle()) as { deleted_at: string | null } | null
+    return !line ? 'unsent' : line.deleted_at ? 'deleted' : 'coming'
+  }
+  const is = await ask()
+  if (is !== 'coming') return is
+  // it is fetched now, and not at the next time round. One that was deleted here a moment ago is told of in the same go
+  await syncNow()
+  return ask()
 }
 
 const BUCKET = 'certiphase'

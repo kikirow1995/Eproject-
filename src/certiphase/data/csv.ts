@@ -5,8 +5,8 @@ import { handOver } from './files'
 
 const cell = (x: string | number | null | undefined): string => {
   let s = x === null || x === undefined ? '' : String(x)
-  // a spreadsheet would take one of these at the beginning as a sum to work out
-  if (typeof x === 'string' && /^[=+\-@\t]/.test(s) && !/^-?\d/.test(s) && !/^\+?[\d ]+$/.test(s)) s = `'${s}`
+  // a spreadsheet would take one of these at the beginning as a sum to work out, unless it is only a number, or one to ring
+  if (typeof x === 'string' && /^[=+\-@\t]/.test(s) && !/^-?[\d.,]+$/.test(s) && !/^\+?[\d ]+$/.test(s)) s = `'${s}`
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 export const csvOf = (head: string[], rows: (string | number | null | undefined)[][]): string => [head, ...rows].map((r) => r.map(cell).join(',')).join('\r\n')

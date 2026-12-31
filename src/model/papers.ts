@@ -288,7 +288,7 @@ export function keepPrices(p: Project, t: Trade): Project {
 export function linesOf(p: Project, t: Trade): PaperLine[] {
   return papersOf(p).map((q) => {
     const sum = priceUp(p, q, t.prices)
-    const { total } = sum
+    const { total, net } = sum
     const bill = q.invoice && billOf(p, q, sum, t.prices)
     return {
       id: paperId(q),
@@ -297,6 +297,7 @@ export function linesOf(p: Project, t: Trade): PaperLine[] {
       date: q.date,
       until: addDays(q.date, q.validDays),
       total,
+      net,
       ...(q.direct ? { direct: true as const } : {}),
       step: quoteStep(q),
       ...(q.sent ? { sent: q.sent.at } : {}),
@@ -312,7 +313,7 @@ export function linesOf(p: Project, t: Trade): PaperLine[] {
               due: addDays(q.invoice.date, q.invoice.dueDays),
               step: invoiceStep(q, bill.total),
               paid: q.invoice.paid ?? 0,
-              ...(bill.less.length ? { total: bill.total } : {}),
+              ...(bill.less.length ? { total: bill.total, net: bill.net } : {}),
               ...(q.invoice.asked ? { asked: q.invoice.asked } : {}),
             },
           }

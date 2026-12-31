@@ -3,12 +3,13 @@
 import { EyeOff, FilePlus, FileText, Megaphone, Paperclip, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { sawIt } from '../data/acts'
-import { add, del, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
+import { add, change, del, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { FILE_KIND } from '../model/choices'
-import { byNewest, matches } from '../model/jobs'
+import { byNewest, matches, onlyChanged } from '../model/jobs'
 import type { Filed, FileKind, ID, Post } from '../model/types'
 import { ago } from '../model/when'
-import { Area, Btn, Card, Chip, cls, Empty, Face, Group, Head, Name, Pill, Search, Sheet, Text, Tick, Toggle, Who } from '../ui/kit'
+import { Area, Btn, Card, Chip, cls, Empty, Face, Group, Head, Name, Pill, Search, Sheet, Text, Tick, Toggle, useSome, Who } from '../ui/kit'
+import { dropLater, useDropped } from '../ui/dropped'
 import { close, open, say } from '../ui/nav'
 import { AddPhotos, isPicture, Look, Shot } from '../ui/photos'
 
@@ -48,13 +49,16 @@ function ReadBy({ what, staff }: { what: ID; staff?: ID[] }) {
 
 export function Board() {
   const me = useMe()
-  const posts = useRows('posts').slice().sort((a, b) => Number(b.pinned) - Number(a.pinned) || byNewest(a, b))
+  const gone = useDropped()
+  const posts = useRows('posts').filter((p) => !gone.has(p.id)).sort((a, b) => Number(b.pinned) - Number(a.pinned) || byNewest(a, b))
+  const [shown, more] = useSome(posts, 20)
   return (
     <div className="cp-page">
       <Head title="Announcements">{me.boss && <Btn as="lead" onClick={() => open(<PostForm />)}><Plus size={17} />New announcement</Btn>}</Head>
       <div className="cp-posts">
-        {posts.map((p) => <Notice key={p.id} p={p} />)}
+        {shown.map((p) => <Notice key={p.id} p={p} />)}
       </div>
+      {more}
       {!posts.length && <Card><Empty icon={<Megaphone />} title="No announcements" more={me.boss && <Btn as="lead" onClick={() => open(<PostForm />)}>New announcement</Btn>}>{me.boss ? 'Share company news, safety notices and changes to procedures. Employees are notified of each announcement.' : 'You will be notified when an announcement is posted.'}</Empty></Card>}
     </div>
   )
@@ -91,10 +95,10 @@ export function PostForm({ was }: { was?: Post }) {
   const put = (y: Partial<typeof x>) => setX((z) => ({ ...z, ...y }))
   const save = () => {
     const row = { ...x, file_id: f?.id ?? null, title: x.title.trim(), text: x.text.trim(), staff: some ? x.staff : [] }
-    if (was) set('posts', was.id, row)
-    else add('posts', row)
+    const id = was?.id ?? add('posts', row)
+    const back = was ? change('posts', was.id, onlyChanged(row, was)) : () => del('posts', id)
     close()
-    say(was ? 'Changes saved' : 'Announcement posted')
+    say(was ? 'Changes saved' : 'Announcement posted', { name: 'Undo', act: back })
   }
   return (
     <Sheet title={was ? 'Edit announcement' : 'New announcement'} foot={<Btn as="lead" big disabled={!x.title.trim() || (some && !x.staff.length)} onClick={save}>{was ? 'Save' : 'Post'}</Btn>}>
@@ -105,7 +109,7 @@ export function PostForm({ was }: { was?: Post }) {
       {some && <Who value={x.staff} set={(staff) => put({ staff })} among={team} />}
       <Toggle on={x.must_read} set={(must_read) => put({ must_read })} hint="Employees are asked to confirm, and you can see who has done so.">Require confirmation that this has been read</Toggle>
       <Toggle on={x.pinned} set={(pinned) => put({ pinned })}>Pin to the top</Toggle>
-      {was && <Btn as="bad" onClick={() => (del('posts', was.id), close(), say('Announcement deleted', { name: 'Undo', act: () => add('posts', was) }))}><Trash2 size={16} />Delete announcement</Btn>}
+      {was && <Btn as="bad" onClick={() => (close(), dropLater('posts', [was.id], 'Announcement deleted'))}><Trash2 size={16} />Delete announcement</Btn>}
     </Sheet>
   )
 }
@@ -120,7 +124,8 @@ export function CompanyPapers() {
   const [find, setFind] = useState('')
   const used = useCp((s) => s.all.bills)
   const onBill = new Set(Object.values(used).map((b) => b.file_id))
-  const list = files.filter((f) => !f.job_id && !f.staff_id && !inPosts.includes(f.id) && !onBill.has(f.id) && f.kind !== 'invoice' && matches(find, f.name, f.caption, FILE_KIND[f.kind])).sort(byNewest)
+  const gone = useDropped()
+  const list = files.filter((f) => !gone.has(f.id) && !f.job_id && !f.staff_id && !inPosts.includes(f.id) && !onBill.has(f.id) && f.kind !== 'invoice' && matches(find, f.name, f.caption, FILE_KIND[f.kind])).sort(byNewest)
   const open_ = list.filter((f) => !f.hidden)
   const own = list.filter((f) => f.hidden)
   return (
@@ -167,7 +172,7 @@ function AddPaper() {
       <Group label="Document type">{KINDS.map((k) => <Chip key={k} on={k === kind} press={() => setKind(k)}>{FILE_KIND[k]}</Chip>)}</Group>
       <Toggle on={own} set={setOwn} hint="When off, all employees can view this document.">Private to me</Toggle>
       {!own && <Toggle on={must} set={setMust} hint="Employees are asked to confirm, and you can see who has done so.">Require confirmation that this has been read</Toggle>}
-      <AddPhotos where={own ? { boss: true } : { all: true }} kind={kind} any full as="lead" more={{ must_read: !own && must }} done={(ids) => (close(), say(own ? 'Document uploaded' : `${ids.length > 1 ? 'Documents' : 'Document'} uploaded and employees notified`))}>
+      <AddPhotos where={own ? { boss: true } : { all: true }} kind={kind} any full as="lead" more={{ must_read: !own && must }} done={(ids) => (close(), say(own ? 'Document uploaded' : `${ids.length > 1 ? 'Documents' : 'Document'} uploaded and employees notified`, { name: 'Undo', act: () => ids.forEach((id) => del('files', id)) }))}>
         <FilePlus size={16} />
         Select file
       </AddPhotos>
@@ -177,12 +182,12 @@ function AddPaper() {
 function PaperForm({ f }: { f: Filed }) {
   const [name, setName] = useState(f.name)
   const [must, setMust] = useState(f.must_read)
-  const save = () => (set('files', f.id, { name: name.trim(), ...(f.hidden ? {} : { must_read: must }) }), close(), say('Changes saved'))
+  const save = () => (close(), say('Changes saved', { name: 'Undo', act: change('files', f.id, { name: name.trim(), ...(f.hidden ? {} : { must_read: must }) }) }))
   return (
     <Sheet mid title="Document" foot={<Btn as="lead" onClick={save}>Save</Btn>}>
       <Text label="Document name" value={name} set={setName} />
       {!f.hidden && <Tick on={must} set={setMust}>Require confirmation that this has been read</Tick>}
-      <Btn as="bad" onClick={() => (del('files', f.id), close(), say('Document deleted', { name: 'Undo', act: () => add('files', f) }))}><Trash2 size={16} />Delete document</Btn>
+      <Btn as="bad" onClick={() => (close(), dropLater('files', [f.id], 'Document deleted'))}><Trash2 size={16} />Delete document</Btn>
     </Sheet>
   )
 }

@@ -1,7 +1,7 @@
 // The week, the month, the quarter or the year that a bonus is for.
 
 import type { Day, Span } from './types'
-import { addDays, addMonths, brief, dateOf, firstOf, lastOf, monday, month } from './when'
+import { addDays, addMonths, brief, dateOf, firstOf, full, lastOf, monday, month, today } from './when'
 
 export interface Period {
   from: Day
@@ -9,7 +9,11 @@ export interface Period {
   name: string
 }
 export function periodOf(span: Span, day: Day): Period {
-  if (span === 'week') return { from: monday(day), to: addDays(monday(day), 6), name: `Week commencing ${brief(monday(day))}` }
+  if (span === 'week') {
+    const from = monday(day)
+    // with the year where it is another one, as there may be two years of them to look back through
+    return { from, to: addDays(from, 6), name: `Week commencing ${from.slice(0, 4) === today().slice(0, 4) ? brief(from) : full(from)}` }
+  }
   if (span === 'month') return { from: firstOf(day), to: lastOf(day), name: month(day) }
   const y = day.slice(0, 4)
   if (span === 'year') return { from: `${y}-01-01`, to: `${y}-12-31`, name: y }

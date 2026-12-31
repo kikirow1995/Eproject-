@@ -1,8 +1,9 @@
 // Getting about: which page is showing, what is open over it, and the Back of the phone or the browser,
 // which closes whatever is open first and then goes back through the pages.
 
-import type { ReactNode } from 'react'
+import { createContext, type ReactNode, useContext } from 'react'
 import { create } from 'zustand'
+import { Away } from '../data/backend'
 import type { Day, ID } from '../model/types'
 
 export type Page =
@@ -86,10 +87,27 @@ const keep = (who?: ID) => {
 }
 /** Whether any of it is on the screen. */
 let here = false
+/** Put away all that is open, one after another, as Close would. Not all of it goes: something half filled in is asked about, and they may want to go on with it. */
+async function allShut(): Promise<boolean> {
+  for (let n = getState().sheets.length; n; n = getState().sheets.length) {
+    leave()
+    if (getState().sheets.length < n) continue
+    // the question lies over it, and goes first whatever the answer is
+    await new Promise<void>((done) => {
+      const stop = useNav.subscribe((s) => {
+        if (s.sheets.length > n) return
+        stop()
+        queueMicrotask(done)
+      })
+    })
+    if (getState().sheets.length >= n) return false
+  }
+  return true
+}
 /** Leave the section for the rest of the app. `back`: what is there now is wanted again after. */
 export async function leaveFor(there: () => unknown, back = false): Promise<void> {
+  if (!(await allShut())) return
   left = back ? getState().at : undefined
-  setState({ sheets: [] })
   await unwind()
   try {
     await there()
@@ -127,7 +145,7 @@ export function startNav(who: ID): () => void {
     if (n < now && over) {
       // something is open over the page: that is what goes, and the page stays
       history.go(now - n)
-      close()
+      leave()
       return
     }
     const had = step
@@ -136,8 +154,8 @@ export function startNav(who: ID): () => void {
       if (!had || step) return
       // Back, on the front page: out, if there was nothing open to be closed first
       if (!over) return history.back()
-      close()
-      if (over > 1) mark(0, (step = true))
+      leave()
+      if (getState().sheets.length && !step) mark(0, (step = true))
       return
     }
     if (!places[n] || n === now) return
@@ -187,6 +205,28 @@ export function close(): void {
   setState((s) => ({ sheets: s.sheets.slice(0, -1) }))
 }
 
+/** Which of the things that are open something is in. */
+export const Opened = createContext(0)
+/** Closes the one that it is used in. For what waits for an answer: that one may have been put away by then, and what is on top is the next thing, half filled in. */
+export const useShut = (): (() => void) => {
+  const key = useContext(Opened)
+  return () => shutOne(key)
+}
+/** Tells the sheet it is used in that something is still on its way into it (1), or that it is there (-1): a photo being made smaller, a PDF being read. Saved in the meantime, it would be saved without. */
+export const Held = createContext<(by: number) => void>(() => {})
+const asking = new Map<number, () => void>()
+/** What Back does to one of them in place of closing it, where that would lose what has been put in. What it gives back takes that off again. */
+export function asksFirst(key: number, ask: () => void): () => void {
+  asking.set(key, ask)
+  return () => void asking.delete(key)
+}
+/** Back, with something open: the same as pressing Close on it. */
+function leave(): void {
+  const ask = asking.get(getState().sheets.at(-1)?.key ?? 0)
+  if (ask) ask()
+  else close()
+}
+
 /** A few words at the bottom of the screen, with a way to take it back if there is one. */
 export function say(words: string, press?: { name: string; act: () => void }, bad = false): void {
   const key = ++count
@@ -195,6 +235,8 @@ export function say(words: string, press?: { name: string; act: () => void }, ba
 }
 export const hush = (key: number) => setState((s) => ({ toasts: s.toasts.filter((t) => t.key !== key) }))
 /** A part of the app that is only fetched when it is wanted could not be had. */
-export const notFetched = (e: unknown): boolean => /dynamically imported module|module script failed|Failed to fetch|Load failed|ChunkLoadError/i.test(String(e))
+export const notFetched = (e: unknown): boolean => /dynamically imported module|module script failed|valid JavaScript MIME|ChunkLoadError/i.test(String(e))
+/** Something else did not get through, in the words that each browser has for it. */
+const cutOff = (e: unknown): boolean => /^(TypeError: )?(Failed to fetch|Load failed|NetworkError\b.*)$/i.test(String(e))
 export const OLD = 'The connection was lost, or a newer version is available. Reload the page to continue.'
-export const oops = (e: unknown) => (notFetched(e) ? say(OLD, { name: 'Reload', act: () => location.reload() }, true) : say(e instanceof Error ? e.message : String(e), undefined, true))
+export const oops = (e: unknown) => (notFetched(e) ? say(OLD, { name: 'Reload', act: () => location.reload() }, true) : say(cutOff(e) ? new Away().message : e instanceof Error ? e.message : String(e), undefined, true))

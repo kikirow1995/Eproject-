@@ -1,12 +1,13 @@
 // Everything there is no room for along the bottom of a phone.
 
 import { ArrowLeft, LogOut, Moon, Sun } from 'lucide-react'
-import { theHost, useCp, useMe, useRow } from '../data/store'
+import { theHost, useMe, useRow } from '../data/store'
 import { useCounts } from '../ui/counts'
 import { Btn, Card, Face, firstName, Item } from '../ui/kit'
 import { go, type Page } from '../ui/nav'
 import { OnPhone } from '../ui/OnPhone'
-import { Offline, phoneWays, signOut, toEProject, useNight, waysFor } from '../ui/ways'
+import { UpLine } from '../ui/Uploads'
+import { phoneWays, signOut, toEProject, useNight, waysFor } from '../ui/ways'
 
 export function More() {
   const me = useMe()
@@ -14,8 +15,6 @@ export function More() {
   const host = theHost()
   const [night, flip] = useNight()
   const s = useRow('staff', me.id)
-  const online = useCp((x) => x.online)
-  const waiting = useCp((x) => x.queue.length)
   const phone = new Set<Page | undefined>(phoneWays(me.boss).map((w) => w?.page))
   const groups = waysFor(me.boss).map((g) => ({ ...g, ways: g.ways.filter((w) => !phone.has(w.page)) })).filter((g) => g.ways.length)
   return (
@@ -29,6 +28,7 @@ export function More() {
           </span>
         </Item>
       </Card>
+      <UpLine />
       {groups.map((g) => (
         <section key={g.name}>
           <h2 className="cp-label" style={{ padding: '0 2px 7px' }}>{g.name}</h2>
@@ -45,7 +45,6 @@ export function More() {
           </Card>
         </section>
       ))}
-      {!online && <Offline n={waiting} />}
       {me.boss && <OnPhone />}
       <div className="cp-btns">
         <Btn onClick={flip}>

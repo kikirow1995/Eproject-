@@ -4,19 +4,20 @@
 import { ArrowLeft, Bell, Ellipsis, MessageSquareText, Moon, Plus, Search, Sun } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { readAbout, useOn } from './data/acts'
-import { freshen, onTrouble, theHost, useCp, useMe, useRow, useRows } from './data/store'
+import { freshen, onTrouble, theHost, useMe, useRow, useRows } from './data/store'
 import { running } from './model/when'
 import { useCounts } from './ui/counts'
 import { Logo } from './ui/brand'
 import { Held } from './ui/drag'
 import { Guard } from './ui/Guard'
-import { Btn, cls, Face, useNow } from './ui/kit'
-import { back, canGoBack, go, hush, open, say, shutOne, useNav } from './ui/nav'
-import { Offline, phoneWays, titleOf, toEProject, type Way, waysFor } from './ui/ways'
+import { Btn, cls, Face, useDay, useNow } from './ui/kit'
+import { back, canGoBack, go, hush, open, Opened, say, shutOne, useNav } from './ui/nav'
+import { UpLine, UpTop } from './ui/Uploads'
+import { phoneWays, titleOf, toEProject, type Way, waysFor } from './ui/ways'
 import { Alerts } from './pages/Alerts'
 import { FeedbackStrip, GiveFeedback } from './pages/Feedback'
 import { Find, QuickAdd } from './pages/QuickAdd'
-import { ClockOff } from './pages/WrapUp'
+import { ClockOff } from './pages/later'
 import { PAGES } from './pages'
 
 function OnNow({ bar }: { bar?: boolean }) {
@@ -58,7 +59,7 @@ function Say({ phone }: { phone?: boolean }) {
   const press = () => (me.boss || n ? go('feedback') : open(<GiveFeedback />))
   const name = n ? `App feedback: ${n} new` : me.boss ? 'App feedback' : 'Give feedback about the app'
   return phone ? (
-    <button type="button" className="cp-round" aria-label={name} title="App feedback" onClick={press}>
+    <button type="button" className="cp-round cp-top-say" aria-label={name} title="App feedback" onClick={press}>
       <MessageSquareText size={20} />
       {n > 0 && <span className="cp-dot">{n}</span>}
     </button>
@@ -74,8 +75,7 @@ function Say({ phone }: { phone?: boolean }) {
 export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
   const me = useMe()
   const { at, sheets, toasts } = useNav()
-  const online = useCp((s) => s.online)
-  const waiting = useCp((s) => s.queue.length)
+  useDay()
   const counts = useCounts()
   const main = useRef<HTMLElement>(null)
   const frame = useRef<HTMLDivElement>(null)
@@ -113,7 +113,8 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
   useEffect(() => readAbout((a) => (a.page === 'job' ? at.page === 'job' && at.id === a.ref : a.kind === 'handover' && me.boss ? (at.page === 'person' && at.tab === 'kit' && at.id === a.ref) || (at.page === 'kit' && at.tab === 'lists') : a.page === 'papers' ? at.page === 'papers' || (at.page === 'me' && at.tab === 'papers') : a.page === at.page && a.page !== 'calendar')), [at, alerts])
   const here = (w: Way) => w.page === at.page || !!w.has?.includes(at.page)
   const phone = phoneWays(me.boss)
-  const PageNow = PAGES[at.page]
+  // the page kept from before the app was loaded again can be one that this version does not have
+  const PageNow = PAGES[at.page] ?? PAGES.home
   const deep = at.page === 'job' || at.page === 'client' || at.page === 'person' || (at.page !== 'more' && !phone.some((w) => w?.page === at.page))
   const more = groups.flatMap((g) => g.ways).filter((w) => !phone.includes(w)).reduce((n, w) => n + (w.count ? counts[w.count] : 0), 0)
   return (
@@ -141,25 +142,23 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
               </nav>
             ))}
           </div>
-          {(!online || (host.back && !host.bar)) && (
-            <div className="cp-rail-foot">
-              {!online && <Offline n={waiting} />}
-              {host.back && !host.bar && (
-                <nav className="cp-nav" style={{ padding: 0 }} aria-label="EProject">
-                  <button type="button" onClick={toEProject}>
-                    <ArrowLeft size={17} strokeWidth={1.9} />
-                    Back to EProject
-                  </button>
-                </nav>
-              )}
-            </div>
-          )}
+          <div className="cp-rail-foot">
+            <UpLine rail />
+            {host.back && !host.bar && (
+              <nav className="cp-nav" aria-label="EProject">
+                <button type="button" onClick={toEProject}>
+                  <ArrowLeft size={17} strokeWidth={1.9} />
+                  Back to EProject
+                </button>
+              </nav>
+            )}
+          </div>
         </aside>
         {/* along the top of a computer */}
         <header className="cp-bar">
           <button type="button" className="cp-bar-find" onClick={() => open(<Find />)}>
             <Search size={16} />
-            {me.boss ? 'Search jobs, clients and employees' : 'Search jobs and contacts'}
+            <span className="cp-cut">{me.boss ? 'Search jobs, clients and certificates' : 'Search jobs'}</span>
             <kbd>/</kbd>
           </button>
           <span className="cp-grow" />
@@ -173,7 +172,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
             {night ? <Sun size={18} /> : <Moon size={18} />}
           </button>
           <Bellring />
-          <button type="button" className="cp-bar-me" onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})}>
+          <button type="button" className="cp-bar-me" title={me.name} onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})}>
             <Face who={me.id} />
             <span>
               <span className="cp-b cp-sm">{me.name}</span>
@@ -196,6 +195,7 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
             <Search size={20} />
           </button>
           <Say phone />
+          <UpTop tight={deep} />
           <Bellring />
           {!deep && (
             <button type="button" className="cp-round cp-top-me" onClick={() => go(me.boss ? 'person' : 'me', me.boss ? { id: me.id } : {})} aria-label={me.name}>
@@ -237,7 +237,9 @@ export function Shell({ night, flip }: { night: boolean; flip: () => void }) {
       </div>
       {sheets.map((s) => (
         <div key={s.key} style={{ display: 'contents' }}>
-          <Guard gone={() => shutOne(s.key)}>{s.node}</Guard>
+          <Guard gone={() => shutOne(s.key)}>
+            <Opened value={s.key}>{s.node}</Opened>
+          </Guard>
         </div>
       ))}
       <Held />

@@ -2,29 +2,30 @@
 // employee has the same about themselves, as "My file".
 
 import { Award as AwardIcon, BriefcaseBusiness, CalendarPlus, Camera, ChevronRight, FilePlus, FileText, IdCard, KeyRound, LogOut, Moon, Plus, Sun, Trash2 } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { balanceOf, sawIt } from '../data/acts'
 import { putBlob, shrink } from '../data/files'
-import { add, del, set, theHost, useCp, useMe, useRow, useRows } from '../data/store'
+import { add, change, del, set, theHost, useCp, useMe, useRow, useRows } from '../data/store'
 import { CARDS, FILE_KIND } from '../model/choices'
 import { dayHours, expected, weekFor } from '../model/hours'
-import { byFinished, byNewest, inTurn, isDone, isLive } from '../model/jobs'
+import { byFinished, byNewest, goesAhead, inTurn, isDone, isLive, onlyChanged } from '../model/jobs'
 import { days as inDays, holidayLeft, leaveYear } from '../model/leave'
 import { pounds } from '../model/money'
-import type { Filed, FileKind, ID, Person, Qual, Staff } from '../model/types'
-import { addMonths, ago, daysBetween, full, near, dayOf, span, today, weekOf } from '../model/when'
+import type { Filed, FileKind, ID, Kit, Person, Qual, Staff } from '../model/types'
+import { addMonths, ago, daysBetween, full, near, dayOf, span, timesSaid, today, weekOf } from '../model/when'
 import { whereIs } from '../model/whereabouts'
 import { BonusTrack, scoreOf, toGo, useDoing } from '../ui/bonusbits'
 import { Btn, Card, Chip, cls, Empty, Face, firstName, Group, Head, Item, Live, Note, oneOf, Pill, Pounds, Secret, Seg, Sheet, Stepper, Text, Toggle, useNow, useSome, WorkDays } from '../ui/kit'
 import { JobRow } from '../ui/jobbits'
-import { close, go, oops, open, say, turn, useNav } from '../ui/nav'
+import { LiveDay } from '../ui/liveday'
+import { close, go, oops, open, say, turn, useNav, useShut } from '../ui/nav'
 import { OnPhone } from '../ui/OnPhone'
 import { AddPhotos, Look } from '../ui/photos'
 import { signOut, useNight } from '../ui/ways'
 import { choicesNow } from '../data/store'
 import { BookIn } from './BookIn'
-import { KitForm } from './KitPage'
-import { GiveAward } from './Bonus'
+import { dueNext, KitSheet } from './KitPage'
+import { GiveAward } from './later'
 import { HandedLink, HandedList } from './Handed'
 import { Mine } from './Leave'
 import { Marks } from './Measures'
@@ -75,7 +76,7 @@ function Going({ s }: { s: Staff }) {
   const week = weekFor(times, s.id, today(), now)
   const b = balanceOf(s.id)
   const most = Math.max(p ? dayHours(p) : 8, ...week.days.map((d) => d.hours))
-  const next = useRows('visits').filter((v) => v.staff.includes(s.id) && v.ends > new Date(now).toISOString()).sort((a, z) => (a.starts < z.starts ? -1 : 1)).slice(0, 4)
+  const next = useRows('visits').filter((v) => v.staff.includes(s.id) && v.ends > new Date(now).toISOString() && goesAhead(v, all.jobs)).sort((a, z) => (a.starts < z.starts ? -1 : 1)).slice(0, 4)
   return (
     <div className="cp-pack">
       <div>
@@ -94,7 +95,10 @@ function Going({ s }: { s: Staff }) {
               return (
                 <Item key={v.id} press={() => (j ? go('job', { id: j.id }) : go('calendar', { day: dayOf(v.starts) }))}>
                   <span className="cp-2 cp-sm" style={{ width: 82 }}>{near(dayOf(v.starts))}</span>
-                  <span className="cp-grow cp-cut cp-b">{j?.title ?? v.title}</span>
+                  <span className="cp-grow">
+                    <span className="cp-cut2 cp-b">{(j?.title ?? v.title) || 'Other'}</span>
+                    <span className="cp-2 cp-sm">{v.all_day ? 'All day' : timesSaid(v)}</span>
+                  </span>
                 </Item>
               )
             })}
@@ -111,7 +115,7 @@ function Going({ s }: { s: Staff }) {
         <div className="cp-row far" style={{ alignItems: 'flex-end' }}>
           <div>
             <div className="cp-big">{span(week.hours)}</div>
-            <div className="cp-2 cp-sm" style={{ marginTop: 2 }}>of {span(p ? expected(p) : 40)} contracted</div>
+            {!!(p ? expected(p) : 40) && <div className="cp-2 cp-sm" style={{ marginTop: 2 }}>of {span(p ? expected(p) : 40)} contracted</div>}
           </div>
           <div className="cp-week" aria-hidden="true">
             {weekOf(today()).map((d, i) => (
@@ -139,9 +143,23 @@ function TheirKit({ who }: { who: ID }) {
     <div className="cp-cols">
       <div className="cp-col"><HandedList who={who} /></div>
       <Card className="none" title="Assigned vehicles and equipment" more={<Btn small as="plain" onClick={() => go('kit')}>View all<ChevronRight size={15} /></Btn>}>
-        {kit.length ? <div className="cp-list">{kit.map((k) => <Item key={k.id} press={() => open(<KitForm was={k} />)}><span className="cp-grow cp-b">{k.name}</span><span className="cp-2 cp-sm">{k.ident}</span></Item>)}</div> : <Empty title="Nothing assigned" />}
+        {kit.length ? <div className="cp-list">{kit.map((k) => <Has key={k.id} k={k} />)}</div> : <Empty title="Nothing assigned" />}
       </Card>
     </div>
+  )
+}
+/** One thing that is theirs, with anything wrong with it and whatever it is due for first. */
+function Has({ k }: { k: Kit }) {
+  const d = dueNext(k)
+  return (
+    <Item press={() => open(<KitSheet id={k.id} />)}>
+      <span className="cp-grow">
+        <span className="cp-b" style={{ display: 'block' }}>{k.name}</span>
+        {k.ident && <span className="cp-2 cp-sm">{k.ident}</span>}
+        {k.fault && <span className="cp-sm cp-late" style={{ display: 'block' }}>Fault: {k.fault}</span>}
+        {d && <span style={{ display: 'block', marginTop: 5 }}><Pill look={d.look ?? 'line'}>{d.words}</Pill></span>}
+      </span>
+    </Item>
   )
 }
 function TheirBonus({ s }: { s: Staff }) {
@@ -156,7 +174,7 @@ function TheirBonus({ s }: { s: Staff }) {
                 <div key={d.bonus.id}>
                   <div className="cp-row far" style={{ marginBottom: 8 }}>
                     <span className="cp-b">{d.bonus.name} <span className="cp-2 cp-sm">{scoreOf(d.bonus, d.result)}</span></span>
-                    <span className="cp-b">{pounds(d.result.pence)}</span>
+                    <span className="cp-b cp-num" style={{ whiteSpace: 'nowrap' }}>{pounds(d.result.pence)}</span>
                   </div>
                   <BonusTrack b={d.bonus} steps={d.steps} value={d.result.value} all={d.all} />
                   <div className="cp-2 cp-sm" style={{ marginTop: 6 }}>{toGo(d)}</div>
@@ -219,6 +237,23 @@ const Line = ({ label, children, hint }: { label: string; children: ReactNode; h
 )
 const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
+/** What somebody is paid, or costs. It is saved when the box is left and not as it is typed: on the way to £18.50 there is £1, and that is nobody’s wage. */
+function Rate({ label, hint, value, save }: { label: string; hint: string; value: number; save: (pence: number) => void }) {
+  const [is, setIs] = useState(value || null)
+  const [had, setHad] = useState(value)
+  if (had !== value) {
+    setHad(value)
+    // changed on another device: what is being typed here is not taken away for it
+    if ((is ?? 0) === had) setIs(value || null)
+  }
+  const done = () => (is ?? 0) !== value && save(is ?? 0)
+  // Back takes the whole page away with the box in it, which the box is not told of
+  const last = useRef(done)
+  useEffect(() => void (last.current = done))
+  useEffect(() => () => void last.current(), [])
+  return <div onBlur={done} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLElement).blur()}><Pounds label={label} hint={hint} value={is} set={setIs} /></div>
+}
+
 /** Their face: a photo, or the colour that goes round their initials. */
 function Looks({ s, colours }: { s: Staff; colours?: boolean }) {
   const [busy, setBusy] = useState(false)
@@ -243,7 +278,7 @@ function Looks({ s, colours }: { s: Staff; colours?: boolean }) {
             {s.photo ? 'Change photo' : 'Upload photo'}
             <input type="file" accept="image/*" hidden onChange={(e) => void pick(e.target.files?.[0])} />
           </label>
-          {s.photo && <Btn small as="soft" onClick={() => set('staff', s.id, { photo: null })}>Remove</Btn>}
+          {s.photo && <Btn small as="soft" onClick={() => say('Photo removed', { name: 'Undo', act: change('staff', s.id, { photo: null }) })}>Remove</Btn>}
         </div>
         {colours && (
           <div className="cp-row tight" role="group" aria-label="Calendar colour">
@@ -265,12 +300,13 @@ function Details({ s }: { s: Staff }) {
   if (!p) return <Empty title="Loading…" />
   const them = (x: Partial<Person>) => set('people', s.id, x)
   const extra = Number(p.leave_extra[key.key]) || 0
+  const rate = (what: string, x: { hour_pence?: number; cost_pence?: number }, to: number) => say(to ? `${what} for ${firstName(s)} set to ${pounds(to)}` : `${what} for ${firstName(s)} removed`, { name: 'Undo', act: change('pay', s.id, x) })
   return (
     <div className="cp-cols even">
       <Card title="Personal details">
         <div className="cp-col">
           <Looks s={s} colours />
-          <Line label="Name"><Live value={s.name} save={(name) => put({ name })} /></Line>
+          <Line label="Name"><Live must value={s.name} save={(name) => put({ name })} /></Line>
           <div className="cp-two half">
             <Line label="Job title"><Live value={s.title} save={(title) => put({ title })} placeholder="Electrician" /></Line>
             <Line label="Phone"><Live type="tel" value={s.phone} save={(phone) => put({ phone })} /></Line>
@@ -278,8 +314,9 @@ function Details({ s }: { s: Staff }) {
           <Line label="Address"><Live area value={p.address} save={(address) => them({ address })} /></Line>
           <div className="cp-two half">
             <Line label="Postcode"><Live value={p.postcode} save={(postcode) => them({ postcode })} /></Line>
-            <Line label="Start date"><input type="date" className="cp-input" value={p.started_on ?? ''} onChange={(e) => them({ started_on: e.target.value || null })} /></Line>
+            <Line label="Start date"><LiveDay value={p.started_on} save={(started_on) => them({ started_on })} /></Line>
           </div>
+          {(!s.active || p.left_on) && <Line label="Leaving date" hint="Set when their access is removed. Holiday and payroll are worked out up to this date, so change it if their last day was different."><LiveDay value={p.left_on} save={(left_on) => them({ left_on })} /></Line>}
         </div>
       </Card>
       <div className="cp-col">
@@ -298,15 +335,15 @@ function Details({ s }: { s: Staff }) {
               <div className="cp-field"><span className="cp-label">Annual holiday</span><Stepper label="Annual holiday" value={Number(p.leave_days)} step={0.5} max={60} show={(v) => `${v} days`} set={(leave_days) => them({ leave_days })} /></div>
               <div className="cp-field"><span className="cp-label">Extra in {key.name}</span><Stepper label="Extra this year" value={extra} step={0.5} min={-30} max={30} show={(v) => (v > 0 ? `+${v}` : String(v))} set={(v) => them({ leave_extra: { ...p.leave_extra, [key.key]: v } })} /></div>
             </div>
-            <p className="cp-hint">{span(expected(p))} a week. Use extra days for carried-over or long-service leave.</p>
+            <p className="cp-hint">{p.days.length ? `${span(expected(p))} a week` : 'No fixed working days'}. Use extra days for carried-over or long-service leave.</p>
           </div>
         </Card>
         {pay && (
-          <Card title="Pay" more={<span className="cp-3 cp-sm">Visible to you only</span>}>
+          <Card title="Pay" more={<span className="cp-3 cp-sm">{pay.shown && !s.boss ? `Hourly rate visible to ${firstName(s)}` : 'Visible to you only'}</span>}>
             <div className="cp-col">
               <div className="cp-two half">
-                <Pounds label="Hourly rate" value={pay.hour_pence || null} set={(v) => set('pay', s.id, { hour_pence: v ?? 0 })} />
-                <Pounds label="Hourly cost to the business" value={pay.cost_pence || null} set={(v) => set('pay', s.id, { cost_pence: v ?? 0 })} hint="Including employer costs. Used to calculate job profitability." />
+                <Rate label="Hourly rate" value={pay.hour_pence} save={(v) => rate('Hourly rate', { hour_pence: v }, v)} hint="Payroll uses this rate for every period, so export earlier periods before you change it." />
+                <Rate label="Hourly cost to the business" value={pay.cost_pence} save={(v) => rate('Hourly cost', { cost_pence: v }, v)} hint="Including employer costs. Used to calculate job profitability." />
               </div>
               {!s.boss && <Toggle on={pay.shown} set={(shown) => set('pay', s.id, { shown })} hint="Shown on their own profile only.">Show hourly rate to employee</Toggle>}
             </div>
@@ -325,7 +362,7 @@ function Kin({ p }: { p: Person }) {
       <div className="cp-col">
         <div className="cp-two half">
           <Line label="Name"><Live value={p.kin_name} save={(kin_name) => them({ kin_name })} /></Line>
-          <Line label="Relationship"><Live value={p.kin_is} save={(kin_is) => them({ kin_is })} placeholder="For example, partner or parent" /></Line>
+          <Line label="Relationship"><Live value={p.kin_is} save={(kin_is) => them({ kin_is })} placeholder="Partner or parent" /></Line>
         </div>
         <Line label="Phone"><Live type="tel" value={p.kin_phone} save={(kin_phone) => them({ kin_phone })} /></Line>
       </div>
@@ -351,7 +388,7 @@ export function Cards({ who }: { who: ID }) {
         <button type="button" className="cp-card flat cp-add" onClick={() => open(<QualForm who={who} />)}>
           <Plus size={18} />
           <b>Add qualification</b>
-          <span className="cp-2 cp-sm">Reminders are sent before the expiry date</span>
+          <span className="cp-2 cp-sm">A reminder is shown on the dashboard before it expires</span>
         </button>
       </div>
     </>
@@ -376,15 +413,16 @@ export function QualForm({ who, was }: { who: ID; was?: Qual }) {
   const [x, setX] = useState({ name: was?.name ?? '', number: was?.number ?? '', got_on: was?.got_on ?? '', until_on: was?.until_on ?? '', file_id: was?.file_id ?? null })
   const f = useRow('files', x.file_id)
   const put = (y: Partial<typeof x>) => setX((z) => ({ ...z, ...y }))
+  const wrong = !!x.got_on && !!x.until_on && x.until_on < x.got_on
   const save = () => {
     const row = { staff_id: who, name: x.name.trim(), number: x.number.trim(), got_on: x.got_on || null, until_on: x.until_on || null, file_id: f?.id ?? null }
-    if (was) set('quals', was.id, row)
-    else add('quals', row)
+    const id = was?.id ?? add('quals', row)
+    const back = was ? change('quals', was.id, onlyChanged(row, was)) : () => del('quals', id)
     close()
-    say('Qualification saved')
+    say('Qualification saved', { name: 'Undo', act: back })
   }
   return (
-    <Sheet title={was ? was.name : 'Add qualification'} foot={<Btn as="lead" big disabled={!x.name.trim()} onClick={save}>Save</Btn>}>
+    <Sheet title={was ? was.name : 'Add qualification'} foot={<Btn as="lead" big disabled={!x.name.trim() || wrong} onClick={save}>Save</Btn>}>
       <Text label="Qualification" value={x.name} set={(name) => put({ name })} />
       {!was && (
         <div className="cp-chips">
@@ -396,7 +434,7 @@ export function QualForm({ who, was }: { who: ID; was?: Qual }) {
       <Text label="Reference number" optional value={x.number} set={(number) => put({ number })} />
       <div className="cp-two half">
         <Text label="Date issued" type="date" optional value={x.got_on} set={(got_on) => put({ got_on })} />
-        <Text label="Expiry date" type="date" optional value={x.until_on} set={(until_on) => put({ until_on })} />
+        <Text label="Expiry date" type="date" optional value={x.until_on} set={(until_on) => put({ until_on })} bad={wrong ? 'This is before the date issued.' : undefined} />
       </div>
       {f ? (
         <div className="cp-row">
@@ -476,11 +514,12 @@ export function PaperRow({ f, read, more }: { f: Filed; read?: boolean; more?: R
 function NewPassword() {
   const [to, setTo] = useState('')
   const [busy, setBusy] = useState(false)
+  const shut = useShut()
   const save = async () => {
     setBusy(true)
     try {
       await theHost().password!(to)
-      close()
+      shut()
       say('Password changed')
     } catch (e) {
       oops(e)
@@ -504,7 +543,7 @@ export function MyFile() {
   const tab = oneOf(at.tab, MINE)
   const files = useRows('files')
   const seen = useRows('seen')
-  const kit = useRows('kit').filter((k) => k.staff_id === me.id)
+  const kit = useRows('kit').filter((k) => k.staff_id === me.id && !k.retired)
   const [night, flip] = useNight()
   const host = theHost()
   const everybody = files.filter((f) => !f.job_id && !f.staff_id).sort(byNewest)
@@ -520,7 +559,7 @@ export function MyFile() {
           {toRead.map((f) => (
             <Note key={f.id} more={<Btn small as="lead" onClick={() => (sawIt(f.id), say('Marked as read'))}>Mark as read</Btn>}>
               <button type="button" className="cp-b cp-link" onClick={() => open(<Look files={[f]} at={0} />)}>{f.name.replace(/\.\w{2,5}$/, '')}</button>
-              <div className="cp-2 cp-sm">Please read this document and confirm that you have done so.</div>
+              <div className="cp-2 cp-sm">Read this document and confirm that you have done so.</div>
             </Note>
           ))}
           <Papers who={me.id} />
@@ -546,9 +585,9 @@ export function MyFile() {
             <Card title="Terms of employment">
               <dl className="cp-dl">
                 <dt>Working days</dt>
-                <dd>{p.days.map((d) => DAY[d - 1]).join(', ')}</dd>
+                <dd>{p.days.map((d) => DAY[d - 1]).join(', ') || 'No fixed days'}</dd>
                 <dt>Working hours</dt>
-                <dd>{p.day_start.slice(0, 5)} to {p.day_end.slice(0, 5)}, {span(expected(p))} a week</dd>
+                <dd>{p.day_start.slice(0, 5)} to {p.day_end.slice(0, 5)}{p.days.length > 0 && `, ${span(expected(p))} a week`}</dd>
                 <dt>Holiday</dt>
                 <dd>{Number(p.leave_days)} days a year</dd>
                 {p.started_on && (<><dt>Start date</dt><dd>{full(p.started_on)}</dd></>)}
@@ -566,12 +605,7 @@ export function MyFile() {
             {kit.length > 0 && (
               <Card className="none" title="Vehicles and equipment assigned to you">
                 <div className="cp-list">
-                  {kit.map((k) => (
-                    <Item key={k.id} press={() => go('kit')}>
-                      <span className="cp-grow cp-b">{k.name}</span>
-                      <span className="cp-2 cp-sm">{k.ident}</span>
-                    </Item>
-                  ))}
+                  {kit.map((k) => <Has key={k.id} k={k} />)}
                 </div>
               </Card>
             )}

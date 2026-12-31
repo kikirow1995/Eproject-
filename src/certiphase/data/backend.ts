@@ -9,7 +9,11 @@ import type { Op } from './rules'
 /** It would not have it, and never will: there is no use in trying again. What it says is for the person to read. */
 export class Refused extends Error {}
 /** It could not be reached. Worth trying again. */
-export class Away extends Error {}
+export class Away extends Error {
+  constructor(said = 'There is no connection just now. Try again when you have signal.') {
+    super(said)
+  }
+}
 /** The account system has not been told about this section yet. */
 export class NotSetUp extends Error {}
 /** Whoever is signed in is not on the team, or no longer is. */

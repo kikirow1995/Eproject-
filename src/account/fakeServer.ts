@@ -13,7 +13,14 @@ export interface Row {
   meta: any
 }
 
+/** What the ones for these tests are called, one after another. */
+const EARLIER = /^server-\d+\.test$/
+let servers = 0
+
 export function fakeServer() {
+  // each has an address of its own. A page of an earlier test may still be busy when the next one has begun, and would send this one what it has
+  const host = `server-${++servers}.test`
+  vi.stubEnv('VITE_SUPABASE_URL', `http://${host}`)
   const s = {
     now: 0,
     users: new Map<string, any>(),
@@ -69,6 +76,7 @@ export function fakeServer() {
     const url = typeof input === 'string' ? input : input instanceof URL ? String(input) : input.url
     if (url.startsWith('data:')) return real(input, init)
     const u = new URL(url)
+    if (u.host !== host && EARLIER.test(u.host)) throw new TypeError('Failed to fetch')
     const method = (init.method ?? 'GET').toUpperCase()
     const h = new Headers(init.headers)
     const auth = (h.get('authorization') ?? '').replace('Bearer ', '')

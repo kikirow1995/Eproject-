@@ -1,13 +1,13 @@
 // A job written up as a PDF, with the company's name and logo on it: to send to the customer, or to keep.
 
 import { bitsOf } from '../model/archive'
-import { invoicesOf, standingOf } from '../model/charge'
+import { costOf, invoicesOf, standingOf } from '../model/charge'
 import { COST_KIND, MATERIAL_STATE, PAY_WAY } from '../model/choices'
 import { total } from '../model/hours'
 import { byNewest, called, clientOf, howMany, placeOf, STATUS } from '../model/jobs'
 import { owed, pounds, received } from '../model/money'
 import type { Filed, ID } from '../model/types'
-import { dayOf, full, span, timeOf, today } from '../model/when'
+import { dayOf, full, lastOn, span, timeOf, today } from '../model/when'
 import { happened } from '../model/whereabouts'
 import { INK, M, paper, photo, plain, SOFT, W } from './paper'
 import { choicesNow, listOf, useCp } from './store'
@@ -122,13 +122,13 @@ export async function jobReport(id: ID, parts: Part[], whole = false): Promise<{
     if (sent.length) table('Invoices', ['Number', 'Date', 'Labour', 'Materials', 'Other', 'VAT', 'Total'], sent.map(({ charge: c, total }) => [c.number, full(c.on_day), pounds(c.labour_pence), pounds(c.material_pence), c.other_pence ? [pounds(c.other_pence), c.other_for].filter(Boolean).join(', ') : '', pounds(c.vat_pence), pounds(total)]), [2, 3, 5, 6])
     if (paid.length) table('Payments received', ['Date', 'Method', 'Note', 'Amount'], [...paid.map((p) => [full(p.on_day), PAY_WAY[p.how], p.note || (p.pence < 0 ? 'Refund' : ''), pounds(p.pence)]), ['Total', '', '', pounds(received(paid))]], [3])
     const stuff = bits.materials.get(id) ?? []
-    if (stuff.length) table('Materials', ['Item', 'Code', 'Status', 'Quantity', 'Cost'], stuff.map((x) => [x.name, x.code, MATERIAL_STATE[x.state], howMany(x), x.pence === null ? '' : pounds(Number(x.pence) * Number(x.qty))]), [3, 4])
+    if (stuff.length) table('Materials', ['Item', 'Code', 'Status', 'Quantity', 'Cost'], stuff.map((x) => [x.name, x.code, MATERIAL_STATE[x.state], howMany(x), x.pence === null ? '' : pounds(costOf(x))]), [3, 4])
     const bills = bits.bills.get(id) ?? []
     if (bills.length) table('Supplier invoices', ['Supplier', 'Number', 'Date', 'Before VAT', 'Total'], bills.map((b) => [b.supplier, b.number, b.dated ? full(b.dated) : '', pounds(Number(b.net_pence)), pounds(Number(b.net_pence) + Number(b.vat_pence))]), [3, 4])
     const costs = bits.costs.get(id) ?? []
     if (costs.length) table('Expenses', ['Date', 'Employee', 'Item', 'Amount'], costs.map((x) => [full(x.on_day), all.staff[x.staff_id]?.name ?? '', [COST_KIND[x.kind], x.note].filter(Boolean).join(': '), pounds(x.pence)]), [3])
     const visits = [...(bits.visits.get(id) ?? [])].sort((a, b) => (a.starts < b.starts ? -1 : 1))
-    if (visits.length) table('Visits', ['Date', 'Time', 'Employees', 'Notes'], visits.map((v) => [full(dayOf(v.starts)), v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`, v.staff.map((s) => all.staff[s]?.name).filter(Boolean).join(', '), v.notes]))
+    if (visits.length) table('Visits', ['Date', 'Time', 'Employees', 'Notes'], visits.map((v) => [[...new Set([dayOf(v.starts), lastOn(v.starts, v.ends)])].map(full).join(' to '), v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`, v.staff.map((s) => all.staff[s]?.name).filter(Boolean).join(', '), v.notes]))
   }
   if (!whole && has('materials') && parts_.length) table('Materials used', ['Item', 'Code', 'Quantity'], parts_.map((m) => [m.name, m.code, howMany(m)]), [2])
   const times = listOf(all, 'times').filter((t) => t.job_id === id && t.ends).sort((a, b) => (a.starts < b.starts ? -1 : 1))

@@ -4,16 +4,17 @@
 
 import { Eye, FileCheck2, FileText, Paperclip, PenLine, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { takeOut } from '../data/acts'
 import { addFile, blobOf, known, MOST, PDF, type Ready, ready, withPdf } from '../data/files'
-import { add, del, set, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
+import { add, change, del, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import type { NotTurned } from '../host'
 import { CERT_KINDS } from '../model/choices'
-import { plainName, toPick } from '../model/jobs'
+import { onlyChanged, toPick, whoIs } from '../model/jobs'
 import { heldAs, originalOf, ownTwin } from '../model/own'
 import type { Cert, Filed, ID } from '../model/types'
 import { addMonths, today } from '../model/when'
 import { Btn, Chip, Choose, Named, Note, Seg, Sheet, sure, Text, useAsked } from '../ui/kit'
-import { close, leaveFor, oops, open, say } from '../ui/nav'
+import { close, leaveFor, oops, open, say, useShut } from '../ui/nav'
 import { FileBtn, Look, readPdf, Shots } from '../ui/photos'
 import { BLANK, type ClientDraft, PickClient } from './JobForm'
 
@@ -25,9 +26,9 @@ const whoseOwn = (boss: boolean) => (boss ? 'one of your own certificates' : 'on
 const inTime = <T,>(p: Promise<T> | undefined): Promise<T | undefined> => Promise.race([Promise.resolve(p).catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, LONG))])
 
 const takeOff = (c: Cert) => {
-  del('certs', c.id)
+  const back = takeOut('certs', c)
   close()
-  say('Removed', { name: 'Undo', act: () => add('certs', c) })
+  say('Certificate deleted', { name: 'Undo', act: back })
 }
 
 export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Cert }) {
@@ -56,6 +57,23 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
   const [busy, setBusy] = useState(false)
   const urls = useRef<string[]>([])
   useEffect(() => () => urls.current.forEach((u) => URL.revokeObjectURL(u)), [])
+  /** Whether it has been said whose it is, which can be while its PDF is still being read. */
+  const placed = useRef(false)
+  useEffect(() => void (placed.current = !!on || !!whose || !!draft))
+  /** What was read of a file goes again with it: chosen by mistake, it is not to leave its number on the next one. */
+  const unread = useRef<(() => void)[]>([])
+  const fill = <T,>(put: (to: (is: T) => T) => void, to: T, blank: T) => {
+    // what has been put in already is left as it is
+    put((is) => (is === blank ? to : is))
+    unread.current.push(() => put((is) => (is === to ? blank : is)))
+  }
+  const takeAway = () => {
+    for (const back of unread.current) back()
+    unread.current = []
+    setPaper(undefined)
+    setRead(undefined)
+    setFrom(undefined)
+  }
   const saved = useRow('files', was?.file_id)
   const mine = !was || me.boss || was.by_id === me.id
   // what it says is what is on it. It is put right where it is drawn from, and nowhere else
@@ -79,21 +97,20 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
     const some = got && [got.kind, got.number, got.issued, got.client].some(Boolean)
     setRead(some ? 'some' : 'none')
     if (!some) return
-    // what has been put in already is left as it is
-    if (got.kind && !kind) {
+    if (got.kind) {
       const listed = CERT_KINDS.includes(got.kind)
-      setKind(listed ? got.kind : OTHER)
-      if (!listed) setCalled(got.kind)
+      fill(setKind, listed ? got.kind : OTHER, '')
+      if (!listed) fill(setCalled, got.kind, '')
     }
-    if (got.number && !number) setNumber(got.number)
-    if (got.issued && issued === today()) setIssued(got.issued)
-    if (got.next && !next) setNext(got.next)
-    if (got.outcome && !outcome) setOutcome(got.outcome)
-    if (!either || on || whose || draft || !got.client) return
-    const same = clients.find((c) => !c.archived && plainName(c.name) === plainName(got.client))
+    if (got.number) fill(setNumber, got.number, '')
+    if (got.issued) fill(setIssued, got.issued, today())
+    if (got.next) fill(setNext, got.next, '')
+    if (got.outcome) fill(setOutcome, got.outcome, null)
+    if (!either || placed.current || !got.client) return
+    const same = whoIs(got.client, got.postcode, clients.filter((c) => !c.archived), jobs)
     setBy('client')
-    if (same) setWhose(same.id)
-    else setDraft({ ...BLANK, name: got.client, address: got.address, postcode: got.postcode })
+    if (same) fill<ID | null>(setWhose, same.id, null)
+    else fill<ClientDraft | undefined>(setDraft, { ...BLANK, name: got.client, address: got.address, postcode: got.postcode }, undefined)
   }
 
   const needs = [
@@ -105,17 +122,35 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
   const becomes = !was && !!paper && !!from && from.kind === kind
   // it is only in EProject, where it is made, once there is somebody for it to be for
   const nobody = by === 'job' && !!on && !jobs.find((j) => j.id === on)?.client_id
+  const shut = useShut()
   const save = async () => {
     setBusy(true)
     try {
-      const file_id = paper ? await addFile(paper, by === 'job' ? { job_id: on } : { boss: true }, 'certificate') : (saved?.id ?? null)
+      const file_id = paper ? await addFile(paper, by === 'job' ? { job_id: on } : { boss: true }, 'certificate') : (was?.file_id ?? null)
       const client_id = by === 'client' ? (whose ?? add('clients', { ...draft!, name: draft!.name.trim(), address: draft!.address.trim(), postcode: draft!.postcode.trim() })) : null
       const home = by === 'job' ? { job_id: on || null, ...(full ? { client_id: null } : {}) } : { job_id: null, client_id }
       const row = { ...home, kind: (kind === OTHER && called.trim()) || kind, number: number.trim(), outcome: report || kind === was?.kind ? outcome : null, issued_on: issued || null, next_on: next || null, file_id }
-      if (was) set('certs', was.id, row)
-      else add('certs', row)
-      close()
-      say(was ? 'Saved' : becomes && me.boss && !nobody ? 'Certificate added. It is being converted to your own.' : 'Certificate added')
+      shut()
+      // what came with it goes again with it
+      const without = () => {
+        if (paper && file_id) del('files', file_id)
+        if (client_id && !whose) del('clients', client_id)
+      }
+      if (was) {
+        const to = onlyChanged(row, was)
+        if (!Object.keys(to).length) return
+        const back = change('certs', was.id, to)
+        return say('Certificate updated', {
+          name: 'Undo',
+          act: () => {
+            back()
+            without()
+          },
+        })
+      }
+      const id = add('certs', row)
+      if (becomes && me.boss && !nobody) return say('Certificate added. It is being converted to your own.')
+      say('Certificate added', { name: 'Undo', act: () => (del('certs', id), without()) })
     } catch (e) {
       setBusy(false)
       oops(e)
@@ -147,7 +182,7 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
         <div className="cp-row">
           <div className="cp-shot" style={{ width: 118 }}>
             {paper.small ? <img src={paper.url} alt="Certificate" /> : <span className="cp-paper"><FileText size={24} /><span className="cp-xs">PDF</span></span>}
-            <button type="button" className="cp-shot-off" aria-label="Remove file" title="Remove" onClick={() => (setPaper(undefined), setRead(undefined), setFrom(undefined))}><X size={16} /></button>
+            <button type="button" className="cp-shot-off" aria-label="Remove file" title="Remove" onClick={takeAway}><X size={16} /></button>
           </div>
           <div className="cp-col tight cp-grow">
             <span className="cp-2" style={{ overflowWrap: 'anywhere' }}>{paper.name}</span>
@@ -167,7 +202,7 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
         </Note>
       )}
       {read === 'some' && <Note as="info">The details below have been read from the PDF. Check them against the certificate before you save.</Note>}
-      {read === 'none' && <Note as="info">The details could not be read from this PDF, so please enter them below. The file itself will be saved as it is.</Note>}
+      {read === 'none' && <Note as="info">The details could not be read from this PDF. Enter them below: the file itself will be saved as it is.</Note>}
       {either && (
         <Named label="File under">
           <Seg full label="File under" value={by} set={setBy} options={[['job', 'A job'], ['client', 'A client']]} />
@@ -235,6 +270,7 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
   const held = as && withPdf(as)
   const { got } = useAsked(async () => (own && held ? own.look(held).catch(() => undefined) : undefined), [held?.there, file.path])
   const [busy, setBusy] = useState(false)
+  const shut = useShut()
   const [why, setWhy] = useState<NotTurned>()
   if (!own || !held) return originalOf(file) ? <Kept /> : null
   const twin = ownTwin(of, certs, files)
@@ -255,7 +291,7 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
     const not = await own.turn(held, pdf).catch((e: Error): NotTurned => ({ why: e.message || 'Something went wrong.' }))
     setBusy(false)
     if (not) return setWhy(not)
-    close()
+    shut()
     say('Converted to your own certificate')
   }
   const back = () =>
@@ -263,7 +299,7 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
       title: 'Keep only the original PDF?',
       children: 'Your own version is removed here and in EProject, with anything you have corrected on it. The original PDF takes its place. You can convert it again at any time.',
       yes: 'Keep only the original',
-      act: () => void own.back(held.there!).then(() => (close(), say('Kept as the original PDF')), oops),
+      act: () => void own.back(held.there!).then(() => (shut(), say('Kept as the original PDF')), oops),
     })
   return got !== 'back' ? (
     <>

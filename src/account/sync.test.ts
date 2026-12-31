@@ -75,7 +75,7 @@ describe('a clock that is slow', () => {
   it('gets a new pass for one that has run out, and does not say that the account is closed', async () => {
     person(s, A, 'engineer', 'Alan')
     signIn(s, A, d)
-    s.stale.add(`tok-${A}`)
+    s.stale.add(s.token(A))
     const one = await page()
     expect(one.who()).toMatchObject({ phase: 'in', offline: false, me: { name: 'Alan' } })
   })

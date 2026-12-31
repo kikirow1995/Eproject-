@@ -4,6 +4,7 @@
 import { Calculator, ChevronLeft, CirclePlay, ClipboardList, DraftingCompass, FolderInput, FolderOpen, Images, ListChecks, MessageSquareWarning, Package, PoundSterling, Printer, Send, SlidersHorizontal, Workflow } from 'lucide-react'
 import { type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
+import { JobThere } from '../account/Sides'
 import { useAccount } from '../account/state'
 import { inOneLine } from '../model/address'
 import { invoiceStep, paperId, papersOf, setStage, sumsFor } from '../model/papers'
@@ -182,6 +183,7 @@ function Details({ p }: { p: Project }) {
             <BookedFor m={p} />
           </Field>
         </div>
+        <JobThere id={p.id} />
         {owed && (
           <div className="note-line soft">
             <span>Invoice {owed.invoice!.number} is still down as not paid.</span>

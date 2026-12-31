@@ -9,18 +9,21 @@ import type { Host } from '../host'
 import { choicesOf } from '../model/choices'
 import { type All, type Choices, type Day, HOURLY, HOURLY_IN, type ID, LATER, LATER_IN, type Measure, type Moment, NEWEST, nothing, type Row, type Settings, type Staff, type Table, TABLES, type Tables } from '../model/types'
 import { type Account, Away, NotOnTeam, NotSetUp, Refused } from './backend'
-import { inMemory, type Kept, onDevice } from './kv'
+import { dayNumber, type Opened, staying } from './keep'
+import { inMemory, keepForGood, type Kept, onDevice } from './kv'
+import { fitted } from './room'
 import { carry, newId, type Op as Change, type Who, whole } from './rules'
 
 /** A photo to send up. It is on the device under file:<path>. */
 type Send = { id: string; do: 'up'; path: string; at?: string }
-export type Doing = Change | Send
+/** `sent`: the account has it, but what came of it has not been fetched yet. */
+export type Doing = (Change | Send) & { sent?: true }
 
 export interface State {
   phase: 'loading' | 'ready' | 'setup' | 'closed' | 'first'
   me: Who & { name: string; email: string }
   all: All
-  /** Waiting to be sent. */
+  /** Waiting to be sent, and what has gone lately. */
   queue: Doing[]
   online: boolean
   busy: boolean
@@ -39,8 +42,6 @@ let host: Host
 let kv: Kept
 let base: All = nothing()
 let since: Moment | undefined
-/** Sent and taken, but what came of them has not been fetched yet. */
-let sent = new Set<string>()
 let going = false
 let again = false
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -50,6 +51,8 @@ let turn = 0
 
 export const theHost = () => host
 export const theKept = () => kv
+/** How things stood in the account then is what is being shown. */
+export const upTo = (): Moment | undefined => since
 
 /** Say something went wrong, in the corner of the screen. Set by the page that can show it. */
 let tellThem: (words: string) => void = () => {}
@@ -99,16 +102,20 @@ async function load(h: Host, early = false): Promise<void> {
   kv = h.backend.demo ? inMemory() : onDevice(h.me.id)
   base = nothing()
   since = undefined
-  sent = new Set()
-  going = again = false
+  opened = {}
+  unkept = new Set()
+  clearTimeout(noting)
+  going = again = loose = asked = false
   tries = 0
   useCp.setState({ phase: 'loading', me: h.me, all: base, queue: [], online: true, busy: false, heard: undefined, full: false, newest: false, hourly: false })
   try {
-    const [queue, at, full, newest, hourly, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', 'hourly', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, ...(All[Table] | undefined)[]]
+    const [queue, at, full, newest, hourly, days, ...rows] = (await kv.many(['queue', 'since', 'full', 'newest', 'hourly', 'opened', ...TABLES.map((t) => `base:${t}`)])) as [Doing[] | undefined, Moment | undefined, boolean | undefined, boolean | undefined, boolean | undefined, Opened | undefined, ...(All[Table] | undefined)[]]
     if (mine !== turn) return
-    TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
+    opened = { ...days }
     since = at
-    if (since) useCp.setState({ phase: 'ready', full: !!full, newest: !!newest, hourly: !!hourly, queue: queue ?? [], all: seen(queue ?? []) })
+    // what is waiting to be sent is there whether or not there was room for all of the rest, which is no good in part
+    if (since) TABLES.forEach((t, i) => rows[i] && ((base as Record<Table, unknown>)[t] = Object.fromEntries(Object.entries(rows[i]).map(([id, r]) => [id, whole(t, r)]))))
+    useCp.setState({ ...(since ? { phase: 'ready' } : {}), full: !!full, newest: !!newest, hourly: !!hourly, queue: queue ?? [], all: seen(queue ?? []) })
   } catch {
     // nothing can be kept on this device: everything is fetched each time instead
     since = undefined
@@ -118,46 +125,96 @@ async function load(h: Host, early = false): Promise<void> {
   ahead = false
   if (!only) return sync()
   // something done with no signal the last time still has to go
-  if (since && !useCp.getState().queue.length) return
-  if (since || h.me.boss) return sync()
+  if (useCp.getState().queue.length || (!since && h.me.boss)) return sync()
   // none of it is here, and it may never be wanted: it is fetched if it is
-  whose = undefined
+  if (!since) whose = undefined
 }
 
-/** Put away, as somebody signs out: nothing of the company's is left on the device. */
-export async function stop(): Promise<void> {
+/** Nothing more is asked for or written down for whoever this was: what was still on its way as they signed out would be left on the device after them. */
+function over(): void {
   turn++
   whose = undefined
   clearTimeout(timer)
-  await kv?.clear().catch(() => {})
+  clearTimeout(noting)
+  kv = inMemory()
+}
+/** Put away, as somebody signs out: nothing of the company's is left on the device. */
+export async function stop(): Promise<void> {
+  const had = kv
+  over()
+  await had?.clear().catch(() => {})
 }
 
 /**
  * Nothing of the company's stays on a device that somebody has signed out on. What they did with no signal is
  * kept for when they are next in, unless they never will be.
  */
-export async function putAway(whose: ID, forGood = false): Promise<void> {
-  const kept = onDevice(whose)
-  if (!forGood) for (const waiting of ['queue', 'feedback']) if ((await kept.get<unknown[]>(waiting).catch(() => undefined))?.length) return
+export async function putAway(id: ID, forGood = false): Promise<void> {
+  clearTimeout(noting)
+  // it can be open behind where they signed out, and fetching something. Somebody who has been shut out is told so by it, and is asked about again
+  if (!forGood && whose === id) over()
+  const kept = onDevice(id)
+  if (!forGood) for (const waiting of ['queue', 'feedback']) if ((await kept.get<{ sent?: true }[]>(waiting).catch(() => undefined))?.some((x) => !x.sent)) return
   await kept.clear().catch(() => {})
 }
 
 /** Do some things: they show at once, and are sent when they can be. */
-export function act(...ops: Doing[]): void {
+export function act(...asked: Doing[]): void {
   const s = useCp.getState()
   const at = new Date().toISOString()
+  let long = false
+  const ops = asked.map((o) => {
+    if (o.do !== 'add' && o.do !== 'set') return o
+    const { row, cut } = fitted(o.t, o.row)
+    long ||= cut
+    return row === o.row ? o : { ...o, row }
+  })
   const queue = [...s.queue]
+  // what is shown has the list done to it already: only what is new need be, however much is waiting for a signal
+  let all: All | undefined = s.all
   for (const o of ops) {
     const last = queue[queue.length - 1]
     // changed again before the last change had gone: sent as one
-    if (last && o.do === 'set' && last.do === 'set' && last.t === o.t && last.key === o.key && !sent.has(last.id) && last.id !== flying) queue[queue.length - 1] = { ...last, row: { ...last.row, ...o.row } }
-    else queue.push({ ...o, at })
+    if (last && o.do === 'set' && last.do === 'set' && last.t === o.t && last.key === o.key && !last.sent && last.id !== flying) {
+      queue[queue.length - 1] = { ...last, row: { ...last.row, ...o.row } }
+      all = undefined
+    } else {
+      queue.push({ ...o, at })
+      if (all && isChange(o)) all = carry(all, o, who(), false, at)
+    }
   }
-  useCp.setState({ queue, all: seen(queue) })
-  void kv.set('queue', queue).catch(() => {})
+  useCp.setState({ queue, all: all ?? seen(queue) })
+  void keepQueue()
   void sync()
+  if (long) tellThem('Some of what was typed is longer than can be kept, so the end of it was left out.')
 }
 let flying: string | undefined
+
+/** The device had no room for what is waiting: it is only here for as long as the app is open. */
+let loose: 'said' | boolean = false
+/** The browser has been asked not to clear the device of it. It need not be before there is anything that is nowhere else. */
+let asked = false
+/** Write down what is waiting to be sent. Where there is no room for it, photos that can be fetched again make way. */
+async function keepQueue(): Promise<void> {
+  const [to, mine] = [kv, turn]
+  if (!asked && !host.backend.demo) {
+    asked = true
+    void keepForGood()
+  }
+  // somebody else can have been let in by the time that there is room: this is not theirs, and theirs is not to go over it
+  const put = async () => void (mine === turn && (await to.set('queue', useCp.getState().queue)))
+  const kept = await put().catch(() => clearOut(true).then(put)).then(() => true, () => false)
+  if (mine === turn) loose = !kept && (loose || true)
+}
+/**
+ * The account has this one. It is written down at once: closed before what came of it had been fetched, the app would send it again the next
+ * time, over what somebody else had done to the same thing since.
+ */
+function taken(id: string): void {
+  const queue = useCp.getState().queue.map((o) => (o.id === id ? { ...o, sent: true as const } : o))
+  useCp.setState({ queue, online: true })
+  void kv.set('queue', queue).catch(() => {})
+}
 
 export function add<T extends Table>(t: T, row: Partial<Omit<Tables[T], 'updated_at'>>): ID {
   const key = row.id ?? newId()
@@ -165,6 +222,15 @@ export function add<T extends Table>(t: T, row: Partial<Omit<Tables[T], 'updated
   return key
 }
 export const set = <T extends Table>(t: T, key: ID, row: Partial<Omit<Tables[T], keyof Row>>): void => act({ id: newId(), do: 'set', t, key, row })
+/** The same, with the way back: it puts those things as they were, and leaves alone whatever else has been changed since. */
+export function change<T extends Table>(t: T, key: ID, row: Partial<Omit<Tables[T], keyof Row>>): () => void {
+  const was = useCp.getState().all[t][key] as Tables[T] | undefined
+  // saved with nothing changed after all
+  if (!Object.keys(row).length) return () => undefined
+  const had = Object.fromEntries(Object.keys(row).map((k) => [k, was?.[k as keyof Tables[T]]])) as typeof row
+  set(t, key, row)
+  return () => set(t, key, had)
+}
 export const del = (t: Table, key: ID): void => act({ id: newId(), do: 'del', t, key })
 
 /** When somebody last did something here, or came to look. */
@@ -186,6 +252,12 @@ export function freshen(): void {
   timer = setTimeout(() => void sync(), Math.max(0, 2500 - (Date.now() - heard)))
 }
 
+/** A photo or a paper could not be fetched: see whether that is for want of a signal, so that the page can say so now, and not the next time it would have looked. */
+export function unheard(): void {
+  const { online, heard } = useCp.getState()
+  if (online && !going && Date.now() - (heard ?? 0) > 5000) void sync()
+}
+
 /** Send what is waiting, and fetch what has changed. */
 export async function sync(): Promise<void> {
   if (going) {
@@ -200,10 +272,16 @@ export async function sync(): Promise<void> {
   try {
     do {
       again = false
-      await send(mine)
+      // with nothing of the account's here yet, what is waiting goes second: until then it is not known what there is a place for in it
+      const first = !since
+      if (!first) await send(mine)
       if (mine !== turn) return
       await fetchIn(mine)
       if (mine !== turn) return
+      if (first && useCp.getState().queue.length) {
+        again = true
+        useCp.setState({ online: true, phase: 'ready' })
+      }
     } while (again)
     tries = 0
     useCp.setState({ online: true, phase: 'ready', heard: Date.now() })
@@ -219,6 +297,10 @@ export async function sync(): Promise<void> {
       // tried again soon at first, and then less and less often
       next = Math.min(60000, 3000 * 2 ** tries++)
       useCp.setState((s) => ({ online: false, phase: s.phase === 'loading' ? 'first' : s.phase }))
+      if (loose === true && useCp.getState().queue.length) {
+        loose = 'said'
+        tellThem('This device has no storage left. Keep the app open until you have a connection, or what has not been uploaded will be lost.')
+      }
     }
   } finally {
     if (mine === turn) {
@@ -236,28 +318,43 @@ export async function readKept(path: string): Promise<Blob | undefined> {
   return b.slice(0, 1).arrayBuffer().then(() => b, () => undefined)
 }
 
-const DAY = 86400000
-/**
- * Once a day. Pictures of things from a while ago are taken off the device, and are fetched again if they are looked at. On the creator's
- * own, those that were deleted are cleared out of the storage as well.
- */
-async function tidy(): Promise<void> {
+/** When each photo and paper was last opened on this device, which is how long it stays on it. */
+let opened: Opened = {}
+let noting: ReturnType<typeof setTimeout> | undefined
+/** Somebody is looking at this one. A page of photos is written down once, and not once for each. */
+export function lookedAt(path: string): void {
+  const day = dayNumber()
+  if (opened[path] === day) return
+  opened[path] = day
+  clearTimeout(noting)
+  const [to, days] = [kv, opened]
+  noting = setTimeout(() => void to.set('opened', days).catch(() => {}), 800)
+}
+
+/** Photos and papers that need not be on the device are taken off it, and are fetched again if they are looked at. `short`: there is no room for a new one. */
+export async function clearOut(short = false): Promise<void> {
   const mine = turn
-  const last = await kv.get<number>('tidied')
-  if (last && Date.now() - last < DAY) return
-  await kv.set('tidied', Date.now())
   // asked for before looking at what is waiting, so that one just added is on one list or the other
-  const kept = await kv.keys('file:')
-  const { all, queue, me } = useCp.getState()
-  const stay = new Set<string | null>(queue.flatMap((o) => (o.do === 'up' ? [o.path] : [])))
-  for (const s of listOf(all, 'staff')) stay.add(s.photo)
-  for (const f of listOf(all, 'files')) {
-    const old = Date.now() - Date.parse(f.created_at)
-    if (old < 30 * DAY) stay.add(f.path)
-    if (old < 200 * DAY) stay.add(f.thumb)
-  }
-  for (const k of kept) if (mine === turn && !stay.has(k.slice(5))) await kv.del(k)
-  if (mine === turn && me.boss) await host.backend.tidy()
+  const kept = (await kv.keys('file:')).map((k) => k.slice(5))
+  const { all, queue } = useCp.getState()
+  const stay = staying(all, queue.flatMap((o) => (o.do === 'up' ? [o.path] : [])), opened, short)
+  for (const path of kept) if (mine === turn && !stay.has(path)) await kv.del(`file:${path}`)
+  if (mine !== turn) return
+  opened = Object.fromEntries(Object.entries(opened).filter(([path]) => stay.has(path)))
+  await kv.set('opened', opened).catch(() => {})
+}
+
+const DAY = 86400000
+/** Once a day. On the creator's own, those that were deleted are cleared out of the storage as well. */
+async function tidy(): Promise<void> {
+  const [to, mine] = [kv, turn]
+  const last = await to.get<number>('tidied')
+  if (mine !== turn || (last && Date.now() - last < DAY)) return
+  // this first: on a device that is full there is no room to write down that it has been done until it has
+  await clearOut()
+  if (mine !== turn) return
+  await to.set('tidied', Date.now())
+  if (useCp.getState().me.boss) await host.backend.tidy()
 }
 
 /** For an account that has not been brought up to date: without what it has nowhere to put. Nothing, if that is all there was. */
@@ -274,22 +371,25 @@ async function send(mine: number): Promise<void> {
   let said = false
   let lost = false
   for (;;) {
-    const o = useCp.getState().queue.find((x) => !sent.has(x.id))
+    const o = useCp.getState().queue.find((x) => !x.sent)
     if (!o) return
     flying = o.id
     try {
-      const change = isChange(o) ? older(o) : undefined
-      if (isChange(o)) change && (await host.backend.send(change))
-      else {
+      if (isChange(o)) {
+        const change = older(o)
+        if (change) await inTime(60_000, host.backend.send(change))
+      } else {
         const file = await readKept(o.path)
-        if (file) await host.backend.putFile(o.path, file)
+        // long enough for a big one where there is hardly any signal
+        if (file) await inTime(60_000 + file.size / 8, host.backend.putFile(o.path, file))
         else if (!lost) {
           lost = true
-          tellThem('A photo was no longer on this device and could not be uploaded. Please add it again.')
+          const job = useCp.getState().all.jobs[o.path.split('/')[1]]
+          tellThem(`A photo${job ? ` for ${job.number}` : ''} was no longer on this device and could not be uploaded. Add it again.`)
         }
       }
       if (mine !== turn) return
-      sent.add(o.id)
+      taken(o.id)
     } catch (e) {
       if (mine !== turn) return
       if (!(e instanceof Refused)) throw e
@@ -305,16 +405,18 @@ async function send(mine: number): Promise<void> {
   }
 }
 
-/** A phone back from the background can leave a request that will never be answered, and nothing else would be asked for until it was. */
-const inTime = <T>(ms: number, work: Promise<T>): Promise<T> =>
+/** A phone back from the background can leave a request that will never be answered, and nothing else would be sent or asked for until it was. */
+export const inTime = <T>(ms: number, work: Promise<T>): Promise<T> =>
   new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Away('No answer')), ms)
+    const t = setTimeout(() => reject(new Away()), ms)
     void work.then(resolve, reject).finally(() => clearTimeout(t))
   })
 
+/** What has been fetched and there was no room for on the device yet. */
+let unkept = new Set<Table>()
 async function fetchIn(mine: number): Promise<void> {
   // only what had gone by the time it was asked is sure to be in the answer
-  const gone = new Set(sent)
+  const gone = new Set(useCp.getState().queue.flatMap((o) => (o.sent ? [o.id] : [])))
   const got = await inTime(since ? 45_000 : 180_000, host.backend.pull(since))
   if (mine !== turn) return
   const changed = new Set<Table>()
@@ -329,7 +431,7 @@ async function fetchIn(mine: number): Promise<void> {
   // something has gone, or is no longer theirs to see: that table is fetched again from the beginning
   const off = since ? TABLES.filter((t) => got.counts[t] !== undefined && Object.keys(next[t]).length !== got.counts[t]) : []
   if (off.length) {
-    const all = await host.backend.pull(undefined, off)
+    const all = await inTime(180_000, host.backend.pull(undefined, off))
     if (mine !== turn) return
     for (const t of off) {
       next[t] = Object.fromEntries(((all.rows[t] ?? []) as Row[]).map((r) => [r.id, whole(t, r as never)]))
@@ -345,13 +447,21 @@ async function fetchIn(mine: number): Promise<void> {
     useCp.setState({ full, newest, hourly })
     void Promise.all([kv.set('full', full), kv.set('newest', newest), kv.set('hourly', hourly)]).catch(() => {})
   }
-  for (const id of gone) sent.delete(id)
   const queue = useCp.getState().queue.filter((o) => !gone.has(o.id))
   if (changed.size || queue.length !== useCp.getState().queue.length) {
     base = next as unknown as All
     useCp.setState({ queue, all: seen(queue) })
   }
-  await Promise.all([...[...changed].map((t) => kv.set(`base:${t}`, base[t])), kv.set('since', since), ...(gone.size ? [kv.set('queue', queue)] : [])]).catch(() => {})
+  for (const t of changed) unkept.add(t)
+  const [to, upto, rows, left] = [kv, since, base, unkept]
+  // how far it has come is written down once all of it is there: a change that is missing would never be asked for again
+  const put = async () => {
+    await Promise.all([...left].map((t) => to.set(`base:${t}`, rows[t]).then(() => left.delete(t))))
+    if (mine === turn) await to.set('since', upto)
+  }
+  // photos that can be fetched again make way for it
+  const kept = put().catch((e: unknown) => ((e as Error)?.name === 'QuotaExceededError' && mine === turn ? clearOut(true).then(() => (mine === turn ? put() : undefined)) : undefined))
+  await Promise.all([kept, ...(gone.size ? [to.set('queue', queue)] : [])]).catch(() => {})
 }
 
 /** Look again now: the page has come back into view, or the signal has. */

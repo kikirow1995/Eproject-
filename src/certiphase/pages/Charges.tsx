@@ -3,19 +3,23 @@
 
 import { Check, ChevronRight, Clock, PackagePlus, Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { add, del, listOf, set, theHost, useCp, useHourly, useMe, useRow, useRows } from '../data/store'
+import { add, change, del, listOf, set, theHost, useCp, useFull, useHourly, useMe, useRow, useRows } from '../data/store'
 import { forTime, invoicesOf, minsOf, nextFor, nextNumber, type Piece, putAgainst, type Standing, standingOf, sumOf, type Terms, termsOf, vatOn } from '../model/charge'
 import { called, isLive, nextVisit } from '../model/jobs'
 import { balance, owed, pounds, received } from '../model/money'
 import { profits } from '../model/profit'
-import type { All, Charge, ID, Job, Money } from '../model/types'
-import { brief, dayOf, full, long, near, saying, span, timeOf, today } from '../model/when'
+import { type Told, toldOf } from '../model/there'
+import type { All, Charge, Day, ID, Job, Money } from '../model/types'
+import { brief, dated, dayOf, full, long, near, saying, short, span, timeOf, today } from '../model/when'
 import { Tag } from '../ui/brand'
-import { Btn, Card, Choose, cls, Empty, Field, Item, Named, Name, Note, Pill, Pounds, Seg, Sheet, sure, Text, useNow } from '../ui/kit'
-import { useClientOf } from '../ui/jobbits'
+import { Btn, Card, Choose, cls, Empty, Field, Item, Named, Name, Note, Pill, Pounds, Seg, Sheet, sure, Text, useAsked, useNow } from '../ui/kit'
+import { Dotted, useClientOf } from '../ui/jobbits'
+import { useDrawn } from '../ui/linked'
 import { close, open, say, turn } from '../ui/nav'
+import { openThere } from '../ui/ways'
 import { Figure } from './BossHome'
 import { AddMaterial, BillForm } from './JobSheets'
+import { NotYet } from './Missing'
 import { CostForm } from './Money'
 import { TakePayment, usePaid } from './Payments'
 import { ReceiptForm } from './Receipt'
@@ -68,20 +72,17 @@ function Percent({ label, value, set: to, hint }: { label: string; value: number
 }
 
 /** The agreed price, or the rate and the mark-up. Shared by a new job and one that is there. */
-export function Pricing({ value: v, set: to, beside }: { value: Priced; set: (x: Partial<Priced>) => void; /** What goes next to the agreed price. */ beside?: ReactNode }) {
+export function Pricing({ value: v, set: to, beside, headed }: { value: Priced; set: (x: Partial<Priced>) => void; /** What goes next to the agreed price. */ beside?: ReactNode; /** It is under a heading that says what it is. */ headed?: boolean }) {
   const all = useCp((s) => s.all)
   const can = useHourly()
   const there = theHost().eproject?.rates?.()
   const same = !!there && there.rate_pence === v.rate_pence && there.markup === Number(v.markup ?? 0) && there.vat_rate === (v.vat_rate === null ? null : Number(v.vat_rate))
   const vats = [['none', 'Not VAT registered'], ['20', 'Add VAT at 20%'], ['5', 'Add VAT at 5%'], ['0', 'No VAT (reverse charge)']] as [string, string][]
   const vat = v.vat_rate === null ? 'none' : String(Number(v.vat_rate))
+  const how = <Seg full label="Pricing" value={v.basis} set={(basis) => to(basis === 'hourly' && v.rate_pence === null ? { basis, ...startWith(all) } : { basis })} options={[['price', 'Agreed price'], ['hourly', 'Hourly rate plus materials']]} />
   return (
     <>
-      {can && (
-        <Named label="Pricing">
-          <Seg full label="Pricing" value={v.basis} set={(basis) => to(basis === 'hourly' && v.rate_pence === null ? { basis, ...startWith(all) } : { basis })} options={[['price', 'Agreed price'], ['hourly', 'Hourly rate plus materials']]} />
-        </Named>
-      )}
+      {can && (headed ? how : <Named label="Pricing">{how}</Named>)}
       {v.basis === 'hourly' ? (
         <>
           <div className="cp-two half">
@@ -109,32 +110,110 @@ export function Pricing({ value: v, set: to, beside }: { value: Priced; set: (x:
   )
 }
 
-/** Change how a job is charged. One that has been invoiced already, in one figure, keeps that as the first of its invoices. */
-export function reprice(job: ID, x: Partial<Priced>): void {
+/** Change how a job is charged. One that has been invoiced already, in one figure, keeps that as the first of its invoices. It gives back the way to undo it, where it could be done. */
+export function reprice(job: ID, x: Partial<Priced>): (() => void) | undefined {
   const { all } = useCp.getState()
   const m = all.money[job]
   const sent = listOf(all, 'charges').some((c) => c.job_id === job)
-  if (x.basis === 'price' && m?.basis === 'hourly' && sent) return say('This job has invoices for its hourly rate. Delete them before changing it to an agreed price.')
-  if (m) set('money', job, x)
-  else add('money', { id: job, ...x })
-  if (x.basis !== 'hourly' || sent || !m?.invoiced_on || !m.invoice_pence) return
+  if (x.basis === 'price' && m?.basis === 'hourly' && sent) return void say('This job has invoices for its hourly rate. Delete them before changing it to an agreed price.')
+  if (!m) {
+    add('money', { id: job, ...x })
+    return () => set('money', job, UNPRICED)
+  }
+  const back = change('money', job, x)
+  if (x.basis !== 'hourly' || sent || !m.invoiced_on || !m.invoice_pence) return back
   const due = standingOf(useCp.getState().all, job)!.due
-  add('charges', { job_id: job, on_day: m.invoiced_on, number: m.invoice_number, ...putAgainst(Number(m.invoice_pence), due), vat_pence: Number(m.vat_pence ?? 0) })
+  const first = { on_day: m.invoiced_on, number: m.invoice_number, ...putAgainst(Number(m.invoice_pence), due), vat_pence: Number(m.vat_pence ?? 0) }
+  const id = add('charges', { job_id: job, ...first })
+  return () => {
+    del('charges', id)
+    back()
+    // taking the invoice away takes what the job says of it as well, and the day that it was paid
+    set('money', job, { invoice_number: m.invoice_number, invoiced_on: m.invoiced_on, invoice_pence: m.invoice_pence, vat_pence: m.vat_pence, paid_on: m.paid_on })
+  }
 }
 export function SetPrice({ job, basis }: { job: ID; basis: Priced['basis'] }) {
   const all = useCp((s) => s.all)
   const j = useRow('jobs', job)
   const [x, setX] = useState<Priced>(() => ({ ...UNPRICED, ...all.money[job], basis, ...(basis === 'hourly' ? startWith(all) : {}) }))
   const ready = x.basis === 'hourly' ? !!x.rate_pence : x.quote_pence !== null
+  const save = () => {
+    const undo = reprice(job, x.basis === 'hourly' ? { basis: 'hourly', rate_pence: x.rate_pence, markup: x.markup, vat_rate: x.vat_rate } : { basis: 'price', quote_pence: x.quote_pence })
+    if (!undo) return
+    close()
+    say('Pricing saved', { name: 'Undo', act: undo })
+  }
   return (
     <Sheet
       mid
       title="Pricing"
       more={j && <Tag>{j.number}</Tag>}
-      foot={<Btn as="lead" big disabled={!ready} onClick={() => (reprice(job, x.basis === 'hourly' ? { basis: 'hourly', rate_pence: x.rate_pence, markup: x.markup, vat_rate: x.vat_rate } : { basis: 'price', quote_pence: x.quote_pence }), close(), say('Pricing saved'))}>Save</Btn>}
+      foot={<Btn as="lead" big disabled={!ready} onClick={save}>Save</Btn>}
     >
-      <Pricing value={x} set={(y) => setX({ ...x, ...y })} />
+      <Pricing headed value={x} set={(y) => setX({ ...x, ...y })} />
     </Sheet>
+  )
+}
+
+// ── what has been quoted and invoiced in EProject ──
+
+const DOES: Record<NonNullable<Told['does']>, string> = { price: 'Use as agreed price', invoice: 'Record invoice', correct: 'Use these figures', payment: 'Record payment' }
+/** The quotes and the invoices made there for this job. What is not here yet can be written down with a press: nothing is by itself. */
+export function FromEProject({ job }: { job: Job }) {
+  const all = useCp((s) => s.all)
+  const there = theHost().eproject
+  const d = useDrawn().find((x) => x.id === job.eproject)
+  const m = useRow('money', job.id)
+  const payments = usePaid(job.id)
+  const charges = useRows('charges').filter((c) => c.job_id === job.id)
+  // an account from before payments were kept has no VAT on an invoice either
+  const full_ = useFull()
+  const { got } = useAsked(async () => (d && there?.papers ? there.papers(d.id) : []), [d?.id, d?.updated, d?.has?.paper?.number, d?.has?.paper?.step])
+  if (!d || !got?.length) return null
+  const list = toldOf(full_ ? got : got.map((x) => ({ ...x, vat: 0 })), { money: m, charges, payments })
+  if (!list.length) return null
+  const put = (x: Partial<Money>) => (m ? set('money', job.id, x) : add('money', { id: job.id, ...x }))
+  const use = (t: Told) => {
+    const undo = (act: () => void) => ({ name: 'Undo', act })
+    const number = t.number.slice(0, 60)
+    if (t.does === 'payment') return open(<TakePayment job={job.id} sum={t.net} />)
+    if (t.does === 'price') {
+      const was = { ...(m?.basis === 'hourly' ? { basis: m.basis } : {}), quote_pence: m?.quote_pence ?? null }
+      put({ ...(m?.basis === 'hourly' ? { basis: 'price' as const } : {}), quote_pence: t.net })
+      return say(`Agreed price set to ${pounds(t.net)}`, undo(() => set('money', job.id, was)))
+    }
+    if (m?.basis !== 'hourly') {
+      const was = { invoice_number: m?.invoice_number ?? '', invoiced_on: m?.invoiced_on ?? null, invoice_pence: m?.invoice_pence ?? null, ...(full_ ? { vat_pence: m?.vat_pence ?? null } : {}) }
+      put({ invoice_number: number || job.number, invoiced_on: t.on, invoice_pence: t.net, ...(full_ ? { vat_pence: t.vat } : {}) })
+      return say(t.does === 'correct' ? 'Invoice updated' : 'Invoice recorded', undo(() => set('money', job.id, was)))
+    }
+    const c = all.charges[t.charge ?? '']
+    const due = standingOf(all, job.id)!.due
+    const row = { on_day: t.on, number, ...putAgainst(t.net, { labour: due.labour + Number(c?.labour_pence ?? 0), materials: due.materials + Number(c?.material_pence ?? 0) }), other_pence: 0, other_for: '', vat_pence: t.vat }
+    if (c) {
+      const was = { on_day: c.on_day, number: c.number, labour_pence: c.labour_pence, material_pence: c.material_pence, other_pence: c.other_pence, other_for: c.other_for, vat_pence: c.vat_pence }
+      set('charges', c.id, row)
+      say('Invoice updated', undo(() => set('charges', c.id, was)))
+    } else {
+      const id = add('charges', { job_id: job.id, ...row })
+      say('Invoice recorded', undo(() => del('charges', id)))
+    }
+  }
+  return (
+    <Card title="Quotes and invoices in EProject" more={<Btn small as="plain" onClick={() => openThere(d.id)}>Open<ChevronRight size={16} /></Btn>}>
+      <ul className="cp-offer cp-told">
+        {list.map((t) => (
+          <li key={t.key} className="cp-has">
+            <span className="cp-grow">
+              <span className="cp-b" style={{ display: 'block' }}>{t.words}</span>
+              <span className="cp-num" style={{ display: 'block' }}>{pounds(t.net)}{t.vat > 0 && <span className="cp-2"> plus {pounds(t.vat)} VAT</span>}</span>
+              {(t.more || t.hint) && <span className="cp-2 cp-sm" style={{ display: 'block' }}><Dotted of={t.more.split(' · ')} />{t.more && t.hint && <br />}{t.hint}</span>}
+            </span>
+            {t.does ? <Btn small onClick={() => use(t)}>{DOES[t.does]}</Btn> : t.same && <Pill look="good">Recorded</Pill>}
+          </li>
+        ))}
+      </ul>
+    </Card>
   )
 }
 
@@ -231,7 +310,7 @@ export function WhereItStands({ job, whole }: { job: Job; /** On the page that h
           <div className="cp-figures">
             <Figure name="Agreed price" value={m?.quote_pence ? pounds(m.quote_pence) : 'Not set'} than={m?.quote_pence ? 'Before VAT' : undefined} />
             <Figure name="Costs to date" value={pounds(spent ? spent.worth - spent.left : 0)} than="Labour and materials" />
-            <Figure name="Invoiced" value={pounds(m?.invoiced_on ? owed(m) : 0)} than={m?.invoiced_on ? brief(m.invoiced_on) : 'Not invoiced'} />
+            <Figure name="Invoiced" value={pounds(m?.invoiced_on ? owed(m) : 0)} than={m?.invoiced_on ? dated(m.invoiced_on) : 'Not invoiced'} />
             <Figure {...paid} />
           </div>
           {can && open_ && <div className="cp-btns"><Btn small onClick={() => open(<SetPrice job={job.id} basis="price" />)}>Change pricing</Btn></div>}
@@ -346,13 +425,13 @@ export function InvoiceSheet({ job, was }: { job: ID; was?: Charge }) {
   const again = number.trim() && others.some((c) => c.number.trim().toUpperCase() === number.trim().toUpperCase())
   const save = () => {
     const full_ = { ...row, vat_pence: vat, other_for: extra === 'none' ? '' : what.trim(), on_day: on || today(), number: number.trim() }
-    if (was) set('charges', was.id, full_)
-    else add('charges', { job_id: job, ...full_ })
     close()
-    say(was ? 'Invoice updated' : 'Invoice recorded', was ? undefined : { name: 'Record payment', act: () => open(<TakePayment job={job} />) })
+    if (was) return say('Invoice updated', { name: 'Undo', act: change('charges', was.id, full_) })
+    add('charges', { job_id: job, ...full_ })
+    say('Invoice recorded', { name: 'Record payment', act: () => open(<TakePayment job={job} />) })
   }
   return (
-    <Sheet title={was ? `Invoice ${was.number}`.trim() : 'Record invoice'} more={j && <Tag>{j.number}</Tag>} foot={<Btn as="lead" big disabled={net < 0 || net + vat === 0} onClick={save}>{was ? 'Save' : `Record invoice for ${pounds(net + vat)}`}</Btn>}>
+    <Sheet title={was ? `Invoice ${was.number}`.trim() : 'Record invoice'} more={j && j.number !== was?.number && <Tag>{j.number}</Tag>} foot={<Btn as="lead" big disabled={net < 0 || net + vat === 0} onClick={save}>{was ? 'Save' : `Record invoice for ${pounds(net + vat)}`}</Btn>}>
       <div className="cp-two half">
         <Text label="Invoice number" value={number} set={(x) => setNumber(x.slice(0, 60))} bad={again && 'This number is already on another invoice for this job.'} />
         <Text label="Invoice date" type="date" value={on} set={setOn} />
@@ -367,7 +446,7 @@ export function InvoiceSheet({ job, was }: { job: ID; was?: Charge }) {
       {extra !== 'none' && (
         <div className="cp-two half">
           <Pounds label={extra === 'less' ? 'Discount' : 'Extra charge'} value={other} set={setOther} hint={terms.vat ? 'Excluding VAT' : undefined} />
-          <Text label="What it is for" optional value={what} set={(x) => setWhat(x.slice(0, 200))} placeholder={extra === 'less' ? 'For example, agreed on site' : 'For example, call-out or parking'} />
+          <Text label="What it is for" optional value={what} set={(x) => setWhat(x.slice(0, 200))} placeholder={extra === 'less' ? 'Agreed on site' : 'Call-out, parking'} />
         </div>
       )}
       <dl className="cp-dl cp-sums cp-sum">
@@ -390,12 +469,13 @@ export function InvoiceSheet({ job, was }: { job: ID; was?: Charge }) {
 // ── at the end of a visit ──
 
 /** The creator has just finished a visit: what it comes to, and what to charge for it now. */
-export function AfterVisit({ job: id, done }: { job: ID; /** The whole job is. */ done: boolean }) {
+export function AfterVisit({ job: id, done, day = today() }: { job: ID; /** The whole job is. */ done: boolean; /** When the visit began. One that went past midnight, or that they forgot to clock out of, is not today's. */ day?: Day }) {
   const job = useRow('jobs', id)
   const c = useClientOf(job)
   const is = useCp((s) => standingOf(s.all, id))
   if (!job || !is) return null
-  const now = is.days.find((d) => d.day === today())
+  const now = is.days.find((d) => d.day === day)
+  const old = day !== today()
   const before = is.due.net - (now ? now.labour + now.materials : 0)
   return (
     <Sheet
@@ -413,7 +493,7 @@ export function AfterVisit({ job: id, done }: { job: ID; /** The whole job is. *
       </div>
       <div className="cp-card none">
         <section className="cp-visited">
-          <h3 className="cp-row far"><span>Today’s visit</span><span className="cp-num">{pounds(now ? now.labour + now.materials : 0)}</span></h3>
+          <h3 className="cp-row far"><span>{old ? `Visit on ${short(day)}` : 'Today’s visit'}</span><span className="cp-num">{pounds(now ? now.labour + now.materials : 0)}</span></h3>
           {now && <div className="cp-list">{now.pieces.map((p) => <PieceRow key={p.t + p.id} p={p} terms={is.terms} />)}</div>}
         </section>
         <div className="cp-reckon">
@@ -424,9 +504,10 @@ export function AfterVisit({ job: id, done }: { job: ID; /** The whole job is. *
           </dl>
         </div>
       </div>
-      {!now?.mins && !is.running.length && <Note>No time has been recorded for today, so labour is not included. Add the hours you worked.</Note>}
+      {!now?.mins && !is.running.length && <Note>No time has been recorded for {old ? 'this visit' : 'today'}, so labour is not included. Add the hours you worked.</Note>}
       <Missing is={is} />
       <div className="cp-btns"><AddThings job={id} /></div>
+      {done && <NotYet job={id} />}
     </Sheet>
   )
 }

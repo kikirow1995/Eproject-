@@ -44,7 +44,7 @@ async function asImage(src: string, side: number, type = 'image/jpeg'): Promise<
   return { data, w, h }
 }
 export async function photo(f: Filed) {
-  const url = URL.createObjectURL(await blobOf(f.path))
+  const url = URL.createObjectURL(await blobOf(f.path, false))
   try {
     return await asImage(url, 1100)
   } finally {

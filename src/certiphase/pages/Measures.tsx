@@ -5,16 +5,16 @@
 
 import { Camera, CheckCheck, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Gauge, ListChecks, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
-import { add, del, listOf, set, settingsNow, useChoices, useCp, useMe, useRows } from '../data/store'
+import { add, change, del, listOf, set, settingsNow, useChoices, useCp, useMe, useRows } from '../data/store'
 import { newId } from '../data/rules'
-import { isFor, isOwn, marksOf, METRICS, nextPeriod, type Period, periodOf, SPANS } from '../model/bonus'
+import { isFor, isOwn, marksOf, METRICS, nextPeriod, type Period, periodOf, reached, SPANS } from '../model/bonus'
 import { type Due, dueNow, isDaily, keepMeasures, markOf, oftenOf, type OnDay, onDay, putRight, spanOf, type Stand, STANDING, stands, standOn, waitingFor } from '../model/checks'
 import { choicesOf } from '../model/choices'
 import { pounds } from '../model/money'
 import type { Bonus, Check, ID, Metric, Span } from '../model/types'
 import { addDays, brief, dayOf, full, saying, timeOf, today } from '../model/when'
 import { AddPhotos, Shots } from '../ui/photos'
-import { Area, Btn, Card, Choose, cls, Empty, Face, firstName, Named, Note, Pill, Pounds, Seg, Sheet, Text, Toggle, useSome, WorkDays } from '../ui/kit'
+import { Area, Btn, Card, Choose, cls, Empty, Face, firstName, isNumeral, Named, Note, numberIn, Pill, Pounds, Seg, Sheet, Text, Toggle, useSome, WorkDays } from '../ui/kit'
 import { close, open, say } from '../ui/nav'
 
 type Bare = Omit<Check, 'pence' | 'since'>
@@ -27,15 +27,23 @@ export const levelOf = (c: Pick<Check, 'metric' | 'at'>, at = Number(c.at ?? 1))
 }
 const howOf = (c: Bare, mine = false) => (c.metric ? `Counted automatically: ${levelOf(c)}` : [isDaily(c) && `Daily: ${oftenOf(c)}`, `${mine ? 'Completed' : 'Signed off'} by you${c.photo ? ', with a photo required' : ''}`].filter(Boolean).join('. '))
 
-/** Keep a measure for next time, and put it right wherever it is used. */
-export function saveMeasures(now: Bare[], but?: ID): void {
+/** The list that is kept, changed. What else there is to choose from is left as it is. */
+function keep(to: (list: Bare[]) => Bare[]): void {
   const s = settingsNow()
-  if (!s) return
-  set('settings', s.id, { data: { ...s.data, measures: keepMeasures(choicesOf(s).measures, now) } })
-  for (const b of listOf(useCp.getState().all, 'bonuses')) {
-    if (b.id === but || !b.checks.some((c) => now.some((n) => n.id === c.id))) continue
+  if (s) set('settings', s.id, { data: { ...s.data, measures: to(choicesOf(s).measures) } })
+}
+/** Keep a measure for next time, and put it right wherever it is used. What comes back puts all of that as it was. */
+export function saveMeasures(now: Bare[], but?: ID): () => void {
+  const isNow = (m: { id: ID }) => now.some((n) => n.id === m.id)
+  const had = choicesOf(settingsNow()).measures.filter(isNow)
+  keep((list) => keepMeasures(list, now))
+  const back = listOf(useCp.getState().all, 'bonuses').filter((b) => b.id !== but && b.checks.some(isNow)).flatMap((b) => {
     const checks = putRight(b.checks, now)
-    if (JSON.stringify(checks) !== JSON.stringify(b.checks)) set('bonuses', b.id, { checks })
+    return JSON.stringify(checks) === JSON.stringify(b.checks) ? [] : [change('bonuses', b.id, { checks })]
+  })
+  return () => {
+    keep((list) => list.flatMap((m) => (isNow(m) ? had.filter((h) => h.id === m.id) : [m])))
+    for (const f of back) f()
   }
 }
 
@@ -47,9 +55,9 @@ export function MeasureForm({ was, done, drop, daily, span, used, mine }: { was?
   const [at, setAt] = useState(String(was?.at ?? ''))
   const put = (x: Partial<Bare>) => setM((y) => ({ ...y, ...x }))
   const auto = !!m.metric
-  const n = Number(at)
+  const n = numberIn(at) ?? 0
   const every = !!m.days
-  const good = auto ? at !== '' && n > 0 && (!METRICS[m.metric!].percent || n <= 100) : !!m.name.trim() && (!every || m.days!.length > 0)
+  const good = auto ? n > 0 && (!METRICS[m.metric!].percent || n <= 100) : !!m.name.trim() && (!every || m.days!.length > 0)
   const shown = auto ? levelOf({ metric: m.metric }, n || 0) : ''
   const name = m.name.trim() || (shown ? shown[0].toUpperCase() + shown.slice(1) : '')
   const save = () => {
@@ -65,7 +73,7 @@ export function MeasureForm({ was, done, drop, daily, span, used, mine }: { was?
       {auto ? (
         <>
           <Choose label="What is counted" value={m.metric!} set={(metric) => put({ metric })} options={COUNTED.map((k) => [k, METRICS[k].name])} hint={METRICS[m.metric!].about} />
-          <Text label={METRICS[m.metric!].money ? 'Level to reach (£)' : METRICS[m.metric!].percent ? 'Level to reach (%)' : `Number of ${METRICS[m.metric!].many} to reach`} inputMode="decimal" value={at} set={(v) => /^\d*\.?\d*$/.test(v) && setAt(v)} />
+          <Text label={METRICS[m.metric!].money ? 'Level to reach (£)' : METRICS[m.metric!].percent ? 'Level to reach (%)' : `Number of ${METRICS[m.metric!].many} to reach`} inputMode="decimal" value={at} set={(v) => isNumeral(v) && setAt(v)} />
           <Text label="Name" optional value={m.name} set={(x) => put({ name: x.slice(0, 120) })} placeholder={name} />
         </>
       ) : (
@@ -109,7 +117,7 @@ export function CheckList({ checks, set: to, each, span, daily, mine }: { checks
                   </select>
                 )}
               </span>
-              {each && <span className="cp-price"><Pounds label={`Amount for ${c.name}`} value={c.pence || null} set={(v) => to(checks.map((x) => (x.id === c.id ? { ...x, pence: v ?? 0 } : x)))} />{isDaily(c) && <span className="cp-3 cp-xs" style={{ display: 'block', marginTop: 3 }}>for each day</span>}</span>}
+              {each && <span className="cp-price"><Pounds label={<>Amount<span className="cp-hide"> for {c.name}</span></>} value={c.pence || null} set={(v) => to(checks.map((x) => (x.id === c.id ? { ...x, pence: v ?? 0 } : x)))} />{isDaily(c) && <span className="cp-3 cp-xs" style={{ display: 'block', marginTop: 3 }}>for each day</span>}</span>}
               <Btn small as="plain" icon={`Edit ${c.name}`} onClick={() => edit(c)}><Pencil size={16} /></Btn>
               <Btn small as="plain" icon={`Remove ${c.name}`} onClick={() => to(checks.filter((x) => x.id !== c.id))}><Trash2 size={16} /></Btn>
             </li>
@@ -144,11 +152,10 @@ export function Library() {
   const kept = useChoices().measures
   const bonuses = useRows('bonuses')
   const remove = (m: Bare) => {
-    const s = settingsNow()
-    if (s) set('settings', s.id, { data: { ...s.data, measures: choicesOf(s).measures.filter((x) => x.id !== m.id) } })
-    say('Measure removed from the list', { name: 'Undo', act: () => saveMeasures([m]) })
+    keep((list) => list.filter((x) => x.id !== m.id))
+    say('Measure removed from the list', { name: 'Undo', act: () => keep(() => kept) })
   }
-  const create = () => open(<MeasureForm done={(m) => (saveMeasures([m]), say('Measure created'))} />)
+  const create = () => open(<MeasureForm done={(m) => say('Measure created', { name: 'Undo', act: saveMeasures([m]) })} />)
   return (
     <Card className="none" title="Your measures" more={<Btn small onClick={create}><Plus size={16} />New measure</Btn>}>
       {kept.length ? (
@@ -156,7 +163,7 @@ export function Library() {
           {kept.map((m) => {
             const on = bonuses.filter((b) => b.checks.some((c) => c.id === m.id))
             return (
-              <button key={m.id} type="button" className="cp-item" onClick={() => open(<MeasureForm was={m} used={on.length > 0} done={(x) => (saveMeasures([x]), say('Measure updated'))} drop={on.length ? undefined : { name: 'Remove from list', act: () => remove(m) }} />)}>
+              <button key={m.id} type="button" className="cp-item" onClick={() => open(<MeasureForm was={m} used={on.length > 0} done={(x) => say('Measure updated', { name: 'Undo', act: saveMeasures([x]) })} drop={on.length ? undefined : { name: 'Remove from list', act: () => remove(m) }} />)}>
                 {m.metric ? <Gauge size={17} /> : <ListChecks size={17} />}
                 <span className="cp-grow">
                   <span className="cp-b" style={{ display: 'block' }}>{m.name}</span>
@@ -191,7 +198,7 @@ const wordsFor = (s: Stand, boss: boolean, own = false): string => {
   }
   if (c.metric) {
     if (s.tooFew) return 'Not enough completed jobs to count yet'
-    const now = levelOf(c, Math.round(Number(s.value) * 10) / 10)
+    const now = levelOf(c, reached(Number(s.value), 10))
     return s.state === 'met' ? `Reached: ${now}` : `${now} so far, ${levelOf(c)} needed`
   }
   if (s.state === 'met') return own ? `Completed ${brief(dayOf(s.tick!.ticked_at))}` : s.tick ? `Signed off ${brief(dayOf(s.tick.ticked_at))}` : 'Signed off'
@@ -405,8 +412,13 @@ function Say({ b, s, p, own, done }: { b: Bonus; s: Stand; p: Period; own: boole
     else add('answers', { id, bonus_id: b.id, check_id: s.check.id, staff_id: me.id, from_on: p.from, said, note: note.trim() })
     if (own && said === 'done') tick(b, s.check.id, me.id, p, s, true)
     close()
-    if (own) return say(said === 'done' ? 'Marked as completed' : 'Saved as not completed')
-    say(said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed')
+    const back = () => {
+      if (own && said === 'done') untick(b, s, me.id, p)
+      if (mine) set('answers', id, { said: mine.said, note: mine.note })
+      else del('answers', id)
+    }
+    // only the creator can take away a first answer: anybody else says something different instead
+    say(own ? (said === 'done' ? 'Marked as completed' : 'Saved as not completed') : said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', own || mine ? { name: 'Undo', act: back } : undefined)
   }
   const short = said === 'done' && s.check.photo && !photos.length
   return (
@@ -454,7 +466,7 @@ function Judge({ b, s, who, p }: { b: Bonus; s: Stand; who: ID; p: Period }) {
   const give = (passed: boolean | null) => {
     tick(b, s.check.id, who, p, s, passed, reply.trim())
     close()
-    say(passed ? 'Measure signed off' : passed === false ? `Returned to ${name}` : 'Sign-off removed')
+    say(passed ? (met ? 'Message saved' : 'Measure signed off') : passed === false ? `Returned to ${name}` : 'Sign-off removed', { name: 'Undo', act: () => (passed === null ? add('ticks', s.tick!) : untick(b, s, who, p)) })
   }
   return (
     <Sheet

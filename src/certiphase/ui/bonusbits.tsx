@@ -84,9 +84,9 @@ export function BonusTrack({ b, steps, value, all }: { b: Pick<Bonus, 'metric' |
     const from = i ? steps[i - 1].at : 0
     return (value - from) / Math.max(0.0001, s.at - from)
   })
-  return <Track parts={parts} marks={marks} label={`${short(b, Math.round(value * 10) / 10)}. ${marks.map((m) => `${m.top} at ${m.under}${m.got ? ', reached' : ''}`).join('. ')}`} />
+  return <Track parts={parts} marks={marks} label={`${amount(b, value)}. ${marks.map((m) => `${m.top} at ${m.under}${m.got ? ', reached' : ''}`).join('. ')}`} />
 }
-const short = (b: Pick<Bonus, 'metric' | 'unit'>, at: number) => (b.metric === 'count' ? String(at) : METRICS[b.metric].money ? `£${at.toLocaleString('en-GB')}` : amount(b, at))
+const short = (b: Pick<Bonus, 'metric' | 'unit'>, at: number) => (b.metric === 'count' ? String(at) : METRICS[b.metric].money ? `£${at.toLocaleString('en-GB')}` : METRICS[b.metric].percent ? `${at}%` : amount(b, at))
 
 /** How far there is to go, in words. */
 export function toGo(d: Pick<Doing, 'bonus' | 'result' | 'steps'>): string {
@@ -102,7 +102,7 @@ export function toGo(d: Pick<Doing, 'bonus' | 'result' | 'steps'>): string {
   if (r.tooFew) return `Applies from ${b.at_least} completed jobs`
   if (b.pays === 'per') return r.value < (d.steps[0]?.at ?? 1) ? `${pounds(d.steps[0]?.pence)} for the first, then ${pounds(b.per_pence)} each` : `${pounds(b.per_pence)} for each one`
   if (!r.next) return d.steps.length ? 'All targets reached' : 'No targets set'
-  const what = METRICS[b.metric].percent ? `Reach ${Math.round(r.next.at)}%` : METRICS[b.metric].money ? `£${Math.ceil(r.toGo).toLocaleString('en-GB')} more` : `${Math.ceil(r.toGo)} more`
+  const what = METRICS[b.metric].percent ? `Reach ${r.next.at}%` : METRICS[b.metric].money ? `£${Math.ceil(r.toGo).toLocaleString('en-GB')} more` : `${Math.ceil(r.toGo)} more`
   const worth = b.pays === 'sum' ? r.pence + r.next.pence : r.next.pence
   return `${what} for ${pounds(worth)}`
 }

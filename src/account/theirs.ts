@@ -1,5 +1,6 @@
-// The customers in the Certiphase part, for the rest of the app to offer beside its own, and how the two are getting on
-// with being kept the same. It is small, as every place where a customer is picked asks for it. Only for the creator.
+// The customers in the Certiphase part, for the rest of the app to offer beside its own, which of the jobs there are drawn up
+// here, and how the two are getting on with being kept the same. It is small, as every place where a customer is picked asks
+// for it. Only for the creator, but for the jobs: the engineers who work for them have those on both sides as well.
 
 import { create } from 'zustand'
 import type { Client as Row, ID as RowId } from '../certiphase/model/types'
@@ -8,13 +9,21 @@ import { BOXES, clientsOf, nameKey, type Client } from '../model/party'
 import { isAside, useStore } from '../model/store'
 import type { ID, ProjectMeta } from '../model/types'
 import { accountsOn } from './config'
-import { useAccount } from './state'
+import { inEProject, onTeam, useAccount } from './state'
 
 export type Theirs = Pick<Row, 'id' | 'name' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode' | 'archived'>
-export const resting = (): Linked => ({ busy: false, clients: 0, certs: 0, left: 0, unnamed: 0, bare: 0, failed: 0, gone: 0 })
+/** A job there that is one here. `says`: how it stands, in a few words. */
+export interface TheirJob {
+  id: RowId
+  number: string
+  title: string
+  eproject: ID
+  says: string
+}
+export const resting = (): Linked => ({ busy: false, clients: 0, certs: 0, left: 0, stuck: [], gone: 0 })
 
-/** `who`: whose list it is. Nobody else who signs in here is shown it. */
-export const useTheirs = create<{ who?: ID; list: Theirs[]; at: Linked }>(() => ({ list: [], at: resting() }))
+/** `who` and `whose`: whose list of customers and of jobs it is. Nobody else who signs in here is shown it. */
+export const useTheirs = create<{ who?: ID; list: Theirs[]; whose?: ID; jobs: TheirJob[]; at: Linked }>(() => ({ list: [], jobs: [], at: resting() }))
 
 const boss = () => {
   const me = useAccount.getState().me
@@ -23,6 +32,22 @@ const boss = () => {
 export function setTheirs(list: Theirs[]): void {
   const who = boss()
   if (who) useTheirs.setState({ who, list })
+}
+/** Whoever has the company's jobs on both sides: somebody on the team with an EProject of their own has other jobs in it. */
+const both = () => {
+  const me = useAccount.getState().me
+  return me && !me.madeUp && onTeam(me) && inEProject(me) && (me.role === 'creator' || (me.role === 'engineer' && me.ours !== false)) ? me.id : undefined
+}
+export function setTheirJobs(jobs: TheirJob[]): void {
+  const whose = both()
+  const had = useTheirs.getState()
+  if (whose && (had.whose !== whose || JSON.stringify(had.jobs) !== JSON.stringify(jobs))) useTheirs.setState({ whose, jobs })
+}
+/** The jobs there that this one is, for whoever is signed in. */
+const NONE: TheirJob[] = []
+export function jobsOf(project: ID): TheirJob[] {
+  const { whose, jobs } = useTheirs.getState()
+  return whose && whose === both() && jobs.some((j) => j.eproject === project) ? jobs.filter((j) => j.eproject === project) : NONE
 }
 export const putAt = (at: Partial<Linked>): void => useTheirs.setState((s) => ({ at: { ...s.at, ...at } }))
 

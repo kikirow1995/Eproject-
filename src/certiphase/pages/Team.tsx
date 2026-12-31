@@ -10,7 +10,8 @@ import type { Staff } from '../model/types'
 import { addDays, ago, running, span, today } from '../model/when'
 import { whereIs } from '../model/whereabouts'
 import { useWidth } from '../ui/brand'
-import { Btn, Card, Empty, Face, Field, firstName, Head, Item, LinkBtn, Note, Pill, Sheet, sure, Text, Toggle, useAsked, useNow } from '../ui/kit'
+import { Btn, Card, Empty, Face, Field, firstName, Head, Item, LinkBtn, Note, Pill, Sheet, sure, Text, Toggle, useAsked, useNow, Wrong } from '../ui/kit'
+import { DayBox } from '../ui/liveday'
 import { close, go, oops, open, say } from '../ui/nav'
 import { Switches } from './Access'
 
@@ -225,7 +226,7 @@ export function AddPerson() {
           <dd>{there.kind === 'customer' ? 'Customer' : there.company ? `Engineer at ${there.company}` : 'Engineer with their own account'}{!there.open && ', access removed'}</dd>
         </dl>
         <Note>{there.kind === 'customer' ? 'This person is one of your EProject customers. Only continue if they work for you.' : 'Only continue if this person works for you.'} They will be able to sign in to Certiphase as an employee. Their EProject account is not changed.</Note>
-        {wrong && <Note as="bad">{wrong}</Note>}
+        <Wrong words={wrong} />
       </Sheet>
     )
   return (
@@ -255,7 +256,7 @@ export function AddPerson() {
         <Text label="Phone" optional type="tel" value={x.phone} set={(phone) => setX({ ...x, phone })} />
       </div>
       <Field label="Start date" hint="Used to calculate holiday entitlement for the current leave year.">
-        {(id) => <input id={id} type="date" className="cp-input" max={addDays(today(), 366)} value={x.started} onChange={(e) => setX({ ...x, started: e.target.value })} />}
+        {(id) => <DayBox id={id} max={addDays(today(), 366)} value={x.started} set={(started) => setX({ ...x, started })} />}
       </Field>
       <Toggle on={byHand} set={setByHand} hint={byHand ? 'You can send the link by text message, WhatsApp or email.' : 'An invitation will be emailed to them.'}>
         Create a link to send myself
@@ -264,7 +265,7 @@ export function AddPerson() {
         Also give access to EProject
       </Toggle>
       <Note as="info">Employees can only see their own jobs, calendar, timesheets, leave and bonuses. They cannot see prices or other employees’ records.</Note>
-      {wrong && <Note as="bad">{wrong}</Note>}
+      <Wrong words={wrong} />
     </Sheet>
   )
 }

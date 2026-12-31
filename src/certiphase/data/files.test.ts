@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { known, PDF, ready } from './files'
+import { type All, nothing } from '../model/types'
+import { canChange, known, PDF, ready } from './files'
 import { onDevice } from './kv'
 
 const file = (start: string, name: string, type = '') => new File([Uint8Array.from(start, (c) => c.charCodeAt(0))], name, { type })
@@ -32,6 +33,31 @@ describe('files from other apps', () => {
     // and one that has gone already says what to do about it
     await expect(ready(f)).rejects.toThrow('download it to this device first')
   })
+})
+
+describe('what is offered with a photo', () => {
+  const [boss, sam, jo] = [{ id: 'boss', boss: true }, { id: 'sam', boss: false }, { id: 'jo', boss: false }]
+  const photo = { id: 'p', by_id: 'sam', job_id: 'j', staff_id: null, for_id: null }
+  const on = (status: string, more: Partial<Record<keyof All, unknown>> = {}) => ({ ...nothing(), jobs: { j: { id: 'j', status } }, files: { p: photo }, ...more }) as never as All
+  const may = (all: All, f: { id: string; by_id: string } = photo) => [boss, sam, jo].filter((who) => canChange(all, f, who)).map((who) => who.id)
+  it('is changing it, for whoever took it and for the creator', () => expect(may(on('going'))).toEqual(['boss', 'sam']))
+  it('is only looking at it once the job is in the archive, but for the creator', () => expect(may(on('closed'))).toEqual(['boss']))
+  it('is only looking at it once what it was taken for has been signed off', () => {
+    const task = { todos: { t: { id: 't', every: 'week' } }, dones: { d: { id: 'd', todo_id: 't', staff_id: 'sam', due_on: '2027-01-08' } }, files: { p: { ...photo, job_id: null, for_id: 'd' } } }
+    const pass = (passed: boolean) => ({ ...task, passes: { x: { id: 'x', todo_id: 't', staff_id: 'sam', due_on: '2027-01-08', passed } } })
+    expect([may(on('going', task)), may(on('going', pass(false))), may(on('going', pass(true)))]).toEqual([['boss', 'sam'], ['boss', 'sam'], ['boss']])
+  })
+  it('is only looking at it once the expense or the invoice that it is of has been approved, as they could not put it back', () => {
+    const cost = (state: string) => may(on('going', { costs: { c: { state, file_id: 'p', pages: [] } } }))
+    const bill = (state: string, by_id = 'sam') => may(on('going', { bills: { b: { state, by_id, file_id: 'x', pages: ['p'] } } }))
+    expect([cost('asked'), cost('declined'), cost('agreed'), cost('paid')]).toEqual([['boss', 'sam'], ['boss', 'sam'], ['boss'], ['boss']])
+    expect([bill('new'), bill('new', 'jo'), bill('checked'), bill('paid')]).toEqual([['boss', 'sam'], ['boss'], ['boss'], ['boss']])
+  })
+  it('is only looking at it where it is now the PDF of somebody else’s certificate', () => {
+    const cert = (by_id: string) => may(on('going', { certs: { c: { by_id, file_id: 'p' } } }))
+    expect([cert('sam'), cert('boss')]).toEqual([['boss', 'sam'], ['boss']])
+  })
+  it('is only looking at it for anybody, where it is what an equipment list was signed with', () => expect(may(on('going', { handovers: { h: { id: 'h', sign_id: 'p', signed_at: '2027-01-08T09:00:00Z' } } }))).toEqual([]))
 })
 
 describe('keeping files on the device', () => {

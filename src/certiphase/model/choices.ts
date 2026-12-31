@@ -20,7 +20,10 @@ export const CHOICES: Choices = {
 /** What the company has chosen, with the usual for anything it has not. */
 export function choicesOf(s: Settings | undefined): Choices {
   const d = s?.data ?? {}
-  return { ...CHOICES, ...d, company: { ...CHOICES.company, ...d.company }, day: { ...CHOICES.day, ...d.day }, leave: { ...CHOICES.leave, ...d.leave } }
+  const leave = { ...CHOICES.leave, ...d.leave }
+  // Northern Ireland was kept under another word at first, which no list of bank holidays goes by
+  if ((leave.where as string) === 'ni') leave.where = 'ireland'
+  return { ...CHOICES, ...d, company: { ...CHOICES.company, ...d.company }, day: { ...CHOICES.day, ...d.day }, leave }
 }
 
 export const CLIENT_KIND: Record<ClientKind, string> = { home: 'Homeowner', business: 'Business', landlord: 'Landlord', builder: 'Builder', agent: 'Letting agent', other: 'Other' }

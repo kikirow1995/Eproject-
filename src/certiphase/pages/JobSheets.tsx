@@ -2,32 +2,35 @@
 
 import { Camera, ImagePlus, Paperclip, Plus, ReceiptText, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useOn } from '../data/acts'
-import { add, del, set, useChoices, useCp, useFull, useMe, useRow, useRows } from '../data/store'
-import { isHourly } from '../model/charge'
-import { CERT_KINDS, FILE_KIND, MATERIAL_STATE } from '../model/choices'
-import { howMany, matches, toPick } from '../model/jobs'
+import { takeOut, useOn } from '../data/acts'
+import { MORE_PAGES } from '../data/room'
+import { add, change, del, useChoices, useCp, useMe, useRow, useRows } from '../data/store'
+import { costOf, isHourly } from '../model/charge'
+import { FILE_KIND, MATERIAL_STATE } from '../model/choices'
+import { howMany, matches, onlyChanged, scansOf, toPick } from '../model/jobs'
 import { pounds } from '../model/money'
-import type { Bill, Cert, FileKind, ID, Job, Material, MaterialState } from '../model/types'
-import { addMonths, today } from '../model/when'
+import type { Bill, FileKind, ID, Job, Material, MaterialState, Note as NoteRow } from '../model/types'
 import { Tag } from '../ui/brand'
-import { Area, Btn, Chip, Choose, Field, Item, Named, Note, Pill, Pounds, Seg, Sheet, Stepper, sure, Text, Toggle } from '../ui/kit'
-import { close, open, say } from '../ui/nav'
-import { AddPhotos, HELD, isPhoto, PHOTO_KINDS, Shots } from '../ui/photos'
+import { Dotted } from '../ui/jobbits'
+import { Area, Btn, Chip, Choose, Field, Item, Named, Pill, Pounds, Seg, Sheet, Stepper, sure, Text, Toggle } from '../ui/kit'
+import { close, open, say, useShut } from '../ui/nav'
+import { AddPhotos, HELD, isPhoto, PAPER_KINDS, PHOTO_KINDS, Shots } from '../ui/photos'
 
-export function AddNote({ job }: { job: ID }) {
+export function AddNote({ job, was }: { job: ID; was?: NoteRow }) {
   const me = useMe()
   const j = useRow('jobs', job)
-  const [text, setText] = useState('')
-  const [hidden, setHidden] = useState(false)
+  const [text, setText] = useState(was?.text ?? '')
+  const [hidden, setHidden] = useState(was?.hidden ?? false)
   const save = () => {
     if (!text.trim()) return
-    add('notes', { job_id: job, text: text.trim(), hidden })
+    const row = { text: text.trim(), hidden }
     close()
-    say('Note added')
+    if (was) return say('Note updated', { name: 'Undo', act: change('notes', was.id, row) })
+    const id = add('notes', { job_id: job, ...row })
+    say('Note added', { name: 'Undo', act: () => del('notes', id) })
   }
   return (
-    <Sheet title="Add note" more={<Tag>{j?.number ?? ''}</Tag>} foot={<Btn as="lead" big disabled={!text.trim()} onClick={save}>Add</Btn>}>
+    <Sheet title={was ? 'Edit note' : 'Add note'} more={<Tag>{j?.number ?? ''}</Tag>} foot={<Btn as="lead" big disabled={!text.trim()} onClick={save}>{was ? 'Save' : 'Add'}</Btn>}>
       <Area label="Note" value={text} set={setText} rows={5} autoFocus placeholder="Work carried out, issues found or information for the team" />
       {me.boss && (
         <Toggle on={hidden} set={setHidden} hint="Employees assigned to this job will not see this note.">
@@ -40,13 +43,14 @@ export function AddNote({ job }: { job: ID }) {
 
 /** Photos of a job. Opened from anywhere else, it asks which job, starting with the one they are clocked in to. */
 export function PhotosFor({ job }: { job?: Job }) {
+  const me = useMe()
   const jobs = useRows('jobs')
   const now = useOn()
   const [on, setOn] = useState<ID | ''>(job?.id ?? now?.job_id ?? '')
   const j = useRow('jobs', on) ?? job
   return (
     <Sheet title={job ? 'Photos' : 'Add job photos'} more={j && <Tag>{j.number}</Tag>}>
-      {!job && <Choose label="Job" value={on} set={setOn} options={[['', 'Select a job'], ...toPick(jobs, on)]} />}
+      {!job && <Choose label="Job" value={on} set={setOn} hint={jobs.length ? undefined : me.boss ? 'There are no jobs yet.' : 'Photos are added to the jobs you are assigned to. You have none at the moment.'} options={[['', 'Select a job'], ...toPick(jobs, on)]} />}
       {j && <Album key={j.id} job={j} />}
     </Sheet>
   )
@@ -73,6 +77,19 @@ function Album({ job }: { job: Job }) {
   )
 }
 
+/** Anything else that goes with a job. What it is has to be said, as nothing about a file says it. */
+export function AddPapers({ job }: { job: Job }) {
+  const [kind, setKind] = useState<FileKind>('drawing')
+  const shut = useShut()
+  return (
+    <Sheet title="Upload documents" mid loses={false} more={<Tag>{job.number}</Tag>}>
+      <Named label="Type of document"><Seg full label="Type of document" value={kind} set={setKind} options={PAPER_KINDS} /></Named>
+      <AddPhotos where={{ job_id: job.id }} kind={kind} as="lead" any full done={(ids) => (shut(), say(ids.length === 1 ? 'Document added' : `${ids.length} documents added`, { name: 'Undo', act: () => ids.forEach((id) => del('files', id)) }))}><Paperclip size={16} />Choose files</AddPhotos>
+      <p className="cp-hint">Certificates go under Certificates, and supplier invoices and receipts under Materials.</p>
+    </Sheet>
+  )
+}
+
 /** Everything anybody has used before, newest first, to pick from rather than type again. */
 function useUsedBefore(): Material[] {
   const all = useRows('materials')
@@ -93,25 +110,39 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
   const [code, setCode] = useState(was?.code ?? '')
   const [qty, setQty] = useState(Number(was?.qty ?? 1))
   const [unit, setUnit] = useState(was?.unit ?? '')
-  const [pence, setPence] = useState<number | null>(was?.pence ?? null)
+  // what somebody else put it down at is kept, and only said to be there
+  const mine = !was || seesCost(me, was.by_id)
+  const [pence, setPence] = useState<number | null>(mine ? (was?.pence ?? null) : null)
+  const [unsaid, setUnsaid] = useState<number | null>(mine ? null : was.pence)
+  const like_ = (m: Material) => {
+    const said = seesCost(me, m.by_id)
+    setName(m.name)
+    setCode(m.code)
+    setUnit(m.unit)
+    setPence(said ? m.pence : null)
+    setUnsaid(said ? null : m.pence)
+  }
   const [state, setState] = useState<MaterialState>(was?.state ?? 'used')
   const [from, setFrom] = useState<ID | ''>(was?.bill_id ?? bill ?? '')
   const like = name.trim().length > 1 && !before.some((m) => m.name === name) ? before.filter((m) => matches(name, m.name, m.code)).slice(0, 5) : []
-  const row = { job_id: job, name: name.trim(), code: code.trim(), qty, unit: unit.trim(), pence, state, bill_id: from || null }
+  const row = { job_id: job, name: name.trim(), code: code.trim(), qty, unit: unit.trim(), pence: pence ?? unsaid, state, bill_id: from || null }
   const save = (more = false) => {
     if (!row.name) return
-    if (was) set('materials', was.id, row)
-    else add('materials', row)
-    if (!more) {
+    if (was) {
+      const to = onlyChanged(row, was)
       close()
-      return say(was ? 'Saved' : 'Material added')
+      if (Object.keys(to).length) say('Material updated', { name: 'Undo', act: change('materials', was.id, to) })
+      return
     }
-    say(`${row.name} added`)
+    const id = add('materials', row)
+    say(`${row.name} added`, { name: 'Undo', act: () => del('materials', id) })
+    if (!more) return close()
     setName('')
     setCode('')
     setQty(1)
     setUnit('')
     setPence(null)
+    setUnsaid(null)
   }
   return (
     <Sheet
@@ -130,7 +161,7 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
         {like.length > 0 && (
           <div className="cp-chips">
             {like.map((m) => (
-              <Chip key={m.id} press={() => (setName(m.name), setCode(m.code), setUnit(m.unit), setPence(m.pence))}>
+              <Chip key={m.id} press={() => like_(m)}>
                 {m.name}
               </Chip>
             ))}
@@ -140,14 +171,14 @@ export function AddMaterial({ job, bill, was }: { job: ID; bill?: ID; was?: Mate
       <div className="cp-row wrap" style={{ gap: 14, alignItems: 'flex-end' }}>
         <div className="cp-field">
           <span className="cp-label">Quantity</span>
-          <Stepper label="Quantity" value={qty} set={setQty} />
+          <Stepper label="Quantity" value={qty} set={setQty} parts />
         </div>
         <div style={{ flex: '1 1 110px' }}>
-          <Text label="Unit" optional value={unit} set={setUnit} placeholder="each, m, box" />
+          <Text label="Unit" optional value={unit} set={setUnit} placeholder="each, m, box" autoCapitalize="none" />
         </div>
       </div>
       <div className="cp-two half">
-        <Pounds label="Unit price" optional value={pence} set={setPence} hint={`${pence && qty !== 1 ? `${pounds(pence * qty)} in total. ` : ''}${hourly && m!.vat_rate === null ? 'What it cost, including any VAT' : hourly ? 'What it cost, excluding VAT' : 'Excluding VAT'}`} />
+        <Pounds label="Unit price" optional value={pence} set={setPence} hint={unsaid !== null && pence === null ? 'A price is on record already. Enter one here only to change it.' : `${pence && qty !== 1 ? `${pounds(costOf({ pence, qty }))} in total. ` : ''}${hourly && m!.vat_rate === null ? 'What it cost, including any VAT' : hourly ? 'What it cost, excluding VAT' : 'Excluding VAT'}`} />
         <Text label="Product code" optional value={code} set={setCode} />
       </div>
       <div className="cp-field">
@@ -213,24 +244,34 @@ export function BillForm({ was }: { was: Bill }) {
   const [ids, setIds] = useState<ID[]>([b.file_id, ...b.pages].filter((x) => x !== null))
   const files = useCp((s) => s.all.files)
   const pages = ids.map((id) => files[id]).filter(Boolean)
+  const [unseen] = useState(() => (me.boss ? [] : ids.filter((id) => !files[id])))
+  const more = (some: ID[]) => {
+    if (ids.length + some.length > 1 + MORE_PAGES) say(`One invoice can have up to ${1 + MORE_PAGES} pages, so the rest were left out.`)
+    setIds([...ids, ...some].slice(0, 1 + MORE_PAGES))
+  }
   const lines = useRows('materials').filter((m) => m.bill_id === b.id)
   const mine = me.boss || (b.by_id === me.id && b.state === 'new')
+  const sees = seesCost(me, b.by_id)
   const tax = own ? vat : net === null ? null : net === b.net_pence ? b.vat_pence : Math.round(net / 5)
   const save = () => {
-    const [first, ...rest] = pages.map((f) => f.id)
-    set('bills', b.id, { supplier: supplier.trim(), number: number.trim(), dated: dated || null, net_pence: net, vat_pence: tax, job_id: on || null, card, note: note.trim(), file_id: first ?? null, pages: rest, ...(me.boss ? { state } : {}) })
+    const to = onlyChanged({ supplier: supplier.trim(), number: number.trim(), dated: dated || null, net_pence: net, vat_pence: tax, job_id: on || null, card, note: note.trim(), ...scansOf(b, ids, (id) => !!files[id], unseen), ...(me.boss ? { state } : {}) }, was)
     close()
-    say('Saved')
+    if (Object.keys(to).length) say('Invoice updated', { name: 'Undo', act: change('bills', b.id, to) })
+  }
+  const drop = () => {
+    const back = takeOut('bills', b)
+    close()
+    say('Invoice deleted', { name: 'Undo', act: back })
   }
   const where = on ? { job_id: on } : me.boss ? { boss: true as const } : { staff_id: me.id }
-  const sum = lines.reduce((n, m) => n + Number(m.pence ?? 0) * Number(m.qty), 0)
+  const sum = lines.reduce((n, m) => n + costOf(m), 0)
   return (
-    <Sheet title={`${b.card ? 'Receipt' : 'Invoice'}: ${b.supplier || 'supplier not entered'}`} foot={mine && <Btn as="lead" big disabled={!supplier.trim() && !pages.length} onClick={save}>Save</Btn>}>
+    <Sheet title={`${b.card ? 'Receipt' : 'Invoice'}: ${b.supplier || 'supplier not entered'}`} foot={mine && <Btn as="lead" big disabled={!supplier.trim() && !pages.length && !unseen.length} onClick={save}>Save</Btn>}>
       {pages.length > 0 && <Shots files={pages} />}
-      {mine && (
+      {mine && ids.length <= MORE_PAGES && (
         <div className="cp-two half">
-          <AddPhotos where={where} kind="invoice" camera one full done={(more) => setIds([...ids, ...more])}><Camera size={17} />{pages.length ? 'Add page' : 'Take photo'}</AddPhotos>
-          <AddPhotos where={where} kind="invoice" any full done={(more) => setIds([...ids, ...more])}><Paperclip size={16} />{pages.length ? 'Upload page' : 'Upload file'}</AddPhotos>
+          <AddPhotos where={where} kind="invoice" camera one full done={more}><Camera size={17} />{pages.length ? 'Add page' : 'Take photo'}</AddPhotos>
+          <AddPhotos where={where} kind="invoice" any full done={more}><Paperclip size={16} />{pages.length ? 'Upload page' : 'Upload file'}</AddPhotos>
         </div>
       )}
       <Named label="Paid with">
@@ -241,9 +282,9 @@ export function BillForm({ was }: { was: Bill }) {
         <Text label="Invoice number" value={number} set={setNumber} disabled={!mine} />
         <Text label="Invoice date" type="date" value={dated} set={setDated} disabled={!mine} />
       </div>
-      <div className="cp-two half">
-        <Pounds label="Excluding VAT" value={net} set={setNet} />
-        {own ? <Pounds label="VAT" value={vat} set={setVat} /> : (
+      {mine && <div className="cp-two half">
+        <Pounds label="Excluding VAT" value={net} set={setNet} below />
+        {own ? <Pounds label="VAT" value={vat} set={setVat} below /> : (
           <Field label="VAT">
             {() => (
               <button type="button" className="cp-input" style={{ textAlign: 'left' }} onClick={() => (setVat(tax), setOwn(true))}>
@@ -252,21 +293,21 @@ export function BillForm({ was }: { was: Bill }) {
             )}
           </Field>
         )}
-      </div>
-      {net !== null && <p className="cp-b">{pounds(inFull({ net_pence: net, vat_pence: tax }))} including VAT</p>}
-      <Choose label="Job" value={on} set={setOn} options={[['', 'Not allocated to a job'], ...toPick(jobs, on)]} />
+      </div>}
+      {sees && net !== null && <p className="cp-b">{pounds(inFull({ net_pence: net, vat_pence: tax }))} including VAT</p>}
+      {mine ? <Choose label="Job" value={on} set={setOn} options={[['', 'Not allocated to a job'], ...toPick(jobs, on)]} /> : <Named label="Job"><p>{toPick(jobs, on).find(([id]) => id === on)?.[1] ?? 'Not allocated to a job'}</p></Named>}
       {me.boss && <div className="cp-field"><span className="cp-label">Status</span><Seg full label="Status" value={state} set={setState} options={(Object.keys(BILL_STATE) as Bill['state'][]).filter((k) => !card || k !== 'checked').map((k) => [k, BILL_STATE[k][0]])} /></div>}
-      <Text label="Note" optional value={note} set={setNote} disabled={!mine} />
+      <Area label="Note" optional rows={2} value={note} set={setNote} disabled={!mine} />
       {(b.job_id || lines.length > 0) && (
         <div className="cp-field">
-          <span className="cp-label">Materials on this invoice{sum > 0 && <span className="cp-3">{pounds(sum)}{b.net_pence !== null && sum !== Number(b.net_pence) ? ` of ${pounds(b.net_pence)}` : ''}</span>}</span>
+          <span className="cp-label">Materials on this invoice{sees && sum > 0 && <span className="cp-3">{pounds(sum)}{b.net_pence !== null && sum !== Number(b.net_pence) ? ` of ${pounds(b.net_pence)}` : ''}</span>}</span>
           <div className="cp-card none">
             <div className="cp-list">
               {lines.map((m) => (
                 <Item key={m.id} press={() => open(<AddMaterial job={m.job_id} was={m} />)}>
                   <span className="cp-grow">{m.name}</span>
                   <span className="cp-2 cp-num">{howMany(m)}</span>
-                  <span className="cp-b cp-num">{m.pence !== null && pounds(Number(m.pence) * Number(m.qty))}</span>
+                  <span className="cp-b cp-num">{m.pence !== null && seesCost(me, m.by_id) && pounds(costOf(m))}</span>
                 </Item>
               ))}
               {b.job_id && (
@@ -280,7 +321,7 @@ export function BillForm({ was }: { was: Bill }) {
         </div>
       )}
       {mine && (
-        <Btn as="bad" onClick={() => sure({ title: 'Delete invoice?', children: 'Materials recorded from this invoice will remain on the job.', yes: 'Delete invoice', as: 'stop', act: () => (del('bills', b.id), close(), say('Invoice deleted')) })}>
+        <Btn as="bad" onClick={() => sure({ title: 'Delete invoice?', children: 'Materials recorded from this invoice will remain on the job.', yes: 'Delete invoice', as: 'stop', act: drop })}>
           <Trash2 size={16} />
           Delete invoice
         </Btn>
@@ -288,7 +329,10 @@ export function BillForm({ was }: { was: Bill }) {
     </Sheet>
   )
 }
+/** What something cost is for the creator, and for whoever put it in. */
+export const seesCost = (me: { id: ID; boss: boolean }, by: ID | null): boolean => me.boss || by === me.id
 export function BillRow({ bill, where, plain }: { bill: Bill; where?: boolean; /** They are all the same as each other, so it need not say. */ plain?: boolean }) {
+  const me = useMe()
   const job = useRow('jobs', bill.job_id)
   const f = useRow('files', bill.file_id)
   return (
@@ -296,14 +340,14 @@ export function BillRow({ bill, where, plain }: { bill: Bill; where?: boolean; /
       <ReceiptText size={18} />
       <span className="cp-spread">
       <span className="cp-grow">
-        <span className="cp-b cp-cut" style={{ display: 'block' }}>{bill.supplier || 'Supplier not entered'}</span>
-        <span className="cp-2 cp-sm cp-cut" style={{ display: 'block' }}>
-          {[bill.number, bill.card && 'Company card', where && (job ? job.number : 'Not allocated'), !f && 'No attachment'].filter(Boolean).join(' · ')}
+        <span className="cp-b cp-cut2">{bill.supplier || 'Supplier not entered'}</span>
+        <span className="cp-2 cp-sm cp-cut2">
+          <Dotted of={[bill.number, bill.card && 'Company card', where && (job ? job.number : 'Not allocated'), !(me.boss ? f : bill.file_id) && 'No attachment']} />
         </span>
       </span>
       {!plain && <Pill look={BILL_STATE[bill.state][1]}>{BILL_STATE[bill.state][0]}</Pill>}
       </span>
-      <span className="cp-b cp-num" style={{ minWidth: 62, textAlign: 'right' }}>{pounds(inFull(bill))}</span>
+      {seesCost(me, bill.by_id) && <span className="cp-b cp-num" style={{ minWidth: 62, textAlign: 'right' }}>{pounds(inFull(bill))}</span>}
     </Item>
   )
 }

@@ -81,11 +81,13 @@
   letter-spacing: -0.003em;
   -webkit-font-smoothing: antialiased;
   text-align: left;
+  /* an email address, or a link in a note, can be longer than a phone is wide */
+  overflow-wrap: break-word;
 }
 @media (max-width: 899.9px), (pointer: coarse) {
   .cp {
     --tall: 44px;
-    --small: 38px;
+    --small: 40px;
     font-size: 15px;
   }
 }
@@ -262,11 +264,18 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
+/* a number or a date in a row of them: it goes to the next line in one piece */
+.cp-one {
+  display: inline-block;
+  max-width: 100%;
+}
 .cp-words {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
 .cp-link {
+  min-width: 0;
+  max-width: 100%;
   text-decoration: underline;
   text-decoration-color: var(--line-2);
   text-underline-offset: 3px;
@@ -362,6 +371,10 @@
 .cp-two.half {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
+/* for what is cut off in half of a narrow page */
+.cp-two.wide {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
 .cp-two.half > .cp-btn {
   padding-inline: 8px;
 }
@@ -399,15 +412,52 @@
   font-size: 17px;
   letter-spacing: -0.012em;
 }
+/* what has not been uploaded yet. Where there is no room for the words as well, the button for feedback about the app makes way for it, which is on the More page too */
+.cp-to-go {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin: 0 3px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.13);
+  font-size: 13px;
+  line-height: 1.2;
+  text-align: left;
+  white-space: nowrap;
+}
+.cp-to-go > svg {
+  color: var(--yellow);
+}
+.cp-to-go b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cp-to-go i {
+  font-style: normal;
+}
+@media (max-width: 479.9px) {
+  .cp-top:has(> .cp-to-go) > .cp-top-say,
+  .cp-to-go.tight i {
+    display: none;
+  }
+  .cp-to-go i {
+    display: block;
+    font-size: 10.5px;
+  }
+}
 /* along the top of a computer */
 .cp-bar {
   display: none;
 }
 .cp-bar-find {
+  flex: 0 4 380px;
+  min-width: 104px;
   display: flex;
   align-items: center;
   gap: 9px;
-  width: min(380px, 40vw);
   height: 34px;
   padding: 0 7px 0 10px;
   border: 1px solid var(--line);
@@ -449,8 +499,24 @@
 .cp-bar-me:hover {
   background: var(--well);
 }
+.cp-bar-me > span {
+  max-width: 190px;
+}
 .cp-bar-me span span {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* where there is less room along it, the pictures say enough for what is known by them */
+@media (max-width: 1019.9px) {
+  .cp-bar-me > span:not(.cp-face) {
+    display: none;
+  }
+}
+@media (max-width: 1239.9px) {
+  .cp-bar:has(.cp-bar-on) :is(.cp-bar-me > span:not(.cp-face), .cp-bar-say > span:not(.cp-count), kbd) {
+    display: none;
+  }
 }
 .cp-main {
   position: relative;
@@ -486,8 +552,14 @@
 .cp-head .cp-title {
   display: none;
 }
+/* no word is left on a line of its own at the end of them */
+.cp-head .cp-2,
+.cp-hint,
+.cp-note {
+  text-wrap: pretty;
+}
 /* on a phone the name of the page is along the top already: a head with nothing else in it takes no room */
-@media (max-width: 639.9px) {
+@media (max-width: 899.9px) {
   .cp-head:not(:has(.cp-btns, .cp-btn, .cp-2, .cp-under, .cp-title.always)) {
     display: none;
   }
@@ -498,6 +570,12 @@
 @media (min-width: 640px) {
   .cp-head > .cp-grow {
     flex-basis: 240px;
+  }
+}
+/* with no name in it on a phone, it takes no room from the buttons, which would go down a line */
+@media (min-width: 640px) and (max-width: 899.9px) {
+  .cp-head > .cp-grow:not(:has(.cp-2, .cp-under, .cp-title.always)) {
+    flex-basis: 0;
   }
 }
 @media (max-width: 639.9px) {
@@ -784,9 +862,19 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 1px;
   padding: 10px 10px 12px;
   border-top: 1px solid var(--rail-2);
+}
+.cp-rail-foot:empty {
+  display: none;
+}
+.cp-rail-foot > .cp-nav {
+  margin: 0;
+  padding: 0;
+}
+.cp-rail-up button {
+  color: #fff;
 }
 
 /* ── cards ── */
@@ -828,8 +916,35 @@
 .cp-card-head > .cp-btns {
   margin-block: -6px;
 }
+/* a client's name can be longer than there is room for beside the heading */
+.cp-card-head > .cp-btn {
+  max-width: 75%;
+  min-width: 0;
+}
+.cp-card-head > .cp-btn.plain {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+/* a switch with a button beside it leaves no room for the heading on a phone: it has a line of its own */
+@media (max-width: 559.9px) {
+  .cp-card-head:has(> .cp-btns > .cp-seg) {
+    flex-wrap: wrap;
+  }
+  .cp-card-head > .cp-btns:has(> .cp-seg) {
+    display: contents;
+  }
+  .cp-card-head > .cp-btns > .cp-seg {
+    order: 1;
+    flex: 1 1 100%;
+  }
+}
+.cp-row > .cp-b {
+  min-width: 0;
+}
 .cp-cols {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -920,6 +1035,16 @@ a.cp-item:hover,
 }
 .cp-item > .cp-go {
   color: var(--ink-3);
+}
+/* what is owed to somebody, and the button that settles it, which goes under it where the card is narrow */
+.cp-item.settle {
+  flex-wrap: wrap;
+}
+.cp-item.settle > .cp-grow {
+  flex: 1 0 auto;
+}
+.cp-item.settle > .cp-btn {
+  margin-left: auto;
 }
 .cp-item.sel {
   background: var(--tint);
@@ -1031,6 +1156,7 @@ a.cp-item:hover,
   font-size: 13px;
 }
 .cp-btn.icon {
+  flex: none;
   width: var(--tall);
   padding: 0;
 }
@@ -1102,7 +1228,7 @@ a.cp-item:hover,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: calc(var(--tall) - 6px);
+  min-height: max(var(--small), calc(var(--tall) - 4px));
   padding: 0 12px;
   border-radius: 5px;
   font-weight: 500;
@@ -1121,6 +1247,12 @@ a.cp-item:hover,
 }
 .cp-seg.full {
   display: flex;
+}
+/* in a form on the narrowest phones: all of the choices in sight, and not the last of them half over the edge */
+@media (max-width: 400px) {
+  .cp-sheet .cp-seg.full button {
+    padding: 0 6px;
+  }
 }
 .cp-page .cp-seg.full {
   gap: 22px;
@@ -1183,6 +1315,7 @@ a.cp-item:hover,
   flex: 0 1 auto;
   max-width: 100%;
   white-space: normal;
+  overflow-wrap: anywhere;
   text-align: left;
 }
 .cp-chip:hover {
@@ -1237,7 +1370,8 @@ a.cp-item:hover,
 }
 /* any smaller and a phone zooms in on it */
 @media (max-width: 899.9px), (pointer: coarse) {
-  .cp-input {
+  .cp-input,
+  .cp-step input {
     font-size: 16px;
   }
 }
@@ -1252,6 +1386,9 @@ textarea.cp-input {
 .cp-input::placeholder {
   color: var(--ink-3);
   opacity: 1;
+}
+.cp-input:placeholder-shown {
+  text-overflow: ellipsis;
 }
 .cp-input:hover {
   border-color: var(--ink-3);
@@ -1364,6 +1501,7 @@ select.cp-input.mini {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   width: 100%;
   min-height: var(--tall);
   padding: 5px 0;
@@ -1379,6 +1517,9 @@ select.cp-input.mini {
   border-radius: 5px;
   background: var(--card);
   color: transparent;
+}
+.cp-check > .cp-strike {
+  min-width: 0;
 }
 .cp-check[aria-checked='true'] > i {
   border-color: var(--lead);
@@ -1400,7 +1541,7 @@ select.cp-input.mini {
 }
 .cp-step button {
   width: var(--tall);
-  height: calc(var(--tall) - 2px);
+  height: max(var(--small), calc(var(--tall) - 2px));
   display: grid;
   place-items: center;
   color: var(--ink-2);
@@ -1412,11 +1553,20 @@ select.cp-input.mini {
   opacity: 0.35;
   cursor: default;
 }
-.cp-step output {
+.cp-step :is(output, input) {
   min-width: 60px;
   text-align: center;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
+}
+.cp-step input {
+  width: 60px;
+  height: var(--small);
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  outline-offset: -2px;
 }
 
 /* ── small signs ── */
@@ -1636,11 +1786,24 @@ select.cp-input.mini {
   padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--line);
 }
+/* a photo or a PDF is still on its way into what is to be saved */
+.cp-sheet-foot[inert] {
+  opacity: 0.45;
+}
 @media (max-width: 719.9px) {
   .cp-sheet-foot > .cp-btn.lead,
   .cp-sheet-foot > .cp-btn.stop {
     flex: 1;
   }
+}
+/* something to be ticked with the button: beside it, or over it where there is no room */
+.cp-sheet-foot:has(> .cp-check) {
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.cp-sheet-foot > .cp-check {
+  flex: 1 1 250px;
+  width: auto;
 }
 .cp-sheet-body {
   flex: 1 1 auto;
@@ -1897,7 +2060,9 @@ button.cp-shot:hover img {
   inset: 0;
   z-index: 40;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* the name of a scanned file is often one long word: the way out is still on the screen */
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  overflow-wrap: anywhere;
   background: #0e1013;
   color: #fff;
   outline: none;
@@ -1917,8 +2082,9 @@ button.cp-shot:hover img {
   padding: 10px 18px calc(16px + env(safe-area-inset-bottom, 0px));
 }
 .cp-look > footer > .cp-input {
-  flex: 1 1 240px;
+  flex: 1 1 180px;
   width: auto;
+  min-width: 0;
 }
 .cp-look > footer .cp-input {
   border-color: #4b525b;
@@ -1943,12 +2109,24 @@ button.cp-shot:hover img {
   min-height: 0;
   padding: 0 8px;
 }
-.cp-look-pic > img {
-  max-width: 100%;
-  max-height: 100%;
-  min-height: 0;
+.cp-photo {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.cp-photo.in {
+  touch-action: pan-x pan-y;
+}
+.cp-photo > img {
+  display: block;
   object-fit: contain;
-  border-radius: 4px;
+  user-select: none;
+}
+.cp-look-pic > :is(p, .cp-col) {
+  padding: 0 16px;
+  text-align: center;
 }
 /* a PDF: its pages one under another */
 .cp-pdf {
@@ -2109,6 +2287,7 @@ button.cp-shot:hover img {
   font-variant-numeric: tabular-nums;
 }
 .cp-clock-job {
+  max-width: 100%;
   margin-top: 8px;
   font-weight: 600;
   font-size: 17px;
@@ -2331,6 +2510,7 @@ button.cp-shot:hover img {
 }
 .cp-lines-hours span {
   position: absolute;
+  left: min(var(--at), calc(100% - 17px));
   transform: translateX(-50%);
 }
 .cp-line {
@@ -2433,6 +2613,10 @@ button.cp-shot:hover img {
   .cp-lines-hours {
     margin-left: 0;
   }
+  /* the first is at the edge here, with no name before it, and half of it would be over the side of the card */
+  .cp-lines-hours span {
+    left: clamp(17px, var(--at), calc(100% - 17px));
+  }
   .cp-line {
     grid-template-columns: minmax(0, 1fr);
     gap: 5px;
@@ -2505,6 +2689,10 @@ button.cp-shot:hover img {
 }
 .cp-figures.five {
   grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+}
+/* four of them are in one line or in two, and never three with one left over */
+.cp-figures:has(> :nth-child(4):last-child) {
+  grid-template-columns: repeat(auto-fit, minmax(max(136px, min(50% - 14px, (586px - 100%) * 999)), 1fr));
 }
 .cp-figure {
   display: flex;
@@ -2664,7 +2852,7 @@ button.cp-shot:hover img {
   gap: 7px;
 }
 .cp-key i,
-.cp-days i {
+.cp-allowance i {
   flex: none;
   width: 12px;
   height: 12px;
@@ -2684,7 +2872,7 @@ button.cp-shot:hover img {
 }
 .cp-key i.shut,
 .cp-key i.bank,
-.cp-days i.bank {
+.cp-allowance i.bank {
   background: var(--line-2);
   box-shadow: none;
 }
@@ -2693,20 +2881,20 @@ button.cp-shot:hover img {
   box-shadow: inset 0 0 0 1px var(--info);
 }
 .cp-key i.booked,
-.cp-days i.booked {
+.cp-allowance i.booked {
   background: var(--yellow);
   box-shadow: none;
 }
 .cp-key i.taken,
-.cp-days i.taken {
+.cp-allowance i.taken {
   background: #59616c;
   box-shadow: none;
 }
-[data-look='night'] :is(.cp-key, .cp-days) i.taken {
+[data-look='night'] :is(.cp-key, .cp-allowance) i.taken {
   background: #8b95a1;
 }
 .cp-key i.asked,
-.cp-days i.asked {
+.cp-allowance i.asked {
   background: none;
   box-shadow: none;
   border: 1.5px dashed var(--yellow-edge);
@@ -2724,18 +2912,18 @@ button.cp-shot:hover img {
   box-shadow: none;
 }
 /* a year's holidays as one bar */
-.cp-days {
+.cp-allowance {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 2px;
 }
-.cp-days i {
+.cp-allowance i {
   width: auto;
   height: 14px;
   border-radius: 2px;
 }
-.cp-days i.half {
+.cp-allowance i.half {
   opacity: 0.55;
 }
 
@@ -2903,6 +3091,22 @@ button.cp-shot:hover img {
   font-weight: 550;
   text-align: left;
 }
+/* long job numbers leave room for what comes after them, and the rest is a swipe away */
+.cp-jobs .cut {
+  min-width: 130px;
+}
+/* what a job is called, or who it is for, is what tells one from the next, so a long one has a second line, and so has an address, which ends in the postcode */
+.cp-table .cut > :is(span, button):first-child,
+.cp-jobs .cut > .cp-b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+/* the job has least room of all where the table only just fits */
+.cp-jobs .cut > .cp-b:first-child {
+  -webkit-line-clamp: 3;
+}
 .cp-plain {
   font-weight: 400;
 }
@@ -3053,6 +3257,23 @@ button.cp-shot:hover img {
     display: none;
   }
 }
+/* a phone on its side has little height: all of the head is on one line where there is room, and the days come before the jobs that wait for one */
+@media (max-height: 520px) and (max-width: 899.9px) {
+  .cp-cal-head .cp-h {
+    min-width: 120px;
+    line-height: 1.2;
+  }
+  .cp-cal-tools {
+    flex: 0 1 auto;
+    margin-left: auto;
+  }
+}
+/* and on any phone with little height, the day itself comes before the jobs that wait for one */
+@media (max-height: 620px) and (max-width: 899.9px) {
+  .cp-cal > .cp-tray.mini {
+    order: 1;
+  }
+}
 .cp-whose[aria-pressed='false'] {
   opacity: 0.55;
 }
@@ -3122,6 +3343,17 @@ button.cp-shot:hover img {
 }
 .cp-side:hover {
   background: var(--well);
+}
+/* somebody who has left, and is still booked for something */
+.cp-side.former {
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: 2px;
+}
+.cp-side.former > small {
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 600;
 }
 .cp-day-head {
   display: flex;
@@ -3632,7 +3864,7 @@ button.cp-shot:hover img {
 }
 .cp-own-week {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;
   align-items: start;
 }
@@ -3808,6 +4040,19 @@ button.cp-shot:hover img {
     padding-inline: 6px;
   }
 }
+/* seven columns of short numbers: as many of them in sight as there is room for */
+@media (max-width: 979.9px) {
+  .cp-balances tr > :not(:first-child, :last-child) {
+    padding-inline: 5px;
+  }
+  .cp-balances tr > :last-child {
+    padding-left: 6px;
+  }
+}
+/* a name that has to be given whole takes a second line, and not the room of the hours */
+.cp-hours tbody th {
+  white-space: normal;
+}
 .cp-hours .now {
   background: color-mix(in oklab, var(--yellow) 8%, transparent);
 }
@@ -3819,8 +4064,18 @@ button.cp-shot:hover img {
   vertical-align: -2px;
   color: var(--warn);
 }
-/* the week of everybody's hours: on a phone only what each came to */
-@media (max-width: 719.9px) {
+/* in words, under whoever it is about */
+.cp-table tbody tr.cp-also {
+  border-top: 0;
+}
+.cp-table tr.cp-also > td {
+  padding: 0 16px 11px 52px;
+  white-space: normal;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+/* the week of everybody's hours: on a phone only what each came to, and where the menu down the side has just come in and leaves no more room than one */
+@media (max-width: 719.9px), (min-width: 900px) and (max-width: 979.9px) {
   .cp-hours .each {
     display: none;
   }
@@ -3887,10 +4142,16 @@ button.cp-shot:hover img {
   flex-direction: column;
   gap: 3px;
 }
+/* a second line goes on under the words, and not under the amount */
+.cp-steps li:has(> b) {
+  padding-left: 60px;
+  text-indent: -60px;
+}
 .cp-steps b {
   display: inline-block;
   min-width: 56px;
   font-weight: 550;
+  text-indent: 0;
 }
 /* how far each person has got, one under the other */
 .cp-scores {
@@ -3967,8 +4228,8 @@ button.cp-shot:hover img {
 }
 .cp-range {
   width: 100%;
-  height: 30px;
-  margin: 10px 0 2px;
+  height: 40px;
+  margin: 5px 0 -3px;
   appearance: none;
   background: none;
   cursor: pointer;
@@ -4000,6 +4261,18 @@ button.cp-shot:hover img {
   border-radius: 50%;
   background: var(--lead);
   box-shadow: 0 1px 3px rgb(16 24 40 / 0.35);
+}
+/* an iPhone moves it only when the knob itself is taken hold of */
+@media (pointer: coarse) {
+  .cp-range::-webkit-slider-thumb {
+    width: 28px;
+    height: 28px;
+    margin-top: -12px;
+  }
+  .cp-range::-moz-range-thumb {
+    width: 28px;
+    height: 28px;
+  }
 }
 .cp-star {
   padding: 4px;
@@ -4287,17 +4560,32 @@ button.cp-shot:hover img {
 .cp-door-in footer {
   margin-top: 4px;
 }
-@media (min-width: 900px) {
+/* beside the company where there is the width for it, or too little height for one over the other */
+@media (min-width: 900px), (max-height: 520px) and (min-width: 540px) {
   .cp-door {
     flex-direction: row;
+    overflow: hidden;
   }
   .cp-door-side {
-    flex: 0 0 44%;
-    padding: 40px;
+    flex: 0 0 32%;
+    padding: 16px 16px 16px calc(16px + env(safe-area-inset-left, 0px));
     border-right: 4px solid var(--yellow);
   }
   .cp-door-side > img {
     height: min(38cqh, 300px);
+  }
+  .cp-door-in {
+    padding-right: calc(22px + env(safe-area-inset-right, 0px));
+    overflow-y: auto;
+  }
+  .cp-door-in > div {
+    margin: auto;
+  }
+}
+@media (min-width: 900px) {
+  .cp-door-side {
+    flex-basis: 44%;
+    padding: 40px;
   }
   .cp-door-side > div {
     display: block;
@@ -4316,8 +4604,18 @@ button.cp-shot:hover img {
     color: #fff;
   }
   .cp-door-in {
-    align-items: center;
     padding: 40px;
+  }
+}
+@media (max-height: 520px) {
+  .cp-door-in {
+    padding-block: 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .cp-door-in > div {
+    gap: 11px;
+  }
+  .cp-door-in .cp-title {
+    font-size: 20px;
   }
 }
 .cp-secret {
@@ -4429,6 +4727,19 @@ button.cp-shot:hover img {
   overflow-wrap: anywhere;
   user-select: text;
 }
+/* a page, or something over one, that is still being fetched: it is nearly always there before anything need be said */
+.cp-coming {
+  padding: 60px 20px;
+  color: var(--ink-2);
+  text-align: center;
+  animation: cp-fade 160ms 400ms both;
+}
+.cp-over.cp-coming {
+  align-items: center;
+  justify-items: center;
+  color: #fff;
+  animation: cp-fade 160ms 400ms both;
+}
 .cp-loading {
   position: absolute;
   inset: 0;
@@ -4471,6 +4782,7 @@ button.cp-shot:hover img {
 /* a page whose cards are all different heights: two columns, each packed */
 .cp-pack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 .cp-pack > div {
@@ -4493,9 +4805,10 @@ button.cp-shot:hover img {
 .cp-table-wrap:has(> .cp-book) {
   container-type: inline-size;
 }
-.cp-book .cp-cut {
+.cp-book .cp-cut2 {
   max-width: 220px;
   font-weight: 400;
+  white-space: normal;
 }
 @container (max-width: 860px) {
   .cp-book .share {
@@ -4520,7 +4833,7 @@ button.cp-shot:hover img {
     align-items: flex-start;
     gap: 2px;
   }
-  .cp-book .cp-cut {
+  .cp-book .cp-cut2 {
     max-width: 43cqi;
   }
 }
@@ -4913,11 +5226,12 @@ button.cp-shot:hover img {
   border-radius: var(--r-s);
   background: var(--well);
 }
-.cp-card.cp-ready {
+.cp-card.cp-ready:not(.cp-col) {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 14px;
+  min-height: 0;
 }
 
 /* what there is to know about something, a line for each */
@@ -4936,6 +5250,7 @@ button.cp-shot:hover img {
 /* certificates to be ticked: what each is, and under it what it was found to be or what was in the way */
 .cp-picks {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -4991,6 +5306,7 @@ button.cp-shot:hover img {
 /* what can be picked out of the other app, with a button on each */
 .cp-offer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0 0 14px;
   padding: 0;
   border: 1px solid var(--line);
@@ -5085,4 +5401,269 @@ button.cp-shot:hover img {
 /* a number with what it is of after it, and nothing in front */
 .cp-with:not(:has(> svg, > .cp-before)) > .cp-input:has(+ .cp-after) {
   padding-left: 11px;
+}
+
+/* ── for a finger ── */
+/* forty points to press, however small it is to look at: where it is among words, or something else, the room round it is its own */
+@media (max-width: 899.9px), (pointer: coarse) {
+  .cp :is(a, button):is(.cp-row, .cp-link, .cp-clock-job, :has(> :is(.cp-pill, .cp-tag):only-child)),
+  .cp-page .cp-seg.full button,
+  .cp-toast > button,
+  .cp-taken > button,
+  .cp-dab {
+    position: relative;
+  }
+  .cp :is(a, button):is(.cp-row, .cp-link, .cp-clock-job, :has(> :is(.cp-pill, .cp-tag):only-child))::after,
+  .cp-page .cp-seg.full button::after,
+  .cp-toast > button::after,
+  .cp-taken > button::after,
+  .cp-with > .cp-x::after,
+  .cp-dab::after {
+    content: '';
+    position: absolute;
+    /* as much as it is short of 40, and no more: over the row beside it, it would take what was meant for that one */
+    inset: min(0px, calc(50% - 20px));
+  }
+  .cp-dab::after {
+    inset: -8px -3px;
+  }
+  /* half of the room between two tabs is each one's, and the last has as much after it */
+  .cp-page .cp-seg.full {
+    padding-right: 11px;
+  }
+  .cp-page .cp-seg.full button::after {
+    inset: 0 -11px;
+  }
+  .cp-chart-bars > button {
+    min-height: 40px;
+  }
+  .cp-bar-find,
+  .cp-nav button {
+    height: 40px;
+  }
+  .cp-bar .cp-round {
+    width: 40px;
+    height: 40px;
+  }
+  .cp-bar .cp-round .cp-dot {
+    left: 21px;
+  }
+  .cp-bar-on {
+    height: 44px;
+  }
+  .cp-bar-on .cp-btn,
+  .cp-bar-on > .cp-grow,
+  .cp-strip > .cp-grow,
+  .cp-line-who,
+  .cp-worked-one,
+  .cp-owe,
+  .cp-away {
+    min-height: 40px;
+  }
+  .cp-line-track,
+  .cp-plan-row:not(.head) {
+    height: 44px;
+  }
+  .cp-plan-row > .cp-plan-bar {
+    margin-block: 2px;
+  }
+  .cp-cell {
+    padding-bottom: 44px;
+  }
+  .cp-cell-add {
+    height: 40px;
+  }
+  /* a month is there to be seen all at once: what is in a day is only as tall as leaves that so, and the rest of the day is the day's own to press */
+  .cp-month-ev,
+  .cp-month-more {
+    position: relative;
+    height: 24px;
+  }
+  .cp-month-grid:not(.mini) > .cp-month-cell {
+    position: relative;
+  }
+  .cp-month-grid:not(.mini) .cp-month-day::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+}
+
+/* ── a short screen: a phone on its side, or half of one that folds ── */
+/* the bars that never go away take a line each, so that what is on the page can be seen between them */
+@media (max-height: 520px) and (max-width: 899.9px), (max-height: 520px) and (pointer: coarse) {
+  .cp {
+    --tall: 40px;
+  }
+}
+@media (max-height: 520px) {
+  .cp-page {
+    gap: 12px;
+    padding-top: 10px;
+    padding-bottom: 20px;
+  }
+  .cp-say {
+    margin-bottom: 16px;
+  }
+  /* over the page there is no strip of it left to see, which would only be room lost */
+  .cp-sheet {
+    max-height: calc(100% - var(--cp-notch, env(safe-area-inset-top, 0px)));
+    border-radius: 0;
+  }
+  .cp-sheet-head {
+    min-height: 44px;
+    padding-block: 2px;
+  }
+  .cp-sheet-body {
+    gap: 12px;
+    padding-block: 12px 16px;
+  }
+  .cp-sheet-foot {
+    padding-top: 6px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .cp-over.mid .cp-sheet {
+    max-height: calc(100% - 16px);
+  }
+  .cp-look > header {
+    padding-block: calc(2px + var(--cp-notch, env(safe-area-inset-top, 0px))) 2px;
+  }
+  .cp-look > footer {
+    padding-block: 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  /* before, during or after says what it is by itself */
+  .cp-look > footer .cp-label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+@media (max-height: 520px) and (max-width: 899.9px) {
+  .cp-top {
+    height: calc(44px + var(--cp-notch, env(safe-area-inset-top, 0px)));
+  }
+  .cp-top-logo {
+    height: 40px;
+  }
+  .cp-top h1 {
+    font-size: 16px;
+  }
+  .cp-top > .cp-round {
+    height: 40px;
+  }
+  .cp-to-go {
+    position: relative;
+    height: 36px;
+  }
+  .cp-to-go::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+  .cp-tab {
+    gap: 1px;
+    padding: 4px 2px 3px;
+    font-size: 11px;
+  }
+  .cp-tab > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .cp-tab.plus > i {
+    width: 34px;
+    height: 34px;
+    margin: 0;
+  }
+  .cp-strip {
+    padding-block: 1px;
+  }
+  .cp-toasts,
+  .cp-frame:has(.cp-strip) ~ .cp-toasts {
+    bottom: calc(50px + env(safe-area-inset-bottom, 0px));
+  }
+  .cp-frame ~ .cp-over ~ .cp-toasts,
+  .cp-frame ~ div:has(> .cp-over) ~ .cp-toasts {
+    bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+  }
+}
+/* with room beside each picture for its word, and at the end of the same line for what somebody is clocked in to */
+@media (max-height: 520px) and (min-width: 540px) and (max-width: 899.9px) {
+  .cp-frame:has(> .cp-strip) {
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 38%);
+  }
+  .cp-frame:has(> .cp-strip) > :is(.cp-top, .cp-main) {
+    grid-column: 1 / -1;
+  }
+  .cp-frame:has(> .cp-strip) > .cp-tabs {
+    grid-area: 3 / 1;
+    padding-right: 0;
+  }
+  .cp-strip {
+    grid-area: 3 / 2;
+    padding: 0 calc(6px + env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) 12px;
+    border-left: 1px solid var(--line);
+  }
+  .cp-tabs {
+    display: flex;
+    justify-content: space-around;
+  }
+  .cp-tab {
+    flex: 0 1 auto;
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    height: 42px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .cp-tab.on::before {
+    left: 8px;
+    right: 8px;
+  }
+  .cp-tab > .cp-dot {
+    position: static;
+    margin-left: -1px;
+  }
+  .cp-job-top > .cp-btns {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+  .cp-job-top > .cp-btns > .cp-btn {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+  }
+}
+/* too narrow for both that and a word beside each picture, which then goes under it */
+@media (max-height: 520px) and (min-width: 540px) and (max-width: 779.9px) {
+  .cp-frame:has(> .cp-strip) {
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 44%);
+  }
+  .cp-strip {
+    gap: 8px;
+  }
+  .cp-strip > .cp-btn {
+    padding-inline: 9px;
+  }
+  .cp-frame:has(> .cp-strip) .cp-tab {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 1px;
+    padding: 2px 0 0;
+    font-size: 11px;
+  }
+  .cp-frame:has(> .cp-strip) .cp-tab > .cp-dot {
+    position: absolute;
+    margin: 0;
+  }
+}
+/* and with room for the menu down the side, as on the largest phones, that is what has to be shorter */
+@media (max-height: 520px) and (min-width: 900px) {
+  .cp-frame {
+    grid-template-rows: 48px minmax(0, 1fr);
+  }
+  .cp-rail-logo {
+    height: 60px;
+    padding: 8px 18px 6px 20px;
+  }
 }

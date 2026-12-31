@@ -1,7 +1,7 @@
 // A PDF read inside the app: its pages one under another, to scroll through and zoom into. What draws them belongs to the app
 // around this one (see openPdf in host.ts), and is only fetched when there is one to look at.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Pdf } from '../host'
 import { theHost } from '../data/store'
 import { cls } from './cls'
@@ -11,6 +11,51 @@ export const ZOOMS = [1, 1.35, 1.8, 2.5, 3.5]
 export const nextZoom = (from: number, way: 1 | -1): number => (way > 0 ? (ZOOMS.find((z) => z > from + 0.01) ?? 3.5) : ([...ZOOMS].reverse().find((z) => z < from - 0.01) ?? 1))
 /** Whether there is anything here to read one with. */
 export const canRead = (): boolean => !!theHost().openPdf
+
+/** Nearer to what is in this box, and further away: with two fingers, or the wheel with Ctrl held. What was in the middle stays in the middle. */
+export function useZoom(roll: RefObject<HTMLDivElement | null>, zoom: number, setZoom: (z: number) => void): (z: number) => void {
+  const at = useRef<{ x: number; y: number }>(undefined)
+  const live = useRef(zoom)
+  const to = (z: number) => setZoom(Math.max(1, Math.min(4, z)))
+  if (live.current !== zoom) {
+    const el = roll.current
+    if (el) at.current = { x: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth, y: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight }
+    live.current = zoom
+  }
+  useLayoutEffect(() => {
+    const el = roll.current!
+    if (!at.current) return
+    el.scrollLeft = at.current.x * el.scrollWidth - el.clientWidth / 2
+    el.scrollTop = at.current.y * el.scrollHeight - el.clientHeight / 2
+  }, [zoom])
+
+  // heard before the browser takes them for a zoom of the whole app
+  useEffect(() => {
+    const el = roll.current!
+    let from: { d: number; z: number } | undefined
+    const gap = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
+    const start = (e: TouchEvent) => void (from = e.touches.length === 2 ? { d: gap(e), z: live.current } : undefined)
+    const move = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !from) return
+      e.preventDefault()
+      to((from.z * gap(e)) / from.d)
+    }
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      to(live.current * Math.exp(-e.deltaY * 0.004))
+    }
+    el.addEventListener('touchstart', start, { passive: true })
+    el.addEventListener('touchmove', move, { passive: false })
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => {
+      el.removeEventListener('touchstart', start)
+      el.removeEventListener('touchmove', move)
+      el.removeEventListener('wheel', wheel)
+    }
+  }, [])
+  return to
+}
 
 function Page({ pdf, n, zoom, wide }: { pdf: Pdf; n: number; zoom: number; wide: number }) {
   const box = useRef<HTMLDivElement>(null)
@@ -65,7 +110,7 @@ export function Pages({ blob, zoom, setZoom, got }: { blob?: Blob; zoom: number;
         setPdf(x)
         got?.(x.pages)
       },
-      (e: { password?: boolean; signal?: boolean }) => on && setBad(e?.password ? 'This PDF is protected with a password, so it cannot be displayed here. Download it, then open it with the password.' : e?.signal ? 'This is a kind of scan that needs a connection the first time one is opened on this device. Connect, then open it again.' : 'This PDF could not be displayed here. Download it to open it in another app.'),
+      (e: { password?: boolean; signal?: boolean }) => on && setBad(e?.password ? 'This PDF is protected with a password, so it cannot be displayed here. Open it in another app with the password.' : e?.signal ? 'This is a kind of scan that needs a connection the first time one is opened on this device. Connect, then open it again.' : 'This PDF could not be displayed here. Open it in another app instead.'),
     )
     return () => {
       on = false
@@ -82,47 +127,7 @@ export function Pages({ blob, zoom, setZoom, got }: { blob?: Blob; zoom: number;
     return () => ro.disconnect()
   }, [])
 
-  // what was in the middle stays in the middle
-  const at = useRef<{ x: number; y: number; z: number }>(undefined)
-  const live = useRef(zoom)
-  const to = (z: number) => setZoom(Math.max(1, Math.min(4, z)))
-  if (live.current !== zoom) {
-    const el = roll.current
-    if (el) at.current = { x: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth, y: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight, z: zoom }
-    live.current = zoom
-  }
-  useLayoutEffect(() => {
-    const el = roll.current!
-    if (!at.current) return
-    el.scrollLeft = at.current.x * el.scrollWidth - el.clientWidth / 2
-    el.scrollTop = at.current.y * el.scrollHeight - el.clientHeight / 2
-  }, [zoom])
-
-  // two fingers, or the wheel with Ctrl held: heard before the browser takes them for a zoom of the whole app
-  useEffect(() => {
-    const el = roll.current!
-    let from: { d: number; z: number } | undefined
-    const gap = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
-    const start = (e: TouchEvent) => void (from = e.touches.length === 2 ? { d: gap(e), z: live.current } : undefined)
-    const move = (e: TouchEvent) => {
-      if (e.touches.length !== 2 || !from) return
-      e.preventDefault()
-      to((from.z * gap(e)) / from.d)
-    }
-    const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
-      e.preventDefault()
-      to(live.current * Math.exp(-e.deltaY * 0.004))
-    }
-    el.addEventListener('touchstart', start, { passive: true })
-    el.addEventListener('touchmove', move, { passive: false })
-    el.addEventListener('wheel', wheel, { passive: false })
-    return () => {
-      el.removeEventListener('touchstart', start)
-      el.removeEventListener('touchmove', move)
-      el.removeEventListener('wheel', wheel)
-    }
-  }, [])
+  const to = useZoom(roll, zoom, setZoom)
 
   return (
     // zoomed in, a finger going sideways is reading along the page, and not going on to the next file

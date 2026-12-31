@@ -4,6 +4,7 @@
 import { choicesOf } from './choices'
 import { daysOff } from './holidays'
 import { idFor } from './ids'
+import { covers } from './leave'
 import type { All, Bonus, Day, Done, Every, ID, Pass, Staff, Todo } from './types'
 import { addDays, addMonths, brief, dayOf, DAYS, daysBetween, range, saying, today, weekday } from './when'
 
@@ -65,8 +66,8 @@ export function daysIn(all: Pick<Known, 'leave' | 'settings'>, days: number[], w
   if (first > last) return []
   const shut = daysOff(first, last, choicesOf(Object.values(all.settings)[0]))
   const off = who ? Object.values(all.leave).filter((l) => l.staff_id === who && l.state === 'agreed' && l.from_on <= last && l.to_on >= first) : []
-  const away = (d: Day) => off.some((l) => l.from_on <= d && l.to_on >= d && !(d === l.from_on && l.from_half) && !(d === l.to_on && l.to_half))
-  return range(first, last).filter((d) => days.includes(weekday(d)) && !shut.has(d) && !away(d))
+  // half a day off leaves the other half to do it in
+  return range(first, last).filter((d) => days.includes(weekday(d)) && !shut.has(d) && !off.some((l) => covers(l, d) === 'whole'))
 }
 /** The days between two that it is due on, for somebody. One for certain days of the week leaves out their leave, and the days that the company is shut. */
 export function dueDays(all: Known, t: Todo, who: ID, from: Day, to: Day): Day[] {

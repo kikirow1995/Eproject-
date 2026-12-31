@@ -5,7 +5,7 @@ import { isFor } from '../model/bonus'
 import { dueNow, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
 import { isPressing, tasksOf, toSignOff } from '../model/todos'
-import type { All, ID } from '../model/types'
+import type { All, Day, ID } from '../model/types'
 import { dayOf, monday, today } from '../model/when'
 
 export interface Counts {
@@ -26,9 +26,11 @@ const sentBack = (all: All, me: ID) =>
   listOf(all, 'ticks').filter((t) => !t.passed && t.staff_id === me && all.bonuses[t.bonus_id]?.active && !listOf(all, 'answers').some((a) => a.bonus_id === t.bonus_id && a.check_id === t.check_id && a.staff_id === me && a.from_on === t.from_on && a.said_at > t.ticked_at)).length
 /** The ones that they are to do every day, and have said nothing about today. */
 const daily = (all: All, me: ID, boss: boolean) => dueNow(all, listOf(all, 'bonuses').filter((b) => b.active && isFor(b, { id: me, boss })), me, today(), today()).filter((x) => x.s.state === 'open').length
-let last: { all?: All; who?: ID; are?: Counts } = {}
+let last: { all?: All; who?: ID; day?: Day; are?: Counts } = {}
 export function countsIn(all: All, me: ID, boss: boolean): Counts {
-  if (last.all === all && last.who === me) return last.are!
+  const day = today()
+  // some of them go by the day, though nothing has been changed since yesterday
+  if (last.all === all && last.who === me && last.day === day) return last.are!
   const seen = new Set(listOf(all, 'seen').filter((s) => s.staff_id === me).map((s) => s.what))
   const times = listOf(all, 'times')
   const are: Counts = {
@@ -49,7 +51,7 @@ export function countsIn(all: All, me: ID, boss: boolean): Counts {
     tasks: (boss ? toSignOff(all).length : 0) + tasksOf(all, me).filter((t) => t.state !== 'said' && isPressing(t)).length,
     feedback: listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).length,
   }
-  last = { all, who: me, are }
+  last = { all, who: me, day, are }
   return are
 }
 export const useCounts = (): Counts => useCp((s) => countsIn(s.all, s.me.id, s.me.boss))

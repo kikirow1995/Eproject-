@@ -1,12 +1,12 @@
 // Equipment lists: what somebody has been handed, which they sign for. The creator makes the list and can change
 // it whenever they like. One that has been signed stays as it was, and changing it makes a new one to be signed.
 
-import { Check, ChevronRight, ClipboardCheck, FileText, MessageCircleQuestion, Package, PackagePlus, Pencil, Plus, Signature, Trash2, Undo2 } from 'lucide-react'
+import { Check, ClipboardCheck, FileText, MessageCircleQuestion, Package, PackagePlus, Pencil, Plus, Signature, Trash2, Undo2 } from 'lucide-react'
 import { useState } from 'react'
 import { addFile } from '../data/files'
 import { equipmentPdf } from '../data/handedpdf'
 import { newId } from '../data/rules'
-import { add, choicesNow, del, set, useCp, useMe, useNewest, useRow, useRows, useTeam } from '../data/store'
+import { add, change, choicesNow, del, set, useCp, useMe, useNewest, useRow, useRows, useTeam } from '../data/store'
 import { ITEM_STATE, KIT_KIND } from '../model/choices'
 import { count, fromKit, HANDED, handedOf, held, missing, moves, startFrom } from '../model/handed'
 import { matches } from '../model/jobs'
@@ -14,7 +14,7 @@ import type { HandedItem, Handover, ID, ItemState } from '../model/types'
 import { dayOf, full, timeOf, today } from '../model/when'
 import { Tag } from '../ui/brand'
 import { Area, Btn, Card, Chip, Empty, Face, Field, firstName, Group, Item, Name, Named, Note, Pill, Search, Sheet, Stepper, sure, Text } from '../ui/kit'
-import { close, go, oops, open, say } from '../ui/nav'
+import { close, go, oops, open, say, useShut } from '../ui/nav'
 import { readPdf, Shot, Sign } from '../ui/photos'
 
 const State = ({ of }: { of: keyof typeof HANDED }) => <Pill look={HANDED[of].look}>{HANDED[of].name}</Pill>
@@ -74,7 +74,7 @@ export function HandedList({ who }: { who: ID }) {
   return (
     <>
       {is.state === 'query' && <Note as="bad" more={me.boss && <Btn small onClick={() => open(<HandedForm who={who} />)}>Edit list</Btn>}><b className="cp-b">{mine ? 'You have raised a query' : `${firstName(s)} has raised a query`}</b><div>{h.query}</div></Note>}
-      {mine && is.state === 'waiting' && <Note as="info"><b className="cp-b">Please check this list and sign for it</b><div className="cp-sm">If something is missing or wrong, raise a query instead of signing.</div></Note>}
+      {mine && is.state === 'waiting' && <Note as="info"><b className="cp-b">Check this list and sign for it</b><div className="cp-sm">If something is missing or wrong, raise a query instead of signing.</div></Note>}
       {off.length > 0 && <Note as="info" more={<Btn small onClick={() => open(<HandedForm who={who} more={off.map((k) => k.id)} />)}>Add to list</Btn>}>{off.length === 1 ? `${off[0].name} is assigned to ${firstName(s)} but is not on this list.` : `${off.length} items are assigned to ${firstName(s)} but are not on this list.`}</Note>}
       <Card className="none" title={<>Equipment list <State of={is.state} /></>} more={me.boss && <Btn small onClick={() => open(<HandedForm who={who} />)}><Pencil size={16} />Edit list</Btn>}>
         {h.items.length ? <Items items={h.items} /> : <Empty title="Nothing on this list" />}
@@ -83,7 +83,7 @@ export function HandedList({ who }: { who: ID }) {
           {h.signed_at && <Signed h={h} />}
           <div className="cp-btns">
             {!h.signed_at && <Btn as={mine ? 'lead' : undefined} onClick={() => open(<SignHanded id={h.id} />)}><Signature size={16} />{mine ? 'Check and sign' : 'Sign in person'}</Btn>}
-            {!h.signed_at && mine && <Btn onClick={() => open(<Query h={h} />)}><MessageCircleQuestion size={16} />Raise a query</Btn>}
+            {!h.signed_at && mine && <Btn onClick={() => open(<Query h={h} />)}><MessageCircleQuestion size={16} />{h.query ? 'Edit query' : 'Raise a query'}</Btn>}
             <Btn onClick={() => pdf(h)}><FileText size={16} />View PDF</Btn>
           </div>
         </div>
@@ -145,14 +145,15 @@ export function HandedForm({ who, more = [] }: { who: ID; more?: ID[] }) {
   const changed = !last || JSON.stringify(items) !== JSON.stringify(startFrom(is)) || words.trim() !== last.words
   const save = () => {
     const row = { items, words: words.trim() }
-    if (is.now) set('handovers', is.now.id, row)
-    else add('handovers', { staff_id: who, ...row })
+    const id = is.now?.id ?? add('handovers', { staff_id: who, ...row })
+    const back = [is.now ? change('handovers', id, row) : () => del('handovers', id)]
     // the list first: what is on it is not told of a second time
-    for (const m of moves(all, who, startFrom(is), items)) set('kit', m.id, { staff_id: m.staff_id })
+    for (const m of moves(all, who, startFrom(is), items)) back.push(change('kit', m.id, { staff_id: m.staff_id }))
     close()
-    say(`List saved. ${firstName(s)} has been asked to sign it.`)
+    // a query is over with once the list has been changed, and could not be put back
+    say(`List saved. ${firstName(s)} has been asked to sign it.`, is.now?.query ? undefined : { name: 'Undo', act: () => back.forEach((f) => f()) })
   }
-  const drop = () => sure({ title: 'Delete this unsigned list?', children: is.signed.length ? 'The last signed list is kept and becomes the current one again.' : 'Nothing has been signed yet, so no record is kept.', yes: 'Delete', as: 'stop', act: () => (del('handovers', is.now!.id), close(), say('Unsigned list deleted')) })
+  const drop = () => sure({ title: 'Delete this unsigned list?', children: is.signed.length ? 'The last signed list is kept and becomes the current one again.' : 'Nothing has been signed yet, so no record is kept.', yes: 'Delete', as: 'stop', act: () => (del('handovers', is.now!.id), close(), say('Unsigned list deleted', { name: 'Undo', act: () => add('handovers', is.now!) })) })
   return (
     <Sheet wide title={last ? `Edit equipment list: ${firstName(s)}` : `New equipment list: ${firstName(s)}`} loses={changed && (items.length > 0 || !!last)} foot={<Btn as="lead" big disabled={!items.length || !changed} onClick={save}>Save and request signature</Btn>}>
       {!is.now && is.signed[0] && <Note as="info">The current list was signed on {full(dayOf(is.signed[0].signed_at!))} and is kept as it is. Saving changes here creates a new version for {firstName(s)} to sign.</Note>}
@@ -196,7 +197,7 @@ function ItemForm({ was, done }: { was?: HandedItem; done: (i: HandedItem) => vo
   const put = (y: Partial<HandedItem>) => setX((z) => ({ ...z, ...y }))
   return (
     <Sheet mid title={was ? 'Edit item' : 'Add item'} foot={<Btn as="lead" big disabled={!x.name.trim()} onClick={() => (done({ ...x, name: x.name.trim(), ident: x.ident.trim(), note: x.note.trim() }), close())}>{was ? 'Save item' : 'Add to list'}</Btn>}>
-      <Text label="Item" value={x.name} set={(name) => put({ name: name.slice(0, 200) })} placeholder="For example, combi drill with two batteries" autoFocus={!was} />
+      <Text label="Item" value={x.name} set={(name) => put({ name: name.slice(0, 200) })} placeholder="For example, combi drill, two batteries" autoFocus={!was} />
       <div className="cp-two half">
         <Text label="Serial or reg. number" optional value={x.ident} set={(ident) => put({ ident: ident.slice(0, 100) })} />
         <Field label="Quantity">{() => <Stepper label="Quantity" value={x.qty} min={1} max={999} set={(qty) => put({ qty })} />}</Field>
@@ -242,6 +243,7 @@ function SignHanded({ id }: { id: ID }) {
   const [name, setName] = useState(s?.name ?? '')
   const [ink, setInk] = useState<Blob | null>(null)
   const [busy, setBusy] = useState(false)
+  const shut = useShut()
   if (!h || h.signed_at) return <Sheet mid title="Equipment list"><p className="cp-2">{h ? 'This list has been signed.' : 'This list is no longer available.'}</p></Sheet>
   const other = h.rev !== rev
   const save = async () => {
@@ -250,7 +252,7 @@ function SignHanded({ id }: { id: ID }) {
     try {
       const sign_id = await addFile(new File([ink], 'Signature.png', { type: 'image/png' }), { staff_id: h.staff_id }, 'signature', { caption: name.trim(), for_id: h.id })
       set('handovers', h.id, { sign_id, signed_name: name.trim(), signed_rev: rev })
-      close()
+      shut()
       say(me.boss ? `Signed by ${name.trim()}` : 'Signed. Your manager has been told.')
     } catch (e) {
       oops(e)
@@ -274,8 +276,9 @@ function SignHanded({ id }: { id: ID }) {
 }
 function Query({ h }: { h: Handover }) {
   const [text, setText] = useState(h.query)
+  const send = (query: string, words: string) => (close(), say(words, { name: 'Undo', act: change('handovers', h.id, { query }) }))
   return (
-    <Sheet mid title="Raise a query" foot={<Btn as="lead" big disabled={!text.trim() || text.trim() === h.query} onClick={() => (set('handovers', h.id, { query: text.trim() }), close(), say('Your manager has been told'))}>Send to manager</Btn>}>
+    <Sheet mid title={h.query ? 'Your query' : 'Raise a query'} foot={<>{h.query && <Btn big onClick={() => send('', 'Query withdrawn')}>Withdraw query</Btn>}<Btn as="lead" big disabled={!text.trim() || text.trim() === h.query} onClick={() => send(text.trim(), 'Your manager has been told')}>{h.query ? 'Update' : 'Send to manager'}</Btn></>}>
       <Area label="What is missing or wrong?" rows={4} value={text} set={(v) => setText(v.slice(0, 2000))} autoFocus placeholder="For example, I was given one battery and not two" />
       <p className="cp-hint">Your manager can correct the list and send it back to you to sign.</p>
     </Sheet>
@@ -294,7 +297,6 @@ export function HandedLink({ who }: { who: ID }) {
         <ClipboardCheck size={18} />
         <span className="cp-grow"><span className="cp-b" style={{ display: 'block' }}>{count(held(h).length)}</span><span className="cp-2 cp-sm">{h.signed_at ? `Signed ${full(dayOf(h.signed_at))}` : 'Check it and sign it'}</span></span>
         <State of={is.state} />
-        <ChevronRight size={16} />
       </Item>
     </Card>
   )

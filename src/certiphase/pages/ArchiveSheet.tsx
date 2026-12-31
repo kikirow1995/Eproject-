@@ -4,16 +4,17 @@
 import { Archive, ArchiveRestore, Camera, Check, CircleAlert, Clock, FileBadge, FileDown, FolderDown, type LucideIcon, NotebookPen, PenLine, PoundSterling, Plus, ReceiptText, SquareCheck, Wallet } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { addFile, handOver } from '../data/files'
-import { add, set, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
+import { add, del, set, theHost, useCp, useFull, useMe, useRow, useRows } from '../data/store'
 import { bitsOf, folderOf, missing } from '../model/archive'
-import { shortKind } from '../model/choices'
 import { total } from '../model/hours'
-import { byNewest, called, clientOf } from '../model/jobs'
+import { asItStood, byNewest, called, certName, clientOf } from '../model/jobs'
 import { pounds } from '../model/money'
 import type { Issued } from '../host'
 import type { Cert, ID, Job } from '../model/types'
-import { brief, dayOf, full, span } from '../model/when'
-import { Area, Btn, Card, cls, Item, Note, Pill, Sheet, sure, useAsked } from '../ui/kit'
+import { dated, dayOf, full, span } from '../model/when'
+import { Area, Btn, Card, cls, Item, Note, Pill, Sheet, sure, useAsked, useSome } from '../ui/kit'
+import { Dotted } from '../ui/jobbits'
+import { useDrawn } from '../ui/linked'
 import { close, go, oops, open, say } from '../ui/nav'
 import { CertForm } from './CertForm'
 import { AddNote, PhotosFor } from './JobSheets'
@@ -21,9 +22,9 @@ import { TakePayment } from './Payments'
 import { ReceiptForm } from './Receipt'
 
 /** Put a job away, or bring it back out. */
-export function putAway(job: Job): void {
+export function putAway(job: Job, /** What was written as it was. */ note?: ID): void {
   set('jobs', job.id, { status: 'closed' })
-  say(`${job.number} archived`, { name: 'Undo', act: () => set('jobs', job.id, { status: job.status }) })
+  say(`${job.number} archived`, { name: 'Undo', act: () => (set('jobs', job.id, asItStood(job)), note && del('notes', note)) })
 }
 export function bringBack(job: Job): void {
   const was = job.status
@@ -46,10 +47,11 @@ export function ArchiveSheet({ job: id }: { job: ID }) {
   const tasks = bits.tasks.get(id) ?? []
   const times = (bits.times.get(id) ?? []).filter((t) => t.ends)
   const signed = (bits.files.get(id) ?? []).find((x) => x.kind === 'signature')
+  // where every one of them is still to be checked, how many there are is not said twice
+  const unchecked = (bits.bills.get(id) ?? []).filter((b) => b.state === 'new').length
   const n = (x: number, one: string, many = `${one}s`) => `${x} ${x === 1 ? one : many}`
   const save = () => {
-    if (note.trim()) add('notes', { job_id: id, text: note.trim(), hidden: true })
-    putAway(job)
+    putAway(job, note.trim() ? add('notes', { job_id: id, text: note.trim(), hidden: true }) : undefined)
     close()
   }
   const to = (tab: string) => (close(), go('job', { id, tab }))
@@ -57,27 +59,27 @@ export function ArchiveSheet({ job: id }: { job: ID }) {
     <Sheet title={`Archive ${job.number}`} loses={!!note.trim()} foot={<Btn as="lead" big onClick={save}><Archive size={17} />{Object.keys(short).length ? 'Archive anyway' : 'Archive job'}</Btn>}>
       <p className="cp-2">Everything below is saved with <b className="cp-b">{called(job, f.client)}</b> and filed in the job archive. You can still add a late payment or certificate afterwards, and restore the job at any time.</p>
       <div className="cp-filing">
-        <Line icon={FileBadge} name="Certificates" short={short.certs ?? short.pdf} words={f.certs.map((c) => (c.number.toUpperCase().includes(shortKind(c.kind).toUpperCase()) ? c.number : [shortKind(c.kind), c.number].filter(Boolean).join(' '))).join(', ')} act={<Btn small onClick={() => open(<AttachCerts job={id} />)}><Plus size={15} />Attach</Btn>} />
-        <Line icon={ReceiptText} name="Invoice" short={short.invoice} words={m?.invoiced_on ? [m.invoice_number, f.due > 0 && pounds(f.due), brief(m.invoiced_on)].filter(Boolean).join(', ') : ''} act={<Btn small onClick={() => to('money')}>{m?.invoiced_on ? 'View' : 'Add'}</Btn>} />
-        <Line icon={PoundSterling} name="Customer payments" short={short.paid ?? (m?.invoiced_on ? undefined : 'None recorded')} words={m?.paid_on ? `Paid in full ${brief(m.paid_on)}` : ''} act={m?.invoiced_on && !m.paid_on && <Btn small onClick={() => open(<TakePayment job={id} />)}>Record</Btn>} />
-        <Line icon={Wallet} name="Supplier invoices" short={short.bills} words={f.bills ? n(f.bills, 'invoice') : 'None on this job'} act={<Btn small as="plain" onClick={() => open(<ReceiptForm job={id} />)}>Add</Btn>} />
-        <Line icon={Camera} name="Photos and documents" words={[n(f.photos, 'photo'), f.papers > 0 && n(f.papers, 'document')].filter(Boolean).join(', ')} act={<Btn small as="plain" onClick={() => open(<PhotosFor job={job} />)}>Add</Btn>} />
-        <Line icon={NotebookPen} name="Notes" words={n(f.notes, 'note')} act={<Btn small as="plain" onClick={() => open(<AddNote job={id} />)}>Add</Btn>} />
-        <Line icon={Clock} name="Labour" short={short.times} words={times.length ? `${span(total(times))} recorded` : 'No time recorded'} act={short.times && <Btn small onClick={() => to('time')}>View</Btn>} />
-        {tasks.length > 0 && <Line icon={SquareCheck} name="Checklist" short={short.tasks} words={`${tasks.length} of ${tasks.length} completed`} act={short.tasks && <Btn small onClick={() => to('job')}>View</Btn>} />}
-        {signed && <Line icon={PenLine} name="Customer signature" words={[signed.caption, brief(dayOf(signed.created_at))].filter(Boolean).join(', ')} />}
+        <Line icon={FileBadge} name="Certificates" short={short.certs ?? (short.pdf && f.certs.length === 1 ? 'no file attached' : short.pdf)} words={f.certs.map(certName).join(', ')} act={<Btn small onClick={() => open(<AttachCerts job={id} />)}><Plus size={15} />Attach</Btn>} />
+        <Line icon={ReceiptText} name="Invoice" short={short.invoice} words={m?.invoiced_on ? [m.invoice_number, f.due > 0 && pounds(f.due), dated(m.invoiced_on)].filter(Boolean).join(', ') : ''} act={<Btn small onClick={() => to('money')}>{m?.invoiced_on ? 'View' : 'Add'}</Btn>} />
+        <Line icon={PoundSterling} name="Customer payments" short={short.paid ?? (m?.invoiced_on ? undefined : 'None recorded')} words={m?.paid_on ? `Paid in full ${dated(m.paid_on)}` : ''} act={m?.invoiced_on && !m.paid_on && <Btn small onClick={() => open(<TakePayment job={id} />)}>Record</Btn>} />
+        <Line icon={Wallet} name="Supplier invoices" none={!f.bills} short={short.bills} words={!f.bills ? 'None on this job' : unchecked === f.bills ? '' : n(f.bills, 'invoice')} act={<Btn small as="plain" onClick={() => open(<ReceiptForm job={id} />)}>Add</Btn>} />
+        <Line icon={Camera} name="Photos and documents" none={!f.photos && !f.papers} words={[n(f.photos, 'photo'), f.papers > 0 && n(f.papers, 'document')].filter(Boolean).join(', ')} act={<Btn small as="plain" onClick={() => open(<PhotosFor job={job} />)}>Add</Btn>} />
+        <Line icon={NotebookPen} name="Notes" none={!f.notes} words={n(f.notes, 'note')} act={<Btn small as="plain" onClick={() => open(<AddNote job={id} />)}>Add</Btn>} />
+        <Line icon={Clock} name="Labour" none={!times.length} short={short.times} words={times.length ? `${span(total(times))} recorded` : 'No time recorded'} act={short.times && <Btn small onClick={() => to('time')}>View</Btn>} />
+        {tasks.length > 0 && <Line icon={SquareCheck} name="Checklist" short={short.tasks} words={`${tasks.filter((t) => t.done_at).length} of ${tasks.length} completed`} act={short.tasks && <Btn small onClick={() => to('job')}>View</Btn>} />}
+        {signed && <Line icon={PenLine} name="Customer signature" words={[signed.caption, dated(dayOf(signed.created_at))].filter(Boolean).join(', ')} />}
       </div>
       <Area label="Closing note" optional rows={2} value={note} set={setNote} placeholder="Private. For example, where the keys were returned, or what to check on the next visit" />
       {!full_ && <Note as="info">Restore and search work now. Client details as they were at the time are kept once the account update has been applied.</Note>}
     </Sheet>
   )
 }
-const Line = ({ icon: Icon, name, words, short, act }: { icon: LucideIcon; name: string; words: string; short?: string; act?: ReactNode }) => (
+const Line = ({ icon: Icon, name, words, short, none, act }: { icon: LucideIcon; name: string; words: string; short?: string; /** There is nothing of it, which is not a thing to tick. */ none?: boolean; act?: ReactNode }) => (
   <div className={cls('cp-filing-line', short && 'short')}>
     <Icon size={18} />
     <span className="cp-grow">
       <span className="cp-b">{name}</span>
-      <span className="cp-sm">{short ? <><CircleAlert size={14} />{[words, short].filter(Boolean).join(': ')}</> : <><Check size={14} />{words}</>}</span>
+      <span className="cp-sm">{short ? <><CircleAlert size={14} />{[words, short].filter(Boolean).join(': ')}</> : <>{!none && <Check size={14} />}{words}</>}</span>
     </span>
     {act}
   </div>
@@ -85,17 +87,19 @@ const Line = ({ icon: Icon, name, words, short, act }: { icon: LucideIcon; name:
 
 // ── certificates to go with it ──
 
-/** Bring one over from EProject, with its PDF, so that everybody on the job can see it. */
-export async function bringCert(job: Job, g: Issued): Promise<void> {
+/** Bring one over from EProject, with its PDF, so that everybody on the job can see it. What comes back takes it out again. */
+export async function bringCert(job: Job, g: Issued): Promise<() => void> {
   const pdf = await theHost().eproject!.pdf(job.eproject!, g.id)
   const file_id = await addFile(new File([pdf.blob], pdf.name, { type: 'application/pdf' }), { job_id: job.id }, 'certificate')
-  add('certs', { job_id: job.id, kind: g.kind, number: g.number, outcome: g.outcome, issued_on: g.issued, next_on: g.next, file_id, eproject: g.id })
+  const id = add('certs', { job_id: job.id, kind: g.kind, number: g.number, outcome: g.outcome, issued_on: g.issued, next_on: g.next, file_id, eproject: g.id })
+  return () => (del('certs', id), del('files', file_id))
 }
-/** The ones issued on the linked project that are not here yet. */
+/** The ones issued on the linked project that are not here yet. Asked for again when something in the project has changed. */
 export function useIssued(job: Job): Issued[] {
   const host = theHost()
   const certs = useRows('certs')
-  const { got } = useAsked(async () => (job.eproject && host.eproject ? host.eproject.certs(job.eproject).catch(() => []) : []), [job.eproject])
+  const changed = useDrawn().find((d) => d.id === job.eproject)?.updated
+  const { got } = useAsked(async () => (job.eproject && host.eproject ? host.eproject.certs(job.eproject).catch(() => []) : []), [job.eproject, changed])
   return (got ?? []).filter((g) => !certs.some((x) => x.eproject === g.id))
 }
 
@@ -111,6 +115,7 @@ function Attach({ job }: { job: Job }) {
   const theirs = job.client_id ? certs.filter((c) => c.client_id === job.client_id).sort(byNewest) : []
   // on another job for the same client: moved only if they mean it
   const others = job.client_id ? certs.filter((c) => c.job_id && c.job_id !== job.id && jobs[c.job_id]?.client_id === job.client_id).sort(byNewest) : []
+  const [some, more] = useSome(others, 20)
   const fresh = useIssued(job)
   const [busy, setBusy] = useState('')
   const move = (c: Cert) => {
@@ -119,7 +124,7 @@ function Attach({ job }: { job: Job }) {
   }
   const bring = async (g: Issued) => {
     setBusy(g.id)
-    await bringCert(job, g).then(() => say('Certificate attached'), oops)
+    await bringCert(job, g).then((undo) => say('Certificate attached', { name: 'Undo', act: undo }), oops)
     setBusy('')
   }
   const line = (c: Cert, act?: ReactNode, under?: string) => (
@@ -127,7 +132,7 @@ function Attach({ job }: { job: Job }) {
       <FileBadge size={17} />
       <span className="cp-grow">
         <span className="cp-b">{c.kind}</span>
-        <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[c.number, c.issued_on && `issued ${full(c.issued_on)}`, under].filter(Boolean).join(' · ')}</span>
+        <span className="cp-2 cp-sm" style={{ display: 'block' }}><Dotted of={[c.number, c.issued_on && (under ? full(c.issued_on) : `issued ${full(c.issued_on)}`), under]} /></span>
       </span>
       {act}
     </Item>
@@ -141,7 +146,7 @@ function Attach({ job }: { job: Job }) {
             {fresh.map((g) => (
               <Item key={g.id}>
                 <FileBadge size={17} />
-                <span className="cp-grow"><span className="cp-b">{g.kind}</span><span className="cp-2 cp-sm" style={{ display: 'block' }}>{[g.number, g.issued && `issued ${full(g.issued)}`].filter(Boolean).join(' · ')}</span></span>
+                <span className="cp-grow"><span className="cp-b">{g.kind}</span><span className="cp-2 cp-sm" style={{ display: 'block' }}><Dotted of={[g.number, g.issued && `issued ${full(g.issued)}`]} /></span></span>
                 <Btn small as="lead" busy={busy === g.id} onClick={() => void bring(g)}>Attach</Btn>
               </Item>
             ))}
@@ -149,7 +154,7 @@ function Attach({ job }: { job: Job }) {
         </Card>
       )}
       {theirs.length > 0 && <Card className="none" title="On file for this client"><div className="cp-list">{theirs.map((c) => line(c, <Btn small as="lead" onClick={() => move(c)}>Attach</Btn>))}</div></Card>}
-      {others.length > 0 && <Card className="none" title="On this client’s other jobs"><div className="cp-list">{others.slice(0, 20).map((c) => line(c, <Btn small onClick={() => move(c)}>Move here</Btn>, jobs[c.job_id!]?.number))}</div></Card>}
+      {others.length > 0 && <Card className="none" title="On this client’s other jobs"><div className="cp-list">{some.map((c) => line(c, <Btn small onClick={() => move(c)}>Move here</Btn>, jobs[c.job_id!]?.number))}</div>{more}</Card>}
       <Btn full onClick={() => open(<CertForm job={job.id} />)}><Plus size={16} />Add a certificate from this device</Btn>
     </Sheet>
   )
@@ -162,7 +167,8 @@ export function InArchive({ job }: { job: Job }) {
   const me = useMe()
   const c = useCp((s) => clientOf(job, s.all.clients))
   const now = useRow('clients', job.client_id)
-  const moved = !!job.filed && !!now && (now.address !== job.filed.address || now.phone !== job.filed.phone || now.email !== job.filed.email || now.name !== job.filed.name)
+  const { filed } = job
+  const moved = !!filed && !!now && (['name', 'contact', 'phone', 'phone2', 'email', 'address', 'postcode'] as const).some((k) => now[k] !== filed[k])
   return (
     <div className="cp-archived">
       <Archive size={18} />

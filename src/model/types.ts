@@ -1115,6 +1115,8 @@ export interface PaperLine {
   date: string
   until: string
   total: number
+  /** The same before VAT. Left out of a line that was made before it was kept: the job itself has it. */
+  net?: number
   direct?: true
   step: 'draft' | 'sent' | 'accepted' | 'declined'
   sent?: string
@@ -1123,8 +1125,8 @@ export interface PaperLine {
   answered?: string
   asked?: string
   of?: ID
-  /** `total`: what it comes to, where that is not the whole of the quote. */
-  invoice?: { no: string; date: string; due: string; step: 'draft' | 'sent' | 'paid'; paid: number; total?: number; asked?: string }
+  /** `total` and `net`: what it comes to, where that is not the whole of the quote. */
+  invoice?: { no: string; date: string; due: string; step: 'draft' | 'sent' | 'paid'; paid: number; total?: number; net?: number; asked?: string }
 }
 
 /** One line of what was counted for a quote, with what it cost and how long it took then (see quote.ts). */

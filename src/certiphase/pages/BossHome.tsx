@@ -1,32 +1,32 @@
 // The creator's dashboard: how the month is going, where everybody is today, what needs a decision, and what has happened.
 
-import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
+import { Award, CalendarClock, CalendarOff, CalendarPlus, Camera, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Clock, FilePlus, FileWarning, Inbox, ListChecks, ListTodo, type LucideIcon, MessageSquareText, NotebookPen, Plus, ReceiptText, RotateCcw, TrendingDown, TrendingUp, Truck, UserPlus, Wallet, Zap } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useMemo } from 'react'
-import { decideLeave } from '../data/acts'
+import { decideLeave, wayOf } from '../data/acts'
 import { listOf, useCp, useFull, useHourly, useMe, useNewest, useRows, useTeam } from '../data/store'
-import { marksOf, nextPeriod, periodOf, resultFor, isFor, isOwn } from '../model/bonus'
+import { isOwn } from '../model/bonus'
 import { spanOf, waitingFor } from '../model/checks'
 import { handedOf } from '../model/handed'
-import { called, clientOf, isDone, isLive } from '../model/jobs'
+import { called, clientOf, isLive } from '../model/jobs'
 import { isToInvoice, standingOf, toInvoice } from '../model/charge'
 import { measure } from '../model/measure'
+import { owedBonuses } from '../model/owed'
 import { balance, pounds, poundsShort } from '../model/money'
 import { bitsOf } from '../model/archive'
 import { overdue, toSignOff } from '../model/todos'
-import type { All, Day, ID, Staff, Visit } from '../model/types'
+import type { Day, ID, Staff, Visit } from '../model/types'
 import { addMonths, ago, between, brief, dayOf, daysBetween, firstOf, long, minutes, monday, month, monthShort, saying, timeOf, today } from '../model/when'
-import { comingUp, dayFor, happened, whereIs } from '../model/whereabouts'
+import { comingUp, dayFor, happened, nobodyAt, whereIs } from '../model/whereabouts'
 import { Tag } from '../ui/brand'
 import { useDoing, BonusTrack, scoreOf, toGo } from '../ui/bonusbits'
 import { Btn, Card, cls, colourOf, Empty, Face, firstName, Head, Name, Note, useNow, useSome } from '../ui/kit'
+import { useLinked } from '../ui/linked'
 import { go, open, say } from '../ui/nav'
 import { accept, isAsking, RequestSheet, suitName, useRequested } from '../ui/requested'
-import { BookIn } from './BookIn'
-import { NewJob } from './JobForm'
+import { AddPerson, BookIn, KitSheet, LeaveSheet, NewJob, StuckSheet } from './later'
 import { DailyMeasures, MeasureSheet } from './Measures'
 import { BonusCard } from './Today'
 import { MyTasks, TodoSheet, TurnSheet } from './Tasks'
-import { AddPerson } from './Team'
 
 export function BossHome() {
   const staff = useRows('staff')
@@ -86,37 +86,12 @@ interface Thing {
   more?: ReactNode
   look?: string
 }
-/** Bonuses for stretches that have ended, which nobody has been given yet. */
-export function unpaidBonuses(all: All, day: Day): { name: string; page: Day; pence: number } | undefined {
-  const measures = new Map<string, ReturnType<typeof measure>>()
-  const awards = listOf(all, 'awards')
-  let pence = 0
-  let name = ''
-  let page = day
-  for (const b of listOf(all, 'bonuses')) {
-    if (!b.active) continue
-    const p = nextPeriod(b.period, periodOf(b.period, day), -1)
-    // one made since then has nothing to pay for the time before it
-    if (dayOf(b.created_at) > p.to) continue
-    const key = `${p.from}/${p.to}`
-    if (!measures.has(key)) measures.set(key, measure(all, p.from, p.to))
-    for (const s of listOf(all, 'staff')) {
-      if (!isFor(b, s) || awards.some((a) => a.bonus_id === b.id && a.staff_id === s.id && a.from_on === p.from)) continue
-      const r = resultFor(b, s.id, measures.get(key)!, marksOf(all), p)
-      if (!r.pence) continue
-      pence += r.pence
-      name = p.name
-      page = p.from
-    }
-  }
-  return pence ? { name, page, pence } : undefined
-}
-
 function Waiting() {
   const me = useMe().id
   const all = useCp((s) => s.all)
   const day = today()
   const requested = useRequested()
+  const stuck = useLinked()?.stuck
   const list = useMemo(() => {
     const out: Thing[] = []
     const jobs = listOf(all, 'jobs')
@@ -128,24 +103,25 @@ function Waiting() {
         more: days.length > 0 && <Btn small onClick={() => void accept(r, days[0])}>Accept {brief(days[0].day)}</Btn>,
       })
     }
-    for (const k of listOf(all, 'kit')) if (k.fault && !k.retired) out.push({ key: k.id, icon: Truck, look: 'var(--bad)', words: `${k.name}: ${k.fault}`, under: k.fault_by ? `Fault reported by ${firstName(all.staff[k.fault_by])}` : 'Fault reported', act: () => go('kit') })
-    for (const l of listOf(all, 'leave').filter((x) => x.state === 'asked'))
+    for (const k of listOf(all, 'kit')) if (k.fault && !k.retired) out.push({ key: k.id, icon: Truck, look: 'var(--bad)', words: `${k.name}: ${k.fault}`, under: k.fault_by ? `Fault reported by ${firstName(all.staff[k.fault_by])}` : 'Fault reported', act: () => open(<KitSheet id={k.id} />) })
+    for (const l of listOf(all, 'leave').filter((x) => x.state === 'asked')) {
+      // approved from here only where nothing has to be weighed up first
+      const { visits, off, over } = wayOf(l)
+      const way = [visits.length && n(visits.length, 'visit booked', 'visits booked'), off.length && `${off.length} already on leave`, over && 'exceeds allowance'].filter(Boolean).join(', ')
+      const see = () => open(<LeaveSheet id={l.id} />)
       out.push({
-        key: l.id, icon: CalendarOff, words: `Leave request: ${all.staff[l.staff_id]?.name ?? 'Former employee'}`, under: `${between(l.from_on, l.to_on)}${l.note ? ` · ${l.note}` : ''}`, act: () => go('leave'),
-        more: (
-          <Btn
-            small
-            onClick={() => {
-              decideLeave(l, true)
-              say('Leave approved. The employee has been notified.')
-            }}
-          >
-            Approve
-          </Btn>
-        ),
+        key: l.id, icon: CalendarOff, words: `Leave request: ${all.staff[l.staff_id]?.name ?? 'Former employee'}`, under: [between(l.from_on, l.to_on), way, l.note].filter(Boolean).join(' · '), act: see,
+        more: way ? <Btn small onClick={see}>Review</Btn> : <Btn small onClick={() => say('Leave approved. The employee has been notified.', { name: 'Undo', act: decideLeave(l, true) })}>Approve</Btn>,
       })
+    }
+    // somebody has left, and is still booked for something: a customer would wait in for nobody
+    const alone = nobodyAt(all, new Date().toISOString())
+    if (alone.length) {
+      const gone = [...new Set(alone.flatMap((v) => v.staff))].map((s) => (all.staff[s] ? firstName(all.staff[s]) : 'Former employee'))
+      out.push({ key: 'alone', icon: CalendarOff, look: 'var(--bad)', words: `${n(alone.length, 'scheduled visit has', 'scheduled visits have')} nobody to attend`, under: `Booked for ${gone.join(', ')}, who no longer ${gone.length === 1 ? 'has' : 'have'} access`, act: () => go('calendar', { tab: 'day', day: dayOf(alone[0].starts) < day ? day : dayOf(alone[0].starts) }) })
+    }
     const fresh = jobs.filter((j) => j.status === 'new')
-    if (fresh.length) out.push({ key: 'new', icon: CalendarPlus, words: `${n(fresh.length, 'unscheduled job', 'unscheduled jobs')}`, under: fresh.some((j) => j.urgent) ? `Urgent: ${fresh.find((j) => j.urgent)!.title}` : fresh.slice(0, 2).map((j) => j.title).join(', '), look: fresh.some((j) => j.urgent) ? 'var(--bad)' : undefined, act: () => go('calendar') })
+    if (fresh.length) out.push({ key: 'new', icon: CalendarPlus, words: `${n(fresh.length, 'unscheduled job', 'unscheduled jobs')}`, under: fresh.some((j) => j.urgent) ? `Urgent: ${fresh.find((j) => j.urgent)!.title}` : fresh.slice(0, 2).map((j) => j.title).join(', '), look: fresh.some((j) => j.urgent) ? 'var(--bad)' : undefined, act: () => go('calendar', { id: 'waiting' }) })
     const back = jobs.filter((j) => j.status === 'unfinished')
     if (back.length) out.push({ key: 'back', icon: RotateCcw, look: 'var(--bad)', words: `${n(back.length, 'job needs', 'jobs need')} a return visit`, under: back.map((j) => j.number).slice(0, 3).join(', '), act: () => go('jobs', { tab: 'unfinished' }) })
     const sent = new Map<string, ID>()
@@ -168,28 +144,33 @@ function Waiting() {
     if (unsigned.length) out.push({ key: 'unsigned', icon: ClipboardCheck, words: `${n(unsigned.length, 'equipment list', 'equipment lists')} awaiting signature`, under: unsigned.map((x) => firstName(x.s)).join(', '), act: () => (unsigned.length === 1 ? go('person', { id: unsigned[0].s.id, tab: 'kit' }) : go('kit', { tab: 'lists' })) })
     const said = listOf(all, 'alerts').filter((a) => a.kind === 'feedback' && !a.read_at).sort((a, b) => (a.at < b.at ? 1 : -1))
     if (said.length) out.push({ key: 'feedback', icon: MessageSquareText, words: `${n(said.length, 'new item', 'new items')} of app feedback`, under: said[0].title, act: () => go('feedback') })
-    const due = unpaidBonuses(all, day)
-    if (due) out.push({ key: 'bonus', icon: Award, words: `Bonus payouts for ${due.name} to approve`, under: `${pounds(due.pence)} in total`, act: () => go('bonus', { tab: 'give', day: due.page }) })
+    // every period that was earned and not awarded, and not only the last: one that was missed is not gone
+    const due = owedBonuses(all, day).filter((x) => x.r.pence)
+    const periods = [...new Set(due.map((x) => x.p.name))]
+    if (due.length) out.push({ key: 'bonus', icon: Award, words: `Bonus payouts for ${periods.length === 1 ? periods[0] : `${periods.length} periods`} to approve`, under: `${pounds(due.reduce((s, x) => s + x.r.pence, 0))} in total`, act: () => go('bonus', { tab: 'give' }) })
     const done = jobs.filter((j) => j.status === 'finished')
     if (done.length) {
       const worth = done.reduce((s, j) => s + toInvoice(all, j.id), 0)
-      out.push({ key: 'done', icon: CheckCheck, words: `${n(done.length, 'completed job', 'completed jobs')} to review and invoice`, under: worth ? `${pounds(worth)} to invoice` : undefined, act: () => go('jobs', { tab: 'finished' }) })
+      out.push({ key: 'done', icon: CheckCheck, words: `${n(done.length, 'completed job', 'completed jobs')} to review${done.some((j) => isToInvoice(all, j.id)) ? ' and invoice' : ''}`, under: worth ? `${pounds(worth)} to invoice` : undefined, act: () => go('jobs', { tab: 'finished' }) })
     }
     // charged by the hour and going on: what has been done on it so far can be invoiced once nobody is there
     for (const j of jobs) {
       const is = isLive(j) ? standingOf(all, j.id) : undefined
       if (is && is.due.net > 0 && !is.running.length) out.push({ key: `charge ${j.id}`, icon: ReceiptText, words: `${pounds(is.due.total)} to charge on ${j.number}`, under: [called(j, clientOf(j, all.clients)), clientOf(j, all.clients)?.name].filter(Boolean).join(', '), act: () => go('job', { id: j.id, tab: 'money' }) })
     }
+    // one with no document to it is only listed with the rest: there may be any number of those from before, and nothing is wrong with them
+    const apart = stuck?.filter((x) => x.why !== 'bare') ?? []
+    if (apart.length) out.push({ key: 'apart', icon: FileWarning, words: `${n(apart.length, 'certificate', 'certificates')} could not be copied ${apart.every((x) => x.there) ? 'from EProject' : apart.some((x) => x.there) ? 'between the two apps' : 'to EProject'}`, under: apart.slice(0, 2).map((x) => x.name).join(' · ') + (apart.length > 2 ? ` and ${apart.length - 2} more` : ''), act: () => open(<StuckSheet />) })
     const costs = listOf(all, 'costs').filter((c) => c.state === 'asked')
     if (costs.length) out.push({ key: 'costs', icon: Wallet, words: `${n(costs.length, 'expense claim', 'expense claims')} awaiting approval`, under: pounds(costs.reduce((s, c) => s + Number(c.pence), 0)), act: () => go('costs') })
     const bills = listOf(all, 'bills').filter((b) => b.state === 'new')
     if (bills.length) out.push({ key: 'bills', icon: ReceiptText, words: `${n(bills.length, 'supplier invoice', 'supplier invoices')} to check`, under: pounds(bills.reduce((s, b) => s + Number(b.net_pence) + Number(b.vat_pence), 0)), act: () => go('bills') })
     for (const c of comingUp(all, day, 30)) {
       const d = daysBetween(day, c.on)
-      out.push({ key: c.key, icon: CalendarClock, look: d < 0 ? 'var(--bad)' : undefined, words: d < 0 ? `${c.what} expired` : `${c.what} due ${d < 2 ? saying(c.on) : `in ${d} days`}`, under: c.whose, act: () => go(c.page, { id: c.page === 'person' ? c.id : undefined, tab: c.page === 'person' ? 'cards' : undefined }) })
+      out.push({ key: c.key, icon: CalendarClock, look: d < 0 ? 'var(--bad)' : undefined, words: d < 0 ? `${c.what} expired` : `${c.what} due ${d < 2 ? saying(c.on) : `in ${d} days`}`, under: c.whose, act: () => (c.page === 'kit' ? open(<KitSheet id={c.id!} />) : go(c.page, { id: c.page === 'person' ? c.id : undefined, tab: c.page === 'person' ? 'cards' : undefined })) })
     }
     return out
-  }, [all, day, me, requested])
+  }, [all, day, me, requested, stuck])
   const [shown, more] = useSome(list, 7)
   return (
     <Card className="none" title="Requires attention" more={list.length > 0 && <span className="cp-count">{list.length}</span>}>
@@ -234,7 +215,7 @@ export function TodayBoard({ team, day = today() }: { team: Staff[]; day?: Day }
       <div className="cp-lines">
         <div className="cp-lines-hours" aria-hidden="true">
           {marks.map((m) => (
-            <span key={m} style={{ left: pc(m) }}>{String(Math.floor(m / 60)).padStart(2, '0')}:00</span>
+            <span key={m} style={{ '--at': pc(m) } as CSSProperties}>{String(Math.floor(m / 60)).padStart(2, '0')}:00</span>
           ))}
         </div>
         {rows.map(({ s, visits, w }) => (
@@ -257,9 +238,9 @@ export function TodayBoard({ team, day = today() }: { team: Staff[]; day?: Day }
                   <button
                     type="button"
                     key={v.id}
-                    className={cls('cp-block', j && isDone(j) && 'done', j?.status === 'going' && 'going')}
+                    className={cls('cp-block', j && !isLive(j) && 'done', j?.status === 'going' && 'going')}
                     style={{ left: pc(a), width: `calc(${pc(z)} - ${pc(a)} - 2px)`, '--who': colourOf(s) } as CSSProperties}
-                    title={`${v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`} ${j ? `${j.number} ${j.title}` : v.title}`}
+                    title={`${v.all_day ? 'All day' : `${timeOf(v.starts)} to ${timeOf(v.ends)}`} ${j ? `${j.number} ${j.title}${j.status === 'cancelled' ? ', cancelled' : ''}` : v.title}`}
                     onClick={() => (j ? go('job', { id: j.id }) : go('calendar', { day }))}
                   >
                     <b>{j ? j.title || j.number : v.title || 'Other'}</b>
@@ -298,9 +279,9 @@ export function Feed({ job, most = 8 }: { job?: ID; most?: number }) {
               </span>
               {h.text && <span className="cp-2 cp-sm cp-cut2">{h.text}</span>}
               {!job && j && (
-                <span className="cp-row tight" style={{ marginTop: 4 }}>
+                <span className="cp-row tight top" style={{ marginTop: 4 }}>
                   <Tag>{j.number}</Tag>
-                  <span className="cp-2 cp-sm cp-cut">{j.title}</span>
+                  <span className="cp-2 cp-sm cp-cut2">{j.title}</span>
                 </span>
               )}
             </span>
@@ -347,7 +328,8 @@ function Month() {
     // as far into last month as we are into this one, so that it is like for like
     const b = measure(all, firstOf(addMonths(day, -1)), addMonths(day, -1))
     const of = (m: typeof a, k: string) => m.find((x) => !x.staff_id && x.metric === k)?.value ?? 0
-    const toBill = listOf(all, 'jobs').filter((j) => isDone(j) && isToInvoice(all, j.id))
+    // the ones in the list that this opens: one that was archived without an invoice is in the archive, under Not invoiced
+    const toBill = listOf(all, 'jobs').filter((j) => j.status === 'finished' && isToInvoice(all, j.id))
     const sent = listOf(all, 'money').filter((m) => m.invoiced_on && !m.paid_on)
     return {
       jobs: of(a, 'jobs'), was: of(b, 'jobs'), worth: of(a, 'value') * 100, before: of(b, 'value') * 100,

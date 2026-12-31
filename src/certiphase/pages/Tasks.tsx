@@ -4,13 +4,15 @@
 
 import { CalendarClock, Camera, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Clock3, ListTodo, Pencil, Plus, Repeat, RotateCcw, Send, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
-import { add, del, set, useCp, useMe, useNewest, useRows, useTeam } from '../data/store'
+import { add, change, del, set, useCp, useMe, useNewest, useRows, useTeam } from '../data/store'
 import { paidBy } from '../model/bonus'
+import { onlyChanged } from '../model/jobs'
 import { pounds } from '../model/money'
 import { dueWords, EVERY, howOften, isOver, isPressing, nextDue, pastOf, peopleFor, tasksOf, toSignOff, TURN, type Turn, turnId, turnOn, turnsBetween, turnsNow } from '../model/todos'
 import type { All, Bonus, Every, ID, PaidBy, Todo } from '../model/types'
 import { addDays, addMonths, brief, dayOf, DAYS, full, long, saying, timeOf, today, weekday } from '../model/when'
-import { Area, Btn, Card, Choose, Chip, cls, Empty, Face, firstName, Head, Item, Named, Note, oneOf, Pill, Pounds, Seg, Sheet, sure, Text, Toggle, useSome, Who, WorkDays } from '../ui/kit'
+import { Area, Btn, Card, Choose, Chip, cls, Empty, Face, firstName, Head, Item, Name, Named, Note, oneOf, Pill, Pounds, Seg, Sheet, sure, Text, Toggle, useSome, Who, WorkDays } from '../ui/kit'
+import { dropLater, useDropped } from '../ui/dropped'
 import { close, go, open, say, turn, useNav } from '../ui/nav'
 import { AddPhotos, Shots } from '../ui/photos'
 import { HowPaid } from './HowPaid'
@@ -43,7 +45,7 @@ export function TasksPage() {
 }
 
 /** One task on one day it is due, in a list. */
-function TurnRow({ t, who, more }: { t: Turn; /** Say who it is for. */ who?: boolean; more?: ReactNode }) {
+function TurnRow({ t, who, more }: { t: Turn; /** Say who it is for, or that alone, where the task itself is named above. */ who?: boolean | 'alone'; more?: ReactNode }) {
   const all = useCp((s) => s.all)
   const photos = usePhotos(t.done?.id).length
   const me = useMe()
@@ -52,8 +54,8 @@ function TurnRow({ t, who, more }: { t: Turn; /** Say who it is for. */ who?: bo
     <div className="cp-item press">
       {who ? <Face who={t.who} /> : <span className="cp-turn" style={{ color: LOOK[t.state] }}>{ICON[t.state]}</span>}
       <button type="button" className="cp-grow cp-stretch" onClick={() => open(<TurnSheet todo={t.todo.id} who={t.who} due={t.due} />)}>
-        <span className="cp-b">{t.todo.title}</span>
-        <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[who && called(all, t.who, me.id), words || dueWords(t), t.todo.every !== 'once' && !words && howOften(t.todo), !all.staff[t.who]?.boss && worthOf(all, t.todo)].filter(Boolean).join(' · ')}</span>
+        <span className="cp-b">{who === 'alone' ? <Name who={t.who} me={false} /> : t.todo.title}</span>
+        <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[who === true && called(all, t.who, me.id), words || dueWords(t), who !== 'alone' && t.todo.every !== 'once' && !words && howOften(t.todo), !all.staff[t.who]?.boss && worthOf(all, t.todo)].filter(Boolean).join(' · ')}</span>
         {t.who === me.id && t.todo.photo && (t.state === 'todo' || t.state === 'late') && <span className="cp-2 cp-sm cp-row tight"><Camera size={14} />Photo required</span>}
       </button>
       {photos > 0 && <span className="cp-row tight cp-2 cp-sm" title={`${photos} ${photos === 1 ? 'photo' : 'photos'}`}><Camera size={15} />{photos}</span>}
@@ -92,7 +94,9 @@ export function MyTasks({ always }: { /** Shown with nothing in it as well, and 
   const me = useMe()
   const all = useCp((s) => s.all)
   const ready = useNewest()
-  const list = useMemo(() => tasksOf(all, me.id).filter((t) => t.state !== 'said'), [all, me.id])
+  const gone = useDropped()
+  const day = today()
+  const list = useMemo(() => tasksOf(all, me.id, day).filter((t) => t.state !== 'said' && !gone.has(t.todo.id)), [all, me.id, gone, day])
   if (!ready || (!list.length && !always)) return null
   const now = list.filter((t) => isPressing(t)).length
   const some = list.slice(0, Math.max(4, Math.min(8, now)))
@@ -165,7 +169,7 @@ function Own({ t }: { t: Turn }) {
   const again = () => {
     if (t.pass) del('passes', t.pass.id)
     if (done) del('dones', id)
-    say('Task reopened')
+    say('Task reopened', { name: 'Undo', act: () => (done && add('dones', done), t.pass && add('passes', t.pass)) })
   }
   return (
     <Sheet
@@ -209,7 +213,8 @@ function Say({ t }: { t: Turn }) {
     if (done) set('dones', id, { said, note: note.trim() })
     else add('dones', { id, todo_id: todo.id, staff_id: me.id, due_on: t.due, said, note: note.trim() })
     close()
-    say(said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed')
+    // a first answer is there for good, though it can be changed until it is signed off
+    say(said === 'done' ? 'Sent to your manager to check and sign off' : 'Your manager has been told that this is not completed', done && { name: 'Undo', act: () => set('dones', id, { said: done.said, note: done.note }) })
   }
   return (
     <Sheet mid title={todo.title} foot={locked ? <Btn as="lead" big onClick={close}>Done</Btn> : <Btn as="lead" big disabled={!said || short} onClick={send}><Send size={17} />{done ? 'Update' : 'Send to manager'}</Btn>}>
@@ -258,7 +263,7 @@ function Judge({ t }: { t: Turn }) {
   const give = (passed: boolean | null) => {
     pass(t, passed, reply.trim())
     close()
-    say(passed ? 'Task signed off' : passed === false ? `Returned to ${name}` : 'Sign-off removed')
+    say(passed ? (met ? 'Message saved' : 'Task signed off') : passed === false ? `Returned to ${name}` : 'Sign-off removed', { name: 'Undo', act: passed === null ? () => add('passes', t.pass!) : undo(t) })
   }
   return (
     <Sheet
@@ -316,11 +321,12 @@ function Manage() {
   const tab = oneOf(at.tab, HAS)
   const day = today()
   const who = at.id && all.staff[at.id] ? at.id : undefined
+  const gone = useDropped()
   const list = useMemo(() => {
-    const some = Object.values(all.todos).map((t) => ({ t, ...standing(all, t, who, day) }))
+    const some = Object.values(all.todos).filter((t) => !gone.has(t.id)).map((t) => ({ t, ...standing(all, t, who, day) }))
     return { now: some.filter((x) => !x.over).sort((a, b) => b.late - a.late || b.said - a.said || ((a.next ?? '9999') < (b.next ?? '9999') ? -1 : 1)), over: some.filter((x) => x.over).sort((a, b) => (a.t.starts_on < b.t.starts_on ? 1 : -1)) }
-  }, [all, who, day])
-  const waiting = useMemo(() => toSignOff(all, day).filter((t) => !who || t.who === who), [all, day, who])
+  }, [all, who, day, gone])
+  const waiting = useMemo(() => toSignOff(all, day).filter((t) => (!who || t.who === who) && !gone.has(t.todo.id)), [all, day, who, gone])
   const some = list[tab].filter((x) => !who || peopleFor(all, x.t).some((s) => s.id === who))
   const [shown, more] = useSome(some, 30)
   return (
@@ -409,7 +415,7 @@ export function TodoSheet({ id }: { id: ID }) {
     set('todos', t.id, { ends_on: addDays(day, -1) })
     say('Task ended', { name: 'Undo', act: () => set('todos', t.id, { ends_on: t.ends_on }) })
   }
-  const remove = () => sure({ title: `Delete ${t.title}?`, children: `${own ? 'It is removed with its notes and photos.' : 'It is removed for everyone, with every answer, photo and sign-off.'}${t.every === 'once' ? '' : ' To keep the record and stop it repeating, end it instead.'}${own ? '' : ' Amounts already awarded and paid are kept.'}`, yes: 'Delete task', as: 'stop', act: () => (del('todos', t.id), close(), say('Task deleted')) })
+  const remove = () => sure({ title: `Delete ${t.title}?`, children: `${own ? 'It is removed with its notes and photos.' : 'It is removed for everyone, with every answer, photo and sign-off.'}${t.every === 'once' ? '' : ' To keep the record and stop it repeating, end it instead.'}${own ? '' : ' Amounts already awarded and paid are kept.'}`, yes: 'Delete task', as: 'stop', act: () => (close(), dropLater('todos', [t.id], 'Task deleted')) })
   return (
     <Sheet title={t.title} more={<Btn small onClick={() => open(<TodoForm was={t} />)}><Pencil size={16} />Edit</Btn>}>
       <dl className="cp-dl">
@@ -442,7 +448,7 @@ export function TodoSheet({ id }: { id: ID }) {
       </Named>
       {past.length > 0 && (
         <Named label={`History: ${met} of ${past.length} ${own ? 'completed' : 'signed off'} in the last 12 months`}>
-          <div className="cp-card none"><div className="cp-list">{shown.map((x) => <TurnRow key={x.who + x.due} t={x} who />)}</div>{more}</div>
+          <div className="cp-card none"><div className="cp-list">{shown.map((x) => <TurnRow key={x.who + x.due} t={x} who="alone" />)}</div>{more}</div>
         </Named>
       )}
       <div className="cp-btns">
@@ -487,10 +493,10 @@ export function TodoForm({ was, staff }: { was?: Todo; staff?: ID[] }) {
     // left as it was, it goes on from where it began
     const same = was && was.every === x.every && x.starts_on === next && JSON.stringify(was.days) === JSON.stringify(x.days)
     const row = { ...x, title: x.title.trim(), about: x.about.trim(), staff: mine ? [me.id] : some ? x.staff : [], photo, days: x.every === 'days' ? [...x.days].sort() : [], starts_on: same ? was.starts_on : x.starts_on, ends_on: again ? x.ends_on || null : null, bonus_id: pays === 'need' ? x.bonus_id : null, pence: own ? x.pence : 0, paid_by: own ? x.paid_by : ('wages' as PaidBy), paid_how: own ? x.paid_how.trim() : '' }
-    if (was) set('todos', was.id, row)
-    else add('todos', row)
+    const id = was?.id ?? add('todos', row)
+    const back = was ? change('todos', was.id, onlyChanged(row, was, ['every', 'days', 'starts_on', 'ends_on', 'bonus_id', 'pence', 'paid_by', 'paid_how'])) : () => del('todos', id)
     close()
-    say(was ? 'Task updated' : mine ? 'Added to your tasks' : `Task sent to ${!some ? 'all employees' : x.staff.length === 1 ? firstName(all.staff[x.staff[0]]) : `${x.staff.length} people`}`)
+    say(was ? 'Task updated' : mine ? 'Added to your tasks' : `Task sent to ${!some ? 'all employees' : x.staff.length === 1 ? firstName(all.staff[x.staff[0]]) : `${x.staff.length} people`}`, { name: 'Undo', act: back })
   }
   return (
     <Sheet title={was ? 'Edit task' : 'New task'} foot={<Btn as="lead" big disabled={!ready} onClick={save}>{was ? 'Save task' : mine ? 'Add task' : 'Send task'}</Btn>}>
@@ -527,7 +533,8 @@ export function TodoForm({ was, staff }: { was?: Todo; staff?: ID[] }) {
 export function TheirTasks({ who }: { who: ID }) {
   const all = useCp((s) => s.all)
   const ready = useNewest()
-  const list = useMemo(() => tasksOf(all, who), [all, who])
+  const day = today()
+  const list = useMemo(() => tasksOf(all, who, day), [all, who, day])
   if (!ready) return null
   return (
     <Card className="none" title="Tasks" more={<Btn small onClick={() => open(<TodoForm staff={[who]} />)}><Plus size={16} />New task</Btn>}>

@@ -38,6 +38,18 @@ describe('money asked for before the end', () => {
     // the quote itself is still for the whole of it
     expect(rows(p, t).find((r) => r.kind === 'quote')?.total).toBe(whole)
   })
+  it('has the figure before VAT in its line in the list, for the whole quote and for each invoice', () => {
+    const { p, q, t } = quoted(1240)
+    addPart(p, q, 'deposit', 400, 'Deposit', t)
+    makeInvoice(q, t)
+    const [first, deposit] = linesOf(p, t)
+    expect([first.net, first.total, first.invoice?.net, first.invoice?.total]).toEqual([1240, 1488, 840, 1008])
+    // one that is for all of it says so once
+    expect([deposit.net, deposit.total, deposit.invoice?.net]).toEqual([400, 480, undefined])
+    // with the customer accounting for the VAT, what they are asked for is the figure before it
+    const other = quoted(1000, { reverse: true })
+    expect(linesOf(other.p, other.t)[0]).toMatchObject({ net: 1000, total: 1000 })
+  })
   it('does not say that the job is invoiced, or paid for', () => {
     const { p, q, t } = quoted(1000)
     setQuoteStep(p, q, 'accepted', priceUp(p, q, {}), t)

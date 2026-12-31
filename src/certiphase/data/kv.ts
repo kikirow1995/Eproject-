@@ -28,6 +28,15 @@ export const remember = (key: string, value: string): void => {
   }
 }
 
+/** A browser clears what is on the device when it runs short of space, unless it has been asked not to. */
+export async function keepForGood(): Promise<void> {
+  try {
+    await navigator.storage?.persist?.()
+  } catch {
+    // it is kept for as long as there is room for it
+  }
+}
+
 export function inMemory(): Kept {
   const m = new Map<string, unknown>()
   return {

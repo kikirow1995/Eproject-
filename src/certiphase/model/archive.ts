@@ -1,10 +1,10 @@
 // The job archive: every job that has been put away, with all that is on it, filed so that it can be found by
 // when it was, who it was for, where it was or what it was, or by anything that was ever written on it.
 
-import { STATUS, called, clientOf, howMany, oneLine, placeOf, plain } from './jobs'
+import { STATUS, called, clientOf, howMany, jobMatches, oneLine, placeOf, plain, wordsIn } from './jobs'
 import { standingOf } from './charge'
 import { balance, owed, pounds, received } from './money'
-import type { All, Cert, Client, Day, ID, Job, Payment, Row } from './types'
+import type { All, Cert, Client, Day, Filed, ID, Job, Payment, Row } from './types'
 import { dayOf, full, month } from './when'
 
 export type Paid = 'paid' | 'part' | 'unpaid' | 'none'
@@ -32,19 +32,33 @@ export interface Folder {
 
 type Bits = { [T in 'certs' | 'payments' | 'charges' | 'notes' | 'files' | 'bills' | 'tasks' | 'materials' | 'visits' | 'times' | 'costs' | 'reviews']: Map<ID, All[T][ID][]> }
 const TABLES = ['certs', 'payments', 'charges', 'notes', 'files', 'bills', 'tasks', 'materials', 'visits', 'times', 'costs', 'reviews'] as const
-let sorted: { all?: All; bits?: Bits } = {}
-/** Everything that is on a job, by the job. Done once each time that anything changes. */
+const sorted = new Map<keyof Bits, { from: object; by: Map<ID, Row[]> }>()
+let last: { all?: All; bits?: Bits } = {}
+/** Everything that is on a job, by the job. Each table is gone through again only once something in it has changed. */
 export function bitsOf(all: All): Bits {
-  if (sorted.all === all) return sorted.bits!
+  if (last.all === all) return last.bits!
   const bits = {} as Bits
   for (const t of TABLES) {
-    const by = new Map<ID, Row[]>()
-    for (const r of Object.values(all[t]) as (Row & { job_id: ID | null })[]) if (r.job_id) by.set(r.job_id, [...(by.get(r.job_id) ?? []), r])
-    bits[t] = by as never
+    let had = sorted.get(t)
+    if (had?.from !== all[t]) {
+      const by = new Map<ID, Row[]>()
+      for (const r of Object.values(all[t]) as (Row & { job_id: ID | null })[]) {
+        if (!r.job_id) continue
+        const list = by.get(r.job_id)
+        if (list) list.push(r)
+        else by.set(r.job_id, [r])
+      }
+      sorted.set(t, (had = { from: all[t], by }))
+    }
+    bits[t] = had!.by as never
   }
-  sorted = { all, bits }
+  last = { all, bits }
   return bits
 }
+/** A photo of the work. */
+export const isSnap = (f: Pick<Filed, 'kind' | 'type'>): boolean => ['before', 'during', 'after', 'photo'].includes(f.kind) && f.type.startsWith('image/')
+/** A document of its own. The PDF of a certificate, and a picture of an invoice, a receipt or a signature, are only ever shown with what they belong to: once that has gone, the database takes them away (public.cp_loose). */
+export const isPaper = (f: Pick<Filed, 'kind' | 'type'>): boolean => !isSnap(f) && !['signature', 'certificate', 'invoice', 'receipt'].includes(f.kind)
 export const paidOf = (all: All, job: ID, payments: Payment[]): Paid => {
   const m = all.money[job]
   const got = received(payments)
@@ -52,8 +66,22 @@ export const paidOf = (all: All, job: ID, payments: Payment[]): Paid => {
 }
 export const isPutAway = (j: Pick<Job, 'status'>): boolean => j.status === 'closed' || j.status === 'cancelled'
 
+const kept = new WeakMap<Job, { from: unknown[]; bits: Bits; is: Folder }>()
+const sameRows = (a: Row[] | undefined, b: Row[] | undefined) => a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]))
+/** A job, with all that is on it. It is the same one for as long as nothing on it has changed, and what has been read on it is kept with it (findIn). */
 export function folderOf(all: All, job: Job): Folder {
   const bits = bitsOf(all)
+  const from = [all.clients[job.client_id ?? ''], all.money[job.id], all.staff]
+  const had = kept.get(job)
+  if (had && had.from.every((x, i) => x === from[i]) && TABLES.every((t) => had.bits[t] === bits[t] || sameRows(had.bits[t].get(job.id), bits[t].get(job.id)))) {
+    had.bits = bits
+    return had.is
+  }
+  const is = fold(all, bits, job)
+  kept.set(job, { from, bits, is })
+  return is
+}
+function fold(all: All, bits: Bits, job: Job): Folder {
   const client = clientOf(job, all.clients)
   const p = placeOf(job, client)
   const files = bits.files.get(job.id) ?? []
@@ -62,8 +90,7 @@ export function folderOf(all: All, job: Job): Folder {
   return {
     job, client, payments, on: dayOf(job.finished_at ?? job.closed_at ?? job.updated_at), address: p.address, postcode: p.postcode,
     certs: bits.certs.get(job.id) ?? [], notes: (bits.notes.get(job.id) ?? []).length, bills: (bits.bills.get(job.id) ?? []).length,
-    photos: files.filter((f) => ['before', 'during', 'after', 'photo'].includes(f.kind) && f.type.startsWith('image/')).length,
-    papers: files.filter((f) => !['signature', 'certificate', 'invoice', 'receipt'].includes(f.kind) && !(['before', 'during', 'after', 'photo'].includes(f.kind) && f.type.startsWith('image/'))).length,
+    photos: files.filter(isSnap).length, papers: files.filter(isPaper).length,
     paid: paidOf(all, job.id, payments), due: owed(m), left: balance(m, payments),
   }
 }
@@ -150,20 +177,33 @@ export function wordsOf(all: All, f: Folder): Hit[] {
     { where: 'Employees', words: [...new Set([...j.staff, ...(bits.times.get(j.id) ?? []).map((t) => t.staff_id)])].map((s) => all.staff[s]?.name ?? '').filter(Boolean).join(', ') },
   ].filter((h) => h.words)
 }
-const said = new WeakMap<Folder, { hits: Hit[]; low: string[]; tight: string[] }>()
+const loose = (s: string) => s.replace(/[\s/-]+/g, '')
+interface Read {
+  hits: Hit[]
+  /** All of them together, and, once a number or a postcode has been looked for, the same without spaces and dashes. */
+  whole: string
+  tight?: string
+  each?: { low: string[]; tight: string[] }
+}
+const said = new WeakMap<Folder, Read>()
 /**
  * Whether every word typed is somewhere on a job, and where, if it is not where anybody would expect. A number or a postcode is found with or
  * without its spaces and dashes.
  */
 export function findIn(all: All, f: Folder, typed: string): Hit[] | undefined {
+  const words = wordsIn(typed)
+  // one or two letters are somewhere in the notes of nearly every job: until there are more, only what the job is and who it is for are looked at
+  if (words.every((w) => w.length < 3)) return jobMatches(typed, f.job, f.client) ? [] : undefined
   let had = said.get(f)
   if (!had) {
     const hits = wordsOf(all, f)
-    const low = hits.map((h) => plain(h.words))
-    said.set(f, (had = { hits, low, tight: low.map((x) => x.replace(/[\s/-]+/g, '')) }))
+    const whole = plain(hits.map((h) => h.words).join('\n'))
+    said.set(f, (had = { hits, whole }))
   }
-  const { hits, low, tight } = had
-  const words = plain(typed).split(/\s+/).filter(Boolean)
+  const { hits } = had
+  // most jobs have nothing of it anywhere, which is soonest told from everything at once
+  for (const w of words) if (!had.whole.includes(w) && !(w.length > 2 && /[^/-]/.test(w) && (had.tight ??= loose(had.whole)).includes(w.replace(/[/-]+/g, '')))) return undefined
+  const { low, tight } = (had.each ??= ((low) => ({ low, tight: low.map(loose) }))(hits.map((h) => plain(h.words))))
   const at = new Set<number>()
   const found = words.map((w) => {
     const bare = w.replace(/[/-]+/g, '')
@@ -176,7 +216,8 @@ export function findIn(all: All, f: Folder, typed: string): Hit[] | undefined {
     // on the job or the client it needs no saying
     if (!on.some((i) => i < 2 && hits[i].where !== 'Description')) at.add(on.reduce((a, b) => (most(b) > most(a) ? b : a)))
   }
-  return [...at].map((i) => ({ where: hits[i].where, words: near(hits[i].words, words) }))
+  // only the few that are shown are cut down to what is round it
+  return [...at].map((i) => ({ where: hits[i].where, get words() { return near(hits[i].words, words) } }))
 }
 /** The words round what was typed. */
 function near(s: string, words: string[]): string {

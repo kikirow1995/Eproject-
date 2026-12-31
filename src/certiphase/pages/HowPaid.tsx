@@ -7,11 +7,11 @@ import { Chip, Named, Text } from '../ui/kit'
 
 export type How = Pick<Bonus, 'paid_by' | 'paid_how'>
 const ADDED: Record<PaidBy, [label: string, example: string]> = {
-  wages: ['Payment details', 'For example, with the wages on the last Friday of the month'],
-  bank: ['Payment details', 'For example, within seven days of the end of the month'],
-  cash: ['Payment details', 'For example, at the monthly team meeting'],
+  wages: ['Payment details', 'For example, on the last Friday'],
+  bank: ['Payment details', 'For example, within seven days'],
+  cash: ['Payment details', 'For example, at the team meeting'],
   voucher: ['Voucher details', 'For example, Screwfix or Amazon'],
-  other: ['How it is paid', 'For example, meal for two or an additional day of leave'],
+  other: ['How it is paid', 'For example, meal for two or a day off'],
 }
 /** How whoever earns it is given it. They are shown this. */
 export function HowPaid({ value, set: to }: { value: How; set: (v: How) => void }) {

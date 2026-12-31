@@ -2,24 +2,37 @@
 
 import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { book, clashes, usual } from '../data/acts'
-import { add, choicesNow, del, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
+import { book, changeVisit, clashes, removeVisit, setStatus, soonest, unbook, usual } from '../data/acts'
+import { choicesNow, listOf, set, useCp, useMe, useRow, useRows, useTeam } from '../data/store'
 import { VISIT_KIND } from '../model/choices'
-import { daysOff } from '../model/holidays'
-import { byNewest, isLive, jobMatches, clientOf } from '../model/jobs'
-import type { Day, ID, Visit, VisitKind } from '../model/types'
-import { addDays, at, clock, dayOf, long, minutes, short, timeOf, today, weekday } from '../model/when'
+import { daysOfWork } from '../model/holidays'
+import { byNewest, isDone, isLive, jobMatches, clientOf, nextVisit, onlyChanged, STATUS } from '../model/jobs'
+import type { Day, ID, Job, Status, Visit, VisitKind } from '../model/types'
+import { addDays, at, clock, dayOf, daysBetween, endsAt, long, minutes, nextDay, overnight, short, timeOf } from '../model/when'
 import { Tag } from '../ui/brand'
 import { Area, Btn, Chip, Field, firstName, Group, Item, Note, Search, Seg, Sheet, StatusPill, Stepper, Text, Toggle, Who } from '../ui/kit'
 import { JobLine, useClientOf } from '../ui/jobbits'
+import { DayBox } from '../ui/liveday'
 import { close, go, open, say } from '../ui/nav'
 import { NewJob } from './JobForm'
 
 const OTHER: VisitKind[] = ['quote', 'meeting', 'training', 'other']
 
-export function BookIn({ was, job, day, staff, start }: { was?: Visit; job?: ID; day?: Day; staff?: ID[]; start?: string }) {
+/**
+ * Give a job another status, and say so. To be scheduled it has to have a visit that is still to come, so one without is asked for
+ * it; one that is not scheduled any more, or will not go ahead, has none.
+ */
+export function putJob(j: Job, to: Status): void {
+  if (to === j.status) return
+  const has = j.status !== 'new' && j.status !== 'unfinished' && !!nextVisit(listOf(useCp.getState().all, 'visits'), j.id)
+  if (to === 'booked' && !has) return open(<BookIn job={j.id} scheduled />)
+  const { gone, back } = setStatus(j, to)
+  say(`${j.number}: ${STATUS[to].name.toLowerCase()}${gone ? `. ${gone} ${gone === 1 ? 'visit' : 'visits'} removed from the calendar` : ''}`, { name: 'Undo', act: back })
+}
+
+export function BookIn({ was, job, day, staff, start, end, scheduled }: { was?: Visit; job?: ID; day?: Day; staff?: ID[]; start?: string; end?: string; /** The job is "Scheduled" with it, however far it had got. */ scheduled?: boolean }) {
   const me = useMe()
-  const people = useTeam()
+  const people = useTeam(was?.staff)
   const jobs = useRows('jobs')
   const [what, setWhat] = useState<'job' | 'other'>(was ? (was.job_id ? 'job' : 'other') : me.boss ? 'job' : 'other')
   const [on, setOn] = useState<ID | null>(was?.job_id ?? job ?? null)
@@ -28,41 +41,51 @@ export function BookIn({ was, job, day, staff, start }: { was?: Visit; job?: ID;
   const [title, setTitle] = useState(was?.title ?? '')
   const [who, setWho] = useState<ID[]>(was?.staff ?? staff ?? (me.boss ? (j?.staff ?? []) : [me.id]))
   const hours = usual(who[0] ?? me.id)
-  const [d, setD] = useState<Day>(was ? dayOf(was.starts) : (day ?? today()))
-  const [last, setLast] = useState<Day>(was ? dayOf(was.ends) : (day ?? today()))
+  const [d, setD] = useState<Day>(() => (was ? dayOf(was.starts) : (day ?? soonest(who[0]))))
+  const [last, setLast] = useState<Day>(was ? dayOf(was.ends) : d)
   const [from, setFrom] = useState(was ? timeOf(was.starts) : (start ?? hours.start))
-  const [to, setTo] = useState(was ? timeOf(was.ends) : start ? clock(Math.min(minutes(start) + 120, 1439)) : hours.end)
+  const [to, setTo] = useState(was ? timeOf(was.ends) : (end ?? (start ? clock(minutes(start) + 120) : hours.end)))
   const [whole, setWhole] = useState(was?.all_day ?? false)
   const [many, setMany] = useState(1)
   const [notes, setNotes] = useState(was?.notes ?? '')
-  const span = !!was && dayOf(was.starts) !== dayOf(was.ends)
+  // somebody has to go back to a job that is completed: whether it is open again with that is for the creator to say, as it counts for the month that it was completed in
+  const [again, setAgain] = useState(false)
+  // on for more than a day. One that only goes past midnight has the one date, like any other
+  const span = !!was && dayOf(was.starts) !== dayOf(was.ends) && !overnight(was.starts, was.ends)
+  // the times of a whole day are midnight to midnight, and nobody means those once it is not
+  const setAll = (all: boolean) => {
+    setWhole(all)
+    if (!all && from === '00:00' && to === '23:59') {
+      setFrom(hours.start)
+      setTo(hours.end)
+    }
+  }
   const own = !me.boss
   // something that was put in for them is only theirs to look at
   const fixed = own && !!was && was.by_id !== me.id
-  const days = useMemo(() => {
-    if (was || many === 1) return [d]
-    // as many working days in a row, stepping over the weekend and bank holidays
-    const off = daysOff(d, addDays(d, 60), choicesNow())
-    const out: Day[] = [d]
-    for (let x = addDays(d, 1); out.length < many && out.length < 30; x = addDays(x, 1)) if (hours.days.includes(weekday(x)) && !off.has(x)) out.push(x)
-    return out
-  }, [d, many, was, hours.days])
-  const times = (x: Day) => ({ starts: at(x, whole ? '00:00' : from), ends: at(span ? last : x, whole ? '23:59' : to) })
-  const wrong = !whole && !span && from >= to
+  const days = useMemo(() => (was ? [d] : daysOfWork(d, many, hours.days, choicesNow())), [d, many, was, hours.days])
+  const times = (x: Day) => {
+    const starts = at(x, whole ? '00:00' : from || '00:00')
+    return { starts, ends: whole ? at(span ? last : x, '23:59') : span ? at(last, to || '00:00') : endsAt(starts, to || '00:00') }
+  }
+  const back = span && last < d
+  // no longer than the account takes it
+  const far = span && daysBetween(d, last) > 91
+  const wrong = back || far || (!whole && (!from || !to || Date.parse(times(d).ends) <= Date.parse(times(d).starts)))
+  const next = !whole && !wrong && nextDay(times(d).starts, times(d).ends)
   const bump = !wrong && who.length ? days.flatMap((x) => clashes(who, times(x).starts, times(x).ends, was?.id).map((c) => ({ ...c, day: x }))) : []
   const ready = !wrong && who.length > 0 && (what === 'job' ? !!on : !!title.trim() || kind !== 'own')
   const save = () => {
     if (!ready) return
     const row = { job_id: what === 'job' ? on : null, kind: what === 'job' ? ('job' as const) : kind, title: what === 'job' ? '' : title.trim(), all_day: whole, staff: who, notes: notes.trim() }
     if (was) {
-      const { id, created_at: _c, updated_at: _u, by_id: _b, ...had } = was
-      set('visits', was.id, { ...row, ...times(d) })
       close()
-      return say('Visit updated', { name: 'Undo', act: () => set('visits', id, had) })
+      return say('Visit updated', { name: 'Undo', act: changeVisit(was, onlyChanged({ ...row, ...times(d) }, was, ['starts', 'ends', 'all_day'])) })
     }
     const made = days.map((x) => book({ ...row, ...times(x) }))
+    if (on && (scheduled || (again && j && isDone(j))) && useCp.getState().all.jobs[on]?.status !== 'booked') set('jobs', on, { status: 'booked' })
     close()
-    say(what === 'job' ? `Scheduled for ${short(days[0])}${days.length > 1 ? ` and ${days.length - 1} more ${days.length === 2 ? 'day' : 'days'}` : ''}` : 'Added to calendar', { name: 'Undo', act: () => made.forEach((id) => del('visits', id)) })
+    say(what === 'job' ? `Scheduled for ${short(days[0])}${days.length > 1 ? ` and ${days.length - 1} more ${days.length === 2 ? 'day' : 'days'}` : ''}` : 'Added to calendar', { name: 'Undo', act: () => unbook(made, what === 'job' ? j : undefined) })
   }
   return (
     <Sheet
@@ -75,7 +98,7 @@ export function BookIn({ was, job, day, staff, start }: { was?: Visit; job?: ID;
         )
       }
     >
-      {me.boss && !was && !job && <Seg full label="Title" value={what} set={setWhat} options={[['job', 'Job'], ['other', 'Other']]} />}
+      {me.boss && !was && !job && <Seg full label="What to schedule" value={what} set={setWhat} options={[['job', 'Job'], ['other', 'Other']]} />}
       {what === 'job' ? (
         j ? (
           <Chosen id={j.id} change={was || job ? undefined : () => setOn(null)} />
@@ -92,16 +115,20 @@ export function BookIn({ was, job, day, staff, start }: { was?: Visit; job?: ID;
           <Text label="Title" value={title} set={setTitle} disabled={fixed} placeholder={own ? 'For example, dental appointment' : VISIT_KIND[kind]} />
         </>
       )}
+      {what === 'job' && j && isDone(j) && !was && !scheduled && (
+        <Toggle on={again} set={setAgain} hint={again ? 'It will count as completed on the day that it is completed again.' : 'The job is completed. Employees cannot clock in to it unless it is reopened.'}>Reopen the job</Toggle>
+      )}
       {me.boss && (
         <div className="cp-field">
           <span className="cp-label">Employees</span>
           <Who value={who} set={setWho} among={people} />
+          {!who.length && <div className="cp-hint">Select at least one employee.</div>}
         </div>
       )}
       <div className="cp-two half">
-        <Field label={span ? 'First day' : 'Date'}>{(id) => <input id={id} type="date" className="cp-input" value={d} disabled={fixed} onChange={(e) => e.target.value && setD(e.target.value)} />}</Field>
+        <Field label={span ? 'First day' : 'Date'}>{(id) => <DayBox id={id} value={d} disabled={fixed} set={(v) => v && (setD(v), setLast(addDays(last, daysBetween(d, v))))} />}</Field>
         {span ? (
-          <Field label="Last day">{(id) => <input id={id} type="date" className="cp-input" value={last} min={d} onChange={(e) => e.target.value && setLast(e.target.value)} />}</Field>
+          <Field label="Last day" bad={back ? 'The last day must not be before the first.' : far && 'A visit can be up to 92 days long.'}>{(id) => <DayBox id={id} value={last} min={d} disabled={fixed} set={(v) => v && setLast(v)} />}</Field>
         ) : !was && me.boss ? (
           <Field label="Number of days">{() => <Stepper label="Days" value={many} min={1} max={20} set={setMany} />}</Field>
         ) : (
@@ -111,7 +138,7 @@ export function BookIn({ was, job, day, staff, start }: { was?: Visit; job?: ID;
       {!whole && (
         <div className="cp-two half">
           <Field label="Start">{(id) => <input id={id} type="time" className="cp-input" value={from} disabled={fixed} onChange={(e) => setFrom(e.target.value)} />}</Field>
-          <Field label="End" bad={wrong && 'The end must be after the start.'}>{(id) => <input id={id} type="time" className="cp-input" value={to} disabled={fixed} onChange={(e) => setTo(e.target.value)} />}</Field>
+          <Field label="End" hint={next} bad={wrong && !back && !far && (from && to ? 'The end must be after the start.' : 'Enter a start and an end time.')}>{(id) => <input id={id} type="time" className="cp-input" value={to} disabled={fixed} onChange={(e) => setTo(e.target.value)} />}</Field>
         </div>
       )}
       {!fixed && (
@@ -123,16 +150,16 @@ export function BookIn({ was, job, day, staff, start }: { was?: Visit; job?: ID;
               <Chip on={from === hours.start && to === hours.end} press={() => (setFrom(hours.start), setTo(hours.end))}>Full day</Chip>
             </div>
           )}
-          <Toggle on={whole} set={setWhole}>All day</Toggle>
+          <Toggle on={whole} set={setAll}>All day</Toggle>
         </>
       )}
       {days.length > 1 && <p className="cp-hint">{days.map(short).join(', ')}</p>}
       {bump.slice(0, 4).map((c) => (
-        <Note key={c.staff + c.day + c.why}>{firstName(people.find((p) => p.id === c.staff))} is {c.why}{days.length > 1 ? `, on ${short(c.day)}` : ''}.</Note>
+        <Note key={c.staff + c.day + c.why}>{c.staff === me.id ? 'You are' : `${firstName(people.find((p) => p.id === c.staff))} is`} {c.why}{days.length > 1 ? `, on ${short(c.day)}` : ''}.</Note>
       ))}
       {(!fixed || notes) && <Area label="Note" optional rows={2} value={notes} set={setNotes} />}
       {was && !fixed && (
-        <Btn as="bad" onClick={() => (del('visits', was.id), close(), say('Removed from calendar', { name: 'Undo', act: () => add('visits', was) }))}>
+        <Btn as="bad" onClick={() => (close(), say('Removed from calendar', { name: 'Undo', act: removeVisit(was) }))}>
           <Trash2 size={16} />
           Remove from calendar
         </Btn>
@@ -171,7 +198,7 @@ function PickJob({ pick, fresh }: { pick: (id: ID) => void; fresh: () => void })
   }, [jobs, clients, find])
   return (
     <div className="cp-col" style={{ gap: 10 }}>
-      <Search value={find} set={setFind} placeholder="Search by job number, client or address" />
+      <Search value={find} set={setFind} placeholder="Search by number, client or address" />
       <div className="cp-card none">
         <div className="cp-list">
           {list.map((j) => (

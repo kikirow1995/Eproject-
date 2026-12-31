@@ -3,7 +3,7 @@
 
 import { bitsOf, isPutAway } from './archive'
 import { received } from './money'
-import type { All, Charge, Day, ID, Money, Payment, Time } from './types'
+import type { All, Charge, Day, ID, Material, Money, Payment, Time } from './types'
 import { dayOf } from './when'
 
 /** What is charged for the time and added to the materials. In pence, and out of a hundred. */
@@ -72,6 +72,8 @@ export const vatOn = (net: number, terms: Pick<Terms, 'vat'>): number => share(n
 export const minsOf = (t: Pick<Time, 'starts' | 'ends' | 'break_mins'>, now = Date.now()): number => Math.max(0, round(((t.ends ? Date.parse(t.ends) : now) - Date.parse(t.starts)) / 60000) - (t.break_mins || 0))
 /** What so many minutes come to at so much an hour. */
 export const forTime = (mins: number, rate: number): number => round((mins * rate) / 60)
+/** What so many of a thing cost, to the penny as it is on paper: 2.3 metres at 45p is 103.5, which goes up, as it does in the database, and comes out of a computer as a hair under. */
+export const costOf = (m: Pick<Material, 'pence' | 'qty'>): number => round(Number((Number(m.pence ?? 0) * Number(m.qty)).toFixed(6)))
 export const withMarkup = (cost: number, markup: number): number => round((cost * (10000 + Math.round(markup * 100))) / 10000)
 
 const sums = (labour: number, materials: number, other: number, vat: number): Sums => ({ labour, materials, other, net: labour + materials + other, vat, total: labour + materials + other + vat })
@@ -96,7 +98,7 @@ function work(all: All, job: ID): Standing {
   const own = terms.vat === null
   for (const b of bits.bills.get(job) ?? []) bought('bills', b.id, b.dated ?? dayOf(b.created_at), [b.supplier || 'Supplier invoice', b.number].filter(Boolean).join(' '), b.net_pence === null ? null : Number(b.net_pence) + (own ? Number(b.vat_pence ?? 0) : 0))
   // what is on a supplier's invoice is counted with the invoice, and what has not come yet is not charged for yet
-  for (const m of bits.materials.get(job) ?? []) if (!m.bill_id && (m.state === 'used' || m.state === 'got')) bought('materials', m.id, dayOf(m.created_at), m.name, m.pence === null ? null : round(Number(m.pence) * Number(m.qty)))
+  for (const m of bits.materials.get(job) ?? []) if (!m.bill_id && (m.state === 'used' || m.state === 'got')) bought('materials', m.id, dayOf(m.created_at), m.name, m.pence === null ? null : costOf(m))
   // paid for out of somebody's own pocket, and put in with the VAT
   for (const c of bits.costs.get(job) ?? []) if (c.kind === 'materials' && c.state !== 'declined') bought('costs', c.id, c.on_day, c.note || 'Materials', own ? Number(c.pence) : round(Number(c.pence) / 1.2))
 
@@ -145,6 +147,8 @@ export function toInvoice(all: All, job: ID): number {
 }
 /** Whether there is anything on a job to invoice, or it has not been said that it has been. */
 export const isToInvoice = (all: All, job: ID): boolean => (standingOf(all, job)?.sent.net ? toInvoice(all, job) > 0 : !all.money[job]?.invoiced_on)
+/** How far a job has been invoiced. By the hour, more may have been put down to it since the last invoice. */
+export const sentFor = (all: All, job: ID): 'none' | 'part' | 'all' => (!isToInvoice(all, job) ? 'all' : standingOf(all, job)?.sent.net ? 'part' : 'none')
 
 /** What the job itself says once it has these invoices. The database fills it in the same way: private.cp_charge_after. */
 export function invoiced(charges: Charge[]): Pick<Money, 'invoice_pence' | 'vat_pence' | 'invoiced_on' | 'invoice_number'> {
@@ -167,6 +171,12 @@ export function invoicesOf(charges: Charge[], payments: Pick<Payment, 'pence'>[]
     got -= paid
     return { charge, total, paid }
   })
+}
+/** The day of the oldest invoice that has not been paid in full, which is how long the money has been waited for. */
+export function waitingFrom(all: All, job: ID): Day | null {
+  const { charges, payments } = bitsOf(all)
+  const list = invoicesOf(charges.get(job) ?? [], payments.get(job) ?? [])
+  return (list.find((x) => x.paid < x.total) ?? list.at(-1))?.charge.on_day ?? all.money[job]?.invoiced_on ?? null
 }
 /** The job's own number for the first, and then the same with a number after it. */
 export function nextNumber(job: string, charges: Pick<Charge, 'number'>[]): string {

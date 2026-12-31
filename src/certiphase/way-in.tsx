@@ -6,7 +6,7 @@ import './certiphase.css'
 import { ArrowLeft, LogIn, MailCheck } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { Door } from './ui/Door'
-import { Btn, Note, Secret, Text, Tick } from './ui/kit'
+import { Btn, Note, Secret, Text, Tick, Wrong } from './ui/kit'
 
 /** Everything here is drawn inside this, with nothing else of the app on the screen. */
 export const Outside = ({ night, children }: { night: boolean; children: ReactNode }) => (
@@ -35,7 +35,6 @@ function useDoing(first?: string): { busy: boolean; wrong?: string; say(words?: 
     },
   }
 }
-const Wrong = ({ words }: { words?: string }) => (words ? <Note as="bad">{words}</Note> : null)
 
 const Email = ({ value, set }: { value: string; set: (v: string) => void }) => <Text label="Email" type="email" inputMode="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={value} set={set} />
 
@@ -122,7 +121,7 @@ export function LinkDoor({ who, go, leave }: { who: Whose; go(): Promise<void>; 
     <Door title={first ? `Welcome, ${first}` : 'Welcome'} under={who.kind === 'join' ? `You have been invited to join Certiphase Electrical as ${who.email}. Continue to choose a password and set up your account.` : `Continue to choose a new password for ${who.email}.`}>
       <Wrong words={wrong} />
       {who.instead && <Note>{who.instead} is signed in on this device. Continuing will sign them out.</Note>}
-      <Btn as="lead" big busy={busy} onClick={() => void run(go)}>{busy ? 'Please wait…' : 'Continue'}</Btn>
+      <Btn as="lead" big busy={busy} onClick={() => void run(go)}>{busy ? 'Opening…' : 'Continue'}</Btn>
       {(who.instead || wrong) && <Btn as="plain" onClick={leave}>Cancel</Btn>}
     </Door>
   )
@@ -131,7 +130,7 @@ export function LinkDoor({ who, go, leave }: { who: Whose; go(): Promise<void>; 
 /** What is kept about the people who work here. It goes by what the database lets each person see. */
 const HowUsed = () => (
   <div className="cp-used">
-    <p><b>What we hold:</b> your name, phone number, email and photo, your emergency contact, your timesheets, leave and sickness records, your qualifications, your bonuses and expenses, and the notes and photos you add to jobs.</p>
+    <p><b>What we hold:</b> your name, address, phone number, email and photo, your emergency contact, your pay and payslips, your timesheets, leave and sickness records, your qualifications, your bonuses and expenses, the equipment you have signed for, and the notes and photos you add to jobs.</p>
     <p><b>Who can see it:</b> Certiphase management can see all of it. Colleagues can see your name, phone number and photo, which of their jobs you are assigned to, and the notes and photos on those jobs. They cannot see your timesheets, pay, leave or any reason for absence.</p>
     <p><b>Where it is stored:</b> with Supabase, on behalf of Certiphase. A copy of what you can see is kept on your own device so that the app works offline, and is removed when you sign out.</p>
     <p><b>Your rights:</b> you can ask to see the information held about you, to have it corrected, or to have it deleted.</p>
@@ -148,7 +147,7 @@ export function JoinDoor({ me, save }: { me: { name: string; email: string; join
     e.preventDefault()
     if (me.joining && !name.trim()) return say('Enter your name.')
     if (password.length < 8) return say('Your password must be at least 8 characters.')
-    if (me.joining && !agreed) return say('Please confirm that you have read how your information is used.')
+    if (me.joining && !agreed) return say('Confirm that you have read how your information is used.')
     void run(() => save({ name: name.trim(), password }))
   }
   return (
@@ -168,7 +167,7 @@ export function JoinDoor({ me, save }: { me: { name: string; email: string; join
             <Tick on={agreed} set={setAgreed}>I have read how my information is used</Tick>
           </>
         )}
-        <Btn type="submit" as="lead" big busy={busy}>{busy ? 'Please wait…' : me.joining ? 'Create account' : 'Save password'}</Btn>
+        <Btn type="submit" as="lead" big busy={busy}>{busy ? 'Saving…' : me.joining ? 'Create account' : 'Save password'}</Btn>
       </form>
     </Door>
   )

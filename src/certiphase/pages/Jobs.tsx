@@ -1,26 +1,35 @@
 // All the jobs, as a list or on a board, and finding one.
 
 import { Archive, BriefcaseBusiness, Columns3, FileInput, List, Plus } from 'lucide-react'
-import { type CSSProperties, useMemo, useState } from 'react'
+import { type CSSProperties, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { remember, remembered } from '../data/kv'
-import { add, listOf, set, theHost, useCp, useMe, useRows, useTeam } from '../data/store'
-import { byFinished, byNewest, called, clientOf, inTurn, isDone, isLive, jobMatches, nextVisit, placeOf, STATUS, town } from '../model/jobs'
-import { isHourly, worthOf } from '../model/charge'
-import { balance, pounds } from '../model/money'
+import { add, del, listOf, theHost, useCp, useMe, useRows, useTeam } from '../data/store'
+import type { Drawn } from '../host'
+import { bitsOf } from '../model/archive'
+import { byFinished, called, clientOf, inOneList, inTurn, isDone, isLive, jobMatches, nextVisit, placeOf, STATUS, town, whoIs } from '../model/jobs'
+import { isHourly, sentFor, waitingFrom, worthOf } from '../model/charge'
+import { balance, owed, pounds } from '../model/money'
+import { cutTo, inOrder, jobOf, nameOf } from '../model/there'
 import type { All, ID, Job, Status } from '../model/types'
-import { brief, dayOf, month, near, short, timeOf, today } from '../model/when'
+import { at as moment, dated, dayOf, daysBetween, full, month, near, short, timeOf, today } from '../model/when'
 import { Tag, useWidth } from '../ui/brand'
 import { Btn, Card, Choose, cls, Empty, Faces, Head, Note, oneOf, Pill, Search, Seg, Sheet, StatusPill, Tick, useSome } from '../ui/kit'
 import { grab } from '../ui/drag'
 import { JobRow } from '../ui/jobbits'
-import { close, go, open, say, turn, useNav } from '../ui/nav'
-import { BookIn } from './BookIn'
+import { useDrawn } from '../ui/linked'
+import { go, oops, open, say, turn, useNav, useShut } from '../ui/nav'
+import { putJob } from './BookIn'
 import { NewJob } from './JobForm'
 
 const WHICH = ['open', 'new', 'unfinished', 'finished', 'owed', 'all'] as const
 type Which = (typeof WHICH)[number]
-const owed = (all: All, j: Job) => !!all.money[j.id]?.invoiced_on && !all.money[j.id]?.paid_on
-const fits = (all: All, j: Job, w: Which): boolean => (w === 'open' ? isLive(j) : w === 'owed' ? owed(all, j) : w === 'all' ? true : j.status === w)
+const isOwed = (all: All, j: Job) => !!all.money[j.id]?.invoiced_on && !all.money[j.id]?.paid_on
+const fits = (all: All, j: Job, w: Which): boolean => (w === 'open' ? isLive(j) : w === 'owed' ? isOwed(all, j) : w === 'all' ? true : j.status === w)
+/** The lists that are gone through for the money: what is still to be paid, and what has been completed and may not have been invoiced. */
+type For = 'owed' | 'finished'
+const dueOn = (all: All, j: Job): number => balance(all.money[j.id], bitsOf(all).payments.get(j.id) ?? [])
+const SENT = { none: 'Not invoiced', part: 'Part invoiced', all: 'Invoiced' }
+const openFrom = (j: Job, list?: For) => go('job', { id: j.id, ...(list === 'owed' ? { tab: 'money' } : {}) })
 
 export function Jobs() {
   const me = useMe()
@@ -33,7 +42,9 @@ function Every() {
   const staff = useTeam()
   const at = useNav((s) => s.at)
   const which = oneOf(at.tab, WHICH)
-  const [find, setFind] = useState('')
+  const [typed, setFind] = useState('')
+  // what is typed shows at once, and what is found follows it
+  const find = useDeferredValue(typed)
   const [who, setWho] = useState<ID | ''>('')
   const [board, setBoard] = useState(() => remembered('cp-jobs') === 'board')
   const [ref, w] = useWidth<HTMLDivElement>()
@@ -41,11 +52,17 @@ function Every() {
   const host = theHost()
   const list = useMemo(() => {
     const some = jobs.filter((j) => (find ? true : fits(all, j, which)) && (!who || j.staff.includes(who)) && jobMatches(find, j, clientOf(j, all.clients)))
-    return some.sort((a, b) => Number(b.urgent && isLive(b)) - Number(a.urgent && isLive(a)) || (isDone(a) && isDone(b) ? (a.finished_at! < b.finished_at! ? 1 : -1) : byNewest(a, b)))
+    // whoever has had an invoice the longest is the first to be asked about it
+    if (which === 'owed' && !find) {
+      const from = new Map(some.map((j) => [j.id, `${waitingFrom(all, j.id)} ${j.created_at}`]))
+      return some.sort((a, b) => (from.get(a.id)! < from.get(b.id)! ? -1 : 1))
+    }
+    return some.sort(inOneList)
   }, [all, jobs, which, find, who])
   const [shown, more] = useSome(list, 60)
   const n = (x: Which) => jobs.filter((j) => fits(all, j, x)).length
-  const sum = list.reduce((s, j) => s + Number(which === 'owed' ? balance(all.money[j.id], listOf(all, 'payments').filter((p) => p.job_id === j.id)) : (worthOf(all, j.id) ?? 0)), 0)
+  const sum = useMemo(() => (which === 'all' || find ? 0 : list.reduce((s, j) => s + Number(which === 'owed' ? dueOn(all, j) : (worthOf(all, j.id) ?? 0)), 0)), [all, list, which, find])
+  const money = !find && (which === 'owed' || which === 'finished') ? which : undefined
   const show = (b: boolean) => {
     setBoard(b)
     remember('cp-jobs', b ? 'board' : 'list')
@@ -57,7 +74,7 @@ function Every() {
         {host.eproject && (
           <Btn onClick={() => open(<BringIn />)}>
             <FileInput size={16} />
-            Import from EProject
+            <span className="cp-wide-only">Import from EProject</span><span className="cp-phone-only">Import</span>
           </Btn>
         )}
         <Btn onClick={() => go('archive')}><Archive size={16} />Archive</Btn>
@@ -76,10 +93,10 @@ function Every() {
         />
       )}
       <div className="cp-row wrap">
-        <div style={{ flex: '1 1 240px', maxWidth: 460 }}>
-          <Search value={find} set={setFind} placeholder="Search by job number, client, address or postcode" />
+        <div style={{ flex: '1 1 190px', maxWidth: 460 }}>
+          <Search value={typed} set={setFind} placeholder={w > 640 ? 'Search by job number, client, address or postcode' : 'Search jobs'} />
         </div>
-        <div style={{ flex: '0 1 180px' }}>
+        <div style={{ flex: '1 1 150px', maxWidth: 180 }}>
           <select className="cp-input" aria-label="Employee" value={who} onChange={(e) => setWho(e.target.value)}>
             <option value="">All employees</option>
             {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -95,9 +112,9 @@ function Every() {
         <Board jobs={list} all={all} who={who} />
       ) : list.length ? (
         <Card className="none">
-          {wide ? <JobTable jobs={shown} /> : <div className="cp-list">{shown.map((j) => <JobRow key={j.id} job={j} />)}</div>}
+          {wide ? <JobTable jobs={shown} list={money} /> : <div className="cp-list">{shown.map((j) => <JobRow key={j.id} job={j} when={money !== 'owed'} press={() => openFrom(j, money)} more={money && <Sum job={j} list={money} />} />)}</div>}
           {more}
-          {sum > 0 && which !== 'all' && !find && <div className="cp-row far cp-foot"><span className="cp-2">{list.length} {list.length === 1 ? 'job' : 'jobs'}</span><span><span className="cp-2">{which === 'owed' ? 'Outstanding' : 'Total value'}</span> <b className="cp-b cp-num">{pounds(sum)}</b></span></div>}
+          {sum > 0 && <div className="cp-row far cp-foot"><span className="cp-2">{list.length} {list.length === 1 ? 'job' : 'jobs'}</span><span><span className="cp-2">{which === 'owed' ? 'Outstanding' : 'Total value'}</span> <b className="cp-b cp-num">{pounds(sum)}</b></span></div>}
         </Card>
       ) : (
         <Card>
@@ -109,30 +126,55 @@ function Every() {
     </div>
   )
 }
+/** At the end of a line on a phone. */
+function Sum({ job, list }: { job: Job; list: For }) {
+  const all = useCp((s) => s.all)
+  const [due, worth, whole] = [dueOn(all, job), worthOf(all, job.id), owed(all.money[job.id])]
+  return (
+    <span className="cp-num" style={{ textAlign: 'right' }}>
+      <b className="cp-b">{list === 'owed' ? pounds(due) : worth === null ? '–' : pounds(worth)}</b>
+      {list === 'owed' && due < whole && <Small>of {pounds(whole)}</Small>}
+      <Small>{list === 'owed' ? `Invoiced ${dated(waitingFrom(all, job.id)!)}` : SENT[sentFor(all, job.id)]}</Small>
+    </span>
+  )
+}
+const Small = ({ children }: { children: ReactNode }) => <span className="cp-3 cp-sm" style={{ display: 'block' }}>{children}</span>
+const daysAgo = (n: number) => (n < 0 ? undefined : n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
 /** The list where there is room for all of it: a line for each job. Employees are not shown what one is worth. */
-function JobTable({ jobs }: { jobs: Job[] }) {
+function JobTable({ jobs, list }: { jobs: Job[]; list?: For }) {
   const { boss } = useMe()
   const all = useCp((s) => s.all)
   const visits = useRows('visits')
   return (
     <div className="cp-table-wrap">
       <table className="cp-table cp-jobs">
-        <thead><tr><th>Job no.</th><th>Job</th><th>Client</th><th>Status</th><th>Next visit</th><th>Assigned</th>{boss && <th className="n">Value</th>}</tr></thead>
+        <thead><tr><th>Job no.</th><th>Job</th><th>Client</th><th>Status</th><th>{list === 'owed' ? 'Invoiced' : list ? 'Completed' : 'Next visit'}</th><th>{list === 'owed' ? 'Invoice no.' : 'Assigned'}</th>{boss && <th className="n">{list === 'owed' ? 'Outstanding' : 'Value'}</th>}</tr></thead>
         <tbody>
           {jobs.map((j) => {
             const c = clientOf(j, all.clients)
-            const next = nextVisit(visits, j.id)
+            const next = isLive(j) ? nextVisit(visits, j.id) : undefined
             const worth = worthOf(all, j.id)
             const late = !!j.due_on && j.due_on < today() && isLive(j)
+            const m = all.money[j.id]
+            const due = dueOn(all, j)
             return (
-              <tr key={j.id} className="press" onClick={() => go('job', { id: j.id })}>
-                <th><button type="button" className="cp-num" onClick={(e) => (e.stopPropagation(), go('job', { id: j.id }))}>{j.number}</button></th>
+              <tr key={j.id} className="press" onClick={() => openFrom(j, list)}>
+                <th><button type="button" className="cp-num" onClick={(e) => (e.stopPropagation(), openFrom(j, list))}>{j.number}</button></th>
                 <td className="cut"><span className="cp-b">{called(j, c)}</span><span className="cp-3 cp-sm">{[j.site, town(placeOf(j, c))].filter(Boolean).join(', ')}</span></td>
-                <td className="cut"><span>{c?.name}</span></td>
+                <td className="cut"><span className="cp-cut2">{c?.name}</span></td>
                 <td><span className="cp-row tight"><StatusPill status={j.status} />{j.urgent && isLive(j) && <Pill look="bad">Urgent</Pill>}</span></td>
-                <td className={late ? 'cp-late' : 'cp-2'}>{next ? `${near(dayOf(next.starts))}${next.all_day ? '' : `, ${timeOf(next.starts)}`}` : isDone(j) && j.finished_at ? `Completed ${brief(dayOf(j.finished_at))}` : j.due_on ? `Due ${short(j.due_on)}` : '–'}</td>
-                <td><Faces who={j.staff} /></td>
-                {boss && <td className="n">{worth === null ? '–' : pounds(worth)}{isHourly(all.money[j.id]) && isLive(j) && <span className="cp-3 cp-sm" style={{ display: 'block' }}>to date</span>}</td>}
+                <td className={late && !list ? 'cp-late' : 'cp-2'}>
+                  {list === 'owed' ? <>{dated(waitingFrom(all, j.id)!)}<Small>{daysAgo(daysBetween(waitingFrom(all, j.id)!, today()))}</Small></>
+                    : list && j.finished_at ? dated(dayOf(j.finished_at))
+                    : next ? `${near(dayOf(next.starts))}${next.all_day ? '' : `, ${timeOf(next.starts)}`}` : isDone(j) && j.finished_at ? `Completed ${dated(dayOf(j.finished_at))}` : isLive(j) && j.due_on ? `Due ${short(j.due_on)}` : '–'}
+                </td>
+                <td>{list === 'owed' ? <span className="cp-2 cp-cut" style={{ display: 'block', maxWidth: 130 }} title={m.invoice_number}>{m.invoice_number || '–'}</span> : <Faces who={j.staff} />}</td>
+                {boss && (
+                  <td className="n">
+                    {list === 'owed' ? pounds(due) : worth === null ? '–' : pounds(worth)}
+                    {list === 'owed' ? due < owed(m) && <Small>of {pounds(owed(m))}</Small> : list ? <Small>{SENT[sentFor(all, j.id)]}</Small> : isHourly(m) && isLive(j) && <Small>to date</Small>}
+                  </td>
+                )}
               </tr>
             )
           })}
@@ -148,23 +190,16 @@ const COLUMNS: Status[] = ['new', 'booked', 'going', 'unfinished', 'finished']
 function Board({ jobs, all, who }: { jobs: Job[]; all: All; who: ID | '' }) {
   const finished = useRows('jobs').filter((j) => j.status === 'finished' && (!who || j.staff.includes(who))).sort(byFinished)
   const turn = inTurn(listOf(all, 'visits'))
-  const put = (j: Job, to: Status) => {
-    if (to === j.status) return
-    if (to === 'booked') return open(<BookIn job={j.id} />)
-    const was = j.status
-    set('jobs', j.id, { status: to })
-    say(`${j.number}: ${STATUS[to].name.toLowerCase()}`, { name: 'Undo', act: () => set('jobs', j.id, { status: was }) })
-  }
   return (
     <div className="cp-board">
       {COLUMNS.map((s) => {
         const some = s === 'finished' ? finished : jobs.filter((j) => j.status === s).sort(turn)
-        return <Column key={s} s={s} jobs={some} all={all} put={put} />
+        return <Column key={s} s={s} jobs={some} all={all} />
       })}
     </div>
   )
 }
-function Column({ s, jobs, all, put }: { s: Status; jobs: Job[]; all: All; put: (j: Job, to: Status) => void }) {
+function Column({ s, jobs, all }: { s: Status; jobs: Job[]; all: All }) {
   const [shown, more] = useSome(jobs, 20)
   return (
     <section className={cls('cp-board-col', s)} data-drop={s} aria-label={STATUS[s].name}>
@@ -172,15 +207,15 @@ function Column({ s, jobs, all, put }: { s: Status; jobs: Job[]; all: All; put: 
         <span className="cp-h sm">{STATUS[s].name}</span>
         <span className="cp-count quiet">{jobs.length}</span>
       </h2>
-      {shown.map((j) => <Ticket key={j.id} j={j} all={all} put={put} />)}
+      {shown.map((j) => <Ticket key={j.id} j={j} all={all} />)}
       {more}
       {!jobs.length && <p className="cp-3 cp-sm">{STATUS[s].about}</p>}
     </section>
   )
 }
-function Ticket({ j, all, put }: { j: Job; all: All; put: (j: Job, to: Status) => void }) {
+function Ticket({ j, all }: { j: Job; all: All }) {
   const c = all.clients[j.client_id ?? '']
-  const next = Object.values(all.visits).filter((v) => v.job_id === j.id && v.ends > new Date().toISOString()).sort((a, b) => (a.starts < b.starts ? -1 : 1))[0]
+  const next = isLive(j) ? nextVisit(listOf(all, 'visits'), j.id) : undefined
   const worth = worthOf(all, j.id)
   const card = (
     <>
@@ -189,15 +224,15 @@ function Ticket({ j, all, put }: { j: Job; all: All; put: (j: Job, to: Status) =
         {j.urgent && <Pill look="bad">Urgent</Pill>}
       </span>
       <b className="cp-cut2">{called(j, c)}</b>
-      <span className="cp-2 cp-sm cp-cut">{[c?.name, town(placeOf(j, c))].filter(Boolean).join(', ')}</span>
-      <span className="cp-row far" style={{ marginTop: 4 }}>
-        <span className={cls('cp-sm', j.due_on && j.due_on < today() && isLive(j) ? 'cp-late' : 'cp-3')}>{next ? near(dayOf(next.starts)) : isDone(j) && j.finished_at ? near(dayOf(j.finished_at)) : j.due_on ? `Due ${short(j.due_on)}` : worth ? pounds(worth) : ''}</span>
+      <span className="cp-2 cp-sm cp-cut2">{[c?.name, town(placeOf(j, c))].filter(Boolean).join(', ')}</span>
+      <span className="cp-row far wrap" style={{ marginTop: 4 }}>
+        <span className={cls('cp-sm cp-one', j.due_on && j.due_on < today() && isLive(j) ? 'cp-late' : 'cp-3')}>{next ? near(dayOf(next.starts)) : isDone(j) && j.finished_at ? near(dayOf(j.finished_at)) : isLive(j) && j.due_on ? `Due ${short(j.due_on)}` : worth ? pounds(worth) : ''}</span>
         <Faces who={j.staff} />
       </span>
     </>
   )
   return (
-    <button type="button" className="cp-ticket" onClick={() => go('job', { id: j.id })} onPointerDown={(e) => grab(e, { ghost: <div className="cp-ticket" style={{} as CSSProperties}>{card}</div>, drop: ({ to }) => put(j, to as Status) })}>
+    <button type="button" className="cp-ticket" onClick={() => go('job', { id: j.id })} onPointerDown={(e) => grab(e, { ghost: <div className="cp-ticket" style={{} as CSSProperties}>{card}</div>, drop: ({ to }) => putJob(j, to as Status) })}>
       {card}
     </button>
   )
@@ -210,7 +245,8 @@ function Mine() {
   const clients = useCp((s) => s.all.clients)
   const at = useNav((s) => s.at)
   const done = at.tab === 'done'
-  const [find, setFind] = useState('')
+  const [typed, setFind] = useState('')
+  const find = useDeferredValue(typed)
   const list = useMemo(() => jobs.filter((j) => j.status !== 'cancelled' && (done ? isDone(j) : isLive(j)) && jobMatches(find, j, clientOf(j, clients))).sort(done ? byFinished : inTurn(visits)), [jobs, visits, clients, done, find])
   // past ones under the month they were finished in
   const months = useMemo(() => {
@@ -228,10 +264,10 @@ function Mine() {
     <div className="cp-page" ref={ref}>
       <Head title="My jobs" />
       <Seg full label="Job status" value={done ? 'done' : 'todo'} set={(v) => turn({ tab: v === 'done' ? 'done' : undefined })} options={[['todo', <>Open <N n={jobs.filter(isLive).length} /></>], ['done', <>Completed <N n={jobs.filter(isDone).length} /></>]]} />
-      <div style={{ maxWidth: 460 }}><Search value={find} set={setFind} placeholder="Search by job number, title or address" /></div>
+      <div style={{ maxWidth: 460 }}><Search value={typed} set={setFind} placeholder="Search by job number, title or address" /></div>
       {shown.map((m) => (
         <Card key={m.name} className="none" title={m.name || undefined} more={m.name ? <span className="cp-2 cp-sm">{m.jobs.length} {m.jobs.length === 1 ? 'job' : 'jobs'}</span> : undefined}>
-          {w > 760 ? <JobTable jobs={m.jobs} /> : <div className="cp-list">{m.jobs.map((j) => <JobRow key={j.id} job={j} more={<></>} />)}</div>}
+          {w > 860 ? <JobTable jobs={m.jobs} list={done ? 'finished' : undefined} /> : <div className="cp-list">{m.jobs.map((j) => <JobRow key={j.id} job={j} more={<></>} />)}</div>}
         </Card>
       ))}
       {more}
@@ -240,57 +276,94 @@ function Mine() {
   )
 }
 
-/** Jobs that were set up in EProject before this was here: each is given a number, and brought in with its client. */
+/** Jobs that were set up in EProject before this was here: each is given a number, and brought in with its client. One that is finished there is finished here as well, on the same day. */
 function BringIn() {
-  const host = theHost()
+  const ep = theHost().eproject!
+  const me = useMe()
   const jobs = useRows('jobs')
-  const clients = useRows('clients')
-  const there = useMemo(() => host.eproject!.jobs().filter((d) => !d.sample && !jobs.some((j) => j.eproject === d.id)).sort((a, b) => b.updated - a.updated), [host, jobs])
-  const [off, setOff] = useState<string[]>([])
+  const clients = useCp((s) => s.all.clients)
+  const drawn = useDrawn()
+  const there = useMemo(() => {
+    const here = new Set(jobs.map((j) => j.eproject))
+    return drawn.filter((d) => !d.sample && !here.has(d.id)).sort((a, b) => b.updated - a.updated)
+  }, [drawn, jobs])
+  // one that may be here already is left out until somebody says otherwise: it can be linked from the page of that job
+  const twins = useMemo(() => new Map(there.flatMap((d): [string, Job][] => { const j = jobOf(d, jobs, clients); return j ? [[d.id, j]] : [] })), [there, jobs, clients])
+  const [said, setSaid] = useState<Record<string, boolean>>({})
+  const on = (d: Drawn) => said[d.id] ?? !twins.has(d.id)
   const [renumber, setRenumber] = useState(false)
   const [busy, setBusy] = useState(false)
-  const some = there.filter((d) => !off.includes(d.id))
+  const [shown, more] = useSome(there, 40)
+  const some = there.filter(on)
+  const shut = useShut()
+  const gone = useRef(false)
+  useEffect(() => {
+    gone.current = false
+    return () => void (gone.current = true)
+  }, [])
   const bring = async () => {
     setBusy(true)
-    const known = new Map(clients.map((c) => [c.name.trim().toLowerCase(), c.id]))
-    const taken = new Set(jobs.map((j) => j.number.toUpperCase()))
-    // the oldest first, so that the numbers go up in the order the jobs came
-    for (const d of [...some].reverse()) {
-      const c = await host.eproject!.client(d.id).catch(() => undefined)
-      const name = (c?.name || d.client).trim()
-      const theirs = c?.address ? { address: c.address, postcode: c.postcode } : { address: d.address, postcode: d.postcode }
-      if (name && !known.has(name.toLowerCase())) known.set(name.toLowerCase(), add('clients', { name, phone: c?.phone ?? '', email: c?.email ?? '', ...theirs }))
-      // a job at the client's own address goes by theirs, so that there is one of them to keep right
-      const same = !!name && theirs.address.trim() === d.address.trim() && theirs.postcode.trim() === d.postcode.trim()
-      const own = d.ref.trim()
-      const number = !renumber && own && !taken.has(own.toUpperCase()) ? own : undefined
-      if (number) taken.add(number.toUpperCase())
-      const id = add('jobs', { ...(number ? { number } : {}), title: d.name, client_id: known.get(name.toLowerCase()) ?? null, ...(same ? {} : { address: d.address, postcode: d.postcode }), eproject: d.id, status: 'new' })
-      if (!number) {
-        const given = useCp.getState().all.jobs[id]?.number
-        if (given) void host.eproject!.number(d.id, given).catch(() => {})
-      }
+    // everything there is to know about them first, and then all of them at once: closed before then, none of them is brought in
+    const who = new Map<string, Awaited<ReturnType<typeof ep.client>>>()
+    for (const d of some) {
+      who.set(d.id, await ep.client(d.id).catch(() => undefined))
+      if (gone.current) return
     }
-    close()
-    say(`${some.length} ${some.length === 1 ? 'job' : 'jobs'} imported`)
+    const made: { jobs: ID[]; clients: ID[]; renamed: [there: string, ref: string][] } = { jobs: [], clients: [], renamed: [] }
+    for (const { d, number } of inOrder(some, jobs, renumber)) {
+      const c = who.get(d.id)
+      const { name } = cutTo({ name: (c?.name || d.client).trim() })
+      const theirs = c?.address ? { address: c.address, postcode: c.postcode } : { address: d.address, postcode: d.postcode }
+      const { all } = useCp.getState()
+      let client = whoIs(name, theirs.postcode, Object.values(all.clients), Object.values(all.jobs)) ?? whoIs(name, d.postcode, Object.values(all.clients), Object.values(all.jobs))
+      if (!client && name) {
+        const id = add('clients', cutTo({ name, phone: c?.phone ?? '', email: c?.email ?? '', ...theirs }))
+        made.clients.push(id)
+        client = useCp.getState().all.clients[id]
+      }
+      // a job at the client's own address goes by theirs, so that there is one of them to keep right
+      const same = !!client && client.address.trim() === d.address.trim() && client.postcode.trim() === d.postcode.trim()
+      const done = d.done ? { status: 'finished' as const, finished_at: new Date(Math.min(Date.now(), Date.parse(moment(d.done, '12:00')))).toISOString(), finished_by: me.id } : { status: 'new' as const }
+      const id = add('jobs', { ...(number ? { number } : {}), ...cutTo({ title: d.name }), client_id: client?.id ?? null, ...(same ? {} : cutTo({ address: d.address, postcode: d.postcode })), eproject: d.id, ...done })
+      made.jobs.push(id)
+      if (number) continue
+      const given = useCp.getState().all.jobs[id]?.number
+      if (!given) continue
+      made.renamed.push([d.id, d.ref])
+      void ep.number(d.id, given).catch(oops)
+    }
+    shut()
+    say(`${some.length} ${some.length === 1 ? 'job' : 'jobs'} imported`, {
+      name: 'Undo',
+      act: () => {
+        made.jobs.forEach((id) => del('jobs', id))
+        made.clients.forEach((id) => del('clients', id))
+        made.renamed.forEach(([id, ref]) => void ep.number(id, ref).catch(oops))
+      },
+    })
   }
   return (
     <Sheet title="Import from EProject" foot={there.length > 0 && <Btn as="lead" big busy={busy} disabled={!some.length} onClick={() => void bring()}>Import {some.length} {some.length === 1 ? 'project' : 'projects'}</Btn>}>
       {there.length ? (
         <>
-          <p className="cp-2">Each project is imported as a job with its client and address. Existing references are kept as job numbers, and the rest are numbered automatically.</p>
-          <Choose label="Job numbers" value={renumber ? 'new' : 'keep'} set={(v) => setRenumber(v === 'new')} options={[['keep', 'Keep existing references'], ['new', 'Assign new job numbers']]} />
+          <p className="cp-2">Each project is imported as a job with its client and address. One that is finished in EProject is imported as a completed job.</p>
+          <Choose label="Job numbers" value={renumber ? 'new' : 'keep'} set={(v) => setRenumber(v === 'new')} options={[['keep', 'Keep existing references'], ['new', 'Assign new job numbers']]} hint={renumber ? 'The new numbers are given to the EProject projects as well.' : 'A project with no reference, or with one that is too long or in use already, is given the next job number.'} />
           <div>
-            {there.map((d) => (
-              <Tick key={d.id} on={!off.includes(d.id)} set={(on) => setOff(on ? off.filter((x) => x !== d.id) : [...off, d.id])}>
-                <span className="cp-b">{d.name}</span>
-                <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[d.ref || 'no reference', d.client].filter(Boolean).join(' · ')}</span>
+            {there.length > 1 && <div className="cp-row far"><span className="cp-2 cp-sm">{some.length} of {there.length} selected</span><Btn small as="plain" onClick={() => setSaid(Object.fromEntries(there.map((d) => [d.id, some.length < there.length])))}>{some.length < there.length ? 'Select all' : 'Clear selection'}</Btn></div>}
+            {shown.map((d) => (
+              <Tick key={d.id} on={on(d)} set={(v) => setSaid({ ...said, [d.id]: v })}>
+                <span className="cp-b">{nameOf(d)}</span>
+                <span className="cp-2 cp-sm" style={{ display: 'block' }}>{[d.ref || 'No reference', d.client, d.done && `completed ${full(d.done)}`].filter(Boolean).join(' · ')}</span>
+                {twins.has(d.id) && <span className="cp-sm cp-late" style={{ display: 'block' }}>This may be {twins.get(d.id)!.number}. Link it from that job instead of importing it again.</span>}
               </Tick>
             ))}
+            {more}
           </div>
         </>
-      ) : (
+      ) : drawn.some((d) => !d.sample) ? (
         <Note as="good">All EProject projects have already been imported.</Note>
+      ) : (
+        <Note as="info">There are no projects in EProject to import.</Note>
       )}
     </Sheet>
   )

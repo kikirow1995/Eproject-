@@ -5,14 +5,16 @@
 import { useEffect, useMemo } from 'react'
 import { Certiphase, getReady, type Host, leaveFor, type Rates, useCp, wake } from '../certiphase'
 import { live } from '../certiphase/data/live'
-import { addQuietly, migrate, putIn, useStore } from '../model/store'
+import type { Drawn } from '../certiphase/host'
+import { linesOf } from '../model/papers'
+import { addQuietly, putIn, useStore } from '../model/store'
 import { tradeOf } from '../model/quote'
-import type { ID, Project } from '../model/types'
+import type { Project, ProjectMeta } from '../model/types'
 import { troubleLately } from '../features/feedback'
 import { install, installState } from '../platform/install'
-import { storage } from '../platform/storage'
 import { ask, db, here, leave, sorry } from './api'
-import { drawnFrom, projectFor } from './certiphaseJobs'
+import { jobAt, lostJob } from './certiphaseDb'
+import { drawnFrom, jobsThere, papersOn, projectFor, putRight } from './certiphaseJobs'
 import { bringAgain, link, linkSoon, onChanged } from './certiphaseLink'
 import { own } from './certiphaseOwn'
 import { requested } from './certiphaseRequests'
@@ -22,16 +24,9 @@ import { lookNow, setLook, useSkin } from './skin'
 import { inEProject, onTeam, type Standing, useAccount } from './state'
 import { useFeedback } from './feedback'
 import { countNews, syncNow } from './sync'
-import { setTheirs } from './theirs'
+import { setTheirJobs, setTheirs } from './theirs'
 
 const now = useStore.getState
-/** A job with everything in it, whether or not it is the one that is open. */
-async function jobAt(id: ID): Promise<Project | undefined> {
-  const open = now().own ?? now().project
-  if (open?.id === id) return open
-  const raw = await (await storage()).get<Project>(`project:${id}`).catch(() => undefined)
-  return raw && migrate(raw)
-}
 
 const back = () => {
   toEProject()
@@ -48,8 +43,16 @@ function rates(): Rates {
   const t = tradeOf(now().settings)
   return { rate_pence: Math.round(t.rate * 100), markup: t.markup, vat_rate: t.vat === undefined ? null : t.reverse ? 0 : t.vat, own: !!trade }
 }
+/** The jobs here as they are listed there: the same list for as long as nothing in it changes. `boss`: with how the quotes and the invoices on them stand. */
+let listed: { index: ProjectMeta[]; boss: boolean; list: Drawn[] } | undefined
+function jobsHere(boss: boolean): Drawn[] {
+  const { index } = now()
+  if (listed?.index !== index || listed.boss !== boss) listed = { index, boss, list: drawnFrom(index, boss) }
+  return listed.list
+}
 const eproject: NonNullable<Host['eproject']> = {
-  jobs: () => drawnFrom(now().index),
+  jobs: () => jobsHere(false),
+  watch: (told) => useStore.subscribe((s, was) => void (s.index !== was.index && told())),
   client: async (id) => (await jobAt(id))?.client,
   async open(id) {
     await now().openProject(id)
@@ -75,6 +78,32 @@ const eproject: NonNullable<Host['eproject']> = {
   },
 }
 
+/** What only the creator does with them: what is quoted and what is charged is theirs, and so is what a job is called. */
+const forBoss: Partial<NonNullable<Host['eproject']>> = {
+  jobs: () => jobsHere(true),
+  lost: lostJob,
+  rates,
+  async change(id, was, is) {
+    const p = await jobAt(id)
+    const to = p ? putRight(p, was, is) : {}
+    const keys = Object.keys(to) as (keyof Project)[]
+    if (!p || !keys.length) return undefined
+    const put = (what: Partial<Project>, over?: Partial<Project>) =>
+      putIn(id, (d) => {
+        for (const k of keys) if (!over || JSON.stringify(d[k]) === JSON.stringify(over[k])) Object.assign(d, { [k]: what[k] })
+      })
+    if (!(await put(to))) return undefined
+    // whatever has been put right there by hand in the meantime stays
+    return async () => void (await put(p, to))
+  },
+  async papers(id) {
+    return papersOn(now().index.find((m) => m.id === id)?.papers ?? [], async () => {
+      const p = await jobAt(id)
+      return p && linesOf(p, tradeOf(now().settings))
+    })
+  },
+}
+
 /** The same, and what else goes by it there is put right in a moment. */
 const andLink = <A extends unknown[], T>(fn: (...x: A) => Promise<T>) => async (...x: A): Promise<T> => {
   const got = await fn(...x)
@@ -89,7 +118,7 @@ const hostFor = (me: Pick<Standing, 'id' | 'name' | 'email' | 'role' | 'ours' | 
   backend: live(db, ask),
   // the jobs in EProject are for whoever is in the company there. Somebody who works for it may have an account of their own
   // instead, as a customer or with another company, and an employee has only this
-  ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { link, own: ownHere, rates } : {}) } } : {}),
+  ...(me.role === 'creator' || (me.role === 'engineer' && me.ours !== false) ? { eproject: { ...eproject, ...(me.role === 'creator' ? { ...forBoss, link, own: ownHere } : {}) } } : {}),
   ...(me.role === 'creator' ? { requests: requested } : {}),
   ...(me.role === 'employee' ? {} : inEProject(me) ? { back, bar: true, feedback: itsFeedback } : { back: () => setSide('eproject') }),
   // everything that reads one is a good deal to fetch, and is only wanted once there is one to read
@@ -139,8 +168,19 @@ function stayInStep(): () => void {
   }
 }
 
+/** The jobs there that are drawn up here, and how each stands: the page of a job here says so, whichever side is on the screen. */
+let telling = false
+function tellOfJobs(): void {
+  if (telling) return
+  telling = true
+  const tell = ({ me, all, phase }: ReturnType<typeof useCp.getState>) => void (phase === 'ready' && me.id === useAccount.getState().me?.id && setTheirJobs(jobsThere(Object.values(all.jobs), Object.values(all.visits))))
+  tell(useCp.getState())
+  useCp.subscribe((s, was) => void ((s.all.jobs !== was.all.jobs || s.all.visits !== was.all.visits || s.phase !== was.phase) && tell(s)))
+}
+
 /** Before it is opened: what was kept of it on the device is read, so that it is all there when it is. */
 export function warm(): void {
+  tellOfJobs()
   const me = useAccount.getState().me
   if (me && !me.madeUp && me.role !== 'employee' && onTeam(me) && now().ui.screen !== 'certiphase') void getReady(hostFor(me))
 }

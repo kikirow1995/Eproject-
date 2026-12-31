@@ -13,6 +13,13 @@ describe('styles', () => {
     // the two are put into one as it is built, which no browser will take, and the lettering is lost
     expect(rules.filter(([, x]) => /(^|[;\s])font\s*:/.test(x) && /font-stretch\s*:/.test(x)).map(([who]) => who)).toEqual([])
   })
+  it('begin no class twice, where the second would change whatever the first is on', () => {
+    // those that only hold on some screens are not the beginning of one
+    const plain = css.replace(/@(media|container|supports|keyframes)[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, '')
+    const begun = [...plain.matchAll(/([^{}]+)\{[^{}]*\}/g)].map(([, who]) => who.trim()).filter((who) => /^\.cp-[\w-]+$/.test(who))
+    expect(begun.length).toBeGreaterThan(200)
+    expect(begun.filter((who, i) => begun.indexOf(who) !== i)).toEqual([])
+  })
   it('go by what can be seen of a phone’s screen, never by vh, which is taller than it', () => {
     expect(rules.filter(([, x]) => /\d(\.\d+)?l?vh\b/.test(x)).map(([who]) => who)).toEqual([])
   })

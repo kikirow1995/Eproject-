@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { forTime, invoiced, invoicesOf, isToInvoice, nextFor, nextNumber, putAgainst, standingOf, toInvoice, vatOn, withMarkup, worthOf } from './charge'
+import { costOf, forTime, invoiced, invoicesOf, isToInvoice, nextFor, nextNumber, putAgainst, sentFor, standingOf, toInvoice, vatOn, waitingFrom, withMarkup, worthOf } from './charge'
 import { missing } from './archive'
 import { measure } from './measure'
 import { profits } from './profit'
@@ -9,7 +9,7 @@ const J = 'job'
 let n = 0
 const row = (x: object) => ({ id: `r${++n}`, created_at: '2027-01-04T09:00:00.000Z', updated_at: '2027-01-04T09:00:00.000Z', ...x })
 /** A job with whatever is on it. Each call makes a new one, as what is worked out is kept for as long as nothing changes. */
-function on(money: Partial<Money>, things: { times?: object[]; bills?: object[]; materials?: object[]; costs?: object[]; charges?: object[] } = {}, job: object = {}): All {
+function on(money: Partial<Money>, things: { times?: object[]; bills?: object[]; materials?: object[]; costs?: object[]; charges?: object[]; payments?: object[] } = {}, job: object = {}): All {
   const all = nothing()
   all.jobs[J] = { ...row({}), id: J, number: 'CP-27-0001', title: 'Fault finding', status: 'unfinished', staff: ['me'], client_id: null, returns: 0, ...job } as never
   all.money[J] = { ...row({}), id: J, basis: 'hourly', quote_pence: null, rate_pence: 4500, markup: 15, vat_rate: 20, invoice_pence: null, vat_pence: null, invoiced_on: null, paid_on: null, invoice_number: '', po_number: '', notes: '', ...money } as never
@@ -89,6 +89,18 @@ describe('what it counts for', () => {
     expect(profits(all).get(J)!.left).toBe(9000 + 1150 - 1000)
     expect(measure(all, '2027-01-01', '2027-01-31').find((m) => m.staff_id === 'me' && m.metric === 'value')!.value).toBe(101.5)
   })
+  it('has its margin in whole pence, so that what it is worth less what it has cost is what is shown', () => {
+    const all = on({ basis: 'price', quote_pence: 30000 }, { times: [time('2027-01-04', '08:00', '16:09'), time('2027-01-04', '08:00', '09:01')], materials: [{ name: 'Cable', qty: 2.5, pence: 33, state: 'used' }] })
+    all.pay.me = { ...row({}), id: 'me', cost_pence: 2145 } as never
+    // 8 h 09 and 1 h 01 at £21.45, and two and a half metres at 33p
+    expect(profits(all).get(J)).toMatchObject({ labour: 17482 + 2181, parts: 83, left: 30000 - 17482 - 2181 - 83 })
+  })
+  it('counts part of a metre to the penny, as the database does', () => {
+    // 2.3 at 45p is 103.5, which a computer makes 103.49999999999999
+    expect([costOf({ qty: 2.3, pence: 45 }), costOf({ qty: 1.1, pence: 35 }), costOf({ qty: -2.3, pence: 45 }), costOf({ qty: 8, pence: 1150 }), costOf({ qty: 3, pence: null })]).toEqual([104, 39, -104, 9200, 0])
+    const all = on({ basis: 'hourly', rate_pence: 4500, markup: 0 }, { materials: [{ name: 'Cable', qty: 2.3, pence: 45, state: 'used' }] })
+    expect([standingOf(all, J)!.sofar.materials, profits(all).get(J)!.parts]).toEqual([104, 104])
+  })
   it('is worth what was invoiced, once it is put away', () => {
     const all = on({ invoice_pence: 8000 }, { ...things, charges: [charge({ labour_pence: 8000 })] }, { status: 'closed' })
     expect(worthOf(all, J)).toBe(8000)
@@ -101,6 +113,14 @@ describe('what it counts for', () => {
     expect([isToInvoice(whole, J), toInvoice(whole, J)]).toEqual([false, 0])
     expect(missing(whole, whole.jobs[J]).some((x) => x.key === 'invoice')).toBe(false)
   })
+  it('is not said to be without an invoice when it has had one and more has been done since', () => {
+    expect(sentFor(on({}, things), J)).toBe('none')
+    expect(sentFor(on({ invoice_pence: 9000, invoiced_on: '2027-01-04' }, { ...things, charges: [charge({ labour_pence: 9000 })] }), J)).toBe('part')
+    expect(sentFor(on({ invoice_pence: 10150, invoiced_on: '2027-01-04' }, { ...things, charges: [charge({ labour_pence: 9000, material_pence: 1150 })] }), J)).toBe('all')
+    // at an agreed price it either has been or has not
+    expect(sentFor(on({ basis: 'price', quote_pence: 50000 }), J)).toBe('none')
+    expect(sentFor(on({ basis: 'price', quote_pence: 50000, invoice_pence: 50000, invoiced_on: '2027-01-04' }), J)).toBe('all')
+  })
 })
 
 describe('invoices', () => {
@@ -112,6 +132,15 @@ describe('invoices', () => {
   it('are paid the oldest first', () => {
     expect(invoicesOf(two, [{ pence: 8000 }]).map((x) => [x.charge.number, x.total, x.paid])).toEqual([['A', 6000, 6000], ['A-2', 12000, 2000]])
     expect(invoicesOf(two, []).map((x) => x.paid)).toEqual([0, 0])
+  })
+  it('are waited for from the day of the oldest that is not paid', () => {
+    const of = (payments: object[]) => waitingFrom(on({ invoice_pence: 15000, vat_pence: 3000, invoiced_on: '2027-01-09' }, { charges: two, payments }), J)
+    expect(of([])).toBe('2027-01-04')
+    expect(of([{ pence: 5999, on_day: '2027-01-06' }])).toBe('2027-01-04')
+    expect(of([{ pence: 6000, on_day: '2027-01-06' }])).toBe('2027-01-09')
+    // one invoice, which is all there is at an agreed price
+    expect(waitingFrom(on({ basis: 'price', invoice_pence: 50000, invoiced_on: '2027-01-07' }), J)).toBe('2027-01-07')
+    expect(waitingFrom(on({ basis: 'price' }), J)).toBeNull()
   })
   it('are numbered after the job', () => {
     expect(nextNumber('CP-1', [])).toBe('CP-1')

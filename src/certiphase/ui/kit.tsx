@@ -1,14 +1,17 @@
 // The ordinary pieces every page is made of.
 
 import { Check, ChevronRight, CircleAlert, CircleCheck, Eye, EyeOff, Info, Minus, Plus, Search as SearchIcon, TriangleAlert, X } from 'lucide-react'
-import { type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type InputHTMLAttributes, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type InputHTMLAttributes, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { useFile } from '../data/files'
 import { useCp, useRow } from '../data/store'
 import { STATUS } from '../model/jobs'
-import { penceOf, typed } from '../model/money'
-import type { ID, Staff, Status } from '../model/types'
+import { amountIn, penceOf, typed } from '../model/money'
+import { calledFor } from '../model/names'
+import type { Day, ID, Staff, Status } from '../model/types'
+import { today } from '../model/when'
 import { cls } from './cls'
-import { close as closeTop, open } from './nav'
+import { DayBox } from './liveday'
+import { asksFirst, close as closeTop, Held, open, Opened } from './nav'
 
 /** The time now, looked at again every so often. */
 export function useNow(every = 30000): number {
@@ -18,6 +21,21 @@ export function useNow(every = 30000): number {
     return () => clearInterval(t)
   }, [every])
   return now
+}
+
+/** The day that it is. A computer is left on overnight and a phone is put away with the app open: whatever asks for this is gone over again when the next day has begun. */
+export function useDay(): Day {
+  const [day, set] = useState(today)
+  useEffect(() => {
+    const look = () => set(today())
+    const t = setInterval(look, 60000)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [])
+  return day
 }
 
 export interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -141,7 +159,9 @@ export const initials = (name: string): string => {
   const w = name.trim().split(/\s+/)
   return ((w[0]?.[0] ?? '?') + (w.length > 1 ? (w.at(-1)![0] ?? '') : '')).toUpperCase()
 }
-export const firstName = (s: Pick<Staff, 'name'> | undefined): string => s?.name.trim().split(/\s+/)[0] || 'Unknown'
+/** An employee by their first name, told apart from any other who has the same one. */
+export const firstName = (s: { name: string; id?: ID } | undefined): string =>
+  calledFor(s?.name ?? '', s?.id ? Object.values(useCp.getState().all.staff).filter((x) => x.active && x.id !== s.id).map((x) => x.name) : []) || 'Unknown'
 export function Face({ who, size }: { who: ID | null | undefined; size?: 's' | 'l' | 'xl' }) {
   const s = useRow('staff', who)
   const url = useFile(s?.photo)
@@ -189,6 +209,18 @@ export function Note({ as = 'warn', children, more }: { as?: keyof typeof NOTES;
     </div>
   )
 }
+/** What went wrong with what was just pressed. It is brought into view: in a long form it is seldom beside the button. */
+export function Wrong({ words }: { words?: string }) {
+  const here = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (words) here.current?.scrollIntoView({ block: 'nearest' })
+  }, [words])
+  return words ? (
+    <div ref={here} role="alert">
+      <Note as="bad">{words}</Note>
+    </div>
+  ) : null
+}
 export const Empty = ({ icon, title, children, more }: { icon?: ReactNode; title: string; children?: ReactNode; more?: ReactNode }) => (
   <div className="cp-empty">
     {icon}
@@ -200,7 +232,7 @@ export const Empty = ({ icon, title, children, more }: { icon?: ReactNode; title
 
 // ── filling things in ──
 
-export function Field({ label, hint, bad, optional, children }: { label: string; hint?: ReactNode; bad?: string | false; optional?: boolean; children: (id: string) => ReactNode }) {
+export function Field({ label, hint, bad, optional, children }: { label: ReactNode; hint?: ReactNode; bad?: string | false; optional?: boolean; children: (id: string) => ReactNode }) {
   const id = useId()
   return (
     <div className="cp-field">
@@ -214,10 +246,10 @@ export function Field({ label, hint, bad, optional, children }: { label: string;
   )
 }
 type Plain = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>
-type WithLabel = { label: string; hint?: ReactNode; bad?: string | false; optional?: boolean }
+type WithLabel = { label: ReactNode; hint?: ReactNode; bad?: string | false; optional?: boolean }
 export const Text = ({ label, hint, bad, optional, value, set, ...rest }: WithLabel & Plain & { value: string; set: (v: string) => void }) => (
   <Field label={label} hint={hint} bad={bad} optional={optional}>
-    {(id) => <input id={id} className="cp-input" autoComplete="off" value={value} onChange={(e) => set(e.target.value)} aria-invalid={!!bad || undefined} {...rest} />}
+    {(id) => rest.type === 'date' ? <DayBox id={id} value={value} set={set} aria-invalid={!!bad || undefined} {...rest} /> : <input id={id} className="cp-input" autoComplete="off" value={value} onChange={(e) => set(e.target.value)} aria-invalid={!!bad || undefined} {...rest} />}
   </Field>
 )
 /** A password, which can be looked at while it is typed. */
@@ -236,9 +268,9 @@ export function Secret({ label, value, set, known, hint }: { label: string; valu
     </Field>
   )
 }
-export const Area = ({ label, hint, bad, optional, value, set, rows = 3, placeholder, autoFocus }: WithLabel & { value: string; set: (v: string) => void; rows?: number; placeholder?: string; autoFocus?: boolean }) => (
+export const Area = ({ label, hint, bad, optional, value, set, rows = 3, placeholder, autoFocus, disabled }: WithLabel & { value: string; set: (v: string) => void; rows?: number; placeholder?: string; autoFocus?: boolean; disabled?: boolean }) => (
   <Field label={label} hint={hint} bad={bad} optional={optional}>
-    {(id) => <textarea id={id} className="cp-input" rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus} onChange={(e) => set(e.target.value)} />}
+    {(id) => <textarea id={id} className="cp-input" rows={rows} value={value} placeholder={placeholder} autoFocus={autoFocus} disabled={disabled} onChange={(e) => set(e.target.value)} />}
   </Field>
 )
 export const Choose = <T extends string>({ label, hint, bad, optional, value, set, options, small }: WithLabel & { value: T; set: (v: T) => void; options: [T, string][]; small?: boolean }) => (
@@ -254,16 +286,28 @@ export const Choose = <T extends string>({ label, hint, bad, optional, value, se
     )}
   </Field>
 )
-/** An amount of money, kept in pence, and typed as anybody would. */
-export function Pounds({ label, hint, bad, optional, value, set, autoFocus, placeholder = '0' }: WithLabel & { value: number | null; set: (v: number | null) => void; autoFocus?: boolean; placeholder?: string }) {
+/** The words in a box for an amount that is kept in pence, and what to do with what is typed there. */
+export function useAmount(value: number | null, set: (v: number | null) => void, below?: boolean): [string, (said: string) => void] {
   const [text, setText] = useState(() => typed(value))
-  const wrong = penceOf(text) === undefined
   const last = useRef(value)
-  if (value !== last.current) {
-    // changed from outside, not by typing here
+  if (!Object.is(value, last.current)) {
+    // changed from outside, not by typing here. A nought that is kept as nothing stays: it may be the start of 0.50
     last.current = value
-    if (penceOf(text) !== value) setText(typed(value))
+    const is = penceOf(text) ?? null
+    if (is !== value && !(is === 0 && value === null)) setText(typed(value))
   }
+  return [text, (said) => {
+    const t = amountIn(said, below)
+    if (t === undefined) return
+    setText(t)
+    last.current = penceOf(t) ?? null
+    set(last.current)
+  }]
+}
+/** An amount of money, kept in pence, and typed as anybody would. */
+export function Pounds({ label, hint, bad, optional, value, set, autoFocus, placeholder = '0', below }: WithLabel & { value: number | null; set: (v: number | null) => void; autoFocus?: boolean; placeholder?: string; /** It can be less than nothing, as on a credit note. */ below?: boolean }) {
+  const [text, put] = useAmount(value, set, below)
+  const wrong = penceOf(text) === undefined
   return (
     <Field label={label} hint={hint} bad={wrong ? 'Enter an amount, for example 240 or 12.50.' : bad} optional={optional}>
       {(id) => (
@@ -278,14 +322,7 @@ export function Pounds({ label, hint, bad, optional, value, set, autoFocus, plac
             value={text}
             placeholder={placeholder}
             aria-invalid={wrong || undefined}
-            onChange={(e) => {
-              setText(e.target.value)
-              const p = penceOf(e.target.value)
-              if (p !== undefined) {
-                last.current = p
-                set(p)
-              }
-            }}
+            onChange={(e) => put(e.target.value)}
           />
         </div>
       )}
@@ -309,14 +346,57 @@ export const Tick = ({ on, set, children, className, disabled }: { on: boolean; 
     <span className="cp-grow">{children}</span>
   </button>
 )
-export function Stepper({ value, set, step = 1, min = 0, max = 999, show = String, label }: { value: number; set: (v: number) => void; step?: number; min?: number; max?: number; show?: (v: number) => ReactNode; label: string }) {
-  const to = (v: number) => set(Math.min(max, Math.max(min, Math.round(v * 100) / 100)))
+/** What somebody means by a number they have typed: 1,250 is over a thousand, and 1,5 is how some phones put one and a half. */
+export const numberIn = (t: string): number | undefined => {
+  const n = Number(/^\s*[1-9]\d{0,2}(,\d{3})+(\.\d*)?\s*$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.'))
+  return t.trim() && Number.isFinite(n) ? n : undefined
+}
+/** Can this stand where a number goes, while it is typed? */
+export const isNumeral = (t: string): boolean => /^[.,]?$/.test(t) || (/^[\d.,]+$/.test(t) && numberIn(t) !== undefined)
+/** A number, a step at a time. A bare one can be typed as well, as forty metres of cable is a lot of presses. `show`: how it is put into words, where it is not bare. `parts`: there can be half of one. */
+export function Stepper({ value, set, step = 1, min = 0, max = 9999, show, parts, label }: { value: number; set: (v: number) => void; step?: number; min?: number; max?: number; show?: (v: number) => ReactNode; parts?: boolean; label: string }) {
+  const nearest = parts || step % 1 ? 100 : 1
+  const within = (v: number) => Math.min(max, Math.max(min, Math.round(v * nearest) / nearest))
+  // what is typed is left as it is until they have finished with it
+  const [text, setText] = useState<string>()
+  const to = (v: number) => {
+    setText(undefined)
+    set(within(v))
+  }
+  const done = () => {
+    const n = numberIn(text ?? '')
+    setText(undefined)
+    if (n !== undefined && within(n) !== value) set(within(n))
+  }
   return (
     <div className="cp-step" role="group" aria-label={label}>
       <button type="button" aria-label="Less" onClick={() => to(value - step)} disabled={value <= min}>
         <Minus size={18} />
       </button>
-      <output>{show(value)}</output>
+      {show ? (
+        <output>{show(value)}</output>
+      ) : (
+        <input
+          className="cp-num"
+          inputMode={parts ? 'decimal' : 'numeric'}
+          autoComplete="off"
+          aria-label={label}
+          value={text ?? String(value)}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => {
+            setText(e.target.value)
+            const n = numberIn(e.target.value)
+            if (n !== undefined && within(n) === n) set(n)
+          }}
+          onKeyDown={(e) => {
+            // one that has to be put right first is seen before the form goes
+            if (e.key !== 'Enter' || text === undefined || numberIn(text) === value) return
+            e.preventDefault()
+            done()
+          }}
+          onBlur={done}
+        />
+      )}
       <button type="button" aria-label="More" onClick={() => to(value + step)} disabled={value >= max}>
         <Plus size={18} />
       </button>
@@ -358,18 +438,28 @@ export function Who({ value, set, among, one, label = 'Employees' }: { value: ID
           </Chip>
         )
       })}
+      {!among.length && <span className="cp-hint">Add your employees first.</span>}
     </div>
   )
 }
 /** Something that can be typed over where it stands, and is saved when it is left. */
-export function Live({ value, save, area, ...rest }: Plain & { value: string; save: (v: string) => void; area?: boolean }) {
+export function Live({ value, save, area, must, ...rest }: Plain & { value: string; save: (v: string) => void; area?: boolean; /** There is always something in it: left empty, what was there comes back. */ must?: boolean }) {
   const [text, setText] = useState(value)
   const [had, setHad] = useState(value)
   if (had !== value) {
     setHad(value)
-    setText(value)
+    // changed on another device: what is being typed here is not taken away for it
+    if (text.trim() === had.trim()) setText(value)
   }
-  const done = () => text.trim() !== value.trim() && save(text.trim())
+  const done = () => {
+    const now = text.trim()
+    if (must && !now) setText(value)
+    else if (now !== value.trim()) save(now)
+  }
+  // Back takes the whole page away with the box in it, which the box is not told of
+  const last = useRef(done)
+  useEffect(() => void (last.current = done))
+  useEffect(() => () => void last.current(), [])
   return area ? (
     <textarea className="cp-input" rows={3} value={text} onChange={(e) => setText(e.target.value)} onBlur={done} placeholder={rest.placeholder} aria-label={rest['aria-label']} />
   ) : (
@@ -385,6 +475,8 @@ export function Sheet({ title, children, foot, wide, mid, more, onClose, form, l
   const touched = useRef(false)
   // boxes with a button of their own beside them: once sent they are cleared or gone, and there is nothing left to lose
   const own = useRef(new Set<HTMLInputElement>())
+  /** How much is still on its way in. */
+  const [held, hold] = useReducer((n: number, by: number) => n + by, 0)
   const id = useId()
   const shut = () => (onClose ?? closeTop)()
   const ask = () => {
@@ -396,17 +488,19 @@ export function Sheet({ title, children, foot, wide, mid, more, onClose, form, l
     const was = document.activeElement as HTMLElement | null
     const el = box.current!
     // on a phone the keyboard is not brought up until it is asked for
-    const first = el.querySelector<HTMLElement>('[autofocus]') ?? (matchMedia('(pointer: fine)').matches ? el.querySelector<HTMLElement>('.cp-sheet-body input:not([type="file"], [type="date"], [type="time"], [type="range"], [type="color"], :disabled), .cp-sheet-body textarea:not(:disabled)') : null)
+    const first = el.querySelector<HTMLElement>('[autofocus]') ?? (matchMedia('(pointer: fine)').matches ? el.querySelector<HTMLElement>('.cp-sheet-body input:not([type="file"], [type="date"], [type="time"], [type="range"], [type="color"], .cp-step input, :disabled), .cp-sheet-body textarea:not(:disabled)') : null)
     ;(first ?? el).focus({ preventScroll: true })
     return () => was?.focus?.({ preventScroll: true })
   }, [])
   // where the page has lost its place, such as after what was pressed has gone, Escape still closes what is on top
   const asks = useRef(ask)
   useEffect(() => void (asks.current = ask))
+  const layer = useContext(Opened)
+  useEffect(() => asksFirst(layer, () => asks.current()), [layer])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || box.current?.contains(e.target as Node)) return
-      if ([...document.querySelectorAll('.cp-over')].at(-1) === box.current?.parentElement) asks.current()
+      if ([...document.querySelectorAll('.cp-over, .cp-look')].at(-1) === box.current?.parentElement) asks.current()
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -453,11 +547,11 @@ export function Sheet({ title, children, foot, wide, mid, more, onClose, form, l
           style={{ display: 'contents' }}
           onSubmit={(e) => {
             e.preventDefault()
-            form?.()
+            if (!held) form?.()
           }}
         >
-          <div className="cp-sheet-body">{children}</div>
-          {foot && <div className="cp-sheet-foot">{foot}</div>}
+          <div className="cp-sheet-body"><Held value={hold}>{children}</Held></div>
+          {foot && <div className="cp-sheet-foot" inert={held > 0}>{foot}</div>}
           {form && <button type="submit" hidden />}
         </Body>
       </div>

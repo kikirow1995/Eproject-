@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { amount, periodOf, nextPeriod, resultFor, paidBy, worth } from './bonus'
 import { CHOICES, choicesOf } from './choices'
-import { bankHolidays, easter } from './holidays'
-import { expected, lookAt, weekFor, worked } from './hours'
+import { bankHolidays, closures, daysOfWork, easter } from './holidays'
+import { breakFor, expected, lookAt, total, weekFor, worked } from './hours'
 import { inTurn, jobMatches, mapTo, matches, midway, nextNumber, placeOf, toPick, whatsappTo } from './jobs'
-import { balance, daysIll, half, holidayLeft, leaveYear, needsFitNote, workingDays } from './leave'
-import { penceOf, pounds, poundsShort } from './money'
-import type { Bonus, Client, Job, Leave, Person, Settings, Time, Visit } from './types'
+import { balance, comesTo, covers, daysIll, half, holidayLeft, illIn, inTheWay, leaveYear, needsFitNote, takes, within, workingDays } from './leave'
+import { amountIn, atRate, leftAfter, penceOf, pounds, poundsShort, rateOf, vatAt } from './money'
+import type { Bonus, Client, Job, Leave, Money, Person, Settings, Time, Visit } from './types'
 import { addMonths, ago, at, between, daysBetween, monday, monthOf, near, range, saying, span, weekday } from './when'
 
 const person = (x: Partial<Person> = {}): Person => ({ id: 'a', created_at: '', updated_at: '', email: '', started_on: null, left_on: null, days: [1, 2, 3, 4, 5], day_start: '08:00', day_end: '16:30', break_mins: 30, leave_days: 28, leave_extra: {}, address: '', postcode: '', kin_name: '', kin_phone: '', kin_is: '', sizes: {}, ...x })
@@ -72,6 +72,34 @@ describe('bank holidays', () => {
   })
 })
 
+describe('days of work in a row', () => {
+  const some = (from: string, many: number, works = [1, 2, 3, 4, 5], shut: string[] = []) => daysOfWork(from, many, works, { ...CHOICES, shut: shut.map((on) => ({ on, name: 'Closed', counts: true })) })
+  it('steps over the weekend, bank holidays and the days the company is shut', () => {
+    expect(some('2026-12-24', 5)).toEqual(['2026-12-24', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-04'])
+    expect(some('2027-01-04', 2, undefined, ['2027-01-05'])).toEqual(['2027-01-04', '2027-01-06'])
+    expect(some('2027-01-09', 1)).toEqual(['2027-01-09'])
+  })
+  it('knows the bank holidays however long it goes on for, as for somebody who only works on Mondays', () => {
+    const mondays = some('2027-01-04', 20, [1])
+    expect(mondays.slice(11, 13)).toEqual(['2027-03-22', '2027-04-05'])
+    expect([mondays.length, mondays.at(-1)]).toEqual([20, '2027-06-07'])
+  })
+  it('comes to an end for somebody with no days of their own', () => {
+    expect(some('2027-01-08', 3, [])).toEqual(['2027-01-08', '2027-01-09', '2027-01-10'])
+  })
+})
+
+describe('days that the company is closed', () => {
+  const day = (on: string, name = 'Christmas closure', counts = true) => ({ on, name, counts })
+  it('are one closure where they follow on from each other and are called the same, over the end of a year as well', () => {
+    expect(closures([day('2027-01-01'), day('2026-12-30'), day('2026-12-31'), day('2027-06-04', 'Works outing', false)])).toEqual([{ from: '2026-12-30', to: '2027-01-01', name: 'Christmas closure', counts: true }, { from: '2027-06-04', to: '2027-06-04', name: 'Works outing', counts: false }])
+  })
+  it('are not where there is a day between them, or one is taken out of the holiday and the next is not', () => {
+    expect(closures([day('2026-12-29'), day('2026-12-31')]).map((x) => [x.from, x.to])).toEqual([['2026-12-29', '2026-12-29'], ['2026-12-31', '2026-12-31']])
+    expect(closures([day('2026-12-30'), day('2026-12-31', 'Christmas closure', false)])).toHaveLength(2)
+  })
+})
+
 describe('leave', () => {
   const p = person()
   it('counts working days only', () => {
@@ -99,6 +127,23 @@ describe('leave', () => {
     expect(balance(p, [leave('2027-06-07', '2027-06-11')], CHOICES, '2027-06-09')).toMatchObject({ taken: 3, booked: 2 })
     expect(balance(p, [leave('2027-12-29', '2028-01-07', { days: 7 })], CHOICES, '2027-06-09').booked).toBe(3)
   })
+  it('says what has been taken and what is booked by today, whichever year is looked at', () => {
+    // on 5 January 2028: a week in June 2027 has gone, and one over the new year is half way through
+    const had = [leave('2027-06-07', '2027-06-11'), leave('2027-12-29', '2028-01-07'), leave('2028-06-05', '2028-06-09')]
+    const look = (year: string) => balance(p, had, CHOICES, `${year}-01-01`, '2028-01-05')
+    // the 29th, 30th and 31st. Christmas Day and Boxing Day 2027 are taken on the 27th and 28th
+    expect(look('2027')).toMatchObject({ taken: 8, booked: 0, left: 12 })
+    // New Year’s Day is a Saturday, so Monday the 3rd is the holiday: the 4th and 5th have gone, and the 6th and 7th have not
+    expect(look('2028')).toMatchObject({ taken: 2, booked: 7 })
+    expect(look('2029')).toMatchObject({ taken: 0, booked: 0 })
+    // a year ago, all of it was still to come
+    expect(balance(p, had, CHOICES, '2027-01-01', '2026-12-15')).toMatchObject({ taken: 0, booked: 8 })
+  })
+  it('does not count holiday from after somebody has left', () => {
+    // half of the year, and three of the days that were booked: the rest was for when they had gone
+    const b = balance(person({ left_on: '2027-06-30' }), [leave('2027-06-28', '2027-07-09', { days: 10 }), leave('2027-08-02', '2027-08-06', { days: 5 })], CHOICES, '2027-05-10')
+    expect(b).toMatchObject({ whole: 14, banks: 5, taken: 0, booked: 3, left: 6 })
+  })
   it('keeps to what was agreed when somebody changes their hours', () => {
     expect(balance(person({ days: [1, 2] }), [leave('2027-01-04', '2027-01-08', { days: 5 })], CHOICES, '2027-05-10').taken).toBe(5)
   })
@@ -123,6 +168,57 @@ describe('leave', () => {
     expect(needsFitNote({ ...s, to_on: '2027-01-11' })).toBe(true)
     expect(needsFitNote({ ...s, to_on: '2027-01-11', file_id: 'x' })).toBe(false)
   })
+  it('comes to what it was agreed as, but sickness to what it has turned out to be', () => {
+    expect(comesTo(leave('2027-01-04', '2027-01-08', { days: 4 }), person(), CHOICES)).toBe(4)
+    expect(comesTo(leave('2027-01-04', '2027-01-08', { days: 4, state: 'asked' }), person(), CHOICES)).toBe(5)
+    // put down for a day when they rang in, and it was three
+    expect(comesTo(leave('2027-01-04', '2027-01-06', { kind: 'sick', days: 1 }), person(), CHOICES)).toBe(3)
+  })
+  it('takes the whole of a day, half of it, or none', () => {
+    const l = leave('2027-01-04', '2027-01-06', { from_half: true })
+    expect(['2027-01-03', '2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07'].map((d) => covers(l, d))).toEqual([undefined, 'half', 'whole', 'whole', undefined])
+    expect(covers(leave('2027-01-04', '2027-01-04', { from_half: true }), '2027-01-04')).toBe('half')
+    expect(covers({ ...l, to_half: true }, '2027-01-06')).toBe('half')
+  })
+  it('is shared out where it goes over the end of a month', () => {
+    // Thursday 28 January to Tuesday 2 February, off from midday on the first day
+    const l = leave('2027-01-28', '2027-02-02', { from_half: true, days: 3.5 })
+    expect(within(l, '2027-01-01', '2027-01-31', person(), CHOICES)).toBe(1.5)
+    expect(within(l, '2027-02-01', '2027-02-28', person(), CHOICES)).toBe(2)
+    // all of it inside is what it was agreed as
+    expect(within({ ...l, days: 3 }, '2027-01-01', '2027-03-31', person(), CHOICES)).toBe(3)
+  })
+  it('says what a holiday would take out of each leave year, and what is then left of it', () => {
+    // over the new year: two days before it, New Year’s Day, which nobody works, and three days after
+    const had = [leave('2026-08-03', '2026-08-21', { days: 15 }), leave('2027-06-07', '2027-06-08', { state: 'asked' })]
+    const t = takes(leave('2026-12-30', '2027-01-06'), person(), had, CHOICES)
+    expect(t.map((x) => [x.year.key, x.days, x.left])).toEqual([['2026', 2, 3], ['2027', 3, 15]])
+    expect(takes(leave('2027-01-09', '2027-01-10'), person(), had, CHOICES)).toEqual([])
+  })
+  it('knows what is in the way of saying yes to it', () => {
+    const visit = (id: string, starts: string, ends: string, x: Partial<Visit> = {}) => ({ id, kind: 'job', job_id: 'j', staff: ['a'], starts, ends, all_day: false, ...x }) as Visit
+    const visits = [
+      visit('last night', at('2027-01-18', '22:00'), at('2027-01-19', '02:00')),
+      visit('first morning', at('2027-01-19', '08:00'), at('2027-01-19', '10:00')),
+      visit('all day', at('2027-01-20', '00:00'), at('2027-01-20', '23:59'), { all_day: true, kind: 'training', job_id: null }),
+      visit('their own', at('2027-01-20', '09:00'), at('2027-01-20', '10:00'), { kind: 'own', job_id: null }),
+      visit('somebody else’s', at('2027-01-20', '09:00'), at('2027-01-20', '10:00'), { staff: ['b'] }),
+      visit('after', at('2027-01-22', '08:00'), at('2027-01-22', '10:00')),
+    ]
+    const l = leave('2027-01-19', '2027-01-21', { state: 'asked' })
+    const others = [leave('2027-01-21', '2027-01-25', { staff_id: 'b' }), leave('2027-01-20', '2027-01-20', { staff_id: 'c', state: 'asked' }), leave('2027-01-22', '2027-01-22', { staff_id: 'd' })]
+    const way = inTheWay(l, visits, [...others, l], person(), CHOICES)
+    // the night before is over by the morning they are off, and is worked as part of that day
+    expect(way.visits.map((v) => v.id)).toEqual(['first morning', 'all day'])
+    expect([way.off, way.over]).toEqual([['b'], 0])
+    // eighteen of the twenty there are have gone already
+    expect(inTheWay(l, [], [leave('2027-03-01', '2027-03-24', { days: 18 })], person(), CHOICES).over).toBe(1)
+    expect(inTheWay({ ...l, kind: 'family' }, [], [leave('2027-03-01', '2027-03-24', { days: 18 })], person(), CHOICES).over).toBe(0)
+  })
+  it('counts a day off sick once, and only in the year that it is in', () => {
+    const s = (from: string, to: string) => leave(from, to, { kind: 'sick' })
+    expect(illIn([s('2026-12-30', '2027-01-03'), s('2027-02-01', '2027-02-02'), s('2027-02-02', '2027-02-03'), leave('2027-05-10', '2027-05-14')], '2027-01-01', '2027-12-31')).toBe(6)
+  })
 })
 
 describe('hours', () => {
@@ -138,13 +234,55 @@ describe('hours', () => {
     expect(w.days[2].hours).toBe(4)
     expect(weekFor(all, 'b', '2027-01-08').state).toBe('none')
   })
+  it('is sent in once everything that is finished has been, though they are at work now', () => {
+    const [sent, now, later] = [time(at('2027-01-04', '08:00'), at('2027-01-04', '16:00'), { state: 'sent' }), time(at('2027-01-05', '08:00'), null, { state: 'open' }), time(at('2027-01-05', '08:00'), at('2027-01-05', '12:00'), { state: 'open' })]
+    const state = (...times: Time[]) => weekFor(times, 'a', '2027-01-05', Date.parse(at('2027-01-05', '10:00'))).state
+    expect([state(sent, now), state(sent, later), state(now)]).toEqual(['sent', 'open', 'open'])
+  })
   it('says what wants a second look', () => {
     const w = weekFor([time(at('2027-01-04', '06:00'), at('2027-01-04', '19:00')), time(at('2027-01-04', '18:00'), at('2027-01-04', '20:00')), time(at('2027-01-09', '08:00'), at('2027-01-09', '10:00'))], 'a', '2027-01-08')
-    expect(lookAt(w, person())).toEqual(['Monday: overlapping entries', 'Monday: over 12 hours', 'Saturday: outside normal working days'])
+    expect(lookAt(w, person())).toEqual(['Monday: overlapping entries, over 12 hours', 'Saturday: outside normal working days'])
+  })
+  it('minds no day in particular for somebody with no days of their own', () => {
+    const w = weekFor([time(at('2027-01-09', '08:00'), at('2027-01-09', '10:00'))], 'a', '2027-01-08')
+    expect([lookAt(w, person({ days: [] })), expected(person({ days: [] }))]).toEqual([[], 0])
+  })
+  it('looks at a night with the morning after it, and does not mind one that starts as another ends', () => {
+    const night = time(at('2027-01-04', '22:00'), at('2027-01-05', '02:00'))
+    expect(lookAt(weekFor([night, time(at('2027-01-05', '01:30'), at('2027-01-05', '05:00'))], 'a', '2027-01-08'), person())).toEqual(['Monday: overlapping entries'])
+    // the same moment, as the account spells it
+    expect(lookAt(weekFor([night, time(at('2027-01-05', '02:00').replace('.000Z', '+00:00'), at('2027-01-05', '05:00'))], 'a', '2027-01-08'), person())).toEqual([])
+    expect(weekFor([night], 'a', '2027-01-08').days.map((d) => d.hours)).toEqual([4, 0, 0, 0, 0, 0, 0])
+  })
+  it('looks at a Sunday night with the Monday of the next week', () => {
+    const night = time(at('2027-01-10', '22:00'), at('2027-01-11', '02:00'))
+    const early = time(at('2027-01-11', '01:00'), at('2027-01-11', '05:00'))
+    const week = (day: string, ...some: Time[]) => weekFor(some, 'a', day)
+    expect(lookAt(week('2027-01-08', night, early), person({ days: [1, 2, 3, 4, 5, 6, 7] }))).toEqual(['Sunday: overlapping entries'])
+    // it is none of the hours of the week, and somebody else’s is nothing to do with it
+    expect([week('2027-01-08', night, early).hours, week('2027-01-08', night, early).times.length]).toEqual([4, 1])
+    expect(lookAt(week('2027-01-08', night, { ...early, staff_id: 'b' }), person({ days: [1, 2, 3, 4, 5, 6, 7] }))).toEqual([])
+  })
+  it('adds up to what is shown for each of them', () => {
+    // 61.4 and 61.4 minutes are an hour and a minute twice, and not two hours and three minutes
+    const t = (m: string) => time(`2027-01-04T${m}:00:00.000Z`, `2027-01-04T${String(Number(m) + 1).padStart(2, '0')}:01:24.000Z`)
+    expect(worked(t('08')) * 60).toBeCloseTo(61)
+    expect(total([t('08'), t('10')]) * 60).toBeCloseTo(122)
+  })
+  it('starts with the break that they usually have, once they have been at it long enough', () => {
+    expect([2, 6, 6.5, 12].map((h) => breakFor(h, 45))).toEqual([0, 0, 45, 45])
+    expect(breakFor(9, 0)).toBe(0)
+  })
+  it('knows how long somebody on nights is there', () => {
+    expect(expected(person({ day_start: '22:00', day_end: '06:00', break_mins: 30, days: [1, 2, 3, 4] }))).toBe(30)
   })
 })
 
 describe('bonuses', () => {
+  it('pays so much for each hour to the penny, with half a one up', () => {
+    // from the first hour on, £1.50 for each: 2.35 hours more than that is 352.5 pence
+    expect(worth({ pays: 'per', per_pence: 150, at_least: 0, metric: 'hours' }, [{ at: 1, pence: 150 }], 3.35).pence).toBe(150 + 353)
+  })
   const none = { targets: [], counts: [], answers: [], ticks: [] }
   const b = (x: Partial<Bonus>): Bonus => ({ id: 'b', created_at: '', updated_at: '', name: 'Jobs', metric: 'jobs', period: 'month', who: 'each', staff: [], steps: [{ at: 20, pence: 17500 }, { at: 12, pence: 5000 }, { at: 16, pence: 10000 }], pays: 'top', per_pence: 0, paid_by: 'wages', paid_how: '', unit: '', at_least: 0, note: '', icon: '', active: true, sort: 0, checks: [], ...x })
   it('pays the highest step reached', () => {
@@ -188,6 +326,9 @@ describe('bonuses', () => {
     expect(amount(b({}), 1)).toBe('1 job')
     expect(amount(b({ metric: 'value' }), 12400.4)).toBe('£12,400')
     expect(amount(b({ metric: 'on_time' }), 92.3)).toBe('92%')
+    // what has not been reached yet does not look as if it had been
+    expect([amount(b({ metric: 'on_time' }), 94.59), amount(b({ metric: 'value' }), 12399.6), amount(b({ metric: 'hours' }), 39.97)]).toEqual(['94%', '£12,399', '39.9 hours'])
+    expect([amount(b({ metric: 'on_time' }), 95), amount(b({ metric: 'hours' }), 7.3), amount(b({ metric: 'hours' }), 1.1)]).toEqual(['95%', '7.3 hours', '1.1 hours'])
     expect(amount(b({ metric: 'count', unit: 'toolbox talks' }), 3)).toBe('3 toolbox talks')
   })
 })
@@ -201,6 +342,8 @@ describe('jobs', () => {
     expect(nextNumber(s, 2028)).toBe('CP-28-0001')
     expect(nextNumber({ ...s, job_restart: false }, 2028)).toBe('CP-28-0142')
     expect(nextNumber({ ...s, job_year: false, job_prefix: '', job_digits: 3 }, 2028)).toBe('142')
+    // one that came in with a number of its own is stepped over, as the database does it
+    expect(nextNumber(s, 2027, [{ number: 'cp-27-0142' }, { number: 'CP-27-0143' }, { number: 'CP-27-0145' }])).toBe('CP-27-0144')
   })
   it('finds one by anything on it', () => {
     for (const q of ['142', 'cp27', 'patel board'.split(' ')[0], 'elm leeds', 'ls1', 'consumer patel', '900123', 'CP-27-0142']) expect(jobMatches(q, j, c), q).toBe(true)
@@ -216,6 +359,13 @@ describe('jobs', () => {
   })
   it('fills in whatever has not been chosen', () => {
     expect(choicesOf({ ...s, data: { mile_pence: 50, leave: { days: 25 } as never } })).toMatchObject({ mile_pence: 50, leave: { days: 25, starts: '01-01' }, day: { start: '08:00' } })
+  })
+  it('gives Northern Ireland its own two bank holidays, however it was put down', () => {
+    for (const where of ['ireland', 'ni']) {
+      const { leave } = choicesOf({ ...s, data: { leave: { where } as never } })
+      expect(bankHolidays(2027, leave.where).map((x) => x.name), where).toEqual(expect.arrayContaining(['St Patrick’s Day', 'Battle of the Boyne']))
+    }
+    expect(bankHolidays(2027, choicesOf(s).leave.where)).toHaveLength(8)
   })
   it('puts them in the order they are to be done', () => {
     const j = (id: string, x: Partial<Job> = {}) => ({ id, status: 'booked', urgent: false, created_at: id, ...x }) as Job
@@ -242,5 +392,36 @@ describe('money', () => {
     expect([0, 1250, 124000, -500, 123456789].map(pounds)).toEqual(['£0', '£12.50', '£1,240', '−£5', '£1,234,567.89'])
     expect([124000, 1240000, 12400000].map(poundsShort)).toEqual(['£1,240', '£12.4k', '£124k'])
     expect(['£1,240', '12.5', '.99', '', 'ten', '1.234'].map(penceOf)).toEqual([124000, 1250, 99, null, undefined, undefined])
+    // the number pad of a phone in another language has a comma where the full stop is: £5,50 is not £550
+    for (const [t, n] of [['5,50', 550], ['5,5', 550], ['12,', 1200], ['0,99', 99], [',99', 99], ['1,250', 125000], ['1,250.5', 125050], ['1,250,000', 125000000], ['12,500', 1250000], ['-8,40', -840], ['1 250,50', 125050]] as const) expect([t, penceOf(t)]).toEqual([t, n])
+    for (const t of ['0,500', '1,2500', '1,2,3', '1.250,50', '5.005', '5..', '.', ',', '-']) expect([t, penceOf(t)]).toEqual([t, undefined])
+  })
+  it('takes only what can be part of an amount, so that what stands there is what is saved', () => {
+    for (const [t, box] of [['5.00', '5.00'], ['1o0', '10'], ['£1,240.00', '£1,240.00'], ['1240 GBP', '1240 '], ['ten', ''], ['-50', '50'], ['.', '.'], ['', '']] as const) expect([t, amountIn(t)]).toEqual([t, box])
+    // nothing can come of these, so the box stays as it was
+    for (const t of ['5.005', '1.2.3', '1,2500']) expect([t, amountIn(t)]).toEqual([t, undefined])
+    expect(amountIn('-50', true)).toBe('-50')
+  })
+  it('is so much for each mile, with half a penny up', () => {
+    // 103.5, 13.5, 1.5 and 4,522.5 pence, and three that do not come to a half
+    expect([2.3, 0.3, 100.5].map((n) => atRate(n, 45))).toEqual([104, 14, 4523])
+    expect([atRate(0.1, 15), atRate(12, 45), atRate(12.34, 45), atRate(0, 45), atRate(1.1, 45)]).toEqual([2, 540, 555, 0, 50])
+    // each tenth of a mile up to five hundred, against the same sum in whole numbers
+    const wrong = Array.from({ length: 5000 }, (_, i) => i + 1).filter((tenths) => atRate(tenths / 10, 45) !== Math.floor((tenths * 45 + 5) / 10))
+    expect(wrong).toEqual([])
+  })
+  it('knows what rate the VAT on an invoice is at', () => {
+    const at = (invoice_pence: number | null, vat_pence: number | null) => rateOf({ invoice_pence, vat_pence })
+    expect([at(124000, 24800), at(124000, 6200), at(124000, 0)]).toEqual([20, 5, 0])
+    // to the nearest penny
+    expect(at(12345, vatAt(12345, 20))).toBe(20)
+    // one of its own, one that has not been put down, and one on nothing
+    expect([at(124000, 10000), at(124000, null), at(null, 0)]).toEqual([undefined, undefined, undefined])
+  })
+  it('knows what is left of an invoice after a payment, and after one that is given back', () => {
+    const left = (had: number[], pence: number) => leftAfter({ invoice_pence: 8000, vat_pence: 1600 } as Money, had.map((x) => ({ pence: x })), pence)
+    expect([left([], 5000), left([5000], 4600), left([5000], 5000)]).toEqual([4600, 0, -400])
+    // too much came in, and that is what is given back: there is nothing left to pay
+    expect([left([12000], 0), left([12000], -2400), left([9600], -1000)]).toEqual([-2400, 0, 1000])
   })
 })

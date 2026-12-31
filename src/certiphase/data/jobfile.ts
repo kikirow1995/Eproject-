@@ -2,7 +2,8 @@
 // certificate, invoice and paper, in folders. Only the creator has this, as it has the money in it.
 
 import { bitsOf } from '../model/archive'
-import { called, clientOf } from '../model/jobs'
+import { called, certName, clientOf } from '../model/jobs'
+import { originalOf } from '../model/own'
 import type { Filed, FileKind, ID } from '../model/types'
 import { dayOf } from '../model/when'
 import { blobOf } from './files'
@@ -18,20 +19,23 @@ const endOf = (f: Filed) => (/\.([a-z0-9]{2,5})$/i.exec(f.path) ?? /\.([a-z0-9]{
 /** What a camera or a phone calls a photo says nothing about it. */
 const meansNothing = (s: string) => !s || /^(img|dsc|pxl|image|photo|scan|screenshot|whatsapp image)?[\s_()-]*[\d\s_.()-]*$/i.test(s)
 
-/** Every file on a job, and what each is to be called. */
-export function filesOf(id: ID): { f: Filed; name: string }[] {
+/** Every file on a job, where it is kept, and what each is to be called. */
+export function filesOf(id: ID): { f: Filed; path: string; name: string }[] {
   const { all } = useCp.getState()
   const bits = bitsOf(all)
-  const out: { f: Filed; name: string }[] = []
+  const out: { f: Filed; path: string; name: string }[] = []
   const names = new Set<string>()
   const used = new Set<ID>()
   const put = (file: ID | null | undefined, name: (f: Filed) => string) => {
     const f = file ? all.files[file] : undefined
     if (!f || used.has(f.id)) return
     used.add(f.id)
-    out.push({ f, name: apart(names, `${name(f)}.${endOf(f)}`) })
+    out.push({ f, path: f.path, name: apart(names, `${name(f)}.${endOf(f)}`) })
+    // one that was completed in another app and is the company's own now: the PDF it came from is what was signed, so it goes in beside it
+    const was = originalOf(f)
+    if (was) out.push({ f, path: was.path, name: apart(names, `${name(f)} (original).pdf`) })
   }
-  for (const c of bits.certs.get(id) ?? []) put(c.file_id, () => `Certificates/${fileName([/\(([^)]+)\)/.exec(c.kind)?.[1] ?? c.kind, c.number, c.superseded && '(superseded)'].filter(Boolean).join(' '))}`)
+  for (const c of bits.certs.get(id) ?? []) put(c.file_id, () => `Certificates/${fileName(certName(c) + (c.superseded ? ' (superseded)' : ''))}`)
   for (const b of bits.bills.get(id) ?? []) [b.file_id, ...b.pages].forEach((p, i) => put(p, () => `Supplier invoices/${fileName([b.supplier || 'Supplier', b.number || b.dated].filter(Boolean).join(' '))}${i ? ` page ${i + 1}` : ''}`))
   for (const c of bits.costs.get(id) ?? []) [c.file_id, ...c.pages].forEach((p, i) => put(p, () => `Expenses/${fileName([c.on_day, all.staff[c.staff_id]?.name, c.note].filter(Boolean).join(' '))}${i ? ` page ${i + 1}` : ''}`))
   const count = new Map<string, number>()
@@ -62,7 +66,7 @@ export async function jobFile(id: ID, step: (done: number, of: number) => void =
     Array.from({ length: 4 }, async () => {
       for (let x = line.shift(); x; x = line.shift()) {
         try {
-          got.push({ name: `${top}/${x.name}`, blob: await blobOf(x.f.path), at: new Date(x.f.created_at) })
+          got.push({ name: `${top}/${x.name}`, blob: await blobOf(x.path, false), at: new Date(x.f.created_at) })
         } catch {
           lost.push(x.name)
         }

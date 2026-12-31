@@ -8,9 +8,9 @@ import { CERT_KINDS } from '../certiphase/model/choices'
 import type { Client, Job } from '../certiphase/model/types'
 import { DEMO_ID } from '../model/demoid'
 import { newProject } from '../model/ops'
-import type { Certificate, ProjectMeta } from '../model/types'
+import type { Certificate, PaperLine, ProjectMeta } from '../model/types'
 import { issuedOn } from './certiphaseCerts'
-import { drawnFrom, projectFor } from './certiphaseJobs'
+import { drawnFrom, jobsThere, papersFrom, papersOn, projectFor, putRight } from './certiphaseJobs'
 import { A, newDevice, page, signIn } from './devices'
 import { fakeServer, person } from './fakeServer'
 import { inEProject, onTeam, type Standing } from './state'
@@ -40,6 +40,99 @@ describe('jobs that are here, listed there', () => {
     expect(all.map((d) => [d.id, !!d.sample])).toEqual([['j1', false], [DEMO_ID, true], ['j4', false]])
     expect(all[0]).toEqual({ id: 'j1', name: 'Rewire', ref: 'CP-1', client: 'Mrs Bell', address: '12 High Street\nLeeds', postcode: 'LS1 4DY', updated: Date.parse('2026-12-01T09:00:00.000Z') })
     expect(all[2].postcode).toBe('')
+  })
+})
+
+describe('what is said there of a job here', () => {
+  const one = (x: Partial<ProjectMeta>, boss = true) => drawnFrom([line(x)], boss)[0]
+  const certLine = (id: string, x: object) => ({ id, formId: 'eicr', no: `N-${id}`, status: 'issued', updated: '', ...x })
+  const paper = (x: Partial<PaperLine>): PaperLine => ({ id: 'q1', title: 'Rewire', no: 'Q0031', date: '2026-11-20', until: '2026-12-20', total: 1488, net: 1240, step: 'accepted', sent: '2026-11-21', answer: '2026-11-25', ...x })
+
+  it('is what has been issued, what is still to be, how far on it is and what is to be dealt with', () => {
+    const certs = [certLine('a', { issued: '2026-11-02' }), certLine('b', { formId: 'eic', issued: '2026-12-03' }), certLine('c', { issued: '2025-01-01', old: true }), certLine('d', { status: 'draft' })] as ProjectMeta['certs']
+    expect(one({ certs, open: 4, progress: 60 }).has).toEqual({ certs: [{ kind: 'Electrical Installation Certificate (EIC)', on: '2026-12-03' }, { kind: 'Condition Report (EICR)', on: '2026-11-02' }], drafts: 1, open: 4, progress: 60 })
+  })
+  it('has how the quotes and the invoices stand for the creator, and for nobody else', () => {
+    expect(one({ papers: [paper({})] }).has).toEqual({ paper: { kind: 'quote', number: 'Q0031', step: 'accepted' } })
+    expect(one({ papers: [paper({})] }, false).has).toBeUndefined()
+    expect(one({ papers: [paper({ step: 'draft', answer: undefined })] }).has).toBeUndefined()
+    // an invoice that has gone says more than the quote it is for, and one that is owed more than one that is paid
+    const bill = (no: string, date: string, step: 'draft' | 'sent' | 'paid') => ({ no, date, due: date, step, paid: 0 })
+    expect(one({ papers: [paper({ invoice: bill('INV1', '2026-12-01', 'draft') })] }).has?.paper).toEqual({ kind: 'quote', number: 'Q0031', step: 'accepted' })
+    expect(one({ papers: [paper({ invoice: bill('INV1', '2026-12-01', 'sent') }), paper({ id: 'q2', no: 'Q0032', invoice: bill('INV2', '2026-12-08', 'paid') })] }).has?.paper).toEqual({ kind: 'invoice', number: 'INV1', step: 'sent' })
+  })
+  it('is that it is finished, and the last day that anything was done on it', () => {
+    expect(one({ status: 'on' }).done).toBeUndefined()
+    expect(one({ status: 'finished' }).done).toBe('2026-12-01')
+    expect(one({ status: 'paid', logged: '2026-10-05', certs: [certLine('a', { issued: '2026-10-09' })] as ProjectMeta['certs'] }).done).toBe('2026-10-09')
+    // the day it is booked in for is still to come
+    expect(one({ status: 'invoiced', logged: '2026-10-05', booked: { day: '2999-01-01' } as ProjectMeta['booked'] }).done).toBe('2026-10-05')
+  })
+})
+
+describe('quotes and invoices, taken over to a job there', () => {
+  const quote: PaperLine = { id: 'q1', title: 'Rewire', no: 'Q0031', date: '2026-11-20', until: '2026-12-20', total: 1488.01, net: 1240.01, step: 'accepted', sent: '2026-11-21', answer: '2026-11-25T10:00:00.000Z' }
+  it('are in pence, before VAT and with it', () => {
+    expect(papersFrom([quote])).toEqual([{ id: 'q1', kind: 'quote', number: 'Q0031', title: 'Rewire', step: 'accepted', on: '2026-11-25', net: 124001, vat: 24800 }])
+  })
+  it('have an invoice for all of a quote, for some of it and for the rest', () => {
+    const deposit: PaperLine = { id: 'q2', title: 'Deposit', no: '', date: '2026-11-26', until: '', total: 480, net: 400, direct: true, step: 'accepted', of: 'q1', invoice: { no: 'INV1', date: '2026-11-26', due: '2026-12-10', step: 'paid', paid: 480 } }
+    const rest: PaperLine = { ...quote, invoice: { no: 'INV2', date: '2026-12-04', due: '2026-12-18', step: 'sent', paid: 100, total: 1008.01, net: 840.01 } }
+    // however they are kept here, the first made comes first
+    expect(papersFrom([deposit, rest]).map((x) => [x.kind, x.number, x.net, x.vat, x.paid, x.of])).toEqual([
+      ['quote', 'Q0031', 124001, 24800, undefined, undefined],
+      ['invoice', 'INV2', 84001, 16800, 10000, undefined],
+      ['invoice', 'INV1', 40000, 8000, 48000, 'q1'],
+    ])
+  })
+  it('have no VAT where there is none on them', () => {
+    expect(papersFrom([{ ...quote, total: 1240.01 }])[0]).toMatchObject({ net: 124001, vat: 0 })
+  })
+  it('are worked out from the job itself where an older version left the figures without VAT off its line, and are never guessed at', async () => {
+    const { net: _n, ...old } = quote
+    const whole = vi.fn(async (): Promise<PaperLine[] | undefined> => [quote])
+    expect((await papersOn([quote], whole)).map((x) => x.net)).toEqual([124001])
+    expect(whole).not.toHaveBeenCalled()
+    expect((await papersOn([old], whole)).map((x) => [x.net, x.vat])).toEqual([[124001, 24800]])
+    // the job is not to be had on this device: there is nothing to offer, as what is with VAT is no price without it
+    expect(await papersOn([quote, old], async () => undefined)).toEqual([])
+  })
+})
+
+describe('jobs that are there, said here', () => {
+  const NOW = '2027-01-04T12:00:00.000Z'
+  const there = (x: Partial<Job>) => job({ id: 'a', status: 'booked', eproject: 'p1', created_at: '2026-12-01T09:00:00.000Z', finished_at: null, ...x })
+  const visit = (job_id: string, day: string, id = day) => ({ id, job_id, starts: `${day}T08:00:00.000Z`, ends: `${day}T16:00:00.000Z` })
+  const says = (x: Partial<Job>, ...visits: ReturnType<typeof visit>[]) => jobsThere([there(x)], visits, NOW)[0]?.says
+  it('are the ones drawn up here, with how each stands', () => {
+    expect(jobsThere([there({}), there({ id: 'b', eproject: null })], [visit('a', '2027-01-07'), visit('a', '2027-01-05'), visit('a', '2026-12-20'), visit('b', '2027-01-04')], NOW)).toEqual([{ id: 'a', number: 'CP-26-0412', title: 'Kitchen rewire', eproject: 'p1', says: 'Scheduled Tue 5 Jan' }])
+    expect([says({}), says({ status: 'new' }), says({ status: 'going' }, visit('a', '2027-01-05')), says({ status: 'cancelled' }, visit('a', '2027-01-05'))]).toEqual(['Scheduled', 'Unscheduled', 'In progress, next visit Tue 5 Jan', 'Cancelled'])
+    expect([says({ status: 'finished', finished_at: '2026-12-29T15:00:00.000Z' }), says({ status: 'closed', finished_at: '2026-12-29T15:00:00.000Z' })]).toEqual(['Completed 29 Dec', 'Archived'])
+  })
+  it('has the last that was made first, where one here is several there', () => {
+    expect(jobsThere([there({}), there({ id: 'b', number: 'CP-27-0001', created_at: '2027-01-02T09:00:00.000Z' })], [], NOW).map((j) => j.number)).toEqual(['CP-27-0001', 'CP-26-0412'])
+  })
+})
+
+describe('a job there that has been changed since', () => {
+  const was = { job: job({ about: 'Rewire the kitchen' }), client: client({}) }
+  const p = projectFor(was.job, was.client)
+  it('puts right only what was changed', () => {
+    expect(putRight(p, was, was)).toEqual({})
+    expect(putRight(p, was, { ...was, job: { ...was.job, title: 'Kitchen and utility rewire' } })).toEqual({ name: 'Kitchen and utility rewire' })
+    expect(putRight(p, was, { ...was, job: { ...was.job, address: '9 New Road', postcode: 'LS1 1AA' } })).toEqual({ siteAddress: '9 New Road', sitePostcode: 'LS1 1AA' })
+    const other = client({ id: 'c2', name: 'Mr T. Field', phone: '01632 960123', email: '', address: '2 Elm Close', postcode: 'LS6 2BB' })
+    // where it is goes with the client, as it has no address of its own
+    expect(putRight(p, was, { ...was, client: other })).toEqual({ client: { name: 'Mr T. Field', address: '2 Elm Close', postcode: 'LS6 2BB', phone: '01632 960123', email: '' }, siteAddress: '2 Elm Close', sitePostcode: 'LS6 2BB' })
+  })
+  it('leaves alone what has been written here since, and what is the same already', () => {
+    const mine = { ...p, notes: 'Rewire the kitchen. Ring first.' }
+    expect(putRight(mine, was, { ...was, job: { ...was.job, about: 'Rewire the kitchen and the utility' } })).toEqual({})
+    expect(putRight(p, was, { ...was, job: { ...was.job, about: 'Rewire the kitchen and the utility' } })).toEqual({ notes: 'Rewire the kitchen and the utility' })
+    expect(putRight({ ...p, name: 'Kitchen and utility rewire' }, was, { ...was, job: { ...was.job, title: 'Kitchen and utility rewire' } })).toEqual({})
+  })
+  it('does not lose who it is for, where the job there has nobody down', () => {
+    expect(putRight(p, was, { ...was, client: undefined }).client).toBeUndefined()
   })
 })
 
@@ -127,6 +220,36 @@ describe('the rest of the app', () => {
     expect([...s.jobs.values()].filter((r) => r.firm_id === a.firm).map((r) => r.data.name)).toEqual(['12 High Street'])
     expect(one.who().stuck ?? []).toEqual([])
   })
+  it('knows what has become of a job that one there is linked to, where it is not here', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    person(s, A, 'creator', 'Alan')
+    const phone = newDevice()
+    signIn(s, A, phone)
+    const two = await page()
+    const { lostJob } = await import('./certiphaseDb')
+    await two.sync.syncNow()
+    // made at the desk, and the link to it has got to the phone before the job has
+    const desk = newDevice()
+    signIn(s, A, desk)
+    const one = await page()
+    await one.st().createProject('Rewire')
+    const { id } = one.st().project!
+    phone.pick()
+    expect(await lostJob(id)).toBe('unsent')
+    desk.pick()
+    await one.sync.syncNow()
+    phone.pick()
+    expect(await lostJob(id)).toBe('coming')
+    // it is fetched there and then
+    expect(two.st().index.map((m) => m.id)).toEqual([id])
+    // deleted on the phone, which has not told the account yet
+    await two.st().deleteProject(id)
+    expect([...s.jobs.values()].map((r) => !!r.deleted_at)).toEqual([false])
+    expect(await lostJob(id)).toBe('deleted')
+    // without a signal there is no telling
+    s.refuse = () => 'drop'
+    await expect(lostJob(id)).rejects.toThrow()
+  })
   it('asks nothing about it for somebody who is not on the team', async () => {
     person(s, A, 'engineer', 'Alan')
     signIn(s, A, newDevice())
@@ -137,7 +260,8 @@ describe('the rest of the app', () => {
 })
 
 describe('a demo', () => {
-  it('has no Certiphase part in it, though somebody made up is the creator', async () => {
+  // all of it is made for this, which takes a while on a busy machine
+  it('has no Certiphase part in it, though somebody made up is the creator', { timeout: 60_000 }, async () => {
     const { madeAccount } = await import('../tour/account')
     const { openServer } = await import('../tour/server')
     const { me, tables, files } = madeAccount('creator')

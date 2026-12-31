@@ -3,9 +3,10 @@
 // creator sees while changing a bonus is what the person will see, and what is paid.
 
 import { isMany, pays, perDay, rowsOf, stands } from './checks'
+import { atRate } from './money'
 import { type Known, neededFor, type Turn } from './todos'
 import type { Period } from './period'
-import type { All, Answer, Bonus, Check, Count, Measure, Metric, PaidBy, Span, Staff, Step, Target, Ticked } from './types'
+import type { All, Answer, Bonus, Check, Count, ID, Measure, Metric, PaidBy, Span, Staff, Step, Target, Ticked } from './types'
 
 export const METRICS: Record<Metric, { name: string; goal: string; many: string; one: string; about: string; /** The same, to the person it is about. */ mine: string; percent?: true; money?: true }> = {
   jobs: { name: 'Jobs completed', goal: 'jobs completed', many: 'jobs', one: 'job', about: 'Counts each completed job the employee worked on.', mine: 'Counts each completed job you worked on.' },
@@ -66,7 +67,7 @@ export function worth(b: Pick<Bonus, 'pays' | 'per_pence' | 'at_least' | 'metric
   let pence = 0
   if (step >= 0) {
     if (b.pays === 'sum') pence = steps.slice(0, step + 1).reduce((n, s) => n + s.pence, 0)
-    else if (b.pays === 'per') pence = steps[0].pence + Math.round(Math.max(0, value - steps[0].at) * b.per_pence)
+    else if (b.pays === 'per') pence = steps[0].pence + atRate(Math.max(0, value - steps[0].at), b.per_pence)
     else pence = steps[step].pence
   }
   return { value, pence, step, next, toGo: next ? Math.max(0, next.at - value) : 0, tooFew }
@@ -104,6 +105,16 @@ export function resultFor(b: Bonus, who: string, measures: Measure[], marks: Mar
   const left = tasks.filter((t) => t.state !== 'met').length
   return { ...r, pence: left ? 0 : r.pence, held: { tasks, left, pence: r.pence } }
 }
+const counted = new WeakMap<Count[], Map<ID, Count[]>>()
+/** Those of one scheme. There may be one for every toolbox talk that there has ever been. */
+function countsFor(counts: Count[], b: ID): Count[] {
+  let by = counted.get(counts)
+  if (!by) {
+    counted.set(counts, (by = new Map()))
+    for (const c of counts) (by.get(c.bonus_id) ?? by.set(c.bonus_id, []).get(c.bonus_id)!).push(c)
+  }
+  return by.get(b) ?? []
+}
 /** The same by its targets or its measures alone: from what the database measured, anything counted by hand, and what has been ticked off. */
 function scored(b: Bonus, who: string, measures: Measure[], marks: Marks, p: Period): Result {
   const { targets, counts } = marks
@@ -113,8 +124,8 @@ function scored(b: Bonus, who: string, measures: Measure[], marks: Marks, p: Per
     const extra = Number(b.steps[0]?.pence ?? 0)
     return { value: met, pence, step: met === n ? 0 : -1, toGo: n - met, tooFew: false, most, ...(days ? { days } : {}), ...(met < n && extra ? { next: { at: n, pence: extra } } : {}) }
   }
-  const theirs = (c: Count) => c.bonus_id === b.id && c.on_day >= p.from && c.on_day <= p.to && (b.who === 'team' || c.staff_id === who)
-  const byHand = counts.filter(theirs).reduce((n, c) => n + Number(c.value), 0)
+  const theirs = (c: Count) => c.on_day >= p.from && c.on_day <= p.to && (b.who === 'team' || c.staff_id === who)
+  const byHand = countsFor(counts, b.id).filter(theirs).reduce((n, c) => n + Number(c.value), 0)
   const m = measures.find((x) => x.metric === b.metric && x.staff_id === (b.who === 'team' ? null : who))
   return worth(b, stepsFor(b, b.who === 'team' ? null : who, targets), (b.metric === 'count' ? 0 : Number(m?.value ?? 0)) + byHand, m?.of ?? 0)
 }
@@ -125,13 +136,15 @@ export function scoreOf(b: Bonus, r: Pick<Result, 'value' | 'days'>): string {
   if (!r.days) return amount(b, r.value)
   return `${r.days.met} of ${r.days.of} ${b.checks.length === 1 || perDay(b) ? (r.days.of === 1 ? 'day' : 'days') : 'completed'}`
 }
+/** As far as somebody has got, and no further: 94.6% is not shown as the 95% that they are still to reach. */
+export const reached = (value: number, to = 1): number => Math.floor(value * to + 1e-6) / to
 /** 14 jobs, £12,400, 92%, 3 toolbox talks, 2 of 5 measures. */
 export function amount(b: Pick<Bonus, 'metric' | 'unit'> & { checks?: Check[] }, value: number): string {
   if (b.checks?.length) return `${value} of ${b.checks.length} ${b.checks.length === 1 ? 'measure' : 'measures'}`
   const m = METRICS[b.metric]
-  const n = Math.round(value * 10) / 10
-  if (m.money) return `£${Math.round(value).toLocaleString('en-GB')}`
-  if (m.percent) return `${Math.round(value)}%`
+  const n = reached(value, 10)
+  if (m.money) return `£${reached(value).toLocaleString('en-GB')}`
+  if (m.percent) return `${reached(value)}%`
   return `${n.toLocaleString('en-GB')} ${b.metric === 'count' ? b.unit || 'recorded' : n === 1 ? m.one : m.many}`
 }
 /** What it is for, in a few words: "jobs finished". */
