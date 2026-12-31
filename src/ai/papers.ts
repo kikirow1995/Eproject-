@@ -267,6 +267,8 @@ export function certificate(p: Project, x: Bag, locked?: string): Told {
     const had = new Set(p.certificates.map((c) => c.id))
     st().jump({ screen: 'project', tab: 'certs' })
     startCertificate(pickId(form), only.length && takesCircuits(form.id) ? { scope: only } : {})
+    // all of the form, to look over what was filled in, and not one thing at a time from the beginning
+    st().setUi({ certQuick: false })
     const now = st().project!
     const made = now.certificates.find((c) => !had.has(c.id))
     if (!made) return no('It could not be started.')

@@ -352,7 +352,8 @@ export const CIRCUIT_TEMPLATES: CircuitTemplate[] = [
   { id: 'smoke', label: 'Smoke & heat alarms, 6 A', kind: 'fire', ocpd: mcb(6), rcd: true, cable: 'te', csa: 1.5, cpc: 1, method: '100', point: 'smoke' },
   { id: 'heating', label: 'Heating / boiler, 16 A', kind: 'heating', ocpd: mcb(16), rcd: true, cable: 'te', csa: 2.5, cpc: 1.5, method: 'C', ib: 3, point: 'fcu' },
   { id: 'ev', label: 'EV charge point, 32 A', kind: 'ev', ocpd: mcb(32), rcd: true, cable: 'swa90', csa: 6, cpc: 6, method: 'C', ib: 32, point: 'ev' },
-  { id: 'submain', label: 'Sub-main / distribution, 63 A', kind: 'distribution', ocpd: { type: 'BS88-2', curve: 'B', rating: 63, ka: 80 }, rcd: false, cable: 'swa90', csa: 16, cpc: 16, method: 'C', ib: 50, point: 'isolator' },
+  // it carries what is on the board that it goes to, so there is no usual figure for that
+  { id: 'submain', label: 'Sub-main / distribution, 63 A', kind: 'distribution', ocpd: { type: 'BS88-2', curve: 'B', rating: 63, ka: 80 }, rcd: false, cable: 'swa90', csa: 16, cpc: 16, method: 'C', point: 'isolator' },
   { id: 'motor', label: 'Motor / plant, 16 A type C', kind: 'motor', ocpd: { type: 'MCB', curve: 'C', rating: 16, ka: 10 }, rcd: false, cable: 'swa90', csa: 2.5, cpc: 2.5, method: 'C', ib: 10, point: 'isolator' },
   { id: 'heat-pump', label: 'Heat pump, 20 A type C', kind: 'motor', ocpd: mcb(20, 'C'), rcd: true, cable: 'swa90', csa: 4, cpc: 4, method: 'C', ib: 16, point: 'heat-pump' },
   { id: 'solar', label: 'Solar PV, 16 A', kind: 'solar', ocpd: mcb(16), rcd: true, cable: 'te', csa: 2.5, cpc: 1.5, method: 'C', ib: 16, point: 'inverter' },

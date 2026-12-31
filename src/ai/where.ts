@@ -3,7 +3,8 @@
 
 import { dist, roomAt, v } from '../geom/geom'
 import { frame, fromFace, roomSides, toFace, type Frame } from '../model/faces'
-import type { Level, Opening, Room, Vec2 } from '../model/types'
+import { plural } from '../model/ops'
+import type { Board, Circuit, Level, Opening, Project, Room, Vec2 } from '../model/types'
 import type { Side } from './plan'
 
 /** Which side of its room a wall is, as it is drawn. One at a slant is on the side that it is nearest to being. */
@@ -125,3 +126,13 @@ export const openingsIn = (l: Level, f: Frame): { o: Opening; s: number }[] =>
     const q = toFace(f, v(o.x, o.y))
     return Math.abs(q.off) < 0.16 && q.s > -o.width / 2 && q.s < f.L + o.width / 2 ? [{ o, s: q.s }] : []
   })
+
+/** The boards that a circuit goes to. */
+export const goesTo = (p: Project, c: Circuit): Board[] => p.boards.filter((b) => b.fedBy === c.id)
+
+/** What is on a circuit, in a word or two: how many things, and the boards that it goes to. A sub-main has nothing else on it. */
+export function whatIsOn(p: Project, c: Circuit): string {
+  const to = goesTo(p, c)
+  const n = p.points.filter((x) => x.circuitId === c.id).length
+  return [...(n || !to.length ? [plural(n, 'item')] : []), ...to.map((b) => `goes to ${b.name}`)].join(', ')
+}

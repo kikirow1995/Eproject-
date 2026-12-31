@@ -155,7 +155,25 @@ describe('the tools, on a job', () => {
       expect(r.text, part).not.toMatch(/undefined|NaN|\[object/)
     }
     const c = /\b(c:\w+)/.exec((await runTool('read_job', { part: 'electrics' })).text)![1]
-    expect((await runTool('read_job', { part: 'circuit', id: c })).text).not.toMatch(/undefined|NaN/)
+    const { text } = await runTool('read_job', { part: 'circuit', id: c })
+    expect(text).not.toMatch(/undefined|NaN/)
+    // by its name as well, where only one is called that
+    const p = useStore.getState().project!
+    const [one, other] = p.circuits
+    expect(text).toContain(one.name)
+    expect(await runTool('read_job', { part: 'circuit', id: ` ${one.name.toUpperCase()}` })).toEqual({ text })
+    useStore.getState().mutate((d) => void (d.circuits[1].name = one.name))
+    const ref = refsOf(useStore.getState().project!)
+    expect(await runTool('read_job', { part: 'circuit', id: one.name })).toEqual({
+      wrong: true,
+      text: `Say which circuit, by its reference: ${[one, other].map((q) => `${ref('circuit', q.id)} on way ${q.way} of ${p.boards.find((b) => b.id === q.boardId)!.name}`).join('; ')}.`,
+    })
+    // a sub-main has nothing on it but the board that it goes to, and that is said
+    const far = p.boards.find((b) => p.circuits.some((q) => q.id === b.fedBy))!
+    const feed = p.circuits.find((q) => q.id === far.fedBy)!
+    expect((await runTool('read_job', { part: 'circuit', id: ref('circuit', feed.id) })).text).toContain(`\nOn it: the board ${far.name} (${ref('board', far.id)}), with all that is on that`)
+    expect((await runTool('read_job', { part: 'electrics' })).text).toMatch(new RegExp(`${ref('circuit', feed.id)} way .*mm², goes to ${far.name}, [\\d.]+ m`))
+    for (const id of [undefined, '', 'Sauna']) expect((await runTool('read_job', { part: 'circuit', id })).text, id).toBe('Say which circuit, by its reference: read_job { part: "electrics" } lists them.')
   })
   it('look at it, and take whoever is asking there', async () => {
     for (const x of [{ view: 'plan' }, { view: 'plan', room: 'Kitchen', ceiling: true }, { view: '3d', whole: true }, { view: 'room', room: 'Kitchen', towards: 'left' }]) {

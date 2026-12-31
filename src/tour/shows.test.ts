@@ -24,6 +24,18 @@ const app = Object.entries(files)
   .map(([, text]) => text)
   .join('\n')
 
+/** What the windows of the app are called. It is written on the backdrop, and the window is the `.modal` in front of that. */
+const windows = [...app.matchAll(/<Modal\b/g)].flatMap(({ index }) => {
+  let [deep, tag] = [0, '']
+  for (const x of app.slice(index, index + 4000)) {
+    if (x === '>' && !deep) break
+    if (x === '}') deep--
+    if (!deep) tag += x
+    if (x === '{') deep++
+  }
+  return /className="([\w -]+)"/.exec(tag)?.[1].split(' ') ?? []
+})
+
 /** Who the demos are for. The last is somebody with the app and no accounts. */
 const WHO: (As | undefined)[] = ['creator', 'engineer', 'staff', 'customer', undefined]
 const showsOf = async (as: As | undefined): Promise<Show[]> => {
@@ -94,6 +106,20 @@ describe('the demos', () => {
               if (!(kind === '#' ? app.includes(`id="${name}"`) : new RegExp(`["'\`\\s]${name}["'\`\\s]`).test(app))) gone.push(`${show.id}: ${s.title}: ${kind}${name}`)
         }
     expect(gone).toEqual([])
+  })
+
+  it.each(WHO)('put the ring round a window, and not round the backdrop that has its name, for %s', async (as) => {
+    expect(windows).toContain('step-sheet')
+    const { OR } = await import('./step')
+    const c = { id: {}, settings: defaultSettings() } as Ctx
+    const behind: string[] = []
+    for (const show of await showsOf(as))
+      for (const s of show.steps)
+        for (const at of [s.at, s.then].flatMap((x) => ((typeof x === 'function' ? x(c) : x) ?? '').split(OR))) {
+          const last = /\.([\w-]+)$/.exec(at.replace(/\{[^}]*\}|\[[^\]]*\]/g, ''))?.[1]
+          if (last && windows.includes(last)) behind.push(`${show.id}: ${s.title}: ${at}`)
+        }
+    expect(behind).toEqual([])
   })
 
   it.each(WHO)('name nothing in quotes that is not in the app, for %s', async (as) => {

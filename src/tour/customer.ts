@@ -123,7 +123,7 @@ const SECTIONS: Section[] = [
       { title: 'Tap what you mean', say: 'Tap a wall, a light, a door, anything at all. A picture is taken there and then, with a ring round it.', at: '.workspace', act: async (h) => {
           const l = useStore.getState().project!.buildings[0].levels[0]
           await pointOut(h, { t: 'room', id: l.rooms.find((r) => r.name === 'Living room')?.id ?? l.rooms[0].id, side: 'wall' })
-        }, then: '.step-sheet' },
+        }, then: '.step-sheet .modal' },
       { title: 'Say what you would like', say: 'In your own words. You can put an arrow, a letter or a line on the picture too, to show the way a cable might go.', at: T('step-words'), act: async (h) => {
           await h.type(T('step-words'), 'A double socket here for the television. The cable could come round from the one by the door')
         }, then: '.pen-row' },

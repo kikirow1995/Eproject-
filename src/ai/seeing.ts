@@ -122,7 +122,7 @@ export function show(p: Project, x: Bag): { text: string; there?: boolean } {
   if (ref) {
     const t = TARGET[ref.t]
     if (ref.t === 'certificate') {
-      st().jump({ screen: 'project', tab: 'certs', certId: ref.id })
+      st().jump({ screen: 'project', tab: 'certs', certId: ref.id, certQuick: false })
       return { text: 'The certificate is open.', there: true }
     }
     if (ref.t === 'quote' && !p.shared) {

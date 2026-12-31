@@ -294,12 +294,23 @@ const parts = {
     out.paid = sql(`select string_agg(what || ' ' || pence, ', ' order by at) from ai_credit where firm_id = (select firm_id from profiles where id = '${jo.id}')`)
     return p
   },
-  /** The paperwork: a board off another board, what plugs in with one thing that failed and that put right, a certificate for new work, and a quote with something off. */
+  /** The paperwork: what plugs in with one thing that failed and that put right, a certificate for new work, a quote with something off, and what is still to be filled in. */
   async papers() {
     const p = await enter(await ash(), LAPTOP)
     await p.store((S) => S.getState().createProject('14 Orchard Close', true, 'house'))
     await openChat(p)
-    await ask(p, 'They work from home: put a small board of its own in the study, fed from the consumer unit, with one circuit of two double sockets off it.', 8)
+    // the new board that the quote is for, as the AI put it in when it was asked for "a small board of its own in the study, fed from the consumer unit, with one circuit of two double sockets off it"
+    const desk = { kind: 'socket2', room: 'Study', wall: 'top', h: 0.45, circuit: 'Study sockets' }
+    const board = { name: 'Study CU', room: 'Study', wall: 'right', along: 1.7, h: 1.5, ways: 4, main: 63, fed_by: 'Study sub-main' }
+    const said = await p.of('/src/ai/tools.ts', (m, x) => m.runTool('build', x).then((r) => r.text), {
+      wiring: 'wired',
+      buildings: [{ name: 'House', floors: [{ name: 'Ground floor', boards: [board], items: [{ ...desk, along: 0.85 }, { ...desk, along: 2.3 }] }] }],
+      circuits: [
+        { name: 'Study sub-main', type: 'submain', board: 'Consumer unit', device: 'MCB', curve: 'B', rating: 32, csa: 6 },
+        { name: 'Study sockets', type: 'radial20', board: 'Study CU', device: 'RCBO', curve: 'B', rating: 20, csa: 2.5 },
+      ],
+    })
+    if (!/Boards: Study CU/.test(said) || /To put right/.test(said)) out.errors.push(`The board: ${said}`)
     await ask(p, 'Start a PAT certificate for this house. I tested the washing machine, the air compressor, a kettle and a toaster today, all in the kitchen but the compressor, and all of them passed but the toaster: its flex is damaged, so it has been taken out of use.', 8)
     await ask(p, 'Sorry, that was wrong: the toaster is fine. It was the kettle that failed, with the damaged flex. Put that right on the certificate.')
     await ask(p, 'Start a Minor Works certificate for adding the outside socket to the garage sockets. The Zs came out at 0.62 ohms and the RCD tripped in 24 ms at its rated current.', 8)

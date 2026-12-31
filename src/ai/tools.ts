@@ -36,6 +36,7 @@ import { refTo, refsOf, type Ref, type RefKind } from './refs'
 import { TARGET, floorOf, look, show } from './seeing'
 import { workSum } from './sums'
 import { layOut, onShelf, thingsFound } from './things'
+import { nameKey } from './where'
 import { dealtWith, isWrong, lotsOn, newSince, wrongLines } from './wrong'
 
 type Bag = Record<string, unknown>
@@ -95,8 +96,12 @@ const read_job: Run = async (x, p) => {
       return { text: cut(describeElectrics(p)) }
     case 'circuit': {
       const ref = refTo(p, x.id)
-      const c = p.circuits.find((q) => (ref?.t === 'circuit' ? q.id === ref.id : ref?.t === 'item' ? q.id === p.points.find((i) => i.id === ref.id)?.circuitId : false))
-      return c ? { text: describeCircuit(p, c) } : no('Say which circuit, by its reference: read_job { part: "electrics" } lists them.')
+      const id = ref?.t === 'item' ? p.points.find((i) => i.id === ref.id)?.circuitId : ref?.id
+      // its name does as well, where only one is called that
+      const said = nameKey(text(x.id) ?? '')
+      const of = p.circuits.filter((q) => (ref ? q.id === id : !!said && nameKey(q.name) === said))
+      if (of.length === 1) return { text: describeCircuit(p, of[0]) }
+      return no(`Say which circuit, by its reference: ${of.length ? of.map((c) => `${refsOf(p)('circuit', c.id)} on way ${c.way} of ${p.boards.find((b) => b.id === c.boardId)?.name}`).join('; ') : 'read_job { part: "electrics" } lists them'}.`)
     }
     case 'garden':
       return { text: cut(describeOutside(p)) }

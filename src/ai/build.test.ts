@@ -270,6 +270,8 @@ describe('a board that is fed from another', () => {
     const two = garage('Main board')
     expect(two.by?.name).toBe('Sub-main to Garage board')
     for (const { p, board, by } of [one, two]) expect(p.cables.filter((k) => k.circuitId === by!.id).map((k) => [k.a.id, k.b.id].includes(board.id))).toEqual([true])
+    // and what was done says where it goes, and not that there is nothing on it
+    expect(one.made.made).toContain('1 circuit made: Garage submain (way 1, 40 A, goes to Garage board)')
   })
   it('is said to be straight off the supply where nothing is called that', () => {
     const { board, made } = garage('Garden feed')

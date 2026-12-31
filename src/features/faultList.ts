@@ -95,16 +95,29 @@ const idle = (): Promise<void> => new Promise((done) => (typeof requestIdleCallb
 /** Fingers and mouse buttons that are down. */
 const down = new Set<number>()
 
+/** How much of it is done before whoever is waiting is let in, milliseconds. */
+const GO = 12
 /** A part at a time, for as long as the job is left as it is. */
 async function lookThrough(p: Project): Promise<void> {
   const still = () => openJob() === p && !down.size
-  const { FAMILIES } = await twice(() => import('../elec/looks'))
-  if (!p.only)
+  const { FAMILIES, wayOf } = await twice(() => import('../elec/looks'))
+  if (!p.only) {
+    // how every cable goes is most of the work on a big job, all of the families go by it, and it is kept with the cable: so that is done first, a few of them at a time
+    let till = 0
+    for (const k of p.cables) {
+      if (performance.now() > till) {
+        await idle()
+        if (!still()) return
+        till = performance.now() + GO
+      }
+      wayOf(p, k)
+    }
     for (const family of Object.values(FAMILIES)) {
       await idle()
       if (!still()) return
       family(p)
     }
+  }
   await idle()
   if (still()) await listNow()
 }

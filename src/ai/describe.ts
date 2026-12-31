@@ -30,7 +30,7 @@ import { madeIn, outsideIn, roomIn } from './finishes'
 import { madeOf } from './readymade'
 import { refsOf } from './refs'
 import { isThing, thingsLine } from './things'
-import { sideOfRoom, wallsOf } from './where'
+import { goesTo, sideOfRoom, wallsOf, whatIsOn } from './where'
 import { LEVEL, dealtWith, isWrong, lotsOn, whoLooked, wrongLines } from './wrong'
 
 const m = (n: number) => (Math.round(n * 100) / 100).toString()
@@ -99,10 +99,9 @@ function boardLines(p: Project, full = false): string[] {
       `BOARD ${ref('board', b.id)} ${b.name} in ${roomNameAt(l, b) ?? 'the grounds'}: ${b.phases === 3 ? 'three-phase, ' : ''}${b.ways} ways, main ${b.mainType} ${b.mainRating} A${b.spd ? ', SPD' : ''}${from}${b.kind === 'meter' || p.shared ? '' : `, about ${Math.round(boardDemand(p, b.id).diversified)} A after diversity`}`,
       ...mine.map((c) => {
         const r = res.get(c.id)
-        const n = p.points.filter((x) => x.circuitId === c.id).length
         const its = (list: readonly Fault[]) => list.filter((f) => f.level === 'fail' && f.circuitId === c.id && ofWiring(f)).length
         const not = NOT_MET.flatMap(([lot, how]) => (its(lots[lot]) ? [`${plural(its(lots[lot]), 'check')} not met${how}`] : []))
-        return `  ${ref('circuit', c.id)} way ${c.way}${c.phase === 'L1' && b.phases === 1 ? '' : c.phase} ${c.name}: ${deviceShort(c.ocpd)}${c.rcd ? ` RCD ${c.rcdIdn} mA` : ''}, ${c.csa}/${c.cpc} mm², ${plural(n, 'item')}, ${r && r.lengthSource !== 'none' ? `${m(r.designLength)} m` : 'no length'}${full && !p.shared && r && r.lengthSource !== 'none' ? `, volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(1)}% of ${r.vdLimit}%, Zs ${ohm(r.zsDesign)} of ${ohm(r.zsMax)} Ω` : ''}${p.shared ? '' : not.length ? `, ${not.join(', ')}` : full && r ? ', checks met' : ''}`
+        return `  ${ref('circuit', c.id)} way ${c.way}${c.phase === 'L1' && b.phases === 1 ? '' : c.phase} ${c.name}: ${deviceShort(c.ocpd)}${c.rcd ? ` RCD ${c.rcdIdn} mA` : ''}, ${c.csa}/${c.cpc} mm², ${whatIsOn(p, c)}, ${r && r.lengthSource !== 'none' ? `${m(r.designLength)} m` : 'no length'}${full && !p.shared && r && r.lengthSource !== 'none' ? `, volt drop ${r.vdPct === undefined ? '?' : r.vdPct.toFixed(1)}% of ${r.vdLimit}%, Zs ${ohm(r.zsDesign)} of ${ohm(r.zsMax)} Ω` : ''}${p.shared ? '' : not.length ? `, ${not.join(', ')}` : full && r ? ', checks met' : ''}`
       }),
     ]
   })
@@ -195,7 +194,7 @@ export function describeCircuit(p: Project, c: Circuit): string {
   out.push(t.length ? `Read on test: ${t.map(([k, x]) => `${k} ${String(x)}${c.test.expected?.includes(k as never) ? ' (expected, not measured)' : ''}`).join(', ')}` : 'Nothing read on test yet')
   if (c.notes) out.push(`Notes: ${c.notes}`)
   const on = p.points.filter((x) => x.circuitId === c.id)
-  out.push(`On it: ${on.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`).join('; ') || 'nothing'}`)
+  out.push(`On it: ${[...goesTo(p, c).map((x) => `the board ${x.name} (${ref('board', x.id)}), with all that is on that`), ...on.map((x) => `${ref('item', x.id)} ${kindName(x.kind)} in ${roomNameAt(levelIn(p, x.buildingId, x.levelId), x) ?? 'the grounds'}`)].join('; ') || 'nothing'}`)
   return out.join('\n')
 }
 

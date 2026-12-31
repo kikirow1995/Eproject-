@@ -45,6 +45,22 @@ describe('what comes before a circuit', () => {
     expect(calcCircuit(p, c).status).toBe('fail')
   })
 
+  it('has a sub-main carry what is on the board that it goes to, and what its own device can until there is something there', () => {
+    const { p, db, sub } = twoBoards()
+    // one off the list, with nothing said of what it carries
+    sub.ocpd = { ...sub.ocpd, rating: 32 }
+    expect(designCurrent(p, sub)).toBe(32)
+    const c = addCircuit(p, db.id, 'radial20')
+    expect(designCurrent(p, sub)).toBe(20)
+    expect(calcCircuit(p, sub).issues.filter((i) => /design current/i.test(i.text))).toEqual([])
+    // it follows what is put on there afterwards, and what somebody says that it carries is what it does
+    c.ocpd = { ...c.ocpd, rating: 40 }
+    expect(designCurrent(p, sub)).toBe(40)
+    expect(calcCircuit(p, sub).issues.map((i) => i.text).join()).toContain('Design current Ib 40.0 A exceeds the device rating In 32 A')
+    sub.ib = 25
+    expect(designCurrent(p, sub)).toBe(25)
+  })
+
   it('takes the sub-main warm for the design Zs, and as it is found for the measured one', () => {
     const { p, at, db, sub } = twoBoards()
     const c = addCircuit(p, db.id, 'radial20', { route: 'direct' })

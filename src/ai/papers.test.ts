@@ -5,10 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../account/config', () => ({ accountsOn: true, CONTACT: '', SERVER: { url: 'https://own.invalid', key: 'own' } }))
 vi.mock('../features/explaining', () => ({ pictureOf: async () => ({ data: 'data:image/jpeg;base64,AAAA', w: 4, h: 3 }) }))
 
+import { startCertificate } from '../certs/actions'
 import { newCertificate } from '../certs/autofill'
 import { pickId, PICKS } from '../certs/forms'
 import { boxValue, tblKey, type Row, type SectionDef } from '../certs/schema'
 import { newLine } from '../certs/tables'
+import { openThisWay } from '../certs/way'
 import { useAccount } from '../account/state'
 import { buildDemo, buildSiteDemo } from '../model/demo'
 import { useStore } from '../model/store'
@@ -242,6 +244,21 @@ describe('a certificate', () => {
     expect(now().certificates).toHaveLength(n)
     await runTool('certificate', { do: 'start', form: 'meiwc', circuits: [ref('circuit', other.id)] })
     expect(now().certificates.find((c) => c.formId === 'meiwc')?.covers).toEqual([other.id])
+  })
+  it('comes up as the whole form, to look over what was put in, whichever way a new one opens for them', async () => {
+    for (const quick of [true, false]) {
+      openThisWay(quick)
+      await runTool('certificate', { do: 'start', form: 'pat' })
+      expect(S().ui).toMatchObject({ tab: 'certs', certId: now().certificates[0].id, certQuick: false })
+      // and one that they are taken to, which they had left at a box of its own
+      S().setUi({ tab: 'model', certId: undefined, certQuick: undefined })
+      expect((await runTool('show', { id: refsOf(now())('certificate', now().certificates[0].id) })).text).toBe('The certificate is open.')
+      expect(S().ui).toMatchObject({ tab: 'certs', certId: now().certificates[0].id, certQuick: false })
+    }
+    // what somebody begins themselves opens as they chose
+    openThisWay(true)
+    startCertificate('pat')
+    expect(S().ui.certQuick).toBe(true)
   })
   it('says that it was begun or filled in only where it was', async () => {
     const { ref, set } = draft('eicr')

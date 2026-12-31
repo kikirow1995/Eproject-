@@ -7,13 +7,39 @@
 .qk {
   position: absolute;
   inset: 0;
-  z-index: 45;
+  /* the AI's chat comes over it, as over any other page */
+  z-index: 44;
   display: flex;
   flex-direction: column;
   min-width: 0;
   padding: var(--safe-t) var(--safe-r) 0 var(--safe-l);
   background: var(--bg);
   color: var(--text);
+}
+
+/* it stops short of the line that the chat leaves while it is at work, and of the chat itself where there is room for both */
+.app:has(> .ai-strip) > .qk {
+  grid-row: 1 / 2;
+}
+/* which is as wide as it is itself: there is no menu beside it */
+.app:has(> .qk):has(> .ai-strip) > .ai-strip {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1280px) and (min-height: 521px) {
+  .app:has(> .ai) > .qk {
+    grid-column: 1 / 3;
+  }
+}
+/* on a phone the chat is over all of it, with the menu beside that or below it as on any other page */
+@media (max-height: 520px) and (min-width: 520px) {
+  .app:has(> .ai) > .qk {
+    grid-column: 2 / -1;
+  }
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .app:has(> .ai) > .qk {
+    grid-row: 1 / 2;
+  }
 }
 
 /* ───────── The top ───────── */

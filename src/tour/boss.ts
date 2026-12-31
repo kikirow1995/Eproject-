@@ -227,7 +227,8 @@ const SECTIONS: Section[] = [
           await h.tap('.lesson button{Yes or no}')
           await h.tap('.lesson-answer button{Yes, use it}')
         },
-        then: '.learn-page .seg',
+        // on a phone what has come of it is said over the top of the page
+        then: first('.toast', '.learn-page .seg'),
       },
     ],
   },

@@ -1522,7 +1522,7 @@ const SECTIONS: Section[] = [
           await h.tap('.step-sheet button{Finish}')
           await h.find('.explain-play')
         },
-        then: '.explain-play',
+        then: '.explain-play .modal',
       },
       {
         title: 'Find anything',

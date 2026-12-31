@@ -18,7 +18,7 @@ import { ASSET_TYPE, addAssetOfType, drawnThere, groundsPlace, putOnRegister } f
 import { addUsual, clearSpot, hasUsual, heightOf, jobOf, pointsByRoom, stillToGo, usualFor, usualHeight, usualPlaces } from '../model/usual'
 import type { Asset, Board, Building, Circuit, Level, OcpdType, Placed, Point, Project, Room, Settings, Vec2 } from '../model/types'
 import type { Plan, PlanBuilding, PlanCircuit, PlanFloor, PlanItem, PlanSpot } from './plan'
-import { nameKey, onWall, outsideOf, roomNamed, sideOfRoom } from './where'
+import { nameKey, onWall, outsideOf, roomNamed, sideOfRoom, whatIsOn } from './where'
 
 /** A floor of a building that is being built, and what was asked for on it. */
 export interface Site {
@@ -352,7 +352,7 @@ export function electrics(p: Project, plan: Plan, sites: Site[], out: Words, own
     out.made.push(`${plural(added.length, 'item')} put in: ${inWords([...kinds].sort((x, y) => y[1] - x[1]).map(([k, n]) => count(n, k)))}`)
   }
   const circuits = p.circuits.filter((c) => !before.circuits.has(c.id))
-  if (circuits.length) out.made.push(`${plural(circuits.length, 'circuit')} made: ${inWords(circuits.map((c) => `${c.name} (way ${c.way}, ${c.ocpd.rating} A, ${plural(p.points.filter((x) => x.circuitId === c.id).length, 'item')})`))}`)
+  if (circuits.length) out.made.push(`${plural(circuits.length, 'circuit')} made: ${inWords(circuits.map((c) => `${c.name} (way ${c.way}, ${c.ocpd.rating} A, ${whatIsOn(p, c)})`))}`)
   const loose = loosePoints(p).filter((x) => familyOf(x.kind)).length
   if (loose) out.made.push(`${plural(loose, 'item')} left unwired${wired ? '' : ', as asked'}`)
 }
