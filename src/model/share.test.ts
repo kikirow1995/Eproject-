@@ -136,6 +136,20 @@ describe('a copy for the client', () => {
     expect(shareCounts(p, defaultShare())).toMatchObject({ photos: 1, printed: 1, photosKept: 1 })
   })
 
+  it('has nothing of what was looked at and said to be right, on the job or on a certificate: who said so, and why, is for the firm', () => {
+    const p = job()
+    p.checked = { 't:c1:zs': { by: 'Sam Carter', at: '2027-03-01T12:00:00.000Z', why: 'Agreed with the client', title: 'Cooker', text: 'Zs 1.9 Ω is above the maximum of 1.37 Ω.' } }
+    Object.assign(p.certificates[0], { checked: { [`q:${p.certificates[0].id}:ze:ze-high`]: { by: 'Sam Carter', at: '2027-03-01T12:00:00.000Z', title: 'Supply', text: 'Ze 0.9 Ω is high.' } }, accepted: ['Ze 0.9 Ω is high. — checked by Sam Carter, 1 March 2027'], away: ['Ze is empty.'] })
+    for (const o of [defaultShare(), { ...defaultShare(), certs: 'all' as const, progress: true, dayLog: true, remarks: true }]) {
+      const d = clientCopy(p, by, o)
+      expect(d.certificates.length).toBeGreaterThan(0)
+      expect(JSON.stringify(d)).not.toMatch(/Sam Carter|Agreed with the client|Ze 0\.9 Ω is high|Ze is empty/)
+      expect('checked' in d || d.certificates.some((c) => 'checked' in c)).toBe(false)
+    }
+    // the job itself still has it
+    expect(Object.keys(p.checked)).toEqual(['t:c1:zs'])
+  })
+
   it('never carries the drawing a floor was traced from', () => {
     const p = job()
     p.buildings[0].levels[0].underlay = { photoId: 'plan', x: 0, y: 0, scale: 0.01, opacity: 0.6, w: 100, h: 100 }

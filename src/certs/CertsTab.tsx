@@ -1,11 +1,11 @@
 import { AlertTriangle, CalendarClock, Copy, FileDown, FilePlus2, FileText, LayoutTemplate, PenLine, Plus, Send, Table2, Trash2, Upload } from 'lucide-react'
-import { useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { memo, useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { downloadText, safeName } from '../model/actions'
 import { hasWords, underHeadings, whenOf } from '../model/arrange'
 import { readOnly, useProject, useStore, useUi } from '../model/store'
-import type { Certificate, CertTemplate, ID } from '../model/types'
+import type { Certificate, ID } from '../model/types'
 import { useKept } from '../platform/kept'
-import { Chips, FindBox, Pick, Under } from '../ui/Arrange'
+import { Chips, FindBox, Heads, Pick, Some, Under } from '../ui/Arrange'
 import { CertIcon, JobMark, KindMark } from '../ui/Kind'
 import { Empty, fmtDate, useIsPhone } from '../ui/kit'
 import { useImport } from '../features/OnThisDevice'
@@ -13,12 +13,13 @@ import { amend, deleteCertificate, lookAtPdf, startCertificate } from './actions
 import { CertEditor } from './CertEditor'
 import './certs.css'
 import { addedSince, certBuilding } from './covers'
-import { FORM } from './forms'
+import { FORM, pickName, pickOf } from './forms'
 import { IssuedModal } from './Issued'
 import { kindAt, kindOfForm, ONE_OF } from './kinds'
-import { asksFirst } from './life'
+import { asksFirst } from './asks'
 import { certNo, duplicateNumbers } from './numbering'
-import NewCertificate, { NewFrom } from './NewCert'
+import NewCertificate, { NewFrom, type Asked } from './NewCert'
+import { asLast } from './picking'
 import { attention, registerCsv, registerRow, statusChip, statusLabel, type RegisterRow } from './register'
 import { certProgress, str } from './schema'
 import { sentTo } from './sending'
@@ -27,8 +28,88 @@ import { UndoRedo } from '../ui/Undo'
 
 type Show = 'all' | 'look' | 'old' | 'in' | Certificate['status']
 type By = 'none' | 'building' | 'when' | 'type' | 'status'
-type Row = RegisterRow & { look: string[] }
+type Row = RegisterRow & { look: string[]; /** How much of it is filled in, of a hundred. */ pct: number }
 const STATUS = ['Draft', 'Complete', 'Issued', 'Imported', 'Superseded']
+
+const stop = (e: MouseEvent, fn: () => void) => {
+  e.stopPropagation()
+  fn()
+}
+
+/** One of them. It is drawn again only when it has changed itself: a job can have a great many, and a letter in the search box, or a window over the page, changes none of them. */
+const Card = memo(function Card({ r: { c, form, no, covers, outcome, due, state, look, pct }, viewer, onSend, onFrom }: { r: Row; viewer: boolean; onSend: (id: ID) => void; onFrom: (c: Certificate) => void }) {
+  const { setUi } = useStore.getState()
+  return (
+    <div className={`card click col gap4 cx-card ${c.replacedBy ? 'cx-old-issue' : ''}`} role="button" tabIndex={0} onClick={() => setUi({ certId: c.id })} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setUi({ certId: c.id })}>
+      <div className="row" style={{ alignItems: 'flex-start' }}>
+        <CertIcon formId={c.formId} />
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="bold two-lines">{pickName(form)}</div>
+          <div className="tiny muted ellipsis">{no}</div>
+        </div>
+        <span className={`chip ${statusChip(c)}`}>{statusLabel(c)}</span>
+      </div>
+      {c.status !== 'issued' && (
+        <div className="progress" aria-label={`${pct}% filled in`}>
+          <i style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      {covers && <div className="small two-lines">{covers}</div>}
+      <div className="row wrap small muted" style={{ gap: 6 }}>
+        <span>{c.file ? [c.issued && fmtDate(c.issued), c.file.by].filter(Boolean).join(' · ') || c.file.name : c.status === 'issued' ? `Issued ${fmtDate(c.issued)}` : `${pct}% filled in · edited ${fmtDate(c.updated)}`}</span>
+        {outcome && <span className={`chip ${outcome.cls}`}>{outcome.label}</span>}
+      </div>
+      {c.sent && !viewer && (
+        <div className="row small muted" style={{ gap: 6 }}>
+          <Send size={14} style={{ flex: '0 0 auto' }} /> <span className="ellipsis">Sent {sentTo(c)}</span>
+        </div>
+      )}
+      {due && c.status === 'issued' && (
+        <div className="row small" style={{ gap: 6, color: state === 'overdue' ? 'var(--bad)' : state === 'soon' ? 'var(--warn)' : 'var(--muted)' }}>
+          <CalendarClock size={14} /> Next {state === 'overdue' ? 'was due' : 'due'} {fmtDate(due)}
+        </div>
+      )}
+      {look
+        .filter((t) => !t.startsWith('Next inspection'))
+        .map((t) => (
+          <div key={t} className="row small" style={{ gap: 6, color: 'var(--warn)', alignItems: 'flex-start' }}>
+            <AlertTriangle size={14} style={{ flex: '0 0 auto', marginTop: 2 }} /> <span>{t}</span>
+          </div>
+        ))}
+      <span className="grow" />
+      <div className="row wrap" style={{ gap: 4, marginTop: 2 }}>
+        <button className="btn sm" onClick={(e) => stop(e, () => void lookAtPdf(c))}>
+          <FileDown size={14} /> PDF
+        </button>
+        {!viewer && c.status === 'issued' && !c.replacedBy && (
+          <button className="btn sm" onClick={(e) => stop(e, () => onSend(c.id))}>
+            <Send size={14} /> Send
+          </button>
+        )}
+        {!viewer && (
+          <>
+            {!c.file && <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => onFrom(c))}>
+              <Copy size={14} /> New from this
+            </button>}
+            {c.status === 'issued' && !c.replacedBy && !c.file && (
+              <button className="btn sm" title="It is locked. An amendment is a new revision of it that you can change" onClick={(e) => stop(e, () => amend(c.id))}>
+                <PenLine size={14} /> Amend
+              </button>
+            )}
+            <span className="grow" />
+            <button
+              className="icon-btn sm"
+              aria-label={`Delete ${no}`}
+              onClick={(e) => stop(e, () => void deleteCertificate(c))}
+            >
+              <Trash2 size={15} />
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+})
 
 export function CertsTab() {
   const p = useProject()
@@ -37,7 +118,7 @@ export function CertsTab() {
   const { setUi } = useStore.getState()
   const [q, setQ] = useState('')
   const [show, setShow] = useState<Show>('all')
-  const [adding, setAdding] = useState<{ formId?: string; scope?: ID[]; template?: CertTemplate; of?: ID } | null>(null)
+  const [adding, setAdding] = useState<Asked | null>(null)
   const [from, setFrom] = useState<Certificate | null>(null)
   const [sending, setSending] = useState<ID>()
   const templates = useStore((s) => s.settings.templates)
@@ -54,20 +135,18 @@ export function CertsTab() {
     setUi({ certStart: undefined })
     // no form named: the choice of one
     if (!asked.formId) return setAdding({})
-    const template = templates?.find((t) => t.id === asked.template)
-    if (asksFirst(p, asked.formId, asked.of)) setAdding({ formId: asked.formId, template, of: asked.of })
+    const [form, template] = [pickOf(asked.formId), templates?.find((t) => t.id === asked.template)]
+    if (!form || asksFirst(p, form.id, asked.of)) setAdding({ formId: asked.formId, template, of: asked.of })
     else startCertificate(asked.formId, { template, of: asked.of })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [certStart])
 
   const all = useMemo(() => {
     const dup = duplicateNumbers(p.certificates)
-    return p.certificates
-      .map((c) => {
-        const row = registerRow(p, c)
-        return row && { ...row, look: attention(p, c, undefined, dup) }
-      })
-      .filter((x): x is RegisterRow & { look: string[] } => !!x)
+    return p.certificates.flatMap((c): Row[] => {
+      const row = registerRow(p, c)
+      return row ? [{ ...row, look: attention(p, c, undefined, dup), pct: c.status === 'issued' ? 100 : Math.round(certProgress(row.form, c) * 100) }] : []
+    })
   }, [p])
   const added = useMemo(() => (viewer ? undefined : addedSince(p)), [p, viewer])
 
@@ -82,96 +161,26 @@ export function CertsTab() {
     issued: (r) => r.c.status === 'issued' && !r.c.replacedBy && !r.c.file,
     in: (r) => !!r.c.file,
   }
-  const list = all.filter(is[show]).filter((r) => hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)} ${r.c.file?.by ?? ''}`))
+  const list = all.filter(is[show]).filter((r) => hasWords(q, `${r.no} ${r.form.title} ${pickName(r.form)} ${r.covers} ${str(r.c.data.clientName)} ${str(r.c.data.siteAddress)} ${r.c.file?.by ?? ''}`))
   const places = p.buildings.length > 1 && all.some((r) => certBuilding(p, r.c))
   const headed = (c: Certificate) => {
     const at = certBuilding(p, c)
     return at ? { label: at.name, key: at.id, at: p.buildings.indexOf(at) } : { label: 'Not one building on its own', key: '', at: -1 }
   }
-  const groups = by === 'none' || (by === 'building' && !places) || q.trim() || all.length < 5 ? undefined : underHeadings(list, (r) => (by === 'building' ? headed(r.c) : by === 'when' ? whenOf(r.c.issued || r.c.updated) : by === 'type' ? { label: r.form.short, at: kindAt(kindOfForm(r.c.formId)) } : { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }))
+  const groups = by === 'none' || (by === 'building' && !places) || q.trim() || all.length < 5 ? undefined : underHeadings(list, (r) => (by === 'building' ? headed(r.c) : by === 'when' ? whenOf(r.c.issued || r.c.updated) : by === 'type' ? { label: pickName(r.form), at: kindAt(kindOfForm(r.c.formId)) } : { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }))
   const tabs = ([['all', 'All'], ['look', 'Needs attention'], ['draft', 'Draft'], ['complete', 'Complete'], ['issued', 'Issued'], ['in', 'Imported'], ['old', 'Superseded']] as [Show, string][]).map(([id, label]) => ({ id, label, n: all.filter(is[id]).length })).filter((t) => t.id === 'all' || t.n > 0)
 
   const send = sending ? p.certificates.find((c) => c.id === sending) : undefined
-  const stop = (e: MouseEvent, fn: () => void) => {
-    e.stopPropagation()
-    fn()
-  }
-
+  const some = (rows: readonly Row[]) => (
+    <Some rows={rows} every={`${by}:${show}:${q}`}>
+      {cards}
+    </Some>
+  )
   const cards = (rows: readonly Row[]) => (
     <div className="grid cards">
-      {rows.map(({ c, form, no, covers, outcome, due, state, look }) => {
-        const pct = Math.round(certProgress(form, c) * 100)
-        return (
-          <div key={c.id} className={`card click col gap4 cx-card ${c.replacedBy ? 'cx-old-issue' : ''}`} role="button" tabIndex={0} onClick={() => setUi({ certId: c.id })} onKeyDown={(e) => e.target === e.currentTarget && e.key === 'Enter' && setUi({ certId: c.id })}>
-            <div className="row" style={{ alignItems: 'flex-start' }}>
-              <CertIcon formId={c.formId} />
-              <div className="grow" style={{ minWidth: 0 }}>
-                <div className="bold two-lines">{form.short}</div>
-                <div className="tiny muted ellipsis">{no}</div>
-              </div>
-              <span className={`chip ${statusChip(c)}`}>{statusLabel(c)}</span>
-            </div>
-            {c.status !== 'issued' && (
-              <div className="progress" aria-label={`${pct}% filled in`}>
-                <i style={{ width: `${pct}%` }} />
-              </div>
-            )}
-            {covers && <div className="small two-lines">{covers}</div>}
-            <div className="row wrap small muted" style={{ gap: 6 }}>
-              <span>{c.file ? [c.issued && fmtDate(c.issued), c.file.by].filter(Boolean).join(' · ') || c.file.name : c.status === 'issued' ? `Issued ${fmtDate(c.issued)}` : `${pct}% filled in · edited ${fmtDate(c.updated)}`}</span>
-              {outcome && <span className={`chip ${outcome.cls}`}>{outcome.label}</span>}
-            </div>
-            {c.sent && !viewer && (
-              <div className="row small muted" style={{ gap: 6 }}>
-                <Send size={14} style={{ flex: '0 0 auto' }} /> <span className="ellipsis">Sent {sentTo(c)}</span>
-              </div>
-            )}
-            {due && c.status === 'issued' && (
-              <div className="row small" style={{ gap: 6, color: state === 'overdue' ? 'var(--bad)' : state === 'soon' ? 'var(--warn)' : 'var(--muted)' }}>
-                <CalendarClock size={14} /> Next {state === 'overdue' ? 'was due' : 'due'} {fmtDate(due)}
-              </div>
-            )}
-            {look
-              .filter((t) => !t.startsWith('Next inspection'))
-              .map((t) => (
-                <div key={t} className="row small" style={{ gap: 6, color: 'var(--warn)', alignItems: 'flex-start' }}>
-                  <AlertTriangle size={14} style={{ flex: '0 0 auto', marginTop: 2 }} /> <span>{t}</span>
-                </div>
-              ))}
-            <span className="grow" />
-            <div className="row wrap" style={{ gap: 4, marginTop: 2 }}>
-              <button className="btn sm" onClick={(e) => stop(e, () => void lookAtPdf(c))}>
-                <FileDown size={14} /> PDF
-              </button>
-              {!viewer && c.status === 'issued' && !c.replacedBy && (
-                <button className="btn sm" onClick={(e) => stop(e, () => setSending(c.id))}>
-                  <Send size={14} /> Send
-                </button>
-              )}
-              {!viewer && (
-                <>
-                  {!c.file && <button className="btn sm" title="Start a new certificate from this one" onClick={(e) => stop(e, () => setFrom(c))}>
-                    <Copy size={14} /> New from this
-                  </button>}
-                  {c.status === 'issued' && !c.replacedBy && !c.file && (
-                    <button className="btn sm" title="It is locked. An amendment is a new revision of it that you can change" onClick={(e) => stop(e, () => amend(c.id))}>
-                      <PenLine size={14} /> Amend
-                    </button>
-                  )}
-                  <span className="grow" />
-                  <button
-                    className="icon-btn sm"
-                    aria-label={`Delete ${no}`}
-                    onClick={(e) => stop(e, () => void deleteCertificate(c))}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )
-      })}
+      {rows.map((r) => (
+        <Card key={r.c.id} r={r} viewer={viewer} onSend={setSending} onFrom={setFrom} />
+      ))}
     </div>
   )
 
@@ -244,7 +253,7 @@ export function CertsTab() {
                 </button>
               ) : (
                 <>
-                  <button className="btn sm primary" onClick={() => setAdding({ formId: 'eic', scope: added.loose.map((c) => c.id) })}>
+                  <button className="btn sm primary" onClick={() => setAdding({ formId: asLast('eic', useStore.getState().index), cut: true, scope: added.loose.map((c) => c.id) })}>
                     New EIC for {added.loose.length === 1 ? 'it' : 'them'}
                   </button>
                   {added.loose.length === 1 && (
@@ -261,7 +270,7 @@ export function CertsTab() {
               {viewer ? (
                 <Empty icon={<FileText size={26} />} title="No certificates here" text="None have been issued for this job, or they were left out of this copy." />
               ) : (
-                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={p.only ? 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms. Start one blank, or from a template.' : 'EIC, EICR, Minor Works, fire alarm, emergency lighting, EV, solar and site safety forms — each one starts filled in from this job, so you only add what you measured and saw.'}>
+                <Empty icon={<FilePlus2 size={26} />} title="No certificates yet" text={`EIC, EICR, Minor Works, fire alarms, emergency lighting, solar, EV, PAT and site safety. ${p.only ? 'Start one blank, or from a template.' : 'Each one starts filled in from this job, so you only add what you measured and saw.'}`}>
                   <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
                     <button className="btn primary" onClick={() => setAdding({})}>
                       Start a certificate
@@ -293,12 +302,16 @@ export function CertsTab() {
                 </div>
               )}
               {groups
-                ? groups.map((g) => (
-                    <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} icon={by === 'type' ? <KindMark kind={kindOfForm(g.rows[0].c.formId)} /> : undefined}>
-                      {cards(g.rows)}
-                    </Under>
-                  ))
-                : cards(list)}
+                ? (
+                    <Heads groups={groups} every={`${by}:${show}`}>
+                      {(g, folded) => (
+                        <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} folded={folded} icon={by === 'type' ? <KindMark kind={kindOfForm(g.rows[0].c.formId)} /> : undefined}>
+                          {some(g.rows)}
+                        </Under>
+                      )}
+                    </Heads>
+                  )
+                : some(list)}
               {list.length === 0 && <div className="muted small">{q.trim() ? 'Nothing matches that search.' : 'There are none of those.'}</div>}
             </>
           )}

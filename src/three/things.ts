@@ -595,6 +595,8 @@ const KINDS: Record<string, string> = {
   generator: 'generator',
   'distribution-board': 'panel',
   'fire-panel': 'fire',
+  'fire-extinguisher': 'extinguisher',
+  'fire-blanket': 'blanket',
   'emergency-pack': 'panel',
   'access-panel': 'panel',
   ahu: 'air',
@@ -700,6 +702,17 @@ export function assetThing(a: Pick<Asset, 'kind' | 'name' | 'category' | 'w' | '
         break
       case 'fire':
         body(PALE).flat(w * 0.86, h * 0.44, 0, h * 0.66, z + 0.002, RED).flat(w * 0.3, h * 0.18, -w * 0.18, h * 0.66, z + 0.003, GLASS).flat(w * 0.03, h * 0.18, w * 0.14, h * 0.66, z + 0.003, rgb(0xf0c64a), { glow: rgb(0xf0c64a, 0.3) })
+        break
+      case 'extinguisher': {
+        // the bottle, its handle, and the hose down one side
+        const r = Math.min(w, d) * 0.4
+        k.rod(r, r, h * 0.72, 0, h * 0.36, 0, RED).rod(r, r * 0.35, h * 0.1, 0, h * 0.77, 0, RED).rod(r * 1.02, r * 1.02, h * 0.12, 0, h * 0.42, 0, PALE)
+        k.rod(r * 0.3, r * 0.3, h * 0.06, 0, h * 0.85, 0, BLACK).box(w * 0.14, h * 0.03, d * 0.7, 0, h * 0.94, d * 0.08, BLACK).rod(r * 0.14, r * 0.14, h * 0.6, r * 1.1, h * 0.5, 0, BLACK)
+        break
+      }
+      case 'blanket':
+        body(RED).flat(w * 0.76, h * 0.34, 0, h * 0.66, z + 0.002, WHITE)
+        for (const x of [-1, 1]) k.box(w * 0.12, h * 0.2, 0.006, x * w * 0.2, h * 0.1, z + 0.004, BLACK)
         break
       case 'pillar':
         k.box(w, h * 0.9, d, 0, h * 0.55, 0, rgb(0x5d6b5f)).box(w * 1.06, h * 0.1, d * 1.15, 0, h * 0.05, 0, GREY).flat(0.012, h * 0.8, 0, h * 0.55, z + 0.002, rgb(0x2a322c)).flat(0.16, 0.14, -w * 0.25, h * 0.75, z + 0.003, rgb(0xf2c300), { glow: rgb(0x6b5600, 0.6) })

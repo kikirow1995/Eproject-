@@ -163,7 +163,8 @@ describe('certificates, taken over to a job there', () => {
   })
   it('go by a name that is on the list there, or their own', () => {
     const p = { ...newProject('x'), certificates: Object.keys(FORM).map((id) => cert(id, { formId: id })) }
-    for (const x of issuedOn(p)) expect([...CERT_KINDS, FORM_NAME[x.id].title]).toContain(x.kind)
+    // the short one is what the automatic link says of the same certificate
+    for (const x of issuedOn(p)) expect([...CERT_KINDS, FORM_NAME[x.id].short, FORM_NAME[x.id].title]).toContain(x.kind)
   })
 })
 

@@ -8,7 +8,9 @@ import { circuitRef } from '../model/ops'
 import type { Board, Building, Certificate, Circuit, ID, Project } from '../model/types'
 
 /** The forms that certify or report on circuits. */
-const CIRCUIT_FORMS = new Set(['eic', 'eicr', 'meiwc'])
+const CIRCUIT_FORMS = new Set(['eic', 'eicr', 'meiwc', 'meiwc-many', 'sheet-board'])
+/** And those that are for the whole installation unless they say which circuits. */
+export const forWhole = (formId: string): boolean => formId === 'eic' || formId === 'eicr'
 export const takesCircuits = (formId: string): boolean => CIRCUIT_FORMS.has(formId)
 
 interface Sched {
@@ -16,6 +18,9 @@ interface Sched {
   f?: Record<string, string>
   circuits?: Record<string, string>[]
 }
+
+/** The circuit that a Minor Works certificate names: its number and what it is, in two boxes, or together in the one that there was before. */
+const typedCircuit = (c: Certificate): string => [c.data.circuitNo, c.data.circuitRef].map((x) => String(x ?? '').trim()).filter(Boolean).join('. ')
 
 /** The circuits a certificate lists — on its schedules, or named on a Minor Works — matched to the project. */
 export function listedCircuits(p: Project, c: Certificate): ID[] {
@@ -29,7 +34,7 @@ export function listedCircuits(p: Project, c: Certificate): ID[] {
     }
   }
   if (c.formId === 'meiwc' && !out.size) {
-    const ref = String(c.data.circuitRef ?? '').trim()
+    const ref = typedCircuit(c)
     const hit = ref ? p.circuits.find((x) => `${circuitRef(p, x)}. ${x.name}` === ref) : undefined
     if (hit) out.add(hit.id)
   }
@@ -61,6 +66,13 @@ export function uncertified(p: Project): Circuit[] {
   return p.circuits.filter((c) => !done.has(c.id))
 }
 
+/** The circuits that a new one is begun with; undefined is all of them. A Minor Works has one, once that can be told. One more board is for what is on no certificate yet, where the rest is on one. */
+export function beginsWith(formId: string, p: Project, asked?: ID[]): ID[] | undefined {
+  const added = asked ?? uncertified(p).map((c) => c.id)
+  if (formId === 'meiwc') return added.length === 1 ? added : []
+  return formId === 'sheet-board' && added.length && added.length < p.circuits.length ? added : asked
+}
+
 /** The certificate for circuits that was issued most recently. */
 export function lastIssued(p: Project): Certificate | undefined {
   return p.certificates
@@ -75,12 +87,17 @@ export function inHand(p: Project): Map<ID, Certificate> {
   return out
 }
 
-/** What has been added since the last issued certificate, for the prompt on the list. */
+/**
+ * What has been added since the last issued certificate, for the prompt on the list. A Minor Works, or an EIC for one new circuit, says
+ * nothing of the rest, which was there all along and is not to be offered an EIC. So what is on no certificate has only come since where
+ * one of them was for everything, or where the most of it is on certificates by now, as on a site that is done plot by plot.
+ */
 export function addedSince(p: Project): { since: Certificate; circuits: Circuit[]; loose: Circuit[]; draft?: Certificate } | undefined {
   const since = lastIssued(p)
   if (!since) return undefined
   const circuits = uncertified(p)
-  if (!circuits.length) return undefined
+  const all = p.certificates.some((c) => c.whole && c.status === 'issued' && !c.replacedBy)
+  if (!circuits.length || (!all && circuits.length * 2 >= p.circuits.length)) return undefined
   const hand = inHand(p)
   const loose = circuits.filter((c) => !hand.has(c.id))
   return { since, circuits, loose, draft: circuits.map((c) => hand.get(c.id)).find(Boolean) }
@@ -117,11 +134,11 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export function coverSummary(p: Project, c: Certificate): string {
   if (!takesCircuits(c.formId) || unsaid(c)) return ''
   const minor = c.formId === 'meiwc'
-  if (!c.covers && !minor) return 'Whole installation'
+  if (!c.covers && !minor) return forWhole(c.formId) ? 'Whole installation' : ''
   const ids = coveredBy(p, c)
   // a Minor Works is for one circuit: the one on the job, or the one that was typed on it
   if (minor && !ids.length) {
-    const typed = String(c.data.circuitRef ?? '').trim()
+    const typed = typedCircuit(c)
     return typed ? `1 circuit: ${typed}` : ''
   }
   if (c.whole && c.covers && !minor) return `Whole installation (${plural(c.covers.length, 'circuit')})`
@@ -155,10 +172,17 @@ export function describeCircuits(p: Project, ids: readonly ID[] | undefined, lea
   return parts.length ? `${lead} ${parts.join('; ')}.` : ''
 }
 
-/** Outlets, lights and equipment on each circuit: what a schedule means by "points served". Switches and joints are not points. */
-export function pointCounts(p: Project): Map<ID, number> {
+/** What hangs on the loop of a fire alarm panel. It is fed by the panel, so it is no point of the circuit that the panel is on; with no panel there, each is wired to the mains. */
+const ON_A_LOOP = new Set(['smoke', 'heat', 'co', 'call-point', 'sounder'])
+/**
+ * Outlets, lights and equipment on each circuit: what a schedule means by "points served". Switches and joints are not points. `drawn`: everything that is
+ * drawn on it, a panel's loop as well, which is what the mark below has always gone by.
+ */
+export function pointCounts(p: Project, drawn?: true): Map<ID, number> {
   const out = new Map<ID, number>()
-  for (const x of p.points) if (x.circuitId && x.kind !== 'jb' && !POINT_KIND[x.kind]?.control) out.set(x.circuitId, (out.get(x.circuitId) ?? 0) + 1)
+  const panels = new Set(drawn ? [] : p.points.flatMap((x) => (x.kind === 'fire-panel' && x.circuitId ? [x.circuitId] : [])))
+  for (const x of p.points)
+    if (x.circuitId && x.kind !== 'jb' && !POINT_KIND[x.kind]?.control && !(panels.has(x.circuitId) && ON_A_LOOP.has(x.kind))) out.set(x.circuitId, (out.get(x.circuitId) ?? 0) + 1)
   return out
 }
 
@@ -183,7 +207,7 @@ export function readingsMark(p: Project, scope: readonly ID[] | undefined, formI
   const only = scope ? new Set(scope) : undefined
   const circuits = only ? p.circuits.filter((c) => only.has(c.id)) : p.circuits
   const on = new Set(circuits.map((c) => c.boardId))
-  const points = pointCounts(p)
+  const points = pointCounts(p, true)
   const parts = [
     [p.client, p.siteAddress, p.sitePostcode, p.occupier, p.premises],
     // that a figure has been said to be right does not make it another figure

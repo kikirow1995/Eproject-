@@ -12,12 +12,14 @@ import { Empty, fmtDate, Modal } from '../ui/kit'
 import { sendTemplates } from './actions'
 import { Boards } from './CertEditor'
 import './certs.css'
-import { Checklist, Fields, Observations, type SetFn } from './EditorParts'
-import { FORM, FORM_CATEGORIES, FORMS } from './forms'
+import { Checklist } from './Checklist'
+import { Fields, Observations, type SetFn } from './EditorParts'
+import { FORM, FORM_CATEGORIES, inCut, pickId, pickName, pickOf, pickOn, PICKS } from './forms'
 import { kindAt, kindOfForm } from './kinds'
 import { SchedGrid } from './SchedGrid'
-import { rows, tblKey } from './schema'
-import { newTemplate, saysTemplate, templateSection } from './templates'
+import { partsOn, rowsOf, tblKey } from './schema'
+import { useOffered, useSteady } from './steady'
+import { newTemplate, saysTemplate, templateSection, upToDate } from './templates'
 import { said, undoOnTemplate } from './said'
 import { carryAcross } from './life'
 
@@ -26,7 +28,7 @@ export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: 
   const [formId, setFormId] = useState('eic')
   const [name, setName] = useState('')
   const make = () => {
-    const t = newTemplate(formId, name || `${FORM[formId].short} template`)
+    const t = newTemplate(formId, name || `${pickName(pickOf(formId)!)} template`)
     useStore.getState().setSettings((s) => void (s.templates = [t, ...(s.templates ?? [])]))
     onClose()
     onMade(t.id)
@@ -52,9 +54,9 @@ export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: 
           <select id="tpl-form" value={formId} onChange={(e) => setFormId(e.target.value)}>
             {FORM_CATEGORIES.map((cat) => (
               <optgroup key={cat} label={cat}>
-                {FORMS.filter((f) => f.category === cat).map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.short}
+                {PICKS.filter((f) => f.category === cat).map((f) => (
+                  <option key={pickId(f)} value={pickId(f)}>
+                    {pickName(f)}
                   </option>
                 ))}
               </optgroup>
@@ -75,8 +77,8 @@ export function NewTemplate({ onClose, onMade }: { onClose: () => void; onMade: 
 
 export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
   const kept = useStore((s) => s.settings.templates)
-  // the ones for one kind of certificate are side by side
-  const list = useMemo(() => [...(kept ?? [])].sort((a, b) => kindAt(kindOfForm(a.formId)) - kindAt(kindOfForm(b.formId)) || a.formId.localeCompare(b.formId)), [kept])
+  // the ones for one kind of certificate are side by side. One made with a newer version of the app, for a form that is not known here yet, is kept and not shown
+  const list = useMemo(() => (kept ?? []).filter((t) => FORM[t.formId]).sort((a, b) => kindAt(kindOfForm(a.formId)) - kindAt(kindOfForm(b.formId)) || a.formId.localeCompare(b.formId)), [kept])
   const { setUi, setSettings, changeSettings, toast } = useStore.getState()
   const [adding, setAdding] = useState(false)
   const stop = (e: MouseEvent, fn: () => void) => {
@@ -87,7 +89,7 @@ export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
     changeSettings(`“${t.name}” deleted`, (s) => void (s.templates = (s.templates ?? []).filter((x) => x.id !== t.id)))
   }
   const copy = (t: CertTemplate) => {
-    setSettings((s) => void (s.templates = (s.templates ?? []).flatMap((x) => (x.id === t.id ? [x, newTemplate(t.formId, `${t.name} (copy)`, JSON.parse(JSON.stringify(t.data)))] : [x]))))
+    setSettings((s) => void (s.templates = (s.templates ?? []).flatMap((x) => (x.id === t.id ? [x, newTemplate(pickOn(t), `${t.name} (copy)`, JSON.parse(JSON.stringify(t.data)))] : [x]))))
     toast('Template copied')
   }
   const open = (t: CertTemplate) => setUi({ templateId: t.id })
@@ -118,10 +120,10 @@ export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
                 <CertIcon formId={t.formId} />
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="bold two-lines">{t.name || 'No name'}</div>
-                  <div className="tiny muted ellipsis">{FORM[t.formId]?.short}</div>
+                  <div className="tiny muted ellipsis">{pickName(inCut(t.formId, t.data.variant)!)}</div>
                 </div>
               </div>
-              <div className="small muted">{saysTemplate(FORM[t.formId], t.data)}</div>
+              <div className="small muted">{saysTemplate(inCut(t.formId, t.data.variant)!, t.data)}</div>
               <div className="tiny faint">Changed {fmtDate(t.updated)}</div>
               <span className="grow" />
               <div className="row" style={{ gap: 4, marginTop: 2 }}>
@@ -151,8 +153,8 @@ export function TemplateList({ onUse }: { onUse: (t: CertTemplate) => void }) {
 export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate) => void }) {
   const kept = useStore((s) => s.settings.templates?.find((t) => t.id === id))
   const { setUi, setSettings } = useStore.getState()
-  // held here while it is typed, and put by a moment after: Settings are written out whole each time
-  const [t, setT] = useState(kept)
+  // held here while it is typed, and put by a moment after: Settings are written out whole each time. One from before its form was laid out anew is on the form of today here, and is kept like that once anything on it is changed
+  const [t, setT] = useState(() => kept && upToDate(kept))
   const wait = useRef<number>(undefined)
   const latest = useRef(t)
   latest.current = t
@@ -175,16 +177,16 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
     window.clearTimeout(wait.current)
     wait.current = window.setTimeout(() => write.current(), 500)
   }
-  // how it stood before each change, to step back through; a run of typing is one step
+  // how it stood before each change, to step back through; a run of typing in one box is one step, and so is every press
   const [steps, setSteps] = useState<{ past: CertTemplate[]; future: CertTemplate[] }>({ past: [], future: [] })
-  const at = useRef(0)
-  const change = (fn: (t: CertTemplate) => void) => {
+  const at = useRef<{ when: number; key?: string }>({ when: 0 })
+  const change = (fn: (t: CertTemplate) => void, key?: string) => {
     const was = latest.current
     if (!was) return
     const next = produce(was, (d) => (fn(d), void (d.updated = new Date().toISOString())))
     const now = Date.now()
-    if (now - at.current > 900) setSteps((x) => ({ past: [...x.past.slice(-60), was], future: [] }))
-    at.current = now
+    if (key === undefined || key !== at.current.key || now - at.current.when > 1500) setSteps((x) => ({ past: [...x.past.slice(-60), was], future: [] }))
+    at.current = { when: now, key }
     latest.current = next
     setT(next)
     soon()
@@ -196,7 +198,7 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
     const go = steps[from][steps[from].length - 1]
     if (!was || !go) return
     setSteps({ ...steps, [from]: steps[from].slice(0, -1), [to]: [...steps[to], was] })
-    at.current = 0
+    at.current = { when: 0 }
     latest.current = go
     setT(go)
     soon()
@@ -215,13 +217,18 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
       window.removeEventListener('keydown', onKey)
     }
   }, [])
-  const form = t && FORM[t.formId]
-  const sections = useMemo(() => form?.sections.flatMap((s) => templateSection(s) ?? []) ?? [], [form])
+  const form = t && inCut(t.formId, t.data.variant)
+  // each part made once, so that only what is typed in is drawn again
+  const whole = useMemo(() => new Map(form?.sections.map((s) => [s, templateSection(s)])), [form])
+  const sections = form && t ? partsOn(form, t.data).flatMap((s) => whole.get(s) ?? []) : []
+  const room = useRef<HTMLDivElement>(null)
+  useSteady(room)
+  useOffered(room)
   if (!t || !form) return null
-  const set: SetFn = (fn) => change((x) => fn(x.data))
+  const set: SetFn = (fn, key) => change((x) => fn(x.data), key)
   // the parts of the editor take a certificate: this is one that never goes anywhere
   const cert: Certificate = { id: t.id, formId: t.formId, number: '', status: 'draft', created: t.created, updated: t.updated, data: t.data }
-  const hasObs = form.sections.some((s) => s.kind === 'observations')
+  const hasObs = sections.some((s) => s.kind === 'observations')
   const close = () => {
     if (wait.current !== undefined) write.current()
     setUi({ templateId: undefined })
@@ -234,7 +241,7 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
         </button>
         <div className="grow" style={{ minWidth: 0 }}>
           <div className="title ellipsis">{t.name || 'Template'}</div>
-          <div className="tiny muted ellipsis">Template · {form.short}</div>
+          <div className="tiny muted ellipsis">Template · {pickName(form)}</div>
         </div>
         <span className="undo-redo">
           <button type="button" className="icon-btn" onClick={() => step.current(true)} disabled={!steps.past.length} aria-label="Undo" title="Undo (Ctrl+Z)">
@@ -254,34 +261,35 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
           <FilePlus2 size={16} /> Use it
         </button>
       </div>
-      <div className="page cx-root">
+      <div className="page cx-root" ref={room}>
         <div className="page-inner col gap12">
           <div className="cert-section card col gap8">
             <div className="field">
               <label htmlFor="tpl-title">Name of the template</label>
-              <input id="tpl-title" value={t.name} onChange={(e) => change((x) => void (x.name = e.target.value))} />
+              <input id="tpl-title" value={t.name} onChange={(e) => change((x) => void (x.name = e.target.value), 'name')} />
             </div>
             <div className="field">
               <label htmlFor="tpl-form-is">For which certificate or form</label>
               <select
                 id="tpl-form-is"
-                value={t.formId}
+                value={pickId(form)}
                 onChange={(e) => {
-                  const to = FORM[e.target.value]
+                  const to = pickOf(e.target.value)!
                   change((x) => {
                     const data: Record<string, unknown> = {}
                     carryAcross(x.data, form, to, data)
+                    if (to.variant) data.variant = to.variant
                     x.formId = to.id
                     x.data = data
                   })
-                  said(`Now a template for ${to.short}`)
+                  said(`Now a template for ${pickName(to)}`)
                 }}
               >
                 {FORM_CATEGORIES.map((cat) => (
                   <optgroup key={cat} label={cat}>
-                    {FORMS.filter((f) => f.category === cat).map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.short}
+                    {PICKS.filter((f) => f.category === cat).map((f) => (
+                      <option key={pickId(f)} value={pickId(f)}>
+                        {pickName(f)}
                       </option>
                     ))}
                   </optgroup>
@@ -297,11 +305,12 @@ export function TemplateEditor({ id, onUse }: { id: ID; onUse: (t: CertTemplate)
               <header>
                 <h2>{s.title}</h2>
               </header>
+              {s.key && <p className="tiny muted cx-note">{s.key}</p>}
               {s.kind === 'fields' && <Fields fields={s.fields} data={t.data} set={set} formId={form.id} issued={false} />}
               {s.kind === 'boards' && <Boards bare data={t.data} set={set} locked={false} found={form.id === 'eicr'} />}
-              {s.kind === 'table' && <SchedGrid columns={s.columns} rows={rows(t.data, s.id)} addLabel={s.addLabel} mark={`t-${s.id}`} onChange={(r) => set((d) => void (d[tblKey(s.id)] = r))} />}
+              {s.kind === 'table' && <SchedGrid columns={s.columns} rows={rowsOf(s, t.data)} addLabel={s.addLabel} fixed={s.fixed} numbered={s.numbered} groups={s.groups} mark={`t-${s.id}`} onChange={(r, key) => set((d) => void (d[tblKey(s.id)] = r), key && `t${s.id}${key}`)} />}
               {s.kind === 'checklist' && <Checklist bare form={form} sec={s} data={t.data} set={set} hasObs={hasObs} locked={false} />}
-              {s.kind === 'observations' && <Observations bare form={form} cert={cert} set={set} />}
+              {s.kind === 'observations' && <Observations bare form={form} sec={s} cert={cert} set={set} />}
             </section>
           ))}
         </div>

@@ -806,7 +806,7 @@ export interface CertFrom {
   pdf: Pick<CertFile, 'id' | 'name' | 'pages' | 'size' | 'mark'>
   /** The day it was copied. */
   at: string
-  /** The edition of the Wiring Regulations it was issued to, in its own words, and the model form it was made after. */
+  /** The standards it was issued to, each with its edition, in its own words: all that stands in the line for them, where a copy made before has only the Wiring Regulations. And the model form it was made after. */
   standard: string
   model?: string
   /** Its title, where that says more than the form's own: "… up to 100A supply". */
@@ -815,6 +815,14 @@ export interface CertFrom {
   schedule?: string
   /** Nothing is to be printed about where it came from. */
   quiet?: true
+  /** The parts and the signatures of the form here that the original has not got ("boards", "sig:customer"): they are left out of the copy. */
+  without?: string[]
+  /** What stands over a signature on the original ("sig:customer"), or where a part here has words of its own, where that is anything else than what the form here says: '' where nothing does. And what stands where no observations are listed ("obs:none"), where the original does not say that there are none. */
+  says?: Record<string, string>
+  /** What whoever brought it in should look at, for as long as nobody has. */
+  see?: string[]
+  /** What stood in a box that it cannot have meant, and what was put there in its place: `at` is the box, as the editor marks it ("b0:r3:type"). */
+  fixed?: { at: string; was: string; now: string }[]
 }
 
 export interface Certificate {
@@ -849,8 +857,10 @@ export interface Certificate {
   pulled?: { at: string; mark: string; got?: Record<string, unknown>; afresh?: boolean }
   /** What the check before issue raised and the person issuing it accepted. */
   accepted?: string[]
-  /** Things the check before issue raised that were waved away one by one, in its words. */
+  /** Things the check before issue raised that were waved away one by one, in its words: from before they were ticked by what they are. */
   away?: string[]
+  /** What the check pointed out on it, and somebody has looked at and says is right as it is. A circuit that came from the job has that on the job. */
+  checked?: Record<string, Checked>
   /** It was for the whole installation: `covers` then holds the circuits there were on the day it was issued. */
   whole?: boolean
   /** The photos printed with it, settled when it is issued: which, the number of the observation each belongs to, and the words under it. */
@@ -870,14 +880,16 @@ export interface Certificate {
   file?: CertFile
   /** Copied, box for box, from a certificate made in another app. */
   from?: CertFrom
-  /** Which layout of its form it went out on: 2 has the boxes and numbers of July 2026. Not set: the first (src/certs/before.ts). Settled when it is issued. */
-  laid?: 2
-  /** When its PDF last went to somebody, and to whom where that is known. */
-  sent?: { at: string; to?: string }
+  /** Which layout of its form it went out on: 2 has the boxes and numbers of July 2026 (src/certs/second.ts), 3 those of January 2027. Not set: the first (src/certs/before.ts). Settled when it is issued. */
+  laid?: 2 | 3
+  /** When its PDF last went to somebody, and to whom where that is known. `before`: the others that have had it, the last of them first. */
+  sent?: { at: string; to?: string; before?: { at: string; to?: string }[] }
   /** While it is being written: the boxes the job took from this certificate, which it goes on taking from it. */
   gave?: string[]
   /** The boxes that say something else than the job on purpose, so that it is not pointed out again. */
   apart?: string[]
+  /** While it is being written: which boxes were given the answer they nearly always have (see usualIn.ts). `off`: those were taken out again, and none are to be put in. */
+  usual?: { put: string[]; off?: true }
 }
 
 /** The company block, logo and engineer printed on an issued certificate. */
@@ -1022,6 +1034,8 @@ export interface Project {
   schematics?: Schematic[]
   /** What the app pointed out and nobody wants to hear about. */
   away?: Away
+  /** What it pointed out, and somebody has looked at and says is right as it is (see checked.ts). */
+  checked?: Record<string, Checked>
   /** Set on a copy handed to a client: it can be looked at and searched, never changed. */
   shared?: SharedCopy
 }
@@ -1045,6 +1059,22 @@ export interface Away {
   kinds?: Record<string, { title: string; text: string; at: string }>
   /** The drawing is not to scale: nothing worked out from the lengths on it counts. */
   loose?: boolean
+}
+
+/** What something that was looked at went by: the things it was about, and its figures. */
+export interface Basis {
+  of?: string[]
+  n?: number[]
+}
+
+/** Something the app pointed out that is right as it is: who says so, when and why, with the words it had (see checked.ts). */
+export interface Checked {
+  by?: string
+  at: string
+  why?: string
+  title: string
+  text: string
+  mark?: Basis
 }
 
 // ───────────────────────── Photos ─────────────────────────
@@ -1357,6 +1387,8 @@ export interface SharedCopy {
 export interface CertLine {
   id: ID
   formId: string
+  /** Which cut of its form it is on, where that has more than one. */
+  variant?: string
   /** Its number, with the revision. */
   no: string
   status: 'draft' | 'complete' | 'issued'
@@ -1365,6 +1397,8 @@ export interface CertLine {
   /** When the next inspection falls due, unless a later certificate has done it. */
   due?: string
   result?: 'ok' | 'warn' | 'bad'
+  /** What that is called on this one, where not every certificate on its form calls it the same. */
+  says?: string
   covers?: string
   /** Who and where it is for, where that is not simply the job's. */
   client?: string
@@ -1379,7 +1413,7 @@ export interface CertLine {
   by?: string
   /** The job has changed since it was filled in. */
   moved?: true
-  /** Still to be notified to building control, or through a scheme. */
+  /** Still to be notified to building control, or through a scheme, or sent to the network operator that it is a notice for. */
   notify?: true
   sent?: { at: string; to?: string }
 }

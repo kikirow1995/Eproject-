@@ -22,25 +22,55 @@ export interface Found {
 
 // ───────────────────────── what kind it is ─────────────────────────
 
+/** A fire alarm's certificates are titled either way round: "Fire alarm system design certificate", and "Certificate of design of a fire alarm system". */
+const fire = (what: string) => new RegExp(`fire\\s+(?:detection|alarm).*(?:${what})|(?:${what}).*fire\\s+(?:detection|alarm)`, 'i')
+const lights = (what: string) => new RegExp(`emergency\\s+(?:escape\\s+)?lighting.*(?:${what})`, 'i')
+const solar = (what: string) => new RegExp(`(?:photovoltaic|solar|\\bPV\\b).*(?:${what})`, 'i')
 /** Titles, the particular before the general. */
 const TITLES: [RegExp, string, string?][] = [
+  [/continuation.*(deviation|departure)/i, 'sheet-deviations'],
+  [/continuation.*observation/i, 'sheet-observations'],
+  [/continuation.*comment/i, 'sheet-comments'],
+  [/continuation.*(circuit|board|test\s+result)/i, 'sheet-board'],
+  [/multiple\s+(minor\s+)?works/i, 'meiwc-many'],
   [/minor\s+(electrical\s+)?(installation\s+)?works?\b|\bMEIWC\b/i, 'meiwc'],
+  [/visual\s+(condition|inspection)\s+report/i, 'visual'],
   [/electrical\s+installation\s+condition\s+report|\bEICR\b|periodic\s+inspection\s+report/i, 'eicr'],
   [/electrical\s+installation\s+certificate|\bEIC\b/i, 'eic'],
   [/remedial\s+works?\s+(certificate|confirmation|report)|confirmation\s+of\s+remedial/i, 'remedial'],
   [/fire\s+risk\s+assessment/i, OTHER, 'Fire risk assessment'],
   [/legionella/i, OTHER, 'Legionella risk assessment'],
+  [/fire\s+extinguish/i, 'extinguishers'],
+  [/domestic\s+(fire|smoke).*(servic|inspection)|(smoke|heat)\s+alarms?.*(servic|inspection)/i, 'fire-domestic-service'],
   [/domestic\s+(fire|smoke)|(smoke|heat)\s+alarms?.*(certificate|report)/i, 'fire-domestic'],
-  [/fire\s+(detection|alarm).*commission/i, 'fire-commission'],
+  // the grades are those of the alarms in a home
+  [fire('\\bgrades?\\s+[A-F]\\d?\\b'), 'fire-domestic'],
+  [fire('device\\s+list|(?:list|schedule)\\s+of\\s+devices'), 'fire-devices'],
+  [fire('accept'), 'fire-accept'],
+  [fire('verif'), 'fire-verify'],
+  [fire('extension|modif'), 'fire-modify'],
+  [fire('commission'), 'fire-commission'],
   [/fire\s+(detection|alarm).*(servic|inspection|maintenance|periodic|test)/i, 'fire-service'],
-  [/fire\s+(detection|alarm).*(install|certificate|design|completion)/i, 'fire-install'],
-  [/emergency\s+(escape\s+)?lighting.*(completion|commission|install)/i, 'el-completion'],
+  [fire('install'), 'fire-install'],
+  [fire('design'), 'fire-design'],
+  [/fire\s+(detection|alarm).*(certificate|completion)/i, 'fire-install'],
+  [lights('device\\s+list'), 'el-devices'],
+  [lights('small\\s+new'), 'el-small'],
+  [lights('existing'), 'el-existing'],
+  [lights('monthly'), 'el-monthly'],
+  [lights('completion|commission|install'), 'el-completion'],
   [/emergency\s+(escape\s+)?lighting/i, 'el-periodic'],
   [/(electric(al)?\s+vehicle|\bEV\b).*(charg|certificate|install)/i, 'ev'],
+  [/\bG(83|59|98|99)\b.*(commission|confirm|notif|install)|\bSSEG\b|small[\s-]*scale\s+embedded/i, 'sseg'],
+  [solar('hand\\s*-?over'), 'pv-handover'],
+  [solar('check\\s*-?list'), 'pv-check'],
+  [solar('verification'), 'pv'],
+  [solar('array\\s+test'), 'pv-array'],
+  [solar('inspection\\s+report'), 'pv-inspect'],
   [/photovoltaic|solar\s+(pv|panel)|\bPV\b\s+(system|array|install)/i, 'pv'],
   [/portable\s+appliance|\bPAT\b\s+(test|cert|report|register)|in-?service\s+inspection\s+and\s+test/i, 'pat'],
   [/danger(ous)?\s+(condition\s+)?(notice|notification)/i, 'danger'],
-  [/safe\s+isolation/i, 'isolation'],
+  [/safe\s+isolation|isolation\s+(certificate|record)/i, 'isolation'],
   [/point.of.work\s+risk|risk\s+assessment\s*$/i, 'risk'],
   [/job\s+completion|job\s+sheet|handover\s+record/i, 'handover'],
   [/gas\s+safety|\bCP\s?12\b/i, OTHER, 'Gas safety record'],
@@ -280,6 +310,9 @@ const verdict: Pick<'ok' | 'bad'> = (s) => {
   return s.length > 60 || bad === ok ? undefined : bad ? 'bad' : 'ok'
 }
 
+/** The ones that say whether what they are of was satisfactory. */
+const JUDGED = ['eicr', 'visual', 'el-periodic', 'el-monthly', 'fire-service', 'fire-domestic-service', 'extinguishers']
+
 /** What can be told of a certificate from the words on its pages and what its file is called. `today` stops a date still to come being taken for the day it was issued. */
 export function readCertificate(pages: readonly (readonly Bit[])[], fileName: string, today: string): Found {
   const out: Found = {}
@@ -287,22 +320,29 @@ export function readCertificate(pages: readonly (readonly Bit[])[], fileName: st
   const front = rows.filter((r) => r[0]?.page < 2)
   const say = (r: Cell[]) => r.map((c) => c.s).join(' ')
 
-  // the title is the biggest thing on the first page that names a certificate; a title over two lines is read as one
+  // the title is the biggest thing on the first page that names a certificate; one over two or three lines is read as one
   const sizes = front.flatMap((r) => r.map((c) => c.h)).sort((a, b) => a - b)
   const usual = sizes[Math.floor(sizes.length / 2)] ?? 0
+  /** How big its words are. The number of a part of the form, in a corner, is often bigger than the heading beside it, and is no title. */
+  const size = (r: Cell[]) => Math.max(0, ...r.filter((c) => /[a-z]{2}/i.test(c.s)).map((c) => c.h))
+  const goesOn = (a: Cell[], b?: Cell[]) => !!b?.[0] && b[0].page === a[0].page && Math.abs(size(b) - size(a)) < size(a) * 0.15 && b[0].y - a[0].y < size(a) * 2
   let best = 0
   front.forEach((r, i) => {
-    const next = front[i + 1]
-    const pair = next?.[0] && r[0] && next[0].page === r[0].page && Math.abs(next[0].h - r[0].h) < r[0].h * 0.15 && next[0].y - r[0].y < r[0].h * 2 ? [`${say(r)} ${say(next)}`] : []
     // the same small print as the rest, well down the page, is not a title
-    if (i > 7 && r[0].h < usual * 1.12) return
-    for (const text of [...pair, ...r.map((c) => c.s)]) {
+    if (i > 7 && size(r) < usual * 1.12) return
+    const lines = [r]
+    while (lines.length < 3 && goesOn(lines[lines.length - 1], front[i + lines.length])) lines.push(front[i + lines.length])
+    // the whole of it first, which says more than one line of it does
+    const texts = [3, 2].filter((n) => lines.length >= n).map((n) => ({ said: lines.slice(0, n).map(say), high: size(r) }))
+    for (const { said, high } of [...texts, ...r.map((c) => ({ said: [c.s], high: c.h }))]) {
+      const text = said.join(' ')
       if (text.length > 160) continue
       const hit = kindOf(text, TITLES)
       if (!hit) continue
       // on a later page, or in the middle of a sentence, it is likely to be about another certificate
-      const h = r[0].h * (r[0].page ? 0.7 : 1) * (text.length > 90 ? 0.6 : 1)
-      if (h <= best * 1.02) continue
+      const h = high * (r[0].page ? 0.7 : 1) * (said.some((s) => s.length > 90) ? 0.6 : 1)
+      // a heading further down may be a hair bigger than the title is
+      if (h <= best * 1.05) continue
       best = h
       out.formId = hit[1]
       out.kind = hit[2]
@@ -366,7 +406,7 @@ export function readCertificate(pages: readonly (readonly Bit[])[], fileName: st
   if (!out.result) {
     // on its own in a box: but where both words are printed for one to be crossed out, there is no telling which
     const said = new Set(front.flatMap((r) => r.filter((c) => /^(un)?satisfactory\W*$/i.test(c.s)).map((c) => verdict(c.s))))
-    if (said.size === 1 && ['eicr', 'el-periodic', 'fire-service', undefined].includes(out.formId)) [out.result] = said
+    if (said.size === 1 && [...JUDGED, undefined].includes(out.formId)) [out.result] = said
   }
   for (const k of Object.keys(out) as (keyof Found)[]) if (!out[k]) delete out[k]
   return out

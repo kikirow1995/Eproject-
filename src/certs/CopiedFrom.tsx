@@ -1,20 +1,27 @@
-// What stands at the top of a certificate that was copied from another app: where it came from, the original to look at, and
-// the way to put right what was read wrong.
+// What stands at the top of a certificate that was copied from another app: where it came from, the original to look at, what
+// has been put right on it and what still looks out of place, and the way to put right what was read wrong.
 
-import { FileText, PenLine, SquarePen, Undo2 } from 'lucide-react'
+import { Check, FileText, PenLine, SquarePen, Undo2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Thumb } from '../features/Photos'
-import { useStore } from '../model/store'
+import { useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { getPdf, getPicture } from '../platform/pictures'
-import { confirmDialog, fmtDate, Modal, Toggle } from '../ui/kit'
+import { confirmDialog, fmtDate, Fold, Modal, Toggle } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
+import { CheckRest, CheckRows } from './CheckRows'
 import { onlyThePdf } from './convert'
+import { asItWas, fixedWords } from './device'
+import { useLooked } from './EditorBits'
 import { called } from './names'
+import type { At } from './parts'
+import { said } from './said'
+import type { FormDef } from './schema'
 import { sentTo } from './sending'
 
-export function CopiedFrom({ cert, viewer, fixing, onFix, onAmend, going, set, number }: {
+export function CopiedFrom({ cert, form, viewer, fixing, onFix, onAmend, going, set, onGo, number }: {
   cert: Certificate
+  form: FormDef
   viewer: boolean
   fixing: boolean
   onFix: (on: boolean) => void
@@ -22,9 +29,16 @@ export function CopiedFrom({ cert, viewer, fixing, onFix, onAmend, going, set, n
   /** An amendment of it has been started: what going on with that is called. */
   going?: string
   set: (fn: (c: Certificate) => void, key?: string) => void
+  onGo: (to: At) => void
   number?: ReactNode
 }) {
+  const p = useProject()
   const from = cert.from!
+  // what is missing from it was missing from the original: only what cannot be so, or was read wrong, is worth a word
+  const looked = useLooked(form, cert, p, undefined, { on: !viewer, typing: fixing, gaps: false })
+  const letters = looked.open.filter((r) => r.code === 'dev-type')
+  const others = looked.open.filter((r) => r.code !== 'dev-type')
+  const mended = fixedWords(cert.data, from.fixed)
   const { toast, toastUndo } = useStore.getState()
   const [big, setBig] = useState<{ src: string; caption: string }>()
   const look = async () => {
@@ -39,13 +53,35 @@ export function CopiedFrom({ cert, viewer, fixing, onFix, onAmend, going, set, n
   }
   const photos = (cert.photos ?? []).filter((x) => !x.item)
   return (
-    <div className="cx-banner cx-ok">
+    <div className="cx-banner cx-ok cx-copied">
       <FileText size={17} style={{ alignSelf: 'flex-start' }} />
       <div className="cx-grow col gap8">
         <div>
-          <b>{cert.issued ? `Issued ${fmtDate(cert.issued)}` : 'Issued'}</b>, in {from.app}. {fixing ? 'Change anything that was not read right. It should say what the original says.' : 'This is a copy of it, box for box.'}
+          <b>{cert.issued ? `Issued ${fmtDate(cert.issued)}` : 'Issued'}</b>, in {from.app}. {fixing ? 'Change anything that was not read right. It should say what the original says.' : mended ? 'This is a copy of it, with what stood in the wrong box put right.' : 'This is a copy of it, box for box.'}
           {cert.sent && !viewer ? ` Sent ${sentTo(cert)}.` : ''}
         </div>
+        {mended && !viewer && (
+          <div className="cx-mended">
+            <span>{mended}</span>
+            <button type="button" className="btn sm" onClick={() => (set((c) => (Object.assign(c.data, asItWas(c.data, c.from?.fixed ?? [])), void delete c.from?.fixed)), said('As it is on the original'))}>
+              <Undo2 size={14} /> Have it as it was
+            </button>
+          </div>
+        )}
+        {!viewer && !!from.see?.length && (
+          <div>
+            <b>To look at against the original</b>
+            <ul className="cx-changes">
+              {from.see.map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+            </ul>
+            <button type="button" className="btn sm" style={{ marginTop: 6 }} onClick={() => (set((c) => void delete c.from?.see), said('Looked at'))}>
+              <Check size={14} /> Looked at
+            </button>
+          </div>
+        )}
+        {letters.length > 0 && <CheckRows list={letters} cert={cert} setCert={set} onGo={onGo} />}
         {fixing && (
           <>
             {number}
@@ -61,6 +97,16 @@ export function CopiedFrom({ cert, viewer, fixing, onFix, onAmend, going, set, n
             {photos.map((x) => (
               <Thumb key={x.id} x={{ id: x.id, caption: x.caption, on: { t: 'job' }, created: from.at, w: 0, h: 0 }} onClick={() => void getPicture(x.id).then((src) => (src ? setBig({ src, caption: x.caption }) : toast('That photo is not on this device.')))} />
             ))}
+          </div>
+        )}
+        {(others.length > 0 || looked.know.length > 0 || looked.fine.length > 0) && (
+          <div className="cx-rests">
+            {others.length > 0 && (
+              <Fold title={`Looks out of place: ${others.length}`} say="Read wrong, perhaps, or so on the original too">
+                <CheckRows list={others} cert={cert} setCert={set} onGo={onGo} />
+              </Fold>
+            )}
+            <CheckRest know={looked.know} fine={looked.fine} cert={cert} setCert={set} onGo={onGo} />
           </div>
         )}
         <div className="row wrap" style={{ gap: 6 }}>

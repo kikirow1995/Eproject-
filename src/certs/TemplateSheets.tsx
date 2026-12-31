@@ -5,10 +5,13 @@ import { useMemo, useState } from 'react'
 import { useStore } from '../model/store'
 import type { Certificate } from '../model/types'
 import { Modal, Seg, Toggle } from '../ui/kit'
+import { templateFor } from './autofill'
 import './certs.css'
+import { pickId, pickName, pickOf, pickOn } from './forms'
 import { onOwnForm } from './life'
-import { boards, rows, type FormDef } from './schema'
-import { ALL_PARTS, newTemplate, partsOf, putTemplate, saysTemplate, templateData, type Parts } from './templates'
+import { pickedCircuit } from './merge'
+import type { FormDef } from './schema'
+import { ALL_PARTS, listsAny, newTemplate, partsOf, putTemplate, saysTemplate, templateData, templatesFor, upToDate, type Parts } from './templates'
 
 const WORDS: [keyof Parts, string][] = [
   ['words', 'Wording and details'],
@@ -29,7 +32,8 @@ function PartsPicker({ has, value, onChange }: { has: Parts; value: Parts; onCha
 }
 
 export function SaveTemplate({ cert, form, onClose }: { cert: Certificate; form: FormDef; onClose: () => void }) {
-  const mine = useStore((s) => s.settings.templates)?.filter((t) => t.formId === form.id) ?? []
+  const kept = useStore((s) => s.settings.templates)
+  const mine = templatesFor(kept, pickId(form)).filter((t) => pickOn(t) === pickId(form))
   const { changeSettings } = useStore.getState()
   // what was copied from another app is put the way the form here has it
   const onIt = useMemo(() => (cert.from ? onOwnForm(structuredClone(cert.data)) : cert.data), [cert])
@@ -41,13 +45,13 @@ export function SaveTemplate({ cert, form, onClose }: { cert: Certificate; form:
   const some = WORDS.some(([k]) => has[k] && keep[k])
   const save = () => {
     const data = templateData(form, onIt, keep)
-    const saidIt = `${over ? 'Template brought up to date' : 'Template saved'}. It is offered whenever you start ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}.`
+    const saidIt = `${over ? 'Template brought up to date' : 'Template saved'}. It is offered whenever you start “${pickName(form)}”.`
     if (over)
       changeSettings(saidIt, (s) => {
         const t = s.templates?.find((x) => x.id === over)
         if (t) Object.assign(t, { data, updated: new Date().toISOString() })
       })
-    else changeSettings(saidIt, (s) => void (s.templates = [newTemplate(form.id, name || `${form.short} template`, data), ...(s.templates ?? [])]))
+    else changeSettings(saidIt, (s) => void (s.templates = [newTemplate(pickId(form), name || `${pickName(form)} template`, data), ...(s.templates ?? [])]))
     onClose()
   }
   return (
@@ -98,15 +102,18 @@ export function SaveTemplate({ cert, form, onClose }: { cert: Certificate; form:
 }
 
 export function UseTemplate({ cert, form, setCert, onClose }: { cert: Certificate; form: FormDef; setCert: (fn: (c: Certificate) => void) => void; onClose: () => void }) {
-  const mine = useStore((s) => s.settings.templates)?.filter((t) => t.formId === form.id) ?? []
+  const kept = useStore((s) => s.settings.templates)
+  const mine = useMemo(() => templatesFor(kept, pickId(form)).map((x) => (form.laid === undefined ? upToDate(x) : x)), [kept, form])
   const { toastUndo } = useStore.getState()
   const [id, setId] = useState(mine[0]?.id ?? '')
   const [over, setOver] = useState(false)
   const t = mine.find((x) => x.id === id) ?? mine[0]
   // circuits already listed stay as they are, unless more are asked for
-  const listed = boards(cert.data).some((b) => b.circuits.length) || form.sections.some((s) => s.kind === 'table' && rows(cert.data, s.id).length > 0)
+  const listed = listsAny(form, cert.data)
   const [parts, setParts] = useState<Parts>({ ...ALL_PARTS, schedule: !listed })
   if (!t) return null
+  /** The cut of the form that it is for, where that is another than this one. */
+  const cut = (x: (typeof mine)[number]) => (pickOn(x) === pickId(form) ? '' : ` (${pickName(pickOf(pickOn(x)) ?? form)})`)
   const has = partsOf(form, t.data)
   return (
     <Modal
@@ -121,7 +128,8 @@ export function UseTemplate({ cert, form, setCert, onClose }: { cert: Certificat
             className="btn primary"
             disabled={!WORDS.some(([k]) => has[k] && parts[k])}
             onClick={() => {
-              setCert((c) => putTemplate(form, c.data, t, { over, parts }))
+              const p = useStore.getState().project
+              setCert((c) => putTemplate(form, c.data, over || !p ? t : templateFor(t, form, p, c.data, pickedCircuit(c, form, p)), { over, parts }))
               onClose()
               toastUndo(`Filled in from “${t.name}”`)
             }}
@@ -138,6 +146,7 @@ export function UseTemplate({ cert, form, setCert, onClose }: { cert: Certificat
             {mine.map((x) => (
               <option key={x.id} value={x.id}>
                 {x.name}
+                {cut(x)}
               </option>
             ))}
           </select>

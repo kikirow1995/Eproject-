@@ -3,13 +3,16 @@
 // that it answers in, is in supabase/board/agent.mjs.
 
 import type { Crop } from '../platform/pictures'
-import { maxZs, maxZsRcd, OCPD_TYPE } from '../elec/bs7671'
-import type { Ocpd, OcpdType } from '../model/types'
+import { OCPD_TYPE } from '../elec/bs7671'
+import type { OcpdType } from '../model/types'
 import { uid } from '../model/ops'
 import { CIRCUIT_TEMPLATES } from '../model/catalog'
+import { deviceBy } from './device'
 import { MAIN_BS } from './mainDevice'
 import { blank, boards, CIRCUIT_COLS, FIRST_RESULT, isSpare, reading, type BoardSched, type Row } from './schema'
 import { clash, slotIn } from './spare'
+
+export { limits } from './device'
 
 /** Where on a photo something is: which photo, counting from 0, and each side of it a part of the whole from 0 to 1. */
 export interface Spot {
@@ -48,20 +51,6 @@ const list = (x: unknown): Raw[] => (Array.isArray(x) ? x.map(obj) : [])
 const words = (x: unknown, most = 200): string => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, most) : '')
 const figure = (x: unknown): number | undefined => (typeof x === 'number' && isFinite(x) && x > 0 ? x : undefined)
 const said = (x: number | undefined): string => (x === undefined ? '' : String(Number(x.toFixed(3))))
-
-/** The standards the app goes by, however long the number on the device is: BS EN 61009-1 is BS EN 61009. */
-const STANDARD: [RegExp, OcpdType][] = [
-  [/60898/, 'MCB'],
-  [/61009/, 'RCBO'],
-  [/60947-?2/, 'MCCB'],
-  [/\b88-?3\b/, 'BS88-3'],
-  [/\b88\b/, 'BS88-2'],
-  [/3036/, 'BS3036'],
-  [/1362/, 'BS1362'],
-  [/3871/, 'BS3871'],
-  [/1361/, 'BS1361'],
-]
-const deviceBy = (bs: string | undefined): OcpdType | undefined => STANDARD.find(([re]) => re.test(bs ?? ''))?.[1]
 
 /** The letter a schedule has for a kind of cable. Undefined: it is not one that there is a letter for. */
 export function wiringLetter(x: string): string | undefined {
@@ -176,28 +165,6 @@ export function tidyRead(raw: unknown, photos: readonly { w: number; h: number }
 const full = (r: Row): Row => Object.fromEntries(Object.entries(r).filter(([, v]) => !blank(v)))
 
 // ───────── What follows from what was read ─────────
-
-function deviceOf(r: Row): Ocpd | undefined {
-  const type = deviceBy(r.bs)
-  const rating = reading(r.rating)
-  if (!type || !rating) return undefined
-  const { curves } = OCPD_TYPE[type]
-  const curve = (r.type ?? '').trim().toUpperCase() as Ocpd['curve']
-  return curves && !curves.includes(curve) ? undefined : { type, rating, curve: curves ? curve : 'B', ka: 0 }
-}
-
-/** The longest that a circuit may take to disconnect, and the highest Zs that goes with it: worked out as they are for one that is drawn. Nothing where its device is not known. */
-export function limits(r: Row, tt: boolean): { maxT: string; maxZs: string } {
-  const o = deviceOf(r)
-  if (!o) return { maxT: '', maxZs: '' }
-  const name = r.desc ?? ''
-  const feeds = /\bsub-?\s?main\b|\bdistribution\b|\bDB\s?\d|\bconsumer unit\b|\bboard\b/i.test(name)
-  const time = feeds || o.rating > 63 || (o.rating > 32 && !/socket|ring/i.test(name)) ? 5 : 0.4
-  const rcd = !blank(r.rcdBs) && r.rcdBs !== 'N/A'
-  const idn = rcd ? reading(r.rcdIdn) : undefined
-  const z = tt && idn ? maxZsRcd(idn) : (maxZs(o, time) ?? (idn ? maxZsRcd(idn) : undefined))
-  return { maxT: String(!tt || !rcd ? time : time === 5 ? 1 : 0.2), maxZs: z === undefined ? '' : String(Number(z.toFixed(2))) }
-}
 
 const KIND: [RegExp, string][] = [
   [/shower/i, 'shower'],

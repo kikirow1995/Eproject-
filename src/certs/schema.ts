@@ -21,17 +21,41 @@ export interface FieldDef {
   quiet?: boolean
   /** A date or a tick that can also be said not to apply. */
   na?: boolean
-  /** Asked for only once another box says so, as in "liveConductors=Other", or where it has something in it already. */
+  /** Asked for only once another box says so (see `holds`), or where it has something in it already. */
   when?: string
+  /** What it says nearly every time. Put in by the quick way through and offered beside the empty box: never printed unless it has been put in. */
+  usual?: string
+  /** Different every time, so the quick way through always asks. */
+  ask?: boolean
+  /** It cannot go out without it, or it is asked about before it does. */
+  need?: 'must' | 'should'
+  /** More than one of its options can be chosen: they are kept with a semicolon between them (see `manyOf`). */
+  many?: boolean
+  /** Its No is a fact and not a failing, so it is not shown in red. */
+  fact?: boolean
+}
+
+/** What has been chosen in a box that takes more than one. */
+export const manyOf = (v: unknown): string[] => str(v).split(/\s*;\s*/).filter(Boolean)
+/** The same as it is written on paper: with a comma between them, unless one of the answers has a comma of its own, and only the first with a capital. */
+export const manySaid = (f: Pick<FieldDef, 'options'>, v: unknown): string =>
+  manyOf(v)
+    .map((x, i) => (i && f.options?.includes(x) ? x.replace(/^[A-Z](?=[a-z ])/, (c) => c.toLowerCase()) : x))
+    .join(f.options?.some((o) => o.includes(',')) ? '; ' : ', ')
+/**
+ * Whether what something waits for is so: "kind=A" for a box that says A, "kind=A|B" for either, "kind!=A" for anything but,
+ * and "kind" by itself for a box with something in it other than No.
+ */
+export function holds(when: string | undefined, data: Record<string, unknown>): boolean {
+  if (!when) return true
+  const [, id, how, of] = /^([^!=]+)(!?=)?(.*)$/.exec(when)!
+  const v = str(data[id]).trim()
+  if (!how) return v !== '' && v !== 'No'
+  const is = of.split('|').some((x) => x === v || manyOf(v).includes(x))
+  return how === '=' ? is : !is
 }
 /** The boxes that are there to be filled in, going by what the others say. */
-export function askedFor(fields: readonly FieldDef[], data: Record<string, unknown>): FieldDef[] {
-  return fields.filter((f) => {
-    if (f.when === undefined || !blank(data[f.id])) return true
-    const [id, v] = f.when.split('=')
-    return str(data[id]) === v
-  })
-}
+export const askedFor = (fields: readonly FieldDef[], data: Record<string, unknown>): FieldDef[] => fields.filter((f) => f.when === undefined || !blank(data[f.id]) || holds(f.when, data))
 
 export interface CheckItem {
   no: string
@@ -50,6 +74,13 @@ export interface CheckItem {
   covers?: string
   /** It can be crossed as well, where the rest of the list is coded. */
   cross?: boolean
+  /** Who it is for to do, where the list has a column for that: "D", "I, V". */
+  who?: string
+  /** Something to be written in beside it: what that box is called, and its unit. Kept under `askKey`. */
+  asks?: string
+  unit?: string
+  /** What it comes to nearly every time, where that is not the first of the outcomes. */
+  usual?: string
 }
 
 export interface ColumnDef {
@@ -61,12 +92,35 @@ export interface ColumnDef {
   options?: string[]
   /** Short heading used in the PDF when space is tight. */
   short?: string
+  /** Its heading is written up the page, where there are more columns than there is room for. */
+  upright?: boolean
+  /** Printed only where one of the lines has something in it. */
+  quiet?: boolean
+  /** Asked for and printed only where a box says so (see `holds`), or where one of the lines has something in it all the same. */
+  when?: string
+  /** As for a box: what it says nearly every time, that it is always asked for, that a line is not finished without it, and that its No is only a fact. */
+  usual?: string
+  ask?: boolean
+  need?: 'must' | 'should'
+  fact?: boolean
+  /** It is filled in by itself, so that one line having it is no reason to ask for it on the next. */
+  auto?: boolean
+  /** What its figures are held against: printed with the key of the table, where one of the lines has any. */
+  key?: string
 }
 
 export interface SignRole {
   id: string
   label: string
   declaration?: string
+  /** It may be another firm that signs for this part: their name, address, registration and telephone can be put in, and are printed where they have been. */
+  firm?: boolean
+  /** The certificate can go out without it, and once it has it is left out if nobody signed it. The customer, whoever authorises it and whoever puts the power back on may be left out unless this says No. */
+  optional?: boolean
+  /** Where a box says so it may not be left out after all (see `holds`): once the supply is back on, somebody put it back on. */
+  must?: string
+  /** Only where a box says so (see `holds`). */
+  when?: string
 }
 
 interface SectionHead {
@@ -74,22 +128,60 @@ interface SectionHead {
   title: string
   /** Part of the certificate: shown on screen and printed. */
   note?: string
+  /** The note says what has to be done with the paper itself, and is printed in bold so that it is not read over. */
+  loud?: boolean
   /** Help for whoever is filling it in: never printed. */
   screenNote?: string
+  /** What the letters and marks in it stand for: printed in small letters under its heading, and shown there on the screen. */
+  key?: string
+  /** The whole of this part is there only where a box says so (see `holds`). */
+  when?: string
 }
 
 export type SectionDef = SectionHead &
   (
     | { kind: 'fields'; fields: FieldDef[] }
-    | { kind: 'checklist'; outcomes: string[]; items: CheckItem[] }
-    | { kind: 'table'; columns: ColumnDef[]; addLabel?: string }
+    | {
+        kind: 'checklist'
+        outcomes: string[]
+        items: CheckItem[]
+        /** Printed as two lists side by side: for short items that need no clause. */
+        cols?: 2
+        /** The heading of a column of its own for the clause each item is under, and for who it is for to do. Without one, `ref` stands in brackets after the words. */
+        clause?: string
+        who?: string
+        /** What applies is ticked and the rest is left: nothing is missing where there is no tick. */
+        pick?: boolean
+        /** What stands over the ticks on paper, where “Applies” is not the word for it. */
+        ticked?: string
+      }
+    | {
+        kind: 'table'
+        columns: ColumnDef[]
+        addLabel?: string
+        /** The lines it begins with. `fixed`: those and no others. */
+        starts?: Row[]
+        fixed?: boolean
+        /** The column that counts the lines by itself. */
+        numbered?: string
+        /** On a page of its own that lies on its side. */
+        wide?: boolean
+        /** Headings over several columns at once, from the left: what each says ('' for none), and how many it is over. */
+        groups?: [label: string, over: number][]
+        /** What is printed where nothing has been put in it. Where it says so, an empty one is an answer, and nothing is missing. */
+        none?: string
+      }
     | { kind: 'boards' }
-    | { kind: 'observations' }
+    /**
+     * `own`: what was found on this visit, kept on this certificate alone. Without it they are the ones of the job. `none`: what
+     * is printed where there are none. `asks`: what each code asks for is said under them, with the ones it is asked for.
+     */
+    | { kind: 'observations'; own?: boolean; none?: string; asks?: boolean }
     | { kind: 'signatures'; roles: SignRole[]; /** What is printed once in place of all of them, where one person signs for the lot. */ one?: SignRole }
     | { kind: 'text'; body: string[] }
   )
 
-export type FormCategory = 'BS 7671 model forms' | 'BS 7671 follow-up' | 'Fire detection and alarm' | 'Emergency lighting' | 'EV, solar and storage' | 'Safety and site records' | 'Appliances'
+export type FormCategory = 'BS 7671 model forms' | 'BS 7671 follow-up' | 'Fire detection and alarm' | 'Emergency lighting' | 'EV, solar and storage' | 'Safety and site records' | 'Appliances' | 'Continuation sheets'
 
 export interface Assessment {
   level: 'ok' | 'bad' | 'warn' | 'none'
@@ -108,6 +200,13 @@ export interface FormDef {
   description: string
   sections: SectionDef[]
   assess?: (data: Record<string, unknown>) => Assessment
+  /** Which layout of its form it is, for one that has been replaced: see `formOf`. */
+  laid?: 1 | 2 | 3
+  /** The same form in another cut, kept under `variant` on the certificate: which one this is, and what it is called where one is chosen. */
+  variant?: string
+  pick?: string
+  /** What else it is known as, in other software and in the trade: only for finding it. */
+  aka?: string[]
 }
 
 // ───────── Stored shapes ─────────
@@ -166,6 +265,12 @@ export const EXPECTED_NOTE = '* Expected from the length and size of the cable. 
 export const chkKey = (sectionId: string, no: string) => `chk:${sectionId}:${no}`
 /** What has been written in for an item that is described by hand. */
 export const sayKey = (sectionId: string, no: string) => `say:${sectionId}:${no}`
+/** What has been written in the box beside an item, and what somebody has had to say about it. */
+export const askKey = (sectionId: string, no: string) => `ask:${sectionId}:${no}`
+export const remKey = (sectionId: string, no: string) => `rem:${sectionId}:${no}`
+/** Everything that is kept for the items of a list goes by one of these, with the part and the item after it. */
+export const ITEM_KEYS = ['chk', 'say', 'ask', 'rem'] as const
+export const isItemKey = (k: string): boolean => /^(chk|say|ask|rem):/.test(k)
 export const tblKey = (sectionId: string) => `tbl:${sectionId}`
 export const sigKey = (roleId: string, part: 'name' | 'position' | 'date' | 'signature' | string) => `sig:${roleId}:${part}`
 
@@ -181,11 +286,47 @@ export function placeOn(d: Record<string, unknown>): string {
 export const dateText = (v: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}` : v)
 
 export const rows = (data: Record<string, unknown>, sectionId: string): Row[] => (data[tblKey(sectionId)] as Row[] | undefined) ?? []
+/** The lines of a table, with the ones that it begins with where nothing has been put in it yet. */
+export const rowsOf = (sec: Extract<SectionDef, { kind: 'table' }>, data: Record<string, unknown>): Row[] => (data[tblKey(sec.id)] as Row[] | undefined) ?? sec.starts ?? []
+/** The lines that have something in them besides what they began with, or all of them where they are always the same ones. */
+export function saidRows(sec: Extract<SectionDef, { kind: 'table' }>, data: Record<string, unknown>): Row[] {
+  // one that was copied may have numbers of its own
+  const list = rowsOf(sec, data).map((r, i) => (sec.numbered ? { ...r, [sec.numbered]: blank(r[sec.numbered]) ? String(i + 1) : r[sec.numbered] } : r))
+  if (sec.fixed || !sec.starts) return list
+  const [was, ids] = [rowsOf(sec, data), sec.columns.flatMap((c) => (c.id === sec.numbered ? [] : [c.id]))]
+  // wherever it stands by now: one before it may have been taken out
+  const asBegun = (r: Row) => sec.starts!.some((b) => ids.every((k) => blank(r[k]) || r[k] === b[k]))
+  let left = 0
+  return list.flatMap((r, i) => {
+    if (asBegun(r)) {
+      // one that only has the words it began with is not counted, so that no number is missing from those that are printed
+      if (ids.some((k) => !blank(r[k]))) left++
+      return []
+    }
+    return [left && sec.numbered && blank(was[i][sec.numbered]) ? { ...r, [sec.numbered]: String(i + 1 - left) } : r]
+  })
+}
+/** The parts of a form that are on this certificate, going by what its boxes say. */
+export const partsOn = (form: Pick<FormDef, 'sections'>, data: Record<string, unknown>): SectionDef[] => form.sections.filter((s) => holds(s.when, data))
 export const boards = (data: Record<string, unknown>): BoardSched[] => (data.boards as BoardSched[] | undefined) ?? []
+/** A board that nobody has said anything of yet. It has as many phases as the supply, until somebody says otherwise. */
+export const newBoard = (data: Record<string, unknown>, id: string, name = 'Consumer unit'): BoardSched => ({ id, f: { name, phases: /^([123])-phase/.exec(str(data.liveConductors))?.[1] ?? '1' }, circuits: [] })
 export const observations = (data: Record<string, unknown>): ObsRow[] => (data.obs as ObsRow[] | undefined) ?? []
 
 /** The roles a certificate can go out without. */
 export const OPTIONAL_ROLES = new Set(['customer', 'authoriser', 'restored'])
+export const mayBeUnsigned = (r: SignRole): boolean => r.optional ?? OPTIONAL_ROLES.has(r.id)
+/** Whoever has to sign this one, going by what its boxes say, and whoever could sign as well and has: a signature is not lost by what is said in a box after it. */
+export const rolesOn = (sec: Extract<SectionDef, { kind: 'signatures' }>, data: Record<string, unknown>): SignRole[] => sec.roles.filter((r) => holds(r.when, data) || (!!r.optional && hasSigned(r, data))).map((r) => (r.must && holds(r.must, data) ? { ...r, optional: false } : r))
+export const hasSigned = (r: SignRole, data: Record<string, unknown>): boolean => str(data[sigKey(r.id, 'name')]) !== '' && str(data[sigKey(r.id, 'signature')]) !== ''
+/** What is kept of another firm that signed for a part, besides its name: what each is kept under after the role, and what it is called. */
+export const FIRM_PARTS: [part: string, label: string, w: FieldDef['w']][] = [
+  ['firmAddress', 'Address', 6],
+  ['firmReg', 'Registration number', 3],
+  ['firmPhone', 'Telephone', 3],
+]
+/** What is known of whoever signs for a part before they do: it is as true for the next certificate as for this one. */
+export const WHO_PARTS = ['name', 'position', 'company', ...FIRM_PARTS.map(([part]) => part)]
 
 /** A spare way has nothing on it to test. */
 export const isSpare = (r: Row): boolean => /^spare\b/i.test((r.desc ?? '').trim()) && blank(r.zs) && blank(r.r1r2)
@@ -198,12 +339,15 @@ export function counted(id: string, data: Record<string, unknown>): string | und
   // the inspection schedule is one of the parts of the form
   if (id === 'schedInspections') return '1'
   if (id === 'schedTests') return boards(data).length ? String(boards(data).length) : undefined
-  if (id === 'patTested' || id === 'patPassed' || id === 'patFailed') {
+  if (id === 'patTested' || id === 'patPassed' || id === 'patFailed' || id === 'patLeft' || id === 'patWhich') {
     const list = rows(data, 'items')
     if (!list.length) return undefined
-    const passed = list.filter((r) => r.result === 'Pass').length
-    const failed = list.filter((r) => r.result === 'Fail').length
-    return String(id === 'patPassed' ? passed : id === 'patFailed' ? failed : passed + failed)
+    const [passed, failed, left] = ['Pass', 'Fail', 'Not tested'].map((is) => list.filter((r) => r.result === is))
+    // which of them failed, where each is and what was done about it, one below another
+    // those that are not on the list at all were not tested either
+    if (id === 'patLeft') return String(left.length + rows(data, 'untested').filter((r) => Object.entries(r).some(([k, v]) => k !== 'rid' && !blank(v))).length)
+    if (id === 'patWhich') return failed.length ? failed.map((r) => [[r.tag, r.desc].filter((v) => !blank(v)).join(' '), r.location, r.action].filter((v) => !blank(v)).join(', ')).join('\n') : passed.length ? 'None' : ''
+    return String((id === 'patPassed' ? passed : id === 'patFailed' ? failed : [...passed, ...failed]).length)
   }
   return undefined
 }
@@ -225,14 +369,16 @@ export function codeFor(list: readonly ObsRow[], item: string): string {
 
 /** The inspection schedule observations are made against, where the form has one. */
 export const codedSchedule = (form: FormDef): Extract<SectionDef, { kind: 'checklist' }> | undefined => form.sections.find((x): x is Extract<SectionDef, { kind: 'checklist' }> => x.kind === 'checklist' && x.outcomes.includes('C1'))
-/** Which part of a condition report that is: known here without its form. */
+/** Which part of a condition report that is: known here without its form. The one for any installation has a longer list of its own. */
 export const CODED = 'insp'
+export const CODED_FULL = 'inspFull'
+export const codedOn = (data: Record<string, unknown>): string => (data.variant === 'full' ? CODED_FULL : CODED)
 
 /** Bring an item on the inspection schedule into step with the observations made against it. */
 export function keepCode(data: Record<string, unknown>, item: string | undefined): void {
   if (!item) return
   const code = codeFor(observations(data), item)
-  const k = chkKey(CODED, item)
+  const k = chkKey(codedOn(data), item)
   if (code) data[k] = code
   // nothing coded against it any more: it is left to be recorded afresh
   else if (isCode(data[k])) data[k] = ''
@@ -254,20 +400,32 @@ export const ASKS: [code: string, asks: string][] = [
   ['C3', 'Improvement recommended for items'],
   ['FI', 'Further investigation required for items'],
 ]
+/** Further investigation is advice on a condition report, and on the extra sheet that goes with one. The other reports keep the words of their own sheets. */
+export const isAdvice = (formId: string): boolean => formId === 'eicr' || formId === 'sheet-observations'
+/**
+ * The same as they are said on this form. The number of each observation is not that of the item on the lists that it is
+ * against, which has a column of its own beside it: `byNumber` says that it is the first that is meant.
+ */
+export const asksOn = (advice: boolean, byNumber = true): [code: string, asks: string][] =>
+  ASKS.map(([code, asks]) => {
+    const said = advice ? asks.replace('investigation required', 'investigation advised') : asks
+    return [code, byNumber ? said.replace(/items$/, 'observations') : said]
+  })
 
 /** How complete a section is, for the progress ticks in the editor. */
 export function sectionProgress(sec: SectionDef, data: Record<string, unknown>): { done: number; total: number } {
   switch (sec.kind) {
     case 'fields': {
-      const f = sec.fields.filter((x) => x.type !== 'check' && !x.auto && !x.quiet)
+      const f = askedFor(sec.fields, data).filter((x) => x.type !== 'check' && !x.auto && !x.quiet)
       return { done: f.filter((x) => str(data[x.id]).trim() !== '').length, total: f.length }
     }
     case 'checklist': {
       const items = allItems(sec, data).filter((i) => !i.head)
-      return { done: items.filter((i) => str(data[chkKey(sec.id, i.no)]) !== '').length, total: items.length }
+      const done = items.filter((i) => str(data[chkKey(sec.id, i.no)]) !== '').length
+      return sec.pick ? { done: done ? 1 : 0, total: 1 } : { done, total: items.length }
     }
     case 'table':
-      return { done: rows(data, sec.id).length ? 1 : 0, total: 1 }
+      return { done: sec.none || saidRows(sec, data).length ? 1 : 0, total: 1 }
     case 'boards': {
       const b = boards(data)
       return { done: b.length && b.every((x) => x.circuits.length) ? 1 : 0, total: 1 }
@@ -275,7 +433,7 @@ export function sectionProgress(sec: SectionDef, data: Record<string, unknown>):
     case 'observations':
       return { done: 1, total: 1 }
     case 'signatures':
-      return { done: sec.roles.filter((r) => str(data[sigKey(r.id, 'name')]) && str(data[sigKey(r.id, 'signature')])).length, total: sec.roles.length }
+      return { done: rolesOn(sec, data).filter((r) => hasSigned(r, data)).length, total: rolesOn(sec, data).filter((r) => !r.optional || hasSigned(r, data)).length }
     case 'text':
       return { done: 1, total: 1 }
   }
@@ -284,7 +442,7 @@ export function sectionProgress(sec: SectionDef, data: Record<string, unknown>):
 export function certProgress(form: FormDef, cert: Certificate): number {
   let done = 0
   let total = 0
-  for (const s of form.sections) {
+  for (const s of partsOn(form, cert.data)) {
     const pr = sectionProgress(s, cert.data)
     done += pr.done
     total += pr.total

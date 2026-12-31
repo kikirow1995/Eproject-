@@ -5,28 +5,31 @@
 import { CABLE_TYPE, deviceShort, OCPD_TYPE } from '../elec/bs7671'
 import { testedLately } from '../model/assets'
 import { circuitRef, uid } from '../model/ops'
-import type { Asset, Certificate, CertTemplate, ID, PatRecord, Project, Settings } from '../model/types'
+import { ASSET_TYPE } from '../model/site'
+import type { Asset, Board, Certificate, CertTemplate, ID, PatRecord, Project, Settings } from '../model/types'
 import { workDone } from '../model/worklog'
 import { whoIsHere } from '../platform/me'
-import { describeCircuits, readingsMark, takesCircuits } from './covers'
-import { circuitAt, equipmentAt, fireDevices, solarSays, testCells } from './equipment'
+import { describeCircuits, readingsMark, scheduleBoards, takesCircuits } from './covers'
+import { circuitAt, equipmentAt, fireDevices, isExtinguisher, solarSays, testCells } from './equipment'
 import { inspectedBefore } from './follow'
-import { FORM } from './forms'
-import { jobSays, jobSums, locationOf, minorWorksValues, obsRow, projectObservations, schedules } from './gives'
+import { formOf, onNewest, pickOf } from './forms'
+import { jobSays, jobSums, locationOf, minorWorksValues, obsRow, projectObservations, schedules, supplyState, unitSays, zeAt } from './gives'
+import { isDate } from './due'
 import { samePlace } from './life'
 import { certNo, nextNumber } from './numbering'
+import { operatorOf } from './operators'
 import { putTemplate } from './templates'
 import { testersFor } from './testers'
-import { blank, BOARD_RESULTS, boards, keepCode, notHere, observations, OPTIONAL_ROLES, RESULT_COLS, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
+import { allItems, blank, BOARD_RESULTS, boards, codedSchedule, itemLabel, keepCode, mayBeUnsigned, notHere, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type FormDef, type Row } from './schema'
 
 export { circuitRow, MW_BOX, projectObservations } from './gives'
 
 /** Values every form can draw on, keyed by the shared field ids. */
-export function commonValues(p: Project, s: Settings, formId = ''): Record<string, unknown> {
+export function commonValues(p: Project, s: Settings, formId = '', covers?: readonly ID[]): Record<string, unknown> {
   return {
-    ...jobSays(p, formId),
-    ...jobSums(p, formId),
-    ...testersFor(s),
+    ...jobSays(p, formId, covers),
+    ...jobSums(p, formId, covers),
+    ...testersFor(s, formId === 'pat'),
     schedInspections: '1',
   }
 }
@@ -47,15 +50,31 @@ export function circuitValues(form: FormDef, p: Project, circuitId: ID): Record<
   if (!c) return {}
   const b = p.boards.find((x) => x.id === c.boardId)
   const ref = circuitRef(p, c)
+  /** Where all of it is, if that is one place. */
+  const places = [...new Set(p.points.filter((x) => x.circuitId === c.id).map((x) => locationOf(p, x)))]
   const device = c.ocpd.type === 'BS3871' ? deviceShort(c.ocpd) : `${c.ocpd.type}${OCPD_TYPE[c.ocpd.type].curves ? ` ${c.ocpd.curve}${c.ocpd.rating}` : ` ${c.ocpd.rating}`} A`
   const vals: Record<string, unknown> =
     form.id === 'meiwc'
       ? minorWorksValues(p, circuitId)
       : form.id === 'ev'
-        ? { circuitRef: `${ref}. ${c.name}`, devRating: device, liveCsa: `${CABLE_TYPE[c.cable].short} ${c.csa} mm²` }
-        : { circuitRef: `${b ? `${b.name} · ` : ''}${ref}. ${c.name}`, dbRef: b ? `${b.name}, way ${ref} (${device})` : '' }
+        ? // it has no box for the board: with more than one there is a way of that number on each
+          { circuitRef: `${b && p.boards.length > 1 ? `${b.name} · ` : ''}${ref}. ${c.name}`, devRating: device, liveCsa: `${CABLE_TYPE[c.cable].short} ${c.csa} mm²` }
+        : { circuitRef: `${b ? `${b.name} · ` : ''}${ref}. ${c.name}`, dbRef: b ? `${b.name}, way ${ref} (${device})` : '', isoWhere: b ? locationOf(p, b) : '', equipmentWhere: places.length === 1 ? places[0] : '' }
   const ids = fieldIds(form)
   return Object.fromEntries(Object.entries(vals).filter(([k]) => ids.has(k)))
+}
+
+const known = new WeakMap<Project, Map<string, Record<string, unknown>>>()
+/** The same, kept for as long as the job is as it is: where every circuit is offered they are asked for each time that is drawn. */
+export function circuitSays(form: FormDef, p: Project, circuitId: ID): Record<string, unknown> {
+  // one that is being changed is asked every time
+  if (!Object.isFrozen(p)) return circuitValues(form, p, circuitId)
+  const all = known.get(p) ?? new Map<string, Record<string, unknown>>()
+  known.set(p, all)
+  const at = `${form.id}:${circuitId}`
+  const says = all.get(at) ?? circuitValues(form, p, circuitId)
+  all.set(at, says)
+  return says
 }
 
 /** What a form says of the one piece of equipment it is for. */
@@ -65,6 +84,17 @@ export function boxesAbout(form: FormDef, p: Project, of: ID): string[] {
   const c = circuitAt(p, form.id, of)
   const ids = fieldIds(form)
   return [...(c ? Object.keys(circuitValues(form, p, c.id)) : []), ...(equipmentAt(p, form.id, of) ? EQUIPMENT.filter((id) => ids.has(id)) : [])]
+}
+
+/**
+ * A template as it goes on a certificate for one of the job's circuits, or a piece of its equipment: what the job says of that
+ * stands, as the template was made from another one. What a circuit has none of is said by an empty box, so those stay empty.
+ */
+export function templateFor(t: CertTemplate, form: FormDef, p: Project, data: Readonly<Record<string, unknown>>, of: ID | undefined): CertTemplate {
+  const c = circuitAt(p, form.id, of)
+  const circuit = new Set(c ? Object.keys(circuitValues(form, p, c.id)) : [])
+  const out = (of ? boxesAbout(form, p, of) : []).filter((id) => circuit.has(id) || !blank(data[id]))
+  return out.length ? { ...t, data: Object.fromEntries(Object.entries(t.data).filter(([k]) => !out.includes(k))) } : t
 }
 
 /** The test record that counts as an appliance's last: the latest by date, whatever order they were typed in. */
@@ -108,6 +138,26 @@ function daySheet(p: Project, self: Self): Record<string, unknown> {
   return { jobDate: w.to, extent: w.words, jobFurther: w.waiting, [tblKey('materials')]: [...used].map(([key, m]) => ({ rid: `used:${key}`, item: m.item, qty: String(Math.round(m.qty * 1000) / 1000), notes: '' })) }
 }
 
+/** What an alarm or an extinguisher is, going by its name on the register. */
+const ALARM_NAMED: [string, RegExp][] = [['Heat', /\bheat\b/i], ['Carbon monoxide', /\bco\b|carbon/i], ['Multi-sensor', /multi.?sensor/i], ['Ionisation smoke', /ioni[sz]ation/i], ['Optical smoke', /^(?!.*(multi|ioni[sz])).*\b(smoke|optical)\b/i]]
+const EXTINGUISHER_NAMED: [string, RegExp][] = [['CO2', /\bco2\b|carbon dioxide/i], ['Foam', /\bfoam\b/i], ['Dry powder', /\bpowder\b/i], ['Wet chemical', /\bwet chem/i], ['Water mist', /\bmist\b/i], ['Water', /\bwater\b(?! mist)/i], ['Fire blanket', /\bblanket\b/i]]
+/** A lead says so in its name, and is tested for more than the rest are. */
+const LEAD_NAMED = /\b(appliance|extension|iec|kettle|mains|power|trailing) leads?\b|\b(cable reel|cord set)s?\b|\b(extension|lead)s?$/i
+/** Nothing is said of one whose name could be any of several. */
+const oneOf = (list: readonly [string, RegExp][], name: string): string => {
+  const is = list.filter(([, re]) => re.test(name))
+  return is.length === 1 ? is[0][0] : ''
+}
+
+/** Emergency lighting on the register that is no light of its own: the whole of a system, or what runs it or tests it. */
+const NO_LIGHT = /\b(system|central|charger|log ?book|(control|test) panel|(key|test) switch(es)?)\b/i
+/** What is drawn of a fire alarm, as the list of its devices calls it, and the same of an alarm that is only on the register. */
+const FIRE_DEVICE: Record<string, string> = { 'fire-panel': 'Fire alarm panel', smoke: 'Smoke detector', heat: 'Heat detector', co: 'Carbon monoxide detector', 'call-point': 'Manual call point', sounder: 'Sounder / beacon' }
+const detectorNamed = (name: string): string => {
+  const is = oneOf(ALARM_NAMED, name)
+  return /smoke/.test(is) ? 'Smoke detector' : is && `${is} detector`
+}
+
 function tableSeeds(form: FormDef, p: Project, self: Self): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   /** What is on the register of something drawn. */
@@ -122,32 +172,93 @@ function tableSeeds(form: FormDef, p: Project, self: Self): Record<string, unkno
         return {
           rid: a.id,
           tag: a.tag,
-          desc: [a.name, a.make, a.model].filter(Boolean).join(' '),
+          desc: a.name,
+          make: a.make,
+          model: a.model,
+          serial: a.serial,
           location: locationOf(p, a),
+          sort: LEAD_NAMED.test(a.name) ? 'Lead' : '',
+          ...Object.fromEntries(['lead', 'fuseNeeded', 'polarity', 'irV', 'leak', 'rcdMs', 'works', 'action', 'label'].map((k) => [k, ''])),
           ...(now ? testCells(now) : { cls: last?.cls ?? '', date: '', visual: '', earth: '', ir: '', fuse: '', result: '', notes: '' }),
+          // when that test said it is due again, which may not be when the rest are
+          next: now && a.nextDue > now.date ? a.nextDue : '',
         }
       })
   }
-  if (form.id === 'fire-domestic') {
+  if (form.id === 'fire-domestic' || form.id === 'fire-domestic-service') {
     const kinds: Record<string, string> = { smoke: 'Optical smoke', heat: 'Heat', co: 'Carbon monoxide' }
-    out[tblKey('alarms')] = p.points.filter((x) => kinds[x.kind]).map((x) => ({ rid: x.id, location: locationOf(p, x), type: kinds[x.kind], make: [record(x)?.make, record(x)?.model].filter(Boolean).join(' '), expiry: '', tested: '', linked: '' }))
+    const row = (x: Asset | Project['points'][number], type: string, a?: Asset) => ({ rid: x.id, location: locationOf(p, x), type, make: [a?.make, a?.model].filter(Boolean).join(' '), expiry: '', tested: '', linked: '', ...(form.id === 'fire-domestic' ? {} : { notes: '' }) })
+    out[tblKey('alarms')] = [
+      ...p.points.filter((x) => kinds[x.kind]).map((x) => row(x, kinds[x.kind], record(x))),
+      // and the ones that are on the register and not drawn, each by what it is called
+      ...p.assets.filter((a) => a.kind === 'alarm' && !p.points.some((x) => x.id === a.pointId)).map((a) => row(a, oneOf(ALARM_NAMED, a.name), a)),
+    ]
   }
-  if (form.id === 'el-completion' || form.id === 'el-periodic') {
-    const lights = p.points.filter((x) => x.kind === 'emergency-light' || x.kind === 'exit-sign')
-    out[tblKey('luminaires')] = lights.map((x, i) => ({ rid: x.id, ref: `EL${i + 1}`, location: locationOf(p, x), type: x.label || (x.kind === 'exit-sign' ? 'Exit sign' : 'Emergency luminaire'), func: '', duration: '', notes: '' }))
-    if (lights.length) out.elCount = String(lights.length)
+  if (form.id === 'extinguishers')
+    out[tblKey('extinguishers')] = p.assets.filter(isExtinguisher).map((a) => {
+      const says = `${a.name} ${a.model}`
+      // two of a kind in one room are told apart by the number on them, and one that has none of its maker's has the one it was given here
+      return { rid: a.id, location: locationOf(p, a), make: a.make, type: a.kind === 'fire-blanket' ? 'Fire blanket' : oneOf(EXTINGUISHER_NAMED, says), fireClass: '', capacity: /\d+(\.\d+)?\s?(kg|l|ltr|litres?)\b/i.exec(says)?.[0] ?? '', serial: a.serial || a.tag, made: '', codes: '', result: '', next: '', notes: '' }
+    })
+  if (form.id.startsWith('el-')) {
+    const drawn = p.points.filter((x) => x.kind === 'emergency-light' || x.kind === 'exit-sign')
+    const lights = [
+      ...drawn.map((x) => ({ x, tag: record(x)?.tag, type: x.label || (x.kind === 'exit-sign' ? 'Exit sign' : 'Emergency luminaire') })),
+      // and the ones that are on the register and not drawn, each by what it is called
+      ...p.assets.filter((a) => a.category === 'emergency' && !NO_LIGHT.test(a.name) && !drawn.some((x) => x.id === a.pointId)).map((a) => ({ x: a, tag: a.tag, type: a.name === ASSET_TYPE['emergency-pack'].label ? 'Emergency luminaire' : a.name })),
+    ]
+    // one that has a number on the register is known by that, and the rest by their place on the list: never two by the same one
+    const list = form.sections.find((x) => x.id === 'luminaires' || x.id === 'fittings')
+    // and each keeps the one that it has on this certificate already, where one more was drawn since
+    const there = list ? rows(p.certificates.find((c) => c.id === self.id)?.data ?? {}, list.id) : []
+    const tags = new Set([...lights.map((x) => x.tag), ...there.map((r) => r.ref)])
+    const place = (n: number): string => (tags.has(`EL${n}`) ? place(n + 1) : (tags.add(`EL${n}`), `EL${n}`))
+    if (list?.kind === 'table') out[tblKey(list.id)] = lights.map(({ x, tag, type }, i) => ({ ...Object.fromEntries(list.columns.map((c) => [c.id, ''])), rid: x.id, ref: tag || there.find((r) => r.rid === x.id)?.ref || place(i + 1), location: locationOf(p, x), type }))
+    // the two that are nothing but the list say how many by the length of it
+    if (lights.length && list?.id !== 'fittings') out.elCount = String(lights.length)
   }
+  const devices = form.id === 'visual' ? form.sections.flatMap((x) => (x.kind === 'fields' ? x.fields : [])).find((f) => f.id === 'cuDevices') : undefined
+  if (devices?.options) Object.assign(out, unitSays(p, devices.options))
   // the one drawn says where it is and what feeds it, with or without a record of its own
   const one = equipmentAt(p, form.id, self.of)
   const c = circuitAt(p, form.id, self.of ?? one?.id) ?? (form.id === 'ev' && !self.of ? p.circuits.find((x) => x.kind === 'ev') : undefined)
   if (c && !takesCircuits(form.id)) Object.assign(out, circuitValues(form, p, c.id))
+  if (form.id === 'ev' && supplyState(p).has('phases')) out.evPhases = p.supply.phases === 3 ? 'Three-phase' : 'Single-phase'
   if (form.id === 'ev' && one) Object.assign(out, one.asset ? { evMake: one.asset.make, evModel: one.asset.model, evSerial: one.asset.serial } : {}, { evLocation: locationOf(p, one.at) })
-  if (form.id === 'fire-install' || form.id === 'fire-commission' || form.id === 'fire-service') {
+  // the system and its panel are described alike on every certificate for BS 5839-1
+  if (form.id.startsWith('fire-') && !form.id.startsWith('fire-domestic')) {
     if (one?.asset) out.panel = [one.asset.make, one.asset.model].filter(Boolean).join(' ') || one.asset.name
     if (one) out.panelLocation = locationOf(p, one.at)
     out.devices = fireDevices(p)
   }
-  if (form.id === 'pv') Object.assign(out, solarSays(p))
+  if (form.id === 'fire-devices') {
+    const row = (x: Asset | Project['points'][number], type: string, a?: Asset, label = '', zone = '') => ({ rid: x.id, no: a?.tag ?? '', zone, type, location: locationOf(p, x), comments: [label, [a?.make, a?.model].filter(Boolean).join(' ')].filter(Boolean).join(', ') })
+    /** Known only where the circuit it is on is named after it. */
+    const zoneOf = (id?: ID) => /\bzone\s+([\w-]+)/i.exec(p.circuits.find((x) => x.id === id)?.name ?? '')?.[1]
+    const isPanel = (r: { type: string }) => Number(r.type === FIRE_DEVICE['fire-panel'])
+    const list = [
+      ...p.points.filter((x) => FIRE_DEVICE[x.kind]).map((x) => row(x, FIRE_DEVICE[x.kind], record(x), x.label, zoneOf(x.circuitId))),
+      // and the ones that are on the register and not drawn, each by what it is called
+      ...p.assets.filter((a) => (a.kind === 'fire-panel' || a.kind === 'alarm') && !p.points.some((x) => x.id === a.pointId)).map((a) => row(a, a.kind === 'alarm' ? detectorNamed(a.name) : FIRE_DEVICE['fire-panel'], a)),
+    ]
+      // the panel first, as the rest are on it
+      .sort((a, b) => isPanel(b) - isPanel(a))
+    // One with no number of its own keeps the one it has on this list, or has its place on it, or the next that is free: none is given twice, and none changes because another was drawn
+    const there = rows(p.certificates.find((c) => c.id === self.id)?.data ?? {}, 'devices')
+    const [taken, used] = [new Set([...list, ...there].map((r) => r.no)), new Set<Row>()]
+    const had = (r: Row): string | undefined => {
+      const x = there.find((x) => x.rid === r.rid) ?? there.find((x) => !x.rid && !used.has(x) && x.type === r.type && x.location === r.location)
+      if (x) used.add(x)
+      return x?.no
+    }
+    const free = (n: number): string => {
+      while (taken.has(String(n))) n++
+      taken.add(String(n))
+      return String(n)
+    }
+    out[tblKey('devices')] = list.map((r, i) => ({ ...r, no: r.no || had(r) || free(i + 1) }))
+  }
+  if (/^(pv|sseg)/.test(form.id)) Object.assign(out, solarSays(p, form, self.id))
   if (form.id === 'handover') Object.assign(out, daySheet(p, self))
   const o = form.id === 'danger' ? p.observations.find((x) => x.id === self.of) : undefined
   if (o) {
@@ -187,16 +298,24 @@ export function wording(form: FormDef, p: Project, scope?: readonly ID[]): Recor
 export function autofill(form: FormDef, p: Project, s: Settings, scope?: readonly ID[], self: Self = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   const part = takesCircuits(form.id) ? scope : undefined
-  const common = commonValues(p, s, form.id)
+  const common = commonValues(p, s, form.id, part)
   const ids = fieldIds(form)
   for (const sec of form.sections) {
     if (sec.kind === 'boards') out.boards = schedules(p, part)
-    if (sec.kind === 'observations') out.obs = projectObservations(p)
+    if (sec.kind === 'observations' && !sec.own) out.obs = projectObservations(p)
   }
   for (const [k, v] of Object.entries(common)) if (ids.has(k) && v !== '' && v !== undefined && v !== false) out[k] = v
   for (const [k, v] of Object.entries(tableSeeds(form, p, self))) if (v !== '' && v !== undefined) out[k] = v
   Object.assign(out, wording(form, p, part))
   if (form.id === 'meiwc' && part?.length) for (const [k, v] of Object.entries(minorWorksValues(p, part[0]))) if (v !== '' && v !== undefined) out[k] = v
+  if (form.id === 'meiwc' || form.id === 'meiwc-many') {
+    // the box is for what was read at the board that the circuits are on, which the Ze of the supply is not. Where they are on more
+    // than one board, each has its own on its schedule
+    const on = scheduleBoards(p, form.id === 'meiwc' ? part?.slice(0, 1) : part)
+    const z = on.length === 1 ? zeAt(p, on[0]) : ''
+    if (z) out.ze = z
+    else delete out.ze
+  }
   return out
 }
 
@@ -226,17 +345,32 @@ export const TO_PUT_RIGHT = new Set(['C1', 'C2', 'FI'])
 export function remedialValues(report: Certificate, p: Project): Record<string, unknown> {
   const d = report.data
   const inspector = str(d[sigKey('inspector', 'name')])
+  // an item goes by the number that is printed on the report, which may not be the one it is kept under
+  const form = formOf(report)
+  const sched = form && codedSchedule(form)
+  const listed = sched ? allItems(sched, d) : []
   return {
     clientName: d.clientName,
     clientPhone: d.clientPhone,
+    clientEmail: d.clientEmail,
+    clientAddress: d.clientAddress,
     siteAddress: d.siteAddress,
     reportNo: certNo(report),
+    // one that took a day may have N/A for the day that it ended on
+    reportInspected: [d.inspDateTo, d.inspDateFrom].find(isDate) ?? '',
     reportDate: report.issued ?? '',
     reportBy: [inspector, report.snapshot?.company.name, report.file?.by].filter(Boolean).join(', '),
     [tblKey('works')]: observations(d)
       .filter((o) => TO_PUT_RIGHT.has(o.code))
-      .map((o) => ({ rid: o.oid ?? '', code: o.code, item: o.item, fault: [o.text, [o.where, o.circuit].filter(Boolean).join(', ')].filter(Boolean).join(' — '), done: o.oid && p.observations.find((x) => x.id === o.oid)?.resolved ? '✓' : '', how: '', date: '', cert: '' })),
+      .map((o) => ({ rid: o.oid ?? '', code: o.code, item: itemLabel(o.item, listed), fault: [o.text, [o.where, o.circuit].filter(Boolean).join(', ')].filter(Boolean).join(' — '), done: o.oid && p.observations.find((x) => x.id === o.oid)?.resolved ? '✓' : '', how: '', date: '', cert: '' })),
   }
+}
+
+/** A line for each circuit that was worked on, board by board, for what was done to it to be written beside. */
+function workedOn(p: Project, scope: readonly ID[]): Row[] {
+  const several = p.circuits.some((c) => c.boardId !== p.circuits[0].boardId)
+  const on = (b: Board) => p.circuits.filter((c) => c.boardId === b.id && scope.includes(c.id)).sort((x, y) => x.way - y.way)
+  return p.boards.flatMap((b) => on(b).map((c) => ({ rid: c.id, what: '', where: '', circuit: `${several ? `${b.name} · ` : ''}${circuitRef(p, c)}. ${c.name}` })))
 }
 
 /** The report a confirmation of remedial work would follow from, where nobody has said: the last one issued. */
@@ -263,14 +397,17 @@ export interface Start {
  * device's count on. Names are offered from Settings, but nothing is signed
  * and nothing is dated.
  */
-export function newCertificate(formId: string, p: Project, s: Settings, opts: Start = {}): Certificate {
-  const form = FORM[formId]
+export function newCertificate(pick: string, p: Project, s: Settings, opts: Start = {}): Certificate {
+  // it may be a form in another cut: "eicr:full"
+  const form = pickOf(pick)!
+  const formId = form.id
   const now = new Date().toISOString()
   const scope = takesCircuits(formId) && opts.scope ? [...opts.scope] : undefined
   // which one it is about is kept, so that it is still that one when there are more
   const of = opts.of ?? equipmentAt(p, formId)?.id
   const data = autofill(form, p, s, scope, { of })
   const got = gave(data)
+  if (form.variant) data.variant = form.variant
   if (of) data.of = of
   if (opts.afresh) {
     if (data.boards) data.boards = withoutReadings(data.boards as BoardSched[])
@@ -278,11 +415,21 @@ export function newCertificate(formId: string, p: Project, s: Settings, opts: St
   }
   // where nothing is drawn, the one before it knows the place better than the job does
   if (opts.from) for (const [k, v] of Object.entries(samePlace(opts.from, form))) if (k === 'boards' ? !boards(data).some((b) => b.circuits.length) : blank(data[k])) data[k] = v
+  // whoever fills in a notice to the network operator has only to give the supply number, and the job may have it already
+  const operators = blank(data.dno) ? form.sections.flatMap((x) => (x.kind === 'fields' ? x.fields : [])).find((f) => f.id === 'dno')?.options : undefined
+  if (operators) data.dno = operatorOf(str(data.mpan), operators)
   // the one before it is here to be looked at. Not part of what the job gives, as an amendment would take the certificate it stands in for to be the one before
-  if (formId === 'eicr') Object.assign(data, inspectedBefore(p))
+  const ids = fieldIds(form)
+  if (formId === 'eicr' || formId === 'visual') for (const [k, v] of Object.entries(inspectedBefore(p))) if (ids.has(k)) data[k] = v
+  // only to start with: once there is something written, which of it is about which circuit is for whoever did the work to say
+  if (formId === 'meiwc-many' && scope?.length) data[tblKey('works')] = workedOn(p, scope)
   const about = formId === 'remedial' ? (opts.about ?? lastReport(p)) : undefined
   if (about) for (const [k, v] of Object.entries(remedialValues(about, p))) if (v !== '' && v !== undefined) data[k] = v
-  if (opts.template?.formId === formId) putTemplate(form, data, opts.template, { fresh: true })
+  if (opts.template?.formId === formId) {
+    const t = structuredClone(opts.template)
+    onNewest({ formId, data: t.data })
+    putTemplate(form, data, templateFor(t, form, p, data, formId === 'meiwc' ? scope?.[0] : of), { fresh: true })
+  }
   // what is known to be against an item of the inspection schedule is put against it there
   for (const o of observations(data)) keepCode(data, o.item)
   const eng = whoIsHere(s)
@@ -290,7 +437,8 @@ export function newCertificate(formId: string, p: Project, s: Settings, opts: St
     for (const sec of form.sections)
       if (sec.kind === 'signatures')
         for (const r of sec.roles) {
-          if (OPTIONAL_ROLES.has(r.id)) continue
+          // what the customer signs is never for us to, not even where it cannot go out without
+          if (mayBeUnsigned(r) || r.id === 'customer') continue
           data[sigKey(r.id, 'name')] = eng.name
           data[sigKey(r.id, 'position')] = eng.position
         }

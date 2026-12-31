@@ -9,12 +9,12 @@ import { openCert, run } from '../features/jobs'
 import { downloadText } from '../model/actions'
 import { hasWords, monthOf, underHeadings, whenOf, type Heading } from '../model/arrange'
 import { buildOf } from '../model/backup'
-import { filingOf, folderOf, isAway, pathName } from '../model/filing'
+import { byName, filingOf, folderOf, isAway, pathName } from '../model/filing'
 import { today } from '../model/ops'
 import { migrate, useStore } from '../model/store'
-import type { Certificate, CertLine, CertTemplate, Filing, ID, Project, ProjectMeta } from '../model/types'
+import type { Certificate, CertLine, Filing, ID, Project, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
-import { Chips, FindBox, Pick, Some, Under } from '../ui/Arrange'
+import { Chips, FindBox, Heads, Pick, Some, Under } from '../ui/Arrange'
 import { KindMark } from '../ui/Kind'
 import { Empty, Seg, useIsPhone } from '../ui/kit'
 import { useImport } from '../features/OnThisDevice'
@@ -23,9 +23,11 @@ import { CertRow } from './CertRow'
 import './certs.css'
 import { CERT_KINDS, certKind, kindAt, kindOfForm, saysAll, type CertKind } from './kinds'
 import { certLines } from './lines'
-import { convertAll, convertBack } from './convert'
+import { convertAll, convertBack, wasTried } from './convert'
 import { EASYCERT } from './easycert'
-import NewCertificate from './NewCert'
+import { pickId, pickName } from './forms'
+import NewCertificate, { type Asked } from './NewCert'
+import { picksIn } from './picking'
 import { listed, numberedTwice, registerCsv, registerRow, statusLabel, type Listed, type RegisterRow } from './register'
 import { TemplateEditor, TemplateList } from './Templates'
 import { CompanyStrip } from '../ui/Company'
@@ -60,7 +62,7 @@ function headingOf(r: Listed, by: Exclude<By, 'none'>, f: Filing, kind?: CertKin
   if (by === 'when') return whenOf(r.c.issued || r.c.updated)
   if (by === 'client') return clientOf(r) ? { label: clientOf(r) } : { label: 'No client on it', at: 1 }
   if (by === 'job') return { label: r.m.name || 'No name', key: r.m.id }
-  if (by === 'type') return kind ? { label: r.form.short } : { label: certKind(kindOfForm(r.c.formId)).name, key: kindOfForm(r.c.formId), at: kindAt(kindOfForm(r.c.formId)) }
+  if (by === 'type') return kind ? { label: pickName(r.form) } : { label: certKind(kindOfForm(r.c.formId)).name, key: kindOfForm(r.c.formId), at: kindAt(kindOfForm(r.c.formId)) }
   if (by === 'status') return { label: statusLabel(r.c), at: STATUS.indexOf(statusLabel(r.c)) }
   if (by === 'due') return r.state === 'overdue' ? { label: 'Overdue', at: -1 } : monthOf(r.c.status === 'issued' ? r.c.due : undefined, true, 'Nothing due')
   const at = folderOf(f, r.m.id)
@@ -71,9 +73,9 @@ function headingOf(r: Listed, by: Exclude<By, 'none'>, f: Filing, kind?: CertKin
 export function LibraryScreen() {
   const view = useStore((s) => s.ui.libView ?? 'certs')
   const editing = useStore((s) => (s.settings.templates?.some((t) => t.id === s.ui.templateId) ? s.ui.templateId : undefined))
-  const [starting, setStarting] = useState<{ template?: CertTemplate; formId?: string }>()
+  const [starting, setStarting] = useState<Asked>()
   const phone = useIsPhone()
-  const use = (t: CertTemplate) => setStarting({ template: t })
+  const use = (template: Asked['template']) => setStarting({ template })
   const nav = (
     <Seg
       value={view}
@@ -103,7 +105,7 @@ export function LibraryScreen() {
           </div>
         </>
       ) : (
-        <Register nav={nav} phone={phone} onNew={(formId) => setStarting({ formId })} />
+        <Register nav={nav} phone={phone} onNew={setStarting} />
       )}
       {starting && <NewCertificate apart start={starting} onClose={() => setStarting(undefined)} />}
     </>
@@ -152,7 +154,14 @@ function useListed(): Listed[] | undefined {
 /** How many of the ones worked on last are under the drawers. */
 const LATELY = 6
 
-function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew: (formId?: string) => void }) {
+/** Another of what is in a drawer: which of them, or that one where there is only the one. */
+function another(kind?: CertKind): Asked {
+  if (!kind || kind === 'other') return {}
+  const of = picksIn(`drawer-${kind}`)
+  return of.length === 1 ? { formId: pickId(of[0]) } : { page: `drawer-${kind}` }
+}
+
+function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew: (what: Asked) => void }) {
   const entries = useListed()
   const kind = useStore((s) => s.ui.libKind)
   const { setUi } = useStore.getState()
@@ -180,7 +189,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
   }
   // what was looked for, in the drawer that is open: the figure on each of the chips is out of these
   const found = useMemo(
-    () => (entries ?? []).filter((r) => (!kind || kindOfForm(r.c.formId) === kind) && hasWords(q, `${r.no} ${r.form.title} ${r.form.short} ${r.m.name} ${r.m.ref} ${r.m.siteAddress} ${r.m.postcode ?? ''} ${r.m.clientName} ${r.c.client ?? ''} ${r.c.address ?? ''} ${r.c.by ?? ''} ${pathName(f, folderOf(f, r.m.id))}`)),
+    () => (entries ?? []).filter((r) => (!kind || kindOfForm(r.c.formId) === kind) && hasWords(q, `${r.no} ${r.form.title} ${pickName(r.form)} ${r.m.name} ${r.m.ref} ${r.m.siteAddress} ${r.m.postcode ?? ''} ${r.m.clientName} ${r.c.client ?? ''} ${r.c.address ?? ''} ${r.c.by ?? ''} ${pathName(f, folderOf(f, r.m.id))}`)),
     [entries, q, kind, f],
   )
   const list = useMemo(() => {
@@ -191,8 +200,8 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
       issued: (a, b) => (b.c.issued ?? '').localeCompare(a.c.issued ?? '') || b.c.updated.localeCompare(a.c.updated),
       // what is due first comes first; anything with no date goes to the end
       due: (a, b) => (a.c.due ?? '9999').localeCompare(b.c.due ?? '9999'),
-      number: (a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }),
-      client: (a, b) => (clientOf(a) || a.m.name).localeCompare(clientOf(b) || b.m.name, 'en-GB', { sensitivity: 'base' }) || b.c.updated.localeCompare(a.c.updated),
+      number: (a, b) => byName(a.no, b.no),
+      client: (a, b) => byName(clientOf(a) || a.m.name, clientOf(b) || b.m.name) || b.c.updated.localeCompare(a.c.updated),
     }
     return hits.sort(by[sort])
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -202,11 +211,11 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
   // the drawers themselves, until one of them is opened or something is asked for
   const drawers = by === 'type' && !kind && !looking && show === 'all'
   // one drawer may hold several forms, such as a fire alarm put in and the same one serviced
-  const several = !!kind && !saysAll(certKind(kind).forms[0])
+  const several = useMemo(() => !!kind && new Set((entries ?? []).flatMap((r) => (kindOfForm(r.c.formId) === kind ? [pickName(r.form)] : []))).size > 1, [entries, kind])
   const flat = by === 'none' || looking || (by === 'type' && !!kind && !several)
   const groups = useMemo(() => (flat || drawers ? undefined : underHeadings(list, (r) => headingOf(r, by as Exclude<By, 'none'>, f, kind))), [flat, drawers, list, by, f, kind])
   /** What the page or the heading says already is not said again on each line. */
-  const said = (r: Listed) => (kind && several && groups && by === 'type') || ((!!kind || (!!groups && by === 'type')) && saysAll(r.c.formId))
+  const said = (r: Listed) => (kind && several && groups && by === 'type' ? 'cut' : (!!kind || (!!groups && by === 'type')) && saysAll(r.c.formId) ? 'kind' : undefined)
   const count = (v: Show) => found.filter((r) => is(r, v)).length
 
   // back from it is back to this list, not to the certificates of the job it is on
@@ -248,20 +257,19 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
     </>
   )
   /** The ones that came in as PDFs, turned into certificates where that can be done. */
-  const pdfs = show === 'in' ? list.filter((r) => (r.c.formId === 'eic' || r.c.formId === 'eicr') && !r.m.sharedBy && !r.m.from) : []
+  const pdfs = show === 'in' ? list.filter((r) => r.c.file && !wasTried(r.c.id) && !r.m.sharedBy && !r.m.from) : []
   const [turning, setTurning] = useState('')
   const convert = async () => {
     setTurning('Reading them…')
     const got = await convertAll([...new Set(pdfs.map((r) => r.m.id))], (n, of) => setTurning(`Reading ${n} of ${of}…`)).finally(() => setTurning(''))
     const [n, { toast, toastWith }] = [got.done.length, useStore.getState()]
-    const rest = got.left ? ` ${got.left} ${got.left === 1 ? 'stays a PDF, as it was' : 'stay PDFs, as they were'} not made in ${EASYCERT}, or could not be read.` : ''
+    const look = got.look ? ` ${n === 1 ? 'It has' : got.look === 1 ? 'One of them has' : `${got.look} of them have`} something to look at: it is said at the top of ${n === 1 || got.look === 1 ? 'it' : 'each'}.` : ''
+    const rest = `${look}${got.left ? ` ${got.left} ${got.left === 1 ? 'stays a PDF, as it was' : 'stay PDFs, as they were'} not made in ${EASYCERT}, or could not be read.` : ''}`
     if (!n) return toast(`Nothing was converted.${rest}`, 7000)
     setShow('all')
     toastWith(`${n === 1 ? 'One is' : `${n} are`} your own certificate${n === 1 ? '' : 's'} now.${rest}`, { label: 'Undo', run: () => void convertBack(got).then(() => useStore.getState().toast('Back to PDFs')) })
   }
-  const search = <FindBox value={q} onChange={setQ} placeholder={kind ? `Search ${certKind(kind).name}` : 'Number, client, address, job…'} label="Search certificates" />
-  // the one form there is of that kind, to start another of the same
-  const forms = kind && kind !== 'other' ? certKind(kind).forms : []
+  const search = <FindBox value={q} onChange={setQ} placeholder={kind ? 'Search in here' : 'Number, client, address, job…'} label={kind ? `Search ${certKind(kind).name}` : 'Search certificates'} />
 
   return (
     <>
@@ -283,7 +291,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
         <span className={kind ? 'grow' : 'desk-only'} style={{ flex: 1 }} />
         {!phone && others}
         {box}
-        <button className="btn primary" onClick={() => onNew(forms.length === 1 ? forms[0] : undefined)} title="New certificate" aria-label="New certificate" data-tour="lib-new">
+        <button className="btn primary" onClick={() => onNew(another(kind))} title="New certificate" aria-label="New certificate" data-tour="lib-new">
           <Plus size={16} /> <span className="desk-only cx-word">New certificate</span>
         </button>
       </div>
@@ -303,7 +311,7 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
             <div className="card">
               <Empty icon={<FileText size={26} />} title="No certificates stored yet" text="Every certificate you write in any job is kept here, so you can find it by number, client or address and open or download it again. You do not need to draw anything to write one.">
                 <div className="row wrap" style={{ gap: 8, justifyContent: 'center' }}>
-                  <button className="btn primary" onClick={() => onNew()}>
+                  <button className="btn primary" onClick={() => onNew({})}>
                     New certificate
                   </button>
                   <button className="btn" onClick={pick}>
@@ -371,11 +379,15 @@ function Register({ nav, phone, onNew }: { nav: ReactNode; phone: boolean; onNew
                   </Under>
                 </>
               )}
-              {groups?.map((g) => (
-                <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} icon={by === 'type' && !kind ? <KindMark kind={g.key as CertKind} /> : undefined}>
-                  {lines(g.rows)}
-                </Under>
-              ))}
+              {groups && (
+                <Heads groups={groups} every={`${by}:${show}:${kind}`}>
+                  {(g, folded) => (
+                    <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} folded={folded} icon={by === 'type' && !kind ? <KindMark kind={g.key as CertKind} /> : undefined}>
+                      {lines(g.rows)}
+                    </Under>
+                  )}
+                </Heads>
+              )}
               {!groups && !drawers && lines(list)}
               {list.length === 0 && <div className="muted small">{looking ? 'Nothing matches that search.' : 'There are none of those.'}</div>}
             </>
@@ -396,11 +408,19 @@ function Waiting({ rows, say }: { rows: readonly Listed[]; say: string }) {
   if (!late && !soon && !open) return <small className="desk-only">{say}</small>
   return (
     <small>
-      {late > 0 && <b style={{ color: 'var(--bad)' }}>{late} overdue</b>}
+      {late > 0 && (
+        <b className="nowrap" style={{ color: 'var(--bad)' }}>
+          {late} overdue
+        </b>
+      )}
       {late > 0 && (soon > 0 || open > 0) && ', '}
-      {soon > 0 && <b style={{ color: 'var(--warn)' }}>{soon} due soon</b>}
+      {soon > 0 && (
+        <b className="nowrap" style={{ color: 'var(--warn)' }}>
+          {soon} due soon
+        </b>
+      )}
       {soon > 0 && open > 0 && ', '}
-      {open > 0 && `${open} not issued`}
+      {open > 0 && <span className="nowrap">{open} not issued</span>}
     </small>
   )
 }

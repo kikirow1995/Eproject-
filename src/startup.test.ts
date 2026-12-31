@@ -45,7 +45,7 @@ const way = (f: string): string => (files.get(f) ? `${named(f)} < ${way(files.ge
 describe('the first page', () => {
   it('does not wait for anything that is only wanted later', () => {
     // each of these is big, or grows with every round of work, and has a page of its own that fetches it
-    const later = /^(three|print|films|certiphase|model\/shelf|model\/examples|lessons)\/|^(certs\/(forms|pdf|check|autofill|convert|easycert)|model\/(demo|surfaces|look3|search)|tour\/(script|firm|Tour)|ai\/Chat|features\/(Lab|Inspector|ModelTab|TestTab|CircuitsTab|MoreTab|Find|ProgressTab|Photos|Materials|Jobs|JobMenu|Booking|Client|NewJob|Papers|Who|OnThisDevice))\.tsx?$/
+    const later = /^(three|print|films|certiphase|model\/shelf|model\/examples|lessons)\/|^(platform\/pdf|certs\/(forms|pdf|check|autofill|convert|easycert|equipment|faults)|elec\/(faults|odd|looks\/\w+)|model\/(demo|surfaces|look3|search)|tour\/(script|firm|Tour)|ai\/Chat|features\/(Lab|Inspector|ModelTab|TestTab|CircuitsTab|MoreTab|Find|ProgressTab|Photos|Materials|Jobs|JobMenu|Booking|Client|NewJob|Papers|Who|OnThisDevice|Faults|answer|Round|WhySheet))\.tsx?$/
     expect(code.filter((f) => later.test(named(f))).map(way)).toEqual([])
     expect([...packages].filter(([p]) => /^(three|jspdf|pdfjs|dejavu)/.test(p)).map(([p, by]) => `${p} < ${way(by)}`)).toEqual([])
   })

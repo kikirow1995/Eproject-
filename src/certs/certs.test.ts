@@ -10,13 +10,15 @@ import { checkCertificate, quickFixes } from './check'
 import { addedSince, certBuilding, coverSummary, movedOn, uncertified } from './covers'
 import { BEFORE } from './before'
 import { FORM, formOf, FORMS } from './forms'
+import { FORM_NAME, LAID } from './names'
 import { buildPdf } from './pdf'
 import { shortList } from './schedules'
+import { SECOND } from './second'
 import { planPull } from './merge'
 import { amendCert, certPhotos, changesIn, copyCert, draftsForCopy, dropCert, issueCert, issuer, keepIssued } from './life'
 import { certNo, duplicateNumbers, nextNumber } from './numbering'
 import { followedBy, stillDue, toNotify, unsettled } from './register'
-import { askedFor, boards, boxValue, chkKey, codeFor, numbered, observations, rows, sigKey, type ObsRow } from './schema'
+import { askedFor, boards, boxValue, chkKey, codeFor, numbered, observations, rows, sigKey, type FormDef, type ObsRow } from './schema'
 import { USUAL, usualRows } from './usual'
 
 const settings = (): Settings => ({
@@ -525,6 +527,7 @@ describe('getting a certificate done', () => {
     const p = job()
     const c = newCertificate('eicr', p, S)
     c.data[chkKey('insp', '4.3')] = 'C2'
+    c.data[sigKey('inspector', 'name')] = 'Sam Carter'
     const q = quickFixes(FORM.eicr, c, p)
     expect(observations(q.data).some((o) => o.item === '4.3' && o.code === 'C2')).toBe(true)
     for (const k of ['ze', 'ipf', 'earthing', 'supplyBs', 'earthCsa', 'polaritySupply', 'overall']) expect(q.data[k]).toBeUndefined()
@@ -772,17 +775,19 @@ describe('the installation certificate and the condition report as they are laid
     const c = newCertificate('eic', p, settings())
     p.certificates = [c]
     issueCert(p, c.id, settings(), FORM.eic)
-    expect(c.laid).toBe(2)
+    expect(c.laid).toBe(LAID)
     expect(formOf(c)).toBe(FORM.eic)
-    const now = await text(c, p)
+    const items = (f: FormDef) => f.sections.flatMap((x) => (x.kind === 'checklist' ? x.items : []))
+    c.laid = 2
+    expect(formOf(c)).toBe(SECOND.eic)
+    const second = await text(c, p)
     delete c.laid
     expect(formOf(c)).toBe(BEFORE.eic)
-    const was = await text(c, p)
-    const items = (f: string) => FORM[f].sections.flatMap((x) => (x.kind === 'checklist' ? x.items : []))
-    expect(now).toContain('Prosumer')
-    expect(was).not.toContain('Phase sequence confirmed Yes')
-    expect(was).not.toBe(now)
-    expect(items('eic').length).toBeLessThan(BEFORE.eic.sections.flatMap((x) => (x.kind === 'checklist' ? x.items : [])).length)
+    const first = await text(c, p)
+    expect(second).toContain('Prosumer')
+    expect(first).not.toContain('Phase sequence confirmed Yes')
+    expect(first).not.toBe(second)
+    expect(items(SECOND.eic!).length).toBeLessThan(items(BEFORE.eic).length)
   })
 
   it('put what was ticked on the long list under the headings that take its place', () => {
@@ -822,7 +827,7 @@ describe('every form', () => {
   it('starts from the project, checks and assesses without falling over, undated and unsigned', () => {
     const p = job()
     const s = settings()
-    expect(FORMS).toHaveLength(17)
+    expect(FORMS.map((f) => f.id).sort()).toEqual(Object.keys(FORM_NAME).sort())
     for (const f of FORMS) {
       const c = newCertificate(f.id, p, s)
       expect(c.number).toBe(`${f.prefix}-0001`)

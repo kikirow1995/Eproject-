@@ -15,6 +15,7 @@ import { movedOn, readingsMark, takesCircuits } from './covers'
 import { boardSays, circuitRow, circuitWords, jobSays, jobSums, mainBoard, minorWorksValues, obsRow, supplyOffer, zeAt } from './gives'
 import { jobName } from './jobs'
 import { mainBsOf } from './mainDevice'
+import { FORM_NAME, isSheet } from './names'
 import { blank, boards, isAdded, isCode, isExpectedIn, keepCode, markExpected, observations, str, type BoardSched, type ObsRow, type Row } from './schema'
 
 // ───────── The boxes ─────────
@@ -32,15 +33,19 @@ interface Box {
   /** Take it off the job again. */
   off?: (p: Project, c: Certificate) => void
   /** Whether the job has anything of its own there, where what a new job starts with is given as well. */
-  has?: (p: Project) => boolean
+  has?: (p: Project, c: Certificate) => boolean
   /** Boxes that go on the job together. */
   with?: readonly string[]
 }
 
 const FULL = 'eic eicr'
-const PHONED = `${FULL} meiwc remedial ev pv danger handover pat`
-const NAMED = `${PHONED} fire-install fire-commission fire-service fire-domestic el-completion el-periodic`
-const BONDED = `${FULL} meiwc`
+/** Everything that has a client on it: all of them but a risk assessment. An extra sheet has only their name. */
+const CLIENTS = Object.keys(FORM_NAME).filter((id) => id !== 'risk' && !isSheet(id)).join(' ')
+const SHEETS = Object.keys(FORM_NAME).filter(isSheet).join(' ')
+const BONDED = `${FULL} meiwc meiwc-many`
+/** What a report by eye has of the origin as well. */
+const SEEN = `${FULL} visual`
+const NETWORK = 'ev pv sseg'
 
 const words = (v: string) => (/^n\/?a$/i.test(v) ? undefined : v)
 /** A figure, with its unit or without. */
@@ -87,7 +92,7 @@ const tick = (k: 'polarityConfirmed' | 'earthChecked' | 'bondChecked' | 'bondWat
 const FUSE = ['supplyBs', 'supplyType', 'supplyRating']
 /** The supplier's fuse is one thing with three boxes: the job is told once its standard and its rating are both there, and never fills in one from the other. */
 const fuse = (label: string, unit?: string): Box => ({
-  on: FULL,
+  on: `${SEEN} ev`,
   label,
   unit,
   read: words,
@@ -104,8 +109,8 @@ const fuse = (label: string, unit?: string): Box => ({
 
 const DEVICE: [RegExp, Board['mainType']][] = [[/6100[89]/, 'rcd'], [/60947-3/, 'switch'], [/60947-2/, 'mccb'], [/60898|3871/, 'mcb'], [/\b(88|1361|3036)\b/, 'fuse']]
 const MAIN = ['mainBs', 'mainPoles', 'mainRating', 'mainFuse', 'mainIdn', 'mainDelay']
-const mainSaid = (p: Project) => {
-  const b = mainBoard(p)
+const mainSaid = (p: Project, c: Certificate) => {
+  const b = mainBoard(p, c.covers)
   return !!b && boardSaid(b)
 }
 /**
@@ -119,7 +124,7 @@ const main = (label: string, unit: string | undefined, put: (b: Board, v: string
   read: words,
   has: mainSaid,
   put: (p, v: string, c) => {
-    const b = mainBoard(p)
+    const b = mainBoard(p, c.covers)
     if (!b) return false
     if (boardSaid(b)) return put(b, v)
     const f = boards(c.data).find((x) => x.id === b.id)?.f
@@ -156,23 +161,21 @@ const text = (on: string, label: string, put: (p: Project, v: string) => void): 
 /** Given by the job, and never taken back from a certificate. */
 const given = (on: string): Box => ({ on, label: '' })
 
-/** The board a Minor Works certificate is about: the one its circuit is on. */
+/** On a Minor Works the box for Ze is for what was read at the board, Zdb, and never for the Ze of the supply. */
+const isMinor = (c: Certificate) => c.formId === 'meiwc' || c.formId === 'meiwc-many'
+/** The board a Minor Works certificate is about: the one its circuits are on. Where they are on more than one it is about none of them alone. */
 const boardOf = (p: Project, c: Certificate) => {
-  const on = c.formId === 'meiwc' ? p.circuits.find((x) => x.id === c.covers?.[0])?.boardId : undefined
-  return on ? p.boards.find((b) => b.id === on) : undefined
-}
-/** On a Minor Works the box for Ze is for the reading at the board as well: at any but the first board, or one with a reading of its own, that is what it is. */
-const atBoard = (p: Project, c: Certificate) => {
-  const b = boardOf(p, c)
-  return b && (b.fedBy !== 'origin' || b.zdb !== undefined) ? b : undefined
+  const ids = c.formId === 'meiwc' ? c.covers?.slice(0, 1) : isMinor(c) ? c.covers : undefined
+  const on = new Set(ids?.map((id) => p.circuits.find((x) => x.id === id)?.boardId))
+  return on.size === 1 ? p.boards.find((b) => on.has(b.id)) : undefined
 }
 
 export const SHARED: Record<string, Box> = {
-  clientName: text(NAMED, 'Client', (p, v) => void (p.client.name = v)),
-  clientPhone: text(PHONED, 'Telephone', (p, v) => void (p.client.phone = v)),
-  clientEmail: text(FULL, 'Email', (p, v) => void (p.client.email = v)),
-  clientAddress: text(FULL, 'Client address', (p, v) => void Object.assign(p.client, splitAddress(v))),
-  siteAddress: text(`${NAMED} isolation risk`, 'Address', (p, v) => {
+  clientName: text(`${CLIENTS} ${SHEETS}`, 'Client', (p, v) => void (p.client.name = v)),
+  clientPhone: text(CLIENTS, 'Telephone', (p, v) => void (p.client.phone = v)),
+  clientEmail: text(CLIENTS, 'Email', (p, v) => void (p.client.email = v)),
+  clientAddress: text(CLIENTS, 'Client address', (p, v) => void Object.assign(p.client, splitAddress(v))),
+  siteAddress: text(`${CLIENTS} ${SHEETS} risk`, 'Address', (p, v) => {
     const a = splitAddress(v)
     p.siteAddress = a.address
     p.sitePostcode = a.postcode
@@ -181,7 +184,7 @@ export const SHARED: Record<string, Box> = {
   premises: { on: FULL, label: 'Premises', read: one(PREMISES, true), put: (p, v: Project['premises']) => setPremises(p, v) },
   jobRef: text('handover', 'Job reference', (p, v) => void (p.ref = v)),
 
-  earthing: found('earthing', `${BONDED} ev`, 'Earthing', one(EARTHINGS), (s, v: Earthing) => void (s.earthing = v)),
+  earthing: found('earthing', `${BONDED} visual ev`, 'Earthing', one(EARTHINGS), (s, v: Earthing) => void (s.earthing = v)),
   liveConductors: found('phases', FULL, 'Supply', (v) => PHASES[v], (s, v: 1 | 3) => void (s.phases = v), { has: (p) => saidOf(p.supply, 'phases') }),
   u0: { on: FULL, label: 'Voltage U0', unit: 'V', read: above, put: (p, v: number) => void (p.supply.u0 = v), off: (p) => void (p.supply.u0 = startOf('u0')), has: (p) => p.supply.u0 !== startOf('u0') },
   freq: { on: FULL, label: 'Frequency', unit: 'Hz', read: above, put: (p, v: number) => void (p.supply.frequency = v), off: (p) => void (p.supply.frequency = startOf('frequency')), has: (p) => p.supply.frequency !== startOf('frequency') },
@@ -192,20 +195,21 @@ export const SHARED: Record<string, Box> = {
     unit: 'Ω',
     read: figure,
     put: (p, v: number, c) => {
-      const b = atBoard(p, c)
+      const b = boardOf(p, c)
       if (b) {
         b.zdb = v
         return reworkZs(p, b.id)
       }
+      if (isMinor(c)) return false
       fromNothing(p.supply)
       p.supply.ze = v
       say(p.supply, 'ze')
       reworkZs(p)
     },
     off: (p, c) => {
-      const b = atBoard(p, c)
+      const b = boardOf(p, c)
       if (b) delete b.zdb
-      else unsay(p.supply, 'ze')
+      else if (!isMinor(c)) unsay(p.supply, 'ze')
       reworkZs(p, b?.id)
     },
   },
@@ -214,8 +218,8 @@ export const SHARED: Record<string, Box> = {
   supplyType: fuse('Fuse type'),
   supplyRating: fuse('Fuse rating', 'A'),
   polaritySupply: tick('polarityConfirmed', FULL, 'Supply polarity confirmed'),
-  electrodeType: text(FULL, 'Earth electrode', (p, v) => void (p.supply.electrodeType = v)),
-  electrodeLocation: text(FULL, 'Electrode location', (p, v) => (v ? void (p.supply.electrodeWhere = v) : void delete p.supply.electrodeWhere)),
+  electrodeType: text(SEEN, 'Earth electrode', (p, v) => void (p.supply.electrodeType = v)),
+  electrodeLocation: text(SEEN, 'Electrode location', (p, v) => (v ? void (p.supply.electrodeWhere = v) : void delete p.supply.electrodeWhere)),
   electrodeRa: {
     on: `${FULL} ev`,
     label: 'Electrode resistance',
@@ -234,13 +238,13 @@ export const SHARED: Record<string, Box> = {
   earthVerified: tick('earthChecked', FULL, 'Earthing conductor verified'),
   bondCsa: found('bondCsa', BONDED, 'Main bonding', above, (s, v: number) => void (s.bondCsa = v), { unit: 'mm²' }),
   bondVerified: tick('bondChecked', FULL, 'Bonding verified'),
-  bondWater: tick('bondWater', BONDED, 'Water bonded'),
-  bondGas: tick('bondGas', BONDED, 'Gas bonded'),
-  bondOil: tick('bondOil', BONDED, 'Oil bonded'),
+  bondWater: tick('bondWater', `${BONDED} visual`, 'Water bonded'),
+  bondGas: tick('bondGas', `${BONDED} visual`, 'Gas bonded'),
+  bondOil: tick('bondOil', `${BONDED} visual`, 'Oil bonded'),
   bondSteel: tick('bondSteel', BONDED, 'Steel bonded'),
-  bondOther: text(BONDED, 'Also bonded', (p, v) => void (p.supply.bondOther = v)),
-  dno: text('ev pv', 'Network operator', (p, v) => void (p.supply.dno = v)),
-  mpan: text('ev pv', 'Supply number', (p, v) => void (p.supply.mpan = v)),
+  bondOther: text(`${BONDED} visual`, 'Also bonded', (p, v) => void (p.supply.bondOther = v)),
+  dno: text(NETWORK, 'Network operator', (p, v) => void (p.supply.dno = v)),
+  mpan: text(NETWORK, 'Supply number', (p, v) => void (p.supply.mpan = v)),
   mainBs: main('Main switch', undefined, PUT_MAIN.mainBs),
   mainPoles: main('Main switch poles', undefined, PUT_MAIN.mainPoles),
   mainRating: main('Main switch rating', 'A', PUT_MAIN.mainRating),
@@ -250,11 +254,16 @@ export const SHARED: Record<string, Box> = {
 
   acdc: given(FULL),
   u: given(FULL),
-  meansEarthing: given(FULL),
+  meansEarthing: given(SEEN),
   earthMaterial: given(FULL),
   bondMaterial: given(FULL),
   mainVoltage: given(FULL),
   mainRcdType: given(FULL),
+  // not known to the job, but it is known where there is nothing for them to be of
+  electrodeMethod: given(FULL),
+  mainType: given(FULL),
+  mainKa: given(FULL),
+  mainRcdKa: given(FULL),
   // these have to be worked out: see jobSums
   maxDemand: given(`${FULL} ev`),
   maxDemandBasis: given(FULL),
@@ -284,13 +293,13 @@ export function alike(a: unknown, b: unknown): boolean {
 
 /** What the job says for the boxes this certificate shares with it. */
 function says(p: Project, c: Certificate): Record<string, unknown> {
-  const all = jobSays(p, c.formId)
+  const all = jobSays(p, c.formId, c.covers)
   const at = boardOf(p, c)
-  return at ? { ...all, ze: zeAt(p, at) } : all
+  return isMinor(c) ? { ...all, ze: at ? zeAt(p, at) : '' } : all
 }
 
 const readBox = (id: string, v: unknown): unknown => (none(v) ? undefined : SHARED[id].read?.(str(v).trim()))
-const has = (p: Project, id: string, job: Record<string, unknown>) => !none(job[id]) && (SHARED[id].has?.(p) ?? true) && str(job[id]) !== 'N/A'
+const has = (p: Project, c: Certificate, id: string, job: Record<string, unknown>) => !none(job[id]) && (SHARED[id].has?.(p, c) ?? true) && str(job[id]) !== 'N/A'
 
 /** What the job gives is kept with the certificate, so that a box changed there can be told from one typed over here. */
 function keepGot(c: Certificate, id: string, v: unknown): void {
@@ -323,6 +332,8 @@ function putAll(p: Project, c: Certificate, ids: readonly string[]): string[] {
 
 // ── what was found ──
 
+/** The forms whose observations are what was found on the one visit: they stay on the certificate, and are not the job's. (A test checks these against the forms.) */
+export const FOUND_THERE: ReadonlySet<string> = new Set(['visual', 'fire-service', 'sheet-observations'])
 /** Marks an observation as one that came from this certificate, among the boxes that did. */
 const mineObs = (oid: ID) => `obs:${oid}`
 /** The observations that were written on this certificate, by the job's names for them. */
@@ -419,11 +430,11 @@ export const WHOSE = new Set(['clientName', 'clientPhone', 'clientEmail', 'clien
  */
 export function followCert(p: Project, before: Readonly<Record<string, unknown>>, c: Certificate): boolean {
   if (c.file || c.from) return false
-  if (c.data.obs) followObs(p, observations(before), c)
+  if (c.data.obs && !FOUND_THERE.has(c.formId)) followObs(p, observations(before), c)
   const alone = !!p.only && !p.certificates.some((x) => x.id !== c.id)
   const changed = sharedOn(c.formId).filter((id) => SHARED[id].put && str(before[id]) !== str(c.data[id]))
   // a board nobody has said anything about is told once the last of what is wanted is there, and that may be on its schedule
-  const main = mainBoard(p)
+  const main = mainBoard(p, c.covers)
   if (main && !boardSaid(main) && sharedOn(c.formId).includes('mainBs') && !changed.includes('mainBs') && !none(c.data.mainBs)) changed.push('mainBs')
   if (!changed.length) return false
   const auto = !!p.only && p.name === jobName(p.client.name, p.siteAddress)
@@ -431,7 +442,7 @@ export function followCert(p: Project, before: Readonly<Record<string, unknown>>
   const put: string[] = []
   let off = false
   for (const id of changed) {
-    if (!has(p, id, job)) {
+    if (!has(p, c, id, job)) {
       put.push(id)
       continue
     }
@@ -474,9 +485,9 @@ export function differs(p: Project, c: Certificate): Differs[] {
   return sharedOn(c.formId).flatMap((id) => {
     const b = SHARED[id]
     const cur = c.data[id]
-    if (!b.put || none(cur) || c.apart?.includes(id) || !has(p, id, job) || alike(cur, job[id]) || readBox(id, cur) === undefined) return []
+    if (!b.put || none(cur) || c.apart?.includes(id) || !has(p, c, id, job) || alike(cur, job[id]) || readBox(id, cur) === undefined) return []
     const text = str(job[id]).replace(/\s*\n\s*/g, ', ')
-    return [{ id, label: b.label, text: b.unit && figure(text) !== undefined ? `${text} ${b.unit}` : text }]
+    return [{ id, label: id === 'ze' && isMinor(c) ? 'Zdb' : b.label, text: b.unit && figure(text) !== undefined ? `${text} ${b.unit}` : text }]
   })
 }
 
@@ -529,9 +540,9 @@ export function unsaidFor(p: Project, c: Certificate): Unsaid {
   }
   // how many phases there are is on the certificate already: it is said along with the rest, and is nothing to ask about by itself.
   // The Ze a job starts with is for a supplier's earth, and says nothing about a rod in the ground
-  const supply = unsaid(p.supply).filter((k) => words[k] && on.includes(FORM_BOX[k]!) && blank(c.data[FORM_BOX[k]!]) && !(k === 'ze' && p.supply.earthing === 'TT'))
+  const supply = unsaid(p.supply).filter((k) => words[k] && on.includes(FORM_BOX[k]!) && blank(c.data[FORM_BOX[k]!]) && !(k === 'ze' && (p.supply.earthing === 'TT' || isMinor(c))))
   const mine = new Set(boards(c.data).map((b) => b.id))
-  const main = on.includes('mainBs') ? mainBoard(p)?.id : undefined
+  const main = on.includes('mainBs') ? mainBoard(p, c.covers)?.id : undefined
   const list = p.boards.filter((b) => !boardSaid(b) && (mine.has(b.id) || b.id === main))
   return {
     supply,
@@ -616,7 +627,10 @@ export function draftsFollow(now: Project, was: Project): Project {
   const deep = supply || heads
   const twice = <T,>(f: (p: Project) => T): [T, T] => [f(was), f(mid)]
   const sums = new Map<string, [Record<string, unknown>, Record<string, unknown>]>()
-  const sumsOn = (formId: string) => sums.get(formId) ?? sums.set(formId, twice((p) => jobSums(p, formId))).get(formId)!
+  const sumsOn = (c: Certificate) => {
+    const of = [c.formId, ...(c.covers ?? [])].join()
+    return sums.get(of) ?? sums.set(of, twice((p) => jobSums(p, c.formId, c.covers))).get(of)!
+  }
 
   return produce(now, (d) => {
     for (const c of d.certificates) {
@@ -628,7 +642,7 @@ export function draftsFollow(now: Project, was: Project): Project {
       const [a, b] = twice((p) => says(p, c))
       const cid = deep && c.formId === 'meiwc' ? c.covers?.[0] : undefined
       const shared = sharedOn(c.formId)
-      if (deep && shared.includes('maxDemand')) sumsOn(c.formId).forEach((v, i) => Object.assign(i ? b : a, v))
+      if (deep && shared.includes('maxDemand')) sumsOn(c).forEach((v, i) => Object.assign(i ? b : a, v))
       if (cid) twice((p) => minorWorksValues(p, cid)).forEach((v, i) => Object.assign(i ? b : a, v))
       for (const id of [...shared, ...(cid ? Object.keys(b).filter((k) => !(k in SHARED) && k !== 'exp') : [])]) {
         if (str(a[id]) === str(b[id])) continue

@@ -1,0 +1,207 @@
+/* What the check found, line by line: in the check before issue, and at the end of the quick way through. The words have the
+   whole width of a phone, with what can be done about them underneath; where there is room, that stands beside them. */
+.cx-found {
+  display: flex;
+  flex-direction: column;
+}
+.cx-found .cx-check {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: flex-start;
+}
+.cx-found .cx-check .cx-ico {
+  height: 40px;
+  align-items: center;
+}
+.cx-found .cx-check.cx-info .cx-ico {
+  color: var(--faint);
+}
+.cx-found .cx-check.cx-fine .cx-ico {
+  color: var(--ok);
+}
+.cx-found .cx-check .cx-go {
+  flex: 1 1 220px;
+  padding: 6px 0;
+}
+.cx-found .cx-go small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+/* a name with no space in it is broken, and does not run on under the button beside it */
+.cx-found .cx-go,
+.cx-root.cx-walk > .cx-grow,
+.cx-asking .modal-body p,
+.cx-mended > span {
+  overflow-wrap: anywhere;
+}
+.cx-reg {
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cx-found .cx-do {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.cx-found .cx-do:empty {
+  display: none;
+}
+.cx-found .cx-do .btn.sm {
+  height: auto;
+  min-height: 34px;
+  padding-block: 4px;
+  line-height: 1.2;
+  white-space: normal;
+}
+
+/* what is folded away under it */
+.cx-rests {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cx-rests .fold .tiny {
+  display: block;
+}
+.cx-before {
+  margin: 10px 2px;
+}
+.cx-accepted {
+  margin: 0;
+  padding: 2px 0 6px 18px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.cx-accepted li {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+/* the reasons that are a press away: one under the other on a phone, two abreast where there is no height */
+.cx-whys {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+.cx-whys .btn {
+  height: auto;
+  min-height: 44px;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.25;
+}
+.cx-own > span {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.cx-own .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* what puts one right, on the bar that goes through them: it says what it does in two short lines, and the whole list makes way for it */
+.cx-root.cx-walk > .cx-mend {
+  height: auto;
+  min-height: 34px;
+  max-width: 170px;
+  padding-block: 2px;
+  line-height: 1.2;
+  white-space: normal;
+}
+@media (max-width: 899px) {
+  .cx-mends > .cx-tolist {
+    display: none;
+  }
+}
+/* What one of them says is what the bar is there for, so it has as many lines as it needs, at every size: the bar is only as
+   tall as that. A name that goes on for ever is all that is ever cut. */
+.cx-root.cx-walk > .cx-grow {
+  -webkit-line-clamp: 6;
+}
+/* A phone on its side: there is less room beside the buttons. What is said by the app itself goes over the certificate, not
+   over the bar: the next one is pressed while it is still there. */
+@media (max-height: 520px) and (min-width: 520px) {
+  .cx-root.cx-walk > .cx-grow {
+    font-size: 12.5px;
+    line-height: 1.25;
+    -webkit-line-clamp: 7;
+  }
+  /* in two short lines, however little there is to say: the words beside it need the width more */
+  .cx-root.cx-walk > .cx-mend {
+    min-width: min-content;
+    max-width: 96px;
+  }
+  .kb .cx-root.cx-walk > .cx-grow {
+    -webkit-line-clamp: 1;
+  }
+  body:has(.cx-walk):not(:has(.scrim)) .toast {
+    bottom: calc(92px + var(--safe-b));
+  }
+}
+
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .cx-found .cx-do .btn.sm,
+  .cx-atonce .btn,
+  .cx-own .btn,
+  .cx-own .input,
+  .cx-copied .btn.sm,
+  .cx-asking .modal-foot .btn,
+  .cx-root.cx-walk > .btn {
+    min-height: 40px;
+  }
+  .cx-asking .modal-head .icon-btn,
+  .cx-root.cx-walk > .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  .cx-root.cx-walk {
+    padding-block: 4px;
+  }
+}
+
+/* what has been put right on a copy, with the way back beside it */
+.cx-mended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.cx-mended > span {
+  flex: 1 1 220px;
+}
+
+/* going through them one at a time: on a phone what is said has the whole width, with the buttons under it, and only a line of it while the keyboard is up */
+@media (max-width: 519px) {
+  .cx-root.cx-walk {
+    position: relative;
+    flex-wrap: wrap;
+    gap: 7px 8px;
+    padding: 8px 12px;
+  }
+  .cx-root.cx-walk > .cx-grow {
+    flex: 1 1 100%;
+    min-height: 20px;
+    padding-right: 36px;
+  }
+  .cx-root.cx-walk > .btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+  .cx-root.cx-walk > .icon-btn {
+    position: absolute;
+    top: 0;
+    right: 4px;
+    width: 40px;
+    height: 36px;
+  }
+  .kb .cx-root.cx-walk > .cx-grow {
+    -webkit-line-clamp: 1;
+  }
+}

@@ -7,8 +7,9 @@ import type { Certificate, Project, Settings } from '../model/types'
 import { newCertificate } from './autofill'
 import { followCert } from './both'
 import { FORM } from './forms'
+import { certPhotos } from './life'
 import { foundOn, landOn, liftOff, onto, putBack } from './moving'
-import { boards, keepCode, observations } from './schema'
+import { boards, keepCode, observations, str } from './schema'
 
 const S: Settings = {
   company: { name: 'Carter Electrical', address: '', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '', logo: '' },
@@ -95,6 +96,21 @@ describe('a certificate started on the wrong job', () => {
     const m = move(p, b, s.id)
     expect([anySaid(m.a.supply), m.a.client.name]).toEqual([false, ''])
     expect([m.b.supply.ze, saidOf(m.b.supply, 'ze'), m.b.client.name]).toEqual([0.24, true, 'Lee Moss'])
+  })
+
+  it('takes the danger that a notice was made from along in words and photos, and leaves the first job its own', () => {
+    const { a, b } = two()
+    const o = addObservation(a, { code: 'C1', text: 'Front missing from the consumer unit' })
+    const c = newCertificate('danger', a, S, { of: o.id })
+    const p: Project = { ...a, certificates: [c], photos: [{ id: 'ph1', w: 1, h: 1, created: '', on: { t: 'obs', id: o.id } }] }
+    const m = move(p, b, c.id)
+    expect(certPhotos(m.b, on(m.b, c.id)).map((x) => x.id)).toEqual(['ph1'])
+    const d = on(m.b, c.id).data
+    expect([m.b.observations.length, d.dangerWhat, str(d.dangerCode).slice(0, 2), d.siteAddress]).toEqual([0, 'Front missing from the consumer unit', 'C1', '8 Orchard Road'])
+    expect([m.a.observations.length, m.a.photos?.map((x) => x.on.t)]).toEqual([1, ['obs']])
+    // and back again with Undo
+    const back = produce(m.a, (d) => putBack(d, m.c, m.at, m.found))
+    expect([certPhotos(back, on(back, c.id)).map((x) => x.id), back.photos?.length]).toEqual([['ph1'], 1])
   })
 
   it('what was found and written on it goes with it, photos and all, and what the first job had found stays there', () => {

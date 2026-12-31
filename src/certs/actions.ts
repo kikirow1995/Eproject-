@@ -18,9 +18,11 @@ import { confirmDialog } from '../ui/kit'
 import { closePdf, showPdf } from '../ui/pdf'
 import { newCertificate, remedialValues, type Start } from './autofill'
 import { equipmentAt, toRegister } from './equipment'
-import { FORM, formOf } from './forms'
-import { coverText, dayInFull, fileName, frontOf } from './front'
+import { onThisJob } from './absent'
+import { formOf, onNewest, pickId, pickName, pickOf, pickOn } from './forms'
+import { coverText, dayInFull, fileName, frontOf, hadBy, noticeTo } from './front'
 import { amendCert, amendmentOf, changeForm, copyCert, dropCert, issuer, type Carry } from './life'
+import { goesAlong } from './looked'
 import { foundOn, landOn, liftOff, onto, putBack } from './moving'
 import { called, certShort, certTitle, nameAndNo } from './names'
 import { certNo, parseNumber } from './numbering'
@@ -28,6 +30,8 @@ import { dueEvents, remedialsFor, type RegisterRow } from './register'
 import { rows, str } from './schema'
 import { said } from './said'
 import { sendCert } from './sending'
+import { putUsual } from './usualIn'
+import { opensQuick } from './way'
 
 /** The certificate as a PDF. `from` is the job it belongs to, where that is not the one open. */
 export async function makePdf(c: Certificate, from?: Project): Promise<{ blob: Blob; name: string } | undefined> {
@@ -66,8 +70,12 @@ export function covering(c: Certificate, p: Project, who?: string): { title: str
   return { title: [what, place].filter(Boolean).join(' — '), text: coverText(c, p, what, issuer(c, p, useStore.getState().settings).name, who) }
 }
 
-/** Who it goes to: the client on it, or the job's where it does not say. */
-export const goesTo = (c: Certificate, p: Project): { name: string; email: string } => ({ name: frontOf(c, p).who, email: str(c.data.clientEmail).trim() || p.client.email.trim() })
+/** Who it goes to: the client on it, or the job's where it does not say. A notice goes to whom it is for first, and once it has gone there the client is next. */
+export function goesTo(c: Certificate, p: Project): { name: string; email: string }[] {
+  const [client, to] = [{ name: frontOf(c, p).who, email: str(c.data.clientEmail).trim() || p.client.email.trim() }, noticeTo(c)]
+  const notice = to ? [{ name: to, email: '' }] : []
+  return hadBy(c).some((s) => s.to === to) ? [client, ...notice] : [...notice, client]
+}
 
 /** Pass the PDF on with these words: by the phone's Share sheet or, where there is none, saved and with the email to attach it to written. False when it was put away without going anywhere. */
 export async function passOn(c: Certificate, p: Project, file: { blob: Blob; name: string }, to: { name: string; email: string }, title: string, text: string): Promise<boolean> {
@@ -99,10 +107,12 @@ export async function markSent(c: Certificate, p: Project, who: { name: string; 
       if (!x) return
       if (sent) x.sent = sent
       else delete x.sent
-      if (!d.client.name.trim()) d.client.name = name
+      if (!d.client.name.trim() && name !== noticeTo(x)) d.client.name = name
       if (!d.client.email.trim() && d.client.name.trim() === name) d.client.email = email
     })
-  if (await put({ at: today(), ...(name || email ? { to: name || email } : {}) })) st.toastWith(how, { label: 'It has not been sent', run: () => void put(c.sent) })
+  // whoever had it before is kept as well: when the network operator was told is still wanted once the client has a copy
+  const [to, before] = [name || email, hadBy(c).filter((s) => s.to !== (name || email)).map(({ at, to }) => ({ at, ...(to ? { to } : {}) }))]
+  if (await put({ at: today(), ...(to ? { to } : {}), ...(before.length ? { before } : {}) })) st.toastWith(how, { label: 'It has not been sent', run: () => void put(c.sent) })
 }
 
 /** What a certificate that has been issued says of the equipment it is about goes on the records of it, as a step of its own: the certificate is not taken back by Undo. Undefined where there is nothing to put there. */
@@ -142,36 +152,58 @@ export async function deleteCertificate(c: Certificate): Promise<boolean> {
 
 /** Put a certificate at the top of the list, move this device's count past its number, and open it. */
 function take(cert: Certificate) {
-  const { mutate, setSettings, setUi } = useStore.getState()
+  const { mutate, project, setSettings, setUi } = useStore.getState()
+  const form = formOf(cert)
+  // what nearly every one of them says goes in with it, so that taking it back is one step
+  if (form && opensQuick()) putUsual(project ? onThisJob(form, project) : form, cert)
   mutate((d) => void d.certificates.unshift(cert))
   setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(cert.number)?.n ?? 0) + 1)))
-  setUi({ certId: cert.id })
-  said(`${FORM[cert.formId]?.short ?? 'Certificate'} started`)
+  setUi({ certId: cert.id, certQuick: opensQuick() })
+  // the quick way through says which it is at the top, with an Undo of its own
+  if (!opensQuick()) said(`${form ? pickName(form) : 'Certificate'} started`)
 }
 
-export function startCertificate(formId: string, start: Start = {}): void {
+/** `pick`: which form, and in which cut where it has more than one, as in "eicr:full". */
+export function startCertificate(pick: string, start: Start = {}): void {
   const { project: p, settings } = useStore.getState()
-  if (p) take(newCertificate(formId, p, settings, start))
+  if (p && pickOf(pick)) take(newCertificate(pick, p, settings, start))
 }
 
 /** This should have been another form: make it one, keeping what the two have in common. */
-export function putOnForm(cert: Certificate, formId: string): void {
+export function putOnForm(cert: Certificate, pick: string): void {
   const { project: p, settings, mutate, setSettings } = useStore.getState()
-  const [was, form] = [FORM[cert.formId], FORM[formId]]
-  if (!p || !was || !form || was === form) return
-  const fresh = newCertificate(formId, p, settings, { ...(cert.covers ? { scope: cert.covers } : {}), of: equipmentAt(p, formId, str(cert.data.of) || undefined)?.id })
+  const [was, form] = [formOf(cert), pickOf(pick)]
+  if (!p || !was || !form || pickId(was) === pick) return
+  const same = was.id === form.id
+  const fresh = newCertificate(pick, p, settings, { ...(cert.covers ? { scope: cert.covers } : {}), of: equipmentAt(p, form.id, str(cert.data.of) || undefined)?.id })
+  // the same form in another cut is still the same certificate, and so is one numbered in the one run with it
+  const kept = same || was.prefix === form.prefix
+  if (kept) fresh.number = cert.number
   mutate((d) => changeForm(d, cert.id, fresh, was, form))
-  setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(fresh.number)?.n ?? 0) + 1)))
-  said(`Now ${/^[aeiou]/i.test(form.short) ? 'an' : 'a'} ${form.short}`)
+  if (!kept) setSettings((x) => void (x.certSeq = Math.max(x.certSeq, (parseNumber(fresh.number)?.n ?? 0) + 1)))
+  said(`Changed to ${pickName(form)}`)
+}
+
+/** Started before the forms were laid out anew: put it on the new layout, with every tick that has the same item there. */
+export function onNewLayout(cert: Certificate): void {
+  let left = 0
+  useStore.getState().mutate((d) => {
+    const c = d.certificates.find((x) => x.id === cert.id)
+    if (c && c.status !== 'issued') left = onNewest(c)
+  })
+  said(left ? `On the newer version now. ${left === 1 ? 'One answer' : `${left} answers`} had no item of the same words there` : 'On the newer version now')
 }
 
 /** Started on the wrong job: it goes to the right one with what was typed on it, and takes the rest from there. */
 export async function moveCert(cert: Certificate, to: ID, name: string): Promise<void> {
   const st = useStore.getState()
-  const [from, form] = [st.project, FORM[cert.formId]]
-  if (!from) return
+  const [from, form] = [st.project, formOf(cert)]
+  if (!from || !form) return
   const [at, found] = [from.certificates.findIndex((c) => c.id === cert.id), foundOn(cert, from)]
-  const put = (d: Project) => landOn(d, onto(cert, form, from, original(d) ?? d, st.settings), found)
+  const put = (d: Project) => {
+    landOn(d, onto(cert, form, from, original(d) ?? d, st.settings), found)
+    goesAlong(cert, from, d)
+  }
   if (!(await st.changeOther(to, put))) return st.toast('That job could not be opened, so the certificate has stayed here.')
   st.setUi({ certId: undefined })
   st.mutate((d) => liftOff(d, cert.id))
@@ -240,7 +272,7 @@ export async function invoiceFor(c: Certificate, quote?: Quote): Promise<void> {
   // work that was drawn is priced from the drawing. An inspection or a visit is what there is to charge for, whatever is drawn
   await startPaper('invoice', { job: p.id, ...(p.only || VISITS.has(c.formId) ? { title: what, lines: [what] } : {}) })
 }
-const VISITS = new Set(['eicr', 'fire-service', 'el-periodic', 'pat'])
+const VISITS = new Set(['eicr', 'fire-service', 'el-periodic', 'el-monthly', 'pat', 'fire-domestic-service', 'extinguishers'])
 
 /** Send templates to somebody else in the firm, or keep them, as a file that Import takes in. */
 export async function sendTemplates(list: readonly CertTemplate[]): Promise<void> {
@@ -249,12 +281,12 @@ export async function sendTemplates(list: readonly CertTemplate[]): Promise<void
 }
 
 /** Start one from another, on the same form or on one that asks for some of the same things. */
-export function startFrom(src: Certificate, carry: Carry, formId = src.formId): void {
+export function startFrom(src: Certificate, carry: Carry, pick = pickOn(src)): void {
   const { project: p, settings } = useStore.getState()
-  const form = FORM[formId]
+  const form = pickOf(pick)
   if (!p || !form) return
   // a Minor Works is for one circuit
-  const scope = formId === 'meiwc' && src.covers?.length !== 1 ? undefined : src.whole ? undefined : src.covers
-  const fresh = formId === src.formId ? undefined : newCertificate(formId, p, settings, { scope, afresh: !carry.results })
-  take(copyCert(src, form, carry, p, settings, fresh))
+  const scope = form.id === 'meiwc' && src.covers?.length !== 1 ? undefined : src.whole ? undefined : src.covers
+  const fresh = form.id === src.formId ? undefined : newCertificate(pick, p, settings, { scope, afresh: !carry.results })
+  take(copyCert(src, form, carry, p, settings, fresh, formOf(src)))
 }

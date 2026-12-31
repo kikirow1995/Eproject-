@@ -17,6 +17,8 @@ function pageOf(el: Element): HTMLElement | undefined {
   return undefined
 }
 
+const GONE_ON = ['pointerdown', 'wheel', 'keydown'] as const
+
 export function watchForOpening(): void {
   document.addEventListener(
     'click',
@@ -37,9 +39,14 @@ export function watchForOpening(): void {
         if (by > 1) page.scrollBy({ top: by, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       }
       requestAnimationFrame(() => requestAnimationFrame(look))
+      // whoever has gone on to something else by then is not taken back: the page would move from under the finger
+      let gone = false
+      const goOn = () => void (gone = true)
+      for (const on of GONE_ON) window.addEventListener(on, goOn, { capture: true, passive: true })
       window.setTimeout(() => {
         seen.disconnect()
-        look()
+        for (const on of GONE_ON) window.removeEventListener(on, goOn, true)
+        if (!gone) look()
       }, 450)
     },
     true,

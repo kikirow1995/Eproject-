@@ -18,10 +18,12 @@ export interface Bit {
 export interface Drawn {
   w: number
   h: number
-  /** `y` is the line it stands on. `tick`: a tick, which the PDF itself may have down as a letter or a figure. `up`: it stands on end. */
-  words: { s: string; x: number; y: number; w: number; size: number; tick?: true; up?: true }[]
-  /** The boxes filled with a colour. `line`: it has an edge as well. */
-  boxes: { x: number; y: number; w: number; h: number; fill: string; line: boolean }[]
+  /** `y` is the line it stands on. `tick`, `cross`: one of those, which the PDF itself may have down as a letter or a figure. `up`: it stands on end. */
+  words: { s: string; x: number; y: number; w: number; size: number; tick?: true; cross?: true; up?: true }[]
+  /** The boxes filled with a colour. `line`: it has an edge as well, in the colour `edge`. */
+  boxes: { x: number; y: number; w: number; h: number; fill: string; line: boolean; edge?: string }[]
+  /** The lines ruled by themselves, as those of a table are. */
+  lines: { x: number; y: number; w: number; h: number; ink: string }[]
   /** The pictures on it, each in its own shape and as big as it was put in, whatever has been done to it to fit. */
   pics: { x: number; y: number; w: number; h: number; get: () => Promise<Picture | undefined> }[]
 }
@@ -36,6 +38,8 @@ export interface Pdf {
   part(n: number, box: { x: number; y: number; w: number; h: number }): Promise<Picture | undefined>
   /** The same PDF with some of its pages, from 1, changed for the pages of another, in order. */
   swap(at: readonly number[], from: Blob): Promise<Blob>
+  /** The same PDF with the pages of others after its own. */
+  join(others: readonly Blob[]): Promise<Blob>
   /** The words on one page, and where each stands, with whatever has been typed into its boxes. None on a scan. */
   words(n: number): Promise<Bit[]>
   drawn(n: number): Promise<Drawn>
@@ -101,7 +105,7 @@ type Way = [number, number, number, number, number, number]
 const START: Way = [1, 0, 0, 1, 0, 0]
 /** One way of moving and stretching inside another. */
 const within = (a: Way, b: Way): Way => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
-const TICKS = /[\u2713\u2714\u221a]/
+const [TICKS, CROSSES] = [/[\u2713\u2714\u221a]/, /[\u2715-\u2718]/]
 
 /** A picture as a PDF hands it over: ready to be drawn, or as its dots in one of three ways. */
 interface Dots {
@@ -169,6 +173,44 @@ export class Shut extends Error {
   }
 }
 
+type Lib = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
+/** What reads them, beside the page. Starting it takes longer than reading most of them does, so one is kept for all that are read soon after one another. */
+let reader: { it: Promise<InstanceType<Lib['PDFWorker']>>; open: number; stop?: ReturnType<typeof setTimeout> } | undefined
+function borrow(lib: Lib) {
+  // Where one beside the page is not allowed, as in some frames, the same file is read in the page itself.
+  const mine = (reader ??= {
+    it: import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url').then(async (at) => {
+      lib.GlobalWorkerOptions.workerSrc = await asScript(new URL(at.default, document.baseURI).href)
+      return new lib.PDFWorker({ verbosity: 0 })
+    }),
+    open: 0,
+  })
+  mine.open++
+  clearTimeout(mine.stop)
+  const stop = () => {
+    if (reader === mine) reader = undefined
+    void mine.it.then((x) => x.destroy(), () => {})
+  }
+  let given = false
+  return {
+    it: mine.it,
+    /** Done with it. `spoilt`: it may be in no state to read another, so the next has one of its own. */
+    back(spoilt?: boolean) {
+      if (given) return
+      given = true
+      mine.open--
+      if (spoilt && reader === mine) reader = undefined
+      if (mine.open) return
+      if (reader === mine) mine.stop = setTimeout(stop, 20_000)
+      else stop()
+    },
+    /** It could not have a part of the app that it asked for, and does not ask again while anything is open in it: whatever is opened next has one of its own. */
+    spoil() {
+      if (reader === mine) reader = undefined
+    },
+  }
+}
+
 export async function openPdf(file: Blob): Promise<Pdf> {
   const data = new Uint8Array(await file.arrayBuffer())
   let short = false
@@ -176,19 +218,27 @@ export async function openPdf(file: Blob): Promise<Pdf> {
   await Promise.all(needed(data).map((x) => UNPACK[x].load())).catch(() => {
     throw new NeedsSignal()
   })
-  const [lib, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
-  // Read beside the page, in a worker. Where one is not allowed — some frames — the same file is read in the page itself.
-  lib.GlobalWorkerOptions.workerSrc = await asScript(new URL(worker.default, document.baseURI).href)
+  const lib = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const lent = borrow(lib)
+  const worker = await lent.it.catch((e: unknown) => {
+    lent.back(true)
+    throw e
+  })
   const task = lib.getDocument({
     data,
-    BinaryDataFactory: partsFrom(() => (short = true)),
+    worker,
+    BinaryDataFactory: partsFrom(() => {
+      short = true
+      lent.spoil()
+    }),
     useWorkerFetch: false,
     useSystemFonts: true,
     disableWorkerRendering: true,
     verbosity: 0,
   } as Parameters<typeof lib.getDocument>[0])
-  const doc = await task.promise.catch((e: { name?: string }) => {
-    void task.destroy()
+  const doc = await task.promise.catch(async (e: { name?: string }) => {
+    await task.destroy().catch(() => {})
+    lent.back(e?.name !== 'PasswordException')
     throw new Shut(e?.name === 'PasswordException')
   })
   void getReady()
@@ -252,6 +302,11 @@ export async function openPdf(file: Blob): Promise<Pdf> {
       const made = await doc.extractPages([{ document: null, excludePages: less, pageIndices: Array.from({ length: doc.numPages }, (_, i) => i).filter((i) => !less.includes(i)) }, { document: new Uint8Array(await from.arrayBuffer()), pageIndices: less }])
       return new Blob([made as Uint8Array<ArrayBuffer>], { type: 'application/pdf' })
     },
+    async join(others) {
+      const more = await Promise.all(others.map(async (x) => ({ document: new Uint8Array(await x.arrayBuffer()) })))
+      const made = await doc.extractPages([{ document: null }, ...more])
+      return new Blob([made as Uint8Array<ArrayBuffer>], { type: 'application/pdf' })
+    },
     async words(n) {
       const page = await doc.getPage(n)
       const view = page.getViewport({ scale: 1 })
@@ -282,9 +337,9 @@ export async function openPdf(file: Blob): Promise<Pdf> {
       const view = page.getViewport({ scale: 1 })
       const { fnArray, argsArray } = await page.getOperatorList()
       const O = lib.OPS
-      const out: Drawn = { w: view.width, h: view.height, words: [], boxes: [], pics: [] }
+      const out: Drawn = { w: view.width, h: view.height, words: [], boxes: [], lines: [], pics: [] }
       const base = view.transform as Way
-      let now: { at: Way; fill: string } = { at: base, fill: '#000000' }
+      let now: { at: Way; fill: string; ink: string } = { at: base, fill: '#000000', ink: '#000000' }
       const kept: (typeof now)[] = []
       let [text, line, lead, size] = [START, START, 0, 10]
       const move = (x: number, y: number) => void (text = line = within(line, [1, 0, 0, 1, x, y]))
@@ -300,7 +355,13 @@ export async function openPdf(file: Blob): Promise<Pdf> {
         if (fn === O.save) kept.push({ ...now })
         else if (fn === O.restore) now = kept.pop() ?? now
         else if (fn === O.transform) now.at = within(now.at, a)
+        // a page that has been through another program can have what is on it kept inside it, moved or made smaller
+        else if (fn === O.paintFormXObjectBegin) {
+          kept.push({ ...now })
+          if (a[0]) now.at = within(now.at, [...a[0]] as Way)
+        } else if (fn === O.paintFormXObjectEnd) now = kept.pop() ?? now
         else if (fn === O.setFillRGBColor) now.fill = String(a[0])
+        else if (fn === O.setStrokeRGBColor) now.ink = String(a[0])
         else if (fn === O.beginText) text = line = START
         else if (fn === O.setLeading) lead = -a[0]
         else if (fn === O.moveText) move(a[0], a[1])
@@ -311,19 +372,31 @@ export async function openPdf(file: Blob): Promise<Pdf> {
         else if (fn === O.setTextMatrix) text = line = [...(typeof a[0] === 'number' ? a : a[0])] as Way
         else if (fn === O.setFont) size = a[1]
         else if (fn === O.showText) {
-          let [s, w, tick] = ['', 0, false]
+          let [s, w, tick, cross] = ['', 0, false, false]
+          const written = () => {
+            const at = within(now.at, text)
+            const k = Math.hypot(at[0], at[1])
+            if (s.trim()) out.words.push({ s: cross ? '✗' : s, x: at[4], y: at[5], w: w * k, size: size * k, ...(tick ? { tick } : {}), ...(cross ? { cross } : {}), ...(Math.abs(at[1]) > 0.01 ? { up: true } : {}) })
+            text = within(text, [1, 0, 0, 1, w, 0])
+            ;[s, w, tick, cross] = ['', 0, false, false]
+          }
           for (const g of a[0])
-            if (typeof g === 'number') w -= (g / 1000) * size
-            else if (g) {
+            if (typeof g === 'number') {
+              // some programs write what is in two boxes beside each other as one, with a gap in it
+              if (g < -600) written()
+              w -= (g / 1000) * size
+              if (g < -600) text = within(text, [1, 0, 0, 1, w, 0])
+              if (g < -600) w = 0
+            } else if (g) {
               s += g.unicode
               w += (g.width / 1000) * size
-              tick ||= TICKS.test(`${g.fontChar ?? ''}${g.unicode}`)
+              const looks = `${g.fontChar ?? ''}${g.unicode}`
+              tick ||= TICKS.test(looks)
+              cross ||= CROSSES.test(looks)
             }
-          const at = within(now.at, text)
-          const k = Math.hypot(at[0], at[1])
-          if (s.trim()) out.words.push({ s, x: at[4], y: at[5], w: w * k, size: size * k, ...(tick ? { tick } : {}), ...(Math.abs(at[1]) > 0.01 ? { up: true } : {}) })
-          text = within(text, [1, 0, 0, 1, w, 0])
-        } else if (fn === O.constructPath && a[2] && filled.has(a[0])) out.boxes.push({ ...boxAt(a[2]), fill: now.fill, line: lined.has(a[0]) })
+          written()
+        } else if (fn === O.constructPath && a[2] && filled.has(a[0])) out.boxes.push({ ...boxAt(a[2]), fill: now.fill, line: lined.has(a[0]), ...(lined.has(a[0]) ? { edge: now.ink } : {}) })
+        else if (fn === O.constructPath && a[2] && (a[0] === O.stroke || a[0] === O.closeStroke)) out.lines.push({ ...boxAt(a[2]), ink: now.ink })
         else if (fn === O.paintImageXObject || fn === O.paintInlineImageXObject) {
           const id: unknown = a[0]
           // one that is on several pages is kept with the whole of it, not with the page
@@ -333,6 +406,10 @@ export async function openPdf(file: Blob): Promise<Pdf> {
       }
       return out
     },
-    close: () => void task.destroy(),
+    close() {
+      // one that does not answer is stuck on what is in it, and the next is not kept waiting for it
+      const late = setTimeout(() => lent.back(true), 3000)
+      void task.destroy().then(() => lent.back(), () => lent.back(true)).finally(() => clearTimeout(late))
+    },
   }
 }

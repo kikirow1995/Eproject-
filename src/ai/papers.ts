@@ -2,10 +2,10 @@
 // draft. It cannot sign, issue or send anything: those are pressed by whoever answers for them.
 
 import { startCertificate } from '../certs/actions'
-import { checkCertificate } from '../certs/check'
+import { lookOver } from '../certs/check'
 import { takesCircuits } from '../certs/covers'
-import { FORMS, formOf } from '../certs/forms'
-import { allItems, askedFor, blank, boards, chkKey, observations, rows, sigKey, str, tblKey, type FieldDef, type FormDef } from '../certs/schema'
+import { formOf, pickId, PICKS, pickOf } from '../certs/forms'
+import { allItems, askedFor, askKey, blank, boards, chkKey, observations, partsOn, remKey, rolesOn, rowsOf, sigKey, str, tblKey, type FieldDef, type FormDef } from '../certs/schema'
 import { certShort } from '../certs/names'
 import { startPaper } from '../features/papers'
 import { inWords, uid } from '../model/ops'
@@ -28,25 +28,30 @@ function told(p: Project, c: Certificate): string {
   const ref = refsOf(p)('certificate', c.id)
   const out = [`${certShort(c)} ${c.number || ''} (${ref}), ${c.status}${c.issued ? ` ${c.issued.slice(0, 10)}` : ''}`]
   if (!form || c.file) return [...out, 'It was brought in as a PDF, so only what is listed about it is known here.'].join('\n')
-  for (const s of form.sections) {
+  for (const s of partsOn(form, c.data)) {
     if (s.kind === 'fields') {
       const boxes = askedFor(s.fields, c.data).filter((f) => !f.auto)
       const [has, not] = [boxes.filter((f) => !blank(c.data[f.id])), boxes.filter((f) => blank(c.data[f.id]) && !f.quiet)]
       if (has.length) out.push(`${s.title.toUpperCase()}: ${has.map((f) => `${f.id} (${f.label}) = ${str(c.data[f.id]).slice(0, 300)}`).join('; ')}`)
-      if (not.length) out.push(`${s.title.toUpperCase()}, empty: ${not.map((f) => `${f.id} (${f.label}${f.options ? `: ${f.options.join(' / ')}` : ''})`).join('; ')}`)
+      if (not.length) out.push(`${s.title.toUpperCase()}, empty: ${not.map((f) => `${f.id} (${f.label}${f.options ? `: ${f.options.join(' / ')}${f.many ? ', as many as apply with ; between them' : ''}` : ''})`).join('; ')}`)
     } else if (s.kind === 'checklist') {
       const items = allItems(s, c.data).filter((i) => !i.head)
       const done = items.filter((i) => !blank(c.data[chkKey(s.id, i.no)]))
       out.push(`${s.title.toUpperCase()} (${s.id}): ${done.length} of ${items.length} filled in; each is one of ${s.outcomes.join(' / ')}${done.length && done.length < 200 ? `. Not a tick: ${done.filter((i) => !/^✓|^OK$/i.test(str(c.data[chkKey(s.id, i.no)]))).map((i) => `${i.no} ${str(c.data[chkKey(s.id, i.no)])}`).join(', ') || 'none'}` : ''}`)
       const left = items.filter((i) => blank(c.data[chkKey(s.id, i.no)]))
-      if (left.length && left.length <= 60) out.push(`  still to fill in: ${left.map((i) => `${i.no} ${i.text.slice(0, 90)}`).join('; ')}`)
-    } else if (s.kind === 'table') out.push(`${s.title.toUpperCase()} (${s.id}), rows of ${s.columns.map((q) => q.id).join(', ')}: ${rows(c.data, s.id).map((r) => s.columns.map((q) => str(r[q.id])).join(' | ')).join('\n  ') || 'none'}`)
+      if (left.length && left.length <= 60) out.push(`  ${s.pick ? 'not ticked' : 'still to fill in'}: ${left.map((i) => `${i.no} ${i.text.slice(0, 90)}`).join('; ')}`)
+      const asked = items.filter((i) => i.asks)
+      if (asked.length) out.push(`  beside them, set as {"${s.id}": {"${asked[0].no} value": …}}: ${asked.map((i) => `${i.no} ${i.asks}${i.unit ? ` (${i.unit})` : ''} = ${str(c.data[askKey(s.id, i.no)]) || 'empty'}`).join('; ')}`)
+      const noted = items.filter((i) => !blank(c.data[remKey(s.id, i.no)]))
+      if (noted.length) out.push(`  remarks: ${noted.map((i) => `${i.no} ${str(c.data[remKey(s.id, i.no)])}`).join('; ')}`)
+    } else if (s.kind === 'table') out.push(`${s.title.toUpperCase()} (${s.id}), rows of ${s.columns.map((q) => q.id).join(', ')}: ${rowsOf(s, c.data).map((r) => s.columns.map((q) => str(r[q.id])).join(' | ')).join('\n  ') || 'none'}`)
     else if (s.kind === 'boards') out.push(`CIRCUITS: ${boards(c.data).map((b) => `${b.f.name || 'Board'}: ${b.circuits.length} circuits`).join('; ') || 'none'}`)
     else if (s.kind === 'observations') out.push(`OBSERVATIONS: ${observations(c.data).map((o) => `${o.code} ${o.text}${o.where ? `, ${o.where}` : ''}`).join('\n  ') || 'none'}`)
-    else if (s.kind === 'signatures') out.push(`SIGNATURES: ${s.roles.map((r) => `${r.label}: ${str(c.data[sigKey(r.id, 'signature')]) ? 'signed' : 'not signed'}`).join('; ')}`)
+    else if (s.kind === 'signatures') out.push(`SIGNATURES: ${rolesOn(s, c.data).map((r) => `${r.label}: ${str(c.data[sigKey(r.id, 'signature')]) ? 'signed' : 'not signed'}`).join('; ')}`)
   }
   if (c.status === 'draft') {
-    const list = checkCertificate(form, c, p, undefined, st().settings.company)
+    const { open: list, fine } = lookOver(form, c, p, undefined, st().settings.company)
+    if (fine.length) out.push(`LOOKED AT BY THEM, AND RIGHT AS IT IS: ${fine.slice(0, 40).map((r) => `${r.text}${r.was ? ` (${[r.was.by, r.was.at.slice(0, 10), r.was.why].filter(Boolean).join(', ')})` : ''}`).join('; ')}`)
     out.push(list.length ? `STILL TO PUT RIGHT: ${list.slice(0, 40).map((r) => `${r.level === 'error' ? 'needed' : 'to look at'}: ${r.text}${r.field ? ` [${r.field}]` : ''}`).join('; ')}` : 'The check before issuing finds nothing missing.')
   }
   return out.join('\n')
@@ -66,14 +71,25 @@ function fill(form: FormDef, data: Bag, given: Bag): string[] {
     else if (f) {
       if (f.type === 'check') data[k] = v === true || v === 'true' || v === 'yes'
       else if (f.type === 'date' && !blank(v) && !day(str(v)) && !(f.na && /^n\/?a$/i.test(str(v)))) wrong.push(`${k} is a date: yyyy-mm-dd`)
-      else if (f.options && f.type !== 'text' && !blank(v)) {
+      else if (f.options && f.many && !blank(v)) {
+        const said = (Array.isArray(v) ? v.map(str) : str(v).split(';')).map((q) => q.trim().toLowerCase()).filter(Boolean)
+        const hits = f.options.filter((o) => said.includes(o.toLowerCase()))
+        if (hits.length === said.length) data[k] = hits.join('; ')
+        else wrong.push(`${k} is any of ${f.options.join(' / ')}, with ; between them`)
+      } else if (f.options && f.type !== 'text' && !blank(v)) {
         const hit = f.options.find((o) => o.toLowerCase() === str(v).trim().toLowerCase())
         if (hit) data[k] = hit
         else wrong.push(`${k} is one of ${f.options.join(' / ')}`)
       } else data[k] = str(v)
     } else if (list?.kind === 'checklist') {
       const known = new Set(allItems(list, data).filter((i) => !i.head).map((i) => i.no))
-      for (const [no, o] of Object.entries(bag(v))) {
+      for (const [at, o] of Object.entries(bag(v))) {
+        // "4 value" is the box beside item 4, and "4 remark" what there is to say about it
+        const [, no, more] = /^(.*?)(?: (value|remark))?$/.exec(at)!
+        if (more && known.has(no)) {
+          data[(more === 'value' ? askKey : remKey)(list.id, no)] = str(o)
+          continue
+        }
         const hit = list.outcomes.find((q) => q.toLowerCase() === str(o).trim().toLowerCase()) ?? (/^(tick|ok|yes|pass)$/i.test(str(o)) ? list.outcomes.find((q) => q.startsWith('✓')) : undefined)
         if (!known.has(no)) wrong.push(`${k} has no item ${no}`)
         else if (!hit) wrong.push(`${k} ${no} is one of ${list.outcomes.join(' / ')}`)
@@ -90,12 +106,12 @@ export function certificate(p: Project, x: Bag, locked: boolean): string {
   const what = text(x.do) ?? 'read'
   if (what === 'start') {
     if (locked) return 'This job can only be looked at, so a certificate cannot be started on it.'
-    const form = FORMS.find((f) => f.id === text(x.form))
-    if (!form) return `Say which form: ${FORMS.map((f) => `${f.id} (${f.title})`).join('; ')}.`
+    const form = pickOf(text(x.form) ?? '')
+    if (!form) return `Say which form: ${PICKS.map((f) => `${pickId(f)} (${f.pick ?? f.title})`).join('; ')}.`
     const only = (Array.isArray(x.circuits) ? x.circuits : []).flatMap((c) => refTo(p, c, ['circuit'])?.id ?? [])
     const had = new Set(p.certificates.map((c) => c.id))
     st().jump({ screen: 'project', tab: 'certs' })
-    startCertificate(form.id, only.length && takesCircuits(form.id) ? { scope: only } : {})
+    startCertificate(pickId(form), only.length && takesCircuits(form.id) ? { scope: only } : {})
     const now = st().project!
     const made = now.certificates.find((c) => !had.has(c.id))
     if (!made) return 'It could not be started.'

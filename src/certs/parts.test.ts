@@ -5,8 +5,8 @@ import { newCertificate } from './autofill'
 import { checkCertificate, type CheckRow } from './check'
 import { FORM } from './forms'
 import { nameAndNo } from './names'
-import { gist, isFinished, nextOf, whereNow } from './parts'
-import { allItems, boards, chkKey, sigKey, type SectionDef } from './schema'
+import { gist, isFinished, nextOf, offTogether, partsOff, stateOf, waitsFor, whereNow } from './parts'
+import { allItems, boards, chkKey, sigKey, tblKey, type FormDef, type SectionDef } from './schema'
 
 const settings: Settings = {
   company: { name: 'Carter Electrical', address: '1 The Yard', postcode: '', phone: '', email: '', website: '', scheme: '', registration: '12345', logo: '' },
@@ -49,6 +49,18 @@ describe('which parts of a certificate are finished', () => {
     expect(isFinished(part('reason'), c.data, check(c))).toBe(true)
   })
 
+  it('is not one that may be left empty, for as long as there is nothing in it', () => {
+    const more: SectionDef = { kind: 'fields', id: 'more', title: 'Test instruments', fields: [{ id: 'instMft', label: 'Multifunction tester', type: 'text', quiet: true }, { id: 'instOther', label: 'Any other', type: 'text', quiet: true }] }
+    expect(isFinished(more, {}, [])).toBe(false)
+    expect(isFinished(more, { instMft: 'Tester A 100' }, [])).toBe(true)
+    // nor one that only counts what is on a list, with nothing on that yet
+    const count: SectionDef = { kind: 'fields', id: 'n', title: 'Summary', fields: [{ id: 'patTested', label: 'Items tested', type: 'text', auto: true }, { id: 'failed', label: 'Failed items', type: 'area', quiet: true }] }
+    expect(isFinished(count, {}, [])).toBe(false)
+    expect(isFinished(count, { 'tbl:items': [{ tag: 'A1', result: 'Pass' }] }, [])).toBe(true)
+    const sign: SectionDef = { kind: 'signatures', id: 's', title: 'Received by', roles: [{ id: 'customer', label: 'Received by', optional: true }] }
+    expect(isFinished(sign, {}, [])).toBe(false)
+  })
+
   it('is never what is added to as the work goes on', () => {
     const c = start()
     expect(isFinished(part('obs'), c.data, [])).toBe(false)
@@ -59,11 +71,140 @@ describe('which parts of a certificate are finished', () => {
     const c = start()
     const insp = part('insp')
     for (const i of allItems(insp as Extract<SectionDef, { kind: 'checklist' }>, c.data)) if (!i.head) c.data[chkKey('insp', i.no)] ||= '✓'
-    expect(isFinished(insp, c.data, [{ level: 'warn', text: 'The job has changed', section: 'insp', pull: true }])).toBe(true)
+    expect(isFinished(insp, c.data, [{ level: 'warn', code: 'moved', key: 'q:1:job:moved', text: 'The job has changed', section: 'insp', pull: true }])).toBe(true)
+  })
+})
+
+/** One with parts that come and go. */
+const MADE: Pick<FormDef, 'sections'> = {
+  sections: [
+    { kind: 'fields', id: 'kind', title: 'What it is', fields: [{ id: 'workIs', label: 'The installation is', type: 'choice', many: true, options: ['New', 'An addition', 'An alteration'] }, { id: 'battery', label: 'Is there a battery?', type: 'choice', options: ['Yes', 'No'] }, { id: 'make', label: 'Make', type: 'text', when: 'battery=Yes' }, { id: 'panel', label: 'Panel', type: 'text' }] },
+    { kind: 'fields', id: 'old', title: 'What was there', when: 'workIs=An addition|An alteration', fields: [{ id: 'age', label: 'Age', type: 'text' }, { id: 'state', label: 'State', type: 'text' }, { id: 'panel', label: 'Panel', type: 'text' }] },
+    { kind: 'checklist', id: 'cells', title: 'Battery', when: 'battery', outcomes: ['✓', '✗'], items: [{ no: '1', text: 'Dry' }, { no: '2', text: 'Level' }] },
+    { kind: 'checklist', id: 'took', title: 'Taken into account', pick: true, outcomes: ['✓'], items: [{ no: '1', text: 'Children' }, { no: '2', text: 'Pets' }] },
+    { kind: 'table', id: 'strings', title: 'Strings', when: 'panel!=None', columns: [{ id: 'string', label: 'String' }, { id: 'voc', label: 'Voc' }] },
+    { kind: 'table', id: 'points', title: 'Points', fixed: true, starts: [{ at: 'Origin', v: '' }, { at: 'Far end', v: '' }], columns: [{ id: 'at', label: 'At' }, { id: 'v', label: 'Volts' }] },
+    { kind: 'table', id: 'faults', title: 'Faults', none: 'None.', columns: [{ id: 'what', label: 'What' }] },
+  ],
+}
+const made = (id: string) => MADE.sections.find((s) => s.id === id)!
+
+describe('a part that comes and goes', () => {
+  it('waits only for the boxes that are asked for', () => {
+    const data: Record<string, unknown> = { workIs: 'New', battery: 'No', panel: 'P1' }
+    expect(isFinished(made('kind'), data, [])).toBe(true)
+    data.battery = 'Yes'
+    expect(isFinished(made('kind'), data, [])).toBe(false)
+  })
+
+  it('is told of when it has gone with something in it: what it is, how much, and what brings it back', () => {
+    const data: Record<string, unknown> = { workIs: 'New', battery: 'No', age: '30 years', state: 'Poor', panel: 'None', [chkKey('cells', '1')]: '✓', [tblKey('strings')]: [{ string: '1', voc: '' }, { string: '', voc: '' }] }
+    expect(partsOff(MADE, { data })).toEqual([
+      { id: 'old', title: 'What was there', has: '2 boxes', says: 'Choose “An addition” or “An alteration” under “The installation is”', section: 'kind', field: 'workIs' },
+      { id: 'cells', title: 'Battery', has: '1 item', says: 'Choose Yes under “Is there a battery”', section: 'kind', field: 'battery' },
+      { id: 'strings', title: 'Strings', has: '1 line', says: 'Put something other than None under “Panel”', section: 'kind', field: 'panel' },
+    ])
+    data.workIs = 'New; An alteration'
+    expect(partsOff(MADE, { data }).map((x) => x.id)).toEqual(['cells', 'strings'])
+  })
+
+  it('is not told of for what the job put in it by itself', () => {
+    const data = { workIs: 'New', battery: 'No', panel: 'None', age: '30 years', [tblKey('strings')]: [{ rid: 's1', string: '1', voc: '' }] }
+    expect(partsOff(MADE, { data, pulled: { at: '', mark: '', got: { age: '30 years' } } })).toEqual([])
+    expect(partsOff(MADE, { data: { ...data, [tblKey('strings')]: [{ rid: 's1', string: '1', voc: '410' }] }, pulled: { at: '', mark: '', got: { age: '30 years' } } }).map((x) => x.has)).toEqual(['1 line'])
+  })
+
+  it('is not told of for what nearly every one of its kind says, put in for them at the start', () => {
+    const form: Pick<FormDef, 'sections'> = {
+      sections: [
+        { kind: 'fields', id: 'kind', title: 'What it is', fields: [{ id: 'battery', label: 'Is there a battery?', type: 'choice', options: ['Yes', 'No'] }] },
+        { kind: 'fields', id: 'cell', title: 'The battery', when: 'battery=Yes', fields: [{ id: 'volts', label: 'Volts', type: 'text', usual: '12' }, { id: 'made', label: 'Make', type: 'text' }] },
+        { kind: 'checklist', id: 'looks', title: 'Looked at', when: 'battery=Yes', outcomes: ['✓', '✗', 'N/A'], items: [{ no: '1', text: 'Vented', usual: 'N/A' }, { no: '2', text: 'Dry' }] },
+        { kind: 'table', id: 'lines', title: 'Lines', when: 'battery=Yes', columns: [{ id: 'what', label: 'What' }, { id: 'type', label: 'Type', usual: 'Lead acid' }] },
+      ],
+    }
+    const data: Record<string, unknown> = { battery: 'No', volts: '12', [chkKey('looks', '1')]: 'N/A', [tblKey('lines')]: [{ what: '', type: 'Lead acid' }] }
+    const usual = { put: ['volts', chkKey('looks', '1'), 'tbl:lines:0:type'] }
+    expect(partsOff(form, { data, usual })).toEqual([])
+    // what somebody chose for themselves is theirs, though it is the usual one
+    expect(partsOff(form, { data }).map((x) => x.has)).toEqual(['1 box', '1 item', '1 line'])
+    // and so is one that was put in and has been changed since
+    Object.assign(data, { volts: '24', [chkKey('looks', '2')]: '✓', [tblKey('lines')]: [{ what: 'By the panel', type: 'Lead acid' }] })
+    const off = partsOff(form, { data, usual })
+    expect(off.map((x) => [x.title, x.has])).toEqual([['The battery', '1 box'], ['Looked at', '1 item'], ['Lines', '1 line']])
+    // the three wait for the same answer, which is said once
+    expect(offTogether(off).map((of) => [of.length, of[0].says])).toEqual([[3, 'Choose Yes under “Is there a battery”']])
+  })
+
+  it('is told of too where somebody has signed for a part of it that nobody signs for now', () => {
+    const form: Pick<FormDef, 'sections'> = { sections: [MADE.sections[0], { kind: 'signatures', id: 'sign', title: 'Declaration', roles: [{ id: 'design', label: 'Design' }, { id: 'was', label: 'Whoever looked at the old part', when: 'workIs=An alteration' }] }] }
+    const data = { workIs: 'New', [sigKey('was', 'name')]: 'Alex Carter' }
+    expect(partsOff(form, { data })).toEqual([])
+    expect(partsOff(form, { data: { ...data, [sigKey('was', 'signature')]: 'data:a' } })).toEqual([{ id: 'sign:was', title: 'Whoever looked at the old part', has: '1 signature', says: 'Choose “An alteration” under “The installation is”', section: 'kind', field: 'workIs' }])
+  })
+
+  it('says which answers would do, where there are only a few besides the ones that would not', () => {
+    const ask = (options: string[]): Pick<FormDef, 'sections'> => ({ sections: [{ kind: 'fields', id: 's', title: 'S', fields: [{ id: 'in', label: 'The strings', type: 'choice', options }] }] })
+    expect(waitsFor(ask(['On this certificate', 'Elsewhere', 'None']), {}, 'in!=Elsewhere|None').says).toBe('Choose “On this certificate” under “The strings”')
+    expect(waitsFor(ask(['Yes', 'No']), {}, 'in!=Yes').says).toBe('Choose No under “The strings”')
+    expect(waitsFor(ask(['A', 'B', 'C', 'D', 'E']), {}, 'in!=E').says).toBe('Choose something other than E under “The strings”')
+  })
+
+  it('says what to do about a box that only has to have something in it', () => {
+    expect(waitsFor(MADE, {}, 'make').says).toBe('Fill in “Make”')
+    expect(waitsFor(MADE, {}, 'gone=A').says).toBe('')
+  })
+})
+
+describe('how far a part has got, for the list of them', () => {
+  it('has not begun with the lines that are always there, and has once one of them says more', () => {
+    expect(stateOf(made('points'), {}, false)).toBe('none')
+    expect(stateOf(made('points'), { [tblKey('points')]: [{ at: 'Origin', v: '231' }, { at: 'Far end', v: '' }] }, false)).toBe('begun')
+    expect(stateOf(made('points'), {}, true)).toBe('done')
+  })
+
+  it('is not done with a list of things to test for as long as one of them has no result', () => {
+    const items = FORM.pat.sections.find((s) => s.id === 'items')!
+    expect(stateOf(items, {}, false)).toBe('none')
+    expect(stateOf(items, { 'tbl:items': [{ tag: 'A1', result: 'Pass' }, { tag: 'A2', result: '' }] }, false)).toBe('begun')
+    expect(stateOf(items, { 'tbl:items': [{ tag: 'A1', result: 'Pass' }, { tag: 'A2', result: 'Fail' }] }, false)).toBe('done')
+    // where none is an answer, an empty one is
+    expect(stateOf(made('faults'), {}, false)).toBe('done')
+    expect(stateOf(made('strings'), {}, false)).toBe('none')
+    expect(stateOf(made('strings'), { 'tbl:strings': [{ string: '', voc: '' }] }, false)).toBe('none')
+    expect(stateOf(made('strings'), { 'tbl:strings': [{ string: '1', voc: '' }] }, false)).toBe('done')
+  })
+
+  it('has begun with one box or one item filled in', () => {
+    expect(stateOf(made('kind'), {}, false)).toBe('none')
+    expect(stateOf(made('kind'), { workIs: 'New' }, false)).toBe('begun')
+    expect(stateOf(made('cells'), { [chkKey('cells', '1')]: '✓' }, false)).toBe('begun')
+    expect(stateOf(made('cells'), { [chkKey('cells', '1')]: '✓', [chkKey('cells', '2')]: '✗' }, false)).toBe('done')
   })
 })
 
 describe('what is in a part, in a few words', () => {
+  it('says what has been ticked, on a list of what applies', () => {
+    expect(gist(made('took'), {})).toBe('Nothing ticked')
+    expect(gist(made('took'), { [chkKey('took', '2')]: '✓' })).toBe('Pets')
+    expect(gist(made('took'), { [chkKey('took', '1')]: '✓', [chkKey('took', '2')]: '✓' })).toBe('Children · 1 more')
+    expect(isFinished(made('took'), { [chkKey('took', '2')]: '✓' }, [])).toBe(true)
+  })
+
+  it('counts the lines that say something, and says so where none is an answer', () => {
+    expect(gist(made('points'), {})).toBe('0 of 2 lines filled in')
+    const data = { [tblKey('points')]: [{ at: 'Origin', v: '231' }, { at: 'Far end', v: '' }] }
+    expect(gist(made('points'), data)).toBe('1 of 2 lines filled in')
+    expect(isFinished(made('points'), data, [])).toBe(false)
+    expect(isFinished(made('points'), { [tblKey('points')]: [{ at: 'Origin', v: '231' }, { at: 'Far end', v: '229' }] }, [])).toBe(true)
+    expect(gist(made('faults'), {})).toBe('None')
+    expect(gist(made('strings'), {})).toBe('Nothing on it yet')
+  })
+
+  it('says every one of several answers', () => {
+    expect(gist(made('kind'), { workIs: 'New; An addition', battery: 'Yes', make: 'Acme' })).toBe('New, An addition · Acme')
+  })
+
   it('gives the first things filled in, each on one line and once', () => {
     const data = { clientName: 'Pat Lowe', clientPhone: '', clientEmail: 'pat@example.com', clientAddress: '8 Orchard Road,\nWestbury' }
     expect(gist(part('client'), data)).toBe('Pat Lowe · pat@example.com · 8 Orchard Road, Westbury')
@@ -94,7 +235,7 @@ describe('what is in a part, in a few words', () => {
 })
 
 describe('going through what the check found', () => {
-  const row = (text: string, section: string, field?: string): CheckRow => ({ level: 'warn', text, section, field })
+  const row = (text: string, section: string, field?: string): CheckRow => ({ level: 'warn', code: 'gaps', key: `${section}:${field}`, text, section, field })
   const list = [row('Ze is empty.', 'supply', 'ze'), row('DB1, circuit 1 Sockets: no Zs.', 'boards', 'b0:r0:zs'), row('DB1, circuit 2 Sockets: no Zs.', 'boards', 'b0:r1:zs'), row('Inspection schedule: 12 items have no outcome.', 'insp', 'chk:insp:1.1')]
 
   it('goes on to the next, and from the last to the first', () => {
@@ -124,6 +265,6 @@ describe('what a certificate is called', () => {
   it('says what it is once', () => {
     expect(nameAndNo({ formId: 'eicr', number: 'EICR-0001' })).toBe('EICR-0001')
     expect(nameAndNo({ formId: 'meiwc', number: 'MW-0004', rev: 1 })).toBe('Minor Works MW-0004 Rev A')
-    expect(nameAndNo({ formId: 'pat', number: '' })).toBe('PAT register')
+    expect(nameAndNo({ formId: 'pat', number: '' })).toBe('PAT testing')
   })
 })

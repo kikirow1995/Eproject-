@@ -8,8 +8,12 @@ import type { Certificate } from '../model/types'
 import { fmtDate, Modal } from '../ui/kit'
 import { moveCert, putOnForm } from './actions'
 import './certs.css'
-import { FORM, FORM_CATEGORIES, FORMS } from './forms'
+import { formOf, pickId, pickName, pickOf, pickOn } from './forms'
 import { nameAndNo } from './names'
+import { usePageBack, type Looking } from './pickAt'
+import { Named, PickForm, PickTitle } from './PickForm'
+import { workOf } from './picking'
+import { useOnePress } from './pressed'
 
 function Find({ q, setQ, say }: { q: string; setQ: (s: string) => void; say: string }) {
   return (
@@ -21,51 +25,23 @@ function Find({ q, setQ, say }: { q: string; setQ: (s: string) => void; say: str
 }
 
 export function ChangeForm({ cert, onClose }: { cert: Certificate; onClose: () => void }) {
-  const [q, setQ] = useState('')
-  const s = q.trim().toLowerCase()
+  const now = pickOf(pickOn(cert)) ?? formOf(cert)!
+  // it is most likely one of the same kind of work that it should have been
+  const [at, setAt] = useState<Looking>({ q: '', page: workOf(now)?.id })
+  const back = usePageBack(at, setAt)
+  useOnePress()
   return (
-    <Modal
-      title="Which form should it be?"
-      wide
-      onClose={onClose}
-      footer={
-        <button className="btn" onClick={onClose}>
-          Cancel
-        </button>
-      }
-    >
-      <div className="cx-root">
-        <p className="small muted" style={{ marginBottom: 10 }}>
-          It is {/^[aeiou]/i.test(FORM[cert.formId].short) ? 'an' : 'a'} {FORM[cert.formId].short} now. Tap the right one: what you have filled in goes across wherever the new form asks for the same thing, and you can undo it.
-        </p>
-        <Find q={q} setQ={setQ} say="Search forms" />
-        {FORM_CATEGORIES.map((cat) => {
-          const list = FORMS.filter((f) => f.category === cat && (!s || `${f.short} ${f.title}`.toLowerCase().includes(s)))
-          if (!list.length) return null
-          return (
-            <section key={cat} style={{ marginBottom: 14 }}>
-              <div className="section-title">{cat}</div>
-              <div className="grid c2">
-                {list.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={`card click tight ${f.id === cert.formId ? 'sel' : ''}`}
-                    style={{ textAlign: 'left' }}
-                    onClick={() => {
-                      putOnForm(cert, f.id)
-                      onClose()
-                    }}
-                  >
-                    <div className="bold">{f.short}</div>
-                    <div className="small muted">{f.title}</div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )
-        })}
-      </div>
+    <Modal title={<PickTitle at={at} go={setAt} asks>Which form should it be?</PickTitle>} wide onBack={at.q ? back : undefined} onClose={onClose}>
+      <PickForm
+        at={at}
+        go={setAt}
+        now={now}
+        say={`It is “${pickName(now)}” now. What you have filled in goes across wherever the other one asks for it too, and you can undo it.`}
+        onPick={(f) => {
+          putOnForm(cert, pickId(f))
+          onClose()
+        }}
+      />
     </Modal>
   )
 }
@@ -79,7 +55,7 @@ export function MoveCert({ cert, onClose }: { cert: Certificate; onClose: () => 
   const jobs = index.filter((m) => !m.sharedBy && m.id !== here && (!s || `${m.name} ${m.siteAddress} ${m.clientName}`.toLowerCase().includes(s)))
   return (
     <Modal
-      title={`Move ${nameAndNo(cert)} to another job`}
+      title={<Named>{`Move ${nameAndNo(cert)} to another job`}</Named>}
       onClose={onClose}
       footer={
         <button className="btn" onClick={onClose}>

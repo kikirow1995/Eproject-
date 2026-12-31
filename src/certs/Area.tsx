@@ -24,7 +24,7 @@ export function Chips({ options, onPick, on }: { options: readonly string[]; onP
  * box is left, and offered again — here and on later certificates — as it is
  * typed.
  */
-export function Area(props: { value: string; onChange: (v: string) => void; phrase?: string; rows?: number; placeholder?: string; className?: string; style?: CSSProperties; label?: string; /** Put the keyboard in it: it has just been added. */ start?: boolean }) {
+export function Area(props: { id?: string; value: string; onChange: (v: string) => void; phrase?: string; rows?: number; placeholder?: string; className?: string; style?: CSSProperties; label?: string; /** Put the keyboard in it: it has just been added. */ start?: boolean }) {
   const list = useStore((s) => (props.phrase ? s.settings.phrases?.[props.phrase] : undefined))
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -37,6 +37,7 @@ export function Area(props: { value: string; onChange: (v: string) => void; phra
     <>
       <textarea
         ref={box}
+        id={props.id}
         className={props.className}
         style={props.style}
         rows={props.rows ?? Math.max(2, Math.min(8, props.value.split('\n').length + 1))}

@@ -23,9 +23,11 @@ export const CODE_TEXT: Record<string, string> = {
   C1: 'Danger present: risk of injury, put right at once',
   C2: 'Potentially dangerous: put right urgently',
   C3: 'Improvement recommended',
-  FI: 'Further investigation needed without delay',
+  FI: 'Further investigation advised',
   NOTE: 'A note to yourself, on no report',
 }
+/** What a code says on a report. `advised`: further investigation is advice on it, as on a condition report, which is where one of the job goes. */
+export const codeText = (code: string, advised = true): string | undefined => (code === 'FI' && !advised ? 'Further investigation required' : CODE_TEXT[code])
 /** One that whoever answers for the place is to be told of there and then, in writing. */
 export const isDanger = (o: { code: string; text: string }): boolean => (o.code === 'C1' || o.code === 'C2') && !!o.text.trim()
 export const DangerNotice = ({ of }: { of: ID }) => (
@@ -121,7 +123,9 @@ export function circuitsOn(p: Project | null | undefined, data: Record<string, u
   const own = p ? circuitChoices(p, 'words') : []
   const list = boards(data)
   const typed = list.flatMap((b) => b.circuits.flatMap((r) => (r.cid && p?.circuits.some((c) => c.id === r.cid) ? [] : r.no || r.desc ? [{ value: `${list.length > 1 && b.f.name ? `${b.f.name}, circuit` : 'Circuit'} ${[r.no, r.desc].filter(Boolean).join(' ')}`, label: [r.no, r.desc].filter(Boolean).join('. '), group: b.f.name || 'On this certificate' }] : [])))
-  return [...own, ...typed]
+  // a copied certificate calls its circuits what the job does: each is there to be chosen once
+  const had = new Set(own.map((c) => c.value))
+  return [...own, ...typed.filter((c) => !had.has(c.value) && !!had.add(c.value))]
 }
 
 /** The items, each with the heading it comes under. */
@@ -136,22 +140,30 @@ function underHeads(items: readonly CheckItem[]): (CheckItem & { group: string }
 }
 const inGroups = <T extends { group?: string }>(list: readonly T[]) => [...new Set(list.map((x) => x.group ?? ''))].map((g) => ({ g, of: list.filter((x) => (x.group ?? '') === g) }))
 
+/** The options of a long list, made once for all the observations on a report that have the same one: with twenty of them and 160 items, drawing them all again took longer than everything else a press does. */
+const made = new WeakMap<object, ReactNode>()
+function once<T extends object>(list: T, make: (list: T) => ReactNode): ReactNode {
+  if (!made.has(list)) made.set(list, make(list))
+  return made.get(list)
+}
+
 /** Which item of the inspection schedule it stands against, by the part of the schedule each is in. */
 function ItemPick({ value, items, onChange, name }: { value: string; items: readonly CheckItem[]; onChange: (v: string) => void; name: string }) {
-  const list = underHeads(items)
   return (
     <select className="input" value={value} aria-label={`Item on the inspection schedule for ${name}`} onChange={(e) => onChange(e.target.value)}>
       <option value="">No item of the schedule chosen</option>
-      {value && !list.some((x) => x.no === value) && <option value={value}>Item {itemLabel(value)}</option>}
-      {inGroups(list).map(({ g, of }) => (
-        <optgroup key={g} label={g}>
-          {of.map((x) => (
-            <option key={x.no} value={x.no}>
-              {x.as ?? itemLabel(x.no)} {x.text}
-            </option>
-          ))}
-        </optgroup>
-      ))}
+      {value && !items.some((x) => x.no === value && !x.head && !x.note) && <option value={value}>Item {itemLabel(value)}</option>}
+      {once(items, (all) =>
+        inGroups(underHeads(all)).map(({ g, of }) => (
+          <optgroup key={g} label={g}>
+            {of.map((x) => (
+              <option key={x.no} value={x.no}>
+                {x.as ?? itemLabel(x.no)} {x.text}
+              </option>
+            ))}
+          </optgroup>
+        )),
+      )}
     </select>
   )
 }
@@ -176,6 +188,10 @@ export function ObsFields(props: {
   after?: ReactNode
   /** It has just been added: put the keyboard in it. */
   start?: boolean
+  /** False: the common ones go by the Wiring Regulations, and this one does not. */
+  common?: boolean
+  /** False: further investigation is called for on this report, and not only advised. */
+  advised?: boolean
   photos?: ReactNode
 }) {
   const { v, put, name } = props
@@ -186,35 +202,37 @@ export function ObsFields(props: {
         {props.before}
         <span className="outcomes">
           {(props.codes ?? CODES).map((c) => (
-            <button key={c} type="button" className={v.code === c ? `on ${COLOUR[c]}` : ''} title={CODE_TEXT[c]} aria-pressed={v.code === c} onClick={() => put({ code: c })}>
+            <button key={c} type="button" className={v.code === c ? `on ${COLOUR[c]}` : ''} title={codeText(c, props.advised)} aria-pressed={v.code === c} onClick={() => put({ code: c })}>
               {c === 'NOTE' ? 'Note' : c}
             </button>
           ))}
         </span>
-        <span className="tiny muted cx-grow">{CODE_TEXT[v.code] ?? 'Choose its code'}</span>
+        <span className="tiny muted cx-grow">{codeText(v.code, props.advised) ?? 'Choose its code'}</span>
         {props.after}
       </div>
       <Area className="input" style={{ height: 'auto', padding: 8 }} rows={2} value={v.text} placeholder="What you found, as it is to read on the report" label={`What was found, ${name}`} phrase={OBS_KEY} start={props.start} onChange={(text) => put({ text }, 'text')} />
-      {!v.text.trim() && (
+      {!v.text.trim() && props.common !== false && (
         <button type="button" className="btn sm cx-edit" onClick={() => setLib(true)}>
           <BookOpen size={14} /> Pick a common one
         </button>
       )}
       <div className="cx-obs-where">
-        <input className="input" value={v.where} placeholder={props.planned || 'Where it is, e.g. Kitchen, left of the sink'} aria-label={`Where it is, ${name}`} onChange={(e) => put({ where: e.target.value }, 'where')} />
+        <input className="input" value={v.where} placeholder={props.planned || 'Where, e.g. Kitchen, left of the sink'} aria-label={`Where it is, ${name}`} onChange={(e) => put({ where: e.target.value }, 'where')} />
         {(props.circuits.length > 0 || v.circuit) && (
           <select className="input" value={v.circuit} aria-label={`Circuit for ${name}`} onChange={(e) => put({ circuit: e.target.value })}>
             <option value="">No circuit chosen</option>
             {v.circuit && !props.circuits.some((c) => c.value === v.circuit) && <option value={v.circuit}>{v.circuit}</option>}
-            {inGroups(props.circuits).map(({ g, of }) => (
-              <optgroup key={g} label={g}>
-                {of.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
+            {once(props.circuits, (all) =>
+              inGroups(all).map(({ g, of }) => (
+                <optgroup key={g} label={g}>
+                  {of.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )),
+            )}
           </select>
         )}
       </div>

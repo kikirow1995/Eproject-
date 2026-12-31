@@ -95,6 +95,25 @@ describe('the demos', () => {
         }
     expect(gone).toEqual([])
   })
+
+  it.each(WHO)('name nothing in quotes that is not in the app, for %s', async (as) => {
+    // what somebody may type is in quotes as well, and those words are their own
+    const THEIRS = ['waiting for the plasterer']
+    const gone: string[] = []
+    for (const show of await showsOf(as))
+      for (const s of show.steps) for (const [, words] of s.say.matchAll(/“([^”]+)”/g)) if (!app.includes(words) && !THEIRS.includes(words)) gone.push(`${show.id}: ${s.title}: “${words}”`)
+    expect(gone).toEqual([])
+  })
+
+  it('go down a certificate to what they point at: it scrolls by itself, inside its page', async () => {
+    const { bringUp } = await import('./hand')
+    expect(app.includes('className="cert-main"')).toBe(true)
+    const form = { scrollTop: 0, getBoundingClientRect: () => ({ top: 60, bottom: 560, height: 500 }) }
+    const circuits = { closest: (inside: string) => (inside.split(', ').includes('.cert-main') ? form : null), getBoundingClientRect: () => ({ top: 2000, bottom: 2040, height: 40 }) }
+    bringUp(circuits as unknown as Element)
+    // to the middle of what can be seen
+    expect(form.scrollTop).toBe(2000 - 60 - 230)
+  })
 })
 
 describe('the quick start', () => {

@@ -23,7 +23,7 @@ const everywhere = (role?: Role): Line[] => [
   ...(role && canAsk() ? ([['ai', 'Ask AI', role === 'customer' ? 'Ask anything about your build or this app' : 'Ask anything, or have a property built from photos and plans', 'claude chat bot assistant artificial intelligence help question build for me photo floor plan', Sparkles, openAi]] satisfies Line[]) : []),
   ['jobs', 'Jobs', 'Every job, in the folders you keep them in', 'list folder archive deleted bin finished booked', Folders, { screen: 'jobs' }],
   ['papers', 'Quotes and invoices', 'Every one there is, and what you are owed', 'money owing paid unpaid late accounts estimate bill payment', ReceiptText, { screen: 'papers' }],
-  ['library', 'Certificates', 'Every one from every job, and what is due again', 'library reports eicr eic minor works fire alarm search bring in import', Library, { screen: 'library', libView: 'certs' }],
+  ['library', 'Certificates', 'Every one from every job, and what is due again', 'library reports eicr eic minor works fire alarm emergency lighting solar pv ev charger pat danger search bring in import', Library, { screen: 'library', libView: 'certs' }],
   ['templates', 'Certificate templates', 'What you always put, ready filled in', 'standard blank set up', LayoutTemplate, { screen: 'library', libView: 'templates' }],
   ...(role === 'creator' ? ([['people', 'People', 'Customers, engineers, and who pays what', 'members customer engineer company add let in free link invite price membership subscription package', Users, { screen: 'people' }], ['films', 'Films to send', 'A one-minute film for each sort of customer, to play or send', 'video advert advertise marketing promote watch whatsapp', Film, { screen: 'films' }]] satisfies Line[]) : []),
   ...(role
@@ -61,7 +61,7 @@ const onJob = (p: Project): Line[] => [
       ] satisfies Line[])),
   ['materials', p.only === 'paper' ? 'Quote and invoice' : 'Materials and prices', 'What to buy, what to charge, and the bill for it', 'quote invoice estimate cost price labour parts shopping list wholesaler', PoundSterling, { tab: 'more', moreView: 'prices' }],
   ['progress', 'Progress and daily log', 'What has been done, on which day, and for how long', 'hours time sheet diary stages percent finished', ClipboardList, { tab: 'progress' }],
-  ['certs', 'Certificates on this job', 'What has been made, and starting another', 'eicr eic minor works new certificate report', Library, { tab: 'certs', certId: undefined }],
+  ['certs', 'Certificates on this job', 'What has been made, and starting another', 'eicr eic minor works fire alarm emergency lighting solar pv ev charger pat danger new certificate report', Library, { tab: 'certs', certId: undefined }],
   ['notes', 'Notes', 'Notes, observations and faults, all on one page', 'to do snag waiting defect c1 c2 c3 fi remark', NotebookText, { tab: 'notes', noteShow: 'any' }],
   ['photos', 'Photos', 'Each with what it is of', 'picture camera image', Images, { tab: 'more', moreView: 'photos' }],
   ['files', 'Files on this job', 'Certificates, quotes, photos and drawings in one place', 'documents pdf download', FolderOpen, { tab: 'more', moreView: 'files' }],

@@ -6,10 +6,11 @@
 // one that was typed over on the certificate.
 
 import type { Certificate, ID, Project, Settings } from '../model/types'
-import { autofill, boxesAbout, DAY_READINGS, fieldIds, gave, selfOf, withoutReadings, wording } from './autofill'
-import { readingsMark, takesCircuits } from './covers'
+import { autofill, boxesAbout, circuitSays, circuitValues, DAY_READINGS, fieldIds, gave, selfOf, withoutReadings, wording } from './autofill'
+import { movedOn, readingsMark, takesCircuits } from './covers'
+import { joinWork, splitWork } from './cuts'
 import { minorWorksValues, MW_BOX, projectObservations } from './gives'
-import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, isExpectedIn, keepCode, markExpected, NA_BOARD, NA_COLS, notHere, observations, RESULT_COLS, rows, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
+import { BOARD_FIELDS, BOARD_RESULTS, blank, boards, CIRCUIT_COLS, expectedIn, isExpectedIn, keepCode, markExpected, NA_BOARD, NA_COLS, notHere, observations, RESULT_COLS, rows, rowsOf, str, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
 import { isSpareLine, withoutTaken } from './spare'
 
 type ObsPart = 'code' | 'text' | 'where' | 'circuit' | 'item'
@@ -64,6 +65,11 @@ export interface PullOpts {
 
 /** Boxes whose starting text is written from the choice of circuits, not read from the project. */
 const WORDED = ['workType', 'extent'] as const
+/** What somebody wrote was done, with the circuits that `to` names after it in place of the ones it was on, where those are still as the app put them there (`from`). */
+function moved(says: string, to: unknown, ...from: unknown[]): string {
+  const { done, which } = splitWork(says)
+  return done && which && from.some((x) => splitWork(x).which === which) ? joinWork(done, to) : says
+}
 
 const show = (v: unknown) => (v === true ? 'Yes' : v === false ? 'No' : str(v)).trim()
 const same = (a: unknown, b: unknown) => show(a) === show(b)
@@ -81,11 +87,16 @@ export function bringIn(data: Record<string, unknown>, list: readonly ObsRow[]):
   for (const o of list) keepCode(data, o.item)
 }
 
+/** What a line of a table is about, and where it is, in whichever columns it has for them. */
+const lineSays = (r: Row) => [r.desc ?? r.type ?? r.what ?? r.item, r.location ?? r.where].map((v) => (v ?? '').trim())
+
 /** The line of a table that stands for the same thing: by what it was filled from, or for one typed by hand by how it reads. */
 function lineFor(list: readonly Row[], x: Row, taken: ReadonlySet<number>): number {
   const byId = list.findIndex((r) => !!r.rid && r.rid === x.rid)
   if (byId >= 0) return byId
-  const alike = (r: Row) => (x.tag ? r.tag?.trim() === x.tag : r.location?.trim() === x.location && (r.desc ?? r.type ?? '').trim() === (x.desc ?? x.type ?? ''))
+  const says = lineSays(x)
+  // two that say nothing are not the same thing for that
+  const alike = (r: Row) => (x.tag ? r.tag?.trim() === x.tag : says.some(Boolean) && lineSays(r).join('|') === says.join('|'))
   return list.findIndex((r, i) => !r.rid && !taken.has(i) && alike(r))
 }
 
@@ -136,12 +147,15 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
   for (const id of WORDED) {
     const nv = str(fresh[id])
     const cur = str(data[id])
-    if (!labels.has(id) || !nv || same(cur, nv)) continue
+    // what was done stays as it was written, and which circuits that was on goes by what it covers now
+    const goesOn = moved(cur, nv, was[id], got?.[id])
+    if (!labels.has(id) || !nv || same(cur, nv) || (splitWork(cur).which && splitWork(cur).done && same(cur, moved(cur, nv, cur)))) continue
     const at: Place = { kind: 'field', id }
     // whether the work is new or an addition is for the person to say
     if (blank(cur)) {
       if (id === 'extent') plan.fills.push({ at, label: labels.get(id)!, from: '', to: nv })
     } else if (same(cur, was[id]) || same(cur, got?.[id])) plan.diffs.push({ at, label: labels.get(id)!, from: cur, to: nv, on: true })
+    else if (goesOn !== cur) plan.diffs.push({ at, label: labels.get(id)!, from: cur, to: goesOn, on: true })
     else if (opts.worded || switched) plan.diffs.push({ at, label: labels.get(id)!, from: cur, to: nv })
   }
 
@@ -210,7 +224,7 @@ export function planPull(form: FormDef, cert: Certificate, p: Project, s: Settin
   }
 
   // ── observations ──
-  if (form.sections.some((x) => x.kind === 'observations')) {
+  if (form.sections.some((x) => x.kind === 'observations' && !x.own)) {
     plan.newObs = newObservations(p, data)
     const theirs = (fresh.obs as ObsRow[] | undefined) ?? []
     const last = observations(got ?? {})
@@ -374,10 +388,15 @@ export function applyPull(cert: Certificate, form: FormDef, plan: PullPlan, take
   for (const b of boards(data)) b.circuits = withoutTaken(b.circuits)
   if (take.tables)
     for (const t of plan.tables) {
-      const now = (data[t.key] as Row[] | undefined) ?? []
+      const sec = form.sections.find((x) => x.kind === 'table' && tblKey(x.id) === t.key)
+      if (sec?.kind !== 'table') continue
+      const now = rowsOf(sec, data)
       // numbers carry on from the last one listed
       let top = now.reduce((n, r) => Math.max(n, Number(/^EL(\d+)$/.exec(r.ref ?? '')?.[1] ?? 0)), 0)
-      data[t.key] = [...now, ...t.rows.map((r) => (r.ref && now.length ? { ...r, ref: `EL${++top}` } : { ...r }))]
+      const more = t.rows.map((r) => (r.ref && now.length ? { ...r, ref: `EL${++top}` } : { ...r }))
+      // lines that are there with nothing in them are used first
+      const used = now.map((r) => (more.length && sec.columns.every((c) => c.id === sec.numbered || blank(r[c.id])) ? more.shift()! : r))
+      data[t.key] = [...used, ...more]
     }
   if (take.goneObs && plan.goneObs.length) {
     const drop = new Set(plan.goneObs.map((o) => o.oid))
@@ -412,6 +431,7 @@ export function rescope(cert: Certificate, form: FormDef, p: Project, s: Setting
   for (const id of WORDED) {
     const cur = cert.data[id]
     if (!blank(cur) && ((was[id] && same(cur, was[id])) || same(cur, got?.[id]))) cert.data[id] = now[id] ?? ''
+    else if (!blank(cur)) cert.data[id] = moved(str(cur), now[id], was[id], got?.[id])
   }
   if (covers) cert.covers = [...covers]
   else delete cert.covers
@@ -424,6 +444,56 @@ export function rescope(cert: Certificate, form: FormDef, p: Project, s: Setting
   }
   // with nothing left to bring over it is up to date for what it covers now
   if (cert.pulled && !leftToSay(planPull(form, cert, p, s))) cert.pulled = { ...cert.pulled, mark: readingsMark(p, cert.covers, form.id) }
+}
+
+/** Which of the job's circuits a form for one of them is for: the one that was picked for it, or the one that reads as what stands in its boxes. */
+export function pickedCircuit(cert: Pick<Certificate, 'data' | 'covers'>, form: FormDef, p: Project): ID | undefined {
+  const of = takesCircuits(form.id) ? cert.covers?.[0] : str(cert.data.of)
+  if (of && p.circuits.some((c) => c.id === of)) return of
+  if (blank(cert.data.circuitRef)) return undefined
+  return p.circuits.find((c) => {
+    const v = circuitSays(form, p, c.id)
+    return ['circuitRef', 'circuitNo', 'dbRef'].every((k) => blank(v[k]) || same(v[k], cert.data[k]))
+  })?.id
+}
+
+/**
+ * One of the job's circuits is pressed on the way through, or, with no `id`, the one that is there is taken off again. What the
+ * job gave for the one before goes with it, readings and all, so that nothing of one circuit is left standing under the name of
+ * another. What was typed by hand stays, and so does everything that is not about a circuit.
+ */
+export function pickCircuit(cert: Certificate, form: FormDef, p: Project, id?: ID): void {
+  const { data } = cert
+  const own = takesCircuits(form.id)
+  const was = pickedCircuit(cert, form, p)
+  const upToDate = own && !!cert.pulled && !movedOn(p, cert)
+  const [before, now] = [was, id].map((x): Record<string, unknown> => (x ? circuitValues(form, p, x) : {}))
+  // which of them nobody has measured goes with the figures
+  const expected = own && id ? expectedIn(minorWorksValues(p, id)) : []
+  const got = { ...cert.pulled?.got }
+  for (const k of new Set([...Object.keys(before), ...Object.keys(now)])) {
+    // what it is called and its number are what was pressed, whatever stood there
+    const named = !!id && (k === 'circuitRef' || k === 'circuitNo')
+    if (!named && !blank(data[k]) && !same(data[k], before[k]) && !same(data[k], got[k])) continue
+    data[k] = now[k] ?? ''
+    markExpected(data, k, expected.includes(k) && !blank(data[k]))
+    if (blank(now[k])) delete got[k]
+    else got[k] = now[k]
+  }
+  if (own) {
+    const [from, to] = [was, id].map((x) => str(x ? wording(form, p, [x]).extent : ''))
+    const says = str(data.extent)
+    if (blank(says) || same(says, from) || same(says, got.extent)) data.extent = to
+    else data.extent = moved(says, to, from, got.extent)
+    if (to) got.extent = to
+    else delete got.extent
+    if (id) cert.covers = [id]
+    else delete cert.covers
+  } else if (blank(data.of) || data.of === was) {
+    if (id) data.of = id
+    else delete data.of
+  }
+  if (cert.pulled) cert.pulled = { ...cert.pulled, got, ...(upToDate ? { mark: readingsMark(p, cert.covers, form.id) } : {}) }
 }
 
 /** Take the readings off a certificate to test again. The project keeps them; from here on only readings changed there are offered. */

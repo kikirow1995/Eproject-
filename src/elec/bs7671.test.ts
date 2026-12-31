@@ -54,6 +54,9 @@ describe('what is typed in a reading box', () => {
     for (const s of ['>999', '999', 'OL', '>1000']) expect(parseReading('ir', s), s).toBe(999)
     // a tester that stops at 200 MΩ: what is known is 200
     expect(parseReading('ir', '>200')).toBe(200)
+    // a thousand megohms, and not one of them: nothing else that is measured comes to that
+    expect(['1,000', '1,000 MΩ', '>1,000', '0,500', '1,5'].map((s) => parseReading('ir', s))).toEqual([1000, 1000, 999, 0.5, 1.5])
+    expect(parseReading('ohm', '1,000')).toBe(1)
     expect(parseReading('ms', '>300')).toBe(301)
     expect(parseReading('ohm', 'n/a')).toBe('N/A')
     expect(parseReading('ir', 'lim')).toBe('LIM')

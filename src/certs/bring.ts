@@ -9,17 +9,18 @@ import { buildOf } from '../model/backup'
 import { newProject, today, uid } from '../model/ops'
 import { addQuietly, useStore } from '../model/store'
 import type { Certificate, CertFile, ID, Photo, Observation, Project, ProjectMeta } from '../model/types'
-import { holdsPdf, isPdf, openPdf, Shut, type Bit, type Pdf } from '../platform/pdf'
+import { holdsPdf, isPdf, NeedsSignal, openPdf, Shut, type Pdf } from '../platform/pdf'
 import { gatherPictures, putPdf, putPictures, readPicture } from '../platform/pictures'
 import { sendFile } from '../platform/send'
 import { twice } from '../ui/lazy'
 import { jobName } from './jobs'
 import { dropCert, issuer } from './life'
-import { called, formShort, OTHER } from './names'
+import { called, formShort, LAID, nameAndNo, OTHER } from './names'
 import { parseNumber } from './numbering'
 import { readCertificate } from './reader'
 import { str } from './schema'
-import { cameAs, detailsIn, fillWith, keepCopied, readCopy, type Copied } from './convert'
+import { cameAs, detailsIn, fillWith, keepCopied, readCopy, wordsOf, type Copied } from './convert'
+import type { Stays } from './easycert'
 
 /** What the lists go by, as it is typed in the boxes. */
 export interface Details {
@@ -38,9 +39,15 @@ export interface Incoming {
   key: ID
   /** What the file was called. */
   name: string
-  pdf?: { blob: Blob; pages: number; mark: string; /** The first page, small. */ look?: string; /** There were words in it. */ read: boolean; /** It could not be opened here, and is kept just as it came. */ shut?: 'password' | 'unread' }
+  pdf?: { blob: Blob; pages: number; mark: string; /** The first page, small. */ look?: string; /** There were words in it. */ read: boolean; /** It could not be opened here, and is kept just as it came. */ shut?: 'password' | 'signal' | 'unread' }
   /** All of it, where it was made in an app whose certificates can be turned into ones here. */
   copy?: Copied
+  /** Why it cannot be turned into one, though it was made there. */
+  stays?: Stays
+  /** It is only more of a certificate: the one it goes with, on that job here or, with no job, among those that are coming in. */
+  onto?: { cert: ID; job?: ID }
+  /** The pages of others have been put after its own. */
+  joined?: true
   /** One here already has this number. */
   alike?: Placed
   /** It is to stay a PDF all the same. */
@@ -56,6 +63,8 @@ export interface Incoming {
   again?: Placed
   /** Not to be brought in. */
   out?: boolean
+  /** The same file is in the list twice, and is to come in twice. */
+  both?: true
   /** Why it could not be opened. */
   wrong?: string
 }
@@ -65,7 +74,7 @@ export const noDetails = (): Details => ({ formId: '', kind: '', number: '', iss
 // ───────────────────────── getting a file ready ─────────────────────────
 
 /** An account keeps files up to 15 MB. One bigger than this is made smaller, as pictures of its pages. */
-const MOST = 14 * 1024 * 1024
+export const MOST = 14 * 1024 * 1024
 
 /** The same for the same file. */
 export function markOf(bytes: Uint8Array): string {
@@ -96,8 +105,10 @@ async function* photosOf(files: readonly File[]) {
 }
 async function* pagesOf(pdf: Pdf, side: number) {
   for (let n = 1; n <= pdf.pages; n++) {
-    // a blank back page is left out
-    const x = await pdf.page(n, side).catch(() => undefined)
+    // a blank back page is left out, and never one that only wants a signal to be read
+    const x = await pdf.page(n, side).catch((e: unknown) => {
+      if (e instanceof NeedsSignal) throw e
+    })
     if (x) yield x
   }
 }
@@ -114,8 +125,7 @@ export async function readIn(files: File[]): Promise<Incoming> {
     const mark = markOf(new Uint8Array(await (made ? files[0] : blob).arrayBuffer()))
     pdf = await openPdf(blob)
     const pages = pdf.pages
-    const words: Bit[][] = []
-    if (!made) for (let n = 1; n <= Math.min(pages, 40); n++) words.push(await pdf.words(n).catch(() => []))
+    const words = made ? [] : await wordsOf(pdf)
     const look = (await pdf.page(1, 420).catch(() => undefined))?.data
     if (blob.size > MOST) {
       for (const side of [2200, 1600, 1100]) {
@@ -129,17 +139,17 @@ export async function readIn(files: File[]): Promise<Incoming> {
     const got = readCertificate(words, made && /^(img|image|photo|dsc|pxl|\d)/i.test(name) ? '' : name, today())
     out.said = { ...out.said, ...got }
     if (!got.formId) out.said.formId = ''
-    if (!made) out.copy = await readCopy(pdf, words)
+    if (!made) out.copy = await readCopy(pdf, words, (why) => void (out.stays = why))
     if (out.copy) out.said = detailsIn(out.copy)
   } catch (e) {
-    if (!(e instanceof Shut)) console.error(e)
+    if (!(e instanceof Shut || e instanceof NeedsSignal)) console.error(e)
     out.wrong = whatWentWrong(e, 'That file could not be opened.')
     // a certificate that cannot be read here is still a certificate: it is kept just as it is, for whatever does open it
     if (!made && (await holdsPdf(files[0]))) {
       if (files[0].size > MOST) out.wrong = 'That PDF is bigger than 14 MB, and could not be made smaller here. Save a smaller copy of it, or take photos of its pages.'
       else {
         delete out.wrong
-        out.pdf = { blob: files[0], pages: 0, mark: markOf(new Uint8Array(await files[0].arrayBuffer())), read: false, shut: e instanceof Shut && e.password ? 'password' : 'unread' }
+        out.pdf = { blob: files[0], pages: 0, mark: markOf(new Uint8Array(await files[0].arrayBuffer())), read: false, shut: e instanceof Shut && e.password ? 'password' : e instanceof NeedsSignal ? 'signal' : 'unread' }
         out.said = { ...noDetails(), ...readCertificate([], name, today()) }
       }
     }
@@ -183,9 +193,17 @@ export interface Placed {
   /** It is here as a PDF and nothing more. */
   pdf?: true
 }
+/** One that was read out of a PDF, and what it is called. */
+export interface Read extends Placed {
+  formId: string
+  variant?: unknown
+  what: string
+}
 const numbered = (formId: string, no: string): string => (no.trim() ? `${formId} ${no.trim().toUpperCase()}` : '')
-/** Every certificate brought in before, and every one there is, to tell one that is here already. */
-export async function alreadyHere(): Promise<{ marks: Map<string, Placed>; ids: Map<ID, Placed>; numbers: Map<string, Placed> }> {
+/** Every certificate brought in before, and every one there is, to tell one that is here already. `read`: those that a further sheet can be put with. `kinds`: the forms that have been read before. */
+export async function alreadyHere(): Promise<{ marks: Map<string, Placed>; ids: Map<ID, Placed>; numbers: Map<string, Placed>; read: Read[]; kinds: Set<string> }> {
+  const read: Read[] = []
+  const kinds = new Set<string>()
   const marks = new Map<string, Placed>()
   const numbers = new Map<string, Placed>()
   const ids = new Map<ID, Placed>()
@@ -197,14 +215,31 @@ export async function alreadyHere(): Promise<{ marks: Map<string, Placed>; ids: 
       ids.set(c.id, at)
       if (c.file || c.from) numbers.set(numbered(c.formId, c.number), at)
       const mark = (c.file ?? c.from?.pdf)?.mark
-      if (mark) marks.set(mark, at)
+      // one that others were put with has the mark of each
+      for (const one of mark?.split('+') ?? []) marks.set(one, at)
+      if (c.from) kinds.add(c.formId)
+      if (c.from && c.laid === LAID && !c.replacedBy) read.push({ ...at, formId: c.formId, variant: c.data.variant, what: nameAndNo(c) })
     }
   }
-  return { marks, ids, numbers }
+  return { marks, ids, numbers, read, kinds }
 }
 
 /** One that came in before under the same number, though not from the very same file. */
 export const sameNumber = (x: Pick<Incoming, 'said'>, numbers: Map<string, Placed>): Placed | undefined => numbers.get(numbered(x.said.formId, x.said.number) || '-')
+
+/** The one before it in a list that it is the same as: with forty picked at once, the same file can be among them twice. */
+export const twinOf = (x: Incoming, list: readonly Incoming[]): Incoming | undefined => (x.both ? undefined : list.slice(0, list.indexOf(x)).find((y) => (x.own ? y.own?.certificate.id === x.own.certificate.id : !!x.pdf && y.pdf?.mark === x.pdf.mark)))
+/** Why fewer come in than were picked. Said above a long list, where the ones that stay out can be far down it. */
+export function leftOut(list: readonly Incoming[]): string {
+  const [here, twins] = [list.filter((x) => x.out).length, list.filter((x) => !x.out && twinOf(x, list)).length]
+  const [n, one] = [here + twins, here + twins === 1]
+  if (!n || list.length < 2) return ''
+  if (here === list.length) return 'They are all here already, so there is nothing to bring in.'
+  const why = [here && 'here already', twins && 'the same file as another in the list'].filter(Boolean).join(' or ')
+  return `${one ? 'One' : n} of the ${list.length} ${one ? 'is' : 'are'} ${why}, so ${one ? 'it stays' : 'they stay'} out.`
+}
+/** Whether two that are coming in are of one kind and have one number, as one that was sent out again has. */
+export const oneNumber = (x: Pick<Incoming, 'said'>, y: Pick<Incoming, 'said'>): boolean => numbered(x.said.formId, x.said.number) !== '' && numbered(x.said.formId, x.said.number) === numbered(y.said.formId, y.said.number)
 
 /** It is here as a PDF already, and is to be turned into a certificate where it is. */
 export const turnsHere = (x: Incoming): boolean => !!x.again?.pdf && !!x.copy && !x.asPdf && x.job === x.again.job
@@ -232,13 +267,21 @@ export const isCertParcel = (raw: unknown): raw is CertParcel => {
 
 export async function parcelOf(c: Certificate, p: Project): Promise<CertParcel> {
   const has = new Set((Array.isArray(c.data.obs) ? (c.data.obs as { oid?: ID }[]) : []).map((o) => o.oid))
+  // a notice of a danger is about the one that it was made from
+  if (c.formId === 'danger' && c.data.of) has.add(str(c.data.of))
   const observations = c.status === 'issued' ? [] : p.observations.filter((o) => has.has(o.id))
-  const photos = (p.photos ?? []).filter((x) => x.on.t === 'obs' && observations.some((o) => o.id === x.on.id))
+  const photos = (p.photos ?? []).filter((x) => (x.on.t === 'obs' && observations.some((o) => o.id === x.on.id)) || (x.on.t === 'cert' && x.on.id === c.id && c.status !== 'issued'))
   const pictures = await gatherPictures([...(c.photos ?? []).map((x) => x.id), ...photos.map((x) => x.id), ...(c.file ? [c.file.id, c.file.was ?? c.file.id] : []), ...(c.from ? [c.from.pdf.id] : [])])
   const { name, client, siteAddress, sitePostcode, occupier, premises } = p
   const cert = { ...c }
   // how the electrician keeps track of it is not part of it
   delete cert.notice
+  // nor, once it is issued, is what somebody looked at and said was right, with their name and why: a file can end up with anybody. Whoever carries on with a draft needs it
+  if (c.status === 'issued') {
+    delete cert.checked
+    delete cert.accepted
+    delete cert.away
+  }
   return {
     app: 'eproject',
     kind: 'certificate',
@@ -350,6 +393,7 @@ export function unpack(d: Project, raw: CertParcel, id: ID): void {
     d.observations.push(mine)
     for (const x of raw.photos ?? []) if (x.on.id === o.id && !d.photos?.some((y) => y.id === x.id)) (d.photos ??= []).push(structuredClone(x))
   }
+  for (const x of raw.photos ?? []) if (x.on.t === 'cert' && !d.photos?.some((y) => y.id === x.id)) (d.photos ??= []).push({ ...structuredClone(x), on: { t: 'cert', id } })
 }
 
 export interface Brought {
@@ -361,9 +405,18 @@ export interface Brought {
   missed: number
 }
 
+/** One certificate to be put on a job, or to be changed on it. */
+export interface Add {
+  cert: ID
+  add: (d: Project) => void
+  /** It is there already, and this is what it was. */
+  was?: Certificate
+}
+
 /** Put them on their jobs, making the ones that are wanted. */
-export async function bringIn(list: readonly Incoming[]): Promise<Brought> {
+export async function bringIn(all: readonly Incoming[]): Promise<Brought> {
   const out: Brought = { done: [], made: [], missed: 0 }
+  const { list, more } = all.some((x) => x.onto) ? await (await import('./further')).settled(all) : { list: all, more: [] }
   // a second copy of one that is here goes by a name of its own
   const here = list.some((x) => x.own) ? (await alreadyHere()).ids : new Map<ID, Placed>()
   const given = new Set<ID>()
@@ -373,8 +426,9 @@ export async function bringIn(list: readonly Incoming[]): Promise<Brought> {
     const key = x.job || `new:${newJobKey(x.said)}`
     by.set(key, [...(by.get(key) ?? []), x])
   }
+  for (const { job } of more) if (!by.has(job)) by.set(job, [])
   for (const [key, mine] of by) {
-    const adds: { cert: ID; add: (d: Project) => void; was?: Certificate }[] = []
+    const adds: Add[] = more.filter((x) => x.job === key)
     for (const x of mine) {
       try {
         if (x.own) {
@@ -387,6 +441,10 @@ export async function bringIn(list: readonly Incoming[]): Promise<Brought> {
           const [was, photos] = [(await buildOf(key))?.certificates.find((c) => c.id === x.again!.cert), await keepCopied(x.copy!)]
           if (!was?.file || !photos) throw new Error('no room')
           const [pdf, settings] = [cameAs(was.file), useStore.getState().settings]
+          if (x.joined) {
+            Object.assign(pdf, { id: uid(), pages: x.pdf!.pages, size: x.pdf!.blob.size, mark: x.pdf!.mark })
+            await putPdf(pdf.id, x.pdf!.blob)
+          }
           adds.push({ cert: was.id, was: structuredClone(was), add: (d) => d.certificates.filter((c) => c.id === was.id).forEach((c) => (fillWith(c, x.copy!, x.said, pdf, photos, settings), (c.updated = new Date().toISOString()))) })
         } else if (x.pdf) {
           const pdfId = uid()

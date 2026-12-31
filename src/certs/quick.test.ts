@@ -3,12 +3,13 @@ import { buildDemo } from '../model/demo'
 import { defaultSettings } from '../model/store'
 import type { Certificate, Project } from '../model/types'
 import { newCertificate } from './autofill'
-import { FORM } from './forms'
+import { FORM, FORMS } from './forms'
 import { issueCert } from './life'
 import { applyPull, planPull, rescope, startAfresh, startTicked, type PullOpts, type Take } from './merge'
 import { blanksBelow, fillBlanks, fillDown, gapsIn, nextTick, offered, tickKey, tidy } from './quick'
 import { attention, isStale, outcomeOf, registerCsv, registerRow } from './register'
-import { boards, chkKey, CIRCUIT_COLS, observations, rows } from './schema'
+import { boards, chkKey, CIRCUIT_COLS, observations, rows, type Row } from './schema'
+import { offers } from './tables'
 
 const col = (id: string) => CIRCUIT_COLS.find((c) => c.id === id)!
 const job = (): Project => ({ ...buildDemo(), certificates: [] })
@@ -35,12 +36,19 @@ describe('quick scheduling', () => {
     expect(tidy(col('zs'), 'lim')).toBe('LIM')
     expect(tidy(col('zs'), 'n/a')).toBe('N/A')
     expect(tidy(col('zs'), '0,85')).toBe('0.85')
+    // a thousand megohms is not one of them
+    expect(['1,000', '>1,000', '0,500', '1,5'].map((v) => tidy(col('irLE'), v))).toEqual(['1000', '>1000', '0.500', '1.5'])
     expect(tidy(col('desc'), 'Lights, landing')).toBe('Lights, landing')
   })
 
   it('offers what the schedule already uses, but never a reading', () => {
     expect(offered(col('bs'), [{ bs: 'BS EN 60947-2' }], ['BS 1361'])).toEqual(expect.arrayContaining(['BS EN 60898', 'BS EN 60947-2', 'BS 1361']))
     expect(offered(col('zs'), [{ zs: '0.61' }], ['0.44'])).toEqual(['LIM', 'N/A'])
+    // the RCD in an RCBO is the same device, so its number and its rating are the ones beside it
+    const rcbo = { bs: '61009', rating: '32' }
+    expect([offered(col('rcdRating'), [], [], rcbo), offered(col('rcdBs'), [], [], rcbo)]).toEqual([['32', 'N/A'], ['61009', 'N/A']])
+    expect(offered(col('rcdRating'), [], [], { bs: '60898', rating: '32' })).toEqual(['63', '80', '100', 'N/A'])
+    expect(offered(col('rcdRating'), [], [], { bs: '61009', rating: '' })).toEqual(['63', '80', '100', 'N/A'])
   })
 
   it('offers the ratings and types that go with the standard beside them', () => {
@@ -50,6 +58,36 @@ describe('quick scheduling', () => {
     expect(by('rating', 'BS 1361')).toEqual(['5', '15', '20', '30', '45'])
     expect(by('rating', 'BS 3871')).toEqual(expect.arrayContaining(['5', '15', '30', '32', '45']))
     expect([by('type', 'BS 3871'), by('type', 'BS 3036'), by('type', 'BS 88-3')]).toEqual([['1', '2', '3', '4'], ['N/A'], ['gG']])
+    // written short, as they are on a certificate from another app, they are the same devices
+    expect([by('type', '3871'), by('type', '3036'), by('type', '88-2'), by('rating', '3036')]).toEqual([['1', '2', '3', '4'], ['N/A'], ['gG'], ['5', '15', '20', '30', '45']])
+  })
+
+  it('offers a breaker or an RCBO only a letter that it can have, and its RCD the ones that an RCD can have', () => {
+    const by = (id: string, bs: string) => offered(col(id), [], [], { bs })
+    for (const bs of ['BS EN 60898', '60898', 'BS EN 61009', '61009', '61009-1', 'BS EN 62606']) expect(by('type', bs), bs).toEqual(['B', 'C', 'D'])
+    expect(by('type', 'BS EN 60947-2')).not.toContain('gG')
+    // with nothing beside it, it could be either
+    expect(by('type', '')).toEqual(['B', 'C', 'D', 'gG'])
+    expect([...by('rcdType', '61009')].sort()).toEqual(['A', 'AC', 'B', 'F', 'N/A'])
+  })
+
+  it('takes nothing from the other lines where the device beside a box settles what is in it', () => {
+    const others = [{ bs: '61009', type: 'A', rating: '32', rcdBs: '61009', rcdRating: '32' }, { bs: '3036', type: 'N/A', rating: '30', rcdBs: '61008', rcdRating: '63' }]
+    const on = (id: string, row: Row) => offers(col(id), [...others, row], ['61008'], row)
+    // four RCBOs down as type A are no reason to offer A for the fifth, nor a letter for a fuse
+    expect(on('type', { bs: 'BS EN 61009', type: '' })).toEqual(['B', 'C', 'D'])
+    expect([on('type', { bs: '3036', type: '' }), on('type', { bs: '88-3', type: '' })]).toEqual([['N/A'], ['gG']])
+    expect([on('rcdRating', { bs: '61009', rating: '20' }), on('rcdBs', { bs: '61009', rating: '20' })]).toEqual([['20', 'N/A'], ['61009', 'N/A']])
+    // where nothing settles it, what the certificate uses is still there, but for the letter of an RCD
+    expect(on('type', { bs: '', type: '' })).toEqual(['B', 'C', 'D', 'gG', 'N/A'])
+    expect(on('rcdBs', { bs: '60898', rating: '20' })).toContain('61008')
+  })
+
+  it('offers the type of a light in the words of its own column, and never the letters of a breaker', () => {
+    for (const f of FORMS) for (const s of f.sections) if (s.kind === 'table') for (const c of s.columns) if (c.id === 'type') expect(offers(c, [], [], {}), `${f.id} ${s.id}`).toEqual((c.options ?? []).filter(Boolean))
+    // on a certificate from before it had any
+    expect(offered({ id: 'type', label: 'Type' }, [])).toEqual([])
+    expect(offers({ id: 'type', label: 'Type' }, [{ type: 'Bulkhead' }, {}], [], {})).toEqual(['Bulkhead'])
   })
 
   it('asks for R1+R2 or R2, not both, and nothing of a spare way', () => {

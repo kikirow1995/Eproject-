@@ -1,0 +1,714 @@
+/* What a certificate has besides the plain boxes of the rest of the app: answers to press, lists of items, tables, and who
+   signs. Every rule starts from a class of its own, and what has to win over the rest of the app says its class twice, so that
+   none of it depends on which file comes first. */
+
+/* ───────── Answers to press ───────── */
+.cx-answers.cx-answers {
+  display: flex;
+  gap: 6px;
+}
+.outcomes.cx-answers.cx-answers > button {
+  min-width: 40px;
+  height: auto;
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 9px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+}
+.outcomes.cx-answers.cx-answers > button.on {
+  color: var(--bg);
+  font-weight: 700;
+}
+/* neither good nor bad: chosen, in the colour of the app */
+.outcomes > button.on.cx-any,
+.outcomes.cx-answers.cx-answers > button.on.cx-any {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.outcomes > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* the two that are pressed more than all the others together, and by themselves the smallest thing there is to read */
+.outcomes.outcomes.outcomes > button.cx-glyph {
+  font-size: 19px;
+  line-height: 1;
+}
+/* one of several that can be chosen together has a box to tick */
+.outcomes.cx-many.cx-many > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+.cx-many > button::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--faint);
+  border-radius: 4px;
+}
+.cx-many > button.on::before {
+  content: '✓';
+  display: grid;
+  place-items: center;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+/* two boxes to a line on a phone, but for answers that need all of it */
+@container room (max-width: 639px) {
+  .cert-fields > .cx-row.cx-row {
+    grid-column: 1 / -1;
+  }
+}
+.cx-unit {
+  color: var(--faint);
+  font-weight: 500;
+}
+.cx-hint {
+  line-height: 1.35;
+}
+
+/* ───────── A list of things to go through ───────── */
+.cx-list {
+  container: cxlist / inline-size;
+}
+.cx-item {
+  display: grid;
+  grid-template-columns: var(--no) minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.cx-no {
+  flex: 0 0 var(--no);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.cx-item > .cx-no,
+.cx-item > .cx-marks {
+  align-self: start;
+}
+/* where nothing has a number the words begin at the edge, and not after the gap that would follow one */
+.cx-plain .cx-item > .cx-words {
+  margin-left: -10px;
+}
+@container cxlist (min-width: 480px) {
+  .cx-plain .cx-item > .cx-more {
+    margin-left: -10px;
+  }
+}
+@container cxlist (min-width: 480px) and (max-width: 719px) {
+  .cx-plain .cx-item > .cx-lots {
+    margin-left: -10px;
+  }
+}
+.cx-item > .cx-no {
+  padding-top: 6px;
+}
+.cx-words {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 30px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+/* the words of an item are what is pressed to say something about it */
+.cx-say {
+  padding: 0 8px 0 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* a thumb gets the empty room over and under a line of them as well */
+@media (pointer: coarse) {
+  .cx-say {
+    padding-block: 11px;
+    margin-block: -11px;
+  }
+}
+/* it takes no room of its own, so that words that just fill their line keep it by them, in the gap, and not on a line by itself */
+.cx-pen {
+  margin: 0 -18px 0 6px;
+  vertical-align: -1px;
+  color: var(--faint);
+}
+@media (hover: hover) {
+  .cx-say:hover .cx-pen {
+    color: var(--accent-text);
+  }
+}
+.cx-by {
+  white-space: nowrap;
+}
+.cx-item > .cx-words {
+  grid-column: 2;
+}
+.cx-item > .cx-more {
+  grid-column: 2 / -1;
+  min-width: 0;
+}
+.cx-marks > button {
+  min-width: 38px;
+  height: 32px;
+}
+/* where there is no room for them beside the words, the marks are under them, and as wide as there is room for */
+@container cxlist (max-width: 479px) {
+  .cx-item {
+    grid-template-columns: var(--no) minmax(0, 1fr);
+  }
+  .cx-item > .cx-words {
+    min-height: 0;
+  }
+  .cx-item > .cx-no {
+    padding-top: 1px;
+  }
+  .cx-say {
+    padding-right: 0;
+  }
+  .cx-item > .cx-marks,
+  .cx-item > .cx-more {
+    grid-column: 1 / -1;
+  }
+  .cx-item > .cx-marks {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .cx-item > .cx-marks > button {
+    min-width: 0;
+    padding: 0 2px;
+  }
+}
+@container cxlist (min-width: 480px) and (max-width: 719px) {
+  .cx-item:has(> .cx-lots) {
+    grid-template-columns: var(--no) minmax(0, 1fr);
+  }
+  .cx-item:has(> .cx-lots) > .cx-words {
+    min-height: 0;
+  }
+  .cx-item:has(> .cx-lots) > .cx-no {
+    padding-top: 1px;
+  }
+  .cx-item > .cx-lots {
+    grid-column: 2;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .cx-item > .cx-lots > button {
+    min-width: 0;
+    padding: 0 2px;
+  }
+}
+/* two beside each other, where there is room for both */
+@container cxlist (min-width: 760px) {
+  .cx-two {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 26px;
+    align-items: start;
+  }
+}
+.cx-headline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  margin-top: 10px;
+  padding: 7px 8px 7px 4px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.cx-two > div > .cx-headline:first-child {
+  margin-top: 0;
+}
+/* a short one has its buttons beside it, and one that would have to be broken for them has the whole line */
+.cx-title {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+.cx-headline > .cx-rest {
+  margin-left: auto;
+}
+/* what is to be written in beside an item, and what there is to say about it */
+.cx-beside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  align-items: center;
+}
+.cx-beside > .with-unit,
+.cx-beside > textarea {
+  flex: 1 1 150px;
+  max-width: 420px;
+}
+textarea.cx-line.cx-line {
+  height: auto;
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  resize: none;
+}
+.cx-more > .cx-word-btn {
+  display: block;
+}
+/* what applies is ticked, and the whole line is what is pressed */
+.cx-choice {
+  border-bottom: 1px solid var(--line);
+}
+.cx-choice > .cx-beside,
+.cx-choice > .cx-more {
+  margin: 0 4px 8px 34px;
+}
+.cx-choice > .row > .input {
+  margin: 4px 0;
+}
+.cx-whole {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .cx-whole:hover {
+    background: var(--panel-2);
+  }
+}
+.cx-whole:disabled {
+  background: transparent;
+  cursor: default;
+}
+.cx-whole.cx-only {
+  flex: 0 0 auto;
+  align-items: center;
+}
+.cx-box {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: -1px;
+  border: 1.5px solid var(--faint);
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+}
+.cx-choice.cx-on .cx-box {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.cx-lock[disabled] .cx-choice:not(.cx-on) {
+  opacity: 0.55;
+}
+.cx-asked {
+  display: grid;
+  gap: 6px;
+}
+.cx-asked > div {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+/* ───────── Tables ───────── */
+.cx-sched .cx-n {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+/* a count is narrow, and so is what stands over it */
+.tbl.cx-sched th.cx-n {
+  padding-inline: 5px;
+  white-space: normal;
+}
+.cx-sched .cx-groups th {
+  padding-bottom: 2px;
+  border-bottom: 0;
+  color: var(--muted);
+}
+/* as they are written: in capitals the r2 of a ring is no different from R2, and mA is something else */
+.tbl.cx-sched thead th {
+  vertical-align: bottom;
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.cx-sched.cx-sched td.cx-empty {
+  padding: 9px 10px;
+}
+/* what is usual for a box stays at hand all the way down a long table, under the bar of the parts where there is one. With a
+   keyboard over most of a small screen that bar makes way, as nobody goes to another part in the middle of a word */
+.cx-quick {
+  position: sticky;
+  top: -16px;
+  z-index: 5;
+  box-shadow: 0 8px 10px -10px rgba(0, 0, 0, 0.4);
+}
+.cert-main:has(> .cx-jump) .cx-quick {
+  top: 42px;
+}
+.kb-low .cx-jump {
+  position: static;
+}
+.kb-low .cert-main.cert-main {
+  scroll-padding-top: 8px;
+}
+.kb-low .cert-main .cx-quick.cx-quick {
+  top: -12px;
+}
+/* as high with nothing to press in it as with something, so that it does not grow at the first letter */
+@media (pointer: coarse) {
+  .cx-quick.cx-quick {
+    min-height: 58px;
+  }
+}
+.cx-strip {
+  display: contents;
+}
+/* a phone held sideways has no height to give away: what is offered goes along one line there, and that slides under a finger */
+@media (max-height: 520px) and (pointer: coarse) {
+  .cx-quick {
+    flex-wrap: nowrap;
+  }
+  .cx-quick .cx-where {
+    flex: 0 1 auto;
+    max-width: 38%;
+    line-height: 1.25;
+  }
+  .cx-strip {
+    display: flex;
+    flex: 1 1 0;
+    gap: 8px;
+    min-width: 0;
+    margin: -4px -10px -4px 0;
+    padding: 4px 24px 4px 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
+  .cx-strip > * {
+    flex: none;
+  }
+}
+/* one of few boxes fits the page where it can: a long heading goes on to the next line, and what is to spare goes to the boxes */
+.tbl.cx-fits th {
+  white-space: normal;
+}
+.cx-fits th.cx-n {
+  width: 44px;
+}
+.cx-fits th.cx-edit {
+  width: 36px;
+}
+/* in a table that slides, what a line is known by stays in sight, and a box that is gone to comes out from under it */
+.cx-sched .cx-keep {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--panel);
+  box-shadow: 1px 0 0 var(--line-2);
+}
+.cx-sched .cx-n.cx-keep {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  box-shadow: none;
+}
+.cx-sched .cx-n.cx-keep + .cx-keep {
+  left: var(--first);
+}
+.cx-keeps td:not(.cx-keep) [data-pos] {
+  scroll-margin-inline: var(--keep) 8px;
+}
+/* a heading that is longer than its column is wide is written up the page, as it is printed */
+.cx-upright {
+  display: inline-block;
+  max-height: 130px;
+  writing-mode: vertical-rl;
+  rotate: 180deg;
+  white-space: normal;
+}
+@media (max-height: 520px) {
+  .cx-upright {
+    max-height: 84px;
+  }
+}
+.cx-cardbody {
+  margin-top: 8px;
+}
+.cx-cardbody > .cx-full,
+.cx-over {
+  grid-column: 1 / -1;
+}
+.cx-over {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.cx-over:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.cx-rowhead > .cx-no {
+  flex: 0 0 auto;
+}
+/* one that grows as it is typed in, among those that do not */
+.cx-sched textarea.cx-cell.cx-line {
+  width: 100%;
+  padding: 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  outline: none;
+  background: var(--bg-2);
+  color: var(--text);
+}
+.cx-sched textarea.cx-cell.cx-line:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+/* the same boxes where they can only be read: words, on as many lines as they take */
+.cx-sched .cx-said {
+  min-height: 32px;
+  padding: 6px 7px;
+  border: 1px dashed var(--line-2);
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cx-shut .outcomes button {
+  cursor: default;
+}
+.cx-shut .outcomes button:not(.on) {
+  opacity: 0.35;
+}
+.cx-tall td {
+  vertical-align: top;
+}
+.cx-sched.cx-tall textarea.cx-cell.cx-line {
+  min-height: 32px;
+  padding: 6px 7px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+/* a line of so few boxes that it is never folded away */
+.cx-flat .cx-lead {
+  gap: 6px;
+}
+.cx-flat .cx-lead .cx-cell {
+  flex: 1 1 0;
+  min-width: 0;
+  font-weight: 650;
+}
+/* a box with more in it than it can show says so, until it is gone into */
+.cx-root input {
+  text-overflow: ellipsis;
+}
+/* what to put in an empty box reads as an answer once nothing can be put in it */
+.cx-lock[disabled] ::placeholder {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.cx-lock[disabled] textarea {
+  resize: none;
+}
+/* a list that cannot be opened has no arrow */
+.cx-lock[disabled] select {
+  appearance: none;
+}
+/* what is in a box, where it can only be read: as many lines of it as there are */
+.cx-read {
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line-2);
+  border-radius: 9px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cx-saidobs p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cx-lock[disabled] input[type='date'][value=''] {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.cx-flat .cx-lead .cx-cell::placeholder {
+  font-weight: 450;
+}
+.cx-flat .cx-cardbody {
+  margin-top: 6px;
+}
+/* what a line came to, at the end of its heading */
+.cx-came {
+  flex: 0 0 auto;
+  color: var(--ok);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.cx-came.c2 {
+  color: var(--bad);
+}
+.cx-came.na,
+.cx-came.cx-any {
+  color: var(--muted);
+}
+
+/* ───────── Who signs ───────── */
+/* one that may be left out, and has nothing in it, takes one line until it is asked for */
+.cx-may {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .cx-may:hover {
+    border-color: var(--line-2);
+  }
+}
+.cx-may svg {
+  color: var(--muted);
+}
+
+/* ───────── What is said round a part, and at the end of the form ───────── */
+.cx-note {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+.cx-banner > .cx-under {
+  flex: 1 1 100%;
+  line-height: 1.45;
+}
+.cx-off {
+  display: grid;
+  gap: 8px;
+  margin: 0 2px 14px;
+  line-height: 1.4;
+}
+.cx-off > div > .cx-word-btn {
+  display: block;
+  margin-left: -2px;
+  text-align: left;
+}
+/* the heading of a part that is never folded away, as tall and as large as those that are */
+.cx-heading {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+/* ───────── With a finger, nothing to press is under 40 px, whichever way the phone is held ───────── */
+@media (pointer: coarse) {
+  .outcomes.cx-answers.cx-answers > button,
+  .cx-whole {
+    min-height: 40px;
+  }
+  .outcomes.cx-answers.cx-answers > button {
+    min-width: 44px;
+  }
+  .outcomes.cx-marks.cx-marks > button {
+    height: 40px;
+  }
+  .cx-rest.cx-rest > button {
+    height: 40px;
+    min-width: 44px;
+  }
+  .cx-word-btn {
+    min-height: 40px;
+  }
+  textarea.cx-line.cx-line {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .cx-sched.cx-tall textarea.cx-cell.cx-line {
+    min-height: 40px;
+    padding-block: 10px;
+  }
+  .cx-sched.cx-sched input.cx-cell,
+  .cx-sched.cx-sched select.cx-cell,
+  .cx-sched.cx-sched .cx-tick {
+    height: 40px;
+  }
+  .cx-sched .cx-said {
+    min-height: 40px;
+    padding-block: 9px;
+    font-size: 15px;
+  }
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .outcomes.cx-answers.cx-answers > button,
+  .cx-whole {
+    min-height: 40px;
+    font-size: 14px;
+  }
+  .outcomes.cx-marks.cx-marks > button {
+    height: 40px;
+    min-width: 0;
+    font-size: 13px;
+  }
+  .cx-words {
+    font-size: 14px;
+  }
+}

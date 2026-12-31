@@ -107,13 +107,13 @@ export function Thumb({ x, onClick }: { x: Photo; onClick: () => void }) {
   )
 }
 
-/** The photos of one thing, in that thing's own panel. */
-export function PhotosOn({ on, title = true }: { on: On; title?: boolean }) {
+/** The photos of one thing, in that thing's own panel. `add` false: only to be looked at there. */
+export function PhotosOn({ on, title = true, add = true }: { on: On; title?: boolean; add?: boolean }) {
   const p = useProject()
   const ro = useStore(readOnly)
   const [open, setOpen] = useState<ID>()
   const list = photosOn(p, on)
-  if (ro && !list.length) return null
+  if ((ro || !add) && !list.length) return null
   return (
     <div className="photos-on">
       {title && (
@@ -125,7 +125,7 @@ export function PhotosOn({ on, title = true }: { on: On; title?: boolean }) {
         {list.map((x) => (
           <Thumb key={x.id} x={x} onClick={() => setOpen(x.id)} />
         ))}
-        {!ro && <AddPhoto on={on} className={list.length ? 'btn photo-tile' : 'btn'} />}
+        {!ro && add && <AddPhoto on={on} className={list.length ? 'btn photo-tile' : 'btn'} />}
       </div>
       {open && <PhotoViewer ids={list.map((x) => x.id)} at={open} onClose={() => setOpen(undefined)} />}
     </div>

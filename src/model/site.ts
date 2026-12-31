@@ -113,6 +113,8 @@ export const ASSET_TYPES: AssetType[] = [
   { id: 'ev-point', label: 'EV charge point', category: 'ev', code: 'EV', w: 0.3, d: 0.15, ht: 0.4 },
   { id: 'fire-panel', label: 'Fire alarm panel', category: 'fire', code: 'FAP', w: 0.45, d: 0.12, ht: 0.4 },
   { id: 'alarm', label: 'Smoke, heat or CO alarm', category: 'fire', code: 'AL', w: 0.12, d: 0.12, ht: 0.05 },
+  { id: 'fire-extinguisher', label: 'Fire extinguisher', category: 'fire', code: 'FE', w: 0.2, d: 0.2, ht: 0.55 },
+  { id: 'fire-blanket', label: 'Fire blanket', category: 'fire', code: 'FB', w: 0.2, d: 0.06, ht: 0.3 },
   { id: 'emergency-pack', label: 'Emergency lighting unit', category: 'emergency', code: 'EL', w: 0.35, d: 0.1, ht: 0.15 },
   { id: 'ahu', label: 'Air handling unit', category: 'hvac', code: 'AHU', w: 1.6, d: 0.9, ht: 1.2 },
   { id: 'boiler', label: 'Boiler', category: 'hvac', code: 'BLR', w: 0.5, d: 0.4, ht: 0.8 },

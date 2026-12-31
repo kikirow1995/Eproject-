@@ -102,13 +102,15 @@ function comeClear(): void {
   while (pane && !(/auto|scroll/.test(getComputedStyle(pane).overflowY) && pane.scrollHeight > pane.clientHeight + 1)) pane = pane.parentElement
   if (!pane) return
   const [box, see] = [el.getBoundingClientRect(), pane.getBoundingClientRect()]
+  // a window with so little height that it scrolls as one keeps its buttons at the foot of it, over what is behind them, and so does a list with a bar of what to press for it
+  const end = see.bottom - (pane.querySelector(':scope > .modal-foot, [data-foot]')?.getBoundingClientRect().height ?? 0)
   const ROOM = 16
   let [top, foot] = [box.top - ROOM * 1.5, box.bottom + ROOM]
-  if (foot - top > see.height) {
+  if (foot - top > end - see.top) {
     const y = tapped?.on === el ? box.top + tapped.y : box.top + 12
     ;[top, foot] = [y - 40, y + 60]
   }
-  if (foot > see.bottom) pane.scrollTop += Math.min(foot - see.bottom, top - see.top)
+  if (foot > end) pane.scrollTop += Math.min(foot - end, top - see.top)
   else if (top < see.top) pane.scrollTop += top - see.top
 }
 

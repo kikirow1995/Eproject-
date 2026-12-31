@@ -5,11 +5,11 @@ import { Check, ChevronDown, Search, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import './arrange.css'
 
-export function FindBox({ value, onChange, placeholder, label, autoFocus, mark }: { value: string; onChange: (v: string) => void; placeholder: string; label: string; autoFocus?: boolean; mark?: string }) {
+export function FindBox({ value, onChange, placeholder, label, autoFocus, mark, go }: { value: string; onChange: (v: string) => void; placeholder: string; label: string; autoFocus?: boolean; mark?: string; /** Enter opens the first that is found, and a phone's keyboard says so. */ go?: boolean }) {
   return (
     <label className="find-in">
       <Search size={16} />
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} enterKeyHint="search" autoComplete="off" autoFocus={autoFocus} data-tour={mark} />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} enterKeyHint={go ? 'go' : 'search'} autoComplete="off" autoFocus={autoFocus} data-tour={mark} />
       {value && (
         <button
           className="icon-btn sm"

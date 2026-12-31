@@ -5,6 +5,7 @@ import { buildDemo } from '../model/demo'
 import { newProject } from '../model/ops'
 import { metaOf } from '../model/store'
 import type { Certificate, Project } from '../model/types'
+import { pickId } from './forms'
 import { duplicateNumbers, isDuplicate } from './numbering'
 import { REMEDIAL_DONE } from './names'
 import { listed, numberedTwice, registerRow, statusChip, statusLabel, toNotify } from './register'
@@ -35,11 +36,17 @@ describe('the library, by the lines kept with the list of jobs', () => {
       for (const [i, r] of rows.entries()) {
         const c = p.certificates[i]
         const was = registerRow(p, c, DAY)!
-        expect([r.no, r.form.title, r.c.due, r.state, statusChip(r.c), statusLabel(r.c), !!r.c.notify]).toEqual([was.no, was.form.title, c.status === 'issued' ? was.due : undefined, was.state, statusChip(c), statusLabel(c), toNotify(c)])
+        // which form, and not its title: one that went out on an earlier layout keeps the title it had then
+        expect([r.no, r.form.id, r.c.due, r.state, statusChip(r.c), statusLabel(r.c), !!r.c.notify]).toEqual([was.no, was.form.id, c.status === 'issued' ? was.due : undefined, was.state, statusChip(c), statusLabel(c), toNotify(c)])
         if (c.status === 'issued') expect(r.outcome).toEqual(was.outcome)
         expect(r.c.client ?? m.clientName).toBe(String(c.data.clientName ?? '') || p.client.name)
       }
     }
+  })
+
+  it('has each on the cut of its form that it is on', () => {
+    const m = metaOf(job('Five', [cert('r', 'eicr', 'EICR-0009', { data: { variant: 'rented' } }), cert('o', 'eicr', 'EICR-0010'), cert('s', 'eic', 'EIC-0011', { data: { variant: 'one' } })]))
+    expect(listed(m, m.certs, DAY).map((r) => pickId(r.form))).toEqual(['eicr:rented', 'eicr', 'eic:one'])
   })
 
   it('knows who issued one from outside, and that nobody has been said where it is not known', () => {

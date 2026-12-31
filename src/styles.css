@@ -480,7 +480,10 @@ html.homed[data-theme='light'] body::before {
     min-width: 0;
     padding: 6px 0 4px;
   }
-  /* nothing to put back: its place is left to the rest of a narrow bar */
+  /* nothing to put back: its place is left to the rest of a narrow bar. When there is, it comes up on the far side of Undo, so that a second press on Undo is not one on Redo */
+  .undo-redo {
+    flex-direction: row-reverse;
+  }
   .undo-redo .none-left {
     display: none;
   }
@@ -2235,36 +2238,6 @@ body:has(.scrim) .toast {
   border-color: var(--faint);
   color: var(--bg);
 }
-.check-row {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  padding: 7px 4px;
-  border-bottom: 1px solid var(--line);
-}
-.check-row.head {
-  background: var(--panel-2);
-  border-radius: 8px;
-  border-bottom: 0;
-  font-weight: 700;
-  padding: 8px 6px;
-  margin-top: 8px;
-}
-.check-row .no {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  font-weight: 650;
-  font-size: 12.5px;
-}
-@media (max-width: 560px) {
-  .check-row {
-    grid-template-columns: 40px minmax(0, 1fr);
-  }
-  .check-row .outcomes {
-    grid-column: 2;
-  }
-}
 .sig-pad {
   border: 1px dashed var(--line-2);
   border-radius: 10px;
@@ -2488,19 +2461,6 @@ button.card {
   }
   .topbar .seg button {
     padding: 0 9px;
-  }
-}
-@media (max-width: 560px) {
-  .check-row .outcomes {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(34px, 1fr));
-    gap: 4px;
-  }
-  .check-row .outcomes button {
-    min-width: 0;
-    height: 34px;
-    padding: 0 2px;
   }
 }
 
@@ -5943,8 +5903,13 @@ td .exp-mark,
   max-height: calc(var(--app-h) * 0.52);
   background: #fff;
 }
-/* fingers: the buttons of the bars that are worked while drawing are a fingertip high */
+/* fingers: the buttons of every window, and of the bars that are worked while drawing, are a fingertip high */
 @media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .modal-head > .icon-btn,
+  .modal-foot > .btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
   .draw-bar .btn.sm {
     height: 38px;
   }
@@ -5994,6 +5959,9 @@ td .exp-mark,
 .kb-low .modal {
   display: block;
   overflow: auto;
+  /* the next box to be typed in comes clear of the buttons, which stay over what is behind them, down to the keyboard */
+  scroll-padding: 24px 0 70px;
+  padding-bottom: 0;
 }
 .kb-low .modal-body {
   overflow: visible;

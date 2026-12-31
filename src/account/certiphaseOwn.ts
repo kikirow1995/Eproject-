@@ -3,6 +3,7 @@
 // goes back to being the one that came in when the certificate does. The one that came in is always kept with it there.
 
 import type { InTheWay } from '../certs/convert'
+import { MADE_THERE } from '../certs/easycert'
 import { issuedPdf } from '../certs/issuedPdf'
 import { certPhotos } from '../certs/life'
 import type { Held, NotTurned } from '../certiphase/host'
@@ -15,13 +16,13 @@ import { getPdf, getPicture } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { db } from './api'
 import { fine, jobAt, mine, putBack, putThere, table, takeFrom } from './certiphaseDb'
-import { type CertRow, type FileRow, formFor, type LinkRow, onlyPdfs, type OwnPdf, ownAt, ownPdfs } from './certiphasePlan'
+import { type CertRow, type FileRow, KIND, type LinkRow, ONE_OF_SEVERAL, onlyPdfs, type OwnPdf, ownAt, ownPdfs } from './certiphasePlan'
 import { noSignal } from './decide'
 import { useTheirs } from './theirs'
 
 /** Ones there is nothing to be done with: a PDF of somebody else's making, or one that is to stay as it is. */
-// a second list: what only stood in the way for a moment was once put on the first, and nobody was asked about it again
-const LEFT = 'link-left-2'
+// a third list: what only stood in the way for a moment was once put on the first, and most kinds could not be read when the second was made
+const LEFT = 'link-left-3'
 let left: Set<ID> | undefined
 const leftSo = async (): Promise<Set<ID>> => (left ??= new Set(await (await storage()).get<ID[]>(LEFT).catch(() => undefined)))
 export async function leave(...ids: ID[]): Promise<void> {
@@ -144,14 +145,17 @@ export async function follow(cert: ID, on?: OnFile): Promise<string | undefined>
   }
 }
 
-const EASY = ['eic', 'eicr']
+/** What the ones that may have been completed there go by. */
+const EASY = new Set([...MADE_THERE.map((id) => KIND[id]), ...ONE_OF_SEVERAL])
 const AWAY = 'The EProject job that it is on is not on this device yet. Check your connection, then try again in a minute.'
 export const UNREAD = 'It is not laid out in a way that can be read in full, so it stays as a PDF.'
 export const WHY: Record<InTheWay, string> = {
   away: 'Its PDF is not on this device, and could not be fetched from your account. If you have no signal, try again when you do.',
   broken: 'Its PDF could not be opened, so it stays as it is.',
   other: 'It was not completed in Tysoft EasyCert, so it stays as a PDF.',
+  kind: 'It was completed in Tysoft EasyCert, but it is not one of the certificates that can be converted, so it stays as a PDF.',
   unread: UNREAD,
+  several: 'There are several certificates in that PDF, so it stays as a PDF. Save each of them as a PDF by itself, and each can be converted.',
   another: 'That PDF is a different certificate: the number on it is not the same.',
   room: 'There is not enough room on this device for the photos that are in it. Free some space, or convert it on another device.',
 }
@@ -209,7 +213,9 @@ export const own = {
     // it is, and its PDF there is still to follow
     if (got && got.x.from) return ownName(c.path) || (await leftSo()).has(c.file) ? 'back' : 'turn'
     if (!onlyPdfs(mine(), [c]).length) return undefined
-    return (await check(c)) ? 'turn' : EASY.includes(formFor(c.kind)) ? 'try' : undefined
+    const is = await check(c)
+    // with no PDF of it to be had, what it is filed as is all there is to go by
+    return is ? 'turn' : is === undefined && EASY.has(c.kind) ? 'try' : undefined
   },
   async waiting(all: Held[]): Promise<ID[]> {
     const as = await leftSo()
@@ -218,7 +224,7 @@ export const own = {
     for (const c of all) {
       const got = c.there && at(c.there)
       // one that is on no job here may only be on its way, until everything has been gone through
-      if (!only.has(c.id) || as.has(keyOf(c)) || !EASY.includes(formFor(c.kind)) || (got ? got.x.old || !got.x.file : !allHere())) continue
+      if (!only.has(c.id) || as.has(keyOf(c)) || !EASY.has(c.kind) || (got ? got.x.old || !got.x.file : !allHere())) continue
       const is = await check(c)
       if (is) out.push(c.id)
       // somebody else's: there is nothing to ask about it, now or the next time
@@ -226,7 +232,8 @@ export const own = {
     }
     return out
   },
-  async turn(c: Held, pdf?: Blob): Promise<NotTurned | undefined> {
+  /** `look`: told how many things there are to look at on it, once it is their own. */
+  async turn(c: Held, pdf?: Blob, look?: (n: number) => void): Promise<NotTurned | undefined> {
     const got = c.there && at(c.there)
     const is = got && (await jobAt(got.job))?.certificates.find((y) => y.id === c.there)
     if (!is) return { why: AWAY }
@@ -237,11 +244,12 @@ export const own = {
       const into = await (await import('../certs/convert')).convertible(is, (x) => void (why = x), 'kept' in copy ? undefined : copy.blob, !!pdf)
       if (!into) {
         // it is not asked about again. What only stood in the way just now is
-        if (!pdf && (why === 'other' || why === 'unread')) await leave(is.id)
+        if (!pdf && (why === 'other' || why === 'kind' || why === 'unread' || why === 'several')) await leave(is.id)
         return { why: WHY[why], ...(why === 'away' || (pdf && why !== 'room') ? { lost: true as const } : {}) }
       }
       if (!(await putIn(got!.job, (d) => d.certificates.filter((y) => y.id === is.id && y.file).forEach(into)))) return { why: AWAY }
       if (!('kept' in copy) && !ownName(c.path)) await putBack(c.path, copy.blob)
+      look?.(into.look.length)
     }
     await unleave(is.id)
     const not = await follow(is.id, c)

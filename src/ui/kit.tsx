@@ -36,8 +36,11 @@ const Outer = createContext<{ id: symbol; scrim: RefObject<HTMLDivElement | null
  * them: once something in it has been filled in, or `dirty` says it has been
  * changed, closing it asks first. Most dialogs save as they are typed in and
  * need neither.
+ *
+ * `onBack` is for a step of it with another one behind: Escape, and the Back of
+ * a phone, go to that one, where nothing is lost.
  */
-export function Modal(props: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; draft?: boolean; dirty?: boolean; className?: string }) {
+export function Modal(props: { title: ReactNode; onClose: () => void; onBack?: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; draft?: boolean; dirty?: boolean; className?: string }) {
   const box = useRef<HTMLDivElement>(null)
   const scrim = useRef<HTMLDivElement>(null)
   const [home] = useState(dialogHome)
@@ -45,6 +48,7 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
   const outer = useContext(Outer)
   const typed = useRef(false)
   const [asking, setAsking] = useState(false)
+  const [up] = useState(() => performance.now())
   const title = useId()
   const close = () => {
     if (asking) return props.onClose()
@@ -52,7 +56,7 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
     props.onClose()
   }
   const esc = useRef(close)
-  esc.current = () => (asking ? setAsking(false) : close())
+  esc.current = () => (asking ? setAsking(false) : props.onBack ? props.onBack() : close())
 
   useEffect(() => {
     const el = box.current
@@ -96,8 +100,11 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
     <div
       ref={scrim}
       className={`scrim ${props.className ?? ''}`}
+      // a box that is being typed in stays the one that is typed in
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
       onPointerDown={(e) => {
-        if (e.target !== e.currentTarget) return
+        // the second press of a double one on the button that opened it is not meant for what is beside it
+        if (e.target !== e.currentTarget || e.timeStamp < up + 400) return
         // with the keyboard up on a phone, a tap outside puts that away and nothing else
         const at = document.activeElement
         if (e.pointerType === 'touch' && isTyping(at) && box.current?.contains(at)) (at as HTMLElement).blur()
@@ -442,9 +449,11 @@ export function useIsPhone(): boolean {
 }
 
 export const fmtOhm = (n: number | undefined, dp = 2) => (n === undefined ? '—' : !isFinite(n) ? '∞' : n.toFixed(dp))
+/** What writes a date out. It is slow to make, and a list of certificates asks it for hundreds: one is kept for all of them. */
+let writer: Intl.DateTimeFormat | undefined
 export const fmtDate = (iso: string | undefined) => {
   if (!iso) return '—'
   // a date by itself is that day wherever this is read
   const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso)
-  return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+  return isNaN(d.getTime()) ? iso : (writer ??= new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })).format(d)
 }

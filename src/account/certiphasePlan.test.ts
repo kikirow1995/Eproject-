@@ -1,10 +1,12 @@
 // What is worked out for the customers and the certificates on both sides to be the same.
 
 import { describe, expect, it } from 'vitest'
+import { CERT_KINDS, shortKind } from '../certiphase/model/choices'
 import { idFor } from '../certiphase/model/ids'
+import { FORM_NAME, isSheet } from '../certs/names'
 import type { CertLine, Party, ProjectMeta } from '../model/types'
 import { ownPath } from '../certiphase/model/own'
-import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, type LinkRow, movedOn, oldFiles, oldPdfs, onlyPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
+import { againAt, type CertRow, couldBe, everybody, factsOf, type FileRow, formFor, type JobRow, KIND, kindOf, kindSaid, type LinkRow, movedOn, oldFiles, ONE_OF_SEVERAL, oldPdfs, onlyPdfs, ownAt, ownPdfs, pdfOf, planCerts, planClients, type Row } from './certiphasePlan'
 import { withTheirs } from './theirs'
 
 const PAT: Party = { name: 'Pat Lowe', phone: '07700 900123', email: 'pat@example.com', address: '4 Mill Lane\nOtley', postcode: 'LS21 1AA' }
@@ -286,6 +288,36 @@ describe('a certificate from there', () => {
   })
   it('is the form it says it is, where it can only be the one', () => {
     expect([formFor(KIND.eicr), formFor(KIND.eic), formFor('Fire alarm certificate'), formFor('Building control notice')]).toEqual(['eicr', 'eic', 'other', 'other'])
+    expect([formFor('Fire alarm commissioning'), formFor('Emergency lighting monthly'), formFor('Remedial work')]).toEqual(['fire-commission', 'el-monthly', 'remedial'])
+  })
+})
+
+describe('what each kind goes by there', () => {
+  it('is a name of its own, whichever of the forms here it is', () => {
+    const names = Object.keys(FORM_NAME).map((formId) => kindSaid({ formId }))
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([])
+    expect(names.filter((n) => ONE_OF_SEVERAL.includes(n))).toEqual([])
+  })
+  it('is on the list there, or it is only ever a part of another, or goes no further than the job here', () => {
+    const missing = Object.keys(FORM_NAME).filter((id) => !isSheet(id) && !CERT_KINDS.includes(KIND[id]))
+    expect(missing).toEqual(['meiwc-many', 'fire-devices', 'el-small', 'el-existing', 'el-devices', 'pv-array', 'pv-check', 'pv-handover', 'handover'])
+  })
+  it('is spelled there as it is here, so that one put in by hand is known for what it is', () => {
+    expect(CERT_KINDS.filter((k) => formFor(k) === 'other')).toEqual([...ONE_OF_SEVERAL, 'Building control notice', 'Other'])
+  })
+  it('is cut short only where everybody knows it by its letters', () => {
+    expect(CERT_KINDS.filter((k) => shortKind(k) !== k).map(shortKind)).toEqual(['EIC', 'MEIWC', 'EICR'])
+  })
+  it('is put right on one that went there when several of them had the one name', () => {
+    const mine = line('c1', { formId: 'fire-service', no: 'FA-12' })
+    const facts = { ...factsOf(mine), kind: 'Fire alarm certificate' }
+    const there = cert('x', { client_id: 'r1', eproject: 'c1', ...facts })
+    const index = [job('a', PAT, { certs: [mine] })]
+    // as it was left by the app from before
+    const link = { ...plan([job('a', PAT, { certs: [mine] })], { certs: [there] }).pair[0], said: { project: 'a', line: JSON.stringify([facts.kind, facts.number, facts.outcome, facts.issued_on, facts.next_on, false]), row: JSON.stringify([facts.kind, facts.number, facts.outcome, facts.issued_on, facts.next_on, false]) } }
+    const p = plan(index, { certs: [there], links: [link] })
+    expect(p.fix).toMatchObject([{ id: 'x', to: { kind: 'Fire alarm service' } }])
+    expect(plan(index, { certs: [{ ...there, ...p.fix[0].to }], links: [{ ...link, ...p.links[0] }] })).toMatchObject({ fix: [], links: [], send: [] })
   })
 })
 
@@ -313,6 +345,8 @@ describe('one that was taken off here and has been put in again', () => {
       expect([p.send, p.anew.map((y) => [y.project, y.cert, y.row.id, y.was.map((l) => l.id)])]).toEqual([[], [['a', 'c1', 'x', ['l']]]])
     }
     expect(of({ from: true }, there(), []).anew).toHaveLength(1)
+    // also where it went there by the name that several of them had
+    expect(of({ from: true, formId: 'el-periodic' }, there({ kind: 'Emergency lighting certificate' })).anew).toHaveLength(1)
     expect(movedOn(was)).toMatchObject({ id: 'l', eproject: 'old', cert_id: null, said: { moved: true } })
   })
   it('is only taken for it where it is sure to be the same one', () => {

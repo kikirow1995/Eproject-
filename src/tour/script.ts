@@ -1103,7 +1103,7 @@ const SECTIONS: Section[] = [
     steps: [
       {
         title: 'Start a certificate',
-        say: 'Certs: choose the form — Electrical Installation Certificate, condition report, minor works and more. It opens already filled in from the job. Nothing to draw? “Just a certificate” on the first page goes straight to one.',
+        say: 'Certs: choose the form — Electrical Installation Certificate, condition report, minor works and more. It opens already filled in from the job. Nothing to draw? “Certificate” on the first page goes straight to one.',
         at: T('nav-certs'),
         ui: scene('g', { tab: 'certs' }),
         run: (p, c) => {
@@ -1114,8 +1114,16 @@ const SECTIONS: Section[] = [
         after: (c) => ({ certId: c.id.cert }),
       },
       {
+        title: 'One thing at a time',
+        say: 'Quick fill asks only for what is still empty. What is said on nearly every one is in it already, and one press says that the rest of a list is fine. Whole form shows you all of it again.',
+        at: T('cert-quick'),
+        after: { certQuick: true },
+        then: T('quick-fill'),
+      },
+      {
         title: 'Fill it in and sign',
         say: 'Your company’s name, address and registration number are at the top of every one. Work down the sections: client, supply, inspection, and the test results taken from the Test tab. Then sign on the screen.',
+        ui: { certQuick: false },
       },
       {
         title: 'Save it as a template',
@@ -1124,12 +1132,12 @@ const SECTIONS: Section[] = [
       },
       {
         title: 'Check and issue',
-        say: 'Check lists anything missing or that does not agree, and takes you to it. Once issued a certificate is locked: a change makes a new revision. Save it as a PDF, with your logo.',
+        say: 'Check lists anything missing or out of place, and takes you to it. If it is right as it is, press “It is fine”. Once issued a certificate is locked: a change makes a new revision. Save it as a PDF, with your logo.',
         at: T('cert-check'),
       },
       {
         title: 'Bring in the ones you have',
-        say: 'Import takes PDFs from other software and photos of paper ones, reads what it can for you to check, and puts each on the right job. EICs and EICRs from Tysoft EasyCert become your own certificates, box for box.',
+        say: 'Import takes PDFs from other software and photos of paper ones, reads what it can for you to check, and puts each on the right job. Certificates from Tysoft EasyCert become your own, box for box.',
         at: T('cert-import'),
         ui: scene('g', { tab: 'certs' }),
       },

@@ -5,7 +5,7 @@ import { CalendarDays, CalendarPlus } from 'lucide-react'
 import { useState } from 'react'
 import { downloadText } from '../model/actions'
 import { inOneLine } from '../model/address'
-import { formTitle } from '../certs/names'
+import { formTitle, nextWord } from '../certs/names'
 import { alsoOn, putAwayToo } from '../model/today'
 import { bookedDates, bookedWord, daysOf, dayTitle, dayWord } from '../model/dates'
 import { fmtDate, localToday } from '../model/progress'
@@ -117,17 +117,18 @@ export function BookedFor({ m }: { m: Pick<ProjectMeta, 'id' | 'booked'> }) {
   )
 }
 
-/** Word to a client that the next inspection is due, ready to be sent however suits. */
+/** Word to a client that the next inspection, service or test is due, ready to be sent however suits. */
 function Tell({ m, certId, line }: { m: ProjectMeta; certId?: string; line?: string }) {
   const company = useStore((s) => s.settings.company)
   const c = m.certs?.find((x) => x.id === certId)
   const today = localToday()
   const name = c?.client || m.clientName
   const where = inOneLine(c?.address ?? m.siteAddress)
+  const what = c ? nextWord(c.formId) : 'inspection'
   const [text, setText] = useState(() =>
     [
       name.trim() ? `Hello ${name.trim()},` : 'Hello,',
-      `Your ${c ? formTitle(c.formId) : 'certificate'}${c?.no ? ` (${c.no})` : ''}${where ? ` for ${where}` : ''} says the next inspection ${c?.due && c.due < today ? 'was' : 'is'} due by ${c?.due ? fmtDate(c.due) : 'now'}. Would you like me to book it in?`,
+      `Your ${c ? formTitle(c.formId) : 'certificate'}${c?.no ? ` (${c.no})` : ''}${where ? ` for ${where}` : ''} says the next ${what} ${c?.due && c.due < today ? 'was' : 'is'} due by ${c?.due ? fmtDate(c.due) : 'now'}. Would you like me to book it in?`,
       [company.name, company.phone].map((x) => x.trim()).filter(Boolean).join('\n'),
     ]
       .filter(Boolean)
@@ -139,8 +140,8 @@ function Tell({ m, certId, line }: { m: ProjectMeta; certId?: string; line?: str
     if (line) useStore.getState().changeSettings('Put away. It is still under Certs, by the day it is due', (s) => void (s.putBy = putAwayToo(s.putBy, line)))
   }
   return (
-    <Modal title={c?.due ? `Next inspection ${c.due < today ? 'was due' : 'due'} ${dayWord(c.due, today)}` : 'Next inspection'} onClose={shutJobSheet}>
-      <SendWords name={name} text={text} onText={setText} phone={m.client?.phone} email={m.client?.email} subject="Your next electrical inspection" onSent={told} />
+    <Modal title={c?.due ? `Next ${what} ${c.due < today ? 'was due' : 'due'} ${dayWord(c.due, today)}` : `Next ${what}`} onClose={shutJobSheet}>
+      <SendWords name={name} text={text} onText={setText} phone={m.client?.phone} email={m.client?.email} subject={what === 'inspection' ? 'Your next electrical inspection' : `Your next ${what}`} onSent={told} />
     </Modal>
   )
 }

@@ -38,6 +38,14 @@
 .topbar .find-in input {
   height: 34px;
 }
+@media (pointer: coarse) {
+  .topbar .find-in {
+    min-height: 40px;
+  }
+  .topbar .find-in input {
+    height: 38px;
+  }
+}
 .arr {
   display: flex;
   flex-wrap: wrap;

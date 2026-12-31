@@ -71,7 +71,8 @@ export function CustomerCard({ p, all, doing, again, onJob, onSend, onClose }: C
   const m = all.paying.find((x) => x.customer_id === p.id)
   const pack = all.packs.find((x) => x.customer_email === p.email)
   const builds = jobsOf(all, p.email)
-  const last = lastTest(builds.map((b) => b.job))
+  // a package to be offered begins as the usual one, the wiring every five years
+  const last = lastTest(builds.map((b) => b.job), pack ? pack.test_every_months : 60)
   const off = p.status === 'removed'
   // as the jobs here have them, which may be more than they have put in themselves
   const known = clientNamed(clientsOf(index), p.name)

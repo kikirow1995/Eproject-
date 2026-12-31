@@ -1,0 +1,253 @@
+/* The choice of a form (PickForm.tsx) and what is asked before one is started (NewCert.tsx). */
+
+/* the way back to the first page of it, in front of what this one is called */
+.pk-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pk-title > .icon-btn {
+  margin: -6px 0 -6px -8px;
+}
+/* room for the button to stand out over the edge of the heading, in line with what is under it */
+.modal-head > h2:has(> .pk-title) {
+  overflow: visible;
+}
+
+/* tiles for two to stand side by side on the narrowest phone, and four where one lies on its side */
+.pk-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pk-tile {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+.pk-tile:hover {
+  border-color: var(--line-2);
+}
+.pk-tile > svg {
+  flex: 0 0 auto;
+}
+.pk-tile > span {
+  min-width: 0;
+}
+.pk-tile b {
+  font-size: 13.5px;
+}
+.pk-tile small {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.25;
+}
+.pk-few > .pk-tile {
+  min-height: 46px;
+}
+
+.cx-form > span > small.two-lines {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+/* the one that Enter starts, or the one it is on already */
+.cx-form.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.cx-form > .pk-enter {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  margin-left: auto;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+/* where there is room, the kinds stay in sight beside what is in them */
+.pk-wide {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+/* the window stays as tall as it is, whichever of them is looked at and however much is found */
+.modal:has(.pk-wide) {
+  height: 640px;
+}
+/* the best of what is found is the highest up, and the arrows go down through them */
+.pk-wide .pk-found {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pk-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pk-side > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 5px 11px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+}
+.pk-side > button > svg {
+  flex: 0 0 auto;
+}
+.pk-side > button:hover {
+  background: var(--panel-2);
+}
+.pk-side > button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* the way it opens: under the buttons on a phone, and beside them where they leave room */
+.pk-way {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 100%;
+  order: 9;
+}
+.pk-way > .seg {
+  flex: 1 1 auto;
+  width: auto;
+}
+.pk-way > .seg > button {
+  flex: 1 1 auto;
+}
+@container foot (min-width: 510px) {
+  .pk-way {
+    flex: 1 1 auto;
+    order: -1;
+  }
+  .pk-way > .seg,
+  .pk-way > .seg > button {
+    flex: 0 1 auto;
+  }
+}
+
+.modal-foot:has(> .pk-way) {
+  align-items: center;
+}
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .pk-way > .seg > button {
+    height: 40px;
+  }
+}
+/* a phone on its side has the buttons of a desk everywhere else: here they are what is pressed most, so they are a fingertip high */
+@media (pointer: coarse) {
+  .pk .btn,
+  .modal:has(.pk) > .modal-head .icon-btn,
+  .modal:has(.pk-way) > .modal-head .icon-btn,
+  .modal-foot:has(> .pk-way) > .btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .modal:has(.pk-way) > .modal-body :is(.field :is(input, select), .switch) {
+    min-height: 40px;
+  }
+}
+/* on a phone it is a page: as tall on each of its pages as on the first, so that nothing moves from under a finger */
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .modal:has(.pk) {
+    height: 92%;
+  }
+}
+/* on a short screen the two ways to say who it is for are a line each, so that the boxes under them are in sight */
+@media (max-height: 620px) {
+  .modal:has(.pk-way) .kind-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 6px 10px;
+    font-size: 14px;
+    line-height: 1.25;
+  }
+  .modal:has(.pk-way) .kind-card > .small {
+    display: none;
+  }
+}
+/* a short one still has every kind in sight at once: the names say enough by themselves */
+@media (max-width: 760px) and (min-height: 521px) and (max-height: 620px), (max-width: 519px) and (max-height: 620px) {
+  .pk-tile,
+  .pk-few > .pk-tile {
+    min-height: 46px;
+    padding-block: 5px;
+  }
+  .pk-tile small {
+    display: none;
+  }
+}
+@media (max-height: 520px) and (min-width: 520px) {
+  .modal:has(.pk) {
+    height: 100%;
+  }
+  .pk-tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .pk-tile,
+  .pk-few > .pk-tile {
+    min-height: 44px;
+    padding-block: 4px;
+  }
+  .pk-tile small {
+    display: none;
+  }
+  .pk.gap12 {
+    gap: 8px;
+  }
+}
+/* with a keyboard up there is little left of the screen: what is typed has it, and as many of what is found as will go in it */
+.kb .pk-way {
+  display: none;
+}
+.kb .pk-found small.two-lines {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+.kb-low .pk-found small.two-lines {
+  display: none;
+}
+.kb-low .pk-found > .cx-form {
+  min-height: 42px;
+  padding-block: 4px;
+}
+/* what has been done already, elsewhere: said once, after everything that starts a new one */
+.pk-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}

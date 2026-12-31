@@ -16,8 +16,8 @@ import { Btn, Empty, Note, Pill, Search, Sheet, Tick, useAsked, useSome } from '
 import { close, open, say } from '../ui/nav'
 import { FileBtn, SeeFile } from '../ui/photos'
 
-/** The two that can be. They are listed first. */
-const READS = [CERT_KINDS[0], CERT_KINDS[2]]
+/** What is never one of those that can be. They are listed last. */
+const NEVER = CERT_KINDS.filter((k) => /^(EV charger|PAT test|Remedial|Risk|Building control)/.test(k))
 const FILED = 'Your own version of this certificate is already filed, so this copy can be deleted.'
 const certs = (n: number) => `${n} ${n === 1 ? 'certificate' : 'certificates'}`
 /** One as it is known in EProject, as things stand now: it may have been put on a job there since the page was drawn. */
@@ -70,6 +70,8 @@ export function Convert() {
   /** What has been ticked or not by hand. */
   const [said, setSaid] = useState<Record<ID, boolean>>({})
   const [how, setHow] = useState<Record<ID, How>>({})
+  /** How many things there are to check on each that has been done. */
+  const [looks, setLooks] = useState<Record<ID, number>>({})
   const [busy, setBusy] = useState(false)
   const going = useGoing()
 
@@ -79,7 +81,7 @@ export function Convert() {
     return { j, x: j ? clientOf(j, clients) : clients[c.client_id ?? ''] }
   }
   // one that has been done stays where it is, so that it can be seen to have been
-  const every = all.filter((c) => only.has(c.id) || how[c.id]).sort((a, b) => Number(READS.includes(b.kind)) - Number(READS.includes(a.kind)) || (b.issued_on ?? '').localeCompare(a.issued_on ?? '') || byNewest(a, b))
+  const every = all.filter((c) => only.has(c.id) || how[c.id]).sort((a, b) => Number(NEVER.includes(a.kind)) - Number(NEVER.includes(b.kind)) || (b.issued_on ?? '').localeCompare(a.issued_on ?? '') || byNewest(a, b))
   const list = every.filter((c) => {
     const { j, x } = about(c)
     return matches(find, c.kind, c.number, j?.number, j?.title, j?.address, j?.postcode, x?.name, x?.address, x?.postcode)
@@ -113,7 +115,7 @@ export function Convert() {
     if (!h) return false
     setHow((x) => ({ ...x, [id]: 'going' }))
     const { all: now } = useCp.getState()
-    const not = ownTwin(now.certs[id], Object.values(now.certs), now.files) ? { why: FILED } : await own.turn(h, pdf).catch((e: Error): NotTurned => ({ why: e.message || 'Something went wrong.' }))
+    const not = ownTwin(now.certs[id], Object.values(now.certs), now.files) ? { why: FILED } : await own.turn(h, pdf, (n) => setLooks((x) => ({ ...x, [id]: n }))).catch((e: Error): NotTurned => ({ why: e.message || 'Something went wrong.' }))
     setHow((x) => ({ ...x, [id]: not ?? 'done' }))
     // it is not tried again unless it is ticked again
     setSaid((x) => ({ ...x, [id]: false }))
@@ -146,12 +148,12 @@ export function Convert() {
   const line = (c: Cert) => {
     const at = how[c.id]
     if (at === 'going') return 'Converting'
-    if (at === 'done') return <span className="cp-pick-done"><CircleCheck size={15} />Converted. The original PDF is kept with it.</span>
+    if (at === 'done') return <span className="cp-pick-done"><CircleCheck size={15} />Converted. The original PDF is kept with it.{looks[c.id] ? ` ${looks[c.id] === 1 ? 'One thing' : `${looks[c.id]} things`} to check on it, in EProject.` : ''}</span>
     if (at) return <span className="cp-pick-not"><b className="cp-b">Not converted.</b> {at.why}</span>
     if (twin(c)) return FILED
     if (sending(c)) return 'Still being uploaded'
     const is = from[c.id]
-    return is === true ? 'Completed in Tysoft EasyCert' : is === false ? 'Not recognised as a Tysoft EasyCert EIC or EICR' : is === 'away' ? 'Its PDF is not on this device, and could not be fetched from your account.' : 'Checking'
+    return is === true ? 'Completed in Tysoft EasyCert' : is === false ? 'Not recognised as a Tysoft EasyCert certificate' : is === 'away' ? 'Its PDF is not on this device, and could not be fetched from your account.' : 'Checking'
   }
   return (
     <Sheet
@@ -168,7 +170,7 @@ export function Convert() {
     >
       {every.length ? (
         <>
-          <p className="cp-2">Choose which certificates to convert to your own. EICs and EICRs completed in Tysoft EasyCert can be converted, and the original PDF is always kept.</p>
+          <p className="cp-2">Choose which certificates to convert to your own. Any kind completed in Tysoft EasyCert can be converted, and the original PDF is always kept.</p>
           {every.length > 8 && <Search value={find} set={setFind} placeholder="Search by number, client or address" />}
           {shown.length ? (
             <ul className="cp-picks">

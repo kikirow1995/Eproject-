@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CertLine } from '../model/types'
-import { FORMS } from './forms'
-import { CERT_KINDS, certKind, kindOfForm, kindsOn, lineTitle, saysAll, sideOf } from './kinds'
+import { FORMS, pickId, pickName, PICKS } from './forms'
+import { CERT_KINDS, certKind, kindOfForm, kindsOn, lineCut, lineTitle, saysAll, sideOf } from './kinds'
 import { FORM_NAME, OTHER } from './names'
 
 const line = (formId: string, more: Partial<CertLine> = {}): CertLine => ({ id: formId, formId, no: '', status: 'issued', updated: '2026-12-01', ...more }) as CertLine
@@ -35,6 +35,17 @@ describe('what a certificate goes by in a list', () => {
     expect(lineTitle(line('eicr', { no: 'EICR-0013' }))).toEqual({ what: 'EICR-0013', no: '' })
     expect(lineTitle(line('meiwc', { no: 'MW-0003' }))).toEqual({ what: 'Minor Works', no: 'MW-0003' })
     expect(lineTitle(line('eicr'))).toEqual({ what: 'EICR', no: '' })
+  })
+
+  it('says which cut of a report it is, in the words the cut goes by when it is chosen', () => {
+    const cuts = PICKS.filter((f) => pickId(f) !== f.id).map((f) => [pickName(f), lineCut({ formId: f.id, variant: pickId(f).split(':')[1] })])
+    expect(cuts).toEqual([
+      // who signs for it is not worth a word in a list
+      ['EIC, one signature', ''],
+      ['EICR, private rented', 'Private rented'],
+      ['EICR, any installation', 'Any installation'],
+    ])
+    expect([lineCut(line('eicr')), lineCut(line('pat', { variant: 'rented' }))]).toEqual(['', ''])
   })
 
   it('uses what was said of one from outside', () => {

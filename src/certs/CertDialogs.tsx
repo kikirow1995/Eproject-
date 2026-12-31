@@ -1,21 +1,24 @@
 // The sheets that open over a certificate: the check before issue, pulling
 // from the project, and choosing which circuits it is for.
 
-import { AlertTriangle, Check, CheckCircle2, CircleAlert, FileCheck2, ListChecks, RotateCcw, X } from 'lucide-react'
+import { CheckCircle2, FileCheck2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
+import { settingsOn } from '../model/company'
 import { circuitRef } from '../model/ops'
 import { useProject, useStore } from '../model/store'
 import type { Certificate, ID } from '../model/types'
 import { Modal, Toggle } from '../ui/kit'
 import { fieldIds } from './autofill'
-import { sayAll } from './both'
-import { checkCertificate, checkCounts, quickFixes } from './check'
+import { checkCounts, lookOver, quickFixes } from './check'
+import { CheckAll, CheckRest, CheckRows } from './CheckRows'
 import { coveredBy, lastIssued, takesCircuits, uncertified } from './covers'
 import { circuitAt, equipmentAt, equipmentFor, equipmentWord, type Equipment } from './equipment'
 import { locationOf } from './gives'
+import { acceptedOf } from './looked'
 import { applyPull, leftToSay, planPull, planSize, rescope, startTicked, type Change, type PullOpts } from './merge'
 import { certNo } from './numbering'
 import { whereNow, type At } from './parts'
+import { useOnePress } from './pressed'
 import { boards, str, type FormDef } from './schema'
 import { said } from './said'
 
@@ -26,21 +29,22 @@ export type SetCert = (fn: (c: Certificate) => void, key?: string) => void
 export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: SetCert; /** The one gone to last. */ at?: At; onGo: (to: At) => void; onIssue: (accepted: string[]) => void; onClose: () => void }) {
   const p = useProject()
   const { cert, form } = props
-  const company = useStore((s) => s.settings.company)
-  const list = useMemo(() => checkCertificate(form, cert, p, undefined, company), [form, cert, p, company])
+  const own = useStore((s) => s.settings)
+  // whose name it goes out under: on a job for another firm that is theirs, as it is on the bar and on the page itself
+  const company = useMemo(() => settingsOn(p, own).company, [p, own])
+  const looked = useMemo(() => lookOver(form, cert, p, undefined, company), [form, cert, p, company])
+  const { open: list, know, fine } = looked
   const { errors, warnings } = checkCounts(list)
-  const [seen, setSeen] = useState('')
-  // agreeing to one list of points is not agreeing to another
-  const mark = list
-    .filter((r) => r.level === 'warn')
-    .map((r) => r.text)
-    .join('|')
-  const accepted = warnings === 0 || seen === mark
+  /** Whether any of what holds it up can be answered for instead of put right. */
+  const over = list.some((r) => r.level === 'error' && r.can)
   const quick = useMemo(() => quickFixes(form, cert, p), [form, cert, p])
   const last = props.at ? whereNow(list, props.at) : -1
+  useOnePress()
+  const tap = list.length === 1 ? 'Tap it to go there' : 'Tap one to go to it'
   return (
     <Modal
       wide
+      className="cx-asking"
       title={`Check ${certNo(cert)}`}
       onClose={props.onClose}
       footer={
@@ -48,8 +52,8 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
           <button className="btn" onClick={props.onClose}>
             Keep working on it
           </button>
-          <button className="btn primary" disabled={errors > 0 || !accepted} onClick={() => props.onIssue([...list.map((r) => r.text), ...(cert.away ?? [])])}>
-            <FileCheck2 size={16} /> Issue it
+          <button className="btn primary" disabled={errors > 0} onClick={() => props.onIssue(acceptedOf(looked))}>
+            <FileCheck2 size={16} /> {warnings && !errors ? 'Issue it as it is' : 'Issue it'}
           </button>
         </>
       }
@@ -59,7 +63,7 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
           <div className="cx-banner cx-ok" style={{ marginTop: 0 }}>
             <CheckCircle2 size={18} style={{ color: 'var(--ok)' }} />
             <div className="cx-grow">
-              <b>Nothing missing, and nothing out of place.</b> Once issued it is locked, dated today, and keeps your company details as they are now.
+              <b>{fine.length ? 'There is nothing left to look at.' : 'Nothing missing, and nothing out of place.'}</b> Once issued it is locked, dated today, and keeps your company details as they are now.
             </div>
           </div>
         ) : (
@@ -70,60 +74,24 @@ export function CheckModal(props: { cert: Certificate; form: FormDef; setCert: S
                   <b>
                     {errors} thing{errors === 1 ? '' : 's'} to put right before it can be issued
                   </b>
-                  {warnings ? `, and ${warnings} more to look at.` : '.'} Tap one to go to it.
+                  {warnings ? `, and ${warnings} more to look at` : ''}. {tap}{over ? ', or if a figure is right as it is, say why' : ''}.
                 </>
               ) : (
                 <>
                   <b>
                     {warnings} thing{warnings === 1 ? '' : 's'} to look at.
                   </b>{' '}
-                  Tap one to go to it, or accept them as they are.
+                  {tap}. {warnings === 1 ? 'It does not stop the certificate' : 'None of them stops it'} from being issued.
                 </>
               )}
             </div>
           </div>
         )}
-        {quick.done.length > 1 && (
-          <div className="card tight col gap8">
-            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => (props.setCert((c) => void (c.data = quickFixes(form, c, p).data)), said('Quick fixes done'))}>
-              <ListChecks size={16} /> Do all {quick.done.length} quick fixes
-            </button>
-            <div className="small muted">
-              {quick.done.join(' · ')}. You can undo this. Readings, and anything else you have to find out for yourself, are left for you.
-            </div>
-          </div>
-        )}
-        <div>
-          {list.map((r, i) => (
-            <div key={i} className={`cx-check cx-${r.level} ${r.say ? 'cx-long' : ''} ${i === last ? 'cx-last' : ''}`}>
-              <span className="cx-ico">{r.level === 'error' ? <CircleAlert size={17} /> : <AlertTriangle size={17} />}</span>
-              <button type="button" className="cx-go" onClick={() => props.onGo({ row: r, i })}>
-                {r.text}
-              </button>
-              {r.fix && (
-                <button type="button" className="btn sm" onClick={() => props.setCert((c) => void Object.assign(c.data, r.fix!.values))}>
-                  {r.fix.label}
-                </button>
-              )}
-              {r.say && (
-                <button type="button" className="btn sm" onClick={() => (useStore.getState().mutate((d) => sayAll(d, r.say!)), said('Put on the job, and on this certificate'))}>
-                  <Check size={14} /> This is what is there
-                </button>
-              )}
-              {r.level === 'warn' && (
-                <button type="button" className="icon-btn sm rid" title="Get rid of this" aria-label="Get rid of this" onClick={() => props.setCert((c) => void (c.away = [...(c.away ?? []), r.text]))}>
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-        {!!cert.away?.length && (
-          <button type="button" className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => props.setCert((c) => void delete c.away)}>
-            <RotateCcw size={14} /> Bring back the {cert.away.length === 1 ? 'one' : cert.away.length} you got rid of
-          </button>
-        )}
-        {errors === 0 && warnings > 0 && <Toggle label={`I have looked at ${warnings === 1 ? 'this' : `these ${warnings}`} and it can be issued as it is`} checked={seen === mark} onChange={(v) => setSeen(v ? mark : '')} />}
+        <CheckAll list={[]} cert={cert} quick={quick.done} onQuick={() => (props.setCert((c) => void (c.data = quickFixes(form, c, p).data)), said('Quick fixes done'))} />
+        <CheckRows list={list} cert={cert} setCert={props.setCert} last={last} onGo={props.onGo} />
+        {/* that all of them are fine is said once they have been read, as it is at the end of the quick way through */}
+        <CheckAll list={list} cert={cert} quick={[]} onQuick={() => {}} />
+        <CheckRest know={know} fine={fine} cert={cert} setCert={props.setCert} onGo={props.onGo} />
       </div>
     </Modal>
   )
@@ -384,7 +352,7 @@ export function PullModal({ cert, form, setCert, onClose, onExpected, start }: {
         {plan.gone.length > 0 && <Toggle label={`Take off ${plan.gone.length} circuit${plan.gone.length === 1 ? '' : 's'} no longer there: ${plan.gone.slice(0, 3).map((g) => g.label).join('; ')}${plan.gone.length > 3 ? '…' : ''}`} checked={gone} onChange={setGone} />}
         {plan.tables.length > 0 && <Toggle label={plan.tables.map((t) => `${t.more ? 'Add to' : 'Fill in'} “${t.title}”: ${t.rows.length} from the job`).join('; ')} checked={tables} onChange={setTables} />}
         {plan.newObs.length > 0 && <Toggle label={`Add ${plan.newObs.length} open observation${plan.newObs.length === 1 ? '' : 's'}`} checked={obs} onChange={setObs} />}
-        {plan.goneObs.length > 0 && <Toggle label={`Take off ${plan.goneObs.length} observation${plan.goneObs.length === 1 ? '' : 's'} put right or deleted in the project: ${plan.goneObs[0].label}${plan.goneObs.length > 1 ? '…' : ''}`} checked={goneObs} onChange={setGoneObs} />}
+        {plan.goneObs.length > 0 && <Toggle label={`Take off ${plan.goneObs.length} observation${plan.goneObs.length === 1 ? '' : 's'} put right or deleted on the job: ${plan.goneObs[0].label}${plan.goneObs.length > 1 ? '…' : ''}`} checked={goneObs} onChange={setGoneObs} />}
         {plan.before.length > 0 && <Toggle label={`Bring over ${plan.before.length} reading${plan.before.length === 1 ? '' : 's'} from before this certificate was started`} checked={before} onChange={setBefore} />}
         {plan.diffs.length > 0 && (
           <div>

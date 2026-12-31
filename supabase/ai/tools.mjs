@@ -34,7 +34,7 @@ export const ITEM_KINDS = {
   equipment: ['shower', 'immersion', 'water-heater', 'ev', 'extractor', 'cooker-hood', 'hand-dryer', 'heater', 'towel-rail', 'ufh', 'air-con', 'boiler', 'wiring-centre', 'motor-valve', 'heating-pump', 'hob', 'motor', 'inverter', 'pv-isolator', 'battery', 'heat-pump'],
   outdoors: ['lamp-post', 'bollard-light', 'flood-mast', 'sign-light', 'cctv-column', 'ev-post', 'hook-up', 'gate-motor', 'pump', 'spike-light', 'post-lantern', 'deck-light', 'pond-pump'],
 }
-export const ASSET_KINDS = ['lighting-column', 'bollard-light', 'floodlight-mast', 'illuminated-sign', 'feeder-pillar', 'substation', 'meter-kiosk', 'draw-pit', 'earth-pit', 'ev-post', 'gate', 'cctv-column', 'pump-station', 'generator', 'hook-up', 'distribution-board', 'ev-point', 'fire-panel', 'alarm', 'emergency-pack', 'ahu', 'boiler', 'heat-pump', 'machine', 'inverter', 'access-panel', 'comms-rack', 'appliance', 'other']
+export const ASSET_KINDS = ['lighting-column', 'bollard-light', 'floodlight-mast', 'illuminated-sign', 'feeder-pillar', 'substation', 'meter-kiosk', 'draw-pit', 'earth-pit', 'ev-post', 'gate', 'cctv-column', 'pump-station', 'generator', 'hook-up', 'distribution-board', 'ev-point', 'fire-panel', 'alarm', 'fire-extinguisher', 'fire-blanket', 'emergency-pack', 'ahu', 'boiler', 'heat-pump', 'machine', 'inverter', 'access-panel', 'comms-rack', 'appliance', 'other']
 export const GROUND_KINDS = ['lawn', 'patio', 'decking', 'gravel', 'paving', 'bed', 'pond', 'steps', 'fence', 'hedge', 'gwall', 'road', 'path', 'parking']
 export const CIRCUIT_TYPES = ['ring', 'radial20', 'radial32', 'lights', 'lights10', 'cooker', 'shower', 'immersion', 'smoke', 'heating', 'ev', 'submain', 'motor', 'heat-pump', 'solar', 'battery', 'emergency', 'outside', 'garden', 'garden-power', 'street', 'site-power']
 export const CABLES = ['te', 'singles70', 'singles90', 'multi70', 'multi90', 'swa70', 'swa90', 'fp', 'flex']
@@ -223,7 +223,7 @@ const certificate = tool(
   'Start a certificate, read one, or fill in boxes of one that is still a draft. A new one is filled in from the job. It cannot be signed or issued from here: that is for them.',
   {
     do: one(['start', 'read', 'set']),
-    form: one(['eic', 'eicr', 'meiwc', 'remedial', 'fire-install', 'fire-commission', 'fire-service', 'fire-domestic', 'el-completion', 'el-periodic', 'ev', 'pv', 'pat', 'danger', 'isolation', 'risk', 'handover'], 'For start: eic is an Electrical Installation Certificate, eicr a condition report, meiwc minor works.'),
+    form: text('For start: eic is an Electrical Installation Certificate, eicr a condition report, meiwc minor works. There are many more, for fire alarms, emergency lighting, solar and the rest: start with none said gives them all.'),
     circuits: list(text(), 'For start: the references of the circuits it is for. Left out: all of them.'),
     id: text('The reference of the certificate.'),
     set: { type: 'object', description: 'Boxes by the names that reading it gives, each with what goes in it. A checklist: { "insp": { "4.1": "✓" } }. Only what they have told you or what the job says: never a reading, a date or a result that nobody has given you.' },

@@ -53,6 +53,7 @@ export function suggest(list: readonly string[], typed: string, max = 4): string
 export function keyLabel(key: string, formName: (id: string) => string): string {
   if (key === OBS_KEY) return 'Observations'
   if (key === TESTERS_KEY) return 'Test instruments'
+  if (key.startsWith(`${TESTERS_KEY}:`)) return `Test instrument ${key.slice(TESTERS_KEY.length + 1)}`
   if (key.startsWith('col:')) return `Schedule column: ${words(key.slice(4))}`
   const [form, field] = key.split(':')
   return field ? `${formName(form)} — ${words(field)}` : words(key)

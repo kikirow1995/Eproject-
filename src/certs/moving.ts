@@ -2,12 +2,12 @@
 // had told it is not so there: who and where, the supply and the circuits drawn are taken from the job it goes to.
 
 import { isSamePlace } from '../model/address'
-import { keepPhotos, photosOn } from '../model/photos'
+import { keepPhotos, photosOn, removePhoto } from '../model/photos'
 import { uid } from '../model/ops'
 import type { Certificate, Photo, Observation, Project, Settings } from '../model/types'
 import { autofill, DAY_READINGS, gave, selfOf, wording } from './autofill'
 import { alike, followCert, giveUp, putOnJob, WHOSE, writtenOn } from './both'
-import { dropCert } from './life'
+import { dropCert, photosWith } from './life'
 import { catchUp, planPull } from './merge'
 import { blank, boards, keepCode, observations, rows, tblKey, type BoardSched, type FormDef, type ObsRow, type Row } from './schema'
 
@@ -26,6 +26,8 @@ export function onto(cert: Certificate, form: FormDef, from: Project, to: Projec
   const [here, there] = [from, to].map((p) => ({ address: p.siteAddress, postcode: p.sitePostcode }))
   const twin = !to.circuits.length && !blank(from.siteAddress) && isSamePlace(here, there)
   const had = copyOf(cert.pulled?.got ?? gave(autofill(form, from, s, cert.covers, selfOf(cert))))
+  // a notice of a danger is about that danger, whichever job it is for
+  if (form.id === 'danger' && d.of) for (const id of ['dangerWhat', 'dangerWhere', 'circuitRef', 'dangerCode', 'dangerDate']) delete had[id]
   delete d.of
   // typed on this, and only then on the job
   for (const id of c.gave ?? []) delete had[id]
@@ -95,7 +97,9 @@ export interface Found {
 export function foundOn(c: Certificate, from: Project): Found {
   const mine = writtenOn(c)
   const observations = from.observations.filter((o) => mine.has(o.id))
-  return { observations, photos: observations.flatMap((o) => photosOn(from, { t: 'obs', id: o.id })) }
+  // the observation that a notice of a danger was made from stays where it is, and the photos of that are the notice's own from then on
+  const its = photosWith(from, c).map((x): Photo => (x.on.t === 'obs' ? { ...x, on: { t: 'cert', id: c.id } } : x))
+  return { observations, photos: [...observations.flatMap((o) => photosOn(from, { t: 'obs', id: o.id })), ...its] }
 }
 
 /** Put it on the job (inside a store change), which takes from it what it has nothing for, as from any certificate. */
@@ -117,6 +121,7 @@ export function liftOff(d: Project, id: string): void {
   const c = d.certificates.find((x) => x.id === id)
   if (!c) return
   if (!c.file && !c.from) giveUp(d, c)
+  for (const x of photosOn(d, { t: 'cert', id })) removePhoto(d, x.id)
   dropCert(d, id)
   // the photos of what was found go with it
   keepPhotos(d)

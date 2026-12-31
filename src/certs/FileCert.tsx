@@ -6,7 +6,7 @@ import { uid } from '../model/ops'
 import { downloadBlob } from '../model/actions'
 import { readOnly, useProject, useStore } from '../model/store'
 import type { Certificate } from '../model/types'
-import { openPdf, Shut } from '../platform/pdf'
+import { NeedsSignal, openPdf, Shut } from '../platform/pdf'
 import { putPdf } from '../platform/pictures'
 import { fmtDate } from '../ui/kit'
 import { showPdf } from '../ui/pdf'
@@ -16,8 +16,8 @@ import { covering, deleteCertificate, startRemedial, toCalendar } from './action
 import { detailsOf, readIn, setDetails, type Details } from './bring'
 import { MoveCert } from './ChangeForm'
 import './certs.css'
-import { convertible } from './convert'
-import { EASYCERT, isEasyCert } from './easycert'
+import { convertible, wordsOf, type InTheWay } from './convert'
+import { EASYCERT, isEasyCert, STAYS } from './easycert'
 import { DetailBoxes } from './DetailBoxes'
 import { PickCerts } from './ImportCerts'
 import { called, certShort, certTitle } from './names'
@@ -25,6 +25,18 @@ import { certNo } from './numbering'
 import { registerRow, remedialsFor, statusChip, statusLabel, unsettled } from './register'
 import { str } from './schema'
 import { sendCert } from './sending'
+
+/** Why nothing came of turning it into a certificate. */
+const NOT: Record<InTheWay, string> = {
+  away: 'Its PDF is not on this device, and could not be fetched. Try again with a connection.',
+  broken: 'Its PDF could not be opened, so it stays as it is.',
+  other: `It was not made in ${EASYCERT}, so it stays a PDF.`,
+  kind: STAYS.kind,
+  unread: STAYS.laid,
+  several: STAYS.several,
+  another: 'That PDF is a different certificate: the number on it is not the same.',
+  room: 'There is no room on this device for the photos that are in it. Free some space, or convert it on another device.',
+}
 
 export function FileCert({ cert }: { cert: Certificate }) {
   const p = useProject()
@@ -56,9 +68,12 @@ export function FileCert({ cert }: { cert: Certificate }) {
       let why = 'It could not be shown here'
       const doc = await openPdf(blob).catch((e: unknown) => {
         if (e instanceof Shut && e.password) why = 'It has a password on it'
+        else if (e instanceof NeedsSignal) why = 'It is a kind of scan that needs a signal the first time one is opened here'
       })
       const pic = await doc?.page(1, 1000).catch(() => undefined)
-      const words = doc && !viewer ? [await doc.words(1).catch(() => [])] : []
+      let words = doc && !viewer ? [await doc.words(1).catch(() => [])] : []
+      // the front of some says nothing of what made it, and another of its pages does
+      if (doc && doc.pages > 1 && !isEasyCert(words) && /certificate number/i.test(words.flat().map((w) => w.s).join(' '))) words = await wordsOf(doc)
       if (live) setTurnInto(isEasyCert(words))
       doc?.close()
       if (!live) return
@@ -118,11 +133,16 @@ export function FileCert({ cert }: { cert: Certificate }) {
   }
   const convert = async () => {
     setBusy(true)
-    const into = await convertible(cert).catch(() => undefined)
+    let why = 'unread' as InTheWay
+    const into = await convertible(cert, (x) => void (why = x)).catch(() => undefined)
     setBusy(false)
-    if (!into) return toast('It is not laid out in a way that can be read here, so it stays a PDF.', 6000)
+    if (!into) {
+      // there is no more to be read of it the next time
+      if (why === 'kind' || why === 'unread' || why === 'several') setTurnInto(false)
+      return toast(NOT[why], 6000)
+    }
     mutate((x) => void x.certificates.filter((y) => y.id === cert.id && y.file).forEach(into))
-    toastUndo('It is one of your own certificates now')
+    toastUndo(`It is one of your own certificates now${into.look.length ? `, with ${into.look.length === 1 ? 'one thing' : `${into.look.length} things`} to look at` : ''}`)
   }
   const row = registerRow(p, cert)
   const due = row?.due

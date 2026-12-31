@@ -9,7 +9,12 @@ import { OTHER } from './names'
 import { str } from './schema'
 
 /** Forms that keep the same date going: a report takes over from the certificate the work was done under, a service visit from the one before. */
-const FAMILY: Record<string, string> = { eic: 'circuits', eicr: 'circuits', 'fire-install': 'fire', 'fire-commission': 'fire', 'fire-service': 'fire', 'el-completion': 'emergency', 'el-periodic': 'emergency' }
+const FAMILY: Record<string, string> = {
+  eic: 'circuits', eicr: 'circuits', visual: 'circuits',
+  'fire-install': 'fire', 'fire-commission': 'fire', 'fire-service': 'fire', 'fire-domestic': 'home', 'fire-domestic-service': 'home',
+  'el-completion': 'emergency', 'el-small': 'emergency', 'el-existing': 'emergency', 'el-periodic': 'emergency', 'el-monthly': 'emergency',
+  pv: 'solar', 'pv-inspect': 'solar',
+}
 const plain = (v: unknown) => str(v).toLowerCase().replace(/[^a-z0-9]/g, '')
 const family = (c: Certificate) => FAMILY[c.formId] ?? (c.formId === OTHER ? `other:${plain(c.file?.kind)}` : c.formId)
 
@@ -27,6 +32,10 @@ export function followedBy(p: Project, c: Certificate): Certificate | undefined 
       if (n.id === c.id || n.status !== 'issued' || n.replacedBy || family(n) !== family(c) || (n.issued ?? '') <= (c.issued ?? '')) return false
       const [a, b] = [c, n].map((x) => ({ address: str(x.data.siteAddress) }))
       if (a.address.trim() && b.address.trim() && !isSamePlace(a, b)) return false
+      // what was only looked at has not been inspected, and a monthly test does for nothing but the monthly test before it
+      if (n.formId === 'visual' && c.formId !== 'visual') return false
+      if ((n.formId === 'el-monthly' || /monthly/i.test(str(n.data.testType))) && c.formId !== 'el-monthly' && !/monthly/i.test(str(c.data.testType))) return false
+      if (c.formId === 'visual') return n.formId === 'visual' || n.formId === 'eicr'
       if (family(c) === 'circuits') {
         // one from outside does not say which circuits are on it, and a report is on all there was, unless somebody has said otherwise
         if (n.whole || ((n.file || n.from) && n.formId === 'eicr' && !n.covers)) return true

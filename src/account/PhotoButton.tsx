@@ -1,7 +1,7 @@
 // On a certificate: having the circuit details filled in from photos of the board, and how one that is being read is getting on.
 
 import { Camera, CircleAlert, ListChecks, LoaderCircle } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Data, SetFn } from '../certs/EditorParts'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
@@ -10,7 +10,7 @@ import FromPhoto from './FromPhoto'
 import { useAccount } from './state'
 import './photo.css'
 
-export default function PhotoButton({ cert, form, data, set, first, onDone }: { cert: ID; form: string; data: Data; set: SetFn; /** There is nothing on the schedules yet. */ first: boolean; onDone: (board: ID) => void }) {
+export default function PhotoButton({ cert, form, data, set, first, draw, onDone }: { cert: ID; form: string; data: Data; set: SetFn; /** There is nothing on the schedules yet. */ first: boolean; /** How it looks where it is not one of a row of buttons. */ draw?: (press: () => void) => ReactNode; onDone: (board: ID) => void }) {
   const me = useAccount((s) => s.me)
   const { can, list, open } = useBoards()
   const job = useStore((s) => s.project?.id)
@@ -36,11 +36,14 @@ export default function PhotoButton({ cert, form, data, set, first, onDone }: { 
   const read = mine.find((x) => x.id === sheet)
   return (
     <>
-      {offer && (
-        <button type="button" className={`btn sm ${first ? 'primary' : ''}`} onClick={() => setSheet('new')} data-tour="board-photo" title="Take a photo of the board, and have its circuits filled in">
-          <Camera size={14} /> Fill in from a photo
-        </button>
-      )}
+      {offer &&
+        (draw ? (
+          draw(() => setSheet('new'))
+        ) : (
+          <button type="button" className={`btn sm ${first ? 'primary' : ''}`} onClick={() => setSheet('new')} data-tour="board-photo" title="Take a photo of the board, and have its circuits filled in">
+            <Camera size={14} /> Fill in from a photo
+          </button>
+        ))}
       {mine.map((x) => (
         <button key={x.id} type="button" className={`bp-line ${x.status}`} onClick={() => setSheet(x.id)}>
           {x.status === 'reading' ? <LoaderCircle size={16} className="spin" /> : x.status === 'done' ? <ListChecks size={16} /> : <CircleAlert size={16} />}

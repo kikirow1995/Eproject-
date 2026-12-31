@@ -223,6 +223,8 @@ type Bring = Omit<CertPlan['bring'][number], 'job' | 'client'> & {
   pdf?: Blob
   /** Somebody has chosen that PDF by hand, and it may be the wrong one. */
   chosen?: boolean
+  /** Told how many things there are to look at on it, once it is one of the company's own. */
+  look?: (n: number) => void
 }
 /** One from there, put on a job here as a certificate brought in from outside: one of the company's own, where it was made in an app whose certificates can be. */
 async function bring(x: Bring): Promise<ID> {
@@ -270,6 +272,7 @@ async function bring(x: Bring): Promise<ID> {
     if (photos) fillWith(cert, copy, { ...read, number: said.number.trim() || read.number, issued: said.issued || read.issued, client: read.client || said.client, address: read.address || said.address }, cameAs(cert.file!), photos, now().settings)
   }
   if (x.must && cert.file) throw new Stays(WHY.room)
+  if (copy && cert.from) x.look?.(copy.right.length + copy.see.length)
   const key = nameKey(client.name)
   const theirs = mine().filter((m) => nameKey(m.clientName) === key)
   // the job it is on there if that is drawn up here, or one for the same customer at the same place, or the one that was made for their last certificate
@@ -574,7 +577,7 @@ export function linkSoon(ms = 3000): void {
  * never brought over. It is put on a job as one of theirs, and its PDF there with it. What was in the way, where there was
  * anything.
  */
-export async function bringAgain(c: Held, pdf?: Blob): Promise<NotTurned | undefined> {
+export async function bringAgain(c: Held, pdf?: Blob, look?: (n: number) => void): Promise<NotTurned | undefined> {
   // it may only be that this device has not heard of it yet
   await syncNow()
   for (let n = 0; running && n < 150; n++) await new Promise((r) => setTimeout(r, 200))
@@ -593,12 +596,12 @@ export async function bringAgain(c: Held, pdf?: Blob): Promise<NotTurned | undef
     const here = (id: ID) => mine().find((m) => m.certs?.some((x) => x.id === id))
     // it was only this device that had not heard of it, or it has been brought over since
     const now = [row.eproject, ...was.map((l) => l.eproject)].find((id) => id && here(id))
-    if (now) return await own.turn({ ...c, there: now }, pdf)
+    if (now) return await own.turn({ ...c, there: now }, pdf, look)
     const job = there.jobs.find((j) => j.id === row.job_id)
     const client = there.clients.find((x) => x.id === (row.client_id ?? job?.client_id))
     const project = job?.eproject && mine().some((m) => m.id === job.eproject) ? job.eproject : undefined
     const gone = row.eproject ?? was[0]?.eproject
-    const id = await bring({ row, pdf: blob, chosen: !!pdf, must: is ? UNREAD : WHY.other, ...(client ? { client } : {}), ...(gone ? { was: gone } : {}), ...(job ? { job } : {}), ...(project ? { project } : {}) })
+    const id = await bring({ row, pdf: blob, chosen: !!pdf, look, must: is ? UNREAD : WHY.other, ...(client ? { client } : {}), ...(gone ? { was: gone } : {}), ...(job ? { job } : {}), ...(project ? { project } : {}) })
     await putLinks(was.filter((l) => l.eproject !== id).map(movedOn))
     if (!ownName(c.path)) await putBack(c.path, blob)
     const not = await follow(id, c)

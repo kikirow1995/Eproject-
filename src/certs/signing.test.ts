@@ -6,8 +6,8 @@ import { pretendSmall } from '../platform/small'
 import { newCertificate } from './autofill'
 import { FORM } from './forms'
 import { planPull } from './merge'
-import { sigKey } from './schema'
-import { keepPerson, signAs, waitingFor, worthKeeping } from './signing'
+import { FIRM_PARTS, sigKey, type SectionDef } from './schema'
+import { asOne, firmOff, firmSigns, keepPerson, nobodyYet, signAs, signToo, waitingFor, willSign, worthKeeping } from './signing'
 import { carries, keepTester, testerHere, testersFor, testersKnown } from './testers'
 
 const ALEX: Engineer = { id: 'a', name: 'Alex Carter', position: 'Electrician', signature: 'data:a' }
@@ -29,6 +29,37 @@ describe('signing', () => {
     expect(waitingFor(d, roles, ALEX)).toEqual([])
   })
 
+  it('only names somebody whose signature is not kept, and leaves the day to when they sign', () => {
+    const d: Record<string, unknown> = { [sigKey('design', 'name')]: 'Robin Shaw', [sigKey('design', 'signature')]: 'data:b', [sigKey('design', 'date')]: '2026-03-01' }
+    const alex = { ...ALEX, signature: '' }
+    expect(willSign(d, ['design'], alex)).toBe(false)
+    signAs(d, ['design'], alex, 'Carter Electrical', '2026-03-05')
+    expect(['name', 'position', 'company'].map((k) => d[sigKey('design', k)])).toEqual(['Alex Carter', 'Electrician', 'Carter Electrical'])
+    // what was signed there before was by somebody else, on a day of theirs
+    expect([d[sigKey('design', 'signature')], d[sigKey('design', 'date')]]).toEqual(['', ''])
+  })
+
+  it('has the day it was signed by whoever signs it now, and not the day of the one before', () => {
+    const of = (name: string) => ({ [sigKey('design', 'name')]: name, [sigKey('design', 'signature')]: 'data:b', [sigKey('design', 'date')]: '2026-03-01' }) as Record<string, unknown>
+    const [theirs, same] = [of('Robin Shaw'), of('Alex Carter')]
+    for (const d of [theirs, same]) signAs(d, ['design'], ALEX, 'Carter Electrical', '2026-03-05')
+    expect([theirs, same].map((d) => d[sigKey('design', 'date')])).toEqual(['2026-03-05', '2026-03-01'])
+    // a day put in before anybody has signed is the day it is signed for
+    const set: Record<string, unknown> = { [sigKey('design', 'name')]: 'Robin Shaw', [sigKey('design', 'date')]: '2026-03-02' }
+    signAs(set, ['design'], ALEX, 'Carter Electrical', '2026-03-05')
+    expect(set[sigKey('design', 'date')]).toBe('2026-03-02')
+  })
+
+  it('keeps what somebody has signed by hand when they say afterwards who they are', () => {
+    const alex = { ...ALEX, signature: '' }
+    for (const name of [undefined, ' alex carter']) {
+      const d: Record<string, unknown> = { [sigKey('design', 'name')]: name, [sigKey('design', 'signature')]: 'data:b', [sigKey('design', 'date')]: '2026-03-04' }
+      expect(willSign(d, ['design'], alex)).toBe(true)
+      signAs(d, ['design'], alex, 'Carter Electrical', '2026-03-05')
+      expect(['name', 'position', 'signature', 'date'].map((k) => d[sigKey('design', k)])).toEqual(['Alex Carter', 'Electrician', 'data:b', '2026-03-04'])
+    }
+  })
+
   it('offers to keep somebody new, or a signature there was none of, and nothing that is kept already', () => {
     const s = settings()
     expect(worthKeeping(s, ' alex carter ', 'data:x')).toBeUndefined()
@@ -40,6 +71,63 @@ describe('signing', () => {
     expect(worthKeeping(s, 'Alex Carter', 'data:n')).toBe('signature')
     keepPerson(s, 'Alex Carter', 'Somebody', 'data:n')
     expect(s.engineers[0]).toMatchObject({ position: 'Electrician', signature: 'data:n' })
+  })
+})
+
+describe('one person for all of it', () => {
+  const sec: Extract<SectionDef, { kind: 'signatures' }> = { kind: 'signatures', id: 'sign', title: 'Declaration', one: { id: 'one', label: 'For all of it' }, roles: [{ id: 'design', label: 'Design', firm: true }, { id: 'second', label: 'Second designer', optional: true, when: 'shared=Yes' }, { id: 'build', label: 'Construction', firm: true }, { id: 'test', label: 'Testing' }, { id: 'customer', label: 'Customer' }] }
+  const all = ['design', 'build', 'test']
+
+  it('is signed once, whatever the customer and a second pair of eyes have put', () => {
+    const d: Record<string, unknown> = { shared: 'Yes', [sigKey('customer', 'name')]: 'Robin Shaw' }
+    expect(asOne(sec, d)).toBeUndefined()
+    signAs(d, all, ALEX, 'Carter Electrical', '2027-01-05')
+    expect(asOne(sec, d)).toEqual({ role: sec.one, ids: all })
+    expect(asOne({ ...sec, one: undefined }, d)).toBeUndefined()
+    // a form where only one has to sign has nothing to put together
+    expect(asOne({ ...sec, roles: sec.roles.slice(3) }, d)).toBeUndefined()
+  })
+
+  it('is not one person any more once one of them is dated, signed or employed differently', () => {
+    for (const [part, v] of [['name', 'Robin Shaw'], ['date', '2027-01-06'], ['signature', 'data:r'], ['company', 'Shaw Design'], ['firmPhone', '01632 960111']]) {
+      const d: Record<string, unknown> = {}
+      signAs(d, all, ALEX, 'Carter Electrical', '2027-01-05')
+      d[sigKey('build', part)] = v
+      expect(asOne(sec, d), part).toBeUndefined()
+    }
+  })
+
+  it('signs the others too with everything that is on the first', () => {
+    const d: Record<string, unknown> = { [sigKey('design', 'name')]: 'Robin Shaw', [sigKey('design', 'signature')]: 'data:r', [sigKey('design', 'date')]: '2027-01-05', [sigKey('build', 'position')]: 'Mate' }
+    signToo(d, 'design', ['build', 'test'])
+    expect(asOne(sec, d)?.ids).toEqual(all)
+    expect(d[sigKey('build', 'position')]).toBe('')
+    expect(sigKey('test', 'company') in d).toBe(false)
+  })
+
+  it('knows a part that nobody has put anything in for', () => {
+    expect(nobodyYet({}, 'customer')).toBe(true)
+    expect(nobodyYet({ [sigKey('customer', 'name')]: ' ' }, 'customer')).toBe(true)
+    expect(nobodyYet({ [sigKey('customer', 'date')]: '2027-01-05' }, 'customer')).toBe(false)
+  })
+})
+
+describe('another firm that signs for a part', () => {
+  it('is one with another name than ours, or with anything of it put in', () => {
+    const k = (part: string) => sigKey('design', part)
+    expect(firmSigns({}, 'design', 'Carter Electrical')).toBe(false)
+    expect(firmSigns({ [k('company')]: ' carter  electrical' }, 'design', 'Carter Electrical')).toBe(false)
+    expect(firmSigns({ [k('company')]: 'Shaw Design' }, 'design', 'Carter Electrical')).toBe(true)
+    for (const [part] of FIRM_PARTS) expect(firmSigns({ [k(part)]: 'x' }, 'design', 'Carter Electrical'), part).toBe(true)
+  })
+
+  it('goes with everything of it once it is one of ours after all, and whoever signed stays', () => {
+    const d: Record<string, unknown> = { [sigKey('design', 'name')]: 'Alex Carter', [sigKey('design', 'company')]: 'Shaw Design', [sigKey('design', 'firmAddress')]: '1 Test Street' }
+    firmOff(d, ['design'])
+    expect(firmSigns(d, 'design', 'Carter Electrical')).toBe(false)
+    expect(d[sigKey('design', 'name')]).toBe('Alex Carter')
+    // nothing is written where there was nothing
+    expect(sigKey('design', 'firmPhone') in d).toBe(false)
   })
 })
 

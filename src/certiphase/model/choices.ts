@@ -40,6 +40,15 @@ export const FILE_KIND: Record<FileKind, string> = {
 }
 /** What an electrician here is usually asked to hold, to pick from. */
 export const CARDS = ['ECS gold card', 'ECS JIB approved electrician', '18th Edition (BS 7671)', '2391 Inspection and testing', '2919 EV charging', 'AM2', 'NVQ Level 3', 'Solar PV and battery', 'First aid at work', 'SSSTS', 'SMSTS', 'IPAF', 'PASMA', 'Asbestos awareness', 'Working at height', 'Manual handling', 'Driving licence', 'DBS check']
-export const CERT_KINDS = ['Electrical Installation Certificate (EIC)', 'Minor Works Certificate (MEIWC)', 'Condition Report (EICR)', 'Fire alarm certificate', 'Emergency lighting certificate', 'EV charger certificate', 'Solar PV certificate', 'PAT test report', 'Building control notice', 'Other']
+/**
+ * What a certificate can be filed as. Each has the name that it has in EProject, so that one is called the same whichever of the two it was made in. Where
+ * there are several of a sort, the first of them is for one that does not say which it is.
+ */
+export const CERT_KINDS = [
+  'Electrical Installation Certificate (EIC)', 'Minor Works Certificate (MEIWC)', 'Condition Report (EICR)', 'Visual condition report', 'Remedial work',
+  'Fire alarm certificate', 'Fire alarm design', 'Fire alarm installation', 'Fire alarm commissioning', 'Fire alarm acceptance', 'Fire alarm verification', 'Fire alarm extension or change', 'Fire alarm service', 'Domestic smoke alarms', 'Domestic smoke alarm service', 'Fire extinguishers',
+  'Emergency lighting certificate', 'Emergency lighting completion', 'Emergency lighting test', 'Emergency lighting monthly',
+  'EV charger certificate', 'Solar PV certificate', 'Solar PV inspection', 'Generation notice (G98, G99)', 'PAT test report', 'Danger notice', 'Safe isolation', 'Risk assessment', 'Building control notice', 'Other',
+]
 /** What one goes by where there is little room: EIC, MEIWC, EICR. */
-export const shortKind = (kind: string): string => /\(([^)]+)\)/.exec(kind)?.[1] ?? kind
+export const shortKind = (kind: string): string => /\((EIC|MEIWC|EICR)\)/.exec(kind)?.[1] ?? kind

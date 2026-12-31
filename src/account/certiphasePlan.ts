@@ -10,8 +10,8 @@ import type { Held } from '../certiphase/host'
 import { idFor } from '../certiphase/model/ids'
 import { ownName, ownPath } from '../certiphase/model/own'
 import type { Cert as TheirCert, Client as TheirClient, Job as TheirJob, Link } from '../certiphase/model/types'
-import { formShort, OTHER } from '../certs/names'
-import { clientsOf, isPutRight, nameKey, noParty, type Client } from '../model/party'
+import { FORM_NAME, formShort, OTHER } from '../certs/names'
+import { clientsOf, isBusiness, isPutRight, nameKey, noParty, type Client } from '../model/party'
 import type { CertLine, ID, Party, ProjectMeta } from '../model/types'
 
 export type Row = Pick<TheirClient, 'id' | 'name' | 'kind' | 'phone' | 'phone2' | 'email' | 'address' | 'postcode'> & { created_at?: string; archived?: boolean }
@@ -51,9 +51,8 @@ const ROOM: Record<keyof Party, number> = { name: 200, phone: 60, email: 254, ad
 const fit = (p: Partial<Party>): Partial<Party> => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v!.slice(0, ROOM[k as keyof Party])]))
 const keyOf = (name: string) => nameKey(name).slice(0, 300)
 
-const BUSINESS = /\b(ltd|limited|plc|llp|lettings?|estates?|properties|developments?|construction|builders?|council|school|academy|college|church|nhs|trust|surgery|hotel|group|services|management|association|& ?co)\b/i
 /** A guess, that can be put right there. */
-export const kindOf = (name: string): Row['kind'] => (BUSINESS.test(name) ? 'business' : 'home')
+export const kindOf = (name: string): Row['kind'] => (isBusiness(name) ? 'business' : 'home')
 
 /** Everybody here who should be there: whoever there is work for, whoever a certificate is for where its job names nobody, and the customers with an account of their own. */
 export function everybody(index: readonly ProjectMeta[], accounts: readonly { name: string; email: string; phone?: string }[]): Client[] {
@@ -208,20 +207,21 @@ export function planClients(mine: readonly Client[], theirs: readonly Row[], all
 
 // ───────────────────────── certificates ─────────────────────────
 
-/** What the ones on the list there are called. Anything else goes by its own name. */
+/** What each goes by there: by the name that it has here, but for these. */
 export const KIND: Record<string, string> = {
+  ...Object.fromEntries(Object.keys(FORM_NAME).map((id) => [id, formShort(id)])),
   eic: 'Electrical Installation Certificate (EIC)',
   meiwc: 'Minor Works Certificate (MEIWC)',
   eicr: 'Condition Report (EICR)',
-  'fire-install': 'Fire alarm certificate',
-  'fire-commission': 'Fire alarm certificate',
-  'fire-service': 'Fire alarm certificate',
-  'fire-domestic': 'Fire alarm certificate',
-  'el-completion': 'Emergency lighting certificate',
-  'el-periodic': 'Emergency lighting certificate',
   ev: 'EV charger certificate',
   pv: 'Solar PV certificate',
   pat: 'PAT test report',
+}
+/** What several of them went by there before each had a name of its own. It is still what one is filed as by somebody who does not say which of them it is. */
+export const ONE_OF_SEVERAL = ['Fire alarm certificate', 'Emergency lighting certificate']
+const WENT_BY: Record<string, string> = {
+  ...Object.fromEntries(['fire-install', 'fire-commission', 'fire-service', 'fire-domestic'].map((id) => [id, ONE_OF_SEVERAL[0]])),
+  ...Object.fromEntries(['el-completion', 'el-periodic'].map((id) => [id, ONE_OF_SEVERAL[1]])),
 }
 /** The form that one from there is, where there is only the one it can be. */
 export const formFor = (kind: string): string => {
@@ -447,7 +447,7 @@ export function planCerts(index: readonly ProjectMeta[], who: ReadonlyMap<string
       // replaced already: only the one that stands is wanted
       if (x.old) continue
       // only one that came in as a PDF: one that is made here says something else each time it is made
-      const again = x.file || x.from ? gone.findIndex((r) => r.kind === facts.kind && r.number.trim().toLowerCase() === facts.number.trim().toLowerCase() && (r.job_id ? r.job_id === job?.id || (!!client && jobs.get(r.job_id)?.client_id === client) : !!client && r.client_id === client)) : -1
+      const again = x.file || x.from ? gone.findIndex((r) => (r.kind === facts.kind || r.kind === WENT_BY[x.formId]) && r.number.trim().toLowerCase() === facts.number.trim().toLowerCase() && (r.job_id ? r.job_id === job?.id || (!!client && jobs.get(r.job_id)?.client_id === client) : !!client && r.client_id === client)) : -1
       if (again >= 0) {
         const [r] = gone.splice(again, 1)
         out.anew.push({ project: m.id, cert: x.id, facts, row: r, was: links.filter((l) => l.cert_id === r.id) })

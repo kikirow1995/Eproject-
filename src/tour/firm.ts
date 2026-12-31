@@ -6,7 +6,7 @@ import { newCertificate } from '../certs/autofill'
 import { measuredAll, quickFixes } from '../certs/check'
 import { FORM } from '../certs/forms'
 import { issueCert } from '../certs/life'
-import { allItems, OPTIONAL_ROLES, sigKey, chkKey, type FormDef } from '../certs/schema'
+import { allItems, mayBeUnsigned, sigKey, chkKey, type FormDef } from '../certs/schema'
 import { newTemplate } from '../certs/templates'
 import { buildDemo, buildSiteDemo, fillReadings } from '../model/demo'
 import { fileJobs, makeFolder, pinJobs } from '../model/filing'
@@ -108,7 +108,7 @@ function certify(p: Project, s: Settings, formId: 'eic' | 'eicr', on: string, sa
   for (const sec of form.sections) {
     if (sec.kind === 'checklist') for (const i of allItems(sec, d)) d[chkKey(sec.id, i.no)] ??= '✓'
     if (sec.kind === 'signatures')
-      for (const r of sec.roles) if (!OPTIONAL_ROLES.has(r.id)) Object.assign(d, { [sigKey(r.id, 'name')]: ALEX.name, [sigKey(r.id, 'position')]: 'Electrician', [sigKey(r.id, 'date')]: on, [sigKey(r.id, 'signature')]: SIGNED })
+      for (const r of sec.roles) if (!mayBeUnsigned(r)) Object.assign(d, { [sigKey(r.id, 'name')]: ALEX.name, [sigKey(r.id, 'position')]: 'Electrician', [sigKey(r.id, 'date')]: on, [sigKey(r.id, 'signature')]: SIGNED })
   }
   Object.assign(d, quickFixes(form, c, from, on).data)
   p.certificates.push(c)

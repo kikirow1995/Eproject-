@@ -1,6 +1,7 @@
 import { CalendarClock, CalendarPlus, CirclePlay, Footprints, FileText, HandHelping, House as HouseIcon, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { dueState } from '../certs/due'
+import { nextWord } from '../certs/names'
 import { kindOfForm, lineShort, SIDE, sideOf } from '../certs/kinds'
 import { inOneLine } from '../model/address'
 import { hasWords } from '../model/arrange'
@@ -246,11 +247,11 @@ function Build({ m }: { m: ProjectMeta }) {
         <div className="row small" style={{ gap: 8 }}>
           <CalendarClock size={16} color="var(--muted)" />
           <span className={`grow ${when === 'overdue' ? 'due-late' : ''}`}>
-            Next test {when === 'overdue' ? 'was due' : 'due'} {fmtDate(next.due)}
+            Next {nextWord(next.formId)} {when === 'overdue' ? 'was due' : 'due'} {fmtDate(next.due)}
           </span>
           {(when === 'overdue' || when === 'soon') && (
-            <button className="btn sm" onClick={() => askFor({ kind: 'test', copy: m.id, title: `The next test, due ${fmtDate(next.due)}` })}>
-              Ask for a test
+            <button className="btn sm" onClick={() => askFor({ kind: 'test', copy: m.id, title: `The next ${nextWord(next.formId)}, due ${fmtDate(next.due)}` })}>
+              {nextWord(next.formId) === 'service' ? 'Ask for a service' : 'Ask for a test'}
             </button>
           )}
         </div>

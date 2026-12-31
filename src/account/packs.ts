@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { addMonths } from '../certs/due'
+import { OTHER } from '../certs/names'
 import { today } from '../model/ops'
 import { useStore } from '../model/store'
 import type { CertLine, ID, ProjectMeta } from '../model/types'
@@ -53,14 +54,21 @@ export interface Test {
   job: JobLine
 }
 
-/** The last time that any of these jobs was tested, going by the certificates on them. */
-export function lastTest(jobs: readonly JobLine[]): Test | undefined {
+/** What says how the wiring of a place is, and when that is to be looked at again. One from outside may be anything. */
+const WIRING = new Set(['eicr', 'eic', 'visual', OTHER])
+/** What is done as often as this is no test of a place: it is a look at its emergency lights every month. */
+const MONTHLY = 'el-monthly'
+/**
+ * The last time that any of these jobs was tested, going by the certificates on them. `every`: how many months there are from one to the next, where that
+ * is known. Where it is years, it is the wiring that is tested, and not what plugs in or the fire alarm, which are seen to every year.
+ */
+export function lastTest(jobs: readonly JobLine[], every?: number | null): Test | undefined {
   let last: Test | undefined
   for (const job of jobs)
     for (const cert of job.meta.certs ?? []) {
       const on = cert.issued?.slice(0, 10)
       // a minor works or the like is not a test of the installation: the ones that are say when the next is due
-      if (!on || cert.old || cert.status !== 'issued' || (!cert.due && cert.formId !== 'eicr')) continue
+      if (!on || cert.old || cert.status !== 'issued' || (!cert.due && cert.formId !== 'eicr') || cert.formId === MONTHLY || ((every ?? 0) > 24 && !WIRING.has(cert.formId))) continue
       if (!last || on > last.on) last = { on, due: cert.due, cert, job }
     }
   return last
@@ -131,7 +139,7 @@ export async function lookForDue(now = false): Promise<void> {
     const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
     const tests = packs.flatMap((pack): DueTest[] => {
       const who = people.find((x) => x.email === pack.customer_email)
-      const last = lastTest(jobs.filter((j) => theirs.some((c) => c.customer_email === pack.customer_email && c.job_id === j.id && c.firm_id === j.firm_id)))
+      const last = lastTest(jobs.filter((j) => theirs.some((c) => c.customer_email === pack.customer_email && c.job_id === j.id && c.firm_id === j.firm_id)), pack.test_every_months)
       const test = isNewTest(pack, last) ? last : undefined
       return test || pack.next_test! <= soon ? [{ pack, name: who?.name || pack.customer_email, phone: who?.phone ?? '', test }] : []
     })

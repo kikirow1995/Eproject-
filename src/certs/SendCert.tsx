@@ -9,7 +9,9 @@ import { canSend } from '../platform/send'
 import { Modal, Text } from '../ui/kit'
 import { closePdf, showPdf } from '../ui/pdf'
 import { covering, goesTo, makePdf, markSent, passOn } from './actions'
+import { Chips } from './Area'
 import './certs.css'
+import { tellBy } from './front'
 import { called } from './names'
 import { doneSendingCert, sentTo, useSendingCert, type Going } from './sending'
 
@@ -17,7 +19,8 @@ import { doneSendingCert, sentTo, useSendingCert, type Going } from './sending'
 export function SendBoxes({ cert, p, file: made, onSent }: Going & { onSent?: () => void }) {
   const viewer = useStore((s) => readOnly(s))
   const [file, setFile] = useState(made)
-  const [who, setWho] = useState(() => goesTo(cert, p))
+  const [whose] = useState(() => goesTo(cert, p).filter((x, i) => !i || x.name))
+  const [who, setWho] = useState(whose[0])
   const [typed, setTyped] = useState<string>()
   // made while the sheet is being read: a phone will only open its Share sheet straight after a tap
   useEffect(() => {
@@ -40,6 +43,7 @@ export function SendBoxes({ cert, p, file: made, onSent }: Going & { onSent?: ()
         <Text label="Who it is going to" value={who.name} onChange={(name) => setWho({ ...who, name })} />
         <Text label="Their email" type="email" value={who.email} onChange={(email) => setWho({ ...who, email })} />
       </div>
+      {whose.length > 1 && <Chips options={whose.map((x) => x.name)} on={who.name} onPick={(name) => setWho(whose.find((x) => x.name === name)!)} />}
       <Text label="The message with it" area rows={5} value={text} onChange={setTyped} />
       <div className="row wrap gap8">
         <button className="btn primary" disabled={!file} onClick={() => void go()} title={share ? undefined : 'Saves the PDF and opens an email to them, for you to attach it to'}>
@@ -51,7 +55,7 @@ export function SendBoxes({ cert, p, file: made, onSent }: Going & { onSent?: ()
         <button className="btn" disabled={!file} onClick={() => file && void downloadBlob(file.blob, file.name)}>
           <Download size={16} /> Save the PDF
         </button>
-        {!cert.sent && cert.status === 'issued' && !viewer && !p.shared && (
+        {(!cert.sent || tellBy(cert)) && cert.status === 'issued' && !viewer && !p.shared && (
           <button className="btn ghost" onClick={() => void markSent(cert, p, who, 'Marked as sent').then(onSent)}>
             <Check size={16} /> I have sent it another way
           </button>

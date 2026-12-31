@@ -3,33 +3,39 @@
 // through what the check found, one thing at a time.
 
 import { ArrowLeftRight, Check, ChevronDown, CircleCheck, Copy, DatabaseZap, Download, FolderInput, LayoutTemplate, List, ListTree, Repeat2, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Certificate, Project, Settings } from '../model/types'
 import { Do, DoPick } from '../ui/Arrange'
 import '../ui/arrange.css'
 import { fmtDate, Modal } from '../ui/kit'
 import './certs.css'
-import { checkCertificate, type CheckRow } from './check'
+import { lookOver, type CheckRow, type Looked } from './check'
+import type { SetCert } from './CertDialogs'
+import { SayIt } from './CheckRows'
+import { fineWords, inShort, itIsFine, likeIt, pressFix, unparted } from './looked'
 import { nameAndNo } from './names'
 import { nextOf, whereNow, type At } from './parts'
+import { useOnePress } from './pressed'
 import type { FormDef } from './schema'
 
-const NOTHING: CheckRow[] = []
+const NOTHING: Looked = { open: [], know: [], fine: [] }
 
-/** What the check has to say, worked out again once whoever is typing has stopped for a moment: on a big report it takes longer than a key does. */
-export function useCheck(form: FormDef, cert: Certificate, p: Project, company: Settings['company'], on: boolean): CheckRow[] {
-  const [list, setList] = useState(() => (on ? checkCertificate(form, cert, p, undefined, company) : NOTHING))
-  const first = useRef(true)
+/**
+ * What there is to say about it. While somebody may be typing it is worked out again once they have stopped for a moment: on a
+ * big report it takes longer than a key does. What has been answered for goes from the list at once.
+ */
+export function useLooked(form: FormDef, cert: Certificate, p: Project, company: Settings['company'] | undefined, { on, typing, gaps }: { on: boolean; typing: boolean; /** False: nothing of what is only missing. */ gaps?: boolean }): Looked {
+  const now = useMemo(() => ({ cert, p }), [cert, p])
+  const [held, setHeld] = useState(now)
   useEffect(() => {
-    if (first.current) {
-      first.current = false
-      return
-    }
-    const t = window.setTimeout(() => setList(on ? checkCertificate(form, cert, p, undefined, company) : NOTHING), 400)
+    if (held === now) return
+    const t = window.setTimeout(() => setHeld(now), 400)
     return () => window.clearTimeout(t)
-  }, [form, cert, p, company, on])
-  return list
+  }, [held, now])
+  const at = typing && held.cert.checked === cert.checked && held.p.checked === p.checked ? held : now
+  return useMemo(() => (on ? lookOver(form, at.cert, at.p, undefined, company, gaps) : NOTHING), [form, at, company, on, gaps])
 }
+export const useCheck = (form: FormDef, cert: Certificate, p: Project, company: Settings['company'], on: boolean): CheckRow[] => useLooked(form, cert, p, company, { on, typing: true }).open
 
 /** The heading of a part. A tap folds the part away or opens it out, and while it is away it says what is in it. */
 export function PartHead({ title, open, onOpen, finished, say, extra }: { title: string; open: boolean; onOpen: () => void; finished?: boolean; say?: ReactNode; extra?: ReactNode }) {
@@ -216,36 +222,52 @@ export function MoreSheet(props: {
 }
 
 /**
- * Going through what the check found, one thing at a time: what it says about this one, the next, and the whole list. It is
- * there once something in the list has been gone to, and goes when it is put away.
+ * Going through what the check found, one thing at a time: what it says about this one, what would put it right, that it is
+ * fine, the next, and the whole list. It is there once something in the list has been gone to, and goes when it is put away.
  */
-export function CheckBar({ list, at, onGo, onList, onClose }: { list: readonly CheckRow[]; at: At; onGo: (to: At) => void; onList: () => void; onClose: () => void }) {
+export function CheckBar({ list, at, cert, setCert, onGo, onList, onClose }: { list: readonly CheckRow[]; at: At; cert: Certificate; setCert: SetCert; onGo: (to: At) => void; onList: () => void; onClose: () => void }) {
+  useOnePress()
   const now = whereNow(list, at)
   const next = nextOf(list, at)
+  const r = list[now]
+  // one that takes many words to say what it does is left to the list, where there is room for them
+  const fix = r?.fix && r.fix.label.length < 32 ? r.fix : undefined
   return (
-    <div className="cx-root cx-walk" role="status">
+    <div className={`cx-root cx-walk ${fix || r?.say ? 'cx-mends' : ''}`} role="status">
       <span className="cx-grow">
         {!list.length ? (
           <b>There is nothing left to look at.</b>
         ) : now < 0 ? (
           <>
-            <b>Put right.</b> {list.length === 1 ? 'There is one more.' : `There are ${list.length} more.`}
+            <b>Done.</b> {list.length === 1 ? 'There is one more.' : `There are ${list.length} more.`}
           </>
         ) : (
           <>
             <b>
               {now + 1} of {list.length}
             </b>{' '}
-            {list[now].text}
+            {inShort(r.text)}
           </>
         )}
       </span>
+      {/* each has buttons of its own, so that the second of two quick presses is not taken for an answer to the next one */}
+      {r && fix && (
+        <button key={`fix ${r.key}`} type="button" className="btn sm cx-mend" onClick={() => pressFix(cert.id, r, setCert)}>
+          {unparted(fix.label)}
+        </button>
+      )}
+      {r?.say && <SayIt key={`say ${r.key}`} say={r.say} />}
+      {r?.can && (
+        <button key={`fine ${r.key}`} type="button" className="btn sm" onClick={() => itIsFine(cert.id, [r], { like: r.level === 'error' ? likeIt(list, r) : [], then: () => next && list.length > 1 && onGo(next) })}>
+          {fineWords(r)}
+        </button>
+      )}
       {next && (list.length > 1 || now < 0) && (
         <button type="button" className="btn sm primary" onClick={() => onGo(next)}>
           Next
         </button>
       )}
-      <button type="button" className={`btn sm ${list.length ? '' : 'primary'}`} onClick={onList}>
+      <button type="button" className={`btn sm ${list.length ? 'cx-tolist' : 'primary'}`} onClick={onList}>
         {list.length ? 'List' : 'Issue'}
       </button>
       <button type="button" className="icon-btn sm" aria-label="Put this away" onClick={onClose}>

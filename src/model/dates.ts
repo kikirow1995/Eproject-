@@ -35,8 +35,14 @@ export function dayWord(iso: string, today: string): string {
 /** The same at the start of a line. */
 export const dayTitle = (iso: string, today: string): string => dayWord(iso, today).replace(/^./, (c) => c.toUpperCase())
 
+/** What writes them, with the year and without. They are slow to make, and every line of a long list has a day on it. */
+let [withYear, noYear]: (Intl.DateTimeFormat | undefined)[] = []
 /** A day in as few letters as say which it is: 24 Dec, with the year where it was another one. */
-export const dayShort = (iso: string, today: string): string => at(iso.slice(0, 10)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(iso.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) })
+export const dayShort = (iso: string, today: string): string => {
+  const day = at(iso.slice(0, 10))
+  if (isNaN(day.getTime())) return iso
+  return iso.slice(0, 4) === today.slice(0, 4) ? (noYear ??= new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })).format(day) : (withYear ??= new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })).format(day)
+}
 
 /** The day a job is booked in for, as it is said: with how many days, where it is more than one. */
 export const bookedWord = (b: Booked, today: string): string => `${dayWord(b.day, today)}${b.days && b.days > 1 ? `, for ${b.days} days` : ''}`

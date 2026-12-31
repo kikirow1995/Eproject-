@@ -6,6 +6,7 @@
 import type { jsPDF } from 'jspdf'
 import { ACCENT, AMBER, BAR, GREEN, INK, LINE, MUTED, RED, type Img, type penFor, type RGB } from '../print/kit'
 import { CIRCUIT_COLS, EXPECTED_MARK, EXPECTED_NOTE, FIRST_RESULT, isExpectedIn, str, WIRING_KEY, type BoardSched, type Row } from './schema'
+import { FEW_ROWS } from './tablePdf'
 
 /** How wide each column is beside the others, and what stands over it where that is not what the box is called on the screen. */
 const PRINT: Record<string, [w: number, label?: string]> = {
@@ -41,6 +42,8 @@ const PRINT: Record<string, [w: number, label?: string]> = {
   afdd: [7.8, 'Test button'],
   remarks: [22],
 }
+/** What the name of a circuit can have of the room that there is for it and for its remarks: as it always is first, where nothing is gained by another. */
+const SHARES = [PRINT.desc[0], 44, 48, 36, 32, 28]
 /** What stands over several columns, from the first of them to the last, and over some of those again. */
 const GROUPS: { from: string; to: string; label: string; under?: { from: string; to: string; label: string }[] }[] = [
   { from: 'wiring', to: 'cpc', label: 'Conductor details', under: [{ from: 'live', to: 'cpc', label: 'Size' }] },
@@ -105,12 +108,25 @@ export function spread(pages: number[][], least: number): number[][] {
   return Array.from({ length: least }, (_, i) => all.slice(Math.round((i * all.length) / least), Math.round(((i + 1) * all.length) / least)))
 }
 
-/** How tall each line is so that the page is full, with how many empty ones there are under them. */
-export function filled(needs: number[], room: number): { rows: number[]; blank: number } {
+/** The last page of a long one is not left with a circuit or two: some of the page before it go over with them, as far as there is `last` for them. */
+export function evened(pages: number[][], needs: number[], last: number): number[][] {
+  const end = [...(pages.at(-1) ?? [])]
+  const over = [...(pages.at(-2) ?? [])]
+  if (over.length < 2 * FEW_ROWS) return pages
+  let left = last - end.reduce((n, i) => n + needs[i], 0)
+  while (end.length < FEW_ROWS && needs[over.at(-1)!] <= left) {
+    left -= needs[over.at(-1)!]
+    end.unshift(over.pop()!)
+  }
+  return [...pages.slice(0, -2), over, end]
+}
+
+/** How tall each line is so that the page is full, with how many empty ones there are under them. `goesOn`: more of them come on the next page, so none is left empty. */
+export function filled(needs: number[], room: number, goesOn = false): { rows: number[]; blank: number } {
   const over = Math.max(0, room - needs.reduce((n, x) => n + x, 0))
   // no taller than the lines over them
   const line = Math.min(EASY, ...needs)
-  const blank = Math.floor(over / line)
+  const blank = goesOn ? 0 : Math.floor(over / line)
   const more = (over - blank * line) / (needs.length + blank)
   return { rows: [...needs.map((h) => h + more), ...Array.from({ length: blank }, () => line + more)], blank }
 }
@@ -140,6 +156,8 @@ interface Sheet {
   tester?: Tester
   /** How many pages it is to take, where that is more than it needs. */
   least?: number
+  /** What is printed on the newest layout: no circuit or two by themselves on the last page, and no empty line before one that goes on. */
+  even?: boolean
 }
 
 const lineH = (size: number) => size * 0.3528 * 1.18
@@ -149,12 +167,17 @@ export function drawSchedule(o: Sheet): void {
   const { doc, font, T, M, board } = o
   const full = doc.internal.pageSize.getWidth() - 2 * M
   const all = CIRCUIT_COLS.reduce((n, c) => n + PRINT[c.id][0], 0)
-  let at = M
-  const cols = CIRCUIT_COLS.map((c) => {
-    const w = (full * PRINT[c.id][0]) / all
-    at += w
-    return { ...c, x: at - w, w, says: PRINT[c.id][1] ?? c.label }
-  })
+  /** `desc`: how much the name of a circuit has of what there is for that and for its remarks. */
+  const across = (desc: number) => {
+    let at = M
+    const own: Record<string, number> = { desc, remarks: PRINT.desc[0] + PRINT.remarks[0] - desc }
+    return CIRCUIT_COLS.map((c) => {
+      const w = (full * (own[c.id] ?? PRINT[c.id][0])) / all
+      at += w
+      return { ...c, x: at - w, w, says: PRINT[c.id][1] ?? c.label }
+    })
+  }
+  let cols = across(PRINT.desc[0])
   const col = (id: string) => cols.find((c) => c.id === id)!
   const wrap = (text: string, w: number) => doc.splitTextToSize(text || ' ', Math.max(3, w)) as string[]
   const pen = (colour: RGB = LINE, w = 0.2) => {
@@ -235,6 +258,16 @@ export function drawSchedule(o: Sheet): void {
     return { lines: whole ? [text] : wrap(text, room), size }
   }
   const circuits: Row[] = board.circuits.length ? board.circuits : [{ desc: 'No circuits recorded.' }]
+  if (o.even) {
+    // what was worked out says so in the remarks, and where the names are short there is room for it beside them and not only down the page
+    const tall = (desc: number) => {
+      cols = across(desc)
+      const two = [col('desc'), col('remarks')]
+      return circuits.reduce((n, r) => n + Math.max(EASY, ...two.map((c) => lay(r, c, SET[0].size)).map((x) => x.lines.length * lineH(x.size) + SET[0].pad)), 0)
+    }
+    const best = SHARES.map((w) => ({ w, h: tall(w) })).reduce((a, b) => (b.h < a.h - 1 ? b : a))
+    cols = across(best.w)
+  }
   const ways = (s: (typeof SET)[number]) => {
     const laid = circuits.map((r) => cols.map((c) => lay(r, c, s.size)))
     return { laid, heights: laid.map((cells) => Math.max(s.least, ...cells.map((c) => c.lines.length * lineH(c.size) + s.pad))) }
@@ -249,7 +282,7 @@ export function drawSchedule(o: Sheet): void {
   const least = o.least ?? 1
   const tries = SET.map(ways).map((x) => ({ ...x, pages: paged(x.heights, room) }))
   const { laid, heights, pages: fewest } = tries.find((x) => x.pages.length <= least) ?? tries[0]
-  const pages = spread(fewest, least)
+  const pages = o.even ? evened(spread(fewest, least), heights, room.last) : spread(fewest, least)
 
   const drawRow = (i: number | undefined, y: number, h: number) => {
     cols.forEach((c, n) => {
@@ -276,7 +309,7 @@ export function drawSchedule(o: Sheet): void {
     y += HEAD
     const start = y
     const space = pages.length === 1 ? room.only : !n ? room.first : last ? room.last : room.mid
-    const { rows } = filled(of.map((i) => heights[i]), space)
+    const { rows } = filled(of.map((i) => heights[i]), space, o.even && !last)
     rows.forEach((h, k) => {
       drawRow(of[k], y, h)
       y += h

@@ -2,8 +2,9 @@
 
 import type { ReactNode } from 'react'
 import type { Details } from './bring'
-import { FORM_CATEGORIES, FORMS } from './forms'
+import { pickId } from './forms'
 import { OTHER } from './names'
+import { picksIn, WORK } from './picking'
 
 /** A set of boxes to fill in, as many side by side as there is room for where they are. `locked`: to read, not to change. */
 export function Boxes({ children, locked }: { children: ReactNode; locked?: boolean }) {
@@ -50,13 +51,16 @@ export function DetailBoxes({ d, set, id, few }: { d: Details; set: (d: Details,
       <div className={`${other ? 'w6' : 'w12'} field`}>
         <label htmlFor={`in-formId-${id}`}>What it is</label>
         <select {...on('formId')} value={d.formId || OTHER}>
-          {FORM_CATEGORIES.map((cat) => (
-            <optgroup key={cat} label={cat}>
-              {FORMS.filter((f) => f.category === cat).map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.short}
-                </option>
-              ))}
+          {/* one from outside keeps the look it came with, so which cut of a form it would be here is not asked */}
+          {WORK.map((w) => (
+            <optgroup key={w.id} label={w.name}>
+              {picksIn(w.id)
+                .filter((f) => pickId(f) === f.id)
+                .map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.short}
+                  </option>
+                ))}
             </optgroup>
           ))}
           <option value={OTHER}>Something else</option>

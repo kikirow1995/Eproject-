@@ -8,29 +8,35 @@ import { pictureIds } from '../model/photos'
 import type { CertFrom, Certificate, Project } from '../model/types'
 import { followCert } from './both'
 import { cameAs, detailsIn, fillWith, onlyThePdf } from './convert'
+import { asItWas } from './device'
 import { nextDue } from './due'
-import { copyEasyCert, dayOf, isAnother, isEasyCert, type Copied, type Sheet } from './easycert'
+import { copyEasyCert, dayOf, isAnother, isEasyCert, StaysPdf, type Copied } from './easycert'
 import kept from './easycert.fixture.json'
 import { formOf } from './forms'
 import { frontOf } from './front'
 import { amendCert, copyCert, issuer } from './life'
 import { certLines } from './lines'
+import { LAID } from './names'
 import { duplicateNumbers, isDuplicate, nextNumber } from './numbering'
 import { buildPdf } from './pdf'
-import { allItems, boards, chkKey, numbered, observations, sigKey, type FormDef } from './schema'
+import { allItems, boards, chkKey, numbered, observations, sigKey, str, type FormDef } from './schema'
+import type { Page } from './sheet'
 
-type Raw = { w: number; h: number; words: (string | number)[][]; boxes: number[][]; pics: number[][] }[]
+type Raw = { w: number; h: number; words: (string | number)[][]; boxes: number[][]; lines?: number[][]; pics: number[][] }[]
+/** What a box is filled with: one to write in, a bar, a panel, and the corner with its number. */
+const FILLS = ['#ffffff', '#0080ff', '#e0e0e0', '#ffc90e']
 /** The pages as the PDF reader gives them. `change`: something else in them. */
-const pages = (which: 'eicr' | 'eic', change: (s: string) => string = (s) => s): Sheet[] =>
+const pages = (which: 'eicr' | 'eic', change: (s: string) => string = (s) => s): Page[] =>
   (structuredClone(kept[which]) as unknown as Raw).map((p, n) => ({
     w: p.w,
     h: p.h,
     words: p.words.map(([s, x, y, w, size, how = 0]) => ({ s: change(String(s)), x: +x, y: +y, w: +w, size: +size, ...(+how & 1 ? { tick: true as const } : {}), ...(+how & 2 ? { up: true as const } : {}) })),
-    boxes: p.boxes.map(([x, y, w, h, blue, line]) => ({ x, y, w, h, fill: blue ? '#0080ff' : '#ffffff', ...(line ? { line: true as const } : {}) })) as Sheet['boxes'],
+    boxes: p.boxes.map(([x, y, w, h, fill, line]) => ({ x, y, w, h, fill: FILLS[fill], line: line === 1 })),
+    lines: (p.lines ?? []).map(([x, y, w, h]) => ({ x, y, w, h, ink: '#7f7f7f' })),
     // the same signature each time, and a photo
     pics: p.pics.map(([x, y, w, h]) => ({ x, y, w, h, get: async () => ({ data: h < 40 ? 'signature' : `photo ${n}` }) })),
   }))
-const words = (s: Sheet[]) => s.map((p) => p.words)
+const words = (s: Page[]) => s.map((p) => p.words)
 const read = async (which: 'eicr' | 'eic', change?: (s: string) => string): Promise<Copied> => (await copyEasyCert(pages(which, change)))!
 
 const PDF: CertFrom['pdf'] = { id: 'pdf-1', name: 'old one.pdf', pages: 10, size: 1000, mark: 'mark' }
@@ -53,6 +59,7 @@ describe('a certificate made in EasyCert', () => {
     expect(isEasyCert(words(pages('eicr')))).toBe(true)
     expect(isEasyCert(words(pages('eic')))).toBe(true)
     expect(isEasyCert([[{ s: 'Electrical Installation Certificate' }, { s: 'Certificate Number:' }]])).toBe(false)
+    // nor one that only names it, nor a letter that came with one
     expect(isEasyCert([[{ s: 'Tysoft EasyCert' }, { s: 'Minor Electrical Installation Works Certificate' }]])).toBe(false)
     expect(isEasyCert([])).toBe(false)
   })
@@ -129,8 +136,11 @@ describe('a certificate made in EasyCert', () => {
       number: '000200425001',
       issued: '2025-04-24',
       company: { name: 'Sample Electrics Ltd', registration: '100200300' },
+      by: { name: 'Sam Sample', position: 'Engineer' },
       see: [],
       data: {
+        // whoever designed and built it signs once, for all three
+        variant: 'one',
         clientName: 'Robin',
         siteAddress: 'Robin, 22 Example Road, Sampleton, ZZ34CD',
         workType: 'Addition and alteration to an existing installation',
@@ -141,13 +151,32 @@ describe('a certificate made in EasyCert', () => {
         nextInspection: '5 Years',
         maxDemand: '60',
         electrodeRa: '88.2',
-        ...Object.fromEntries(['design', 'construction', 'inspection'].flatMap((r) => [[sigKey(r, 'name'), 'Sam Sample'], [sigKey(r, 'position'), 'Engineer'], [sigKey(r, 'date'), '2025-04-24']])),
+        [sigKey('inspection', 'name')]: 'Sam Sample',
+        [sigKey('inspection', 'position')]: 'Engineer',
+        [sigKey('inspection', 'date')]: '2025-04-24',
       },
     })
+    expect(Object.keys(x.data).filter((k) => /^sig:(design|construction)/.test(k))).toEqual([])
+    expect(x.data.also).toBeUndefined()
     const [b] = boards(x.data)
     expect(b.f).toMatchObject({ name: 'DB-1 (fusebox) 6SP', ocpdBs: '1361 Fuse HBC', ocpdRating: '60', phases: '1', phaseSeq: 'N/A', spdType: 'T2', spdStatus: 'Operational' })
     expect(b.circuits.map((r) => r.no)).toEqual(Array.from({ length: 11 }, (_, i) => `${i + 1} L1`))
     expect(['1.0', '2.0', '13.0', '14.0'].map((n) => x.data[chkKey('insp', n)])).toEqual(['✓', 'N/A', 'N/A', 'N/A'])
+  })
+
+  it('has the letter of an RCBO put right, where it has that of the RCD in it, and says so', async () => {
+    const x = await read('eic')
+    const rcbos = boards(x.data)[0].circuits.filter((r) => r.bs)
+    // every one of them is down with A for both
+    expect(rcbos.map((r) => [r.bs, r.type, r.rcdType])).toEqual(rcbos.map(() => ['61009', 'B', 'A']))
+    expect(x.from.fixed).toEqual(rcbos.map((_, i) => ({ at: `b0:r${i}:type`, was: 'A', now: 'B' })))
+    expect(x.right).toHaveLength(1)
+    expect(x.right[0]).toMatch(/A as the type of the breaker for circuits 1 to 6\. .* Nothing on it says which, so it is down here as type B, the usual one, with A as the type of its RCD\./)
+    // what the original has is kept, and can be had back
+    expect(boards(asItWas(x.data, x.from.fixed!))[0].circuits.slice(0, 6).map((r) => r.type)).toEqual(['A', 'A', 'A', 'A', 'A', 'A'])
+    // one that was filled in properly is left as it is
+    const good = await read('eicr')
+    expect([good.right, good.from.fixed]).toEqual([[], undefined])
   })
 
   it('goes by what is written and not by where: other answers are read as they are', async () => {
@@ -168,13 +197,24 @@ describe('a certificate made in EasyCert', () => {
     expect(out.map((t) => [t.includes('Sam Sample'), t.includes('Alex Other')])).toEqual([[true, false], [false, true]])
   })
 
-  it('is left alone where it is laid out in a way that is not known', async () => {
-    // the columns of the circuits are somewhere else
-    await expect(copyEasyCert(pages('eic', (t) => (/^Points served/i.test(t) ? 'Something else' : t)))).rejects.toThrow()
+  it('keeps what is in a box that is not known, in its own words, and says so', async () => {
+    const x = await read('eic', (t) => (/^Points served/i.test(t) ? 'Something else' : t))
+    expect(boards(x.data)[0].circuits.map((r) => r.points)).toEqual(Array.from({ length: 11 }, () => undefined))
+    expect(str(x.data.also)).toMatch(/Something else/i)
+    expect(x.see.join(' ')).toContain('no place on the form here')
+    // everything else is where it was
+    expect(boards(x.data)[0].circuits[0]).toMatchObject({ no: '1 L1', bs: '61009', type: 'B', rcdType: 'A' })
+  })
+
+  it('stays a PDF where it cannot be read in full, and says why', async () => {
+    const why = async (p: Page[]) => copyEasyCert(p).then(() => 'read', (e: unknown) => (e instanceof StaysPdf ? e.why : String(e)))
+    // the column that says what a circuit is has another name, so that nothing could be said of any of them
+    expect(await why(pages('eic', (t) => (/^(Circuit|description)$/i.test(t.trim()) ? 'Other' : t).replace(/circuit description/i, 'Other')))).toBe('laid')
     // none of the headings are there
-    const bare = pages('eic').map((p) => ({ ...p, boxes: p.boxes.filter((b) => b.fill !== '#0080ff') }))
-    expect(await copyEasyCert(bare).catch(() => undefined)).toBeUndefined()
-    expect(await copyEasyCert([])).toBeUndefined()
+    expect(await why(pages('eic').map((p) => ({ ...p, boxes: p.boxes.filter((b) => b.fill !== '#0080ff') })))).not.toBe('read')
+    // a kind that there is no form for
+    expect(await why(pages('eic', (t) => t.replace(/Electrical Installation Certificate/i, 'Something Else Altogether')))).toBe('kind')
+    expect(await why([])).toBe('kind')
   })
 
   it('has its days read however they are written', () => {
@@ -185,7 +225,7 @@ describe('a certificate made in EasyCert', () => {
 describe('once it is one of the certificates here', () => {
   it('is issued on the day it says, by who they were then, and is due when it says', async () => {
     const { p, c } = brought(await read('eicr'))
-    expect(c).toMatchObject({ status: 'issued', issued: '2025-03-12', laid: 2, from: { app: 'Tysoft EasyCert', pdf: PDF } })
+    expect(c).toMatchObject({ status: 'issued', issued: '2025-03-12', laid: LAID, from: { app: 'Tysoft EasyCert', pdf: PDF } })
     expect(nextDue(c)).toBe('2030-03-12')
     expect(issuer(c, p, s)).toMatchObject({ name: 'Sample Electrics', phone: '01632 960101', logo: s.company.logo })
     expect(certLines(p)[0]).toMatchObject({ no: '000100325001', status: 'issued', due: '2030-03-12', result: 'ok', from: true })
@@ -230,6 +270,49 @@ describe('once it is one of the certificates here', () => {
     expect((await printed(c, p)).join(' ')).not.toContain('Maximum demand')
     c.from!.quiet = true
     expect((await printed(c, p)).join(' ')).not.toContain('EasyCert')
+  })
+
+  it('says on the copy what was put right on it, for as long as it is', async () => {
+    const { p, c } = brought(await read('eic'))
+    const said = async () => (await printed(c, p)).join(' ').replace(/\s+/g, ' ')
+    expect(await said()).toMatch(/It says what that one says, but for what stood in the wrong box, and the original is kept with it\. \d+ RCBOs are down as type B here\. The original has A, which is a type of RCD\./)
+    Object.assign(c.data, asItWas(c.data, c.from!.fixed!))
+    expect(await said()).toContain('It says what that one says, and the original is kept with it.')
+    expect(await said()).not.toContain('type of RCD.')
+  })
+
+  it('has what is said of a copy with the end of what comes before it, and never by itself on a page', async () => {
+    const { p, c } = brought(await read('eic'))
+    const by = (role: string) => ({ [sigKey(role, 'name')]: 'Sam Carter', [sigKey(role, 'date')]: '2026-03-04' })
+    const alone: string[] = []
+    const long = new Set<number>()
+    // one that ends with a signature, one with a list, one with what there is to read, and one with its boards after that
+    for (const [id, data] of [['el-existing', by('one')], ['sheet-deviations', {}], ['fire-design', by('designer')], ['eic', c.data]] as const)
+      for (let n = 0; n < 44; n++) {
+        const lines = Array(n).fill('As it was before.').join('\n')
+        const x = { ...structuredClone(c), formId: id, data: { ...data, [id === 'sheet-deviations' ? 'siteAddress' : 'extent']: lines } } as Certificate
+        delete x.from!.fixed
+        const all = await printed(x, p)
+        long.add(all.length)
+        const on = all.find((y) => y.replace(/\s+/g, ' ').includes('This is a copy, laid out afresh'))
+        if (!on || !formOf(x)!.sections.some((s) => s.title && on.includes(s.title.toUpperCase()))) alone.push(`${id} with ${n} lines`)
+      }
+    expect(alone).toEqual([])
+    expect(long.size).toBeGreaterThan(2)
+  })
+
+  it('does not say that nothing is to be put right where the original does not', async () => {
+    const x = await read('eicr')
+    x.data.obs = []
+    const none = 'The original does not say whether there is anything to put right.'
+    const ours = brought(x)
+    expect((await printed(ours.c, ours.p)).join(' ')).not.toContain(none)
+    x.from.says = { ...x.from.says, 'obs:none': none }
+    const { p, c } = brought(x)
+    const [was, now] = [ours.c, c].map((y) => (formOf(y)!.sections.find((s) => s.kind === 'observations') as { none?: string }).none)
+    expect([!!was, now]).toEqual([true, none])
+    const all = (await printed(c, p)).join(' ')
+    expect([all.includes(none), all.includes(was!)]).toEqual([true, false])
   })
 
   it('goes on as one of the forms here when it is amended or another is started from it', async () => {

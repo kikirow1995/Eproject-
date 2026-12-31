@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Bit } from '../platform/pdf'
+import { FORM_NAME } from './names'
 import { datesIn, readCertificate } from './reader'
 
 /** Words at places on a page: what, how far across, how far down, how big. */
@@ -60,6 +61,25 @@ describe('reading a certificate made somewhere else', () => {
 
   it('names one that is none of the forms here', () => {
     expect(readCertificate([page(['LANDLORD GAS SAFETY RECORD', 50, 40, 16], ['Serial No: 558120', 300, 40])], '', TODAY)).toMatchObject({ formId: 'other', kind: 'Gas safety record', number: '558120' })
+  })
+
+  const kind = (...title: string[]) => readCertificate([page(...title.map((s, i): [string, number, number, number] => [s, 50, 40 + i * 18, 16]), ['Certificate number', 50, 120], ['A-1', 150, 120])], '', TODAY).formId
+
+  it('knows every one of the forms here by its title', () => {
+    for (const [id, { title }] of Object.entries(FORM_NAME)) expect([title, kind(title)]).toEqual([title, id])
+  })
+
+  it('knows a kind by its title in capitals, over a few lines, or put the other way round', () => {
+    expect(kind('EMERGENCY LIGHTING MONTHLY SERVICE REPORT')).toBe('el-monthly')
+    expect(kind('Certificate of commissioning', 'for a fire detection and', 'fire alarm system')).toBe('fire-commission')
+    expect(kind('DESIGN AND INSTALLATION OF FIRE', 'DETECTION AND FIRE ALARM', 'SYSTEMS OF GRADE D')).toBe('fire-domestic')
+    expect(kind('Fire alarm certificate')).toBe('fire-install')
+    expect(kind('Smoke alarm inspection report')).toBe('fire-domestic-service')
+  })
+
+  it('takes no heading further down for the title, however big the number beside it is', () => {
+    const got = readCertificate([page(['EMERGENCY LIGHTING PERIODIC INSPECTION', 50, 40, 10], ...Array.from({ length: 12 }, (_, i): [string, number, number] => [`Line ${i}`, 50, 60 + i * 12]), ['2', 40, 230, 14], ['INSTALLATION OF THE EMERGENCY LIGHTING AND ITS COMPLETION', 60, 231, 10.2])], '', TODAY)
+    expect(got.formId).toBe('el-periodic')
   })
 
   it('goes by the name of the file where there are no words to read, and otherwise says nothing', () => {

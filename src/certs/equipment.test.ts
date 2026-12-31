@@ -10,7 +10,8 @@ import { saveDay } from '../model/worklog'
 import { newCertificate } from './autofill'
 import { equipmentAt, equipmentFor, formForAsset, toRegister } from './equipment'
 import { FORM } from './forms'
-import { asksFirst, copyCert, issueCert } from './life'
+import { asksFirst } from './asks'
+import { copyCert, issueCert } from './life'
 import { applyPull, catchUp, planPull, startTicked } from './merge'
 import { rows, sigKey, tblKey } from './schema'
 
@@ -256,6 +257,39 @@ describe('the records of the equipment, once a certificate is issued', () => {
     expect(issue(p, ev, '2026-06-04')).toEqual([charger.id])
     // what the register says already is left
     expect(charger).toMatchObject({ make: 'Alpha', model: 'Seven', serial: '0042', installed: '2026-06-04' })
+  })
+
+  it('have the inspection of a solar system on its inverter, with the day it was put in and when the next is due', () => {
+    const p = house()
+    p.points = p.points.filter((x) => !['inverter', 'battery', 'solar'].includes(x.kind))
+    const inverter = addAsset(p, at(p), 'PV inverter', 'renewables', { kind: 'inverter', make: 'Sunmade', model: 'S3680' })
+    const battery = addAsset(p, at(p, 2), 'Battery', 'renewables', { kind: 'inverter', make: 'Storewell' })
+    const made = newCertificate('pv', p, S)
+    Object.assign(made.data, { pvVerify: 'Initial verification', pvCommissioned: '2026-05-30', nextInterval: '5 years', nextVisit: '', [sigKey('installer', 'date')]: '2026-06-01' })
+    expect(issue(p, made, '2026-06-02')).toEqual([inverter.id])
+    expect(inverter).toMatchObject({ installed: '2026-05-30', lastService: '2026-06-01', nextDue: '2031-06-01' })
+    // a report years later has a day of its own, and the serial number that nobody had put down
+    const strings = newCertificate('pv-array', p, S)
+    Object.assign(strings.data, { visitDate: '2030-04-01', [tblKey('strings')]: rows(strings.data, 'strings').map((r) => ({ ...r, serial: 'SM-1' })) })
+    expect(issue(p, strings, '2030-04-02')).toEqual([inverter.id])
+    expect(inverter).toMatchObject({ installed: '2026-05-30', lastService: '2030-04-01', serial: 'SM-1' })
+    // what is handed over is no inspection
+    expect(issue(p, newCertificate('pv-handover', p, S), '2030-05-01')).toEqual([])
+    expect(battery).toMatchObject({ lastService: '', nextDue: '' })
+
+    // with two there, it is those that it names, and neither where it could be either
+    const other = addAsset(p, at(p, 3), 'PV inverter, garage', 'renewables', { kind: 'inverter', make: 'Sunmade', model: 'S5000' })
+    const look = (pvInverter: string, day: string) => {
+      const c = newCertificate('pv-inspect', p, S)
+      Object.assign(c.data, { pvInverter, visitDate: day })
+      return issue(p, c, day)
+    }
+    expect(look('Sunmade S5000', '2030-06-01')).toEqual([other.id])
+    expect(look('Sunmade S3680, Sunmade S5000', '2030-07-01').sort()).toEqual([inverter.id, other.id].sort())
+    expect(look('The one in the loft', '2030-08-01')).toEqual([])
+    other.model = 'S3680'
+    expect(look('Sunmade S3680', '2030-09-01')).toEqual([])
+    expect(look('2 × Sunmade S3680', '2030-10-01').sort()).toEqual([inverter.id, other.id].sort())
   })
 
   it('are left alone where nobody has said which one it was, or nothing was tested', () => {

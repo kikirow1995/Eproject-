@@ -302,7 +302,7 @@ const CERTS: Section = {
       },
       then: '.modal',
     },
-    { title: 'The ones you had before', say: 'Bring in your old PDFs, or photos of paper ones. The number, the dates and the address are read off them for you to check. EICs and EICRs from Tysoft EasyCert become your own certificates, box for box.', ui: { screen: 'library' }, at: T('lib-import'), act: (h) => h.tap('.modal [aria-label="Close"]') },
+    { title: 'The ones you had before', say: 'Bring in your old PDFs, or photos of paper ones. The number, the dates and the address are read off them for you to check. Certificates from Tysoft EasyCert become your own, box for box.', ui: { screen: 'library' }, at: T('lib-import'), act: (h) => h.tap('.modal [aria-label="Close"]') },
   ],
 }
 
@@ -315,7 +315,7 @@ const BOARD: Section = {
     await open('The Corner Café')
     const { startCertificate } = await import('../certs/actions')
     startCertificate('eicr')
-    return { screen: 'project', tab: 'certs', certId: useStore.getState().ui.certId }
+    return { screen: 'project', tab: 'certs', certId: useStore.getState().ui.certId, certQuick: false }
   },
   steps: [
     {

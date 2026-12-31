@@ -11,13 +11,17 @@ import '../ui/arrange.css'
 import { CertIcon } from '../ui/Kind'
 import { fmtDate } from '../ui/kit'
 import { dueState } from './due'
-import { kindOfForm, lineTitle } from './kinds'
+import { kindOfForm, lineCut, lineTitle } from './kinds'
 import { sentTo } from './sending'
 import { resultWord, statusChip, statusLabel } from './standing'
 
-export function CertRow({ m, c, said, twice, onOpen, onPdf }: { m: ProjectMeta; c: CertLine; /** The heading over it says what kind it is. */ said?: boolean; /** Its number is on another as well. */ twice?: boolean; onOpen: () => void; onPdf?: () => void }) {
+/** A number stays on one line, on the next where there is no room for it on this one: it is not to be broken at its hyphen. */
+const Num = ({ no }: { no: string }) => <span style={{ display: 'inline-block' }}>{no}</span>
+
+export function CertRow({ m, c, said, twice, onOpen, onPdf }: { m: ProjectMeta; c: CertLine; /** What the heading over it says already: what kind it is, or which cut of that as well. */ said?: 'kind' | 'cut'; /** Its number is on another as well. */ twice?: boolean; onOpen: () => void; onPdf?: () => void }) {
   const now = today()
   const { what, no } = lineTitle(c)
+  const cut = said === 'cut' ? '' : lineCut(c)
   const result = resultWord(c)
   const due = c.status === 'issued' ? c.due : undefined
   const state = dueState(due, now)
@@ -34,11 +38,20 @@ export function CertRow({ m, c, said, twice, onOpen, onPdf }: { m: ProjectMeta; 
             <span className="bold two-lines">{place}</span>
           ) : (
             <span className="two-lines">
-              <b className={`fk-word fk fk-${kindOfForm(c.formId)}`}>{what}</b> {no && <span className="small muted">{no}</span>}
+              <b className={`fk-word fk fk-${kindOfForm(c.formId)}`}>{what}</b> {(no || cut) && (
+                <span className="small muted">
+                  {no && <Num no={no} />}
+                  {no && cut && ' · '}
+                  {cut}
+                </span>
+              )}
             </span>
           )}
           {said ? (
-            <span className="tiny muted two-lines">{[number, ...others].join(' · ')}</span>
+            <span className="tiny muted two-lines">
+              <Num no={number} />
+              {[cut, ...others].filter(Boolean).map((x) => ` · ${x}`)}
+            </span>
           ) : (
             <span className="small two-lines">
               {place}

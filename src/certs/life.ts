@@ -3,17 +3,18 @@
 // change, and are kept free of screen code so they can be tested.
 
 import { today as localToday, uid } from '../model/ops'
-import type { Certificate, CertSnapshot, ID, Project, Settings } from '../model/types'
+import type { Certificate, CertSnapshot, ID, Photo, Project, Settings } from '../model/types'
 import { settingsOn } from '../model/company'
 import { photosOn } from '../model/photos'
 import { dropFound, sharedOn, tellJob } from './both'
 import { differences } from './changes'
-import { settleCovers, takesCircuits } from './covers'
-import { equipmentFor } from './equipment'
+import { forWhole, settleCovers, takesCircuits } from './covers'
+import { circuitAcross, itemsAcross, sameZe, workAcross } from './cuts'
 import { inspectedBefore } from './follow'
+import { LAID } from './names'
 import { nextNumber } from './numbering'
 import { shortList } from './schedules'
-import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, chkKey, CIRCUIT_COLS, CODED, listKey, notHere, numbered, observations, RESULT_COLS, rows, sigKey, str, tblKey, type BoardSched, type CheckItem, type FormDef, type Row } from './schema'
+import { BOARD_FIELDS, BOARD_RESULTS, boards, boxValue, CIRCUIT_COLS, ITEM_KEYS, listKey, notHere, numbered, observations, partsOn, RESULT_COLS, rows, sigKey, str, tblKey, WHO_PARTS, type BoardSched, type CheckItem, type FormDef, type Row, type SectionDef } from './schema'
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
@@ -48,12 +49,23 @@ export function snapshotOf(s: Settings, cert: Certificate, form: FormDef, at: st
 
 /**
  * The photos that go with a certificate, in the order they are printed: those
- * put with the observations it took from the project, but for any kept out of
- * the client's copy. An issued one keeps the ones it went out with.
+ * put with the observations it took from the project and then those put with
+ * the certificate itself, but for any kept out of the client's copy. An issued
+ * one keeps the ones it went out with.
  */
 export function certPhotos(p: Project, c: Certificate): NonNullable<Certificate['photos']> {
   if (c.status === 'issued') return c.photos ?? []
-  return numbered(observations(c.data)).flatMap(({ o, n }) => (o.oid ? photosOn(p, { t: 'obs', id: o.oid }).filter((x) => !x.private).map((x) => ({ id: x.id, item: n, caption: x.caption?.trim() || o.text })) : []))
+  const shown = (list: readonly Photo[]) => list.filter((x) => !x.private)
+  return [
+    ...numbered(observations(c.data)).flatMap(({ o, n }) => (o.oid ? shown(photosOn(p, { t: 'obs', id: o.oid })).map((x) => ({ id: x.id, item: n, caption: x.caption?.trim() || o.text })) : [])),
+    ...shown(photosWith(p, c)).map((x) => ({ id: x.id, item: 0, caption: x.caption?.trim() ?? '' })),
+  ]
+}
+/** The photos put with a certificate itself. A notice of a danger has those of the observation that it was made from before them: they are of the same thing. */
+export const photosWith = (p: Project, c: Certificate): Photo[] => [...(c.formId === 'danger' && c.data.of ? photosOn(p, { t: 'obs', id: str(c.data.of) }) : []), ...photosOn(p, { t: 'cert', id: c.id })]
+/** The photos put with a certificate itself go on to the one that is written to take its place, or back again: the one that went out has a list of its own of those that went with it. */
+function passPhotos(d: Project, from: ID, to: ID): void {
+  for (const x of d.photos ?? []) if (x.on.t === 'cert' && x.on.id === from) x.on = { ...x.on, id: to }
 }
 
 /** What differs from the certificate an amendment replaces: worked out while it is being written, kept as it was once it is issued. */
@@ -76,23 +88,24 @@ export function issueCert(d: Project, id: ID, s: Settings, form: FormDef, accept
   tellJob(d, c)
   delete c.gave
   delete c.apart
+  delete c.usual
   const photos = certPhotos(d, c)
   if (photos.length) c.photos = photos
   else delete c.photos
   if (c.replaces) c.changes = changesIn(d, c, form)
-  for (const sec of form.sections)
+  for (const sec of partsOn(form, c.data))
     if (sec.kind === 'fields')
       for (const f of sec.fields) {
         const v = f.auto ? boxValue(f, c.data, false) : undefined
         if (v !== undefined) c.data[f.id] = v
       }
   c.status = 'issued'
-  c.laid = 2
+  c.laid = form.laid === 2 ? 2 : LAID
   c.issued = today
   c.firstIssued ??= today
   c.snapshot = snapshotOf(s, c, form, new Date().toISOString())
-  // a Minor Works is for the one circuit it names, never for all of them
-  if (takesCircuits(c.formId) && c.formId !== 'meiwc' && !c.covers) c.whole = true
+  // a Minor Works is for the circuits it names, never for all of them
+  if (forWhole(c.formId) && !c.covers) c.whole = true
   const covers = settleCovers(d, c)
   if (covers) c.covers = covers
   if (accepted.length) c.accepted = accepted
@@ -157,6 +170,7 @@ export function dropCert(d: Project, id: ID): void {
   d.certificates = d.certificates.filter((c) => c.id !== id)
   const before = d.certificates.find((c) => c.id === gone.replaces)
   const after = d.certificates.filter((c) => c.replaces === id)
+  if (before) passPhotos(d, id, before.id)
   for (const c of after)
     if (before) c.replaces = before.id
     else delete c.replaces
@@ -174,13 +188,19 @@ export function dropCert(d: Project, id: ID): void {
 
 /** What was copied from another app, ready to go on as one of the forms here: on the list the form has, with anything more that was on theirs added to it. */
 export function onOwnForm(data: Record<string, unknown>): Record<string, unknown> {
-  const list = data[listKey(CODED)] as (string | CheckItem)[] | undefined
-  delete data[listKey(CODED)]
-  const more = (list ?? []).filter((x): x is CheckItem => typeof x !== 'string' && !x.head)
-  if (more.length) data[`extra:${CODED}`] = more.map((x, i): CheckItem => ({ no: `X${i + 1}`, text: [x.as, x.text].filter(Boolean).join(' '), ...(x.ref ? { ref: x.ref } : {}) }))
-  for (const [i, x] of more.entries()) {
-    data[chkKey(CODED, `X${i + 1}`)] = data[chkKey(CODED, x.no)]
-    delete data[chkKey(CODED, x.no)]
+  for (const key of Object.keys(data).filter((k) => k.startsWith(listKey('')))) {
+    const on = key.slice(listKey('').length)
+    // one of ours that was in the words of theirs is in our own again
+    const more = (data[key] as (string | CheckItem)[]).filter((x): x is CheckItem => typeof x !== 'string' && !x.head && /^o\d+$/.test(x.no))
+    delete data[key]
+    if (more.length) data[`extra:${on}`] = more.map((x, i): CheckItem => ({ no: `X${i + 1}`, text: [x.as, x.text].filter(Boolean).join(' '), ...(x.ref ? { ref: x.ref } : {}) }))
+    for (const [i, x] of more.entries())
+      for (const k of ITEM_KEYS) {
+        const was = `${k}:${on}:${x.no}`
+        if (data[was] === undefined) continue
+        data[`${k}:${on}:X${i + 1}`] = data[was]
+        delete data[was]
+      }
   }
   if (data.obs) data.obs = observations(data).map(({ n: _, board, ...o }) => ({ ...o, where: o.where || board || '' }))
   return data
@@ -222,7 +242,11 @@ export function amendCert(d: Project, id: ID): Certificate | undefined {
   if (old.about) copy.about = old.about
   if (old.notice) copy.notice = { ...old.notice }
   if (old.pulled) copy.pulled = { ...old.pulled }
+  // what was looked at and was right as it is still is, under the name of this one. It is signed afresh, so what was said about that is not carried on
+  const kept = Object.entries(old.checked ?? {}).flatMap(([k, x]) => (/:(unsigned|undated)$/.test(k) ? [] : [[k.replace(`:${old.id}:`, `:${copy.id}:`), clone(x)] as const]))
+  if (kept.length) copy.checked = Object.fromEntries(kept)
   d.certificates.splice(Math.max(0, d.certificates.indexOf(old)), 0, copy)
+  passPhotos(d, old.id, copy.id)
   return copy
 }
 
@@ -240,16 +264,18 @@ export interface Carry {
 }
 
 /** Sections that describe the job rather than record what was found. */
-const DETAIL_SECTIONS = new Set(['client', 'installation', 'system', 'charger', 'job', 'what', 'work', 'works', 'design', 'supply', 'particulars', 'earthing', 'instruments', 'extent', 'reason'])
-/** Boxes that are findings wherever they sit. */
-const FOUND = new Set(['ze', 'ipf', 'zeHow', 'polaritySupply', 'electrodeRa', 'mainTime', 'earthVerified', 'bondVerified', 'earthingAdequate', 'earthPresent', 'existingComments', 'wiringAge', 'alterations', 'alterationsAge', 'recordsAvailable', 'lastInspection'])
+const DETAIL_SECTIONS = new Set(['client', 'installation', 'system', 'charger', 'job', 'what', 'work', 'works', 'design', 'supply', 'particulars', 'earthing', 'instruments', 'extent', 'reason', 'related', 'array', 'inverter', 'premises', 'belongs', 'operator', 'owner', 'meter', 'cabling', 'protection'])
+/** Boxes that are findings wherever they sit, and lists of what was found. */
+export const FOUND = new Set(['ze', 'ipf', 'zeHow', 'polaritySupply', 'electrodeRa', 'mainTime', 'earthVerified', 'bondVerified', 'earthingAdequate', 'earthPresent', 'existingComments', 'wiringAge', 'alterations', 'alterationsAge', 'recordsAvailable', 'lastInspection', 'agreedWith', 'operationalLimitations', 'workCert', 'untested', 'faults', 'variations', 'pvVerify', 'meterReading', 'refInspection', 'refTest', 'refArrayInspection', 'refArrayTest', 'stringsIn', 'papers', 'dnoRef', 'mcsNo', ...['earthCondition', 'metCondition', 'cuCondition', 'wiringCondition', 'dangerWhere', 'dangerTime', 'risks'], ...['jobArrive', 'jobLeave', 'jobDone', 'jobRest', 'jobExtra', 'jobHours', 'jobCerts', 'jobComments'], ...['evSerial', 'evSmart', 'evSmartRegs', 'evDno', 'evDnoRef', 'evCert'], ...['visitType', 'visitTypeOther']])
 /** On a Minor Works certificate the one circuit sits in a section of its own: these of its boxes are the readings. */
-const MW_RESULTS = new Set(['r1r2', 'r2', 'ringR1', 'ringRn', 'ringR2', 'irV', 'irLL', 'irLE', 'polarity', 'zs', 'rcdMs', 'rcdBtn', 'afddBtn', 'spdOk', 'instMft'])
+export const MW_RESULTS = new Set(['r1r2', 'r2', 'ringR1', 'ringRn', 'ringR2', 'irV', 'irLL', 'irLE', 'polarity', 'zs', 'rcdMs', 'rcdBtn', 'afddBtn', 'spdOk', 'instMft'])
+/** What the list of lights is called on a test of all there is to them, and on the monthly one and the list of devices. */
+const LIGHTS = ['luminaires', 'fittings']
 /** Columns of the other tables that are results. */
-const TABLE_RESULTS = new Set(['ir', 'cont', 'earth', 'result', 'visual', 'voc', 'isc', 'irr', 'irV', 'irPos', 'irNeg', 'tested', 'linked', 'func', 'duration', 'notes', 'fuse'])
+export const TABLE_RESULTS = new Set(['ir', 'cont', 'earth', 'result', 'visual', 'voc', 'isc', 'irr', 'irV', 'irPos', 'irNeg', 'tested', 'linked', 'func', 'duration', 'notes', 'fuse', 'action', 'leak', 'rcdMs', 'polarity', 'works', 'lux', 'spl', 'done', 'weight', 'temp', 'vmp', 'imp', 'zs', 'lamp', 'charge', 'normal', 'minutes', 'test', 'which', 'safeguard', 'rectify', 'codes', 'label', 'state', 'invOk', 'loss', 'how', 'cert'])
 
 /** What an earlier certificate has that a form asks for too, as far as it is wanted. Never a signature, a date or anything that is counted. */
-function comesOver(src: Certificate, form: FormDef, carry: Carry): Record<string, unknown> {
+function comesOver(src: Certificate, form: FormDef, carry: Carry, was?: FormDef): Record<string, unknown> {
   const from = src.from ? onOwnForm(clone(src.data)) : src.data
   const data: Record<string, unknown> = {}
   const schedule = carry.schedule || carry.results
@@ -258,23 +284,23 @@ function comesOver(src: Certificate, form: FormDef, carry: Carry): Record<string
   for (const sec of form.sections) {
     if (sec.kind === 'fields') {
       for (const f of sec.fields) {
-        if (f.type === 'date' || f.auto || from[f.id] === undefined) continue
+        if (f.type === 'date' || f.auto || from[f.id] === undefined || (f.id === 'ze' && !sameZe(src.formId, form.id))) continue
         const [circuit, detail] = [sec.id === 'circuit', DETAIL_SECTIONS.has(sec.id)]
         const about = circuit ? schedule : carry.details
         if ((circuit ? MW_RESULTS.has(f.id) : FOUND.has(f.id) || !detail) ? carry.results : about) data[f.id] = from[f.id]
         else if (about && (circuit || detail) && notHere(from[f.id])) data[f.id] = 'N/A'
       }
     }
-    // the same number is another item on another form
-    if (sec.kind === 'checklist' && carry.obs && form.id === src.formId) {
-      for (const [k, v] of Object.entries(from)) if (k.startsWith(`chk:${sec.id}:`)) data[k] = v
-      for (const [k, v] of Object.entries(from)) if (k.startsWith(`say:${sec.id}:`)) data[k] = v
+    // the same number is another item on another form. What is only ticked where it applies says what the place is like, not what was found there, unless it is what was found or handed over
+    if (sec.kind === 'checklist' && (sec.pick && !FOUND.has(sec.id) ? carry.details : carry.obs) && form.id === src.formId) {
+      for (const [k, v] of Object.entries(from)) if (ITEM_KEYS.some((x) => k.startsWith(`${x}:${sec.id}:`))) data[k] = v
       if (from[`extra:${sec.id}`]) data[`extra:${sec.id}`] = clone(from[`extra:${sec.id}`])
       shortList(form.id, data)
     }
     if (sec.kind === 'observations' && carry.obs && from.obs) data.obs = clone(from.obs)
-    if (sec.kind === 'table' && schedule && from[tblKey(sec.id)]) {
-      const rowsIn = clone(from[tblKey(sec.id)]) as Row[]
+    if (sec.kind === 'table' && (FOUND.has(sec.id) ? carry.results : schedule)) {
+      const rowsIn = linesFor(sec, from, form.id === src.formId)
+      if (!rowsIn) continue
       data[tblKey(sec.id)] = carry.results ? rowsIn : rowsIn.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, TABLE_RESULTS.has(k) || sec.columns.find((c) => c.id === k)?.type === 'tick' || sec.columns.find((c) => c.id === k)?.type === 'date' ? without(v) : v])))
     }
     if (sec.kind === 'boards' && schedule && from.boards) {
@@ -293,11 +319,27 @@ function comesOver(src: Certificate, form: FormDef, carry: Carry): Record<string
       })
     }
     if (sec.kind === 'signatures' && carry.details)
-      for (const r of sec.roles) for (const part of ['name', 'position', 'company']) if (from[sigKey(r.id, part)] !== undefined) data[sigKey(r.id, part)] = from[sigKey(r.id, part)]
+      for (const r of sec.roles) for (const part of WHO_PARTS) if (from[sigKey(r.id, part)] !== undefined) data[sigKey(r.id, part)] = from[sigKey(r.id, part)]
+  }
+  if (was && carry.obs) itemsAcross(from, was, form, data)
+  // what a certificate of completion lists as departing from the standard is what is known to at every test after it
+  if (carry.details && asksFor(form, 'deviations') && !form.sections.some((s) => s.kind === 'table' && s.id === 'deviations') && !filled(data.deviations)) {
+    const known = rows(from, 'deviations').map((r) => [r.clause, r.detail].map((x) => str(x).trim()).filter(Boolean).join(': ')).filter(Boolean)
+    if (known.length) data.deviations = known.join('\n')
   }
   if (carry.results && from.exp) data.exp = from.exp
+  if (form.variant) data.variant = form.variant
   return data
 }
+/** The lines of a list that the other form has as well, with what this one asks of each. The lights of a building are the same ones on whichever list of them it has: nobody types them in twice. */
+function linesFor(sec: Extract<SectionDef, { kind: 'table' }>, from: Readonly<Record<string, unknown>>, whole: boolean): Row[] | undefined {
+  const had = [sec.id, ...(LIGHTS.includes(sec.id) ? LIGHTS : [])].find((id) => from[tblKey(id)])
+  const asked = (k: string) => whole || k === 'rid' || sec.columns.some((c) => c.id === k)
+  const list = had && (clone(from[tblKey(had)]) as Row[]).map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => asked(k))))
+  // two forms may have a table of the same name for different things
+  return list && list.some((r) => sec.columns.some((c) => c.id !== sec.numbered && str(r[c.id]))) ? list : undefined
+}
+const asksFor = (form: FormDef, id: string) => form.sections.some((s) => s.kind === 'fields' && s.fields.some((f) => f.id === id))
 
 const filled = (v: unknown) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length)
 
@@ -305,14 +347,22 @@ const filled = (v: unknown) => v !== undefined && v !== null && v !== '' && !(Ar
  * A new draft that starts from an earlier certificate, carrying over only
  * what was asked for. It never carries signatures, the dates beside them, any
  * other date, the issued state or the revision history. For another form,
- * `fresh` is a new one of that form for this job: what comes over goes on it.
+ * `fresh` is a new one of that form for this job: what comes over goes on it. `was`: the form the earlier one is on.
  */
-export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Project, s: Settings, fresh?: Certificate): Certificate {
-  const over = comesOver(src, form, carry)
-  if (fresh) return { ...fresh, data: { ...fresh.data, ...Object.fromEntries(Object.entries(over).filter(([, v]) => filled(v))) } }
+export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Project, s: Settings, fresh?: Certificate, was?: FormDef): Certificate {
+  const over = comesOver(src, form, carry, was)
+  if (fresh) {
+    const data = { ...fresh.data, ...Object.fromEntries(Object.entries(over).filter(([, v]) => filled(v))) }
+    // the one circuit of a Minor Works is a line of a schedule on another form, with as much of it as was asked for
+    if (was && (carry.schedule || carry.results)) circuitAcross(comesOver(src, was, carry), was, form, data, src.covers?.length === 1 ? src.covers[0] : undefined)
+    return { ...fresh, data }
+  }
   const now = new Date().toISOString()
   // there is one before it now, whatever that one had to say about its own
-  if (form.id === 'eicr') Object.assign(over, inspectedBefore(p))
+  const before = inspectedBefore(p)
+  if (form.id === 'eicr') Object.assign(over, before)
+  // a report by eye asks when it was, and nothing of its records
+  else if (form.id === 'visual' && before.lastInspection) over.lastInspection = before.lastInspection
   const cert: Certificate = { id: uid(), formId: form.id, number: nextNumber(form.prefix, p.certificates, s.certSeq).number, status: 'draft', created: now, updated: now, data: over }
   if ((carry.schedule || carry.results) && src.covers && !src.whole) cert.covers = [...src.covers]
   if (src.about) cert.about = src.about
@@ -323,7 +373,15 @@ export function copyCert(src: Certificate, form: FormDef, carry: Carry, p: Proje
 }
 
 /** Forms about the same installation, visit after visit: what one says of the place is as true for the next. */
-const KIN = [['eic', 'eicr'], ['fire-install', 'fire-commission', 'fire-service'], ['fire-domestic'], ['el-completion', 'el-periodic'], ['pat'], ['pv']]
+const KIN = [
+  ['eic', 'eicr', 'visual'],
+  ['fire-design', 'fire-install', 'fire-commission', 'fire-accept', 'fire-verify', 'fire-service', 'fire-modify', 'fire-devices'],
+  ['fire-domestic', 'fire-domestic-service'],
+  ['extinguishers'],
+  ['el-completion', 'el-small', 'el-existing', 'el-periodic', 'el-monthly', 'el-devices'],
+  ['pat'],
+  ['pv', 'pv-array', 'pv-inspect', 'pv-check', 'pv-handover', 'sseg'],
+]
 
 /** The certificates of a job that a new one of this form can start from, the likeliest first: none where the job itself has the circuits. */
 export function earlierOn(p: Project, formId: string): Certificate[] {
@@ -335,16 +393,16 @@ export function earlierOn(p: Project, formId: string): Certificate[] {
   return p.certificates.filter((c) => kin.includes(c.formId) && !c.file && !c.replacedBy).sort((a, b) => same(b) - same(a) || day(b).localeCompare(day(a)) || b.updated.localeCompare(a.updated))
 }
 
-/** Whether there is anything to ask before a new one of this form is started: which circuits or which piece of equipment it is for, or what it starts from. `of`: what it is about is known already. */
-export const asksFirst = (p: Project, formId: string, of?: ID): boolean => (takesCircuits(formId) && p.circuits.length > 0) || (!of && equipmentFor(p, formId).length > 1) || earlierOn(p, formId).length > 0
-
 /** What the work was, and what was agreed about it: not so the next time, but on an inspection that follows another. */
-const THE_WORK = ['extent', 'workType', 'departures', 'riskAssessment', 'permittedExceptions', 'reason', 'agreedLimitations', 'agreedWith', 'operationalLimitations']
+const THE_WORK = ['extent', 'workType', 'departures', 'departuresConstruction', 'departuresInspection', 'designShared', 'riskAssessment', 'permittedExceptions', 'reason', 'agreedLimitations', 'agreedWith', 'operationalLimitations']
 
 /** What an earlier certificate says of the place, for the next one there to start from: nothing that was read or found. */
 export function samePlace(src: Certificate, form: FormDef): Record<string, unknown> {
   const over = comesOver(src, form, { details: true, schedule: true, results: false, obs: false })
   if (takesCircuits(form.id) && !(form.id === 'eicr' && src.formId === 'eicr')) for (const id of THE_WORK) delete over[id]
+  // one that certifies work is about that work: how much of the place it was, and what it departs from, is not what one before
+  // it says. The ones for the stages of a fire alarm are for the same work, so only the next of the same stage is for another
+  if (asksFor(form, 'workIs') && (src.formId === form.id || form.id.startsWith('el-'))) for (const id of ['extent', 'workIs', 'deviations', tblKey('deviations')]) delete over[id]
   // an installation certificate is for new work: the boards are the same ones, and the circuits already on them are not what it is for
   if (form.id === 'eic' && over.boards) over.boards = boards(over).map((b) => ({ ...b, circuits: [] }))
   return Object.fromEntries(Object.entries(over).filter(([k, v]) => filled(v) && !k.startsWith('sig:')))
@@ -355,15 +413,22 @@ export function carryAcross(from: Readonly<Record<string, unknown>>, was: FormDe
   const filled = (v: unknown) => v !== undefined && v !== '' && v !== null
   const put = (k: string) => filled(from[k]) && void (onto[k] = clone(from[k]))
   for (const sec of form.sections) {
-    if (sec.kind === 'fields') for (const f of sec.fields) if (!f.auto) put(f.id)
+    if (sec.kind === 'fields') for (const f of sec.fields) if (!f.auto && (f.id !== 'ze' || sameZe(was.id, form.id))) put(f.id)
     if (sec.kind === 'boards') put('boards')
     if (sec.kind === 'observations') put('obs')
-    if (sec.kind === 'signatures') for (const r of sec.roles) for (const part of ['name', 'position', 'company']) put(sigKey(r.id, part))
+    if (sec.kind === 'signatures') for (const r of sec.roles) for (const part of WHO_PARTS) put(sigKey(r.id, part))
+    // the same form in another cut has the same lists, but for the one that it is another cut for
+    if (sec.kind === 'checklist' && was.id === form.id && was.sections.some((x) => x.id === sec.id)) for (const k of Object.keys(from)) if (k === `extra:${sec.id}` || ITEM_KEYS.some((x) => k.startsWith(`${x}:${sec.id}:`))) put(k)
     if (sec.kind === 'table') {
       const old = was.sections.find((x) => x.id === sec.id)
-      if (old?.kind === 'table' && old.columns.map((c) => c.id).join() === sec.columns.map((c) => c.id).join()) put(tblKey(sec.id))
+      const same = old?.kind === 'table' && old.columns.map((c) => c.id).join() === sec.columns.map((c) => c.id).join()
+      // the strings of a certificate for solar panels are on the report of them as well, which asks for more of each
+      const list = same ? undefined : linesFor(sec, from, false)
+      if (same) put(tblKey(sec.id))
+      else if (list) onto[tblKey(sec.id)] = list
     }
   }
+  itemsAcross(from, was, form, onto)
 }
 
 /** Started on the wrong form: it becomes the right one, where it is, with whatever has been filled in that the right one asks for too. */
@@ -373,10 +438,15 @@ export function changeForm(d: Project, id: ID, fresh: Certificate, was: FormDef,
   if (!old || old.status === 'issued') return
   const next = clone(fresh)
   carryAcross(old.data, was, form, next.data)
+  circuitAcross(old.data, was, form, next.data, next.covers?.[0])
+  workAcross(old.data, was, form, next.data, fresh.data.extent)
   // what the job took from it is still the same box, or the same observation, on the right form
   const on = new Set(sharedOn(form.id))
   const kept = (list: string[] | undefined) => list?.filter((x) => on.has(x) || (x.startsWith('obs:') && !!next.data.obs))
-  d.certificates[at] = { ...next, id: old.id, created: old.created, ...(old.gave ? { gave: kept(old.gave) } : {}), ...(old.apart ? { apart: kept(old.apart) } : {}) }
+  // and what was looked at, and was right as it is, still is. On the lists of another form the same number is another item
+  const lists = was.id === form.id ? [] : was.sections.flatMap((s) => (s.kind === 'checklist' ? [`:${s.id}:`] : []))
+  const fine = Object.entries(old.checked ?? {}).filter(([k]) => !lists.some((x) => k.includes(x)))
+  d.certificates[at] = { ...next, id: old.id, created: old.created, ...(old.gave ? { gave: kept(old.gave) } : {}), ...(old.apart ? { apart: kept(old.apart) } : {}), ...(fine.length ? { checked: clone(Object.fromEntries(fine)) } : {}) }
 }
 
 /** For a job duplicated as the start of another: no issued certificates go with it, and the drafts get numbers of their own and lose their signatures. */

@@ -4,7 +4,7 @@
 
 import type { Certificate } from '../model/types'
 
-const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+export const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 
 /** "10 years", "6 months", "5 yrs", "18 mths" → months. Nothing where no interval can be read. */
 export function intervalMonths(text: string): number | undefined {
@@ -37,11 +37,16 @@ export function dueFrom(c: Certificate): string | undefined {
   return signed[signed.length - 1]
 }
 
-/** The next inspection, test or visit the certificate recommends, yyyy-mm-dd. */
-export function nextDue(c: Certificate): string | undefined {
+/** Which layout it is printed on: one that was issued stays on the one it went out on, and one from before there was a second says nothing of it. */
+export const laidOn = (c: Partial<Pick<Certificate, 'laid' | 'from' | 'status'>>): number => c.laid ?? (c.from ? 2 : c.status === 'issued' ? 1 : 3)
+/** The last day that somebody signed for the work or the inspection. Whoever only received it may have signed long after. */
+const signedLast = (d: Certificate['data']): string | undefined => Object.entries(d).flatMap(([k, v]) => (/^sig:(?!customer:).*:date$/.test(k) && isDate(v) ? [v] : [])).sort().at(-1)
+
+/** What the certificate says of everything on it at once, yyyy-mm-dd: the date that whatever has none of its own goes by. */
+export function nextOfAll(c: Certificate): string | undefined {
   const d = c.data
   if (c.file) return isDate(c.file.due) ? c.file.due : undefined
-  if (c.formId === 'eicr') {
+  if (c.formId === 'eicr' || c.formId === 'visual') {
     if (isDate(d.nextInspectionDate)) return d.nextInspectionDate
     // one that says "5 years", and not a day: from the day it was inspected
     const months = intervalMonths(String(d.nextInspectionDate ?? ''))
@@ -50,10 +55,30 @@ export function nextDue(c: Certificate): string | undefined {
   }
   if (c.formId === 'eic') {
     const months = intervalMonths(String(d.nextInspection ?? ''))
-    const from = dueFrom(c)
+    const [out, seen] = [dueFrom(c), d['sig:inspection:date']]
+    // it says "not more than" so long: from the day it was inspected, as on a report, where it only went out later. One that went out before that was so says what it said then
+    const now = laidOn(c) === 3
+    const from = now && out && isDate(seen) && seen < out ? seen : out
     return months && from ? addMonths(from, months) : undefined
   }
-  return isDate(d.nextVisit) ? d.nextVisit : undefined
+  if (isDate(d.nextVisit)) return d.nextVisit
+  // or how long until then: from the day of the visit, where there was one
+  const months = intervalMonths(String(d.nextInterval ?? ''))
+  // or, as above, from the day it was signed for
+  const [out, seen] = [dueFrom(c), laidOn(c) === 3 ? signedLast(d) : undefined]
+  const from = isDate(d.visitDate) ? d.visitDate : seen && out && seen < out ? seen : out
+  return months && from ? addMonths(from, months) : undefined
+}
+
+/** The next inspection, test or visit the certificate recommends, yyyy-mm-dd. An item on a PAT certificate can have a date of its own, and somebody has to go again for the first of them, whatever is said of the rest. */
+export function nextDue(c: Certificate): string | undefined {
+  const all = nextOfAll(c)
+  return c.formId === 'pat' && !c.file ? [all, ...ownDays(c.data)].filter(isDate).sort()[0] : all
+}
+/** The dates that items have of their own: none of one that failed, as it is not used until it has passed, nor one that is before its test. */
+function ownDays(d: Certificate['data']): unknown[] {
+  const list = d['tbl:items']
+  return Array.isArray(list) ? list.flatMap((r: Record<string, unknown>) => (r.result !== 'Fail' && isDate(r.next) && r.next > String(r.date || d.visitDate || '') ? [r.next] : [])) : []
 }
 
 export type DueState = 'none' | 'ok' | 'soon' | 'overdue'

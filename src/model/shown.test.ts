@@ -31,14 +31,15 @@ describe('sharing one note', () => {
       { id: 'pic3', on: { t: 'point', id: pt.id }, taken: '', name: '' },
     ] as unknown as Project['photos']
     p.explains = [{ id: 'e1', name: 'Another job', created: '', steps: [] }]
+    p.checked = { 't:c1:zs': { by: 'Sam Carter', at: '2027-03-01T12:00:00.000Z', why: 'Seen on site', title: 'Cooker', text: 'Zs is high.' } }
     const d = lookCopy(p, { kind: 'note', id: n.id }, by)!
     expect(d.notebook?.map((x) => x.text)).toEqual(['A pipe lies here'])
     expect(d.photos?.map((x) => x.id)).toEqual(['pic1'])
     expect(d.points.length).toBe(p.points.length)
     expect(d.buildings.length).toBe(p.buildings.length)
     const said = JSON.stringify(d)
-    for (const word of ['Mrs Private', 'Secret Street', 'ZZ1 1ZZ', '960999', 'private@example.com', 'Hidden Road', 'ZZ9 9ZZ', 'Mr Upstairs', 'under the pot', 'Owes us', 'Another job']) expect(said, word).not.toContain(word)
-    for (const k of ['client', 'certificates', 'quote', 'quotes', 'extras', 'booked', 'explains', 'progress']) expect(k in d, k).toBe(false)
+    for (const word of ['Mrs Private', 'Secret Street', 'ZZ1 1ZZ', '960999', 'private@example.com', 'Hidden Road', 'ZZ9 9ZZ', 'Mr Upstairs', 'under the pot', 'Owes us', 'Another job', 'Sam Carter', 'Seen on site']) expect(said, word).not.toContain(word)
+    for (const k of ['client', 'certificates', 'quote', 'quotes', 'extras', 'booked', 'explains', 'progress', 'checked']) expect(k in d, k).toBe(false)
     expect(d.observations).toEqual([])
     // the job itself is as it was
     expect(p.client.name).toBe('Mrs Private')

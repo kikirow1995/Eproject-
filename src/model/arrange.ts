@@ -1,7 +1,7 @@
 // Putting a long list in order and under headings, so that what is wanted can be found in it: jobs,
 // certificates, quotes and invoices, all in the same way.
 
-import { certKind, kindAt, kindOfForm, kindsOn, lineShort, SIDE, sideOf, type Side } from '../certs/kinds'
+import { certKind, kindAt, kindOfForm, kindsOn, lineCut, lineShort, SIDE, sideOf, type Side } from '../certs/kinds'
 import { byName, folderOf, isAway, isPinned, pathName } from './filing'
 import { JOB_STATUSES, JOB_STATUS } from './progress'
 import type { Filing, JobStatus, ProjectMeta } from './types'
@@ -87,7 +87,7 @@ const SIDE_WORDS: Record<Side, string> = { build: 'build', certs: 'certificates 
 export function findJobs(rows: readonly ProjectMeta[], typed: string, f: Filing): ProjectMeta[] {
   if (!words(typed).length) return [...rows]
   return rows.filter((m) =>
-    hasWords(typed, [m.name, m.ref, m.siteAddress, m.postcode, m.postcode?.replace(/\s/g, ''), m.clientName, m.sharedBy, m.status && JOB_STATUS[m.status]?.label, pathName(f, folderOf(f, m.id)), isAway(f, m.id) && 'archive', SIDE_WORDS[sideOf(m)], ...(m.certs ?? []).flatMap((c) => [lineShort(c), c.no, certKind(kindOfForm(c.formId)).name]), ...(m.papers ?? []).flatMap((l) => [l.no, l.title, l.invoice?.no])].filter(Boolean).join(' ')),
+    hasWords(typed, [m.name, m.ref, m.siteAddress, m.postcode, m.postcode?.replace(/\s/g, ''), m.clientName, m.sharedBy, m.status && JOB_STATUS[m.status]?.label, pathName(f, folderOf(f, m.id)), isAway(f, m.id) && 'archive', SIDE_WORDS[sideOf(m)], ...(m.certs ?? []).flatMap((c) => [lineShort(c), lineCut(c), c.no, certKind(kindOfForm(c.formId)).name]), ...(m.papers ?? []).flatMap((l) => [l.no, l.title, l.invoice?.no])].filter(Boolean).join(' ')),
   )
 }
 

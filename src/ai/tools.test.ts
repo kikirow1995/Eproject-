@@ -44,7 +44,7 @@ describe('what the AI is told it can do, and what the app can', () => {
     expect([...said.CIRCUIT_TYPES].sort()).toEqual(CIRCUIT_TEMPLATES.map((t) => t.id).sort())
     for (const d of said.DEVICES) expect(OCPD_TYPE[d as keyof typeof OCPD_TYPE], d).toBeTruthy()
     for (const c of said.CABLES) expect(CABLE_TYPE[c as keyof typeof CABLE_TYPE], c).toBeTruthy()
-    for (const f of toolNamed('certificate').properties!.form.enum!) expect(FORM[f], f).toBeTruthy()
+    for (const f of ['eic', 'eicr', 'meiwc']) expect([toolNamed('certificate').properties!.form.description!.includes(` ${f} `), !!FORM[f]], f).toEqual([true, true])
     expect(toolNamed('work_out').properties!.sum.enum).toEqual([...SUMS])
     for (const k of toolNamed('work_out').properties!.kind.enum!) expect(CIRCUIT_KIND_LABEL[k as keyof typeof CIRCUIT_KIND_LABEL], k).toBeTruthy()
     for (const g of said.GROUND_KINDS) expect(readPlan({ outside: [{ kind: g, box: [0, 0, 4, 3] }] }).wrong, g).toEqual([])

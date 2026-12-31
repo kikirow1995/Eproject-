@@ -8,6 +8,7 @@ import { highestAny } from '../certs/numbering'
 import { shortList } from '../certs/schedules'
 import { merged, threeWays, tookIn } from './settle'
 import { settleAddresses } from './address'
+import { settleTicks } from './checked'
 import { findRoofWindow, settleAttics } from './attic'
 import { create } from 'zustand'
 import { keep, kept } from '../platform/kept'
@@ -121,6 +122,8 @@ export interface UI {
   /** The sheet for the supply is open, on the Circuits page: from the top, or at the sizes of its conductors. */
   supplySheet?: true | 'sizes'
   certId?: ID
+  /** The certificate that is open is being gone through the quick way, over the whole form. */
+  certQuick?: boolean
   /** Which folder the list of jobs is showing, or the archive; and which of the jobs in it. */
   jobsAt?: ID | 'away'
   jobsShow?: JobsShow
@@ -904,6 +907,7 @@ function upgrade(p: Project): Project {
     for (const n of d.notebook) n.on ??= { t: 'job' }
     keepRegister(d)
     settleAddresses(d)
+    settleTicks(d)
   })
 }
 
@@ -1486,6 +1490,8 @@ export const useStore = create<State>((set, get) => ({
     delete copy.status
     delete copy.booked
     delete copy.from
+    // nobody has looked at anything there yet
+    delete copy.checked
     // its first quote comes too, with a number of its own; what else was charged for on that job does not
     delete copy.quote
     delete copy.quotes
@@ -1653,6 +1659,8 @@ export const useStore = create<State>((set, get) => ({
         ...s.ui,
         // another page chosen: the way back to where this one was jumped to from is done with
         ...((patch.tab && patch.tab !== s.ui.tab) || (patch.screen && patch.screen !== s.ui.screen) ? { from: undefined } : {}),
+        // which way a certificate is being gone through is said of that one, and not of the next to be opened
+        ...('certId' in patch && patch.certId !== s.ui.certId ? { certQuick: undefined } : {}),
         ...patch,
         // what is in somebody's own words is proposed, and is not an item to put in
         ...(patch.tool === 'point' && (patch.placeKind ?? s.ui.placeKind) === OTHER ? { placeKind: 'socket2' } : {}),

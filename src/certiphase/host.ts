@@ -194,7 +194,7 @@ export interface Host {
     }
     /** Certificates completed in another app, turned into the company's own: here and there, as they are the same ones. One that has been taken off there is put there again. Only for the creator. */
     own?: {
-      /** What can be done with one: turned into their own, or back into the PDF it was. 'try': it is an EIC or EICR that does not look to be from the other app, or could not be looked at. Nothing, where it is none of these. */
+      /** What can be done with one: turned into their own, or back into the PDF it was. 'try': its PDF could not be looked at just now, and by what it is filed as it may be one from the other app. Nothing, where it is none of these. */
       look(cert: Held): Promise<'turn' | 'try' | 'back' | undefined>
       /** Which of these are only a PDF, by their ids here: whatever has been tried with them, and whether or not they are in EProject yet. What was made in EProject is their own already. */
       pdfs(certs: Held[]): string[]
@@ -202,8 +202,8 @@ export interface Host {
       check(cert: Held): Promise<boolean | undefined>
       /** Which of these were completed there and are still only a PDF, where nobody has said to leave them, by their ids here. */
       waiting(certs: Held[]): Promise<string[]>
-      /** Nothing, once it is their own and its new PDF is here. Otherwise what was in the way: not every PDF is one that can be read as a whole. `pdf`: the one it is of, chosen again by hand. */
-      turn(cert: Held, pdf?: Blob): Promise<NotTurned | undefined>
+      /** Nothing, once it is their own and its new PDF is here. Otherwise what was in the way: not every PDF is one that can be read as a whole. `pdf`: the one it is of, chosen again by hand. `look`: told how many things there are on it to be checked against the original. */
+      turn(cert: Held, pdf?: Blob, look?: (n: number) => void): Promise<NotTurned | undefined>
       back(there: string): Promise<void>
       leave(certs: Held[]): Promise<void>
       /** Open one there, with a way back here kept in sight. */

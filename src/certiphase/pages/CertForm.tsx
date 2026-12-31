@@ -98,7 +98,8 @@ export function CertForm({ job, client, was }: { job?: ID; client?: ID; was?: Ce
     setRead(some ? 'some' : 'none')
     if (!some) return
     if (got.kind) {
-      const listed = CERT_KINDS.includes(got.kind)
+      // one that was made in the app has the name that it goes by there, and the list takes it in
+      const listed = CERT_KINDS.includes(got.kind) || !!got.from
       fill(setKind, listed ? got.kind : OTHER, '')
       if (!listed) fill(setCalled, got.kind, '')
     }
@@ -288,11 +289,13 @@ function Turn({ of, file }: { of: Cert; file: Filed }) {
   const turn = async (pdf?: Blob) => {
     setBusy(true)
     setWhy(undefined)
-    const not = await own.turn(held, pdf).catch((e: Error): NotTurned => ({ why: e.message || 'Something went wrong.' }))
+    let looks = 0
+    const not = await own.turn(held, pdf, (n) => void (looks = n)).catch((e: Error): NotTurned => ({ why: e.message || 'Something went wrong.' }))
     setBusy(false)
     if (not) return setWhy(not)
     shut()
-    say('Converted to your own certificate')
+    // what there is to check is said on it there
+    say(`Converted to your own certificate${looks ? `, with ${looks === 1 ? 'one thing' : `${looks} things`} to check` : ''}`, looks && held.there ? { name: 'Check it', act: () => void leaveFor(() => own.open(held.there!), true).catch(oops) } : undefined)
   }
   const back = () =>
     sure({

@@ -2,25 +2,12 @@
 // what is due, waiting or just issued can be shown for every job at once. No forms are loaded for it.
 
 import { isSamePlace } from '../model/address'
-import type { Certificate, CertLine, Project } from '../model/types'
+import type { CertLine, Project } from '../model/types'
 import { coverSummary, movedOn } from './covers'
 import { stillDue } from './follow'
-import { REMEDIAL_DONE } from './names'
 import { certNo } from './numbering'
-import { observations, placeOn, str } from './schema'
-
-/** The result as far as it can be told without the form: what was said on it, or the codes on it, whichever is worse. */
-export function resultOf(c: Certificate): CertLine['result'] {
-  if (c.file) return c.file.result
-  if (c.formId === 'remedial') {
-    const v = str(c.data.remedialResult)
-    return v ? (v === REMEDIAL_DONE ? 'ok' : 'warn') : undefined
-  }
-  const codes = observations(c.data).map((o) => o.code)
-  if (c.formId === 'eicr' && codes.some((k) => k === 'C1' || k === 'C2' || k === 'FI')) return 'bad'
-  const said = str(c.data.overall)
-  return said ? (/unsat|fail/i.test(said) ? 'bad' : 'ok') : undefined
-}
+import { placeOn, str } from './schema'
+import { resultOf, tellBy } from './verdict'
 
 export function certLines(p: Project): CertLine[] {
   return p.certificates.map((c) => {
@@ -29,15 +16,19 @@ export function certLines(p: Project): CertLine[] {
     const covers = coverSummary(p, c)
     const client = str(c.data.clientName).trim()
     const address = placeOn(c.data)
+    const variant = str(c.data.variant)
     return {
       id: c.id,
       formId: c.formId,
+      ...(variant ? { variant } : {}),
       no: certNo(c),
       status: c.status,
       updated: c.updated,
       ...(c.issued ? { issued: c.issued } : {}),
       ...(due ? { due } : {}),
       ...(result ? { result } : {}),
+      // whether the fire alarm was left working is all that some of its services say, and the rest give the whole of it a result
+      ...(result && c.formId === 'fire-service' && str(c.data.overall).trim() && c.data.systemOperational !== 'No' ? { says: result === 'bad' ? 'UNSATISFACTORY' : 'SATISFACTORY' } : {}),
       ...(covers ? { covers } : {}),
       // only where they are not simply the job's
       ...(client && client !== p.client.name.trim() ? { client } : {}),
@@ -46,8 +37,9 @@ export function certLines(p: Project): CertLine[] {
       ...(c.file ? { file: c.file.kind || true, by: c.file.by ?? '' } : {}),
       ...(c.from ? { from: true as const } : {}),
       ...(c.status !== 'issued' && !c.replacedBy && movedOn(p, c) ? { moved: true as const } : {}),
-      ...(c.status === 'issued' && !c.replacedBy && c.notice?.needed && !c.notice.sent ? { notify: true as const } : {}),
-      ...(c.sent ? { sent: c.sent } : {}),
+      ...(tellBy(c) || (c.status === 'issued' && !c.replacedBy && c.notice?.needed && !c.notice.sent) ? { notify: true as const } : {}),
+      // only whom it went to last: the others are on the certificate
+      ...(c.sent ? { sent: { at: c.sent.at, ...(c.sent.to ? { to: c.sent.to } : {}) } } : {}),
     }
   })
 }

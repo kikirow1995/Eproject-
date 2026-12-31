@@ -12,6 +12,10 @@ export const noParty = (): Party => ({ name: '', address: '', postcode: '', phon
 /** The same name, however its capitals and spaces were typed. */
 export const nameKey = (name: string): string => name.trim().replace(/\s+/g, ' ').toLowerCase()
 
+const BUSINESS = /\b(ltd|limited|plc|llp|lettings?|estates?|properties|developments?|construction|builders?|council|school|academy|college|church|nhs|trust|surgery|hotel|group|services|management|association|company)\b|(?:&|\band) ?co\b/i
+/** Whether somebody the work is for is a firm and not a person, by the name. It is a guess, and only ever something to go by until it is put right. */
+export const isBusiness = (name: string): boolean => BUSINESS.test(name)
+
 type Job = Pick<ProjectMeta, 'name' | 'clientName' | 'siteAddress' | 'postcode'>
 
 /**

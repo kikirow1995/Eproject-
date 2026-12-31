@@ -6,7 +6,7 @@ import { addObservation, defaultSupply, newProject } from '../model/ops'
 import { boardSaid, saidOf, say, SUPPLY_BOXES } from '../model/supply'
 import type { Certificate, Project, Settings } from '../model/types'
 import { autofill, fieldIds, newCertificate } from './autofill'
-import { alike, differs, draftsFollow, figure, followCert, leaveApart, putOnJob, sayAll, SHARED, sharedOn, takeFromJob, unsaidFor } from './both'
+import { alike, differs, draftsFollow, figure, followCert, FOUND_THERE, leaveApart, putOnJob, sayAll, SHARED, sharedOn, takeFromJob, unsaidFor } from './both'
 import { movedOn, readingsMark } from './covers'
 import { FORM, FORMS } from './forms'
 import { circuitWords, jobSays, jobSums } from './gives'
@@ -176,14 +176,26 @@ describe('typed on a certificate', () => {
     const at = (id: string) => p.circuits.find((c) => c.boardId === id)!.id
     const first = p.boards.find((b) => b.fedBy === 'origin')!
     const a = start(p, 'meiwc', { scope: [at(first.id)] })
+    // what was read at the board is that board's, the first one as well, and never the Ze of the supply
+    const { ze } = p.supply
     p = type(p, a.id, { ze: '0.22' })
-    expect([p.supply.ze, p.boards.find((b) => b.id === first.id)!.zdb]).toEqual([0.22, undefined])
+    expect([p.supply.ze, p.boards.find((b) => b.id === first.id)!.zdb]).toEqual([ze, 0.22])
     if (!sub) return
     const b = newCertificate('meiwc', p, settings(), { scope: [at(sub.id)] })
     p = change(p, (d) => void d.certificates.push(b))
     delete (p.boards.find((x) => x.id === sub.id) as { zdb?: number }).zdb
     p = type(p, b.id, { ze: '0.51' })
-    expect([p.supply.ze, p.boards.find((x) => x.id === sub.id)!.zdb]).toEqual([0.22, 0.51])
+    expect([p.supply.ze, p.boards.find((x) => x.id === sub.id)!.zdb]).toEqual([ze, 0.51])
+    // one for several works is about the board that they are all on, and where they are on two it is about neither alone
+    const at2 = (...ids: string[]) => {
+      const c = newCertificate('meiwc-many', p, settings(), { scope: ids.map(at) })
+      p = change(p, (d) => void d.certificates.push(c))
+      p = type(p, c.id, { ze: '0.61' })
+      return [p.supply.ze, ...[first, sub].map((b) => p.boards.find((x) => x.id === b.id)!.zdb)]
+    }
+    for (const b of [first, sub]) p = change(p, (d) => void delete d.boards.find((x) => x.id === b.id)!.zdb)
+    expect(at2(first.id, sub.id)).toEqual([ze, undefined, undefined])
+    expect(at2(sub.id)).toEqual([ze, undefined, 0.61])
   })
 
   it('takes the first three ticks off a job from long ago, which nobody ever put on', () => {
@@ -397,6 +409,19 @@ describe('what was found', () => {
     expect([...cert(p, id).gave!].sort()).toEqual(['clientName', 'ze'])
     p = type(p, id, { clientName: 'Pat Lowe Ltd' })
     expect(p.client.name).toBe('Pat Lowe Ltd')
+  })
+
+  it('stays on the certificate alone where the form says that it is of that visit', () => {
+    expect([...FOUND_THERE].sort()).toEqual(FORMS.filter((f) => f.sections.some((s) => s.kind === 'observations' && s.own)).map((f) => f.id).sort())
+    let p = job()
+    const had = p.observations.length
+    const c = start(p, 'fire-service')
+    p = type(p, c.id, { obs: [{ code: 'C2', text: 'Battery past its date', where: 'Panel', item: '' }] })
+    expect(p.observations).toHaveLength(had)
+    expect(observations(cert(p, c.id).data)[0].oid).toBeUndefined()
+    p = change(p, (d) => issueCert(d, c.id, settings(), FORM['fire-service'], [], '2027-02-01'))
+    expect(p.observations).toHaveLength(had)
+    expect(observations(cert(p, c.id).data)).toHaveLength(1)
   })
 
   it('found since is for whoever is writing the report to bring in', () => {

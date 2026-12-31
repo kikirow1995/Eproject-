@@ -78,17 +78,20 @@ describe('a board', () => {
 
 describe('something on the asset register', () => {
   const asset = (name: string, category: AssetCategory = 'other', kind?: string) => ({ name, category, kind, w: 0.6, d: 0.6, ht: 0.85 })
+  /** Those that go by their kind alone. */
+  const KIND: Record<string, string> = { 'Fire extinguisher': 'fire-extinguisher', 'Fire blanket': 'fire-blanket' }
   it('is drawn as what it is called, or by the type it was given', () => {
     expect(assetLooks(asset('Washing machine'))).toBe('washer')
     expect(assetLooks(asset('Gas combi boiler', 'hvac'))).toBe('boiler')
     expect(assetLooks(asset('Fire alarm panel', 'fire'))).toBe('fire')
     expect(assetLooks(asset('Bay 4', 'ev', 'ev-post'))).toBe('ev')
+    expect(['fire-extinguisher', 'fire-blanket'].map((kind) => assetLooks(asset('By the door', 'fire', kind)))).toEqual(['extinguisher', 'blanket'])
     expect(assetLooks(asset('Something else'))).toBe('plain')
   })
   it('is no bigger than it was drawn on the plan, whatever it is', () => {
-    for (const name of ['Washing machine', 'Dishwasher', 'Fridge', 'Oven', 'Boiler', 'EV charger', 'Compressor', 'Heat pump', 'Hot water cylinder', 'Inverter', 'Server rack', 'Generator', 'Extract fan', 'Pillar drill', 'Fire alarm panel', 'Box'])
+    for (const name of ['Washing machine', 'Dishwasher', 'Fridge', 'Oven', 'Boiler', 'EV charger', 'Compressor', 'Heat pump', 'Hot water cylinder', 'Inverter', 'Server rack', 'Generator', 'Extract fan', 'Pillar drill', 'Fire alarm panel', 'Fire extinguisher', 'Fire blanket', 'Box'])
       for (const [w, d, ht] of [[0.6, 0.6, 0.85], [1.4, 0.4, 1.9]]) {
-        const { lo, hi } = reach(assetThing({ ...asset(name), w, d, ht }).pieces)
+        const { lo, hi } = reach(assetThing({ ...asset(name, 'other', KIND[name]), w, d, ht }).pieces)
         expect(lo[1]).toBeGreaterThan(-0.02)
         expect(hi[1]).toBeLessThan(ht + 0.3)
         expect(hi[0] - lo[0]).toBeLessThan(w + 0.12)

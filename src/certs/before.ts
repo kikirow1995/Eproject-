@@ -304,6 +304,7 @@ export const BOARD_BEFORE: FieldDef[] = [
 
 const EIC: FormDef = {
   id: 'eic',
+  laid: 1,
   title: 'Electrical Installation Certificate',
   short: 'EIC',
   prefix: 'EIC',
@@ -369,6 +370,7 @@ const EIC: FormDef = {
 
 const EICR: FormDef = {
   id: 'eicr',
+  laid: 1,
   title: 'Electrical Installation Condition Report',
   short: 'EICR',
   prefix: 'EICR',

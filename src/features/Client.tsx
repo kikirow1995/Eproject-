@@ -4,6 +4,7 @@
 import { Building2, Plus, ReceiptText } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { dueState } from '../certs/due'
+import { nextWord } from '../certs/names'
 import { inOneLine } from '../model/address'
 import { clientNamed } from '../model/party'
 import { owing, paperRows, STATE_WORD, type PaperKind } from '../model/papers'
@@ -108,7 +109,7 @@ const jobSays = (m: ProjectMeta) => [inOneLine(m.siteAddress, m.postcode) || 'No
 function Due({ x, today }: { x: CertLine; today: string }) {
   const s = dueState(x.due, today)
   if (s === 'none') return x.status === 'issued' ? null : <span className="chip">Draft</span>
-  return <span className={`chip ${s === 'overdue' ? 'bad' : s === 'soon' ? 'warn' : ''}`}>{s === 'overdue' ? 'Test was due' : 'Next test'} {fmtDate(x.due!)}</span>
+  return <span className={`chip ${s === 'overdue' ? 'bad' : s === 'soon' ? 'warn' : ''}`}>Next {nextWord(x.formId)} {s === 'overdue' ? 'was due ' : ''}{fmtDate(x.due!)}</span>
 }
 
 const Sum = ({ label, value, bad }: { label: string; value: number; bad?: boolean }) => (

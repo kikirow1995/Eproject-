@@ -13,6 +13,7 @@ import { applyMove, COL_NAME, planMove, sayFigure, type Move, type Side } from '
 import './certs.css'
 import { takesCircuits } from './covers'
 import { FORM } from './forms'
+import { formShort } from './names'
 import { certNo } from './numbering'
 
 const keyOf = (s: Side) => (s.t === 'cert' ? `cert:${s.id}` : s.t)
@@ -102,7 +103,7 @@ export default function AcrossSheet({ start, onClose }: { start?: AcrossStart; o
       {points && <option value="points">Highest reading at the points</option>}
       {list.map((c) => (
         <option key={c.id} value={`cert:${c.id}`}>
-          {FORM[c.formId].short} {certNo(c)}
+          {formShort(c.formId)} {certNo(c)}
           {c.status === 'issued' ? ' (issued)' : ''}
         </option>
       ))}

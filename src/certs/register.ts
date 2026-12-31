@@ -9,11 +9,12 @@ import { checkCertificate, checkCounts } from './check'
 import { coverSummary, movedOn } from './covers'
 import { dueState, type DueState } from './due'
 import { followedBy, stillDue } from './follow'
+import { dayInFull, judged, tellBy } from './front'
 import { FORM, formOf } from './forms'
 import { lineFile } from './kinds'
 import { REMEDIAL_DONE } from './names'
 import { certNo, duplicateNumbers, isDuplicate } from './numbering'
-import { allItems, chkKey, str, type FormDef } from './schema'
+import { allItems, chkKey, partsOn, str, type FormDef } from './schema'
 import { resultWord, statusChip, statusLabel } from './standing'
 
 export { followedBy, statusChip, statusLabel, stillDue }
@@ -30,11 +31,12 @@ export function remedialsFor(p: Project, report: Certificate): Certificate[] {
 
 /** An unsatisfactory report that nothing here says has been put right. */
 export const unsettled = (p: Project, c: Certificate): boolean =>
-  c.formId === 'eicr' && c.status === 'issued' && !c.replacedBy && outcomeOf(FORM.eicr, c)?.cls === 'bad' && !followedBy(p, c) && !remedialsFor(p, c).some((x) => x.status === 'issued' && x.data.remedialResult === REMEDIAL_DONE)
+  c.formId === 'eicr' && c.status === 'issued' && !c.replacedBy && judged(c)?.cls === 'bad' && !followedBy(p, c) && !remedialsFor(p, c).some((x) => x.status === 'issued' && x.data.remedialResult === REMEDIAL_DONE)
 
 /** The forms for work that may have to be notified. */
-export const mayNotify = (formId: string): boolean => formId === 'eic' || formId === 'meiwc'
-export const toNotify = (c: Certificate): boolean => mayNotify(c.formId) && c.status === 'issued' && !c.replacedBy && !!c.notice?.needed && !c.notice.sent
+export const mayNotify = (formId: string): boolean => formId === 'eic' || formId.startsWith('meiwc')
+/** Somebody has still to be told of it: building control, or the network operator. */
+export const toNotify = (c: Certificate): boolean => !!tellBy(c) || (mayNotify(c.formId) && c.status === 'issued' && !c.replacedBy && !!c.notice?.needed && !c.notice.sent)
 
 const daysFrom = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000)
 
@@ -50,11 +52,14 @@ export function attention(p: Project, c: Certificate, today = localToday(), dup 
   if (!p.shared) {
     if (isDuplicate(c, dup)) out.push(`Number ${c.number} is used twice`)
     if (c.status !== 'issued' && isStale(p, c)) out.push('The job has changed since this was filled in')
-    if (c.status === 'complete' && FORM[c.formId]) {
-      const n = checkCounts(checkCertificate(FORM[c.formId], c, p, today)).errors
+    const form = c.status === 'complete' && FORM[c.formId] ? formOf(c) : undefined
+    if (form) {
+      const n = checkCounts(checkCertificate(form, c, p, today)).errors
       if (n) out.push(`Marked complete, but ${n} thing${n === 1 ? ' has' : 's have'} to be put right before it can be issued`)
     }
-    if (toNotify(c)) {
+    const by = tellBy(c)
+    if (by) out.push(`The network operator has not been sent it yet, and the last day for it ${by < today ? 'was' : 'is'} ${dayInFull(by)}`)
+    else if (toNotify(c)) {
       const n = c.issued ? daysFrom(c.issued, today) : 0
       out.push(`Notifiable, and not notified yet${n > 0 ? `: issued ${n} day${n === 1 ? '' : 's'} ago` : ''}`)
     }
@@ -69,7 +74,7 @@ export function attention(p: Project, c: Certificate, today = localToday(), dup 
 }
 
 /** Whether every item on the form's inspection schedules has been given an outcome. */
-const allInspected = (form: FormDef, c: Certificate) => form.sections.every((s) => s.kind !== 'checklist' || allItems(s, c.data).every((i) => i.head || str(c.data[chkKey(s.id, i.no)])))
+const allInspected = (form: FormDef, c: Certificate) => partsOn(form, c.data).every((s) => s.kind !== 'checklist' || allItems(s, c.data).every((i) => i.head || str(c.data[chkKey(s.id, i.no)])))
 
 /**
  * The outcome in a word: the verdict of a report, or a pass or fail. The
@@ -78,19 +83,11 @@ const allInspected = (form: FormDef, c: Certificate) => form.sections.every((s) 
  * inspect may change that.
  */
 export function outcomeOf(form: FormDef, c: Certificate): { label: string; cls: string } | undefined {
-  if (c.file) return c.file.result && (c.file.result === 'bad' ? { label: 'UNSATISFACTORY', cls: 'bad' } : { label: 'SATISFACTORY', cls: 'ok' })
-  if (form.id === 'remedial') {
-    const v = str(c.data.remedialResult)
-    return v ? (v === REMEDIAL_DONE ? { label: 'Put right', cls: 'ok' } : { label: 'Part done', cls: 'warn' }) : undefined
-  }
-  const a = form.assess?.(c.data)
-  const o = str(c.data.overall)
-  // recorded codes settle it: C1, C2 or FI on the report is never shown as satisfactory
-  if (a?.level === 'bad') return { label: a.label, cls: 'bad' }
-  if (a && a.level !== 'warn' && c.status === 'draft' && !/unsat/i.test(o) && !allInspected(form, c)) return undefined
-  if (o) return { label: o, cls: /unsat|fail/i.test(o) ? 'bad' : a?.level === 'warn' ? 'warn' : 'ok' }
-  if (a && a.level !== 'none') return { label: a.label, cls: a.level === 'ok' ? 'ok' : 'warn' }
-  return undefined
+  const v = judged(c)
+  const a = c.file ? undefined : form.assess?.(c.data)
+  if (!a || v?.cls === 'bad') return v
+  if (a.level !== 'warn' && c.status === 'draft' && !allInspected(form, c)) return undefined
+  return v ?? (a.level === 'none' ? undefined : { label: a.label, cls: a.level })
 }
 
 export interface RegisterRow {
@@ -124,7 +121,7 @@ export interface Listed {
 
 export function listed(m: ProjectMeta, lines: readonly CertLine[] = m.certs ?? [], today = localToday()): Listed[] {
   return lines.flatMap((c) => {
-    const form = formOf({ formId: c.formId, file: lineFile(c) })
+    const form = formOf({ formId: c.formId, file: lineFile(c), data: { variant: c.variant } })
     if (!form) return []
     const outcome = resultWord(c)
     return [{ m, c, no: c.no || 'No number', form, state: c.status === 'issued' ? dueState(c.due, today) : 'none', ...(outcome ? { outcome } : {}) }]

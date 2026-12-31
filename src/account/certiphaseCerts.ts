@@ -4,7 +4,7 @@
 import type { CertRead, Issued } from '../certiphase/host'
 import { readIn } from '../certs/bring'
 import { EASYCERT } from '../certs/easycert'
-import { FORM } from '../certs/forms'
+import { formOf } from '../certs/forms'
 import { certTitle, OTHER } from '../certs/names'
 import { certNo } from '../certs/numbering'
 import { outcomeOf, stillDue } from '../certs/register'
@@ -13,7 +13,7 @@ import type { Certificate, Project } from '../model/types'
 import { KIND, kindSaid } from './certiphasePlan'
 
 const outcome = (c: Certificate): Issued['outcome'] => {
-  const form = FORM[c.formId]
+  const form = formOf(c)
   const cls = form && outcomeOf(form, c)?.cls
   return cls === 'bad' ? 'unsatisfactory' : cls === 'ok' ? 'satisfactory' : null
 }

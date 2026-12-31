@@ -123,6 +123,8 @@ export const CLEAR: Partial<UI> = {
   selection: null,
   labelRoom: undefined,
   certId: undefined,
+  // what is pointed at is on the form itself
+  certQuick: undefined,
   circuitDetail: undefined,
   supplySheet: undefined,
   assetId: undefined,

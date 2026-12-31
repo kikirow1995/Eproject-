@@ -566,13 +566,18 @@ export function readingText(kind: ReadingKind, v: number | undefined, dp?: numbe
   return kind === 'ohm' ? v.toFixed(dp ?? 2) : String(Number(v.toFixed(dp ?? (kind === 'ir' ? 2 : 0))))
 }
 
+/** A comma that marks off the thousands: "1,000". */
+export const THOUSANDS = /^(\D*[1-9]\d{0,2}),(\d{3})(?=\D*$)/
+/** An insulation reading without it. Nothing else that is measured comes to thousands, so in any other box a comma is a point. */
+export const plainIr = (typed: string): string => typed.replace(THOUSANDS, '$1$2')
+
 /**
  * What was typed in a reading box: a number, the letters the tester shows when
  * it is off the end of its scale, or a word in place of a reading. Undefined
  * for an empty box, null while it cannot be made out.
  */
 export function parseReading(kind: ReadingKind, typed: string): number | 'N/A' | 'LIM' | undefined | null {
-  const s = typed.trim().toUpperCase().replace(',', '.').replace(/\s*(M?[Ω\u2126]|M?OHMS?|MS)$/, '').trim()
+  const s = (kind === 'ir' ? plainIr(typed) : typed).trim().toUpperCase().replace(',', '.').replace(/\s*(M?[Ω\u2126]|M?OHMS?|MS)$/, '').trim()
   if (!s) return undefined
   if (/^N\.?\/?A\.?$/.test(s)) return 'N/A'
   if (/^LIM(ITATION)?$/.test(s)) return 'LIM'

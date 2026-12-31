@@ -43,7 +43,7 @@ export const GLIDE = 620
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** What scrolls, of everything something may be inside. */
-const SCROLLS = '.modal-body, .page, .inspector .body, .nav, .drawer-body, .go-list'
+const SCROLLS = '.modal-body, .page, .cert-main, .inspector .body, .nav, .drawer-body, .go-list'
 
 /** Scroll it, and only it, until something in it can be seen. */
 export function bringUp(el: Element): void {

@@ -231,7 +231,7 @@ function Customers({ all, list: buyers, q, show, onShow, onOpen, onAdd, onLone }
       const pack = all.packs.find((x) => x.customer_email === p.email)
       const jobs = jobsOf(all, p.email)
       // done already, and only to be written down, or due
-      const due = pack?.next_test && p.status !== 'removed' && (pack.next_test <= soon || isNewTest(pack, lastTest(jobs.map((j) => j.job)))) ? pack.next_test : undefined
+      const due = pack?.next_test && p.status !== 'removed' && (pack.next_test <= soon || isNewTest(pack, lastTest(jobs.map((j) => j.job), pack.test_every_months))) ? pack.next_test : undefined
       return { p, pack, due, status: m?.status, builds: jobs.length, stand: standOf({ off: p.status === 'removed', joined: !!p.agreed_at, free: p.free, status: m?.status }) }
     })
   }, [all, buyers])

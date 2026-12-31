@@ -7,6 +7,7 @@ import { boardDemand, boardZdb, incomingRating, rcdOf, resultFor } from '../elec
 import { findLevel } from '../elec/routes'
 import { roomNameAt } from '../geom/geom'
 import { inLines } from '../model/address'
+import { BOARD_KIND_LABEL } from '../model/catalog'
 import { isWritten, obsWhere, placeWords } from '../model/notes'
 import { circuitRef } from '../model/ops'
 import { anySaid, boardSaid, saidOf, ticked } from '../model/supply'
@@ -78,6 +79,9 @@ export function supplyOffer(p: Project): Record<string, unknown> {
 
 // ───────── Schedules ─────────
 
+/** The type of a device: the letter of a breaker, and gG for a BS 88 fuse. The older fuses have none. */
+const typeOf = (o: Circuit['ocpd']): string => (OCPD_TYPE[o.type].curves ? o.curve : o.type.startsWith('BS88') ? 'gG' : '')
+
 export function circuitRow(p: Project, c: Circuit): Row {
   const r = resultFor(p, c)
   const t = c.test ?? {}
@@ -104,7 +108,7 @@ export function circuitRow(p: Project, c: Circuit): Row {
     cpc: String(c.cpc),
     maxT: r ? String(r.within) : '',
     bs: dev.bs,
-    type: dev.curves ? c.ocpd.curve : c.ocpd.type.startsWith('BS88') ? 'gG' : '',
+    type: typeOf(c.ocpd),
     rating: String(c.ocpd.rating),
     ka: num(c.ocpd.ka || undefined),
     maxZs: num(r?.zsMax),
@@ -146,7 +150,7 @@ export function boardSays(p: Project, b: Board): Row {
     zdb: zeAt(p, b),
     ipf: b.ipf !== undefined ? num(b.ipf) : !feeder && st.pfc ? num(p.supply.pfc) : '',
     ocpdBs: feeder ? OCPD_TYPE[feeder.ocpd.type].bs : st.has('fuse') ? p.supply.fuseBs : '',
-    ocpdType: feeder ? (OCPD_TYPE[feeder.ocpd.type].curves ? feeder.ocpd.curve : 'N/A') : st.has('fuse') ? p.supply.fuseType : '',
+    ocpdType: feeder ? typeOf(feeder.ocpd) || 'N/A' : st.has('fuse') ? p.supply.fuseType : '',
     ocpdRating: feeder ? String(feeder.ocpd.rating) : st.has('fuse') ? String(p.supply.fuseRating) : '',
     rcdBs: mainIsRcd ? mainBsOf(b) : 'N/A',
     rcdType: mainIsRcd ? (b.mainRcdType ?? '') : 'N/A',
@@ -201,16 +205,32 @@ export function obsRow(p: Project, o: Observation): ObsRow {
 /** Nominal line voltage of a three-phase supply: 400 V on a 230 V system, never the 398 the sum comes to. */
 const lineVolts = (u0: number) => (u0 === 230 ? 400 : u0 === 240 ? 415 : Math.round(u0 * Math.sqrt(3)))
 
+/** Whether a circuit is on a board, or on one that is fed from it. */
+function isBehind(p: Project, id: ID, b: Board): boolean {
+  const seen = new Set<ID>()
+  for (let c = p.circuits.find((x) => x.id === id); c && !seen.has(c.id); ) {
+    if (c.boardId === b.id) return true
+    seen.add(c.id)
+    const at = p.boards.find((x) => x.id === c!.boardId)
+    c = p.circuits.find((x) => x.id === at?.fedBy)
+  }
+  return false
+}
+
 /**
  * The board with the main switch: the first one fed straight from the supply
  * that has circuits on it. A meter or an isolator drawn as a board is looked
- * past, to what comes after it.
+ * past, to what comes after it. `covers`: the circuits that a certificate is
+ * for, where it is not for all of them. A home with a unit of its own for a car
+ * charger has two main switches, and theirs is the one that they are behind.
  */
-export function mainBoard(p: Project): Board | undefined {
+export function mainBoard(p: Project, covers?: readonly ID[]): Board | undefined {
   const origin = p.boards.filter((b) => b.fedBy === 'origin')
   const after = (b: Board) => p.boards.filter((x) => p.circuits.some((c) => c.id === x.fedBy && c.boardId === b.id))
   const list = origin.flatMap((b) => (b.kind === 'meter' ? after(b) : [b]))
-  const real = list.filter((b) => b.kind !== 'isolator')
+  const all = list.filter((b) => b.kind !== 'isolator')
+  const theirs = covers && all.length > 1 ? all.filter((b) => covers.some((id) => isBehind(p, id, b))) : []
+  const real = theirs.length ? theirs : all
   return real.find((b) => p.circuits.some((c) => c.boardId === b.id)) ?? real[0] ?? list[0] ?? origin[0] ?? p.boards[0]
 }
 
@@ -237,9 +257,10 @@ function mainTrip(p: Project, main: Board): number | undefined {
 /**
  * What the job says for the boxes a certificate shares with it: who and where, the supply, and the main switch. Quick enough
  * to be asked at every key pressed, on the job as it is and as it was. The figures a new job starts with are not said by
- * anybody. The two forms with all the particulars get N/A for what this installation has nothing of.
+ * anybody. The two forms with all the particulars get N/A for what this installation has nothing of. `covers`: the circuits it is
+ * for, where that is not all of them.
  */
-export function jobSays(p: Project, formId = ''): Record<string, unknown> {
+export function jobSays(p: Project, formId = '', covers?: readonly ID[]): Record<string, unknown> {
   const sup = p.supply
   const st = supplyState(p)
   const offer = supplyOffer(p)
@@ -247,13 +268,14 @@ export function jobSays(p: Project, formId = ''): Record<string, unknown> {
   /** What the job holds for a box, where somebody has put it in or said that it is right. */
   const of = (k: SupplyBox, id: string) => (st.has(k) ? offer[id] : '')
   const yes = (v: boolean) => (v ? 'Yes' : '')
-  const main = mainBoard(p)
+  const main = mainBoard(p, covers)
   const known = !!main && boardSaid(main)
   const three = sup.phases === 3
   const tt = sup.earthing === 'TT' || sup.earthing === 'IT'
   const rod = (v: string) => (tt ? v : st.has('earthing') ? none : '')
   const rcd = main?.mainType === 'rcd'
   const ofRcd = (v: number | undefined) => (rcd ? num(v, 0) : known ? none : '')
+  const plain = known && !main.mainFuse && main.mainType === 'switch' ? none : ''
   return {
     clientName: p.client.name,
     clientAddress: inLines(p.client.address, p.client.postcode),
@@ -282,6 +304,7 @@ export function jobSays(p: Project, formId = ''): Record<string, unknown> {
     electrodeType: rod(sup.electrodeType),
     electrodeLocation: rod(sup.electrodeWhere ?? ''),
     electrodeRa: rod(measured('ohm', sup.electrodeRa, 1)),
+    electrodeMethod: rod(''),
     earthMaterial: of('earthCsa', 'earthMaterial'),
     earthCsa: of('earthCsa', 'earthCsa'),
     earthVerified: yes(ticked(sup, 'earthChecked')),
@@ -299,16 +322,19 @@ export function jobSays(p: Project, formId = ''): Record<string, unknown> {
     mainRating: known ? String(main.mainRating) : '',
     // a plain switch has no fuse in it, and nothing to set
     mainFuse: known ? (main.mainFuse ? String(main.mainFuse) : main.mainType === 'switch' ? none : '') : '',
+    mainType: plain,
+    mainKa: plain,
     mainVoltage: known ? (main.phases === 3 ? '400' : '230') : '',
     mainRcdType: main?.mainType === 'rcd' ? (main.mainRcdType ?? '') : ofRcd(undefined),
     mainIdn: ofRcd(main?.mainIdn),
     mainDelay: ofRcd(main?.mainDelay),
+    mainRcdKa: ofRcd(undefined),
   }
 }
 
 /** What has to be worked out from the drawing, the circuits and their readings, for the same boxes. */
-export function jobSums(p: Project, formId = ''): Record<string, unknown> {
-  const main = mainBoard(p)
+export function jobSums(p: Project, formId = '', covers?: readonly ID[]): Record<string, unknown> {
+  const main = mainBoard(p, covers)
   const demand = originDemand(p)
   const trip = main?.mainType === 'rcd' ? measured('ms', mainTrip(p, main)) : main && boardSaid(main) && (formId === 'eic' || formId === 'eicr') ? 'N/A' : ''
   return {
@@ -328,6 +354,48 @@ export function zeAt(p: Project, b: Board | undefined): string {
   return z.source === 'measured' || (z.source === 'origin' && supplyState(p).ze) ? measured('ohm', z.z) : ''
 }
 
+/** Where a board is and what it is, for a form with one box for both. */
+export const boardWhere = (p: Project, b: Board | undefined): string => (b ? [locationOf(p, b), BOARD_KIND_LABEL[b.kind]].filter(Boolean).join(' — ') : '')
+
+const MAIN_SWITCH: Record<Board['mainType'], string> = { switch: 'Isolator', rcd: 'RCD', fuse: 'Switch-fuse', mcb: 'Other', mccb: 'Other' }
+/**
+ * The consumer unit as a report by eye describes it: where it is and what is in it, as that was put in on the job. What it
+ * looked like is for whoever looked at it. `kinds`: what the form calls the devices, each with the standard it is known by.
+ */
+export function unitSays(p: Project, kinds: readonly string[]): Record<string, unknown> {
+  const b = mainBoard(p)
+  if (!b) return {}
+  const on = p.circuits.filter((c) => c.boardId === b.id && !/^spare\b/i.test(c.name.trim())).map((c) => ({ c, dev: OCPD_TYPE[c.ocpd.type], bs: circuitRow(p, c).rcdBs, rcd: rcdOf(c, b, p) }))
+  const kindOf = (bs: string) => kinds.find((k) => bs.startsWith(/\((.+)\)/.exec(k)?.[1] ?? '-')) ?? 'Other'
+  /** Each thing that is said of any of the circuits, once. */
+  const each = (of: (x: (typeof on)[number]) => unknown) => [...new Set(on.map(of))].filter(Boolean).map(String)
+  const has = each((x) => kindOf(x.dev.bs))
+  const main = boardSaid(b) ? MAIN_SWITCH[b.mainType] : ''
+  const n = on.filter((x) => x.rcd).length
+  return {
+    dbWhere: boardWhere(p, b),
+    mainSwitch: main,
+    mainSwitchOther: main === 'Other' ? 'Circuit-breaker' : '',
+    cuDevices: kinds.filter((k) => has.includes(k)).join('; '),
+    cuDevicesOther: each((x) => kindOf(x.dev.bs) === 'Other' && x.dev.label).join(', '),
+    cuBreakers: each((x) => kindOf(x.dev.bs) !== 'Other' && x.dev.curves && x.c.ocpd.curve).sort().join(', '),
+    cuRcd: !on.length ? '' : n === on.length ? 'Every circuit' : n ? 'Some circuits' : 'None',
+    cuRcdBs: each((x) => x.rcd && x.bs).join(', '),
+    cuRcdIdn: each((x) => x.rcd?.idn).join(', '),
+  }
+}
+
+/** Whether a board further up the supply has a surge device, or may have as nobody has said: what that one looks after is for whoever signs to say. */
+function surgeAbove(p: Project, b: Board): boolean {
+  const above = (x: Board) => p.boards.find((y) => y.id === p.circuits.find((c) => c.id === x.fedBy)?.boardId)
+  const seen = [b]
+  for (let up = above(b); up && !seen.includes(up); up = above(up)) {
+    if (up.spd || !boardSaid(up)) return true
+    seen.push(up)
+  }
+  return false
+}
+
 /** Values for a Minor Works certificate from one circuit. */
 export function minorWorksValues(p: Project, circuitId: ID): Record<string, unknown> {
   const c = p.circuits.find((x) => x.id === circuitId)
@@ -336,19 +404,27 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
   const row = circuitRow(p, c)
   const yes = (v: boolean | undefined) => (v === undefined ? '' : v ? 'Yes' : 'No')
   const rcd = rcdOf(c, b, p)
+  /** One that does not apply is left empty: its box is not there to be filled in. */
+  const own = (v: string) => (v === 'N/A' ? '' : v)
   return {
-    dbRef: b ? `${b.name} — ${locationOf(p, b)}` : '',
-    circuitRef: `${row.no}. ${c.name}`,
+    dbRef: b?.name ?? '',
+    dbWhere: boardWhere(p, b),
+    circuitNo: row.no,
+    circuitRef: c.name,
     devBs: row.bs,
     devType: row.type,
     devRating: row.rating,
     devKa: row.ka,
-    rcdBs: row.rcdBs === 'N/A' ? '' : row.rcdBs,
+    ring: c.kind === 'ring' ? 'Yes' : 'No',
+    rcdBs: own(row.rcdBs),
     rcdType: row.rcdType,
-    rcdIdn: row.rcdIdn === 'N/A' ? '' : row.rcdIdn,
-    rcdDelay: rcd?.delayed ? String((rcd.up ? rcd.up.board : b)?.mainDelay ?? '') : '',
+    rcdRating: own(row.rcdRating),
+    rcdIdn: own(row.rcdIdn),
+    // one that trips at 30 mA is not made with a time delay
+    rcdDelay: rcd?.delayed ? String((rcd.up ? rcd.up.board : b)?.mainDelay ?? '') : rcd?.idn && rcd.idn <= 30 ? 'N/A' : '',
     afddFitted: c.afdd ? 'Yes' : 'No',
-    spdFitted: b && boardSaid(b) ? (b.spd ? 'Yes' : 'No') : '',
+    spdFitted: !b || !boardSaid(b) ? '' : b.spd ? 'Yes' : surgeAbove(p, b) ? '' : 'No',
+    spdType: b && boardSaid(b) && b.spd ? b.spdType : '',
     refMethod: c.method,
     wiringType: `${row.wiring} (${CABLE_TYPE[c.cable].short})`,
     liveCsa: row.live,
@@ -356,17 +432,18 @@ export function minorWorksValues(p: Project, circuitId: ID): Record<string, unkn
     maxZs: row.maxZs,
     r1r2: row.r1r2,
     r2: row.r2only,
-    ringR1: row.r1,
-    ringRn: row.rn,
-    ringR2: row.r2,
+    ringR1: c.kind === 'ring' ? row.r1 : '',
+    ringRn: c.kind === 'ring' ? row.rn : '',
+    ringR2: c.kind === 'ring' ? row.r2 : '',
     irV: row.irV,
     irLL: row.irLL,
     irLE: row.irLE,
     polarity: yes(c.test?.polarity),
     zs: row.zs,
-    rcdMs: row.rcdMs,
-    rcdBtn: row.rcdBtn === 'N/A' ? 'N/A' : yes(c.test?.rcdButton),
-    afddBtn: c.afdd ? yes(c.test?.afddButton) : 'N/A',
+    rcdMs: rcd ? row.rcdMs : '',
+    rcdBtn: rcd ? yes(c.test?.rcdButton) : '',
+    afddBtn: c.afdd ? yes(c.test?.afddButton) : '',
+    spdOk: b?.spd && b.spdOk ? 'Yes' : '',
     // among them, that a Zs was worked out and not measured
     circuitRemarks: row.remarks,
     ...(row.exp ? { exp: row.exp.split(',').map((k) => MW_BOX[k]).join(',') } : {}),

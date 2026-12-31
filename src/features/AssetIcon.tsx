@@ -1,7 +1,7 @@
 // What each kind of asset looks like in a list, so that a register can be run down by eye.
 
 import {
-  AirVent, AlarmSmoke, ArrowDownToLine, BatteryCharging, Cctv, Cog, Droplets, EvCharger, Fan, Fence, Fuel, Gauge, Heater, Lamp, LampFloor, Lightbulb, LogOut, Package, PanelTop, Plug, Server, ShieldCheck, Signpost, Siren, SquareDashed, SunMedium, UtilityPole, Zap,
+  AirVent, AlarmSmoke, ArrowDownToLine, BatteryCharging, Cctv, Cog, Droplets, EvCharger, Fan, Fence, FireExtinguisher, Flame, Fuel, Gauge, Heater, Lamp, LampFloor, Lightbulb, LogOut, Package, PanelTop, Plug, Server, ShieldCheck, Signpost, Siren, SquareDashed, SunMedium, UtilityPole, Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { ASSET_CATEGORY } from '../model/catalog'
@@ -24,6 +24,8 @@ const KIND: Record<string, LucideIcon> = {
   generator: Fuel,
   'hook-up': Plug,
   'fire-panel': Siren,
+  'fire-extinguisher': FireExtinguisher,
+  'fire-blanket': Flame,
   ahu: AirVent,
   boiler: Heater,
   inverter: BatteryCharging,

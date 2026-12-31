@@ -1,11 +1,15 @@
 // Who signs, and with what: one press puts a person's name, position, signature and the day on every declaration that is
-// theirs, and somebody who has signed by hand can be kept so that the next time it is one press for them too.
+// theirs, somebody who has signed by hand can be kept so that the next time it is one press for them too, and another firm
+// can sign for a part of it.
 
 import { uid } from '../model/ops'
 import type { Engineer, Settings } from '../model/types'
-import { sigKey, str } from './schema'
+import { blank, FIRM_PARTS, mayBeUnsigned, rolesOn, sigKey, str, WHO_PARTS, type SectionDef, type SignRole } from './schema'
 
 type Data = Record<string, unknown>
+type Signs = Extract<SectionDef, { kind: 'signatures' }>
+/** All there is to a signature. */
+const ALL_OF_IT = [...WHO_PARTS, 'date', 'signature']
 
 const plain = (v: unknown) => str(v).trim().replace(/\s+/g, ' ').toLowerCase()
 
@@ -13,14 +17,26 @@ const plain = (v: unknown) => str(v).trim().replace(/\s+/g, ' ').toLowerCase()
 export const waitingFor = (d: Data, roles: readonly string[], e: Pick<Engineer, 'name'>): string[] =>
   roles.filter((r) => !str(d[sigKey(r, 'signature')]) && (!plain(d[sigKey(r, 'name')]) || plain(d[sigKey(r, 'name')]) === plain(e.name)))
 
-/** Signed by this person. A date that is there already is the day they said, and stays. */
+/** What they have signed with here by hand, where they are the one named on it or nobody is yet. */
+const byHand = (d: Data, role: string, e: Pick<Engineer, 'name'>): string => (!plain(d[sigKey(role, 'name')]) || plain(d[sigKey(role, 'name')]) === plain(e.name) ? str(d[sigKey(role, 'signature')]) : '')
+/** Whether all of these are signed once `signAs` has been done, and not only named. */
+export const willSign = (d: Data, roles: readonly string[], e: Engineer): boolean => roles.every((r) => !!e.signature || !!byHand(d, r, e))
+
+/**
+ * Signed by this person, or only named where how they sign is not kept: the day is put in when they do. One who has signed by
+ * hand and then says who they are has signed. A date that is there already is the day they said, and stays, but for the day
+ * that somebody else signed: that goes with their signature.
+ */
 export function signAs(d: Data, roles: readonly string[], e: Engineer, company: string, day: string): void {
   for (const r of roles) {
+    const mine = byHand(d, r, e)
+    if (str(d[sigKey(r, 'signature')]) && !mine) d[sigKey(r, 'date')] = ''
+    const signature = e.signature || mine
     d[sigKey(r, 'name')] = e.name
     d[sigKey(r, 'position')] = e.position
-    d[sigKey(r, 'signature')] = e.signature
+    d[sigKey(r, 'signature')] = signature
     d[sigKey(r, 'company')] = company
-    if (!d[sigKey(r, 'date')]) d[sigKey(r, 'date')] = day
+    if (signature && !d[sigKey(r, 'date')]) d[sigKey(r, 'date')] = day
   }
 }
 
@@ -36,4 +52,31 @@ export function keepPerson(s: Settings, name: string, position: string, signatur
   const e = s.engineers.find((x) => plain(x.name) === plain(name))
   if (e) e.signature ||= signature
   else s.engineers.push({ id: uid(), name: name.trim(), position: position.trim(), signature })
+}
+
+/** Nobody has put anything in for this one yet. */
+export const nobodyYet = (d: Data, role: string): boolean => ALL_OF_IT.every((k) => blank(d[sigKey(role, k)]))
+
+/** One person signs for all that has to be signed, and does so once: what that says, and the declarations it stands for. Whoever may sign besides them, as the customer does, has a place of their own. */
+export function asOne(sec: Signs, d: Data): { role: SignRole; ids: string[] } | undefined {
+  const must = rolesOn(sec, d).filter((r) => !mayBeUnsigned(r))
+  if (!sec.one || must.length < 2) return undefined
+  const [first, ...others] = must
+  const same = str(d[sigKey(first.id, 'name')]).trim() && others.every((r) => ALL_OF_IT.every((k) => str(d[sigKey(r.id, k)]) === str(d[sigKey(first.id, k)])))
+  return same ? { role: sec.one, ids: must.map((r) => r.id) } : undefined
+}
+
+/** Another firm signs for this part: it is named, or something of it is put in. */
+export const firmSigns = (d: Data, role: string, ours: string): boolean => {
+  const by = plain(d[sigKey(role, 'company')])
+  return (!!by && by !== plain(ours)) || FIRM_PARTS.some(([part]) => !blank(d[sigKey(role, part)]))
+}
+/** It is one of ours who signs for it after all. */
+export function firmOff(d: Data, roles: readonly string[]): void {
+  for (const r of roles) for (const part of ['company', ...FIRM_PARTS.map(([x]) => x)]) if (d[sigKey(r, part)]) d[sigKey(r, part)] = ''
+}
+
+/** What one person put on the declaration they have signed, on these as well. */
+export function signToo(d: Data, from: string, roles: readonly string[]): void {
+  for (const r of roles) for (const k of ALL_OF_IT) if (d[sigKey(from, k)] || d[sigKey(r, k)]) d[sigKey(r, k)] = d[sigKey(from, k)] ?? ''
 }

@@ -5,7 +5,7 @@ import { create } from 'zustand'
 import { importFile } from '../model/backup'
 import { useStore } from '../model/store'
 import type { ID } from '../model/types'
-import { holdsPdf, isPdf } from '../platform/pdf'
+import { holdsPdf, isPdf } from '../platform/isPdf'
 import type { CertParcel } from './bring'
 
 export interface Asked {

@@ -3,6 +3,7 @@ import { fakeDevice, openApp, settle } from '../platform/fakeDevice'
 import type { Certificate, ProjectMeta } from '../model/types'
 import type { Details, Incoming } from './bring'
 import type { Copied } from './convert'
+import { LAID } from './names'
 
 const PDF = '%PDF-1.4 made up'
 const job = (id: string, name: string, siteAddress: string, more: Partial<ProjectMeta> = {}) => ({ id, name, siteAddress, counts: {}, pictures: [], ...more }) as unknown as ProjectMeta
@@ -73,8 +74,8 @@ describe('bringing certificates in', () => {
   it('keeps one that cannot be opened here just as it came', async () => {
     const a = await app()
     const pdf = await import('../platform/pdf')
-    for (const [password, shut] of [[true, 'password'], [false, 'unread']] as const) {
-      vi.spyOn(pdf, 'openPdf').mockRejectedValueOnce(new pdf.Shut(password))
+    for (const [why, shut] of [[new pdf.Shut(true), 'password'], [new pdf.Shut(false), 'unread'], [new pdf.NeedsSignal(), 'signal']] as const) {
+      vi.spyOn(pdf, 'openPdf').mockRejectedValueOnce(why)
       const x = await a.readIn([new File([PDF], 'EICR 20418.pdf', { type: 'application/pdf' })])
       expect(x.wrong).toBeUndefined()
       expect(x.pdf).toMatchObject({ pages: 0, read: false, shut })
@@ -106,6 +107,22 @@ describe('bringing certificates in', () => {
     expect((await a.alreadyHere()).marks.get('mT-100')).toMatchObject({ job: p.id, cert: c.id })
     await a.takeBack(got)
     expect(a.S().index).toEqual([])
+  })
+
+  it('comes in once where the same file is in the list twice, unless it is said to be wanted twice, and is no copy of another with its number', async () => {
+    const { file, leftOut, twinOf, oneNumber } = await app()
+    const [first, other, twin] = [file(EICR), file({ ...EICR, number: 'T-101' }), file(EICR)]
+    const list = [first, other, twin]
+    expect(list.map((x) => twinOf(x, list)?.key)).toEqual([undefined, undefined, first.key])
+    expect(twinOf({ ...twin, both: true }, list)).toBeUndefined()
+    // with the first of them gone, the second is not a second one
+    expect(twinOf(twin, [other, twin])).toBeUndefined()
+    // and why fewer come in than were picked is said above them all
+    const here = { ...other, out: true }
+    expect([list, [first, other], [first, here], [here, first, twin], [here, { ...first, out: true }], [here]].map(leftOut)).toEqual(['One of the 3 is the same file as another in the list, so it stays out.', '', 'One of the 2 is here already, so it stays out.', '2 of the 3 are here already or the same file as another in the list, so they stay out.', 'They are all here already, so there is nothing to bring in.', ''])
+    // sent out again under the same number, it is another file
+    const sent = { ...file({ ...EICR, number: ' t-100' }), pdf: { ...first.pdf!, mark: 'other' } }
+    expect([twinOf(sent, [first, sent]), oneNumber(first, sent), oneNumber(first, other), oneNumber(file({}), file({}))]).toEqual([undefined, true, false, false])
   })
 
   it('goes on the open job, or on one that is not open, and comes off again', async () => {
@@ -179,6 +196,49 @@ describe('bringing certificates in', () => {
     expect(new Set(b.S().project!.certificates.map((y) => y.id)).size).toBe(2)
   })
 
+  it('takes the observation that a notice of a danger was made from along with it, and the photos of that', async () => {
+    const a = await app()
+    const { newCertificate } = await import('./autofill')
+    const { certPhotos } = await import('./life')
+    await a.S().createProject('The job')
+    a.S().mutate((d) => {
+      d.observations.push({ id: 'o1', code: 'C1', text: 'Front missing from the board', where: 'Hall', created: '', resolved: false } as (typeof d.observations)[number])
+      d.photos = [{ id: 'pic', on: { t: 'obs', id: 'o1' }, created: '', w: 1, h: 1 }]
+    })
+    await a.putPicture('pic', 'data:image/jpeg;base64,abcd')
+    const parcel = JSON.parse(JSON.stringify(await a.parcelOf(newCertificate('danger', a.S().project!, a.S().settings, { of: 'o1' }), a.S().project!)))
+
+    fakeDevice()
+    const b = await app()
+    const got = await b.bringIn([b.incomingOf(parcel, 'danger.json')])
+    await b.S().openProject(got.made[0])
+    const p = b.S().project!
+    expect(certPhotos(p, p.certificates[0])).toEqual([{ id: 'pic', item: 0, caption: '' }])
+    expect(await b.getPicture('pic')).toBe('data:image/jpeg;base64,abcd')
+  })
+
+  it('goes to a file with what was looked at on it for as long as it is a draft, and without that once it is issued', async () => {
+    const a = await app()
+    const { newCertificate } = await import('./autofill')
+    await a.S().createProject('The job')
+    const p = a.S().project!
+    const c: Certificate = {
+      ...newCertificate('eicr', p, a.S().settings),
+      number: 'EICR-0041',
+      checked: { 'look:ze': { by: 'Sam Carter', at: '2027-01-10T09:00:00.000Z', why: 'A long run from the street', title: 'Ze', text: 'Ze is high.' } },
+      accepted: ['Ze is high.'],
+      away: ['No number for the board.'],
+    }
+    const kept = async (x: Certificate) => {
+      const { certificate } = await a.parcelOf(x, p)
+      return ['checked', 'accepted', 'away'].filter((k) => k in certificate)
+    }
+    expect(await kept(c)).toEqual(['checked', 'accepted', 'away'])
+    expect(await kept({ ...c, status: 'issued' })).toEqual([])
+    // and nothing is taken off the one on the job
+    expect(Object.keys(c.checked!)).toEqual(['look:ze'])
+  })
+
   it('goes out in a backup with its PDF, and nothing that is neither a picture nor a PDF comes in', async () => {
     const a = await app()
     await a.bringIn([a.file(EICR)])
@@ -229,6 +289,8 @@ describe('one made in another app that can be turned into one here', () => {
     data: { clientName: 'Pat', clientPhone: '01632 960102', siteAddress: '7 Example Terrace\nSampleton\nZZ1 2AB', overall: 'UNSATISFACTORY', nextInspectionDate: '5 Years', inspDateFrom: '2025-03-12', boards: [] },
     from: { app: 'Tysoft EasyCert', standard: 'BS 7671:2018 as amended to 2024' },
     photos: [{ data: 'data:image/jpeg;base64,AAAA', caption: 'Meter' }],
+    by: { name: 'Sam Carter', position: 'Engineer' },
+    right: [],
     see: [],
   }
   /** One of them picked to come in. */
@@ -245,7 +307,7 @@ describe('one made in another app that can be turned into one here', () => {
     await a.S().openProject(got.done[0].job)
     const p = a.S().project!
     const [c] = p.certificates
-    expect(c).toMatchObject({ formId: 'eicr', number: '000100325001', status: 'issued', issued: '2025-03-12', laid: 2, from: { app: 'Tysoft EasyCert', pdf: { name: 'theirs.pdf', pages: 2 } }, photos: [{ item: 0, caption: 'Meter' }] })
+    expect(c).toMatchObject({ formId: 'eicr', number: '000100325001', status: 'issued', issued: '2025-03-12', laid: LAID, from: { app: 'Tysoft EasyCert', pdf: { name: 'theirs.pdf', pages: 2 } }, photos: [{ item: 0, caption: 'Meter' }] })
     expect(c.file).toBeUndefined()
     // typed once: the job has them too
     expect(p.client).toMatchObject({ name: 'Pat', phone: '01632 960102' })

@@ -3,6 +3,7 @@
 
 import { lineTitle } from '../certs/kinds'
 import { dueState } from '../certs/due'
+import { nextWord } from '../certs/names'
 import { inOneLine } from './address'
 import { byName, isAway } from './filing'
 import { bookedWord, daysOf, daysTo, dayTitle, dayWord } from './dates'
@@ -103,7 +104,7 @@ export function toDo(index: readonly ProjectMeta[], f: Filing, today: string, pu
           key: `test:${c.id}:${c.due}`,
           m,
           about: 'test',
-          title: `${late ? 'Next test was due' : 'Next test due'} ${dayWord(c.due, today)}`,
+          title: `Next ${nextWord(c.formId)} ${late ? 'was due' : 'due'} ${dayWord(c.due, today)}`,
           say: [certName(c), c.client || m.clientName, inOneLine(c.address ?? m.siteAddress)].filter(Boolean).join(' · '),
           tone: late ? 'warn' : undefined,
           next: reach ? { does: 'tell', label: 'Tell them', cert: c.id } : { does: 'cert', label: 'Look at it', cert: c.id },

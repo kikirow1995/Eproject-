@@ -5,25 +5,63 @@
 import type { Certificate } from '../model/types'
 import { certNo } from './numbering'
 
+/** The layout that certificates go out on now. One that has gone out keeps the one it went out on: see `layoutOf` in forms.ts. */
+export const LAID = 3
+
 export const FORM_NAME: Record<string, { short: string; title: string }> = {
   eic: { short: 'EIC', title: 'Electrical Installation Certificate' },
   eicr: { short: 'EICR', title: 'Electrical Installation Condition Report' },
   meiwc: { short: 'Minor Works', title: 'Minor Electrical Installation Works Certificate' },
+  'meiwc-many': { short: 'Minor Works, several', title: 'Minor Electrical Installation Works Certificate — Multiple Works' },
+  visual: { short: 'Visual condition report', title: 'Domestic Visual Condition Report' },
   remedial: { short: 'Remedial work', title: 'Confirmation of Remedial Work' },
+  'fire-design': { short: 'Fire alarm design', title: 'Fire Detection and Fire Alarm System — Design Certificate' },
   'fire-install': { short: 'Fire alarm installation', title: 'Fire Detection and Fire Alarm System — Installation Certificate' },
   'fire-commission': { short: 'Fire alarm commissioning', title: 'Fire Detection and Fire Alarm System — Commissioning Certificate' },
+  'fire-accept': { short: 'Fire alarm acceptance', title: 'Fire Detection and Fire Alarm System — Acceptance Certificate' },
+  'fire-verify': { short: 'Fire alarm verification', title: 'Fire Detection and Fire Alarm System — Verification Certificate' },
+  'fire-modify': { short: 'Fire alarm extension or change', title: 'Fire Detection and Fire Alarm System — Extension or Modification Certificate' },
+  'fire-devices': { short: 'Fire alarm device list', title: 'Fire Detection and Fire Alarm System — Device List' },
   'fire-service': { short: 'Fire alarm service', title: 'Fire Detection and Fire Alarm System — Inspection and Servicing Certificate' },
-  'fire-domestic': { short: 'Domestic smoke alarms', title: 'Domestic Fire Detection and Alarm System — Installation and Commissioning Certificate' },
+  'fire-domestic': { short: 'Domestic smoke alarms', title: 'Domestic Fire Detection and Alarm System — Design, Installation and Commissioning Certificate' },
+  'fire-domestic-service': { short: 'Domestic smoke alarm service', title: 'Domestic Fire Detection and Alarm System — Inspection and Servicing Report' },
+  extinguishers: { short: 'Fire extinguishers', title: 'Portable Fire Extinguishers — Service Report' },
   'el-completion': { short: 'Emergency lighting completion', title: 'Emergency Lighting — Completion Certificate' },
+  'el-small': { short: 'Emergency lighting, small new', title: 'Emergency Lighting — Completion Certificate for Small New Installations' },
+  'el-existing': { short: 'Emergency lighting, existing site', title: 'Emergency Lighting — Compliance Certificate for an Existing Site' },
+  'el-monthly': { short: 'Emergency lighting monthly', title: 'Emergency Lighting — Monthly Service Report' },
+  'el-devices': { short: 'Emergency lighting device list', title: 'Emergency Lighting — Device List' },
   'el-periodic': { short: 'Emergency lighting test', title: 'Emergency Lighting — Periodic Inspection and Test Certificate' },
   ev: { short: 'EV charge point', title: 'Electric Vehicle Charging Equipment — Installation Checklist and Record' },
-  pv: { short: 'Solar PV', title: 'Solar PV System — Verification Certificate and Array Test Report' },
+  pv: { short: 'Solar PV', title: 'Solar PV System — Verification Certificate' },
+  'pv-array': { short: 'Solar PV array test', title: 'Solar PV Array Test Report' },
+  'pv-inspect': { short: 'Solar PV inspection', title: 'Solar PV System — Inspection Report' },
+  'pv-check': { short: 'Solar PV check list', title: 'Solar PV Installation Check List' },
+  'pv-handover': { short: 'Solar PV handover', title: 'Solar PV Client Handover Certificate' },
+  sseg: { short: 'Generation notice (G98, G99)', title: 'Small-scale Embedded Generation — Installation and Commissioning Confirmation' },
   danger: { short: 'Danger notice', title: 'Electrical Danger Notification' },
   isolation: { short: 'Safe isolation', title: 'Safe Isolation Record' },
   risk: { short: 'Risk assessment', title: 'Point-of-Work Risk Assessment' },
   handover: { short: 'Job sheet', title: 'Job Completion and Handover Record' },
-  pat: { short: 'PAT register', title: 'In-Service Inspection and Testing of Electrical Equipment — Register' },
+  pat: { short: 'PAT testing', title: 'PAT Testing Certificate — In-Service Inspection and Testing of Electrical Equipment' },
+  'sheet-board': { short: 'Extra board', title: 'Continuation Sheet — Circuit Details and Test Results' },
+  'sheet-deviations': { short: 'More deviations', title: 'Continuation Sheet — Deviations from the Standard' },
+  'sheet-comments': { short: 'More comments', title: 'Continuation Sheet — General Comments' },
+  'sheet-observations': { short: 'More observations', title: 'Continuation Sheet — Observations and Recommendations' },
 }
+/** What the next one after it is: an inspection, a service or a test. */
+const NEXT: Record<string, 'inspection' | 'service' | 'test'> = {
+  eic: 'inspection', eicr: 'inspection', visual: 'inspection', pv: 'inspection', 'pv-inspect': 'inspection',
+  'fire-service': 'service', 'fire-domestic': 'test', 'fire-domestic-service': 'service', extinguishers: 'service',
+  // there is a short test every month whatever the first three say, so the day on them is not that of the next test
+  'el-completion': 'inspection', 'el-small': 'inspection', 'el-existing': 'inspection', 'el-periodic': 'inspection', 'el-monthly': 'test', pat: 'test',
+}
+export const nextKind = (formId: string): 'inspection' | 'service' | 'test' | undefined => NEXT[formId]
+/** The same for a list, where one from outside is listed as well, and nobody knows what that is. */
+export const nextWord = (formId: string): string => NEXT[formId] ?? 'test'
+
+/** A sheet that is only a part of another certificate. */
+export const isSheet = (formId: string): boolean => formId.startsWith('sheet-')
 
 /** What a confirmation of remedial work says when nothing on the report is left to do. */
 export const REMEDIAL_DONE = 'Everything coded C1, C2 or FI has been put right or settled'

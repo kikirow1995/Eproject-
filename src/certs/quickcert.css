@@ -1,0 +1,1373 @@
+/* The quick way through a certificate: a page over everything, with what comes next always in reach of a thumb. Every rule
+   starts from a class of its own, so none of it depends on where this file lands among the others. */
+
+.app:has(> .qk) {
+  position: relative;
+}
+.qk {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--safe-t) var(--safe-r) 0 var(--safe-l);
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ───────── The top ───────── */
+.qk-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 3px 10px 3px 4px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+/* the longest of the names takes two lines, and its number goes after it */
+.qk-name {
+  flex: 1 1 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13.5px;
+  line-height: 1.25;
+}
+.qk-name > span {
+  display: inline-block;
+  margin-left: 2px;
+}
+.qk-head > .btn {
+  flex: 0 0 auto;
+  min-height: 40px;
+}
+/* the name and the number need the room more than a picture of what the words say */
+@media (max-width: 439px) {
+  .qk-head {
+    gap: 2px;
+    padding-right: 8px;
+  }
+  .qk-head > .btn > svg {
+    display: none;
+  }
+}
+
+/* ───────── The body: the steps beside it where there is room ───────── */
+.qk-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+.qk-side {
+  flex: 0 0 268px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 8px;
+  border-right: 1px solid var(--line);
+  background: var(--bg-2);
+}
+.qk-main-col {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* where one is: a bar of the steps, and what this one is called */
+.qk-where {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px 9px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-where:disabled {
+  cursor: default;
+}
+.qk-bar {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+}
+.qk-bar > i {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-2);
+}
+.qk-bar > i.qk-done {
+  background: var(--ok);
+}
+.qk-bar > i.qk-here {
+  background: var(--accent);
+}
+.qk-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.qk-t {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.qk-title > .muted {
+  white-space: nowrap;
+}
+
+.qk-undo {
+  display: contents;
+}
+/* it has its place before there is anything to put back: were it to come up once there is, it would come where Undo was, and whoever presses that twice would have it all back again */
+.qk-undo .undo-redo > .none-left {
+  display: grid;
+}
+
+/* what is done in this step */
+.qk-room {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+}
+/* a question that has been come to with Enter, and none of its answers: nothing is chosen until one of them is */
+.qk-room .outcomes[data-at]:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 9px;
+}
+.qk-room .outcomes[data-at] > button:focus-visible {
+  outline: 0;
+}
+.qk-room:focus {
+  outline: none;
+}
+.qk-step {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 680px;
+  margin: 0 auto;
+}
+.qk-step h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.qk-step p,
+.qk-step > .cert-section {
+  margin: 0;
+}
+
+/* ───────── The foot ───────── */
+.qk-feet {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  padding: 9px 12px calc(9px + var(--safe-b));
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.qk-feet > .btn {
+  min-height: 48px;
+}
+.qk-next {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-width: 0;
+}
+/* what comes next is said whole: on two lines, where there is not the room for it on one */
+.qk-next > .ellipsis {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.15;
+}
+.qk-next > svg {
+  flex: none;
+}
+
+/* ───────── The steps, all of them ───────── */
+.qk-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qk-steps > button {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 46px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-steps > button:hover {
+  background: var(--panel-2);
+}
+.qk-steps > button.qk-here {
+  background: var(--accent-soft);
+}
+.qk-steps .tiny {
+  display: block;
+  margin-top: 1px;
+  font-weight: 500;
+}
+.qk-dot {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 2px solid var(--line-2);
+  border-radius: 50%;
+}
+.qk-done > .qk-dot {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.qk-done > .qk-dot::after {
+  content: '✓';
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+.qk-here > .qk-dot {
+  border-color: var(--accent);
+}
+
+/* ───────── Boxes ───────── */
+.qk-group,
+.qk-boxes {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.qk-group + .qk-group {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.qk-box > .field > label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+/* what the heading over it says already is only read out */
+.qk-headed > .field > label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.qk-box input:not([type='checkbox']),
+.qk-box select,
+.qk-box textarea {
+  font-size: 16px;
+}
+.qk-box input:not([type='checkbox']),
+.qk-box select {
+  min-height: 44px;
+}
+/* what is likely to go in it stands beside a figure, and under anything longer */
+.qk-num > .field {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 6px 8px;
+  align-items: start;
+}
+/* room for five figures beside "kWh/year" */
+.qk-num.qk-longunit > .field {
+  grid-template-columns: 172px minmax(0, 1fr);
+}
+.qk-num > .field > label,
+.qk-num > .field > .cx-hint {
+  grid-column: 1 / -1;
+}
+.qk-num > .field > input,
+.qk-num > .field > .with-unit {
+  grid-column: 1;
+}
+.qk-num > .field > .qk-offers {
+  grid-column: 2;
+}
+.qk-num > .field > :not(label):not(input):not(.with-unit):not(.qk-offers) {
+  grid-column: 1 / -1;
+}
+.qk-date > .field {
+  display: grid;
+  grid-template-columns: minmax(0, 176px) minmax(0, 1fr);
+  gap: 6px 8px;
+  align-items: start;
+}
+.qk-date > .field > :not(input):not(.qk-offers) {
+  grid-column: 1 / -1;
+}
+.qk-num > .field > .qk-many,
+.qk-date > .field > .qk-many {
+  grid-column: 1 / -1;
+}
+.qk .cx-chips {
+  gap: 6px;
+  margin: 0;
+}
+.qk .cx-chip {
+  height: auto;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 13px;
+  border-radius: 11px;
+  font-size: 14px;
+  line-height: 1.3;
+  white-space: normal;
+  text-align: left;
+}
+/* the wording kept for a long box is among what is offered under it already */
+.qk-box .cx-sugg {
+  display: none;
+}
+.qk .outcomes.cx-answers.cx-answers > button {
+  min-height: 44px;
+  padding: 7px 14px;
+  font-size: 14px;
+}
+/* one of several that is not there says so where its tick would be */
+.qk .cx-many > button.qk-not {
+  border-style: dashed;
+  color: var(--muted);
+}
+.qk .cx-many > button.qk-not::before {
+  content: 'N/A';
+  width: auto;
+  height: auto;
+  border: 0;
+  font-size: 11.5px;
+  font-weight: 750;
+}
+.qk-foot-of,
+.qk-presses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.qk-foot-of:empty {
+  display: none;
+}
+
+/* ───────── What is known already ───────── */
+.qk-card {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.qk-card.qk-pad {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+}
+.qk-card > .qk-boxes {
+  padding: 10px 12px;
+}
+.qk-card > * + * {
+  border-top: 1px solid var(--line);
+}
+.qk-card.qk-pad > * + * {
+  border-top: 0;
+}
+.qk-known {
+  display: grid;
+  grid-template-columns: minmax(84px, 34%) minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-card > .qk-known + .qk-known {
+  border-top: 1px solid var(--line);
+}
+.qk-known:hover {
+  background: var(--panel-2);
+}
+.qk-says {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.qk-strong > .qk-says {
+  font-weight: 700;
+}
+.qk-lot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.qk-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-line.qk-still {
+  min-height: 0;
+  cursor: default;
+}
+.qk-line > svg {
+  flex: 0 0 auto;
+  color: var(--warn);
+}
+.qk-line:is(.qk-still, .qk-fine) > svg {
+  color: var(--ok);
+}
+.qk-line > b {
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.qk-sums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  color: var(--muted);
+}
+.qk-sums b {
+  color: var(--text);
+  font-size: 1.2em;
+}
+
+/* a line that opens to the rest */
+.qk-more {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.qk-morebtn > .small {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.qk-morebtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-open > .qk-morebtn > svg {
+  transform: rotate(180deg);
+}
+.qk-inside {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 2px 12px 12px;
+}
+
+/* a big thing to press */
+.qk-big {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 11px 13px;
+  border: 1px solid var(--line-2);
+  border-radius: 13px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-big:hover {
+  background: var(--panel-2);
+}
+.qk-big b {
+  display: block;
+  font-size: 15px;
+}
+.qk-big .muted {
+  display: block;
+  margin-top: 1px;
+}
+.qk-big.qk-main {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.qk-ico {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--accent-text);
+}
+.qk-main > .qk-ico {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.qk-to {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+.qk .cx-banner {
+  margin-top: 0;
+}
+button.cx-banner {
+  width: 100%;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-togo {
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+/* the bin and Done are as wide as they need to be, and what the next one is called has the rest of the row. It is cut short before it sends any of them on to a second one */
+.modal-foot > .btn.qk-bin,
+.modal-foot > .qk-onto + .btn {
+  flex: 0 0 auto;
+}
+.modal-foot > .btn.qk-onto {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* ───────── Boxes of a line: the name, the box, and what is likely to go in it, all in one row ───────── */
+.qk-reads {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 11px 10px;
+}
+.qk-card > .qk-reads + .qk-reads {
+  padding-top: 0;
+}
+.qk-reads.qk-close {
+  gap: 6px;
+}
+.qk-reads > .qk-reads,
+.qk-inline > .qk-reads {
+  padding: 0;
+}
+.qk-cirread > .qk-reads {
+  gap: 8px;
+}
+.qk-same {
+  display: contents;
+}
+.qk-read {
+  display: grid;
+  grid-template-columns: 63px 88px minmax(0, 1fr);
+  gap: 3px 6px;
+  align-items: center;
+}
+.qk-read > label,
+.qk-lab {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+@media (min-width: 440px) {
+  .qk-read {
+    grid-template-columns: 92px 112px minmax(0, 1fr);
+  }
+  .qk-read > label,
+  .qk-lab {
+    font-size: 13.5px;
+  }
+}
+.qk-read .input {
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+.qk-read > .with-unit > .input {
+  padding-left: 9px;
+  padding-right: 6px;
+}
+.qk-read > .with-unit > .input:has(+ .unit) {
+  padding-right: 30px;
+}
+.qk-read > .with-unit > .unit {
+  right: 7px;
+  font-size: 11.5px;
+}
+.qk-side-of {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.qk .qk-side-of > .cx-chip {
+  min-width: 38px;
+  padding: 6px 5px;
+  font-size: 13px;
+  text-align: center;
+}
+@media (min-width: 440px) {
+  .qk .qk-side-of > .cx-chip {
+    min-width: 46px;
+    padding: 6px 9px;
+    font-size: 13.5px;
+  }
+}
+.qk-tell {
+  grid-column: 2 / -1;
+  min-width: 0;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.qk-say-ok {
+  color: var(--ok);
+}
+.qk-say-warn {
+  color: var(--warn);
+}
+.qk-say-bad {
+  color: var(--bad);
+}
+.qk-is-ok > .input {
+  border-color: var(--ok);
+}
+.qk-is-warn > .input {
+  border-color: var(--warn);
+}
+.qk-is-bad > .input {
+  border-color: var(--bad);
+}
+.qk .qk-worked {
+  border-style: dashed;
+}
+/* a sentence is seen whole while it is typed */
+.qk-read textarea.input {
+  height: auto;
+  field-sizing: content;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  line-height: 1.35;
+  resize: none;
+}
+/* a longer answer has the whole line, with what is offered under it */
+.qk-read.qk-wide {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.qk-wide > .qk-tell {
+  grid-column: 1;
+}
+.qk-read.qk-pressed {
+  grid-template-columns: 63px minmax(0, 1fr);
+}
+@media (min-width: 440px) {
+  .qk-read.qk-pressed {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+}
+.qk-read.qk-pressed.qk-over {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.qk-over > .qk-tell {
+  grid-column: 1;
+}
+.qk-read.qk-at {
+  grid-template-columns: 63px minmax(0, 1fr);
+}
+@media (min-width: 440px) {
+  .qk-read.qk-at {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+}
+/* a day has its month and its year to show, and the calendar after them */
+.qk-read.qk-dated {
+  grid-template-columns: 63px 146px minmax(0, 1fr);
+}
+@media (min-width: 440px) {
+  .qk-read.qk-dated {
+    grid-template-columns: 92px 160px minmax(0, 1fr);
+  }
+}
+.qk-dated > .with-unit > .input {
+  padding-right: 8px;
+}
+/* something that has been said, to be read: a press opens it */
+.qk-read.qk-said {
+  grid-template-columns: minmax(63px, auto) minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (min-width: 440px) {
+  .qk-read.qk-said {
+    grid-template-columns: minmax(92px, auto) minmax(0, 1fr) auto;
+  }
+}
+.qk-said > .qk-says {
+  font-weight: 600;
+}
+/* what a line is called, in the head of it: a press opens the box for it */
+.qk-called {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-called > .cx-grow {
+  flex: 0 1 auto;
+}
+.qk-called > svg {
+  flex: none;
+  color: var(--faint);
+}
+.qk-said > svg {
+  color: var(--faint);
+}
+.qk-read.qk-said.qk-good {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--ok-soft, var(--panel-2));
+}
+.qk-good > .qk-lab,
+.qk-good > .qk-says {
+  color: var(--ok);
+}
+/* along the row of places under a finger, so that they take one line however many there are */
+.qk-slide {
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.qk-slide::-webkit-scrollbar {
+  display: none;
+}
+.qk .qk-slide > .cx-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* ───────── Lines to press: a circuit, an item, a thing that was tested ───────── */
+.qk-cir,
+.qk-tick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-card > .qk-cir + .qk-cir,
+.qk-under > .qk-cir + .qk-cir,
+.qk-card > * + .qk-tick {
+  border-top: 1px solid var(--line);
+}
+/* how many items it stands for is read in one line */
+.qk-tick > .muted {
+  flex: none;
+}
+.qk-cir:hover,
+.qk-tick:hover {
+  background: var(--panel-2);
+}
+.qk-cir.qk-on {
+  background: var(--accent-soft);
+}
+.qk-cir .muted {
+  display: block;
+  overflow-wrap: anywhere;
+}
+/* what is said of a line, beside it: its name opens the rest of what can be */
+.qk-inrow {
+  cursor: default;
+}
+.qk-inrow:hover {
+  background: transparent;
+}
+.qk-inrow > .qk-what {
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-inrow > .btn {
+  flex: 0 0 auto;
+}
+.qk-what {
+  display: block;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.qk-cir > .chip {
+  flex: 0 0 auto;
+}
+.qk-no {
+  flex: 0 0 auto;
+  min-width: 26px;
+  font-variant-numeric: tabular-nums;
+}
+.qk-cir > .qk-no {
+  color: var(--muted);
+}
+.qk-none {
+  padding: 11px 12px;
+}
+.qk-boardhead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.qk-boardhead > svg {
+  color: var(--muted);
+}
+.qk-mark {
+  flex: 0 0 auto;
+  min-width: 34px;
+  font-size: 12.5px;
+  font-weight: 750;
+  text-align: center;
+}
+.qk-mark:not(.cx-code) {
+  color: var(--muted);
+}
+.qk-mark.qk-cross {
+  color: var(--bad);
+  font-size: 16px;
+}
+.qk-cardhead {
+  padding: 10px 12px 6px;
+}
+.qk-box-tick {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--line-2);
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+.qk-on > .qk-box-tick {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* one of them by itself: its number and what it is stand big over what is asked of it */
+.qk-cirread > header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+}
+/* one that is called by a whole sentence, which is in its box as well, does not take half the screen for its name */
+.qk-cirread > header .cx-grow > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  line-height: 1.25;
+}
+.qk-cirread > header > button.qk-no {
+  min-height: 40px;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.qk-cirread > header > .qk-no.qk-no {
+  min-width: 0;
+  padding: 3px 10px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 19px;
+  font-weight: 800;
+}
+.qk-cirread > header > .qk-no.qk-long {
+  font-size: 13.5px;
+}
+.qk-cirread > header .muted {
+  display: block;
+}
+
+/* where one is among all of them, and how far each has got */
+.qk-spots {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  margin: 0 -14px;
+  padding: 0 14px 2px;
+  scrollbar-width: none;
+}
+.qk-spots::-webkit-scrollbar {
+  display: none;
+}
+.qk-spots > button {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.qk-spots > button.qk-done {
+  border-color: transparent;
+  background: var(--ok-soft, var(--panel-2));
+  color: var(--ok);
+}
+.qk-spots > button.qk-here {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.qk-way {
+  display: flex;
+  max-width: 420px;
+}
+.qk-way > button {
+  flex: 1 1 0;
+  min-height: 42px;
+}
+.qk-everyone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.qk .btn.sm {
+  min-height: 42px;
+}
+.qk-n {
+  color: var(--muted);
+  font-weight: 600;
+}
+/* pressed, and with nothing left for it to do: it stays where it is */
+.qk .btn.qk-did,
+.qk .btn.qk-did .qk-n {
+  color: var(--ok);
+}
+.qk .btn.qk-did,
+.qk .btn.qk-past {
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+}
+.qk .btn.qk-past {
+  opacity: 0.45;
+}
+.qk-of {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.qk-of > .btn.sm {
+  min-width: 46px;
+}
+.qk-self {
+  align-self: flex-start;
+}
+.qk-mid {
+  align-self: center;
+}
+.qk-foot {
+  padding: 0 12px 10px;
+}
+
+/* a column of them, and one bar of what can be pressed for whichever is being filled in */
+.qk-column {
+  overflow: visible;
+}
+.qk-column .qk-read {
+  grid-template-columns: minmax(0, 1fr) 116px;
+  gap: 0 8px;
+}
+.qk-column .qk-read.qk-pressed {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.qk-column .qk-read:not(.qk-bare):not(.qk-pressed) {
+  grid-template-columns: minmax(0, 1fr) auto 116px;
+}
+.qk-column .qk-side-of {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.qk-column .qk-read > .with-unit {
+  grid-column: -2;
+  grid-row: 1 / span 2;
+}
+/* what there is to say about it goes under the name, so that no line is higher than its box */
+.qk-column .qk-tell {
+  grid-column: 1;
+  align-self: start;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.qk-column .qk-read > label {
+  font-size: 14px;
+}
+.qk-column .qk-read:has(> .qk-tell) > label {
+  align-self: end;
+}
+.qk-column .qk-read:not(:has(> .qk-tell)) > label {
+  grid-row: 1 / span 2;
+}
+.qk-lineof {
+  display: block;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qk-lineof > b {
+  display: inline-block;
+  min-width: 22px;
+}
+.qk-now {
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+.qk-keys {
+  position: sticky;
+  bottom: -14px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line-2);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--panel-2);
+}
+/* nothing that is come to is left behind it */
+.qk-room:has(.qk-keys) {
+  scroll-padding-bottom: 74px;
+}
+.qk-keys > .btn {
+  flex: 1 0 auto;
+  min-width: 52px;
+  justify-content: center;
+}
+
+/* ───────── Finding one that was not right ───────── */
+.qk-find {
+  position: sticky;
+  top: -14px;
+  z-index: 3;
+  margin: -14px -14px 0;
+  padding: 10px 14px;
+  background: var(--bg);
+}
+.qk-find > svg {
+  position: absolute;
+  left: 25px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--faint);
+}
+.qk-find > .input {
+  width: 100%;
+  height: 48px;
+  padding-left: 38px;
+  font-size: 16px;
+}
+.qk-item {
+  overflow-wrap: anywhere;
+}
+.qk-itemhead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.qk-itemhead .cx-grow > b {
+  font-size: 15.5px;
+  line-height: 1.35;
+}
+.qk-itemhead .muted {
+  display: block;
+  margin-top: 3px;
+}
+.qk-codes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qk-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qk-part .btn.ghost {
+  display: none;
+}
+/* the big press over it has said how many there are, and puts down the rest of them: what it has not got is N/A for all */
+.qk-all > .cx-list > .row:first-child > .muted,
+.qk-all > .cx-list > .row:first-child .btn:first-child:not(:last-child) {
+  display: none;
+}
+.qk-under {
+  border-top: 1px solid var(--line);
+}
+.qk-inline {
+  border: 0;
+  background: transparent;
+}
+.qk-inline > .qk-morebtn > svg {
+  flex: 0 0 auto;
+}
+.qk-inline > .qk-morebtn {
+  min-height: 42px;
+  padding: 6px 0;
+  color: var(--accent-text);
+  font-size: 13px;
+}
+
+/* what is said goes over the name of the step, which whoever has just pressed something in it knows: not over what is there to be pressed next */
+body:has(.app > .qk):not(:has(.scrim)) .toast {
+  top: calc(var(--tour-h, 0px) + var(--safe-t) + 54px);
+  bottom: auto;
+}
+
+/* ───────── Little height: a phone on its side, half a folding one, or a keyboard over the rest of it ───────── */
+@media (max-height: 520px) {
+  .qk-head {
+    min-height: 44px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .qk-where {
+    gap: 5px;
+    padding: 6px 12px;
+  }
+  .qk-t {
+    font-size: 15.5px;
+  }
+  .qk-room {
+    padding: 10px 12px;
+  }
+  .qk-spots {
+    margin: 0 -12px;
+    padding: 0 12px 2px;
+  }
+  .qk-feet {
+    padding: 5px 12px calc(5px + var(--safe-b));
+  }
+  .qk-feet > .btn {
+    min-height: 42px;
+  }
+  body:has(.app > .qk):not(:has(.scrim)) .toast {
+    top: calc(var(--tour-h, 0px) + var(--safe-t) + 44px);
+  }
+}
+/* a phone on its side has the width for it: what it is called and where one is stand in one line, and that line goes to what is being done */
+@media (min-width: 560px) and (max-height: 430px) {
+  html:not(.kb-low) .qk-head {
+    min-height: 48px;
+  }
+  html:not(.kb-low) .qk-name {
+    align-self: flex-start;
+    display: block;
+    padding-top: 1px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  html:not(.kb-low) .qk-name > b {
+    font-weight: 600;
+  }
+  html:not(.kb-low) .qk-where {
+    position: absolute;
+    top: var(--safe-t);
+    left: calc(var(--safe-l) + 44px);
+    right: calc(var(--safe-r) + 212px);
+    flex-direction: column-reverse;
+    justify-content: flex-start;
+    gap: 4px;
+    width: auto;
+    height: 47px;
+    padding: 0 0 4px 4px;
+    border: 0;
+    background: none;
+  }
+  html:not(.kb-low) .qk-bar > i {
+    height: 3px;
+  }
+  html:not(.kb-low) .qk-t {
+    flex: 0 1 auto;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  /* and so do the two ways through the readings and the circuits themselves */
+  .qk-step:has(> .qk-way) {
+    flex-flow: row wrap;
+  }
+  .qk-step:has(> .qk-way) > * {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .qk-step > .qk-way:has(+ .qk-spots) {
+    flex: 0 0 auto;
+  }
+  .qk-step > .qk-way + .qk-spots {
+    flex: 1 1 0;
+    align-items: center;
+    margin-left: 0;
+    padding-left: 0;
+  }
+  body:has(.app > .qk):not(:has(.scrim)) .toast {
+    top: calc(var(--tour-h, 0px) + var(--safe-t) + 3px);
+    left: calc(var(--safe-l) + 44px);
+    right: calc(var(--safe-r) + 212px);
+    max-width: none;
+  }
+}
+/* and with a keyboard over most of that there is room for one box, and what to press for it */
+@media (max-height: 430px) {
+  .kb-low .qk-where {
+    display: none;
+  }
+}
+/* with the keyboard up, what is being typed in is what matters */
+.kb .qk-feet {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.kb .qk-feet > .btn {
+  min-height: 42px;
+}
+.kb .qk-where {
+  gap: 0;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.kb .qk-bar {
+  display: none;
+}
+.kb-low .qk-head {
+  display: none;
+}
+.kb-low body:has(.app > .qk):not(:has(.scrim)) .toast {
+  top: calc(var(--tour-h, 0px) + var(--safe-t) + 3px);
+}

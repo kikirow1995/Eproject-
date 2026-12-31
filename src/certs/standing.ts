@@ -8,6 +8,12 @@ export const statusChip = (c: Standing) => (c.replacedBy || c.old ? '' : c.file 
 export const statusLabel = (c: Standing) => (c.replacedBy || c.old ? 'Superseded' : c.file ? 'Imported' : c.status === 'issued' ? 'Issued' : c.status === 'complete' ? 'Complete' : 'Draft')
 
 const RESULT = { ok: 'SATISFACTORY', warn: 'SATISFACTORY', bad: 'UNSATISFACTORY' }
-const PUT_RIGHT = { ok: 'Put right', warn: 'Part done', bad: '' }
+/** Those that are not satisfactory or otherwise, but something else. */
+const WORDS: Record<string, typeof RESULT> = {
+  remedial: { ok: 'Put right', warn: 'Part done', bad: 'Part done' },
+  danger: { ok: 'DANGER', warn: 'DANGER', bad: 'DANGER' },
+  pat: { ok: 'ALL PASSED', warn: 'ALL PASSED', bad: 'SOME FAILED' },
+  'fire-service': { ok: 'WORKING', warn: 'WORKING', bad: 'NEEDS WORK' },
+}
 /** What it came to, by its line in the list of jobs. */
-export const resultWord = (c: Pick<CertLine, 'formId' | 'result'>): { label: string; cls: string } | undefined => (c.result ? { label: (c.formId === 'remedial' ? PUT_RIGHT : RESULT)[c.result], cls: c.result } : undefined)
+export const resultWord = (c: Pick<CertLine, 'formId' | 'result' | 'says'>): { label: string; cls: string } | undefined => (c.result ? { label: c.says ?? (WORDS[c.formId] ?? RESULT)[c.result], cls: c.result } : undefined)

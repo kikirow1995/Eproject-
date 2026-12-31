@@ -128,11 +128,16 @@
 @keyframes cx-flash {
   0%,
   45% {
-    box-shadow: 0 0 0 3px var(--accent);
+    /* clear of the words, which begin right at the edge of it */
+    box-shadow: 0 0 0 4px var(--accent-soft);
+    outline: 3px solid var(--accent);
+    outline-offset: 4px;
     background: var(--accent-soft);
   }
   100% {
-    box-shadow: 0 0 0 3px transparent;
+    box-shadow: 0 0 0 4px transparent;
+    outline: 3px solid transparent;
+    outline-offset: 4px;
     background: transparent;
   }
 }
@@ -171,8 +176,10 @@
   line-height: 1.25;
   white-space: normal;
 }
-.cx-chip:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .cx-chip:hover {
+    border-color: var(--accent);
+  }
 }
 .cx-chip.cx-act {
   background: transparent;
@@ -251,11 +258,29 @@
   min-height: 40px;
   cursor: pointer;
 }
+.cx-rowhead > svg {
+  flex: none;
+}
 .cx-gap {
   color: var(--warn);
   font-size: 11.5px;
   font-weight: 650;
   white-space: nowrap;
+}
+/* how much is on a board, beside its name: one under the other on a phone, so that the name, which tells one board from another, has the room */
+.cx-holds {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+}
+@media (max-width: 519px) {
+  .cx-holds {
+    flex-direction: column;
+    gap: 1px;
+    align-items: flex-end;
+  }
 }
 
 /* ───────── Saved wording ───────── */
@@ -281,8 +306,10 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.cx-sugg-item:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .cx-sugg-item:hover {
+    border-color: var(--accent);
+  }
 }
 .cx-lib {
   display: flex;
@@ -491,8 +518,10 @@
   border-radius: 9px;
   cursor: pointer;
 }
-.cx-tickrow:hover {
-  background: var(--panel-2);
+@media (hover: hover) {
+  .cx-tickrow:hover {
+    background: var(--panel-2);
+  }
 }
 .cx-tickrow input[type='checkbox'],
 .cx-tickrow input[type='radio'] {
@@ -563,11 +592,8 @@
   flex: 1 1 240px;
 }
 
-/* ───────── On a phone: nothing to press is under 40 px tall ───────── */
-@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
-  .cx-top > .title:first-child {
-    flex: 0 0 auto;
-  }
+/* ───────── Under a finger, and on a phone: nothing to press is under 40 px tall ───────── */
+@media (pointer: coarse), (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
   .cx-root .btn,
   .cx-root .btn.sm,
   .cx-top .btn,
@@ -588,27 +614,39 @@
     min-height: 40px;
     font-size: 16px;
   }
+  .cx-root .field textarea {
+    font-size: 16px;
+  }
+  .cx-root .switch {
+    min-height: 40px;
+  }
+  .cx-root .outcomes button {
+    height: 40px;
+  }
+  .cx-root .cx-chip {
+    min-height: 40px;
+    min-width: 44px;
+  }
+  .cx-root .cx-sugg-item {
+    min-height: 40px;
+  }
+}
+@media (max-width: 760px) and (min-height: 521px), (max-width: 519px) {
+  .cx-top > .title:first-child {
+    flex: 0 0 auto;
+  }
   .cx-root .outcomes {
     gap: 5px;
   }
   .cx-root .outcomes button {
     min-width: 42px;
-    height: 40px;
     font-size: 12.5px;
-  }
-  .cx-root .switch {
-    min-height: 40px;
   }
   .cx-root .list-item {
     min-height: 44px;
   }
   .cx-root .cx-chip {
-    min-height: 40px;
-    min-width: 44px;
     font-size: 13.5px;
-  }
-  .cx-root .cx-sugg-item {
-    min-height: 40px;
   }
   .cx-root .cx-sched input.cx-cell,
   .cx-root .cx-sched select.cx-cell,
@@ -636,8 +674,6 @@
 .cx-shut .cx-edit {
   display: none !important;
 }
-.cx-shut .cx-sched input.cx-cell,
-.cx-shut .cx-sched select.cx-cell,
 .cx-shut .cx-sched .cx-tick {
   opacity: 1;
   color: var(--text);
@@ -658,13 +694,12 @@
 }
 .cx-stay th:nth-child(2),
 .cx-stay td:nth-child(2) {
-  left: 46px;
+  left: var(--first);
   box-shadow: 1px 0 0 var(--line-2);
 }
-.cx-stay td:nth-child(1),
-.cx-stay th:nth-child(1) {
-  width: 46px;
-  max-width: 46px;
+/* gone to, by a key or from the check, a box comes out from under them */
+.cx-stay td:nth-child(n + 3) [data-pos] {
+  scroll-margin-inline: var(--keep) 8px;
 }
 .cx-forms {
   display: grid;
@@ -718,7 +753,7 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 34px;
+  min-height: 40px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -813,8 +848,10 @@
   text-align: left;
   cursor: pointer;
 }
-.cx-parts button:hover {
-  background: var(--panel-2);
+@media (hover: hover) {
+  .cx-parts button:hover {
+    background: var(--panel-2);
+  }
 }
 .cx-parts button.cx-on {
   background: var(--accent-soft);
@@ -859,11 +896,12 @@
   border-radius: 9px;
   border: 1px dashed var(--line-2);
   font-weight: 650;
+  white-space: pre-line;
 }
 /* as tall as what is in it, where the browser can; elsewhere it scrolls */
 .cx-root textarea {
   field-sizing: content;
-  min-height: 62px;
+  min-height: max(62px, calc(2lh + 18px));
 }
 .cx-rest {
   display: flex;
@@ -882,8 +920,10 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.cx-rest button:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .cx-rest button:hover {
+    border-color: var(--accent);
+  }
 }
 .cx-sched input.cx-date {
   min-width: 0;
@@ -916,9 +956,9 @@
     min-height: 40px;
   }
 }
-/* clear of the box to choose a section from, which stays at the top */
-.cert-main:has(> .cx-jump) .cert-section[id] {
-  scroll-margin-top: 60px;
+/* whatever is gone to, from the list of parts or by a key, comes clear of the bar of the parts, which stays at the top */
+.cert-main:has(> .cx-jump) {
+  scroll-padding-top: 60px;
 }
 
 /* ───────── Expected figures, and carrying readings across ───────── */
@@ -1039,15 +1079,27 @@
   padding: 0;
   justify-content: center;
 }
-/* the narrowest: the words on the buttons are enough, and leave room to say which certificate it is */
-@media (max-width: 379px) {
+/* a phone held upright: the words on the buttons are enough, and leave room to say which certificate it is */
+@media (max-width: 479px) {
   .cx-ed-top .btn > svg {
     display: none;
+  }
+}
+/* with a step to put back as well there is no room for that, and the first letter of it says nothing */
+@media (max-width: 419px) {
+  .cx-ed-top:has([aria-label='Redo']:enabled) > .grow > * {
+    visibility: hidden;
   }
 }
 /* a phone on its side: the choice of certificates or templates says where this is */
 @media (min-width: 520px) and (max-width: 940px) and (max-height: 520px), (min-width: 600px) and (max-width: 940px) {
   .cx-top > .title.desk-only:first-child {
+    display: none;
+  }
+}
+/* and for the ones of a job it is the tab at the side that does, where there is no room for the word and the search box as well */
+@media (min-width: 520px) and (max-width: 700px) and (max-height: 520px) {
+  .cx-top > .title.ellipsis:first-child {
     display: none;
   }
 }

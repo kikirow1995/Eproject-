@@ -331,7 +331,7 @@ export function buildDemo(): Project {
   addAssetOfType(p, G(8.95, 6.3, 1.4, W), 'boiler', { name: 'Gas combi boiler', make: 'Example Heating', model: 'Combi 30', serial: 'CB30-221904', installed: '2021-03-12', lastService: shiftDate(-340), nextDue: shiftDate(25), w: 0.45, d: 0.35, ht: 0.75, circuitId: ring1.id })
   addAssetOfType(p, G(8.6, 6.7, 0, 0), 'appliance', {
     name: 'Washing machine', make: 'Example', model: 'WM-8kg', serial: 'WM8-55102', w: 0.6, d: 0.6, ht: 0.85, lastService: shiftDate(-200), nextDue: shiftDate(165),
-    pat: [{ date: shiftDate(-200), cls: 'I', visual: true, earthOhm: 0.08, irMOhm: 199, fuse: '13', result: 'pass', by: 'KR', note: '' }],
+    pat: [{ date: shiftDate(-200), cls: 'I', visual: true, earthOhm: 0.08, irMOhm: 199, fuse: '13', result: 'pass', by: 'TB', note: '' }],
   })
   for (const x of alarms) Object.assign(putOnRegister(p, { pointId: x.id })!, { make: 'Example', model: x.kind === 'heat' ? 'Mains heat, linked' : 'Mains smoke, linked', installed: '2021-03-10', lastService: shiftDate(-30), nextDue: shiftDate(335) })
   Object.assign(putOnRegister(p, { pointId: charger.id })!, { name: 'EV charge point', make: 'Example EV', model: '7.4 kW tethered', serial: 'EV74-009812', installed: '2023-06-01', lastService: shiftDate(-400), nextDue: shiftDate(-35), condition: 'fair' })

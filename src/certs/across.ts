@@ -12,7 +12,7 @@ import { saidOf, say } from '../model/supply'
 import type { Certificate, Circuit, ID, Project, ReadingKey, Settings } from '../model/types'
 import { circuitRow, MW_BOX } from './autofill'
 import { readingsMark, takesCircuits } from './covers'
-import { FORM } from './forms'
+import { formOf } from './forms'
 import { leftToSay, planPull } from './merge'
 import { blank, boards, isExpectedIn, markExpected, str, type Row } from './schema'
 
@@ -310,7 +310,7 @@ export function applyMove(d: Project, from: Side, to: Side, moves: readonly Move
   if (both?.pulled && both.status !== 'issued') {
     // worked out on a copy: what is remembered about this job goes by the job as it was before
     const now = { ...d }
-    if (!leftToSay(planPull(FORM[both.formId], both, now, s))) both.pulled = { ...both.pulled, mark: takesCircuits(both.formId) ? readingsMark(now, both.covers, both.formId) : '' }
+    if (!leftToSay(planPull(formOf(both)!, both, now, s))) both.pulled = { ...both.pulled, mark: takesCircuits(both.formId) ? readingsMark(now, both.covers, both.formId) : '' }
   }
 }
 

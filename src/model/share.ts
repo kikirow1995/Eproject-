@@ -159,6 +159,8 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   delete d.from
   // what was put away stays out of sight, but not the words it had
   for (const m of [d.away?.one, d.away?.kinds]) for (const k of Object.keys(m ?? {})) m![k] = { title: '', text: '', at: '' }
+  // what somebody looked at and said was right, with their name and why, is for the firm
+  delete d.checked
   // the drawing a floor was traced from is usually someone else's, and has done its job
   for (const b of d.buildings) for (const l of b.levels) delete l.underlay
   // only what was marked for the client to see
@@ -171,8 +173,11 @@ export function clientCopy(p: Project, by: SharedCopy['by'], o: ShareOpts = defa
   d.certificates = o.certs === 'none' ? [] : o.certs === 'issued' ? d.certificates.filter((c) => c.status === 'issued' && !c.replacedBy) : d.certificates
   // what was looked at and accepted before issue, where it was filled from, and who has been notified are the electrician's own record
   for (const c of d.certificates) {
+    // what there was to look at when it was brought in is for the firm
+    if (c.from) delete c.from.see
     delete c.accepted
     delete c.away
+    delete c.checked
     delete c.pulled
     delete c.notice
     delete c.sent
