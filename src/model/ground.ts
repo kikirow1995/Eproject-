@@ -2,8 +2,9 @@
 // garden steps — each at its own height, level or sloping — and the fences,
 // hedges and walls that run round them.
 
-import { difference, intersection, union } from 'polyclip-ts'
+import { difference, union } from 'polyclip-ts'
 import { bbox, buildingFootprint, pointInPoly, polyArea, toSite, v } from '../geom/geom'
+import { shaped } from '../geom/regions'
 import { plural, uid } from './ops'
 import type { Ground, GroundKind, ID, Project, Vec2 } from './types'
 
@@ -137,29 +138,51 @@ export interface GroundPiece {
   tread?: number
 }
 
+export interface GroundShown {
+  pieces: GroundPiece[]
+  /** The open ground that is left around them. */
+  open: Patch[]
+}
+
+let known: { of: unknown[]; shown: GroundShown } | undefined
+
 /**
  * Every surface cut down to the part of it that shows — later surfaces lie
  * over earlier ones, and buildings stand on all of them — with a flight of
  * steps split into its treads. Also the open ground that is left around them.
+ *
+ * It is worked out once: the very same answer is given for as long as the ground is what it was and the same rooms stand on it
+ * in the same places, so that whoever has laid it can tell that nothing has to be laid again. A door made wider, a wall
+ * upstairs or a new facing takes nothing out of a lawn.
  */
-export function groundPieces(p: Project, span = 600): { pieces: GroundPiece[]; open: Patch[] } {
+export function groundPieces(p: Project, span = 600): GroundShown {
+  const of = [span, p.ground, ...p.buildings.flatMap((b) => (b.grounds ? [] : [b.origin.x, b.origin.y, b.rotation, ...buildingFootprint(b)]))]
+  if (known && of.length === known.of.length && of.every((x, i) => Object.is(x, known!.of[i]))) return known.shown
+  const shown = cutGround(p, span)
+  // a job still being put together may change and be the same thing to look at
+  known = of.every((x) => Object.isFrozen(x)) ? { of, shown } : undefined
+  return shown
+}
+
+function cutGround(p: Project, span: number): GroundShown {
   const areas = (p.ground ?? []).filter(isArea)
-  const feet: Ring[][] = []
-  for (const b of p.buildings) {
-    if (b.grounds) continue
-    for (const f of buildingFootprint(b)) if (f.length >= 3) feet.push([ring(f.map((q) => toSite(b, q)))])
-  }
+  const boxed = (poly: Vec2[]) => ({ shape: [[ring(poly)]], box: bbox(poly) })
+  const laid = areas.map((g) => boxed(g.pts))
+  const feet = p.buildings.flatMap((b) => (b.grounds ? [] : buildingFootprint(b).filter((f) => f.length >= 3).map((f) => boxed(f.map((q) => toSite(b, q))))))
   const pieces: GroundPiece[] = []
-  const shapes = areas.map((g) => [ring(g.pts)] as Ring[])
   const laidAll: Ring[][][] = []
   for (let i = 0; i < areas.length; i++) {
     const g = areas[i]
-    const over = [...shapes.slice(i + 1), ...feet]
+    const { shape, box } = laid[i]
+    const over = [...laid.slice(i + 1), ...feet]
+    // Only what comes near it can take anything out of it, and on a site most things do not: they are left out before they cost
+    // anything. With nothing near it is cut all the same, which puts right a shape that was drawn across itself.
+    const near = over.filter(({ box: b }) => b.minX < box.maxX + 0.01 && box.minX < b.maxX + 0.01 && b.minY < box.maxY + 0.01 && box.minY < b.maxY + 0.01)
     let shown: Ring[][]
     try {
-      shown = over.length ? difference(shapes[i], ...over) : [shapes[i]]
+      shown = over.length ? shaped('cut', shape, ...near.map((q) => q.shape)) : shape
     } catch {
-      shown = [shapes[i]]
+      shown = shape
     }
     if (shown.length) laidAll.push(shown)
     if (g.kind === 'steps' && slopes(g)) {
@@ -185,7 +208,7 @@ export function groundPieces(p: Project, span = 600): { pieces: GroundPiece[]; o
         }
         let part: Ring[][] = []
         try {
-          part = intersection(shown, [ring(strip)])
+          part = shaped('cross', shown, [[ring(strip)]])
         } catch {
           part = []
         }

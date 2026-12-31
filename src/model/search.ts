@@ -512,4 +512,5 @@ export function tally(index: Found[], q: string): Record<FindGroup, number> {
   return n
 }
 
-const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+/** One made once: to ask for it by its options for every two that are compared takes a hundred times as long, at every letter typed. */
+const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare

@@ -108,11 +108,15 @@ function* ways(name: string, sub: string | undefined): Generator<Way> {
   for (let n = Math.min(last.length - 2, 12); n > 3; n--) yield { lines: [`${last.slice(0, n).trimEnd()}…`], worse: 6 + (12 - n) * 0.1 }
 }
 
-/** How much of the way from a to b is inside a box about c, metres. */
+/** How much of the way from a to b is inside a box about c, metres. Asked tens of thousands of times as a plan is zoomed, so nothing is made on the way. */
 function inBox(a: Vec2, b: Vec2, c: Vec2, hw: number, hh: number): number {
-  const [dx, dy] = [b.x - a.x, b.y - a.y]
-  let [t0, t1] = [0, 1]
-  for (const [p, q] of [[-dx, a.x - (c.x - hw)], [dx, c.x + hw - a.x], [-dy, a.y - (c.y - hh)], [dy, c.y + hh - a.y]]) {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  let t0 = 0
+  let t1 = 1
+  for (let side = 0; side < 4; side++) {
+    const p = side === 0 ? -dx : side === 1 ? dx : side === 2 ? -dy : dy
+    const q = side === 0 ? a.x - (c.x - hw) : side === 1 ? c.x + hw - a.x : side === 2 ? a.y - (c.y - hh) : c.y + hh - a.y
     if (Math.abs(p) < 1e-12) {
       if (q < 0) return 0
     } else if (p < 0) t0 = Math.max(t0, q / p)
@@ -130,10 +134,16 @@ function over(b: Blot, c: Vec2, hw: number, hh: number): number {
   }
   if (b.closed) {
     let n = 0
-    for (const u of [-1, 0, 1]) for (const w of [-1, 0, 1]) if (pointInPoly({ x: c.x + u * hw, y: c.y + w * hh }, b.pts)) n++
+    for (let u = -1; u < 2; u++) for (let w = -1; w < 2; w++) if (pointInPoly({ x: c.x + u * hw, y: c.y + w * hh }, b.pts)) n++
     // something small, such as a letter, is missed by those and may be under the words all the same
-    const mid = b.pts.reduce((a, q) => ({ x: a.x + q.x / b.pts.length, y: a.y + q.y / b.pts.length }), { x: 0, y: 0 })
-    const under = [mid, ...b.pts].filter((q) => Math.abs(q.x - c.x) < hw && Math.abs(q.y - c.y) < hh).length
+    let under = 0
+    let [x, y] = [0, 0]
+    for (const q of b.pts) {
+      x += q.x / b.pts.length
+      y += q.y / b.pts.length
+      if (Math.abs(q.x - c.x) < hw && Math.abs(q.y - c.y) < hh) under++
+    }
+    if (Math.abs(x - c.x) < hw && Math.abs(y - c.y) < hh) under++
     return b.cost * Math.max(n / 9, under / (b.pts.length + 1))
   }
   let run = 0
@@ -156,6 +166,7 @@ export function placeName(poly: Vec2[], name: string, sub: string | undefined, s
   const near = (q: Vec2) => Math.hypot(q.x - mid.x, q.y - mid.y)
   const spots = inner.length ? [mid, ...spotsIn(poly, 14).filter((q) => !inner.some((o) => pointInPoly(q, o))).sort((p, q) => near(p) - near(q))] : spotsIn(poly, 9)
   const span = Math.max(...spots.map(near), 0.1)
+  const reach = blots.map((b) => bounds(b.pts, b.r))
   let best: { cost: number; at: NameAt } | undefined
   for (const [i, t] of sizes.entries())
     for (const w of ways(name.trim(), sub)) {
@@ -171,7 +182,12 @@ export function placeName(poly: Vec2[], name: string, sub: string | undefined, s
         if (!boxFits(poly, c, hw + 0.05, hh + 0.05) || inner.some((o) => pointInPoly(c, o) || !clearOf(o, c, hw + 0.05, hh + 0.05))) continue
         const most = Math.min(HIDES, best ? best.cost - least : Infinity)
         let hides = 0
-        for (const b of blots) if ((hides += over(b, c, hw, hh)) >= most) break
+        for (let n = 0; n < blots.length; n++) {
+          // what does not come as near as this is under none of it
+          const r = reach[n]
+          if (r[0] > c.x + hw + HAIR || r[2] < c.x - hw - HAIR || r[1] > c.y + hh + HAIR || r[3] < c.y - hh - HAIR) continue
+          if ((hides += over(blots[n], c, hw, hh)) >= most) break
+        }
         const cost = least + hides
         if (hides < most) best = { cost, at: { x: c.x, y: c.y, lines: w.lines, ...(w.sub ? { sub: w.sub } : {}), t } }
       }
@@ -181,9 +197,16 @@ export function placeName(poly: Vec2[], name: string, sub: string | undefined, s
 
 const bounds = (pts: Vec2[], r = 0) => {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
-  for (const q of pts) [x0, y0, x1, y1] = [Math.min(x0, q.x), Math.min(y0, q.y), Math.max(x1, q.x), Math.max(y1, q.y)]
+  for (const q of pts) {
+    x0 = Math.min(x0, q.x)
+    y0 = Math.min(y0, q.y)
+    x1 = Math.max(x1, q.x)
+    y1 = Math.max(y1, q.y)
+  }
   return [x0 - r, y0 - r, x1 + r, y1 + r]
 }
+/** Nothing that can be seen, in metres: more than two sums of the same thing can differ by. */
+const HAIR = 1e-9
 const meets = (a: number[], b: number[]) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 
 const loose = (r: Room) => !!r.open || r.source === 'zone'
@@ -322,7 +345,10 @@ export function kitSides(l: Level, kit: Kit[], there: Blot[], sym: number, named
   const out = new Map<ID, number>()
   const all = [...inWall(l), ...[...there, ...kitBlots(kit, sym)].map(full)]
   for (const a of kit) {
-    const { side, pts } = bestSide(a, named(a.name), 4, (n) => equipAt(sym, n), all.filter((x) => x.b.of !== a))
+    const size = named(a.name)
+    // as far as its name comes from it on any side
+    const about = bounds([a], sym * 2 + Math.max(size.w, size.h))
+    const { side, pts } = bestSide(a, size, 4, (n) => equipAt(sym, n), all.filter((x) => meets(x.box, about) && x.b.of !== a))
     all.push(full({ of: a, pts, r: 0, closed: true, cost: 6 }))
     if (side) out.set(a.id, side)
   }

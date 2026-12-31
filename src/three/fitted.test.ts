@@ -1,3 +1,4 @@
+import { freeze, produce } from 'immer'
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { v } from '../geom/geom'
@@ -37,9 +38,30 @@ describe('which way round something stands', () => {
     expect(front(0.4, 2.5, 0.6, 0.6)).toEqual([1, 0])
     expect(front(5.6, 2.5, 0.6, 0.6)).toEqual([-1, 0])
   })
+  it('is found afresh in a saved job once it has been moved, or a wall has', () => {
+    const l = freeze(room().l, true)
+    const a = freeze({ x: 3, y: 0.35, w: 0.9, d: 0.5, angle: 0 })
+    const back = frontOf(l, a)
+    expect(frontOf(l, a)).toBe(back)
+    expect(frontOf(l, produce(a, (x) => void (x.y = 4.65)))).not.toBe(back)
+    // the wall it stood against has gone further off, and another has come up in front of where it was
+    const other = produce(l, (x) => void (x.rooms[0].poly = box(0, -4, 6, 0.7)))
+    expect(frontOf(other, a)).not.toBe(back)
+    expect(frontOf(l, a)).toBe(back)
+  })
 })
 
 describe('what is on a storey', () => {
+  it('is the same whatever was there before it', () => {
+    const { p, b, l, at, fit } = room()
+    const points = [addPoint(p, 'socket2', at(2, 0, Math.PI / 2, 0.45)), addPoint(p, 'switch2', at(0, 2, 0, 1.2)), addPoint(p, 'light', at(3, 2.5, 0, 2.4))]
+    addAsset(p, at(3, 0.35), 'Washing machine', 'appliance', { w: 0.6, d: 0.6, ht: 0.85 })
+    const of = { p, b, l, points, boards: [], assets: p.assets, wishes: [], colourOf: () => '#ff0000', ways: new Map(), plain: false }
+    const all = (f: Fitted) => ['position', 'normal', 'color', 'glow'].map((k) => [...(f.group.children[0] as THREE.Mesh).geometry.getAttribute(k).array])
+    const own = all(new Fitted(of, paint))
+    // more than there is now, just as much, less, and nothing at all
+    for (const was of [fit([...points, ...points]), fit(points), fit(points.slice(0, 1)), new Fitted({ ...of, points: [], assets: [] }, paint)]) expect(all(new Fitted(of, paint, was))).toEqual(own)
+  })
   it('is one piece, with something to tap for each thing on it', () => {
     const { p, at, fit } = room()
     const points = [addPoint(p, 'socket2', at(2, 0, Math.PI / 2, 0.45)), addPoint(p, 'switch2', at(0, 2, 0, 1.2)), addPoint(p, 'light', at(3, 2.5, 0, 2.4))]

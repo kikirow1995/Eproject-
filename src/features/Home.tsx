@@ -2,7 +2,7 @@
 // else is a page of its own on the menu.
 
 import { Archive, ChevronRight, CirclePlay, FileText, House, Plus, ReceiptText, Search, Upload } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { accountsOn } from '../account/config'
 import { useAccount } from '../account/state'
 import { CertRow } from '../certs/CertRow'
@@ -16,17 +16,21 @@ import { nextStep } from '../model/today'
 import type { CertLine, ProjectMeta } from '../model/types'
 import { offerDemos, openTourMenu } from '../tour/state'
 import { CompanyStrip } from '../ui/Company'
+import { PopUp } from '../ui/ErrorBoundary'
 import { useIsPhone } from '../ui/kit'
-import { twice } from '../ui/lazy'
+import { OnItsWay, sheet, soon } from '../ui/lazy'
 import '../ui/arrange.css'
+import { Examples } from './Examples'
 import { JobLine } from './JobLine'
-import { openCert, run, showJobs, useFiling } from './jobs'
-import { Examples, NewJob } from './NewJob'
-import { KeepLines, useImport } from './OnThisDevice'
-import { NewPaper } from './Papers'
+import { openCert, run, showJobs, useFiling, worksHere } from './jobs'
+import { KeepLines } from './KeepLines'
 import { TodayList, useToDo } from './Today'
+import { useImport } from './useImport'
 
-const NewCertificate = lazy(() => twice(() => import('../certs/NewCert')))
+// what is begun from here. The first is what is pressed most by somebody new, and is small: it is fetched before anything else is
+const NewJob = soon(() => import('./NewJob').then((m) => m.NewJob), OnItsWay, worksHere)
+const NewPaper = sheet(() => import('./Papers').then((m) => m.NewPaper), worksHere)
+const NewCertificate = sheet(() => import('../certs/NewCert').then((m) => m.default), worksHere)
 
 type Start = 'job' | 'cert' | PaperKind
 
@@ -170,13 +174,11 @@ export function Home() {
         <claude-share />
       </div>
 
-      {start === 'job' && <NewJob onClose={() => setStart(undefined)} />}
-      {start === 'cert' && (
-        <Suspense>
-          <NewCertificate apart onClose={() => setStart(undefined)} />
-        </Suspense>
+      {start && (
+        <PopUp onGone={() => setStart(undefined)}>
+          {start === 'job' ? <NewJob onClose={() => setStart(undefined)} /> : start === 'cert' ? <NewCertificate apart onClose={() => setStart(undefined)} /> : <NewPaper kind={start} onClose={() => setStart(undefined)} />}
+        </PopUp>
       )}
-      {(start === 'quote' || start === 'invoice') && <NewPaper kind={start} onClose={() => setStart(undefined)} />}
     </div>
   )
 }

@@ -24,6 +24,7 @@ import { CompanyStrip } from '../ui/Company'
 import { PutAway, ScaleOffer } from '../ui/Heed'
 import { putAway } from '../model/away'
 import { keepCode } from '../certs/schema'
+import { Some } from '../ui/Arrange'
 import { UndoRedo } from '../ui/Undo'
 
 type Show = 'open' | 'all' | 'done'
@@ -277,6 +278,12 @@ export function NotesTab() {
     else setEditing(v)
   }
   const cur = editing && all.find((x) => x.key === editing.key)
+  // the one somebody has been brought here to look at is on the page however far down it is
+  const cards = (rows: readonly NoteView[]) => (
+    <Some rows={rows} every={`${show}:${kind}:${who}:${q}`} asFar={marked ? rows.findIndex((v) => v.key === marked) : -1}>
+      {(some) => some.map((v) => <NoteCard key={v.key} v={v} ro={ro} mark={marked === v.key} onOpen={open} />)}
+    </Some>
+  )
 
   return (
     <>
@@ -362,9 +369,9 @@ export function NotesTab() {
           {kind === 'any' || kind === 'fault' ? <ScaleOffer list={faults} /> : null}
           {faults.length > 0 && (
             <div className="col" style={{ gap: 6 }}>
-              {(cut ? faults.slice(0, FEW) : faults).map((f) => (
-                <FaultCard key={f.key} f={f} ro={ro} onWriteUp={editObs} />
-              ))}
+              <Some rows={cut ? faults.slice(0, FEW) : faults} every={`${kind}:${q}`}>
+                {(some) => some.map((f) => <FaultCard key={f.key} f={f} ro={ro} onWriteUp={editObs} />)}
+              </Some>
               <div className="row wrap" style={{ gap: 6 }}>
                 {cut && (
                   <button className="btn ghost" onClick={() => setAllFaults(true)}>
@@ -396,13 +403,9 @@ export function NotesTab() {
             )
           ) : (
             <div className="col" style={{ gap: 6 }}>
-              {toDo.map((v) => (
-                <NoteCard key={v.key} v={v} ro={ro} mark={marked === v.key} onOpen={open} />
-              ))}
+              {cards(toDo)}
               {toKnow.length > 0 && toDo.length + faults.length > 0 && <div className="tiny faint note-know">Good to know</div>}
-              {toKnow.map((v) => (
-                <NoteCard key={v.key} v={v} ro={ro} mark={marked === v.key} onOpen={open} />
-              ))}
+              {cards(toKnow)}
             </div>
           )}
           <PutAway />

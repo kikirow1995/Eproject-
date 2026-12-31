@@ -29,6 +29,7 @@ import {
 } from '../geom/geom'
 import { enclosedRooms, onFloor } from '../geom/regions'
 import { wellOf } from '../geom/stairs'
+import { kept } from '../geom/still'
 import { pointKind } from '../model/catalog'
 import { GROUND_KIND, groundAt, groundHeight, isArea, isLine } from '../model/ground'
 import { isLinked } from '../model/site'
@@ -208,10 +209,14 @@ export function fenceBays(p: Pick<Project, 'ground'>, g: Ground): Bay[] {
   return out
 }
 
-export const fencesOf = (p: Project): Barrier[] =>
-  (p.ground ?? [])
-    .filter((g) => isLine(g) && g.pts.length >= 2)
-    .flatMap((g) => fenceBays(p, g).map((s) => ({ a: s.a, b: s.b, y0: s.base, y1: s.top, r: (GROUND_KIND[g.kind].thick ?? 0.1) / 2 + 0.2 })))
+const fences = new WeakMap<Ground[], Barrier[]>()
+/** They go by the ground alone, and are asked for each time that anything has been moved. */
+export const fencesOf = ({ ground }: Pick<Project, 'ground'>): Barrier[] =>
+  ground
+    ? kept(fences, ground, () =>
+        ground.filter((g) => isLine(g) && g.pts.length >= 2).flatMap((g) => fenceBays({ ground }, g).map((s) => ({ a: s.a, b: s.b, y0: s.base, y1: s.top, r: (GROUND_KIND[g.kind].thick ?? 0.1) / 2 + 0.2 }))),
+      )
+    : []
 
 /** Things that stand on the floor or the ground and are big enough to walk into: lamp posts, pillars, machines, cylinders. */
 export function solidsOf(p: Project, show: { points: boolean; assets: boolean }, seen: (levelId: ID, circuitId?: ID) => boolean): Barrier[] {

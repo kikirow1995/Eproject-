@@ -1,7 +1,7 @@
 import { Activity, ArrowLeft, CirclePlay, CircuitBoard, ClipboardList, DraftingCompass, Ellipsis, Eye, FileText, Film, Folders, Home as HomeIcon, Inbox, Library, Lock, MessageSquareWarning, NotebookText, Package, ReceiptText, Search, Settings as SettingsIcon, Share2, Sparkles, UserRound, Users, Wrench, X, Zap } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { Home } from './features/Home'
-import { JobMenuHost } from './features/JobMenu'
+import { JobSheets } from './features/JobSheets'
 import { openCount } from './model/notes'
 import { overall } from './model/progress'
 import { besidePage, closeAi, openAi, putAway, unfinished, useAi, useAsk } from './ai/state'
@@ -17,17 +17,23 @@ import { Loading } from './ui/Loading'
 import { NewerLine } from './ui/NewerLine'
 import { doneImporting, useImporting } from './certs/importing'
 import { tellUs, useTelling } from './features/feedback'
+import { worksHere } from './features/jobs'
 // always to hand: it is wanted most when something will not load
 import FeedbackSheet from './features/FeedbackSheet'
 import { doneSending, useSending } from './features/papers'
 import { doneSharing, useShareNote } from './features/shareNote'
-import { dropShot, useShot } from './features/explaining'
+import { dropShot, useShot } from './features/shot'
 import { doneSendingCert, useSendingCert } from './certs/sending'
 import { Logo, useCompany } from './ui/Company'
 import { useSide, setSide } from './account/side'
 import { doneAsking, doneSaying, onTeam, useAccount, type Role } from './account/state'
 import { Sides, toCertiphase } from './account/Sides'
 import { Waiting } from './account/TeamBits'
+
+// what is fetched ahead goes by who is here. At the sign-in page that could be anybody, and what any of them would come in to is on its way
+const who = () => useAccount.getState().me?.role
+const isCreator = () => who() === 'creator'
+const mayBeCustomer = () => !who() || who() === 'customer'
 
 // Home comes with the app; every other page follows it, the ones used most first
 const ModelTab = soon(() => import('./features/ModelTab').then((m) => m.ModelTab))
@@ -44,24 +50,24 @@ const TestTab = soon(() => import('./features/TestTab').then((m) => m.TestTab))
 const CertsTab = soon(() => import('./certs/CertsTab').then((m) => m.CertsTab))
 const NotesTab = soon(() => import('./features/NotesTab').then((m) => m.NotesTab))
 const MoreTab = soon(() => import('./features/MoreTab').then((m) => m.MoreTab))
-const JobsScreen = soon(() => import('./features/Jobs').then((m) => m.JobsScreen))
-const PapersScreen = soon(() => import('./features/Papers').then((m) => m.PapersScreen))
-const LibraryScreen = soon(() => import('./certs/Library').then((m) => m.LibraryScreen))
+const JobsScreen = soon(() => import('./features/Jobs').then((m) => m.JobsScreen), undefined, worksHere)
+const PapersScreen = soon(() => import('./features/Papers').then((m) => m.PapersScreen), undefined, worksHere)
+const LibraryScreen = soon(() => import('./certs/Library').then((m) => m.LibraryScreen), undefined, worksHere)
 const AssetsTab = soon(() => import('./features/AssetsTab').then((m) => m.AssetsTab))
 const ProgressTab = soon(() => import('./features/ProgressTab').then((m) => m.ProgressTab))
-const ToolsScreen = soon(() => import('./features/Tools').then((m) => m.ToolsScreen))
-const SettingsScreen = soon(() => import('./features/Settings').then((m) => m.SettingsScreen))
+const ToolsScreen = soon(() => import('./features/Tools').then((m) => m.ToolsScreen), undefined, worksHere)
+const SettingsScreen = soon(() => import('./features/Settings').then((m) => m.SettingsScreen), undefined, worksHere)
 const Lab = soon(() => import('./features/Lab').then((m) => m.default))
 // only in the app at all where people sign in
 const nothing = (): null => null
 const Find = soon(() => import('./features/Find').then((m) => m.Find), nothing)
 const RequestsScreen = __ACCOUNTS__ ? soon(() => import('./account/Requests').then((m) => m.default)) : nothing
-const PeopleScreen = __ACCOUNTS__ ? soon(() => import('./account/People').then((m) => m.default)) : nothing
+const PeopleScreen = __ACCOUNTS__ ? soon(() => import('./account/People').then((m) => m.default), undefined, isCreator) : nothing
 const AccountScreen = __ACCOUNTS__ ? soon(() => import('./account/Account').then((m) => m.AccountScreen)) : nothing
-const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').then((m) => m.default)) : nothing
+const CustomerHome = __ACCOUNTS__ ? soon(() => import('./account/CustomerHome').then((m) => m.default), undefined, mayBeCustomer) : nothing
 const FeedbackScreen = __ACCOUNTS__ ? soon(() => import('./account/Feedback').then((m) => m.default)) : nothing
-const SharedScreen = __ACCOUNTS__ ? soon(() => import('./account/SharedScreen').then((m) => m.default)) : nothing
-const FilmsScreen = __ACCOUNTS__ ? soon(() => import('./account/Films').then((m) => m.default)) : nothing
+const SharedScreen = __ACCOUNTS__ ? soon(() => import('./account/SharedScreen').then((m) => m.default), undefined, worksHere) : nothing
+const FilmsScreen = __ACCOUNTS__ ? soon(() => import('./account/Films').then((m) => m.default), undefined, isCreator) : nothing
 const ShareNote = lazy(() => twice(() => import('./features/ShareNote')))
 const StepSheet = lazy(() => twice(() => import('./features/StepSheet')))
 const Explained = lazy(() => twice(() => import('./features/Explained')))
@@ -477,7 +483,7 @@ function Inside() {
         </PopUp>
       )}
       {finding && <Find />}
-      <JobMenuHost />
+      <JobSheets />
       {menu && (
         <Modal title="Go to" onClose={() => setMenu(false)}>
           <div className="go-list">

@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { whatWentWrong } from '../features/feedback'
 import { downloadBlob } from '../model/actions'
 import { useStore } from '../model/store'
-import { openPdf, Shut, type Pdf } from '../platform/pdf'
+import { NeedsSignal, openPdf, Shut, type Pdf } from '../platform/pdf'
 import { canSend, sendFile } from '../platform/send'
 import { useLayer } from './kit'
 import { useNear } from './near'
@@ -18,7 +18,7 @@ const STEPS = [1, 1.35, 1.8, 2.5, 3.5]
 function Page({ pdf, n, zoom, wide }: { pdf: Pdf; n: number; zoom: number; wide: number }) {
   const [box, near] = useNear<HTMLDivElement>(n === 1)
   const [pic, setPic] = useState<{ data: string; w: number; h: number; side: number }>()
-  const [bad, setBad] = useState(false)
+  const [bad, setBad] = useState('')
   // sharp at the size it is shown, and drawn again only when it is zoomed further in than it was drawn for
   const long = pic ? Math.max(pic.w, pic.h) / Math.min(pic.w, pic.h) : 1.42
   const side = Math.min(3200, Math.max(1100, Math.round(wide * zoom * Math.min(3, window.devicePixelRatio || 1) * long)))
@@ -31,7 +31,7 @@ function Page({ pdf, n, zoom, wide }: { pdf: Pdf; n: number; zoom: number; wide:
         void pdf
           .page(n, side)
           .then((x) => live && setPic({ ...x, side }))
-          .catch(() => live && setBad(true)),
+          .catch((e: unknown) => live && setBad(e instanceof NeedsSignal ? e.message : 'This page could not be shown. Save the PDF to open it.')),
       had ? 250 : 0,
     )
     return () => {
@@ -41,7 +41,7 @@ function Page({ pdf, n, zoom, wide }: { pdf: Pdf; n: number; zoom: number; wide:
   }, [near, side, had, pdf, n])
   return (
     <div ref={box} className="pdf-sheet" style={{ width: `${zoom * 100}%`, aspectRatio: pic ? `${pic.w} / ${pic.h}` : '1 / 1.414' }}>
-      {pic ? <img src={pic.data} alt={`Page ${n}`} draggable={false} /> : <span className="pdf-wait">{bad ? 'This page could not be shown. Save the PDF to open it.' : `Page ${n}…`}</span>}
+      {pic ? <img src={pic.data} alt={`Page ${n}`} draggable={false} /> : <span className="pdf-wait">{bad || `Page ${n}…`}</span>}
     </div>
   )
 }

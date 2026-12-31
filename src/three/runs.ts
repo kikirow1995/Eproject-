@@ -37,16 +37,18 @@ export class Runs {
     private runs: Run[],
     paint: Paint,
   ) {
-    const heap = new Heap()
+    const bars = runs.reduce((n, run) => n + Math.max(0, run.path.length - 1) + (run.bead ? 3 : 0), 0)
+    const heap = new Heap({ corners: bars * 12, ix: bars * 36 })
     for (const run of runs) {
+      const [tone, shine] = [rgb(run.colour), rgb(run.colour, SHINE)]
       let last: Vec3 | undefined
       for (let i = 1; i < run.path.length; i++) {
         const [a, b] = [run.path[i - 1], run.path[i]]
         if (!a || !b) continue
-        heap.bar(a, b, run.r, rgb(run.colour), rgb(run.colour, SHINE), run.through)
+        heap.bar(a, b, run.r, tone, shine, run.through)
         last = b
       }
-      if (run.bead && last) for (const [x, y, z] of [[0.05, 0, 0], [0, 0.05, 0], [0, 0, 0.05]]) heap.bar({ x: last.x - x, y: last.y - y, z: last.z - z }, { x: last.x + x, y: last.y + y, z: last.z + z }, 0.045, rgb(run.colour), rgb(run.colour, SHINE), run.through)
+      if (run.bead && last) for (const [x, y, z] of [[0.05, 0, 0], [0, 0.05, 0], [0, 0, 0.05]]) heap.bar({ x: last.x - x, y: last.y - y, z: last.z - z }, { x: last.x + x, y: last.y + y, z: last.z + z }, 0.045, tone, shine, run.through)
     }
     const solid = heap.made(paint.things)
     if (!solid) return

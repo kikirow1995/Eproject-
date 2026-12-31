@@ -197,7 +197,7 @@ export interface Host {
   feedback?: () => void
   /** Read what can be read of a certificate's PDF. Nothing, where it cannot be opened: it can be kept all the same. */
   readCertificate?: (pdf: File) => Promise<CertRead | undefined>
-  /** Open a PDF to be read here. One that cannot be fails, with `password` where that is why. Without this, one is handed over to be opened elsewhere. */
+  /** Open a PDF to be read here. One that cannot be fails, with `password` where that is why, or `signal` where it is a scan that needs one the first time. Without this, one is handed over to be opened elsewhere. */
   openPdf?: (pdf: Blob) => Promise<Pdf>
   signOut(): void
   /** What the app itself has noticed going wrong in the last few minutes, to go with what somebody says about it. */

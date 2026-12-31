@@ -2,7 +2,7 @@
 // order it is in, what it is grouped by, and headings that fold away.
 
 import { Check, ChevronDown, Search, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import './arrange.css'
 
 export function FindBox({ value, onChange, placeholder, label, autoFocus, mark }: { value: string; onChange: (v: string) => void; placeholder: string; label: string; autoFocus?: boolean; mark?: string }) {
@@ -94,9 +94,11 @@ export function DoPick<T extends string>({ icon, label, say, value, onChange, op
   )
 }
 
-/** A heading with what is under it, which folds away with a tap. */
-export function Under({ label, n, icon, extra, children }: { label: string; n?: number; icon?: ReactNode; extra?: ReactNode; children: ReactNode }) {
-  const [shut, setShut] = useState(false)
+/** A heading with what is under it, which folds away with a tap. `folded`: it is folded to begin with. */
+export function Under({ label, n, icon, extra, folded = false, children }: { label: string; n?: number; icon?: ReactNode; extra?: ReactNode; folded?: boolean; children: ReactNode }) {
+  // until it has been pressed it goes by how far down the page it is, which changes as the list does
+  const [pressed, setShut] = useState<boolean>()
+  const shut = pressed ?? folded
   return (
     <section className="under">
       <div className="under-head">
@@ -113,14 +115,24 @@ export function Under({ label, n, icon, extra, children }: { label: string; n?: 
   )
 }
 
+/** How many of a long list are shown before the rest is asked for. */
+const FIRST = 60
+
 /**
  * So many of a long list at a time, so that hundreds of them do not hold a phone up, and what is after them can be got
  * to. (Never a list that scrolls by itself inside a dialog that scrolls: with a finger there is no getting past it.)
- * `every`: something that changes when the list is a different one.
+ * `every`: something that changes when the list is a different one. `asFar`: the place in the list of one that has to be
+ * on the page wherever it is, because somebody is being taken to it.
  */
-export function Some<T>({ rows, children, first = 60, every }: { rows: readonly T[]; children: (rows: readonly T[]) => ReactNode; first?: number; every?: string }) {
+export function Some<T>({ rows, children, first = FIRST, every, asFar = -1 }: { rows: readonly T[]; children: (rows: readonly T[]) => ReactNode; first?: number; every?: string; asFar?: number }) {
   const [to, setTo] = useState(first)
-  useEffect(() => setTo(first), [every, first])
+  const list = `${first}:${every}`
+  const [was, setWas] = useState(list)
+  // put right before anything is drawn: a list that is a different one never has hundreds on the page first
+  if (was !== list) {
+    setWas(list)
+    setTo(first)
+  } else if (asFar >= to) setTo(asFar + 1)
   // the last one is not worth a press of its own
   const n = rows.length === to + 1 ? to + 1 : to
   return (
@@ -132,5 +144,30 @@ export function Some<T>({ rows, children, first = 60, every }: { rows: readonly 
         </button>
       )}
     </>
+  )
+}
+
+/** How many lines there are on the page before the headings further down are folded. */
+const LINES = 120
+
+/**
+ * A long list under its headings: so many of the headings at a time, and once there are a good many lines on the page
+ * the headings after that are folded until they are pressed. Years of work under their months open as quickly as a
+ * week of it, and every month is there to be seen.
+ */
+export function Heads<G extends { rows: readonly unknown[] }>({ groups, every, children }: { groups: readonly G[]; every?: string; children: (g: G, folded: boolean) => ReactNode }) {
+  return (
+    <Some rows={groups} every={every}>
+      {(some) => {
+        // somebody who has asked for more of the headings is shown more of what is under them as well
+        const most = Math.max(LINES, some.length * 2)
+        let lines = 0
+        return some.map((g) => {
+          const folded = lines >= most
+          if (!folded) lines += Math.min(g.rows.length, FIRST)
+          return children(g, folded)
+        })
+      }}
+    </Some>
   )
 }

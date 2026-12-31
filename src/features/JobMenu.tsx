@@ -15,9 +15,7 @@ import type { ID, JobStatus, ProjectMeta } from '../model/types'
 import { Do, DoPick } from '../ui/Arrange'
 import { confirmDialog, Field, Modal } from '../ui/kit'
 import '../ui/arrange.css'
-import { JobSheetHost } from './Booking'
-import { ClientHost } from './Client'
-import { archive, backUp, deleteJobs, fileThem, jobSheet, moveJobs, moveToNew, pin, renameJob, run, sendJob, setStatus, showClient, showJobs, shutJobMenu, useFiling, useJobMenu } from './jobs'
+import { archive, backUp, deleteJobs, fileThem, jobSheet, moveJobs, moveToNew, pin, renameJob, run, sendJob, setStatus, showClient, showJobs, shutJobMenu, useFiling } from './jobs'
 
 /** A name to type and a button beside it. */
 function NameIt({ label, value, ok, placeholder, onOk, autoFocus }: { label: string; value?: string; ok: string; placeholder?: string; onOk: (name: string) => void; autoFocus?: boolean }) {
@@ -61,21 +59,8 @@ function Folders({ at, not, top, onPick }: { at?: ID | null; not?: ID; top: stri
   )
 }
 
-/** What can be done with a job, or with several, and the other sheets about one: one of each for the whole app, asked for from any page (see jobs.ts). */
-export function JobMenuHost() {
-  const { of, step } = useJobMenu()
-  const index = useStore((s) => s.index)
-  const list = (of ?? []).flatMap((id) => index.find((m) => m.id === id) ?? [])
-  return (
-    <>
-      <ClientHost />
-      <JobSheetHost />
-      {list.length > 0 && <JobMenu key={of!.join()} list={list} first={step} />}
-    </>
-  )
-}
-
-function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }) {
+/** What can be done with a job, or with several: asked for from any page (see jobs.ts), and put up by JobSheets.tsx. */
+export function JobMenu({ list, first }: { list: ProjectMeta[]; first?: 'move' }) {
   const f = useFiling()
   const index = useStore((s) => s.index)
   const [step, setStep] = useState<'menu' | 'move' | 'name'>(first ?? 'menu')

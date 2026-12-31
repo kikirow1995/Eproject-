@@ -309,10 +309,35 @@ export const PLASTER = 0.0125
 /** How far a ceiling is drawn below the top of its walls. */
 export const CEIL_DROP = 0.006
 
-/** Joists over an area on plan: a box for each, between two heights, wherever its line crosses the area. */
+const CUBE = new THREE.BoxGeometry(2, 2, 2)
+/** Square-cut blocks, all in one shape: the middle of each, and how far it goes from there. A floor has hundreds of joists, and with a shape made for each of them they were a good part of what it takes to put a building up. */
+function blocks(list: { mid: Vec3; half: Vec3 }[]): THREE.BufferGeometry {
+  const [at, way, uv, ix] = [...['position', 'normal', 'uv'].map((k) => CUBE.getAttribute(k).array), CUBE.index!.array]
+  const [ats, ways, uvs] = [at, way, uv].map((x) => new Float32Array(x.length * list.length))
+  const ixs = new Uint32Array(ix.length * list.length)
+  list.forEach(({ mid, half }, k) => {
+    const from = k * at.length
+    for (let i = 0; i < at.length; i += 3) {
+      ats[from + i] = Math.fround(at[i] * half.x) + mid.x
+      ats[from + i + 1] = Math.fround(at[i + 1] * half.y) + mid.y
+      ats[from + i + 2] = Math.fround(at[i + 2] * half.z) + mid.z
+    }
+    ways.set(way, k * way.length)
+    uvs.set(uv, k * uv.length)
+    for (let i = 0; i < ix.length; i++) ixs[k * ix.length + i] = ix[i] + from / 3
+  })
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(ats, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(ways, 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  g.setIndex(new THREE.BufferAttribute(ixs, 1))
+  return g
+}
+
+/** Joists over an area on plan: a block for each, between two heights, wherever its line crosses the area. */
 export function joistBoxes(regions: Region[], dir: JoistDir, y0: number, y1: number): THREE.BufferGeometry[] {
-  const out: THREE.BufferGeometry[] = []
-  if (y1 - y0 < 0.02) return out
+  const out: { mid: Vec3; half: Vec3 }[] = []
+  if (y1 - y0 < 0.02) return []
   const W = 0.047
   for (const reg of regions) {
     const bb = bbox(reg[0])
@@ -336,13 +361,12 @@ export function joistBoxes(regions: Region[], dir: JoistDir, y0: number, y1: num
         const len = cuts[i + 1] - cuts[i]
         if (len < 0.1) continue
         const mid = (cuts[i] + cuts[i + 1]) / 2
-        const g = dir === 'y' ? new THREE.BoxGeometry(W, y1 - y0, len) : new THREE.BoxGeometry(len, y1 - y0, W)
-        g.translate(dir === 'y' ? c : mid, (y0 + y1) / 2, dir === 'y' ? mid : c)
-        out.push(g)
+        const [y, half] = [(y0 + y1) / 2, (y1 - y0) / 2]
+        out.push(dir === 'y' ? { mid: { x: c, y, z: mid }, half: { x: W / 2, y: half, z: len / 2 } } : { mid: { x: mid, y, z: c }, half: { x: len / 2, y: half, z: W / 2 } })
       }
     }
   }
-  return out
+  return out.length ? [blocks(out)] : []
 }
 /**
  * Give a shape the pattern of what it is faced with, measured out in metres: along it on the level, and up it. Worked

@@ -91,8 +91,9 @@ export default defineConfig((({ mode }: { mode: string }) => ({
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,ttf}'],
-        // come with jsPDF for putting web pages into a PDF, which this app never does
-        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*', 'older.js', 'films/**'],
+        // the first three come with jsPDF for putting web pages into a PDF, which this app never does. The two after them open scans that few people
+        // ever have: they are fetched with the first PDF somebody opens (src/platform/pdf.ts), and kept by public/older.js from then on
+        globIgnores: ['**/html2canvas*', '**/purify*', '**/index.es-*', '**/jbig2-*', '**/openjpeg-*', 'older.js', 'films/**'],
         // the page of a film is one of its own, and not somewhere in the app
         navigateFallbackDenylist: [/\/films\//],
         importScripts: ['older.js'],
@@ -113,6 +114,8 @@ export default defineConfig((({ mode }: { mode: string }) => ({
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|zustand|immer|use-sync-external-store)[\\/]/, priority: 3 },
             { name: 'three', test: /node_modules[\\/]three[\\/]/, priority: 2 },
             { name: 'supabase', test: /node_modules[\\/]@supabase[\\/]/, priority: 2 },
+            // left to itself each icon is a file of its own, a hundred of them, every one to be asked for and kept on the device. The ones a page or two use stay with those pages
+            { name: 'icons', test: /node_modules[\\/]lucide-react[\\/]/, priority: 2, minShareCount: 3 },
           ],
         },
       },
@@ -126,5 +129,7 @@ export default defineConfig((({ mode }: { mode: string }) => ({
     css: { include: [/\?raw$/] },
     // a slow machine with everything running at once is not a fault
     testTimeout: 20000,
+    // the first of them brings in all that the tests of its file go over
+    hookTimeout: 30000,
   },
 })) as never)

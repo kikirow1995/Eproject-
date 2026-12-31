@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project, Settings } from '../model/types'
 import { settle } from '../platform/fakeDevice'
-import { A, addPicture, B, type Device, newDevice, page, signIn } from './devices'
+import { A, addPicture, B, type Device, newDevice, type Page, page, signIn } from './devices'
 import { browser, fakeServer, person } from './fakeServer'
 
 let s: ReturnType<typeof fakeServer>
@@ -231,6 +231,170 @@ describe('stopping for a moment', () => {
   })
 })
 
+describe('work that got there, with nothing heard back', () => {
+  /** The next job that is sent is taken by the account, and nothing is heard of it. `gone`: nor does anything after it get through, as when the phone has been put away. */
+  const cutOff = (gone: boolean) => {
+    const real = fetch
+    let once = false
+    vi.stubGlobal('fetch', async (...x: Parameters<typeof fetch>) => {
+      const answer = await real(...x)
+      if (once || !/rest\/v1\/jobs/.test(String(x[0])) || !/POST|PATCH/.test(x[1]?.method ?? '')) return answer
+      once = true
+      if (gone) s.refuse = () => 'drop'
+      throw new TypeError('Failed to fetch')
+    })
+    return () => {
+      vi.stubGlobal('fetch', real)
+      s.refuse = undefined
+    }
+  }
+  const only = () => [...s.jobs.values()].filter((r) => !r.deleted_at).map((r) => r.data.name + ': ' + r.data.notes)
+
+  it('is known for its own when it is worked on again, and not taken for another device’s', async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    await one.st().createProject('House')
+    await one.sync.syncNow()
+    for (const [first, then] of [
+      ['Key under the mat', 'Key with the neighbour'],
+      ['Ring first', 'Dog in the garden'],
+    ]) {
+      const back = cutOff(true)
+      one.st().mutate((p) => void (p.notes = first))
+      await one.sync.syncNow(true)
+      expect(only()).toEqual([`House: ${first}`])
+      // what is tried in the meantime does not get there at all
+      one.st().mutate((p) => void (p.notes = `${first}, or not`))
+      await one.sync.syncNow(true)
+      back()
+      one.st().mutate((p) => void (p.notes = then))
+      await one.sync.syncNow(true)
+      expect(only()).toEqual([`House: ${then}`])
+      expect(one.st().index.map((m) => m.name)).toEqual(['House'])
+      expect(await one.sync.unsentIds()).toEqual([])
+    }
+  })
+
+  it('is one job, where it was a new one', async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    await one.sync.syncNow()
+    const back = cutOff(false)
+    await one.st().createProject('Barn')
+    await one.sync.syncNow()
+    expect(one.who().sync).toBe('waiting')
+    back()
+    one.st().mutate((p) => void (p.notes = 'No supply yet'))
+    await one.sync.syncNow()
+    expect(only()).toEqual(['Barn: No supply yet'])
+    expect(one.st().index.map((m) => m.name)).toEqual(['Barn'])
+  })
+
+  it('is still not written over what another device has done since', async () => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    await one.st().createProject('House')
+    await one.sync.syncNow()
+    const back = cutOff(true)
+    one.st().mutate((p) => void (p.notes = 'From the phone'))
+    await one.sync.syncNow(true)
+    back()
+    const row = [...s.jobs.values()][0]
+    s.jobs.set([...s.jobs.keys()][0], { ...row, data: { ...row.data, notes: 'From the laptop' }, updated: '2030-01-01T00:00:00.000Z', rev: row.rev + 1 })
+    one.st().mutate((p) => void (p.notes = 'From the phone again'))
+    await one.sync.syncNow(true)
+    expect(only().sort()).toEqual(['House (second version): From the phone again', 'House: From the laptop'])
+  })
+})
+
+describe('how soon a change is sent', () => {
+  afterEach(() => void vi.useRealTimers())
+  /** Somebody at work on a job with so many letters in it, and what the browser is told when the app is put aside. */
+  const at = async (letters: number) => {
+    person(s, A, 'engineer', 'Alan')
+    signIn(s, A, d)
+    const one = await page()
+    await one.st().createProject('Eight plots')
+    one.st().mutate((p) => void (p.notes = 'x'.repeat(letters)))
+    // what a round needs is fetched the first time there is one, which no clock of the test's can hurry
+    await one.sync.syncNow()
+    const told: Record<string, () => void> = {}
+    const doc = document as unknown as Record<string, unknown>
+    doc.visibilityState = 'visible'
+    doc.addEventListener = (what: string, fn: () => void) => void (told[what] = fn)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    one.sync.startSync()
+    await vi.advanceTimersByTimeAsync(5000)
+    s.log.length = 0
+    return {
+      one,
+      sent: () => s.log.filter((x) => x.includes('PATCH /rest/v1/jobs')).length,
+      change: (to: string) => one.st().mutate((p) => void (p.name = to)),
+      putAside: () => {
+        doc.visibilityState = 'hidden'
+        // what the page does of itself as it goes: anything not saved yet is
+        void one.st().save(true)
+        told.visibilitychange()
+      },
+      comeBack: async () => {
+        doc.visibilityState = 'visible'
+        told.visibilitychange()
+        await vi.advanceTimersByTimeAsync(1000)
+      },
+    }
+  }
+
+  it('is a few seconds after work stops', async () => {
+    const x = await at(100)
+    x.change('Plot 1')
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(x.sent()).toBe(0)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(x.sent()).toBe(1)
+    expect([...s.jobs.values()][0].data.name).toBe('Plot 1')
+  })
+
+  it('is a longer pause with a big job, as all of it goes each time', async () => {
+    const x = await at(200_000)
+    // somebody drawing, who stops for a few seconds at a time
+    for (const name of ['Plot 1', 'Plot 2', 'Plot 3']) {
+      x.change(name)
+      await vi.advanceTimersByTimeAsync(5000)
+    }
+    expect(x.sent()).toBe(0)
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(x.sent()).toBe(1)
+    expect([...s.jobs.values()][0].data.name).toBe('Plot 3')
+  })
+
+  it('is at once when the app is put aside, and nothing goes when there is nothing to send', async () => {
+    const x = await at(200_000)
+    x.putAside()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(s.log).toEqual([])
+    await x.comeBack()
+    // one that is saved, and waiting its turn
+    x.change('Plot 1')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(x.sent()).toBe(0)
+    x.putAside()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(x.sent()).toBe(1)
+    // and one that is only saved as the page goes
+    x.change('Plot 2')
+    x.putAside()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(x.sent()).toBe(2)
+    expect([...s.jobs.values()][0].data.name).toBe('Plot 2')
+    // neither goes a second time when its own time comes
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(x.sent()).toBe(2)
+  })
+})
+
 describe('a new phone', () => {
   it('has the jobs worked on last first', async () => {
     person(s, A, 'engineer', 'Alan')
@@ -292,6 +456,14 @@ describe('what the account will not take', () => {
 })
 
 describe('another company’s job, opened by the creator', () => {
+  /** Once it has begun, a page goes on sending by itself: on a busy computer, into the middle of the test after. */
+  const begun: Page[] = []
+  afterEach(async () => {
+    for (const p of begun.splice(0)) {
+      await p.sync.syncDone()
+      await p.store.stepAside()
+    }
+  })
   /** Bob has a job in the account, and Alan, who runs the app, is signed in on this device. */
   const theirs = async () => {
     const b = person(s, B, 'engineer', 'Bob')
@@ -307,6 +479,7 @@ describe('another company’s job, opened by the creator', () => {
     const alan = await page()
     await alan.sync.syncNow()
     alan.sync.startSync()
+    begun.push(alan)
     const open = () => alan.sync.openTheirs({ id: b.firm, name: 'Bob Ltd' }, id)
     return { a, b, bob, alan, id, open }
   }

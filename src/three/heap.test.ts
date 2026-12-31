@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { Heap, formOf, rgb } from './heap'
-import { sameRun, type Run } from './runs'
+import { Heap, formOf, rgb, type Size } from './heap'
+import type { Paint } from './paint'
+import { Runs, sameRun, type Run } from './runs'
 
 const cube = () => formOf(new THREE.BoxGeometry(1, 1, 1))
 const paint = new THREE.MeshBasicMaterial()
@@ -68,9 +69,43 @@ describe('many shapes in one', () => {
     h.set(lamp, cube(), { ...here, x: 9 })
     expect(nums(box(m))).toEqual([-0.5, -0.5, -0.5, 9.5, 0.5, 0.5])
   })
+  it('comes out the same however big it was said that it would be, with no more in it than was put there', () => {
+    const put = (like?: Size) => {
+      const h = new Heap(like)
+      for (let i = 0; i < 40; i++) {
+        h.add(cube(), { ...here, x: i, turn: i }, rgb('#336699'), [1.5, 0.5, 0])
+        h.bar({ x: i, y: 0, z: 0 }, { x: i, y: 2, z: 1 }, 0.02, rgb('#cc0000'), rgb('#cc0000', 0.5), 0.3)
+      }
+      return h
+    }
+    const all = (h: Heap) => {
+      const g = h.made(paint)!.geometry
+      return [...['position', 'normal', 'color', 'glow'].map((k) => [...g.getAttribute(k).array]), [...g.index!.array]]
+    }
+    const { corners, ix } = put().size
+    expect([corners, ix]).toEqual([40 * 36, 40 * 72])
+    const was = all(put())
+    expect(was.map((x) => x.length)).toEqual([corners * 3, corners * 4, corners * 4, corners * 4, ix])
+    for (const k of [0, 0.9, 1, 3]) expect(all(put({ corners: corners * k, ix: ix * k }))).toEqual(was)
+  })
 })
 
 describe('a run of cable', () => {
+  it('goes from each place to the next, with nothing across a gap, and has a bead on an end that is loose', () => {
+    const own = { things: paint, ghost: paint } as unknown as Paint
+    const [a, b, c, d] = [0, 1, 2, 3].map((x) => ({ x, y: 0, z: 0 }))
+    const bars = (...paths: (Run['path'] | [Run['path'], 'loose'])[]) => {
+      const loose = (q: (typeof paths)[number]): q is [Run['path'], 'loose'] => q[1] === 'loose'
+      const m = new Runs(paths.map((q) => ({ path: loose(q) ? q[0] : q, r: 0.01, colour: '#f00', through: 0.4, bead: loose(q) })), own).group.children[0] as THREE.Mesh | undefined
+      return m ? m.geometry.getAttribute('position').count / 12 : 0
+    }
+    expect(bars([a, b, c, d])).toBe(3)
+    expect(bars([a, b, undefined, c, d])).toBe(2)
+    expect(bars([a, b], [], [c, d])).toBe(2)
+    expect(bars([[a, b], 'loose'])).toBe(4)
+    expect(bars([], [a], [a, undefined, b], [a, a])).toBe(0)
+    expect(bars()).toBe(0)
+  })
   const run = (o: Partial<Run> = {}): Run => ({ path: [{ x: 0, y: 0, z: 0 }, undefined, { x: 1, y: 0, z: 0 }], r: 0.01, colour: '#f00', through: 0.4, ...o })
   it('is the same run as long as it goes the same way and looks the same', () => {
     expect(sameRun(run(), run())).toBe(true)

@@ -13,7 +13,7 @@ import { unquoted } from '../model/quotefor'
 import { freshPapers, useStore } from '../model/store'
 import type { Filing, ID, Party, ProjectMeta } from '../model/types'
 import { useKept } from '../platform/kept'
-import { Chips, Do, DoPick, FindBox, Pick, Some, Under } from '../ui/Arrange'
+import { Chips, Do, DoPick, FindBox, Heads, Pick, Some, Under } from '../ui/Arrange'
 import { CompanyStrip } from '../ui/Company'
 import { PaperIcon } from '../ui/Kind'
 import { Empty, Modal, Seg, Text, Toggle } from '../ui/kit'
@@ -273,13 +273,17 @@ export function PapersScreen() {
           )}
           {!all.length && <Empty icon={<ReceiptText size={28} />} title="No quotes or invoices yet" text="Make one for a job, priced from its drawing if there is one, or just type in what it is for and send it straight to somebody." />}
           {all.length > 0 && !rows.length && <p className="small muted">Nothing here matches that.</p>}
-          {groups
-            ? groups.map((g) => (
-                <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} extra={by === 'client' && g.rows[0].who.trim() ? <AllForThem name={g.label} /> : billed(g.rows) > 0 && <span className="small muted nowrap">{money(billed(g.rows))} invoiced</span>}>
+          {groups ? (
+            <Heads groups={groups} every={`${by}:${on}`}>
+              {(g, folded) => (
+                <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} folded={folded} extra={by === 'client' && g.rows[0].who.trim() ? <AllForThem name={g.label} /> : billed(g.rows) > 0 && <span className="small muted nowrap">{money(billed(g.rows))} invoiced</span>}>
                   {lines(g.rows)}
                 </Under>
-              ))
-            : lines(rows)}
+              )}
+            </Heads>
+          ) : (
+            lines(rows)
+          )}
         </div>
       </div>
       {making && <NewPaper kind={making} onClose={() => setMaking(undefined)} />}

@@ -72,12 +72,15 @@ export interface Span {
 /** What a glow is halved by to be kept in a byte: a lamp shines brighter than white. */
 const GLOW = 2
 
-const grown = <A extends Float32Array | Uint8Array | Int8Array | Uint32Array>(a: A, need: number): A => {
+type Figures = Float32Array | Uint8Array | Int8Array | Uint32Array
+const grown = <A extends Figures>(a: A, need: number): A => {
   if (a.length >= need) return a
   const b = new (a.constructor as new (n: number) => A)(Math.max(need, a.length * 2))
   b.set(a as never)
   return b
 }
+/** Only as much of it as was used. */
+const cut = <A extends Figures>(a: A, used: number): A => (a.length === used ? a : (a.slice(0, used) as A))
 const byte = (x: number) => (x <= 0 ? 0 : x >= 1 ? 255 : Math.round(x * 255))
 
 /** Round a length of cable: six corners will do for something this thin. */
@@ -93,18 +96,36 @@ const SIDES: { n: Rgb; c: [0 | 1, 0 | 1, 0 | 1][] }[] = [
   { n: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]] },
 ]
 
+/** How much there is in a heap: its corners, and three to be put down for each of its triangles. */
+export interface Size {
+  corners: number
+  ix: number
+}
+
 export class Heap {
-  private at = new Float32Array(3 * 256)
-  private way = new Int8Array(4 * 256)
-  private tone = new Uint8Array(4 * 256)
-  private glow = new Uint8Array(4 * 256)
-  private ix = new Uint32Array(6 * 256)
+  private at: Float32Array
+  private way: Int8Array
+  private tone: Uint8Array
+  private glow: Uint8Array
+  private ix: Uint32Array
   private n = 0
   private m = 0
   private mesh?: THREE.Mesh<THREE.BufferGeometry>
 
+  /** `like`: how big it is going to be, where that is known. It is big enough from the start then, and nothing has to be copied from one that was not. */
+  constructor(like: Size = { corners: 256, ix: 1536 }) {
+    this.at = new Float32Array(3 * like.corners)
+    this.way = new Int8Array(4 * like.corners)
+    this.tone = new Uint8Array(4 * like.corners)
+    this.glow = new Uint8Array(4 * like.corners)
+    this.ix = new Uint32Array(like.ix)
+  }
+
   get empty() {
     return this.n === 0
+  }
+  get size(): Size {
+    return { corners: this.n, ix: this.m }
   }
 
   private room(n: number, m: number) {
@@ -120,7 +141,8 @@ export class Heap {
     const span: Span = { heap: this, from: this.n, count: f.at.length / 3 }
     this.room(span.count, f.ix.length)
     this.set(span, f, s)
-    for (let i = 0; i < f.ix.length; i++) this.ix[this.m + i] = this.n + f.ix[i]
+    const { ix, n, m } = this
+    for (let i = 0; i < f.ix.length; i++) ix[m + i] = n + f.ix[i]
     this.n += span.count
     this.m += f.ix.length
     this.paint(span, tone, glow)
@@ -133,26 +155,33 @@ export class Heap {
     const e = m.elements
     const span: Span = { heap: this, from: this.n, count: sides.length * 4 }
     this.room(span.count, sides.length * 6)
-    for (const s of sides) {
-      const nx = e[0] * s.n[0] + e[4] * s.n[1] + e[8] * s.n[2]
-      const ny = e[1] * s.n[0] + e[5] * s.n[1] + e[9] * s.n[2]
-      const nz = e[2] * s.n[0] + e[6] * s.n[1] + e[10] * s.n[2]
-      for (const c of s.c) {
+    const { at, way, ix } = this
+    for (let side = 0; side < sides.length; side++) {
+      const s = sides[side]
+      const nx = Math.round((e[0] * s.n[0] + e[4] * s.n[1] + e[8] * s.n[2]) * 127)
+      const ny = Math.round((e[1] * s.n[0] + e[5] * s.n[1] + e[9] * s.n[2]) * 127)
+      const nz = Math.round((e[2] * s.n[0] + e[6] * s.n[1] + e[10] * s.n[2]) * 127)
+      const a = this.n
+      for (let k = 0; k < 4; k++) {
+        const c = s.c[k]
         const x = c[0] ? x1 : x0
         const y = c[1] ? y1 : y0
         const z = c[2] ? z1 : z0
-        const i = this.n * 3
-        this.at[i] = e[0] * x + e[4] * y + e[8] * z + e[12]
-        this.at[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]
-        this.at[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]
-        const j = this.n * 4
-        this.way[j] = Math.round(nx * 127)
-        this.way[j + 1] = Math.round(ny * 127)
-        this.way[j + 2] = Math.round(nz * 127)
-        this.n++
+        const i = (a + k) * 3
+        at[i] = e[0] * x + e[4] * y + e[8] * z + e[12]
+        at[i + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]
+        at[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]
+        const j = (a + k) * 4
+        way[j] = nx
+        way[j + 1] = ny
+        way[j + 2] = nz
       }
-      const a = this.n - 4
-      this.ix.set([a, a + 1, a + 2, a, a + 2, a + 3], this.m)
+      const q = this.m
+      ix[q] = ix[q + 3] = a
+      ix[q + 1] = a + 1
+      ix[q + 2] = ix[q + 4] = a + 2
+      ix[q + 5] = a + 3
+      this.n += 4
       this.m += 6
     }
     this.paint(span, tone, DARK)
@@ -174,16 +203,34 @@ export class Heap {
     const [wx, wy, wz] = [y * uz - z * uy, z * ux - x * uz, x * uy - y * ux]
     const span: Span = { heap: this, from: this.n, count: 12 }
     this.room(12, 36)
-    for (const [end, over] of [[a, -r / 2], [b, r / 2]] as const)
-      for (const [c, s] of ROUND) {
-        const [nx, ny, nz] = [ux * c + wx * s, uy * c + wy * s, uz * c + wz * s]
-        this.at.set([end.x + x * over + nx * r, end.y + y * over + ny * r, end.z + z * over + nz * r], this.n * 3)
-        this.way.set([Math.round(nx * 127), Math.round(ny * 127), Math.round(nz * 127)], this.n * 4)
-        this.n++
-      }
+    // a building has thousands of these, and they are all put down again when one cable moves: nothing is made on the way
+    const { at, way, ix } = this
+    for (let k = 0; k < 12; k++) {
+      const end = k < 6 ? a : b
+      const over = k < 6 ? -r / 2 : r / 2
+      const c = ROUND[k % 6][0]
+      const s = ROUND[k % 6][1]
+      const nx = ux * c + wx * s
+      const ny = uy * c + wy * s
+      const nz = uz * c + wz * s
+      const i = this.n * 3
+      at[i] = end.x + x * over + nx * r
+      at[i + 1] = end.y + y * over + ny * r
+      at[i + 2] = end.z + z * over + nz * r
+      const j = this.n * 4
+      way[j] = Math.round(nx * 127)
+      way[j + 1] = Math.round(ny * 127)
+      way[j + 2] = Math.round(nz * 127)
+      this.n++
+    }
     for (let i = 0; i < 6; i++) {
-      const [p, q] = [span.from + i, span.from + ((i + 1) % 6)]
-      this.ix.set([p, q, q + 6, p, q + 6, p + 6], this.m)
+      const p = span.from + i
+      const q = span.from + ((i + 1) % 6)
+      const m = this.m
+      ix[m] = ix[m + 3] = p
+      ix[m + 1] = q
+      ix[m + 2] = ix[m + 4] = q + 6
+      ix[m + 5] = p + 6
       this.m += 6
     }
     this.paint(span, tone, glow)
@@ -194,19 +241,20 @@ export class Heap {
   set(s: Span, f: Form, to: Stand) {
     const c = Math.cos(to.turn)
     const d = Math.sin(to.turn)
+    const { at, way } = this
     for (let k = 0; k < s.count; k++) {
       const i = (s.from + k) * 3
       const j = (s.from + k) * 4
       const x = f.at[k * 3]
       const z = f.at[k * 3 + 2]
-      this.at[i] = to.x + x * c + z * d
-      this.at[i + 1] = to.y + f.at[k * 3 + 1]
-      this.at[i + 2] = to.z - x * d + z * c
+      at[i] = to.x + x * c + z * d
+      at[i + 1] = to.y + f.at[k * 3 + 1]
+      at[i + 2] = to.z - x * d + z * c
       const nx = f.way[k * 3]
       const nz = f.way[k * 3 + 2]
-      this.way[j] = Math.round((nx * c + nz * d) * 127)
-      this.way[j + 1] = Math.round(f.way[k * 3 + 1] * 127)
-      this.way[j + 2] = Math.round((nz * c - nx * d) * 127)
+      way[j] = Math.round((nx * c + nz * d) * 127)
+      way[j + 1] = Math.round(f.way[k * 3 + 1] * 127)
+      way[j + 2] = Math.round((nz * c - nx * d) * 127)
     }
     this.changed(s, 'position', 3)
     this.changed(s, 'normal', 4)
@@ -241,16 +289,16 @@ export class Heap {
   made<M extends THREE.Material>(mat: M, data?: object): THREE.Mesh<THREE.BufferGeometry, M> | undefined {
     if (!this.n) return undefined
     // cut down to what was used: the mesh goes on reading these, and so do later changes to it
-    this.at = this.at.slice(0, this.n * 3)
-    this.way = this.way.slice(0, this.n * 4)
-    this.tone = this.tone.slice(0, this.n * 4)
-    this.glow = this.glow.slice(0, this.n * 4)
+    this.at = cut(this.at, this.n * 3)
+    this.way = cut(this.way, this.n * 4)
+    this.tone = cut(this.tone, this.n * 4)
+    this.glow = cut(this.glow, this.n * 4)
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(this.at, 3))
     g.setAttribute('normal', new THREE.BufferAttribute(this.way, 4, true))
     g.setAttribute('color', new THREE.BufferAttribute(this.tone, 4, true))
     g.setAttribute('glow', new THREE.BufferAttribute(this.glow, 4, true))
-    g.setIndex(new THREE.BufferAttribute(this.n < 65536 ? Uint16Array.from(this.ix.subarray(0, this.m)) : this.ix.slice(0, this.m), 1))
+    g.setIndex(new THREE.BufferAttribute(this.n < 65536 ? new Uint16Array(this.ix.subarray(0, this.m)) : cut(this.ix, this.m), 1))
     this.ix = new Uint32Array(0)
     const mesh = new THREE.Mesh(g, mat)
     if (data) mesh.userData = data

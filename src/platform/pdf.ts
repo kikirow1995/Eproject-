@@ -1,7 +1,7 @@
 // Pages of a PDF as pictures, so that a drawing sent by an architect can be
 // put under a plan. What reads them is big, and most people never need it: it
 // is only fetched when a PDF is chosen. All of it comes with the app, so it
-// works with no connection.
+// works with no connection, but for what opens two kinds of scan (UNPACK).
 
 import type { Picture } from './pictures'
 
@@ -42,20 +42,48 @@ export interface Pdf {
   close(): void
 }
 
-/** Some drawings are scans packed in ways the browser cannot open by itself. Each of these is fetched only for one of those. */
-const UNPACK: Record<string, () => Promise<{ default: string }>> = {
-  'jbig2.wasm': () => import('pdfjs-dist/wasm/jbig2.wasm?url&inline'),
-  'openjpeg.wasm': () => import('pdfjs-dist/wasm/openjpeg.wasm?url&inline'),
+/**
+ * Some drawings are scans packed in ways the browser cannot open by itself. What opens those is big, and few people ever have one: it is
+ * the only part of reading a PDF that does not come with the app (globIgnores in vite.config.ts). `packed`: what a PDF calls each way.
+ */
+const UNPACK: Record<string, { packed: string[]; load: () => Promise<{ default: string }> }> = {
+  'jbig2.wasm': { packed: ['JBIG2Decode', 'CCITTFaxDecode'], load: () => import('pdfjs-dist/wasm/jbig2.wasm?url&inline') },
+  'openjpeg.wasm': { packed: ['JPXDecode'], load: () => import('pdfjs-dist/wasm/openjpeg.wasm?url&inline') },
 }
 
-/** Hands over the parts that are asked for by name; there is nowhere else they are ever looked for. */
-class Parts {
-  async fetch({ filename }: { filename: string }): Promise<Uint8Array> {
-    const part = UNPACK[filename]
-    if (!part) throw new Error(`Not included: ${filename}`)
-    const { default: url } = await part()
-    return Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0))
+/** Which of those a PDF will ask for. How a picture is packed is written in plain letters beside it, however the rest of the file is squeezed. */
+export function needed(all: Uint8Array): string[] {
+  const at = (i: number, word: string) => [...word].every((c, k) => all[i + k] === c.charCodeAt(0))
+  const found = new Set<string>()
+  // a name starts with a stroke, and there are few enough of those to stop at each
+  for (let i = all.indexOf(47); i >= 0; i = all.indexOf(47, i + 1))
+    if (all[i + 1] === 74 || all[i + 1] === 67) for (const [part, { packed }] of Object.entries(UNPACK)) if (packed.some((word) => at(i + 1, word))) found.add(part)
+  return [...found]
+}
+
+/** Hands over the parts that are asked for by name; there is nowhere else they are ever looked for. `missed`: one of them could not be had. */
+const partsFrom = (missed: () => void) =>
+  class {
+    async fetch({ filename }: { filename: string }): Promise<Uint8Array> {
+      const part = UNPACK[filename]
+      if (!part) throw new Error(`Not included: ${filename}`)
+      const { default: url } = await part.load().catch((e: unknown) => {
+        missed()
+        throw e
+      })
+      return Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0))
+    }
   }
+
+let ready = false
+/** Somebody who opens one PDF opens others: once one is open and there is nothing else to do, all of it is put on the device, where public/older.js keeps it for when there is no signal. */
+async function getReady() {
+  if (ready || !('serviceWorker' in navigator)) return
+  ready = true
+  // where nothing keeps it there is no use in it: this is never settled there
+  await navigator.serviceWorker.ready
+  await new Promise<void>((done) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => done(), { timeout: 8000 }) : setTimeout(done, 3000)))
+  await Promise.all(Object.values(UNPACK).map((x) => x.load())).catch(() => void (ready = false))
 }
 
 /** Not every place the app is put knows that a file ending in .mjs is a script, and one that is not called a script will not be run: it is handed over as one. */
@@ -124,9 +152,15 @@ function blank(from: HTMLCanvasElement): boolean {
   return g.getImageData(0, 0, 256, 256).data.every((n) => n > 248)
 }
 
-export const isPdf = (file: File): boolean => file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
-/** Whether it is one, going by what is in it: a phone does not always say what a file from another app is, nor keep the end of its name. Some have a few other words in front. */
-export const holdsPdf = async (file: Blob): Promise<boolean> => /%PDF-\d/.test(await file.slice(0, 1024).text().catch(() => ''))
+export { holdsPdf, isPdf } from './isPdf'
+
+/** A scan that needs a part of the app which is not on this device yet, and there is no signal to fetch it with. */
+export class NeedsSignal extends Error {
+  readonly signal = true
+  constructor() {
+    super('This is a kind of scan that needs a signal the first time one is opened here. After that they open anywhere.')
+  }
+}
 
 /** One that cannot be opened here. It may still open somewhere else, with its password or in another reader. */
 export class Shut extends Error {
@@ -136,12 +170,18 @@ export class Shut extends Error {
 }
 
 export async function openPdf(file: Blob): Promise<Pdf> {
+  const data = new Uint8Array(await file.arrayBuffer())
+  let short = false
+  // all that it will ask for is here before any of it is opened: otherwise a page would come out with a hole where a picture is, and nobody would be told
+  await Promise.all(needed(data).map((x) => UNPACK[x].load())).catch(() => {
+    throw new NeedsSignal()
+  })
   const [lib, worker] = await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
   // Read beside the page, in a worker. Where one is not allowed — some frames — the same file is read in the page itself.
   lib.GlobalWorkerOptions.workerSrc = await asScript(new URL(worker.default, document.baseURI).href)
   const task = lib.getDocument({
-    data: new Uint8Array(await file.arrayBuffer()),
-    BinaryDataFactory: Parts,
+    data,
+    BinaryDataFactory: partsFrom(() => (short = true)),
     useWorkerFetch: false,
     useSystemFonts: true,
     disableWorkerRendering: true,
@@ -151,6 +191,7 @@ export async function openPdf(file: Blob): Promise<Pdf> {
     void task.destroy()
     throw new Shut(e?.name === 'PasswordException')
   })
+  void getReady()
   return {
     pages: doc.numPages,
     async page(n, side) {
@@ -162,6 +203,8 @@ export async function openPdf(file: Blob): Promise<Pdf> {
       canvas.height = Math.max(1, Math.round(viewport.height))
       try {
         await page.render({ canvas, viewport, background: '#fff' }).promise
+        // one that was packed out of sight of `needed`. It is asked for once, so every page after it may have a hole in it as well
+        if (short) throw new NeedsSignal()
         if (blank(canvas)) throw new Error('That page came out blank. Try a picture of it instead.')
         return { data: canvas.toDataURL('image/jpeg', 0.82), w: canvas.width, h: canvas.height }
       } finally {
@@ -183,6 +226,7 @@ export async function openPdf(file: Blob): Promise<Pdf> {
       const out = document.createElement('canvas')
       try {
         await page.render({ canvas, viewport, background: '#fff' }).promise
+        if (short) throw new NeedsSignal()
         const d = canvas.getContext('2d')!.getImageData(0, 0, w, h).data
         let [l, t, r, b] = [w, h, -1, -1]
         for (let i = 0; i < d.length; i += 4)

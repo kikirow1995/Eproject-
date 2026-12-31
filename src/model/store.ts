@@ -24,6 +24,7 @@ import { carryFiling, fileJobs, filingOf, folderOf, putBackFiling } from './fili
 import { deriveSwitching } from './lighting'
 import { addBuilding, addLevel, findOpening, findWall, newProject, nowIso, uid, upgradeStair } from './ops'
 import { followNotes, isOpen, keepNotes, noteAt, openCount, subjectOf } from './notes'
+import { drawnFirst, opened, opening, takesAWhile } from './opening'
 import { keepPhotos, pictureIds } from './photos'
 import { overall } from './progress'
 import { copyPaper, keepPrices, linesOf, paperId, papersOf } from './papers'
@@ -906,6 +907,36 @@ function upgrade(p: Project): Project {
   })
 }
 
+/**
+ * Jobs are put on the screen, and taken off it, one at a time and in the order that was asked for: what was pressed last
+ * is what is left there, and not whichever took the longest to open.
+ */
+let turn: Promise<unknown> = Promise.resolve()
+function inTurn<T>(fn: () => Promise<T>): Promise<T> {
+  const mine = turn.then(fn)
+  turn = mine.catch(() => undefined)
+  return mine
+}
+
+/**
+ * A job is on its way: said on the screen until `show` takes that away. With a big one the page is drawn first, with that on it.
+ * It comes before the one that is open is saved and before the other is read, so that nothing done in the meantime is missed.
+ */
+async function onItsWay(name: string | undefined, points: number | undefined): Promise<void> {
+  opening(name)
+  if (takesAWhile(points)) await drawnFirst()
+}
+
+/** A job as it is to be shown. One that cannot be is not on its way any longer. */
+function worked(raw: Project): Project {
+  try {
+    return migrate(raw)
+  } catch (e) {
+    opened()
+    throw e
+  }
+}
+
 /** Put a project on screen. */
 function show(p: Project) {
   const b = p.buildings[0]
@@ -922,6 +953,7 @@ function show(p: Project) {
     // a site opens on the whole site, a house on its ground floor
     ui: { ...baseUi(), jobsAt: useStore.getState().ui.jobsAt, jobsSide: useStore.getState().ui.jobsSide, screen: 'project', ...(p.only === 'certs' ? { tab: 'certs' as const } : p.only === 'paper' ? { tab: 'more' as const, moreView: 'prices' as const, pricePage: p.quote?.direct ? ('invoice' as const) : ('quote' as const) } : {}), buildingId: b?.id ?? '', levelId: b?.levels[0]?.id ?? '', activeCircuitId: undefined, tool: p.kind === 'site' && !p.shared ? 'site' : 'select' },
   })
+  opened()
 }
 
 /** What each page is called, in "Back to …": the app's own, and those of a job. */
@@ -1225,12 +1257,13 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async importProject(p, file) {
+    await inTurn(() => onItsWay(p.name, p.points?.length))
     await get().save()
     leaveClientView()
     const kv = await storage()
     // whoever's it was, it is one's own from here on
     const { from: _from, ...mine } = p
-    let proj = migrate({ ...mine, id: file ? idFor(p) : get().index.some((m) => m.id === p.id) ? uid() : p.id })
+    let proj = worked({ ...mine, id: file ? idFor(p) : get().index.some((m) => m.id === p.id) ? uid() : p.id })
     let how: 'added' | 'replaced' | 'same' | 'beside' = 'added'
     const lost = file ? await putPictures(file.pictures) : 0
     const have = file && get().index.find((m) => m.id === proj.id)
@@ -1343,41 +1376,51 @@ export const useStore = create<State>((set, get) => ({
 
   async lookAt(p, to, walk) {
     const from = wayBack(get())
-    await get().save()
-    leaveClientView()
-    show(migrate(p))
-    set((s) => ({ ui: { ...s.ui, from } }))
-    if (to) get().goTo(to, walk)
+    await inTurn(async () => {
+      await onItsWay(p.name, p.points?.length)
+      await get().save()
+      leaveClientView()
+      show(worked(p))
+      set((s) => ({ ui: { ...s.ui, from } }))
+      if (to) get().goTo(to, walk)
+    })
   },
 
   async openProject(id) {
-    await get().save()
-    leaveClientView()
-    const kv = await storage()
-    let raw: Project | undefined
-    try {
-      raw = await kv.get<Project>(`project:${id}`)
-    } catch {
-      raw = undefined
-    }
-    if (!raw) {
-      get().toast('That job could not be loaded.')
-      return
-    }
-    try {
-      show(migrate(raw))
-    } catch {
-      get().toast('That job is damaged and could not be opened. It is still on this device: use its download button to save a copy.', 8000)
-      return
-    }
-    await kv.set('last', id)
+    const row = get().index.find((m) => m.id === id)
+    // said at once, even while the one before it is still on its way
+    opening(row?.name)
+    let noted: Promise<void> | undefined
+    await inTurn(async () => {
+      await onItsWay(row?.name, row?.counts?.points)
+      await get().save()
+      leaveClientView()
+      const kv = await storage()
+      const read = () => kv.get<Project>(`project:${id}`).catch(() => undefined)
+      let raw = await read()
+      // something was done to the job on the screen while this was being read: that is kept as well, and it may be this very job
+      if (get().dirty) {
+        await get().save()
+        raw = await read()
+      }
+      if (!raw) return get().toast('That job could not be loaded.')
+      try {
+        show(worked(raw))
+      } catch {
+        return get().toast('That job is damaged and could not be opened. It is still on this device: use its download button to save a copy.', 8000)
+      }
+      noted = kv.set('last', id)
+    })
+    await noted
   },
 
   async closeProject() {
-    await get().save()
-    leaveClientView()
-    // the folder it was picked from is the one that is open when the list is gone back to
-    set((s) => ({ project: null, past: [], future: [], ui: { ...baseUi(), jobsAt: s.ui.jobsAt, jobsSide: s.ui.jobsSide, screen: 'home' } }))
+    await inTurn(async () => {
+      await get().save()
+      leaveClientView()
+      // the folder it was picked from is the one that is open when the list is gone back to
+      set((s) => ({ project: null, past: [], future: [], ui: { ...baseUi(), jobsAt: s.ui.jobsAt, jobsSide: s.ui.jobsSide, screen: 'home' } }))
+    })
     const kv = await storage()
     await kv.del('last')
   },
@@ -1642,6 +1685,8 @@ export const useStore = create<State>((set, get) => ({
   },
 
   toast(text, ms = 3200) {
+    // the one would lie on top of the other
+    opened()
     const id = ++lastSaid
     set({ said: { text, id } })
     setTimeout(() => {

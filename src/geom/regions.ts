@@ -24,7 +24,43 @@ const unring = (r: Ring): Vec2[] => {
   return out
 }
 const toGeom = (regions: Region[]) => regions.map((reg) => reg.map(ring))
-type Shape = Ring[][]
+export type Shape = Ring[][]
+
+const WORK = { join: union, cut: difference, cross: intersection }
+/** What each lot of shapes has come to: those asked for lately, and those before them. */
+let lately = new Map<string, Shape>()
+let before = new Map<string, Shape>()
+/** How many letters of corners are held in the first of the two, and how many it takes to start another. */
+let held = 0
+const HOLD = 300_000
+/** Shapes that could not be done. */
+const CANNOT: Shape = []
+
+/**
+ * Shapes cut or joined. That is far slower than anything else there is to work out about a drawing, and most of what is done to a
+ * building — a door moved, a room named, one of its corners pulled out — leaves nearly all of its shapes as they were. So what they
+ * come to is remembered, by their corners and nothing else: it holds however the drawing came to have them.
+ * What is given back is to be read, never changed.
+ */
+export function shaped(how: keyof typeof WORK, first: Shape, ...rest: Shape[]): Shape {
+  const key = how + JSON.stringify([first, ...rest])
+  let out = lately.get(key) ?? before.get(key)
+  if (!out) {
+    try {
+      out = WORK[how](first, ...rest)
+    } catch {
+      out = CANNOT
+    }
+  }
+  if (!lately.has(key)) {
+    if (held > HOLD) [before, lately, held] = [lately, new Map(), 0]
+    lately.set(key, out)
+    held += key.length
+  }
+  if (out === CANNOT) throw new Error('These shapes cannot be cut')
+  return out
+}
+
 const snapped = (g: Shape, to: number): Shape => g.map((poly) => poly.map((r) => r.map(([x, y]) => [Math.round(x / to) * to, Math.round(y / to) * to] as [number, number])))
 
 /**
@@ -32,15 +68,15 @@ const snapped = (g: Shape, to: number): Shape => g.map((poly) => poly.map((r) =>
  * hipped roof meeting along a hip, each worked out on its own — so if it cannot be done with them as they are,
  * it is done again with each put on the nearest hundredth of a millimetre, and then the nearest half.
  */
-function cutting(work: (first: Shape, ...rest: Shape[]) => Shape, first: Shape, ...rest: Shape[]): Shape {
+function cutting(how: keyof typeof WORK, first: Shape, ...rest: Shape[]): Shape {
   for (const to of [0, 1e-5]) {
     try {
-      return to ? work(snapped(first, to), ...rest.map((g) => snapped(g, to))) : work(first, ...rest)
+      return to ? shaped(how, snapped(first, to), ...rest.map((g) => snapped(g, to))) : shaped(how, first, ...rest)
     } catch {
       // on to the next way of doing it
     }
   }
-  return work(snapped(first, 5e-4), ...rest.map((g) => snapped(g, 5e-4)))
+  return shaped(how, snapped(first, 5e-4), ...rest.map((g) => snapped(g, 5e-4)))
 }
 const fromGeom = (g: Ring[][], minArea = 0.01): Region[] =>
   g
@@ -55,7 +91,7 @@ export function merge(polys: Vec2[][]): Region[] {
   const list = polys.filter(usable)
   if (!list.length) return []
   try {
-    return fromGeom(cutting(union, list.map((q) => [ring(q)])))
+    return fromGeom(cutting('join', list.map((q) => [ring(q)])))
   } catch {
     return list.map((q) => [q])
   }
@@ -65,7 +101,7 @@ export function merge(polys: Vec2[][]): Region[] {
 export function overlap(a: Region[], b: Region[]): Region[] {
   if (!a.length || !b.length) return []
   try {
-    return fromGeom(cutting(intersection, toGeom(a), toGeom(b)), 0.002)
+    return fromGeom(cutting('cross', toGeom(a), toGeom(b)), 0.002)
   } catch {
     return []
   }
@@ -75,7 +111,7 @@ export function overlap(a: Region[], b: Region[]): Region[] {
 export function subtract(from: Region[], take: Region[]): Region[] {
   if (!from.length || !take.length) return from
   try {
-    return fromGeom(cutting(difference, toGeom(from), toGeom(take)))
+    return fromGeom(cutting('cut', toGeom(from), toGeom(take)))
   } catch {
     return from
   }
@@ -87,7 +123,7 @@ export function cutOut(poly: Vec2[], holes: Vec2[][]): Region[] {
   const cuts = holes.filter(usable)
   if (!cuts.length) return [[poly]]
   try {
-    return fromGeom(cutting(difference, [[ring(poly)]], ...cuts.map((h) => [[ring(h)]])))
+    return fromGeom(cutting('cut', [[ring(poly)]], ...cuts.map((h) => [[ring(h)]])))
   } catch {
     return [[poly]]
   }
@@ -133,7 +169,7 @@ export function moved(area: Region[], d: number): Region[] {
     })
   try {
     const [whole, parts] = [toGeom(area), strips.filter((q) => Math.abs(polyArea(q)) > 1e-9).map((q) => [[ring(q)]] as Shape)]
-    const out = fromGeom(d > 0 ? cutting(union, whole, ...parts) : cutting(difference, whole, ...parts))
+    const out = fromGeom(cutting(d > 0 ? 'join' : 'cut', whole, ...parts))
     return out.map((reg) => reg.map((r) => straightened(r.map((q) => ({ x: Math.round(q.x * 1e4) / 1e4, y: Math.round(q.y * 1e4) / 1e4 })))).filter((r) => r.length > 2))
   } catch {
     return area.map((reg) => [insetPoly(reg[0], -d), ...reg.slice(1)])

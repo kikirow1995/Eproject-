@@ -3,6 +3,7 @@
 
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { CABLE_TYPE } from '../elec/bs7671'
 import { cableSize, ownSize } from '../elec/cables'
 import { routeIssues, routeOf, tailPath, voidBand } from '../elec/routes'
@@ -11,9 +12,10 @@ import { doorOpen } from '../geom/doors'
 import { bbox, buildingFootprint, centroid, dist, fromSite, levelAbove, levelPoints, pointInPoly, snapV, stairCount, stairLayout, stairRise, toSite, v } from '../geom/geom'
 import { enclosedRooms } from '../geom/regions'
 import { roofForm } from '../geom/roof'
+import { kept } from '../geom/still'
 import { wellOf } from '../geom/stairs'
 import { ceilingJoists, floorType, roomJoists } from '../geom/voids'
-import { pointKind } from '../model/catalog'
+import { FAN_SWEEP, pointKind } from '../model/catalog'
 import { faceAt, frame } from '../model/faces'
 import { cableMakeup, isSwitch, switchLetters, switchWays, tiedTo } from '../model/lighting'
 import { NOTE_KIND, noteAt } from '../model/notes'
@@ -37,6 +39,7 @@ import { OTHER, wishesOf } from '../model/wishes'
 import { boardOff, faceOut, offWall, symSize, turnOf } from './marks'
 import { KIT_NAMED_FROM, bandOf, blotsOf, kitOnScreen, kitSides, letterSides, onScreen, scalesOf } from './names'
 import { PointerSet, isMouseWheel } from './pointers'
+import { areaOf, drawnArea, holds, reaches, zoomWaits, type Area } from './reach'
 import { RoomNames } from './RoomNames'
 import { BoardSymbol, ObsSymbol, PointSymbol } from './symbols'
 import { usePlanTools } from './tools'
@@ -61,6 +64,10 @@ const MAX_K = 400
 const clampK = (k: number) => Math.max(MIN_K, Math.min(MAX_K, k))
 
 const deg = (r: number) => (r * 180) / Math.PI
+/** Where the ground floor of a building reaches to, on the site. */
+const outlines = new WeakMap<Building, Vec2[]>()
+const outlineOf = (b: Building) => kept(outlines, b, () => levelPoints(b.levels[0], b).map((q) => toSite(b, q)))
+
 export function PlanView() {
   const hints = useHints()
   const [ref, size] = useSize<HTMLDivElement>()
@@ -71,49 +78,83 @@ export function PlanView() {
   const glideRef = useRef(0)
   /** Moved to make room for the details of something: once they are put away it goes back, unless a hand has moved it since. */
   const madeRoom = useRef<MadeRoom | null>(null)
-  const setView = useCallback((next: View | ((vw: View) => View)) => {
-    cancelAnimationFrame(glideRef.current)
-    const nv = typeof next === 'function' ? next(viewRef.current) : next
-    viewRef.current = nv
-    setViewState(nv)
+  /** When it was last asked to be drawn again, and how long it then took to be on the screen, milliseconds. */
+  const asked = useRef(0)
+  const took = useRef(0)
+  const redraw = useCallback(() => {
+    asked.current = performance.now()
+    setViewState(viewRef.current)
   }, [])
+  useLayoutEffect(() => {
+    const at = asked.current
+    // the picture that comes of this has been made by the time that the one after it is begun
+    if (at) requestAnimationFrame(() => setTimeout(() => (took.current = performance.now() - at)))
+  }, [view])
   /**
    * Moving the plan about does not draw it again: the drawing that is there is slid across, and only when the hand
    * lifts (or the trackpad rests) is the view set down. A big site then moves as freely as an empty room.
    */
   const sceneRef = useRef<SVGGElement>(null)
   const gridRef = useRef<SVGRectElement>(null)
-  const slideTimer = useRef(0)
+  const restTimer = useRef(0)
+  const mostTimer = useRef(0)
+  /** The part of the site that is in the drawing. */
+  const area = useRef<Area | undefined>(undefined)
+  const stopTimers = useCallback(() => {
+    window.clearTimeout(restTimer.current)
+    window.clearTimeout(mostTimer.current)
+    restTimer.current = mostTimer.current = 0
+  }, [])
+  const setDown = useCallback(() => {
+    stopTimers()
+    redraw()
+  }, [stopTimers, redraw])
   const landView = useCallback(() => {
     cancelAnimationFrame(glideRef.current)
-    window.clearTimeout(slideTimer.current)
-    slideTimer.current = 0
-    setViewState(viewRef.current)
-  }, [])
-  const slide = useCallback((nv: View, restMs?: number, steady = false) => {
-    viewRef.current = nv
-    const sz = sizeRef.current
-    sceneRef.current?.setAttribute('transform', `translate(${sz.w / 2 - nv.cx * nv.k} ${sz.h / 2 - nv.cy * nv.k}) scale(${nv.k})`)
-    gridRef.current?.setAttribute('x', String(nv.cx - sz.w / nv.k))
-    gridRef.current?.setAttribute('y', String(nv.cy - sz.h / nv.k))
-    // `steady`: set down every so often on the way, not only at the end
-    if (steady && slideTimer.current) return
-    window.clearTimeout(slideTimer.current)
-    slideTimer.current = 0
-    if (restMs !== undefined)
-      slideTimer.current = window.setTimeout(() => {
-        slideTimer.current = 0
-        setViewState(viewRef.current)
-      }, restMs)
-  }, [])
-  /** Zooming slides the drawing in the same way: lettering and symbols come back to their proper size a few times a second. */
-  const zoomTo = useCallback((nv: View) => slide(nv, 90, true), [slide])
+    setDown()
+  }, [setDown])
+  /** `restMs`: set down once it has been still for so long. `mostMs`: and on the way, so long after it was first moved. */
+  const slide = useCallback(
+    (nv: View, restMs?: number, mostMs?: number) => {
+      viewRef.current = nv
+      const sz = sizeRef.current
+      sceneRef.current?.setAttribute('transform', `translate(${sz.w / 2 - nv.cx * nv.k} ${sz.h / 2 - nv.cy * nv.k}) scale(${nv.k})`)
+      for (const [name, to] of Object.entries({ x: nv.cx - sz.w / nv.k, y: nv.cy - sz.h / nv.k, width: (sz.w / nv.k) * 2, height: (sz.h / nv.k) * 2 })) gridRef.current?.setAttribute(name, String(to))
+      const beyond = () => !!area.current && !holds(area.current, areaOf(viewRef.current, sz.w, sz.h))
+      // further than anything has been drawn: that is put in before anybody sees it
+      if (beyond())
+        queueMicrotask(() => {
+          if (beyond()) flushSync(setDown)
+        })
+      window.clearTimeout(restTimer.current)
+      restTimer.current = restMs === undefined ? 0 : window.setTimeout(setDown, restMs)
+      if (mostMs !== undefined && !mostTimer.current) mostTimer.current = window.setTimeout(setDown, mostMs)
+    },
+    [setDown],
+  )
+  const setView = useCallback(
+    (next: View | ((vw: View) => View)) => {
+      cancelAnimationFrame(glideRef.current)
+      // slid there first: asked back to where it was last drawn before it had been set down anywhere else, there would be nothing for React to change
+      slide(typeof next === 'function' ? next(viewRef.current) : next)
+      setDown()
+    },
+    [slide, setDown],
+  )
+  /** Zooming slides the drawing in the same way: lettering and symbols come back to their proper size a few times a second, as far as the device can keep up with that. */
+  const zoomTo = useCallback(
+    (nv: View) => {
+      const { rest, most } = zoomWaits(took.current)
+      slide(nv, rest, most)
+    },
+    [slide],
+  )
   useEffect(
     () => () => {
       cancelAnimationFrame(glideRef.current)
-      window.clearTimeout(slideTimer.current)
+      stopTimers()
     },
-    [],
+    [stopTimers],
   )
   /** Set when a tap on the plan itself changes building: the view stays where it is. */
   const keepView = useRef(false)
@@ -247,12 +288,15 @@ export function PlanView() {
   // Fit once for each building looked at. Not again when the screen changes size (a panel opening, the
   // keyboard coming up, a phone turning): the plan stays where it was put.
   const fitted = useRef('')
+  /** Nothing is drawn until it is known where: a big plan is not worked out for a view that nobody is to see. */
+  const [placed, setPlaced] = useState(false)
   useEffect(() => {
     if (!size.w || !size.h) return
     const key = `${p.id}:${building.id}:${siteMode}`
     if (fitted.current === key) return
     const back = !fitted.current && lastView.key === key ? lastView.view : undefined
     fitted.current = key
+    setPlaced(true)
     if (keepView.current) {
       keepView.current = false
       return
@@ -540,6 +584,9 @@ export function PlanView() {
   const k = view.k
   const px = (n: number) => n / k
   const sym = symSize(k)
+  const reach = (area.current = drawnArea(area.current, view, size.w, size.h))
+  /** Whether something in a building is near enough to what can be seen to be drawn. `words`: how many letters there are beside it, which reach further than it does itself. */
+  const near = (b: Building, it: Vec2, words = 0, more = FAN_SWEEP) => reaches(reach, [toSite(b, it)], px(40 + 7 * words) + more)
   const ink = flatInk(k)
   const hiddenCircuit = (id?: ID) => !!id && (ui.solo ? ui.solo !== id : !!ui.hidden[id])
   const colors = useMemo(() => new Map(p.circuits.map((c) => [c.id, c.color])), [p.circuits])
@@ -691,16 +738,16 @@ export function PlanView() {
   const letters = useMemo(() => switchLetters(rest), [rest.switching, rest.points])
   const zoomed = bandOf(k)
   const sides = useMemo(() => {
-    const here = <T extends { levelId: ID }>(list: T[]) => list.filter((x) => x.levelId === level.id)
+    const here = <T extends { levelId: ID }>(list: T[]) => (placed ? list.filter((x) => x.levelId === level.id) : [])
     return letterSides(level, here(rest.points), here(rest.boards), symSize(scalesOf(zoomed)[0]), onScreen(zoomed, letters))
-  }, [rest.points, rest.boards, level, letters, zoomed])
+  }, [rest.points, rest.boards, level, letters, zoomed, placed])
   const kit = useMemo(() => {
     const here = <T extends { levelId: ID }>(list: T[]) => list.filter((x) => x.levelId === level.id)
-    const named = kitOnScreen(zoomed)
+    const named = placed ? kitOnScreen(zoomed) : undefined
     const all = named ? here(rest.assets).filter((a) => !isLinked(a)) : []
     const sym = symSize(scalesOf(zoomed)[0])
     return named && all.length ? kitSides(level, all, blotsOf(building, level, here(rest.points), here(rest.boards), sym, { ...onScreen(zoomed, letters), sides }), sym, named) : new Map<ID, number>()
-  }, [rest.assets, rest.points, rest.boards, building, level, letters, sides, zoomed])
+  }, [rest.assets, rest.points, rest.boards, building, level, letters, sides, zoomed, placed])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const ways = useMemo(() => switchWays(p), [p.switching])
   const tied = useMemo(() => {
@@ -815,10 +862,18 @@ export function PlanView() {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickedId])
+
+  const className = `canvas-fill ${voidView ? `plan-void ${voidView}` : ''}`
+  if (!placed)
+    return (
+      <div ref={ref} className={className}>
+        <svg ref={svgRef} />
+      </div>
+    )
   return (
     <div
       ref={ref}
-      className={`canvas-fill ${voidView ? `plan-void ${voidView}` : ''}`}
+      className={className}
       style={{ cursor: ui.pickWall ? 'pointer' : ui.tool === 'select' || ui.tool === 'site' ? 'default' : 'crosshair' }}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -874,7 +929,7 @@ export function PlanView() {
 
           {/* Other buildings for context */}
           {p.buildings
-            .filter((b) => b.id !== building.id)
+            .filter((b) => b.id !== building.id && reaches(reach, outlineOf(b), px(40 + 4 * b.name.length) + 0.5))
             .map((b) => (
               <OtherBuilding key={b.id} b={b} hit={siteMode ? `building:${b.id}` : `other:${b.id}`} k={k} />
             ))}
@@ -964,11 +1019,11 @@ export function PlanView() {
 
           {/* Cables (site coordinates) */}
           <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-            {cables.map((c) => (hiddenCircuit(c.circuitId) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
+            {cables.map((c) => (hiddenCircuit(c.circuitId) || !(reaches(reach, c.pts, px(80)) || (sel?.t === 'cable' && sel.id === c.id) || hl.has(c.id)) ? null : <CableLine key={c.id} c={c} k={k} selected={sel?.t === 'cable' && sel.id === c.id} lit={!working && hl.has(c.id)} inVoid={!!voidView} work={working?.hot.has(c.id) ? 'hot' : working?.dead.has(c.circuitId) ? 'dead' : undefined} />))}
             {/* where each run comes into the space being looked at: up a wall from the room, or down from the storey above */}
             {voidView &&
               cables.map((c) =>
-                hiddenCircuit(c.circuitId)
+                hiddenCircuit(c.circuitId) || !reaches(reach, c.pts, px(80))
                   ? null
                   : c.risers.map((r, i) => (
                       <g key={`${c.id}:${i}`} transform={`translate(${r.at.x} ${r.at.y})`} pointerEvents="none">
@@ -1006,6 +1061,8 @@ export function PlanView() {
               {ui.layers.points &&
                 x.points.map((pt) => {
                   const dim = hiddenCircuit(pt.circuitId)
+                  // the light of a lamp out there reaches three metres
+                  if (!near(x.b, pt, pt.label?.length, 3)) return null
                   return (
                     <g key={pt.id} data-hit={`point:${pt.id}`} transform={`translate(${pt.x} ${pt.y})`} style={{ cursor: 'pointer' }}>
                       {isFrom({ t: 'p', id: pt.id }) && <circle r={sym * 1.9} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
@@ -1023,6 +1080,7 @@ export function PlanView() {
                   )
                 })}
               {x.boards.map((b) => {
+                if (!near(x.b, b, b.name.length)) return null
                 const on = x.b.levels.find((l) => l.id === b.levelId)
                 return <BoardItem key={b.id} b={b} k={k} out={on ? faceOut(on, b) : 0} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 14} />
               })}
@@ -1057,11 +1115,11 @@ export function PlanView() {
           <g transform={standsAt(building)}>
             {ui.layers.assets &&
               p.assets
-                .filter((a) => levelIds.has(a.levelId) && !isLinked(a))
+                .filter((a) => levelIds.has(a.levelId) && !isLinked(a) && ((sel?.t === 'asset' && sel.id === a.id) || near(building, a, a.name.length, Math.max(a.w, a.d))))
                 .map((a) => <AssetItem key={a.id} a={a} k={k} selected={sel?.t === 'asset' && sel.id === a.id} named={ui.layers.labels && k > KIT_NAMED_FROM} side={kit.get(a.id)} />)}
             {ui.layers.points &&
               p.points
-                .filter((pt) => levelIds.has(pt.levelId))
+                .filter((pt) => levelIds.has(pt.levelId) && ((sel?.t === 'point' && sel.id === pt.id) || near(building, pt, pt.label?.length)))
                 .map((pt) => {
                   const dim = hiddenCircuit(pt.circuitId)
                   return (
@@ -1087,7 +1145,7 @@ export function PlanView() {
                   )
                 })}
             {p.boards
-              .filter((b) => levelIds.has(b.levelId))
+              .filter((b) => levelIds.has(b.levelId) && ((sel?.t === 'board' && sel.id === b.id) || near(building, b, b.name.length)))
               .map((b) => <BoardItem key={b.id} b={b} k={k} out={faceOut(level, b)} selected={sel?.t === 'board' && sel.id === b.id} from={isFrom({ t: 'b', id: b.id })} named={ui.layers.labels && k > 40} />)}
             {ui.layers.labels && <RoomNames building={building} level={level} k={k} points={p.points} boards={p.boards} assets={p.assets} cables={cables} letters={ui.layers.switching ? letters : undefined} sides={sides} kit={kit} still={moving} />}
             {(ui.tool === 'point' || ui.tool === 'board' || (ui.tool === 'wish' && ui.placeKind !== OTHER)) && (
@@ -1112,7 +1170,7 @@ export function PlanView() {
             )}
             {ui.layers.obs &&
               p.observations
-                .filter((o) => o.levelId && levelIds.has(o.levelId) && o.x !== undefined && !o.resolved)
+                .filter((o) => o.levelId && levelIds.has(o.levelId) && o.x !== undefined && !o.resolved && near(building, v(o.x, o.y ?? 0)))
                 .map((o) => (
                   <g key={o.id} data-hit={`obs:${o.id}`} transform={`translate(${o.x} ${o.y}) scale(${sym * 1.15})`} style={{ cursor: 'pointer' }}>
                     <ObsSymbol code={o.code || '?'} selected={sel?.t === 'obs' && sel.id === o.id} />
@@ -1121,7 +1179,7 @@ export function PlanView() {
             {ui.layers.obs &&
               p.notebook?.map((n) => {
                 const at = n.done ? undefined : noteAt(p, n)
-                if (!at || !levelIds.has(at.levelId)) return null
+                if (!at || !levelIds.has(at.levelId) || !near(building, at)) return null
                 return (
                   <g key={n.id} data-hit={`note:${n.id}`} transform={`translate(${at.x} ${at.y}) scale(${sym * 1.05})`} style={{ cursor: 'pointer' }}>
                     <NoteMark color={NOTE_KIND[n.kind].color} selected={sel?.t === 'note' && sel.id === n.id} />
@@ -1130,7 +1188,7 @@ export function PlanView() {
               })}
 
             {wishesOf(p)
-              .filter((w) => levelIds.has(w.levelId))
+              .filter((w) => levelIds.has(w.levelId) && near(building, w))
               .map((w) => (
                 <WishItem key={w.id} w={w} k={k} selected={sel?.t === 'wish' && sel.id === w.id} out={w.kind === OTHER ? 0 : faceOut(level, w)} />
               ))}

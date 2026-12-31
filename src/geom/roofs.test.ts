@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { addLevel, addRoom, newProject } from '../model/ops'
 import type { Building, Level, RoofKind, Vec2 } from '../model/types'
 import { atticLines, headTags, headUnder, slopeBreaks, underTiles } from './attic'
-import { dist, polyArea, v } from './geom'
+import { dist, pointInPoly, polyArea, v } from './geom'
 import { cutOut, inRegions, levelFootprint, moved, overlap, regionArea } from './regions'
 import { ROOF_THICK, defaultRoof, endShown, roofChoices, roofForm, roofOver, setPartRoof, setRoofEach, slopeShown, type RoofForm } from './roof'
-import { planeOf } from './roofwindows'
+import { planeOf, slopeOver } from './roofwindows'
 
 type Box = [number, number, number, number]
 const poly = ([x0, y0, x1, y1]: Box): Vec2[] => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)]
@@ -96,6 +96,36 @@ describe('roofs that run into each other', () => {
         }
       expect(wrong).toEqual([])
     })
+
+  it('the slope over a place is found though most of them are passed by, on the very edge of it too', () => {
+    /** Every slope there is asked, one after the other. */
+    const asked = (f: RoofForm, over: string, q: Vec2) => {
+      const all = f.faces.flatMap((x, face) => {
+        if (x.kind !== 'slope' || x.levelId !== over || !pointInPoly(q, x.pts) || (x.cover && !inRegions(q, x.cover))) return []
+        const { x0, y0, x1, y1 } = x.within
+        return [{ face, h: planeOf(x)!.at(q), own: q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1 }]
+      })
+      const best = all.sort((a, b) => Number(b.own) - Number(a.own) || b.h - a.h || a.face - b.face)[0]
+      return best && [best.face, best.h]
+    }
+    let found = 0
+    for (const kind of ['gable', 'hip', 'mono'] as const)
+      for (const rooms of Object.values(SHAPES)) {
+        const b = built(kind, rooms)
+        const f = roofForm(b)!
+        const over = b.levels[0].id
+        const corners = f.faces.flatMap((x) => x.pts)
+        const [xs, ys] = [[...new Set(corners.map((q) => q.x))], [...new Set(corners.map((q) => q.y))]]
+        // every place where the edge of one comes level with the edge of another, a hair to each side of it, and some that are on no edge
+        for (const x of [...xs.flatMap((k) => [k - 1e-7, k, k + 1e-7]), 3.21, 7.77])
+          for (const y of [...ys.flatMap((k) => [k - 1e-7, k, k + 1e-7]), 2.13, 5.55]) {
+            const on = slopeOver(f.faces, over, v(x, y))
+            expect(on ? [on.face, on.h] : undefined).toEqual(asked(f, over, v(x, y)))
+            if (on) found++
+          }
+      }
+    expect(found).toBeGreaterThan(1000)
+  })
 
   it('the way is open from one to the next where one runs into the end of the other', () => {
     const b = built('gable', SHAPES['one room on the end'])

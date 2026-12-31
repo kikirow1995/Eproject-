@@ -2,7 +2,7 @@
 // leaves open in the slope it is in, and the shape of what stands there.
 
 import type { ID, Level, RoofWindow, Vec2 } from '../model/types'
-import { pointInPoly, v } from './geom'
+import { bbox, pointInPoly, v } from './geom'
 import { inRegions } from './regions'
 import type { RoofFace } from './roof'
 
@@ -59,11 +59,20 @@ const DORMER_PITCH = Math.tan((35 * Math.PI) / 180)
 /** The least a dormer can stand up from the slope and be worth building. */
 const LEAST = 0.3
 
+const boxes = new WeakMap<RoofFace, ReturnType<typeof bbox>>()
+/** Whether a place is anywhere near a slope. It is asked of every slope for every few centimetres of every wall in an attic, and most of them are nowhere near. */
+function about(f: RoofFace, q: Vec2): boolean {
+  let b = boxes.get(f)
+  if (!b) boxes.set(f, (b = bbox(f.pts)))
+  return q.x > b.minX - 1e-6 && q.x < b.maxX + 1e-6 && q.y > b.minY - 1e-6 && q.y < b.maxY + 1e-6
+}
+
 /** The slope over a place, the highest where there is more than one: an overhang only where no roof has its own walls under there. */
 export function slopeOver(faces: RoofFace[], over: ID, q: Vec2): { face: number; plane: Plane; h: number } | null {
   let best: { face: number; plane: Plane; h: number; own: boolean } | null = null
-  for (const [face, f] of faces.entries()) {
-    if (f.kind !== 'slope' || f.levelId !== over || !pointInPoly(q, f.pts) || (f.cover && !inRegions(q, f.cover))) continue
+  for (let face = 0; face < faces.length; face++) {
+    const f = faces[face]
+    if (f.kind !== 'slope' || f.levelId !== over || !about(f, q) || !pointInPoly(q, f.pts) || (f.cover && !inRegions(q, f.cover))) continue
     const plane = planeOf(f)
     if (!plane) continue
     const h = plane.at(q)

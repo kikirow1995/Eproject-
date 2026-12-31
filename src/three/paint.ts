@@ -4,7 +4,7 @@
 import * as THREE from 'three'
 import { WALL_FINISHES } from '../model/catalog'
 import type { WallFinish } from '../model/types'
-import { pattern, type FloorFinish } from './finishes'
+import { pattern, type FloorFinish, type Pattern } from './finishes'
 import { texture } from './garden'
 
 type Mat = THREE.MeshLambertMaterial
@@ -45,15 +45,14 @@ export class Paint {
   ceiling = new THREE.MeshLambertMaterial({ color: 0xf6f5f1, emissive: 0xb9b8b4, side: THREE.DoubleSide })
   felt = new THREE.MeshLambertMaterial({ color: 0xc9bda6, emissive: 0x4d483f, side: THREE.DoubleSide })
   /** Floorboards with the floor covering off. They run across the joists: one for each way. */
-  planks = { x: new THREE.MeshLambertMaterial({ map: pattern('planks'), side: THREE.DoubleSide }), y: new THREE.MeshLambertMaterial({ map: pattern('planks-turned'), side: THREE.DoubleSide }) }
+  planks = { x: new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), y: new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }) }
   joist = new THREE.MeshLambertMaterial({ color: 0xb08a55 })
   /** The line round an area that has no walls. */
   tape = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
   slab = this.indoor(new THREE.MeshLambertMaterial({ color: 0xcfd5dc, side: THREE.DoubleSide }))
   stair = this.indoor(new THREE.MeshLambertMaterial({ vertexColors: true }))
-  roof = new THREE.MeshLambertMaterial({ map: pattern('roof'), side: THREE.DoubleSide })
-  /** The roof of a building clad in metal: the same sheeting, a shade darker. */
-  sheeting = new THREE.MeshLambertMaterial({ map: pattern('wall-metal'), color: 0xb4bac2, side: THREE.DoubleSide })
+  private tiles = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })
+  private sheets = new THREE.MeshLambertMaterial({ color: 0xb4bac2, side: THREE.DoubleSide })
   flat = new THREE.MeshLambertMaterial({ color: 0x6b727c, side: THREE.DoubleSide })
   dormer = new THREE.MeshLambertMaterial({ color: 0xf1efe9, side: THREE.DoubleSide })
   /** Doors, frames, skirting and everything else made of many small pieces, each in its own colour. */
@@ -64,8 +63,34 @@ export class Paint {
   ghost = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthTest: false, depthWrite: false })
   /** The soft shadow where one surface meets another. */
   shade = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
-  clad = Object.fromEntries(WALL_FINISHES.map((f) => [f.id, new THREE.MeshLambertMaterial({ map: pattern(`wall-${f.id}`), side: THREE.DoubleSide })])) as Record<WallFinish, Mat>
+  private facings = Object.fromEntries(WALL_FINISHES.map((f) => [f.id, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })])) as Record<WallFinish, Mat>
   private floors = new Map<FloorFinish['pattern'], Mat>()
+
+  /** A pattern takes a while to draw, and a build has a few of them out of a long list: each is drawn when something is first covered with it. */
+  private covered(m: Mat, kind: Pattern): Mat {
+    if (!m.map) {
+      m.map = pattern(kind)
+      m.needsUpdate = true
+    }
+    return m
+  }
+  /** What the walls of a building are faced with. One that only a newer copy of the app knows is shown as brick. */
+  clad(kind: WallFinish): Mat {
+    const known = this.facings[kind] ? kind : 'brick'
+    return this.covered(this.facings[known], `wall-${known}`)
+  }
+  get roof(): Mat {
+    return this.covered(this.tiles, 'roof')
+  }
+  /** The roof of a building clad in metal: the same sheeting, a shade darker. */
+  get sheeting(): Mat {
+    return this.covered(this.sheets, 'wall-metal')
+  }
+  /** The floor covering is off somewhere, and the boards are there to be seen. */
+  boards() {
+    this.covered(this.planks.x, 'planks')
+    this.covered(this.planks.y, 'planks-turned')
+  }
 
   floor(kind: FloorFinish['pattern']): Mat {
     let m = this.floors.get(kind)
@@ -78,7 +103,7 @@ export class Paint {
   }
 
   /** What is seen through with the x-ray on. */
-  private solids: Mat[] = [this.wall, this.top, this.roof, this.sheeting, this.flat, this.felt, this.dormer, this.joinery, ...Object.values(this.clad)]
+  private solids: Mat[] = [this.wall, this.top, this.tiles, this.sheets, this.flat, this.felt, this.dormer, this.joinery, ...Object.values(this.facings)]
   xray(on: boolean) {
     for (const m of this.solids) {
       if (m.transparent === on) continue

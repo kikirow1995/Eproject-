@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { type Base, clean, decide, type Here, noSignal, onlyAnswered, stampOf, type There } from './decide'
+import { NeedsSignal } from '../platform/pdf'
+import { type Base, clean, decide, type Here, landed, noSignal, onlyAnswered, stampOf, type There } from './decide'
 
 const here = (updated = 'a'): Here => ({ updated })
 const base = (rev = 1, updated = 'a'): Base => ({ rev, updated })
@@ -31,6 +32,28 @@ describe('keeping a device and the account in step', () => {
   })
 })
 
+describe('what was sent, with nothing heard back', () => {
+  it('is what the two stand at once it is seen to be there', () => {
+    const tried = { ...base(), sent: ['b', 'c'] }
+    for (const at of ['b', 'c']) expect(landed(tried, there(2, at))).toEqual({ rev: 2, updated: at })
+    // worked on again since: it is saved on top of what got there
+    expect(decide(here('d'), landed(tried, there(2, 'c')), there(2, 'c'))).toBe('push')
+    expect(decide(undefined, landed(tried, there(2, 'c')), there(2, 'c'))).toBe('delete')
+  })
+  it('changes nothing where it never got there, or somebody else’s work is there', () => {
+    const tried = { ...base(), sent: ['b'] }
+    for (const t of [undefined, there(), there(2, 'z')]) expect(landed(tried, t)).toBe(tried)
+    expect(landed(undefined, there())).toBeUndefined()
+    expect(landed(base(), there(2, 'b'))).toEqual(base())
+    expect(decide(here('d'), landed(tried, there(2, 'z')), there(2, 'z'))).toBe('both')
+  })
+  it('is known with a customer’s answer on it as well', () => {
+    const when = '2026-12-24T11:00:00.123456+00:00'
+    const tried = { rev: 3, updated: '2026-12-24T10:00:00.000Z', sent: ['2026-12-24T12:00:00.000Z'] }
+    expect(onlyAnswered(tried, there(5, stampOf(tried.sent[0], when)), [when])).toBe(true)
+  })
+})
+
 describe('an answer that every device puts on for itself', () => {
   it('is stamped the same by all of them, and known for what it is', () => {
     const base = { rev: 3, updated: '2026-12-24T10:00:00.000Z' }
@@ -57,7 +80,7 @@ describe('what goes to the account', () => {
   })
 
   it('tells no signal from being turned down', () => {
-    for (const m of ['TypeError: Failed to fetch', 'TypeError: Load failed', 'NetworkError when attempting to fetch resource.', 'fetch failed']) expect(noSignal({ message: m })).toBe(true)
+    for (const m of ['TypeError: Failed to fetch', 'TypeError: Load failed', 'NetworkError when attempting to fetch resource.', 'fetch failed', new NeedsSignal().message]) expect(noSignal({ message: m })).toBe(true)
     for (const m of ['new row violates row-level security policy', 'The object exceeded the maximum allowed size', 'canceling statement due to statement timeout']) expect(noSignal(new Error(m))).toBe(false)
   })
 })

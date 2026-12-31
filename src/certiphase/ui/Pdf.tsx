@@ -65,7 +65,7 @@ export function Pages({ blob, zoom, setZoom, got }: { blob?: Blob; zoom: number;
         setPdf(x)
         got?.(x.pages)
       },
-      (e: { password?: boolean }) => on && setBad(e?.password ? 'This PDF is protected with a password, so it cannot be displayed here. Download it, then open it with the password.' : 'This PDF could not be displayed here. Download it to open it in another app.'),
+      (e: { password?: boolean; signal?: boolean }) => on && setBad(e?.password ? 'This PDF is protected with a password, so it cannot be displayed here. Download it, then open it with the password.' : e?.signal ? 'This is a kind of scan that needs a connection the first time one is opened on this device. Connect, then open it again.' : 'This PDF could not be displayed here. Download it to open it in another app.'),
     )
     return () => {
       on = false

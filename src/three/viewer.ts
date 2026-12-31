@@ -269,9 +269,11 @@ export class Viewer {
   private lastPose = 0
   private poseSent = ''
   /** What the ground, the roads and the size of it all were last laid out for. */
-  private was = { ground: undefined as unknown, roads: undefined as unknown, sized: '', holes: '' }
+  private was = { ground: undefined as unknown, shown: undefined as unknown, roads: undefined as unknown, lie: -1, far: undefined as unknown, sized: '', holes: '', cut: '', rough: undefined as unknown }
   /** How often the lie of the land has changed. */
   private lie = 0
+  /** The garden and the roads have not been laid yet: there is only grass. */
+  private bare = true
   private ro: ResizeObserver
   /** The lights that are always there, each with how bright it is by day. */
   private daylight: THREE.Light[] = []
@@ -469,43 +471,22 @@ export class Viewer {
     this.p = p
     this.opts = o
     this.light(o)
-    if (this.scenery.update(p, o, this.lie) || this.was.ground !== p.ground) {
-      // the garden is laid again when a building changes too: buildings stand on it and are cut out of it
-      const moved = this.was.ground !== p.ground
-      this.was.ground = p.ground
-      if (p.ground?.length || this.garden.children.length) {
-        disposeTree(this.garden)
-        this.garden.clear()
-        const built = buildGarden(p, () => pattern('grass'))
-        this.garden.add(built.group)
-        this.gardenTops = built.tops
-        this.fences = built.lines
-        this.roughGrass = built.rough
-        if (moved) this.lie++
-      }
-      // what stands out of doors goes up and down with the ground
-      if (moved) this.scenery.update(p, o, this.lie)
-    }
-    const out = o.layers.outside
-    const laid = this.gardenTops.length > 0
-    this.sky.visible = out
-    // where a garden has been laid, the ground around it is part of the garden: cut away for whatever is sunk into it
-    this.grass.visible = out && !laid
-    this.garden.visible = out
-    this.ground.visible = !out
+    const garden = !!p.ground?.length || this.garden.children.length > 0
+    // what stands out of doors goes up and down with the ground
+    if (this.was.ground !== p.ground && garden) this.lie++
+    this.was.ground = p.ground
+    this.scenery.update(p, o, this.lie)
     // how much there is to take in: more when a building, a road or a garden goes further out
     const sized = `${this.scenery.shape}|${this.lie}`
-    const roads = this.was.roads !== p.roads
-    if (roads || !this.was.sized.endsWith(`|${this.lie}`)) this.buildRoads()
-    if (roads || sized !== this.was.sized) this.stretch(p)
-    this.was.roads = p.roads
+    if (this.was.far !== p.roads || sized !== this.was.sized) this.stretch(p)
+    this.was.far = p.roads
     this.was.sized = sized
-    this.openGround()
+    // a site is not kept waiting for its ground either: that is laid once there is a picture of the building that is looked at
+    if (!this.scenery.unfinished || this.drawnOnce) this.layGround()
+    else this.showGround()
     this.buildBeacon()
     this.applyWork()
-    this.grid.visible = !out && !this.grid.userData.off
     this.cloth.lay(o.floor, () => (this.dirty = true))
-    for (const m of this.lid.children) if (m instanceof THREE.Group) m.visible = out
 
     const back = this.back
     this.back = false
@@ -521,6 +502,40 @@ export class Viewer {
     } else if (!o.hold) this.follow(prev, o)
     if (!o.measuring) this.dropTape()
     this.dirty = true
+  }
+
+  /** What there is underfoot out of doors, laid again as far as something about it has changed. */
+  private layGround() {
+    const p = this.p!
+    this.bare = false
+    // buildings stand on the garden and are cut out of it: it is laid again when one of those cuts has changed, and not for a door or a wall upstairs
+    const shown = p.ground?.length || this.garden.children.length ? groundPieces(p) : undefined
+    if (shown && shown !== this.was.shown) {
+      this.was.shown = shown
+      disposeTree(this.garden)
+      this.garden.clear()
+      const built = buildGarden(p, () => pattern('grass'))
+      this.garden.add(built.group)
+      this.gardenTops = built.tops
+      this.fences = built.lines
+      this.roughGrass = built.rough
+    }
+    if (this.was.roads !== p.roads || this.was.lie !== this.lie) this.buildRoads()
+    this.was.roads = p.roads
+    this.was.lie = this.lie
+    this.openGround()
+    this.showGround()
+  }
+
+  private showGround() {
+    const out = this.opts!.layers.outside
+    this.sky.visible = out
+    // where a garden has been laid, the ground around it is part of the garden: cut away for whatever is sunk into it
+    this.grass.visible = out && !this.gardenTops.length
+    this.garden.visible = out
+    this.ground.visible = !out
+    this.grid.visible = !out && !this.grid.userData.off
+    for (const m of this.lid.children) if (m instanceof THREE.Group) m.visible = out
   }
 
   /** How big the building being worked on is, to the nearest metre: grown while the plan was being drawn, it is stood back from again. */
@@ -669,6 +684,11 @@ export class Viewer {
       const house = merge(b.levels.filter((l) => l.elevation >= -0.3).flatMap((l) => levelFootprint(l).map((r) => r[0])))
       holes.push(...(into ? below : overlap(below, house)).map(site))
     }
+    // most of what is done to a building leaves the ground round it as it was
+    const cut = JSON.stringify(holes)
+    if (cut === this.was.cut && this.roughGrass === this.was.rough) return
+    this.was.cut = cut
+    this.was.rough = this.roughGrass
     for (const [m, size] of [[this.ground, 800], [this.grass, 1200]] as const) {
       m.geometry.dispose()
       // with a hole in it the ground stays put, so it has to reach as far as anyone might go
@@ -688,6 +708,18 @@ export class Viewer {
       this.lid.add(rough)
       this.gardenRough = rough.children.filter((m) => m.userData.t === 'ground')
     } else this.gardenRough = []
+  }
+
+  private get drawnOnce() {
+    return this.renderer.info.render.frame > 0
+  }
+  /** The next of what a site has still to come: its ground, and then a building at a time. Or `all` of it. */
+  private putUp(all = false) {
+    if (this.bare) this.layGround()
+    else this.scenery.more()
+    if (all) this.scenery.finish()
+    this.applyWork()
+    this.dirty = true
   }
 
   private applyWork() {
@@ -1910,7 +1942,9 @@ export class Viewer {
     }
     if (this.scenery.turn(dt)) this.dirty = true
     if (this.scenery.names.due(now)) this.dirty = true
-    this.keepUp(now, gap)
+    // the other buildings of a site go up one to a frame, once there is a picture of the one that is looked at. That takes as long as it takes: it is no reason to draw any less sharply
+    if (this.scenery.unfinished && this.drawnOnce) this.putUp()
+    else this.keepUp(now, gap)
     if (this.dirty) this.draw(now, dt)
     if (now - this.lastPose > 120) {
       this.lastPose = now
@@ -2100,6 +2134,7 @@ export class Viewer {
   picture(): Promise<Blob | null> {
     this.pace.run = 0
     this.resize()
+    if (this.scenery.unfinished) this.putUp(true)
     const walk = this.opts?.mode === 'walk'
     if (walk) this.applyWalkCamera()
     this.scenery.nearBy(this.camera.position, walk ? { buildingId: this.walkBuilding, levelId: this.walkLevel } : undefined)

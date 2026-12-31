@@ -33,7 +33,9 @@ createRoot(document.getElementById('root')!).render(
 // The shell of the app never scrolls: only lists and panels inside it do. Where a browser slides it anyway — to
 // bring a field into view, or as a phone is turned — it is put straight back, so the menus are always where they were.
 const typing = () => !isAway() && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '')
-const settle = () => {
+const settle = (e?: Event) => {
+  // a list being scrolled is what it is there for: only the shell itself is put back
+  if (e?.target instanceof Element && !e.target.matches('#root, .app, .main, .workspace')) return
   for (const el of document.querySelectorAll<HTMLElement>('#root, .app, .main, .workspace')) {
     if (el.scrollTop) el.scrollTop = 0
     if (el.scrollLeft) el.scrollLeft = 0
@@ -42,9 +44,9 @@ const settle = () => {
   if (!typing() && !touching() && (window.scrollX || window.scrollY)) window.scrollTo(0, 0)
 }
 window.addEventListener('scroll', settle, { capture: true, passive: true })
-for (const on of ['focusout', 'touchend'] as const) window.addEventListener(on, () => window.setTimeout(settle, 60), { passive: true })
-window.addEventListener('orientationchange', () => window.setTimeout(settle, 250))
-window.visualViewport?.addEventListener('resize', () => window.setTimeout(settle, 60))
+for (const on of ['focusout', 'touchend'] as const) window.addEventListener(on, () => window.setTimeout(() => settle(), 60), { passive: true })
+window.addEventListener('orientationchange', () => window.setTimeout(() => settle(), 250))
+window.visualViewport?.addEventListener('resize', () => window.setTimeout(() => settle(), 60))
 
 watchKeyboard()
 watchScreen()

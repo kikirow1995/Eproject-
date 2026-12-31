@@ -14,7 +14,7 @@ import { LENT, lookElsewhere } from '../platform/pictures'
 import { storage } from '../platform/storage'
 import { check, db } from './api'
 import { type Request, toAnswer } from './asks'
-import { type Base, clean, decide, noSignal, onlyAnswered, type There } from './decide'
+import { type Base, clean, decide, landed, noSignal, onlyAnswered, type There } from './decide'
 import { type Offer, onTeam, type Standing, useAccount } from './state'
 
 export const FILES = 'files'
@@ -78,12 +78,45 @@ async function answersTo(at: { firm: ID; id: ID }): Promise<string[]> {
   return (data as { answered_at: string | null }[]).map((x) => x.answered_at ?? '')
 }
 
+/** How big each job was when it was last sent, in letters. */
+const sizes = new Map<ID, number>()
+const BIG = 150_000
+/** Until when the app is only just being put aside, which is when its last changes are saved. */
+let leaving = 0
+/**
+ * How long after the last change the work is sent. All of a job goes each time, and somebody drawing stops for a few
+ * seconds all day long: a big one waits for a longer pause, so that it does not use up what they have on their phone.
+ * It still goes with the round that is made every minute, and at once when the app is put aside.
+ */
+const pause = (): number => {
+  if (Date.now() < leaving) return 0
+  const { own, project } = useStore.getState()
+  const p = own ?? project
+  return p && (sizes.get(p.id) ?? 0) > BIG ? 12_000 : 3000
+}
+
+/** How a job here and the one in the account stood when they were last the same, `there` being what the account has of it now. */
+async function lastSame(id: ID, there: Line | undefined): Promise<Base | undefined> {
+  const kv = await storage()
+  const had = await kv.get<Base>(BASE + id)
+  const base = landed(had, there)
+  if (base && base !== had) await kv.set(BASE + id, base)
+  return base
+}
+/** Written down before a job goes: where nothing is heard back, what is there can then be told from another device's work. No room for that is no reason to keep the work here. */
+async function onItsWay(id: ID, updated: string): Promise<void> {
+  const kv = await storage()
+  const base = await kv.get<Base>(BASE + id)
+  await kv.set(BASE + id, { rev: base?.rev ?? 0, updated: base?.updated ?? '', sent: [...(base?.sent ?? []).filter((x) => x !== updated), updated].slice(-60) } satisfies Base).catch(() => {})
+}
+
 /** Put a job in the account as it stands here, over the version that was there when it was last looked at: `rev`, or none for a new one. False: that is not the version there now. */
 async function send(m: ProjectMeta, firm: ID, rev: number | undefined): Promise<boolean> {
   const kv = await storage()
   const open = useStore.getState()
   const cur = open.own ?? open.project
   const p = cur?.id === m.id ? cur : await kv.get<Project>(`project:${m.id}`)
+  if (p) await onItsWay(m.id, p.updated)
   if (!p) return true
   const at = addressOf(m, firm)
   const row = { meta: clean(useStore.getState().index.find((x) => x.id === m.id) ?? {}), data: forAccount(p, at.id), updated: p.updated, deleted_at: null }
@@ -93,6 +126,7 @@ async function send(m: ProjectMeta, firm: ID, rev: number | undefined): Promise<
       : await db.from('jobs').update(row).eq('firm_id', at.firm).eq('id', at.id).eq('rev', rev).select('rev')
   if (error) throw new Error(error.message)
   if (!data?.[0]) return false
+  sizes.set(m.id, JSON.stringify(row.data).length)
   await kv.set(BASE + m.id, { rev: (data[0] as { rev: number }).rev, updated: p.updated } satisfies Base)
   return true
 }
@@ -112,7 +146,7 @@ async function sendChanged(firm: ID): Promise<boolean> {
   if (bases.size !== list.length || !list.every((m) => bases.has(BASE + m.id))) return false
   for (const m of list) {
     const base = bases.get(BASE + m.id)!
-    if (base.updated !== m.updated && !(await send(m, firm, base.rev))) return false
+    if (base.updated !== m.updated && !(base.rev && (await send(m, firm, base.rev)))) return false
   }
   return !(await syncPictures(firm)).length
 }
@@ -139,7 +173,7 @@ async function syncJobs(firm: ID, may: boolean): Promise<string[]> {
   }
   const one = async (id: ID): Promise<void> => {
     const m = list().find((x) => x.id === id)
-    const base = await kv.get<Base>(BASE + id)
+    const base = await lastSame(id, there.get(id))
     const line = there.get(id)
     const other: There | undefined = line && { rev: line.rev, updated: line.updated, deleted: !!line.deleted_at }
     const at = m ? addressOf(m, firm) : { firm, id }
@@ -599,7 +633,7 @@ export function syncNow(sent = false): Promise<void> {
       useAccount.setState({ sync: 'waiting', stuck: undefined })
     } finally {
       running = undefined
-      if (moved) nudge(3000, true)
+      if (moved) nudge(pause(), true)
       moved = false
     }
   })()
@@ -618,14 +652,18 @@ export function startSync(): void {
   lookElsewhere(pictureFrom)
   let soon: ReturnType<typeof setTimeout> | undefined
   let all = false
+  const go = (): void => {
+    clearTimeout(soon)
+    soon = undefined
+    const sent = !all
+    all = false
+    void syncNow(sent)
+  }
   nudge = (ms, sent = false): void => {
     clearTimeout(soon)
     // one that wants everything looked at is not put off by one that does not
     all ||= !sent
-    soon = setTimeout(() => {
-      void syncNow(!all)
-      all = false
-    }, ms)
+    soon = setTimeout(go, ms)
   }
   // another company's job is held on to while it is open, so that no other window clears it away
   let held: ID | undefined
@@ -647,10 +685,16 @@ export function startSync(): void {
     if (was.project?.from && s.project?.id !== was.project.id) return nudge(300)
     if (s.index === was.index && (s.settings === was.settings || s.settings === inStep)) return
     if (running) moved = true
-    else nudge(3000, true)
+    else nudge(all ? 3000 : pause(), true)
   })
   window.addEventListener('online', () => nudge(200))
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && nudge(200))
+  document.addEventListener('visibilitychange', () => {
+    const back = document.visibilityState === 'visible'
+    leaving = back ? 0 : Date.now() + 3000
+    if (back) nudge(200)
+    // put aside with something still to go: it goes while the browser lets it, and not when somebody next comes back
+    else if (soon !== undefined || moved) go()
+  })
   setInterval(() => document.visibilityState === 'visible' && void syncNow(), 60000)
   void syncNow()
 }

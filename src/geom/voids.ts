@@ -17,13 +17,15 @@ export function floorType(b: Building, l: Level): 'timber' | 'solid' {
   return levelBelow(b, l) ? 'timber' : 'solid'
 }
 
+const spans = new WeakMap<Level, JoistDir>()
 /** Joists span the shorter way across a building, so they run along its shorter side. */
-function defaultJoists(l: Level): JoistDir {
-  const pts = enclosedRooms(l).flatMap((r) => r.poly)
-  if (!pts.length) return 'y'
-  const bb = bbox(pts)
-  return bb.maxX - bb.minX <= bb.maxY - bb.minY ? 'x' : 'y'
-}
+const defaultJoists = (l: Level): JoistDir =>
+  kept(spans, l, () => {
+    const pts = enclosedRooms(l).flatMap((r) => r.poly)
+    if (!pts.length) return 'y'
+    const bb = bbox(pts)
+    return bb.maxX - bb.minX <= bb.maxY - bb.minY ? 'x' : 'y'
+  })
 export const floorJoists = (l: Level): JoistDir => l.joists ?? defaultJoists(l)
 export const roomJoists = (l: Level, r: Room | undefined): JoistDir => r?.joists ?? floorJoists(l)
 export const ceilingJoists = (l: Level): JoistDir => l.ceilingJoists ?? floorJoists(l)
@@ -117,6 +119,21 @@ export function gapTo(regions: Region[], q: Vec2): number {
   return best
 }
 
+const HAIR = 1e-6
+/** Whether a place is in an area, or no further than that from the edge of it. It is asked hundreds of times over for every cable, so nothing is made on the way. */
+function within(regions: Region[], q: Vec2, slack: number): boolean {
+  if (inRegions(q, regions)) return true
+  for (const reg of regions)
+    for (const ring of reg)
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [a, b] = [ring[j], ring[i]]
+        // what is further than that from the box round an edge is further from the edge
+        if (q.x < Math.min(a.x, b.x) - slack - HAIR || q.x > Math.max(a.x, b.x) + slack + HAIR || q.y < Math.min(a.y, b.y) - slack - HAIR || q.y > Math.max(a.y, b.y) + slack + HAIR) continue
+        if (closestOnSeg(q, a, b).d <= slack) return true
+      }
+  return false
+}
+
 /** The piece of an area a place is in, or right up against. */
 export function pieceAt(regions: Region[], q: Vec2, slack = 0.25): number {
   for (let i = 0; i < regions.length; i++) if (inRegions(q, [regions[i]])) return i
@@ -164,7 +181,7 @@ export const inWell = (s: VoidSpace, q: Vec2): boolean => s.wells.some((w) => po
 export function canRun(s: VoidSpace, q: Vec2, slack = EDGE_SLACK): boolean {
   if (inWell(s, q)) return false
   // nothing drawn yet: there are no edges to keep within
-  return !s.region.length || gapTo(s.region, q) <= slack
+  return !s.region.length || within(s.region, q, slack)
 }
 
 /** Whether a straight run between two places stays where a cable can lie. */
@@ -189,8 +206,14 @@ interface Grid {
 }
 const CELL = 0.2
 
+/** By the corners of what they are of. The same floor in the next house has the same one, and so has the floor upstairs when a wall down here is moved. */
+const grids = new Map<string, Grid>()
+
 function gridOf(s: VoidSpace): Grid {
   if (s.grid) return s.grid
+  const key = JSON.stringify([s.region, s.wells])
+  const had = grids.get(key)
+  if (had) return (s.grid = had)
   const pts = s.region.flatMap((reg) => reg[0])
   const bb = pts.length ? bbox(pts) : { minX: 0, minY: 0, maxX: 1, maxY: 1 }
   const x0 = bb.minX - CELL * 2
@@ -199,23 +222,29 @@ function gridOf(s: VoidSpace): Grid {
   const ny = Math.max(1, Math.ceil((bb.maxY - bb.minY) / CELL) + 5)
   const ok = new Uint8Array(nx * ny)
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) ok[j * nx + i] = canRun(s, v(x0 + i * CELL, y0 + j * CELL), 0.12) ? 1 : 0
+  if (grids.size > 40) grids.clear()
   const g = { x0, y0, nx, ny, ok }
-  s.grid = g
-  return g
+  grids.set(key, g)
+  return (s.grid = g)
 }
 
 function nearestCell(g: Grid, q: Vec2): number {
   let best = -1
   let bd = Infinity
-  for (let j = 0; j < g.ny; j++)
+  for (let j = 0; j < g.ny; j++) {
+    const dy = g.y0 + j * CELL - q.y
+    // as far off one way alone as the nearest so far is in all
+    if (Math.abs(dy) >= bd) continue
     for (let i = 0; i < g.nx; i++) {
-      if (!g.ok[j * g.nx + i]) continue
-      const d = Math.hypot(g.x0 + i * CELL - q.x, g.y0 + j * CELL - q.y)
+      const dx = g.x0 + i * CELL - q.x
+      if (!g.ok[j * g.nx + i] || Math.abs(dx) >= bd) continue
+      const d = Math.hypot(dx, dy)
       if (d < bd) {
         bd = d
         best = j * g.nx + i
       }
     }
+  }
   return best
 }
 
@@ -229,33 +258,40 @@ function search(g: Grid, from: number, to: number): number[] | null {
   const tx = to % g.nx
   const ty = Math.floor(to / g.nx)
   const h = (c: number) => Math.abs((c % g.nx) - tx) + Math.abs(Math.floor(c / g.nx) - ty)
-  const open: { s: number; f: number }[] = []
+  // the ones still to be looked at, the most promising on top, each with how long the way through it would be at best
+  const open: number[] = []
+  const best: number[] = []
+  const swap = (i: number, j: number) => {
+    const [s, f] = [open[i], best[i]]
+    open[i] = open[j]
+    best[i] = best[j]
+    open[j] = s
+    best[j] = f
+  }
   const push = (s: number, f: number) => {
-    open.push({ s, f })
-    let i = open.length - 1
+    let i = open.push(s) - 1
+    best.push(f)
     while (i > 0) {
       const parent = (i - 1) >> 1
-      if (open[parent].f <= open[i].f) break
-      ;[open[parent], open[i]] = [open[i], open[parent]]
+      if (best[parent] <= best[i]) break
+      swap(parent, i)
       i = parent
     }
   }
   const pop = () => {
     const top = open[0]
-    const last = open.pop()!
-    if (open.length) {
-      open[0] = last
-      let i = 0
-      for (;;) {
-        const l = i * 2 + 1
-        const r = l + 1
-        let m = i
-        if (l < open.length && open[l].f < open[m].f) m = l
-        if (r < open.length && open[r].f < open[m].f) m = r
-        if (m === i) break
-        ;[open[m], open[i]] = [open[i], open[m]]
-        i = m
-      }
+    swap(0, open.length - 1)
+    open.pop()
+    best.pop()
+    for (let i = 0; ; ) {
+      const l = i * 2 + 1
+      const r = l + 1
+      let m = i
+      if (l < open.length && best[l] < best[m]) m = l
+      if (r < open.length && best[r] < best[m]) m = r
+      if (m === i) break
+      swap(m, i)
+      i = m
     }
     return top
   }
@@ -265,7 +301,7 @@ function search(g: Grid, from: number, to: number): number[] | null {
   const DX = [1, -1, 0, 0]
   const DY = [0, 0, 1, -1]
   while (open.length) {
-    const { s } = pop()
+    const s = pop()
     const c = Math.floor(s / 5)
     const d = s % 5
     if (c === to) {

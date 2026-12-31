@@ -1,41 +1,15 @@
-import { Check, Copy, Download, HardDriveDownload, Laptop, Share, Smartphone, Tablet, Upload, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, Copy, Download, HardDriveDownload, Laptop, Share, Smartphone, Tablet, Upload } from 'lucide-react'
+import { useState } from 'react'
 import { useAccount } from '../account/state'
-import { ACCEPT, importFiles } from '../certs/importing'
 import { backupAll } from '../model/backup'
 import { useStore } from '../model/store'
-import type { ID } from '../model/types'
 import { APP_URL, install, thisDevice, useInstall } from '../platform/install'
-import { useKept } from '../platform/kept'
 import { fmtDate } from '../ui/kit'
 import { whatWentWrong } from './feedback'
+import { STALE_DAYS, useOnlyHere } from './KeepLines'
+import { useImport } from './useImport'
 
-/** How long a backup is good for before the app suggests a new one, days. */
-const STALE_DAYS = 7
-
-/** Choosing what to bring in: a backup, one build, a copy that was sent, or certificates as PDFs or photos. `box` has to be somewhere on the screen. `job`: the one that certificates are for. */
-export function useImport(job?: ID): { pick: () => void; box: ReactNode } {
-  const file = useRef<HTMLInputElement>(null)
-  return {
-    pick: () => file.current?.click(),
-    box: (
-      <input
-        ref={file}
-        type="file"
-        multiple
-        accept={ACCEPT}
-        aria-label="Files to bring in"
-        className="hide"
-        onChange={(e) => {
-          // the list empties with the box, so it is copied first
-          const files = [...(e.target.files ?? [])]
-          e.target.value = ''
-          if (files.length) void importFiles(files, job)
-        }}
-      />
-    ),
-  }
-}
+export { useImport }
 
 /** Keeping the app and the jobs on this phone, tablet or computer: install it, back every job up, restore a backup. `look`: only there to look, with nothing of their own to back up. */
 export function OnThisDevice({ look }: { look?: boolean }) {
@@ -152,80 +126,5 @@ export function OnThisDevice({ look }: { look?: boolean }) {
         </span>
       </div>}
     </div>
-  )
-}
-
-/** How many jobs are on this device only, as they stand: with an account, those that have not gone up to it yet. */
-function useOnlyHere(): number {
-  const behind = useAccount((s) => s.phase === 'in' && (s.offline || s.sync === 'waiting'))
-  const index = useStore((s) => s.index)
-  const [n, setN] = useState(0)
-  useEffect(() => {
-    if (!behind) return setN(0)
-    let live = true
-    if (__ACCOUNTS__)
-      void import('../account/sync')
-        .then((m) => m.unsentIds())
-        .then((ids) => live && setN(ids.length))
-        .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [behind, index])
-  return n
-}
-
-/** Where the work is kept, in a line at the foot of the front page, and how to have the app on the home screen until that is done or put away. */
-export function KeepLines() {
-  const how = useInstall()
-  const it = thisDevice()
-  const signedIn = useAccount((s) => s.phase === 'in')
-  const onlyHere = useOnlyHere()
-  const last = useStore((s) => s.settings.lastBackup)
-  const since = useStore((s) => s.index.filter((m) => !m.sharedBy && (!last || m.updated > last)).length)
-  const gone = useStore((s) => s.storageKind === 'memory')
-  const [line, setInstall] = useKept('install-line', 'on', ['on', 'off'])
-  const [busy, setBusy] = useState(false)
-  const { toast, jump } = useStore.getState()
-  const old = since > 0 && (!last || Date.now() - Date.parse(last) > STALE_DAYS * 86400000)
-  const words = signedIn
-    ? onlyHere
-      ? `${onlyHere === 1 ? '1 job is' : `${onlyHere} jobs are`} only on this ${it} so far. ${onlyHere === 1 ? 'It goes' : 'They go'} to your account when there is a signal.`
-      : `Saved on this ${it} and to your account.`
-    : gone
-      ? 'This browser is not letting the app save. Back up before you close it.'
-      : `Saved on this ${it}. ${!last ? 'Not backed up yet.' : since ? `${since === 1 ? '1 job' : `${since} jobs`} changed since the last backup, ${fmtDate(last)}.` : `Backed up ${fmtDate(last)}.`}`
-  const warn = signedIn ? onlyHere > 0 : gone || (!!last && old)
-  return (
-    <footer className="keep-lines">
-      <div>
-        <span className={warn ? 'warn-text' : ''}>{words}</span>
-        {!signedIn && since > 0 && (
-          <button
-            className="btn sm"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              void backupAll()
-                .catch((e: unknown) => toast(`The backup did not work. ${whatWentWrong(e, '')}`.trim(), 7000))
-                .finally(() => setBusy(false))
-            }}
-          >
-            <HardDriveDownload size={15} /> {busy ? 'Making…' : 'Back up'}
-          </button>
-        )}
-      </div>
-      {line === 'on' && how !== 'installed' && how !== 'manual' && (
-        <div>
-          <span>{it === 'computer' ? 'Put the app with your others, in a window of its own.' : 'Put the app on your home screen.'}</span>
-          <button className="btn sm" onClick={() => (how === 'prompt' ? void install() : jump({ screen: 'settings' }))}>
-            {how === 'prompt' ? 'Install' : 'How'}
-          </button>
-          <button className="icon-btn sm" onClick={() => setInstall('off')} aria-label="Put this away" title="Put this away">
-            <X size={15} />
-          </button>
-        </div>
-      )}
-    </footer>
   )
 }

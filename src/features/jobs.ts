@@ -3,6 +3,7 @@
 
 import { create } from 'zustand'
 import { accountsOn } from '../account/config'
+import { useAccount } from '../account/state'
 import { startAgain, type Bring } from '../model/again'
 import { backupSome, exportProject } from '../model/backup'
 import { bookedWord } from '../model/dates'
@@ -21,6 +22,9 @@ import { whatWentWrong } from './feedback'
 const st = () => useStore.getState()
 const count = (n: number) => `${n} job${n === 1 ? '' : 's'}`
 const called = (list: readonly ProjectMeta[]) => (list.length === 1 ? list[0].name || 'The job' : count(list.length))
+
+/** Whether whoever is here has work of their own to do in the app, or nobody has said yet who they are. A customer only has builds to look at, and what the work is done with is not fetched ahead for them. */
+export const worksHere = (): boolean => useAccount.getState().me?.role !== 'customer'
 
 /** Never let something that failed pass in silence. */
 export const run = (work: Promise<unknown>) =>

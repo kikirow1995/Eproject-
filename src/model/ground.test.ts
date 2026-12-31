@@ -1,8 +1,12 @@
+import { produce } from 'immer'
 import { describe, expect, it } from 'vitest'
 import { polyArea, rectPoly as rect, v } from '../geom/geom'
+import { buildDemo } from './demo'
 import { addGround, along, groundAt, groundFloor, groundHeight, groundPieces, groundSize, heightIn, heightWords, isArea, isLine, lowOf, removeGround, slopes, stepsIn } from './ground'
 import { addRoom, newProject } from './ops'
 import { ensureGrounds } from './site'
+import { migrate } from './store'
+import type { Building, Project } from './types'
 
 const job = () => newProject('Garden')
 const rectPoly = (x0: number, y0: number, x1: number, y1: number) => rect(v(x0, y0), v(x1, y1))
@@ -112,6 +116,15 @@ describe('the garden', () => {
     expect(Math.abs(polyArea(under[0][0]))).toBeCloseTo(12, 1)
   })
 
+  it('puts right a shape that was drawn across itself, however far off everything else is', () => {
+    const p = job()
+    addRoom(p, p.buildings[0].id, p.buildings[0].levels[0].id, rectPoly(50, 50, 54, 53), 'kitchen')
+    const lawn = addGround(p, 'lawn', [v(0, 0), v(4, 4), v(4, 0), v(0, 4)])
+    const { patches } = groundPieces(p).pieces.find((x) => x.g.id === lawn.id)!
+    expect(patches).toHaveLength(2)
+    expect(area([{ patches }])).toBeCloseTo(8, 6)
+  })
+
   it('has nothing to show when nothing has been laid', () => {
     const p = job()
     expect(groundPieces(p)).toEqual({ pieces: [], open: [] })
@@ -150,5 +163,41 @@ describe('the garden', () => {
     const back = JSON.parse(JSON.stringify(p))
     expect(back.ground).toHaveLength(1)
     expect(groundHeight(back, v(1, 1))).toBe(0)
+  })
+})
+
+describe('a change to a building in a garden', () => {
+  const p = migrate(buildDemo())
+  const at = p.buildings.findIndex((b) => !b.grounds && b.levels.length > 1)
+  /** Whether the garden has to be laid again after it: whoever has laid it goes by whether the answer is the one it was laid from. */
+  const again = (change: (b: Building, d: Project) => void) => {
+    const before = groundPieces(p)
+    return groundPieces(produce(p, (d) => change(d.buildings[at], d))) !== before
+  }
+
+  it('leaves it as it was laid where nothing more or less is cut out of it', () => {
+    expect(again((b) => void (b.levels[0].rooms[0].name = 'Another'))).toBe(false)
+    expect(again((b) => void (b.levels[0].openings[0].width += 0.1))).toBe(false)
+    expect(again((b) => void (b.levels[1].rooms[0].poly[0].x -= 0.1))).toBe(false)
+    expect(again((b) => void (b.finish = 'stone'))).toBe(false)
+    expect(again((_, d) => void (d.points[0].x += 0.1))).toBe(false)
+  })
+
+  it('has it laid again where the house, a wall on its ground floor or the ground itself has moved', () => {
+    expect(again((b) => void (b.levels[0].rooms[0].poly[0].x -= 0.1))).toBe(true)
+    expect(again((b) => void b.levels[0].rooms.pop())).toBe(true)
+    expect(again((b) => void (b.levels[0].rooms[0].open = !b.levels[0].rooms[0].open))).toBe(true)
+    expect(again((b) => void (b.origin.x += 1))).toBe(true)
+    expect(again((b) => void (b.rotation += 5))).toBe(true)
+    expect(again((_, d) => void (d.ground![0].level += 0.1))).toBe(true)
+    expect(again((_, d) => void (d.buildings = d.buildings.filter((b) => b.grounds)))).toBe(true)
+  })
+
+  it('is seen however often it is asked about, in a job that is still being put together', () => {
+    const own: Project = structuredClone(p)
+    const before = JSON.stringify(groundPieces(own))
+    expect(JSON.stringify(groundPieces(own))).toBe(before)
+    own.buildings[at].origin.y += 1
+    expect(JSON.stringify(groundPieces(own))).not.toBe(before)
   })
 })

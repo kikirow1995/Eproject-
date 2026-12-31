@@ -22,11 +22,21 @@ export interface Picture {
 
 /** The ones looked at lately, so that going back to one is instant. */
 const recent = new Map<string, string>()
-const keep = (key: string, data: string) => {
+/** How many are held on to, and how many letters of them. A small one is some twenty thousand and a full one can be half a million, so the number alone could come to more memory than a phone gives an app. */
+const MOST = 160
+const ROOM = 20_000_000
+let held = 0
+const drop = (key: string) => {
+  held -= recent.get(key)?.length ?? 0
   recent.delete(key)
+}
+const keep = (key: string, data: string): string => {
+  drop(key)
   recent.set(key, data)
-  // a few dozen small ones and a handful of full ones; the oldest go first
-  while (recent.size > 160) recent.delete(recent.keys().next().value!)
+  held += data.length
+  // the ones looked at longest ago go first, and never the one that has only just been looked at
+  while (recent.size > 1 && (recent.size > MOST || held > ROOM)) drop(recent.keys().next().value!)
+  return data
 }
 
 /** A part of a picture, each side of it a part of the whole from 0 to 1. */
@@ -105,7 +115,7 @@ export async function putPicture(id: string, data: string): Promise<void> {
   const kv = await storage()
   await write(kv, FULL + id, data)
   keep(FULL + id, data)
-  recent.delete(THUMB + id)
+  drop(THUMB + id)
 }
 
 const asData = (b: Blob) =>
@@ -154,7 +164,7 @@ async function fetchIn(kv: KV, id: string): Promise<string | undefined> {
 /** The picture itself. Undefined: it is not on this device. */
 export async function getPicture(id: string): Promise<string | undefined> {
   const had = recent.get(FULL + id)
-  if (had) return had
+  if (had) return keep(FULL + id, had)
   const kv = await storage()
   const data = await kv.get<string>(FULL + id).catch(() => undefined)
   if (data) keep(FULL + id, data)
@@ -164,7 +174,7 @@ export async function getPicture(id: string): Promise<string | undefined> {
 /** A small copy for lists, made the first time it is wanted. */
 export async function getThumb(id: string): Promise<string | undefined> {
   const had = recent.get(THUMB + id)
-  if (had) return had
+  if (had) return keep(THUMB + id, had)
   const kv = await storage()
   let data = await kv.get<string>(THUMB + id).catch(() => undefined)
   if (!data) {
@@ -222,7 +232,7 @@ export async function sweepPictures(used: Set<string>, now = Date.now()): Promis
         continue
       }
       await kv.del(key)
-      recent.delete(key)
+      drop(key)
       if (prefix === FULL) n++
     }
   if (Object.keys(loose).length || Object.keys(since).length) await kv.set(LOOSE, loose)

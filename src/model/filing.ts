@@ -13,7 +13,8 @@ const own = (s: Kept): Filing => (s.filing ??= { folders: {}, jobs: {} })
 
 /** What two names are the same by. */
 const same = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
-export const byName = (a: string, b: string) => a.localeCompare(b, 'en-GB', { numeric: true, sensitivity: 'base' })
+/** Names in the order they would be looked for, with 10 after 9. One made once: to ask for it by its options for every two that are compared takes a hundred times as long. */
+export const byName = new Intl.Collator('en-GB', { numeric: true, sensitivity: 'base' }).compare
 
 /** The folder this one is in. One whose folder has gone is in the one that was in; two that ended up in each other, moved on two devices at once, come out at the top. */
 export function parentOf(f: Filing, id: ID): ID | undefined {

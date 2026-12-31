@@ -1,7 +1,6 @@
 // Explaining a job one step at a time, on the plan, in 3D or on foot. Whichever of them is on the screen is asked for a picture
 // of itself; what was tapped has a ring put round it there; and then it is put in words what needs doing (see StepSheet.tsx).
 
-import { create } from 'zustand'
 import { useAccount } from '../account/state'
 import { addStep, isDone, notSent, partOf, ringSize } from '../model/explain'
 import { subjectOf } from '../model/notes'
@@ -11,11 +10,9 @@ import type { About, Explain, ExplainStep, ID, Looked, Note, Project, Selection 
 import { OTHER, isMine, wantOf, wishName, wishesOf, type Want } from '../model/wishes'
 import { whoIsHere } from '../platform/me'
 import { readPicture, type Picture } from '../platform/pictures'
+import { useShot } from './shot'
 
-/** A picture that has just been taken, on its way to being a step. */
-export type Shot = Omit<ExplainStep, 'id' | 'pic' | 'w' | 'h' | 'words' | 'done'> & { pic: Picture }
-export const useShot = create<{ shot?: Shot; busy?: boolean }>(() => ({}))
-export const dropShot = (): void => useShot.setState({ shot: undefined })
+export { dropShot, useShot, type Shot } from './shot'
 
 /** Each view, for as long as it is on the screen, can be asked for a picture of itself and for where it is looked at from. */
 interface Camera {

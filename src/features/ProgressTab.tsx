@@ -40,9 +40,11 @@ import { readOnly, useProject, useStore } from '../model/store'
 import type { DayLog, ID, JobProgress, JobStage, Project } from '../model/types'
 import { addWords, movesStages, putUsed, saveDay } from '../model/worklog'
 import { knownHere, whoIsHere } from '../platform/me'
+import { Some } from '../ui/Arrange'
 import { CompanyStrip } from '../ui/Company'
 import { Heed } from '../ui/Heed'
 import { Empty, Field, Fold, Modal, Num, NumInput, Text, useIsPhone } from '../ui/kit'
+import { ProgressBar, tone } from '../ui/ProgressBar'
 import { UndoRedo } from '../ui/Undo'
 import { BookedFor } from './Booking'
 import { useLogging, useSought } from './jobs'
@@ -51,19 +53,6 @@ import { PhotosOn } from './Photos'
 import './work.css'
 
 const pct = (n: number) => `${Math.round(n)}%`
-const tone = (n: number) => (n >= 99.5 ? 'done' : n > 0 ? 'on' : 'none')
-
-/** The bar itself: what is done, and — lighter — what an entry being made would add. */
-export function ProgressBar({ value, was, big, label }: { value: number; was?: number; big?: boolean; label?: string }) {
-  const v = Math.max(0, Math.min(100, value))
-  const w = was === undefined ? v : Math.max(0, Math.min(100, was))
-  return (
-    <div className={`pbar ${big ? 'big' : ''} ${tone(v)}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v)} aria-label={label ?? 'Progress'}>
-      {v > w && <i className="gain" style={{ width: `${v}%` }} />}
-      <i style={{ width: `${Math.min(v, w)}%` }} />
-    </div>
-  )
-}
 
 /** One stage: a slider for how far on it is. */
 function StageRow({ s, value, was, shareOf, onChange }: { s: JobStage; value: number; was?: number; shareOf: number; onChange: (v: number) => void }) {
@@ -552,7 +541,9 @@ export function ProgressTab() {
   const [busy, setBusy] = useState(false)
   const has = !!pr?.stages.length
   const f = forecast(pr, localToday())
-  const hist = pr ? history(pr) : []
+  const hist = useMemo(() => (pr ? history(pr) : []), [pr])
+  // a day that was looked for by its words is on the page however long ago it was
+  const sought = useSought((s) => s.id)
   const missing = has && p.kind === 'site' ? realBuildings(p).filter((b) => !pr!.stages.some((s) => s.buildingId === b.id)) : []
   const bill = ro ? undefined : logToBill(p)
 
@@ -774,7 +765,9 @@ export function ProgressTab() {
                   </Empty>
                 </div>
               ) : (
-                hist.map((d) => <DayCard key={d.id} d={d} staged={has} first={hist.find((x) => x.date === d.date) === d} onEdit={() => setSheet(d.id)} />)
+                <Some rows={hist} first={30} asFar={sought ? hist.findIndex((d) => d.id === sought) : -1}>
+                  {(some) => some.map((d) => <DayCard key={d.id} d={d} staged={has} first={hist.find((x) => x.date === d.date) === d} onEdit={() => setSheet(d.id)} />)}
+                </Some>
               )}
             </div>
           )}

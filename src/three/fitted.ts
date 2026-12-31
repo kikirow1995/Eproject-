@@ -4,6 +4,7 @@
 import * as THREE from 'three'
 import { findLevel, worldPos } from '../elec/routes'
 import { closestOnSeg, levelWalls, nearestWall, roomsAt, v } from '../geom/geom'
+import { kept } from '../geom/still'
 import { ASSET_CATEGORY, pointKind } from '../model/catalog'
 import { isLinked } from '../model/site'
 import type { Asset, Board, Building, ID, Level, Placed, Point, Project, Vec3, Wish } from '../model/types'
@@ -71,11 +72,14 @@ export function facing(p: Project, it: Placed): { dir: Vec3; turn: number; half:
   return { dir: { x: Math.cos(a), y: 0, z: Math.sin(a) }, turn: Math.PI / 2 - a, half }
 }
 
+type Laid = Pick<Asset, 'x' | 'y' | 'w' | 'd' | 'angle'>
+const fronts = new WeakMap<Level, WeakMap<Laid, number>>()
 /**
  * Which way round an asset stands: its front away from the nearest wall, or else into the room. Only its footprint is
  * drawn on the plan, so it may be either way round in that; a square one can face any of four ways.
  */
-export function frontOf(l: Level, a: Pick<Asset, 'x' | 'y' | 'w' | 'd' | 'angle'>): number {
+export const frontOf = (l: Level, a: Laid): number => kept(kept(fronts, l, () => new WeakMap<Laid, number>()), a, () => front(l, a))
+function front(l: Level, a: Laid): number {
   const square = Math.abs(a.w - a.d) < 0.15 * Math.max(a.w, a.d)
   const room = roomsAt(l, v(a.x, a.y))[0]
   const mid = room && room.poly.reduce((m, q) => v(m.x + q.x / room.poly.length, m.y + q.y / room.poly.length), v(0, 0))
@@ -104,12 +108,15 @@ export class Fitted {
   /** The part of a fan that goes round. */
   hubs = new Map<ID, THREE.Object3D>()
   private rockers = new Map<ID, Rocker[]>()
-  private heap = new Heap()
+  private heap: Heap
 
+  /** `was`: what was put in there before this, most of which is there still. */
   constructor(
     of: ToFit,
     private paint: Paint,
+    was?: Fitted,
   ) {
+    this.heap = new Heap(was?.heap.size)
     for (const pt of of.points) this.point(of, pt)
     for (const b of of.boards) this.board(of, b)
     for (const w of of.wishes) if (w.kind !== OTHER) this.point(of, { ...w, label: '', notes: '', test: {} }, 'wish')

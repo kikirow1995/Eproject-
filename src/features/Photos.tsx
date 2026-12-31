@@ -2,7 +2,7 @@
 // and all of them together in one place.
 
 import { ArrowUpRight, Camera, Check, ChevronLeft, ChevronRight, Circle, Download, EyeOff, ImageOff, Images, MapPin, Pencil, Trash2, Undo2, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
 import { createPortal } from 'react-dom'
 import { downloadBlob, safeName } from '../model/actions'
 import { hasWords } from '../model/arrange'
@@ -13,6 +13,7 @@ import type { ID, Photo, Project } from '../model/types'
 import { useKept } from '../platform/kept'
 import { getPicture, getThumb, putPicture, readPicture } from '../platform/pictures'
 import { FindBox, Pick, Under } from '../ui/Arrange'
+import { useNear } from '../ui/near'
 import { Empty, Seg, Text, Toggle } from '../ui/kit'
 import { useSought } from './jobs'
 import './work.css'
@@ -81,17 +82,20 @@ export function AddPhoto({ on, label = 'Add photo', className = 'btn' }: { on: O
   )
 }
 
+/** A photo as it is in a list. The picture is only read, and made small the first time, once it is nearly on the screen: a big job has hundreds. */
 export function Thumb({ x, onClick }: { x: Photo; onClick: () => void }) {
+  const [box, near] = useNear<HTMLButtonElement>()
   const [src, setSrc] = useState<string | null>()
   useEffect(() => {
+    if (!near) return
     let live = true
     void getThumb(x.id).then((d) => live && setSrc(d ?? null))
     return () => {
       live = false
     }
-  }, [x.id])
+  }, [x.id, near])
   return (
-    <button className="photo-thumb" onClick={onClick} aria-label={x.caption ? `Photo: ${x.caption}` : 'Photo'}>
+    <button ref={box} className="photo-thumb" onClick={onClick} aria-label={x.caption ? `Photo: ${x.caption}` : 'Photo'}>
       {src ? <img src={src} alt="" loading="lazy" /> : <span className="photo-none">{src === null && <ImageOff size={18} />}</span>}
       {x.private && (
         <span className="photo-flag" title="Kept out of the client's copy">
@@ -128,7 +132,12 @@ export function PhotosOn({ on, title = true }: { on: On; title?: boolean }) {
   )
 }
 
-const when = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+/** One made once: to ask for the words of a day by its options each time takes thirty times as long, and every photo is asked at each letter typed to find one. */
+const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+const when = (iso: string) => {
+  const d = new Date(iso)
+  return isNaN(d.getTime()) ? String(d) : day.format(d)
+}
 
 /** One photo, as large as the screen allows, with the others a swipe away. */
 export function PhotoViewer({ ids, at, onClose }: { ids: ID[]; at: ID; onClose: () => void }) {
@@ -421,6 +430,11 @@ function MarkUp({ src, onSave, onClose }: { src: string; onSave: (pic: { data: s
   )
 }
 
+/** One in the list of them all. The ones that stay on the page while others come and go are left as they are. */
+const Tile = memo(function Tile({ x, onOpen }: { x: Photo; onOpen: (id: ID) => void }) {
+  return <Thumb x={x} onClick={() => onOpen(x.id)} />
+})
+
 type PhotosBy = 'date' | 'place'
 
 /** Every photo on the job. */
@@ -490,7 +504,7 @@ export function PhotosView() {
             <Under key={`${by}:${k}`} label={k} n={list.length}>
               <div className="photo-grid">
                 {list.map((x) => (
-                  <Thumb key={x.id} x={x} onClick={() => setOpen(x.id)} />
+                  <Tile key={x.id} x={x} onOpen={setOpen} />
                 ))}
               </div>
             </Under>

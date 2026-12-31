@@ -50,6 +50,21 @@ function drawn(it: object): string {
   return t
 }
 
+/**
+ * The buildings of a site that can wait until the one being looked at is there to be seen, the nearest to that one first. Nobody
+ * is kept from a site of twenty houses until the last of them is up. A garage or a shed beside a house goes up with it.
+ */
+export function canWait(p: Project, at: ID): ID[] {
+  const here = p.buildings.find((b) => b.id === at) ?? p.buildings[0]
+  const far = (b: Building) => Math.hypot(b.origin.x - here.origin.x, b.origin.y - here.origin.y)
+  const rooms = (b: Building) => b.levels.reduce((n, l) => n + l.rooms.length, 0)
+  const rest = p.buildings.filter((b) => b !== here && !b.grounds && rooms(b))
+  return rest.reduce((n, b) => n + rooms(b), 0) > 8 ? rest.sort((a, b) => far(a) - far(b)).map((b) => b.id) : []
+}
+
+/** What stands for a building that is still to be put up: nothing at all to look at or to tap. */
+const notYet = (): Built => ({ group: new THREE.Group(), storeys: [], solid: [], stairs: [], mid: v(0, 0), reach: 0, top: 0, dispose: () => undefined })
+
 /** Whether every one of these is the very same thing as it was the last time. */
 class Seen {
   private was: unknown[] = []
@@ -90,6 +105,9 @@ export class Scenery {
   private p!: Project
   private o!: ViewOpts
   private stands = new Map<ID, Stands>()
+  /** The buildings that are still to be put up, in that order, and every storey in them. Their walls are walked round already. */
+  private later: ID[] = []
+  private unbuilt = new Set<ID>()
   /** Every storey by its id, and what has been put in on it. */
   private storeys = new Map<ID, Storey>()
   private fits = new Map<ID, { sig: string; fitted: Fitted; shown: boolean }>()
@@ -108,8 +126,11 @@ export class Scenery {
   shape = 0
   fitting = 0
   private wiring = 0
-  private seen = { buildings: new Seen(), show: new Seen(), items: new Seen(), cables: new Seen(), fat: new Seen(), names: new Seen(), pick: new Seen(), round: new Seen(), work: new Seen() }
+  /** The way each cable goes as it was last drawn: a little to one side, and only as high as the cut. */
+  private aside = new WeakMap<Vec3[], { off: number; cut: number; run: (Vec3 | undefined)[] }>()
+  private seen = { buildings: new Seen(), show: new Seen(), left: new Seen(), items: new Seen(), cables: new Seen(), fat: new Seen(), names: new Seen(), pick: new Seen(), round: new Seen(), work: new Seen() }
   private showing = 0
+  private lie = 0
   private fat = new Map<ID, boolean>()
   private named: Name[] = []
   private extra = new Map<string, Name>()
@@ -124,22 +145,45 @@ export class Scenery {
   update(p: Project, o: ViewOpts, ground: number): boolean {
     this.p = p
     this.o = o
+    this.lie = ground
     const reshaped = this.raise()
     this.show()
     this.fit(ground)
     this.wire(ground)
     this.mark()
-    this.write(ground)
+    // which names there is room for goes by all of them: they are written once everything they are on is there
+    if (!this.unfinished) this.write(ground)
     if (!this.seen.round.same(p.points, p.boards, p.assets, p.ground, o.hidden, o.solo, o.layers.points, o.layers.assets, this.shape, ground))
       this.barriers = [...this.walls, ...fencesOf(p), ...solidsOf(p, o.layers, (_level, circuit) => !this.hides(circuit))]
     return reshaped
+  }
+
+  /** Whether there are buildings that are still to be put up. */
+  get unfinished(): boolean {
+    return this.later.length > 0
+  }
+  /** Put up the next of them, with what is in it. The cables in them come with the last, and so do the names. */
+  more() {
+    const s = this.stands.get(this.later.shift() ?? '')
+    if (!s) return
+    this.clear(s.built)
+    this.put(s, build(s.of, this.paint))
+    this.gather()
+    this.update(this.p, this.o, this.lie)
+  }
+  /** All of them at once: for a picture, which has everything in it. */
+  finish() {
+    while (this.unfinished) this.more()
   }
 
   // ───────────────────────── The buildings ─────────────────────────
 
   private raise(): boolean {
     const { p } = this
+    // the one that is picked is the next
+    if (this.later.includes(this.o.buildingId)) this.later = [this.o.buildingId, ...this.later.filter((id) => id !== this.o.buildingId)]
     if (this.seen.buildings.same(p.buildings)) return false
+    if (!this.stands.size) this.later = canWait(p, this.o.buildingId)
     let changed = false
     const gone = new Set(this.stands.keys())
     for (const b of p.buildings) {
@@ -156,13 +200,11 @@ export class Scenery {
       let built = had?.built
       if (!built || had!.shape !== shape) {
         if (built) this.clear(built)
-        built = build(b, this.paint)
-        this.fabric.add(built.group)
+        built = this.later.includes(b.id) ? notYet() : build(b, this.paint)
       }
-      built.group.position.set(b.origin.x, 0, b.origin.y)
-      built.group.rotation.y = -(b.rotation * Math.PI) / 180
-      built.group.updateMatrixWorld(true)
-      this.stands.set(b.id, { of: b, shape, built, walls: b.levels.flatMap((l) => wallsOf(b, l)), mid: toSite(b, built.mid), near: built.storeys.map(() => true) })
+      const s = { of: b, shape, built, walls: b.levels.flatMap((l) => wallsOf(b, l)), mid: v(0, 0), near: [] }
+      this.stands.set(b.id, s)
+      this.put(s, built)
     }
     for (const id of gone) {
       changed = true
@@ -170,7 +212,27 @@ export class Scenery {
       this.stands.delete(id)
     }
     if (!changed) return false
+    if (gone.size) this.later = this.later.filter((id) => !gone.has(id))
     this.shape++
+    this.gather()
+    return true
+  }
+
+  private put(s: Stands, built: Built) {
+    const b = s.of
+    if (!built.group.parent) this.fabric.add(built.group)
+    built.group.position.set(b.origin.x, 0, b.origin.y)
+    built.group.rotation.y = -(b.rotation * Math.PI) / 180
+    built.group.updateMatrixWorld(true)
+    s.built = built
+    s.mid = toSite(b, built.mid)
+    s.near = built.storeys.map(() => true)
+  }
+  private clear(b: Built) {
+    this.fabric.remove(b.group)
+    b.dispose()
+  }
+  private gather() {
     const all = [...this.stands.values()]
     this.storeys = new Map(all.flatMap((s) => s.built.storeys.map((l) => [l.id, l])))
     this.solid = all.flatMap((s) => s.built.solid)
@@ -178,20 +240,16 @@ export class Scenery {
     this.floors = all.flatMap((s) => s.built.storeys.flatMap((l) => l.floors))
     this.ceilings = all.flatMap((s) => s.built.storeys.flatMap((l) => l.ceiling.filter((m) => m.userData.t === 'ceiling')))
     this.walls = all.flatMap((s) => s.walls)
-    return true
-  }
-
-  private clear(b: Built) {
-    this.fabric.remove(b.group)
-    b.dispose()
+    this.unbuilt = new Set(this.later.flatMap((id) => this.stands.get(id)!.of.levels.map((l) => l.id)))
   }
 
   /** What of the buildings is on show. */
   private show() {
     const { p, o } = this
     const { xray, structure, ceilings, roof, allLevels, outside } = o.layers
-    if (this.seen.show.same(this.shape, xray, structure, ceilings, roof, allLevels, outside, o.mode, o.buildingId, o.levelId, !!p.ground?.length)) return
-    this.showing++
+    const same = this.seen.show.same(this.shape, this.unfinished, xray, structure, ceilings, roof, allLevels, outside, o.mode, o.buildingId, o.levelId, !!p.ground?.length)
+    if (this.seen.left.same(this.later.length) && same) return
+    if (!same) this.showing++
     this.paint.xray(xray)
     this.paint.structure(structure)
     // In the orbit view, cut the active building down to the current level.
@@ -225,11 +283,13 @@ export class Scenery {
     for (const m of l.shade) m.visible = near && !xray && !structure
     // With the structure on show a ceiling is looked down on from the floor above and seen through from the room below.
     for (const m of l.ceiling) m.visible = m.userData.t === 'ceiling' ? (structure ? !into && !xray : over) : over && near
-    for (const m of l.under) m.visible = structure || (o.mode === 'walk' && !over)
+    const under = structure || (o.mode === 'walk' && !over)
+    if (under && l.under.length) this.paint.boards()
+    for (const m of l.under) m.visible = under
     for (const m of l.floors) m.visible = !(structure && m.userData.lifts)
   }
 
-  private storeyShown = (levelId: ID): boolean => this.storeys.get(levelId)?.group.visible ?? true
+  private storeyShown = (levelId: ID): boolean => !this.unbuilt.has(levelId) && (this.storeys.get(levelId)?.group.visible ?? true)
 
   /** Leave out the small things that are too far from the camera to be made out, and those two storeys or more from whoever is walking. */
   nearBy(eye: { x: number; z: number }, on?: { buildingId: ID; levelId: ID }) {
@@ -275,7 +335,7 @@ export class Scenery {
   private fit(ground: number) {
     const { p, o } = this
     const { points, assets, plain } = o.layers
-    if (this.seen.items.same(p.points, p.boards, p.assets, p.wishes, p.wishes && p.notebook, p.circuits, o.hidden, o.solo, points, assets, !!plain, this.shape, this.showing, ground)) return
+    if (this.seen.items.same(p.points, p.boards, p.assets, p.wishes, p.wishes && p.notebook, p.circuits, o.hidden, o.solo, points, assets, !!plain, this.shape, this.showing, this.later.length, ground)) return
     const colours = new Map(p.circuits.map((c) => [c.id, c.color]))
     const colourOf = (id?: ID) => (id && colours.get(id)) || NO_CIRCUIT
     const ways: Ways = new Map()
@@ -322,7 +382,7 @@ export class Scenery {
         if (had?.sig === sig) continue
         if (had) this.unfit(l.id)
         this.fitting++
-        const fitted = new Fitted({ p, b: s.of, l: level, ...mine, colourOf, ways, plain: !!plain }, this.paint)
+        const fitted = new Fitted({ p, b: s.of, l: level, ...mine, colourOf, ways, plain: !!plain }, this.paint, had?.fitted)
         this.items.add(fitted.group)
         this.fits.set(l.id, { sig, fitted, shown: true })
       }
@@ -364,10 +424,14 @@ export class Scenery {
     // In the cut-away view a run that climbs into a hidden storey stops at the cut.
     const cut = Math.max(this.cutHeight(a.buildingId), this.cutHeight(b.buildingId))
     const path = cablePath(this.p, c, circuit, 0.07)
-    return clipPath(
+    const was = this.aside.get(path)
+    if (was && was.off === off && was.cut === cut) return was.run
+    const run = clipPath(
       path.map((q, i) => (i === 0 || i === path.length - 1 ? q : { x: q.x + off, y: q.y + off * 0.5, z: q.z + off })),
       cut,
     )
+    this.aside.set(path, { off, cut, run })
+    return run
   }
 
   private wire(ground: number) {

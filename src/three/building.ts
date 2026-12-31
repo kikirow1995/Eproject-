@@ -33,7 +33,7 @@ import { planeOf } from '../geom/roofwindows'
 import { atticUnder, atticsOf, headUnder, slopeBreaks, underTiles } from '../geom/attic'
 import type { Building, ID, Opening, Vec2 } from '../model/types'
 import { floorOf, type FloorFinish } from './finishes'
-import { Heap, rgb, type Rgb } from './heap'
+import { Heap, rgb, type Rgb, type Size } from './heap'
 import { facesOf, gapsIn, leavesOf, overWell, tooLow } from './inside'
 import { frontDoor } from './look'
 import { mergedMesh } from './mesh'
@@ -42,6 +42,8 @@ import { BOARD, CEIL_DROP, PLASTER, covering, deck, gableEnd, joistBoxes, mapped
 import { FLIGHT } from './walk'
 
 const UP = new THREE.Vector3(0, 1, 0)
+/** How much joinery a storey had the last time it was put up, indoors and out. */
+const sizes = new Map<string, Size>()
 
 /** One storey as it is drawn, in pieces that are shown and hidden by themselves. */
 export interface Storey {
@@ -202,7 +204,8 @@ function laid(g: THREE.BufferGeometry, poly: Vec2[], f: FloorFinish) {
 export function build(b: Building, paint: Paint): Built {
   const group = new THREE.Group()
   const out: Built = { group, storeys: [], solid: [], stairs: [], mid: v(0, 0), reach: 0, top: Math.max(0, ...b.levels.map((l) => l.elevation + l.height)), dispose: () => group.traverse((o) => (o as THREE.Mesh).geometry?.dispose()) }
-  const clad = paint.clad[b.finish ?? 'brick']
+  // asked for only when there is something to face with it: that is when its pattern is drawn
+  const clad = () => paint.clad(b.finish ?? 'brick')
   const front = frontDoor(b)?.door.id
   const all: Vec2[] = []
   const feet = new Shade()
@@ -313,8 +316,7 @@ export function build(b: Building, paint: Paint): Built {
     const print = levelFootprint(l)
     const inside = (q: Vec2) => inRegions(q, print)
     /** Skirting and doors indoors, which are lost sight of from a way off; and what is seen from outside. */
-    const small = new Heap()
-    const outer = new Heap()
+    const [small, outer] = [new Heap(sizes.get(`${l.id} in`)), new Heap(sizes.get(`${l.id} out`))]
 
     // round each stairwell: the cut edge of the floor, and a rail wherever there is floor to walk off
     if (under) {
@@ -480,7 +482,7 @@ export function build(b: Building, paint: Paint): Built {
 
     for (const o of l.openings) joinery(o)
     join(glass, paint.glass, 'glass')
-    join(skin, clad, 'wall')
+    if (skin.length) join(skin, clad(), 'wall')
 
     /** The frame of an opening and what is in it: a door standing open, or the bars and the glass of a window. */
     function joinery(o: Opening) {
@@ -622,6 +624,7 @@ export function build(b: Building, paint: Paint): Built {
       lg.add(mesh)
       for (const x of into) x.push(mesh)
     }
+    sizes.set(`${l.id} in`, small.size).set(`${l.id} out`, outer.size)
     for (const [heap, into] of [[small, s.close], [outer, undefined]] as const) {
       const mesh = heap.made(paint.joinery, { t: 'joinery' })
       if (!mesh) continue
@@ -688,8 +691,9 @@ export function build(b: Building, paint: Paint): Built {
     }
     const parts = form.holes.map(roofWindowParts)
     const every = (k: keyof ReturnType<typeof roofWindowParts>) => parts.flatMap((x) => x[k])
-    add([...sheets(slopes, ROOF_THICK), ...every('tiles')].map((g) => mapped(g)), b.finish === 'metal' ? paint.sheeting : paint.roof)
-    add(ends.map((g) => mapped(g)), clad)
+    const tiled = [...sheets(slopes, ROOF_THICK), ...every('tiles')]
+    if (tiled.length) add(tiled.map((g) => mapped(g)), b.finish === 'metal' ? paint.sheeting : paint.roof)
+    if (ends.length) add(ends.map((g) => mapped(g)), clad())
     add(every('flat'), paint.flat)
     add(every('render'), paint.dormer)
     add(every('frame'), paint.dormer)

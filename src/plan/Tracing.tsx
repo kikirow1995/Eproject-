@@ -11,7 +11,7 @@ import { useStore } from '../model/store'
 import { levelOf } from '../model/storeys'
 import { layDrawing, setTraceScale, shareDrawing, turnTrace } from '../model/trace'
 import type { Building, Level, Underlay, Vec2 } from '../model/types'
-import { isPdf, openPdf, type Pdf } from '../platform/pdf'
+import { isPdf, NeedsSignal, openPdf, type Pdf } from '../platform/pdf'
 import { getPicture, putPicture, readPicture, type Picture } from '../platform/pictures'
 import { Modal } from '../ui/kit'
 import { BIG_WALL, Turn, asMetres } from '../ui/size'
@@ -158,13 +158,17 @@ export function DrawingPicker() {
 function PdfPages({ doc, busy, onUse, onClose }: { doc: Pdf; busy: boolean; onUse: (n: number) => void; onClose: () => void }) {
   const [n, setN] = useState(1)
   const [seen, setSeen] = useState<Record<number, string>>({})
+  const [empty, setEmpty] = useState('This page came out empty.')
   useEffect(() => {
     if (seen[n] !== undefined) return
     let on = true
     doc
       .page(n, 900)
       .then((q) => q.data)
-      .catch(() => '')
+      .catch((e: unknown) => {
+        if (on && e instanceof NeedsSignal) setEmpty(e.message)
+        return ''
+      })
       .then((data) => void (on && setSeen((s) => ({ ...s, [n]: data }))))
     return () => {
       on = false
@@ -186,7 +190,7 @@ function PdfPages({ doc, busy, onUse, onClose }: { doc: Pdf; busy: boolean; onUs
       }
     >
       <div className="col gap8">
-        <div className="pdf-page">{seen[n] ? <img src={seen[n]} alt={`Page ${n}`} /> : <span className="muted small">{seen[n] === '' ? 'This page came out empty.' : 'Reading the page…'}</span>}</div>
+        <div className="pdf-page">{seen[n] ? <img src={seen[n]} alt={`Page ${n}`} /> : <span className="muted small">{seen[n] === '' ? empty : 'Reading the page…'}</span>}</div>
         <div className="row center" style={{ gap: 12 }}>
           <button className="btn" disabled={n <= 1} onClick={() => setN(n - 1)}>
             Back

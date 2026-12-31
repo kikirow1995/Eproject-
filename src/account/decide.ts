@@ -6,8 +6,11 @@ export interface Here {
 }
 /** How they stood when they were last the same. */
 export interface Base {
+  /** None for one that is not known to be there yet. */
   rev: number
   updated: string
+  /** What has been sent from here since, by when each was changed. It may have got there with nothing heard back. */
+  sent?: string[]
 }
 export interface There {
   rev: number
@@ -53,6 +56,12 @@ export function decide(here: Here | undefined, base: Base | undefined, there: Th
 }
 
 /**
+ * What is there was sent from here, and only the answer never came back, as when a phone is put away just then: that is how
+ * the two stand now. Without this, the next thing done here would be taken for work on a second device.
+ */
+export const landed = (base: Base | undefined, there: Pick<There, 'rev' | 'updated'> | undefined): Base | undefined => (there && base?.sent?.includes(there.updated) ? { rev: there.rev, updated: there.updated } : base)
+
+/**
  * When a job was last changed, once a customer's answer has been put on it. Every device that hears of the answer
  * puts it on for itself, and works this out the same, so that they are then in step and not each with a version of its own.
  */
@@ -60,7 +69,7 @@ export const stampOf = (updated: string, when: string): string => new Date(Math.
 
 /** All that has been done to the one in the account since they were the same is that an answer was put on it. */
 export function onlyAnswered(base: Base, there: There, answers: readonly string[]): boolean {
-  let at = [base.updated]
+  let at = [base.updated, ...(base.sent ?? [])]
   // there may be more than one quote on it, each with an answer
   for (let n = 0; n < answers.length && n < 8 && !there.deleted; n++) {
     at = [...new Set(at.flatMap((was) => answers.map((when) => stampOf(was, when))))]
@@ -70,7 +79,7 @@ export function onlyAnswered(base: Base, there: There, answers: readonly string[
 }
 
 /** Did it fail for want of a signal, and not for some reason of its own? */
-export const noSignal = (e: unknown): boolean => /failed to fetch|fetch failed|load failed|network ?error|network request|network connection/i.test(e instanceof Error ? e.message : String((e as { message?: string } | null)?.message ?? e))
+export const noSignal = (e: unknown): boolean => /failed to fetch|fetch failed|load failed|network ?error|network request|network connection|needs a signal/i.test(e instanceof Error ? e.message : String((e as { message?: string } | null)?.message ?? e))
 
 const ODD = /[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]|\u0000/g
 /** Without the few characters that the account's database will not take: they come in with words read from a PDF, or an emoji cut in half. */

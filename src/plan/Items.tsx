@@ -68,7 +68,7 @@ export const CableLine = memo(function CableLine({ c, k, selected, lit, inVoid, 
 })
 
 /** A note put down on the plan: a slip of paper with its corner turned up, in the colour of the kind of note it is. */
-export function NoteMark({ color, selected }: { color: string; selected: boolean }) {
+export const NoteMark = memo(function NoteMark({ color, selected }: { color: string; selected: boolean }) {
   return (
     <g strokeLinejoin="round" strokeLinecap="round">
       <path d="M -0.95 -0.95 H 0.95 V 0.3 L 0.3 0.95 H -0.95 Z" fill={color} stroke={selected ? '#fff' : 'rgba(0,0,0,.55)'} strokeWidth={selected ? 2.4 : 1} vectorEffect="non-scaling-stroke" />
@@ -76,7 +76,7 @@ export function NoteMark({ color, selected }: { color: string; selected: boolean
       <path d="M -0.5 -0.4 H 0.5 M -0.5 0 H 0.5 M -0.5 0.4 H 0" stroke="#111" strokeWidth={1.3} fill="none" vectorEffect="non-scaling-stroke" />
     </g>
   )
-}
+})
 
 /** Something a customer would like: a plus in a ring. */
 const WishMark = ({ selected }: { selected: boolean }) => (
@@ -87,7 +87,7 @@ const WishMark = ({ selected }: { selected: boolean }) => (
 )
 
 /** Something a customer would like, drawn as it would be if it were there, with a mark on it to say that it is not. `flat`: how big on a wall that is being looked at. */
-export function WishItem({ w, k, selected, out = 0, flat }: { w: Wish; k: number; selected: boolean; out?: number; flat?: number }) {
+export const WishItem = memo(function WishItem({ w, k, selected, out = 0, flat }: { w: Wish; k: number; selected: boolean; out?: number; flat?: number }) {
   const sym = flat ?? symSize(k)
   if (w.kind === OTHER)
     return (
@@ -111,7 +111,7 @@ export function WishItem({ w, k, selected, out = 0, flat }: { w: Wish; k: number
       <circle r={15 / k} fill="transparent" />
     </g>
   )
-}
+})
 
 /** One item on the plan, drawn again only when something about it has changed. */
 export const PointItem = memo(function PointItem(props: {

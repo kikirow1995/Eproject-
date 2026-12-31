@@ -2,7 +2,7 @@
 // room to work under it has an attic: a storey with its own rooms, which rises
 // and falls, and spreads and shrinks, as the roof is altered.
 
-import { produce } from 'immer'
+import { current, type Draft, isDraft, produce } from 'immer'
 import { bbox, polyArea, dist, pointInPoly, sideAttic, sideAtticOver } from '../geom/geom'
 import { ATTIC_HEAD, ATTIC_LEAST, atticOf, atticUnder, atticsOf, headAt, headUnder, roofSpace, sideSpace, storeys, type RoofSpace } from '../geom/attic'
 import { roofForm, roofLevel } from '../geom/roof'
@@ -11,6 +11,12 @@ import { ceilingJoists } from '../geom/voids'
 import { pointKind } from './catalog'
 import { uid } from './ops'
 import type { Building, ID, Level, Project, RoofWindow, Room, Vec2 } from './types'
+
+/**
+ * The building itself, as long as nothing in it has been touched yet. The roof worked out from it is then the one that
+ * is kept for it, and not worked out again for every question asked while a change is being made.
+ */
+const asKept = <T,>(x: T): T => (isDraft(x) ? current(x as Draft<T>) : x)
 
 const same = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((q, i) => dist(q, b[i]) < 0.002)
 const copy = (poly: Vec2[]) => poly.map((q) => ({ x: q.x, y: q.y }))
@@ -150,7 +156,7 @@ export function untouched(p: Project, l: Level): boolean {
 
 /** Bring one building's attics into line with its roofs. `was` is the building before whatever has just been done to it. */
 function settle(p: Project, b: Building, was: Building | undefined) {
-  const space = b.grounds ? null : roofSpace(b)
+  const space = b.grounds ? null : roofSpace(asKept(b))
   const l = atticOf(b)
   if (l) fit(p, b, was, l, space && space.height >= ATTIC_LEAST ? space : null)
   else if (space && !b.noAttic && space.height >= ATTIC_HEAD && !drawnLoft(b)) addAttic(b)
@@ -171,8 +177,8 @@ function settle(p: Project, b: Building, was: Building | undefined) {
   }
   for (const under of b.levels.filter((q) => !q.attic && q.id !== top?.id)) {
     const side = sideAtticOver(b, under)
-    const room = b.grounds ? null : sideSpace(b, under, side?.attic!.low ? ATTIC_LEAST : ATTIC_HEAD)
-    if (side) fit(p, b, was, side, room ?? sideSpace(b, under, ATTIC_LEAST), !room)
+    const room = b.grounds ? null : sideSpace(asKept(b), asKept(under), side?.attic!.low ? ATTIC_LEAST : ATTIC_HEAD)
+    if (side) fit(p, b, was, side, room ?? sideSpace(asKept(b), asKept(under), ATTIC_LEAST), !room)
     else if (room && !b.noAtticOver?.includes(under.id)) lay(b, room, under, under.id)
   }
 }
@@ -204,7 +210,7 @@ function fit(p: Project, b: Building, was: Building | undefined, l: Level, space
   }
   // what hangs from the slope goes up and down with it, and nothing is left sticking out through the tiles
   const before = was?.levels.find((x) => x.id === l.id)
-  const form = roofForm(b)
+  const form = roofForm(asKept(b))
   for (const pt of p.points) {
     if (pt.levelId !== l.id) continue
     const head = Math.round(headUnder(form, l, pt) * 1000) / 1000

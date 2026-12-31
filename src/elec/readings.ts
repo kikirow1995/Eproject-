@@ -4,10 +4,11 @@
 // to go to.
 
 import { type Put, roomNameAt } from '../geom/geom'
+import { kept } from '../geom/still'
 import { familyOf } from '../model/auto'
 import { isAway } from '../model/away'
 import { ASSET_CATEGORY, kindName } from '../model/catalog'
-import { lightingIssues, wireKey, wireKind } from '../model/lighting'
+import { isLighting, lightingIssues, wireKey, wireKind, type LightingIssue } from '../model/lighting'
 import { obsSubject, placeWords } from '../model/notes'
 import { circuitRef, today as todayHere } from '../model/ops'
 import { fmtDate } from '../model/progress'
@@ -660,6 +661,48 @@ const circuitFaults = oncePer((p: Project, r: CircuitResult): AtItem[] => {
   return out
 })
 
+interface Joined {
+  of: Map<ID, Cable[]>
+  at: Map<ID, Cable[]>
+}
+const joined = new WeakMap<Cable[], Joined>()
+/** The cables of each circuit, and those that come to each item or board, in the order they are in. */
+const cablesOf = (all: Cable[]): Joined =>
+  kept(joined, all, () => {
+    const out: Joined = { of: new Map(), at: new Map() }
+    const put = (m: Map<ID, Cable[]>, id: ID, k: Cable) => (m.has(id) ? m.get(id)!.push(k) : m.set(id, [k]))
+    for (const k of all) {
+      put(out.of, k.circuitId, k)
+      for (const id of new Set([k.a.id, k.b.id])) put(out.at, id, k)
+    }
+    return out
+  })
+
+/** What was last said of the wiring of each lighting circuit of a job, with everything that it goes by. That is let go of with the job: it has hold of whole buildings. */
+let wiring = { job: '', said: new Map<ID, { from: unknown[]; said: LightingIssue[] }>() }
+/** What is wrong with the wiring of a circuit, worked out again only when something it goes by has changed. */
+function wiringIssues(p: Project, c: Circuit): LightingIssue[] {
+  if (!isLighting(c)) return []
+  if (!Object.isFrozen(p)) return lightingIssues(p, c.id)
+  const { of, at } = cablesOf(p.cables)
+  const pts = pointsOf(p, c.id)
+  const mine = of.get(c.id) ?? []
+  // what stands at the ends of its cables, and the cables that come to what is on it, whichever circuit they are of
+  const ends = new Set(mine.flatMap((k) => [k.a, k.b]).flatMap((n) => (n.t === 'p' ? [n.id] : [])))
+  const far = [...ends].flatMap((id) => p.points.find((x) => x.id === id && x.circuitId !== c.id) ?? [])
+  const near = [...pts, ...far]
+  const stands = new Set([...near, ...p.boards.filter((b) => b.id === c.boardId)].map((x) => x.buildingId))
+  const round = p.buildings.filter((b) => stands.has(b.id))
+  // out of doors how far apart two lights are goes by how high the ground is under each of them
+  const from = [c, p.switching, p.boards, pts.length, ...near, mine.length, ...mine, ...near.flatMap((x) => at.get(x.id) ?? []), ...round, round.some((b) => b.grounds) && p.ground]
+  if (wiring.job !== p.id) wiring = { job: p.id, said: new Map() }
+  const was = wiring.said.get(c.id)
+  if (was && was.from.length === from.length && was.from.every((x, i) => x === from[i])) return was.said
+  const said = lightingIssues(p, c.id)
+  wiring.said.set(c.id, { from, said })
+  return said
+}
+
 type Sorted = { on: Fault[]; away: Fault[] }
 const caches = { plain: new WeakMap<Project, Sorted>(), hints: new WeakMap<Project, Sorted>() }
 
@@ -694,7 +737,7 @@ function sortFaults(p: Project, hints: boolean): Sorted {
     for (const { at, where, ...f } of circuitFaults(p, r)) out.push({ ...f, where: whereOf(at) || where || '' })
     const base = { title: `${circuitRef(p, c)}. ${c.name}`, circuitId: c.id, color: c.color, where: r.board?.name ?? '', target: { t: 'circuit', id: c.id } as Target }
 
-    for (const x of hints ? lightingIssues(p, c.id) : []) {
+    for (const x of hints ? wiringIssues(p, c) : []) {
       if (x.level === 'info') continue
       const pt = x.pointId ? p.points.find((q) => q.id === x.pointId) : undefined
       out.push({ ...base, key: wireKey(c.id, x), kind: wireKind(x), level: x.level, group: 'wiring', text: x.text, where: whereOf(pt) || base.where, target: pt ? { t: 'point', id: pt.id } : x.cableId ? { t: 'cable', id: x.cableId } : base.target, cableIds: x.cableId ? [x.cableId] : undefined })

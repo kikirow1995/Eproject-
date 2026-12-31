@@ -41,6 +41,16 @@ export default function PeopleScreen() {
     useStore.getState().setUi({ person: undefined })
   }, [again])
   const all = who === me?.id ? got : undefined
+  const ours = me?.firm?.id
+  // the same lists until something new comes in: how everybody stands is worked out from them, which with hundreds of people is too much for each letter typed
+  const { firms, buyers, theirs } = useMemo(
+    () => ({
+      firms: (all?.firms ?? []).filter((f) => f.id !== ours),
+      buyers: (all?.people ?? []).filter((p) => p.role === 'customer'),
+      theirs: (all?.jobs ?? []).filter((j) => j.firm_id !== ours),
+    }),
+    [all, ours],
+  )
   const to = (patch: Partial<ReturnType<typeof usePeople.getState>>) => usePeople.setState(patch)
 
   const doing: Doing = async (body, done) => {
@@ -85,9 +95,6 @@ export default function PeopleScreen() {
     await s.openProject(id)
     s.setUi({ from, person: undefined, tab: 'more', moreView: 'share', sendTo: email })
   }
-  const firms = all.firms.filter((f) => f.id !== me.firm?.id)
-  const buyers = all.people.filter((p) => p.role === 'customer')
-  const theirs = all.jobs.filter((j) => j.firm_id !== me.firm?.id)
   const the = { firm: firms.find((f) => f.id === open), person: buyers.find((p) => p.id === open) }
   return (
     <>

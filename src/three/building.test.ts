@@ -4,6 +4,7 @@ import { headAt } from '../geom/attic'
 import { v } from '../geom/geom'
 import { addAttic, settleAttics } from '../model/attic'
 import { addLevel, addOpening, addRoom, newProject } from '../model/ops'
+import { ensureGrounds } from '../model/site'
 import type { Building, Vec2 } from '../model/types'
 import { build, shapeOf } from './building'
 import type { Paint } from './paint'
@@ -36,8 +37,8 @@ const after = (b: Building, change: (b: Building) => void): Building => {
 const paint = (): Paint => {
   const plain = () => new THREE.MeshLambertMaterial()
   const own = new Map<string | symbol, unknown>()
-  const some = (make: (k: string | symbol) => unknown) => new Proxy({}, { get: (_, k) => own.get(k) ?? (own.set(k, make(k)), own.get(k)) })
-  const clad = some(plain)
+  const facings = new Map<string, THREE.Material>()
+  const clad = (k: string) => facings.get(k) ?? (facings.set(k, plain()), facings.get(k))
   const planks = { x: plain(), y: plain() }
   const floors = new Map<string, THREE.Material>()
   const floor = (k: string) => floors.get(k) ?? (floors.set(k, plain()), floors.get(k))
@@ -82,6 +83,21 @@ describe('a building as it is drawn', () => {
     })
     expect(meshes(build(more, paint()).group).length).toBe(once)
     expect(once).toBeLessThan(b.levels.length * 16 + 8)
+  })
+  it('asks for no facing and no roof but its own, and for none where there is nothing to put it on', () => {
+    const asked = (b: Building) => {
+      const own = paint()
+      const out: string[] = []
+      build(b, new Proxy(own, { get: (t, k) => (k === 'clad' ? (kind: string) => (out.push(kind), own.wall) : (k === 'roof' || k === 'sheeting' ? out.push(k) : 0, t[k as keyof Paint])) }))
+      return [...new Set(out)]
+    }
+    const { p, b } = house()
+    expect(asked(b)).toEqual(['brick'])
+    b.finish = 'metal'
+    b.roof = { kind: 'gable', pitch: 35, overhang: 0.3 }
+    expect(asked(b)).toEqual(['metal', 'sheeting'])
+    expect(asked(after(b, (x) => (x.finish = 'stone')))).toEqual(['stone', 'roof'])
+    expect(asked(ensureGrounds(p))).toEqual([])
   })
   it('keeps everything under its roof', () => {
     const { p, b } = house()
@@ -138,7 +154,7 @@ describe('every wall on the plan', () => {
   const looker = (b: Building) => {
     const brick = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide })
     const own = paint()
-    const { group, storeys } = build(b, new Proxy(own, { get: (t, k) => (k === 'clad' ? { brick } : t[k as keyof Paint]) }))
+    const { group, storeys } = build(b, new Proxy(own, { get: (t, k) => (k === 'clad' ? () => brick : t[k as keyof Paint]) }))
     group.updateMatrixWorld(true)
     const all = (id?: string) => (id ? meshes(storeys.find((s) => s.id === id)!.group) : meshes(group)).filter((m) => m.userData.t === 'wall')
     const ray = new THREE.Raycaster()

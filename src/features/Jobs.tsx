@@ -11,14 +11,14 @@ import { JOB_STATUSES } from '../model/progress'
 import { useStore } from '../model/store'
 import type { ID, ProjectMeta } from '../model/types'
 import { keep, kept, useKept } from '../platform/kept'
-import { Chips, FindBox, Pick, Some, Under } from '../ui/Arrange'
+import { Chips, FindBox, Heads, Pick, Some, Under } from '../ui/Arrange'
 import { Empty, Seg, useIsPhone } from '../ui/kit'
 import { Deleted } from './Deleted'
 import { JobCard, JobLine } from './JobLine'
 import { FolderMenu, NewFolder } from './JobMenu'
 import { archive, deleteJobs, jobMenu, moveJobs, run, showJobs, useFiling, useJobMenu } from './jobs'
 import { NewJob } from './NewJob'
-import { useImport } from './OnThisDevice'
+import { useImport } from './useImport'
 import { AllForThem } from './Who'
 import './work.css'
 
@@ -296,11 +296,15 @@ export function JobsScreen() {
             </div>
           )}
 
-          {groups?.map((g) => (
-            <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} extra={by === 'client' && g.rows[0].clientName.trim() && <AllForThem name={g.label} />}>
-              {lines(g.rows, true)}
-            </Under>
-          ))}
+          {groups && (
+            <Heads groups={groups} every={`${at}:${by}:${only}:${side}`}>
+              {(g, folded) => (
+                <Under key={`${by}:${g.key}`} label={g.label} n={g.rows.length} folded={folded} extra={by === 'client' && g.rows[0].clientName.trim() && <AllForThem name={g.label} />}>
+                  {lines(g.rows, true)}
+                </Under>
+              )}
+            </Heads>
+          )}
           {!groups &&
             rest.length > 0 &&
             // each side under a heading of its own, unless there is only the one and it is plain which

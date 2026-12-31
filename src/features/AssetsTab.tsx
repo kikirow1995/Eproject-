@@ -15,7 +15,7 @@ import type { Asset, Building, ID, PatRecord, Project } from '../model/types'
 import { calendarFile } from '../platform/calendar'
 import { whoIsHere } from '../platform/me'
 import { roomForItem } from '../geom/geom'
-import { Do } from '../ui/Arrange'
+import { Do, Some } from '../ui/Arrange'
 import { confirmDialog, Empty, Field, fmtDate, Modal, Num, Select, Text, Toggle } from '../ui/kit'
 import { AssetFields, FromDrawing } from './AssetBits'
 import { AssetBadge } from './AssetIcon'
@@ -377,6 +377,9 @@ function MoreOfAssets({ onClose }: { onClose: () => void }) {
   )
 }
 
+/** Codes in the order of the numbers in them. One made once: to ask for it by its options each time two are compared takes a hundred times as long, which on a big register is felt at every letter typed. */
+const byCode = new Intl.Collator(undefined, { numeric: true }).compare
+
 export function AssetsTab() {
   const p = useProject()
   const ui = useUi()
@@ -397,7 +400,7 @@ export function AssetsTab() {
       .filter((a) => cat === 'all' || a.category === cat)
       .filter((a) => due === 'all' || needsAttention(a))
       .filter((a) => !s || [a.name, a.tag, a.make, a.model, a.serial, typeName(a), where(p, a)].some((x) => x.toLowerCase().includes(s)))
-      .sort((a, b) => (byBuilding ? (order.get(a.buildingId) ?? 99) - (order.get(b.buildingId) ?? 99) || a.tag.localeCompare(b.tag, undefined, { numeric: true }) : (a.nextDue || '9999').localeCompare(b.nextDue || '9999')))
+      .sort((a, b) => (byBuilding ? (order.get(a.buildingId) ?? 99) - (order.get(b.buildingId) ?? 99) || byCode(a.tag, b.tag) : (a.nextDue || '9999').localeCompare(b.nextDue || '9999')))
   }, [p, q, cat, due, bld, byBuilding])
   const inScope = bld ? p.assets.filter((a) => a.buildingId === bld) : p.assets
   const attention = inScope.filter((a) => needsAttention(a)).length
@@ -409,6 +412,8 @@ export function AssetsTab() {
     toast(b ? `Tap the plan where the asset is — it will be coded for ${b.name}` : 'Tap the plan where the asset is')
   }
   const groups: { b?: Building; items: Asset[] }[] = byBuilding ? p.buildings.map((b) => ({ b, items: list.filter((a) => a.buildingId === b.id) })).filter((g) => g.items.length) : [{ items: list }]
+  // as they are on the page, one building after another
+  const inTurn = groups.flatMap((g) => g.items)
   const card = (a: Asset) => {
     const c = p.circuits.find((x) => x.id === a.circuitId)
     return (
@@ -545,28 +550,38 @@ export function AssetsTab() {
                 </button>
               )}
               {cat === 'appliance' && <ToForm formId="pat" />}
-              {groups.map((g) => (
-                <div key={g.b?.id ?? 'all'} className="col gap8">
-                  {g.b && !bld && (
-                    <div className="row bld-head">
-                      {g.b.grounds ? <LandPlot size={16} /> : null}
-                      <span className="code-chip">{buildingCode(p, g.b)}</span>
-                      <h3 className="grow ellipsis">{g.b.name}</h3>
-                      <span className="tiny muted">
-                        {g.items.length} asset{g.items.length === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                  )}
-                  <div className="grid cards">{g.items.map(card)}</div>
-                </div>
-              ))}
+              <Some rows={inTurn} every={`${q}:${cat}:${due}:${bld}`}>
+                {(some) => {
+                  // a register of hundreds goes on over the buildings: each has the ones of its own that are on the page
+                  let left = some.length
+                  return groups.map((g) => {
+                    const here = g.items.slice(0, left)
+                    left -= here.length
+                    return here.length === 0 ? null : (
+                      <div key={g.b?.id ?? 'all'} className="col gap8">
+                        {g.b && !bld && (
+                          <div className="row bld-head">
+                            {g.b.grounds ? <LandPlot size={16} /> : null}
+                            <span className="code-chip">{buildingCode(p, g.b)}</span>
+                            <h3 className="grow ellipsis">{g.b.name}</h3>
+                            <span className="tiny muted">
+                              {g.items.length} asset{g.items.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                        )}
+                        <div className="grid cards">{here.map(card)}</div>
+                      </div>
+                    )
+                  })
+                }}
+              </Some>
               {list.length === 0 && <div className="muted small">No assets match.</div>}
             </>
           )}
         </div>
       </div>
       {more && <MoreOfAssets onClose={() => setMore(false)} />}
-      {ui.assetId && <AssetModal id={ui.assetId} list={groups.flatMap((g) => g.items)} onClose={() => setUi({ assetId: undefined })} />}
+      {ui.assetId && <AssetModal id={ui.assetId} list={inTurn} onClose={() => setUi({ assetId: undefined })} />}
     </>
   )
 }

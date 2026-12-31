@@ -38,8 +38,8 @@ export function whiten({ data }: Pixels) {
   for (let i = 0; i < data.length; i += 4) if (pale(data, i)) data[i] = data[i + 1] = data[i + 2] = 255
 }
 
-/** A picture chosen for a logo, trimmed and at a size that stores and prints sensibly. Rejects one that cannot be read. */
-export async function readLogo(file: Blob, max = 640): Promise<string> {
+/** A picture chosen for a logo, trimmed and at a size that stores and prints sensibly: it is at most 62 mm wide on paper, where 480 dots is close to 200 to the inch, and it is kept with every certificate that is issued. Rejects one that cannot be read. */
+export async function readLogo(file: Blob, max = 480): Promise<string> {
   const url = URL.createObjectURL(file)
   try {
     const img = new Image()

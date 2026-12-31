@@ -1,6 +1,6 @@
 import { BrickWall, Building2, ChevronDown, Copy, Eye, EyeOff, Frame, Grid2x2, Image as ImageIcon, LandPlot, Layers as LayersIcon, Lightbulb, ListFilter, Network, PanelBottom, PanelTop, Plug, Plus, Route, Search, Square, SquareDashed, Trash2, Trees } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { twice } from '../ui/lazy'
+import { fetchTheRest, soon, twice } from '../ui/lazy'
 import { StairShapePicker } from './StairShapes'
 import { AtticRow, RoofIcon, RoofSheet } from './Roof'
 import { CablePen } from './CablePick'
@@ -49,7 +49,9 @@ import { OTHER } from '../model/wishes'
 import { OfferBar, WishBar, WishTray } from './Wishes'
 
 const Propose = __ACCOUNTS__ ? lazy(() => twice(() => import('../account/Propose'))) : undefined
-const View3D = lazy(() => twice(() => import('../three/View3D')).then((m) => ({ default: m.View3D })))
+const Coming3D = () => <div className="canvas-fill row center muted">Loading 3D…</div>
+// the biggest part of the app by far, and wanted only by somebody with a building to look at: it comes last of all, and is there by the time 3D is pressed
+const View3D = soon(() => import('../three/View3D').then((m) => m.View3D), Coming3D, () => !!useStore.getState().project && !useStore.getState().project!.only)
 
 /** What a storey can be looked at as: its plan, its ceiling, what is under its floor, or any one wall. */
 const FACES: { id: Face; label: string; short: string; icon: ReactNode; title: string }[] = [
@@ -100,6 +102,8 @@ export function ModelTab() {
   useEffect(() => {
     if (told) setTip('off')
   })
+  // the pages were fetched before there was a job to look at: 3D is fetched now that there is
+  useEffect(() => void fetchTheRest(), [])
   // a customer with an account can show what they would like on their own copy, and send it
   const role = useRole()
   const proposes = !!Propose && role === 'customer' && !!p.shared
@@ -379,7 +383,7 @@ export function ModelTab() {
             <PlanView />
           )
         ) : (
-          <Suspense fallback={<div className="canvas-fill row center muted">Loading 3D…</div>}>
+          <Suspense fallback={<Coming3D />}>
             <View3D />
           </Suspense>
         )}

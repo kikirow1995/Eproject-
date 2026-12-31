@@ -3,7 +3,7 @@
 // plan, tap the footprints to be stood next to it in 3D.
 
 import { Building2, Cable, ChevronDown, ChevronRight, ClipboardList, CornerDownLeft, Footprints, Images, LandPlot, Layers, NotebookText, PoundSterling, Route, Search, StickyNote, TrendingUp, Trees, Workflow, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAccount } from '../account/state'
 import { type Put, goingUp, roomForItem } from '../geom/geom'
 import { ASSET_CATEGORY, ROOM_TYPE, pointKind } from '../model/catalog'
@@ -22,6 +22,9 @@ import { useSought } from './jobs'
 import { pagesFound } from './pages'
 
 type Group = 'all' | FindGroup
+
+/** More than a screenful of what was found. */
+const FIRST = 30
 
 /** What has been looked for lately, newest first. Kept while the app is open. */
 const recent: string[] = []
@@ -296,6 +299,9 @@ function FindPanel() {
   const counts = useMemo(() => tally(pool, q), [pool, q])
   const total = Object.values(counts).reduce((a, b) => a + b, 0)
   const results = useMemo(() => find(pool, q, { group: group === 'all' ? undefined : group, limit: 250 }), [pool, q, group])
+  // the first of them are there with each letter that is typed, and the rest as soon as there is a moment: hundreds drawn at every letter made typing stick
+  // on a phone. It goes by the words alone, as more being found while the other jobs are read must not take somebody back up the list
+  const rows = useDeferredValue(q) === q ? results : results.slice(0, FIRST)
   const searching = words.length > 0 || group !== 'all'
 
   useEffect(() => setActive(0), [q, group, everywhere])
@@ -382,7 +388,7 @@ function FindPanel() {
                 <div className="find-note" aria-live="polite">
                   {[reading, words.length > 0 && !reading && `${results.length}${results.length === 250 ? '+' : ''} found.`, results.some((f) => f.target) && 'Tap to see it on the plan. The footprints put you next to it in 3D.'].filter(Boolean).join(' ')}
                 </div>
-                {results.map((f, i) => (
+                {rows.map((f, i) => (
                   <FoundRow key={f.key} f={f} words={words} on={i === active} onGo={go} showBuild={everywhere} />
                 ))}
                 {results.length > 3 && (
