@@ -116,8 +116,9 @@ export default defineConfig((({ mode }: { mode: string }) => ({
             { name: 'supabase', test: /node_modules[\\/]@supabase[\\/]/, priority: 2 },
             // left to itself each icon is a file of its own, a hundred of them, every one to be asked for and kept on the device. The ones a page or two use stay with those pages
             { name: 'icons', test: /node_modules[\\/]lucide-react[\\/]/, priority: 2, minShareCount: 3 },
-            // each lesson is written in a file of its own, and they are all fetched together or not at all
-            { name: 'lessons', test: /src[\\/]model[\\/]lessons[\\/]/ },
+            // each lesson is written in a file of its own, and they are all fetched together or not at all. What they take their figures from stays where it
+            // is: left to itself a group takes that in as well, and whatever else uses any of it, the first page among them, then waits for every lesson
+            { name: 'lesson-words', test: /src[\\/]model[\\/]lessons[\\/]/, includeDependenciesRecursively: false },
           ],
         },
       },
